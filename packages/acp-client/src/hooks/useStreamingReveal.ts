@@ -1,18 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { usePrefersReducedMotion } from './usePrefersReducedMotion';
 
+/** New text is typed at this pace or faster. */
+const DEFAULT_CHAR_DELAY_MS = 10;
+
+/**
+ * Text that arrives is on screen after about this long, however much of it there is. The VM
+ * agent sends a batch at most every 2 s, so one batch is finished before the next arrives.
+ */
+const CATCH_UP_MS = 1000;
+
+/**
+ * Every step parses the whole reply as markdown again, which takes longer in a longer reply and
+ * on a slower device. The next step waits this many times as long as the last one took, so typing
+ * leaves most of the main thread free; it then shows more characters per step, not fewer overall.
+ */
+const REST_PER_STEP = 4;
+const MIN_STEP_MS = 50;
+
+/**
+ * A reply that first appears with more text than one batch holds is not new to the reader: they
+ * scrolled away from it and back, or it arrived in one piece after a dropped connection.
+ */
+const NEW_REPLY_MAX_CHARS = 1000;
+
 export interface UseStreamingRevealOptions {
-  /** Milliseconds per character reveal. Default: 10. */
+  /** Slowest pace, in milliseconds per character. Default: 10. */
   charDelayMs?: number;
 }
 
 /**
- * useStreamingReveal — smooths chunky batch text arrivals into character-by-character reveal.
+ * useStreamingReveal — smooths chunky batch text arrivals into a typed reveal.
  *
- * Accepts `fullText` (the complete buffered text so far) and returns `revealedText`
- * which grows one character at a time via requestAnimationFrame. When `fullText` grows
- * (new batch arrives), the buffer extends but reveal continues at its steady pace.
+ * Accepts `fullText` (the complete buffered text so far) and returns the part of it to show.
+ * Keep it mounted while `animated` turns on and off: text shown before then stays shown, and
+ * only text that arrives while `animated` is on is typed. A large batch is typed faster than the
+ * normal pace, so the reveal cannot fall further and further behind the agent.
  *
  * Returns `{ revealedText, isRevealing }`.
  */
@@ -21,99 +46,56 @@ export function useStreamingReveal(
   animated: boolean,
   options: UseStreamingRevealOptions = {}
 ): { revealedText: string; isRevealing: boolean } {
-  const { charDelayMs = 10 } = options;
-
-  const [revealIndex, setRevealIndex] = useState(animated ? 0 : fullText.length);
-  const rafIdRef = useRef(0);
-  const lastTickRef = useRef(0);
-  const charDelayRef = useRef(charDelayMs);
-  charDelayRef.current = charDelayMs;
-
-  // Track the target length for the rAF loop
-  const targetLengthRef = useRef(fullText.length);
-  targetLengthRef.current = fullText.length;
-
-  // Keep a ref copy of revealIndex so the rAF-start effect can read it
-  // without depending on it (avoids restarting the loop on every tick).
-  const revealIndexRef = useRef(revealIndex);
-  revealIndexRef.current = revealIndex;
-
-  // Respect prefers-reduced-motion (reactive)
+  const { charDelayMs = DEFAULT_CHAR_DELAY_MS } = options;
   const prefersReducedMotion = usePrefersReducedMotion();
   const shouldAnimate = animated && !prefersReducedMotion;
+  const target = fullText.length;
 
-  // Snap revealIndex when animation is disabled or text shrinks
+  const [revealIndex, setRevealIndex] = useState(
+    shouldAnimate && target <= NEW_REPLY_MAX_CHARS ? 0 : target
+  );
+  // Not animating, or the text shrank: all of it counts as shown. Adjusted during render rather
+  // than in an effect, so the text is not parsed twice.
+  if (shouldAnimate ? revealIndex > target : revealIndex !== target) setRevealIndex(target);
+
+  const revealIndexRef = useRef(revealIndex);
+  revealIndexRef.current = revealIndex;
+  // Outlives one batch, so batches that arrive faster than the steps cannot hold them back.
+  const lastStepRef = useRef<number | null>(null);
+  const stepMsRef = useRef(MIN_STEP_MS);
+  const isRevealing = shouldAnimate && revealIndex < target;
+
   useEffect(() => {
-    if (!shouldAnimate) {
-      setRevealIndex(fullText.length);
+    if (!isRevealing) {
+      lastStepRef.current = null;
       return;
     }
+    let index = revealIndexRef.current;
+    let lastStep = (lastStepRef.current ??= performance.now());
+    const msPerChar = Math.min(charDelayMs, CATCH_UP_MS / (target - index));
 
-    // If text shrunk or was replaced, snap to the new text
-    if (fullText.length < revealIndexRef.current) {
-      setRevealIndex(fullText.length);
-      return;
-    }
-
-    // Already fully revealed — nothing to do
-    if (revealIndexRef.current >= fullText.length) return;
-
-    // Start the reveal loop if not already running
-    if (rafIdRef.current === 0) {
-      lastTickRef.current = performance.now();
-
-      const tick = (now: number) => {
-        const elapsed = now - lastTickRef.current;
-        const charsToReveal = Math.floor(elapsed / charDelayRef.current);
-
-        if (charsToReveal > 0) {
-          lastTickRef.current = now;
-          let done = false;
-          setRevealIndex((prev) => {
-            const next = Math.min(prev + charsToReveal, targetLengthRef.current);
-            done = next >= targetLengthRef.current;
-            return next;
-          });
-          if (done) {
-            rafIdRef.current = 0;
-            return;
-          }
-        }
-
-        rafIdRef.current = requestAnimationFrame(tick);
-      };
-
-      rafIdRef.current = requestAnimationFrame(tick);
-    }
-
-    return () => {
-      if (rafIdRef.current) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = 0;
+    const tick = (now: number) => {
+      const elapsed = now - lastStep;
+      const due = elapsed >= stepMsRef.current;
+      if (due) {
+        const chars = Math.min(Math.floor(elapsed / msPerChar), target - index);
+        index += chars;
+        // Only the time these characters took: the rest counts toward the next step.
+        lastStep += chars * msPerChar;
+        lastStepRef.current = lastStep;
+      }
+      // Before the render below, whose effect cleanup may have to cancel it.
+      if (index < target) frame = requestAnimationFrame(tick);
+      if (due) {
+        const started = performance.now();
+        flushSync(() => setRevealIndex(index));
+        const rest = REST_PER_STEP * (performance.now() - started);
+        stepMsRef.current = Math.min(CATCH_UP_MS, Math.max(MIN_STEP_MS, rest));
       }
     };
-  }, [fullText, shouldAnimate]);
+    let frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [isRevealing, target, charDelayMs]);
 
-  // Stop the loop once fully revealed
-  useEffect(() => {
-    if (revealIndex >= fullText.length && rafIdRef.current) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = 0;
-    }
-  }, [revealIndex, fullText.length]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (rafIdRef.current) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = 0;
-      }
-    };
-  }, []);
-
-  const isRevealing = shouldAnimate && revealIndex < fullText.length;
-  const revealedText = shouldAnimate ? fullText.slice(0, revealIndex) : fullText;
-
-  return { revealedText, isRevealing };
+  return { revealedText: isRevealing ? fullText.slice(0, revealIndex) : fullText, isRevealing };
 }

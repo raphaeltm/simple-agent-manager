@@ -358,12 +358,18 @@ export const MessageBubble = React.memo(function MessageBubble({
         <div className="prose prose-sm max-w-none overflow-x-auto break-words">
           {animated && isUser ? (
             <UserMessageFade text={text} />
-          ) : animated ? (
-            <TypewriterText text={text} animated={true} markdownComponents={components} />
-          ) : (
+          ) : isUser ? (
             <Markdown remarkPlugins={REMARK_PLUGINS} components={components}>
               {text}
             </Markdown>
+          ) : (
+            // Mounted whether or not it is animating: it remembers what is already on screen, so
+            // a chunk that arrives for a settled reply types only the new text.
+            <TypewriterText
+              text={text}
+              animated={animated ?? false}
+              markdownComponents={components}
+            />
           )}
         </div>
         {streaming && !animated && (
