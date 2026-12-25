@@ -1,0 +1,33 @@
+# Prototype only, on its own branch: a GitHub Mac that waits while a real staging chat runs on it.
+# It has no secrets. Only the holder of the one-off key below can log in, and the Mac is
+# thrown away when the job ends.
+name: Prototype Mac for a staging chat
+on:
+  push:
+    branches: [sam/weve-previously-talked-setting-sqd01j]
+    paths: ['.github/workflows/poc-mac-shell.yml']
+permissions: {}
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - run: brew install --quiet cloudflared xcodegen
+      - name: Open a login for the test key only
+        env:
+          KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDTwG3Izi23uyFTfhdnJ+MOGzGj67am5Je8bLyA/3b4K mac-test
+        run: |
+          D=$HOME/poc-ssh; mkdir -p "$D/out"; chmod 700 "$D"; cd "$D"
+          ssh-keygen -q -t ed25519 -N '' -f host; echo "$KEY" > authorized; chmod 600 authorized
+          printf '%s\n' "Port 2222" "ListenAddress 127.0.0.1" "HostKey $D/host" "AuthorizedKeysFile $D/authorized" \
+            "PasswordAuthentication no" "KbdInteractiveAuthentication no" "UsePAM no" "StrictModes no" "PidFile $D/pid" \
+            "Subsystem sftp /usr/libexec/sftp-server" > config
+          nohup /usr/sbin/sshd -D -e -f "$D/config" > "$D/sshd.log" 2>&1 &
+          nohup cloudflared tunnel --no-autoupdate --url ssh://127.0.0.1:2222 > "$D/tunnel.log" 2>&1 &
+          for i in $(seq 60); do U=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$D/tunnel.log" | head -1) && [ -n "$U" ] && break; sleep 1; done
+          [ -n "$U" ] || { cat "$D/tunnel.log"; exit 1; }
+          { echo "${U#https://}"; cat host.pub; id -un; } > out/conn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: conn, path: ~/poc-ssh/out/conn, retention-days: 1}
+      - name: Wait until the test says it is done
+        run: until [ -f /tmp/poc-done ]; do sleep 5; done
