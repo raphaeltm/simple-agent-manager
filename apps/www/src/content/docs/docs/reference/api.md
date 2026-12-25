@@ -1333,6 +1333,18 @@ Connector lists; sam-mcp tool `project_insights`, `apps/api/src/routes/mcp/proje
   Every sam-mcp call also pays the token, storage-activation and HTTP rate-limit checks that all
   sam-mcp tools share.
 
+### `GET /api/projects/:id/tasks`
+
+List the project's tasks, newest first. Optional query parameters: `status`, `minPriority`, `sort`
+(`createdAtDesc`, `updatedAtDesc` or `priorityDesc`), `limit` and `cursor`. The response is
+`{ tasks, nextCursor }`.
+
+Full tasks include descriptions, results and placement data, so a long page can be several
+megabytes. Add `fields=summary` when you only need to label, group or show the state of tasks: each
+task then has only `id`, `title`, `parentTaskId`, `status`, `terminalReason`, `errorMessage`,
+`executionStep`, `blocked`, `triggeredBy`, `connectorClientName`, `dispatchDepth` and `taskMode`.
+Any other `fields` value returns `400`.
+
 ### `POST /api/projects/:id/tasks`
 
 Create a task record.

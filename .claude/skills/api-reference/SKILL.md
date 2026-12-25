@@ -114,7 +114,7 @@ Comment threads are scoped to the ProjectData Durable Object addressed by `proje
 ## Task Management (Project Scoped)
 
 - `POST /api/projects/:projectId/tasks` — Create task
-- `GET /api/projects/:projectId/tasks` — List tasks (supports `status`, `minPriority`, `sort`, `limit`, `cursor`)
+- `GET /api/projects/:projectId/tasks` — List tasks (supports `status`, `minPriority`, `sort`, `limit`, `cursor`). `fields=summary` returns only the twelve `TaskSummary` fields (no descriptions, results or placement data) and is what the web app uses; the default is full tasks
 - `GET /api/projects/:projectId/tasks/:taskId` — Get task detail (includes dependencies + blocked state)
 - `PATCH /api/projects/:projectId/tasks/:taskId` — Update task fields (`title`, `description`, `priority`, `parentTaskId`)
 - `DELETE /api/projects/:projectId/tasks/:taskId` — Delete task

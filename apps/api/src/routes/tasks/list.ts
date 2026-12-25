@@ -3,7 +3,7 @@
  *
  * Split out of `crud.ts`, which is over the file-size ceiling (rule 18).
  */
-import type { ListTasksResponse } from '@simple-agent-manager/shared';
+import type { ListTasksResponse, ListTaskSummariesResponse } from '@simple-agent-manager/shared';
 import type { SQL } from 'drizzle-orm';
 import { and, desc, eq, gte, lt } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
@@ -11,7 +11,7 @@ import { Hono } from 'hono';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
-import { toTaskResponse } from '../../lib/mappers';
+import { type TaskSummaryRow, toTaskResponse, toTaskSummaryResponse } from '../../lib/mappers';
 import { parsePositiveInt, requireRouteParam } from '../../lib/route-helpers';
 import { getUserId, requireApproved, requireAuth } from '../../middleware/auth';
 import { errors } from '../../middleware/error';
@@ -22,6 +22,32 @@ import { isTaskStatus } from '../../services/task-status';
 import { computeBlockedSet, parseTaskSortOrder } from './_helpers';
 
 export const listRoutes = new Hono<{ Bindings: Env }>();
+
+/**
+ * Columns read for `?fields=summary`. Prompts, results, evidence and placement JSON are most of a
+ * task row, so the summary leaves them out of the query and not only out of the response.
+ */
+const TASK_SUMMARY_COLUMNS = {
+  id: schema.tasks.id,
+  title: schema.tasks.title,
+  parentTaskId: schema.tasks.parentTaskId,
+  status: schema.tasks.status,
+  terminalReason: schema.tasks.terminalReason,
+  errorMessage: schema.tasks.errorMessage,
+  executionStep: schema.tasks.executionStep,
+  admissionState: schema.tasks.admissionState,
+  triggeredBy: schema.tasks.triggeredBy,
+  connectorClientName: schema.tasks.connectorClientName,
+  dispatchDepth: schema.tasks.dispatchDepth,
+  taskMode: schema.tasks.taskMode,
+} satisfies Record<keyof TaskSummaryRow, unknown>;
+
+/** Queries read one row past the page; that row only says whether another page follows. */
+function toPage<T extends { id: string }>(rows: T[], limit: number) {
+  const hasNextPage = rows.length > limit;
+  const tasks = hasNextPage ? rows.slice(0, limit) : rows;
+  return { tasks, nextCursor: hasNextPage ? (tasks[tasks.length - 1]?.id ?? null) : null };
+}
 
 listRoutes.get('/', requireAuth(), requireApproved(), async (c) => {
   const userId = getUserId(c);
@@ -40,6 +66,11 @@ listRoutes.get('/', requireAuth(), requireApproved(), async (c) => {
   const minPriority = minPriorityQuery ? Number.parseInt(minPriorityQuery, 10) : undefined;
   if (minPriorityQuery && (!Number.isFinite(minPriority) || Number.isNaN(minPriority))) {
     throw errors.badRequest('minPriority must be an integer');
+  }
+
+  const fields = c.req.query('fields');
+  if (fields && fields !== 'summary') {
+    throw errors.badRequest('Invalid fields; use summary or omit it');
   }
 
   const sort = parseTaskSortOrder(c.req.query('sort'));
@@ -61,28 +92,46 @@ listRoutes.get('/', requireAuth(), requireApproved(), async (c) => {
     conditions.push(lt(schema.tasks.id, cursor));
   }
 
-  let query = db
-    .select()
-    .from(schema.tasks)
-    .where(and(...conditions))
-    .$dynamic();
-
+  const where = and(...conditions);
+  let orderBy: SQL[];
   if (sort === 'updatedAtDesc') {
-    query = query.orderBy(desc(schema.tasks.updatedAt), desc(schema.tasks.id));
+    orderBy = [desc(schema.tasks.updatedAt), desc(schema.tasks.id)];
   } else if (sort === 'priorityDesc') {
-    query = query.orderBy(
-      desc(schema.tasks.priority),
-      desc(schema.tasks.updatedAt),
-      desc(schema.tasks.id)
-    );
+    orderBy = [desc(schema.tasks.priority), desc(schema.tasks.updatedAt), desc(schema.tasks.id)];
   } else {
-    query = query.orderBy(desc(schema.tasks.createdAt), desc(schema.tasks.id));
+    orderBy = [desc(schema.tasks.createdAt), desc(schema.tasks.id)];
   }
 
-  const rows = await query.limit(limit + 1);
+  if (fields === 'summary') {
+    const { tasks, nextCursor } = toPage(
+      await db
+        .select(TASK_SUMMARY_COLUMNS)
+        .from(schema.tasks)
+        .where(where)
+        .orderBy(...orderBy)
+        .limit(limit + 1),
+      limit
+    );
+    const blockedSet = await computeBlockedSet(
+      db,
+      tasks.map((task) => task.id)
+    );
+    const summaries: ListTaskSummariesResponse = {
+      tasks: tasks.map((task) => toTaskSummaryResponse(task, blockedSet.has(task.id))),
+      nextCursor,
+    };
+    return c.json(summaries);
+  }
 
-  const hasNextPage = rows.length > limit;
-  const tasks = hasNextPage ? rows.slice(0, limit) : rows;
+  const { tasks, nextCursor } = toPage(
+    await db
+      .select()
+      .from(schema.tasks)
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(limit + 1),
+    limit
+  );
   const taskIds = tasks.map((task) => task.id);
   // Independent of each other — one reads task_dependencies, the other agent_profiles, and
   // neither consumes the other's result. Concurrent, so the request waits for the slower
@@ -106,7 +155,7 @@ listRoutes.get('/', requireAuth(), requireApproved(), async (c) => {
           : null
       )
     ),
-    nextCursor: hasNextPage ? (tasks[tasks.length - 1]?.id ?? null) : null,
+    nextCursor,
   };
 
   return c.json(response);

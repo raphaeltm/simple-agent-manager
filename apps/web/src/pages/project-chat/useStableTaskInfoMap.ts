@@ -1,4 +1,4 @@
-import type { Task } from '@simple-agent-manager/shared';
+import type { TaskSummary } from '@simple-agent-manager/shared';
 import { useCallback, useRef, useState } from 'react';
 
 import { buildTaskInfoMap, type TaskInfo } from './useTaskGroups';
@@ -12,7 +12,7 @@ export function useStableTaskInfoMap() {
   const [taskInfoMap, setTaskInfoMap] = useState<Map<string, TaskInfo>>(new Map());
   const prevMapRef = useRef(taskInfoMap);
 
-  const replaceAll = useCallback((tasks: Task[]) => {
+  const replaceAll = useCallback((tasks: TaskSummary[]) => {
     const next = buildTaskInfoMap(tasks);
     const prev = prevMapRef.current;
     if (mapsEqual(prev, next)) return;

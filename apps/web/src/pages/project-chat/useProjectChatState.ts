@@ -1,4 +1,4 @@
-import type { ProviderCatalog, Task } from '@simple-agent-manager/shared';
+import type { ProviderCatalog } from '@simple-agent-manager/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -195,7 +195,7 @@ export function useProjectChatState() {
             const titleMap = new Map<string, string>();
             for (const t of tasksResult.tasks) titleMap.set(t.id, t.title);
             setTaskTitleMap(titleMap);
-            replaceTaskInfoMap(tasksResult.tasks as Task[]);
+            replaceTaskInfoMap(tasksResult.tasks);
           })
           .catch(() => {
             /* task titles are cosmetic */
