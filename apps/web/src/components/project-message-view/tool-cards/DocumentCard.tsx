@@ -90,7 +90,7 @@ export const DocumentCard: FC<DocumentCardProps> = ({ item, projectId }) => {
     mimeType: mimeType ?? '',
     sizeBytes,
     source:
-      state === 'ready' && previewUrl ? { from: 'library', url: previewUrl, version } : undefined,
+      state === 'ready' && previewUrl ? { from: 'stored', url: previewUrl, version } : undefined,
   };
   const visual = isVisualStill(stillKindOf(file)) && !stillFailed;
   const withinInlineCap = sizeBytes === undefined || sizeBytes <= FILE_PREVIEW_INLINE_MAX_BYTES;

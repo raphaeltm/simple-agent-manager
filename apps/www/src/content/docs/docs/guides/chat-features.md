@@ -38,6 +38,25 @@ The agent receives the files only when you send the message, together with each 
 its workspace. You can attach files to a sleeping chat without waking it; sending the message wakes
 it, and the files are delivered once it's up.
 
+After you send, the files stay under your message as thumbnails and cards, pictures first
+(`SentAttachments`, `apps/web/src/components/sent-attachments/SentAttachments.tsx`). A sent card
+shows less than the one above the message input: no line count or paste preview, no audio length,
+and a picture or PDF over 3 MB is a card with a file-type icon. Tap one to open it again: a picture
+(PNG, JPEG, GIF, WebP or AVIF), a video, an audio recording or a PDF opens in a viewer, up to the
+inline preview limit (50 MB by default). Any other type, including SVG, HEIC, BMP and TIFF
+pictures, is offered as a **Download** (`sentViewerKind`,
+`apps/web/src/components/sent-attachments/sent-file.ts`).
+
+SAM keeps a copy of each file with the chat for this (`keepChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`), so it works after the upload itself has expired, and
+for anyone who can read the chat. Keeping a copy and delivering the file to the agent are separate
+steps: a copy that could not be made does not stop the message, and a missing copy says nothing
+about whether the agent received the file. A file sent before SAM kept copies, or one whose copy
+could not be made (it is tried twice), opens as **No longer available** with no download. A first
+message sent before SAM kept copies lists no files. Deleting the project deletes its copies; that
+cleanup runs once (see
+[R2 object lifecycle retention](/docs/reference/configuration/#r2-object-lifecycle-retention)).
+
 Limits: up to 20 files and 200 MB per message, and 50 MB per file. Any file name is accepted: SAM
 renames the file to safe characters before it uploads, so the agent sees the new name. Accents are
 dropped, and each run of spaces or symbols becomes one `_`, so `CleanShot 2026-11-04 at
