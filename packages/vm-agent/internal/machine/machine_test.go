@@ -291,6 +291,25 @@ func TestOwnerLimitAndFailureReport(t *testing.T) {
 	if w := r.create(t, "WS3"); w.Code != http.StatusConflict {
 		t.Fatalf("a third workspace on a machine for two: %d", w.Code)
 	}
+	// SAM gives a sleeping workspace's place away long before it deletes the workspace.
+	act := func(workspace, action string) {
+		t.Helper()
+		eventually(t, workspace+" answers "+action, func() bool {
+			return call(r.http, "POST", "/workspaces/"+workspace+"/"+action, "", nil, nil).Code == http.StatusOK
+		})
+	}
+	act("WS1", "git/status") // any other call leaves it counted
+	if w := r.create(t, "WS3"); w.Code != http.StatusConflict {
+		t.Fatalf("a third workspace beside two running ones: %d", w.Code)
+	}
+	act("WS1", "stop")
+	if w := r.create(t, "WS3"); w.Code != http.StatusAccepted {
+		t.Fatalf("a new workspace beside a sleeping one: %d %s", w.Code, w.Body)
+	}
+	act("WS1", "restart")
+	if w := r.create(t, "WS4"); w.Code != http.StatusConflict {
+		t.Fatalf("a woken workspace does not count: %d", w.Code)
+	}
 
 	broken := newRig(t, &stubLauncher{fail: fmt.Errorf("no space left")})
 	broken.create(t, "WS9")

@@ -37,6 +37,9 @@ type Slot struct {
 	CreatedAt   time.Time `json:"createdAt"`
 	// Deleting is set before anything is removed, so a crash cannot bring a deleted slot back.
 	Deleting bool `json:"deleting,omitempty"`
+	// Stopped means SAM put the workspace to sleep. Its files stay until SAM deletes it, but it no
+	// longer counts as running: SAM has given its place to other work.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 func (s *Slot) port() int       { return firstSlotPort + 2*s.Index }
@@ -113,12 +116,15 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 		found := *existing
 		return &found, false, nil
 	}
-	if len(m.slots) >= m.id.Slots.Max {
-		return nil, false, errMachineFull
-	}
-	used := map[int]bool{}
+	used, running := map[int]bool{}, 0
 	for _, slot := range m.slots {
 		used[slot.Index] = true
+		if !slot.Stopped {
+			running++
+		}
+	}
+	if running >= m.id.Slots.Max {
+		return nil, false, errMachineFull
 	}
 	index := 0
 	for used[index] {
@@ -136,6 +142,18 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 	stored := *slot
 	m.slots[slot.WorkspaceID] = &stored
 	return slot, true, nil
+}
+
+// setStopped records that SAM stopped or restarted the workspace.
+func (m *slotManager) setStopped(workspaceID string, stopped bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slot := m.slots[workspaceID]
+	if slot == nil || slot.Stopped == stopped {
+		return nil
+	}
+	slot.Stopped = stopped
+	return writeJSONFile(m.layout.SlotFile(workspaceID), slot)
 }
 
 // environment is everything a slot's agent is told. The node token is not in it: CALLBACK_TOKEN is

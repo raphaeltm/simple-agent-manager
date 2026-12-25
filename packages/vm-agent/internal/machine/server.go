@@ -100,6 +100,22 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 			}
 		},
 		FlushInterval: -1,
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode/100 != 2 || r.Method != http.MethodPost {
+				return nil
+			}
+			var err error
+			switch r.PathValue("path") {
+			case "stop":
+				err = s.slots.setStopped(workspaceID, true)
+			case "restart", "rebuild":
+				err = s.slots.setStopped(workspaceID, false)
+			}
+			if err != nil {
+				slog.Error("machine: workspace state not saved", "workspaceId", workspaceID, "error", err)
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Warn("machine: workspace agent did not answer", "workspaceId", workspaceID, "error", err)
 			reply(w, http.StatusBadGateway, map[string]string{"error": "workspace agent unavailable"})
@@ -119,6 +135,7 @@ func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	slot, created, err := s.slots.allocate(req)
 	if err != nil {
+		slog.Warn("machine: workspace refused", "workspaceId", req.WorkspaceID, "error", err)
 		reply(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
