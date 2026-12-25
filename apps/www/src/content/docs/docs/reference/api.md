@@ -648,7 +648,13 @@ more. It is `null` for someone who can see the item but cannot read its chat. Th
 cursor) also returns `files`: the item's Library files from the ask and the responses, newest
 first, one row per file, each with `link`, `addedAt` and `source`, at most `inbox.itemFilesMax`.
 `?context=true` adds the chat messages around the ask (`getInboxItem`,
-`packages/operations/src/inbox-item-core.ts`).
+`packages/operations/src/inbox-item-core.ts`): `context.before` and `context.since.messages`, each
+`{ id, role, content, createdAt, truncated, origin, toolMetadata }`. `origin` is `system` for a
+prompt SAM injected. `toolMetadata` is what the chat stored beside one of your own messages (the
+files sent with it, a SAM notice), so the app can draw the message as the chat does
+(`readAskContext`, `apps/api/src/services/inbox/ask-context.ts`); it is `null` when there is none
+or it is larger than the per-message text limit, and agent replies never carry it. Only this route
+returns it: the agent and Connector read of an item (`samInboxItemGet`) leaves it out.
 
 A human task (`ask:<id>` of kind `task`) adds its own routes beside these
 (`apps/api/src/routes/inbox-tasks.ts`, operations in `packages/operations/src/inbox-task-core.ts`).

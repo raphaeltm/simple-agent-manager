@@ -123,7 +123,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
               before: [],
               since: { messages: [], activityCount: 0, truncated: false },
             })
-          : readAskContext(env, { projectId, sessionId, askedAt }),
+          : readAskContext(env, { projectId, sessionId, askedAt, rowMetadata: true }),
         inboxRef
           ? readInboxConversation(env, {
               projectId,

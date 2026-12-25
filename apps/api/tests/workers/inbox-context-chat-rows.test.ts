@@ -8,7 +8,11 @@
  * read that has it (control).
  */
 import { samInboxAskCreate, samInboxItemGet } from '@simple-agent-manager/operations';
-import type { InboxItemResponse } from '@simple-agent-manager/shared';
+import {
+  buildSamNotice,
+  type InboxItemResponse,
+  SAM_NOTICE_METADATA_KEY,
+} from '@simple-agent-manager/shared';
 import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
 import * as v from 'valibot';
@@ -80,6 +84,22 @@ async function chatWithAnAsk() {
   );
   expect(sent.status, await sent.clone().text()).toBe(202);
 
+  // A message SAM delivered to the agent, through the one path that may store a notice: a user
+  // row told apart from the reader's own only by its metadata.
+  await f.stub.acceptPromptDelivery({
+    deliveryId: `context-notice-${f.id}`,
+    targetSessionId: f.chatSessionId,
+    displayContent: 'Human response to ask 01TESTASK: The second one',
+    senderType: 'system',
+    sourceKind: 'inbox_reply',
+    notice: buildSamNotice({
+      type: 'inbox.answer',
+      headline: NOTICE_HEADLINE,
+      severity: 'info',
+      refs: [],
+    }),
+  });
+
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
   await f.stub.persistMessageBatch(f.chatSessionId, [
     {
@@ -139,6 +159,8 @@ async function chatWithAnAsk() {
   return { f, cookie, uploadId, ref: created.ref };
 }
 
+const NOTICE_HEADLINE = 'Your earlier question was answered: The second one';
+
 describe("an inbox item's Context holds the chat's own rows", () => {
   it('gives the app each message with what the chat renderer reads, and a model none of it', async () => {
     const { f, cookie, uploadId, ref } = await chatWithAnAsk();
@@ -156,10 +178,11 @@ describe("an inbox item's Context holds the chat's own rows", () => {
     // message although it was stored as three rows.
     expect(before.map((message) => [message.role, message.origin ?? null])).toEqual([
       ['user', null],
+      ['user', null],
       ['user', 'system'],
       ['assistant', null],
     ]);
-    const [person, injected, reply] = before;
+    const [person, notice, injected, reply] = before;
     expect(person?.content).toContain('Which of these do you prefer?');
     // The files sent with the message, as the chat's own message read returns them.
     expect(person?.toolMetadata).toMatchObject({
@@ -170,6 +193,13 @@ describe("an inbox item's Context holds the chat's own rows", () => {
     expect(injected).toMatchObject({ origin: 'system', toolMetadata: null });
     expect(reply?.content).toBe('The **second** one:\n\n- keeps the legend\n- drops the grid');
     expect(reply).not.toHaveProperty('toolMetadata');
+    // What marks a row as SAM's own words to the agent, so the app does not draw it as the reader's.
+    expect(notice?.toolMetadata).toMatchObject({
+      kind: 'durable_prompt_delivery',
+      [SAM_NOTICE_METADATA_KEY]: expect.objectContaining({
+        headline: NOTICE_HEADLINE,
+      }),
+    });
     // Tool output never rides along: a tool run is a count on the other side of the ask.
     expect(JSON.stringify(body.context)).not.toContain('total 4');
 
@@ -179,7 +209,13 @@ describe("an inbox item's Context holds the chat's own rows", () => {
       v.parse(samInboxItemGet.input, { projectId: f.projectId, ref, context: true })
     );
     const modelMessages = forModel.context?.before ?? [];
-    expect(modelMessages.map((message) => message.role)).toEqual(['user', 'user', 'assistant']);
+    expect(modelMessages.map((message) => message.role)).toEqual([
+      'user',
+      'user',
+      'user',
+      'assistant',
+    ]);
+    expect(JSON.stringify(forModel.context)).not.toContain(NOTICE_HEADLINE);
     for (const message of modelMessages) expect(message).not.toHaveProperty('toolMetadata');
     // The text still names the file (the agent's own copy of the message); the row's record of
     // what was sent does not come along.

@@ -71,23 +71,23 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 ## Implementation checklist
 
 ### ProjectData and API
-- [ ] `includeUserMetadata` on the logical transcript request; `toolMetadata` on user messages only, size-bounded, null on a malformed row
-- [ ] Every other caller of `getLogicalTranscriptPage` passes false (or omits it) and a test shows no metadata leaves through the Connector read
-- [ ] `readAskContext` returns `origin` and `toolMetadata`
-- [ ] `InboxContextMessage` gains the optional fields; contract documented where the item read is documented
-- [ ] The agent-facing item read does not return row metadata
-- [ ] Workers test against a real ProjectData object: a chat with a person's message with files, a SAM notice row, an injected prompt, a chunked agent reply and tool rows; the item read returns each with what the renderer needs
+- [x] `userMetadataMaxChars` on the logical transcript request (absent or 0 = none); `toolMetadata` on user messages only, size-bounded, null on a malformed row
+- [x] Every other caller of `getLogicalTranscriptPage` omits it (only `readAskContext` with `rowMetadata` sets it; the chat question route does not, `chat-attention-reader.test.ts`), and a test shows no metadata leaves through the agent and Connector item read
+- [x] `readAskContext` returns `origin`, and `toolMetadata` when asked (`rowMetadata`)
+- [x] `InboxContextMessage` gains the optional fields; contract documented where the item read is documented
+- [x] The agent-facing item read does not return row metadata
+- [x] Workers test against a real ProjectData object: a chat with a person's message with files, a SAM notice row, an injected prompt, a chunked agent reply and tool rows; the item read returns each with what the renderer needs
 
 ### Web
-- [ ] Mapper from context messages to the chat converter's input, with unit tests
-- [ ] Open Context drawn with `AcpConversationItemView`; loaded on demand
-- [ ] Tool runs as one count line; "Since it asked" kept; a cut message marked, with a link to the chat
-- [ ] Rendered tests: markdown, a SAM notice is not shown as the person's bubble, an injected prompt is collapsed, sent files are cards, a cut message, nothing since, many messages
-- [ ] Playwright audit at 375x667 and 1280x800: normal, long text, a wide table and code, many messages, empty, a cut message; no sideways overflow inside the item (rule 56)
+- [x] Mapper from context messages to the chat converter's input, with unit tests
+- [x] Open Context drawn with `AcpConversationItemView`; loaded on demand
+- [x] Tool runs as one count line; "Since it asked" kept; a cut message marked, with a link to the chat
+- [x] Rendered tests: markdown, a SAM notice is not shown as the person's bubble, an injected prompt is collapsed, sent files are cards, a cut message, nothing since, many messages
+- [x] Playwright audit at 375x667 and 1280x800: normal, long text, a wide table and code, many messages, empty, a cut message; no sideways overflow inside the item (rule 56)
 - [ ] The prototype route `/prototype/inbox-v2` and `apps/web/src/pages/inbox-v2-prototype` are not in the diff
 
 ### Docs
-- [ ] Public docs that describe the inbox item's Context updated in the same commit
+- [x] Public docs that describe the inbox item's Context updated in the same commit
 - [ ] Idea `01M7N16AF5HDPH1ZND4D4RJ00J` updated once merged
 
 ## Acceptance criteria
