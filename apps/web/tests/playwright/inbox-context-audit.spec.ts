@@ -27,6 +27,8 @@ const NOW = Date.now();
 const MIN = 60_000;
 
 const LONG_LINK = `https://example.com/reports/${'quarterly-billing-export-'.repeat(8)}final`;
+const REMOTE_PICTURE = 'https://images.example.com/rates-by-region.png';
+
 const RICH_REPLY = [
   'Checkout, webhooks and the plans table are **merged on staging**. What I compared:',
   '',
@@ -43,6 +45,9 @@ const RICH_REPLY = [
   '```',
   '',
   `The export is at ${LONG_LINK}`,
+  '',
+  // A picture on another site: it stays a link and is never requested.
+  `![Rates by region](${REMOTE_PICTURE})`,
 ].join('\n');
 
 const csv = { uploadId: 'U-CSV', filename: 'vat-rates.csv', size: 561, contentType: 'text/csv' };
@@ -245,6 +250,12 @@ for (const viewport of [
     test('messages around the ask are drawn as the chat draws them', async ({ page }) => {
       // Six screenshots of a long page: slower than the 15 s default on a CI runner.
       test.setTimeout(45_000);
+      const toOtherSites: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).hostname.endsWith('example.com')) {
+          toOtherSites.push(request.url());
+        }
+      });
       const body = await openContext(page, RICH);
 
       // The person's message is their bubble, with its file as a card and no path list.
@@ -283,6 +294,13 @@ for (const viewport of [
       await expect(body.getByTestId('inbox-context-more')).toContainText(
         'More happened since it asked.'
       );
+      // A picture on another site is a link; opening Context asked that site for nothing.
+      await expect(body.getByRole('link', { name: 'Rates by region' })).toHaveAttribute(
+        'href',
+        REMOTE_PICTURE
+      );
+      await expect(body.locator(`img[src="${REMOTE_PICTURE}"]`)).toHaveCount(0);
+      expect(toOtherSites).toEqual([]);
       // Reading back only: a message's own actions stay in the chat.
       await expect(body.getByRole('button', { name: 'Copy message' })).toHaveCount(0);
       await expect(body.getByRole('button', { name: 'Message info' })).toHaveCount(0);

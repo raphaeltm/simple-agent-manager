@@ -117,8 +117,18 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
   `AcpConversationItemView`); copying and read-aloud stay in the chat.
 - Open on a phone, the panel takes the width under the agent's avatar; folded, it stays in the
   item's text column.
-- A long message cut inside the generated file list shows none of the list and is not marked as
-  cut: the person's own words are all there (`withoutCutOffAttachedFilesList`).
+- A long message cut inside the generated file list shows none of the list. It is not marked as
+  cut once a whole path of a file sent with the message can be read: the person's own words are
+  all there (`withoutCutOffAttachedFilesList`).
+- From CodeRabbit's review of `0c9c7ba6c` (three minor findings, all taken):
+  - The cut list is checked against the files sent with the message. A pasted list naming other
+    files stays as the person's text; where no path can be read yet, what is left of the list goes
+    but the message still says it was cut.
+  - A user-role message that arrives with no statement of what was stored beside it (an API older
+    than the app, after an API-only rollback) is not drawn, the same line as a left-out record.
+  - A picture a message names by address is a link in Context and is never requested
+    (`images="link"` on `MessageBubble` and `AcpConversationItemView`), so reading an inbox item
+    still contacts no other site. The chat itself is unchanged.
 - Not changed: no cap on a page's total metadata (bounded by the message limit times the
   per-message bound); a stored value that is not an object is treated as no metadata, as in the
   chat; file links inside an agent's reply are not clickable in Context, as in a chat whose

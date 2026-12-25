@@ -173,7 +173,8 @@ messages as your bubbles with the files you sent as cards, and what SAM wrote to
 notice or folded under **Show system context** (`InboxContextMessages`,
 `apps/web/src/components/inbox/InboxContextMessages.tsx`). A message too long to show whole is
 cut, with a link to read it in the chat; copying a message or having it read aloud is done in
-the chat. **Hide context** at the end folds it again. The
+the chat. A picture a message names by address stays a link there, so opening Context asks no
+other site for anything (`images="link"`). **Hide context** at the end folds it again. The
 answer controls sit inside that message. Your replies, the agent's responses and a note for each
 edit the agent made to the item follow in time order, and once the agent responds or edits the
 item the controls move to that latest entry, so there is only one set. **Show more of the

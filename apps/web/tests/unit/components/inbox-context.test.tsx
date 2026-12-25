@@ -39,7 +39,9 @@ const { withoutCutOffAttachedFilesList } =
 let at = 1_759_000_000_000;
 function message(over: Partial<InboxContextMessage> & { id: string }): InboxContextMessage {
   at += 1_000;
-  return { role: 'assistant', content: over.id, createdAt: at, truncated: false, ...over };
+  const base = { role: 'assistant', content: over.id, createdAt: at, truncated: false };
+  // The app's read states what was stored beside every user-role message, null when nothing.
+  return over.role === 'user' ? { ...base, toolMetadata: null, ...over } : { ...base, ...over };
 }
 
 function contextOf(
@@ -236,6 +238,65 @@ describe("an inbox item's Context, opened", () => {
     ]);
   });
 
+  it('never draws a message as the reader’s own when the API did not say what was stored beside it', async () => {
+    // An API older than this app answers without `origin`, `toolMetadata` or the left-out mark.
+    const legacy = (id: string, role: string, content: string): InboxContextMessage => ({
+      id,
+      role,
+      content,
+      createdAt: Date.now(),
+      truncated: false,
+    });
+    const body = await openContext(
+      contextOf([
+        legacy('n1', 'user', 'Human response to ask 01ASK: Yes'),
+        // Control: an agent's reply needs no record to be told whose it is.
+        legacy('a1', 'assistant', 'Agent reply'),
+        // Control: the same words with the record stated are the person's bubble.
+        message({ id: 'u1', role: 'user', content: 'Typed by me', toolMetadata: null }),
+      ])
+    );
+
+    expect(turns().map((turn) => turn.getAttribute('data-kind'))).toEqual([
+      'not-shown',
+      'agent_message',
+      'user_message',
+    ]);
+    expect(body.queryByText(/Human response to ask/)).not.toBeInTheDocument();
+    expect(body.getByText('Agent reply')).toBeVisible();
+    const bubbles = [...document.querySelectorAll<HTMLElement>('.glass-msg-user')];
+    expect(bubbles.map((bubble) => bubble.textContent)).toEqual([
+      expect.stringContaining('Typed by me'),
+    ]);
+  });
+
+  it('leaves a picture named by address a link, and never requests it', async () => {
+    const body = await openContext(
+      contextOf([
+        message({
+          id: 'a1',
+          content: 'The chart: ![Rates by region](https://images.example.com/rates.png)',
+        }),
+        message({
+          id: 'u1',
+          role: 'user',
+          content: 'Mine: ![](https://images.example.com/mine.png)',
+        }),
+      ])
+    );
+
+    expect(document.querySelector('[data-testid="inbox-context-messages"] img')).toBeNull();
+    expect(body.getByRole('link', { name: 'Rates by region' })).toHaveAttribute(
+      'href',
+      'https://images.example.com/rates.png'
+    );
+    // No caption: the address stands in for it.
+    expect(body.getByRole('link', { name: 'https://images.example.com/mine.png' })).toHaveAttribute(
+      'href',
+      'https://images.example.com/mine.png'
+    );
+  });
+
   it('shows the files sent with a message as cards, not the list of workspace paths', async () => {
     const text = `Compare these${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-PIC/chart.png\` (40000 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`;
 
@@ -366,14 +427,50 @@ describe("an inbox item's Context, opened", () => {
     expect(document.body.textContent).not.toContain('Attached Files');
     const bubbles = [...document.querySelectorAll<HTMLElement>('.glass-msg-user')];
     expect(bubbles.map((bubble) => bubble.textContent?.trim())).toEqual([
-      ...cuts.map(() => 'Compare these'),
+      // No path can be read yet in the first three, so whose list it is cannot be told: what
+      // is left of it goes, and the message still says it was cut.
+      'Compare these…',
+      'Compare these…',
+      'Compare these…',
+      // From the first whole path on, the list names this message's own files: nothing of the
+      // person's is missing.
+      'Compare these',
+      'Compare these',
+      'Compare these',
+      'Compare these',
       'My own long text…',
     ]);
     expect(body.getAllByRole('list', { name: 'Files sent with this message' })).toHaveLength(8);
-    // The person's words are all there in the others, so only the last says it was cut.
-    const notes = body.getAllByTestId('inbox-context-cut');
-    expect(notes).toHaveLength(1);
-    expect(turns()[7]).toContainElement(notes[0]!);
+    const cutTurns = turns()
+      .map((turn, index) => (within(turn).queryByTestId('inbox-context-cut') ? index : -1))
+      .filter((index) => index >= 0);
+    expect(cutTurns).toEqual([0, 1, 2, 7]);
+  });
+
+  it('keeps a pasted list of other files, and still says the message was cut', async () => {
+    // The person pasted an earlier message's list into a long one and sent a different file;
+    // the server's cut landed inside the paste.
+    const pasted = `Last time you got these:${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-OLD/report.csv\` (10 bytes, text/csv)\n- \`/workspaces/.private/U-OL`;
+    const body = await openContext(
+      contextOf([
+        message({
+          id: 'u1',
+          role: 'user',
+          content: pasted,
+          truncated: true,
+          toolMetadata: {
+            attachments: [
+              { uploadId: 'U-NEW', filename: 'chart.png', size: 40_000, contentType: 'image/png' },
+            ],
+          },
+        }),
+      ])
+    );
+
+    const bubble = document.querySelector<HTMLElement>('.glass-msg-user');
+    expect(bubble?.textContent).toContain('Last time you got these:');
+    expect(bubble?.textContent).toContain('/workspaces/.private/U-OLD/report.csv');
+    expect(body.getByTestId('inbox-context-cut')).toBeVisible();
   });
 
   it('says when only part of a message is shown, and links to the chat', async () => {
@@ -482,6 +579,7 @@ describe("an inbox item's Context, opened", () => {
 describe('withoutCutOffAttachedFilesList', () => {
   const files = [{ uploadId: 'U-PIC', filename: 'chart.png' }];
   const line = '- `/workspaces/.private/U-PIC/chart.png` (40000 bytes, image/png)';
+  const kept = (content: string) => ({ text: content, complete: false });
 
   it.each([
     ['a heading of their own', 'Notes\n\n## Attached Fil'],
@@ -501,15 +599,56 @@ describe('withoutCutOffAttachedFilesList', () => {
       'their own words after a whole generated line',
       `Notes${ATTACHED_FILES_SECTION_START}${line}\nAnd one more thing`,
     ],
+    [
+      'a whole line for a file that was not sent with this message',
+      `Notes${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-OLD/report.csv\` (10 bytes, text/csv)\n- \`/workspaces/.priv`,
+    ],
+    [
+      'part of a line whose path is not a file sent with this message',
+      `Notes${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-OLD/rep`,
+    ],
+    [
+      'a line for the same name under another upload',
+      `Notes${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-OLD/chart.png\` (4`,
+    ],
   ])('keeps %s', (_name, content) => {
-    expect(withoutCutOffAttachedFilesList(content, files)).toBe(content);
+    expect(withoutCutOffAttachedFilesList(content, files)).toEqual(kept(content));
+  });
+
+  it.each([
+    ['the whole path of a file sent', `${line.slice(0, line.indexOf(' ('))}`, true],
+    ['a whole line and the start of the next', `${line}\n- \`/workspaces/.pri`, true],
+    ['a whole line and part of the closing sentence', `${line}\n\nThese are abs`, true],
+    // No whole path yet: it may still turn out to be someone else's list.
+    ['part of the first path', line.slice(0, 30), false],
+    ['nothing after the heading', '', false],
+  ])('takes the list away at %s', (_name, listed, complete) => {
+    const content = `Notes${ATTACHED_FILES_SECTION_START}${listed}`;
+    expect(withoutCutOffAttachedFilesList(content, files)).toEqual({ text: 'Notes', complete });
+  });
+
+  it('takes away a heading the cut landed in, and still reports the cut', () => {
+    expect(withoutCutOffAttachedFilesList('Notes\n\n## Attached Files\n\nThe foll', files)).toEqual(
+      {
+        text: 'Notes',
+        complete: false,
+      }
+    );
+  });
+
+  it('reads the path of a file stored without an upload id', () => {
+    const content = `Notes${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/chart.png\` (4`;
+    expect(withoutCutOffAttachedFilesList(content, [{ filename: 'chart.png' }])).toEqual({
+      text: 'Notes',
+      complete: true,
+    });
   });
 
   it('keeps everything when no file was sent with the message', () => {
     const content = `Notes${ATTACHED_FILES_SECTION_START}${line.slice(0, 30)}`;
-    expect(withoutCutOffAttachedFilesList(content, [])).toBe(content);
+    expect(withoutCutOffAttachedFilesList(content, [])).toEqual(kept(content));
     // Control: the same text with a file sent is the generated list.
-    expect(withoutCutOffAttachedFilesList(content, files)).toBe('Notes');
+    expect(withoutCutOffAttachedFilesList(content, files).text).toBe('Notes');
   });
 });
 

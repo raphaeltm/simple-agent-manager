@@ -686,6 +686,7 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
               content: 'Ship the Stripe billing flow this week. Live mode, EU customers first.',
               createdAt: NOW - 30 * MIN,
               truncated: false,
+              toolMetadata: null,
             },
             {
               id: 'm2',

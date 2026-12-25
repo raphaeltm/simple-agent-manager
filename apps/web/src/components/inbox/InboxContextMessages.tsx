@@ -117,6 +117,7 @@ function Turn({
         projectId={projectId}
         serverTextToSpeech={false}
         messageActions={false}
+        images="link"
       />
       {turn.truncated && (
         <p className={`${NOTE_CLASS} -mt-2 mb-4`} data-testid="inbox-context-cut">

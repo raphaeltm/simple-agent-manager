@@ -73,11 +73,13 @@ function UserMessageBody({
   projectId,
   animated,
   actions,
+  images,
 }: {
   item: UserMessage;
   projectId?: string;
   animated?: boolean;
   actions: boolean;
+  images: 'inline' | 'link';
 }) {
   const sent = projectId ? item.attachments : undefined;
   const text = withoutAttachedFilesList(item.text, sent?.files).trimEnd();
@@ -91,6 +93,7 @@ function UserMessageBody({
           animated={animated}
           timestamp={actions ? item.timestamp : undefined}
           bubbleClassName="glass-msg-user"
+          images={images}
         />
       )}
       {sent && projectId && (
@@ -209,6 +212,12 @@ interface AcpConversationItemViewProps {
    * shows messages to be read back rather than worked with: an inbox item's Context.
    */
   messageActions?: boolean;
+  /**
+   * `link` leaves a picture a message names by address as a link and never requests it, for a
+   * surface that loads nothing from another site just by being read: an inbox item's Context.
+   * Files sent with a message are unaffected: they are read from this installation.
+   */
+  images?: 'inline' | 'link';
 }
 
 const NOTICE_DELIVERY_PROBLEMS: ReadonlySet<UserMessageDelivery['status']> = new Set([
@@ -232,6 +241,7 @@ function AcpConversationItemViewImpl({
   groupLive,
   serverTextToSpeech,
   messageActions = true,
+  images = 'inline',
 }: AcpConversationItemViewProps) {
   // Depend on `startPlayback` (a stable useCallback) rather than the whole
   // GlobalAudio context value — that value is memoized but re-created as
@@ -301,6 +311,7 @@ function AcpConversationItemViewImpl({
             projectId={projectId}
             animated={animateUserMessage}
             actions={messageActions}
+            images={images}
           />
           {item.delivery && <UserMessageDeliveryChip delivery={item.delivery} />}
         </>
@@ -321,6 +332,7 @@ function AcpConversationItemViewImpl({
           onFileClick={onFileClick}
           layout="flush"
           bubbleClassName="glass-msg-agent"
+          images={images}
         />
       );
     case 'thinking':
