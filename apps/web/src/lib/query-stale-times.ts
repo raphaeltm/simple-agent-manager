@@ -99,3 +99,14 @@ export const PLATFORM_CAPABILITIES_STALE_TIME_MS = resolveDurationMs(
   import.meta.env.VITE_PLATFORM_CAPABILITIES_STALE_TIME_MS,
   DEFAULT_PLATFORM_CAPABILITIES_STALE_TIME_MS
 );
+
+/**
+ * Whether a file a person sent is still kept (`HEAD` on the chat attachment route). A kept file
+ * stays kept for the life of its project, so paging back and forth in the viewer reuses the
+ * answer instead of asking again for each file.
+ */
+const DEFAULT_SENT_ATTACHMENT_CHECK_STALE_TIME_MS = 60_000;
+export const SENT_ATTACHMENT_CHECK_STALE_TIME_MS = resolveDurationMs(
+  import.meta.env.VITE_SENT_ATTACHMENT_CHECK_STALE_TIME_MS,
+  DEFAULT_SENT_ATTACHMENT_CHECK_STALE_TIME_MS
+);

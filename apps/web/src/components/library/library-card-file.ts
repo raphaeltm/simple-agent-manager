@@ -48,7 +48,7 @@ export function libraryCardFile(
     source:
       facts && read
         ? {
-            from: 'library',
+            from: 'stored',
             url: getLibraryFilePreviewUrl(projectId, fileId),
             version: facts.updatedAt,
           }

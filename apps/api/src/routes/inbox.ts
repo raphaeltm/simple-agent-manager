@@ -41,6 +41,7 @@ import { type Context, Hono } from 'hono';
 import type { Env } from '../env';
 import { readBoundedRequestBody, RequestBodyTooLargeError } from '../lib/bounded-request-body';
 import { requireRouteParam } from '../lib/route-helpers';
+import { finishIfClientLeaves } from '../lib/wait-until';
 import {
   assertNotAgentSignInSession,
   getUserId,
@@ -272,14 +273,18 @@ projectInboxRoutes.post(
     assertBrowserJsonWrite(c, 'inbox');
     const body = c.req.valid('json');
     const ctx = webOperationContext(c, getUserId(c));
+    // A reply with files waits for their copies; closing the tab must not drop the reply.
     return c.json(
-      await run(() =>
-        replyToInboxItem(ctx, {
-          content: body.content ?? '',
-          attachments: body.attachments,
-          projectId: requireRouteParam(c, 'projectId'),
-          ref: requireRouteParam(c, 'ref'),
-        })
+      await finishIfClientLeaves(
+        c,
+        run(() =>
+          replyToInboxItem(ctx, {
+            content: body.content ?? '',
+            attachments: body.attachments,
+            projectId: requireRouteParam(c, 'projectId'),
+            ref: requireRouteParam(c, 'ref'),
+          })
+        )
       ),
       202
     );
