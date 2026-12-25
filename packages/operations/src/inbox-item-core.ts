@@ -249,7 +249,8 @@ export async function resolveInboxItem(
 }
 
 function withoutRowMetadata(message: InboxContextMessage): InboxContextMessage {
-  const { toolMetadata: _dropped, ...rest } = message;
+  const rest = { ...message };
+  delete rest.toolMetadata;
   return rest;
 }
 

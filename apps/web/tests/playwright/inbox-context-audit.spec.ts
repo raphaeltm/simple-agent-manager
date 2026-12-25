@@ -18,6 +18,9 @@ import {
   setupInboxMocks,
 } from './inbox-fixtures';
 
+// The service worker would answer a sent file's read itself, past the route mocks.
+test.use({ serviceWorkers: 'block' });
+
 const REF = 'ask:q-vat';
 const NOW = Date.now();
 const MIN = 60_000;
@@ -42,6 +45,37 @@ const RICH_REPLY = [
 ].join('\n');
 
 const csv = { uploadId: 'U-CSV', filename: 'vat-rates.csv', size: 561, contentType: 'text/csv' };
+const chart = {
+  uploadId: 'U-CHART',
+  filename: 'rates-chart.png',
+  size: 412,
+  contentType: 'image/png',
+};
+const CHART_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#14532d"/><rect x="80" y="120" width="90" height="200" fill="#4ade80"/><rect x="230" y="60" width="90" height="260" fill="#86efac"/><rect x="380" y="180" width="90" height="140" fill="#22c55e"/></svg>';
+
+const WITH_PICTURE = {
+  before: [
+    {
+      id: 'p1',
+      role: 'user',
+      content: `Here is the chart I mean.${generatedFileList([chart])}`,
+      createdAt: NOW - 12 * MIN,
+      truncated: false,
+      origin: null,
+      toolMetadata: { attachments: [chart] },
+    },
+    {
+      id: 'p2',
+      role: 'assistant',
+      content: 'Thanks. The middle bar is the one that changes.',
+      createdAt: NOW - 10 * MIN,
+      truncated: false,
+      origin: null,
+    },
+  ],
+  since: { messages: [], activityCount: 0, truncated: false },
+};
 
 function messages(count: number) {
   return Array.from({ length: count }, (_, index) => ({
@@ -139,8 +173,14 @@ function state(context: unknown): InboxMockState {
   };
 }
 
-async function openContext(page: Page, context: unknown) {
+async function openContext(
+  page: Page,
+  context: unknown,
+  // Routes added here win over the fixture's catch-all: the last one registered answers.
+  moreRoutes?: (page: Page) => Promise<void>
+) {
   await setupInboxMocks(page, state(context));
+  await moreRoutes?.(page);
   await page.goto(`/inbox?${new URLSearchParams({ item: REF, project: 'p-billing' }).toString()}`);
   await expect(page.getByTestId('inbox-conversation')).toBeVisible();
   // Folded, the chat's messages are not on the page.
@@ -177,6 +217,8 @@ for (const viewport of [
     });
 
     test('messages around the ask are drawn as the chat draws them', async ({ page }) => {
+      // Five screenshots of a long page: slower than the 15 s default on a CI runner.
+      test.setTimeout(45_000);
       const body = await openContext(page, RICH);
 
       // The person's message is their bubble, with its file as a card and no path list.
@@ -214,6 +256,31 @@ for (const viewport of [
       await screenshot(page, 'inbox-context-table');
       await body.getByTestId('inbox-context-tool-runs').scrollIntoViewIfNeeded();
       await screenshot(page, 'inbox-context-since');
+    });
+
+    test('a picture sent with a message opens from the Context', async ({ page }) => {
+      const body = await openContext(page, WITH_PICTURE, (target) =>
+        target.route('**/api/projects/*/sessions/*/attachments/*', (route) =>
+          route.fulfill({
+            status: 200,
+            // A drawn picture stands in for the PNG's bytes.
+            contentType: 'image/svg+xml',
+            body: route.request().method() === 'HEAD' ? '' : CHART_SVG,
+          })
+        )
+      );
+
+      const tile = body.getByRole('button', { name: /^Open rates-chart\.png/ });
+      await tile.scrollIntoViewIfNeeded();
+      // The tile's picture is decorative (the button carries the name), so it has no img role.
+      await expect(tile.locator('img')).toBeVisible();
+      await screenshot(page, 'inbox-context-picture');
+      await tile.click();
+      const viewer = page.getByTestId('sent-attachment-viewer');
+      await expect(viewer.getByRole('heading', { name: chart.filename })).toBeVisible();
+      await expect(viewer.getByAltText(chart.filename)).toBeVisible();
+      await assertNoOverflow(page);
+      await screenshot(page, 'inbox-context-picture-open');
     });
 
     test('forty messages', async ({ page }) => {
