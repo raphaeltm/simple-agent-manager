@@ -185,8 +185,12 @@ Revised after review (see "Review outcomes" below).
       response; chat document cards; composer with a PDF and a video. Measured: grid tiles side
       by side, the cover and the frame have pixels, the PDF chunk is requested only once a PDF
       card is on screen, nothing is asked of another site, no overflow
-- [ ] Capability: a real agent files an item with a PDF, a video and an embed on staging; the
-      covers, frame, length and embed show, and each opens the Library preview
+- Capability on staging (not a box to tick here): a real agent files an item with a PDF, a video
+  and an embed; the covers, frame, length and embed show, and each opens the Library preview.
+  It is run against the PR head before merge. The record is PR #3261's Staging Verification
+  section and its video, which the required check enforces.
+- [x] Playwright at 375x667: the chat's document card audit reaches each card by scrolling, since
+      the taller cards put the PDF outside what a short screen draws at first (`wheelUpTo`)
 
 ## Task completion validation (2026-12-24, head 0c9e417c5)
 

@@ -1,4 +1,4 @@
-import { expect, type Page, type Route, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
 
 import { assertNoOverflow, screenshot, setupProjectChatMocks } from './audit-helpers';
 import { buildPdf, WEBM_CLIP, WEBM_CLIP_SECONDS } from './fixtures/file-card-media';
@@ -302,24 +302,20 @@ async function setupMocks(page: Page) {
   });
 }
 
+/** Scrolls the chat up a little at a time until a card is drawn, as a reader would. */
+async function wheelUpTo(page: Page, card: Locator) {
+  await expect(async () => {
+    if (!(await card.isVisible())) await page.mouse.wheel(0, -200);
+    await expect(card).toBeVisible({ timeout: 500 });
+  }).toPass();
+}
+
 async function renderAndAudit(page: Page, name: string) {
   await page.goto(`/projects/${PROJECT_ID}/chat/${SESSION_ID}`);
 
   // Every document tool call renders as its own card (upload/display/tombstone). The chat opens
   // at its newest message and draws only the messages near the screen: the end first.
-  await expect(page.getByRole('button', { name: /Open security-review.*\.pdf/ })).toBeVisible();
   await expect(page.getByText(/No longer in the library/)).toBeVisible();
-  // The PDF's first page is drawn as its cover (decoded pixels, not just an element), and the
-  // card says how many pages it has.
-  const pdf = page.getByRole('button', { name: /Open security-review.*\.pdf/ });
-  // A cover is drawn only for a card on screen.
-  await pdf.scrollIntoViewIfNeeded();
-  await expect
-    .poll(() =>
-      pdf.getByTestId('file-pdf-cover').evaluate((el) => (el as HTMLImageElement).naturalWidth)
-    )
-    .toBeGreaterThan(0);
-  await expect(pdf.getByTestId('file-facts')).toHaveText('PDF · 12 pages · 879 KB');
   // The video shows one frame with its length, and is not playing.
   const video = page.getByRole('button', { name: 'Open login-walkthrough.webm' });
   const frame = video.getByTestId('file-video-frame');
@@ -328,20 +324,30 @@ async function renderAndAudit(page: Page, name: string) {
     .toBeGreaterThan(0);
   await expect(video.getByTestId('file-video-length')).toHaveText(`0:0${WEBM_CLIP_SECONDS}`);
   expect(await frame.evaluate((el) => (el as HTMLVideoElement).paused)).toBe(true);
+  // The PDF is the card above. On a short screen (375x667) it is not drawn until the reader
+  // gets near it, so go up to it the way a reader does.
+  const pdf = page.getByRole('button', { name: /Open security-review.*\.pdf/ });
+  await video.hover();
+  await wheelUpTo(page, pdf);
+  // A cover is drawn only for a card on screen: the first page as decoded pixels, not just an
+  // element. The card says how many pages the file has.
+  await pdf.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      pdf.getByTestId('file-pdf-cover').evaluate((el) => (el as HTMLImageElement).naturalWidth)
+    )
+    .toBeGreaterThan(0);
+  await expect(pdf.getByTestId('file-facts')).toHaveText('PDF · 12 pages · 879 KB');
 
   await screenshot(page, name);
   await assertNoOverflow(page);
 
   // Then up to the first cards, the way a reader gets there.
-  const markdown = page.getByRole('button', { name: 'Open how-auth-works.md' });
-  await video.hover();
-  await expect(async () => {
-    await page.mouse.wheel(0, -1200);
-    await expect(markdown).toBeVisible({ timeout: 500 });
-  }).toPass();
-  await expect(page.getByRole('button', { name: 'Open auth-sequence-diagram.png' })).toBeVisible();
+  await pdf.hover();
+  await wheelUpTo(page, page.getByRole('button', { name: 'Open auth-sequence-diagram.png' }));
   // Caption renders with the display card.
   await expect(page.getByText('The auth sequence diagram')).toBeVisible();
+  await wheelUpTo(page, page.getByRole('button', { name: 'Open how-auth-works.md' }));
   // Markdown source preview fetched and clamped inline.
   await expect(page.getByText(/# How authentication works/)).toBeVisible();
   await screenshot(page, `${name}-top`);
