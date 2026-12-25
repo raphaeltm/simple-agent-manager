@@ -75,6 +75,9 @@ func Load() (*Config, error) {
 		ControlPlaneURL: controlPlaneURL,
 		JWKSEndpoint:    getEnv("JWKS_ENDPOINT", ""),
 
+		NodeControlPlaneURL:     getEnv("NODE_CONTROL_PLANE_URL", controlPlaneURL),
+		GitCredentialHelperPath: getEnv("GIT_CREDENTIAL_HELPER_PATH", DefaultGitCredentialHelperPath),
+
 		// JWT settings - derived from control plane URL by default
 		JWTAudience: getEnv("JWT_AUDIENCE", "workspace-terminal"),
 		JWTIssuer:   getEnv("JWT_ISSUER", ""), // Will be derived from ControlPlaneURL if not set

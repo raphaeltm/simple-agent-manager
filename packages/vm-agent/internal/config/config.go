@@ -18,7 +18,15 @@ type Config struct {
 
 	// Control plane settings
 	ControlPlaneURL string
-	JWKSEndpoint    string
+	// NodeControlPlaneURL receives the calls that present the node's own callback token
+	// (ready, heartbeats, errors, workspace token renewal). It is ControlPlaneURL except in a
+	// workspace slot on a registered machine, where it is the machine supervisor's broker:
+	// the slot then never holds the node token (internal/machine/broker.go).
+	NodeControlPlaneURL string
+	JWKSEndpoint        string
+	// GitCredentialHelperPath is where standalone mode installs its git credential helper.
+	// Several slots share one machine, so each has its own.
+	GitCredentialHelperPath string
 
 	// JWT settings
 	JWTAudience string
