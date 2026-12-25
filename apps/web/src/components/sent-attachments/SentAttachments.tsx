@@ -1,0 +1,113 @@
+/**
+ * The files a person sent with a message, under that message in the chat and under their reply
+ * in the inbox. They look as they did above the message box: a picture as a square thumbnail,
+ * anything else as a card with its thumb (a PDF's cover, a video frame or a typed icon), its
+ * name and its facts. A tap opens the file again (`SentAttachmentDialog`).
+ *
+ * The bytes come from the copy kept when the message was sent
+ * (`apps/api/src/services/chat-attachments.ts`), read with the reader's own access.
+ */
+import { useMemo, useState } from 'react';
+
+import { fileFacts, type FileMedia } from '../file-card/file-facts';
+import { fileInfo, stillKindOf } from '../file-card/file-still';
+import { FileThumb } from '../file-card/FileCard';
+import { type SentAttachment, type SentFile, sentFile } from './sent-file';
+import { SentAttachmentDialog } from './SentAttachmentDialog';
+
+const TRIGGER =
+  'relative overflow-hidden rounded-[10px] border border-[var(--sam-hairline)] bg-[var(--sam-form-bg)] p-0 text-left';
+const OPENS =
+  'cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
+
+function SentItem({ file, onOpen }: { file: SentFile; onOpen: (() => void) | null }) {
+  const [media, setMedia] = useState<FileMedia>({});
+  const info = useMemo(() => fileInfo(file.card), [file.card]);
+  const { filename } = file.attachment;
+  const picture = stillKindOf(file.card) === 'image';
+  const facts = fileFacts(info, file.attachment.size, media);
+  const content = picture ? (
+    <FileThumb file={file.card} size="fill" info={info} />
+  ) : (
+    <>
+      <FileThumb file={file.card} size="sm" info={info} onMedia={setMedia} />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-[13px] font-medium text-fg-primary">{filename}</span>
+        <span className="truncate text-[11px] text-fg-muted" data-testid="file-facts">
+          {facts}
+        </span>
+      </span>
+    </>
+  );
+  const box = picture
+    ? 'block h-14 w-14'
+    : 'flex h-14 w-[212px] max-w-full items-center gap-2.5 py-0 pl-2 pr-3';
+  if (!onOpen) {
+    return (
+      <div className={`${TRIGGER} ${box}`} title={filename} data-testid="sent-attachment">
+        {content}
+        {picture && <span className="sr-only">{filename}</span>}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-haspopup="dialog"
+      aria-label={`Open ${filename}, ${facts}`}
+      title={filename}
+      data-testid="sent-attachment"
+      className={`${TRIGGER} ${OPENS} ${box}`}
+    >
+      {content}
+    </button>
+  );
+}
+
+export function SentAttachments({
+  projectId,
+  sessionId,
+  attachments,
+  align = 'end',
+  label = 'Files sent with this message',
+}: {
+  projectId: string;
+  /** The chat the message was sent in: the files are kept under it. */
+  sessionId: string | null;
+  attachments: readonly SentAttachment[];
+  align?: 'start' | 'end';
+  label?: string;
+}) {
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const files = useMemo(
+    () => attachments.map((attachment) => sentFile(projectId, sessionId, attachment)),
+    [projectId, sessionId, attachments]
+  );
+  if (files.length === 0) return null;
+  return (
+    <>
+      <ul
+        aria-label={label}
+        data-testid="sent-attachments"
+        className={`m-0 flex max-w-full min-w-0 list-none flex-wrap gap-2 p-0 ${
+          align === 'end' ? 'justify-end' : 'justify-start'
+        }`}
+      >
+        {files.map((file, index) => (
+          <li key={file.attachment.uploadId} className="max-w-full min-w-0">
+            <SentItem file={file} onOpen={file.url ? () => setOpenIndex(index) : null} />
+          </li>
+        ))}
+      </ul>
+      {openIndex !== null && (
+        <SentAttachmentDialog
+          files={files}
+          index={openIndex}
+          onNavigate={setOpenIndex}
+          onClose={() => setOpenIndex(null)}
+        />
+      )}
+    </>
+  );
+}

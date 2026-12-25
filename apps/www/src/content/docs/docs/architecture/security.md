@@ -452,12 +452,21 @@ Library files, repository files, workspace files, and chat messages can all be w
 
 **Inline previews** (`GET /api/projects/:id/library/:fileId/preview`):
 
-- Only images, PDFs, markdown, and HTML (served as inert `text/plain`) preview inline. Every response is `nosniff`, and no preview CSP allows script.
+- Only images, video, audio, PDFs, markdown, and HTML (served as inert `text/plain`) preview inline. Every response is `nosniff`, and no preview CSP allows script.
 - `frame-ancestors` names the app origin (`https://app.BASE_DOMAIN`, from `appFrameAncestors` in `apps/api/src/lib/app-origin.ts`). Previews come from the API origin, so `'self'` or `X-Frame-Options: SAMEORIGIN` would block the app's own PDF viewer.
 - A request may lower the size ceiling for itself with `maxBytes`, and never raise it: a file card states the most it will take for a picture or cover nobody asked to open, and a larger file is refused before it is read from storage (`apps/api/src/routes/library.ts`).
 - Only a PDF gets the looser policy the browser's viewer needs (`object-src 'self'`, inline styles). It gets it only when its bytes start with the `%PDF-` signature; a file that merely claims to be a PDF is refused.
 - The app frames PDFs without an iframe `sandbox`, because Chromium refuses to render a PDF inside any sandboxed frame. The response headers above keep that frame inert (`apps/web/src/components/library/FilePreviewModal.tsx`).
+- Audio (`audio/mpeg`, `audio/mp4`, `audio/aac`, `audio/ogg`, `audio/wav`, `audio/webm`, `audio/flac` and their common aliases) previews inline under the same headers as video: a browser only decodes these types as sound.
 - A browser's PDF viewer runs a PDF's own scripts in its own engine, which no response header governs. In Chromium, such a script can show an alert, but its actions that open a URL, submit a form, or fetch one made no request in testing.
+
+**Files a person sent in a chat** (`GET /api/projects/:id/sessions/:sessionId/attachments/:uploadId`, `apps/api/src/routes/chat-attachments.ts`):
+
+- An upload is staged under `temp-uploads/{userId}/` and expires after a day. When the message that carries it is accepted, a copy is kept at `chat-attachments/{projectId}/{sessionId}/{uploadId}` (`keepChatAttachments`, `apps/api/src/services/chat-attachments.ts`). It is stored as uploaded, like the staged file: not encrypted by SAM, unlike Library files.
+- The object key is the scope. The server writes it from the project and chat that accepted the message, and the read route builds it from the project and chat it authorized (`task:read` on the project, and the chat exists in it). No identifier in a request can name a file sent in another chat or project; ids that are not plain identifiers are refused before a key is built.
+- Whoever can read the chat can read its sent files, including a teammate's uploads in a shared chat. This matches what they can already see: the message and, in the workspace, the delivered file.
+- Only pictures, video, audio and real PDFs are shown inline, under the inline preview headers above. Markdown and HTML are never rendered from this route; like every other type they are a download, served with `Content-Disposition: attachment`, a neutral content type and `nosniff` (`downloadResponseHeaders`).
+- Kept files have no size quota of their own beyond the upload limits (50 MB per file, 200 MB and 20 files per message) and are deleted with the project (`deleteProjectChatAttachments`).
 
 **Downloads** (`/download`) are always `Content-Disposition: attachment` with `nosniff`. The stored type is sent only when it is exactly one well-formed media type that a browser cannot execute. Anything else is served as `application/octet-stream`, whatever parameters it carries: HTML, XML and `+xml` types, JavaScript, comma-separated lists, and malformed values.
 

@@ -9,6 +9,7 @@ import type {
 } from '@simple-agent-manager/shared';
 
 import type { InboxConversationCursor } from '../../lib/api';
+import { withoutAttachedFilesList } from '../sent-attachments/attached-files-text';
 import { formatAge, isLibraryFileLink, replyDeliveryPhase } from './inbox-model';
 
 /**
@@ -293,14 +294,10 @@ export function updateNoteSummary(update: InboxItemUpdateNote): string {
 
 /**
  * The person's text without the file list the chat appends for the agent
- * (`buildVisibleInitialPrompt`): the inbox shows attachments as chips instead.
+ * (`buildVisibleInitialPrompt`): the inbox shows attachments as cards instead.
  */
-const ATTACHED_FILES_MARKER = '\n\n## Attached Files\n';
 export function replyDisplayText(reply: InboxReplyMessage): string {
-  // The chat appends its section last, so the last marker is the generated one; the person's
-  // own text may contain the same heading.
-  const cut = reply.attachments.length > 0 ? reply.content.lastIndexOf(ATTACHED_FILES_MARKER) : -1;
-  return (cut >= 0 ? reply.content.slice(0, cut) : reply.content).trim();
+  return withoutAttachedFilesList(reply.content, reply.attachments.length > 0).trim();
 }
 
 /** "You" for the viewer, the person's name, else "A teammate". */

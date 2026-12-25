@@ -544,6 +544,12 @@ interrupt.
 - `POST /api/projects/:id/sessions/:sessionId/prompt` accepts `"deliveryIntent": "steer"`. It
   returns `409` when durable delivery is off and `400` with attachments, which travel only with a
   queued prompt. The response echoes `deliveryIntent`.
+- `GET /api/projects/:id/sessions/:sessionId/attachments/:uploadId` returns a file a person sent
+  in that chat (`apps/api/src/routes/chat-attachments.ts`). It needs `task:read`. A picture, a
+  video, audio or a real PDF is served inline under the file serving policy, with byte ranges;
+  any other type returns `400` unless `?download=1` asks for it as a download. `?maxBytes=N`
+  lowers the inline size ceiling for that request. An upload id that was not sent in that chat,
+  a chat of another project, or a file whose copy is gone returns `404`.
 - The MCP tool `send_durable_message` takes `deliveryIntent` (`queue` or `steer`); `steer` is
   accepted only with the `notify` and `deliver` classes. The message travels over the pair channel
   either way (see [Agent messages over shared channels](#agent-messages-over-shared-channels)), and

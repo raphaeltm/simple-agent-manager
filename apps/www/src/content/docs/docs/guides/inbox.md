@@ -350,6 +350,11 @@ Text replies join a running turn through live steering when supported, including
 is recreated. An idle or unsupported agent gets the next prompt instead. Attachments and replies
 that exceed the live steering size limit use that next-prompt path.
 
+Your reply shows on the item as you wrote it, with Markdown rendered (bold, lists, links) and the
+line breaks you typed. Files you sent with it show under it as thumbnails and cards, and open
+again in a viewer, as they do [in the chat](/docs/guides/chat-features/#attach-files-to-a-message).
+**Files in this item** and the paperclip count stay the agent's files only.
+
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in
 Archived with who replied. A team item leaves everyone’s inbox. This does not close the ask,
 decline a secret request, or approve an Operations action. Replying to a pending permission does

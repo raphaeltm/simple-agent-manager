@@ -125,7 +125,7 @@ export function FileStillTile({
   const [ref, inView] = useInView<HTMLSpanElement>();
   const [duration, setDuration] = useState<number | undefined>(undefined);
   const visual = isVisualStill(kind);
-  const read = useStillRead(inView && visual, file.source?.from === 'library', onFailed);
+  const read = useStillRead(inView && visual, file.source?.from === 'stored', onFailed);
   if (!visual) return null;
   const grid = shape === 'grid';
   // A picture alone takes its own shape once it has loaded. A video's shape is not known until
@@ -221,7 +221,7 @@ export function FileThumb({
   // What would not draw, by the URL it was read from: a replaced file is tried afresh.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const failed = url !== null && failedUrl === url;
-  const turn = useStillRead(active && isVisualStill(kind), file.source?.from === 'library', () =>
+  const turn = useStillRead(active && isVisualStill(kind), file.source?.from === 'stored', () =>
     setFailedUrl(url)
   );
 

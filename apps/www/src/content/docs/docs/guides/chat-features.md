@@ -38,6 +38,14 @@ The agent receives the files only when you send the message, together with each 
 its workspace. You can attach files to a sleeping chat without waking it; sending the message wakes
 it, and the files are delivered once it's up.
 
+After you send, the files stay under your message as the same thumbnails and cards. Tap one to
+open it again: a picture, a video, an audio recording or a PDF opens in a viewer, and any other
+type is offered as a **Download**. SAM keeps a copy of each file with the chat for this
+(`keepChatAttachments`, `apps/api/src/services/chat-attachments.ts`), so it works after the
+upload itself has expired, and for anyone who can read the chat. The copies are deleted with the
+project. A file sent before SAM kept copies, or one whose copy could not be made, opens as **No
+longer available**; the agent still received it.
+
 Limits: up to 20 files and 200 MB per message, and 50 MB per file. Any file name is accepted: SAM
 renames the file to safe characters before it uploads, so the agent sees the new name. Accents are
 dropped, and each run of spaces or symbols becomes one `_`, so `CleanShot 2026-11-04 at

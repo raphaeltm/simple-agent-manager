@@ -63,7 +63,7 @@ Slices 1 to 3 are PRs #3256, #3259 and #3261.
 - **First messages** carry `attachments` on their row, and get the same copy.
 - **Project deletion** removes `chat-attachments/{projectId}/`.
 - **Audio**: audio types join the preview allow-list (API and web), the Library preview gets a
-  player, `mime.ts` learns the extensions, and a card shows an audio file's length.
+  player, and `mime.ts` learns the extensions.
 - **Web**: one `SentAttachments` block (tiles for pictures and video, cards for the rest, from
   slice 3's parts) used by the inbox reply and the chat's user message; a viewer for a sent
   attachment; replies rendered as markdown.
@@ -105,12 +105,13 @@ and the result item, with the follow-up options (a retention rule on the prefix)
       project deletion, item files with replies
 
 ### Web
-- [ ] `lib/api`: attachment URL builders with id validation
-- [ ] `file-card`: a stored source that is not a Library file; audio length for stored files
-- [ ] `SentAttachments` and its viewer (image, video, audio, PDF, download)
-- [ ] Inbox reply: markdown text, attachments as cards
-- [ ] Chat user message: attachments as cards, generated path list hidden
-- [ ] Library preview: audio player
+- [x] `lib/api/chat-attachments.ts`: attachment URL builders (ids are URL-encoded; the API refuses unsafe ones)
+- [x] `file-card`: a stored source that is not a Library file. A stored recording's length is
+      not read for a card (a Library read costs the API the whole file); it plays in the viewer
+- [x] `SentAttachments` and its viewer (image, video, audio, PDF, download)
+- [x] Inbox reply: markdown text, attachments as cards
+- [x] Chat user message: attachments as cards, generated path list hidden
+- [x] Library preview: audio player
 - [ ] Unit tests and Playwright audits at 375x667 and 1280x800
 
 ### Docs

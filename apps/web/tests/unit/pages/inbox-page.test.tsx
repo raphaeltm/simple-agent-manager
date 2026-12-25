@@ -1411,7 +1411,8 @@ describe('InboxPage — the item as a conversation', () => {
     installFetch(server);
     renderInbox();
     await screen.findByText('See the graph.');
-    expect(screen.getByText('retry-graph.png')).toBeTruthy();
+    // The picture is a thumbnail named by its file.
+    expect(screen.getByTestId('sent-attachment').getAttribute('title')).toBe('retry-graph.png');
     expect(screen.queryByText(/Attached Files/)).toBeNull();
   });
 

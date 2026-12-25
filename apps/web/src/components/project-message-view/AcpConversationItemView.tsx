@@ -1,5 +1,6 @@
 import type {
   ToolCallContentItem,
+  UserMessage,
   UserMessageAttribution,
   UserMessageDelivery,
   UserMessageInboxReply,
@@ -18,6 +19,8 @@ import { Link } from 'react-router';
 import { useGlobalAudio } from '../../contexts/GlobalAudioContext';
 import { getTtsApiUrl } from '../../lib/api';
 import { projectInboxItemPath } from '../../lib/project-routes';
+import { withoutAttachedFilesList } from '../sent-attachments/attached-files-text';
+import { SentAttachments } from '../sent-attachments/SentAttachments';
 import { noticeOf, systemRowNotice } from './sam-notice/notice-items';
 import { NoticeRow } from './sam-notice/NoticeRow';
 import type { DisplayItem } from './tool-call-groups';
@@ -58,6 +61,46 @@ function UserMessageAttributionLine({ attribution }: { attribution: UserMessageA
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * A person's message: their text, then the files they sent with it as cards. The list of
+ * workspace paths the agent's copy ends in is not shown when the cards are.
+ */
+function UserMessageBody({
+  item,
+  projectId,
+  animated,
+}: {
+  item: UserMessage;
+  projectId?: string;
+  animated?: boolean;
+}) {
+  const sent = projectId ? item.attachments : undefined;
+  const text = withoutAttachedFilesList(item.text, Boolean(sent)).trimEnd();
+  return (
+    <>
+      {/* The timestamp is what turns on the bubble's Info + Copy actions. */}
+      {text && (
+        <AcpMessageBubble
+          text={text}
+          role="user"
+          animated={animated}
+          timestamp={item.timestamp}
+          bubbleClassName="glass-msg-user"
+        />
+      )}
+      {sent && projectId && (
+        <div className="mb-4 flex min-w-0 justify-end">
+          <SentAttachments
+            projectId={projectId}
+            sessionId={sent.sessionId}
+            attachments={sent.files}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -240,18 +283,11 @@ function AcpConversationItemViewImpl({
       if (item.origin === 'system') {
         return <CollapsedInjectedMessage text={item.text} />;
       }
-      // The timestamp is what turns on the bubble's Info + Copy actions.
       return (
         <>
           {item.inboxReply && <InboxReplyChip inboxReply={item.inboxReply} projectId={projectId} />}
           {item.attribution && <UserMessageAttributionLine attribution={item.attribution} />}
-          <AcpMessageBubble
-            text={item.text}
-            role="user"
-            animated={animateUserMessage}
-            timestamp={item.timestamp}
-            bubbleClassName="glass-msg-user"
-          />
+          <UserMessageBody item={item} projectId={projectId} animated={animateUserMessage} />
           {item.delivery && <UserMessageDeliveryChip delivery={item.delivery} />}
         </>
       );
