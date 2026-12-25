@@ -568,8 +568,31 @@ func TestIntegration_EnsureGitCredentialHelper(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = RemoveCredentialHelperFromHost(cfg.WorkspaceID) })
 
+	// A reused checkout survives volume population and may already own "sam".
+	cfg.ContainerUser = nodeImage.defaultUser
+	cfg.ContainerWorkDir = "/tmp/reused-checkout"
+	cfg.InternalGitURL = "https://git.example.test/git/project.git"
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := []string{"exec", containerID, "git"}
+		out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", cfg.ContainerWorkDir)
+	const existing = "https://example.test/other.git"
+	git("-C", cfg.ContainerWorkDir, "remote", "add", "sam", existing)
+
 	if err := ensureGitCredentialHelper(ctx, cfg); err != nil {
 		t.Fatalf("ensureGitCredentialHelper: %v", err)
+	}
+
+	for name, want := range map[string]string{"sam": existing, "sam-internal": cfg.InternalGitURL} {
+		if got := git("-C", cfg.ContainerWorkDir, "remote", "get-url", "--push", "--all", name); got != want {
+			t.Errorf("remote %s = %q, want %q", name, got, want)
+		}
 	}
 
 	// Verify the credential helper is configured

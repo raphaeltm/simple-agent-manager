@@ -22,7 +22,7 @@ export async function replyToInboxItem(
   ctx: OperationContext,
   input: InboxReplyRequest & { projectId: string; ref: string }
 ): Promise<InboxReplyResponse> {
-  const { item, ref } = await requireActable(ctx, input, true);
+  const { item, ref } = await requireActable(ctx, input, 'reply');
   if (
     (!item.canAct || item.status !== 'open') &&
     !(item.kind === 'permission' && item.status === 'done')
@@ -154,6 +154,11 @@ export async function replyToInboxItem(
             sourceGuard.sql =
               "AND EXISTS (SELECT 1 FROM operations_action_approvals WHERE id = ? AND requesting_project_id = ? AND requesting_session_id = ? AND status = 'pending' AND expires_at > ?)";
             sourceGuard.values = [ref.id, item.projectId, sessionId, new Date().toISOString()];
+          } else if (ref.store === 'attention') {
+            // A declined permission archived since this reply's actable check is closed (0280).
+            sourceGuard.sql =
+              'AND NOT EXISTS (SELECT 1 FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND archived_at IS NOT NULL)';
+            sourceGuard.values = [item.projectId, item.ref];
           }
           const reservation = resumeId
             ? await ctx.env.DATABASE.prepare(
@@ -355,20 +360,28 @@ export async function inboxObservedReplyId(
   return row.id;
 }
 
-/** Only agent respond/update acknowledges replies, never a person's task edit or a heartbeat. */
+/**
+ * Only agent respond/update acknowledges replies, never a person's task edit or a heartbeat.
+ * Returns who wrote the acknowledged reply: the item is back in their inbox too, and for a
+ * secret request or approval that person may not be the requester (`SECRET_VISIBLE`).
+ */
 export async function markInboxAgentActed(
   ctx: OperationContext,
   projectId: string,
   ref: string,
   observedReplyId: number,
   sourceGuard: { sql: string; values: (string | number)[] }
-): Promise<void> {
+): Promise<string> {
   const result = await ctx.env.DATABASE.prepare(
     `UPDATE inbox_replies SET agent_acted_at = ?
-      WHERE project_id = ? AND item_ref = ? AND id = ? AND EXISTS (${sourceGuard.sql})`
+      WHERE project_id = ? AND item_ref = ? AND id = ? AND EXISTS (${sourceGuard.sql})
+      RETURNING user_id`
   )
     .bind(Date.now(), projectId, ref, observedReplyId, ...sourceGuard.values)
-    .run();
-  if ((result.meta?.changes ?? 0) !== 1)
+    .all<{ user_id: unknown }>();
+  const rows = result.results ?? [];
+  const author = rows[0]?.user_id;
+  if (rows.length !== 1 || typeof author !== 'string')
     throw new OperationError('conflict', 'The inbox item changed while storing the response');
+  return author;
 }

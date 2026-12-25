@@ -12,7 +12,7 @@ afterEach(() => {
   roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true }));
   vi.useRealTimers();
 });
-function fixture(fresh = false) {
+function fixture(fresh = false, failBeforeDeploy: Array<() => Response> = []) {
   const root = mkdtempSync(join(tmpdir(), 'engine-rollout-'));
   roots.push(root);
   mkdirSync(join(root, 'apps/api'), { recursive: true });
@@ -31,6 +31,8 @@ function fixture(fresh = false) {
     }),
     request: vi.fn(async (url) => {
       calls.push(deployed ? 'read-after' : 'read-before');
+      const failure = deployed ? undefined : failBeforeDeploy.shift();
+      if (failure) return failure();
       if (url.endsWith('/applications'))
         return Response.json({
           success: true,
@@ -79,6 +81,8 @@ function fixture(fresh = false) {
     CLOUDFLARE_API_TOKEN: 'private',
     CONTAINER_ROLLOUT_POLL_INTERVAL_MS: '1',
     CONTAINER_ROLLOUT_TIMEOUT_MS: '10',
+    CONTAINER_SNAPSHOT_RETRY_INITIAL_MS: '1',
+    CONTAINER_SNAPSHOT_RETRY_MAX_MS: '2',
   };
   return {
     root,
@@ -129,5 +133,45 @@ describe('installation service API publication rollout gate', () => {
     await expect(deployEngineApi(f.config, f.runner, f.root, f.env)).resolves.toBeUndefined();
     expect(f.runner.run).toHaveBeenCalledTimes(1);
     expect(f.calls[0]).toBe('read-before');
+  });
+  // 2026-12-24 production: one Cloudflare 500 on the pre-deploy snapshot stopped the update after
+  // the web app was already published, leaving it calling routes the old API did not have.
+  it('retries a transient pre-deploy snapshot read, then publishes', async () => {
+    vi.useFakeTimers();
+    const f = fixture(false, [
+      () => new Response('do-not-log', { status: 500 }),
+      () => new Response('do-not-log', { status: 429 }),
+    ]);
+    f.complete();
+    await expect(deployEngineApi(f.config, f.runner, f.root, f.env)).resolves.toBeUndefined();
+    expect(f.runner.run).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(f.runner.sleep).mock.calls).toEqual([[1], [2]]);
+    expect(f.calls.slice(0, 4)).toEqual([
+      'read-before',
+      'read-before',
+      'read-before',
+      'read-before',
+    ]);
+    expect(f.calls.indexOf('deploy')).toBe(4);
+  });
+  it('does not publish when the pre-deploy snapshot stays unavailable past the deadline', async () => {
+    vi.useFakeTimers();
+    const f = fixture(
+      false,
+      Array.from({ length: 50 }, () => () => new Response('do-not-log', { status: 503 }))
+    );
+    await expect(deployEngineApi(f.config, f.runner, f.root, f.env)).rejects.toThrow(
+      'Container snapshot timed out after 10ms; last read error Container rollout API HTTP 503'
+    );
+    expect(f.runner.run).not.toHaveBeenCalled();
+  });
+  it('does not retry or publish when the pre-deploy snapshot is refused', async () => {
+    vi.useFakeTimers();
+    const f = fixture(false, [() => new Response('do-not-log', { status: 403 })]);
+    await expect(deployEngineApi(f.config, f.runner, f.root, f.env)).rejects.toThrow(
+      'Container rollout API HTTP 403'
+    );
+    expect(f.runner.sleep).not.toHaveBeenCalled();
+    expect(f.runner.run).not.toHaveBeenCalled();
   });
 });

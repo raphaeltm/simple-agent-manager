@@ -21,14 +21,21 @@ func token(shape string) *regexp.Regexp {
 	return regexp.MustCompile(tokenPrefix + `(` + shape + `)`)
 }
 
-var patterns = []*regexp.Regexp{
+var urlUserInfo = regexp.MustCompile(`(?i)(https?://)([^/\s@]+)@`)
+
+// keywordPatterns mask whatever follows a word such as "password".
+var keywordPatterns = []*regexp.Regexp{
 	// Before the keyword rule below, which would redact only the scheme word and
 	// leave a Basic credential behind it.
 	regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?(?:basic|bearer)\s+)[A-Za-z0-9._~+/=-]+`),
 	regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}`),
 	regexp.MustCompile(`(?i)((?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*)("[^"]+"|'[^']+'|[^\s,;]+)`),
-	regexp.MustCompile(`(?i)(https?://)([^/\s@]+)@`),
+	urlUserInfo,
 	regexp.MustCompile(`(?i)([?&](?:access[_-]?token|api[_-]?key|token|secret|password|signature|sig|x-amz-signature|x-amz-credential|x-amz-security-token)=)([^&\s]+)`),
+}
+
+// shapePatterns match a credential by its own form, whatever the text around it.
+var shapePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`),
 	// OpenAI/Anthropic/OpenRouter keys, and OpenCode keys since October 2026.
 	token(`sk-[A-Za-z0-9_-]{8,}`),
@@ -48,7 +55,17 @@ var patterns = []*regexp.Regexp{
 // Text returns text with every recognised credential replaced by [REDACTED].
 // A pattern's leading capture group, when it has two, is a prefix that stays.
 func Text(text string) string {
-	redacted := text
+	return replaceAll(shapePatterns, replaceAll(keywordPatterns, text))
+}
+
+// Shapes replaces only what is a credential by its own form: private keys,
+// passwords in URLs and tokens with a known prefix. It leaves text that merely
+// follows a word such as "password", so command output stays readable.
+func Shapes(text string) string {
+	return replaceAll(shapePatterns, replaceAll([]*regexp.Regexp{urlUserInfo}, text))
+}
+
+func replaceAll(patterns []*regexp.Regexp, redacted string) string {
 	for _, pattern := range patterns {
 		redacted = pattern.ReplaceAllStringFunc(redacted, func(match string) string {
 			submatches := pattern.FindStringSubmatch(match)

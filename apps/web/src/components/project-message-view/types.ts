@@ -5,6 +5,7 @@ import { isExpiredTask, type SessionUndeliveredPrompt } from '@simple-agent-mana
 import type { ChatMessageResponse, ChatSessionResponse, SessionStateSnapshot } from '../../lib/api';
 import { type JsonRecord, maybeJsonRecord, optionalString } from '../../lib/runtime-validation';
 import {
+  userMessageAttachments,
   userMessageAttribution,
   userMessageDelivery,
   userMessageInboxReply,
@@ -287,6 +288,7 @@ function userMessageItem(
   const attribution = userMessageAttribution(msg, reason);
   const delivery = userMessageDelivery(msg);
   const inboxReply = userMessageInboxReply(msg);
+  const attachments = userMessageAttachments(msg);
   const item: ConversationItem = {
     kind: 'user_message',
     id: msg.id,
@@ -296,6 +298,7 @@ function userMessageItem(
     ...(attribution ? { attribution } : {}),
     ...(delivery ? { delivery } : {}),
     ...(inboxReply ? { inboxReply } : {}),
+    ...(attachments ? { attachments } : {}),
   };
   const notice = samNoticeForMessage(msg);
   return notice ? withSamNotice(item, notice) : item;

@@ -12,7 +12,7 @@ import type {
   MessageCommentRealtimeEvent,
   SessionStateSnapshot,
 } from '../../lib/api';
-import { getTerminalToken, getTranscribeApiUrl, sendFollowUpPrompt } from '../../lib/api';
+import { getTranscribeApiUrl, getWorkspaceConnectionToken, sendFollowUpPrompt } from '../../lib/api';
 import type { PromptDeliveryUpdate } from '../../lib/prompt-delivery-update';
 import { deliveryUpdateMetadataPatch } from '../../lib/prompt-delivery-update';
 import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
@@ -329,10 +329,10 @@ export function useSessionLifecycle(
   const tokenRefreshFetchToken = useCallback(async () => {
     const wsId = session?.workspaceId;
     if (!wsId) throw new Error('No workspace ID');
-    return getTerminalToken(wsId);
+    return getWorkspaceConnectionToken(wsId);
   }, [session?.workspaceId]);
 
-  const { token: terminalToken } = useTokenRefresh({
+  const { token: connectionToken } = useTokenRefresh({
     fetchToken: tokenRefreshFetchToken,
     enabled: !!session?.workspaceId && isWorkspaceRunning,
   });
@@ -340,7 +340,7 @@ export function useSessionLifecycle(
   const { ports: detectedPorts } = useWorkspacePorts(
     workspace?.url ?? undefined,
     session?.workspaceId ?? undefined,
-    terminalToken ?? undefined,
+    connectionToken ?? undefined,
     workspace?.status
   );
 

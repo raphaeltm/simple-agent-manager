@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProfileFormDialog } from '../../../src/components/agent-profiles/ProfileFormDialog';
 import { ProfileList } from '../../../src/components/agent-profiles/ProfileList';
-import { ProfileSelector } from '../../../src/components/agent-profiles/ProfileSelector';
 import { ToastProvider } from '../../../src/hooks/useToast';
 
 // Mock the profile runtime API so ProfileRuntimeSection doesn't make real requests
@@ -124,83 +123,6 @@ const PROFILES: AgentProfile[] = [
     isBuiltin: true,
   }),
 ];
-
-// ---------------------------------------------------------------------------
-// ProfileSelector
-// ---------------------------------------------------------------------------
-
-describe('ProfileSelector', () => {
-  it('renders "Default (no profile)" as the initial option', () => {
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={vi.fn()} />);
-    const select = screen.getByLabelText('Agent profile');
-    expect(select).toHaveValue('');
-  });
-
-  it('renders all profiles as options', () => {
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={vi.fn()} />);
-    const select = screen.getByLabelText('Agent profile');
-    const options = within(select).getAllByRole('option');
-    // Default + 3 profiles = 4 options
-    expect(options).toHaveLength(4);
-    expect(options[0]).toHaveTextContent('Default (no profile)');
-    expect(options[1]).toHaveTextContent('Fast Implementer');
-    expect(options[3]).toHaveTextContent('default');
-  });
-
-  it('shows model info in option text', () => {
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={vi.fn()} />);
-    const select = screen.getByLabelText('Agent profile');
-    const options = within(select).getAllByRole('option');
-    expect(options[1]?.textContent).toContain('claude-sonnet');
-  });
-
-  it('shows non-default effort in option text', () => {
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={vi.fn()} />);
-    const select = screen.getByLabelText('Agent profile');
-    const options = within(select).getAllByRole('option');
-    expect(options[2]?.textContent).toContain('xhigh');
-    expect(options[1]?.textContent).not.toContain('xhigh');
-  });
-
-  it('shows "(built-in)" suffix for built-in profiles', () => {
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={vi.fn()} />);
-    const select = screen.getByLabelText('Agent profile');
-    const options = within(select).getAllByRole('option');
-    expect(options[3]?.textContent).toContain('(built-in)');
-    expect(options[1]?.textContent).not.toContain('(built-in)');
-  });
-
-  it('calls onChange with profile id when user selects a profile', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={onChange} />);
-    const select = screen.getByLabelText('Agent profile');
-    await user.selectOptions(select, 'prof-2');
-    expect(onChange).toHaveBeenCalledWith('prof-2');
-  });
-
-  it('calls onChange with null when user selects "Default"', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId="prof-1" onChange={onChange} />);
-    const select = screen.getByLabelText('Agent profile');
-    await user.selectOptions(select, '');
-    expect(onChange).toHaveBeenCalledWith(null);
-  });
-
-  it('reflects the selected profile id', () => {
-    render(<ProfileSelector profiles={PROFILES} selectedProfileId="prof-2" onChange={vi.fn()} />);
-    const select = screen.getByLabelText('Agent profile');
-    expect(select).toHaveValue('prof-2');
-  });
-
-  it('can be disabled', () => {
-    render(
-      <ProfileSelector profiles={PROFILES} selectedProfileId={null} onChange={vi.fn()} disabled />
-    );
-    expect(screen.getByLabelText('Agent profile')).toBeDisabled();
-  });
-});
 
 // ---------------------------------------------------------------------------
 // ProfileList
@@ -468,12 +390,14 @@ describe('ProfileFormDialog', () => {
     );
     await user.type(screen.getByPlaceholderText('e.g. Fast Implementer'), 'Custom resources');
     await user.click(screen.getByText('Infrastructure'));
+    await user.type(screen.getByLabelText('Devcontainer Config'), ' node ');
     await user.type(screen.getByRole('spinbutton', { name: 'vCPU' }), '2.5');
     await user.type(screen.getByRole('spinbutton', { name: 'Memory (GB)' }), '6');
     await user.click(screen.getByText('Create Profile'));
     await waitFor(() => expect(defaultOnSave).toHaveBeenCalledOnce());
     const payload = defaultOnSave.mock.calls[0]?.[0];
     expect(payload.vmSizeOverride).toBeNull();
+    expect(payload.devcontainerConfigName).toBe('node');
     expect(JSON.parse(payload.resourceRequirementsJson)).toMatchObject({
       minVcpu: 2.5,
       minMemoryGb: 6,

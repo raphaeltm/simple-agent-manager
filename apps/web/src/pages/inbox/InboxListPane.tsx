@@ -99,6 +99,8 @@ export function InboxListPane({
           />
           <div className="flex min-h-11 items-center justify-between gap-2 px-1 text-xs text-fg-muted sm:min-h-9">
             <span aria-live="polite">
+              {/* Under Archived the view is otherwise named only by the pressed icon chip below lg. */}
+              {walk.view === 'archived' && 'Archived · '}
               {filtering
                 ? `${shown.length} of ${walk.available.length} match`
                 : `${shown.length} item${shown.length === 1 ? '' : 's'}`}

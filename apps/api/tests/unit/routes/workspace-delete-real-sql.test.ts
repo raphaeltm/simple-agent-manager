@@ -39,7 +39,7 @@ vi.mock('../../../src/services/jwt', () => ({
   signCurrentNodeCallbackToken: vi.fn(),
   signNodeManagementToken: (...args: unknown[]) => mocks.signNodeManagementToken(...args),
   signPortAccessToken: vi.fn(),
-  signTerminalToken: vi.fn(),
+  signWorkspaceConnectionToken: vi.fn(),
   verifyCallbackToken: vi.fn(),
 }));
 

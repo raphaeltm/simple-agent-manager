@@ -43,16 +43,6 @@ export async function saveAgentCredential(
   });
 }
 
-export async function toggleAgentCredential(
-  agentType: string,
-  credentialKind: string
-): Promise<void> {
-  return request<void>(`/api/credentials/agent/${encodeURIComponent(agentType)}/toggle`, {
-    method: 'POST',
-    body: JSON.stringify({ credentialKind }),
-  });
-}
-
 export async function deleteAgentCredentialByKind(
   agentType: string,
   credentialKind: string
@@ -65,23 +55,9 @@ export async function deleteAgentCredentialByKind(
   );
 }
 
-export async function deleteAgentCredential(agentType: string): Promise<void> {
-  return request<void>(`/api/credentials/agent/${encodeURIComponent(agentType)}`, {
-    method: 'DELETE',
-  });
-}
-
 // =============================================================================
 // Project-Scoped Agent Credentials (Phase 2 of multi-level config override)
 // =============================================================================
-
-export async function listProjectAgentCredentials(
-  projectId: string
-): Promise<{ credentials: AgentCredentialInfo[] }> {
-  return request<{ credentials: AgentCredentialInfo[] }>(
-    `/api/projects/${encodeURIComponent(projectId)}/credentials`
-  );
-}
 
 export async function saveProjectAgentCredential(
   projectId: string,

@@ -790,6 +790,66 @@ describe('library routes', () => {
       expect(mockDownloadFile).not.toHaveBeenCalled();
     });
 
+    describe('the ceiling a file card states (maxBytes)', () => {
+      const preview = (query: string) => {
+        const { app, env } = makeApp(makeEnv());
+        return app.fetch(
+          new Request(`${BASE_URL}/projects/test-project-id/library/file-123/preview${query}`),
+          env
+        );
+      };
+      const stored = (sizeBytes: number) =>
+        mockGetFile.mockResolvedValue({
+          file: { filename: 'page.png', mimeType: 'image/png', sizeBytes },
+          tags: [],
+        });
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+      it('refuses a file now larger than the card will take, before reading it', async () => {
+        // The card knew a 1 MB file; it has since been replaced by a 20 MB one.
+        stored(20 * 1024 * 1024);
+
+        const res = await preview(`?maxBytes=${3 * 1024 * 1024}`);
+
+        expect(res.status).toBe(400);
+        expect(mockDownloadFile).not.toHaveBeenCalled();
+      });
+
+      it('serves a file within the ceiling the card states', async () => {
+        stored(png.byteLength);
+        mockDownloadFile.mockResolvedValue({
+          data: png.buffer,
+          file: { filename: 'page.png', mimeType: 'image/png', sizeBytes: png.byteLength },
+        });
+
+        const res = await preview(`?maxBytes=${3 * 1024 * 1024}&v=2026-12-24T10%3A00%3A00.000Z`);
+
+        expect(res.status).toBe(200);
+        expect(new Uint8Array(await res.arrayBuffer())).toEqual(png);
+      });
+
+      it('cannot raise the general ceiling', async () => {
+        stored(100 * 1024 * 1024);
+
+        const res = await preview(`?maxBytes=${1024 * 1024 * 1024}`);
+
+        expect(res.status).toBe(400);
+        expect(mockDownloadFile).not.toHaveBeenCalled();
+      });
+
+      it.each(['0', '-1', 'abc', '1.5', '', '1e9'])(
+        'refuses maxBytes=%s instead of ignoring it',
+        async (value) => {
+          stored(png.byteLength);
+
+          const res = await preview(`?maxBytes=${value}`);
+
+          expect(res.status).toBe(400);
+          expect(mockDownloadFile).not.toHaveBeenCalled();
+        }
+      );
+    });
+
     it('rejects SVG (script risk in iframe)', async () => {
       mockGetFile.mockResolvedValue({
         file: { filename: 'icon.svg', mimeType: 'image/svg+xml' },

@@ -3,18 +3,18 @@ import { beforeEach,describe, expect, it, vi } from 'vitest';
 
 import { type WorkspaceTabItem,WorkspaceTabStrip } from '../../../src/components/WorkspaceTabStrip';
 
-function makeTabs(...specs: Array<[string, string, 'terminal' | 'chat']>): WorkspaceTabItem[] {
+function makeTabs(...specs: Array<[string, string, 'chat']>): WorkspaceTabItem[] {
   return specs.map(([id, title, kind]) => ({
     id,
     kind,
-    sessionId: id.replace(/^(terminal|chat):/, ''),
+    sessionId: id.replace(/^chat:/, ''),
     title,
     statusColor: '#9ece6a',
   }));
 }
 
 const tabs = makeTabs(
-  ['terminal:t1', 'Terminal 1', 'terminal'],
+  ['chat:c0', 'Chat 0', 'chat'],
   ['chat:c1', 'Claude Code 1', 'chat'],
   ['chat:c2', 'Claude Code 2', 'chat']
 );
@@ -22,7 +22,7 @@ const tabs = makeTabs(
 describe('WorkspaceTabStrip DnD', () => {
   const defaultProps = {
     tabs,
-    activeTabId: 'terminal:t1',
+    activeTabId: 'chat:c0',
     isMobile: false,
     onSelect: vi.fn(),
     onClose: vi.fn(),
@@ -132,8 +132,8 @@ describe('WorkspaceTabStrip DnD', () => {
 
   it('renders with all tabs in sortable context (correct tab count)', () => {
     const fiveTabs = makeTabs(
-      ['terminal:t1', 'T1', 'terminal'],
-      ['terminal:t2', 'T2', 'terminal'],
+      ['chat:c0', 'T1', 'chat'],
+      ['chat:c2', 'T2', 'chat'],
       ['chat:c1', 'C1', 'chat'],
       ['chat:c2', 'C2', 'chat'],
       ['chat:c3', 'C3', 'chat']

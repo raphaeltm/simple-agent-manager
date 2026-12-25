@@ -2,7 +2,6 @@
 paths:
   - 'apps/web/**'
   - 'packages/acp-client/**'
-  - 'packages/terminal/**'
   - 'packages/ui/**'
   - 'packages/eslint-plugin-sam/src/rules/no-inline-markdown-components.js'
 ---

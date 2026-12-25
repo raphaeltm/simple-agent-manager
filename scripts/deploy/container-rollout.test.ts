@@ -35,6 +35,8 @@ function harness(initial = rollout()) {
   const options = {
     timeoutMs: 100,
     pollIntervalMs: 10,
+    retryInitialMs: 10,
+    retryMaxMs: 40,
     now: () => time,
     sleep: vi.fn(async (ms: number) => {
       time += ms;
@@ -88,7 +90,7 @@ describe('container rollout deploy gate', () => {
   it('accepts an unchanged-image retry with a completed rollout and stale list', async () => {
     const h = harness();
     h.set(rollout(), 4);
-    const saved = await snapshotApplications(h.api, [before[0].name]);
+    const saved = await snapshotApplications(h.api, [before[0].name], h.options);
     await waitForContainerRollouts(h.api, saved, h.options);
     expect(h.options.sleep).not.toHaveBeenCalled();
     expect(h.options.log).toHaveBeenLastCalledWith(
@@ -210,7 +212,7 @@ describe('container rollout deploy gate', () => {
   it('records absent apps for first install', async () => {
     const h = harness();
     vi.mocked(h.api.applications).mockResolvedValue([]);
-    expect(await snapshotApplications(h.api, [before[0].name])).toEqual([
+    expect(await snapshotApplications(h.api, [before[0].name], h.options)).toEqual([
       { name: before[0].name, applicationId: null, version: null, rollouts: [] },
     ]);
   });
@@ -404,17 +406,119 @@ describe('Cloudflare response boundary', () => {
     expect(h.options.sleep).not.toHaveBeenCalled();
   });
 
-  it('keeps snapshot failures immediate even when the response is transient', async () => {
+  // The snapshot precedes publication, so re-reading cannot hide a deployment's own change.
+  it.each(['applications', 'rollouts'] as const)(
+    'retries a transient pre-deploy snapshot %s read',
+    async (endpoint) => {
+      const h = harness();
+      const { api, fetcher } = pollingApi(
+        h,
+        endpoint,
+        async () => new Response('do-not-log', { status: 500 })
+      );
+      await h.options.sleep(10);
+      expect(await snapshotApplications(api, [before[0].name], h.options)).toEqual([
+        {
+          name: before[0].name,
+          applicationId: 'app',
+          version: 5,
+          rollouts: [{ id: 'new', target_version: 5 }],
+        },
+      ]);
+      expect(h.options.sleep).toHaveBeenLastCalledWith(10);
+      expect(fetcher).toHaveBeenCalledTimes(endpoint === 'applications' ? 3 : 4);
+      expect(h.options.log).toHaveBeenCalledWith(
+        'Container snapshot read failed; retry in 10ms: Container rollout API HTTP 500'
+      );
+      expect(JSON.stringify(h.options.log.mock.calls)).not.toContain('do-not-log');
+    }
+  );
+  it('fails a snapshot that stays unavailable at the deadline', async () => {
+    const h = harness();
+    const { api } = pollingApi(
+      h,
+      'applications',
+      async () => new Response('do-not-log', { status: 503 }),
+      true
+    );
+    await h.options.sleep(10);
+    h.options.sleep.mockClear();
+    await expect(snapshotApplications(api, [before[0].name], h.options)).rejects.toThrow(
+      'Container snapshot timed out after 100ms; last read error Container rollout API HTTP 503'
+    );
+    // Backs off 10, 20, 40, then holds at the 40 cap, clamped to the deadline.
+    expect(h.options.sleep.mock.calls).toEqual([[10], [20], [40], [30]]);
+    expect(h.options.now()).toBe(110);
+  });
+  it('holds snapshot retries at the backoff cap', async () => {
     const h = harness();
     const { api, fetcher } = pollingApi(
       h,
       'applications',
-      async () => new Response('do-not-log', { status: 500 }),
+      async () => new Response('do-not-log', { status: 503 }),
       true
     );
     await h.options.sleep(10);
-    await expect(snapshotApplications(api, [before[0].name])).rejects.toThrow('HTTP 500');
+    h.options.sleep.mockClear();
+    await expect(
+      snapshotApplications(api, [before[0].name], { ...h.options, timeoutMs: 200 })
+    ).rejects.toThrow('Container snapshot timed out after 200ms');
+    expect(h.options.sleep.mock.calls).toEqual([[10], [20], [40], [40], [40], [40], [10]]);
+    expect(fetcher).toHaveBeenCalledTimes(7);
+  });
+  it('clamps the last snapshot retry sleep to the deadline', async () => {
+    const h = harness();
+    const { api } = pollingApi(
+      h,
+      'applications',
+      async () => new Response('do-not-log', { status: 503 }),
+      true
+    );
+    await h.options.sleep(10);
+    await expect(
+      snapshotApplications(api, [before[0].name], { ...h.options, timeoutMs: 95 })
+    ).rejects.toThrow('Container snapshot timed out after 95ms');
+    expect(h.options.sleep).toHaveBeenLastCalledWith(25);
+    expect(h.options.now()).toBe(105);
+  });
+  // The API's AbortSignal.timeout fires at about the deadline; a read started then would fail as
+  // a transport error and hide the status Cloudflare actually returned.
+  it('starts no snapshot read once the deadline has passed', async () => {
+    const h = harness();
+    const controller = new AbortController();
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new TypeError('aborted');
+      return new Response('do-not-log', { status: 503 });
+    });
+    const sleep = h.options.sleep;
+    const options = {
+      ...h.options,
+      sleep: async (ms: number) => {
+        await sleep(ms);
+        if (h.options.now() >= 100) controller.abort();
+      },
+    };
+    const api = createRolloutApi('account', 'secret-token', controller.signal, fetcher);
+    await expect(snapshotApplications(api, [before[0].name], options)).rejects.toThrow(
+      'Container snapshot timed out after 100ms; last read error Container rollout API HTTP 503'
+    );
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
+  it.each([401, 403])('keeps a %s snapshot failure immediate', async (status) => {
+    const h = harness();
+    const { api, fetcher } = pollingApi(
+      h,
+      'applications',
+      async () => new Response('do-not-log', { status }),
+      true
+    );
+    await h.options.sleep(10);
+    h.options.sleep.mockClear();
+    await expect(snapshotApplications(api, [before[0].name], h.options)).rejects.toThrow(
+      `HTTP ${status}`
+    );
     expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(h.options.sleep).not.toHaveBeenCalled();
   });
 
   it('accepts completed pinned rollout when list is stale and application GET is current', async () => {
@@ -470,7 +574,9 @@ describe('Cloudflare response boundary', () => {
       fetcher as typeof fetch
     );
     const saved = parseSnapshot(
-      JSON.parse(JSON.stringify(await snapshotApplications(api, [before[0].name])))
+      JSON.parse(
+        JSON.stringify(await snapshotApplications(api, [before[0].name], harness().options))
+      )
     );
     records = [rollout('progressing'), ...records];
     const h = harness();
@@ -593,7 +699,9 @@ describe('Cloudflare response boundary', () => {
       new AbortController().signal,
       fetcher as typeof fetch
     );
-    expect(await snapshotApplications(real, ['name', 'not-created-yet'])).toEqual([
+    expect(
+      await snapshotApplications(real, ['name', 'not-created-yet'], harness().options)
+    ).toEqual([
       { name: 'name', applicationId: 'app', version: 7, rollouts: [] },
       { name: 'not-created-yet', applicationId: null, version: null, rollouts: [] },
     ]);
@@ -629,7 +737,16 @@ describe('Cloudflare response boundary', () => {
         CONTAINER_ROLLOUT_TIMEOUT_MS: '200',
         CONTAINER_ROLLOUT_POLL_INTERVAL_MS: '10',
       })
-    ).toEqual({ timeoutMs: 200, pollIntervalMs: 10 });
+    ).toEqual({ timeoutMs: 200, pollIntervalMs: 10, retryInitialMs: 5_000, retryMaxMs: 60_000 });
+    expect(
+      readRolloutTiming({
+        CONTAINER_SNAPSHOT_RETRY_INITIAL_MS: '100',
+        CONTAINER_SNAPSHOT_RETRY_MAX_MS: '900',
+      })
+    ).toMatchObject({ retryInitialMs: 100, retryMaxMs: 900 });
+    expect(() => readRolloutTiming({ CONTAINER_SNAPSHOT_RETRY_MAX_MS: '0' })).toThrow(
+      'positive integer'
+    );
     expect(() => readRolloutTiming({ CONTAINER_ROLLOUT_TIMEOUT_MS: 'Infinity' })).toThrow(
       'positive integer'
     );

@@ -6,7 +6,7 @@ Rules that apply here are listed under "Rules for this directory" at the end of 
 
 When the VM agent needs to make critical HTTP calls to the control plane (e.g., `/request-shutdown`):
 
-1. **Make the call BEFORE local shutdown** — `srv.Stop()` tears down the HTTP server, PTY sessions, and idle detector. Network calls after this may fail.
+1. **Make the call BEFORE local shutdown** — `srv.Stop()` tears down the HTTP server, agent sessions and reporters. Network calls after this may fail.
 2. **Always use retry logic with backoff** — A single HTTP call is never reliable enough. Use 3 attempts with 5-second delays.
 3. **Log response bodies on failure** — Status codes alone are insufficient. Always read and log `resp.Body` on non-2xx responses.
 4. **Never rely solely on the VM to clean itself up** — The control plane MUST have a fallback mechanism.

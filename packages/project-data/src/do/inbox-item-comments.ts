@@ -63,6 +63,7 @@ export function toInboxItemCommentThread(
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     sequence: record.sequence,
+    clientMutationId: record.clientMutationId,
     replies: record.replies.map((reply) => ({
       id: reply.id,
       threadId: reply.threadId,
