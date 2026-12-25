@@ -10,20 +10,18 @@ import type {
   InboxListResponse,
 } from '@simple-agent-manager/shared';
 import { runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
-import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Env } from '../../src/env';
-import { handleAppError } from '../../src/middleware/app-error-handler';
 import { webOperationContext } from '../../src/operation-ports';
-import { acpInteractionCallbackRoute } from '../../src/routes/projects/acp-interaction-callback';
-import { signCallbackToken } from '../../src/services/jwt';
 import { versionedPromptCapabilities } from '../helpers/vm-prompt-delivery-fixtures';
 import {
+  attentionRefFor,
   callTool,
   fetchMock,
   get,
+  interactionStore,
   post,
+  postPermissionRequest,
   seed,
   type Seeded,
   testEnv,
@@ -53,12 +51,6 @@ async function needsYou(s: Seeded) {
   return { refs: list.body.items.map((item) => item.ref), count: count.body.needsYou };
 }
 
-function interactionStore(s: Seeded) {
-  return testEnv.INTERACTION_STORE.get(
-    testEnv.INTERACTION_STORE.idFromName(`${s.projectId}/${s.chatSessionId}`)
-  );
-}
-
 /** Run the interaction store's alarms (delivery and marker settlement), then the summary sync. */
 async function settle(s: Seeded) {
   for (let i = 0; i < 3; i += 1) await runDurableObjectAlarm(interactionStore(s));
@@ -67,52 +59,17 @@ async function settle(s: Seeded) {
 
 /** A live permission request through the real VM callback route; returns its inbox ref. */
 async function requestPermission(s: Seeded, name: string): Promise<string> {
-  const interactionId = crypto.randomUUID();
-  const callbackToken = await signCallbackToken(s.workspaceId, testEnv, {
-    callbackGeneration: null,
+  const created = await postPermissionRequest(s, {
+    runtimeIdentity: RUNTIME_IDENTITY,
+    permissionName: name,
+    allowId: 'allow',
+    declineId: 'decline',
+    toolCallId: `${name}-tool`,
+    payloadHash: 'c'.repeat(64),
   });
-  const callbacks = new Hono<{ Bindings: Env }>();
-  callbacks.onError(handleAppError);
-  callbacks.route('/api/projects', acpInteractionCallbackRoute);
-  const created = await callbacks.request(
-    `/api/projects/${s.projectId}/workspaces/${s.workspaceId}/acp-interactions`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${callbackToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        protocolVersion: 1,
-        interactionId,
-        generation: crypto.randomUUID(),
-        runtimeIdentity: RUNTIME_IDENTITY,
-        agentSessionId: s.agentSessionId,
-        kind: 'permission',
-        payloadHash: 'c'.repeat(64),
-        detail: {
-          permissionName: name,
-          options: [
-            { id: 'allow', kind: 'allow_once', name: 'Allow once' },
-            { id: 'decline', kind: 'reject_once', name: 'Decline once' },
-          ],
-        },
-        safeSummary: { toolCallId: `${name}-tool`, optionCount: 2 },
-        deadlineAt: Date.now() + 60_000,
-      }),
-    },
-    testEnv
-  );
   expect(created.status).toBe(201);
   await settle(s);
-  const markerId = await runInDurableObject(
-    interactionStore(s),
-    async (_instance, state) =>
-      state.storage.sql
-        .exec(
-          'SELECT attention_marker_id FROM interactions WHERE interaction_id = ?',
-          interactionId
-        )
-        .one().attention_marker_id as string
-  );
-  return `attention:${s.chatSessionId}:${markerId}`;
+  return attentionRefFor(s, created.interactionId);
 }
 
 /** Decline by replying, then let the agent respond, which brings it back to "needs you". */

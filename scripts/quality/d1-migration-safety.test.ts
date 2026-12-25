@@ -141,6 +141,23 @@ function count(database: string, binding: string, table: string, value: number):
   return { database, binding, table, count: value };
 }
 
+/** Staging applied the declined-permission archive migration as 0279; run the repair over `columns`. */
+function runDeclinedPermissionAliasRepair(columns: string[]): string {
+  const runner = new FakeRunner(
+    { main: ['d1_migrations', 'inbox_replies'] },
+    { 'main:inbox_replies': [2] },
+    { main: 0 },
+    { main: ['0279_inbox_declined_permission_archive.sql'] },
+    { 'main:inbox_replies': columns }
+  );
+  runSafeRemoteMigrations({
+    environment: 'staging',
+    databases: [{ binding: 'DATABASE', name: 'main' }],
+    runner,
+  });
+  return runner.commands.join('\n');
+}
+
 describe('D1 migration safety gates', () => {
   it('parses the first complete Wrangler JSON document when diagnostics follow it', () => {
     const output = `[
@@ -402,43 +419,19 @@ describe('D1 migration safety gates', () => {
   });
 
   it('records the renumbered declined-permission archive migration when staging applied it as 0279', () => {
-    const runner = new FakeRunner(
-      { main: ['d1_migrations', 'inbox_replies'] },
-      { 'main:inbox_replies': [2] },
-      { main: 0 },
-      { main: ['0279_inbox_declined_permission_archive.sql'] },
-      { 'main:inbox_replies': ['id', 'project_id', 'item_ref', 'archived_at'] }
-    );
-
-    runSafeRemoteMigrations({
-      environment: 'staging',
-      databases: [{ binding: 'DATABASE', name: 'main' }],
-      runner,
-    });
-
-    const commands = runner.commands.join('\n');
+    const commands = runDeclinedPermissionAliasRepair([
+      'id',
+      'project_id',
+      'item_ref',
+      'archived_at',
+    ]);
     expect(commands).toContain('INSERT INTO "d1_migrations" (name, applied_at)');
     expect(commands).toContain('0280_inbox_declined_permission_archive.sql');
   });
 
   it('replays nothing for the declined-permission archive alias when the column is missing', () => {
-    const runner = new FakeRunner(
-      { main: ['d1_migrations', 'inbox_replies'] },
-      { 'main:inbox_replies': [2] },
-      { main: 0 },
-      { main: ['0279_inbox_declined_permission_archive.sql'] },
-      { 'main:inbox_replies': ['id', 'project_id', 'item_ref'] }
-    );
-
-    runSafeRemoteMigrations({
-      environment: 'staging',
-      databases: [{ binding: 'DATABASE', name: 'main' }],
-      runner,
-    });
-
-    expect(runner.commands.join('\n')).not.toContain(
-      'INSERT INTO "d1_migrations" (name, applied_at)'
-    );
+    const commands = runDeclinedPermissionAliasRepair(['id', 'project_id', 'item_ref']);
+    expect(commands).not.toContain('INSERT INTO "d1_migrations" (name, applied_at)');
   });
 
   it('points every alias at a migration file that exists, and never at its legacy name', () => {
