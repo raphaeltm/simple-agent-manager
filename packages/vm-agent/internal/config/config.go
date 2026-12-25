@@ -57,7 +57,7 @@ type Config struct {
 	JWKSFetchTimeout          time.Duration // Timeout for startup JWKS fetches (env: JWKS_FETCH_TIMEOUT, default: 10s)
 
 	// StandaloneCloneFilter is the resolved git partial-clone filter for
-	// standalone (container) workspace clones. Empty means "full clone".
+	// workspace clones, VM workspaces included. Empty means "full clone".
 	// See DefaultStandaloneCloneFilter and env STANDALONE_CLONE_FILTER.
 	StandaloneCloneFilter string
 

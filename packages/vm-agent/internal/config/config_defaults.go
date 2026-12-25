@@ -101,13 +101,14 @@ const (
 	MaxGitTokenAttempts                      = 10
 	DefaultGitTokenRetryDelay                = 500 * time.Millisecond
 
-	// DefaultStandaloneCloneFilter is the git partial-clone filter used by
-	// standalone (container) workspace preparation. Blobless clones skip all
-	// history blobs that are not in the checked-out tree, keeping clone time
-	// proportional to the working tree instead of the full pack — critical
-	// because standalone clones run synchronously inside the control plane's
-	// create-workspace request deadline. Override via STANDALONE_CLONE_FILTER;
-	// set to "off" (or "none"/"false") to force a full clone.
+	// DefaultStandaloneCloneFilter is the git partial-clone filter for workspace
+	// clones, in standalone (container) and VM workspaces alike. Blobless clones
+	// skip all history blobs that are not in the checked-out tree, keeping clone
+	// time proportional to the working tree instead of the full pack. That is
+	// critical for standalone clones, which run synchronously inside the control
+	// plane's create-workspace request deadline. Override via
+	// STANDALONE_CLONE_FILTER; set to "off" (or "none"/"false") to force a full
+	// clone.
 	DefaultStandaloneCloneFilter = "blob:none"
 
 	// DefaultSessionSnapshotOperationTimeout is the VM-agent deadline for one

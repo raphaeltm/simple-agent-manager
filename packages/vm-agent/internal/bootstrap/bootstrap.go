@@ -840,24 +840,13 @@ func ensureRepositoryReady(ctx context.Context, cfg *config.Config, state *boots
 		}
 
 		slog.Info("Cloning repository", "repository", cfg.Repository, "branch", cloneBranch, "checkoutBranch", branch, "workspaceDir", cfg.WorkspaceDir)
-		// Never add --single-branch: a single-branch clone has no
-		// refs/remotes/origin/HEAD, which session snapshots use to leave
-		// default-branch history out of the WIP bundle
-		// (internal/server/session_snapshot_bundle.go).
-		cmd := exec.CommandContext(ctx, gitBinaryPath, "clone", "--branch", cloneBranch, cloneURL, cfg.WorkspaceDir)
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("git clone failed: %w: %s", err, redactSecret(strings.TrimSpace(string(output)), cloneToken))
-		}
-
-		// Persist origin without embedded credentials.
-		cmd = exec.CommandContext(ctx, gitBinaryPath, "-C", cfg.WorkspaceDir, "remote", "set-url", "origin", repoURL)
-		output, err = cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("failed to sanitize repository origin URL: %w: %s", err, strings.TrimSpace(string(output)))
-		}
-
-		if err := createCheckoutBranch(ctx, cfg.WorkspaceDir, cloneBranch, branch); err != nil {
+		if err := cloneWorkspaceRepository(ctx, cfg, repoURL, cloneURL, cloneToken, cloneBranch, branch); err != nil {
+			// A filtered clone downloads file contents in a second request, so a
+			// dropped connection can leave .git without its files. The check above
+			// would take that for a finished clone on the next attempt.
+			if clearErr := clearWorkspaceDirForClone(cfg.WorkspaceDir); clearErr != nil {
+				slog.Warn("Failed to clear workspace directory after clone failure", "workspaceDir", cfg.WorkspaceDir, "error", clearErr)
+			}
 			return err
 		}
 
@@ -3206,7 +3195,11 @@ func markWorkspaceReady(ctx context.Context, cfg *config.Config, status, workspa
 	})
 }
 
-func createCheckoutBranch(ctx context.Context, workspaceDir, cloneBranch, checkoutBranch string) error {
+// createCheckoutBranch checks out checkoutBranch, tracking origin's copy when one
+// exists. In a filtered clone that checkout downloads the branch's files, and
+// origin no longer carries credentials, so cloneURL stands in for repoURL for
+// that one command.
+func createCheckoutBranch(ctx context.Context, workspaceDir, cloneBranch, checkoutBranch, repoURL, cloneURL string) error {
 	if cloneBranch == checkoutBranch {
 		return nil
 	}
@@ -3214,6 +3207,8 @@ func createCheckoutBranch(ctx context.Context, workspaceDir, cloneBranch, checko
 	cmd := exec.CommandContext(ctx, gitBinaryPath, "-C", workspaceDir, "show-ref", "--verify", "--quiet", remoteRef)
 	if err := cmd.Run(); err == nil {
 		cmd = exec.CommandContext(ctx, gitBinaryPath, "-C", workspaceDir, "checkout", "--track", "-b", checkoutBranch, "origin/"+checkoutBranch)
+		// Not `git -c`: that splits at the first "=", which Artifacts tokens contain.
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
 		output, checkoutErr := cmd.CombinedOutput()
 		if checkoutErr != nil {
 			return fmt.Errorf("failed to check out existing remote branch %q: %w: %s", checkoutBranch, checkoutErr, strings.TrimSpace(string(output)))

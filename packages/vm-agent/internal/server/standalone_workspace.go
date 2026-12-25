@@ -136,7 +136,7 @@ func (s *Server) cloneStandaloneRepository(ctx context.Context, runtime *Workspa
 	// partial clone (no uploadpack.allowFilter), git warns and silently falls
 	// back to a FULL clone — exactly the slow path this filter exists to avoid.
 	// Without this log there is no production signal that the fallback happened.
-	if warnings := standaloneCloneWarnings(output); warnings != "" {
+	if warnings := gitrepo.CloneWarnings(output); warnings != "" {
 		slog.Warn("Standalone clone completed with git warnings",
 			"workspace", runtime.ID,
 			"repository", repository,
@@ -183,24 +183,6 @@ func checkoutStandaloneBranch(ctx context.Context, workDir, baseBranch, branch s
 		return fmt.Errorf("failed to check out standalone branch %q: %w: %s", branch, err, output)
 	}
 	return nil
-}
-
-// standaloneCloneWarnings extracts the bounded set of "warning:" lines from git
-// clone output so silent behavior downgrades (e.g. a server ignoring
-// --filter) are diagnosable without persisting full command output.
-func standaloneCloneWarnings(output string) string {
-	const maxWarningsBytes = 1024
-	var lines []string
-	for _, line := range strings.Split(output, "\n") {
-		if strings.Contains(strings.ToLower(line), "warning:") {
-			lines = append(lines, strings.TrimSpace(line))
-		}
-	}
-	joined := strings.Join(lines, "; ")
-	if len(joined) > maxWarningsBytes {
-		joined = joined[:maxWarningsBytes]
-	}
-	return joined
 }
 
 func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime *WorkspaceRuntime) error {

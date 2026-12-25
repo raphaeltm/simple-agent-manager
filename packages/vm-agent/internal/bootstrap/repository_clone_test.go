@@ -1,0 +1,201 @@
+package bootstrap
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/workspace/vm-agent/internal/config"
+)
+
+// Cloudflare Artifacts tokens contain "?" and "=", which break both URLs and
+// `git -c name=value` when they are not handled as opaque text.
+const filteredCloneToken = "art_v1_canary?expires=1893456000"
+
+// privateGitServer is a real HTTPS git remote that rejects every request
+// without the token. failFetch makes the nth upload-pack fetch fail.
+type privateGitServer struct {
+	repo      string
+	host      string
+	fetches   atomic.Int32
+	failFetch atomic.Int32
+}
+
+func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_SSL_NO_VERIFY", "true")
+
+	root := t.TempDir()
+	seed := filepath.Join(root, "seed")
+	runCheckoutBranchGit(t, root, "init", "--initial-branch=main", seed)
+	runCheckoutBranchGit(t, seed, "config", "user.name", "SAM Test")
+	runCheckoutBranchGit(t, seed, "config", "user.email", "sam@example.invalid")
+	commit := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(seed, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runCheckoutBranchGit(t, seed, "add", name)
+		runCheckoutBranchGit(t, seed, "commit", "-m", name)
+	}
+	commit("app.txt", "old version, only in history")
+	commit("app.txt", "current version")
+	runCheckoutBranchGit(t, seed, "checkout", "-b", "sam/existing")
+	commit("existing.txt", "only on the existing branch")
+	runCheckoutBranchGit(t, seed, "checkout", "main")
+	bare := filepath.Join(root, "group", "repo.git")
+	runCheckoutBranchGit(t, root, "clone", "--bare", seed, bare)
+	if allowFilter {
+		runCheckoutBranchGit(t, bare, "config", "uploadpack.allowFilter", "true")
+		runCheckoutBranchGit(t, bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+	}
+
+	remote := &privateGitServer{}
+	backend := &cgi.Handler{Path: gitBinaryPath, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, ok := r.BasicAuth(); !ok || user != "oauth2" || password != filteredCloneToken {
+			w.Header().Set("WWW-Authenticate", `Basic realm="private"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("command=fetch")) && remote.fetches.Add(1) == remote.failFetch.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	remote.repo = server.URL + "/group/repo.git"
+	remote.host = strings.TrimPrefix(server.URL, "https://")
+	return remote
+}
+
+// clone runs the real VM bootstrap step with the shipped default filter.
+func (remote *privateGitServer) clone(t *testing.T, workspace, base, branch string) error {
+	t.Helper()
+	return ensureRepositoryReady(context.Background(), &config.Config{
+		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: "gitlab", RepositoryHost: remote.host,
+		BaseBranch: base, Branch: branch, WorkspaceDir: workspace,
+		StandaloneCloneFilter: config.DefaultStandaloneCloneFilter,
+	}, &bootstrapState{GitHubToken: filteredCloneToken}, "")
+}
+
+// missingObjects lists history objects the clone left on the remote.
+func missingObjects(t *testing.T, workspace string) int {
+	t.Helper()
+	return strings.Count("\n"+runCheckoutBranchGit(t, workspace, "rev-list", "--objects", "--all", "--missing=print"), "\n?")
+}
+
+func TestVMCloneOfPrivateRepositoryIsFilteredOnEveryBranchKind(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, branch string
+		wantFile, upstream string
+	}{
+		{name: "default branch", base: "main", branch: "main", wantFile: "app.txt", upstream: "origin/main"},
+		{name: "new output branch", base: "main", branch: "sam/new", wantFile: "app.txt"},
+		{name: "existing output branch", base: "main", branch: "sam/existing", wantFile: "existing.txt", upstream: "origin/sam/existing"},
+		{name: "existing branch as base", base: "sam/existing", branch: "sam/existing", wantFile: "existing.txt", upstream: "origin/sam/existing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := newPrivateGitServer(t, true)
+			workspace := filepath.Join(t.TempDir(), "workspace")
+			if err := remote.clone(t, workspace, tc.base, tc.branch); err != nil {
+				t.Fatal(err)
+			}
+			if got := runCheckoutBranchGit(t, workspace, "branch", "--show-current"); got != tc.branch {
+				t.Fatalf("branch = %q, want %q", got, tc.branch)
+			}
+			if _, err := os.Stat(filepath.Join(workspace, tc.wantFile)); err != nil {
+				t.Fatalf("checked-out file: %v", err)
+			}
+			if status := runCheckoutBranchGit(t, workspace, "status", "--porcelain"); status != "" {
+				t.Fatalf("fresh clone is dirty: %q", status)
+			}
+			upstream, _ := exec.Command("git", "-C", workspace, "rev-parse", "--abbrev-ref", "@{upstream}").Output()
+			if got := strings.TrimSpace(string(upstream)); got != tc.upstream {
+				t.Fatalf("upstream = %q, want %q", got, tc.upstream)
+			}
+			if missingObjects(t, workspace) == 0 {
+				t.Fatal("clone downloaded historical file contents")
+			}
+			// Session snapshots depend on both of these.
+			if got := runCheckoutBranchGit(t, workspace, "rev-parse", "--abbrev-ref", "origin/HEAD"); got != "origin/main" {
+				t.Fatalf("origin/HEAD = %q", got)
+			}
+			if got := runCheckoutBranchGit(t, workspace, "remote", "get-url", "origin"); got != remote.repo {
+				t.Fatalf("origin = %q, want it without credentials", got)
+			}
+			stored, err := os.ReadFile(filepath.Join(workspace, ".git", "config"))
+			if err != nil || strings.Contains(string(stored), "canary") {
+				t.Fatalf("clone credentials persisted in .git/config (read error %v)", err)
+			}
+		})
+	}
+}
+
+func TestVMCloneFallsBackWhenRemoteIgnoresFilter(t *testing.T) {
+	remote := newPrivateGitServer(t, false)
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := remote.clone(t, workspace, "main", "sam/existing"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "existing.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := missingObjects(t, workspace); got != 0 {
+		t.Fatalf("full clone is missing %d objects", got)
+	}
+}
+
+// File contents arrive after the history, so each later fetch can fail with
+// .git already on disk. The next attempt must clone again, not accept it.
+func TestVMCloneRetriesAfterFileDownloadFails(t *testing.T) {
+	for name, failFetch := range map[string]int32{"base checkout": 2, "output branch checkout": 3} {
+		t.Run(name, func(t *testing.T) {
+			remote := newPrivateGitServer(t, true)
+			remote.failFetch.Store(failFetch)
+			workspace := filepath.Join(t.TempDir(), "workspace")
+			err := remote.clone(t, workspace, "main", "sam/existing")
+			if err == nil || remote.fetches.Load() != failFetch {
+				t.Fatalf("error = %v after %d fetches, want failure on fetch %d", err, remote.fetches.Load(), failFetch)
+			}
+			if strings.Contains(err.Error(), "canary") {
+				t.Fatalf("clone error leaked the credential: %v", err)
+			}
+			if err := remote.clone(t, workspace, "main", "sam/existing"); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			if got, err := os.ReadFile(filepath.Join(workspace, "existing.txt")); err != nil || string(got) != "only on the existing branch" {
+				t.Fatalf("retried checkout = %q, %v", got, err)
+			}
+			if got := runCheckoutBranchGit(t, workspace, "branch", "--show-current"); got != "sam/existing" {
+				t.Fatalf("retried branch = %q", got)
+			}
+		})
+	}
+}
+
+// Whether git hides URL credentials in its own messages depends on its version.
+func TestRedactCloneCredentials(t *testing.T) {
+	cloneURL, err := withGitToken("https://gitlab.example/group/repo.git", filteredCloneToken, &config.Config{RepoProvider: "gitlab", RepositoryHost: "gitlab.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := redactCloneCredentials("fatal: unable to access '"+cloneURL+"': denied for "+filteredCloneToken, cloneURL, filteredCloneToken)
+	if want := "fatal: unable to access 'https://***@gitlab.example/group/repo.git': denied for ***"; got != want {
+		t.Fatalf("redacted output = %q, want %q", got, want)
+	}
+}

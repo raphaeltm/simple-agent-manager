@@ -51,3 +51,21 @@ func IsArtifactsHost(host string) bool {
 func IsKnownGitHost(host string) bool {
 	return IsGitHubCredentialHost(host) || IsArtifactsHost(host)
 }
+
+// CloneWarnings extracts the bounded set of "warning:" lines from git
+// clone output so silent behavior downgrades (e.g. a server ignoring
+// --filter) are diagnosable without persisting full command output.
+func CloneWarnings(output string) string {
+	const maxWarningsBytes = 1024
+	var lines []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(strings.ToLower(line), "warning:") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	joined := strings.Join(lines, "; ")
+	if len(joined) > maxWarningsBytes {
+		joined = joined[:maxWarningsBytes]
+	}
+	return joined
+}
