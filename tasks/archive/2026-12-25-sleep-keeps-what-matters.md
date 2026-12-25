@@ -120,7 +120,10 @@ evidence is in PR #3283.
 Seven local reviewers; the results are in PR #3283. Fixed in the branch: a cut-short listing of
 conversation files was accepted; read-only folders (a Go module cache) broke an Instant wake; state
 behind a linked folder, or moved within HOME with `CODEX_HOME`, was treated as optional; a killed
-`tar` could look like a complete archive. Deferred, because it predates this work:
+`tar` could look like a complete archive. A second Go review of those fixes found four more, also
+fixed: an unrelated broken link in HOME failed a VM's save; a linked `CODEX_HOME` failed every save;
+state behind a link inside HOME was lost without a sign; and `CLAUDE_CONFIG_DIR=~/.config` would have
+saved credentials HOME excludes. Deferred, because it predates this work:
 `tasks/backlog/2026-12-25-snapshot-credential-exclusions-other-harnesses.md`.
 
 ## References

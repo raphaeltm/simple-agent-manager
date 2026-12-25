@@ -2,6 +2,7 @@ package server
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -59,7 +60,7 @@ func (scope snapshotScope) paths(root snapshotArchiveRoot) (only, except []strin
 	}
 	switch scope {
 	case snapshotScopeHarness:
-		return snapshotHarnessPaths, nil
+		return slices.Concat(snapshotHarnessPaths, root.linked), nil
 	case snapshotScopeKeep:
 		return []string{snapshotKeepDir}, root.relocated
 	default:
@@ -109,7 +110,12 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 		switch {
 		case entry.kind == "d":
 		case entry.kind != "f":
-			skipped = append(skipped, nonRegularSnapshotEntry(display, snapshotOmittedKindForFindType(entry.kind), root.path, entry.rel, entry.linkTarget))
+			lost := nonRegularSnapshotEntry(display, snapshotOmittedKindForFindType(entry.kind), root.path, entry.rel, entry.linkTarget)
+			if lost.omittedKind != "" && entry.kind == "l" && root.leadsToHarnessState(entry.rel) {
+				// The link is not restored, so the harness would not find its conversations after a wake.
+				lost = snapshotSkippedEntry{Path: display, Reason: "symbolic link to the agent's state"}
+			}
+			skipped = append(skipped, lost)
 			continue
 		case entry.size > fileLimit:
 			skipped = append(skipped, snapshotSkippedEntry{Path: display, Reason: "entry exceeds size threshold", SizeBytes: entry.size})
@@ -126,6 +132,13 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 	}
 	sort.SliceStable(large, func(i, j int) bool { return large[i].bytes < large[j].bytes })
 	return append(chunks, large...), skipped
+}
+
+// leadsToHarnessState reports whether rel is a harness state path in HOME, or a parent of one.
+func (r snapshotArchiveRoot) leadsToHarnessState(rel string) bool {
+	return r.logicalName == "" && slices.ContainsFunc(slices.Concat(snapshotHarnessPaths, r.linked), func(path string) bool {
+		return path == rel || strings.HasPrefix(path, rel+"/")
+	})
 }
 
 // planOptionalSnapshotGroups groups optional entries by folder, smallest

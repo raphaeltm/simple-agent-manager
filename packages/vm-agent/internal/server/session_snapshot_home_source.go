@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,16 +45,16 @@ func (c containerSnapshotHomeSource) inventory(ctx context.Context, root snapsho
 	var starts []string
 	paths, except := scope.paths(root)
 	if len(paths) > 0 {
-		found, err := c.server.runSnapshotWorkspaceCommand(ctx, c.target, nil, containerHomeProbeArgs(root.path, paths)...)
+		found, err := c.server.probeContainerSnapshotPaths(ctx, c.target, root.path, paths)
 		if err != nil {
-			return nil, false, fmt.Errorf("find saved folders in container HOME: %w", err)
+			return nil, false, err
 		}
-		starts = snapshotScopeStarts(paths, string(found))
+		starts, _ = snapshotScopeStarts(paths, found)
 		if len(starts) == 0 {
 			return nil, false, nil
 		}
 	}
-	args := containerSnapshotInventoryArgs(root.path, root.logicalName, starts, except)
+	args := containerSnapshotInventoryArgs(root, starts, except)
 	cmd, err := c.server.workspaceExecCommand(ctx, c.target.containerID, c.target.user, c.target.workDir, args...)
 	if err != nil {
 		return nil, false, err
@@ -171,74 +170,15 @@ func (z *trailingZeros) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// snapshotScopeStarts turns the probe's output into the paths to list. A path behind a linked
-// folder is not listed itself, because a restore could not write through the link. The link is
-// listed instead, so the plan decides whether data is lost with it.
-func snapshotScopeStarts(paths []string, probe string) []string {
-	links := make(map[string]bool)
-	exists := make(map[string]bool)
-	for _, record := range strings.Split(probe, "\x00") {
-		if rel, isLink := strings.CutPrefix(record, "l"); isLink {
-			links[rel], exists[rel] = true, true
-		} else if rel, isOther := strings.CutPrefix(record, "-"); isOther {
-			exists[rel] = true
-		}
-	}
-	var starts []string
-	for _, rel := range paths {
-		if !exists[rel] {
-			continue
-		}
-		start := rel
-		for parent := filepath.ToSlash(filepath.Dir(rel)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
-			if links[parent] {
-				start = parent
-			}
-		}
-		if !slices.Contains(starts, start) {
-			starts = append(starts, start)
-		}
-	}
-	return starts
-}
-
-// containerHomeProbeArgs lists which of the given HOME paths exist, looking only at their parents.
-// It follows links (-L) to see what is behind them, and marks each path as a link (l) or not (-).
-func containerHomeProbeArgs(home string, paths []string) []string {
-	visit := make(map[string]bool)
-	depth := 1
-	for _, rel := range paths {
-		depth = max(depth, strings.Count(rel, "/")+1)
-		for ; rel != "."; rel = filepath.ToSlash(filepath.Dir(rel)) {
-			visit[rel] = true
-		}
-	}
-	args := []string{"find", "-L", home, "-mindepth", "1", "-maxdepth", strconv.Itoa(depth), "!", "("}
-	for index, rel := range mapKeys(visit) {
-		if index > 0 {
-			args = append(args, "-o")
-		}
-		args = append(args, "-path", filepath.ToSlash(filepath.Join(home, rel)))
-	}
-	return append(args, ")", "-prune", "-o", "-xtype", "l", "-printf", "l%P\\0", "-o", "-printf", "-%P\\0")
-}
-
 // containerSnapshotInventoryArgs lists a root, or only the paths in starts, without those in except.
-func containerSnapshotInventoryArgs(root, logicalName string, starts, except []string) []string {
+func containerSnapshotInventoryArgs(root snapshotArchiveRoot, starts, except []string) []string {
 	args := []string{"find"}
-	prefixes := homeExcludePrefixes
-	files := homeExcludeFiles
-	if logicalName != "" {
-		prefixes = snapshotRootExcludePrefixes[logicalName]
-		files = snapshotRootExcludeFiles[logicalName]
-	}
-	excluded := append(append([]string{}, prefixes...), snapshotCaptureExcludePrefixes(logicalName)...)
-	excluded = append(append(excluded, mapKeys(files)...), except...)
+	excluded := append(root.captureExclusions(), except...)
 	if len(starts) == 0 {
-		args = append(args, root, "-xdev", "-mindepth", "1")
+		args = append(args, root.path, "-xdev", "-mindepth", "1")
 	} else {
 		for _, start := range starts {
-			args = append(args, filepath.ToSlash(filepath.Join(root, start)))
+			args = append(args, filepath.ToSlash(filepath.Join(root.path, start)))
 		}
 		args = append(args, "-xdev")
 	}
@@ -248,7 +188,7 @@ func containerSnapshotInventoryArgs(root, logicalName string, starts, except []s
 			if index > 0 {
 				args = append(args, "-o")
 			}
-			args = append(args, "-path", filepath.ToSlash(filepath.Join(root, rel)))
+			args = append(args, "-path", filepath.ToSlash(filepath.Join(root.path, rel)))
 		}
 		args = append(args, ")", "-prune", "-o")
 	}
@@ -279,7 +219,7 @@ func parseContainerSnapshotInventory(inventory []byte, root snapshotArchiveRoot,
 			return nil, fmt.Errorf("invalid container HOME entry path")
 		}
 		rel = filepath.ToSlash(rel)
-		if shouldSkipSnapshotCapturePath(root.logicalName, rel) {
+		if root.skipsCapture(rel) {
 			continue
 		}
 		entries = append(entries, snapshotInventoryEntry{kind: string(fields[index]), size: size, rel: rel, linkTarget: string(fields[index+2])})
@@ -308,28 +248,15 @@ func (l localSnapshotHomeSource) roots(context.Context) ([]snapshotArchiveRoot, 
 		return nil, err
 	}
 	home = filepath.Clean(home)
-	var roots []snapshotArchiveRoot
-	external, relocated, err := snapshotRootsBesideHome(home, os.Getenv)
-	if err != nil {
-		return nil, err
-	}
-	for _, root := range external {
-		info, statErr := os.Lstat(root.path)
-		if os.IsNotExist(statErr) {
-			continue
-		}
-		if statErr != nil {
-			return nil, statErr
-		}
-		if !info.IsDir() {
-			if root.logicalName == snapshotRootAttachments {
-				continue // Attached files are optional.
+	return resolveSnapshotArchiveRoots(home, os.Getenv,
+		func(paths []string) (string, error) { return probeLocalSnapshotPaths(home, paths) },
+		func(path string) (exists, isDir bool, err error) {
+			info, err := os.Lstat(path)
+			if os.IsNotExist(err) {
+				return false, false, nil
 			}
-			return nil, fmt.Errorf("snapshot state root %q is not a directory", root.logicalName)
-		}
-		roots = append(roots, root)
-	}
-	return append(roots, snapshotArchiveRoot{path: home, relocated: relocated}), nil
+			return err == nil, err == nil && info.IsDir(), err
+		})
 }
 
 func (l localSnapshotHomeSource) inventory(ctx context.Context, root snapshotArchiveRoot, scope snapshotScope) ([]snapshotInventoryEntry, bool, error) {
@@ -340,8 +267,9 @@ func (l localSnapshotHomeSource) inventory(ctx context.Context, root snapshotArc
 		if err != nil {
 			return nil, false, err
 		}
+		found, _ := snapshotScopeStarts(paths, probe)
 		starts = nil
-		for _, rel := range snapshotScopeStarts(paths, probe) {
+		for _, rel := range found {
 			starts = append(starts, filepath.Join(root.path, rel))
 		}
 	}
@@ -382,7 +310,7 @@ func (w *localSnapshotWalk) visit(path string, d os.DirEntry, pathErr error) err
 		return err
 	}
 	rel = filepath.ToSlash(rel)
-	if shouldSkipSnapshotCapturePath(w.root.logicalName, rel) || snapshotPathHasPrefix(rel, w.except) {
+	if w.root.skipsCapture(rel) || snapshotPathHasPrefix(rel, w.except) {
 		if d.IsDir() {
 			return filepath.SkipDir
 		}
@@ -414,33 +342,6 @@ func (w *localSnapshotWalk) unreadable(err error) error {
 		w.firstErr = err
 	}
 	return nil
-}
-
-// probeLocalSnapshotPaths reports the given paths and their parents like containerHomeProbeArgs.
-func probeLocalSnapshotPaths(root string, paths []string) (string, error) {
-	var probe strings.Builder
-	for _, path := range paths {
-		if _, err := os.Stat(filepath.Join(root, path)); err != nil {
-			if info, linkErr := os.Lstat(filepath.Join(root, path)); linkErr != nil || info.Mode()&os.ModeSymlink == 0 {
-				if os.IsNotExist(err) {
-					continue
-				}
-				return "", err
-			}
-		}
-		for rel := path; rel != "."; rel = filepath.ToSlash(filepath.Dir(rel)) {
-			info, err := os.Lstat(filepath.Join(root, rel))
-			if err != nil {
-				return "", err
-			}
-			mark := "-"
-			if info.Mode()&os.ModeSymlink != 0 {
-				mark = "l"
-			}
-			probe.WriteString(mark + rel + "\x00")
-		}
-	}
-	return probe.String(), nil
 }
 
 func (l localSnapshotHomeSource) stream(ctx context.Context, root snapshotArchiveRoot, rels []string, tolerant bool, visit snapshotEntryVisitor) error {

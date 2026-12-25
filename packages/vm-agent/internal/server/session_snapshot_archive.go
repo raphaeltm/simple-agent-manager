@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -24,37 +25,90 @@ var snapshotExternalRootNames = []string{snapshotRootCodex, snapshotRootClaude, 
 type snapshotArchiveRoot struct {
 	logicalName string
 	path        string
+	// homeRel is where a root other than HOME lies inside HOME, if it does.
+	homeRel string
 	// relocated lists, for HOME, the harness state folders inside it that are roots of their own.
 	relocated []string
+	// linked lists, for HOME, the harness state folders inside it that are only reached through a link.
+	linked []string
 }
 
-// snapshotRootsBesideHome returns the harness state roots that HOME's own harness paths do not
-// cover, the attached files, and which of these roots lie inside HOME. A state folder moved to
-// another place in HOME (for example CODEX_HOME=~/work/codex) is a root too: it keeps its
-// credential exclusions and stays required.
-func snapshotRootsBesideHome(home string, getenv func(string) string) (roots []snapshotArchiveRoot, relocated []string, err error) {
+// resolveSnapshotArchiveRoots returns the harness state folders that HOME's own harness paths do not
+// cover, the attached files, then HOME. A state folder moved to another place in HOME (for example
+// CODEX_HOME=~/work/codex) is a root too: it keeps its credential exclusions and stays required.
+// probe reports paths in HOME like probeContainerSnapshotPaths.
+func resolveSnapshotArchiveRoots(home string, getenv func(string) string, probe func([]string) (string, error), stat func(path string) (exists, isDir bool, err error)) ([]snapshotArchiveRoot, error) {
 	candidates, err := externalSnapshotRootCandidates(home, getenv)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	for _, candidate := range candidates {
-		if candidate.path == "" {
+	homeRoot := snapshotArchiveRoot{path: home}
+	var roots []snapshotArchiveRoot
+	for _, root := range append(candidates, snapshotAttachmentsRoot(home)...) {
+		if root.path == "" {
 			continue
 		}
-		if pathWithinRoot(home, candidate.path) {
-			rel, err := filepath.Rel(home, candidate.path)
+		if pathWithinRoot(home, root.path) {
+			rel, err := filepath.Rel(home, root.path)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
-			rel = filepath.ToSlash(rel)
-			if rel == "." || snapshotPathHasPrefix(rel, snapshotHarnessPaths) {
+			root.homeRel = filepath.ToSlash(rel)
+			if root.homeRel == "." || snapshotPathHasPrefix(root.homeRel, snapshotHarnessPaths) {
 				continue
 			}
-			relocated = append(relocated, rel)
+			found, err := probe([]string{root.homeRel})
+			if err != nil {
+				return nil, err
+			}
+			if _, linked := snapshotScopeStarts([]string{root.homeRel}, found); len(linked) > 0 {
+				homeRoot.linked = append(homeRoot.linked, linked...)
+				continue
+			}
 		}
-		roots = append(roots, candidate)
+		exists, isDir, err := stat(root.path)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			continue // An unused harness commonly has no state folder.
+		}
+		if !isDir {
+			if root.logicalName == snapshotRootAttachments {
+				continue // Attached files are optional.
+			}
+			return nil, fmt.Errorf("%s snapshot state root is not a directory", root.logicalName)
+		}
+		if root.homeRel != "" {
+			homeRoot.relocated = append(homeRoot.relocated, root.homeRel)
+		}
+		roots = append(roots, root)
 	}
-	return append(roots, snapshotAttachmentsRoot(home)...), relocated, nil
+	return append(roots, homeRoot), nil
+}
+
+// captureExclusions lists the paths under the root that a new snapshot leaves out. A root inside
+// HOME also keeps HOME's own exclusions below it: CLAUDE_CONFIG_DIR=~/.config must not save ~/.config/gh.
+func (r snapshotArchiveRoot) captureExclusions() []string {
+	prefixes, files := homeExcludePrefixes, homeExcludeFiles
+	if r.logicalName != "" {
+		prefixes, files = snapshotRootExcludePrefixes[r.logicalName], snapshotRootExcludeFiles[r.logicalName]
+	}
+	excluded := slices.Concat(prefixes, snapshotCaptureExcludePrefixes(r.logicalName), mapKeys(files))
+	if r.homeRel != "" {
+		for _, path := range (snapshotArchiveRoot{}).captureExclusions() {
+			if rel, below := strings.CutPrefix(path, r.homeRel+"/"); below {
+				excluded = append(excluded, rel)
+			}
+		}
+	}
+	return excluded
+}
+
+// skipsCapture reports whether a new snapshot leaves rel out: every restore-time exclusion plus the
+// capture-only regenerable caches.
+func (r snapshotArchiveRoot) skipsCapture(rel string) bool {
+	return snapshotPathHasPrefix(filepath.ToSlash(filepath.Clean(rel)), r.captureExclusions())
 }
 
 func externalSnapshotRootCandidates(home string, getenv func(string) string) ([]snapshotArchiveRoot, error) {
@@ -109,13 +163,6 @@ func shouldExcludeSnapshotRootPath(logicalName, rel string) bool {
 		return shouldExcludeHomePath(clean)
 	}
 	return snapshotPathHasPrefix(clean, snapshotRootExcludePrefixes[logicalName]) || snapshotRootExcludeFiles[logicalName][clean]
-}
-
-// shouldSkipSnapshotCapturePath reports whether a new snapshot leaves rel out:
-// every restore-time exclusion plus the capture-only regenerable caches.
-func shouldSkipSnapshotCapturePath(logicalName, rel string) bool {
-	return shouldExcludeSnapshotRootPath(logicalName, rel) ||
-		snapshotPathHasPrefix(filepath.ToSlash(filepath.Clean(rel)), snapshotCaptureExcludePrefixes(logicalName))
 }
 
 // snapshotCaptureExcludePrefixes returns the capture-only exclusions for HOME

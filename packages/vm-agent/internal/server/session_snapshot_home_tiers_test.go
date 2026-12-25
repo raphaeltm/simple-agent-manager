@@ -117,6 +117,14 @@ func (trip *sleepRoundTrip) wake() string {
 	trip.t.Helper()
 	home := trip.t.TempDir()
 	isolateStartupSnapshotHome(trip.t, home)
+	trip.restoreHome()
+	assertStartupPreservedFile(trip.t, filepath.Join(home, ".codex/sessions/rollout.jsonl"), "conversation")
+	return home
+}
+
+// restoreHome restores into the current HOME.
+func (trip *sleepRoundTrip) restoreHome() {
+	trip.t.Helper()
 	snapshotAttachmentsDir = filepath.Join(trip.t.TempDir(), "private")
 	ctx := context.Background()
 	restore, err := trip.server.fetchSnapshotRestore(ctx, "ws-1", "chat-1", "token")
@@ -132,8 +140,6 @@ func (trip *sleepRoundTrip) wake() string {
 	if err != nil {
 		trip.t.Fatalf("restore failed: %v", err)
 	}
-	assertStartupPreservedFile(trip.t, filepath.Join(home, ".codex/sessions/rollout.jsonl"), "conversation")
-	return home
 }
 
 func compressedSnapshotConfig(totalBudget, uncompressed int64) map[string]any {
@@ -809,35 +815,104 @@ func TestWakeReplacesReadOnlyFiles(t *testing.T) {
 	assertStartupPreservedFile(t, filepath.Join(destination, "a/file"), "saved")
 }
 
-// Harness state behind a linked folder is not followed. If the link leads out of HOME the
-// conversation would be lost, so the machine must stay.
+// Harness state behind a linked folder is not followed, and the link itself is not restored. So
+// wherever the link leads, the agent would lose its conversations and the machine must stay.
 func TestHarnessStateBehindALinkedFolder(t *testing.T) {
-	for name, outside := range map[string]bool{"outside HOME": true, "inside HOME": false} {
-		t.Run(name, func(t *testing.T) {
-			forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-				target := filepath.Join(trip.home, "dotfiles/local")
-				if outside {
-					target = t.TempDir()
-					// Links into /tmp count as disposable, and the test's folder is there.
-					prefixes := snapshotNoDataLinkPrefixes
-					snapshotNoDataLinkPrefixes = nil
-					t.Cleanup(func() { snapshotNoDataLinkPrefixes = prefixes })
-				}
-				writeNestedHomeFile(t, target, "share/amp/threads/s.json", "conversation")
-				if err := os.Symlink(target, filepath.Join(trip.home, ".local")); err != nil {
-					t.Fatal(err)
-				}
-				if !outside {
-					trip.mustSleepCompletely()
-					assertStartupPreservedFile(t, filepath.Join(trip.wake(), "dotfiles/local/share/amp/threads/s.json"), "conversation")
-					return
-				}
-				if manifest := trip.sleep(); manifest.Status != "degraded" || len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/.local" {
-					t.Fatalf("manifest = %s skipped %#v, want ~/.local to degrade the save", manifest.Status, manifest.Skipped)
-				}
+	for _, tc := range []struct{ name, link, codexHome string }{
+		{name: "parent folder", link: ".local"},
+		{name: "state folder", link: ".codex"},
+		{name: "moved state folder", link: "codex", codexHome: "codex"},
+		{name: "parent of a moved state folder", link: "work", codexHome: "work/share/amp"},
+	} {
+		for _, target := range []string{"dotfiles/local", "/outside"} {
+			t.Run(tc.name+" to "+target, func(t *testing.T) {
+				forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+					folder := filepath.Join(trip.home, target)
+					if target == "/outside" {
+						folder = t.TempDir()
+					}
+					if tc.codexHome != "" {
+						t.Setenv("CODEX_HOME", filepath.Join(trip.home, tc.codexHome))
+					}
+					writeNestedHomeFile(t, folder, "share/amp/threads/s.json", "conversation")
+					if err := os.RemoveAll(filepath.Join(trip.home, tc.link)); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(folder, filepath.Join(trip.home, tc.link)); err != nil {
+						t.Fatal(err)
+					}
+					manifest := trip.sleep()
+					if manifest.Status != "degraded" || len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/"+tc.link {
+						t.Fatalf("manifest = %s skipped %#v, want ~/%s to degrade the save", manifest.Status, manifest.Skipped, tc.link)
+					}
+				})
 			})
-		})
+		}
 	}
+}
+
+// Looking for the harness folders must not trip over anything else in HOME.
+func TestUnrelatedLinksInHomeDoNotFailTheSave(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		locked := filepath.Join(t.TempDir(), "locked")
+		if err := os.Mkdir(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		for link, target := range map[string]string{"me": trip.home, "loop": "loop", "gone": "nowhere", "private": filepath.Join(locked, "x")} {
+			if err := os.Symlink(target, filepath.Join(trip.home, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeNestedHomeFile(t, trip.home, "dotfiles/config/git/config", "kept")
+		if err := os.Symlink("dotfiles/config", filepath.Join(trip.home, ".config")); err != nil {
+			t.Fatal(err)
+		}
+		writeNestedHomeFile(t, trip.home, ".local", "a file where a folder is expected")
+		writeNestedHomeFile(t, trip.home, "notes.txt", "kept")
+		trip.mustSleepCompletely()
+		home := trip.wake()
+		assertStartupPreservedFile(t, filepath.Join(home, "notes.txt"), "kept")
+	})
+}
+
+// A harness folder that may not be opened could hold conversations, so the save must not look complete.
+func TestUnreadableParentOfHarnessStateFailsTheSave(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read every file")
+	}
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		writeNestedHomeFile(t, trip.home, ".local/share/amp/threads/s.json", "conversation")
+		share := filepath.Join(trip.home, ".local/share")
+		if err := os.Chmod(share, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(share, 0o700) })
+		if manifest := trip.sleep(); manifest.Status == "available" {
+			t.Fatal("the save looks complete without the conversations")
+		}
+	})
+}
+
+// A harness folder that contains other tools' settings must not carry their credentials along.
+func TestMovedHarnessStateKeepsHomeCredentialExclusions(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(trip.home, ".config"))
+		secrets := []string{".config/gh/hosts.yml", ".config/gcloud/credentials.db", ".config/git/credentials", ".config/.credentials.json"}
+		for _, secret := range secrets {
+			writeNestedHomeFile(t, trip.home, secret, "secret")
+		}
+		writeNestedHomeFile(t, trip.home, ".config/projects/s.jsonl", "conversation")
+		trip.mustSleepCompletely()
+		home := t.TempDir()
+		isolateStartupSnapshotHome(t, home)
+		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".config"))
+		trip.restoreHome()
+		assertStartupPreservedFile(t, filepath.Join(home, ".config/projects/s.jsonl"), "conversation")
+		for _, secret := range secrets {
+			assertAbsent(t, filepath.Join(home, secret))
+		}
+	})
 }
 
 // CODEX_HOME can point to another folder in HOME. That folder holds the conversation all the same.
@@ -853,16 +928,7 @@ func TestHarnessStateMovedWithinHomeStaysRequired(t *testing.T) {
 				home := t.TempDir()
 				t.Setenv("HOME", home)
 				t.Setenv("CODEX_HOME", filepath.Join(home, folder))
-				limits := zstdHomeLimits(2*testMiB, 64*testMiB)
-				var err error
-				if trip.container {
-					err = trip.server.downloadAndExtractContainerHome(context.Background(), &containerSnapshotTarget{}, "/download/home", "token", defaultSnapshotTransferIdleTimeout, limits)
-				} else {
-					err = trip.server.downloadAndExtractSessionStateTar(context.Background(), "/download/home", "token", defaultSnapshotTransferIdleTimeout, limits)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				trip.restoreHome()
 				assertStartupPreservedFile(t, filepath.Join(home, folder, "sessions/s.jsonl"), "moved conversation")
 				assertAbsent(t, filepath.Join(home, folder, "auth.json"))
 

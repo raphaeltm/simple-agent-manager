@@ -499,7 +499,9 @@ no data is lost without them, so the snapshot lists them under `omitted` in its 
 do not fail it (`nonRegularSnapshotEntry` in
 `packages/vm-agent/internal/server/session_snapshot_diagnostics.go`). One example is the
 PulseAudio runtime link that Chromium and Playwright leave in `~/.config/pulse/`. A link to data
-outside HOME fails the snapshot only inside the agent's session state, because that data is not saved. Artifact uploads wait up to `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT`
+outside HOME fails the snapshot only inside the agent's session state, because that data is not saved.
+A linked folder that leads to the agent's session state, such as a linked `~/.codex`, fails it wherever
+the link points: the link is not restored, so the agent would not find its conversation. Artifact uploads wait up to `SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT`
 (default `2m`) for the object store to answer, and report progress while they wait.
 
 **Finding out why (operators).** Every incomplete snapshot, failed capture and fallback sleep
