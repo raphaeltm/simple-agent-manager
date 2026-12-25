@@ -3,9 +3,15 @@
  * whether an agent's (Library) or a person's (sent with a message), in one viewer.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
-import { MemoryRouter } from 'react-router';
+import {
+  type Location,
+  MemoryRouter,
+  type NavigateFunction,
+  useLocation,
+  useNavigate,
+} from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../src/components/AuthProvider', async (importOriginal) => ({
@@ -48,12 +54,19 @@ const sent = (
   />
 );
 
+let router: { location: Location; navigate: NavigateFunction };
+function RouterProbe() {
+  router = { location: useLocation(), navigate: useNavigate() };
+  return null;
+}
+
 function show(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/inbox']}>
         <LibraryPreviewProvider>{ui}</LibraryPreviewProvider>
+        <RouterProbe />
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -136,5 +149,128 @@ describe('a gallery of files', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Open alone.png' }));
     await opened('alone.png');
     expect(screen.queryByRole('button', { name: 'Next attachment' })).toBeNull();
+  });
+
+  const three = (
+    <FileGalleryScope>
+      {agentFile('first')}
+      {agentFile('middle')}
+      {agentFile('last')}
+    </FileGalleryScope>
+  );
+  const openByClick = async (id: string) => {
+    fireEvent.click(screen.getByRole('link', { name: `Open ${id}.png` }));
+    return opened(`${id}.png`);
+  };
+  type Saved = { samLibraryPreview: { fileId: string; galleryItemId: string } };
+
+  // Card ids are handed out again after a reload, and history state keeps the old one.
+  it.each(['another card’s', 'no card’s'])(
+    'finds the open file’s place when its saved id is %s',
+    async (whose) => {
+      show(three);
+      await openByClick('first');
+      const { samLibraryPreview: saved } = router.location.state as Saved;
+      fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      act(() =>
+        router.navigate('/inbox', {
+          state: {
+            samLibraryPreview: {
+              projectId: 'p1',
+              fileId: 'last',
+              filename: 'last.png',
+              galleryItemId: whose === 'no card’s' ? 'gone' : saved.galleryItemId,
+            },
+          },
+        })
+      );
+      expect(await opened('last.png')).toHaveTextContent('3 of 3');
+      press('ArrowLeft');
+      expect(await opened('middle.png')).toHaveTextContent('2 of 3');
+    }
+  );
+
+  it('moves one file for each press, also before the first has shown', async () => {
+    show(three);
+    await openByClick('last');
+    const dialog = document.activeElement!;
+    act(() => {
+      fireEvent.keyDown(dialog, { key: 'ArrowLeft' });
+      fireEvent.keyDown(dialog, { key: 'ArrowLeft' });
+    });
+    expect(await opened('first.png')).toHaveTextContent('1 of 3');
+  });
+
+  it('leaves the browser’s own arrow shortcuts alone', async () => {
+    show(three);
+    await openByClick('last');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft', altKey: true });
+    expect(await opened('last.png')).toHaveTextContent('3 of 3');
+  });
+
+  it('keeps focus on the button that paged, to the end of the list', async () => {
+    show(three);
+    await openByClick('last');
+    const previous = () => screen.getByRole('button', { name: 'Previous attachment' });
+    for (const [name, place] of [
+      ['middle.png', '2 of 3'],
+      ['first.png', '1 of 3'],
+    ] as const) {
+      previous().focus();
+      fireEvent.click(previous());
+      const dialog = await opened(name);
+      await waitFor(() => expect(previous()).toHaveFocus());
+      // What a screen reader says on arrival: the file, then where it is.
+      expect(dialog).toHaveAccessibleDescription(place);
+      expect(previous()).toHaveAccessibleDescription(place);
+    }
+    expect(previous()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(previous());
+    expect(await opened('first.png')).toHaveTextContent('1 of 3');
+  });
+
+  it('says there may be more files while the conversation is not all on the page', async () => {
+    const thread = (more: boolean) => (
+      <FileGalleryScope more={more}>
+        {agentFile('one')}
+        {agentFile('two')}
+      </FileGalleryScope>
+    );
+    let finish = () => {};
+    function Thread() {
+      const [more, setMore] = useState(true);
+      finish = () => setMore(false);
+      return thread(more);
+    }
+    show(<Thread />);
+    expect(await openByClick('two')).toHaveTextContent('2 of 2+');
+    act(() => finish());
+    expect(await opened('two.png')).not.toHaveTextContent('2 of 2+');
+    expect(await opened('two.png')).toHaveTextContent('2 of 2');
+  });
+
+  it('stops counting a file that turns out to be gone while another is open', async () => {
+    let refuse = () => {};
+    const gone = new Promise<Response>((resolve) => {
+      refuse = () => resolve(Response.json({ error: 'NOT_FOUND', message: 'x' }, { status: 404 }));
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input).includes('gone') ? gone : new Promise(() => undefined)
+      )
+    );
+    show(
+      <FileGalleryScope>
+        {agentFile('gone')}
+        {agentFile('one')}
+        {agentFile('two')}
+      </FileGalleryScope>
+    );
+    expect(await openByClick('two')).toHaveTextContent('3 of 3');
+    refuse();
+    await screen.findByTestId('library-file-card-unavailable');
+    expect(await opened('two.png')).toHaveTextContent('2 of 2');
   });
 });

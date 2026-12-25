@@ -96,9 +96,12 @@ export function LibraryFileCard({
   const given = label?.trim() || null;
   const meta = query.data;
   const filename = meta?.filename ?? given ?? undefined;
-  const gallery = useFileGalleryItem<HTMLAnchorElement>({ projectId, fileId, filename });
   // A refusal counts even over facts read earlier: a file deleted since must not stay a live card.
   const refused = refusalStatus(query.error);
+  const gallery = useFileGalleryItem<HTMLAnchorElement>(
+    { projectId, fileId, filename },
+    refused === null
+  );
   const row = shape === 'grid' ? 'col-span-2' : '';
   const card = `${CARD} ${compact ? 'max-w-none' : ''} ${row}`;
   if (refused !== null)

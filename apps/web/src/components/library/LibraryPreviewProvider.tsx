@@ -32,7 +32,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import { importWithRetry } from '../../lib/lazy-with-retry';
 import { projectLibraryFilePath } from '../../lib/project-routes';
-import type { GalleryPaging } from '../shared-file-viewer/GalleryNav';
+import type { GalleryPaging, GallerySide } from '../shared-file-viewer/GalleryNav';
 import { FileGalleryContext, FileGalleryStore, markLanding } from './file-gallery';
 import {
   type FilePreviewRequest,
@@ -85,6 +85,7 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
   // replace it with another file; focus must still go back to the page control, not to a link in
   // a viewer that no longer exists.
   const openerRef = useRef<HTMLElement | null>(null);
+  const openedCardRef = useRef(false);
 
   const openLibraryFile = useCallback(
     (request: FilePreviewRequest) => {
@@ -93,8 +94,11 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
       // A new session records its opener, wherever it is (it may sit in the Library page's own
       // viewer); a replacement keeps the session's opener.
       if (!replacing) {
+        // The file's own card where there is one: Safari does not focus a link that is tapped.
         openerRef.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          (request.galleryItemId ? gallery.element(request.galleryItemId) : null) ??
+          (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+        openedCardRef.current = Boolean(request.galleryItemId);
         pagedRef.current = false;
       }
       targetRef.current = request.galleryItemId;
@@ -108,7 +112,7 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
         }
       );
     },
-    [navigate]
+    [gallery, navigate]
   );
 
   const close = useCallback(() => {
@@ -133,11 +137,17 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
     openerRef.current = null;
     const paged = pagedRef.current;
     pagedRef.current = false;
+    targetRef.current = undefined;
     if (!opener?.isConnected) return;
-    if (document.activeElement !== opener) opener.focus({ preventScroll: paged });
+    const isCard = openedCardRef.current;
+    if (document.activeElement !== opener) opener.focus({ preventScroll: isCard });
     if (paged) {
       opener.scrollIntoView?.({ block: 'center' });
       markLanding(opener);
+    } else if (isCard) {
+      // Earlier turns read meanwhile can have pushed it off the screen, in a browser that does
+      // not hold the page still for content added above. A no-op while it is in view.
+      opener.scrollIntoView?.({ block: 'nearest' });
     }
   }, [isOpen]);
 
@@ -206,15 +216,19 @@ function OpenPreview({
 }) {
   // Only while a file is open: cards coming and going cost nothing otherwise.
   const version = useSyncExternalStore(gallery.subscribe, gallery.getVersion);
-  const itemId = preview.galleryItemId;
+  void version; // The store's contents, which React cannot see change.
+  const itemId = gallery.itemOf(preview);
+  const navFocus = useRef<GallerySide | null>(null);
   const paging = useMemo<GalleryPaging | undefined>(() => {
-    void version; // The store's contents, which React cannot see change.
+    void version;
     const place = gallery.place(itemId);
     if (!place || !itemId) return undefined;
     return {
       index: place.index,
       count: place.ids.length,
+      more: place.more,
       wrap: false,
+      navFocus,
       onNavigate: (index) => onPageBy(index - place.index, itemId),
     };
   }, [gallery, itemId, onPageBy, version]);

@@ -56,6 +56,7 @@ export function LibraryFilePreview({
         paging={paging}
         onClose={onClose}
         testId="library-file-preview-placeholder"
+        loaded={false}
       >
         <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
           {metadata.isError ? (

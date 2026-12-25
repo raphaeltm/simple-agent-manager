@@ -6,6 +6,9 @@ const FOCUSABLE_SELECTOR = [
   'textarea:not([disabled])',
   'input:not([disabled])',
   'select:not([disabled])',
+  // A player's own controls are tab stops; left out, Tab wraps past it (`useModalInteraction`).
+  'audio[controls]',
+  'video[controls]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
@@ -76,7 +79,9 @@ export function useDialogFocusTrap(
         return;
       }
 
-      if (!event.shiftKey && active === last) {
+      // Inside a player the active element stays the player: the browser takes Tab from there.
+      const inPlayer = active instanceof HTMLMediaElement;
+      if (!event.shiftKey && !inPlayer && active === last) {
         event.preventDefault();
         first.focus();
       }

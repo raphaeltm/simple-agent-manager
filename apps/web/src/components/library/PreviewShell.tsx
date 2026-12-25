@@ -24,6 +24,7 @@ export function PreviewShell({
   paging,
   onClose,
   testId,
+  loaded = true,
   children,
 }: Readonly<{
   title: string;
@@ -35,10 +36,13 @@ export function PreviewShell({
   paging?: GalleryPaging;
   onClose: () => void;
   testId: string;
+  /** False while there is no file to see yet: the pane is not called its preview. */
+  loaded?: boolean;
   children: ReactNode;
 }>) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const positionId = useId();
 
   const isTopmost = useCallback(() => isTopmostPreview(dialogRef.current), []);
   useDialogFocusTrap(dialogRef, onClose, true, isTopmost);
@@ -57,6 +61,7 @@ export function PreviewShell({
       dialogRef={dialogRef}
       onClose={onClose}
       aria-labelledby={titleId}
+      aria-describedby={paging && paging.count > 1 ? positionId : undefined}
       data-testid={testId}
     >
       <header
@@ -80,12 +85,14 @@ export function PreviewShell({
         />
       </header>
       <section
-        aria-label={`Preview of ${title}`}
+        aria-label={loaded ? `Preview of ${title}` : undefined}
         className={`${paneClassName('quiet')} relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}
       >
         {children}
       </section>
-      {paging && paging.count > 1 && <GalleryFooter title={title} paging={paging} />}
+      {paging && paging.count > 1 && (
+        <GalleryFooter title={title} paging={paging} positionId={positionId} />
+      )}
     </PreviewFrame>
   );
 }

@@ -70,6 +70,9 @@ async function open(page: Page) {
       body: route.request().method() === 'HEAD' ? '' : picture(900, 600, '#7a4b2a', 'My sketch'),
     })
   );
+  await page.route('**/api/projects/*/library/*/comments', (route) =>
+    route.fulfill({ json: { comments: [] } })
+  );
   await page.goto(`/inbox?${new URLSearchParams({ item: REF, project: 'p-billing' })}`);
   await expect(page.getByRole('link', { name: 'Open Last one' })).toBeVisible();
 }
@@ -152,11 +155,42 @@ for (const viewport of [
       await expect(dialog(page).getByText('4 of 6')).toBeVisible();
 
       await dialog(page).getByRole('button', { name: 'Show comments' }).click();
+      // An empty box: nothing is held back for unsent text, the box just keeps its arrow keys.
       const box = dialog(page).getByRole('textbox').first();
-      await box.fill('A half-written comment');
       await box.press('ArrowLeft');
-      await expect(box).toHaveValue('A half-written comment');
+      await box.press('ArrowRight');
+      await expect(box).toBeFocused();
       await expect(dialog(page).getByText('4 of 6')).toBeVisible();
+    });
+
+    test('a reload keeps the open file, its place and the paging', async ({ page }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last two' }).click();
+      await expect(dialog(page).getByText('6 of 6')).toBeVisible();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page)).toHaveAccessibleName('mobile-end-of-thread.png');
+      await expect(dialog(page).getByText('4 of 6')).toBeVisible();
+      await page.reload();
+      await expect(dialog(page)).toHaveAccessibleName('mobile-end-of-thread.png');
+      // The same picture is in the text and in the last message: whichever card it is found by,
+      // the place is one of that file's and the neighbours are its neighbours.
+      await expect(dialog(page).getByText(/^(4|6) of 6$/)).toBeVisible();
+      await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page)).not.toHaveAccessibleName('mobile-end-of-thread.png');
+      await expect(dialog(page).getByText(/^(3|5) of 6$/)).toBeVisible();
+    });
+
+    test('Enter on a paging button can be pressed again and again', async ({ page }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last two' }).click();
+      const previous = dialog(page).getByRole('button', { name: 'Previous attachment' });
+      await previous.focus();
+      for (const place of [5, 4, 3, 2, 1]) {
+        await page.keyboard.press('Enter');
+        await expect(dialog(page).getByText(`${place} of 6`)).toBeVisible();
+        await expect(previous).toBeFocused();
+      }
     });
 
     test('quick presses each move one file', async ({ page }) => {
@@ -210,9 +244,9 @@ for (const viewport of [
       await page.keyboard.press('ArrowLeft');
       await expect(dialog(page)).toHaveAccessibleName('my-sketch.png');
       await expect(dialog(page).getByAltText('my-sketch.png')).toBeVisible();
-      expect(await dialog(page).boundingBox()).toEqual(agents);
+      await expect.poll(() => dialog(page).boundingBox()).toEqual(agents);
       // The buttons stay under the pointer or thumb while paging across both kinds.
-      expect(await next.boundingBox()).toEqual(agentsNext);
+      await expect.poll(() => next.boundingBox()).toEqual(agentsNext);
       await expect(
         dialog(page).getByRole('link', { name: 'Download my-sketch.png' })
       ).toBeVisible();

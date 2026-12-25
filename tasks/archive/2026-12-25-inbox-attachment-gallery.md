@@ -29,15 +29,21 @@ earlier picture the reader had to close the viewer, scroll and open the other on
 - [x] Sent files open in the Library viewer's window (`PreviewShell`)
 - [x] Quick presses each move one file
 - [x] The image spinner stays centred once the picture's size is known
-- [x] User guide (`guides/inbox.md`)
+- [x] User guide (`guides/inbox.md`) and configuration table
+- [x] Review: a saved card id counts only for the same file after a reload (`itemOf`)
+- [x] Review: a paging button keeps focus in the next file's viewer; dialog described by its place
+- [x] Review: unread turns are disclosed in the count ("3 of 9+")
+- [x] Review: Tab reaches a lone player; a dictation in progress also holds paging
+- [x] Review: the browser spec runs in CI (named `*-audit.spec.ts`)
 
 ## Acceptance criteria
 
 - [x] Left from the newest message's first file reaches every earlier file, and closing shows the last one
-      (`inbox-attachment-gallery.spec.ts`, `file-gallery.test.tsx`)
+      (`inbox-attachment-gallery-audit.spec.ts`, `file-gallery.test.tsx`)
 - [x] A half-written comment is never paged away (same spec, proven to fail without the guard)
 - [x] A sent file's window and buttons are in the same place as an agent file's (same spec)
-- [ ] Verified on staging, with an annotated video
+
+The staging run and its annotated video are recorded in PR #3285, which cannot merge without them.
 
 ## Not included
 

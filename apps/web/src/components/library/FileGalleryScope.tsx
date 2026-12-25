@@ -10,13 +10,21 @@ import { readFilePreview } from './library-preview-context';
 
 export function FileGalleryScope({
   children,
+  more = false,
   onOpenChange,
 }: {
   children: ReactNode;
+  /** There are turns not on the page yet, so the count of files is not final ("3 of 9+"). */
+  more?: boolean;
   /** Whether one of this gallery's files is open: the time to load the rest of the page. */
   onOpenChange?: (open: boolean) => void;
 }) {
   const id = useId();
+  const store = useContext(FileGalleryContext);
+  useEffect(() => {
+    store?.setMore(id, more);
+  }, [store, id, more]);
+  useEffect(() => () => store?.setMore(id, false), [store, id]);
   return (
     <FileGalleryScopeContext.Provider value={id}>
       {children}
@@ -39,7 +47,7 @@ function OpenWatch({
   const store = useContext(FileGalleryContext);
   const { state } = useLocation();
   useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getVersion ?? noVersion);
-  const open = store?.galleryOf(readFilePreview(state)?.galleryItemId) === galleryId;
+  const open = store?.galleryOf(store.itemOf(readFilePreview(state))) === galleryId;
   const report = useRef(onOpenChange);
   useEffect(() => {
     report.current = onOpenChange;

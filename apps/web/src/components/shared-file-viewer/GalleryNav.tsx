@@ -4,17 +4,27 @@
  */
 import { IconButton } from '@simple-agent-manager/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { type RefObject, useEffect, useMemo, useState } from 'react';
+import { type RefObject, useEffect, useId, useMemo, useState } from 'react';
+
+export type GallerySide = 'previous' | 'next';
 
 export interface GalleryPaging {
   index: number;
   count: number;
+  /** There may be files that are not counted yet: "3 of 9+". */
+  more?: boolean;
   onNavigate: (index: number) => void;
   /**
    * Past the last file comes the first. Right for the few files of one message; in a whole
    * conversation it would jump the reader from one end to the other, so there the ends stop.
    */
   wrap?: boolean;
+  /**
+   * Which of the two buttons has focus, kept by the caller. Set it where paging opens a new
+   * viewer for the next file: that viewer puts focus back on the button, so a keyboard user can
+   * press it again.
+   */
+  navFocus?: RefObject<GallerySide | null>;
 }
 
 function step({ index, count, wrap }: GalleryPaging, by: 1 | -1): number | null {
@@ -32,6 +42,20 @@ export function useGalleryKeys(
   modalRef: RefObject<HTMLElement | null>,
   paging: GalleryPaging | undefined
 ) {
+  // After the viewer's own effect has put focus on the dialog: call this hook below that one.
+  const navFocus = paging?.navFocus;
+  useEffect(() => {
+    const modal = modalRef.current;
+    if (!modal || !navFocus) return;
+    if (navFocus.current)
+      modal.querySelector<HTMLElement>(`[data-gallery-nav="${navFocus.current}"]`)?.focus();
+    const track = (event: FocusEvent) => {
+      const nav = (event.target as Element).closest<HTMLElement>('[data-gallery-nav]');
+      navFocus.current = nav ? (nav.dataset.galleryNav as GallerySide) : null;
+    };
+    modal.addEventListener('focusin', track);
+    return () => modal.removeEventListener('focusin', track);
+  }, [modalRef, navFocus]);
   useEffect(() => {
     if (!paging || paging.count < 2) return;
     const onKey = (event: KeyboardEvent) => {
@@ -74,7 +98,9 @@ export function useHoldForUnsentText(
         ...paging,
         onNavigate: (index) => {
           const fields = modalRef.current?.querySelectorAll('textarea') ?? [];
-          const unsent = [...fields].find((field) => field.value.trim() !== '');
+          const unsent = [...fields].find(
+            (field) => field.value.trim() !== '' || field.dataset.dictating !== undefined
+          );
           if (!unsent) {
             paging.onNavigate(index);
             return;
@@ -97,44 +123,59 @@ export function useHoldForUnsentText(
   return { heldPaging, holding };
 }
 
+const NAV_END = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-55';
+
 export function GalleryFooter({
   title,
   paging,
   notice,
+  positionId,
   className = '',
 }: {
   title: string;
   paging: GalleryPaging;
   /** Why the last press did not page (`useHoldForUnsentText`). */
   notice?: string;
+  /** Id for "3 of 9", for a dialog that is described by it. */
+  positionId?: string;
   className?: string;
 }) {
   const previous = step(paging, -1);
   const next = step(paging, 1);
+  const ownId = useId();
+  const position = positionId ?? ownId;
   return (
     <footer className={`flex shrink-0 items-center justify-between ${className}`}>
       <IconButton
-        data-gallery-nav=""
+        data-gallery-nav="previous"
         label="Previous attachment"
         icon={<ChevronLeft size={18} />}
-        disabled={previous === null}
+        // Not `disabled`: at the end it would drop the focus of whoever just pressed it.
+        aria-disabled={previous === null}
+        aria-describedby={position}
+        className={NAV_END}
         onClick={() => previous !== null && paging.onNavigate(previous)}
       />
       <div className="flex min-w-0 flex-col items-center px-2 text-center text-xs text-fg-muted">
         <span className="tabular-nums" aria-live="polite">
           {/* Paging says which file it landed on, not only its number. */}
           <span className="sr-only">{title}, </span>
-          {paging.index + 1} of {paging.count}
+          <span id={position}>
+            {paging.index + 1} of {paging.count}
+            {paging.more && '+'}
+          </span>
         </span>
         <span role="status" className="text-warning-fg">
           {notice}
         </span>
       </div>
       <IconButton
-        data-gallery-nav=""
+        data-gallery-nav="next"
         label="Next attachment"
         icon={<ChevronRight size={18} />}
-        disabled={next === null}
+        aria-disabled={next === null}
+        aria-describedby={position}
+        className={NAV_END}
         onClick={() => next !== null && paging.onNavigate(next)}
       />
     </footer>

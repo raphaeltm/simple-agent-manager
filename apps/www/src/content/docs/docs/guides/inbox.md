@@ -201,7 +201,11 @@ item scrolls along underneath, so closing the preview leaves you at the file you
 for a moment (`FileGalleryScope`, `apps/web/src/components/library/FileGalleryScope.tsx`;
 `LibraryPreviewProvider` in the same folder). A comment you have not posted keeps you on its file
 until you post or clear it. Files inside a folded **Context** and in **Files in this item** are not
-part of this order.
+part of this order, and a file linked in a sentence opens on its own.
+
+Opening a file also reads the older part of a long conversation, up to ten pages
+(`useInboxGalleryPages`, `apps/web/src/components/inbox/useInboxGalleryPages.ts`). While some of it
+is still unread the count says so (**3 of 9+**); **Show more of the conversation** reads the rest.
 
 A card's name, type and size are read straight away, but the file's contents are not read until
 the card is near the screen, and at most three files are read at a time (`useStillRead`,
@@ -370,9 +374,11 @@ is recreated. An idle or unsupported agent gets the next prompt instead. Attachm
 that exceed the live steering size limit use that next-prompt path.
 
 Your reply shows on the item as you wrote it, with Markdown rendered (bold, lists, links) and the
-line breaks you typed. Files you sent with it show under it as thumbnails and cards, and open
-again in a viewer, as they do [in the chat](/docs/guides/chat-features/#attach-files-to-a-message)
-(`ReplyTurn` in `apps/web/src/components/inbox/InboxConversationTurns.tsx`).
+line breaks you typed. Files you sent with it show under it as thumbnails and cards, as they do
+[in the chat](/docs/guides/chat-features/#attach-files-to-a-message)
+(`ReplyTurn` in `apps/web/src/components/inbox/InboxConversationTurns.tsx`), and open in the same
+preview as the agent's files (`SentFilePreview`,
+`apps/web/src/components/sent-attachments/SentFilePreview.tsx`).
 **Files in this item** and the paperclip count stay the agent's files only.
 
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in

@@ -38,7 +38,7 @@ function SentItem({
   onOpen: (() => void) | null;
 }) {
   const openInGallery = useLibraryPreview();
-  const { ref, galleryItemId } = useFileGalleryItem<HTMLButtonElement>(request);
+  const { ref, galleryItemId } = useFileGalleryItem<HTMLButtonElement>(request, onOpen !== null);
   const [media, setMedia] = useState<FileMedia>({});
   const info = useMemo(() => fileInfo(file.card), [file.card]);
   const { filename } = file.attachment;

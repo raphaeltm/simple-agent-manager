@@ -59,6 +59,7 @@ export function FilePreviewModal({
 }: FilePreviewModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const positionId = useId();
   const isMobile = useIsMobile();
   const [commentsOpen, setCommentsOpen] = useState(Boolean(initialCommentThreadId));
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(initialCommentThreadId);
@@ -173,6 +174,7 @@ export function FilePreviewModal({
       dialogRef={dialogRef}
       onClose={onClose}
       aria-labelledby={titleId}
+      aria-describedby={heldPaging && heldPaging.count > 1 ? positionId : undefined}
       outside={
         selection &&
         (coarsePointer ? (
@@ -355,6 +357,7 @@ export function FilePreviewModal({
         <GalleryFooter
           title={file.filename}
           paging={heldPaging}
+          positionId={positionId}
           notice={holding ? 'Post or clear your comment first' : undefined}
         />
       )}

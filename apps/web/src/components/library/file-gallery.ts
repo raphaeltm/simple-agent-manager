@@ -8,11 +8,11 @@
  */
 import { createContext, type RefObject, useContext, useEffect, useId, useRef } from 'react';
 
-import type { FilePreviewRequest } from './library-preview-context';
+import { type FilePreviewRequest, isSentPreview } from './library-preview-context';
 
 interface GalleryItem {
   galleryId: string;
-  /** Null while the card has nothing to open (a file that is gone). */
+  /** Null until the card is on the page. */
   element: () => HTMLElement | null;
   request: () => FilePreviewRequest;
 }
@@ -21,10 +21,23 @@ export interface GalleryPlace {
   /** Every file of the open file's gallery, in page order. */
   ids: string[];
   index: number;
+  /** The conversation has turns that are not on the page, so there may be more files. */
+  more: boolean;
+}
+
+function sameFile(a: FilePreviewRequest, b: FilePreviewRequest): boolean {
+  if (isSentPreview(a))
+    return (
+      isSentPreview(b) &&
+      a.sessionId === b.sessionId &&
+      a.attachment.uploadId === b.attachment.uploadId
+    );
+  return !isSentPreview(b) && a.projectId === b.projectId && a.fileId === b.fileId;
 }
 
 export class FileGalleryStore {
   private readonly items = new Map<string, GalleryItem>();
+  private readonly partial = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -45,6 +58,29 @@ export class FileGalleryStore {
     return this.items.get(id)?.request() ?? null;
   }
 
+  /** Whether a gallery's conversation has turns that are not on the page. */
+  setMore(galleryId: string, more: boolean) {
+    if (this.partial.has(galleryId) === more) return;
+    if (more) this.partial.add(galleryId);
+    else this.partial.delete(galleryId);
+    this.changed();
+  }
+
+  /**
+   * The card an open file belongs to. The id it was opened with outlives the page (history state
+   * survives a reload) and card ids do not: after a reload it can be another file's card. So the
+   * id counts only for the same file, and the file's first card stands in for it otherwise.
+   */
+  itemOf(preview: FilePreviewRequest | null): string | undefined {
+    const id = preview?.galleryItemId;
+    if (!preview || !id) return undefined;
+    const own = this.items.get(id);
+    if (own && sameFile(own.request(), preview)) return id;
+    for (const [itemId, item] of this.items)
+      if (item.element() && sameFile(item.request(), preview)) return itemId;
+    return undefined;
+  }
+
   galleryOf(id: string | undefined): string | null {
     return (id && this.items.get(id)?.galleryId) || null;
   }
@@ -63,7 +99,7 @@ export class FileGalleryStore {
     );
     const ids = found.map((item) => item.id);
     const index = ids.indexOf(id);
-    return index < 0 ? null : { ids, index };
+    return index < 0 ? null : { ids, index, more: this.partial.has(galleryId) };
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -90,7 +126,9 @@ export const FileGalleryScopeContext = createContext<string | null>(null);
  * open it with `galleryItemId`; both do nothing outside a gallery.
  */
 export function useFileGalleryItem<T extends HTMLElement>(
-  request: FilePreviewRequest
+  request: FilePreviewRequest,
+  /** False while the card has nothing to open (a file that is gone). */
+  opens = true
 ): { ref: RefObject<T | null>; galleryItemId: string | undefined } {
   const store = useContext(FileGalleryContext);
   const galleryId = useContext(FileGalleryScopeContext);
@@ -101,13 +139,13 @@ export function useFileGalleryItem<T extends HTMLElement>(
     latest.current = request;
   });
   useEffect(() => {
-    if (!store || !galleryId) return;
+    if (!store || !galleryId || !opens) return;
     return store.register(id, {
       galleryId,
       element: () => ref.current,
       request: () => latest.current,
     });
-  }, [store, galleryId, id]);
+  }, [store, galleryId, id, opens]);
   return { ref, galleryItemId: store && galleryId ? id : undefined };
 }
 
