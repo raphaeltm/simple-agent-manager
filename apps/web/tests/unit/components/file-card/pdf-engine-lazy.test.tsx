@@ -31,7 +31,7 @@ afterEach(() => {
 
 it('loads the PDF engine only once a PDF card is on screen', async () => {
   const screenEdge = installIntersectionObserver();
-  const source = (id: string) => ({ from: 'library' as const, url: `https://api.test/${id}` });
+  const source = (id: string) => ({ from: 'stored' as const, url: `https://api.test/${id}` });
   render(
     <>
       <div data-testid="picture">
