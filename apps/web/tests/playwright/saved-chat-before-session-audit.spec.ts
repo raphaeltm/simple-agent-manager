@@ -145,7 +145,9 @@ class Backend {
       if (path.startsWith('/api/notifications')) {
         return route.fulfill({ json: { notifications: [], unreadCount: 0 } });
       }
-      if (/^\/api\/(credentials|github|agents$)/.test(path)) return route.fulfill({ json: [] });
+      if (/^\/api\/(credentials|github|agents$|nodes$)/.test(path)) {
+        return route.fulfill({ json: [] });
+      }
       if (path === '/api/projects') return route.fulfill({ json: { projects: [], total: 0 } });
       if (path === '/api/projects/proj-test-1') {
         this.projectAsked = true;
@@ -298,6 +300,9 @@ test.describe('Saved chat before the session check, installed app', () => {
     await expect.poll(async () => (await readDisk(page)).hint).not.toBe(diskBefore.hint);
     await screenshot(page, 'saved-chat-confirmed', { scopeToProject: true });
     await page.keyboard.press('Control+k');
+    await expect(palette).toBeVisible();
+    // Still there once the lists it asks for have arrived.
+    await expect.poll(() => backend.sent).toContain('GET /api/nodes');
     await expect(palette).toBeVisible();
   });
 
