@@ -9,6 +9,7 @@ import { log } from '../lib/logger';
 import { markTaskSubmitOperation } from '../lib/task-submit-diagnostics';
 import { errors } from '../middleware/error';
 import { operationDeps } from '../operation-ports';
+import { keepChatAttachments } from './chat-attachments';
 import * as projectDataService from './project-data';
 import type { SubmitVmTaskInput } from './submit-vm-task';
 import { markTaskFailedIfNonTerminal } from './task-failure';
@@ -54,6 +55,7 @@ export async function persistVmTaskSession(
     samReservation,
     body,
     message,
+    validatedAttachments,
     setOperation,
     getOperation,
   } = input;
@@ -100,9 +102,19 @@ export async function persistVmTaskSession(
       sessionId,
       'user',
       message,
-      null,
+      // The chat shows a card for each file from this, as it does for a follow-up's.
+      validatedAttachments.length > 0 ? { attachments: validatedAttachments } : null,
       ...(samReservation ? ([samReservation.initialMessageId] as const) : ([] as const))
     );
+
+    // The runner deletes the staged uploads once they reach the workspace, so the copy the
+    // person can open again is made now. It never throws.
+    await keepChatAttachments(env, {
+      projectId,
+      sessionId,
+      uploaderUserId: userId,
+      attachments: validatedAttachments,
+    });
   } catch (err) {
     markTaskSubmitOperation(err, getOperation());
     if (samReservation) throw err;

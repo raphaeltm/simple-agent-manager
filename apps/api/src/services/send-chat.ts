@@ -18,6 +18,7 @@ import { cancelScheduledSessionSleep } from '../services/session-snapshots';
 import { buildVisibleInitialPrompt } from './agent-bootstrap-prompt';
 import { authorizeAgentWake } from './agent-wake-authorization';
 import { validateAttachments } from './attachment-upload';
+import { keepChatAttachments } from './chat-attachments';
 import type { SessionWriterContext } from './session-access';
 import { buildSharedSessionSpeakerLine, loadSharedSessionNames } from './shared-session-names';
 
@@ -195,7 +196,18 @@ Their message:
         ...(attachments.length > 0 ? { attachments } : {}),
       },
     });
-    await inboxReply?.afterAcceptance?.();
+    try {
+      await inboxReply?.afterAcceptance?.();
+    } finally {
+      // The message is sent. Keep its files for the life of the chat, so the person can open
+      // them again from the chat and the inbox; a failed copy is logged and never thrown.
+      await keepChatAttachments(env, {
+        projectId,
+        sessionId,
+        uploaderUserId: userId,
+        attachments,
+      });
+    }
     return {
       accepted: true,
       status: 'queued',
