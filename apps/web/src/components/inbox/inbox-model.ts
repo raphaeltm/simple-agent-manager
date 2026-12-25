@@ -301,6 +301,20 @@ export function hasAnswerControls(item: InboxItem): boolean {
 }
 
 /**
+ * A permission the person declined by replying from the inbox, still listed. Its request is
+ * gone (the server allows a reply only on such a "done" permission: `canReply`), so it is no
+ * longer a live request and closes when archived (`archiveInboxItem`, packages/operations).
+ */
+export function isDeclinedPermission(item: InboxItem): boolean {
+  return item.kind === 'permission' && item.status === 'done' && item.canReply === true;
+}
+
+/** Whether the person may archive the item: an open item they can act on, or a declined permission. */
+export function canArchiveItem(item: InboxItem): boolean {
+  return (item.status === 'open' && item.canAct) || isDeclinedPermission(item);
+}
+
+/**
  * Reviews and results are answered from the inbox: "Looks good" / "Got it", or a reply.
  * Not a command revision review: acknowledging one would approve nothing, so it is decided
  * through `InboxCommandRevisionControls` instead.

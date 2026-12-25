@@ -1,8 +1,8 @@
 /**
  * Inbox replies visual audit (idea 01M7N16AF5HDPH1ZND4D4RJ00J) at 375px and 1280px: an item as a
  * conversation (long text, many turns, attachments), writing a reply with an attachment, the
- * receipt, a pending permission's decline notice, a settled declined permission, the Archived
- * "With the agent" label, and the row of an item the agent responded on.
+ * receipt, a pending permission's decline notice, a settled declined permission and archiving it,
+ * the Archived "With the agent" label, and the row of an item the agent responded on.
  */
 import { expect, type Page, test } from '@playwright/test';
 
@@ -143,6 +143,26 @@ for (const viewport of [
       await expect(page.getByTestId('inbox-reply-declines')).toHaveCount(0);
       await expectComposerPinned(page);
       await check(page, `inbox-replies-permission-settled-${viewport.label}`);
+    });
+
+    test('a settled, declined permission can be archived', async ({ page }) => {
+      const mock = state();
+      await openItem(page, mock, 'attention:s-perm:m-settled', 'p-infra');
+      const archive = page.getByRole('button', { name: /^Archive(?!d)/ });
+      await expect(archive).toBeVisible();
+      // The Archive button sits inside the item pane, fully on screen.
+      const pane = (await page.getByRole('region', { name: 'Inbox item' }).boundingBox())!;
+      const box = (await archive.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(pane.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width + 1);
+      await check(page, `inbox-replies-permission-settled-archive-${viewport.label}`);
+      await archive.click();
+      await expect(page.getByTestId('inbox-receipt')).toContainText('Archived');
+      await check(page, `inbox-replies-permission-settled-archived-${viewport.label}`);
+      // The archive is sent when the undo window ends.
+      await expect
+        .poll(() => mock.archived, { timeout: 15_000 })
+        .toContain('attention:s-perm:m-settled');
     });
 
     test('undelivered replies have truthful status instead of an agent-response hint', async ({
