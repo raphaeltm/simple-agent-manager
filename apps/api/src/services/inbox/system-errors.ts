@@ -205,8 +205,8 @@ const TASK_SWEEP_MAX_PAGES = 5;
  * (`idx_tasks_failed_updated`), newest first, `4 × inbox.errorSweepBatchSize` rows each, at most
  * `TASK_SWEEP_MAX_PAGES` pages; it stops early once `inbox.errorSweepBatchSize` items are filed
  * (about five D1 round trips each) or the window is exhausted; then one UPDATE for the closes,
- * driven from the tasks changed inside the window (`tasks(updated_at, id)`, then the unique
- * dedupe-key index). A candidate leaves the set once it has an item (the NOT EXISTS,
+ * driven from the items that still hold a task's key (`idx_asks_error_key`), about two rows read
+ * for each. A candidate leaves the set once it has an item (the NOT EXISTS,
  * `idx_asks_error_task`) or once it ages out of the window. A failure a person set themselves is
  * excluded in SQL; the other normal endings (classified in code) are paged past. Throughput at the
  * defaults (batch 10, lookback 30 min, a tick every 5 min): 200 rows read and 10 items filed per tick, so normal
@@ -279,10 +279,16 @@ export async function runInboxSystemErrorSweep(
   }
 
   // A task that left `failed` (retried in place, reset, or recovered) closes its item. Driven
-  // from the tasks that changed inside the lookback window (`tasks(updated_at, id)`), not from
-  // every held key, so the cost follows how often tasks change rather than how many items are
-  // still open (rule 47). A task that recovers while this sweep is down for longer than the
-  // window keeps its item open; Retry on it is then refused and the person archives it.
+  // from the items that still hold a task's key, each checked against its task by primary key, so
+  // the cost is about two rows per held key (rule 47): 1,000 keys read 2,000 rows, 10,000 read
+  // 20,000. Archived items keep their key while the task stays failed, so the count only grows
+  // slowly (production held 8 task keys after five weeks). Driving it from the recently changed
+  // tasks instead read the whole task table, twice: the `tasks(updated_at)` indexes cover only
+  // active and failed tasks, and a full one would cost a write on every task update.
+  // The two key bounds are the prefix `error:task:` as an index range (`;` follows `:`), and 12
+  // is the first character after it.
+  // A task that recovers while this sweep is down for longer than the lookback window keeps its
+  // item open; Retry on it is then refused and the person archives it.
   let closed = 0;
   try {
     const result = await env.DATABASE.prepare(
@@ -292,9 +298,10 @@ export async function runInboxSystemErrorSweep(
               resolved_at = CASE WHEN status = 'open' THEN ? ELSE resolved_at END,
               notified_at = COALESCE(notified_at, ?), dedupe_key = NULL, updated_at = ?
         WHERE kind = 'error' AND status IN ('open', 'archived')
-          AND (project_id, dedupe_key) IN (
-            SELECT t.project_id, 'error:task:' || t.id FROM tasks t
-             WHERE t.updated_at > ? AND t.status != 'failed')`
+          AND dedupe_key >= 'error:task:' AND dedupe_key < 'error:task;'
+          AND EXISTS (SELECT 1 FROM tasks t
+            WHERE t.id = substr(asks.dedupe_key, 12) AND t.project_id = asks.project_id
+              AND t.updated_at > ? AND t.status != 'failed')`
     )
       .bind(now, now, now, since)
       .run();
