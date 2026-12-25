@@ -565,6 +565,8 @@ export interface InboxMockState {
   replied?: string[];
   /** Reply request bodies, in order. */
   replyBodies?: unknown[];
+  /** The item read's `context` by item ref, in place of the default two messages. */
+  contexts?: Record<string, unknown>;
 }
 
 export async function setupInboxMocks(page: Page, state: InboxMockState) {
@@ -676,7 +678,7 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
           nextResponseCursor: null,
           hasMore: false,
         },
-        context: {
+        context: state.contexts?.[ref] ?? {
           before: [
             {
               id: 'm1',
@@ -684,6 +686,7 @@ export async function setupInboxMocks(page: Page, state: InboxMockState) {
               content: 'Ship the Stripe billing flow this week. Live mode, EU customers first.',
               createdAt: NOW - 30 * MIN,
               truncated: false,
+              toolMetadata: null,
             },
             {
               id: 'm2',
