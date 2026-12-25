@@ -360,7 +360,12 @@ async function gotoAuditedPage(page: Page, theme: 'dark' | 'light', path: string
 
 async function auditFileList(
   page: Page,
-  { refreshLabel, endpoint, file, screenshotName }: {
+  {
+    refreshLabel,
+    endpoint,
+    file,
+    screenshotName,
+  }: {
     refreshLabel: string;
     endpoint: string;
     file: string;
