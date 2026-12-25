@@ -82,6 +82,18 @@ export interface LogicalMessage {
    * cursors, or one from a read that ran out of time); null when that could not be checked in time.
    */
   continuesInNewerPage: boolean | null;
+  /**
+   * The stored row's metadata, on a user-role message and only when the request asked for it
+   * (`userMetadataMaxChars`): who or what sent the message and the files sent with it, which a
+   * reader needs to draw the message as the chat does. Null when the row has none, or when it
+   * is larger than the request allows (`toolMetadataOmitted`).
+   */
+  toolMetadata?: Record<string, unknown> | null;
+  /**
+   * True when the row has metadata that was left out for its size. Without it nothing says who
+   * sent the message, so a reader must not draw it as the person's own.
+   */
+  toolMetadataOmitted?: true;
 }
 
 export type LogicalEntry = LogicalMessage | LogicalActivity;
@@ -142,6 +154,30 @@ function toolMetadata(row: Row): Record<string, unknown> {
   return meta && typeof meta === 'object' && !Array.isArray(meta)
     ? (meta as Record<string, unknown>)
     : {};
+}
+
+/**
+ * A user message's row metadata for a reader that asked for it, or null. A user message is one
+ * stored row (only `MERGED_MESSAGE_ROLES` merge), so the run's first row is the message.
+ * Metadata larger than `maxChars` once serialized is left out rather than cut (half an object
+ * would be read as a different message), and the message says so (`toolMetadataOmitted`): the
+ * metadata is the only thing that tells a message SAM or a teammate sent from the reader's own.
+ */
+export function userMessageMetadata(
+  run: Run,
+  maxChars: number
+): Pick<LogicalMessage, 'toolMetadata' | 'toolMetadataOmitted'> {
+  const meta = run.rows[run.rows.length - 1]?.toolMetadata;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return { toolMetadata: null };
+  let fits = false;
+  try {
+    fits = JSON.stringify(meta).length <= maxChars;
+  } catch {
+    // Not serializable: treated as too large, so the reader is told something was left out.
+  }
+  return fits
+    ? { toolMetadata: meta as Record<string, unknown> }
+    : { toolMetadata: null, toolMetadataOmitted: true };
 }
 
 export function emptyActivity(): LogicalActivity {

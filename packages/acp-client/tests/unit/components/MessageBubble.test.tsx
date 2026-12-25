@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { act, render, screen, fireEvent } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { MessageBubble } from '../../../src/components/MessageBubble';
 import { setupRafMock } from '../helpers/raf-mock';
 
@@ -666,5 +667,44 @@ describe('MessageBubble after typing a reply', () => {
     expect(container.querySelector('table')).not.toBeNull();
     expect(container.querySelectorAll('pre')).toHaveLength(2);
     vi.restoreAllMocks();
+  });
+});
+
+describe('MessageBubble images', () => {
+  const address = 'https://images.example.com/rates.png';
+  const text = `Chart: ![Rates by region](${address})`;
+
+  it('draws a markdown image by default, as a chat does', () => {
+    const { container } = render(<MessageBubble text={text} role="agent" />);
+
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(address);
+  });
+
+  it.each(['agent', 'user'] as const)(
+    'leaves it a link and requests nothing when images are links (%s)',
+    (role) => {
+      const { container } = render(<MessageBubble text={text} role={role} images="link" />);
+
+      expect(container.querySelector('img')).toBeNull();
+      const link = screen.getByRole('link', { name: 'Rates by region' });
+      expect(link.getAttribute('href')).toBe(address);
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    }
+  );
+
+  it('uses the address as the link words when the image has no caption', () => {
+    render(<MessageBubble text={`![](${address})`} role="agent" images="link" />);
+
+    expect(screen.getByRole('link', { name: address }).getAttribute('href')).toBe(address);
+  });
+
+  it('drops an image whose address is not safe to follow', () => {
+    const { container } = render(
+      <MessageBubble text="![run](javascript:alert(1))" role="agent" images="link" />
+    );
+
+    expect(container.querySelector('a')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('run');
   });
 });
