@@ -270,13 +270,24 @@ async function discardKeptSave(env: Env, save: KeptSave, now = new Date()): Prom
   return keys.length;
 }
 
-/** The chat was closed or its workspace deleted by its owner: its kept saves go with it. */
+/**
+ * The chat was closed or its workspace deleted by its owner: its kept saves go with it. Never
+ * throws: a save that could not be deleted keeps its row, and `purgeKeptSaves` deletes it when it
+ * expires.
+ */
 export async function deleteKeptSavesForChat(env: Env, owner: SaveOwner): Promise<void> {
-  const saves = await drizzle(env.DATABASE, { schema })
-    .select()
-    .from(schema.sessionSnapshotKeptSaves)
-    .where(ownedBy(owner));
-  for (const save of saves) await discardKeptSave(env, save);
+  try {
+    const saves = await drizzle(env.DATABASE, { schema })
+      .select()
+      .from(schema.sessionSnapshotKeptSaves)
+      .where(ownedBy(owner));
+    for (const save of saves) await discardKeptSave(env, save);
+  } catch (error) {
+    log.warn('session_kept_save.chat_delete_failed', {
+      ...owner,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** Delete saves that expired, or whose project or user no longer exists. */

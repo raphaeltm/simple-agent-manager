@@ -1032,16 +1032,10 @@ crudRoutes.post('/:taskId/close', requireAuth(), requireApproved(), async (c) =>
     }
   }
 
-  // An archived chat cannot wake, so nobody could recover its kept saves. Best effort: they expire.
+  // An archived chat cannot wake, so nobody could recover its kept saves.
   if (archiveChatSessionId) {
     c.executionCtx.waitUntil(
-      deleteKeptSavesForChat(c.env, {
-        chatSessionId: archiveChatSessionId,
-        projectId,
-        userId,
-      }).catch((error) =>
-        log.warn('task.close.kept_save_delete_failed', { taskId, projectId, error: String(error) })
-      )
+      deleteKeptSavesForChat(c.env, { chatSessionId: archiveChatSessionId, projectId, userId })
     );
   }
 

@@ -5,6 +5,7 @@ const recoveryMocks = vi.hoisted(() => ({
   loadLiveAuthority: vi.fn(),
   persistLiveResumed: vi.fn(),
   transcriptStart: vi.fn(),
+  failedRestoreStart: vi.fn(),
   persistRecovering: vi.fn(),
   persistRecovered: vi.fn(),
   persistFailed: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('../../../src/durable-objects/vm-agent-container-recovery-failure', () =
 
 vi.mock('../../../src/services/instant-transcript-fallback', () => ({
   instantTranscriptFallbackStart: recoveryMocks.transcriptStart,
+  instantFailedRestoreStart: recoveryMocks.failedRestoreStart,
 }));
 
 vi.mock('../../../src/services/container-wake-commit', () => ({
@@ -780,6 +782,88 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
       )
     ).toBe(false);
     expect(recoveryMocks.commitWake).not.toHaveBeenCalled();
+  });
+
+  describe('when the restore itself reports degraded', () => {
+    const answer = { status: 'degraded', restoredParts: { home: true, repository: false } };
+    const fresh = { protocolVersion: 1, initialPrompt: 'Continue', deliveryId: 'failed-restore' };
+    const paths = (fake: { containerFetch: { mock: { calls: unknown[][] } } }) =>
+      fake.containerFetch.mock.calls.map(([request]) =>
+        new URL((request as Request).url).pathname.split('/').at(-1)!
+      );
+
+    it('keeps the save and starts a fresh agent on the last attempt', async () => {
+      const { fake, values } = makeRecoveryFake({
+        maxAttempts: 1,
+        restoreResponse: Response.json(answer),
+      });
+      recoveryMocks.failedRestoreStart.mockResolvedValue(fresh);
+
+      await expect(callEnsureAwake(fake)).resolves.toEqual({ ok: true, status: 'running' });
+
+      expect(recoveryMocks.failedRestoreStart).toHaveBeenCalledWith(
+        fake.env,
+        expect.objectContaining({
+          chatSessionId: 'chat-1',
+          projectId: 'project-1',
+          userId: 'user-1',
+          agentSessionId: 'agent-session-1',
+        }),
+        answer
+      );
+      expect(paths(fake).slice(-2)).toEqual(['restore', 'start']);
+      const start = fake.containerFetch.mock.calls.at(-1)![0] as Request;
+      await expect(start.json()).resolves.toEqual(fresh);
+      expect(recoveryMocks.commitWake).toHaveBeenCalledTimes(1);
+      expect(recoveryMocks.persistFailed).not.toHaveBeenCalled();
+      expect(values.get('lifecycleStatus')).toBe('running');
+    });
+
+    it('still retries the restore first while attempts remain', async () => {
+      const { fake, values } = makeRecoveryFake({
+        maxAttempts: 2,
+        restoreResponse: Response.json(answer),
+      });
+      expect(await callEnsureAwake(fake)).toMatchObject({ ok: false, status: 'degraded' });
+      expect(recoveryMocks.failedRestoreStart).not.toHaveBeenCalled();
+      expect(paths(fake)).not.toContain('start');
+      expect(values.get('runtimeRecovery')).toMatchObject({ phase: 'degraded', attempts: 1 });
+    });
+
+    it.each([
+      ['another status', Response.json({ status: 'transcript-replay' })],
+      ['an unreadable answer', new Response('{not-json')],
+    ])('does not start fresh on the last attempt after %s', async (_name, restoreResponse) => {
+      const { fake } = makeRecoveryFake({ maxAttempts: 1, restoreResponse });
+      expect(await callEnsureAwake(fake)).toMatchObject({ ok: false, status: 'degraded' });
+      expect(recoveryMocks.failedRestoreStart).not.toHaveBeenCalled();
+      expect(recoveryMocks.persistFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails the wake without starting an agent when the save could not be kept', async () => {
+      const { fake } = makeRecoveryFake({
+        maxAttempts: 1,
+        restoreResponse: Response.json(answer),
+      });
+      recoveryMocks.failedRestoreStart.mockRejectedValue(new Error('D1 unavailable'));
+      expect(await callEnsureAwake(fake)).toMatchObject({ ok: false });
+      expect(paths(fake)).not.toContain('start');
+      expect(recoveryMocks.commitWake).not.toHaveBeenCalled();
+    });
+
+    it('does not start fresh after an explicit stop', async () => {
+      const { fake, values } = makeRecoveryFake({
+        maxAttempts: 1,
+        restoreResponse: Response.json(answer),
+      });
+      recoveryMocks.failedRestoreStart.mockImplementation(async () => {
+        values.set('lifecycleStatus', 'stopping');
+        return fresh;
+      });
+      expect(await callEnsureAwake(fake)).toMatchObject({ ok: false });
+      expect(paths(fake)).not.toContain('start');
+      expect(values.get('lifecycleStatus')).toBe('stopping');
+    });
   });
 
   it('cold-wakes, reinjects fresh callback tokens, restores, then reconciles running', async () => {

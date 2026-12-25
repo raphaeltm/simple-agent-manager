@@ -18,6 +18,8 @@ import type { Env } from '../../src/env';
 import { mcpRoutes } from '../../src/routes/mcp';
 import { runSessionSnapshotPurge } from '../../src/scheduled/session-snapshot-purge';
 import { startSamAwareAgentSession } from '../../src/services/agent-session-bootstrap';
+import { instantFailedRestoreStart } from '../../src/services/instant-transcript-fallback';
+import { storeMcpToken } from '../../src/services/mcp-token';
 import { buildSessionSnapshotR2Key } from '../../src/services/session-snapshot-artifacts';
 import {
   completeSessionSnapshot,
@@ -410,6 +412,59 @@ describe('saves kept after a failed restore', () => {
     await expect(wake(failed(false, false))).rejects.toThrow();
     expect(mocks.start).not.toHaveBeenCalled();
     expect(savedKeys('gen-1')).toHaveLength(3);
+  });
+
+  it('Instant: keeps the save, tells the chat and the agent, and recovers the work', async () => {
+    const { before, commit } = await sleepWithWork();
+    const checkout = createCheckout(root, origin, 'ws-instant');
+    checkouts.set('ws-instant', checkout);
+    sqlite
+      .prepare(
+        `INSERT INTO workspaces (id, node_id, project_id, user_id, chat_session_id, status)
+         VALUES ('ws-instant', 'node-1', 'project-1', 'user-1', 'chat-1', 'running')`
+      )
+      .run();
+    const owner = { projectId: 'project-1', userId: 'user-1', chatSessionId: 'chat-1' };
+    const body = await instantFailedRestoreStart(
+      env,
+      {
+        ...owner,
+        workspaceId: 'ws-instant',
+        nodeId: 'node-1',
+        agentSessionId: 'agent-1',
+        startedAt: 1,
+        contract: { version: 1, agentType: 'claude-code', taskContext: null } as never,
+        mcpServers: [],
+      },
+      failed(true, false)
+    );
+    const saveId = String(keptRows()[0]!.id);
+    expect(body).toMatchObject({
+      agentType: 'claude-code',
+      deliveryId: 'failed-restore-agent-1-1',
+      injectedInstructions: expect.stringContaining(saveId),
+    });
+    expect(notices()).toEqual([
+      expect.stringMatching(/That save is kept until 1 January 2027 at 10:00 UTC/),
+    ]);
+
+    await sleep('gen-2', captureSave(root, checkout, HOME_FILES));
+    await storeMcpToken(
+      env.KV,
+      'instant-token',
+      {
+        ...owner,
+        taskId: '',
+        contextType: 'conversation',
+        workspaceId: 'ws-instant',
+        createdAt: new Date().toISOString(),
+      },
+      env
+    );
+    runShell(checkout, (await recover('instant-token', { saveId })).value.run);
+    const recovered = join(checkout, '../.private', `sam-recovered-${saveId}`, 'repository');
+    expect(git(recovered, ['rev-parse', 'HEAD'])).toBe(commit);
+    expect(git(recovered, ['diff'])).toBe(git(before, ['diff']));
   });
 
   it('keeps one record and one notice when the same wake is retried', async () => {
