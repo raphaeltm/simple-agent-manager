@@ -11,8 +11,8 @@ import {
   runProofWithCleanup,
 } from './installer-builder-proof';
 
-/** Runs the container's own clone commands on a local remote whose approved commit is off main. */
-function checkoutDownloadsOneBranch(supervisor: string, env: Record<string, string>): void {
+/** Runs the container's own clone commands on a local remote that serves any commit by hash. */
+function checkoutTakesOnlyUpstreamCommits(supervisor: string, env: Record<string, string>): void {
   const root = mkdtempSync(join(tmpdir(), 'sam-build-proof-'));
   try {
     const git = (...args: string[]) =>
@@ -28,24 +28,39 @@ function checkoutDownloadsOneBranch(supervisor: string, env: Record<string, stri
       git('-C', upstream, 'commit', '--allow-empty', '-m', branch);
       return git('-C', upstream, 'rev-parse', 'HEAD');
     };
-    commit('main');
-    const approved = commit('approved');
-    const later = commit('later');
+    const main = commit('main');
+    const inside = commit('approved');
+    const head = commit('approved');
+    const other = commit('other');
+    const pull = commit('fork');
+    git('-C', upstream, 'update-ref', 'refs/pull/1/head', pull);
     git('-C', upstream, 'checkout', 'main');
+    git('-C', upstream, 'branch', '-D', 'fork');
     const commands = /git clone .*?(?=; exec bash)/.exec(supervisor)?.[0] ?? '';
-    const source = join(root, 'source');
-    execFileSync(
-      'sh',
-      [
-        '-ec',
-        commands
-          .replace('https://github.com/raphaeltm/simple-agent-manager.git', `file://${upstream}`)
-          .replaceAll('/sam/source', source),
-      ],
-      { env: { ...process.env, ...env, SAM_SOURCE_COMMIT: approved }, stdio: 'ignore' }
-    );
-    expect(git('-C', source, 'rev-parse', 'HEAD')).toBe(approved);
-    expect(() => git('-C', source, 'cat-file', '-e', later)).toThrow();
+    const checkout = (approved: string) => {
+      const source = join(root, `source-${approved}`);
+      execFileSync(
+        'sh',
+        [
+          '-ec',
+          commands
+            .replace('https://github.com/raphaeltm/simple-agent-manager.git', `file://${upstream}`)
+            .replaceAll('/sam/source', source),
+        ],
+        { env: { ...process.env, ...env, SAM_SOURCE_COMMIT: approved }, stdio: 'ignore' }
+      );
+      expect(git('-C', source, 'rev-parse', 'HEAD')).toBe(approved);
+      return source;
+    };
+    // The workflow approves a branch head: only main and that branch are downloaded.
+    for (const approved of [main, head]) {
+      const source = checkout(approved);
+      expect(() => git('-C', source, 'cat-file', '-e', other)).toThrow();
+    }
+    checkout(inside);
+    // The remote does serve the pull request commit by hash; the proof must not take it.
+    git('-C', join(root, `source-${main}`), 'fetch', 'origin', pull);
+    expect(() => checkout(pull)).toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -95,7 +110,7 @@ describe('bounded cold build proof', () => {
     expect(options.instance).toBe('standard-4');
     expect(options.env).not.toHaveProperty('CF_API_TOKEN');
     expect(options.env.SAM_BUILD_FIT_ONLY).toBe('1');
-    checkoutDownloadsOneBranch(options.entrypoint[2], options.env);
+    checkoutTakesOnlyUpstreamCommits(options.entrypoint[2], options.env);
     const record = state.get('job');
     record.deadline = Date.now() - 1;
     state.set('job', record);

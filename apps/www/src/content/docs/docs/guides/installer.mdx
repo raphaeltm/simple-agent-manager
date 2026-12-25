@@ -331,7 +331,7 @@ and the service's token was granted it, the installation service keeps its own c
 in your account: an Artifacts repo named `<service name>-source` (`apps/installer/src/service/internal-repo.ts`).
 
 - **Created once, then filled.** The service creates the repo empty and a short job in your
-  account fills it with SAM's `main` branch from GitHub, with its full history (the builder restores SAM's code from a full clone),
+  account fills it with SAM's `main` branch from GitHub, with its full history (the builder refuses a shallow clone),
   in pushes small enough for Artifacts' per-push limits (`apps/installer/src/service/sync-supervisor.ts`).
   Cloudflare's own import is not used: it refuses repositories over 40 MB. The service page shows
   **Filling internal repo: N of M commits**; a fill that stops (a time limit, a deployment, a
