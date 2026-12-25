@@ -236,7 +236,7 @@ function makeRecoveryFake(input?: {
           input?.createResponse ?? Response.json({ sessionId: 'agent-session-1' }, { status: 201 })
         );
       return (
-        input?.restoreResponse ??
+        input?.restoreResponse?.clone() ??
         Response.json({ status: 'restored', degradation: 'none', skipped: [] })
       );
     }),
@@ -792,14 +792,20 @@ describe('VmAgentContainer snapshot recovery state machine', () => {
         new URL((request as Request).url).pathname.split('/').at(-1)!
       );
 
-    it('keeps the save and starts a fresh agent on the last attempt', async () => {
+    it('retries the restore, then keeps the save and starts a fresh agent on the last attempt', async () => {
+      // Two is the least a deployment can configure (`getCfContainerConfig`).
       const { fake, values } = makeRecoveryFake({
-        maxAttempts: 1,
+        maxAttempts: 2,
         restoreResponse: Response.json(answer),
       });
       recoveryMocks.failedRestoreStart.mockResolvedValue(fresh);
 
+      expect(await callEnsureAwake(fake)).toMatchObject({ ok: false, status: 'degraded' });
+      expect(recoveryMocks.failedRestoreStart).not.toHaveBeenCalled();
       await expect(callEnsureAwake(fake)).resolves.toEqual({ ok: true, status: 'running' });
+
+      expect(paths(fake).filter((path) => path === 'restore')).toHaveLength(2);
+      expect(recoveryMocks.failedRestoreStart).toHaveBeenCalledTimes(1);
 
       expect(recoveryMocks.failedRestoreStart).toHaveBeenCalledWith(
         fake.env,

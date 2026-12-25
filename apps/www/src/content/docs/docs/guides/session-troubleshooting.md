@@ -50,8 +50,20 @@ your work is safe and what to do next. Everything here applies to both
   or may not have run. → [Check, then decide](#your-prompt-may-or-may-not-have-run)
 - **"…could not restore its last safe checkpoint"** (Instant). SAM stopped the container; your
   transcript is safe. → [Send a message to try again](#a-snapshot-could-not-be-fully-restored)
-- **"SAM could not restore…"** with **"That save is kept until…"**. The chat is back, but saved files
-  are missing. Ask the agent to recover them. → [Get the files back](#get-the-files-back)
+- **"That save is kept until…"**. The chat is back, but saved files are missing, or SAM could not
+  confirm that they all came back. Ask the agent to recover them.
+  → [Get the files back](#get-the-files-back)
+- **"This conversation already keeps … earlier saves, which is the limit…"**. Files are missing and
+  this save will not be kept. The earlier ones still can be recovered.
+  → [Get the files back](#get-the-files-back)
+- **"…no longer in SAM's storage and cannot be recovered."** SAM could not restore the save, and some
+  or all of its files are missing from storage, so they are lost. The message names which. Check
+  GitHub for anything the agent pushed.
+- **"SAM could not put the repository back on the commit it was on…"**. The repository is on another
+  commit, but no unpushed or uncommitted work was lost. Ask the agent to check out the commit named
+  in the message.
+- **"The last sleep saved no files for this conversation…"**. There was nothing to restore. Check
+  GitHub for anything the agent pushed.
 - **"SAM restored the files saved at the last sleep, but could not resume the agent's own session."**
   Nothing is missing; the agent re-reads the transcript.
 - **"SAM could not restore this conversation's workspace: its last sleep saved no snapshot or Git
@@ -452,8 +464,9 @@ once more (`CF_CONTAINER_RECOVERY_MAX_ATTEMPTS`, two attempts in all):
 **On a VM**, SAM starts a fresh agent after the first failed restore.
 
 Either way the agent has lost its own memory of the session and re-reads the transcript, and a
-message in the chat says which saved files are missing: the repository's unpushed commits and
-uncommitted changes, the home folder, or both. If SAM can't confirm what came back, it says that.
+message in the chat says what could not be restored: the repository's unpushed commits and
+uncommitted changes, the home folder, or both. If SAM can't confirm what came back, it says that. If
+the save is kept, the message says until when.
 
 ### Get the files back
 
@@ -468,9 +481,9 @@ The message in the chat says until when. To get the files back:
 3. Tell the agent what to bring over.
 
 Only that chat can recover its saves. If restores keep failing, each save is kept separately, up to
-10 per chat; after that the message says the newest one is not kept. Archiving the chat or deleting
-the project deletes its kept saves. Administrators can change both limits
-([`chat.keptSaveDays` and `chat.keptSavesPerChat`](/docs/guides/admin-settings/#chat)).
+10 per chat; after that the message says the newest one is not kept. When the chat's owner archives the
+chat, or the project is deleted, SAM deletes the kept saves right away. Administrators can change both
+limits ([`chat.keptSaveDays` and `chat.keptSavesPerChat`](/docs/guides/admin-settings/#chat)).
 
 ## SAM could not save a complete snapshot
 

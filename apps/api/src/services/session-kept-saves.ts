@@ -10,8 +10,9 @@
  * Who deletes a generation's objects:
  * - The generation is still the chat's current save: the snapshot's own lifecycle does. Discarding
  *   the kept row then only lifts the protection.
- * - It was replaced or purged: discarding the kept row deletes them.
- * Both sides decide with one conditional D1 write, so neither can leave the objects to the other.
+ * - It was replaced or purged, or the chat was closed: discarding the kept row deletes them.
+ * The sleep and the purge change their row first and look for a kept row afterwards; a discard
+ * decides with one conditional D1 write. So neither can leave the objects to the other.
  */
 import { and, asc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
@@ -29,11 +30,14 @@ export type KeptSave = schema.SessionSnapshotKeptSave;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The parts of a save a failed restore did bring back. */
-export interface RestoredParts {
+/** One answer for each part of a save. */
+export interface SavedParts {
   home: boolean;
   repository: boolean;
 }
+
+/** The parts of a save a failed restore did bring back. */
+export type RestoredParts = SavedParts;
 
 /** What a restore that did not succeed means for the chat's files. */
 export type FailedRestoreReport =
@@ -44,7 +48,9 @@ export type FailedRestoreReport =
   /** The save held no files. */
   | { kind: 'nothing_saved'; generation: string | null }
   /** Files are missing and the save is kept. */
-  | { kind: 'kept'; generation: string; save: KeptSave }
+  | { kind: 'kept'; generation: string; save: KeptSave; lost: SavedParts }
+  /** Files are missing and storage no longer has them, so there is nothing left to keep. */
+  | { kind: 'files_lost'; generation: string; lost: SavedParts }
   /** Files are missing and the chat already keeps as many saves as it may. */
   | { kind: 'limit_reached'; generation: string; limit: number };
 
@@ -75,6 +81,11 @@ async function keptSaveLimits(env: Env): Promise<{ days: number; perChat: number
     days: typeof days?.value === 'number' ? days.value : DEFAULT_KEPT_SAVE_DAYS,
     perChat: typeof perChat?.value === 'number' ? perChat.value : DEFAULT_KEPT_SAVES_PER_CHAT,
   };
+}
+
+/** Only these fields: callers pass wider objects, and what else those hold must not reach logs. */
+function ownerIds({ chatSessionId, projectId, userId }: SaveOwner): SaveOwner {
+  return { chatSessionId, projectId, userId };
 }
 
 function ownedBy(owner: SaveOwner) {
@@ -138,28 +149,40 @@ export async function keepSaveAfterFailedRestore(
   if (!snapshot || !generation || (!snapshot.homeR2Key && !snapshot.wipR2Key)) {
     return { kind: 'nothing_saved', generation };
   }
-  const existing = await findGeneration(db, owner, generation);
-  if (existing) return { kind: 'kept', generation, save: existing };
-
   const [homeBytes, wipBytes] = await Promise.all([
     savedObjectBytes(env, snapshot.homeR2Key),
     savedObjectBytes(env, snapshot.wipR2Key),
   ]);
-  if (homeBytes === null && wipBytes === null) return { kind: 'nothing_saved', generation };
-  if (
-    restored &&
-    (homeBytes === null || restored.home) &&
-    (wipBytes === null || restored.repository)
-  ) {
-    return restored.repository
+  const lost: SavedParts = {
+    home: snapshot.homeR2Key !== null && homeBytes === null && !restored?.home,
+    repository: snapshot.wipR2Key !== null && wipBytes === null && !restored?.repository,
+  };
+  if (lost.home || lost.repository) {
+    log.error('session_kept_save.objects_missing', { ...ownerIds(owner), generation, lost });
+  }
+  const recoverable =
+    (homeBytes !== null && !restored?.home) || (wipBytes !== null && !restored?.repository);
+  if (!recoverable) {
+    if (lost.home || lost.repository) return { kind: 'files_lost', generation, lost };
+    return restored?.repository
       ? { kind: 'files_restored', generation }
       : { kind: 'commit_not_restored', generation, baseCommit: snapshot.baseCommit };
   }
 
   const limits = await keptSaveLimits(env);
+  const expiresAt = new Date(now.getTime() + limits.days * DAY_MS).toISOString();
+  const existing = await findGeneration(db, owner, generation);
+  if (existing && existing.expiresAt > now.toISOString()) {
+    return { kind: 'kept', generation, save: existing, lost };
+  }
+  if (existing) {
+    // Expired but not purged yet, and this wake needs it again.
+    await db
+      .update(schema.sessionSnapshotKeptSaves)
+      .set({ expiresAt })
+      .where(eq(schema.sessionSnapshotKeptSaves.id, existing.id));
+  }
   const id = ulid();
-  const homeKey = homeBytes === null ? null : snapshot.homeR2Key;
-  const wipKey = wipBytes === null ? null : snapshot.wipR2Key;
   // Reads the snapshot row again inside the write: if a newer save replaced this generation in the
   // meantime its objects are already being deleted, so nothing is recorded as kept.
   await db.run(sql`
@@ -167,11 +190,11 @@ export async function keepSaveAfterFailedRestore(
       id, chat_session_id, snapshot_generation, project_id, user_id, home_r2_key, wip_r2_key,
       manifest_r2_key, home_sha256, wip_sha256, total_bytes, base_commit, git_branch,
       home_restored, repository_restored, created_at, expires_at)
-    SELECT ${id}, chat_session_id, snapshot_generation, project_id, user_id, ${homeKey}, ${wipKey},
+    SELECT ${id}, chat_session_id, snapshot_generation, project_id, user_id, home_r2_key, wip_r2_key,
       manifest_r2_key, home_sha256, wip_sha256, ${(homeBytes ?? 0) + (wipBytes ?? 0)}, base_commit,
       ${savedBranch(snapshot.manifestJson)},
       ${restored ? Number(restored.home) : null}, ${restored ? Number(restored.repository) : null},
-      ${now.toISOString()}, ${new Date(now.getTime() + limits.days * DAY_MS).toISOString()}
+      ${now.toISOString()}, ${expiresAt}
     FROM session_snapshots
     WHERE id = ${snapshot.id} AND snapshot_generation = ${generation}
       AND project_id = ${owner.projectId} AND user_id = ${owner.userId}
@@ -184,20 +207,24 @@ export async function keepSaveAfterFailedRestore(
   const save = await findGeneration(db, owner, generation);
   if (save) {
     log.warn('session_kept_save.kept', {
-      ...owner,
+      ...ownerIds(owner),
       saveId: save.id,
       homeRestored: save.homeRestored,
       repositoryRestored: save.repositoryRestored,
       totalBytes: save.totalBytes,
       expiresAt: save.expiresAt,
     });
-    return { kind: 'kept', generation, save };
+    return { kind: 'kept', generation, save, lost };
   }
   const kept = await listKeptSaves(db, owner, now);
   if (kept.length < limits.perChat) {
     throw new Error('The save this wake could not restore was not kept: it is no longer current');
   }
-  log.warn('session_kept_save.limit_reached', { ...owner, generation, limit: limits.perChat });
+  log.warn('session_kept_save.limit_reached', {
+    ...ownerIds(owner),
+    generation,
+    limit: limits.perChat,
+  });
   return { kind: 'limit_reached', generation, limit: limits.perChat };
 }
 
@@ -219,8 +246,8 @@ export async function listKeptSaves(
 
 /**
  * Whether a generation's objects are protected. Ask only after the row that referenced them has
- * been changed, so a save kept at the same moment is always seen. A failed read counts as
- * protected: an object left behind costs storage, a deleted one cannot be brought back.
+ * been changed, so a save kept at the same moment is always seen. Throws when it cannot tell; the
+ * caller must then leave the objects alone.
  */
 export async function isSaveKept(
   env: Env,
@@ -228,26 +255,17 @@ export async function isSaveKept(
   generation: string | null | undefined
 ): Promise<boolean> {
   if (!generation) return false;
-  try {
-    const row = await env.DATABASE.prepare(
-      `SELECT 1 AS kept FROM session_snapshot_kept_saves
-       WHERE chat_session_id = ? AND snapshot_generation = ?`
-    )
-      .bind(chatSessionId, generation)
-      .first<{ kept: number }>();
-    return row !== null;
-  } catch (error) {
-    log.error('session_kept_save.protection_check_failed', {
-      chatSessionId,
-      generation,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return true;
-  }
+  const row = await env.DATABASE.prepare(
+    `SELECT 1 AS kept FROM session_snapshot_kept_saves
+     WHERE chat_session_id = ? AND snapshot_generation = ?`
+  )
+    .bind(chatSessionId, generation)
+    .first<{ kept: number }>();
+  return row !== null;
 }
 
-/** Stop keeping a save, deleting its objects unless they are still the chat's current save. */
-async function discardKeptSave(env: Env, save: KeptSave, now = new Date()): Promise<number> {
+/** Stop keeping a save, leaving its objects alone while they are still the chat's current save. */
+async function releaseOrDeleteKeptSave(env: Env, save: KeptSave, now: Date): Promise<number> {
   const released = await env.DATABASE.prepare(
     `DELETE FROM session_snapshot_kept_saves
      WHERE id = ? AND EXISTS (
@@ -259,6 +277,16 @@ async function discardKeptSave(env: Env, save: KeptSave, now = new Date()): Prom
     .bind(save.id, now.toISOString())
     .run();
   if ((released.meta.changes ?? 0) > 0) return 0;
+  // Another run may have released this row just now; then the objects are not ours to delete.
+  const still = await env.DATABASE.prepare(
+    'SELECT 1 AS kept FROM session_snapshot_kept_saves WHERE id = ?'
+  )
+    .bind(save.id)
+    .first<{ kept: number }>();
+  return still ? deleteKeptSave(env, save) : 0;
+}
+
+async function deleteKeptSave(env: Env, save: KeptSave): Promise<number> {
   const keys = [save.homeR2Key, save.wipR2Key, save.manifestR2Key].filter(
     (key): key is string => key !== null
   );
@@ -271,9 +299,9 @@ async function discardKeptSave(env: Env, save: KeptSave, now = new Date()): Prom
 }
 
 /**
- * The chat was closed or its workspace deleted by its owner: its kept saves go with it. Never
+ * The owner closed the chat, so it cannot wake again and nobody could recover its kept saves. Never
  * throws: a save that could not be deleted keeps its row, and `purgeKeptSaves` deletes it when it
- * expires.
+ * expires. The same happens when somebody else closes the chat.
  */
 export async function deleteKeptSavesForChat(env: Env, owner: SaveOwner): Promise<void> {
   try {
@@ -281,10 +309,10 @@ export async function deleteKeptSavesForChat(env: Env, owner: SaveOwner): Promis
       .select()
       .from(schema.sessionSnapshotKeptSaves)
       .where(ownedBy(owner));
-    for (const save of saves) await discardKeptSave(env, save);
+    for (const save of saves) await deleteKeptSave(env, save);
   } catch (error) {
     log.warn('session_kept_save.chat_delete_failed', {
-      ...owner,
+      ...ownerIds(owner),
       error: error instanceof Error ? error.message : String(error),
     });
   }
@@ -311,7 +339,7 @@ export async function purgeKeptSaves(
   const stats = { deleted: 0, deletedObjects: 0, errors: 0 };
   for (const save of saves) {
     try {
-      stats.deletedObjects += await discardKeptSave(env, save, now);
+      stats.deletedObjects += await releaseOrDeleteKeptSave(env, save, now);
       stats.deleted++;
     } catch (error) {
       stats.errors++;

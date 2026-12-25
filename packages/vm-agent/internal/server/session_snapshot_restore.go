@@ -10,8 +10,8 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 )
 
-// restoredSnapshotParts records which saved files a restore brought back. A part counts as restored
-// when the save did not contain it. The control plane reads it from a degraded response
+// restoredSnapshotParts records which saved files a restore brought back. A part is true only once its
+// step finished, including when the save held nothing for it. The control plane reads it from a degraded response
 // (parseRestoredParts in apps/api/src/services/session-kept-saves.ts) to decide whether to keep the
 // save and what to tell the person; without it, it assumes files may be missing.
 type restoredSnapshotParts struct {

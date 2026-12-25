@@ -50,25 +50,39 @@ permitted`: the container's existing `~/.claude` belongs to another user. Every 
 
 ## Implementation checklist
 
-- [ ] Reproduction test that fails on main (failed restore, second sleep, save deleted)
-- [ ] Migration, schema and kept-save service (keep, list, discard, sweep)
-- [ ] Protect kept objects in `completeSessionSnapshot` and the expiry purge
-- [ ] Delete kept saves on chat close, workspace delete, project delete, account delete and expiry
-- [ ] Admin settings for retention and the per-chat limit
-- [ ] VM wake: keep the save, accurate notice per case, tell the fresh agent
-- [ ] Instant wake: fresh start on the last attempt, same notice and instructions
-- [ ] Go: `restoredParts` in the degraded response
-- [ ] Go: do not fail a restore on a folder owned by another user (finding 6)
-- [ ] `recover_saved_files` tool and unpack script
-- [ ] Public docs
+- [x] Reproduction test that fails on main (failed restore, second sleep, save deleted)
+- [x] Migration, schema and kept-save service (keep, list, discard, sweep)
+- [x] Protect kept objects in `completeSessionSnapshot` and the expiry purge
+- [x] Delete kept saves on chat close or archive by the owner, project delete, account delete and expiry
+- [x] Admin settings for retention and the per-chat limit
+- [x] VM wake: keep the save, accurate notice per case, tell the fresh agent
+- [x] Instant wake: fresh start on the last attempt, same notice and instructions
+- [x] Go: `restoredParts` in the degraded response
+- [x] Go: do not fail a restore on a folder owned by another user (finding 6)
+- [x] `recover_saved_files` tool and unpack script
+- [x] Public docs
 
 ## Acceptance criteria
 
-- [ ] After a failed restore and another sleep, the earlier unpushed commit and uncommitted edit are
+- [x] After a failed restore and another sleep, the earlier unpushed commit and uncommitted edit are
       recovered byte for byte through the real tool and script
-- [ ] After a successful restore the old save is replaced and deleted as before
-- [ ] A second failed restore does not remove the first kept save
-- [ ] Expiry, chat close, workspace delete and project delete leave no R2 objects behind
-- [ ] Another chat, user or project is refused, and no storage key appears in any output
-- [ ] VM and Instant, and an older VM agent with the new API, are covered by tests
+- [x] After a successful restore the old save is replaced and deleted as before
+- [x] A second failed restore does not remove the first kept save
+- [x] Expiry, chat close or archive by the owner, and project delete leave no R2 objects behind
+- [x] Another chat, user or project is refused, and no storage key appears in any output
+- [x] VM and Instant, and an older VM agent with the new API, are covered by tests
 - [ ] Staging: a real failed restore on each runtime shows the notice and the files are recovered
+
+## Post-mortem
+
+- **What broke:** a chat that slept, failed its restore and slept again lost its unpushed commits and
+  uncommitted edits for good, and its notice did not say that files were missing.
+- **Root cause:** `completeSessionSnapshot` deletes the previous generation's objects because the new
+  save replaces them. That holds only if the new save contains the old one. After a failed restore it
+  does not, and nothing recorded that. The recent failures themselves came from `tar` failing to set
+  the time on a folder owned by another user, after it had extracted every file.
+- **Why it was not caught:** tests covered a failed restore and a completed sleep separately, never one
+  after the other. Losing the save produced no error.
+- **Class of bug:** a replacement is taken as proof that the replaced thing is no longer needed.
+- **Process fix:** `apps/api/tests/integration/session-kept-saves.test.ts` drives sleep, failed wake,
+  sleep and recovery through the real code, with a control for the successful restore.

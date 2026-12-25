@@ -7,6 +7,8 @@
  * the worktree commit holds every file, the index commit holds what was staged, and both sit on the
  * saved HEAD, so unpushed commits come with them. Older bundles have one ref and no staged state.
  */
+import { shellQuote as quote } from '../lib/shell-quote';
+import { RECOVER_SAVED_FILES_TOOL } from './session-kept-save-messages';
 
 export interface UnpackPart {
   name: string;
@@ -14,11 +16,9 @@ export interface UnpackPart {
   parts: string[];
 }
 
-const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
-
 function joinPart(part: UnpackPart, target: string): string {
   const check = part.sha256
-    ? `printf '%s  %s\\n' ${quote(part.sha256.toLowerCase())} "$out/${target}" | sha256sum -c - >/dev/null || fail 'the ${target} copy is damaged; run ${'recover_saved_files'} again'\n`
+    ? `printf '%s  %s\\n' ${quote(part.sha256.toLowerCase())} "$out/${target}" | sha256sum -c - >/dev/null || fail 'the ${target} copy is damaged; run ${RECOVER_SAVED_FILES_TOOL} again'\n`
     : '';
   return `(cd "$here" && cat ${part.parts.map(quote).join(' ')}) > "$out/${target}"\n${check}`;
 }
@@ -70,14 +70,21 @@ echo "  Saved commit: $base"
 # Unpacks a save SAM kept because a wake could not restore it. Run it from the repository checkout.
 set -eu
 umask 077
+# Set in some hooks and shells, these would point Git at the checkout's own index and files.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 fail() { echo "Not recovered: $1" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/sam-recovered-${input.saveId}"
 refs='refs/sam/kept-saves/${input.saveId}'
-[ ! -e "$out" ] || fail "$out already exists. Use it, or move it away and run this again"
+drop_parts() { (cd "$here" && rm -f ${files.map(quote).join(' ')}); }
+if [ -e "$out" ]; then
+  drop_parts
+  fail "$out already exists. Use it, or move it away and call ${RECOVER_SAVED_FILES_TOOL} again"
+fi
+(cd "$here" && chmod 600 ${files.map(quote).join(' ')}) || fail 'parts are missing; call ${RECOVER_SAVED_FILES_TOOL} again'
 mkdir "$out"
 trap 'code=$?; [ "$code" = 0 ] || { rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
 ${home}${wip}
-(cd "$here" && rm -f ${files.map(quote).join(' ')})
+drop_parts
 `;
 }

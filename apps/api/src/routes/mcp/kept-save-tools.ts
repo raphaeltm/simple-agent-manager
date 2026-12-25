@@ -5,12 +5,13 @@
  * gets the same answer as one that does not exist. Answers never contain a storage key or URL.
  */
 import { AppError } from '@simple-agent-manager/worker-core';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { missingFilesSentence } from '../../services/session-kept-save-messages';
+import { lostFilesSentence, missingFilesSentence } from '../../services/session-kept-save-messages';
 import { KeptSaveUnavailableError, sendKeptSave } from '../../services/session-kept-save-transfer';
 import { listKeptSaves } from '../../services/session-kept-saves';
 import { getTransferTimeout, resolveWorkspaceVmUrl } from '../../services/workspace-file-transfer';
@@ -21,7 +22,6 @@ import {
   type JsonRpcResponse,
   jsonRpcSuccess,
   type McpTokenData,
-  resolveSessionId,
 } from './_helpers';
 import { requireWorkspaceId } from './library-tool-helpers';
 
@@ -50,7 +50,18 @@ export async function handleRecoverSavedFiles(
 
   try {
     const db = drizzle(env.DATABASE, { schema });
-    const chatSessionId = await resolveSessionId(env, workspaceId);
+    const workspace = await db
+      .select({ chatSessionId: schema.workspaces.chatSessionId })
+      .from(schema.workspaces)
+      .where(
+        and(
+          eq(schema.workspaces.id, workspaceId),
+          eq(schema.workspaces.projectId, projectId),
+          eq(schema.workspaces.userId, userId)
+        )
+      )
+      .get();
+    const chatSessionId = workspace?.chatSessionId ?? null;
     if (!chatSessionId || (tokenData.chatSessionId && tokenData.chatSessionId !== chatSessionId)) {
       log.warn('mcp.recover_saved_files.chat_mismatch', {
         workspaceId,
@@ -120,6 +131,7 @@ export async function handleRecoverSavedFiles(
       sizeBytes: sent.totalBytes,
       savedCommit: save.baseCommit,
       savedBranch: save.gitBranch,
+      notRecoverable: lostFilesSentence(sent.lost) ?? undefined,
       run: `sh "$(git rev-parse --git-common-dir)/../../.private/${sent.script}"`,
       next: 'Run this from inside your checkout. It prints where it put the files: `repository` is a separate Git worktree on the saved commit with the uncommitted changes, `home` holds the saved home folder. Compare them with your checkout and copy over only what is still needed; newer work stays yours. When you are done, `git worktree remove --force <repository>` and delete the folder.',
     });

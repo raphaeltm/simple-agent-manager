@@ -2,8 +2,11 @@ package server
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/bootlog"
+	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/config"
 )
 
@@ -58,33 +63,24 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 			runGit(t, workspace, "clone", "--branch", "main", remote, checkout)
 			mustWriteSnapshotFile(t, checkout, "README.md", "newer work")
 			parts := filepath.Join(workspace, ".private")
-			if err := os.Mkdir(parts, 0o700); err != nil {
-				t.Fatal(err)
-			}
 			prefix := filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-")
 			body, err := os.ReadFile(bundle)
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Split in two, as a save larger than one part is.
-			for suffix, part := range map[string][]byte{"0000": body[:len(body)/2], "0001": body[len(body)/2:]} {
-				if err := os.WriteFile(prefix+"changes.bundle."+suffix, part, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			home, err := os.Create(prefix + "home.tar.0000")
-			if err != nil {
-				t.Fatal(err)
-			}
-			tw := tar.NewWriter(home)
+			var home bytes.Buffer
+			tw := tar.NewWriter(&home)
 			writeTarFile(t, tw, ".claude/session.jsonl", "transcript")
 			if err := tw.Close(); err != nil {
 				t.Fatal(err)
 			}
-			_ = home.Close()
-			if err := os.WriteFile(prefix+"unpack.sh", script, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			// Split in two, as a save larger than one part is.
+			uploadKeptSaveFiles(t, name == "container", checkout, map[string][]byte{
+				"changes.bundle.0000": body[:len(body)/2],
+				"changes.bundle.0001": body[len(body)/2:],
+				"home.tar.0000":       home.Bytes(),
+				"unpack.sh":           script,
+			})
 
 			cmd := exec.Command("sh", prefix+"unpack.sh")
 			cmd.Dir = checkout
@@ -114,6 +110,49 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 	}
 }
 
+// uploadKeptSaveFiles sends files through the agent's own upload handler with no destination, as
+// sendKeptSave does (apps/api/src/services/session-kept-save-transfer.ts).
+func uploadKeptSaveFiles(t *testing.T, containerMode bool, checkout string, files map[string][]byte) {
+	t.Helper()
+	sm := newMcpTestSessionManager()
+	defer sm.Stop()
+	cfg := &config.Config{Role: config.RoleStandalone, WorkspaceDir: checkout, ContainerWorkDir: checkout,
+		FileUploadMaxBytes: 1 << 20, FileUploadBatchMaxBytes: 1 << 20, FileUploadTimeout: 10 * time.Second}
+	if containerMode {
+		useDockerThatRunsHere(t)
+		cfg.Role, cfg.ContainerMode = config.RoleWorkspace, true
+	}
+	s := &Server{config: cfg, sessionManager: sm, workspaces: map[string]*WorkspaceRuntime{
+		"ws": {ID: "ws", Status: "running", WorkspaceDir: checkout, ContainerWorkDir: checkout},
+	}}
+	for name, body := range files {
+		var form bytes.Buffer
+		writer := multipart.NewWriter(&form)
+		if err := writer.WriteField("destination", ""); err != nil {
+			t.Fatal(err)
+		}
+		part, err := writer.CreateFormFile("files", "sam-kept-"+keptSaveFixtureID+"-"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(body); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/workspaces/ws/files/upload", &form)
+		req.SetPathValue("workspaceId", "ws")
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.AddCookie(injectSession(t, sm, "ws"))
+		rec := httptest.NewRecorder()
+		s.handleFileUpload(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("upload %s = %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // A degraded restore says which saved files came back. The control plane keeps the save and words
 // the chat notice from this (parseRestoredParts, apps/api/src/services/session-kept-saves.ts).
 func TestDegradedRestoreReportsWhichPartsCameBack(t *testing.T) {
@@ -127,59 +166,92 @@ func TestDegradedRestoreReportsWhichPartsCameBack(t *testing.T) {
 		{name: "repository failed", repositoryFails: true, home: true},
 		{name: "only the agent failed", home: true, repository: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
-			saved, remote := initSnapshotRemoteRepo(t)
-			mustWriteSnapshotFile(t, saved, "README.md", "uncommitted")
-			base, bundle, _, err := createWIPBundle(context.Background(), saved, 1<<20)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.Remove(bundle) })
-			checkout := filepath.Join(t.TempDir(), "repo")
-			runGit(t, filepath.Dir(checkout), "clone", "--branch", "main", remote, checkout)
+		for _, containerMode := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/container=%t", tc.name, containerMode), func(t *testing.T) {
+				t.Setenv("HOME", t.TempDir())
+				saved, remote := initSnapshotRemoteRepo(t)
+				mustWriteSnapshotFile(t, saved, "README.md", "uncommitted")
+				base, bundle, _, err := createWIPBundle(context.Background(), saved, 1<<20)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(bundle) })
+				checkout := filepath.Join(t.TempDir(), "repo")
+				runGit(t, filepath.Dir(checkout), "clone", "--branch", "main", remote, checkout)
 
-			var s *Server
-			s, restoreRequest := newStandaloneRestoreHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
-					// Fences the agent's start, so a restore that gets that far still ends degraded.
-					s.markEvictionFinalizing("ws")
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"available": true, "baseCommit": base,
-						"manifest": map[string]any{"agentType": "claude-code", "acpSessionId": "saved", "baseCommit": base},
-						"download": map[string]string{"home": "/home", "wip": "/wip"},
-					})
-				case r.URL.Path == "/home" && tc.homeFails, r.URL.Path == "/wip" && tc.repositoryFails:
-					_, _ = w.Write([]byte("not an archive"))
-				case r.URL.Path == "/home":
-					tw := tar.NewWriter(w)
-					writeTarFile(t, tw, ".claude/session.jsonl", "transcript")
-					_ = tw.Close()
-				case r.URL.Path == "/wip":
-					http.ServeFile(w, r, bundle)
-				default:
-					_, _ = w.Write([]byte(`{}`))
+				var s *Server
+				s, restoreRequest := newStandaloneRestoreHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
+						// Fences the agent's start, so a restore that gets that far still ends degraded.
+						s.markEvictionFinalizing("ws")
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"available": true, "baseCommit": base,
+							"manifest": map[string]any{"agentType": "claude-code", "acpSessionId": "saved", "baseCommit": base},
+							"download": map[string]string{"home": "/home", "wip": "/wip"},
+						})
+					case r.URL.Path == "/home" && tc.homeFails, r.URL.Path == "/wip" && tc.repositoryFails:
+						_, _ = w.Write([]byte("not an archive"))
+					case r.URL.Path == "/home":
+						tw := tar.NewWriter(w)
+						writeTarFile(t, tw, ".claude/session.jsonl", "transcript")
+						_ = tw.Close()
+					case r.URL.Path == "/wip":
+						http.ServeFile(w, r, bundle)
+					default:
+						_, _ = w.Write([]byte(`{}`))
+					}
+				})
+				s.workspaces["ws"].WorkspaceDir = checkout
+				s.workspaces["ws"].ContainerWorkDir = checkout
+				if containerMode {
+					useDockerThatRunsHere(t)
+					s.config.Role = config.RoleWorkspace
+					// The control plane creates the session on a VM before it asks for the restore.
+					if _, _, err := s.agentSessions.CreateRouted("ws", "session", "Woken", "", "project", "chat"); err != nil {
+						t.Fatal(err)
+					}
+					s.config.ContainerMode = true
+					previous := prepareWorkspaceForRuntime
+					prepareWorkspaceForRuntime = func(context.Context, *config.Config, bootstrap.ProvisionState, *bootlog.Reporter) (bool, error) {
+						return false, nil
+					}
+					t.Cleanup(func() { prepareWorkspaceForRuntime = previous })
+				}
+
+				rec := httptest.NewRecorder()
+				s.handleRestoreAgentSession(rec, restoreRequest(context.Background()))
+				var got struct {
+					Status        string                 `json:"status"`
+					RestoredParts *restoredSnapshotParts `json:"restoredParts"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Fatalf("%v: %s", err, rec.Body.String())
+				}
+				want := restoredSnapshotParts{Home: tc.home, Repository: tc.repository}
+				if got.Status != "degraded" || got.RestoredParts == nil || *got.RestoredParts != want {
+					t.Fatalf("restore = %s, want degraded with %+v", rec.Body.String(), want)
 				}
 			})
-			s.workspaces["ws"].WorkspaceDir = checkout
-			s.workspaces["ws"].ContainerWorkDir = checkout
-
-			rec := httptest.NewRecorder()
-			s.handleRestoreAgentSession(rec, restoreRequest(context.Background()))
-			var got struct {
-				Status        string                 `json:"status"`
-				RestoredParts *restoredSnapshotParts `json:"restoredParts"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("%v: %s", err, rec.Body.String())
-			}
-			want := restoredSnapshotParts{Home: tc.home, Repository: tc.repository}
-			if got.Status != "degraded" || got.RestoredParts == nil || *got.RestoredParts != want {
-				t.Fatalf("restore = %s, want degraded with %+v", rec.Body.String(), want)
-			}
-		})
+		}
 	}
+}
+
+// useDockerThatRunsHere replaces the docker CLI: `docker ps` finds one container and `docker exec`
+// runs its command on this machine.
+func useDockerThatRunsHere(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	docker := filepath.Join(dir, "docker")
+	script := "#!/bin/sh\nif [ \"$1\" = ps ]; then printf '0123456789ab\\t2026-01-01 00:00:00 +0000 UTC\\n'; exit 0; fi\n" +
+		"while [ \"$1\" != 0123456789ab ]; do\n  if [ \"$1\" = -w ]; then cd \"$2\" || exit 1; shift; fi\n  shift\ndone\nshift\nexec \"$@\"\n"
+	if err := os.WriteFile(docker, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	previous := dockerBinaryPath
+	dockerBinaryPath = docker
+	t.Cleanup(func() { dockerBinaryPath = previous })
 }
 
 // Six of seven production restore failures ended here: every file was extracted, but tar could not
@@ -211,17 +283,9 @@ func TestContainerHomeRestoreIntoFolderOwnedByAnotherUser(t *testing.T) {
 	}
 	_ = file.Close()
 
-	// A stand-in for docker that runs the command given to `docker exec` here.
-	docker := filepath.Join(t.TempDir(), "docker")
-	if err := os.WriteFile(docker, []byte("#!/bin/sh\nwhile [ \"$1\" != container ]; do shift; done\nshift\nexec \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	previous := dockerBinaryPath
-	dockerBinaryPath = docker
-	t.Cleanup(func() { dockerBinaryPath = previous })
-
+	useDockerThatRunsHere(t)
 	s := &Server{config: &config.Config{}}
-	target := &containerSnapshotTarget{containerID: "container"}
+	target := &containerSnapshotTarget{containerID: "0123456789ab"}
 	subset, names, err := writeSnapshotArchiveSubset(archive, "", nil)
 	if err != nil {
 		t.Fatal(err)

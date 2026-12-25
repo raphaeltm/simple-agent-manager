@@ -3,6 +3,7 @@ import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
+import { log, serializeError } from '../lib/logger';
 import { sanitizeSnapshotDiagnosticText } from './secret-redaction';
 import { deleteKeptSavesForChat, isSaveKept } from './session-kept-saves';
 import { sleptFallbackRecord } from './session-sleep-episode';
@@ -225,7 +226,19 @@ export async function completeSessionSnapshot(
   }
 
   // A wake that could not restore the replaced generation keeps it, so its work can be recovered.
-  const replacedIsKept = await isSaveKept(env, input.chatSessionId, current?.snapshotGeneration);
+  // If that cannot be read, leave the objects: unlike their storage cost, a deleted one is final.
+  const replacedIsKept = await isSaveKept(
+    env,
+    input.chatSessionId,
+    current?.snapshotGeneration
+  ).catch((error) => {
+    log.error('session_snapshot.replaced_objects_left', {
+      chatSessionId: input.chatSessionId,
+      generation: current?.snapshotGeneration,
+      ...serializeError(error),
+    });
+    return true;
+  });
   const oldKeys = [current?.homeR2Key, current?.wipR2Key, current?.manifestR2Key].filter(
     (key): key is string =>
       !replacedIsKept &&

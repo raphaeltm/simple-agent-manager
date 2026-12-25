@@ -5,7 +5,7 @@
  * messages render as preformatted text in the chat, so these are plain text. They never contain
  * storage keys or addresses: the save is identified by its ID, which works only in its own chat.
  */
-import type { FailedRestoreReport, KeptSave } from './session-kept-saves';
+import type { FailedRestoreReport, KeptSave, SavedParts } from './session-kept-saves';
 
 export const RECOVER_SAVED_FILES_TOOL = 'recover_saved_files';
 
@@ -44,6 +44,18 @@ export function missingFilesSentence(
   }`;
 }
 
+/** Which saved files storage no longer has; null when it has them all. */
+export function lostFilesSentence(lost: SavedParts): string | null {
+  if (!lost.home && !lost.repository) return null;
+  const what =
+    lost.home && lost.repository
+      ? 'files saved at the last sleep are'
+      : lost.home
+        ? 'home folder saved at the last sleep is'
+        : 'repository changes saved at the last sleep are';
+  return `The ${what} no longer in SAM's storage and cannot be recovered.`;
+}
+
 /** The chat notice for a wake that starts a fresh agent after its restore failed. */
 export function failedRestoreNotice(report: FailedRestoreReport): string {
   switch (report.kind) {
@@ -53,6 +65,8 @@ export function failedRestoreNotice(report: FailedRestoreReport): string {
       return `SAM could not put the repository back on the commit it was on at the last sleep${report.baseCommit ? ` (${report.baseCommit.slice(0, 12)})` : ''}. That save held no unpushed or uncommitted repository changes. ${FRESH_START}`;
     case 'nothing_saved':
       return `The last sleep saved no files for this conversation, so SAM had none to restore. Files that existed only in the previous workspace are gone. ${FRESH_START}`;
+    case 'files_lost':
+      return `${lostFilesSentence(report.lost)} ${FRESH_START}`;
     case 'limit_reached':
       return [
         'SAM could not restore all of the files saved at the last sleep.',
@@ -63,8 +77,11 @@ export function failedRestoreNotice(report: FailedRestoreReport): string {
       return [
         missingFilesSentence(report.save),
         `That save is kept until ${keptUntil(report.save)}. To get the files back, ask the agent here to recover the saved files. They go into a separate folder, so newer work is not overwritten.`,
+        lostFilesSentence(report.lost),
         FRESH_START,
-      ].join('\n\n');
+      ]
+        .filter(Boolean)
+        .join('\n\n');
   }
 }
 
@@ -77,5 +94,8 @@ export function failedRestoreAgentInstructions(report: FailedRestoreReport): str
   return [
     `Files from this chat's last sleep are missing from this workspace. ${missingFilesSentence(report.save)}`,
     `The save is kept until ${keptUntil(report.save)} with saveId \`${report.save.id}\`. Call \`${RECOVER_SAVED_FILES_TOOL}\` with that saveId to put it in a separate folder; it does not change your checkout. Recover it before you redo or continue work that depended on those files, or when the person asks. Then compare it with the checkout, bring over what is still needed, and tell the person what you recovered. Do not say the files were restored until you have done that.`,
-  ].join('\n\n');
+    lostFilesSentence(report.lost),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }

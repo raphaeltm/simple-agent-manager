@@ -3,7 +3,8 @@ import * as v from 'valibot';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { getSandboxConfig, getSandboxInstance, shellQuote } from '../../services/sandbox';
+import { shellQuote } from '../../lib/shell-quote';
+import { getSandboxConfig, getSandboxInstance } from '../../services/sandbox';
 import { cleanupAttemptLimit } from './cleanup-recovery';
 import { type DeviceAuthState, DeviceAuthStateSchema } from './driver-state';
 import type { SetupSessionRow } from './schema';

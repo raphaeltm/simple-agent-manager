@@ -20,6 +20,7 @@ import { runSessionSnapshotPurge } from '../../src/scheduled/session-snapshot-pu
 import { startSamAwareAgentSession } from '../../src/services/agent-session-bootstrap';
 import { instantFailedRestoreStart } from '../../src/services/instant-transcript-fallback';
 import { storeMcpToken } from '../../src/services/mcp-token';
+import { deleteKeptSavesForChat } from '../../src/services/session-kept-saves';
 import { buildSessionSnapshotR2Key } from '../../src/services/session-snapshot-artifacts';
 import {
   completeSessionSnapshot,
@@ -76,7 +77,8 @@ const HOME_FILES = { 'claude/projects/session.jsonl': Buffer.from('{"line":1}\n'
 /** Bytes that would not survive being read or written as text. */
 const BINARY = Buffer.from([0, 255, 13, 10, 0, 128, 200, 10]);
 
-describe('saves kept after a failed restore', () => {
+// These run real Git and shell commands, which a busy CI machine slows well past the default limit.
+describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
   let root: string;
   let origin: string;
   let sqlite: Database.Database;
@@ -134,6 +136,7 @@ describe('saves kept after a failed restore', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
     sqlite.close();
     rmSync(root, { recursive: true, force: true });
@@ -351,6 +354,46 @@ describe('saves kept after a failed restore', () => {
     expect(git(recovered, ['rev-parse', 'HEAD'])).toBe(commit);
   });
 
+  it('fetches a published commit the checkout does not have', async () => {
+    const before = createCheckout(root, origin, 'before');
+    writeFileSync(join(before, 'published-later.txt'), 'later\n');
+    git(before, ['add', '-A']);
+    git(before, ['commit', '--quiet', '-m', 'published later']);
+    git(before, ['push', '--quiet', 'origin', 'HEAD:main']);
+    const commit = doWork(before);
+    await sleep('gen-1', captureSave(root, before, HOME_FILES));
+    // The branch was rewritten since, so a new clone no longer gets that commit by itself.
+    git(origin, ['update-ref', 'refs/kept/old-main', 'main']);
+    git(origin, ['update-ref', 'refs/heads/main', 'main^']);
+    const woken = await wake(failed(true, false));
+    rmSync(woken.checkout, { recursive: true });
+    git(root, ['clone', '--quiet', '--no-local', origin, woken.checkout]);
+    expect(() => git(woken.checkout, ['cat-file', '-e', `${commit}^`])).toThrow();
+    const saveId = String(keptRows()[0]!.id);
+    runShell(woken.checkout, (await recover(woken.token, { saveId })).value.run);
+    const recovered = join(woken.checkout, '../.private', `sam-recovered-${saveId}`, 'repository');
+    expect(git(recovered, ['rev-parse', 'HEAD'])).toBe(commit);
+    expect(git(recovered, ['status', '--porcelain'])).toBe(git(before, ['status', '--porcelain']));
+  });
+
+  it("leaves the checkout alone when the shell points Git at the checkout's own index", async () => {
+    const { commit } = await sleepWithWork();
+    const woken = await wake(failed(false, false));
+    writeFileSync(join(woken.checkout, 'notes.txt'), 'newer work\n');
+    git(woken.checkout, ['add', 'notes.txt']);
+    const saveId = String(keptRows()[0]!.id);
+    const { run } = (await recover(woken.token, { saveId })).value;
+    const dir = join(woken.checkout, '.git');
+    runShell(
+      woken.checkout,
+      `export GIT_INDEX_FILE='${dir}/index' GIT_WORK_TREE='${woken.checkout}' GIT_DIR='${dir}'; ${run}`
+    );
+    expect(git(woken.checkout, ['status', '--porcelain'])).toBe('M  notes.txt');
+    expect(readFileSync(join(woken.checkout, 'notes.txt'), 'utf8')).toBe('newer work\n');
+    const recovered = join(woken.checkout, '../.private', `sam-recovered-${saveId}`, 'repository');
+    expect(git(recovered, ['rev-parse', 'HEAD'])).toBe(commit);
+  });
+
   it('a successful restore still replaces and deletes the old save', async () => {
     await sleepWithWork();
     const woken = await wake({ status: 'restored' });
@@ -406,10 +449,46 @@ describe('saves kept after a failed restore', () => {
     expect(notices()[0]).toMatch(/^The last sleep saved no files for this conversation/);
   });
 
+  it('says so when storage no longer has the save', async () => {
+    await sleepWithWork();
+    r2.objects.clear();
+    const woken = await wake(failed(false, false));
+    expect(keptRows()).toEqual([]);
+    expect(notices()[0]).toMatch(
+      /^The files saved at the last sleep are no longer in SAM's storage and cannot be recovered\./
+    );
+    expect(woken.instructions).not.toContain('recover_saved_files');
+  });
+
+  it('keeps and recovers what storage still has when it lost the home folder', async () => {
+    const { commit } = await sleepWithWork();
+    r2.objects.delete(buildSessionSnapshotR2Key(env, 'chat-1', 'gen-1', 'home'));
+    const woken = await wake(failed(false, false));
+    const lost = "The home folder saved at the last sleep is no longer in SAM's storage";
+    expect(notices()[0]).toMatch(/That save is kept until/);
+    expect(notices()[0]).toContain(lost);
+    const saveId = String(keptRows()[0]!.id);
+    const sent = (await recover(woken.token, { saveId })).value;
+    expect(sent.notRecoverable).toContain(lost);
+    runShell(woken.checkout, sent.run);
+    const output = join(woken.checkout, '../.private', `sam-recovered-${saveId}`);
+    expect(git(join(output, 'repository'), ['rev-parse', 'HEAD'])).toBe(commit);
+    expect(existsSync(join(output, 'home'))).toBe(false);
+  });
+
+  it('says so when only the commit was not put back', async () => {
+    const before = createCheckout(root, origin, 'before');
+    await sleep('gen-1', { ...captureSave(root, before, HOME_FILES), wip: null });
+    await wake(failed(true, false));
+    expect(keptRows()).toEqual([]);
+    expect(notices()[0]).toMatch(/^SAM could not put the repository back on the commit/);
+  });
+
   it('does not start the agent when a save that should be kept cannot be recorded', async () => {
     await sleepWithWork();
     sqlite.exec('DROP TABLE session_snapshot_kept_saves');
-    await expect(wake(failed(false, false))).rejects.toThrow();
+    await expect(wake(failed(false, false))).rejects.toThrow(/session_snapshot_kept_saves/);
+    expect(mocks.restore).toHaveBeenCalledTimes(1);
     expect(mocks.start).not.toHaveBeenCalled();
     expect(savedKeys('gen-1')).toHaveLength(3);
   });
@@ -425,6 +504,9 @@ describe('saves kept after a failed restore', () => {
       )
       .run();
     const owner = { projectId: 'project-1', userId: 'user-1', chatSessionId: 'chat-1' };
+    const logs = (['log', 'info', 'warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined)
+    );
     const body = await instantFailedRestoreStart(
       env,
       {
@@ -434,10 +516,18 @@ describe('saves kept after a failed restore', () => {
         agentSessionId: 'agent-1',
         startedAt: 1,
         contract: { version: 1, agentType: 'claude-code', taskContext: null } as never,
-        mcpServers: [],
+        mcpServers: [
+          {
+            url: 'https://mcp.example/sse?apiKey=URL-SECRET',
+            headers: [{ name: 'X-Api-Key', value: 'HEADER-SECRET' }],
+          },
+        ],
       },
       failed(true, false)
     );
+    const logged = JSON.stringify(logs.flatMap((spy) => spy.mock.calls));
+    expect(logged).toContain('session_kept_save.kept');
+    expect(logged).not.toMatch(/URL-SECRET|HEADER-SECRET|mcp\.example/);
     const saveId = String(keptRows()[0]!.id);
     expect(body).toMatchObject({
       agentType: 'claude-code',
@@ -518,6 +608,83 @@ describe('saves kept after a failed restore', () => {
     expect(keptRows()).toEqual([]);
     expect(savedKeys('gen-1')).toEqual([]);
     expect(savedKeys('gen-2')).toHaveLength(3);
+  });
+
+  it('keeps an expired save again when the same save fails to restore again', async () => {
+    await sleepWithWork();
+    await wake(failed(false, false));
+    vi.setSystemTime(START.getTime() + 8 * DAY_MS);
+    const woken = await wake(failed(false, false));
+    expect(notices().at(-1)).toMatch(/That save is kept until 9 January 2027 at 10:00 UTC/);
+    expect((await recover(woken.token)).value.saves).toHaveLength(1);
+  });
+
+  it('uses the retention and the limit an administrator set', async () => {
+    const set = sqlite.prepare(
+      `INSERT INTO platform_settings (key, value, updated_at) VALUES (?, ?, '2026-12-25')`
+    );
+    set.run('chat.keptSaveDays', '2');
+    set.run('chat.keptSavesPerChat', '1');
+    await sleepWithWork();
+    const woken = await wake(failed(false, false));
+    expect(notices()[0]).toMatch(/kept until 27 December 2026 at 10:00 UTC/);
+    await sleep('gen-2', captureSave(root, woken.checkout, HOME_FILES));
+    await wake(failed(false, false));
+    expect(notices()[1]).toMatch(/already keeps 1 earlier saves?, which is the limit/);
+  });
+
+  it('never deletes a save while it cannot tell whether the save is kept', async () => {
+    await sleepWithWork();
+    const woken = await wake(failed(false, false));
+    const real = env.DATABASE;
+    const unreadable = new Proxy(real, {
+      get(target, property) {
+        if (property !== 'prepare') return Reflect.get(target, property);
+        return (query: string) => {
+          if (/SELECT 1 AS kept/.test(query)) throw new Error('D1 unavailable');
+          return target.prepare(query);
+        };
+      },
+    });
+    env.DATABASE = unreadable;
+    await sleep('gen-2', captureSave(root, woken.checkout, HOME_FILES));
+    expect(savedKeys('gen-1')).toHaveLength(3);
+
+    // The purge keeps its row too, so a later run still finds the objects.
+    sqlite
+      .prepare(
+        `UPDATE session_snapshots SET sleep_status = 'sleeping', sleeping_at = ?, expires_at = ?`
+      )
+      .run(START.toISOString(), START.toISOString());
+    const stats = await runSessionSnapshotPurge(env, new Date(START.getTime() + DAY_MS));
+    expect(stats).toMatchObject({ errors: 1, deletedSnapshots: 0 });
+    expect(savedKeys('gen-2')).toHaveLength(3);
+    env.DATABASE = real;
+    await runSessionSnapshotPurge(env, new Date(START.getTime() + 3 * DAY_MS));
+    expect(savedKeys('gen-2')).toEqual([]);
+    expect(savedKeys('gen-1')).toHaveLength(3);
+  });
+
+  it('two purges at once do not delete a save that is still the current one', async () => {
+    await sleepWithWork();
+    await wake(failed(false, false));
+    sqlite.prepare(`UPDATE session_snapshots SET expires_at = '2027-06-01T00:00:00.000Z'`).run();
+    const later = new Date(START.getTime() + 8 * DAY_MS);
+    await Promise.all([runSessionSnapshotPurge(env, later), runSessionSnapshotPurge(env, later)]);
+    expect(keptRows()).toEqual([]);
+    expect(savedKeys('gen-1')).toHaveLength(3);
+  });
+
+  it('closing the chat deletes its kept saves, for its owner only', async () => {
+    await sleepWithWork();
+    await wake(failed(false, false));
+    const chat = { chatSessionId: 'chat-1', projectId: 'project-1' };
+    await deleteKeptSavesForChat(env, { ...chat, userId: 'user-2' });
+    expect(savedKeys('gen-1')).toHaveLength(3);
+    // The save is still the current one here; a closed chat never sleeps again to replace it.
+    await deleteKeptSavesForChat(env, { ...chat, userId: 'user-1' });
+    expect(savedKeys('gen-1')).toEqual([]);
+    expect(keptRows()).toEqual([]);
   });
 
   it('leaves the objects to the snapshot when the expired save is still the current one', async () => {
@@ -613,7 +780,11 @@ describe('saves kept after a failed restore', () => {
     runShell(woken.checkout, sent.value.run);
     const recovered = readFileSync(join(folder, `sam-recovered-${saveId}`, 'home/big.bin'));
     expect(recovered.equals(large)).toBe(true);
+    // Asking again after that leaves no copy of the parts lying around.
+    await recover(woken.token, { saveId });
     expect(() => runShell(woken.checkout, sent.value.run)).toThrow(/already exists/);
+    expect(existsSync(part)).toBe(false);
+    expect((await recover(woken.token, { saveId, part: 99 })).error).toMatch(/has \d+ parts/);
   });
 
   it('continues from nextPart when one call runs out of time', async () => {

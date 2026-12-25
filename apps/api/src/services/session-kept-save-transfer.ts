@@ -8,9 +8,9 @@
  */
 import type { Env } from '../env';
 import { releaseArrayBuffer } from '../lib/release-array-buffer';
-import { acquireLibraryMemory, libraryMemoryHoldBudget } from './library-memory';
+import { libraryMemoryHoldBudget, withLibraryMemory } from './library-memory';
 import { buildUnpackScript, type UnpackPart } from './session-kept-save-unpack';
-import type { KeptSave } from './session-kept-saves';
+import type { KeptSave, SavedParts } from './session-kept-saves';
 import { getTransferTimeout, uploadToWorkspace } from './workspace-file-transfer';
 
 /** Below the agent's 50 MB file limit, with room for several transfers in one Worker. */
@@ -30,7 +30,7 @@ interface PlannedPart {
 
 export type KeptSaveTransfer =
   | { done: false; nextPart: number; partCount: number }
-  | { done: true; partCount: number; script: string; totalBytes: number };
+  | { done: true; partCount: number; script: string; totalBytes: number; lost: SavedParts };
 
 /**
  * Send parts from `fromPart` until the save is complete or `budgetMs` has passed. At least one part
@@ -54,7 +54,7 @@ export async function sendKeptSave(
   ): Promise<UnpackPart | null> => {
     if (!key) return null;
     const object = await env.R2.head(key);
-    if (!object) throw new KeptSaveUnavailableError('The kept save is no longer available');
+    if (!object) return null;
     totalBytes += object.size;
     const parts: string[] = [];
     for (let offset = 0; offset < Math.max(object.size, 1); offset += KEPT_SAVE_PART_BYTES) {
@@ -71,6 +71,10 @@ export async function sendKeptSave(
   };
   const home = await plan(save.homeR2Key, 'home.tar', save.homeSha256);
   const wip = await plan(save.wipR2Key, 'changes.bundle', save.wipSha256);
+  if (!home && !wip) throw new KeptSaveUnavailableError('The kept save is no longer in storage');
+  if (fromPart >= planned.length) {
+    throw new KeptSaveUnavailableError(`This save has ${planned.length} parts, numbered from 0`);
+  }
 
   const upload = (filename: string, data: ArrayBuffer) =>
     uploadToWorkspace({ env, ...workspace, filename, data, targetPath: UPLOAD_FOLDER });
@@ -82,29 +86,36 @@ export async function sendKeptSave(
     }
     const part = planned[next];
     if (!part) break;
-    const release = acquireLibraryMemory(part.length, {
-      holder: 'saved files recovery',
-      maxHoldMs: libraryMemoryHoldBudget(getTransferTimeout(env), getTransferTimeout(env)),
-    });
-    try {
-      const object = await env.R2.get(part.key, {
-        range: { offset: part.offset, length: part.length },
-      });
-      if (!object) throw new KeptSaveUnavailableError('The kept save is no longer available');
-      const data = await object.arrayBuffer();
-      try {
-        await upload(part.filename, data);
-      } finally {
-        releaseArrayBuffer(data);
+    await withLibraryMemory(
+      async () => {
+        const object = await env.R2.get(part.key, {
+          range: { offset: part.offset, length: part.length },
+        });
+        if (!object) throw new KeptSaveUnavailableError('The kept save is no longer in storage');
+        const data = await object.arrayBuffer();
+        try {
+          await upload(part.filename, data);
+        } finally {
+          releaseArrayBuffer(data);
+        }
+      },
+      part.length,
+      {
+        holder: 'saved files recovery',
+        maxHoldMs: libraryMemoryHoldBudget(getTransferTimeout(env), getTransferTimeout(env)),
       }
-    } finally {
-      release();
-    }
+    );
     next++;
   }
 
   const script = `sam-kept-${save.id}-unpack.sh`;
   const text = buildUnpackScript({ saveId: save.id, baseCommit: save.baseCommit, home, wip });
   await upload(script, new TextEncoder().encode(text).buffer as ArrayBuffer);
-  return { done: true, partCount: planned.length, script, totalBytes };
+  return {
+    done: true,
+    partCount: planned.length,
+    script,
+    totalBytes,
+    lost: { home: save.homeR2Key !== null && !home, repository: save.wipR2Key !== null && !wip },
+  };
 }

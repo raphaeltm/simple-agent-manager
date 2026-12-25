@@ -70,11 +70,6 @@ export async function destroySandboxInstance(
   });
 }
 
-export function shellQuote(value: string): string {
-  const escapedSingleQuote = String.raw`'\''`;
-  return `'${value.replaceAll("'", escapedSingleQuote)}'`;
-}
-
 export async function runSandboxPhase<T>(
   phase: string,
   detail: { nodeId?: string; workspaceId?: string; sandboxId?: string },
