@@ -399,6 +399,32 @@ describe('ProjectData idle cleanup runtime liveness contract', () => {
     ).toBe(0);
   });
 
+  it('ignores a retired terminal clock while keeping message activity as an idle input', async () => {
+    const idle = seed({
+      taskId: 'old-terminal',
+      workspaceId: 'ws-old-terminal',
+      sessionId: 'session-old-terminal',
+      nodeStatus: 'stopped',
+    });
+    const recent = seed({
+      taskId: 'recent-message',
+      workspaceId: 'ws-recent-message',
+      sessionId: 'session-recent-message',
+      nodeStatus: 'stopped',
+    });
+    // Old deployed records can retain this column; no current writer uses it.
+    projectDb
+      .prepare('UPDATE workspace_activity SET last_terminal_activity_at = ? WHERE workspace_id = ?')
+      .run(NOW, idle.workspaceId);
+    updateMessageActivity(sql, recent.workspaceId, recent.sessionId);
+    const deleteWorkspace = vi.fn().mockResolvedValue(undefined);
+    await checkWorkspaceIdleTimeouts(sql, env, PROJECT_ID, deleteWorkspace, vi.fn(), vi.fn());
+    expect(deleteWorkspace).toHaveBeenCalledWith(idle.workspaceId, PROJECT_ID);
+    expect(deleteWorkspace).not.toHaveBeenCalledWith(recent.workspaceId, PROJECT_ID);
+    expect(task(idle.taskId).status).toBe('failed');
+    expect(task(recent.taskId).status).toBe('in_progress');
+  });
+
   it('honors the configured candidate bound with deterministic Path A ordering', async () => {
     env.IDLE_CLEANUP_MAX_CANDIDATES_PER_SWEEP = '1';
     const first = seed({

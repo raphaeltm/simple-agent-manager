@@ -652,7 +652,7 @@ func TestBuildSAMEnvScript(t *testing.T) {
 		Branch:          "main",
 	}
 
-	script := buildSAMEnvScript(cfg, "")
+	script := buildSAMEnvScript(cfg)
 
 	// Verify all expected variables are present.
 	for _, want := range []string{
@@ -668,23 +668,37 @@ func TestBuildSAMEnvScript(t *testing.T) {
 		}
 	}
 
-	// The static export line (at top of file, outside if-block) should NOT be
-	// present when the token is empty. The dynamic fallback block IS expected.
-	for _, line := range strings.Split(script, "\n") {
-		trimmed := strings.TrimSpace(line)
-		// A static GH_TOKEN line starts at column 0 (no leading whitespace)
-		if strings.HasPrefix(trimmed, "export GH_TOKEN=") && !strings.Contains(line, "$_gh_token") {
-			t.Errorf("script should not contain static GH_TOKEN export when empty, got:\n%s", script)
-			break
-		}
-	}
-	if !strings.Contains(script, "Dynamic GH_TOKEN fallback") {
-		t.Errorf("script should contain dynamic GH_TOKEN fallback, got:\n%s", script)
-	}
-
 	// Verify header comment is present.
 	if !strings.HasPrefix(script, "# SAM workspace") {
 		t.Errorf("script missing header comment, got:\n%s", script)
+	}
+}
+
+// Sourcing the script must not ask git for a token or export one: a shell that
+// needs GitHub access gets it per command from exec_with_secrets.
+func TestBuildSAMEnvScriptGivesShellsNoGitHubToken(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	script := buildSAMEnvScript(&config.Config{
+		ControlPlaneURL: "https://api.example.com", WorkspaceID: "ws-123", Repository: "octo/repo",
+	})
+	for name, content := range map[string]string{
+		"sam-env.sh": script,
+		"git":        "#!/bin/sh\necho called >> '" + dir + "/git-calls'\necho password=ambient-token\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", `. "$1"; printf '%s|%s' "$SAM_REPOSITORY" "${GH_TOKEN-unset}"`, "sh", filepath.Join(dir, "sam-env.sh"))
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "octo/repo|unset" {
+		t.Fatalf("shell got %q (err %v), want the repository and no token", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "git-calls")); !os.IsNotExist(err) {
+		t.Fatalf("shell startup asked git for a credential (stat err %v)", err)
 	}
 }
 
@@ -697,7 +711,7 @@ func TestBuildSAMEnvScriptOmitsEmptyValues(t *testing.T) {
 		// NodeID, Repository, and Branch left empty
 	}
 
-	script := buildSAMEnvScript(cfg, "")
+	script := buildSAMEnvScript(cfg)
 
 	if strings.Contains(script, "SAM_NODE_ID") {
 		t.Errorf("script should not contain SAM_NODE_ID when empty, got:\n%s", script)
@@ -708,14 +722,6 @@ func TestBuildSAMEnvScriptOmitsEmptyValues(t *testing.T) {
 	if strings.Contains(script, "SAM_BRANCH") {
 		t.Errorf("script should not contain SAM_BRANCH when empty, got:\n%s", script)
 	}
-	// Static GH_TOKEN export should not be present, but dynamic fallback should.
-	for _, line := range strings.Split(script, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "export GH_TOKEN=") && !strings.Contains(line, "$_gh_token") {
-			t.Errorf("script should not contain static GH_TOKEN export when empty, got:\n%s", script)
-			break
-		}
-	}
 	// SAM_API_URL and SAM_WORKSPACE_ID should still be present.
 	if !strings.Contains(script, "SAM_API_URL") {
 		t.Errorf("script missing SAM_API_URL, got:\n%s", script)
@@ -725,143 +731,7 @@ func TestBuildSAMEnvScriptOmitsEmptyValues(t *testing.T) {
 	}
 }
 
-func TestBuildSAMEnvScriptOmitsStaticGitHubToken(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{
-		ControlPlaneURL: "https://api.example.com",
-		WorkspaceID:     "ws-123",
-		Repository:      "octo/repo",
-		Branch:          "main",
-	}
-
-	script := buildSAMEnvScript(cfg, "ghs_test_token_abc123")
-
-	forbidden := `export GH_TOKEN='ghs_test_token_abc123'`
-	if strings.Contains(script, forbidden) || strings.Contains(script, "ghs_test_token_abc123") {
-		t.Errorf("script should not persist static GH_TOKEN, got:\n%s", script)
-	}
-
-	// Other SAM vars should still be present.
-	if !strings.Contains(script, "SAM_WORKSPACE_ID") {
-		t.Errorf("script missing SAM_WORKSPACE_ID, got:\n%s", script)
-	}
-}
-
-func TestBuildSAMEnvScriptTrimsGitHubTokenWhitespace(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{
-		ControlPlaneURL: "https://api.example.com",
-		WorkspaceID:     "ws-123",
-	}
-
-	script := buildSAMEnvScript(cfg, "  ghs_token  ")
-
-	if strings.Contains(script, "ghs_token") {
-		t.Errorf("script should not persist static GH_TOKEN, got:\n%s", script)
-	}
-}
-
-func TestBuildSAMEnvScriptWhitespaceOnlyTokenOmitted(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{
-		ControlPlaneURL: "https://api.example.com",
-		WorkspaceID:     "ws-123",
-		Repository:      "octo/repo",
-	}
-
-	script := buildSAMEnvScript(cfg, "   ")
-
-	// Static export should not be present, but dynamic fallback should.
-	for _, line := range strings.Split(script, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "export GH_TOKEN=") && !strings.Contains(line, "$_gh_token") {
-			t.Errorf("script should not contain static GH_TOKEN export for whitespace-only token, got:\n%s", script)
-			break
-		}
-	}
-	if !strings.Contains(script, "Dynamic GH_TOKEN fallback") {
-		t.Errorf("script should contain dynamic GH_TOKEN fallback, got:\n%s", script)
-	}
-}
-
-func TestBuildSAMEnvScriptSkipsGitHubTokenFallbackForArtifactsRepo(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{
-		ControlPlaneURL: "https://api.example.com",
-		WorkspaceID:     "ws-123",
-		Repository:      "https://acct.artifacts.cloudflare.net/git/default/repo.git",
-	}
-
-	script := buildSAMEnvScript(cfg, "")
-
-	if strings.Contains(script, "GH_TOKEN") {
-		t.Fatalf("Artifacts repo env script must not include GH_TOKEN fallback, got:\n%s", script)
-	}
-	if !strings.Contains(script, `export SAM_REPOSITORY='https://acct.artifacts.cloudflare.net/git/default/repo.git'`) {
-		t.Fatalf("script should still include SAM_REPOSITORY, got:\n%s", script)
-	}
-}
-
-func TestBuildSAMStaticEnv(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{
-		ControlPlaneURL: "https://api.example.com",
-		WorkspaceID:     "ws-123",
-		NodeID:          "node-456",
-		Repository:      "octo/repo",
-		Branch:          "main",
-	}
-
-	env := buildSAMStaticEnv(cfg, "ghs_token")
-
-	for _, want := range []string{
-		`export SAM_API_URL='https://api.example.com'`,
-		`export SAM_BRANCH='main'`,
-		`export SAM_NODE_ID='node-456'`,
-		`export SAM_REPOSITORY='octo/repo'`,
-		`export SAM_WORKSPACE_ID='ws-123'`,
-		`export SAM_WORKSPACE_URL='https://ws-ws-123.example.com'`,
-	} {
-		if !strings.Contains(env, want) {
-			t.Errorf("static env missing %q\ngot:\n%s", want, env)
-		}
-	}
-	if strings.Contains(env, "GH_TOKEN") || strings.Contains(env, "ghs_token") {
-		t.Errorf("static env should not persist GH_TOKEN, got:\n%s", env)
-	}
-}
-
-func TestBuildSAMStaticEnvIncludesProjectContext(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{
-		ControlPlaneURL: "https://api.example.com",
-		WorkspaceID:     "ws-123",
-		NodeID:          "node-456",
-		ProjectID:       "proj-789",
-		ChatSessionID:   "session-abc",
-		TaskID:          "task-def",
-	}
-
-	env := buildSAMStaticEnv(cfg, "")
-
-	for _, want := range []string{
-		`export SAM_PROJECT_ID='proj-789'`,
-		`export SAM_CHAT_SESSION_ID='session-abc'`,
-		`export SAM_TASK_ID='task-def'`,
-	} {
-		if !strings.Contains(env, want) {
-			t.Errorf("static env missing %q\ngot:\n%s", want, env)
-		}
-	}
-}
-
-func TestBuildSAMStaticEnvOmitsEmptyProjectContext(t *testing.T) {
+func TestBuildSAMEnvScriptOmitsEmptyProjectContext(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{
@@ -870,11 +740,11 @@ func TestBuildSAMStaticEnvOmitsEmptyProjectContext(t *testing.T) {
 		// ProjectID, ChatSessionID, TaskID left empty
 	}
 
-	env := buildSAMStaticEnv(cfg, "")
+	env := buildSAMEnvScript(cfg)
 
 	for _, key := range []string{"SAM_PROJECT_ID", "SAM_CHAT_SESSION_ID", "SAM_TASK_ID"} {
 		if strings.Contains(env, key) {
-			t.Errorf("static env should not contain %s when empty, got:\n%s", key, env)
+			t.Errorf("script should not contain %s when empty, got:\n%s", key, env)
 		}
 	}
 }
@@ -890,7 +760,7 @@ func TestBuildSAMEnvScriptIncludesProjectContext(t *testing.T) {
 		TaskID:          "task-def",
 	}
 
-	script := buildSAMEnvScript(cfg, "")
+	script := buildSAMEnvScript(cfg)
 
 	for _, want := range []string{
 		`export SAM_PROJECT_ID='proj-789'`,
@@ -1364,7 +1234,7 @@ func TestVolumeNameForWorkspaceSanitization(t *testing.T) {
 	}
 }
 
-func TestBuildSAMStaticEnvShellInjection(t *testing.T) {
+func TestBuildSAMEnvScriptShellInjection(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{
@@ -1376,11 +1246,11 @@ func TestBuildSAMStaticEnvShellInjection(t *testing.T) {
 		Branch:     "`id`",
 	}
 
-	env := buildSAMStaticEnv(cfg, "token$(cat /etc/passwd)")
+	env := buildSAMEnvScript(cfg)
 
 	// Single-quoted values should prevent shell expansion
 	if strings.Contains(env, `"$(whoami)"`) {
-		t.Error("buildSAMStaticEnv should use single quotes, not double quotes")
+		t.Error("buildSAMEnvScript should use single quotes, not double quotes")
 	}
 	// Verify single quotes are used
 	if !strings.Contains(env, `'$(whoami)'`) {
@@ -1389,12 +1259,9 @@ func TestBuildSAMStaticEnvShellInjection(t *testing.T) {
 	if !strings.Contains(env, "'`id`'") {
 		t.Errorf("expected single-quoted backtick value, got:\n%s", env)
 	}
-	if strings.Contains(env, "token$(cat /etc/passwd)") || strings.Contains(env, "GH_TOKEN") {
-		t.Errorf("static env should not persist GH_TOKEN, got:\n%s", env)
-	}
 }
 
-func TestBuildSAMStaticEnvSingleQuoteEscaping(t *testing.T) {
+func TestBuildSAMEnvScriptSingleQuoteEscaping(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{
@@ -1404,7 +1271,7 @@ func TestBuildSAMStaticEnvSingleQuoteEscaping(t *testing.T) {
 		Repository:      "it's a test",
 	}
 
-	env := buildSAMStaticEnv(cfg, "")
+	env := buildSAMEnvScript(cfg)
 
 	// Single quotes within values must be escaped with the '"'"' pattern
 	if !strings.Contains(env, `'it'"'"'s a test'`) {
@@ -1412,7 +1279,7 @@ func TestBuildSAMStaticEnvSingleQuoteEscaping(t *testing.T) {
 	}
 }
 
-func TestBuildSAMStaticEnvCombinedQuoteAndInjection(t *testing.T) {
+func TestBuildSAMEnvScriptCombinedQuoteAndInjection(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{
@@ -1423,7 +1290,7 @@ func TestBuildSAMStaticEnvCombinedQuoteAndInjection(t *testing.T) {
 		Repository: "it's a $(whoami)",
 	}
 
-	env := buildSAMStaticEnv(cfg, "")
+	env := buildSAMEnvScript(cfg)
 
 	// Must produce: export SAM_REPOSITORY='it'"'"'s a $(whoami)'
 	// The single-quote is escaped, and $(whoami) is inside single quotes (no expansion)
@@ -3803,5 +3670,48 @@ func TestGeneratedDevcontainerHelperSlowCredentials(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(output), "password=slow-result") {
 		t.Fatalf("helper output=%s err=%v", output, err)
+	}
+}
+
+func TestEnsureSAMEnvironmentWritesBothFiles(t *testing.T) {
+	mockBinDir, root := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc", "profile.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// docker exec -u root -i <container> sh -c <script>: run the real script with
+	// /etc moved under the test's directory.
+	mockDocker := `#!/bin/sh
+if [ "$1" = "ps" ]; then
+  echo "container-123"
+  exit 0
+fi
+if [ "$1" = "exec" ] && [ "$5" = "container-123" ] && [ "$6" = "sh" ] && [ "$7" = "-c" ]; then
+  exec sh -c "$(printf '%s' "$8" | sed "s#/etc/#$SAM_TEST_ROOT/etc/#g")"
+fi
+echo "unexpected docker command: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(mockBinDir, "docker"), []byte(mockDocker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", mockBinDir+":"+os.Getenv("PATH"))
+	t.Setenv("SAM_TEST_ROOT", root)
+
+	cfg := &config.Config{WorkspaceID: "ws-env", WorkspaceDir: "/workspace/ws-env"}
+	if err := ensureSAMEnvironment(context.Background(), cfg); err != nil {
+		t.Fatalf("ensureSAMEnvironment: %v", err)
+	}
+	want := buildSAMEnvScript(cfg)
+	if !strings.Contains(want, "SAM_WORKSPACE_ID='ws-env'") {
+		t.Fatalf("script does not name the workspace: %q", want)
+	}
+	for _, path := range []string{"etc/profile.d/sam-env.sh", "etc/sam/env"} {
+		got, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
 	}
 }

@@ -60,11 +60,11 @@ it('reads authoritative subscription snapshots while preserving indexed, scoped 
   // real create -> debounced index gap deterministic even on a slow test machine.
   await runInDurableObject(stub, async (instance) => {
     const scheduled = instance as unknown as {
-      summarySyncTimer: ReturnType<typeof setTimeout> | null;
+      summarySync: { timer: ReturnType<typeof setTimeout> | null };
     };
-    expect(scheduled.summarySyncTimer).not.toBeNull();
-    clearTimeout(scheduled.summarySyncTimer!);
-    scheduled.summarySyncTimer = null;
+    expect(scheduled.summarySync.timer).not.toBeNull();
+    clearTimeout(scheduled.summarySync.timer!);
+    scheduled.summarySync.timer = null;
   });
 
   async function list(userId: string, query: string) {

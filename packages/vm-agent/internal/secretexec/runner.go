@@ -45,7 +45,13 @@ apply_env() {
 child=$!
 cleanup() { if kill -0 -- "-$child" 2>/dev/null; then kill -TERM -- "-$child" 2>/dev/null; /bin/sleep "$1"; kill -KILL -- "-$child" 2>/dev/null; fi; }
 trap 'cleanup "$1"; exit 125' HUP INT TERM
-( IFS= read -r signal <&3; cleanup "$1" ) 3<&3 &
+(
+ IFS= read -r signal <&3
+ # EOF can race the child before setsid. Stop the direct child in that
+ # window, then clean the group too if setsid won the race.
+ if ! kill -0 -- "-$child" 2>/dev/null; then kill -KILL "$child" 2>/dev/null; fi
+ cleanup "$1"
+) 3<&3 &
 watcher=$!
 wait "$child"
 code=$?
@@ -62,7 +68,8 @@ type Input struct {
 	Argv                 []string
 	Env                  map[string]string
 	Secrets              []string
-	OutputLimit          int
+	TailOutput           bool // keep the end of each stream instead of the start
+	OutputLimit          int  // bytes kept per stream; 0 keeps nothing
 	GracePeriod          time.Duration
 	TransportGracePeriod time.Duration
 }
@@ -78,19 +85,25 @@ type Result struct {
 // Run owns cmd and stdin until exit. Cancellation is delivered to the in-container
 // supervisor first; the host CLI is killed only after its cleanup budget expires.
 func Run(ctx context.Context, cmd *exec.Cmd, input Input) Result {
-	out := NewRedactor(input.Secrets, input.OutputLimit)
-	errOut := NewRedactor(input.Secrets, input.OutputLimit)
-	cmd.Stdout = out
-	cmd.Stderr = errOut
-	writer, pipeErr := cmd.StdinPipe()
-	if pipeErr != nil {
-		return Result{ExitCode: -1, Stderr: "Execution stdin unavailable"}
+	if ctx.Err() != nil {
+		return Result{ExitCode: -1, TimedOut: ctx.Err() == context.DeadlineExceeded}
 	}
 	if input.GracePeriod <= 0 {
 		input.GracePeriod = DefaultGracePeriod
 	}
 	if input.TransportGracePeriod <= 0 {
 		input.TransportGracePeriod = DefaultTransportGracePeriod
+	}
+	out := NewRedactor(input.Secrets, input.OutputLimit)
+	errOut := NewRedactor(input.Secrets, input.OutputLimit)
+	out.tail, errOut.tail = input.TailOutput, input.TailOutput
+	cmd.Stdout, cmd.Stderr = out, errOut
+	// A process the command left behind may hold these pipes open. Stop waiting
+	// for it once the command itself has exited.
+	cmd.WaitDelay = input.TransportGracePeriod
+	writer, pipeErr := cmd.StdinPipe()
+	if pipeErr != nil {
+		return Result{ExitCode: -1, Stderr: "Execution stdin unavailable"}
 	}
 	result := Result{ExitCode: -1}
 	if err := cmd.Start(); err != nil {
@@ -162,26 +175,60 @@ func finish(result Result, out, errOut *Redactor) Result {
 // cannot escape. It continues consuming after the output cap without retaining it.
 type Redactor struct {
 	mu        sync.Mutex
-	secrets   []string
+	forms     [256][]string // by first byte, longest first
 	pending   string
 	output    strings.Builder
 	overlap   int
 	limit     int
 	redacted  bool
 	truncated bool
+	tail      bool
+	tailBytes []byte
+	tailNext  int
+}
+
+// minSecretLine keeps short lines of a multi-line secret, such as "apiVersion: v1"
+// in a kubeconfig, from masking ordinary output. Lines of key material are longer.
+const minSecretLine = 20
+
+// printedForms lists a secret with the forms a program prints without meaning to
+// change it: without its surrounding whitespace, and one line at a time, as when
+// each line gets a log prefix or another line ending.
+func printedForms(secret string) []string {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		if secret == "" {
+			return nil
+		}
+		return []string{secret}
+	}
+	forms := []string{secret}
+	if trimmed != secret {
+		forms = append(forms, trimmed)
+	}
+	if lines := strings.Split(trimmed, "\n"); len(lines) > 1 {
+		for _, line := range lines {
+			if line = strings.TrimSpace(line); len(line) >= minSecretLine {
+				forms = append(forms, line)
+			}
+		}
+	}
+	return forms
 }
 
 func NewRedactor(secrets []string, limit int) *Redactor {
 	w := &Redactor{limit: limit}
-	for _, s := range secrets {
-		if s != "" {
-			w.secrets = append(w.secrets, s)
+	for _, secret := range secrets {
+		for _, s := range printedForms(secret) {
+			w.forms[s[0]] = append(w.forms[s[0]], s)
 			if len(s) > w.overlap {
 				w.overlap = len(s)
 			}
 		}
 	}
-	sort.Slice(w.secrets, func(i, j int) bool { return len(w.secrets[i]) > len(w.secrets[j]) })
+	for _, forms := range w.forms {
+		sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	}
 	return w
 }
 func (w *Redactor) Write(p []byte) (int, error) {
@@ -197,7 +244,7 @@ func (w *Redactor) drain(final bool) {
 			return
 		}
 		match := ""
-		for _, s := range w.secrets {
+		for _, s := range w.forms[w.pending[0]] {
 			if strings.HasPrefix(w.pending, s) {
 				match = s
 				break
@@ -214,6 +261,18 @@ func (w *Redactor) drain(final bool) {
 	}
 }
 func (w *Redactor) append(s string) {
+	if w.tail && w.limit > 0 {
+		for i := 0; i < len(s); i++ {
+			if len(w.tailBytes) < w.limit {
+				w.tailBytes = append(w.tailBytes, s[i])
+			} else {
+				w.truncated = true
+				w.tailBytes[w.tailNext] = s[i]
+				w.tailNext = (w.tailNext + 1) % w.limit
+			}
+		}
+		return
+	}
 	remaining := w.limit - w.output.Len()
 	if remaining < len(s) {
 		w.truncated = true
@@ -228,9 +287,20 @@ func (w *Redactor) Finish() (string, bool, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.drain(true)
+	if w.tail {
+		output := append([]byte(nil), w.tailBytes[w.tailNext:]...)
+		output = append(output, w.tailBytes[:w.tailNext]...)
+		return string(output), w.redacted, w.truncated
+	}
 	return w.output.String(), w.redacted, w.truncated
 }
 
+// CommandSecretEnv carries an approved command's key. It is reserved: only the
+// private stdin frame may supply it.
+const CommandSecretEnv = "SAM_COMMAND_SECRET"
+
+// SupervisorArgs drops any inherited CommandSecretEnv before starting bash, so
+// no job sees a value it was not given.
 func SupervisorArgs(grace time.Duration) []string {
-	return []string{"env", "-u", "BASH_ENV", "-u", "ENV", "bash", "--noprofile", "--norc", "-c", SupervisorScript, "sam-secret-exec", fmt.Sprintf("%.3f", grace.Seconds())}
+	return []string{"env", "-u", CommandSecretEnv, "-u", "BASH_ENV", "-u", "ENV", "bash", "--noprofile", "--norc", "-c", SupervisorScript, "sam-secret-exec", fmt.Sprintf("%.3f", grace.Seconds())}
 }

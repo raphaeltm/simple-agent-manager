@@ -67,6 +67,7 @@ func (s *Server) writeWorkspaceMetadata(runtime *WorkspaceRuntime) error {
 		RepoProvider:           runtime.RepoProvider,
 		CloneURL:               runtime.CloneURL,
 		RepositoryHost:         runtime.RepositoryHost,
+		InternalGitURL:         runtime.InternalGitURL,
 		RepositoryPath:         runtime.RepositoryPath,
 		ProjectID:              runtime.ProjectID,
 		ChatSessionID:          runtime.ChatSessionID,

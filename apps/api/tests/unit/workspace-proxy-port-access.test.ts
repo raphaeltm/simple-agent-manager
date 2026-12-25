@@ -8,13 +8,13 @@
  * - Token for workspace A rejected on workspace B subdomain
  * - Expired/invalid token → HTML error page (not JSON)
  * - Container Set-Cookie headers stripped from port-proxy responses
- * - Existing terminal token auth still works for non-port workspace requests
+ * - Existing workspace connection token auth still works for non-port workspace requests
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
-const mockVerifyTerminalToken = vi.fn();
-const mockSignTerminalToken = vi.fn();
+const mockVerifyWorkspaceConnectionToken = vi.fn();
+const mockSignWorkspaceConnectionToken = vi.fn();
 const mockVerifyPortAccessToken = vi.fn();
 let workspaceResult: {
   nodeId: string;
@@ -44,8 +44,8 @@ vi.mock('../../src/auth', () => ({
 }));
 
 vi.mock('../../src/services/jwt', () => ({
-  verifyTerminalToken: mockVerifyTerminalToken,
-  signTerminalToken: mockSignTerminalToken,
+  verifyWorkspaceConnectionToken: mockVerifyWorkspaceConnectionToken,
+  signWorkspaceConnectionToken: mockSignWorkspaceConnectionToken,
   verifyPortAccessToken: mockVerifyPortAccessToken,
 }));
 
@@ -106,7 +106,7 @@ function workspacePortsRequest() {
 }
 
 function allowTerminalWorkspaceAccess() {
-  mockVerifyTerminalToken.mockResolvedValue({
+  mockVerifyWorkspaceConnectionToken.mockResolvedValue({
     workspace: WORKSPACE_ID,
     subject: 'user-1',
     sessionToken: 'token-session-1',
@@ -131,8 +131,8 @@ describe('workspace proxy port-access auth', () => {
     };
     platformSettingResult = null;
     mockGetSession.mockResolvedValue(null); // No session cookie on port subdomains
-    mockVerifyTerminalToken.mockRejectedValue(new Error('Invalid token'));
-    mockSignTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockRejectedValue(new Error('Invalid token'));
+    mockSignWorkspaceConnectionToken.mockResolvedValue({
       token: 'backend-port-token',
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -165,24 +165,27 @@ describe('workspace proxy port-access auth', () => {
     expect(setCookie).toContain('SameSite=Strict');
   });
 
-  it('accepts sam_port_access cookie and proxies request', async () => {
-    mockVerifyPortAccessToken.mockResolvedValue({
-      workspace: WORKSPACE_ID,
-      port: 3000,
-      subject: 'user-1',
-    });
+  it.each(['/', '/terminal/ws'])(
+    'accepts preview application path %s with sam_port_access cookie',
+    async (path) => {
+      mockVerifyPortAccessToken.mockResolvedValue({
+        workspace: WORKSPACE_ID,
+        port: 3000,
+        subject: 'user-1',
+      });
 
-    const response = await worker.default.fetch(
-      new Request(`https://ws-${WORKSPACE_ID}--3000.workspaces.example.com/`, {
-        headers: { cookie: 'sam_port_access=valid-jwt' },
-      }),
-      env
-    );
+      const response = await worker.default.fetch(
+        new Request(`https://ws-${WORKSPACE_ID}--3000.workspaces.example.com${path}`, {
+          headers: { cookie: 'sam_port_access=valid-jwt' },
+        }),
+        env
+      );
 
-    // Should proxy through (not 302, not 401)
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe('proxied');
-  });
+      // Should proxy through (not 302, not 401)
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('proxied');
+    }
+  );
 
   it('rejects cookie for wrong port (port 3000 cookie on port 8080 subdomain)', async () => {
     mockVerifyPortAccessToken.mockResolvedValue({
@@ -294,7 +297,7 @@ describe('workspace proxy port-access auth', () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('proxied');
     expect(mockGetSession).not.toHaveBeenCalled();
-    expect(mockVerifyTerminalToken).not.toHaveBeenCalled();
+    expect(mockVerifyWorkspaceConnectionToken).not.toHaveBeenCalled();
   });
 
   it('strips Set-Cookie from container responses on port-proxy path', async () => {
@@ -333,21 +336,21 @@ describe('workspace proxy port-access auth', () => {
     expect(await response.text()).toBe('container page');
   });
 
-  it('preserves terminal token auth for non-port workspace requests', async () => {
-    mockVerifyTerminalToken.mockResolvedValue({
+  it('preserves workspace connection token auth for non-port workspace requests', async () => {
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue({
       workspace: WORKSPACE_ID,
       subject: 'user-1',
       sessionToken: 'token-session-1',
     });
 
     const response = await worker.default.fetch(
-      new Request(`https://ws-${WORKSPACE_ID}.workspaces.example.com/terminal?token=terminal-jwt`),
+      new Request(`https://ws-${WORKSPACE_ID}.workspaces.example.com/agent/ws?token=terminal-jwt`),
       env
     );
 
-    // Non-port workspace request should still work with terminal token
+    // Non-port workspace request should still work with workspace connection token
     expect(response.status).toBe(200);
-    expect(mockVerifyTerminalToken).toHaveBeenCalledWith('terminal-jwt', env);
+    expect(mockVerifyWorkspaceConnectionToken).toHaveBeenCalledWith('terminal-jwt', env);
   });
 
   it.each(['sleeping', 'stopped', 'deleted'] as const)(
@@ -442,8 +445,8 @@ describe('workspace proxy port-access auth', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps terminal token failures as auth failures for workspace ports requests', async () => {
-    mockVerifyTerminalToken.mockRejectedValue(new Error('bad token'));
+  it('keeps workspace connection token failures as auth failures for workspace ports requests', async () => {
+    mockVerifyWorkspaceConnectionToken.mockRejectedValue(new Error('bad token'));
 
     const response = await worker.default.fetch(workspacePortsRequest(), env);
 

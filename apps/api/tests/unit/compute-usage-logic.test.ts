@@ -7,7 +7,8 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { calculateNodeVcpuHours, getCurrentPeriodBounds } from '../../src/services/compute-usage';
+import { getCurrentPeriodBounds } from '../../src/services/compute-usage';
+import { calculateNodeUsageTotalsForRows } from '../../src/services/node-usage';
 
 describe('getCurrentPeriodBounds', () => {
   it('returns start at the first day of the current month at midnight UTC', () => {
@@ -51,131 +52,47 @@ describe('getCurrentPeriodBounds', () => {
   });
 });
 
-describe('vCPU-hours calculation logic', () => {
-  const periodStart = new Date('2026-04-01T00:00:00.000Z');
-  const periodEnd = new Date('2026-04-30T23:59:59.999Z');
+describe('node vCPU-hours billed within one day', () => {
+  const hour = (offset: number) => new Date(Date.UTC(2026, 3, 10, offset));
+  const totals = (nodes: [number, number | null, number][]) =>
+    calculateNodeUsageTotalsForRows(
+      nodes.map(([start, end, cpus]) => ({
+        vmSize: 'small',
+        cloudProvider: 'hetzner',
+        nodeClass: 'managed',
+        credentialSource: 'platform',
+        status: end === null ? 'running' : 'destroyed',
+        createdAt: hour(start).toISOString(),
+        updatedAt: hour(end ?? start).toISOString(),
+        observedProviderInstanceVcpuCount: cpus,
+      })),
+      hour(0),
+      hour(24),
+      hour(12)
+    ).totalVcpuHours;
 
-  it('calculates correctly for session fully inside the period', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T02:00:00Z', vcpuCount: 4 }],
-      periodStart,
-      periodEnd
-    );
-    // 2 hours * 4 vCPUs = 8 vCPU-hours
-    expect(result).toBe(8);
+  it.each([
+    ['within the day', 2, 4, 8],
+    ['starts before the day', -8, 2, 8],
+    ['ends after the day', 23, 28, 4],
+    ['entirely before', -10, -5, 0],
+    ['entirely after', 25, 30, 0],
+    ['still running at noon', 10, null, 8],
+    ['zero duration', 2, 2, 0],
+    ['spans the entire day', -5, 26, 96],
+  ] as const)('%s', (_, start, end, expected) => {
+    expect(totals([[start, end, 4]])).toBe(expected);
   });
 
-  it('clamps session start to period start when session starts before period', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-03-28T00:00:00Z', endedAt: '2026-04-02T00:00:00Z', vcpuCount: 2 }],
-      periodStart,
-      periodEnd
-    );
-    // Clamped: 2026-04-01 to 2026-04-02 = 24 hours * 2 vCPUs = 48
-    expect(result).toBe(48);
+  it('counts simultaneous nodes independently', () => {
+    expect(
+      totals([
+        [0, 1, 4],
+        [0, 1, 2],
+      ])
+    ).toBe(6);
   });
-
-  it('clamps session end to period end when session extends past period', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-04-29T00:00:00Z', endedAt: '2026-05-05T00:00:00Z', vcpuCount: 2 }],
-      periodStart,
-      periodEnd
-    );
-    // Clamped: 2026-04-29 to 2026-04-30T23:59:59.999Z ≈ ~48 hours * 2
-    const expectedHours = (periodEnd.getTime() - new Date('2026-04-29T00:00:00Z').getTime()) / (1000 * 60 * 60);
-    expect(result).toBeCloseTo(expectedHours * 2, 2);
-  });
-
-  it('returns zero for session entirely before the period', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-03-01T00:00:00Z', endedAt: '2026-03-15T00:00:00Z', vcpuCount: 4 }],
-      periodStart,
-      periodEnd
-    );
-    expect(result).toBe(0);
-  });
-
-  it('returns zero for session entirely after the period', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-05-01T00:00:00Z', endedAt: '2026-05-02T00:00:00Z', vcpuCount: 4 }],
-      periodStart,
-      periodEnd
-    );
-    expect(result).toBe(0);
-  });
-
-  it('uses current time for running sessions (null endedAt)', () => {
-    const now = new Date('2026-04-15T12:00:00Z');
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-04-15T10:00:00Z', endedAt: null, vcpuCount: 2 }],
-      periodStart,
-      periodEnd,
-      now
-    );
-    // 2 hours * 2 vCPUs = 4
-    expect(result).toBe(4);
-  });
-
-  it('counts overlapping sessions on different nodes independently', () => {
-    const result = calculateNodeVcpuHours(
-      [
-        { nodeId: 'node-1', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T01:00:00Z', vcpuCount: 4 },
-        { nodeId: 'node-2', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T01:00:00Z', vcpuCount: 8 },
-      ],
-      periodStart,
-      periodEnd
-    );
-    // 1h * 4 + 1h * 8 = 12 vCPU-hours
-    expect(result).toBe(12);
-  });
-
-  it('merges overlapping sessions on the same node', () => {
-    const result = calculateNodeVcpuHours(
-      [
-        { nodeId: 'node-1', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T02:00:00Z', vcpuCount: 4 },
-        { nodeId: 'node-1', startedAt: '2026-04-10T01:00:00Z', endedAt: '2026-04-10T03:00:00Z', vcpuCount: 4 },
-      ],
-      periodStart,
-      periodEnd
-    );
-
-    expect(result).toBe(12);
-  });
-
-  it('does not double-count identical overlapping workspace sessions on one node', () => {
-    const result = calculateNodeVcpuHours(
-      [
-        { nodeId: 'node-1', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T01:00:00Z', vcpuCount: 4 },
-        { nodeId: 'node-1', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T01:00:00Z', vcpuCount: 4 },
-      ],
-      periodStart,
-      periodEnd
-    );
-
-    expect(result).toBe(4);
-  });
-
-  it('returns zero for zero-duration session', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-04-10T00:00:00Z', endedAt: '2026-04-10T00:00:00Z', vcpuCount: 4 }],
-      periodStart,
-      periodEnd
-    );
-    expect(result).toBe(0);
-  });
-
-  it('returns zero for empty sessions array', () => {
-    const result = calculateNodeVcpuHours([], periodStart, periodEnd);
-    expect(result).toBe(0);
-  });
-
-  it('handles session spanning entire period', () => {
-    const result = calculateNodeVcpuHours(
-      [{ nodeId: 'node-1', startedAt: '2026-03-15T00:00:00Z', endedAt: '2026-05-15T00:00:00Z', vcpuCount: 1 }],
-      periodStart,
-      periodEnd
-    );
-    const periodHours = (periodEnd.getTime() - periodStart.getTime()) / (1000 * 60 * 60);
-    expect(result).toBeCloseTo(periodHours, 2);
+  it('returns zero for no nodes', () => {
+    expect(totals([])).toBe(0);
   });
 });

@@ -1,6 +1,7 @@
 import type { InboxItem, InboxItemKind } from '@simple-agent-manager/shared';
 
 import { inboxEnvInt } from './inbox-env';
+import { canArchiveItem, isDeclinedPermission } from './inbox-model';
 
 /**
  * Batch triage over the loaded inbox list (task 2026-12-07-inbox-batch-triage): filters with
@@ -253,7 +254,7 @@ const LIVE_REQUEST_KINDS: ReadonlySet<InboxItemKind> = new Set([
  * `attention` store, and it archives like any other question.
  */
 export function isLiveRequest(item: InboxItem): boolean {
-  return LIVE_REQUEST_KINDS.has(item.kind);
+  return LIVE_REQUEST_KINDS.has(item.kind) && !isDeclinedPermission(item);
 }
 
 /** Bring at most `limit` items, and say whether the list holds more than that. */
@@ -283,7 +284,7 @@ export function planBulkArchive(
 ): BulkArchivePlan {
   const plan: BulkArchivePlan = { send: [], liveLeftOut: [], notYours: [], pausedAgents: 0 };
   for (const item of items) {
-    if (!item.canAct) plan.notYours.push(item);
+    if (!canArchiveItem(item)) plan.notYours.push(item);
     else if (isLiveRequest(item) && !includeLive) plan.liveLeftOut.push(item);
     else plan.send.push(item);
   }
@@ -311,7 +312,7 @@ export function buildCleanupSuggestions(
     const created = Date.parse(item.createdAt);
     return Number.isFinite(created) && now - created >= days * DAY_MS;
   };
-  const archivable = (item: InboxItem) => item.canAct && !isLiveRequest(item);
+  const archivable = (item: InboxItem) => canArchiveItem(item) && !isLiveRequest(item);
   const span = (days: number) => (days === 1 ? 'a day' : days === 7 ? 'a week' : `${days} days`);
   const candidates: CleanupSuggestion[] = [
     {

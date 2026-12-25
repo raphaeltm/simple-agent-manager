@@ -1,8 +1,8 @@
 /**
  * Daily retention for Operations telemetry: node lifecycle decisions, black box node log
  * captures (R2 object + index row), sleep/wake step traces, debugging-agent run traces (R2 object
- * + index row), and settled action approvals (lapsed pending/approved rows are first marked
- * expired).
+ * + index row), shadow memory predictions, and settled action approvals (lapsed pending/approved
+ * rows are first marked expired).
  *
  * Runs from the `0 3 * * *` cron beside the Operations audit purge (policy b0950dd6: storage
  * cleanup is at most daily). Each store is purged in bounded batches and isolated from the
@@ -14,6 +14,10 @@ import {
   DEFAULT_DEBUG_AGENT_TRACE_PURGE_BATCH,
   purgeExpiredDebugAgentTraces,
 } from '../services/debug-agent-traces';
+import {
+  DEFAULT_MEMORY_PREDICTION_PURGE_BATCH,
+  purgeMemoryPredictions,
+} from '../services/memory-prediction/shadow';
 import {
   DEFAULT_NODE_DECISION_PURGE_BATCH,
   purgeNodeLifecycleDecisions,
@@ -42,6 +46,7 @@ export interface OperationsTelemetryRetentionResult {
   capturesDeleted: number | null;
   tracesDeleted: number | null;
   debugAgentTracesDeleted: number | null;
+  memoryPredictionsDeleted: number | null;
   approvalsExpired: number | null;
   approvalsDeleted: number | null;
 }
@@ -74,12 +79,14 @@ export async function runOperationsTelemetryRetention(
   cron: string,
   now: Date = new Date()
 ): Promise<OperationsTelemetryRetentionResult> {
-  const [decisionDays, traceDays, approvalDays, debugAgentTraceDays] = await Promise.all([
-    resolveOperationsTelemetrySetting(env, 'nodeDecisionLogRetentionDays'),
-    resolveOperationsTelemetrySetting(env, 'snapshotTraceRetentionDays'),
-    resolveOperationsTelemetrySetting(env, 'actionApprovalRetentionDays'),
-    resolveOperationsTelemetrySetting(env, 'debugAgentTraceRetentionDays'),
-  ]);
+  const [decisionDays, traceDays, approvalDays, debugAgentTraceDays, predictionDays] =
+    await Promise.all([
+      resolveOperationsTelemetrySetting(env, 'nodeDecisionLogRetentionDays'),
+      resolveOperationsTelemetrySetting(env, 'snapshotTraceRetentionDays'),
+      resolveOperationsTelemetrySetting(env, 'actionApprovalRetentionDays'),
+      resolveOperationsTelemetrySetting(env, 'debugAgentTraceRetentionDays'),
+      resolveOperationsTelemetrySetting(env, 'memoryPredictionRetentionDays'),
+    ]);
   const result: OperationsTelemetryRetentionResult = {
     decisionsDeleted: await isolated('node_lifecycle_decisions', () =>
       drain(
@@ -100,6 +107,12 @@ export async function runOperationsTelemetryRetention(
       drain(
         () => purgeExpiredDebugAgentTraces(env, debugAgentTraceDays, now),
         DEFAULT_DEBUG_AGENT_TRACE_PURGE_BATCH
+      )
+    ),
+    memoryPredictionsDeleted: await isolated('task_memory_predictions', () =>
+      drain(
+        () => purgeMemoryPredictions(env.DATABASE, predictionDays, now),
+        DEFAULT_MEMORY_PREDICTION_PURGE_BATCH
       )
     ),
     approvalsExpired: await isolated('operations_action_approvals_expiry', () =>

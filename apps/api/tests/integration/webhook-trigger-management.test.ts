@@ -71,7 +71,7 @@ CREATE TABLE projects (
   normalized_name TEXT NOT NULL, description TEXT,
   installation_id TEXT NOT NULL REFERENCES github_installations(id), repository TEXT NOT NULL,
   default_branch TEXT NOT NULL DEFAULT 'main', repo_provider TEXT NOT NULL DEFAULT 'github',
-  artifacts_repo_id TEXT, github_repo_id INTEGER, github_repo_node_id TEXT,
+  internal_git_url TEXT, artifacts_repo_id TEXT, github_repo_id INTEGER, github_repo_node_id TEXT,
   default_vm_size TEXT, resource_requirements_json TEXT,
   default_agent_type TEXT, default_workspace_profile TEXT,
   default_devcontainer_config_name TEXT, default_provider TEXT, default_location TEXT,

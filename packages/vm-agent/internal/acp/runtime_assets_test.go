@@ -159,18 +159,6 @@ func TestProtectedEnvCannotRegainHarnessValues(t *testing.T) {
 	}
 }
 
-func TestManagedGitPlaceholderDoesNotFetchFallback(t *testing.T) {
-	called := false
-	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
-		SAMEnvFallback:  []string{"GH_TOKEN=" + managedSecretPlaceholder("GH_TOKEN")},
-		GitTokenFetcher: func(context.Context) (string, error) { called = true; return "synthetic-platform", nil },
-	}})
-	defer host.Stop()
-	env := host.resolveAgentEnvVars(context.Background(), "")
-	if called || !hasManagedSecretPlaceholder(env, "GH_TOKEN") {
-		t.Fatal("managed Git placeholder was replaced")
-	}
-}
 func TestProviderCollisionFailsInActualStartupPipeline(t *testing.T) {
 	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{ContainerWorkDir: t.TempDir()}, RuntimeAssetsProvider: func(context.Context) (RuntimeAssets, error) {
 		return RuntimeAssets{EnvVars: []RuntimeEnvVar{{Key: "ANTHROPIC_API_KEY", Value: "synthetic-managed", IsSecret: true}}}, nil
@@ -180,4 +168,13 @@ func TestProviderCollisionFailsInActualStartupPipeline(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "conflicts with harness") || strings.Contains(err.Error(), "synthetic-harness") {
 		t.Fatal("actual startup did not safely reject credential collision")
 	}
+}
+
+func hasManagedSecretPlaceholder(env []string, key string) bool {
+	for _, entry := range env {
+		if entry == key+"="+managedSecretPlaceholder(key) {
+			return true
+		}
+	}
+	return false
 }

@@ -1,5 +1,5 @@
 /** D1-only inbox reads use this fail-open projection of canonical receipt outcomes. */
-import { createModuleLogger } from '@simple-agent-manager/worker-core';
+import { createModuleLogger, signalInboxChanged } from '@simple-agent-manager/worker-core';
 
 import { resolveDurableExecutionConfig } from './durable-execution-config';
 import { getMessage } from './mailbox';
@@ -22,9 +22,11 @@ function prepareInboxReplyVisibility(
     const delivered = ['delivered', 'acked'].includes(message.deliveryState);
     if (!delivered && !['failed', 'expired', 'ambiguous'].includes(message.deliveryState))
       return null;
+    // A failed reply puts the item back in the person's Needs you: return who, to tell them.
     return env.DATABASE.prepare(
       `UPDATE inbox_replies SET delivery_state = ?
-        WHERE project_id = ? AND item_ref = ? AND message_id = ? AND delivery_state = 'pending'`
+        WHERE project_id = ? AND item_ref = ? AND message_id = ? AND delivery_state = 'pending'
+        RETURNING CASE WHEN delivery_state = 'failed' THEN user_id END AS returned_to`
     ).bind(delivered ? 'delivered' : 'failed', projectId, message.metadata.inboxRef, deliveryId);
   } catch (error) {
     log.warn('inbox.reply_delivery_projection_row_skipped', {
@@ -44,6 +46,7 @@ export async function syncInboxReplyDeliveryVisibility(
   deliveryIds: string[]
 ): Promise<void> {
   if (!projectId || deliveryIds.length === 0) return;
+  const returnedTo = new Set<string>();
   try {
     // Snapshot synchronously: later awaits cannot change which canonical verdict we project.
     const statements: D1PreparedStatement[] = [];
@@ -55,7 +58,12 @@ export async function syncInboxReplyDeliveryVisibility(
     for (let offset = 0; offset < statements.length; offset += batchSize) {
       // Deliberately await each bounded batch: one D1 request in flight applies backpressure
       // during mass expiry/cancellation instead of issuing a burst proportional to queue size.
-      await env.DATABASE.batch(statements.slice(offset, offset + batchSize));
+      const results = await env.DATABASE.batch<{ returned_to: unknown }>(
+        statements.slice(offset, offset + batchSize)
+      );
+      for (const result of results)
+        for (const row of result.results ?? [])
+          if (typeof row.returned_to === 'string') returnedTo.add(row.returned_to);
     }
   } catch (error) {
     // Lost projection leaves a pending reply visible after the bounded wait, never hidden forever.
@@ -64,5 +72,9 @@ export async function syncInboxReplyDeliveryVisibility(
       deliveryCount: deliveryIds.length,
       errorName: error instanceof Error ? error.name : 'Error',
     });
+  } finally {
+    // Batches that committed before a failure stay committed, and a retry no longer returns
+    // their rows: tell those people now. One RPC per person, not awaited.
+    if (returnedTo.size > 0) void signalInboxChanged(env.NOTIFICATION, returnedTo, projectId);
   }
 }

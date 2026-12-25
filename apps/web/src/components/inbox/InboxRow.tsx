@@ -1,16 +1,17 @@
 import type { InboxItem } from '@simple-agent-manager/shared';
-import { Check, Inbox, Minus } from 'lucide-react';
+import { Check, Inbox, Minus, Paperclip } from 'lucide-react';
 import { memo, type MouseEvent, type ReactNode } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { rowReplyHint } from './inbox-conversation-model';
+import { fileCountLabel, rowReplyHint } from './inbox-conversation-model';
 import {
   agentStateShort,
-  formatAge,
   type InboxRowModel,
   type InboxView,
   isPausedOnItem,
   KIND_META,
+  rowAge,
+  stackHandledAge,
   timeLeft,
 } from './inbox-model';
 
@@ -39,6 +40,8 @@ interface MetaSegment {
   /** Long, agent- or user-written text that may truncate; short facts never do. */
   flexible?: boolean;
   className?: string;
+  /** A small mark before the text (the paperclip of a file count). */
+  icon?: ReactNode;
 }
 
 /**
@@ -53,6 +56,7 @@ export function InboxMetaSegments({ segments }: { segments: MetaSegment[] }) {
           key={segment.key}
           className={`inline-flex items-center gap-1 ${segment.flexible ? 'min-w-0 max-w-full' : 'shrink-0'}`}
         >
+          {segment.icon}
           <span
             className={`${segment.flexible ? 'min-w-0 truncate' : ''} ${segment.className ?? ''}`}
           >
@@ -82,7 +86,16 @@ export function InboxMetaLine({
   if (showProject && item.projectName)
     segments.push({ key: 'project', text: item.projectName, flexible: true });
   if (item.topic) segments.push({ key: 'topic', text: item.topic, flexible: true });
-  segments.push({ key: 'age', text: formatAge(item.createdAt, now) });
+  segments.push({ key: 'age', text: rowAge(item, now) });
+  const files = item.fileCount ?? 0;
+  // Shown at zero too when older files were left out of the count (rule 65).
+  if (files > 0 || item.filesTruncated)
+    segments.push({
+      key: 'files',
+      // The same number the item's paperclip shows ("3+" when older files are not counted).
+      text: `${fileCountLabel(files, item.filesTruncated)} ${files === 1 && !item.filesTruncated ? 'file' : 'files'}`,
+      icon: <Paperclip size={11} aria-hidden="true" className="shrink-0" />,
+    });
   if (state)
     segments.push({ key: 'state', text: state, className: amber ? 'text-warning-fg' : '' });
   return <InboxMetaSegments segments={segments} />;
@@ -185,6 +198,8 @@ export const InboxRow = memo(function InboxRow({
   const first = row.type === 'item' ? row.item : row.items[0];
   if (!first) return null;
   const stack = row.type === 'stack' ? row.items : null;
+  // Under Archived a stack says when its newest member was handled.
+  const stackAge = stack ? stackHandledAge(stack, now) : null;
   const selected =
     !selecting &&
     (stack ? stack.some((item) => item.ref === selectedRef) : first.ref === selectedRef);
@@ -271,6 +286,7 @@ export const InboxRow = memo(function InboxRow({
                     ...(showProject && first.projectName
                       ? [{ key: 'project', text: first.projectName, flexible: true }]
                       : []),
+                    ...(stackAge ? [{ key: 'age', text: stackAge }] : []),
                     ...(stack.some(isPausedOnItem)
                       ? [{ key: 'paused', text: 'paused', className: 'text-warning-fg' }]
                       : []),
@@ -303,7 +319,7 @@ const EMPTY_COPY: Record<InboxView, { title: string; body: string }> = {
   },
   archived: {
     title: 'Nothing archived',
-    body: 'Items you archive, and items you replied to that are with the agent, are listed here.',
+    body: 'Items you answer or archive, and replies still with the agent, are listed here.',
   },
 };
 
