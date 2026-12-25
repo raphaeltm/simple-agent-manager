@@ -65,20 +65,17 @@ export async function setupTriggerAudit(
     if (path === '/api/projects') return { projects: [PROJECT] };
     if (path === '/api/agents') return { agents: [] };
     if (path === '/api/dashboard/active-tasks') return { tasks: [] };
-    if (path.startsWith('/api/notifications'))
-      return { notifications: [], unreadCount: 0 };
+    if (path.startsWith('/api/notifications')) return { notifications: [], unreadCount: 0 };
     if (path.startsWith('/api/github')) return [];
     if (path === '/api/credentials') return [];
-    if (path.startsWith('/api/credentials/'))
-      return { consumers: [], credentials: [] };
+    if (path.startsWith('/api/credentials/')) return { consumers: [], credentials: [] };
     if (path.startsWith('/api/nodes')) return { nodes: [] };
     return {};
   }
 
   function projectResponse(sub: string) {
     if (sub === '') return PROJECT;
-    if (sub === '/members')
-      return { members: [], inviteLinks: [], accessRequests: [] };
+    if (sub === '/members') return { members: [], inviteLinks: [], accessRequests: [] };
     if (sub.startsWith('/agent-profiles')) return { items: PROFILES };
     if (sub.startsWith('/skills')) return { items: [] };
     if (sub.startsWith('/sessions')) return { sessions: [], total: 0 };

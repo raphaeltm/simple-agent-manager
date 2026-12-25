@@ -207,8 +207,7 @@ export async function setupApiMocks(
         expiresAt: new Date(NOW + 600000).toISOString(),
       };
     }
-    if (path.startsWith('/api/notifications'))
-      return { notifications: [], unreadCount: 0 };
+    if (path.startsWith('/api/notifications')) return { notifications: [], unreadCount: 0 };
     if (path === '/api/credentials/agent') {
       return {
         credentials: [
@@ -276,7 +275,10 @@ export async function setupApiMocks(
     if (path.startsWith('/api/workspaces/ws-1/ports')) return respondJson(route, { ports });
     if (path === '/api/nodes/node-1') return respondJson(route, MOCK_NODE);
     const project = /^\/api\/projects\/[^/]+(\/.*)?$/.exec(path);
-    return respondJson(route, project ? projectResponse(project[1] ?? '', url) : accountResponse(path));
+    return respondJson(
+      route,
+      project ? projectResponse(project[1] ?? '', url) : accountResponse(path)
+    );
   });
 }
 
