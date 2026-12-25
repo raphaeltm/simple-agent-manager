@@ -39,13 +39,14 @@ export function Project() {
 
   // In the installed app a chat opens from a short copy of its project until the details load.
   // Only the chat: settings and other pages would show or edit what the copy leaves out. A
-  // project the server refuses is not shown from the copy either.
+  // project the server refuses is not shown from the copy either. A browser tab shares its
+  // storage with the installed app, so it can find a copy here, and must not use it.
   const { data: savedCopy } = useQuery(savedProjectCopyQueryOptions(queryScope, projectId ?? ''));
   const isRefused =
     projectQuery.error instanceof ApiClientError &&
     [401, 403, 404].includes(projectQuery.error.status);
   const savedProject = useMemo(
-    () => (savedCopy ? projectFromSavedCopy(savedCopy) : null),
+    () => (savedCopy && savedChatFirstAllowed() ? projectFromSavedCopy(savedCopy) : null),
     [savedCopy]
   );
   const project =

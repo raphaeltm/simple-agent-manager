@@ -91,6 +91,8 @@ class Backend {
   /** The user the cookie belongs to decides what the API gives. */
   project: { status: number; json: unknown } = { status: 200, json: PROJECT };
   sent: string[] = [];
+  projectAsked = false;
+  private projectReady: Promise<void> = Promise.resolve();
 
   /** Everything sent except the session check itself. */
   get sentBeyondSessionCheck(): string[] {
@@ -109,6 +111,16 @@ class Backend {
       await answer(route);
     };
     return (answer) => release(answer);
+  }
+
+  /** Hold the project's details back until the returned function is called. */
+  holdProject(): () => void {
+    let release: () => void = () => undefined;
+    this.projectAsked = false;
+    this.projectReady = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => release();
   }
 
   async attach(context: BrowserContext): Promise<void> {
@@ -135,7 +147,11 @@ class Backend {
       }
       if (/^\/api\/(credentials|github|agents$)/.test(path)) return route.fulfill({ json: [] });
       if (path === '/api/projects') return route.fulfill({ json: { projects: [], total: 0 } });
-      if (path === '/api/projects/proj-test-1') return route.fulfill(this.project);
+      if (path === '/api/projects/proj-test-1') {
+        this.projectAsked = true;
+        await this.projectReady;
+        return route.fulfill(this.project);
+      }
       const projectPath = /^\/api\/projects\/[^/]+(\/.*)$/.exec(path)?.[1];
       if (projectPath === '/sessions') {
         return route.fulfill({ json: { sessions: [SESSION], total: 1 } });
@@ -178,8 +194,8 @@ const composer = (page: Page) => page.getByTestId('session-footer').locator('tex
 const notice = (page: Page) => page.getByTestId('saved-chat-notice');
 
 /** Playwright has no display-mode emulation, so the page is told it is the installed app. */
-async function runAsInstalledApp(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
+async function runAsInstalledApp(target: BrowserContext | Page): Promise<void> {
+  await target.addInitScript(() => {
     const matchMedia = window.matchMedia.bind(window);
     window.matchMedia = (query) =>
       matchMedia(query === '(display-mode: standalone)' ? 'all' : query);
@@ -187,8 +203,8 @@ async function runAsInstalledApp(context: BrowserContext): Promise<void> {
 }
 
 /** Open the chat online once, so the app saves it, and close it again. */
-async function saveChat(context: BrowserContext, expectSaved = true): Promise<void> {
-  const page = await context.newPage();
+async function saveChat(context: BrowserContext, expectSaved = true, opened?: Page): Promise<void> {
+  const page = opened ?? (await context.newPage());
   await page.goto(CHAT);
   await expect(lastMessage(page)).toBeVisible();
   await expect
@@ -533,19 +549,87 @@ test.describe('Saved chat before the session check, installed app', () => {
   });
 });
 
-test('a browser tab waits for the session check and saves nothing for it', async ({
-  context,
-  page,
-}) => {
-  await saveChat(context, false);
-  const answer = backend.holdSession();
-  await page.goto(CHAT);
-  await expect(page.getByLabel('Verifying your session')).toBeVisible();
-  await page.waitForTimeout(1_000);
-  await expect(lastMessage(page)).toHaveCount(0);
+/** What the installed app keeps on the device to show a chat first; a browser tab adds none of it. */
+async function savedForChatFirst(page: Page): Promise<{ hint: string | null; copies: string[] }> {
+  const { records, hint } = await readDisk(page);
+  return { hint, copies: Object.keys(records).filter((key) => key.includes('saved-copy')) };
+}
 
-  answer(signedInAs(ALICE));
-  await expect(lastMessage(page)).toBeVisible();
+/** Before the session check answers, a browser tab names neither the chat, the project nor the user. */
+async function expectOnlyTheWait(page: Page): Promise<void> {
+  await expect(page.getByLabel('Verifying your session')).toBeVisible();
+  // Long enough for a saved chat to be read and drawn.
+  await page.waitForTimeout(1_000);
+  await expect(page.getByLabel('Verifying your session')).toBeVisible();
   await expect(page.getByTestId('saved-chat-frame')).toHaveCount(0);
-  expect((await readDisk(page)).hint).toBeNull();
+  const text = await page.locator('body').innerText();
+  for (const saved of [LAST_MESSAGE, TOPIC, PROJECT.name, ALICE.user.name]) {
+    expect(text).not.toContain(saved);
+  }
+}
+
+// The build under test sets no VITE_CHAT_PAINT_BEFORE_AUTH, and nothing here says the page is
+// installed: this is the default an ordinary browser tab gets.
+test.describe('Saved chat before the session check, browser tab', () => {
+  test('waits for the session check and saves nothing for it', async ({ context, page }) => {
+    await saveChat(context, false);
+    const answer = backend.holdSession();
+    await page.goto(CHAT);
+    await expectOnlyTheWait(page);
+    // The chat itself is on the device, so it is the wait that keeps it off the screen.
+    expect(JSON.stringify((await readDisk(page)).records)).toContain(LAST_MESSAGE);
+    expect(await savedForChatFirst(page)).toEqual({ hint: null, copies: [] });
+
+    answer(signedInAs(ALICE));
+    await expect(lastMessage(page)).toBeVisible();
+    await expect(composer(page)).toBeEnabled();
+    await expect(page.getByTestId('saved-chat-frame')).toHaveCount(0);
+    // Longer than the gap between two writes of the saved cache.
+    await page.waitForTimeout(1_500);
+    expect(await savedForChatFirst(page)).toEqual({ hint: null, copies: [] });
+  });
+
+  test('offline, it says so and shows nothing saved', async ({ context, page }) => {
+    await saveChat(context, false);
+    backend.answer = unreachable;
+    await page.goto(CHAT);
+    await expect(page.getByText('Could not verify your session')).toBeVisible();
+    await expect(lastMessage(page)).toHaveCount(0);
+    await expect(page.getByTestId('saved-chat-frame')).toHaveCount(0);
+    expect(await savedForChatFirst(page)).toEqual({ hint: null, copies: [] });
+  });
+
+  test.describe('on a device where the installed app saved this chat', () => {
+    // One browser profile: the installed app and its tabs share their storage. The tests above
+    // show that the installed app opens the chat first from this same disk.
+    test.beforeEach(async ({ context }) => {
+      const installed = await context.newPage();
+      await runAsInstalledApp(installed);
+      await saveChat(context, true, installed);
+    });
+
+    test('still waits for the session check', async ({ page }) => {
+      const answer = backend.holdSession();
+      await page.goto(CHAT);
+      await expectOnlyTheWait(page);
+      const { hint, copies } = await savedForChatFirst(page);
+      expect(hint).toContain(ALICE.user.name);
+      expect(copies).toHaveLength(1);
+
+      answer(signedInAs(ALICE));
+      await expect(composer(page)).toBeEnabled();
+      // The tab does not renew what the installed app remembered.
+      expect((await savedForChatFirst(page)).hint).toBe(hint);
+    });
+
+    test('still opens the chat only once the project details arrive', async ({ page }) => {
+      const releaseProject = backend.holdProject();
+      await page.goto(CHAT);
+      await expect.poll(() => backend.projectAsked).toBe(true);
+      await page.waitForTimeout(1_000);
+      await expect(lastMessage(page)).toHaveCount(0);
+      releaseProject();
+      await expect(lastMessage(page)).toBeVisible();
+    });
+  });
 });
