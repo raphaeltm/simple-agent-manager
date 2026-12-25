@@ -21,6 +21,7 @@ import {
   GalleryFooter,
   type GalleryPaging,
   useGalleryKeys,
+  useHoldForUnsentText,
 } from '../shared-file-viewer/GalleryNav';
 import { FileCommentPanel } from './FileCommentPanel';
 import { FileLinkedWorkSection } from './FileLinkedWorkSection';
@@ -160,7 +161,8 @@ export function FilePreviewModal({
   // Tab stays inside the viewer (and is pulled back in if focus strayed), Escape as above. Only
   // the topmost viewer listens, when one file's markdown opened another over it.
   useDialogFocusTrap(dialogRef, handleEscape, true, isTopmost);
-  useGalleryKeys(dialogRef, paging);
+  const { heldPaging, holding } = useHoldForUnsentText(dialogRef, paging);
+  useGalleryKeys(dialogRef, heldPaging);
 
   const showMdToggle = kind === 'markdown' && mdContent !== null;
   const showHtmlToggle = kind === 'html' && !isTooLargeToPreview(kind, file.sizeBytes);
@@ -349,7 +351,13 @@ export function FilePreviewModal({
         )}
       </div>
 
-      {paging && paging.count > 1 && <GalleryFooter title={file.filename} paging={paging} />}
+      {heldPaging && heldPaging.count > 1 && (
+        <GalleryFooter
+          title={file.filename}
+          paging={heldPaging}
+          notice={holding ? 'Post or clear your comment first' : undefined}
+        />
+      )}
     </PreviewFrame>
   );
 }

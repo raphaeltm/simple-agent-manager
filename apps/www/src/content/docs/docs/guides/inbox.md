@@ -194,6 +194,15 @@ Select one to open the preview; a video plays there. Other links stay small chip
 was deleted shows as **No longer in the library**, and one your access does not reach as
 **Not available to you**.
 
+In the preview, **‹** and **›** or the left and right arrow keys go through every file of the
+conversation in the order it is on the page: the agent's files, pictures in the text and the files
+you sent. The preview says where you are (**3 of 9**) and stops at the first and last file. The
+item scrolls along underneath, so closing the preview leaves you at the file you got to, outlined
+for a moment (`FileGalleryScope`, `apps/web/src/components/library/FileGalleryScope.tsx`;
+`LibraryPreviewProvider` in the same folder). A comment you have not posted keeps you on its file
+until you post or clear it. Files inside a folded **Context** and in **Files in this item** are not
+part of this order.
+
 A card's name, type and size are read straight away, but the file's contents are not read until
 the card is near the screen, and at most three files are read at a time (`useStillRead`,
 `apps/web/src/components/file-card/still-queue.ts`). A picture or PDF over 3 MB, or a video over

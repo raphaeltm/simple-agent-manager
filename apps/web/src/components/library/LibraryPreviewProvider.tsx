@@ -77,6 +77,10 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
   // Whether the reader paged away from the card they opened: closing then shows them the new one.
   const pagedRef = useRef(false);
 
+  // The gallery file last asked for. A navigation shows a moment after it is asked for, so quick
+  // presses step from here; stepping from the file still on screen would lose all but the first.
+  const targetRef = useRef<string | undefined>(undefined);
+
   // What had focus on the page when the preview session began. A link inside one preview can
   // replace it with another file; focus must still go back to the page control, not to a link in
   // a viewer that no longer exists.
@@ -93,6 +97,7 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
         pagedRef.current = false;
       }
+      targetRef.current = request.galleryItemId;
       const base = withoutPreview(current.state) ?? {};
       navigate(
         { pathname: current.pathname, search: current.search, hash: current.hash },
@@ -136,9 +141,11 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
     }
   }, [isOpen]);
 
-  const pageTo = useCallback(
-    (id: string) => {
-      const request = gallery.request(id);
+  const pageBy = useCallback(
+    (by: number, shownId: string) => {
+      const from = gallery.place(targetRef.current) ?? gallery.place(shownId);
+      const id = from?.ids[from.index + by];
+      const request = id ? gallery.request(id) : null;
       if (!request) return;
       pagedRef.current = true;
       openLibraryFile({ ...request, galleryItemId: id });
@@ -168,7 +175,7 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
             gallery={gallery}
             openerRef={openerRef}
             pagedRef={pagedRef}
-            onPageTo={pageTo}
+            onPageBy={pageBy}
             onOpenInLibrary={openInLibrary}
             onClose={close}
           />
@@ -184,7 +191,7 @@ function OpenPreview({
   gallery,
   openerRef,
   pagedRef,
-  onPageTo,
+  onPageBy,
   onOpenInLibrary,
   onClose,
 }: {
@@ -192,7 +199,8 @@ function OpenPreview({
   gallery: FileGalleryStore;
   openerRef: RefObject<HTMLElement | null>;
   pagedRef: RefObject<boolean>;
-  onPageTo: (id: string) => void;
+  /** Steps from the file last asked for; `shownId` is where to start after a reload. */
+  onPageBy: (by: number, shownId: string) => void;
   onOpenInLibrary: () => void;
   onClose: () => void;
 }) {
@@ -202,17 +210,14 @@ function OpenPreview({
   const paging = useMemo<GalleryPaging | undefined>(() => {
     void version; // The store's contents, which React cannot see change.
     const place = gallery.place(itemId);
-    if (!place) return undefined;
+    if (!place || !itemId) return undefined;
     return {
       index: place.index,
       count: place.ids.length,
       wrap: false,
-      onNavigate: (index) => {
-        const id = place.ids[index];
-        if (id) onPageTo(id);
-      },
+      onNavigate: (index) => onPageBy(index - place.index, itemId),
     };
-  }, [gallery, itemId, onPageTo, version]);
+  }, [gallery, itemId, onPageBy, version]);
 
   // The page follows the open file, and keeps to it when earlier turns load in above. After the
   // viewers' own effects: the one replaced has handed focus back to the page by now.

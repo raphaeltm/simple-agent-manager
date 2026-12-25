@@ -1,16 +1,18 @@
-/** A file a person sent, in the app's one viewer (`LibraryPreviewProvider`). */
+/**
+ * A file a person sent, opened from a conversation's gallery: in the Library viewer's window, so
+ * paging between it and an agent's files changes the file and not the frame around it.
+ */
 import { useMemo } from 'react';
 
 import type { SentPreviewRequest } from '../library/library-preview-context';
+import { PreviewShell } from '../library/PreviewShell';
 import type { GalleryPaging } from '../shared-file-viewer/GalleryNav';
 import { sentFile } from './sent-file';
-import { SentViewer } from './SentAttachmentDialog';
-
-const ALONE: GalleryPaging = { index: 0, count: 1, onNavigate: () => {} };
+import { SentBody, SentHeaderDownload, sentMeta } from './SentAttachmentDialog';
 
 export function SentFilePreview({
   request,
-  paging = ALONE,
+  paging,
   onClose,
 }: {
   request: SentPreviewRequest;
@@ -22,5 +24,18 @@ export function SentFilePreview({
     () => sentFile(projectId, sessionId, attachment),
     [projectId, sessionId, attachment]
   );
-  return <SentViewer file={file} {...paging} onClose={onClose} />;
+  return (
+    <PreviewShell
+      title={attachment.filename}
+      meta={sentMeta(file)}
+      actions={<SentHeaderDownload file={file} look="icon" />}
+      presentation="overlay"
+      paging={paging}
+      onClose={onClose}
+      testId="sent-attachment-viewer"
+    >
+      {/* Remounts per file, so zoom, playback and a failed load never carry over. */}
+      <SentBody key={attachment.uploadId} file={file} />
+    </PreviewShell>
+  );
 }

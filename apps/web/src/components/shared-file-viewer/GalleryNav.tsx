@@ -4,7 +4,7 @@
  */
 import { IconButton } from '@simple-agent-manager/ui';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { type RefObject, useEffect } from 'react';
+import { type RefObject, useEffect, useMemo, useState } from 'react';
 
 export interface GalleryPaging {
   index: number;
@@ -55,13 +55,58 @@ export function useGalleryKeys(
   }, [modalRef, paging]);
 }
 
+/** What ends a hold's notice: the reader is doing something about it, or about something else. */
+const RESUMES = ['input', 'keydown', 'pointerdown'] as const;
+
+/**
+ * Paging that never throws away typing: another file opens a fresh viewer, so while a comment or
+ * reply in this one is half-written the reader is taken back to it instead. Escape keeps the same
+ * promise (`FilePreviewModal`).
+ */
+export function useHoldForUnsentText(
+  modalRef: RefObject<HTMLElement | null>,
+  paging: GalleryPaging | undefined
+): { heldPaging: GalleryPaging | undefined; holding: boolean } {
+  const [holding, setHolding] = useState(false);
+  const heldPaging = useMemo<GalleryPaging | undefined>(
+    () =>
+      paging && {
+        ...paging,
+        onNavigate: (index) => {
+          const fields = modalRef.current?.querySelectorAll('textarea') ?? [];
+          const unsent = [...fields].find((field) => field.value.trim() !== '');
+          if (!unsent) {
+            paging.onNavigate(index);
+            return;
+          }
+          setHolding(true);
+          unsent.focus();
+        },
+      },
+    [modalRef, paging]
+  );
+  useEffect(() => {
+    const modal = modalRef.current;
+    if (!holding || !modal) return;
+    const resume = () => setHolding(false);
+    for (const type of RESUMES) modal.addEventListener(type, resume);
+    return () => {
+      for (const type of RESUMES) modal.removeEventListener(type, resume);
+    };
+  }, [holding, modalRef]);
+  return { heldPaging, holding };
+}
+
 export function GalleryFooter({
   title,
   paging,
+  notice,
   className = '',
 }: {
   title: string;
   paging: GalleryPaging;
+  /** Why the last press did not page (`useHoldForUnsentText`). */
+  notice?: string;
   className?: string;
 }) {
   const previous = step(paging, -1);
@@ -75,11 +120,16 @@ export function GalleryFooter({
         disabled={previous === null}
         onClick={() => previous !== null && paging.onNavigate(previous)}
       />
-      <span className="text-xs tabular-nums text-fg-muted" aria-live="polite">
-        {/* Paging says which file it landed on, not only its number. */}
-        <span className="sr-only">{title}, </span>
-        {paging.index + 1} of {paging.count}
-      </span>
+      <div className="flex min-w-0 flex-col items-center px-2 text-center text-xs text-fg-muted">
+        <span className="tabular-nums" aria-live="polite">
+          {/* Paging says which file it landed on, not only its number. */}
+          <span className="sr-only">{title}, </span>
+          {paging.index + 1} of {paging.count}
+        </span>
+        <span role="status" className="text-warning-fg">
+          {notice}
+        </span>
+      </div>
       <IconButton
         data-gallery-nav=""
         label="Next attachment"

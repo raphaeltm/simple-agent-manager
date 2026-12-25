@@ -25,8 +25,6 @@ export interface AttachmentViewerFrameProps {
   index: number;
   count: number;
   onNavigate: (index: number) => void;
-  /** Next on the last file goes to the first, and back. False in a whole conversation. */
-  wrap?: boolean;
   onClose: () => void;
   testId?: string;
   children: ReactNode;
@@ -41,7 +39,6 @@ export function AttachmentViewerFrame({
   index,
   count,
   onNavigate,
-  wrap = true,
   onClose,
   testId = 'attachment-preview',
   children,
@@ -52,8 +49,8 @@ export function AttachmentViewerFrame({
   useModalInteraction({ enabled: true, modalRef, onEscape: onClose });
 
   const paging = useMemo(
-    () => ({ index, count, onNavigate, wrap }),
-    [index, count, onNavigate, wrap]
+    () => ({ index, count, onNavigate, wrap: true }),
+    [index, count, onNavigate]
   );
   useGalleryKeys(modalRef, paging);
 

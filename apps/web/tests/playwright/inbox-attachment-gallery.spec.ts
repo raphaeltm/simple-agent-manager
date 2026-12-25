@@ -159,6 +159,65 @@ for (const viewport of [
       await expect(dialog(page).getByText('4 of 6')).toBeVisible();
     });
 
+    test('quick presses each move one file', async ({ page }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last two' }).click();
+      await expect(dialog(page).getByText('6 of 6')).toBeVisible();
+      for (let presses = 0; presses < 4; presses += 1) await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page).getByText('2 of 6')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Open Ask export' })).toBeInViewport();
+    });
+
+    test('a half-written comment is never paged away', async ({ page }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last one' }).click();
+      await dialog(page).getByRole('button', { name: 'Show comments' }).click();
+      const box = dialog(page).getByRole('textbox').first();
+      await box.fill('Not posted yet');
+
+      const notice = dialog(page).getByText('Post or clear your comment first');
+      await dialog(page).getByRole('button', { name: 'Previous attachment' }).click();
+      await expect(notice).toBeVisible();
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue('Not posted yet');
+      await expect(dialog(page).getByText('5 of 6')).toBeVisible();
+      await assertNoOverflow(page);
+      await screenshot(page, `gallery-unsent-${viewport.label}`);
+
+      // The arrow keys too, once focus has left the box.
+      await dialog(page).focus();
+      await page.keyboard.press('ArrowLeft');
+      await expect(notice).toBeVisible();
+      await expect(box).toBeFocused();
+      await expect(dialog(page).getByText('5 of 6')).toBeVisible();
+
+      await box.fill('');
+      await expect(notice).toBeHidden();
+      await dialog(page).getByRole('button', { name: 'Previous attachment' }).click();
+      await expect(dialog(page).getByText('4 of 6')).toBeVisible();
+    });
+
+    test('a file the person sent opens in the same window as the agent’s', async ({ page }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last one' }).click();
+      await expect(dialog(page).getByText('5 of 6')).toBeVisible();
+      const agents = await dialog(page).boundingBox();
+      const next = dialog(page).getByRole('button', { name: 'Next attachment' });
+      const agentsNext = await next.boundingBox();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page)).toHaveAccessibleName('my-sketch.png');
+      await expect(dialog(page).getByAltText('my-sketch.png')).toBeVisible();
+      expect(await dialog(page).boundingBox()).toEqual(agents);
+      // The buttons stay under the pointer or thumb while paging across both kinds.
+      expect(await next.boundingBox()).toEqual(agentsNext);
+      await expect(
+        dialog(page).getByRole('link', { name: 'Download my-sketch.png' })
+      ).toBeVisible();
+    });
+
     test('closing without paging leaves the page where it was', async ({ page }) => {
       await open(page);
       const link = page.getByRole('link', { name: 'Open Last one' });
