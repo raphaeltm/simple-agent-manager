@@ -10,7 +10,7 @@ intact in active composer", fails in the `iPhone SE (375x667)` project. The spec
 ## Context
 
 Found on 2026-12-25 while running the visual audits for inbox v2 slice 3 (PR #3261), which did
-not touch the composer. It also fails on `main` at that commit, so the cause is older.
+not touch the composer. Not yet run against `main` alone: do that first.
 
 ## Acceptance criteria
 
