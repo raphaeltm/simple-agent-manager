@@ -33,7 +33,8 @@ chatIdeaRoutes.get('/:sessionId/ideas', async (c) => {
   await requireProjectAccess(db, projectId, userId);
 
   const ideas = await listSessionIdeas(c.env, projectId, sessionId, (ids) =>
-    db.select({ id: schema.tasks.id, title: schema.tasks.title, status: schema.tasks.status })
+    db
+      .select({ id: schema.tasks.id, title: schema.tasks.title, status: schema.tasks.status })
       .from(schema.tasks)
       .where(and(eq(schema.tasks.projectId, projectId), inArray(schema.tasks.id, ids)))
   );
