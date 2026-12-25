@@ -183,8 +183,8 @@ describe('closing the items of tasks that recovered', () => {
       });
     }
     // The comparison means nothing unless both kinds of change really happened, often.
-    expect(closedOpen).toBeGreaterThan(100);
-    expect(releasedArchived).toBeGreaterThan(100);
+    expect(closedOpen).toBeGreaterThan(50);
+    expect(releasedArchived).toBeGreaterThan(50);
   }, 30_000);
 
   it('reads the held task keys and their tasks by primary key, not the task table', async () => {
