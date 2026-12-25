@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as TOML from '@iarna/toml';
 
-import { fingerprintInputs,type FingerprintIo } from './container-image-fingerprints';
+import { fingerprintInputs, type FingerprintIo } from './container-image-fingerprints';
 import {
   analyzeDockerfile,
   composeImageKey,

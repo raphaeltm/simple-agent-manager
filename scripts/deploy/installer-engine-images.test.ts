@@ -207,6 +207,35 @@ describe('container image reuse through the installer engine', () => {
       expect(counts(resumed)).toEqual({ builds: 0, pushes: 0, rollouts: 0 });
       expect(resumed.images).toEqual(interrupted.images);
     });
+
+    it('waits for a rollout that is still running instead of starting another', async () => {
+      await deploy();
+      const interrupted = await account.deploy({
+        ...edited,
+        rollout: 'progressing',
+        lost: (moment) =>
+          moment.startsWith('after pnpm --filter @simple-agent-manager/api exec wrangler deploy'),
+      });
+      expect(interrupted.error).toBeDefined();
+      const running = [...account.applications.values()].flatMap(({ rollouts }) =>
+        rollouts.filter(({ status }) => status === 'progressing')
+      );
+      expect(running).toHaveLength(2);
+      let polls = 0;
+      const resumed = await deploy({
+        ...edited,
+        checkpoint: interrupted.checkpoint,
+        lost: (moment) => {
+          // The rollouts complete only after the gate has seen them unfinished twice.
+          if (moment === 'sleep' && ++polls === 2)
+            for (const rollout of running) rollout.status = 'completed';
+          return false;
+        },
+      });
+      expect(polls).toBeGreaterThanOrEqual(2);
+      expect(counts(resumed)).toEqual({ builds: 0, pushes: 0, rollouts: 0 });
+      expect(resumed.images).toEqual(interrupted.images);
+    });
   });
 
   it('fails the deploy with Docker’s own output when an image cannot be built', async () => {
