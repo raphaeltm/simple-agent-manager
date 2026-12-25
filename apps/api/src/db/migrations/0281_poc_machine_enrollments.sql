@@ -1,6 +1,6 @@
 -- Prototype: registered machines ("bring your own machine"). One row per join code; it becomes the
 -- machine's own credential record once the code is used. The machine itself is a `nodes` row.
-CREATE TABLE machine_enrollments (
+CREATE TABLE poc_machine_enrollments (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
@@ -21,4 +21,4 @@ CREATE TABLE machine_enrollments (
   updated_at TEXT NOT NULL
 );
 
-CREATE INDEX idx_machine_enrollments_user ON machine_enrollments(user_id, created_at);
+CREATE INDEX idx_poc_machine_enrollments_user ON poc_machine_enrollments(user_id, created_at);

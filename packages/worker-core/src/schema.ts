@@ -2140,7 +2140,7 @@ export const operationsActionApprovals = sqliteTable(
  * once used it holds the hash of the machine's own key. The machine itself is a `nodes` row.
  */
 export const machineEnrollments = sqliteTable(
-  'machine_enrollments',
+  'poc_machine_enrollments',
   {
     id: text('id').primaryKey(),
     userId: text('user_id')
@@ -2164,7 +2164,7 @@ export const machineEnrollments = sqliteTable(
     updatedAt: text('updated_at').notNull(),
   },
   (table) => ({
-    userIdx: index('idx_machine_enrollments_user').on(table.userId, table.createdAt),
+    userIdx: index('idx_poc_machine_enrollments_user').on(table.userId, table.createdAt),
   })
 );
 

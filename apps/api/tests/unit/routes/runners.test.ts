@@ -91,7 +91,7 @@ describe('registering a machine', () => {
   it('stores neither the code nor the machine key', async () => {
     const created = await create();
     const joined = await enroll(created.body.code!);
-    const row = JSON.stringify(sqlite.prepare('SELECT * FROM machine_enrollments').get());
+    const row = JSON.stringify(sqlite.prepare('SELECT * FROM poc_machine_enrollments').get());
     expect(row).toContain(joined.body.nodeId);
     expect(row).not.toContain(created.body.code);
     expect(row).not.toContain(joined.body.machineKey);
@@ -110,7 +110,7 @@ describe('registering a machine', () => {
   it('refuses an expired and an unknown code', async () => {
     const { body } = await create();
     expect((await enroll('samreg_unknown')).status).toBe(401);
-    sqlite.exec(`UPDATE machine_enrollments SET expires_at = '2020-01-01T00:00:00.000Z'`);
+    sqlite.exec(`UPDATE poc_machine_enrollments SET expires_at = '2020-01-01T00:00:00.000Z'`);
     expect((await enroll(body.code!)).status).toBe(401);
   });
 

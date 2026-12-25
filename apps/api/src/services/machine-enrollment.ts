@@ -173,7 +173,7 @@ export async function enrollMachine(
 
   // One conditional write claims the code: a second machine with the same code matches no row.
   const claimed = await env.DATABASE.prepare(
-    `UPDATE machine_enrollments
+    `UPDATE poc_machine_enrollments
         SET install_id = ?, used_at = COALESCE(used_at, ?), node_id = COALESCE(node_id, ?),
             machine_key_hash = ?, facts_json = ?, updated_at = ?
       WHERE code_hash = ? AND expires_at > ? AND (install_id IS NULL OR install_id = ?)`
