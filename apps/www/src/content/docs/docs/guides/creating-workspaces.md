@@ -34,7 +34,7 @@ own workspaces can share one. That machine, not the devcontainer, is the securit
 is why your repository's devcontainer settings, including Docker-in-Docker, are applied as written.
 See the [workspace isolation model](/docs/architecture/security/#workspace-isolation-model).
 
-Everything below — providers, VM sizes, the terminal, stop/restart/delete — describes the **VM** path. If your sessions are starting in seconds and the agent can't run your build tooling, you're on Instant; see [Instant Sessions](/docs/guides/instant-sessions/) for its behavior, limits, and how to pin a runtime explicitly.
+Everything below — providers, VM sizes, stop/restart/delete — describes the **VM** path. If your sessions are starting in seconds and the agent can't run your build tooling, you're on Instant; see [Instant Sessions](/docs/guides/instant-sessions/) for its behavior, limits, and how to pin a runtime explicitly.
 
 ## Where your workspaces run: Bring Your Own Cloud
 
@@ -95,39 +95,6 @@ machine with the sessions running on it (see
 under **Workspaces**. There's no longer a single list of every workspace; old links to the
 Workspaces page open Nodes. There's no form for creating a workspace by hand: start a project chat
 and SAM provisions one, and old links to the create-workspace form open Nodes.
-
-### Terminal
-
-Open a workspace to get a browser-based terminal — a full interactive shell that behaves like a real terminal.
-Shells share one row of tabs with the agent chat, so you can run your tests in one shell, watch a
-server in another, and switch back to the conversation.
-
-<picture>
-  <source media="(max-width: 40em)" srcset="/images/docs/workspace-terminal-tabs-mobile.png 2x" />
-  <img
-    src="/images/docs/workspace-terminal-tabs.png"
-    alt="A running workspace called Payments API, started from a project chat. The tab row holds a Chat tab and two terminal tabs whose labels show only a fix/flaky-checkout-tests branch badge, with a plus button at the end of the row. The selected terminal shows pnpm test checkout finishing with 4 test files and 62 tests passed. On wider screens a sidebar on the right shows the workspace's details and a Sessions list naming the three tabs: Chat, Terminal 1 and tests, with tests marked active."
-  />
-</picture>
-
-- **Open another shell** with **+** at the end of the tab row, then **Terminal**. A workspace holds
-  up to 10 shells; at 10, **Terminal** does nothing until you close one.
-- **Rename a shell's tab** by double-clicking it (long-press on a phone), typing a name, and
-  pressing Enter. **Drag** a tab to reorder it.
-- **Close a shell** with the **×** on its tab (on a computer, hover the tab to show it). This ends
-  that shell and anything still running in it. The **×** on the **Chat** tab stops the agent
-  instead; see [Agent chat in a workspace](#agent-chat-in-a-workspace).
-- **Find a shell by name.** Each shell's tab shows the branch of the worktree it opened in (or its
-  folder, outside a worktree), so shells in the same checkout all show the same branch and their
-  names can be crowded out. Hover a tab to see its name, or open the sidebar (**⋮** on a phone):
-  its **Sessions** list names every shell and the chat, and selecting one switches to it.
-- **Reloading the page keeps your shells.** The shells keep running in the workspace, and the
-  page reconnects to them with their recent output.
-- **Copy/paste and resize** — standard shortcuts work; the terminal fits the window.
-
-Multiple terminal tabs are on by default. Before 21 December 2026 (release v2026.12.21.2),
-installations deployed by the [installer](/docs/guides/installer/) showed a single shell with no
-tabs.
 
 ### What SAM sets in the workspace
 

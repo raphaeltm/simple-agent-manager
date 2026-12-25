@@ -1,4 +1,5 @@
 import { AGENT_EMAIL_TOOLS } from './tool-definitions-agent-email-tools';
+import { APPROVED_COMMAND_TOOLS } from './tool-definitions-approved-commands';
 import { PROJECT_SCHEDULE_TOOLS } from './tool-definitions-project-schedule-tools';
 import { SECRET_EXEC_TOOLS, SECRET_REQUEST_TOOLS } from './tool-definitions-secret-exec';
 import { WORKFLOW_TOOLS } from './tool-definitions-workflow-tools';
@@ -70,6 +71,7 @@ import { TRIGGER_TOOLS } from './tool-definitions-trigger-tools';
 import { WORKSPACE_TOOLS } from './tool-definitions-workspace-tools';
 
 export const MCP_TOOLS = [
+  ...APPROVED_COMMAND_TOOLS,
   ...WORKFLOW_TOOLS,
   ...SECRET_EXEC_TOOLS,
   ...SECRET_REQUEST_TOOLS,

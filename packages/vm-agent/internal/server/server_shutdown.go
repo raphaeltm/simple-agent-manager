@@ -33,13 +33,6 @@ func (s *Server) Stop(ctx context.Context) error {
 		}
 		s.sessionHostMu.Unlock()
 
-		// Close all workspace PTY sessions.
-		s.workspaceMu.Lock()
-		for _, runtime := range s.workspaces {
-			runtime.PTY.CloseAllSessions()
-		}
-		s.workspaceMu.Unlock()
-
 		// Flush and stop error reporter
 		s.errorReporter.Shutdown()
 

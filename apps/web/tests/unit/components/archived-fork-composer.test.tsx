@@ -4,7 +4,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ArchivedForkComposer } from '../../../src/components/project-message-view/ArchivedForkComposer';
-import { cleanupTerminalSecrets, resetAuthRevoked } from '../../../src/lib/terminal-cleanup';
+import { cleanupAuthSecrets, resetAuthRevoked } from '../../../src/lib/auth-cleanup';
 
 // Cloudflare behaviour: every platform service present (absent case: platform-capabilities-ui.test.tsx).
 vi.mock('../../../src/hooks/usePlatformCapabilities', () => ({
@@ -107,7 +107,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
-  cleanupTerminalSecrets();
+  cleanupAuthSecrets();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -270,7 +270,7 @@ describe('archived Fork composer — network and persisted intent', () => {
     );
     showComposer();
     submit();
-    cleanupTerminalSecrets();
+    cleanupAuthSecrets();
     await act(async () => {
       finish?.(response(202, result));
     });

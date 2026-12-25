@@ -154,6 +154,7 @@ import * as sessions from './sessions';
 import * as storageReliefMeasurement from './storage-relief-measurement';
 import * as storageSafety from './storage-safety';
 import { readStorageSafetyMeta, writeStorageSafetyMeta } from './storage-safety-meta';
+import { SummarySyncScheduler } from './summary-sync-schedule';
 import { readTaskAcpLivenessSignals } from './task-acp-liveness-signals';
 import { resolveTaskWaitConfig } from './task-wait-config';
 import { processTaskWaits } from './task-wait-supervisor';
@@ -199,7 +200,14 @@ export class ProjectData extends DurableObject<Env> {
   /** The scheduler memory as last written, so an unchanged recalculation writes nothing. */
   private persistedAlarmSchedule: string | null = null;
   private alarmSchedulingFailed = false;
-  private summarySyncTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Debounces the summary sync, with a maximum wait (`summary-sync-schedule.ts`). */
+  private summarySync = new SummarySyncScheduler(async () => {
+    try {
+      await this.runSummarySyncLocked();
+    } catch (err) {
+      log.error('summary_sync_to_d1_failed', serializeError(err));
+    }
+  });
   /** Serializes summary syncs — see `runSummarySyncLocked` (rule 45). */
   private wakeReadyLock: Promise<unknown> = Promise.resolve();
   private summarySyncLock: Promise<unknown> = Promise.resolve();
@@ -2914,9 +2922,6 @@ export class ProjectData extends DurableObject<Env> {
     this.broadcastEvent('session.agent_completed', { sessionId, agentCompletedAt: now }, sessionId);
   }
 
-  updateTerminalActivity(workspaceId: string, sessionId: string | null): void {
-    activity.updateTerminalActivity(this.sql, workspaceId, sessionId);
-  }
   cleanupWorkspaceActivity(workspaceId: string): void {
     activity.cleanupWorkspaceActivity(this.sql, workspaceId);
   }
@@ -4500,23 +4505,14 @@ export class ProjectData extends DurableObject<Env> {
   }
 
   private scheduleSummarySync(): void {
-    const debounceMs = parseInt(this.env.DO_SUMMARY_SYNC_DEBOUNCE_MS || '5000', 10);
-    if (this.summarySyncTimer !== null) clearTimeout(this.summarySyncTimer);
-    this.summarySyncTimer = setTimeout(async () => {
-      this.summarySyncTimer = null;
-      try {
-        await this.runSummarySyncLocked();
-      } catch (err) {
-        log.error('summary_sync_to_d1_failed', serializeError(err));
-      }
-    }, debounceMs);
+    this.summarySync.schedule(this.env.DO_SUMMARY_SYNC_DEBOUNCE_MS);
   }
 
   /**
    * Serializes the summary sync's read → D1-write critical section.
    *
    * The debounce timer only stops two PENDING timers from coexisting — it does
-   * nothing once a callback has started, because `summarySyncTimer` is nulled at
+   * nothing once a callback has started, because the scheduler's timer is cleared at
    * the top of the callback and a fresh timer can be armed immediately. So two
    * syncs could overlap across their `await`s, and a Durable Object does NOT
    * serialize across `await` (rule 45). Both would read the DO's session rows at

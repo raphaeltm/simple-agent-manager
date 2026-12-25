@@ -5,13 +5,13 @@ import * as v from 'valibot';
 
 import { ApiClientError } from '../../lib/api/client';
 import { submitTask, type SubmitTaskRequest } from '../../lib/api/tasks';
-import { getAuthEpoch, registerTerminalCleanup } from '../../lib/terminal-cleanup';
+import { getAuthEpoch, registerAuthCleanup } from '../../lib/auth-cleanup';
 import { useAuth } from '../AuthProvider';
 import { ProjectChatComposer } from '../project-chat/ProjectChatComposer';
 
 const STORAGE_PREFIX = 'sam-archived-fork:';
 // Use the existing auth-revocation cleanup registry for this tab's saved intent.
-registerTerminalCleanup(() => {
+registerAuthCleanup(() => {
   for (const key of Object.keys(sessionStorage)) {
     if (key.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(key);
   }

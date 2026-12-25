@@ -1,0 +1,10 @@
+{
+  "runId": "01MAJB0DME6PWWJ6HG3Z302HW2",
+  "status": "cancelled",
+  "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reason": "cancelled",
+  "output": "saw [REDACTED]",
+  "redacted": true,
+  "patternRedacted": true,
+  "truncated": true
+}

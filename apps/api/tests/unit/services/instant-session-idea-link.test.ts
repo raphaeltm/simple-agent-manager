@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
     signCurrentWorkspaceCallbackToken: vi.fn(),
     signNodeCallbackToken: vi.fn(),
     signCurrentNodeCallbackToken: vi.fn(),
-    signTerminalToken: vi.fn(),
+    signWorkspaceConnectionToken: vi.fn(),
   },
   nodeAgent: {
     createAgentSessionOnNode: vi.fn(),
@@ -126,7 +126,9 @@ describe('acceptInstantSession records the idea link before the agent starts', (
     mocks.ulid.mockReset().mockReturnValue('workspace-1');
     mocks.jwt.signNodeCallbackToken.mockResolvedValue('node-callback-token');
     mocks.jwt.signCallbackToken.mockResolvedValue('workspace-callback-token');
-    mocks.jwt.signTerminalToken.mockResolvedValue({ token: 'terminal-token' });
+    mocks.jwt.signWorkspaceConnectionToken.mockResolvedValue({
+      token: 'workspace-connection-token',
+    });
     mocks.nodes.createNodeRecord.mockResolvedValue({ id: 'node-1' });
     mocks.nodeAgent.getCfContainerCreateWorkspaceTimeoutMs.mockReturnValue(120_000);
     mocks.nodeAgent.waitForNodeAgentReady.mockResolvedValue(undefined);

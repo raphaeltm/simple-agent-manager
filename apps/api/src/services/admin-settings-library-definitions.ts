@@ -10,10 +10,28 @@ export const LIBRARY_MULTIPART_DEFAULTS = {
 } as const;
 /** Upper bound an operator may set `library.multipartReadTimeoutMs` to. */
 export const LIBRARY_MULTIPART_READ_TIMEOUT_MAX_MS = 600_000;
-export type LibraryMultipartSettingName = `library.multipart${
-  'FileMaxBytes' | 'OverheadMaxBytes' | 'MaxParts' | 'MaxHeaderBytes' | 'ReadTimeoutMs'}`;
+export type LibrarySettingName =
+  | `library.multipart${
+      'FileMaxBytes' | 'OverheadMaxBytes' | 'MaxParts' | 'MaxHeaderBytes' | 'ReadTimeoutMs'}`
+  | 'library.mcpBulkDeleteMaxFiles'
+  | 'library.mcpDescriptionMaxLength';
 
-export const LIBRARY_MULTIPART_SETTINGS: AdminSettingDefinition[] = [
+/**
+ * Most files one `delete_library_files` MCP call may delete or preview. Each call deletes in
+ * chunks under the D1 bind limit (four round trips per chunk), so 500 files is about 24 round
+ * trips; the 10,000-file project cap clears in 20 calls.
+ */
+export const DEFAULT_LIBRARY_MCP_BULK_DELETE_MAX_FILES = 500;
+/**
+ * Highest per-call cap an operator may set. A call costs about 4 round trips per 90 files plus
+ * ~8 for authorization, so 1,000 files is ~52 subrequests: fine on Workers Paid (1,000 per
+ * request), over Workers Free's 50.
+ */
+export const LIBRARY_MCP_BULK_DELETE_MAX_FILES_CEILING = 1000;
+/** Longest description `update_library_file` accepts. Descriptions are shown to every agent. */
+export const DEFAULT_LIBRARY_MCP_DESCRIPTION_MAX_LENGTH = 2000;
+
+export const LIBRARY_SETTINGS: AdminSettingDefinition[] = [
   integerDefinition(
     'library.multipartFileMaxBytes',
     LIBRARY_MULTIPART_DEFAULTS.fileMaxBytes,
@@ -48,5 +66,19 @@ export const LIBRARY_MULTIPART_SETTINGS: AdminSettingDefinition[] = [
     'Operations',
     'Total time to receive and parse a browser Library upload. At 50 MiB the default permits about 427 KiB/s; concurrent materializing writes in an isolate receive 429 and may retry.',
     { min: 1000, max: LIBRARY_MULTIPART_READ_TIMEOUT_MAX_MS }
+  ),
+  integerDefinition(
+    'library.mcpBulkDeleteMaxFiles',
+    DEFAULT_LIBRARY_MCP_BULK_DELETE_MAX_FILES,
+    'Operations',
+    'Most project Library files one delete_library_files MCP call may delete or preview. A larger match is reported as remaining for a later call. On Workers Free keep it at or below 500 (50 subrequests per request).',
+    { min: 1, max: LIBRARY_MCP_BULK_DELETE_MAX_FILES_CEILING }
+  ),
+  integerDefinition(
+    'library.mcpDescriptionMaxLength',
+    DEFAULT_LIBRARY_MCP_DESCRIPTION_MAX_LENGTH,
+    'Operations',
+    'Longest file description, in characters, the update_library_file MCP tool accepts.',
+    { min: 1, max: 20_000 }
   ),
 ];

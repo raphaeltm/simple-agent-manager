@@ -43,6 +43,7 @@ import { DurableObject } from 'cloudflare:workers';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { recordShadowMemoryPredictions } from '../../services/memory-prediction/shadow';
 import { deferAlarmWhenDisabled } from '../../services/operational-kill-switch';
 import { capacityPlacementSnapshotForTaskStart } from '../../services/placement-resolver';
 import {
@@ -182,6 +183,9 @@ export class TaskRunner extends DurableObject<Env> {
       taskId: input.taskId,
       projectId: input.projectId,
     });
+    // Shadow only: reached once per dispatched task, after its state and alarm are committed. It
+    // reads `input`, never `state`, and never throws.
+    this.ctx.waitUntil(recordShadowMemoryPredictions(this.env, input));
   }
 
   /**

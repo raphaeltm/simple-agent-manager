@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { getAuthEpoch, isAuthRevoked, registerTerminalCleanup } from '../lib/terminal-cleanup';
+import { getAuthEpoch, isAuthRevoked, registerAuthCleanup } from '../lib/auth-cleanup';
 
 /**
  * Default buffer before token expiry to trigger refresh (5 minutes).
@@ -37,7 +37,7 @@ interface UseTokenRefreshResult {
 /**
  * Hook that fetches a token and proactively refreshes it before expiry.
  *
- * Addresses R3: WebSocket token expiry without refresh. The terminal/ACP
+ * Addresses R3: WebSocket token expiry without refresh. The ACP
  * token is fetched once and then a timer is set to refresh it before the
  * `expiresAt` timestamp minus a configurable buffer (default 5 minutes).
  *
@@ -139,7 +139,7 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
   // Register with the central cleanup registry so logout/account-switch
   // immediately clears any cached token and stops scheduled refreshes.
   useEffect(() => {
-    return registerTerminalCleanup(() => {
+    return registerAuthCleanup(() => {
       clearRefreshTimer();
       setToken(null);
       setError(null);

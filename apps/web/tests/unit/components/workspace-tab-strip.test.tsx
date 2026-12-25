@@ -6,18 +6,18 @@ import {
   WorkspaceTabStrip,
 } from '../../../src/components/WorkspaceTabStrip';
 
-function makeTabs(...specs: Array<[string, string, 'terminal' | 'chat']>): WorkspaceTabItem[] {
+function makeTabs(...specs: Array<[string, string, 'chat']>): WorkspaceTabItem[] {
   return specs.map(([id, title, kind]) => ({
     id,
     kind,
-    sessionId: id.replace(/^(terminal|chat):/, ''),
+    sessionId: id.replace(/^chat:/, ''),
     title,
     statusColor: '#9ece6a',
   }));
 }
 
 const defaultTabs = makeTabs(
-  ['terminal:t1', 'Terminal 1', 'terminal'],
+  ['chat:c0', 'Chat 0', 'chat'],
   ['chat:c1', 'Claude Code 1', 'chat'],
   ['chat:c2', 'Claude Code 2', 'chat']
 );
@@ -25,7 +25,7 @@ const defaultTabs = makeTabs(
 describe('WorkspaceTabStrip', () => {
   const defaultProps = {
     tabs: defaultTabs,
-    activeTabId: 'terminal:t1',
+    activeTabId: 'chat:c0',
     isMobile: false,
     onSelect: vi.fn(),
     onClose: vi.fn(),
@@ -40,7 +40,7 @@ describe('WorkspaceTabStrip', () => {
   it('renders all tabs', () => {
     render(<WorkspaceTabStrip {...defaultProps} />);
 
-    expect(screen.getByText('Terminal 1')).toBeInTheDocument();
+    expect(screen.getByText('Chat 0')).toBeInTheDocument();
     expect(screen.getByText('Claude Code 1')).toBeInTheDocument();
     expect(screen.getByText('Claude Code 2')).toBeInTheDocument();
   });
@@ -57,7 +57,7 @@ describe('WorkspaceTabStrip', () => {
     const chatTab = screen.getByRole('tab', { name: /Chat tab: Claude Code 1/ });
     expect(chatTab).toHaveAttribute('aria-selected', 'true');
 
-    const termTab = screen.getByRole('tab', { name: /Terminal tab: Terminal 1/ });
+    const termTab = screen.getByRole('tab', { name: /Chat tab: Chat 0/ });
     expect(termTab).toHaveAttribute('aria-selected', 'false');
   });
 
@@ -88,11 +88,11 @@ describe('WorkspaceTabStrip', () => {
     expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('renders close button for terminal tabs', () => {
+  it('renders close button for chat tabs', () => {
     render(<WorkspaceTabStrip {...defaultProps} />);
 
-    const closeTerminalButton = screen.getByRole('button', { name: 'Close Terminal 1' });
-    expect(closeTerminalButton).toBeInTheDocument();
+    const stopChatButton = screen.getByRole('button', { name: 'Stop Chat 0' });
+    expect(stopChatButton).toBeInTheDocument();
   });
 
   // ── Rename tests ──

@@ -23,26 +23,14 @@ func (a *serverEventAppender) AppendEvent(workspaceID, level, eventType, message
 	a.server.appendNodeEvent(workspaceID, level, eventType, message, detail)
 }
 
-func (s *Server) gitHubTokenFetcherForWorkspace(workspaceID string) func(context.Context) (string, error) {
+func (s *Server) isGitHubWorkspace(workspaceID string) bool {
 	repository := ""
 	if strings.TrimSpace(workspaceID) == strings.TrimSpace(s.config.WorkspaceID) {
 		repository = s.config.Repository
 	} else if runtime, ok := s.getWorkspaceRuntime(workspaceID); ok {
 		repository = runtime.Repository
 	}
-	if !gitrepo.IsGitHubRepo(repository) {
-		return nil
-	}
-
-	// Override GitTokenFetcher per-session so it targets the correct workspace's
-	// git-token endpoint. The callback token is resolved at call time via
-	// callbackTokenForWorkspace(), so token rotations are automatically picked up.
-	// Without this override, the server-level default (nil) would leave GH_TOKEN
-	// unset; the previous bug had a server-level s.fetchGitToken that silently
-	// used s.config.WorkspaceID (the node-level ID) instead.
-	return func(ctx context.Context) (string, error) {
-		return s.fetchGitTokenForWorkspace(ctx, workspaceID, "")
-	}
+	return gitrepo.IsGitHubRepo(repository)
 }
 
 func writeSessionError(w http.ResponseWriter, statusCode int, code, message string) {

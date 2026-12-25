@@ -10,11 +10,12 @@ import type {
 
 import type { Env } from '../env';
 import type { AppRouteDnsSettingName } from './admin-settings-app-route-dns-definitions';
+import type { ApprovedCommandSettingName } from './admin-settings-approved-commands-definitions';
 import type { DeploymentNodeExistenceSettingName } from './admin-settings-deployment-node-existence-definitions';
 import { type GcpCatalogSettingName } from './admin-settings-gcp-catalog-definitions';
 import { type InfomaniakSettingName } from './admin-settings-infomaniak-definitions';
 import { type InstructionBudgetSettingName } from './admin-settings-instructions-definitions';
-import type { LibraryMultipartSettingName } from './admin-settings-library-definitions';
+import type { LibrarySettingName } from './admin-settings-library-definitions';
 import type { NodeTunnelSettingName } from './admin-settings-node-tunnel-definitions';
 import type { OrchestratorSettingName } from './admin-settings-orchestrator-definitions';
 import { type OutboundSettingName } from './admin-settings-outbound-definitions';
@@ -45,7 +46,8 @@ export type AdminSettingName =
   | 'operations.providerOrphanListMaxAttempts'
   | 'operations.githubWebhookD1Attempts'
   | 'operations.githubWebhookD1RetryWindowMs'
-  | LibraryMultipartSettingName
+  | ApprovedCommandSettingName
+  | LibrarySettingName
   | 'security.accountLinkProofTtlSeconds'
   | TwoFactorSettingName
   | LlmEndpointSettingName
@@ -87,6 +89,7 @@ export type AdminSettingName =
   | RepositorySettingName
   | OutboundSettingName
   | 'operations.projectDataRowUsageIntervalMs'
+  | 'operations.memoryPredictionShadowEnabled'
   | 'chat.profileUsageWindowDays'
   | 'nodes.usageWindowMinutes'
   | 'nodes.usageChunkLookbackMinutes'

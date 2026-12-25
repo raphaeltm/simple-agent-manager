@@ -5,7 +5,7 @@
  * and helpers to call the real `/mcp` route. `fetchMock` stubs the VM agent HTTP edge.
  */
 import type { ProjectData } from '@simple-agent-manager/project-data/internal/do/index';
-import { env, SELF } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { expect, vi } from 'vitest';
 
@@ -15,6 +15,8 @@ import { requireApproved, requireAuth } from '../../../src/middleware/auth';
 import { inboxRoutes, projectInboxRoutes } from '../../../src/routes/inbox';
 import { projectInboxTaskRoutes } from '../../../src/routes/inbox-tasks';
 import { projectCommentRoutes } from '../../../src/routes/project-comments';
+import { acpInteractionCallbackRoute } from '../../../src/routes/projects/acp-interaction-callback';
+import { signCallbackToken } from '../../../src/services/jwt';
 import { storeMcpToken } from '../../../src/services/mcp-token';
 import {
   seedAgentSession,
@@ -163,4 +165,76 @@ export async function post(path: string, cookie: string, body: unknown = {}) {
     testEnv
   );
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+export interface PermissionRequest {
+  runtimeIdentity: string;
+  permissionName: string;
+  allowId: string;
+  declineId: string;
+  toolCallId: string;
+  payloadHash: string;
+}
+
+/** A live ACP permission request through the real VM callback route (callback JWT auth). */
+export async function postPermissionRequest(
+  s: Seeded,
+  request: PermissionRequest
+): Promise<{ status: number; interactionId: string }> {
+  const interactionId = crypto.randomUUID();
+  const callbackToken = await signCallbackToken(s.workspaceId, testEnv, {
+    callbackGeneration: null,
+  });
+  const callbacks = new Hono<{ Bindings: Env }>();
+  callbacks.onError(handleAppError);
+  callbacks.route('/api/projects', acpInteractionCallbackRoute);
+  const created = await callbacks.request(
+    `/api/projects/${s.projectId}/workspaces/${s.workspaceId}/acp-interactions`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${callbackToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protocolVersion: 1,
+        interactionId,
+        generation: crypto.randomUUID(),
+        runtimeIdentity: request.runtimeIdentity,
+        agentSessionId: s.agentSessionId,
+        kind: 'permission',
+        payloadHash: request.payloadHash,
+        detail: {
+          permissionName: request.permissionName,
+          options: [
+            { id: request.allowId, kind: 'allow_once', name: 'Allow once' },
+            { id: request.declineId, kind: 'reject_once', name: 'Decline once' },
+          ],
+        },
+        safeSummary: { toolCallId: request.toolCallId, optionCount: 2 },
+        deadlineAt: Date.now() + 60_000,
+      }),
+    },
+    testEnv
+  );
+  return { status: created.status, interactionId };
+}
+
+/** The interaction store for the seeded chat session. */
+export function interactionStore(s: Seeded) {
+  return testEnv.INTERACTION_STORE.get(
+    testEnv.INTERACTION_STORE.idFromName(`${s.projectId}/${s.chatSessionId}`)
+  );
+}
+
+/** The inbox ref of the attention marker an interaction created (after its alarms ran). */
+export async function attentionRefFor(s: Seeded, interactionId: string): Promise<string> {
+  const markerId = await runInDurableObject(
+    interactionStore(s),
+    async (_instance, state) =>
+      state.storage.sql
+        .exec(
+          'SELECT attention_marker_id FROM interactions WHERE interaction_id = ?',
+          interactionId
+        )
+        .one().attention_marker_id as string
+  );
+  return `attention:${s.chatSessionId}:${markerId}`;
 }

@@ -3,7 +3,6 @@ paths:
   - 'apps/web/**'
   - 'packages/ui/**'
   - 'packages/acp-client/**'
-  - 'packages/terminal/**'
   - 'apps/www/src/content/docs/docs/**'
 ---
 

@@ -32,12 +32,12 @@ import {
   signCallbackToken,
   signLocalForwardToken,
   signPortAccessToken,
-  signTerminalToken,
+  signWorkspaceConnectionToken,
   verifyCallbackToken,
   verifyLocalForwardToken,
   verifyPortAccessToken,
   verifyPublishJobClaims,
-  verifyTerminalToken,
+  verifyWorkspaceConnectionToken,
 } from '../../../src/services/jwt';
 import {
   activePreviousJwtKey,
@@ -164,9 +164,9 @@ const verifiers: VerifierCase[] = [
     previousAccepted: true,
   },
   {
-    name: 'verifyTerminalToken',
-    sign: async (env) => (await signTerminalToken('user-1', 'ws-1', env)).token,
-    verify: verifyTerminalToken,
+    name: 'verifyWorkspaceConnectionToken',
+    sign: async (env) => (await signWorkspaceConnectionToken('user-1', 'ws-1', env)).token,
+    verify: verifyWorkspaceConnectionToken,
     accepted: { workspace: 'ws-1', subject: 'user-1' },
     refusal: SIGNATURE_REFUSAL,
     previousAccepted: false,
@@ -324,7 +324,7 @@ describe('claim checks on the previous-key path', () => {
   }
 
   it('refuses a wrong audience on the callback verifier with 401', async () => {
-    const token = (await signTerminalToken('user-1', 'ws-1', beforeRotationEnv())).token;
+    const token = (await signWorkspaceConnectionToken('user-1', 'ws-1', beforeRotationEnv())).token;
     await expect(verifyCallbackToken(token, rotatedEnv(inOneHour()))).rejects.toMatchObject({
       statusCode: 401,
     });
@@ -366,7 +366,7 @@ describe('claim checks on the previous-key path', () => {
   });
 
   it('verifyPlatformJwt honours the window at the instant it is given, and only when allowed', async () => {
-    const token = (await signTerminalToken('user-1', 'ws-1', beforeRotationEnv())).token;
+    const token = (await signWorkspaceConnectionToken('user-1', 'ws-1', beforeRotationEnv())).token;
     const until = Date.now() + HOUR_MS;
     const env = rotatedEnv(new Date(until).toISOString());
     const options = { issuer: ISSUER, audience: 'workspace-terminal' };
@@ -418,9 +418,9 @@ describe('/.well-known/jwks.json', () => {
     });
     const token = await signCallbackToken('ws-1', env, { callbackGeneration: null });
     expect(decodeProtectedHeader(token).kid).toBe(expectedKid);
-    expect(decodeProtectedHeader((await signTerminalToken('u', 'ws-1', env)).token).kid).toBe(
-      expectedKid
-    );
+    expect(
+      decodeProtectedHeader((await signWorkspaceConnectionToken('u', 'ws-1', env)).token).kid
+    ).toBe(expectedKid);
   });
 
   it('signs and publishes the current key under JWT_KEY_ID when set', async () => {
@@ -436,8 +436,9 @@ describe('/.well-known/jwks.json', () => {
     const jwks = await getJWKS(env);
     expect(jwks.keys.map((key) => key.kid)).toEqual([NEW_KID]);
     const keySet = createLocalJWKSet(jwks);
-    const oldToken = (await signTerminalToken('user-1', 'ws-1', beforeRotationEnv())).token;
-    const newToken = (await signTerminalToken('user-1', 'ws-1', env)).token;
+    const oldToken = (await signWorkspaceConnectionToken('user-1', 'ws-1', beforeRotationEnv()))
+      .token;
+    const newToken = (await signWorkspaceConnectionToken('user-1', 'ws-1', env)).token;
     await expect(jwtVerify(oldToken, keySet, { issuer: ISSUER })).rejects.toThrow();
     await expect(jwtVerify(newToken, keySet, { issuer: ISSUER })).resolves.toBeDefined();
   });

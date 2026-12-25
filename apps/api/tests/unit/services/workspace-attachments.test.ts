@@ -2,9 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 
-const mocks = vi.hoisted(() => ({ fetchNodeAgent: vi.fn(), signTerminalToken: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  fetchNodeAgent: vi.fn(),
+  signWorkspaceConnectionToken: vi.fn(),
+}));
 vi.mock('../../../src/services/node-agent', () => ({ fetchNodeAgent: mocks.fetchNodeAgent }));
-vi.mock('../../../src/services/jwt', () => ({ signTerminalToken: mocks.signTerminalToken }));
+vi.mock('../../../src/services/jwt', () => ({
+  signWorkspaceConnectionToken: mocks.signWorkspaceConnectionToken,
+}));
 import { transferWorkspaceAttachments } from '../../../src/services/workspace-attachments';
 
 const attachment = {
@@ -28,7 +33,7 @@ function fixture() {
 describe('runtime-aware workspace attachments', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.signTerminalToken.mockResolvedValue({ token: 'private-test-token' });
+    mocks.signWorkspaceConnectionToken.mockResolvedValue({ token: 'private-test-token' });
     mocks.fetchNodeAgent.mockResolvedValue(new Response('{}'));
   });
   it.each(['https', 'http'])(
@@ -46,7 +51,7 @@ describe('runtime-aware workspace attachments', () => {
         beforeTransfer,
       });
       expect(get).toHaveBeenCalledWith('temp-uploads/owner/upload-1/debug.txt');
-      expect(mocks.signTerminalToken).toHaveBeenCalledWith('owner', 'workspace', env);
+      expect(mocks.signWorkspaceConnectionToken).toHaveBeenCalledWith('owner', 'workspace', env);
       const [, , url, request, , controls] = mocks.fetchNodeAgent.mock.calls[0]!;
       expect(new URL(url).protocol).toBe(protocol + ':');
       expect(new URL(url).pathname).toBe('/workspaces/workspace/files/upload');

@@ -61,8 +61,11 @@ export function usePendingArchive({
   onSettled,
   onFailed,
 }: {
-  /** Every started archive has finished (sent or failed). */
-  onSettled: () => void;
+  /**
+   * Every started archive has finished (sent or failed). `stillPending` is the batch still in its
+   * Undo window, read at that moment: it has not been sent.
+   */
+  onSettled: (stillPending: readonly InboxItem[]) => void;
   onFailed: (item: InboxItem, error: unknown) => void;
 }) {
   const pendingRef = useRef<PendingBatch | null>(null);
@@ -84,7 +87,7 @@ export function usePendingArchive({
   const settleIfIdle = useCallback(() => {
     if (!busyRef.current || activeRef.current > 0 || queueRef.current.length > 0) return;
     busyRef.current = false;
-    callbacks.current.onSettled();
+    callbacks.current.onSettled(pendingRef.current?.items ?? []);
   }, []);
 
   const sendOne = useCallback(async (item: InboxItem, keepalive: boolean) => {

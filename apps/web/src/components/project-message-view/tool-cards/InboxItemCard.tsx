@@ -10,10 +10,10 @@ import { useQueryScope } from '../../../hooks/useQueryScope';
 import { ApiClientError } from '../../../lib/api/client';
 import { inboxItemQueryOptions, inboxQueryKeys } from '../../../lib/query-options/inbox';
 import { useInboxPermissionDetail } from '../../inbox/inbox-actions';
-import { KIND_META } from '../../inbox/inbox-model';
+import { chipLinks, KIND_META } from '../../inbox/inbox-model';
 import { InboxAnswerControls } from '../../inbox/InboxAnswerControls';
 import { inboxPath } from '../../inbox/InboxButton';
-import { InboxLinkChips } from '../../inbox/InboxItemView';
+import { InboxLinkChips } from '../../inbox/InboxLinks';
 import { RenderedMarkdown } from '../../MarkdownRenderer';
 import { extractInboxItemRef } from './inbox-item-card-data';
 
@@ -159,7 +159,7 @@ function LoadedCard({ item, onChanged }: { item: InboxItem; onChanged: () => voi
           {item.title}
         </p>
         {item.body && item.body !== item.title && <Body text={item.body} />}
-        <InboxLinkChips item={item} />
+        <InboxLinkChips projectId={item.projectId} links={chipLinks(item)} />
       </div>
       <div className="flex flex-col gap-2 px-4 pb-3 pt-3">
         {/* Mounted before any answer, so the receipt is announced; it takes focus when the

@@ -148,18 +148,21 @@ func TestLibraryUploadMultipartPayload(t *testing.T) {
 		if e := req.ParseMultipartForm(1 << 20); e != nil {
 			t.Fatal(e)
 		}
-		file, _, e := req.FormFile("file")
+		file, header, e := req.FormFile("file")
 		if e != nil {
 			t.Fatal(e)
 		}
 		defer file.Close()
 		body, _ := io.ReadAll(file)
-		if string(body) != "synthetic" || req.FormValue("directory") != "/docs/" {
+		if string(body) != "synthetic" || header.Filename != "artifact.txt" || req.FormValue("directory") != "/docs/" ||
+			req.FormValue("filename") != "renamed.txt" || req.FormValue("description") != "sample" || req.FormValue("mimeType") != "text/plain" {
 			t.Fatal("bad upload form")
 		}
 		return jsonResponse(`{"id":"artifact"}`, 201), nil
 	})
-	r, out, err := testRuntime(t, []string{"library", "upload", path, "--directory", "/docs/", "--project", workflowProject, "--json"}, h, nil)
+	args := []string{"library", "upload", path, "--directory", "/docs/", "--project", workflowProject, "--json",
+		"--filename", "renamed.txt", "--description", "sample", "--mimeType", "text/plain"}
+	r, out, err := testRuntime(t, args, h, nil)
 	if Run(context.Background(), r) != 0 {
 		t.Fatal(err.String())
 	}
@@ -242,6 +245,13 @@ func TestWorkflowStructuredErrorsDoNotLeakServerHTML(t *testing.T) {
 
 func TestWorkflowInvalidInputFailsBeforeRequests(t *testing.T) {
 	cases := [][]string{{"tasks", "wait"}, {"tasks", "wait", "task", "--interval", "bad"}, {"tasks", "wait", "task", "--timeout", "0s"}, {"tasks", "create", "extra", "--title", "draft"}, {"settings", "update", "extra", "--name", "Name"}, {"projects", "extra"}, {"status", "extra"}, {"auth", "status", "extra"}, {"chat", "send"}, {"chat", "export"}, {"chat", "cancel", "session", "extra"}, {"chat", "sleep", "session", "extra"}, {"chat", "fork", "session", "extra"}, {"profiles", "create", "extra", "--name", "Name"}, {"tasks", "list", "--limit", "0"}, {"chat", "list", "--offset", "-1"}, {"chat", "send", "session", "--content", "one", "two"}, {"tasks", "submit", "one", "--prompt-stdin"}, {"chat", "new", "one", "--prompt-file", "unused"}, {"files", "download", "--ref", "main", "--path", "private"}, {"library", "upload"}, {"comments", "add", "session"}, {"comments", "reply", "session", "thread"}, {"chat", "answer", "session", "marker"}, {"chat", "new", "prompt", "--agent", "codex", "--agent", "codex"}, {"tasks", "submit", "--prompt-file", "/does-not-exist"}, {"tasks", "submit", "--prompt-stdin"}, {"chat", "send", "session", "--content-stdin"}}
+	cases = append(cases,
+		[]string{"library", "download", "--output", "unused"},
+		[]string{"library", "download", "file", "extra", "--output", "unused"},
+		[]string{"files", "download", "extra", "--ref", "main", "--path", "doc", "--output", "unused"},
+		[]string{"files", "download", "--path", "doc", "--output", "unused"},
+		[]string{"files", "download", "--ref", "main", "--output", "unused"},
+	)
 	for _, args := range cases {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			r, out, err := testRuntime(t, append(args, "--project", workflowProject), noRequestDoer(t), nil)
@@ -399,6 +409,13 @@ func checkSessionLifecycle(t *testing.T, action string) {
 func checkArtifactDownload(t *testing.T, family string) {
 	output := filepath.Join(t.TempDir(), "artifact")
 	h := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		want := "/library/file/download"
+		if family == "files" {
+			want = "/repo/raw?path=docs%2Ffile&ref=main"
+		}
+		if req.Method != http.MethodGet || req.Header.Get("Cookie") != "cookie=value" || req.URL.RequestURI() != "/api/projects/"+workflowProject+want {
+			t.Fatalf("unexpected %s download request", family)
+		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("synthetic artifact"))}, nil
 	})
 	args := []string{family, "download"}
@@ -609,5 +626,22 @@ func assertSafeMetadataBody(t *testing.T, family, action string, body map[string
 		if body["permissionMode"] != nil {
 			t.Fatal("unsafe field")
 		}
+	}
+}
+
+func TestOversizeDownloadRemovesPartialFileAndKeepsBytesPrivate(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "artifact")
+	h := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return jsonResponse("private", http.StatusOK), nil
+	})
+	args := []string{"library", "download", "file", "--project", workflowProject, "--output", output}
+	r, out, stderr := testRuntime(t, args, h, map[string]string{
+		"SAM_API_URL": "https://api.example.com", "SAM_SESSION_COOKIE": "cookie=value", "SAM_CLI_MAX_DOWNLOAD_BYTES": "3",
+	})
+	if Run(context.Background(), r) == 0 || !strings.Contains(stderr.String(), "download byte limit") || strings.Contains(out.String()+stderr.String(), "priv") {
+		t.Fatal("expected a byte-limit error without artifact contents")
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatal("partial artifact retained")
 	}
 }

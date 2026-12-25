@@ -201,7 +201,7 @@ export async function setupApiMocks(
   }
 
   function accountResponse(path: string) {
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return {
         token: 'terminal-token',
         expiresAt: new Date(NOW + 600000).toISOString(),
