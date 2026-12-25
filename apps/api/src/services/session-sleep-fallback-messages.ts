@@ -74,7 +74,7 @@ export function sessionSleepFallbackNotice(record: SessionSleepFallbackRecord): 
       `Saving a fresh snapshot failed after ${attemptsSummary(record)}, so SAM is releasing the workspace to stop using compute. Cleanup retries until runtime removal is confirmed.${lastErrorClause(record)}`,
       '',
       `Kept: this conversation and the complete snapshot${capturedClause(point.capturedAt)}, including ${gitLocation(record)}.`,
-      'Not kept: any change made after that snapshot was saved.',
+      'Not kept: any change made after that snapshot was saved, and what no snapshot holds: files Git ignores, and files outside the repository and the home folder.',
       '',
       'Send a message to wake it. SAM restores that snapshot, and the agent starts a new session that rebuilds its context from this conversation.',
     ].join('\n');
@@ -89,7 +89,10 @@ export function sessionSleepFallbackNotice(record: SessionSleepFallbackRecord): 
     `- the repository: ${gitLocation(record)}, with its uncommitted changes${capturedClause(point.capturedAt)}`,
     '',
     'Not kept:',
-    `- files outside the repository${point.homeSaved ? ' that the snapshot skipped' : ', including installed tools and the agent’s own session files'}`,
+    point.homeSaved
+      ? '- files in the home folder that the snapshot skipped, and the agent’s own session, which starts new'
+      : '- the home folder, including installed tools and the agent’s own session files',
+    '- files Git ignores, also inside the repository, and anything outside the repository and the home folder, such as /tmp',
     '- any change made after the recovery point was saved',
     '',
     'Send a message to wake it. SAM starts a fresh workspace at that commit, and the agent rebuilds its context from this conversation instead of resuming its old session.',
@@ -206,7 +209,7 @@ export function sessionRecoveryInitialPrompt(
     '',
     complete
       ? `Important: this session slept from its last complete snapshot${capturedClause(point.capturedAt)} because saving a fresh one failed. SAM restored that snapshot, so changes made after it are not in this workspace.`
-      : `Important: this session slept through SAM's fallback, so its workspace was not fully saved. SAM restored commit ${point.commit} ${where} with the uncommitted changes from the recovery point${capturedClause(point.capturedAt)}. ${point.homeSaved ? 'Files the snapshot skipped' : 'Files outside the repository'} and any changes made after that point are gone.`,
+      : `Important: this session slept through SAM's fallback, so its workspace was not fully saved. SAM restored commit ${point.commit} ${where} with the uncommitted changes from the recovery point${capturedClause(point.capturedAt)}. ${point.homeSaved ? 'Files the snapshot skipped' : 'Files outside the repository'}, files Git ignores, and any changes made after that point are gone.`,
     'You are starting a new agent session, so this transcript is your only record of the earlier work.',
     '',
     'Before continuing:',

@@ -103,8 +103,21 @@ export interface SessionSnapshotManifest {
   omitted?: Array<{ path: string; kind: string }>;
   /** Total omitted entries; `omitted` is bounded. */
   omittedCount?: number;
+  /**
+   * Files outside the repository that were not saved because they did not fit or could not be
+   * read: never the conversation, and it does not degrade the snapshot. Older agents omit this.
+   */
+  leftOut?: Array<{ path: string; reason: string; sizeBytes?: number; files?: number }>;
+  /** Total left-out entries; `leftOut` is bounded. */
+  leftOutCount?: number;
   artifacts: {
-    home?: { sizeBytes: number; sha256?: string };
+    /** `compression` and `uncompressedBytes` are set only for a compressed archive. */
+    home?: {
+      sizeBytes: number;
+      sha256?: string;
+      compression?: string;
+      uncompressedBytes?: number;
+    };
     wip?: { sizeBytes: number; sha256?: string };
   };
   createdAt: string;

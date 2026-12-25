@@ -39,6 +39,15 @@ export function sanitizeSessionSnapshotManifest(
           })),
         }
       : {}),
+    ...(manifest.leftOut
+      ? {
+          leftOut: manifest.leftOut.map((entry) => ({
+            ...entry,
+            path: redactUrlQueryStrings(entry.path),
+            reason: sanitizeSnapshotDiagnosticText(entry.reason),
+          })),
+        }
+      : {}),
   };
 }
 

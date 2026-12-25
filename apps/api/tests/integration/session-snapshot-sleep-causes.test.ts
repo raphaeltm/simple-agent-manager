@@ -113,13 +113,24 @@ async function postTimings(body: Record<string, unknown>) {
 }
 
 describe('VM agent contract fixture (tests/fixtures/session-snapshot-agent-contract-v1.json)', () => {
-  it('the agent manifest with omitted entries parses through the real schema unchanged', () => {
-    const parsed = parseWithSchema(
-      SessionSnapshotManifestSchema,
-      contract.completeManifestWithOmittedEntries,
-      'contract manifest'
-    );
-    expect(parsed).toEqual(contract.completeManifestWithOmittedEntries);
+  it.each(['completeManifestWithOmittedEntries', 'completeManifestWithCompressedHome'] as const)(
+    '%s parses through the real schema unchanged',
+    (name) => {
+      const parsed = parseWithSchema(
+        SessionSnapshotManifestSchema,
+        contract[name],
+        'contract manifest'
+      );
+      expect(parsed).toEqual(contract[name]);
+    }
+  );
+
+  it('refuses a HOME compression SAM never offered, which no agent could restore', () => {
+    const manifest = structuredClone(contract.completeManifestWithCompressedHome);
+    manifest.artifacts.home.compression = 'brotli';
+    expect(() =>
+      parseWithSchema(SessionSnapshotManifestSchema, manifest, 'contract manifest')
+    ).toThrow();
   });
 
   it('the agent degraded checkpoint trace is stored as a degraded checkpoint', async () => {
