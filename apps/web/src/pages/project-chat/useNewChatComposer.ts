@@ -18,6 +18,7 @@ import {
 import { useAgentCatalog } from '../../hooks/useAgentCatalog';
 import { useCredentials } from '../../hooks/useCredentials';
 import { useQueryScope } from '../../hooks/useQueryScope';
+import { useStateFromDefault } from '../../hooks/useStateFromDefault';
 import { useTrialStatus } from '../../hooks/useTrialStatus';
 import { getTranscribeApiUrl, startInstantChatSession, submitTask } from '../../lib/api';
 import { useProjectContext } from '../ProjectContext';
@@ -100,11 +101,11 @@ export function useNewChatComposer() {
   const attachments = useAttachments(projectId, setSubmitError);
 
   // Workspace profile selection — defaults to project setting or platform default
-  const [selectedWorkspaceProfile, setSelectedWorkspaceProfile] = useState<WorkspaceProfile>(
+  const [selectedWorkspaceProfile, setSelectedWorkspaceProfile] = useStateFromDefault(
     (project?.defaultWorkspaceProfile as WorkspaceProfile | null) ?? DEFAULT_WORKSPACE_PROFILE
   );
   // Devcontainer config name — empty string means auto-detect
-  const [selectedDevcontainerConfigName, setSelectedDevcontainerConfigName] = useState(
+  const [selectedDevcontainerConfigName, setSelectedDevcontainerConfigName] = useStateFromDefault(
     project?.defaultDevcontainerConfigName ?? ''
   );
 

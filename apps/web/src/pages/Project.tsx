@@ -8,12 +8,17 @@ import { useAppShell } from '../components/AppShell';
 import { useAuth } from '../components/AuthProvider';
 import { LoadingPane } from '../components/LoadingPane';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { ApiClientError } from '../lib/api/client';
 import {
   mcpConnectionsQueryOptions,
   projectDetailQueryOptions,
+  projectFromSavedCopy,
   projectQueryKeys,
   projectRuntimeConfigQueryOptions,
+  savedProjectCopy,
+  savedProjectCopyQueryOptions,
 } from '../lib/query-options';
+import { savedChatFirstAllowed } from '../lib/saved-identity';
 import { isFullBleedRoute, isProjectChatRoute } from '../lib/shell-routes';
 import { ChatLoadingLayout } from './project-chat/ChatLoadingLayout';
 import { ProjectContext } from './ProjectContext';
@@ -30,7 +35,34 @@ export function Project() {
     ...projectDetailQueryOptions(queryScope, projectId ?? ''),
     enabled: Boolean(projectId && queryScope),
   });
-  const project = (projectQuery.data ?? null) as ProjectDetailResponse | null;
+  const loadedProject = (projectQuery.data ?? null) as ProjectDetailResponse | null;
+
+  // In the installed app a chat opens from a short copy of its project until the details load.
+  // Only the chat: settings and other pages would show or edit what the copy leaves out. A
+  // project the server refuses is not shown from the copy either. A browser tab never has a
+  // copy: it writes none, and does not load the installed app's (`useQueryCachePersistence`).
+  const { data: savedCopy } = useQuery(savedProjectCopyQueryOptions(queryScope, projectId ?? ''));
+  const isRefused =
+    projectQuery.error instanceof ApiClientError &&
+    [401, 403, 404].includes(projectQuery.error.status);
+  const savedProject = useMemo(
+    () => (savedCopy ? projectFromSavedCopy(savedCopy) : null),
+    [savedCopy]
+  );
+  const project =
+    loadedProject ?? (isProjectChatRoute(location.pathname) && !isRefused ? savedProject : null);
+  useEffect(() => {
+    if (!loadedProject || !queryScope || !savedChatFirstAllowed()) return;
+    queryClient.setQueryData(
+      projectQueryKeys.savedCopy(queryScope, loadedProject.id),
+      savedProjectCopy(loadedProject)
+    );
+  }, [loadedProject, queryClient, queryScope]);
+  useEffect(() => {
+    if (!isRefused || !projectId) return;
+    // Without it the next open waits for the server instead of showing the chat first.
+    queryClient.removeQueries({ queryKey: projectQueryKeys.savedCopy(queryScope, projectId) });
+  }, [isRefused, projectId, queryClient, queryScope]);
   const refetchProject = projectQuery.refetch;
   const projectLoading = Boolean(projectId) && projectQuery.isPending && project === null;
   const error =

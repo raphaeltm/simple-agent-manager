@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatConnectionState } from '../../hooks/useChatWebSocket';
 import type { ChatSessionResponse } from '../../lib/api';
 import { resumeChatSessionAgent, sendFollowUpPrompt } from '../../lib/api';
+import { useRequestsHeld } from '../../lib/request-gate';
 import {
   DEFAULT_DELIVERY_ERROR_MESSAGE,
   getResumeFailureMessage,
@@ -267,9 +268,11 @@ export function useConnectionRecovery(
     beginResumeRef.current = beginResume;
   }, [beginResume]);
 
-  // Auto-resume for idle sessions (one attempt only)
+  // Auto-resume for idle sessions (one attempt only, so not spent while it could not be sent)
+  const requestsHeld = useRequestsHeld();
   useEffect(() => {
     if (
+      requestsHeld ||
       sessionState !== 'idle' ||
       !canDriveSession ||
       isResuming ||
@@ -287,7 +290,15 @@ export function useConnectionRecovery(
 
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- beginResume is intentionally read via beginResumeRef (see comment above), not listed here
-  }, [sessionState, canDriveSession, isResuming, isProvisioning, workspaceId, agentSessionId]);
+  }, [
+    requestsHeld,
+    sessionState,
+    canDriveSession,
+    isResuming,
+    isProvisioning,
+    workspaceId,
+    agentSessionId,
+  ]);
 
   // Debounced connection banner
   useEffect(() => {

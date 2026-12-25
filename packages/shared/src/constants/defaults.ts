@@ -311,7 +311,7 @@ export const DEFAULT_REPORT_ISSUE_CONTENT_MAX_LENGTH = 65_536;
 // IndexedDB so a full page reload paints from cache instead of refetching the
 // world. See apps/web/src/lib/query-persistence.ts.
 
-/** How long a persisted query cache entry may be restored after it was written.
+/** How long the persisted query cache may be restored after it was last saved.
  * `persistQueryClientRestore` discards (and deletes) anything older. Matches
  * TanStack's own documented default. Override via VITE_QUERY_PERSIST_MAX_AGE_MS. */
 export const DEFAULT_QUERY_PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -340,15 +340,15 @@ export const DEFAULT_QUERY_PERSIST_RESTORE_TIMEOUT_MS = 250;
 export const DEFAULT_CHAT_TRANSCRIPT_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /** Most chat transcripts the browser keeps at once. Opening a chat evicts the
- * least recently updated ones beyond this, which bounds memory, the persisted
- * record, and the cost of serializing that record on every write.
+ * least recently updated ones beyond this, which bounds memory and the records
+ * persisted for them.
  * Override via VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS. */
 export const DEFAULT_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS = 20;
 
 /** Newest rows of one chat transcript written to the persisted query cache. Paging
  * back can grow a transcript in memory without limit; on disk each keeps only the
- * page a cold open would load, so a persisted write stays bounded by this times
- * the transcript count. Override via VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS. */
+ * page a cold open would load, so writing a transcript stays bounded by this
+ * however far back it was read. Override via VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS. */
 export const DEFAULT_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS = DEFAULT_CHAT_SESSION_MESSAGE_LIMIT;
 
 // =============================================================================

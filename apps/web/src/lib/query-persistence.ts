@@ -1,12 +1,16 @@
 import type { PersistedClient, Persister } from '@tanstack/query-persist-client-core';
-import { del, delMany, get, keys, set, type UseStore } from 'idb-keyval';
+import { createStore, promisifyRequest, type UseStore } from 'idb-keyval';
 
 import {
   buildQueryPersistStorageKey,
+  type DehydratedQuery,
   persistedQueryForDisk,
+  QUERY_PERSIST_AGE_REFRESH_MS,
   QUERY_PERSIST_KEY_PREFIX,
   QUERY_PERSIST_RESTORE_TIMEOUT_MS,
+  QUERY_PERSIST_SCHEMA_VERSION,
   QUERY_PERSIST_THROTTLE_MS,
+  restorableQueries,
 } from './query-persist-config';
 
 /**
@@ -18,9 +22,22 @@ import {
  *
  * Re-exports the pure policy surface so existing importers (and tests) can keep
  * treating `query-persistence` as the single entry point.
+ *
+ * ## Records
+ *
+ * A user's cache is one small header record (`storageKey`: when it was last saved)
+ * plus one record per query (`storageKey|queryHash`). A write therefore costs what
+ * changed, not the whole cache: while a reply streams, only that chat is written.
+ * Each write is a single transaction, so a tab closed halfway leaves the previous
+ * state, and a query record is complete on its own, so records written by two tabs
+ * can be mixed freely.
+ *
+ * Keys are strings starting with {@link QUERY_PERSIST_KEY_PREFIX} on purpose: tabs
+ * still running an older build clear every key with that prefix on sign-out.
  */
 export {
   buildQueryPersistStorageKey,
+  isSavedProjectCopy,
   PERSISTED_QUERY_OPERATIONS,
   QUERY_PERSIST_MAX_AGE_MS,
   QUERY_PERSIST_RESTORE_TIMEOUT_MS,
@@ -52,58 +69,144 @@ export interface CancellablePersister extends Persister {
   cancelPendingWrites(): void;
 }
 
+/** idb-keyval's default database and store, needed directly for one-transaction writes. */
+const defaultStore = createStore('keyval-store', 'keyval');
+
+/** Never part of a namespace: `buildLibraryCacheNamespace` URI-encodes the user id. */
+const RECORD_SEPARATOR = '|';
+
+function isKeyOf(storageKey: string, key: string): boolean {
+  return key === storageKey || key.startsWith(`${storageKey}${RECORD_SEPARATOR}`);
+}
+
+/** Delete our records whose key matches, in one transaction. */
+function deleteRecords(store: UseStore, matches: (key: string) => boolean): Promise<void> {
+  return store('readwrite', (records) => {
+    const prefix = `${QUERY_PERSIST_KEY_PREFIX}:`;
+    const found = records.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`));
+    found.onsuccess = () => {
+      for (const key of found.result) {
+        if (typeof key === 'string' && matches(key)) records.delete(key);
+      }
+    };
+    return promisifyRequest(records.transaction);
+  });
+}
+
+/** The parts of a query's state that decide whether its record is still current. */
+type WrittenState = Partial<
+  Pick<DehydratedQuery['state'], 'data' | 'dataUpdatedAt' | 'isInvalidated'>
+>;
+
+function isCurrent(written: WrittenState | undefined, state: DehydratedQuery['state']): boolean {
+  // Query data is replaced, never edited in place, so the same reference is the
+  // same content. The time is compared as well: a refetch that returned identical
+  // data keeps the reference but makes it fresh again.
+  return (
+    written !== undefined &&
+    written.data === state.data &&
+    written.dataUpdatedAt === state.dataUpdatedAt &&
+    written.isInvalidated === state.isInvalidated
+  );
+}
+
 export function createIdbQueryPersister(
   storageKey: string,
-  options: { throttleMs?: number; store?: UseStore } = {}
+  options: {
+    throttleMs?: number;
+    store?: UseStore;
+    /** Records to leave as they are: not restored, and so never rewritten or deleted. */
+    ignores?: (query: DehydratedQuery) => boolean;
+  } = {}
 ): CancellablePersister {
   const throttleMs = options.throttleMs ?? QUERY_PERSIST_THROTTLE_MS;
-  const store = options.store;
+  const store = options.store ?? defaultStore;
+  const recordKey = (queryHash: string) => `${storageKey}${RECORD_SEPARATOR}${queryHash}`;
 
   let disabled = false;
   let pendingClient: PersistedClient | null = null;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let lastWriteAt = 0;
-  let lastWrittenPayload: string | null = null;
+  /** This tab has read or written the header, so a missing one means it was cleared. */
+  let headerSeen = false;
+  /** Query records this tab has read or written, by key. */
+  const written = new Map<string, WrittenState>();
+
+  const disable = (): void => {
+    disabled = true;
+    written.clear();
+  };
+
+  const cancelPendingWrites = (): void => {
+    pendingClient = null;
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  };
 
   const flush = async (): Promise<void> => {
     flushTimer = null;
-    const pending = pendingClient;
+    const client = pendingClient;
     pendingClient = null;
-    if (!pending || disabled) return;
-    const client: PersistedClient = {
-      ...pending,
-      clientState: {
-        ...pending.clientState,
-        queries: pending.clientState.queries.map((query) => persistedQueryForDisk(query)),
-      },
-    };
+    if (!client || disabled) return;
 
-    // Skip a write that would not change anything on disk.
-    //
-    // `persistQueryClientSubscribe` subscribes to the WHOLE query cache and
-    // re-dehydrates on every event anywhere in the app — a screen polling two
-    // unrelated queries every 10s therefore enqueues a write every throttle
-    // window even though nothing in the persisted allowlist changed. Comparing
-    // the serialized payload skips the expensive part (structured clone + IDB
-    // transaction) for those no-op churn events.
-    let payload: string;
-    try {
-      payload = JSON.stringify(client);
-    } catch {
-      // Non-serializable snapshot: let idb-keyval's structured clone decide.
-      payload = '';
+    const live = new Set<string>();
+    const changed: Array<[string, DehydratedQuery]> = [];
+    for (const query of client.clientState.queries) {
+      const key = recordKey(query.queryHash);
+      live.add(key);
+      if (!isCurrent(written.get(key), query.state)) changed.push([key, query]);
     }
-    if (payload !== '' && payload === lastWrittenPayload) return;
+    const removed = [...written.keys()].filter((key) => !live.has(key));
+
+    // `persistQueryClientSubscribe` calls us for every event of the WHOLE query
+    // cache, so most calls have nothing to write. Only the saved-at time still has
+    // to move forward now and then.
+    if (
+      changed.length === 0 &&
+      removed.length === 0 &&
+      Date.now() - lastWriteAt < QUERY_PERSIST_AGE_REFRESH_MS
+    ) {
+      return;
+    }
 
     lastWriteAt = Date.now();
+    // Recorded before the write lands: a failed write disables this persister, so
+    // the map is never used after it stops matching the disk.
+    for (const [key, { state }] of changed) written.set(key, state);
+    for (const key of removed) written.delete(key);
+    const expectHeader = headerSeen;
+    headerSeen = true;
+
     try {
-      await set(storageKey, client, store);
-      lastWrittenPayload = payload === '' ? null : payload;
+      await store('readwrite', (records) => {
+        const header = records.getKey(storageKey);
+        header.onsuccess = () => {
+          if (expectHeader && header.result === undefined) {
+            // Sign-out or an account change cleared this user's records, here or in
+            // another tab. Writing now would put their data back on disk.
+            disable();
+            return;
+          }
+          try {
+            for (const [key, query] of changed) records.put(persistedQueryForDisk(query), key);
+            for (const key of removed) records.delete(key);
+            records.put(
+              { ...client, clientState: { ...client.clientState, queries: [] } },
+              storageKey
+            );
+          } catch {
+            // Data that cannot be stored: keep the previous state as a whole.
+            records.transaction.abort();
+          }
+        };
+        return promisifyRequest(records.transaction);
+      });
     } catch {
       // Quota exceeded, private mode, or a closed connection. Stop writing —
       // retrying on every cache event would only burn cycles.
-      disabled = true;
-      lastWrittenPayload = null;
+      disable();
     }
   };
 
@@ -126,51 +229,94 @@ export function createIdbQueryPersister(
     async restoreClient(): Promise<PersistedClient | undefined> {
       if (disabled) return undefined;
       try {
-        return await get<PersistedClient>(storageKey, store);
+        const [header, keys, records] = await store('readonly', (stored) => {
+          const range = IDBKeyRange.bound(recordKey(''), recordKey('\uffff'));
+          return Promise.all([
+            promisifyRequest<PersistedClient | undefined>(stored.get(storageKey)),
+            promisifyRequest(stored.getAllKeys(range)),
+            promisifyRequest<Array<DehydratedQuery | undefined>>(stored.getAll(range)),
+          ]);
+        });
+        // Records of any other schema version are unreadable to this build. Not
+        // awaited: rendering waits for the restore.
+        void deleteRecords(
+          store,
+          (key) => !key.startsWith(`${QUERY_PERSIST_KEY_PREFIX}:${QUERY_PERSIST_SCHEMA_VERSION}:`)
+        ).catch(() => undefined);
+
+        // Everything else found is tracked, restored or not, so the next write deletes
+        // the records that did not make it into the cache.
+        const found: DehydratedQuery[] = [];
+        records.forEach((query, index) => {
+          const key = String(keys[index]);
+          if (Array.isArray(query?.queryKey) && options.ignores?.(query)) return;
+          written.set(key, query?.state ?? {});
+          if (query?.state && Array.isArray(query.queryKey) && recordKey(query.queryHash) === key) {
+            found.push(query);
+          }
+        });
+        if (!header) return undefined;
+        headerSeen = true;
+        return {
+          ...header,
+          clientState: {
+            mutations: [],
+            queries: restorableQueries(found, header.timestamp),
+          },
+        };
       } catch {
-        disabled = true;
+        disable();
         return undefined;
       }
     },
 
     async removeClient(): Promise<void> {
-      pendingClient = null;
-      if (flushTimer !== null) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
+      cancelPendingWrites();
+      written.clear();
+      headerSeen = false;
       try {
-        await del(storageKey, store);
+        await deleteRecords(store, (key) => isKeyOf(storageKey, key));
       } catch {
         // Nothing recoverable — the record either never existed or IDB is gone.
       }
     },
 
-    cancelPendingWrites(): void {
-      pendingClient = null;
-      if (flushTimer !== null) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
-    },
+    cancelPendingWrites,
   };
 }
 
 /**
- * Delete the persisted record for a namespace without constructing a persister.
+ * The app's store, except that writes wait for `allowed`.
  *
- * Used by sign-out and by identity transitions, where the goal is only to make
- * the previous user's record unreadable.
+ * For a cache read before the server has confirmed whose it is: even the clean-up a restore does
+ * on its own (outdated records, an expired cache) must not touch the disk until then.
+ */
+export function storeWritingAfter(allowed: Promise<void>): UseStore {
+  return async (mode, callback) => {
+    if (mode === 'readwrite') await allowed;
+    return defaultStore(mode, callback);
+  };
+}
+
+/**
+ * Delete a namespace's persisted records, of every schema version, without
+ * constructing a persister.
+ *
+ * Used by identity transitions, where the goal is only to make the previous user's
+ * records unreadable. A tab still open for that user stops writing once it finds
+ * its header gone.
  */
 export async function removePersistedQueryCache(
   namespace: string | null | undefined
 ): Promise<void> {
-  const storageKey = buildQueryPersistStorageKey(namespace);
-  if (!storageKey) return;
+  if (!buildQueryPersistStorageKey(namespace)) return;
   try {
-    await del(storageKey);
+    await deleteRecords(defaultStore, (key) => {
+      const version = key.split(':')[1];
+      return isKeyOf(`${QUERY_PERSIST_KEY_PREFIX}:${version}:${namespace}`, key);
+    });
   } catch {
-    // Best effort: the record is already unreachable to the next user because the
+    // Best effort: the records are already unreachable to the next user because the
     // storage key is namespaced and the allowlist re-checks the active scope.
   }
 }
@@ -190,19 +336,13 @@ export async function removePersistedQueryCache(
  */
 export async function removeAllPersistedQueryCaches(
   timeoutMs: number = QUERY_PERSIST_RESTORE_TIMEOUT_MS,
-  store?: UseStore
+  store: UseStore = defaultStore
 ): Promise<void> {
-  const sweep = async (): Promise<void> => {
-    const allKeys = await keys(store);
-    const ours = allKeys.filter(
-      (key): key is string =>
-        typeof key === 'string' && key.startsWith(`${QUERY_PERSIST_KEY_PREFIX}:`)
-    );
-    if (ours.length > 0) await delMany(ours, store);
-  };
-
   try {
-    await Promise.race([sweep(), new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))]);
+    await Promise.race([
+      deleteRecords(store, () => true),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
   } catch {
     // IndexedDB unavailable or rejected — see the doc comment; failing open is safe.
   }

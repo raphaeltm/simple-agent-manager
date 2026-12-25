@@ -5,6 +5,7 @@ import { isExpiredTask } from '@simple-agent-manager/shared';
 import { Button, Pane } from '@simple-agent-manager/ui';
 import { type ReactNode, type RefObject, useEffect, useMemo, useState } from 'react';
 
+import { useRequestsHeld } from '../../lib/request-gate';
 import { IMMERSIVE_CHROME } from '../shell/chat-immersive-transition';
 import { ArchivedForkComposer } from './ArchivedForkComposer';
 import { CompletionDock } from './CompletionDock';
@@ -68,6 +69,7 @@ export function SessionFooter({
   accessNoticeRef,
 }: Readonly<SessionFooterProps>) {
   const [showPlanModal, setShowPlanModal] = useState(false);
+  const requestsHeld = useRequestsHeld();
 
   // Close plan modal when agent transitions to idle
   useEffect(() => {
@@ -221,15 +223,17 @@ export function SessionFooter({
             // A wake already in flight must not be advertised as "send a message
             // to wake" — that contradicts the banner directly above and is what
             // invites the duplicate wake this feature exists to prevent.
-            lc.isWaking
-              ? 'Waking the agent — your message will be delivered...'
-              : agentWorking
-                ? deliveryIntentPlaceholder(workingIntent, hasAttachments)
-                : lc.sessionState === 'idle'
-                  ? 'Send a message to resume the agent...'
-                  : lc.sessionState === 'sleeping'
-                    ? 'Send a message to wake the agent...'
-                    : 'Send a message...'
+            requestsHeld
+              ? 'Verifying your session...'
+              : lc.isWaking
+                ? 'Waking the agent — your message will be delivered...'
+                : agentWorking
+                  ? deliveryIntentPlaceholder(workingIntent, hasAttachments)
+                  : lc.sessionState === 'idle'
+                    ? 'Send a message to resume the agent...'
+                    : lc.sessionState === 'sleeping'
+                      ? 'Send a message to wake the agent...'
+                      : 'Send a message...'
           }
           transcribeApiUrl={lc.transcribeApiUrl}
           agentProfiles={agentProfiles}

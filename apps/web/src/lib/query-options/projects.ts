@@ -1,4 +1,5 @@
-import { queryOptions } from '@tanstack/react-query';
+import type { ProjectDetailResponse } from '@simple-agent-manager/shared';
+import { queryOptions, skipToken } from '@tanstack/react-query';
 
 import {
   getArtifactsEnabled,
@@ -39,6 +40,8 @@ export const projectQueryKeys = {
   details: (queryScope: string) => [...projectQueryKeys.all(queryScope), 'detail'] as const,
   detail: (queryScope: string, projectId: string) =>
     [...projectQueryKeys.details(queryScope), projectId] as const,
+  savedCopy: (queryScope: string, projectId: string) =>
+    [...projectQueryKeys.all(queryScope), 'saved-copy', projectId] as const,
   artifactsEnabled: (queryScope: string) =>
     [...projectQueryKeys.all(queryScope), 'artifacts-enabled'] as const,
   instantRuntimeEnabled: (queryScope: string) =>
@@ -64,6 +67,66 @@ export function projectDetailQueryOptions(queryScope: string, projectId: string)
   return queryOptions({
     queryKey: projectQueryKeys.detail(queryScope, projectId),
     queryFn: ({ signal }) => getProject(projectId, signal),
+  });
+}
+
+/** What a chat needs of its project: its name, its repository and its new-chat defaults. */
+export type SavedProjectCopy = Pick<
+  ProjectDetailResponse,
+  | 'id'
+  | 'name'
+  | 'repository'
+  | 'repoProvider'
+  | 'defaultBranch'
+  | 'defaultWorkspaceProfile'
+  | 'defaultDevcontainerConfigName'
+  | 'multiplayerActive'
+>;
+
+/**
+ * The part of a project's details that may be written to this device. An allow-list, field by
+ * field: the response also carries the topics of recent chats, agent-written activity text and
+ * the installation id (see `query-persist-config.ts`), and may gain more.
+ */
+export function savedProjectCopy(project: ProjectDetailResponse): SavedProjectCopy {
+  return {
+    id: project.id,
+    name: project.name,
+    repository: project.repository,
+    repoProvider: project.repoProvider,
+    defaultBranch: project.defaultBranch,
+    defaultWorkspaceProfile: project.defaultWorkspaceProfile,
+    defaultDevcontainerConfigName: project.defaultDevcontainerConfigName,
+    multiplayerActive: project.multiplayerActive,
+  };
+}
+
+/** A saved copy in the shape the project context carries; everything it does not know is empty. */
+export function projectFromSavedCopy(copy: SavedProjectCopy): ProjectDetailResponse {
+  return {
+    ...copy,
+    userId: '',
+    description: null,
+    installationId: null,
+    createdAt: '',
+    updatedAt: '',
+    summary: {
+      repoProvider: copy.repoProvider,
+      activeWorkspaceCount: 0,
+      activeSessionCount: 0,
+      lastActivityAt: null,
+      taskCountsByStatus: {},
+      linkedWorkspaces: 0,
+    },
+  };
+}
+
+/** Reads the saved copy only. It is written from the loaded project, never fetched. */
+export function savedProjectCopyQueryOptions(queryScope: string, projectId: string) {
+  return queryOptions<SavedProjectCopy>({
+    queryKey: projectQueryKeys.savedCopy(queryScope, projectId),
+    queryFn: skipToken,
+    gcTime: PERSISTED_QUERY_GC_TIME_MS,
   });
 }
 

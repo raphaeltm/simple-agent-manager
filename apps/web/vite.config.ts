@@ -1,27 +1,70 @@
-import { defineConfig, type Plugin, transformWithEsbuild } from 'vite';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+
+import tailwindcss from '@tailwindcss/vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig, type Plugin, transformWithEsbuild } from 'vite';
+
+/** How long a page open waits for the server before the service worker shows the saved copy. */
+const DEFAULT_SW_NAVIGATION_TIMEOUT_MS = 400;
 
 /**
  * Vite plugin that compiles src/sw.ts → dist/sw.js during build.
  * Uses Vite's built-in esbuild transform — no extra dependencies needed.
+ *
+ * It also writes the list of every file in this release, each with the files it cannot run
+ * without, and names that list in index.html. The worker uses it to get a new release's files on
+ * the device before switching to it, and to delete the files of releases nothing uses any more.
  *
  * Only runs during `vite build` (apply: 'build'). In dev mode, the service
  * worker is not served — pwa.ts registration will silently fail, which is
  * intentional since SW caching interferes with HMR during development.
  */
 function buildServiceWorker(): Plugin {
+  let navigationTimeoutMs = DEFAULT_SW_NAVIGATION_TIMEOUT_MS;
   return {
     name: 'build-service-worker',
     apply: 'build',
-    async writeBundle(options) {
+    configResolved(config) {
+      const configured = Number.parseInt(config.env.VITE_SW_NAVIGATION_TIMEOUT_MS ?? '', 10);
+      if (configured >= 0) navigationTimeoutMs = configured;
+    },
+    async writeBundle(options, bundle) {
       const outDir = options.dir ?? path.resolve(__dirname, 'dist');
+
+      const htmlPath = path.resolve(outDir, 'index.html');
+      const html = readFileSync(htmlPath, 'utf-8');
+      const files = Object.values(bundle)
+        .filter(({ fileName }) => fileName.startsWith('assets/') && !fileName.endsWith('.map'))
+        .map((file): [string, string[]] => {
+          const needs =
+            file.type === 'chunk'
+              ? [...file.imports, ...(file.viteMetadata?.importedCss ?? [])]
+              : [];
+          // Files index.html names itself are always fetched, so they are not repeated here.
+          return [
+            `/${file.fileName}`,
+            needs.map((need) => `/${need}`).filter((need) => !html.includes(need)),
+          ];
+        })
+        .sort(([a], [b]) => a.localeCompare(b, 'en'));
+      const list = JSON.stringify(Object.fromEntries(files));
+      const listFile = `assets/release-files-${createHash('sha256').update(list).digest('hex').slice(0, 8)}.json`;
+      writeFileSync(path.resolve(outDir, listFile), list);
+      writeFileSync(
+        htmlPath,
+        html.replace(
+          '</head>',
+          `  <meta name="sam-release-files" content="/${listFile}">\n  </head>`
+        )
+      );
+
       const source = readFileSync(path.resolve(__dirname, 'src/sw.ts'), 'utf-8');
       const result = await transformWithEsbuild(source, 'sw.ts', {
         minify: true,
         target: 'es2020',
+        define: { __SW_NAVIGATION_TIMEOUT_MS__: String(navigationTimeoutMs) },
       });
       writeFileSync(path.resolve(outDir, 'sw.js'), result.code);
     },

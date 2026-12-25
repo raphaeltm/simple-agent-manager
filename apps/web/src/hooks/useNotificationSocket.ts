@@ -10,6 +10,7 @@ import {
   inboxQueryKeys,
   notificationQueryKeys,
 } from '../lib/query-options';
+import { useRequestsHeld } from '../lib/request-gate';
 import {
   BASE_RECONNECT_DELAY,
   MAX_RECONNECT_DELAY,
@@ -85,6 +86,7 @@ function touchesProjects(key: QueryKey, change: Exclude<InboxChange, null>): boo
 export function useNotificationSocket(): void {
   const queryScope = useQueryScope();
   const queryClient = useQueryClient();
+  const held = useRequestsHeld();
   // `inbox` is the projects whose inbox changed: `'all'` when unknown (a missed frame, a change
   // without a project), null when nothing did.
   const pending = useRef<{ notifications: boolean; inbox: InboxChange }>({
@@ -94,7 +96,7 @@ export function useNotificationSocket(): void {
   const flushTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
-    if (!queryScope) return undefined;
+    if (!queryScope || held) return undefined;
     let mounted = true;
     let ws: WebSocket | null = null;
     let retries = 0;
@@ -327,5 +329,5 @@ export function useNotificationSocket(): void {
         flushTimer.current = undefined;
       }
     };
-  }, [queryClient, queryScope]);
+  }, [held, queryClient, queryScope]);
 }

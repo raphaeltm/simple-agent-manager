@@ -1,5 +1,6 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useRequestsHeld } from '../../../lib/request-gate';
 import type { MessageCommentDraft, UiMessageCommentThread } from './comment-utils';
 import type { MessageCommentRowState } from './CommentableConversationItem';
 import { SelectionActionBar, SelectionPopover } from './CommentPrimitives';
@@ -55,8 +56,10 @@ export function useProjectMessageCommentUi({
     focusCommentThreadId ?? null
   );
 
+  // The selection bar is drawn outside the page, so the saved-chat frame cannot disable it.
+  const requestsHeld = useRequestsHeld();
   const { selection, clear: clearSelection } = useCommentSelection(
-    canComment && hasMessages,
+    canComment && hasMessages && !requestsHeld,
     chatLogRef
   );
   const coarsePointer = useCoarsePointer();

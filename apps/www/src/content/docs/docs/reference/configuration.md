@@ -2034,12 +2034,17 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 | `VITE_ACP_PERMISSION_POLL_MS`                | `2000`             | Pending ACP permission snapshot refresh cadence                                                                                                      |
 | `VITE_ACP_PERMISSION_RECOVERY_POLL_MS`       | `30000`            | Empty-snapshot recovery cadence after a missed realtime attention event                                                                              |
 | `VITE_ACP_PERMISSION_QUERY_RETRY_COUNT`      | `3`                | Transient ACP permission snapshot retries; `0` disables retries                                                                                      |
+| `VITE_SW_NAVIGATION_TIMEOUT_MS`              | `400`              | Longest a page open waits for the server before the copy saved on the device is shown; `0` shows it at once. Read at build time                      |
 | `VITE_CHUNK_LOAD_RETRY_DELAY_MS`             | `350`              | Wait before retrying a failed lazy route-chunk import                                                                                                |
 | `VITE_CHUNK_RELOAD_COOLDOWN_MS`              | `15000`            | Minimum gap between chunk-recovery reloads; guards against a reload loop                                                                             |
 | `VITE_ROUTE_FALLBACK_REVEAL_DELAY_MS`        | `180`              | Delay before the route loading spinner fades in, avoiding a flash                                                                                    |
-| `VITE_QUERY_PERSIST_MAX_AGE_MS`              | `86400000` (24 h)  | How long a persisted query-cache record may be restored after writing                                                                                |
+| `VITE_QUERY_PERSIST_MAX_AGE_MS`              | `86400000` (24 h)  | How long the persisted query cache may be restored after its last save                                                                               |
 | `VITE_QUERY_PERSIST_THROTTLE_MS`             | `1000`             | Minimum gap between IndexedDB writes of the query cache                                                                                              |
 | `VITE_QUERY_PERSIST_RESTORE_TIMEOUT_MS`      | `250`              | Budget for the initial cache restore before failing open to no cache                                                                                 |
+| `VITE_CHAT_PAINT_BEFORE_AUTH`                | `standalone`       | Where a saved chat may be shown before the sign-in check: `standalone` (installed app), `always` or `never`                                          |
+| `VITE_IDENTITY_HINT_MAX_AGE_MS`              | `86400000` (24 h)  | How long after the last confirmed sign-in check a saved chat may be shown first                                                                      |
+| `VITE_SESSION_CONFIRM_NOTICE_MS`             | `8000`             | How long the sign-in check may take before a saved chat says SAM can't be reached                                                                    |
+| `VITE_SESSION_CONFIRM_RETRY_MS`              | `5000`             | Pause between sign-in checks after one failed, while a saved chat is shown                                                                           |
 | `VITE_CHAT_TRANSCRIPT_CACHE_TTL_MS`          | `86400000` (24 h)  | How long a chat transcript stays cached after it was last used                                                                                       |
 | `VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS`    | `20`               | Most chat transcripts cached at once; older ones are evicted                                                                                         |
 | `VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS`      | `500`              | Newest rows of each chat transcript written to IndexedDB                                                                                             |
@@ -2085,18 +2090,34 @@ project summaries, stripped library indexes, and project-chat session messages. 
 admin diagnostics, node and workspace runtime details, file contents, signed URLs, and mutation state
 are never written to disk.
 
-Records are namespaced by authenticated user and by a schema version, and are deleted on sign-out
-and on account switch, so one account can never be shown another account's cached data. If
-IndexedDB is unavailable — private browsing, a storage quota failure, or a disabled store — the app
-degrades silently to its normal in-memory cache.
+Each cached query has its own record, and a record is written only when its query changed, so a
+streaming reply rewrites that one chat rather than the whole cache. Records left by an older app
+version are deleted the next time the app loads, and the cache fills again as you use the app.
+
+Records are namespaced by authenticated user and by a schema version, so one account can never be
+shown another account's cached data. They are deleted on sign-out and on account switch, and a tab
+that is still open at that point stops writing them. If IndexedDB is unavailable — private browsing,
+a storage quota failure, or a disabled store — the app degrades silently to its normal in-memory
+cache.
 
 Project chat transcripts are kept for `VITE_CHAT_TRANSCRIPT_CACHE_TTL_MS` after they were last
 loaded or updated, capped at the `VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS` most recently used. A
 chat opened inside that window renders from the cache at once and refreshes in the background; a
 chat that is not cached loads its newest page first, and older history loads as you scroll up. On
 disk each transcript keeps only its newest `VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS` rows, however far
-back it was read, so a chat restored after a reload pages older history back in the same way. The
-cache is only read after the sign-in check completes.
+back it was read, so a chat restored after a reload pages older history back in the same way.
+
+In a browser tab the cache is only read after the sign-in check completes. The installed app reads it
+first when it opens on a project chat: it keeps the id and name of the last user the server confirmed
+(in `localStorage`, for `VITE_IDENTITY_HINT_MAX_AGE_MS`) and shows that user's saved chat while the
+check runs. Until the server confirms the same user, the app sends nothing but the check, writes
+nothing to the cache and keeps every control disabled. If the server names nobody or somebody else,
+the saved copy is deleted. For this the installed app also saves a short copy of the project: its id,
+name, repository, provider, default branch, default workspace profile, default dev container and
+whether other people use it.
+
+`VITE_CHAT_PAINT_BEFORE_AUTH` chooses where this applies: `standalone` (the installed app only),
+`always` (browser tabs too) or `never`. Like every `VITE_` setting it is read at build time.
 
 ## Analytics
 

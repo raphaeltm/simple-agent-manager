@@ -2,12 +2,9 @@ import { createAuthClient } from 'better-auth/react';
 
 import { request } from './api/client';
 import { unsubscribeWebPush } from './api/notifications';
-import {
-  broadcastAuthRevocation,
-  cleanupAuthSecrets,
-  resetAuthRevoked,
-} from './auth-cleanup';
+import { broadcastAuthRevocation, cleanupAuthSecrets, resetAuthRevoked } from './auth-cleanup';
 import { clearLegacyLibraryCache, clearLibraryCache } from './library-cache';
+import { forgetIdentity, leaveSavedIdentityToSignOut } from './saved-identity';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 
@@ -18,6 +15,9 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8787';
 export const authClient: ReturnType<typeof createAuthClient> = createAuthClient({
   baseURL: API_URL,
   basePath: '/api/auth',
+  // Read `fetch` at each call: BetterAuth would keep the one it finds when it is created, and its
+  // calls would then pass the request barrier unseen (`lib/request-gate.ts`).
+  fetchOptions: { customFetchImpl: (input, init) => fetch(input, init) },
 });
 
 /**
@@ -134,6 +134,7 @@ export async function signInWithEmailCode(email: string, code: string): Promise<
  * Clears session and redirects to home.
  */
 export async function signOut() {
+  leaveSavedIdentityToSignOut();
   cleanupAuthSecrets();
   broadcastAuthRevocation();
   try {
@@ -160,6 +161,8 @@ export async function signOut() {
     const result = await authClient.signOut({
       fetchOptions: {
         onSuccess: () => {
+          // Another tab may have confirmed the user again while this one was signing out.
+          forgetIdentity();
           window.location.href = '/';
         },
       },
