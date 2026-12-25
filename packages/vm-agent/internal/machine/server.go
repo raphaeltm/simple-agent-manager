@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
 const maxCreateBody = 4 << 20
@@ -272,10 +274,19 @@ func (s *server) systemInfo(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	facts := collectFacts()
-	reply(w, http.StatusOK, map[string]any{
-		"cpu":    map[string]any{"loadAvg1": metrics.CPULoadAvg1, "numCpu": facts.VCPU},
-		"memory": map[string]any{"totalBytes": uint64(facts.MemoryMB) << 20, "usedPercent": metrics.MemoryPercent},
-		"disk":   map[string]any{"totalBytes": uint64(facts.DiskGB) << 30, "usedPercent": metrics.DiskPercent, "mountPath": "/"},
+	memory, disk := uint64(facts.MemoryMB)<<20, uint64(facts.DiskGB)<<30
+	memoryUsed := uint64(float64(memory) * metrics.MemoryPercent / 100)
+	diskUsed := uint64(float64(disk) * metrics.DiskPercent / 100)
+	// The whole struct, because the app's machine page reads every section of it.
+	reply(w, http.StatusOK, sysinfo.SystemInfo{
+		CPU: sysinfo.CPUInfo{LoadAvg1: metrics.CPULoadAvg1, LoadAvg5: metrics.CPULoadAvg1,
+			LoadAvg15: metrics.CPULoadAvg1, NumCPU: facts.VCPU},
+		Memory: sysinfo.MemoryInfo{TotalBytes: memory, UsedBytes: memoryUsed,
+			AvailableBytes: memory - memoryUsed, UsedPercent: metrics.MemoryPercent},
+		Disk: sysinfo.DiskInfo{TotalBytes: disk, UsedBytes: diskUsed,
+			AvailableBytes: disk - diskUsed, UsedPercent: metrics.DiskPercent, MountPath: "/"},
+		Docker: sysinfo.DockerInfo{ContainerList: []sysinfo.ContainerInfo{}},
+		Agent:  sysinfo.AgentInfo{Version: sysinfo.Version, BuildDate: sysinfo.BuildDate, GoRuntime: runtime.Version()},
 	})
 }
 

@@ -284,6 +284,27 @@ func TestManagementTokensAreBoundToNodeAndWorkspace(t *testing.T) {
 	}
 }
 
+// The app's machine page formats these without checking, so a missing one breaks the whole page.
+func TestMachinePageGetsEverySection(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	w := call(r.http, "GET", "/system-info", r.sam.management(t, "NODE1", "", "user1"), map[string]string{"X-SAM-Node-Id": "NODE1"}, nil)
+	var got map[string]map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != 200 || err != nil {
+		t.Fatalf("system info: %d %s", w.Code, w.Body)
+	}
+	for section, fields := range map[string][]string{
+		"cpu": {"loadAvg1", "loadAvg5", "loadAvg15", "numCpu"}, "memory": {"totalBytes", "usedBytes", "usedPercent"},
+		"disk": {"usedBytes", "usedPercent"}, "network": {"rxBytes"}, "uptime": {"seconds"},
+		"docker": {"containerList"}, "software": {"nodeVersion"}, "agent": {"version"},
+	} {
+		for _, field := range fields {
+			if got[section][field] == nil {
+				t.Errorf("%s.%s is missing", section, field)
+			}
+		}
+	}
+}
+
 func TestOwnerLimitAndFailureReport(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
 	r.create(t, "WS1")
