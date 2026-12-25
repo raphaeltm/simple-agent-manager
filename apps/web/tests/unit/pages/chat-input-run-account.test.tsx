@@ -36,8 +36,7 @@ vi.mock('../../../src/components/project-chat/profile-picker/run-accounts', asyn
 }));
 
 const { ChatInput } = await import('../../../src/pages/project-chat/ChatInput');
-const { useComposerOverrides } =
-  await import('../../../src/pages/project-chat/useComposerOverrides');
+const { useTestComposer } = await import('./chat-input-fixture');
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -126,11 +125,13 @@ const profile: AgentProfile = {
   updatedAt: '2026-10-01T00:00:00Z',
 };
 
-let submitFields: () => ReturnType<ReturnType<typeof useComposerOverrides>['agentOverrideFields']>;
+let submitFields: () => ReturnType<
+  ReturnType<typeof useTestComposer>['overrides']['agentOverrideFields']
+>;
 
 function Harness({ usages }: Readonly<{ usages: ReadonlyMap<string, ProfileUsage> }>) {
-  const overrides = useComposerOverrides('p1');
-  submitFields = () => overrides.agentOverrideFields(profile, null);
+  const composer = useTestComposer(profile);
+  submitFields = () => composer.overrides.agentOverrideFields(profile, null);
   return (
     <ChatInput
       value=""
@@ -139,40 +140,8 @@ function Harness({ usages }: Readonly<{ usages: ReadonlyMap<string, ProfileUsage
       submitting={false}
       error={null}
       placeholder="Ask"
-      transcribeApiUrl="/t"
-      projectId="p1"
-      agents={[{ id: 'claude-code', name: 'Claude Code' } as never]}
-      agentProfiles={[profile]}
-      selectedProfileId="opus"
-      onProfileChange={vi.fn()}
-      profilePicker={{
-        picker: { status: 'ready', state: undefined } as never,
-        state: undefined,
-        setHidden: vi.fn(),
-        updating: false,
-        updateError: null,
-        refresh: vi.fn(),
-      }}
+      composer={composer}
       profileUsages={usages}
-      profileSheet={{ open: false, anchor: null }}
-      onOpenProfileSheet={vi.fn()}
-      onCloseProfileSheet={vi.fn()}
-      skills={[]}
-      selectedSkillId={null}
-      onSkillChange={vi.fn()}
-      onUpdateProfile={vi.fn()}
-      taskResourceReqs={overrides.taskResourceReqs}
-      onTaskResourceReqsChange={overrides.setTaskResourceReqs}
-      taskResourceErrors={overrides.taskResourceErrors}
-      onTaskResourceErrorsClear={() => overrides.setTaskResourceErrors({})}
-      agentOverrides={overrides.agentOverrides}
-      onAgentOverridesChange={overrides.setAgentOverrides}
-      profileWizard={{ open: false } as never}
-      onOpenProfileWizard={vi.fn()}
-      onCloseProfileWizard={vi.fn()}
-      onUpdateProfileWizard={vi.fn()}
-      onCreateProfileFromWizard={vi.fn()}
-      suggestProfileName={() => 'x'}
     />
   );
 }

@@ -1,21 +1,14 @@
 import type { SlashCommand } from '@simple-agent-manager/acp-client';
-import type {
-  AgentInfo,
-  AgentProfile,
-  AgentSkill,
-  TaskMode,
-  UpdateAgentProfileRequest,
-} from '@simple-agent-manager/shared';
+import type { UpdateAgentProfileRequest } from '@simple-agent-manager/shared';
 import { paneClassName } from '@simple-agent-manager/ui';
 import { Paperclip } from 'lucide-react';
-import type { MutableRefObject, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { ProfileFormDialog } from '../../components/agent-profiles/ProfileFormDialog';
 import {
   activeChatAgentOverrides,
   chatAgentDefaults,
-  type ChatAgentOverrides,
   ComposerOptionsButton,
   composerOptionsCount,
   ComposerOptionsPanel,
@@ -36,25 +29,12 @@ import {
 } from '../../components/project-chat/profile-picker/agent-overrides';
 import { agentLabel } from '../../components/project-chat/profile-picker/model';
 import { ProjectChatComposer } from '../../components/project-chat/ProjectChatComposer';
-import {
-  hasValidationErrors,
-  type ResourceRequirementsFormState,
-  type ResourceValidationErrors,
-} from '../../components/resource-requirements';
+import { hasValidationErrors } from '../../components/resource-requirements';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import type { UseProfilePickerResult } from '../../hooks/useProfilePicker';
 import { getComposerPlaceholder } from './profileWizardHelpers';
 import { NoAgentsNotice, NoProfilesGate, ProfileWizardPanel } from './ProfileWizardPanel';
-import type { ProfileSheetState, ProfileWizardState } from './useProfileChoice';
+import type { NewChatComposer } from './useNewChatComposer';
 import { useSoleAgentQuickStart } from './useSoleAgentQuickStart';
-
-interface ChatAttachmentDisplay {
-  file: File;
-  uploadId: string | null;
-  progress: number;
-  status: 'pending' | 'uploading' | 'complete' | 'error';
-  error?: string;
-}
 
 type ChatInputProps = Readonly<{
   value: string;
@@ -63,47 +43,21 @@ type ChatInputProps = Readonly<{
   submitting: boolean;
   error: string | null;
   placeholder: string;
-  transcribeApiUrl: string;
-  projectId: string;
-  agents: AgentInfo[];
-  agentProfiles: AgentProfile[];
-  /**
-   * The profile list has not loaded yet. An empty list then means "not known yet", not "none",
-   * so the create-a-profile gate waits instead of flashing on every open.
-   */
-  profilesLoading?: boolean;
-  selectedProfileId: string | null;
-  onProfileChange: (profileId: string | null) => void;
-  profilePicker: UseProfilePickerResult;
+  composer: Pick<
+    NewChatComposer,
+    | 'projectId'
+    | 'transcribeApiUrl'
+    | 'configuredAgents'
+    | 'profileChoice'
+    | 'skills'
+    | 'selectedSkillId'
+    | 'setSelectedSkillId'
+    | 'overrides'
+    | 'attachments'
+  >;
   /** What's left on each profile's account; null while loading. */
   profileUsages?: ReadonlyMap<string, ProfileUsage> | null;
-  profileSheet: ProfileSheetState;
-  onOpenProfileSheet: (anchor: DOMRect | null) => void;
-  onCloseProfileSheet: () => void;
-  skills: AgentSkill[];
-  selectedSkillId: string | null;
-  onSkillChange: (skillId: string | null) => void;
-  onUpdateProfile: (profileId: string, data: UpdateAgentProfileRequest) => Promise<void>;
-  taskResourceReqs: ResourceRequirementsFormState;
-  onTaskResourceReqsChange: (next: ResourceRequirementsFormState) => void;
-  taskResourceErrors: ResourceValidationErrors;
-  onTaskResourceErrorsClear: () => void;
-  agentOverrides: ChatAgentOverrides;
-  onAgentOverridesChange: (next: ChatAgentOverrides) => void;
-  profileWizard: ProfileWizardState;
-  onOpenProfileWizard: () => void;
-  onCloseProfileWizard: () => void;
-  onUpdateProfileWizard: (patch: Partial<ProfileWizardState>) => void;
-  onCreateProfileFromWizard: () => Promise<AgentProfile | null>;
-  /** One click when the project has exactly one agent: create its chat profile, no wizard. */
-  onCreateDefaultChatProfile?: () => Promise<AgentProfile | null>;
-  suggestProfileName: (agentType: string | null, workType: TaskMode | null) => string;
   slashCommands?: SlashCommand[];
-  attachments?: ChatAttachmentDisplay[];
-  onFilesSelected?: (files: FileList | File[] | null) => void;
-  onRemoveAttachment?: (index: number) => void;
-  fileInputRef?: MutableRefObject<HTMLInputElement | null>;
-  uploading?: boolean;
   /** One line above the box, e.g. the Overview's "Started: … · Open chat" receipt. */
   receipt?: ReactNode;
   /**
@@ -129,46 +83,35 @@ export function ChatInput({
   submitting,
   error,
   placeholder,
-  transcribeApiUrl,
-  projectId,
-  agents,
-  agentProfiles,
-  profilesLoading = false,
-  selectedProfileId,
-  onProfileChange,
-  profilePicker,
+  composer,
   profileUsages,
-  profileSheet,
-  onOpenProfileSheet,
-  onCloseProfileSheet,
-  skills,
-  selectedSkillId,
-  onSkillChange,
-  onUpdateProfile,
-  taskResourceReqs,
-  onTaskResourceReqsChange,
-  taskResourceErrors,
-  onTaskResourceErrorsClear,
-  agentOverrides,
-  onAgentOverridesChange,
-  profileWizard,
-  onOpenProfileWizard,
-  onCloseProfileWizard,
-  onUpdateProfileWizard,
-  onCreateProfileFromWizard,
-  onCreateDefaultChatProfile,
-  suggestProfileName,
   slashCommands,
-  attachments,
-  onFilesSelected,
-  onRemoveAttachment,
-  fileInputRef,
-  uploading,
   receipt,
   collapseToolbarWhenIdle = false,
   focusOnMount = true,
   inputLabel,
 }: ChatInputProps) {
+  const {
+    transcribeApiUrl,
+    projectId,
+    configuredAgents: agents,
+    profileChoice,
+    skills,
+    selectedSkillId,
+    overrides,
+    attachments,
+  } = composer;
+  const {
+    agentProfiles,
+    profilesLoading,
+    selectedProfileId,
+    profilePicker,
+    profileSheet,
+    profileWizard,
+    suggestProfileName,
+  } = profileChoice;
+  const { taskResourceReqs, taskResourceErrors, agentOverrides, setAgentOverrides } = overrides;
+  const { chatAttachments, chatFileInputRef, chatUploading } = attachments;
   const isMobile = useIsMobile();
   // Unfolded by any touch or focus inside the composer. Folded again by a tap outside it or a
   // completed send, never by blur: iOS Safari does not focus tapped buttons, so a blur would
@@ -192,7 +135,7 @@ export function ChatInput({
   const quickStart = useSoleAgentQuickStart({
     agents,
     suggestProfileName,
-    onCreate: onCreateDefaultChatProfile,
+    onCreate: profileChoice.createDefaultChatProfile,
     instantAvailable: profileWizard.instantAvailable,
     inputDisabled,
     containerRef,
@@ -225,9 +168,9 @@ export function ChatInput({
       effectiveAgentType &&
       agentOverrides.agentType !== effectiveAgentType
     ) {
-      onAgentOverridesChange(EMPTY_CHAT_AGENT_OVERRIDES);
+      setAgentOverrides(EMPTY_CHAT_AGENT_OVERRIDES);
     }
-  }, [agentOverrides.agentType, effectiveAgentType, onAgentOverridesChange]);
+  }, [agentOverrides.agentType, effectiveAgentType, setAgentOverrides]);
   // The account this chat runs on: one chosen for this chat (beside To, or from the nudge),
   // else the profile's. The ring and the nudge follow it.
   const runAccounts = useRunAccounts(effectiveAgentType, showToolbar && Boolean(profileUsages));
@@ -247,13 +190,13 @@ export function ChatInput({
     if (!effectiveAgentType) return;
     // Choosing the profile's own account is no choice at all: send nothing, inherit.
     const next = accountId && accountId !== profileAccountId ? accountId : null;
-    onAgentOverridesChange(withChatAccount(agentOverrides, effectiveAgentType, next));
+    setAgentOverrides(withChatAccount(agentOverrides, effectiveAgentType, next));
     closeAccounts();
   };
   // A chosen account that was paused or removed since is dropped, not sent to be refused.
   useEffect(() => {
     if (runAccounts && chosenAccountId && !chosenAccount && effectiveAgentType) {
-      onAgentOverridesChange(withChatAccount(agentOverrides, effectiveAgentType, null));
+      setAgentOverrides(withChatAccount(agentOverrides, effectiveAgentType, null));
     }
   }, [
     runAccounts,
@@ -261,7 +204,7 @@ export function ChatInput({
     chosenAccount,
     effectiveAgentType,
     agentOverrides,
-    onAgentOverridesChange,
+    setAgentOverrides,
   ]);
   // What the profile runs on when it is not one of your accounts: the platform, or nothing.
   const profileAccountLabel =
@@ -281,14 +224,14 @@ export function ChatInput({
   const options: ComposerOptionsValue = {
     skills,
     selectedSkillId,
-    onSkillChange,
+    onSkillChange: composer.setSelectedSkillId,
     taskResourceReqs,
-    onTaskResourceReqsChange,
+    onTaskResourceReqsChange: overrides.setTaskResourceReqs,
     taskResourceErrors,
-    onTaskResourceErrorsClear,
+    onTaskResourceErrorsClear: () => overrides.setTaskResourceErrors({}),
     agentDefaults,
     agentOverrides,
-    onAgentOverridesChange,
+    onAgentOverridesChange: setAgentOverrides,
     disabled: submitting,
   };
   const showOptions = optionsOpen || hasResourceErrors;
@@ -296,7 +239,7 @@ export function ChatInput({
   // Folded only while there is nothing to show: no text, no files, no open panel or sheet.
   const idle =
     value.length === 0 &&
-    (attachments?.length ?? 0) === 0 &&
+    chatAttachments.length === 0 &&
     !unfolded &&
     !showOptions &&
     !accountsOpen &&
@@ -340,16 +283,16 @@ export function ChatInput({
       {noAgents && <NoAgentsNotice projectId={projectId} />}
 
       {needsProfileBeforeSubmit && !profileWizard.open && (
-        <NoProfilesGate onStartWizard={onOpenProfileWizard} quickStart={quickStart} />
+        <NoProfilesGate onStartWizard={profileChoice.openProfileWizard} quickStart={quickStart} />
       )}
 
       {profileWizard.open && (
         <ProfileWizardPanel
           agents={agents}
           profileWizard={profileWizard}
-          onCloseProfileWizard={onCloseProfileWizard}
-          onUpdateProfileWizard={onUpdateProfileWizard}
-          onCreateProfileFromWizard={onCreateProfileFromWizard}
+          onCloseProfileWizard={profileChoice.closeProfileWizard}
+          onUpdateProfileWizard={profileChoice.updateProfileWizard}
+          onCreateProfileFromWizard={profileChoice.createProfileFromWizard}
           suggestProfileName={suggestProfileName}
         />
       )}
@@ -396,7 +339,7 @@ export function ChatInput({
                 usage={runUsage}
                 loading={profilePicker.picker.status === 'loading'}
                 disabled={submitting}
-                onOpen={onOpenProfileSheet}
+                onOpen={profileChoice.openProfileSheet}
               />
             </div>
             {showAccountControl && runAccountLabel && (
@@ -411,22 +354,20 @@ export function ChatInput({
               />
             )}
           </div>
-          {onFilesSelected && (
-            <button
-              type="button"
-              onClick={() => fileInputRef?.current?.click()}
-              disabled={submitting || Boolean(uploading)}
-              aria-label="Attach files to this task"
-              title="Attach files to this task"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border-default bg-transparent text-fg-muted transition-colors hover:text-fg-primary disabled:opacity-50"
-            >
-              <Paperclip
-                size={16}
-                className={uploading ? 'animate-pulse' : ''}
-                aria-hidden="true"
-              />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => chatFileInputRef.current?.click()}
+            disabled={submitting || chatUploading}
+            aria-label="Attach files to this task"
+            title="Attach files to this task"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border-default bg-transparent text-fg-muted transition-colors hover:text-fg-primary disabled:opacity-50"
+          >
+            <Paperclip
+              size={16}
+              className={chatUploading ? 'animate-pulse' : ''}
+              aria-hidden="true"
+            />
+          </button>
           <ComposerOptionsButton
             open={showOptions}
             panelId={optionsPanelId}
@@ -447,11 +388,11 @@ export function ChatInput({
         transcribeApiUrl={transcribeApiUrl}
         slashCommands={slashCommands}
         agentProfiles={agentProfiles}
-        attachments={attachments}
-        onFilesSelected={onFilesSelected}
-        onRemoveAttachment={onRemoveAttachment}
-        fileInputRef={fileInputRef}
-        uploading={uploading}
+        attachments={chatAttachments}
+        onFilesSelected={attachments.handleChatFilesSelected}
+        onRemoveAttachment={attachments.handleRemoveChatAttachment}
+        fileInputRef={chatFileInputRef}
+        uploading={chatUploading}
         showShortcutHint={!isMobile}
         // Folded, attach waits in the To row that unfolds on focus, so the idle box is one line.
         showAttachButton={!showToolbar}
@@ -469,10 +410,10 @@ export function ChatInput({
         usages={profileUsages}
         hiddenUpdating={profilePicker.updating}
         hiddenUpdateError={profilePicker.updateError}
-        onSelect={onProfileChange}
+        onSelect={profileChoice.setSelectedProfileId}
         onSetHidden={profilePicker.setHidden}
-        onClose={onCloseProfileSheet}
-        onNewProfile={onOpenProfileWizard}
+        onClose={profileChoice.closeProfileSheet}
+        onNewProfile={profileChoice.openProfileWizard}
         onEditProfile={selectedProfile ? () => setEditProfileOpen(true) : undefined}
       />
       {selectedProfile && (
@@ -481,7 +422,10 @@ export function ChatInput({
           onClose={() => setEditProfileOpen(false)}
           profile={selectedProfile}
           onSave={async (data) => {
-            await onUpdateProfile(selectedProfile.id, data as UpdateAgentProfileRequest);
+            await profileChoice.handleUpdateProfile(
+              selectedProfile.id,
+              data as UpdateAgentProfileRequest
+            );
           }}
           projectId={projectId}
         />
