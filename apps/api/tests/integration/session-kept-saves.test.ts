@@ -410,7 +410,7 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
     const woken = await wake(failed(true, false));
     expect(notices()).toEqual([
       expect.stringMatching(
-        /^SAM could not restore the repository changes saved at the last sleep\. Unpushed commits and uncommitted changes are missing\. The home folder was restored\.\n\nThat save is kept until 1 January 2027 at 10:00 UTC\. To get the files back, ask the agent here to recover the saved files\./
+        /^Some saved files were not restored\. That save is kept until 1 January 2027 at 10:00 UTC: ask the agent here to recover the saved files\.\n\nSAM could not restore the repository changes saved at the last sleep\. Unpushed commits and uncommitted changes are missing\. The home folder was restored\. Recovered files go into a separate folder, so newer work is not overwritten\./
       ),
     ]);
     expect(notices()[0]).not.toMatch(/session-snapshots|https?:/);
@@ -419,14 +419,23 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
     expect(woken.instructions).not.toContain('session-snapshots/');
   });
 
+  // The chat shows only the first line until the person opens the notice.
   it.each([
     [
       'home only',
       failed(false, true),
-      /all of the home folder .* The repository changes were restored/,
+      /^Some saved files were not restored\. That save is kept until 1 January 2027 .*recover the saved files\.\n\n.*all of the home folder .* The repository changes were restored/,
     ],
-    ['both', failed(false, false), /are missing, and so is some or all of the home folder/],
-    ['an older VM agent that does not say', { status: 'degraded' }, /could not confirm that all/],
+    [
+      'both',
+      failed(false, false),
+      /^Saved files were not restored\. That save is kept until 1 January 2027 .*recover the saved files\.\n\n.*are missing, and so is some or all of the home folder/,
+    ],
+    [
+      'an older VM agent that does not say',
+      { status: 'degraded' },
+      /^Some saved files may not have been restored\. That save is kept until 1 January 2027 .*recover the saved files\.\n\n.*could not confirm that all/,
+    ],
   ])('claims only what is true when the failed part is %s', async (_name, answer, text) => {
     await sleepWithWork();
     await wake(answer);
@@ -580,7 +589,9 @@ describe('saves kept after a failed restore', { timeout: 30_000 }, () => {
     // The 11th and 12th failed saves were refused, so they were replaced as usual.
     expect(savedKeys('gen-11')).toEqual([]);
     expect(savedKeys('gen-12')).toEqual([]);
-    expect(notices().at(-1)).toMatch(/already keeps 10 earlier saves, which is the limit/);
+    expect(notices().at(-1)).toMatch(
+      /^Saved files were not restored, and this save will be deleted .*already keeps 10 earlier saves, which is the limit\.\n\n/
+    );
     const { saves } = (await recover(token)).value;
     expect(saves[0]).toMatchObject({ savedCommit: commit });
   });

@@ -1,9 +1,11 @@
 /**
  * What SAM tells the person, and the fresh agent, after a wake could not restore a chat's save.
  *
- * Each sentence claims only what `keepSaveAfterFailedRestore` established (policy 2adacc8f). System
- * messages render as preformatted text in the chat, so these are plain text. They never contain
- * storage keys or addresses: the save is identified by its ID, which works only in its own chat.
+ * Each sentence claims only what `keepSaveAfterFailedRestore` established (policy 2adacc8f). The chat
+ * shows a system message as one row whose headline is the first line; the rest is behind it, as
+ * preformatted text. So the first line says what happened, until when the save is kept and what to
+ * do. Nothing here contains storage keys or addresses: the save is identified by its ID, which works
+ * only in its own chat.
  */
 import type { FailedRestoreReport, KeptSave, SavedParts } from './session-kept-saves';
 
@@ -44,6 +46,18 @@ export function missingFilesSentence(
   }`;
 }
 
+/** The notice's first line when the save is kept. */
+function keptHeadline(save: KeptSave): string {
+  const missing =
+    save.homeRestored === null || save.repositoryRestored === null
+      ? 'Some saved files may not have been restored.'
+      : (save.homeR2Key !== null && save.homeRestored) ||
+          (save.wipR2Key !== null && save.repositoryRestored)
+        ? 'Some saved files were not restored.'
+        : 'Saved files were not restored.';
+  return `${missing} That save is kept until ${keptUntil(save)}: ask the agent here to recover the saved files.`;
+}
+
 /** Which saved files storage no longer has; null when it has them all. */
 export function lostFilesSentence(lost: SavedParts): string | null {
   if (!lost.home && !lost.repository) return null;
@@ -69,14 +83,14 @@ export function failedRestoreNotice(report: FailedRestoreReport): string {
       return `${lostFilesSentence(report.lost)} ${FRESH_START}`;
     case 'limit_reached':
       return [
-        'SAM could not restore all of the files saved at the last sleep.',
-        `This conversation already keeps ${report.limit} earlier saves, which is the limit, so this one will be deleted at the next completed sleep. The earlier saves can still be recovered: ask the agent here to recover the saved files.`,
+        `Saved files were not restored, and this save will be deleted at the next completed sleep. This conversation already keeps ${report.limit} earlier saves, which is the limit.`,
+        'The earlier saves can still be recovered: ask the agent here to recover the saved files.',
         FRESH_START,
       ].join('\n\n');
     case 'kept':
       return [
-        missingFilesSentence(report.save),
-        `That save is kept until ${keptUntil(report.save)}. To get the files back, ask the agent here to recover the saved files. They go into a separate folder, so newer work is not overwritten.`,
+        keptHeadline(report.save),
+        `${missingFilesSentence(report.save)} Recovered files go into a separate folder, so newer work is not overwritten.`,
         lostFilesSentence(report.lost),
         FRESH_START,
       ]

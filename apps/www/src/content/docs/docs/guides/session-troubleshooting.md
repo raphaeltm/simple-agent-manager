@@ -50,10 +50,11 @@ your work is safe and what to do next. Everything here applies to both
   or may not have run. → [Check, then decide](#your-prompt-may-or-may-not-have-run)
 - **"…could not restore its last safe checkpoint"** (Instant). SAM stopped the container; your
   transcript is safe. → [Send a message to try again](#a-snapshot-could-not-be-fully-restored)
-- **"That save is kept until…"**. The chat is back, but saved files are missing, or SAM could not
-  confirm that they all came back. Ask the agent to recover them.
+- **"Saved files were not restored. That save is kept until…"**. The chat is back, but saved files are
+  missing, or SAM could not confirm that they all came back. Ask the agent to recover them; open the
+  message to see which files are affected.
   → [Get the files back](#get-the-files-back)
-- **"This conversation already keeps … earlier saves, which is the limit…"**. Files are missing and
+- **"…This conversation already keeps … earlier saves, which is the limit."** Files are missing and
   this save will not be kept. The earlier ones still can be recovered.
   → [Get the files back](#get-the-files-back)
 - **"…no longer in SAM's storage and cannot be recovered."** SAM could not restore the save, and some
