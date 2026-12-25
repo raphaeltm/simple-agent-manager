@@ -6,7 +6,7 @@
  * the evidence that it deletes the right rows, as well as that it reads only the expired ones.
  */
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Env } from '../../src/env';
 import { runGitHubTriggerRecovery } from '../../src/services/github-trigger-recovery';
@@ -55,9 +55,17 @@ async function sweep() {
   return stats;
 }
 
+/** The shipped schema, built once: applying every migration takes seconds. */
+let schema: Buffer;
+beforeAll(() => {
+  const migrated = new Database(':memory:');
+  applyAllMigrations(migrated);
+  schema = migrated.serialize();
+  migrated.close();
+}, 60_000);
+
 beforeEach(() => {
-  sqlite = new Database(':memory:');
-  applyAllMigrations(sqlite);
+  sqlite = new Database(schema);
   const recorded = recordStatements(createSqliteD1(sqlite));
   statements = recorded.statements;
   env = {
