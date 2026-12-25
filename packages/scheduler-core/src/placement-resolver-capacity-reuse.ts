@@ -12,10 +12,35 @@ import type {
   TaskStartCapacityPoolSelection,
 } from './placement-resolver-types';
 
+/** True when the pool can place nothing: no cloud offering to rent and no registered machine. */
 export function hasNoCapacityPoolCandidates(
   selection: TaskStartCapacityPoolSelection | null | undefined
 ): boolean {
-  return !!selection && selection.candidates.length === 0;
+  return !!selection && selection.candidates.length === 0 && !(selection.machineCount ?? 0);
+}
+
+/** True when the pool holds registered machines only, so there is no cloud VM to fall back to. */
+export function isMachinesOnlySelection(
+  selection: TaskStartCapacityPoolSelection | null | undefined
+): boolean {
+  return !!selection && selection.candidates.length === 0 && (selection.machineCount ?? 0) > 0;
+}
+
+/**
+ * A registered machine is a member of exactly one pool, recorded on its own row. Membership is
+ * the whole match: it has no cloud account or offering to compare. The authority SQL re-reads the
+ * same columns and the row's class before anything is placed.
+ */
+function resolveMachineSnapshot(
+  selection: TaskStartCapacityPoolSelection,
+  node: CapacityAwareNodePlacementRow,
+  projectId: string
+): CapacityPlacementSnapshot | undefined {
+  if (selection.workloadRole !== 'workspace') return undefined;
+  if (!node.capacityPoolId || node.capacityPoolId !== selection.poolId) return undefined;
+  if (node.capacityPoolScope !== selection.scope) return undefined;
+  if (selection.scope === 'project' && node.capacityPoolProjectId !== projectId) return undefined;
+  return { ...selection.poolSnapshot, nodeClass: 'user-owned' };
 }
 
 export function resolveReusableNodeCapacitySnapshot(input: {
@@ -28,12 +53,16 @@ export function resolveReusableNodeCapacitySnapshot(input: {
   const selection = input.selection ?? null;
   const node = input.node;
 
+  if (node.nodeClass === 'user-owned' && node.capacityPoolId) {
+    return selection ? resolveMachineSnapshot(selection, node, input.projectId) : undefined;
+  }
+
   if (!selection) {
     if (node.capacityPoolScope === 'project') return undefined;
     return null;
   }
 
-  if (hasNoCapacityPoolCandidates(selection)) {
+  if (selection.candidates.length === 0) {
     return undefined;
   }
 

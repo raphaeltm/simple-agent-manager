@@ -172,6 +172,7 @@ import { providersRoutes } from './routes/providers';
 import { reportIssueRoutes } from './routes/report-issue';
 import { resolutionStatusRoute } from './routes/resolution-status';
 import { resourceLinkRoutes } from './routes/resource-links';
+import { runnersRoutes } from './routes/runners';
 import { samRoutes } from './routes/sam';
 import { setupRoutes } from './routes/setup';
 import { skillRuntimeRoutes } from './routes/skill-runtime';
@@ -414,6 +415,8 @@ app.route('/api/acp/codex-runtime', codexRuntimeRoutes);
 app.route('/api/agents', agentsCatalogRoutes);
 app.route('/api/model-catalog', modelCatalogRoutes);
 app.route('/api/bootstrap', bootstrapRoutes);
+// Registered machines. Session auth is per route: enroll/token authenticate the machine itself.
+app.route('/api/runners', runnersRoutes);
 app.route('/api/ui-governance', uiGovernanceRoutes);
 app.route('/api/transcribe', transcribeRoutes);
 app.route('/api/tts', ttsRoutes);

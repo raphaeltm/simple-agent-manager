@@ -2135,6 +2135,39 @@ export const operationsActionApprovals = sqliteTable(
   })
 );
 
+/**
+ * Registered machines ("bring your own machine", prototype). One row per single-use join code;
+ * once used it holds the hash of the machine's own key. The machine itself is a `nodes` row.
+ */
+export const machineEnrollments = sqliteTable(
+  'machine_enrollments',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    poolId: text('pool_id').notNull(),
+    poolScope: text('pool_scope').notNull(),
+    poolProjectId: text('pool_project_id'),
+    /** SHA-256 of the join code. The code is shown once and never stored. */
+    codeHash: text('code_hash').notNull().unique(),
+    expiresAt: text('expires_at').notNull(),
+    /** The install that used the code; only it may retry with the same code. */
+    installId: text('install_id'),
+    usedAt: text('used_at'),
+    nodeId: text('node_id').unique(),
+    /** SHA-256 of the machine's long-lived key, used only to fetch a fresh callback token. */
+    machineKeyHash: text('machine_key_hash'),
+    factsJson: text('facts_json'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    userIdx: index('idx_machine_enrollments_user').on(table.userId, table.createdAt),
+  })
+);
+
 export const nodes = sqliteTable(
   'nodes',
   {

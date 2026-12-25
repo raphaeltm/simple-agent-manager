@@ -50,6 +50,7 @@ import { type drizzle } from 'drizzle-orm/d1';
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { countPoolMachines } from './capacity-pool-machines';
 import { resolveCapacityPoolPlacementSettings } from './capacity-pool-placement-settings';
 import { resolveEffectiveDefaultCapacityPoolSummary } from './default-capacity-pools';
 import { resolveCredentialSource } from './provider-credentials';
@@ -63,6 +64,7 @@ export {
   capacityPoolSnapshotForPool,
   directPlacementAuditSnapshot,
   hasNoCapacityPoolCandidates,
+  isMachinesOnlySelection,
   type PlacementCredentialAttribution,
   type PlacementCredentialAttributionInput,
   type PlacementCredentialLookup,
@@ -311,15 +313,23 @@ export async function resolveTaskStartCapacityPoolSelection(
       resolvedSettings?.placementSettings ?? placement.placementSettings ?? undefined,
       resolveEffectiveNodeHostMemoryReserveMb(options.env ?? {})
     );
-    return selection && placement.preferredVmLocation
-      ? {
-          ...selection,
-          candidates: preferCapacityCandidatesInLocation(
-            selection.candidates,
-            placement.preferredVmLocation
-          ),
-        }
-      : selection;
+    if (!selection) return selection;
+    const machineCount =
+      placement.workloadRole === 'workspace'
+        ? await countPoolMachines(db, selection.poolId, placement.userId)
+        : 0;
+    return {
+      ...selection,
+      machineCount,
+      ...(placement.preferredVmLocation
+        ? {
+            candidates: preferCapacityCandidatesInLocation(
+              selection.candidates,
+              placement.preferredVmLocation
+            ),
+          }
+        : {}),
+    };
   } catch (error) {
     if (options.failOpen === false) throw error;
     log.warn('placement_resolver.capacity_pool_unavailable', {
