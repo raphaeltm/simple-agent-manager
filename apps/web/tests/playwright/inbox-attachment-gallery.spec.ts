@@ -28,7 +28,12 @@ const LONG = Array.from(
   { length: 14 },
   (_, index) => `Paragraph ${index + 1}: what changed in this round, and why it matters.`
 ).join('\n\n');
-const SENT = { uploadId: 'u-mine', filename: 'my-sketch.png', size: 9000, contentType: 'image/png' };
+const SENT = {
+  uploadId: 'u-mine',
+  filename: 'my-sketch.png',
+  size: 9000,
+  contentType: 'image/png',
+};
 const OLDER = 'gallery-older';
 
 const GALLERY = item({
@@ -134,6 +139,24 @@ for (const viewport of [
       await expect(dialog(page)).toHaveCount(0);
       expect(page.url()).toBe(url);
       await expect(page.getByRole('link', { name: 'Open Ask picture' })).toBeInViewport();
+    });
+
+    test('the arrows still page after a click on the picture, and not while typing', async ({
+      page,
+    }) => {
+      await open(page);
+      await page.getByRole('link', { name: 'Open Last one' }).click();
+      await expect(dialog(page).getByText('5 of 6')).toBeVisible();
+      await dialog(page).getByAltText('desktop-item-with-files.png').click();
+      await page.keyboard.press('ArrowLeft');
+      await expect(dialog(page).getByText('4 of 6')).toBeVisible();
+
+      await dialog(page).getByRole('button', { name: 'Show comments' }).click();
+      const box = dialog(page).getByRole('textbox').first();
+      await box.fill('A half-written comment');
+      await box.press('ArrowLeft');
+      await expect(box).toHaveValue('A half-written comment');
+      await expect(dialog(page).getByText('4 of 6')).toBeVisible();
     });
 
     test('closing without paging leaves the page where it was', async ({ page }) => {
