@@ -1,10 +1,10 @@
 package server
 
 import (
-	"archive/tar"
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -12,12 +12,8 @@ import (
 
 // HOME archive restore, split out of session_snapshot.go (.claude/rules/18-file-size-limits.md).
 
-func (s *Server) downloadAndExtractTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration) error {
-	return s.downloadAndExtractSessionStateTar(ctx, downloadPath, token, idleTimeout, defaultSnapshotEntryThresholdBytes, defaultSnapshotTotalBudgetBytes)
-}
-
-func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration, entryThreshold, totalBudget int64) error {
-	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", totalBudget)
+func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration, limits snapshotHomeLimits) error {
+	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", limits.archiveBytes)
 	if err != nil {
 		return err
 	}
@@ -26,7 +22,7 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 	// first filesystem mutation. The validator rejects absolute/traversing and
 	// duplicate paths, links, special entries, file/child conflicts, excluded
 	// credential paths, and entries outside the configured size budgets.
-	if _, err := validateSnapshotHomeTar(path, entryThreshold, totalBudget); err != nil {
+	if _, err := validateSnapshotHomeTar(path, limits.fileBytes, limits.contentBytes); err != nil {
 		return err
 	}
 	home, err := os.UserHomeDir()
@@ -38,18 +34,18 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 	if err != nil {
 		return err
 	}
-	destinations := map[string]string{"": home}
+	destinations := map[string]string{"": home, snapshotRootAttachments: snapshotAttachmentsDir}
 	for _, candidate := range candidates {
 		if candidate.path != "" {
 			destinations[candidate.logicalName] = candidate.path
 		}
 	}
-	file, err := os.Open(path)
+	tr, closeArchive, err := openSnapshotHomeArchive(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	tr := tar.NewReader(file)
+	defer closeArchive()
+	skipAttachments := false
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
@@ -70,10 +66,16 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 		if !exists {
 			return fmt.Errorf("restored runtime does not define %s state destination", logicalName)
 		}
-		if relativeName == "." {
+		if relativeName == "." || (skipAttachments && logicalName == snapshotRootAttachments) {
 			continue
 		}
 		if err := ensureSafeLocalSnapshotDestination(destination); err != nil {
+			if logicalName == snapshotRootAttachments {
+				// Attached files are optional. They must not cost the user the conversation.
+				slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
+				skipAttachments = true
+				continue
+			}
 			return err
 		}
 		target := filepath.Join(destination, filepath.FromSlash(relativeName))

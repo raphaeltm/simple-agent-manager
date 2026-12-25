@@ -1,10 +1,7 @@
 package server
 
 import (
-	"archive/tar"
-	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,199 +13,17 @@ const (
 	snapshotRootCodex    = "codex"
 	snapshotRootClaude   = "claude"
 	snapshotRootOpenCode = "opencode"
+	// snapshotRootAttachments holds files attached to the chat. It is saved like optional HOME
+	// files, not like harness state.
+	snapshotRootAttachments = "attachments"
 )
+
+// snapshotExternalRootNames are the roots outside HOME a HOME archive may contain.
+var snapshotExternalRootNames = []string{snapshotRootCodex, snapshotRootClaude, snapshotRootOpenCode, snapshotRootAttachments}
 
 type snapshotArchiveRoot struct {
 	logicalName string
 	path        string
-}
-
-func createHomeTar(homeDirFn func() (string, error), entryThreshold, totalBudget int64) (string, []snapshotSkippedEntry, error) {
-	return createSessionStateTarWithContext(context.Background(), homeDirFn, entryThreshold, totalBudget, false, nil)
-}
-
-// createSessionStateTar archives HOME plus any harness state root configured
-// outside HOME. External source paths are never serialized: they are mapped to
-// a fixed logical namespace and resolved again from the fresh runtime on restore.
-func createSessionStateTar(homeDirFn func() (string, error), entryThreshold, totalBudget int64, includeExternalRoots bool) (string, []snapshotSkippedEntry, error) {
-	return createSessionStateTarWithContext(context.Background(), homeDirFn, entryThreshold, totalBudget, includeExternalRoots, nil)
-}
-
-func createSessionStateTarWithContext(
-	ctx context.Context,
-	homeDirFn func() (string, error),
-	entryThreshold, totalBudget int64,
-	includeExternalRoots bool,
-	reportProgress func(context.Context, string),
-) (string, []snapshotSkippedEntry, error) {
-	home, err := homeDirFn()
-	if err != nil {
-		return "", nil, err
-	}
-	home = filepath.Clean(home)
-	roots := []snapshotArchiveRoot{{path: home}}
-	if includeExternalRoots {
-		externalRoots, rootsErr := resolveLocalExternalSnapshotRoots(home)
-		if rootsErr != nil {
-			return "", nil, rootsErr
-		}
-		roots = append(roots, externalRoots...)
-	}
-	out, err := os.CreateTemp("", "sam-session-home-*.tar")
-	if err != nil {
-		return "", nil, err
-	}
-	path := out.Name()
-	tw := tar.NewWriter(out)
-	var written int64
-	var entryCount int
-	var skipped []snapshotSkippedEntry
-	var walkErr error
-	for _, root := range roots {
-		if walkErr != nil {
-			break
-		}
-		if err := ctx.Err(); err != nil {
-			walkErr = err
-			break
-		}
-		info, statErr := os.Lstat(root.path)
-		if os.IsNotExist(statErr) {
-			continue
-		}
-		if statErr != nil {
-			walkErr = statErr
-			break
-		}
-		if !info.IsDir() {
-			walkErr = fmt.Errorf("snapshot state root %q is not a directory", root.logicalName)
-			break
-		}
-		walkErr = filepath.WalkDir(root.path, func(path string, d os.DirEntry, walkPathErr error) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if reportProgress != nil {
-				reportProgress(ctx, "home-walk")
-			}
-			if walkPathErr != nil || path == root.path {
-				return walkPathErr
-			}
-			rel, relErr := filepath.Rel(root.path, path)
-			if relErr != nil {
-				return relErr
-			}
-			if shouldSkipSnapshotCapturePath(root.logicalName, rel) {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			entryInfo, entryErr := d.Info()
-			if entryErr != nil {
-				return entryErr
-			}
-			displayPath := snapshotDisplayPath(root.logicalName, rel)
-			if entryInfo.Size() > entryThreshold {
-				skipped = append(skipped, snapshotSkippedEntry{Path: displayPath, Reason: "entry exceeds size threshold", SizeBytes: entryInfo.Size()})
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !entryInfo.Mode().IsRegular() && !entryInfo.IsDir() {
-				linkTarget := ""
-				if entryInfo.Mode()&os.ModeSymlink != 0 {
-					linkTarget, _ = os.Readlink(path)
-				}
-				skipped = append(skipped, nonRegularSnapshotEntry(displayPath, snapshotOmittedKindForMode(entryInfo.Mode()), root.path, rel, linkTarget))
-				return nil
-			}
-			if !entryInfo.IsDir() && written+entryInfo.Size() > totalBudget {
-				skipped = append(skipped, snapshotSkippedEntry{Path: displayPath, Reason: "snapshot budget exhausted", SizeBytes: entryInfo.Size()})
-				return nil
-			}
-			entryCount++
-			if entryCount > defaultSnapshotMaxArchiveEntries {
-				return fmt.Errorf("snapshot HOME archive exceeds entry limit")
-			}
-			header, headerErr := tar.FileInfoHeader(entryInfo, "")
-			if headerErr != nil {
-				return headerErr
-			}
-			header.Name = snapshotArchiveName(root.logicalName, rel)
-			if err := tw.WriteHeader(header); err != nil {
-				return err
-			}
-			if entryInfo.Mode().IsRegular() {
-				f, openErr := os.Open(path)
-				if openErr != nil {
-					return openErr
-				}
-				n, copyErr := copySnapshotFileWithContext(ctx, tw, f, func() {
-					if reportProgress != nil {
-						reportProgress(ctx, "home-copy")
-					}
-				})
-				closeErr := f.Close()
-				written += n
-				if copyErr != nil {
-					return copyErr
-				}
-				if closeErr != nil {
-					return closeErr
-				}
-			}
-			return nil
-		})
-	}
-	closeErr := tw.Close()
-	fileCloseErr := out.Close()
-	if walkErr != nil || closeErr != nil || fileCloseErr != nil {
-		_ = os.Remove(path)
-		if walkErr != nil {
-			return "", skipped, walkErr
-		}
-		if closeErr != nil {
-			return "", skipped, closeErr
-		}
-		return "", skipped, fileCloseErr
-	}
-	if _, err := validateSnapshotHomeTar(path, entryThreshold, totalBudget); err != nil {
-		_ = os.Remove(path)
-		return "", skipped, fmt.Errorf("validate generated HOME archive: %w", err)
-	}
-	return path, skipped, nil
-}
-
-func copySnapshotFileWithContext(ctx context.Context, dst io.Writer, src io.Reader, reportProgress func()) (int64, error) {
-	buf := make([]byte, 1024*1024)
-	var written int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return written, err
-		}
-		nr, readErr := src.Read(buf)
-		if nr > 0 {
-			nw, writeErr := dst.Write(buf[:nr])
-			written += int64(nw)
-			if reportProgress != nil {
-				reportProgress()
-			}
-			if writeErr != nil {
-				return written, writeErr
-			}
-			if nw != nr {
-				return written, io.ErrShortWrite
-			}
-		}
-		if readErr == io.EOF {
-			return written, nil
-		}
-		if readErr != nil {
-			return written, readErr
-		}
-	}
 }
 
 func resolveLocalExternalSnapshotRoots(home string) ([]snapshotArchiveRoot, error) {
@@ -269,6 +84,9 @@ func snapshotArchiveName(logicalName, rel string) string {
 func snapshotDisplayPath(logicalName, rel string) string {
 	if logicalName == "" {
 		return "~/" + filepath.ToSlash(rel)
+	}
+	if logicalName == snapshotRootAttachments {
+		return snapshotAttachmentsDir + "/" + filepath.ToSlash(rel)
 	}
 	return "$" + strings.ToUpper(logicalName) + "_STATE/" + filepath.ToSlash(rel)
 }

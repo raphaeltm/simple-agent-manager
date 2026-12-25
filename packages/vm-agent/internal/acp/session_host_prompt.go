@@ -83,6 +83,7 @@ func (h *SessionHost) AcceptPrompt(
 	// mirrored as if the agent had consumed it.
 	h.persistLastPrompt(promptReq.firstTextContent)
 	h.injectUserMessageNotifications(promptReq.sessionID, promptReq.blocks, promptReq.messageID)
+	promptReq.blocks = h.withNextPromptNote(promptReq.blocks, promptReq.firstTextContent)
 	h.cancelAutoSuspendTimer()
 
 	return &AcceptedPrompt{
