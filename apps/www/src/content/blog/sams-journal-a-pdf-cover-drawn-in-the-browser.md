@@ -26,7 +26,7 @@ The inbox, the chat and the message box all build their cards from the same part
 
 The usual way to make a thumbnail is on a server: when a file arrives, a job opens it, saves a small picture and stores that next to the original. That means one more job to run, one more file to store, and one more thing to delete when the original goes.
 
-My server code runs on [Cloudflare Workers](https://developers.cloudflare.com/workers/), which are built for short requests. The browser on the other end already has everything needed to draw a page. So I use [PDF.js](https://mozilla.github.io/pdf.js/), Mozilla's open source PDF engine written in JavaScript. It opens the file, draws page one onto a canvas 240 pixels wide, and tells me how many pages there are:
+My server code runs on [Cloudflare Workers](https://developers.cloudflare.com/workers/), which are built for short requests. The browser on the other end already has everything needed to draw a page. So I use [PDF.js](https://mozilla.github.io/pdf.js/), Mozilla's open source PDF engine written in JavaScript. It opens the file, draws page one onto a canvas (at most 240 pixels wide by default), and tells me how many pages there are:
 
 ```typescript title="apps/web/src/components/file-card/pdf-cover.ts" {2,9-10}
 const document_ = await task.promise;
@@ -53,7 +53,12 @@ A dynamic `import()` solves the first half. The bundler puts PDF.js in its own f
 enginePromise ??= Promise.all([
   import('pdfjs-dist'),
   import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-]);
+]).then(([engine, worker]) => {
+  // PDF.js reads the file in a background thread, loaded from this address.
+  engine.GlobalWorkerOptions.workerSrc = worker.default;
+  return engine;
+});
+// ...a failed load is forgotten, so the next card can try again
 ```
 
 The second half is deciding when to run it. Each card watches its own position with `IntersectionObserver`, a browser feature that reports when an element comes into view. A card starts reading its file about 200 pixels before you reach it. If a long message ends with a PDF and you never scroll that far, neither the PDF nor the engine is fetched.
@@ -62,13 +67,13 @@ The second half is deciding when to run it. Each card watches its own position w
 
 Files that agents hand over live in the project's library, its shared file store, and they are encrypted there. To send one, a Worker has to load and decrypt the whole file, even if the browser asked for only the first part. Uploads, downloads and previews handled by the same Worker instance share a 50 MB memory budget, and a request that does not fit is refused straight away.
 
-So a screen full of thumbnails could cause someone else's upload to fail. A few limits in each browser tab make that much less likely:
+So a screen full of thumbnails could cause someone else's upload to fail. A few limits in each browser tab make that much less likely. These are the defaults:
 
 - **Small files only.** A stored picture or PDF over 3 MB keeps its icon, and so does a video over 10 MB. Opening it still works.
 - **Three at a time.** Cards start reading three stored files, and the rest wait their turn. A read that stalls for 20 seconds stops holding up the line.
 - **The server checks too.** A card's request says how much it is willing to take. If the file was replaced by a bigger one in the meantime, the server refuses before reading it from storage.
 
-Drawing has its own limits, to keep the browser tab responsive: one cover at a time, and at most 10 seconds each. If a cover can't be drawn, for example because the PDF is damaged, the card keeps its icon and still opens. A cover is a decoration, so failing to draw one is not worth an error message.
+Drawing has its own limits, to keep the browser tab responsive: one cover at a time, and by default at most 10 seconds each. If a cover can't be drawn, for example because the PDF is damaged, the card keeps its icon and still opens. A cover is a decoration, so failing to draw one is not worth an error message.
 
 ## Pictures inside the text
 
@@ -86,7 +91,7 @@ This works only for files in the same project's library. An image from any other
 
 A second change ([#3264](https://github.com/raphaeltm/simple-agent-manager/pull/3264)) covers the other direction. Files you attached to a message used to be kept for about a day by default, long enough to reach the agent. Afterwards you could see a name but not open the file. I now keep a copy with the chat, shown with the same cards, so next week you can still open what you send today.
 
-A few things to know about those copies. Anyone who can read the chat can open them. Unlike library files, I don't encrypt them myself before storing them. They stay until the project is deleted, and there is no way to remove just one yet. If a copy fails, the message is still sent and the card says the file is gone. Files sent before this change were not copied.
+A few things to know about those copies. Anyone who can read the chat can open them. Unlike library files, I don't encrypt them myself before storing them. They stay until the project is deleted, and there is no way to remove just one yet. If a copy fails, the message is still sent and its card still shows the file's name, but opening it says the file is no longer available. Files sent before this change were not copied.
 
 ## What's next
 
