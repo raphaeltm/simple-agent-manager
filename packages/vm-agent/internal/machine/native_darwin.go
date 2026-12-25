@@ -26,7 +26,34 @@ func deleteSlotUser(ctx context.Context, name string) error {
 	return command(ctx, "/usr/bin/dscl", ".", "-delete", "/Users/"+name)
 }
 
-func (sandboxLauncher) Prepare(ctx context.Context, spec launchSpec) error {
+// xcrunCache holds Apple's lookup of its own tools. /usr/bin/git and the other tools in /usr/bin ask
+// xcrun first, and for a user without this cache that takes 20 to 35 seconds, so the machine does it
+// once and every new workspace gets a copy.
+func (l Layout) xcrunCache() string { return filepath.Join(l.State(), "xcrun") }
+
+func warmPlatform(ctx context.Context, layout Layout) error {
+	// Built beside the old one: Xcode may have been updated since, and workspaces may be starting.
+	fresh := layout.xcrunCache() + ".new"
+	if err := os.RemoveAll(fresh); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
+		return err
+	}
+	for _, tool := range []string{"git", "clang", "swift", "xcodebuild", "simctl"} {
+		cmd := exec.CommandContext(ctx, "/usr/bin/xcrun", "--find", tool)
+		cmd.Env = []string{"TMPDIR=" + fresh, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=" + fresh}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("xcrun --find %s: %w: %s", tool, err, strings.TrimSpace(string(out)))
+		}
+	}
+	if err := os.RemoveAll(layout.xcrunCache()); err != nil {
+		return err
+	}
+	return os.Rename(fresh, layout.xcrunCache())
+}
+
+func (s sandboxLauncher) Prepare(ctx context.Context, spec launchSpec) error {
 	name := slotUser(spec.Index)
 	if _, err := user.Lookup(name); err != nil {
 		uid := strconv.Itoa(firstSlotUID + spec.Index)
@@ -47,6 +74,12 @@ func (sandboxLauncher) Prepare(ctx context.Context, spec launchSpec) error {
 	// The user is reused by later slots, so its home follows the slot.
 	if err := command(ctx, "/usr/bin/dscl", ".", "-create", "/Users/"+name, "NFSHomeDirectory", filepath.Join(spec.Dir, "home")); err != nil {
 		return err
+	}
+	cached, _ := filepath.Glob(filepath.Join(s.layout.xcrunCache(), "xcrun_db*"))
+	for _, file := range cached {
+		if err := command(ctx, "/bin/cp", file, filepath.Join(spec.Dir, "tmp", filepath.Base(file))); err != nil {
+			return err
+		}
 	}
 	return command(ctx, "/usr/sbin/chown", "-R", name+":staff", spec.Dir)
 }

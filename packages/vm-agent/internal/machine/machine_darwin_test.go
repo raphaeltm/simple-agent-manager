@@ -62,6 +62,12 @@ func TestMacMachine(t *testing.T) {
 	within(t, 90*time.Second, "the service reports the Mac online", func() bool { return len(sam.calls("/api/nodes/NODE1/heartbeat")) > 0 })
 	measured["installToOnlineSeconds"] = seconds(started)
 
+	within(t, 3*time.Minute, "Apple's tool lookup is cached", func() bool {
+		_, err := os.Stat(layout.xcrunCache())
+		return err == nil
+	})
+	measured["toolLookupSeconds"] = seconds(started)
+
 	request := func(method, path, workspace string, body any) int {
 		raw, _ := json.Marshal(body)
 		req, _ := http.NewRequest(method, "http://127.0.0.1:8444"+path, bytes.NewReader(raw))

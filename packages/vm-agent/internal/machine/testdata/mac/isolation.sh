@@ -3,6 +3,8 @@
 try() { local want=$1 what=$2; shift 2; if "$@" >/dev/null 2>&1; then got=allowed; else got=denied; fi; echo "CHECK $([ "$got" = "$want" ] && echo ok || echo WRONG) | $what | $got"; }
 echo "id: $(id)"; sw_vers | tr '\n' ' '; echo
 type -a git; for i in 1 2; do echo "TIMING git $( { TIMEFORMAT=%R; time git --version >/dev/null; } 2>&1 )s"; done
+ls -la "$TMPDIR"; ls -la "$(getconf DARWIN_USER_TEMP_DIR)"
+for i in 1 2; do echo "TIMING /usr/bin/git $( { TIMEFORMAT=%R; time /usr/bin/git --version >/dev/null; } 2>&1 )s"; done
 for i in 1 2; do echo "TIMING xcrun $( { TIMEFORMAT=%R; time xcrun --find simctl >/dev/null; } 2>&1 )s"; done
 try allowed "write in its own workspace" touch "$HOME/x"
 try allowed "write in /tmp" touch "/tmp/sam-poc-$$"

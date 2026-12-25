@@ -57,8 +57,9 @@ step rebuild limit 600 $B build
 step uitest limit 900 $B test -resultBundlePath "$OUT/result.xcresult"
 step install xcrun simctl install "$DEVICE" dd/Build/Products/Debug-iphonesimulator/Hello.app
 step launch limit 60 xcrun simctl launch "$DEVICE" org.example.hello.Hello
-sleep 4
+sleep 25 # a virtual Mac with three cores draws slowly
 step screenshot limit 60 xcrun simctl io "$DEVICE" screenshot "$OUT/simulator.png"
 xcrun simctl shutdown "$DEVICE"
+xcrun xcresulttool export attachments --path "$OUT/result.xcresult" --output-path "$OUT/attachments" >/dev/null 2>&1
 rm -rf "$OUT/result.xcresult"
 exit $FAILED

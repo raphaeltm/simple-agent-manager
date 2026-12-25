@@ -163,6 +163,9 @@ func unpack(archive, to string) error {
 // warm installs the shared coding agents. It runs in the background after the machine is already
 // online: a workspace that comes first installs its own.
 func (l Layout) warm(ctx context.Context) error {
+	if err := warmPlatform(ctx, l); err != nil {
+		slog.Warn("machine: first workspaces will start slower", "error", err)
+	}
 	id, err := l.loadIdentity()
 	if err != nil {
 		return err

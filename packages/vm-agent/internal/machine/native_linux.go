@@ -18,6 +18,8 @@ func newNativeLauncher(layout Layout) launcher { return systemdLauncher{layout} 
 
 func slotUser(index int) string { return fmt.Sprintf("sam-ws-%d", index) }
 
+func warmPlatform(context.Context, Layout) error { return nil }
+
 func deleteSlotUser(ctx context.Context, name string) error { return command(ctx, "userdel", name) }
 
 func (systemdLauncher) Prepare(ctx context.Context, spec launchSpec) error {
