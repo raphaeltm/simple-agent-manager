@@ -40,8 +40,8 @@ machine sleeps, or what survives.
 ## Design
 
 - **Tiers.** Required: harness state (HOME and external harness roots). Then `~/keep`. Then
-  attached files. Then the rest of HOME. The WIP bundle is built first, so the HOME limit is the
-  total budget minus the real WIP size.
+  attached files. Then the rest of HOME. Order: required HOME, then the WIP bundle, then
+  optional HOME in the room that is left, so optional files can never displace the repository.
 - **Groups.** Optional files are grouped by directory (`~/go`, `~/.cache/<x>`, `~/keep/<x>`),
   smallest group first. A group is saved whole or left out whole: half a toolchain is worse than
   none.
@@ -49,8 +49,8 @@ machine sleeps, or what survives.
   host, one zstd frame per group. If a group passes the byte limit, the file is truncated back to
   the group's start and the group is recorded as left out. The limit is on real output bytes, so
   it includes archive overhead.
-- **Manifest.** `leftOut` (bounded), `leftOutCount`, `leftOutBytes` and
-  `artifacts.home.compression`. Leaving out optional files keeps the snapshot
+- **Manifest.** `leftOut` (bounded), `leftOutCount` and
+  `artifacts.home.compression`/`uncompressedBytes`. Leaving out optional files keeps the snapshot
   `available`/`none`. A required file that cannot be saved degrades it, as today.
 - **Compatibility.** The agent compresses only when prepare advertises it. The restore request
   says which compression the agent reads; the Worker refuses to hand a compressed archive to an
@@ -70,25 +70,26 @@ capture is one attempt; nothing is deferred to a later tick.
 ## Implementation Checklist
 
 ### VM agent
-- [ ] Tier and group classification, shared by both runtimes, incl. `.gemini/antigravity-acp`
-- [ ] Streaming archive writer: frames per group, rollback, byte limit, uncompressed limit
-- [ ] Container capture uses it; optional errors and caps never fail the required tier
-- [ ] Standalone capture uses it
-- [ ] WIP first, HOME limit = total − WIP
-- [ ] Attached files saved and restored in both runtimes
-- [ ] Restore reads zstd and plain archives without an uncompressed staging copy where possible
-- [ ] Manifest `leftOut*` and `compression`; note on the first prompt after restore
-- [ ] `~/keep` exists in new workspaces
+- [x] Tier and group classification, shared by both runtimes, incl. `.gemini/antigravity-acp`
+- [x] Streaming archive writer: frames per group, rollback, byte limit, uncompressed limit
+- [x] Container capture uses it; optional errors and caps never fail the required tier
+- [x] Standalone capture uses it
+- [x] Required HOME, then WIP, then optional HOME in the room left
+- [x] Attached files saved and restored in both runtimes
+- [x] Restore reads zstd and plain archives without an uncompressed staging copy where possible
+- [x] Manifest `leftOut*` and `compression`; note on the first prompt after restore
+- [x] `~/keep` is saved before other optional files. SAM does not create it: the guidance tells the
+      agent to, so workspaces that never need it stay clean
 
 ### Control plane
-- [ ] Manifest schema, sanitizer, types; `leftOut` stays sleepable
-- [ ] Prepare advertises compression and the uncompressed limit (admin setting)
-- [ ] Restore gate for agents that cannot read zstd
-- [ ] Corrected sleep fallback text
-- [ ] Sleep guidance in `get_instructions`
+- [x] Manifest schema, sanitizer, types; `leftOut` stays sleepable
+- [x] Prepare advertises compression and the uncompressed limit (admin setting)
+- [x] Restore gate for agents that cannot read zstd
+- [x] Corrected sleep fallback text
+- [x] Sleep guidance in `get_instructions`
 
 ### Docs
-- [ ] `instant-sessions.md`, `configuration.md`, `concepts.mdx`, `admin-settings.md`, env-reference, rule 78
+- [x] `instant-sessions.md`, `configuration.md`, `concepts.mdx`, `admin-settings.md`, env-reference, rule 78
 
 ## Acceptance Criteria
 

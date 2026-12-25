@@ -466,8 +466,8 @@ a session in use is left alone.
 repository: the exact commit the workspace was on, its branch, and its uncommitted changes. SAM
 kept that and the conversation, and released the workspace. The notice lists what was kept and
 what was not. Files outside the repository that the snapshot did not save (often installed tools,
-caches, and the agent's own session files) are gone, and so is anything changed after that
-snapshot.
+caches, and the agent's own session files) are gone, and so are files Git ignores, anything outside
+the repository and the home folder, such as `/tmp`, and anything changed after that snapshot.
 
 Send a message to wake the chat. SAM starts a fresh workspace at the saved commit, and the agent
 starts a new session that rebuilds its context from the transcript. It is told to check

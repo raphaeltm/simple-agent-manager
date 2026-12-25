@@ -17,7 +17,7 @@ export function buildSleepInstruction(env: Env): string {
   return (
     'When this chat is idle, SAM can put it to sleep: it saves your files, deletes this machine, and restores them on a new one when you are needed again. ' +
     `These come back: this conversation, your repository work including uncommitted and untracked files, files attached to the chat, and the folder \`${SLEEP_KEEP_FOLDER}\`. The rest of your home folder comes back only as far as it fits. ` +
-    'These do not: files Git ignores, everything outside the repository and your home folder (such as /tmp), tool caches, installed packages, and running processes. ' +
+    'These do not: files Git ignores, everything outside the repository and your home folder (such as /tmp or a second checkout), tool caches, installed packages, and running processes. ' +
     `Put work files you will need later in \`${SLEEP_KEEP_FOLDER}\` (create it if it is missing), but no credentials and nothing large that you can download again: one save holds about ${limitMb} MB after compression. ` +
     `A save is kept for ${ttlDays} days, so push finished work to Git, and use the SAM Library for files needed longer.`
   );
