@@ -46,7 +46,7 @@ export function InboxContextDisclosure({
       >
         <span className="font-medium text-fg-primary">Context</span>
         <span className="min-w-0 flex-1 text-fg-muted">
-          {contextSummary(context.before.length, sinceCount)}
+          {contextSummary(context.before.length, sinceCount, context.since.truncated)}
         </span>
         <ChevronDown
           size={16}

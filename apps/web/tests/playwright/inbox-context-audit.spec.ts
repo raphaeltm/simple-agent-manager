@@ -243,7 +243,7 @@ for (const viewport of [
     });
 
     test('messages around the ask are drawn as the chat draws them', async ({ page }) => {
-      // Five screenshots of a long page: slower than the 15 s default on a CI runner.
+      // Six screenshots of a long page: slower than the 15 s default on a CI runner.
       test.setTimeout(45_000);
       const body = await openContext(page, RICH);
 
@@ -308,6 +308,8 @@ for (const viewport of [
       // The wide table and the long code line scroll inside their own boxes.
       await body.getByRole('table').scrollIntoViewIfNeeded();
       await screenshot(page, 'inbox-context-table');
+      await cut.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+      await screenshot(page, 'inbox-context-cut');
       await body.getByTestId('inbox-context-tool-runs').scrollIntoViewIfNeeded();
       await screenshot(page, 'inbox-context-since');
     });

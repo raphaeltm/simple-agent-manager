@@ -1,4 +1,5 @@
 import type { InboxItemContext } from '@simple-agent-manager/shared';
+import { ChevronUp } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 
@@ -81,8 +82,9 @@ export default function InboxContextMessages({
       <button
         type="button"
         onClick={onHide}
-        className="mt-1 min-h-11 cursor-pointer self-start rounded-md border-0 bg-transparent px-0 text-sm font-medium text-fg-muted hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+        className="mt-1 flex min-h-11 cursor-pointer items-center gap-1.5 self-start rounded-md border-0 bg-transparent px-0 text-sm font-medium text-fg-muted hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
       >
+        <ChevronUp size={15} aria-hidden="true" />
         Hide context
       </button>
     </div>

@@ -33,6 +33,8 @@ vi.mock('../../../src/hooks/useQueryScope', () => ({ useQueryScope: () => 'user-
 const { InboxContextDisclosure } =
   await import('../../../src/components/inbox/InboxContextDisclosure');
 const { contextTurns } = await import('../../../src/components/inbox/inbox-context-items');
+const { withoutCutOffAttachedFilesList } =
+  await import('../../../src/components/sent-attachments/attached-files-text');
 
 let at = 1_759_000_000_000;
 function message(over: Partial<InboxContextMessage> & { id: string }): InboxContextMessage {
@@ -329,6 +331,9 @@ describe("an inbox item's Context, opened", () => {
     const whole = `Compare these${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-PIC/chart.png\` (40000 bytes, image/png)\n- \`/workspaces/.private/U-TWO/rates.csv\` (900 bytes, text/csv)\n${ATTACHED_FILES_SECTION_END}`;
     // Every place the server's cut can land inside the generated list.
     const cuts = [
+      // Inside the heading, from its title on.
+      whole.indexOf('## Attached Files') + '## Attached Files'.length,
+      whole.indexOf('The following files') + 12,
       whole.indexOf('- `/workspaces') + 5,
       whole.indexOf('chart.png` (') + 14,
       whole.indexOf('- `/workspaces/.private/U-TWO'),
@@ -364,11 +369,11 @@ describe("an inbox item's Context, opened", () => {
       ...cuts.map(() => 'Compare these'),
       'My own long text…',
     ]);
-    expect(body.getAllByRole('list', { name: 'Files sent with this message' })).toHaveLength(6);
-    // The person's words are all there in the first five, so only the last says it was cut.
+    expect(body.getAllByRole('list', { name: 'Files sent with this message' })).toHaveLength(8);
+    // The person's words are all there in the others, so only the last says it was cut.
     const notes = body.getAllByTestId('inbox-context-cut');
     expect(notes).toHaveLength(1);
-    expect(turns()[5]).toContainElement(notes[0]!);
+    expect(turns()[7]).toContainElement(notes[0]!);
   });
 
   it('says when only part of a message is shown, and links to the chat', async () => {
@@ -403,6 +408,10 @@ describe("an inbox item's Context, opened", () => {
     expect(body.getByTestId('inbox-context-tool-runs')).toHaveTextContent(
       /^At least 41 tool runs$/
     );
+    // The folded line says the count is a floor too.
+    expect(screen.getByRole('button', { name: /^Context/ })).toHaveTextContent(
+      '1 message before · 42+ things done since'
+    );
     const more = body.getByTestId('inbox-context-more');
     expect(more).toHaveTextContent('More happened since it asked. Read it in the chat');
     expect(within(more).getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
@@ -429,6 +438,9 @@ describe("an inbox item's Context, opened", () => {
     expect(body.getByTestId('inbox-context-more')).toBeVisible();
     expect(body.queryByText('Nothing yet.')).not.toBeInTheDocument();
     expect(body.queryByTestId('inbox-context-tool-runs')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Context/ })).toHaveTextContent(
+      '1 message before · more done since'
+    );
   });
 
   it('folds again from its end, and puts focus back on the button that opens it', async () => {
@@ -464,6 +476,40 @@ describe("an inbox item's Context, opened", () => {
 
     expect(turns()).toHaveLength(40);
     expect(document.querySelectorAll('.glass-msg-user')).toHaveLength(20);
+  });
+});
+
+describe('withoutCutOffAttachedFilesList', () => {
+  const files = [{ uploadId: 'U-PIC', filename: 'chart.png' }];
+  const line = '- `/workspaces/.private/U-PIC/chart.png` (40000 bytes, image/png)';
+
+  it.each([
+    ['a heading of their own', 'Notes\n\n## Attached Fil'],
+    [
+      'the heading with other words after it',
+      'Notes\n\n## Attached Files\n\nThe following are mine',
+    ],
+    [
+      'their own list under the generated heading',
+      `Notes${ATTACHED_FILES_SECTION_START}- my own point`,
+    ],
+    [
+      'a path line with words of their own after it',
+      `Notes${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-PIC/chart.png\` is the one I mean`,
+    ],
+    [
+      'their own words after a whole generated line',
+      `Notes${ATTACHED_FILES_SECTION_START}${line}\nAnd one more thing`,
+    ],
+  ])('keeps %s', (_name, content) => {
+    expect(withoutCutOffAttachedFilesList(content, files)).toBe(content);
+  });
+
+  it('keeps everything when no file was sent with the message', () => {
+    const content = `Notes${ATTACHED_FILES_SECTION_START}${line.slice(0, 30)}`;
+    expect(withoutCutOffAttachedFilesList(content, [])).toBe(content);
+    // Control: the same text with a file sent is the generated list.
+    expect(withoutCutOffAttachedFilesList(content, files)).toBe('Notes');
   });
 });
 
