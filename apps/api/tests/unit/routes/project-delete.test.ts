@@ -268,8 +268,8 @@ describe('DELETE /api/projects/:id', () => {
 
     // All mutations should be collected and passed to batch
     // With 1 task: 3 grandchild + 7 child (tasks, env, files, profiles, run usage, githubRepos,
-    // gitlabRepos) + 2 library deletes + 1 update + 1 project = 14
-    expect(batchedStatements.length).toBe(14);
+    // gitlabRepos) + 2 library deletes + 1 workspace update + 1 kept-saves update + 1 project = 15
+    expect(batchedStatements.length).toBe(15);
   });
 
   it('calls requireProjectCapability for authorization', async () => {

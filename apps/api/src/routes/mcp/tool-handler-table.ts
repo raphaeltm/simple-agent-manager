@@ -48,6 +48,7 @@ import {
   handleResolveIncident,
 } from './incident-tools';
 import { handleRequestHumanInput } from './instruction-tools';
+import { handleRecoverSavedFiles } from './kept-save-tools';
 import {
   handleAddKnowledge,
   handleConfirmKnowledge,
@@ -61,7 +62,6 @@ import {
   handleSearchKnowledge,
   handleUpdateKnowledge,
 } from './knowledge-tools';
-import { handleRecoverSavedFiles } from './kept-save-tools';
 import { handleDeleteLibraryFile, handleDeleteLibraryFiles } from './library-delete-tools';
 import {
   handleDisplayFromLibrary,

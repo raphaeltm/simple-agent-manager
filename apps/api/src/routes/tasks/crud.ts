@@ -45,6 +45,7 @@ import {
   isLifecycleTaskStatus,
   recordTaskLifecycleEventBestEffort,
 } from '../../services/project-lifecycle-events';
+import { deleteKeptSavesForChat } from '../../services/session-kept-saves';
 import { type TaskDependencyEdge, wouldCreateTaskDependencyCycle } from '../../services/task-graph';
 import {
   canTransitionTaskStatus,
@@ -53,7 +54,6 @@ import {
   isTaskStatus,
 } from '../../services/task-status';
 import { cleanupTerminalTaskResourcesOrThrow } from '../../services/task-terminal-cleanup';
-import { deleteKeptSavesForChat } from '../../services/session-kept-saves';
 import { cleanupWorkspaceForDeletion } from '../../services/workspace-cleanup';
 import {
   appendStatusEvent,

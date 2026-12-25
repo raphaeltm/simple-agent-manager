@@ -80,7 +80,8 @@ export async function sendKeptSave(
     if (next > fromPart && Date.now() - startedAt >= budgetMs) {
       return { done: false, nextPart: next, partCount: planned.length };
     }
-    const part = planned[next]!;
+    const part = planned[next];
+    if (!part) break;
     const release = acquireLibraryMemory(part.length, {
       holder: 'saved files recovery',
       maxHoldMs: libraryMemoryHoldBudget(getTransferTimeout(env), getTransferTimeout(env)),
