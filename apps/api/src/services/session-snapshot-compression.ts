@@ -39,9 +39,9 @@ export async function sessionSnapshotCompressionConfig(env: Env): Promise<{
 }
 
 /**
- * Refuse a wake on an agent that cannot read this snapshot. Only an Instant container still on the
- * previous image can be that old. It would report the archive as corrupt and start without the
- * saved files; an error leaves the snapshot untouched, so a later wake gets a current container.
+ * Refuse a wake on an agent that cannot read this snapshot. Only an Instant container started on
+ * the previous image during a rollout can be that old. It counts as a failed restore either way;
+ * refusing keeps that agent from unpacking garbage and names the real cause.
  */
 export function requireReadableHomeCompression(
   manifest: unknown,
@@ -52,6 +52,6 @@ export function requireReadableHomeCompression(
   if (typeof compression !== 'string' || compression === '') return;
   if (compression === agentReads) return;
   throw errors.serviceUnavailable(
-    'This workspace runs an older SAM agent that cannot read the saved session. Retry on a current one.'
+    'This workspace runs an older SAM agent that cannot read the saved session.'
   );
 }

@@ -24,25 +24,37 @@ var snapshotExternalRootNames = []string{snapshotRootCodex, snapshotRootClaude, 
 type snapshotArchiveRoot struct {
 	logicalName string
 	path        string
+	// relocated lists, for HOME, the harness state folders inside it that are roots of their own.
+	relocated []string
 }
 
-func resolveLocalExternalSnapshotRoots(home string) ([]snapshotArchiveRoot, error) {
-	candidates, err := externalSnapshotRootCandidates(home, os.Getenv)
+// snapshotRootsBesideHome returns the harness state roots that HOME's own harness paths do not
+// cover, the attached files, and which of these roots lie inside HOME. A state folder moved to
+// another place in HOME (for example CODEX_HOME=~/work/codex) is a root too: it keeps its
+// credential exclusions and stays required.
+func snapshotRootsBesideHome(home string, getenv func(string) string) (roots []snapshotArchiveRoot, relocated []string, err error) {
+	candidates, err := externalSnapshotRootCandidates(home, getenv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var roots []snapshotArchiveRoot
 	for _, candidate := range candidates {
 		if candidate.path == "" {
 			continue
 		}
-		candidate.path = filepath.Clean(candidate.path)
-		if !filepath.IsAbs(candidate.path) || pathWithinRoot(home, candidate.path) {
-			continue
+		if pathWithinRoot(home, candidate.path) {
+			rel, err := filepath.Rel(home, candidate.path)
+			if err != nil {
+				return nil, nil, err
+			}
+			rel = filepath.ToSlash(rel)
+			if rel == "." || snapshotPathHasPrefix(rel, snapshotHarnessPaths) {
+				continue
+			}
+			relocated = append(relocated, rel)
 		}
 		roots = append(roots, candidate)
 	}
-	return roots, nil
+	return append(roots, snapshotAttachmentsRoot(home)...), relocated, nil
 }
 
 func externalSnapshotRootCandidates(home string, getenv func(string) string) ([]snapshotArchiveRoot, error) {

@@ -35,7 +35,7 @@ type snapshotHomeArchiver struct {
 }
 
 func newSnapshotHomeArchiver(source snapshotHomeSource, limits snapshotHomeLimits) (*snapshotHomeArchiver, error) {
-	writer, err := newSnapshotArchiveWriter(limits.compression, limits.archiveBytes, limits.contentBytes)
+	writer, err := newSnapshotArchiveWriter(limits)
 	if err != nil {
 		return nil, err
 	}
@@ -64,11 +64,12 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		if root.logicalName == snapshotRootAttachments {
 			continue
 		}
-		entries, _, err := a.source.inventory(ctx, root, snapshotScopeHarness)
+		entries, truncated, err := a.source.inventory(ctx, root, snapshotScopeHarness)
 		if err != nil {
 			return err
 		}
-		if len(entries) > a.writer.maxEntries {
+		// A list that was cut short hides conversation files, so nothing would name them as lost.
+		if truncated || len(entries) > a.writer.maxEntries {
 			return fmt.Errorf("snapshot HOME archive exceeds entry limit")
 		}
 		groups, skipped := planRequiredSnapshotGroups(root, entries, a.limits.fileBytes)
@@ -200,8 +201,8 @@ func (a *snapshotHomeArchiver) saveGroups(ctx context.Context, root snapshotArch
 	return nil
 }
 
-// withinReadLimit drops groups whose contents would pass the uncompressed limit, so the total
-// that is ever read is bounded too.
+// withinReadLimit drops groups whose contents would pass the uncompressed limit, so nothing
+// is read that could not be kept.
 func (a *snapshotHomeArchiver) withinReadLimit(groups []*snapshotHomeGroup, drop func(*snapshotHomeGroup, string)) []*snapshotHomeGroup {
 	room := a.limits.contentBytes - a.writer.raw
 	kept := make([]*snapshotHomeGroup, 0, len(groups))
@@ -245,6 +246,9 @@ func (s *snapshotGroupSaver) add(index int, name string, header *tar.Header, bod
 			return s.cutOff(snapshotLeftOutUnreadable)
 		}
 		return source.err
+	}
+	if errors.Is(err, errSnapshotArchiveEntries) {
+		return s.cutOff(snapshotLeftOutTooMany)
 	}
 	if errors.Is(err, errSnapshotArchiveFull) {
 		return s.cutOff(snapshotLeftOutTooBig)
@@ -292,9 +296,11 @@ func (s *snapshotGroupSaver) abandonFrom(reason string) error {
 			return fmt.Errorf("%w: %w", errSnapshotArchiveWrite, err)
 		}
 	}
-	for _, group := range s.groups[next:] {
-		s.drop(group, reason)
+	for index := next; index < len(s.groups); index++ {
+		s.saved[index] = -1
+		s.drop(s.groups[index], reason)
 	}
+	s.reportUnread()
 	return nil
 }
 
@@ -302,7 +308,7 @@ func (s *snapshotGroupSaver) abandonFrom(reason string) error {
 func (s *snapshotGroupSaver) reportUnread() {
 	for index, group := range s.groups {
 		if missing := group.files - s.saved[index]; s.saved[index] >= 0 && missing > 0 {
-			s.archiver.leftOut = append(s.archiver.leftOut, snapshotLeftOutEntry{Path: group.label, Reason: snapshotLeftOutUnreadable, Files: missing})
+			s.archiver.leftOut = append(s.archiver.leftOut, snapshotLeftOutEntry{Path: group.label, Reason: snapshotLeftOutPartly, Files: missing})
 		}
 	}
 }

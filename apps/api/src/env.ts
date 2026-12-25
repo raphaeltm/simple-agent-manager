@@ -291,8 +291,8 @@ export interface Env
   DEPLOYMENT_RELEASE_RECONCILIATION_ACTIVITY_GRACE_HOURS?: string; // Recent release-event protection window (default: 6)
   SESSION_SNAPSHOT_TTL_DAYS?: string; // Runtime hibernate snapshot retention (default: 7)
   SESSION_SNAPSHOT_R2_PREFIX?: string; // R2 key prefix for runtime hibernate snapshots
-  SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES?: string; // Max combined home/WIP snapshot size (default: 268435456)
-  SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES?: string; // Max individual file/dir included by vm-agent scanner (default: 268435456)
+  SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES?: string; // Max combined size of the compressed home archive and WIP bundle (default: 268435456)
+  SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES?: string; // Max individual uncommitted repository file; for compressed home files only when below the total budget (default: 268435456)
   SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS?: string; // No-progress upload/download watchdog window (default: 30000)
   SESSION_SNAPSHOT_UPLOAD_URL_TTL_SECONDS?: string; // Direct R2 snapshot upload URL lifetime (default: 900)
   SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS?: string; // Final checkpoint request-acceptance timeout (default: 300000)

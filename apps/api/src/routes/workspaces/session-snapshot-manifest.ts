@@ -4,6 +4,7 @@
  */
 import * as v from 'valibot';
 
+import { MAX_SESSION_SNAPSHOT_UNCOMPRESSED_MB } from '../../services/admin-settings-session-snapshot-definitions';
 import { SESSION_SNAPSHOT_HOME_COMPRESSION } from '../../services/session-snapshot-compression';
 import type { SessionSnapshotManifest } from '../../services/session-snapshots';
 
@@ -107,7 +108,15 @@ export const SessionSnapshotManifestSchema = v.object({
         ...SessionSnapshotArtifactEntrySchema.entries,
         // An archive this control plane never offered could not be restored later.
         compression: v.optional(v.literal(SESSION_SNAPSHOT_HOME_COMPRESSION)),
-        uncompressedBytes: v.optional(ByteCount),
+        // Bounded by the setting's maximum: a wake accepts this much, whatever the limit is now.
+        uncompressedBytes: v.optional(
+          v.pipe(
+            v.number(),
+            v.integer(),
+            v.minValue(0),
+            v.maxValue(MAX_SESSION_SNAPSHOT_UNCOMPRESSED_MB * 1024 * 1024)
+          )
+        ),
       })
     ),
     wip: v.optional(SessionSnapshotArtifactEntrySchema),

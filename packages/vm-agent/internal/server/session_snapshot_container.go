@@ -30,15 +30,12 @@ func (s *Server) resolveContainerSnapshotArchiveRoots(ctx context.Context, targe
 			envValues[key] = strings.TrimSpace(string(output))
 		}
 	}
-	candidates, err := externalSnapshotRootCandidates(home, func(key string) string { return envValues[key] })
+	candidates, relocated, err := snapshotRootsBesideHome(home, func(key string) string { return envValues[key] })
 	if err != nil {
 		return nil, err
 	}
 	var externalRoots []snapshotArchiveRoot
-	for _, candidate := range append(candidates, snapshotAttachmentsRoot(home)...) {
-		if candidate.path == "" || pathWithinRoot(home, candidate.path) {
-			continue
-		}
+	for _, candidate := range candidates {
 		kind, statErr := s.runSnapshotWorkspaceCommand(ctx, target, nil, "stat", "-c", "%F", "--", candidate.path)
 		if statErr != nil {
 			// An unused harness commonly has no state root. Only roots present in the
@@ -47,11 +44,14 @@ func (s *Server) resolveContainerSnapshotArchiveRoots(ctx context.Context, targe
 			continue
 		}
 		if strings.TrimSpace(string(kind)) != "directory" {
+			if candidate.logicalName == snapshotRootAttachments {
+				continue // Attached files are optional.
+			}
 			return nil, fmt.Errorf("container %s snapshot state root is not a directory", candidate.logicalName)
 		}
 		externalRoots = append(externalRoots, candidate)
 	}
-	return append(externalRoots, snapshotArchiveRoot{path: home}), nil
+	return append(externalRoots, snapshotArchiveRoot{path: home, relocated: relocated}), nil
 }
 
 func (s *Server) writeHostSnapshotArtifactToContainer(ctx context.Context, target *containerSnapshotTarget, hostPath, containerPath string) error {

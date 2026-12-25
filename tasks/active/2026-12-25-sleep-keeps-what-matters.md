@@ -62,10 +62,12 @@ machine sleeps, or what survives.
 
 ### Throughput (rule 81)
 
-Limit of the input: 2 GiB uncompressed, 100,000 entries per tier. Compression measured at
-~800 MB/s on a workstation core; at an assumed 150 MB/s on a shared vCPU the outer limit takes
-~14 s, plus upload of at most 256 MiB. All of it is inside the existing capture deadline. A
-capture is one attempt; nothing is deferred to a later tick.
+Limit of the input: 2 GiB uncompressed by default, 100,000 entries per archive. Compression
+measured at ~800 MB/s on a workstation core; at an assumed 150 MB/s on a shared vCPU the default
+limit takes ~14 s and the setting's 16 GiB maximum ~2 min, plus upload of at most 256 MiB. All of
+it is inside the existing 15-minute capture deadline. A wake reads the same bytes once to validate
+the archive and once to write it, and zstd decompresses faster than it compresses, so the default
+limit adds well under a minute. A capture is one attempt; nothing is deferred to a later tick.
 
 ## Implementation Checklist
 

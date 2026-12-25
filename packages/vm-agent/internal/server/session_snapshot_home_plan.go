@@ -51,21 +51,20 @@ const (
 	snapshotScopeRest                         // everything else in the root
 )
 
-// homePaths are the HOME paths a scope covers; nil for the rest scope.
-func (scope snapshotScope) homePaths() []string {
+// paths returns which paths of a root the scope lists (nil for the whole root) and which of them
+// it leaves to other scopes and roots. Only HOME is divided.
+func (scope snapshotScope) paths(root snapshotArchiveRoot) (only, except []string) {
+	if root.logicalName != "" {
+		return nil, nil
+	}
 	switch scope {
 	case snapshotScopeHarness:
-		return snapshotHarnessPaths
+		return snapshotHarnessPaths, nil
 	case snapshotScopeKeep:
-		return []string{snapshotKeepDir}
+		return []string{snapshotKeepDir}, root.relocated
 	default:
-		return nil
+		return nil, append(append([]string{snapshotKeepDir}, snapshotHarnessPaths...), root.relocated...)
 	}
-}
-
-// snapshotSeparateHomePaths are the HOME paths the rest scope leaves to the other scopes.
-func snapshotSeparateHomePaths() []string {
-	return append(append([]string{}, snapshotHarnessPaths...), snapshotKeepDir)
 }
 
 type snapshotInventoryEntry struct {
@@ -94,6 +93,7 @@ const (
 	snapshotLeftOutTooBig     = "did not fit in the save"
 	snapshotLeftOutTooMany    = "too many files"
 	snapshotLeftOutUnreadable = "could not be read"
+	snapshotLeftOutPartly     = "only some of its files could be read"
 	snapshotLeftOutLink       = "link to data outside the saved folders"
 	snapshotLeftOutTime       = "saving took too long"
 )

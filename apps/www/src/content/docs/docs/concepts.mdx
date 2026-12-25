@@ -13,7 +13,7 @@ Every workspace has one or more agent chat sessions and its own lifecycle: `pend
 
 A **VM workspace** additionally gives the agent a full Linux toolchain, Docker, and your `.devcontainer`; and automatic port detection for dev servers (see below). An **Instant** workspace trades all of that for a start measured in seconds.
 
-Workspace compute is **ephemeral**. Persistent sessions keep the conversation, uncommitted repository work, attached files and the folder `~/keep` while sleeping, and the rest of the home directory as far as it fits. If snapshots keep failing, SAM releases idle compute while keeping the conversation and available backups; unpublished files and saved agent state may be lost. Either way the snapshot expires after seven days, so push anything you need to keep longer.
+Workspace compute is **ephemeral**. Persistent sessions keep the conversation and uncommitted repository work while sleeping, then the folder `~/keep`, attached files and the rest of the home directory as far as they fit. If snapshots keep failing, SAM releases idle compute while keeping the conversation and available backups; unpublished files and saved agent state may be lost. Either way the snapshot expires after seven days, so push anything you need to keep longer.
 
 ### Runtimes: Instant vs VM
 

@@ -40,8 +40,16 @@ func saveTestHome(ctx context.Context, source snapshotHomeSource, limits snapsho
 	return savedTestHome{path: path, skipped: manifest.Skipped, leftOut: manifest.LeftOut}, err
 }
 
-func localTestHome(home string) localSnapshotHomeSource {
-	return localSnapshotHomeSource{homeDir: func() (string, error) { return home, nil }, homeOnly: true}
+// homeOnlySource keeps the harness roots and attached files of the machine running the tests out.
+type homeOnlySource struct{ localSnapshotHomeSource }
+
+func (s homeOnlySource) roots(context.Context) ([]snapshotArchiveRoot, error) {
+	home, err := s.homeDir()
+	return []snapshotArchiveRoot{{path: home}}, err
+}
+
+func localTestHome(home string) homeOnlySource {
+	return homeOnlySource{localSnapshotHomeSource{homeDir: func() (string, error) { return home, nil }}}
 }
 
 func mustSaveTestHome(t *testing.T, source snapshotHomeSource, limits snapshotHomeLimits) savedTestHome {

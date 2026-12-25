@@ -1,7 +1,9 @@
 package server
 
 import (
+	"archive/tar"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -46,9 +48,11 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 	}
 	defer closeArchive()
 	skipAttachments := false
+	var folders restoredFolders
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
+			folders.applyModes()
 			return nil
 		}
 		if err != nil {
@@ -69,41 +73,68 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 		if relativeName == "." || (skipAttachments && logicalName == snapshotRootAttachments) {
 			continue
 		}
-		if err := ensureSafeLocalSnapshotDestination(destination); err != nil {
-			if logicalName == snapshotRootAttachments {
-				// Attached files are optional. They must not cost the user the conversation.
-				slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
-				skipAttachments = true
-				continue
-			}
-			return err
-		}
-		target := filepath.Join(destination, filepath.FromSlash(relativeName))
-		if err := rejectSymlinkPath(destination, target); err != nil {
-			return err
-		}
-		if header.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, header.FileInfo().Mode().Perm()); err != nil { // NOSONAR gosecurity:S6096 -- the full archive and this root-confined, non-symlink target are validated above
+		if err := folders.restoreEntry(destination, relativeName, header, tr); err != nil {
+			if logicalName != snapshotRootAttachments {
 				return err
 			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
-			return err
-		}
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, header.FileInfo().Mode().Perm()) // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(f, tr)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
+			// Attached files are optional. They must not cost the user the conversation.
+			slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
+			skipAttachments = true
 		}
 	}
+}
+
+// restoredFolders remembers the saved modes of folders. A read-only folder, such as those in a Go
+// module cache, gets its mode only once its files are in it.
+type restoredFolders struct {
+	paths []string
+	modes []os.FileMode
+}
+
+func (f *restoredFolders) applyModes() {
+	for index := len(f.paths) - 1; index >= 0; index-- { // Children after their parents in the archive.
+		if err := os.Chmod(f.paths[index], f.modes[index]); err != nil {
+			slog.Warn("Restoring a folder's permissions failed", "path", f.paths[index], "error", err)
+		}
+	}
+}
+
+func (f *restoredFolders) restoreEntry(destination, relativeName string, header *tar.Header, body io.Reader) error {
+	if err := ensureSafeLocalSnapshotDestination(destination); err != nil {
+		return err
+	}
+	target := filepath.Join(destination, filepath.FromSlash(relativeName))
+	if err := rejectSymlinkPath(destination, target); err != nil {
+		return err
+	}
+	mode := header.FileInfo().Mode().Perm()
+	if header.FileInfo().IsDir() {
+		if err := os.MkdirAll(target, mode|0o700); err != nil { // NOSONAR gosecurity:S6096 -- the full archive and this root-confined, non-symlink target are validated above
+			return err
+		}
+		if mode&0o700 != 0o700 {
+			if err := os.Chmod(target, mode|0o700); err != nil { // It may already exist, read-only.
+				return err
+			}
+			f.paths, f.modes = append(f.paths, target), append(f.modes, mode)
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
+		return err
+	}
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
+	if os.IsPermission(err) {
+		// The new machine's image already has this file, read-only. Replace it, as tar does.
+		if removeErr := os.Remove(target); removeErr == nil {
+			file, err = os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) // NOSONAR gosecurity:S6096 -- same validated target
+		}
+	}
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(file, body)
+	return errors.Join(copyErr, file.Close())
 }
 
 func ensureSafeLocalSnapshotDestination(destination string) error {

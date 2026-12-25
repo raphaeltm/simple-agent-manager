@@ -28,6 +28,9 @@ var zstdFrameMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
 // errSnapshotArchiveFull means the current group does not fit. The caller rolls it back.
 var errSnapshotArchiveFull = errors.New("snapshot archive limit reached")
 
+// errSnapshotArchiveEntries means the group would take the archive past the entry count a restore accepts.
+var errSnapshotArchiveEntries = errors.New("snapshot archive entry limit reached")
+
 // snapshotArchiveWriter writes a tar in groups. Each group is its own zstd frame (or plain tar
 // blocks), so a group that does not fit can be cut off again without touching what came before.
 // limit counts real output bytes, so it includes tar headers and padding.
@@ -36,6 +39,7 @@ type snapshotArchiveWriter struct {
 	size       int64 // bytes in file, including the open group
 	limit      int64
 	rawLimit   int64 // uncompressed file contents
+	fileLimit  int64 // one uncompressed file
 	maxEntries int
 	encoder    *zstd.Encoder // nil for a plain tar
 	tar        *tar.Writer
@@ -46,9 +50,9 @@ type snapshotArchiveWriter struct {
 	groupCount int
 }
 
-func newSnapshotArchiveWriter(compression string, limit, rawLimit int64) (*snapshotArchiveWriter, error) {
-	w := &snapshotArchiveWriter{limit: limit, rawLimit: rawLimit, maxEntries: defaultSnapshotMaxArchiveEntries}
-	if compression == snapshotCompressionZstd {
+func newSnapshotArchiveWriter(limits snapshotHomeLimits) (*snapshotArchiveWriter, error) {
+	w := &snapshotArchiveWriter{limit: limits.archiveBytes, rawLimit: limits.contentBytes, fileLimit: limits.fileBytes, maxEntries: defaultSnapshotMaxArchiveEntries}
+	if limits.compression == snapshotCompressionZstd {
 		encoder, err := zstd.NewWriter(nil, zstd.WithWindowSize(snapshotZstdWindowBytes),
 			zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1), zstd.WithLowerEncoderMem(true))
 		if err != nil {
@@ -85,7 +89,11 @@ func (w *snapshotArchiveWriter) begin() {
 }
 
 func (w *snapshotArchiveWriter) add(name string, header *tar.Header, body io.Reader) error {
-	if w.entries >= w.maxEntries || w.raw+header.Size > w.rawLimit {
+	if w.entries >= w.maxEntries {
+		return errSnapshotArchiveEntries
+	}
+	// Checked again here because a file can grow after it was listed.
+	if header.Size > w.fileLimit || w.raw+header.Size > w.rawLimit {
 		return errSnapshotArchiveFull
 	}
 	clean := &tar.Header{Name: name, Mode: header.Mode & 0o777, ModTime: header.ModTime, Typeflag: tar.TypeDir}

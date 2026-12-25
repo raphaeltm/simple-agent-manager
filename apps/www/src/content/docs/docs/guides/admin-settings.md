@@ -490,8 +490,8 @@ allowed. VMs you added yourself, and VMs no task created, have no lifetime limit
 
 When a chat sleeps, SAM compresses the files outside the repository before saving them. The saved
 copy is limited by `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` (256 MiB for everything together).
-`sessionSnapshots.uncompressedMaxMb` limits how many megabytes of those files one sleep reads, which
-is also the most a wake writes back to disk. The default is 2,048; admins can set a whole number from
+`sessionSnapshots.uncompressedMaxMb` limits how many megabytes of those files one save can hold
+before compression, which is also the most a wake writes back to disk. The default is 2,048; admins can set a whole number from
 256 to 16,384. Optional files past the limit are left out, and the agent is told
 ([What gets restored](/docs/guides/instant-sessions/#what-gets-restored)). A change applies from the
 next sleep.
