@@ -235,6 +235,7 @@ export const handleInboxGetItem: Handler = (requestId, params, tokenData, env) =
       ...(params.responseCursor === undefined
         ? {}
         : { responseCursor: params.responseCursor as number }),
+      ...(params.updateCursor === undefined ? {} : { updateCursor: params.updateCursor as string }),
     }),
   }));
 

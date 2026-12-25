@@ -3,12 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,10 +14,9 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/config"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
-func TestStartupPreservationRealHTTPClosedTerminalsReachPrepare(t *testing.T) {
+func TestStartupPreservationRealHTTPBootLogConnectionsReachPrepare(t *testing.T) {
 	repo, _ := initSnapshotRemoteRepo(t)
 	isolateStartupSnapshotHome(t, t.TempDir())
 	store := &startupSnapshotStore{artifacts: make(map[string][]byte)}
@@ -34,7 +30,7 @@ func TestStartupPreservationRealHTTPClosedTerminalsReachPrepare(t *testing.T) {
 		}
 		return store.serve(w, r)
 	}
-	f := newInstantStartupFixture(t, instantStartupScenario{mode: config.TaskModeConversation, freshWorkspace: true, terminalDuringHandshake: true, handleExtra: extra})
+	f := newInstantStartupFixture(t, instantStartupScenario{mode: config.TaskModeConversation, freshWorkspace: true, holdHandshake: true, handleExtra: extra})
 	f.prepareSession(t, instantStartupScenario{})
 	s := f.server
 	procRoot := nativeCloudflareProcFixture(t)
@@ -46,17 +42,11 @@ func TestStartupPreservationRealHTTPClosedTerminalsReachPrepare(t *testing.T) {
 	runtime.ProjectID, runtime.ChatSessionID = "project-1", "chat-1"
 	s.config.WorkspaceDir, s.config.ContainerWorkDir = repo, repo
 	s.config.AllowedOrigins = []string{"*"}
-	s.config.DefaultShell = "/bin/sh"
-	s.config.TerminalWSMaxMessageBytes = config.DefaultTerminalWSMaxMessageBytes
-	s.config.TerminalWSReadTimeout = config.DefaultTerminalWSReadTimeout
-	s.config.TerminalWSPingInterval = config.DefaultTerminalWSPingInterval
 	s.sessionManager = auth.NewSessionManager("session", false, time.Hour)
 	session, err := s.sessionManager.CreateSession(&auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "test-user"}, Workspace: runtime.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.PTY = pty.NewManager(pty.ManagerConfig{ProcessGroup: true, DefaultShell: "/bin/sh", WorkDir: repo, DefaultRows: 24, DefaultCols: 80})
-	t.Cleanup(runtime.PTY.CloseAllSessions)
 	mux := http.NewServeMux()
 	s.setupRoutes(mux)
 	s.buildHTTPServers(mux)
@@ -86,32 +76,26 @@ func TestStartupPreservationRealHTTPClosedTerminalsReachPrepare(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("handshake not reached")
 	}
-	for i := 0; i < 3; i++ {
-		header := http.Header{"Cookie": {"session=" + session.ID}, "X-SAM-Workspace-Id": {runtime.ID}}
-		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/terminal/ws", header)
-		if err != nil {
-			t.Fatal(err)
-		}
-		readMsgOfType(t, conn, MessageTypeSession)
-		if err := conn.WriteJSON(map[string]any{"type": "input", "data": map[string]string{"data": fmt.Sprintf("printf 'terminal work survives %d' > terminal-edit.txt\n", i)}}); err != nil {
-			t.Fatal(err)
-		}
-		waitUntil(t, func() bool {
-			body, _ := os.ReadFile(filepath.Join(repo, "terminal-edit.txt"))
-			return string(body) == fmt.Sprintf("terminal work survives %d", i)
-		}, "terminal write")
-		conn.Close()
-		waitUntil(t, func() bool { return runtime.PTY.SessionCount() == 0 }, "closed terminal")
-	}
-	// Keep one real handler admitted when capture begins, so its fence must
-	// close the hijacked connection and wait for handler cleanup itself.
+	// Completed command writes remain snapshot input, with no PTY subsystem.
+	runStartupWorkspaceCommand(t, runtime, "printf 'command work survives' > command-edit.txt")
+	// Keep one real boot-log handler admitted when capture begins, so its fence
+	// must close the hijacked connection and wait for handler cleanup itself.
+	broadcaster := s.bootLogBroadcasters.GetOrCreate(runtime.ID)
+	broadcaster.Broadcast("bootstrap", "running", "capture fixture connected")
 	header := http.Header{"Cookie": {"session=" + session.ID}, "X-SAM-Workspace-Id": {runtime.ID}}
-	openTerminal, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/terminal/ws", header)
+	openLog, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/boot-log/ws", header)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { openTerminal.Close() })
-	readMsgOfType(t, openTerminal, MessageTypeSession)
+	t.Cleanup(func() { openLog.Close() })
+	_ = openLog.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var entry BootLogWSEntry
+	if err := openLog.ReadJSON(&entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Message != "capture fixture connected" {
+		t.Fatalf("missing boot-log history: %#v", entry)
+	}
 	f.releaseHandshake()
 	select {
 	case body := <-f.received:

@@ -4,6 +4,8 @@ import {
   sanitizeFilename,
 } from '@simple-agent-manager/shared';
 
+import { positiveIntEnv } from './positive-int-env';
+
 /** Image file extensions that can be rendered inline via <img> tag. */
 const IMAGE_EXTENSIONS = new Set([
   'png',
@@ -34,9 +36,24 @@ const PREVIEWABLE_VIDEO_MIMES = new Set([
   'video/ogg',
 ]);
 
+/** Audio types a browser plays in <audio>. Keep in sync with apps/api/src/services/file-serving-policy.ts */
+const PREVIEWABLE_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/flac',
+]);
+
 const PREVIEWABLE_MIMES = new Set([
   ...PREVIEWABLE_IMAGE_MIMES,
   ...PREVIEWABLE_VIDEO_MIMES,
+  ...PREVIEWABLE_AUDIO_MIMES,
   'application/pdf',
   'text/markdown',
   'text/html',
@@ -80,6 +97,11 @@ export function isVideoMime(mimeType: string, filename?: string): boolean {
   return PREVIEWABLE_VIDEO_MIMES.has(resolveEffectiveMimeType(mimeType, filename));
 }
 
+/** Check if a file is audio the preview API serves and a browser plays. */
+export function isAudioMime(mimeType: string, filename?: string): boolean {
+  return PREVIEWABLE_AUDIO_MIMES.has(resolveEffectiveMimeType(mimeType, filename));
+}
+
 /** Check if a MIME type is PDF. */
 export function isPdfMime(mimeType: string, filename?: string): boolean {
   return resolveEffectiveMimeType(mimeType, filename) === 'application/pdf';
@@ -97,15 +119,18 @@ export function isHtmlMime(mimeType: string, filename?: string): boolean {
 
 /** Default threshold for inline rendering (0–10 MB). Override via VITE_FILE_PREVIEW_INLINE_MAX_BYTES. */
 const DEFAULT_FILE_PREVIEW_INLINE_MAX_BYTES = 10 * 1024 * 1024;
-export const FILE_PREVIEW_INLINE_MAX_BYTES = import.meta.env.VITE_FILE_PREVIEW_INLINE_MAX_BYTES
-  ? parseInt(import.meta.env.VITE_FILE_PREVIEW_INLINE_MAX_BYTES)
-  : DEFAULT_FILE_PREVIEW_INLINE_MAX_BYTES;
+// A mistyped override gives the default: `size > NaN` is never true, which would lift the ceiling.
+export const FILE_PREVIEW_INLINE_MAX_BYTES = positiveIntEnv(
+  import.meta.env.VITE_FILE_PREVIEW_INLINE_MAX_BYTES,
+  DEFAULT_FILE_PREVIEW_INLINE_MAX_BYTES
+);
 
 /** Threshold above which only download is offered (> 50 MB). Override via VITE_FILE_PREVIEW_LOAD_MAX_BYTES. */
 const DEFAULT_FILE_PREVIEW_LOAD_MAX_BYTES = 50 * 1024 * 1024;
-export const FILE_PREVIEW_LOAD_MAX_BYTES = import.meta.env.VITE_FILE_PREVIEW_LOAD_MAX_BYTES
-  ? parseInt(import.meta.env.VITE_FILE_PREVIEW_LOAD_MAX_BYTES)
-  : DEFAULT_FILE_PREVIEW_LOAD_MAX_BYTES;
+export const FILE_PREVIEW_LOAD_MAX_BYTES = positiveIntEnv(
+  import.meta.env.VITE_FILE_PREVIEW_LOAD_MAX_BYTES,
+  DEFAULT_FILE_PREVIEW_LOAD_MAX_BYTES
+);
 
 /** Format file size as human-readable string. */
 export function formatFileSize(bytes: number): string {

@@ -2,6 +2,7 @@ import { createDeploymentPublishJobPorts } from '../app-deployment-ports/publish
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { runAgentEmailRecovery } from '../services/agent-email/recovery';
+import { scheduleCommandMaintenance } from '../services/approved-commands/maintenance';
 import { CAPACITY_POOL_CONTINUATION_CRON } from '../services/capacity-pool-refresh-defaults';
 import { drainCloudflareBuilds } from '../services/cloudflare-build-executor';
 import { reconcileDiagnosisRuns } from '../services/diagnosis-runner';
@@ -83,6 +84,7 @@ export async function scheduled(
 
   // Every sweep is isolated so one failure cannot suppress later recovery work.
   const sweeps = createSweepIsolator(env);
+  await sweeps.isolate('approved_commands', () => scheduleCommandMaintenance(env, ctx.waitUntil.bind(ctx)));
   await sweeps.isolate('deployment_publish_jobs', () =>
     runDeploymentPublishJobSweep(env, createDeploymentPublishJobPorts(env), ctx.waitUntil.bind(ctx))
   );

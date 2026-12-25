@@ -213,8 +213,8 @@ describe('parseLibraryFileHref', () => {
   const origin = 'https://app.example.org';
   it('reads the file, project and thread from a Library preview link', () => {
     expect(
-      parseLibraryFileHref('/projects/p%201/library?preview=F1&commentThread=t1', origin)
-    ).toEqual({ projectId: 'p 1', fileId: 'F1', commentThreadId: 't1' });
+      parseLibraryFileHref('/projects/p%2D1/library?preview=F1&commentThread=t1', origin)
+    ).toEqual({ projectId: 'p-1', fileId: 'F1', commentThreadId: 't1' });
     expect(parseLibraryFileHref(`${origin}/projects/p1/library?preview=F1`, origin)).toEqual({
       projectId: 'p1',
       fileId: 'F1',
@@ -236,5 +236,20 @@ describe('parseLibraryFileHref', () => {
     expect(parseLibraryFileHref('/projects/p1/ideas?preview=F1', origin)).toBeNull();
     expect(parseLibraryFileHref('/projects/p1/library/x?preview=F1', origin)).toBeNull();
     expect(parseLibraryFileHref('/projects/%E0%A4%A/library?preview=F1', origin)).toBeNull();
+  });
+
+  // Both ids go into an API path. A link whose ids could steer that path is not a Library link.
+  it('rejects ids that are not ids', () => {
+    for (const href of [
+      '/projects/..%2F..%2Fauth%2Ffoo%3Fa%3Db%23/library?preview=x',
+      '/projects/p%2F1/library?preview=F1',
+      '/projects/p%201/library?preview=F1',
+      '/projects/p1%3Fx%3D1/library?preview=F1',
+      '/projects/p1/library?preview=..',
+      '/projects/p1/library?preview=a%2Fb',
+      '/projects/p1/library?preview=a%3Fb',
+      `/projects/${'p'.repeat(65)}/library?preview=F1`,
+    ])
+      expect(parseLibraryFileHref(href, origin), href).toBeNull();
   });
 });

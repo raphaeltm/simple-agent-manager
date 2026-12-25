@@ -38,12 +38,10 @@ export type {
   WebsiteTrafficHost,
   WebsiteTrafficSection,
 } from './admin';
-export type { AdminComputeUsageResponse, AdminUserDetailedUsage } from './admin';
 export type {
   AdminDefaultQuotaResponse,
   AdminUserQuotasListResponse,
   AdminUserQuotaSummary,
-  AdminUserResolvedQuota,
 } from './admin';
 export {
   approveOrSuspendUser,
@@ -52,22 +50,18 @@ export {
   createPlatformCredential,
   deletePlatformCredential,
   downloadAdminDiagnosticArtifact,
-  fetchAdminComputeUsage,
   fetchAdminCosts,
   fetchAdminDebugDiagnoses,
   fetchAdminDebugDiagnosisRun,
   fetchAdminDebugDiagnosisRunEvents,
   fetchAdminDebugProjects,
-  fetchAdminDefaultQuota,
   fetchAdminErrors,
   fetchAdminErrorTrends,
   fetchAdminHealth,
   fetchAdminNodeUsage,
   fetchAdminPlatformConfig,
   fetchAdminProjectEventInspector,
-  fetchAdminUserComputeUsage,
   fetchAdminUserNodeUsage,
-  fetchAdminUserQuota,
   fetchAdminUserQuotas,
   fetchAIProxyConfig,
   fetchAnalyticsAiUsage,
@@ -128,7 +122,6 @@ export {
 export {
   createAgentProfile,
   createSkill,
-  deleteAgentCredential,
   deleteAgentCredentialByKind,
   deleteAgentProfile,
   deleteAgentSettings,
@@ -150,13 +143,11 @@ export {
   listAgentCredentials,
   listAgentProfiles,
   listAgents,
-  listProjectAgentCredentials,
   listSkills,
   saveAgentCredential,
   saveAgentSettings,
   saveProjectAgentCredential,
   saveProjectCloudCredential,
-  toggleAgentCredential,
   updateAgentProfile,
   updateProfilePicker,
   updateSkill,
@@ -165,7 +156,7 @@ export {
   upsertSkillRuntimeEnvVar,
   upsertSkillRuntimeFile,
 } from './agents';
-export { getCurrentUser } from './auth';
+export { getApprovedCommands, postApprovedCommandsAction } from './approved-commands';
 export {
   fetchInstallationDefaultCapacityPools,
   fetchProjectDefaultCapacityPools,
@@ -180,28 +171,17 @@ export type {
   AgentCredentialSetupConfig,
   AgentCredentialSetupSession,
   AgentCredentialSetupStatus,
-  CodexSetupConfig,
-  CodexSetupSession,
-  CodexSetupStatus,
   CreateAgentCredentialSetupResult,
-  CreateCodexSetupResult,
   GuidedSetupAgentType,
 } from './codex-setup';
 export {
   cancelAgentCredentialSetupSession,
-  cancelCodexSetupSession,
   CLAUDE_CODE_SETUP_AGENT_TYPE,
   CODEX_SETUP_AGENT_TYPE,
   createAgentCredentialSetupSession,
-  createCodexSetupSession,
   getAgentCredentialSetupConfig,
   getAgentCredentialSetupSession,
-  getCodexSetupConfig,
-  getCodexSetupSession,
-  GUIDED_SETUP_AGENT_TYPES,
-  isGuidedSetupAgentType,
   isTerminalAgentCredentialSetupStatus,
-  isTerminalCodexSetupStatus,
   setupConfigSupportsAgent,
   submitAgentCredentialSetupVerificationCode,
 } from './codex-setup';
@@ -408,7 +388,6 @@ export {
   listLibraryDirectories,
   listLibraryFiles,
   moveLibraryFile,
-  replaceLibraryFile,
   updateFileTags,
   uploadLibraryFile,
 } from './library';
@@ -471,11 +450,7 @@ export {
 export type { ListPoliciesResponse, ProjectPolicy } from './policies';
 export { deletePolicy, getPolicy, listPolicies, updatePolicy } from './policies';
 export { getProjectOverview } from './project-overview';
-export type {
-  AccountMapResponse,
-  DevcontainerConfigEntry,
-  DevcontainerConfigsResponse,
-} from './projects';
+export type { AccountMapResponse } from './projects';
 export {
   addProjectRepository,
   applyProjectMemberOffboarding,
@@ -497,7 +472,6 @@ export {
   getProjectRuntimeConfig,
   listActiveTasks,
   listAvailableRepositories,
-  listProjectDevcontainerConfigs,
   listProjectRepositories,
   listProjects,
   previewProjectMemberOffboarding,
@@ -580,19 +554,13 @@ export type {
   TaskSessionsResponse,
 } from './tasks';
 export {
-  addTaskDependency,
   closeConversationTask,
-  createProjectTask,
-  delegateTask,
-  deleteProjectTask,
   getProjectTask,
   getTaskSessions,
   listProjectTasks,
   listTaskEvents,
-  removeTaskDependency,
   requestAttachmentUpload,
   resumeProviderLimitTask,
-  runProjectTask,
   startProviderLimitTaskAnyway,
   submitTask,
   updateProjectTask,
@@ -610,7 +578,6 @@ export {
   rotateWebhookTriggerToken,
   runTrigger,
   setWebhookSigningSecret,
-  testTrigger,
   updateTrigger,
 } from './triggers';
 export {
@@ -618,7 +585,6 @@ export {
   fetchUserAiBudget,
   fetchUserAiUsage,
   fetchUserQuotaStatus,
-  resetUserAiBudget,
   updateUserAiBudget,
 } from './usage';
 export { getWorkflowRun, listWorkflowRuns } from './workflows';
@@ -626,9 +592,8 @@ export {
   createAgentSession,
   deleteWorkspace,
   getPortAccessUrl,
-  getTerminalToken,
   getWorkspace,
-  getWorkspaceTabs,
+  getWorkspaceConnectionToken,
   listAgentSessions,
   listAgentSessionsLive,
   listWorkspaceEvents,
@@ -641,7 +606,6 @@ export {
   sleepWorkspace,
   stopAgentSession,
   stopWorkspace,
-  suspendAgentSession,
   updateWorkspace,
   updateWorkspacePortsPublic,
 } from './workspaces';

@@ -18,16 +18,17 @@ import { requireApproved, requireAuth } from '../../src/middleware/auth';
 import { createOperationPorts } from '../../src/operation-ports';
 import { answerAgentInteraction } from '../../src/routes/chat-acp-interactions';
 import { registerChatPromptRoute } from '../../src/routes/chat-prompt-route';
-import { acpInteractionCallbackRoute } from '../../src/routes/projects/acp-interaction-callback';
 import { decrypt } from '../../src/services/encryption';
 import { rejectInboxReplyPermission } from '../../src/services/inbox/reject-reply-permission';
-import { signCallbackToken } from '../../src/services/jwt';
 import {
+  attentionRefFor,
   callTool,
   fetchMock,
   get,
+  interactionStore,
   ORIGIN,
   post,
+  postPermissionRequest,
   seed,
   type Seeded,
   testEnv,
@@ -132,55 +133,19 @@ describe('inbox reply capability through real routes and Durable Objects', () =>
   it('a permission reply persists its rejection and replays it from ProjectData without a self-RPC deadlock', async () => {
     testEnv.ACP_INTERACTIONS_ENABLED = 'true';
     const s = await seed();
-    const interactionId = crypto.randomUUID();
-    const callbackToken = await signCallbackToken(s.workspaceId, testEnv, {
-      callbackGeneration: null,
+    const created = await postPermissionRequest(s, {
+      runtimeIdentity: 'inbox-reply-runtime',
+      permissionName: 'Deploy release',
+      allowId: 'yes-specific',
+      declineId: 'no-specific',
+      toolCallId: 'deploy-tool',
+      payloadHash: 'a'.repeat(64),
     });
-    const callbacks = new Hono<{ Bindings: Env }>();
-    callbacks.onError(handleAppError);
-    callbacks.route('/api/projects', acpInteractionCallbackRoute);
-    const created = await callbacks.request(
-      `/api/projects/${s.projectId}/workspaces/${s.workspaceId}/acp-interactions`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${callbackToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          protocolVersion: 1,
-          interactionId,
-          generation: crypto.randomUUID(),
-          runtimeIdentity: 'inbox-reply-runtime',
-          agentSessionId: s.agentSessionId,
-          kind: 'permission',
-          payloadHash: 'a'.repeat(64),
-          detail: {
-            permissionName: 'Deploy release',
-            options: [
-              { id: 'yes-specific', kind: 'allow_once', name: 'Allow once' },
-              { id: 'no-specific', kind: 'reject_once', name: 'Decline once' },
-            ],
-          },
-          safeSummary: { toolCallId: 'deploy-tool', optionCount: 2 },
-          deadlineAt: Date.now() + 60_000,
-        }),
-      },
-      testEnv
-    );
     expect(created.status).toBe(201);
-    const store = testEnv.INTERACTION_STORE.get(
-      testEnv.INTERACTION_STORE.idFromName(`${s.projectId}/${s.chatSessionId}`)
-    );
+    const interactionId = created.interactionId;
+    const store = interactionStore(s);
     for (let i = 0; i < 3; i += 1) await runDurableObjectAlarm(store);
-    const markerId = await runInDurableObject(
-      store,
-      async (_instance, state) =>
-        state.storage.sql
-          .exec(
-            'SELECT attention_marker_id FROM interactions WHERE interaction_id = ?',
-            interactionId
-          )
-          .one().attention_marker_id as string
-    );
-    const ref = `attention:${s.chatSessionId}:${markerId}`;
+    const ref = await attentionRefFor(s, interactionId);
     const reply = await post(`${itemPath(s, ref)}/reply`, s.ownerCookie, {
       content: 'Please run the checks first.',
     });
@@ -237,33 +202,15 @@ describe('inbox reply capability through real routes and Durable Objects', () =>
 
     // Another permission can be answered between preparing the reply's reject receipt and
     // delivery. The stale reject must terminalize without replacing the person's decision.
-    const competingId = crypto.randomUUID();
-    const competing = await callbacks.request(
-      `/api/projects/${s.projectId}/workspaces/${s.workspaceId}/acp-interactions`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${callbackToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          protocolVersion: 1,
-          interactionId: competingId,
-          generation: crypto.randomUUID(),
-          runtimeIdentity: 'inbox-reply-runtime',
-          agentSessionId: s.agentSessionId,
-          kind: 'permission',
-          payloadHash: 'b'.repeat(64),
-          detail: {
-            permissionName: 'Competing decision',
-            options: [
-              { id: 'yes-specific', kind: 'allow_once', name: 'Allow once' },
-              { id: 'no-specific', kind: 'reject_once', name: 'Decline once' },
-            ],
-          },
-          safeSummary: { toolCallId: 'competing-tool', optionCount: 2 },
-          deadlineAt: Date.now() + 60_000,
-        }),
-      },
-      testEnv
-    );
+    const competing = await postPermissionRequest(s, {
+      runtimeIdentity: 'inbox-reply-runtime',
+      permissionName: 'Competing decision',
+      allowId: 'yes-specific',
+      declineId: 'no-specific',
+      toolCallId: 'competing-tool',
+      payloadHash: 'b'.repeat(64),
+    });
+    const competingId = competing.interactionId;
     expect(competing.status).toBe(201);
     const connector = createOperationPorts(testEnv).connector;
     const staleRejection = await connector.prepareAgentAnswer(

@@ -427,7 +427,7 @@ docker exec "$CONTAINER_ID" bash -c '
   fi
 
   # Check for built packages (pnpm build ran)
-  for pkg in packages/shared packages/ui packages/terminal packages/acp-client; do
+  for pkg in packages/shared packages/ui packages/acp-client; do
     if [ -d "/workspaces/'"$REPO_DIR_NAME"'/$pkg/dist" ]; then
       echo "  OK: $pkg/dist exists (pnpm build completed)"
     else

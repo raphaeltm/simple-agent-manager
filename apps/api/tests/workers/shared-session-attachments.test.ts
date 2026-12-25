@@ -196,6 +196,29 @@ describe('a teammate’s attachments in a shared chat', () => {
     expect((await inboxRow(f, deliveryId)).delivery_state).not.toBe('failed');
   });
 
+  it('lets everyone who can read the shared chat open a file sent in it, and nobody else', async () => {
+    const { f, teammate, cookies, call } = await sharedChat();
+    const attachment = await uploadAs(teammate);
+    const sent = await call(cookies.teammate, 'POST', '/prompt', {
+      content: 'Use these notes',
+      attachments: [attachment],
+    });
+    expect(sent.status, await sent.clone().text()).toBe(202);
+    const outsider = `outsider-${f.id}`;
+    await seedUser(outsider);
+    const file = `/attachments/${attachment.uploadId}?download=1`;
+
+    // The teammate's upload is read by the chat's owner as well as by the teammate.
+    for (const cookie of [cookies.owner, cookies.teammate]) {
+      const read = await call(cookie, 'GET', file);
+      expect(read.status, await read.clone().text()).toBe(200);
+      expect(await read.text()).toBe(FILE_TEXT);
+    }
+    // Someone who is not a member of the project is told nothing is there.
+    const outside = await call(await seedSignedInUser(outsider), 'GET', file);
+    expect(outside.status).toBe(404);
+  });
+
   it('refuses another member’s uploads: a prompt can only carry its sender’s own files', async () => {
     const { f, teammate, cookies, call } = await sharedChat();
     // The owner's upload, referenced by the teammate.

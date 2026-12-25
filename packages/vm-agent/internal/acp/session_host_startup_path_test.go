@@ -7,9 +7,9 @@ import (
 )
 
 // TestAgentEnvLeavesPATHToTheRuntime pins that SAM never replaces PATH for an
-// agent, on either runtime. The Instant image orders PATH so the managed gh shim
-// comes first and globally installed npm tools
-// (NPM_CONFIG_PREFIX=/var/lib/vm-agent/agents/npm) resolve; a devcontainer owns
+// agent, on either runtime. The Instant image orders PATH so agent tools (uv) and
+// globally installed npm tools (NPM_CONFIG_PREFIX=/var/lib/vm-agent/agents/npm)
+// resolve; a devcontainer owns
 // its own PATH. A replacement PATH silently drops those directories from every
 // agent shell.
 func TestAgentEnvLeavesPATHToTheRuntime(t *testing.T) {
@@ -25,9 +25,7 @@ func TestAgentEnvLeavesPATHToTheRuntime(t *testing.T) {
 				ContainerWorkDir: t.TempDir(),
 				ProcessLauncher:  LocalLauncher{},
 				SAMEnvFallback:   []string{"SAM_WORKSPACE_ID=test-workspace"},
-				GitTokenFetcher: func(context.Context) (string, error) {
-					return "session-token", nil
-				},
+				GitHubProject:    true,
 			},
 		})
 		defer host.Stop()
@@ -44,8 +42,8 @@ func TestAgentEnvLeavesPATHToTheRuntime(t *testing.T) {
 		if got := envEntriesWithKey(processEnv, "PATH"); len(got) != 1 || got[0] != imagePATH {
 			t.Fatalf("agent PATH = %v, want the image PATH unchanged", got)
 		}
-		if !hasEnvEntry(processEnv, "GH_TOKEN=session-token") {
-			t.Fatalf("agent env was not assembled (no session GH_TOKEN): %v", processEnv)
+		if !hasEnvEntry(processEnv, "SAM_WORKSPACE_ID=test-workspace") {
+			t.Fatalf("agent env was not assembled (no SAM_WORKSPACE_ID): %v", processEnv)
 		}
 	})
 

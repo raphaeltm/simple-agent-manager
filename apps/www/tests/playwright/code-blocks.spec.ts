@@ -147,6 +147,20 @@ for (const theme of THEMES) {
       await expect(titled.locator('.ln')).toHaveCount(9);
     });
 
+    test('the file tab sits on top of its own code, not behind the site navigation', async ({
+      page,
+    }) => {
+      await openInTheme(page, TITLED_POST, theme);
+      const block = codeBlock(page);
+      await block.scrollIntoViewIfNeeded();
+      const tab = await block.locator('.title').boundingBox();
+      const pre = await block.locator('pre').boundingBox();
+      if (!tab || !pre) throw new Error('the titled code block is not rendered');
+      expect(tab.height).toBeGreaterThan(0);
+      expect(tab.x).toBeGreaterThanOrEqual(pre.x);
+      expect(Math.abs(tab.y + tab.height - pre.y)).toBeLessThanOrEqual(2);
+    });
+
     test('code block icons load under the page Content Security Policy', async ({ page }) => {
       await page.addInitScript(() => {
         const violations: string[] = [];

@@ -1,165 +1,70 @@
 import type { InboxItem, InboxItemContext } from '@simple-agent-manager/shared';
-import { Check, ChevronDown, CircleAlert, Undo2, X } from 'lucide-react';
-import { type ReactNode, type Ref, useState } from 'react';
-import { Link } from 'react-router';
+import { Check, CircleAlert, FolderKanban, MessageSquare, Undo2, X } from 'lucide-react';
+import type { ReactNode, Ref } from 'react';
 
 import { formatDateTime } from '../../lib/time-utils';
-import { LibraryFileLink } from '../library/LibraryFileLink';
 import { RenderedMarkdown } from '../MarkdownRenderer';
 import {
   agentStateLong,
-  contextSummary,
+  chipLinks,
   formatAge,
+  formatReceivedAt,
   isIrreversibleApproval,
   isPausedOnItem,
   KIND_META,
-  linkIcon,
-  linkLabel,
-  linkTarget,
   timeLeft,
 } from './inbox-model';
+import { InboxContextDisclosure } from './InboxContextDisclosure';
+import { InboxLinks } from './InboxLinks';
 
-/** Agent-chosen links as one scrolling row of chips; each resolves with the reader's access. */
-export function InboxLinkChips({ item }: { item: InboxItem }) {
-  if (item.links.length === 0) return null;
-  const chip =
-    'flex h-11 max-w-[16rem] shrink-0 items-center gap-1.5 rounded-full border border-[var(--sam-chip-edge)] bg-[var(--sam-chip-bg)] px-3 text-[13px] text-fg-primary no-underline sm:h-9';
-  return (
-    <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
-      {item.links.map((link) => {
-        const Icon = linkIcon(link);
-        const target = linkTarget(item.projectId, link);
-        const content = (
-          <>
-            <Icon size={13} aria-hidden="true" className="shrink-0 text-fg-muted" />
-            <span className="min-w-0 truncate">{linkLabel(link)}</span>
-          </>
-        );
-        const key = `${link.kind}:${link.id}`;
-        if (!target)
-          return (
-            <span key={key} className={chip}>
-              {content}
-            </span>
-          );
-        return target.external ? (
-          <a
-            key={key}
-            href={target.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={chip}
-            title={target.href}
-          >
-            {content}
-            {/* The agent wrote the label; the host says where the link really goes. */}
-            {target.host && (
-              <span className="shrink-0 text-[11px] text-fg-muted">· {target.host}</span>
-            )}
-          </a>
-        ) : target.libraryFileId ? (
-          <LibraryFileLink
-            key={key}
-            projectId={item.projectId}
-            fileId={target.libraryFileId}
-            filename={link.label?.trim() || undefined}
-            className={chip}
-          >
-            {content}
-          </LibraryFileLink>
-        ) : (
-          <Link key={key} to={target.href} className={chip}>
-            {content}
-          </Link>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Messages before the ask and what the agent did since, collapsed to one line. */
-export function InboxContextDisclosure({ context }: { context: InboxItemContext }) {
-  const [open, setOpen] = useState(false);
-  const sinceCount = context.since.messages.length + context.since.activityCount;
-  return (
-    <div className="rounded-xl border border-[var(--sam-hairline)]">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl border-0 bg-transparent px-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-      >
-        <span className="font-medium text-fg-primary">Context</span>
-        <span className="min-w-0 flex-1 text-fg-muted">
-          {contextSummary(context.before.length, sinceCount)}
-        </span>
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          className={`shrink-0 text-fg-muted transition-transform ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-      {open && (
-        <div className="flex flex-col gap-3 border-t border-[var(--sam-hairline)] px-3 py-3">
-          {context.before.length > 0 && (
-            <div className="flex flex-col gap-2">
-              {context.before.map((message) => (
-                <p
-                  key={message.id}
-                  className="m-0 text-sm whitespace-pre-wrap break-words text-fg-secondary [overflow-wrap:anywhere]"
-                >
-                  <span className="font-medium text-fg-primary">
-                    {message.role === 'user' ? 'You' : 'Agent'}:{' '}
-                  </span>
-                  {message.content}
-                  {message.truncated ? '…' : ''}
-                </p>
-              ))}
-            </div>
-          )}
-          <div>
-            <p className="m-0 mb-1 text-xs font-medium tracking-wide text-fg-muted uppercase">
-              Since it asked
-            </p>
-            {sinceCount === 0 ? (
-              <p className="m-0 text-sm text-fg-muted">Nothing yet.</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {context.since.messages.map((message) => (
-                  <p
-                    key={message.id}
-                    className="m-0 text-sm whitespace-pre-wrap break-words text-fg-secondary [overflow-wrap:anywhere]"
-                  >
-                    {message.content}
-                    {message.truncated ? '…' : ''}
-                  </p>
-                ))}
-                {context.since.activityCount > 0 && (
-                  <p className="m-0 text-xs text-fg-muted">
-                    {context.since.activityCount} tool run
-                    {context.since.activityCount === 1 ? '' : 's'}
-                    {context.since.truncated ? ' and more' : ''}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** "2 of 3 from Ship billing": the one counter shown inside a stack. */
-export function InboxStackCounter({
-  position,
+/**
+ * Where an item comes from, the first line of an open item: the project, the chat (or group) it
+ * came from, and "2 of 3" when other open items stack with it. The global inbox mixes projects,
+ * so without this line the reader has to guess (the list row shows it; the open item did not).
+ */
+export function InboxItemOrigin({
+  item,
+  stackPosition,
 }: {
-  position: { index: number; total: number; topic: string | null };
+  item: InboxItem;
+  stackPosition: { index: number; total: number; topic: string | null } | null;
 }) {
+  const topic = stackPosition?.topic ?? item.topic;
+  // Inline text, not flex: a long project or chat name wraps like a sentence instead of
+  // stacking each part (and its separator) on a line of its own on a phone.
+  const icon = 'mr-1 inline-block shrink-0 align-[-2px]';
   return (
-    <p className="m-0 text-xs text-fg-muted" data-testid="inbox-stack-counter">
-      {position.index} of {position.total} from{' '}
-      <span className="text-fg-secondary">{position.topic ?? 'this chat'}</span>
+    <p
+      className="m-0 min-w-0 text-xs break-words text-fg-muted [overflow-wrap:anywhere]"
+      data-testid="inbox-item-origin"
+    >
+      <span className="font-medium text-fg-secondary">
+        <FolderKanban size={12} aria-hidden="true" className={icon} />
+        <span className="sr-only">Project: </span>
+        {item.projectName ?? 'Unnamed project'}
+      </span>
+      {topic && (
+        <>
+          <span aria-hidden="true" className="mx-1.5">
+            ›
+          </span>
+          <span>
+            <MessageSquare size={12} aria-hidden="true" className={icon} />
+            <span className="sr-only">Chat: </span>
+            {topic}
+          </span>
+        </>
+      )}
+      {stackPosition && (
+        <>
+          <span aria-hidden="true" className="mx-1.5">
+            ·
+          </span>
+          <span data-testid="inbox-stack-counter" className="whitespace-nowrap">
+            {stackPosition.index} of {stackPosition.total} in this group
+          </span>
+        </>
+      )}
     </p>
   );
 }
@@ -226,7 +131,8 @@ export function InboxReceiptRegion({ receipt }: { receipt: InboxReceipt | null }
 }
 
 /**
- * The ask: kind, agent state and age on one muted line, the title, the agent's reason, link chips
+ * The ask: where it is from (project, chat or group), then kind, agent state and when it arrived
+ * on one muted line, the title, the agent's reason, link chips
  * and the collapsed context. Answer controls are not here: the page pins them at the bottom.
  */
 export function InboxItemBody({
@@ -252,7 +158,7 @@ export function InboxItemBody({
   const irreversible = isIrreversibleApproval(item.answerSpec);
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="inbox-item-body">
-      {stackPosition && <InboxStackCounter position={stackPosition} />}
+      <InboxItemOrigin item={item} stackPosition={stackPosition} />
       <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-fg-muted">
         <span className="font-medium text-fg-secondary">{KIND_META[item.kind].label}</span>
         {state && (
@@ -273,7 +179,7 @@ export function InboxItemBody({
           title={formatDateTime(item.createdAt)}
           data-testid="inbox-item-created"
         >
-          {formatAge(item.createdAt, now)} ago
+          filed {formatReceivedAt(item.createdAt, now)} ({formatAge(item.createdAt, now)} ago)
         </time>
       </p>
       <h2
@@ -307,8 +213,18 @@ export function InboxItemBody({
         </p>
       )}
       {detail}
-      <InboxLinkChips item={item} />
-      {context && <InboxContextDisclosure context={context} />}
+      <InboxLinks
+        projectId={item.projectId}
+        links={chipLinks(item)}
+        label="Files and links on this item"
+      />
+      {context && item.sessionId && (
+        <InboxContextDisclosure
+          context={context}
+          projectId={item.projectId}
+          sessionId={item.sessionId}
+        />
+      )}
     </div>
   );
 }

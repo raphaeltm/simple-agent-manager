@@ -110,13 +110,6 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     category: 'Navigation',
   },
   {
-    id: 'focus-terminal',
-    key: '`',
-    modifiers: { meta: true },
-    description: 'Focus terminal',
-    category: 'Navigation',
-  },
-  {
     id: 'switch-worktree',
     key: 'w',
     modifiers: { meta: true, shift: true },
@@ -155,13 +148,6 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     key: 'n',
     modifiers: { meta: true, shift: true },
     description: 'New chat session',
-    category: 'Sessions',
-  },
-  {
-    id: 'new-terminal',
-    key: 't',
-    modifiers: { meta: true, shift: true },
-    description: 'New terminal tab',
     category: 'Sessions',
   },
 

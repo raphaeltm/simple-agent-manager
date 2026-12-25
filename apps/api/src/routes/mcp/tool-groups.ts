@@ -143,7 +143,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       },
       respond: {
         tool: 'inbox_respond',
-        summary: 'respond on an item from this chat; returns it to the inbox',
+        summary:
+          'respond on an item from this chat, with files as links (the markdown body can show a Library picture or video too: `![caption](library:<fileId>)`); returns it to the inbox',
       },
       resolve: {
         tool: 'inbox_resolve',
@@ -152,7 +153,7 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       },
       update: {
         tool: 'inbox_update_item',
-        summary: 'edit your open ask and bring it back to the inbox',
+        summary: 'edit your open ask and bring it back to the inbox, with a note of what changed',
       },
       cancel: {
         tool: 'inbox_cancel_item',
@@ -510,6 +511,41 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
         summary:
           'start an async build and publish of the Compose stack; then poll deployments_read publish_status',
       },
+    },
+  },
+  {
+    name: 'approved_commands_read',
+    requiresTask: true,
+    kind: 'read',
+    summary: 'Read this chat’s approved commands and reconcile original runs.',
+    methods: {
+      list: {
+        tool: 'approved_commands_list',
+        summary: 'definitions, owner review, eligibility and latest results',
+      },
+      status: {
+        tool: 'approved_commands_status',
+        summary: 'reconcile a durable runId without rerunning',
+      },
+    },
+  },
+  {
+    name: 'approved_commands_write',
+    requiresTask: true,
+    kind: 'write',
+    destructive: true,
+    summary:
+      'Propose commands for owner approval, request a named approved step or cancel it. No execution overrides.',
+    methods: {
+      propose: {
+        tool: 'approved_commands_propose',
+        summary: 'propose exact commands for owner review',
+      },
+      run: {
+        tool: 'approved_commands_run',
+        summary: 'request one approved name with a unique requestId',
+      },
+      cancel: { tool: 'approved_commands_cancel', summary: 'request cancellation of a runId' },
     },
   },
 ];

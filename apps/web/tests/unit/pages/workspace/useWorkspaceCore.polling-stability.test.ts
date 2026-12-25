@@ -14,41 +14,41 @@ import { describe, expect, it, vi } from 'vitest';
  * (See test-engineer review findings from 2026-04-03.)
  *
  * Patterns documented:
- * 1. loadWorkspaceState reads terminalToken from ref, not closure dep
+ * 1. loadWorkspaceState reads connectionToken from ref, not closure dep
  * 2. Polling interval reads status and loadWorkspaceState from refs, not effect deps
  * 3. Token refresh does not invalidate the polling effect
  */
 
 describe('useWorkspaceCore polling stability (React #185 regression)', () => {
-  it('loadWorkspaceState callback should depend only on workspace id, not on terminalToken', async () => {
+  it('loadWorkspaceState callback should depend only on workspace id, not on connectionToken', async () => {
     // This test verifies the pattern fix: the callback should NOT change identity
-    // when terminalToken changes. Instead, it reads the token from a ref.
+    // when connectionToken changes. Instead, it reads the token from a ref.
     //
     // Before the fix:
-    //   const loadWorkspaceState = useCallback(async () => { ... }, [id, terminalToken]);
-    //   // ← terminalToken in deps caused callback identity to change on every refresh
+    //   const loadWorkspaceState = useCallback(async () => { ... }, [id, connectionToken]);
+    //   // ← connectionToken in deps caused callback identity to change on every refresh
     //
     // After the fix:
-    //   const terminalTokenRef = useRef(terminalToken);
+    //   const connectionTokenRef = useRef(connectionToken);
     //   const loadWorkspaceState = useCallback(async () => {
-    //     const currentToken = terminalTokenRef.current;
+    //     const currentToken = connectionTokenRef.current;
     //     ...
     //   }, [id]);  // ← only id in deps
 
     // Simulate the ref pattern
-    let terminalToken = 'token-v1';
-    const terminalTokenRef = { current: terminalToken };
+    let connectionToken = 'token-v1';
+    const connectionTokenRef = { current: connectionToken };
 
     // The callback captures the ref, not the token value
     const id = 'ws-123';
     const loadWorkspaceState = () => {
-      const currentToken = terminalTokenRef.current;
+      const currentToken = connectionTokenRef.current;
       return { id, token: currentToken };
     };
 
     // Token refreshes
-    terminalToken = 'token-v2';
-    terminalTokenRef.current = terminalToken;
+    connectionToken = 'token-v2';
+    connectionTokenRef.current = connectionToken;
 
     // Same callback identity, but reads the new token
     const result = loadWorkspaceState();
@@ -131,7 +131,7 @@ describe('useWorkspaceCore polling stability (React #185 regression)', () => {
 
     let effectRunCount = 0;
     const loadWorkspaceStateRef = { current: vi.fn() };
-    const terminalTokenRef = { current: 'token-v1' };
+    const connectionTokenRef = { current: 'token-v1' };
 
     // Simulate the polling effect — should run exactly once per id change
     const simulateEffect = (_id: string) => {
@@ -145,12 +145,12 @@ describe('useWorkspaceCore polling stability (React #185 regression)', () => {
     expect(loadWorkspaceStateRef.current).toHaveBeenCalledTimes(1);
 
     // Token refresh happens — this should NOT trigger the effect
-    terminalTokenRef.current = 'token-v2';
+    connectionTokenRef.current = 'token-v2';
     // (Effect does NOT re-run because `id` hasn't changed)
     expect(effectRunCount).toBe(1); // Still 1 — no re-run
 
     // Another token refresh
-    terminalTokenRef.current = 'token-v3';
+    connectionTokenRef.current = 'token-v3';
     expect(effectRunCount).toBe(1); // Still 1
   });
 });

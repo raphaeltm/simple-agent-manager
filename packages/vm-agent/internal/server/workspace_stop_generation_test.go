@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 func workspaceStopRequest(token, body string) *http.Request {
@@ -117,11 +116,6 @@ func TestWorkspaceStopGenerationRechecksAfterLifecycleWait(t *testing.T) {
 	s, token, finish := newRestartGenerationTestServer(t, "running")
 	defer finish(errors.New("test complete"))
 	runtime := s.workspaces["ws-restart"]
-	runtime.PTY = pty.NewManager(pty.ManagerConfig{DefaultShell: "/bin/sh", DefaultRows: 24, DefaultCols: 80, CloseGrace: time.Millisecond})
-	t.Cleanup(runtime.PTY.CloseAllSessions)
-	if _, err := runtime.PTY.CreateSession("successor-user", 24, 80); err != nil {
-		t.Fatal(err)
-	}
 	dockerLog := filepath.Join(t.TempDir(), "docker.log")
 	dockerCLI := filepath.Join(t.TempDir(), "docker")
 	if err := os.WriteFile(dockerCLI, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SAM_STOP_DOCKER_LOG\"\n"), 0o755); err != nil {
@@ -167,9 +161,6 @@ func TestWorkspaceStopGenerationRechecksAfterLifecycleWait(t *testing.T) {
 	}
 	if current := s.snapshotWorkspaceRuntime(runtime); current.Status != "running" || current.EvictionGeneration != restartTestGeneration {
 		t.Fatalf("stale stop mutated successor: %#v", current)
-	}
-	if runtime.PTY.SessionCount() != 1 {
-		t.Fatal("stale stop closed successor PTY")
 	}
 	if data, err := os.ReadFile(dockerLog); err == nil && len(data) > 0 {
 		t.Fatalf("stale stop ran Docker: %s", data)

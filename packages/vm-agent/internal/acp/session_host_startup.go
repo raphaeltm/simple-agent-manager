@@ -166,15 +166,12 @@ func (h *SessionHost) resolveAgentEnvVars(ctx context.Context, containerID strin
 	}
 	envVars = mergeSAMEnvFallback(envVars, h.samEnvFallbackSnapshot())
 
-	if h.config.GitTokenFetcher != nil && !hasManagedSecretPlaceholder(envVars, "GH_TOKEN") {
-		envVars = removeEnvVar(envVars, "GH_TOKEN")
-		if token, err := h.config.GitTokenFetcher(ctx); err == nil && token != "" {
-			envVars = append(envVars, "GH_TOKEN="+token)
-			slog.Info("Injected GH_TOKEN via runtime fetch", "workspaceId", h.config.WorkspaceID)
-		} else if err != nil {
-			slog.Warn("Failed to fetch GH_TOKEN for ACP session — agent will run without GitHub access",
-				"workspaceId", h.config.WorkspaceID, "sessionId", h.config.SessionID, "error", err)
-		}
+	if h.config.GitHubProject {
+		// SAM keeps no GitHub token in the agent's environment. The placeholder
+		// tells whoever reads GH_TOKEN that exec_with_secrets supplies one. A
+		// GH_TOKEN variable of the project, profile or skill replaces it when the
+		// runtime assets are applied.
+		envVars = append(removeEnvVar(envVars, "GH_TOKEN"), "GH_TOKEN="+managedSecretPlaceholder("GH_TOKEN"))
 	}
 	return envVars
 }
