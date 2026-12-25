@@ -17,7 +17,7 @@ import {
   seedProjectWithMember,
   seedUser,
 } from '../routes/capacity-pool-test-seeds';
-import { expectDispatchLayers,seedDispatchLayers } from '../routes/dispatch-resource-layers';
+import { expectDispatchLayers, seedDispatchLayers } from '../routes/dispatch-resource-layers';
 
 const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
