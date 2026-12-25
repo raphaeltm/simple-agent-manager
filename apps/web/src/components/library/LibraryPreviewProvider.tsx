@@ -7,26 +7,50 @@
  * position, half-typed text and selection survive). Existing entry state is kept, because pages
  * read their own keys from it (`InboxPage`, `useInboxWalk`).
  *
+ * A file opened from a gallery (`FileGalleryScope`) can be paged to the others in it. Paging
+ * replaces the open file in the same history entry, so one Back still closes the viewer, and
+ * scrolls the page underneath to the card of the file now open, so closing shows where the
+ * reader got to.
+ *
  * One provider for the whole app means one viewer: every reference (inbox chips, idea Related
  * rows, comment threads, workflow outputs, markdown links) calls `useLibraryPreview()` rather than
  * each mounting `LibraryFilePreview` itself.
  */
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { importWithRetry } from '../../lib/lazy-with-retry';
 import { projectLibraryFilePath } from '../../lib/project-routes';
+import type { GalleryPaging } from '../shared-file-viewer/GalleryNav';
+import { FileGalleryContext, FileGalleryStore, markLanding } from './file-gallery';
 import {
+  type FilePreviewRequest,
+  isSentPreview,
   LIBRARY_PREVIEW_STATE_KEY,
   LibraryPreviewContext,
-  type LibraryPreviewRequest,
-  readLibraryPreview as readPreview,
+  readFilePreview as readPreview,
 } from './library-preview-context';
 
 // The viewer (markdown, media, comments) loads when a file is first opened, not with the app
 // shell this provider sits in.
 const LibraryFilePreview = lazy(async () => ({
   default: (await importWithRetry(() => import('./LibraryFilePreview'))).LibraryFilePreview,
+}));
+
+const SentFilePreview = lazy(async () => ({
+  default: (await importWithRetry(() => import('../sent-attachments/SentFilePreview')))
+    .SentFilePreview,
 }));
 
 function withoutPreview(state: unknown): Record<string, unknown> | null {
@@ -49,13 +73,17 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
   const locationRef = useRef(location);
   locationRef.current = location;
 
+  const [gallery] = useState(() => new FileGalleryStore());
+  // Whether the reader paged away from the card they opened: closing then shows them the new one.
+  const pagedRef = useRef(false);
+
   // What had focus on the page when the preview session began. A link inside one preview can
   // replace it with another file; focus must still go back to the page control, not to a link in
   // a viewer that no longer exists.
   const openerRef = useRef<HTMLElement | null>(null);
 
   const openLibraryFile = useCallback(
-    (request: LibraryPreviewRequest) => {
+    (request: FilePreviewRequest) => {
       const current = locationRef.current;
       const replacing = readPreview(current.state) !== null;
       // A new session records its opener, wherever it is (it may sit in the Library page's own
@@ -63,6 +91,7 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
       if (!replacing) {
         openerRef.current =
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        pagedRef.current = false;
       }
       const base = withoutPreview(current.state) ?? {};
       navigate(
@@ -97,11 +126,28 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
     // is gone, so return it to the page control that started the session.
     const opener = openerRef.current;
     openerRef.current = null;
-    if (opener?.isConnected && document.activeElement !== opener) opener.focus();
+    const paged = pagedRef.current;
+    pagedRef.current = false;
+    if (!opener?.isConnected) return;
+    if (document.activeElement !== opener) opener.focus({ preventScroll: paged });
+    if (paged) {
+      opener.scrollIntoView?.({ block: 'center' });
+      markLanding(opener);
+    }
   }, [isOpen]);
 
+  const pageTo = useCallback(
+    (id: string) => {
+      const request = gallery.request(id);
+      if (!request) return;
+      pagedRef.current = true;
+      openLibraryFile({ ...request, galleryItemId: id });
+    },
+    [gallery, openLibraryFile]
+  );
+
   const openInLibrary = useCallback(() => {
-    if (!preview) return;
+    if (!preview || isSentPreview(preview)) return;
     // Keep the thread a comment link opened on, so the Library opens with it too.
     navigate(
       projectLibraryFilePath(
@@ -113,23 +159,88 @@ export function LibraryPreviewProvider({ children }: Readonly<{ children: ReactN
   }, [navigate, preview]);
 
   return (
-    <LibraryPreviewContext.Provider value={openLibraryFile}>
-      {children}
-      {preview && (
-        <Suspense fallback={null}>
-          <LibraryFilePreview
-            // A different file or thread opens a fresh viewer, so its panel and focus start anew.
-            key={`${preview.projectId}:${preview.fileId}:${preview.commentThreadId ?? ''}`}
-            projectId={preview.projectId}
-            fileId={preview.fileId}
-            filename={preview.filename}
-            commentThreadId={preview.commentThreadId ?? null}
-            presentation="overlay"
+    <FileGalleryContext.Provider value={gallery}>
+      <LibraryPreviewContext.Provider value={openLibraryFile}>
+        {children}
+        {preview && (
+          <OpenPreview
+            preview={preview}
+            gallery={gallery}
+            openerRef={openerRef}
+            pagedRef={pagedRef}
+            onPageTo={pageTo}
             onOpenInLibrary={openInLibrary}
             onClose={close}
           />
-        </Suspense>
+        )}
+      </LibraryPreviewContext.Provider>
+    </FileGalleryContext.Provider>
+  );
+}
+
+/** The open file, and its place in the gallery it was opened from. */
+function OpenPreview({
+  preview,
+  gallery,
+  openerRef,
+  pagedRef,
+  onPageTo,
+  onOpenInLibrary,
+  onClose,
+}: {
+  preview: FilePreviewRequest;
+  gallery: FileGalleryStore;
+  openerRef: RefObject<HTMLElement | null>;
+  pagedRef: RefObject<boolean>;
+  onPageTo: (id: string) => void;
+  onOpenInLibrary: () => void;
+  onClose: () => void;
+}) {
+  // Only while a file is open: cards coming and going cost nothing otherwise.
+  const version = useSyncExternalStore(gallery.subscribe, gallery.getVersion);
+  const itemId = preview.galleryItemId;
+  const paging = useMemo<GalleryPaging | undefined>(() => {
+    void version; // The store's contents, which React cannot see change.
+    const place = gallery.place(itemId);
+    if (!place) return undefined;
+    return {
+      index: place.index,
+      count: place.ids.length,
+      wrap: false,
+      onNavigate: (index) => {
+        const id = place.ids[index];
+        if (id) onPageTo(id);
+      },
+    };
+  }, [gallery, itemId, onPageTo, version]);
+
+  // The page follows the open file, and keeps to it when earlier turns load in above. After the
+  // viewers' own effects: the one replaced has handed focus back to the page by now.
+  useEffect(() => {
+    const card = itemId ? gallery.element(itemId) : null;
+    if (!card || !pagedRef.current) return;
+    openerRef.current = card;
+    card.scrollIntoView?.({ block: 'center' });
+  }, [gallery, itemId, openerRef, pagedRef, version]);
+
+  return (
+    <Suspense fallback={null}>
+      {isSentPreview(preview) ? (
+        <SentFilePreview request={preview} paging={paging} onClose={onClose} />
+      ) : (
+        <LibraryFilePreview
+          // A different file or thread opens a fresh viewer, so its panel and focus start anew.
+          key={`${preview.projectId}:${preview.fileId}:${preview.commentThreadId ?? ''}`}
+          projectId={preview.projectId}
+          fileId={preview.fileId}
+          filename={preview.filename}
+          commentThreadId={preview.commentThreadId ?? null}
+          presentation="overlay"
+          onOpenInLibrary={onOpenInLibrary}
+          paging={paging}
+          onClose={onClose}
+        />
       )}
-    </LibraryPreviewContext.Provider>
+    </Suspense>
   );
 }

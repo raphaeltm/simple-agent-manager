@@ -5,9 +5,11 @@
  * put their own body and actions in it.
  */
 import { IconButton, paneClassName, useModalInteraction } from '@simple-agent-manager/ui';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { X } from 'lucide-react';
+import { type ReactNode, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+
+import { GalleryFooter, useGalleryKeys } from './GalleryNav';
 
 export interface AttachmentViewerFrameProps {
   /** What the file is called in the header. */
@@ -23,6 +25,8 @@ export interface AttachmentViewerFrameProps {
   index: number;
   count: number;
   onNavigate: (index: number) => void;
+  /** Next on the last file goes to the first, and back. False in a whole conversation. */
+  wrap?: boolean;
   onClose: () => void;
   testId?: string;
   children: ReactNode;
@@ -37,6 +41,7 @@ export function AttachmentViewerFrame({
   index,
   count,
   onNavigate,
+  wrap = true,
   onClose,
   testId = 'attachment-preview',
   children,
@@ -46,24 +51,11 @@ export function AttachmentViewerFrame({
 
   useModalInteraction({ enabled: true, modalRef, onEscape: onClose });
 
-  // Arrow keys page through attachments only while focus is on the dialog itself (where it lands
-  // on open) or on the previous/next buttons. An allow-list, so the scrollable text region, the
-  // zoom and wrap toggles, the player and any control added later keep their own arrow keys.
-  useEffect(() => {
-    if (count < 2) return;
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target;
-      const onChrome =
-        target === modalRef.current ||
-        target === document.body ||
-        (target instanceof Element && target.closest('[data-gallery-nav]') !== null);
-      if (!onChrome) return;
-      if (event.key === 'ArrowLeft') onNavigate((index - 1 + count) % count);
-      if (event.key === 'ArrowRight') onNavigate((index + 1) % count);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [count, index, onNavigate]);
+  const paging = useMemo(
+    () => ({ index, count, onNavigate, wrap }),
+    [index, count, onNavigate, wrap]
+  );
+  useGalleryKeys(modalRef, paging);
 
   return createPortal(
     <div
@@ -102,25 +94,11 @@ export function AttachmentViewerFrame({
         {children}
 
         {count > 1 && (
-          <footer className="flex shrink-0 items-center justify-between border-t border-[var(--sam-hairline)] px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
-            <IconButton
-              data-gallery-nav=""
-              label="Previous attachment"
-              icon={<ChevronLeft size={18} />}
-              onClick={() => onNavigate((index - 1 + count) % count)}
-            />
-            <span className="text-xs tabular-nums text-fg-muted" aria-live="polite">
-              {/* Paging says which file it landed on, not only its number. */}
-              <span className="sr-only">{title}, </span>
-              {index + 1} of {count}
-            </span>
-            <IconButton
-              data-gallery-nav=""
-              label="Next attachment"
-              icon={<ChevronRight size={18} />}
-              onClick={() => onNavigate((index + 1) % count)}
-            />
-          </footer>
+          <GalleryFooter
+            title={title}
+            paging={paging}
+            className="border-t border-[var(--sam-hairline)] px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]"
+          />
         )}
       </div>
     </div>,

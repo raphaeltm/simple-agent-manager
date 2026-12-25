@@ -17,6 +17,11 @@ import {
   useCoarsePointer,
   useCommentSelection,
 } from '../project-message-view/comments/useCommentSelection';
+import {
+  GalleryFooter,
+  type GalleryPaging,
+  useGalleryKeys,
+} from '../shared-file-viewer/GalleryNav';
 import { FileCommentPanel } from './FileCommentPanel';
 import { FileLinkedWorkSection } from './FileLinkedWorkSection';
 import { FilePreviewContent, isTooLargeToPreview, previewKindOf } from './FilePreviewContent';
@@ -36,6 +41,8 @@ export interface FilePreviewModalProps {
   presentation?: PreviewPresentation;
   /** Shown as "Open in Library" when the viewer was opened from outside the Library. */
   onOpenInLibrary?: () => void;
+  /** Set when the file is one of several to page through (`LibraryPreviewProvider`). */
+  paging?: GalleryPaging;
 }
 
 export function FilePreviewModal({
@@ -47,6 +54,7 @@ export function FilePreviewModal({
   initialCommentThreadId = null,
   presentation = 'screen',
   onOpenInLibrary,
+  paging,
 }: FilePreviewModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -152,6 +160,7 @@ export function FilePreviewModal({
   // Tab stays inside the viewer (and is pulled back in if focus strayed), Escape as above. Only
   // the topmost viewer listens, when one file's markdown opened another over it.
   useDialogFocusTrap(dialogRef, handleEscape, true, isTopmost);
+  useGalleryKeys(dialogRef, paging);
 
   const showMdToggle = kind === 'markdown' && mdContent !== null;
   const showHtmlToggle = kind === 'html' && !isTooLargeToPreview(kind, file.sizeBytes);
@@ -339,6 +348,8 @@ export function FilePreviewModal({
           </aside>
         )}
       </div>
+
+      {paging && paging.count > 1 && <GalleryFooter title={file.filename} paging={paging} />}
     </PreviewFrame>
   );
 }

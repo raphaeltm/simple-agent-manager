@@ -14,6 +14,11 @@ import { useQueryScope } from '../../hooks/useQueryScope';
 import { downloadLibraryFile, getLibraryFilePreviewUrl } from '../../lib/api/library';
 import { libraryFileQueryOptions } from '../../lib/query-options';
 import { useDialogFocusTrap } from '../chat/useDialogFocusTrap';
+import {
+  GalleryFooter,
+  type GalleryPaging,
+  useGalleryKeys,
+} from '../shared-file-viewer/GalleryNav';
 import { FilePreviewModal } from './FilePreviewModal';
 import { isTopmostPreview, PreviewFrame, type PreviewPresentation } from './PreviewFrame';
 
@@ -28,6 +33,8 @@ export interface LibraryFilePreviewProps {
   presentation?: PreviewPresentation;
   /** Offered as "Open in Library" when the preview was opened from elsewhere. */
   onOpenInLibrary?: () => void;
+  /** Set when the file is one of several to page through. */
+  paging?: GalleryPaging;
   onClose: () => void;
 }
 
@@ -36,23 +43,27 @@ function PreviewPlaceholder({
   title,
   error,
   presentation,
+  paging,
   onClose,
 }: Readonly<{
   title: string;
   error: boolean;
   presentation: PreviewPresentation;
+  paging?: GalleryPaging;
   onClose: () => void;
 }>) {
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const isTopmost = useCallback(() => isTopmostPreview(dialogRef.current), []);
   useDialogFocusTrap(dialogRef, onClose, true, isTopmost);
+  useGalleryKeys(dialogRef, paging);
 
   // Hand focus back to the opener on unmount. React runs this cleanup before the real viewer's
   // mount effect, so the viewer records the opener — not this frame — as where focus returns.
   // `useState` captures the opener during the first render, before the trap moves focus.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
-  useEffect(() => () => opener?.focus(), [opener]);
+  // preventScroll: the page may have been scrolled to another file's card meanwhile (paging).
+  useEffect(() => () => opener?.focus({ preventScroll: true }), [opener]);
 
   return (
     <PreviewFrame
@@ -85,6 +96,7 @@ function PreviewPlaceholder({
           <Spinner size="lg" />
         )}
       </section>
+      {paging && paging.count > 1 && <GalleryFooter title={title} paging={paging} />}
     </PreviewFrame>
   );
 }
@@ -96,6 +108,7 @@ export function LibraryFilePreview({
   commentThreadId = null,
   presentation = 'screen',
   onOpenInLibrary,
+  paging,
   onClose,
 }: LibraryFilePreviewProps) {
   const queryScope = useQueryScope();
@@ -110,6 +123,7 @@ export function LibraryFilePreview({
         title={filename ?? 'Opening file'}
         error={metadata.isError}
         presentation={presentation}
+        paging={paging}
         onClose={onClose}
       />
     );
@@ -125,6 +139,7 @@ export function LibraryFilePreview({
       initialCommentThreadId={commentThreadId}
       presentation={presentation}
       onOpenInLibrary={onOpenInLibrary}
+      paging={paging}
     />
   );
 }

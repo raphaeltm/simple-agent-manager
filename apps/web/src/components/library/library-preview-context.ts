@@ -1,3 +1,4 @@
+import type { TaskAttachment } from '@simple-agent-manager/shared';
 import { createContext, useContext } from 'react';
 import * as v from 'valibot';
 
@@ -9,9 +10,27 @@ export interface LibraryPreviewRequest {
   filename?: string;
   /** Open with the comments panel on this thread. */
   commentThreadId?: string | null;
+  /** The card it was opened from, when that card is in a gallery (`useFileGalleryItem`). */
+  galleryItemId?: string;
 }
 
-export type OpenLibraryFile = (request: LibraryPreviewRequest) => void;
+/** One file a person sent, opened from a gallery so it can be paged to and from. */
+export interface SentPreviewRequest {
+  projectId: string;
+  /** The chat it was sent in: the file is kept under it. */
+  sessionId: string;
+  attachment: TaskAttachment;
+  galleryItemId?: string;
+}
+
+/** What the app's one viewer can show. */
+export type FilePreviewRequest = LibraryPreviewRequest | SentPreviewRequest;
+
+export function isSentPreview(request: FilePreviewRequest): request is SentPreviewRequest {
+  return 'attachment' in request;
+}
+
+export type OpenLibraryFile = (request: FilePreviewRequest) => void;
 
 export const LibraryPreviewContext = createContext<OpenLibraryFile | null>(null);
 
@@ -33,13 +52,26 @@ const PreviewStateSchema = v.object({
   fileId: v.pipe(v.string(), v.minLength(1)),
   filename: v.optional(v.string()),
   commentThreadId: v.optional(v.nullable(v.string())),
+  galleryItemId: v.optional(v.string()),
+});
+
+const SentPreviewStateSchema = v.object({
+  projectId: v.pipe(v.string(), v.minLength(1)),
+  sessionId: v.pipe(v.string(), v.minLength(1)),
+  attachment: v.object({
+    uploadId: v.pipe(v.string(), v.minLength(1)),
+    filename: v.string(),
+    size: v.number(),
+    contentType: v.string(),
+  }),
+  galleryItemId: v.optional(v.string()),
 });
 
 /** The preview a history entry's state holds open, or null. */
-export function readLibraryPreview(state: unknown): LibraryPreviewRequest | null {
+export function readFilePreview(state: unknown): FilePreviewRequest | null {
   if (!state || typeof state !== 'object') return null;
   const parsed = v.safeParse(
-    PreviewStateSchema,
+    v.union([SentPreviewStateSchema, PreviewStateSchema]),
     (state as Record<string, unknown>)[LIBRARY_PREVIEW_STATE_KEY]
   );
   return parsed.success ? parsed.output : null;

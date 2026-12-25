@@ -193,17 +193,20 @@ export function SentAttachmentDialog({
   );
 }
 
-function SentViewer({
+/** One sent file with its place among the files it can be paged to. */
+export function SentViewer({
   file,
   index,
   count,
   onNavigate,
+  wrap,
   onClose,
 }: {
   file: SentFile;
   index: number;
   count: number;
   onNavigate: (index: number) => void;
+  wrap?: boolean;
   onClose: () => void;
 }) {
   const info = fileInfo(file.card);
@@ -217,6 +220,7 @@ function SentViewer({
       index={index}
       count={count}
       onNavigate={onNavigate}
+      wrap={wrap}
       onClose={onClose}
       testId="sent-attachment-viewer"
       actions={noHeaderDownload ? null : <DownloadLink file={file} compact />}

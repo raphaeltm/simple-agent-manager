@@ -16,6 +16,8 @@ import { useMemo, useState } from 'react';
 import { fileFacts, type FileMedia } from '../file-card/file-facts';
 import { fileInfo, stillKindOf } from '../file-card/file-still';
 import { FILE_CARD_BOX, FileThumb } from '../file-card/FileCard';
+import { GALLERY_LANDING, useFileGalleryItem } from '../library/file-gallery';
+import { type SentPreviewRequest, useLibraryPreview } from '../library/library-preview-context';
 import { type SentFile, sentFile } from './sent-file';
 import { SentAttachmentDialog } from './SentAttachmentDialog';
 import { useSentAttachmentViewerHost } from './SentAttachmentViewerHost';
@@ -25,7 +27,18 @@ const TRIGGER =
 const OPENS =
   'cursor-pointer hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
 
-function SentItem({ file, onOpen }: { file: SentFile; onOpen: (() => void) | null }) {
+function SentItem({
+  file,
+  request,
+  onOpen,
+}: {
+  file: SentFile;
+  /** How a gallery around it opens and pages to this file. */
+  request: SentPreviewRequest;
+  onOpen: (() => void) | null;
+}) {
+  const openInGallery = useLibraryPreview();
+  const { ref, galleryItemId } = useFileGalleryItem<HTMLButtonElement>(request);
   const [media, setMedia] = useState<FileMedia>({});
   const info = useMemo(() => fileInfo(file.card), [file.card]);
   const { filename } = file.attachment;
@@ -55,13 +68,16 @@ function SentItem({ file, onOpen }: { file: SentFile; onOpen: (() => void) | nul
   }
   return (
     <button
+      ref={ref}
       type="button"
-      onClick={onOpen}
+      onClick={() =>
+        galleryItemId && openInGallery ? openInGallery({ ...request, galleryItemId }) : onOpen()
+      }
       aria-haspopup="dialog"
       aria-label={`Open ${filename}, ${facts}`}
       title={filename}
       data-testid="sent-attachment"
-      className={`${TRIGGER} ${OPENS} ${box}`}
+      className={`${TRIGGER} ${OPENS} ${GALLERY_LANDING} ${box}`}
     >
       {content}
     </button>
@@ -103,6 +119,7 @@ export function SentAttachments({
           <li key={file.attachment.uploadId} className="max-w-full min-w-0">
             <SentItem
               file={file}
+              request={{ projectId, sessionId: sessionId ?? '', attachment: file.attachment }}
               onOpen={file.url ? () => (host ? host(files, index) : setOpenIndex(index)) : null}
             />
           </li>
