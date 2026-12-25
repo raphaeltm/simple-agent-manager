@@ -1,7 +1,7 @@
 import type { ProjectSummary } from '@simple-agent-manager/shared';
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { dehydrate, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { clear as idbClear, get as idbGet, keys as idbKeys, set as idbSet } from 'idb-keyval';
+import { clear as idbClear, get as idbGet, keys as idbKeys } from 'idb-keyval';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +23,7 @@ import {
   QUERY_PERSIST_SCHEMA_VERSION,
   RESTORED_QUERY_GC_TIME_MS,
 } from '../../../src/lib/query-persistence';
+import { seedPersistedCache } from '../../helpers/persisted-query-cache';
 
 const {
   mockUseSession,
@@ -591,7 +592,7 @@ describe('AuthProvider', () => {
       // Children must not appear until the restore has landed, otherwise the
       // first frame is an empty state and the cache is pointless.
       const storageKey = buildQueryPersistStorageKey('user:u1')!;
-      await idbSet(storageKey, {
+      await seedPersistedCache(storageKey, {
         timestamp: Date.now(),
         buster: QUERY_PERSIST_SCHEMA_VERSION,
         clientState: {
@@ -682,7 +683,7 @@ describe('AuthProvider', () => {
           fetchStatus: 'idle',
         },
       });
-      await idbSet(buildQueryPersistStorageKey('user:u1')!, {
+      await seedPersistedCache(buildQueryPersistStorageKey('user:u1')!, {
         timestamp: Date.now(),
         buster: QUERY_PERSIST_SCHEMA_VERSION,
         clientState: {
@@ -746,7 +747,7 @@ describe('AuthProvider', () => {
       // The cross-user leak this whole design exists to prevent — the shape of
       // the incident in tasks/archive/2026-08-05-namespace-library-cache-by-user.md.
       const storageKey = buildQueryPersistStorageKey('user:u1')!;
-      await idbSet(storageKey, {
+      await seedPersistedCache(storageKey, {
         timestamp: Date.now(),
         buster: QUERY_PERSIST_SCHEMA_VERSION,
         clientState: {
@@ -805,11 +806,17 @@ describe('AuthProvider', () => {
 
     it("deletes the previous user's persisted record on account switch", async () => {
       const previousKey = buildQueryPersistStorageKey('user:u1')!;
-      await idbSet(previousKey, {
+      const previous = new QueryClient();
+      previous.setQueryData(projectQueryKeys.list('u1', 50), [PRIVATE_PROJECT]);
+      await seedPersistedCache(previousKey, {
         timestamp: Date.now(),
         buster: QUERY_PERSIST_SCHEMA_VERSION,
-        clientState: { mutations: [], queries: [] },
+        clientState: dehydrate(previous),
       });
+      const recordsOfPreviousUser = async () =>
+        (await idbKeys()).filter((key) => String(key).startsWith(previousKey));
+      // The header and the project list.
+      expect(await recordsOfPreviousUser()).toHaveLength(2);
 
       mockUseSession.mockReturnValue({
         data: validSession,
@@ -836,7 +843,7 @@ describe('AuthProvider', () => {
       );
 
       expect(await screen.findByTestId('user-name')).toHaveTextContent('Other User');
-      await waitFor(async () => expect(await idbGet(previousKey)).toBeUndefined());
+      await waitFor(async () => expect(await recordsOfPreviousUser()).toEqual([]));
     });
 
     it('renders normally when there is no persisted record', async () => {

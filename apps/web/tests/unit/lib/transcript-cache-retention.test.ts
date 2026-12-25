@@ -9,7 +9,7 @@
  */
 import { persistQueryClient } from '@tanstack/query-persist-client-core';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { clear as idbClear, get as idbGet } from 'idb-keyval';
+import { clear as idbClear } from 'idb-keyval';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { chatQueryKeys, evictStaleTranscripts } from '../../../src/lib/query-options';
@@ -21,6 +21,7 @@ import {
   shouldDehydratePersistedQuery,
 } from '../../../src/lib/query-persist-config';
 import { createIdbQueryPersister } from '../../../src/lib/query-persistence';
+import { readPersistedCache } from '../../helpers/persisted-query-cache';
 
 const SCOPE = 'user-1';
 const MINUTE = 60_000;
@@ -91,14 +92,7 @@ describe('transcript size on disk', () => {
     };
   }
 
-  type Written = {
-    clientState: {
-      queries: Array<{
-        queryKey: unknown[];
-        state: { data: { messages: Array<{ id: string }>; hasMore: boolean } };
-      }>;
-    };
-  };
+  type WrittenTranscript = { messages: Array<{ id: string }>; hasMore: boolean };
 
   it('writes only the newest rows of a long transcript, and reports the rest as older history', async () => {
     const client = new QueryClient();
@@ -120,12 +114,13 @@ describe('transcript size on disk', () => {
     client.setQueryData(transcriptKey('short'), transcript('short', 3));
 
     const written = await vi.waitFor(async () => {
-      const record = await idbGet<Written>('transcript-size-test');
+      const record = await readPersistedCache('transcript-size-test');
       expect(record?.clientState.queries).toHaveLength(2);
       return record!;
     });
     const onDisk = (sessionId: string) =>
-      written.clientState.queries.find((query) => query.queryKey[5] === sessionId)!.state.data;
+      written.clientState.queries.find((query) => query.queryKey[5] === sessionId)!.state
+        .data as WrittenTranscript;
 
     expect(onDisk('paged-back').messages).toHaveLength(CHAT_TRANSCRIPT_PERSIST_MAX_ROWS);
     expect(onDisk('paged-back').messages.at(-1)?.id).toBe(`paged-back-m${long - 1}`);
