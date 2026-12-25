@@ -20,6 +20,12 @@ const SessionAutomationDrawer = lazy(async () => ({
     .SessionAutomationDrawer,
 }));
 
+// The approved-commands panel, loaded when first opened.
+const ApprovedCommandsDrawer = lazy(async () => ({
+  default: (await importWithRetry(() => import('../approved-commands/ApprovedCommandsDrawer')))
+    .ApprovedCommandsDrawer,
+}));
+
 // Same treatment for Related: the chat header already reads the linked-work query, so only
 // the panel's markup is deferred, not the data.
 // The Run receipt panel (Insights slice R), loaded when first opened.
@@ -34,7 +40,7 @@ const SessionLinkedWorkDrawer = lazy(async () => ({
 }));
 
 /**
- * The overlays the session tool rail opens: receipt, automation, related, report, complete and share. They live
+ * The overlays the session tool rail opens: receipt, automation, commands, related, report, complete and share. They live
  * beside the view rather than in `SessionHeader` because the actions that open them do.
  * Split out of `SessionMessageView` (`.claude/rules/18-file-size-limits.md`).
  */
@@ -85,6 +91,16 @@ export function SessionMessageViewDialogs({
             projectId={projectId}
             sessionId={sessionId}
             onClose={closeAutomation}
+          />
+        </Suspense>
+      )}
+
+      {sessionTools.commandsOpen && (
+        <Suspense fallback={null}>
+          <ApprovedCommandsDrawer
+            projectId={projectId}
+            sessionId={sessionId}
+            onClose={sessionTools.closeCommands}
           />
         </Suspense>
       )}

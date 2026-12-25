@@ -115,7 +115,7 @@ SAM's own source, so use an [Admin setting](/docs/guides/admin-settings/) where 
 | `SETUP_RATE_LIMIT_WINDOW_SECONDS`                  | `900`                 | Setup-token attempt window in seconds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `D1_SESSION_MODE`                                  | `first-primary`       | D1 Sessions API anchor for the Worker `fetch` handler. `first-primary` runs each request against one D1 session whose first query goes to the primary and whose later queries may be served by a caught-up read replica — same freshness, one wide-area round trip per request instead of one per query. `disabled` sends every query straight at the primary. An unrecognised value falls back to `first-primary` and is logged once per isolate. `scheduled()` and Durable Objects always use the unsessioned binding. |
 | `PLATFORM_CONFIG_CACHE_MS`                         | `60000`               | Per-isolate cache TTL for the resolved platform integration config (the `GITHUB_*`/`GITLAB_*`/`GOOGLE_LOGIN_*` fallbacks above and their runtime admin overrides). Resolving costs 14 D1 queries and runs on the auth preamble of every authenticated request. After a config change, isolates that already hold a cached copy converge within this window. Set to `0` to disable caching and always re-read D1.                                                                                                         |
-| `GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS`      | `3000`                | KV cache TTL for GitHub App installation tokens. The default is shorter than GitHub's one-hour token lifetime. Set to `0` to disable writes for new cache entries.                                                                                                                                                                                                                                                                                                                                                       |
+| `GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS`      | `3000`                | KV cache TTL for GitHub App installation tokens and the App's granted permissions. The default is shorter than GitHub's one-hour token lifetime. Set to `0` to disable writes for new cache entries.                                                                                                                                                                                                                                                                                                                     |
 | `GITHUB_INSTALLATION_TOKEN_REFRESH_MARGIN_SECONDS` | `300`                 | Cached GitHub App installation tokens that expire within this many seconds are minted again instead of reused, so a long cache TTL can never hand out an expiring token. Capped at `1800`, half the one-hour token lifetime.                                                                                                                                                                                                                                                                                             |
 | `GITHUB_REPO_ACCESS_CACHE_TTL_SECONDS`             | `300`                 | KV TTL for per-user, per-installation, per-repository pagination hints. Every authorization checks GitHub with the current user token; cached grants are never trusted. Set to `0` to disable hint writes. Nonzero hint TTLs below 60 seconds use the KV minimum of 60 seconds.                                                                                                                                                                                                                                          |
 | `GITHUB_TREE_CACHE_TTL_SECONDS`                    | `86400`               | KV cache TTL for immutable Git tree responses keyed by commit SHA. Branch refs are resolved to a commit SHA before lookup. Set to `0` to disable writes for new cache entries.                                                                                                                                                                                                                                                                                                                                           |
@@ -142,7 +142,7 @@ Set in GitHub Settings → Environments → production:
 | `D1_MIGRATION_READ_ATTEMPTS`                       | Attempts for a deployment verification read rejected by D1 resource limits. Defaults to `3`; range `1`–`5`. Other failures and exhausted retries block deployment; migration writes are never retried.                      | `3`                                      |
 | `D1_MIGRATION_READ_RETRY_DELAY_MS`                 | Delay between resource-limit read retries. Defaults to `10000` ms to clear the provider accounting window; range `0`–`60000`.                                                                                               | `10000`                                  |
 
-The reviewed default churning selectors (`DEFAULT_D1_MIGRATION_CHURNING_TABLES` in `scripts/deploy/d1-migration-churning-tables.ts`) are `DATABASE.deployment_releases`, `DATABASE.diagnostic_reconciliation_state`, `DATABASE.github_trigger_inbox`, `DATABASE.github_webhook_deliveries`, `DATABASE.lifecycle_phase_timings`, `DATABASE.lifecycle_state_episodes`, `DATABASE.lifecycle_state_observations`, `DATABASE.node_lifecycle_decisions`, `DATABASE.node_log_captures`, `DATABASE.operations_action_approvals`, `DATABASE.operations_audit_log`, `DATABASE.project_files`, `DATABASE.pull_request_checks`, `DATABASE.registry_credential_rate_limits`, `DATABASE.session_snapshot_traces`, `DATABASE.session_snapshots`, `DATABASE.sessions`, `DATABASE.trigger_executions`, `DATABASE.verifications`, `DATABASE.vm_provisioning_leases`, `DATABASE.webhook_deliveries`, and `OBSERVABILITY_DATABASE.platform_errors`. All other application tables retain zero row-decrease tolerance. Leave `D1_MIGRATION_CHURNING_TABLES` unset to use the complete reviewed default list. An explicit `D1_MIGRATION_CHURNING_TABLES` value replaces the default list, so it does not pick up tables added to the default later.
+The reviewed default churning selectors (`DEFAULT_D1_MIGRATION_CHURNING_TABLES` in `scripts/deploy/d1-migration-churning-tables.ts`) are `DATABASE.deployment_releases`, `DATABASE.diagnostic_reconciliation_state`, `DATABASE.github_trigger_inbox`, `DATABASE.github_webhook_deliveries`, `DATABASE.lifecycle_phase_timings`, `DATABASE.lifecycle_state_episodes`, `DATABASE.lifecycle_state_observations`, `DATABASE.node_lifecycle_decisions`, `DATABASE.node_log_captures`, `DATABASE.operations_action_approvals`, `DATABASE.operations_audit_log`, `DATABASE.project_files`, `DATABASE.pull_request_checks`, `DATABASE.registry_credential_rate_limits`, `DATABASE.session_snapshot_traces`, `DATABASE.session_snapshots`, `DATABASE.sessions`, `DATABASE.task_memory_predictions`, `DATABASE.trigger_executions`, `DATABASE.verifications`, `DATABASE.vm_provisioning_leases`, `DATABASE.webhook_deliveries`, and `OBSERVABILITY_DATABASE.platform_errors`. All other application tables retain zero row-decrease tolerance. Leave `D1_MIGRATION_CHURNING_TABLES` unset to use the complete reviewed default list. An explicit `D1_MIGRATION_CHURNING_TABLES` value replaces the default list, so it does not pick up tables added to the default later.
 
 `RESOURCE_PREFIX` is generated from `BASE_DOMAIN` as `s` plus the first six hex
 characters of the domain's SHA-256 hash. The self-host onboarding flow fills it
@@ -399,11 +399,18 @@ remain in place. The canonical ownership implementation is
 `apps/api/src/services/library-memory.ts`; multipart parsing is in
 `apps/api/src/routes/library-upload-request.ts`.
 
+Two settings bound the agent tools that manage Library files:
+
+| Runtime setting                   | Default | Purpose                                                                                                                                                                                                   |
+| --------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `library.mcpBulkDeleteMaxFiles`   | `500`   | Most files one `delete_library_files` call deletes or previews (1 to 1,000). A larger match is reported as remaining for a later call. On the Workers Free plan keep it at or below 500 (50 subrequests). |
+| `library.mcpDescriptionMaxLength` | `2000`  | Longest description, in characters, `update_library_file` accepts.                                                                                                                                        |
+
 ### Project file library cleanup
 
-| Variable                                    | Default | Description                                                                                                                                          |
-| ------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
+| Variable                                    | Default | Description                                                                                                                                                              |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library and chat-attachment objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
 
 ### Deployment release and compose artifact retention
 
@@ -438,20 +445,31 @@ then re-derives references from the remaining manifests
 Pulumi updates the existing assets bucket lifecycle resource on upgrades and creates
 the same rules on clean installs (`infra/resources/storage.ts:r2BucketLifecycle`).
 `temp-uploads/` is transient browser-upload staging; `tts/` is a regenerable audio
-cache. Durable `library/` content is deleted only with its project, and reachable
+cache. Durable `library/` content is deleted only with its project, as are the files
+people sent in chats under `chat-attachments/` (`deleteProjectChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`). That deletion is one attempt, made after
+the project's rows are gone (the project delete route,
+`apps/api/src/routes/projects/crud.ts`), and is not retried. If it fails, the API logs
+`project_delete.library_cleanup_failed` or
+`project_delete.chat_attachment_cleanup_failed` with the project ID; a cleanup the
+platform ends early logs neither that nor its `..._cleanup_completed` line. Objects
+left behind can no longer be read through SAM, but they stay in the bucket until an
+operator deletes the `library/<projectId>/` and `chat-attachments/<projectId>/`
+prefixes with an S3-compatible tool. Reachable
 `compose-image-artifacts/` are governed by deployment release retention. Archived
 ProjectData tool payloads stay private and retrievable through Worker/MCP access
 paths while message rows retain their text in the Durable Object, so these durable
 prefixes do not have age-only lifecycle rules.
 
-| Pulumi option               | Default | Object prefix                 | Description                                                        |
-| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------ |
-| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle |
-| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                              |
-| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                       |
-| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                              |
-| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only           |
-| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only     |
+| Pulumi option               | Default | Object prefix                 | Description                                                               |
+| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle        |
+| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                     |
+| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                              |
+| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                     |
+| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only                  |
+| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only            |
+| n/a                         | n/a     | `chat-attachments/`           | Files people sent in chats; kept until the project is deleted, no setting |
 
 All TTL options must be positive integers. Set overrides with `pulumi config set`
 against the target stack before running its deployment workflow.
@@ -554,7 +572,7 @@ VM failures use a durable local SQLite outbox and a private R2 artifact. Generat
 
 The VM Agent process accepts the corresponding `ERROR_REPORT_*` overrides for flush interval, batch size/bytes, outbox size and path, SQLite busy timeout, HTTP timeout, retry bounds, attempts, spool path/bytes, artifact bytes, retention, collector timeout/count/concurrency, document bytes, recursive value depth/items, string bytes, structured event limit, response-read bytes, and persisted-error bytes. Generated deployments pass these validated values through cloud-init into the VM Agent systemd service, so overrides apply to newly provisioned nodes. Defaults are listed in `apps/api/.env.example`; the common defaults are a 32 KiB error batch, 1,000-row outbox, 2 MiB artifact, 20 MiB spool, and 24-hour local retention.
 
-Pulumi options `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer) configure the private prefix and an independent R2 lifecycle rule. They do not require a separate bucket or manually managed Worker variable. The prefix cannot begin with the application-owned namespaces `agents`, `cli`, `compose-image-artifacts`, `library`, `resource-history`, `session-snapshots`, `temp-uploads`, or `tts`, because the lifecycle would otherwise expire unrelated objects.
+Pulumi options `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer) configure the private prefix and an independent R2 lifecycle rule. They do not require a separate bucket or manually managed Worker variable. The prefix cannot begin with the application-owned namespaces `agents`, `chat-attachments`, `cli`, `compose-image-artifacts`, `library`, `resource-history`, `session-snapshots`, `temp-uploads`, or `tts`, because the lifecycle would otherwise expire unrelated objects.
 
 ### Platform Feedback Triage
 
@@ -1101,7 +1119,7 @@ need the person, so a page can list fewer; the app follows `nextCursor` for more
 | `TASK_LIVENESS_NODE_HEALTH_PROBE_TIMEOUT_MS`       | `5000` (5 sec)                         | Per-candidate timeout for stale-VM-node health probes used by ProjectData idle cleanup and stuck-task reconciliation; a timeout is inconclusive and preserves the task and workspace                                                                                                                                                                                                                                                           |
 | `IDLE_CLEANUP_MAX_CANDIDATES_PER_SWEEP`            | `5`                                    | Maximum exact-session task candidates inspected by a ProjectData idle-cleanup pass; workspace deletion is deferred when this bound cannot prove every reporter-scoped runtime conclusively dead                                                                                                                                                                                                                                                |
 | `IDLE_CLEANUP_MAX_RESIDENCE_MS`                    | `7200000` (2 hr)                       | Maximum residence for a ProjectData idle-cleanup schedule before repeated preserved/error outcomes stop re-arming, preserve the workspace, and surface an attention marker                                                                                                                                                                                                                                                                     |
-| `WORKSPACE_IDLE_TIMEOUT_MS`                        | `7200000` (2 hr)                       | Installation default for how long an active chat session's workspace can go without messages or terminal activity before ProjectData retires it, once its runtime is conclusively dead; a project's Workspace Idle Timeout (30 min to 24 hr) overrides it                                                                                                                                                                                      |
+| `WORKSPACE_IDLE_TIMEOUT_MS`                        | `7200000` (2 hr)                       | Installation default for how long an active chat session's workspace can go without messages before ProjectData retires it, once its runtime is conclusively dead; a project's Workspace Idle Timeout (30 min to 24 hr) overrides it                                                                                                                                                                                                           |
 | `WORKSPACE_IDLE_BACKOFF_BASE_MS`                   | `600000` (10 min)                      | First retry delay after a ProjectData workspace-idle check finds an idle workspace it cannot retire yet: inconclusive task candidates, a live or unprovable runtime, a missing project identity, or a failed check                                                                                                                                                                                                                             |
 | `WORKSPACE_IDLE_BACKOFF_MAX_MS`                    | `21600000` (6 hr)                      | Maximum retry delay for repeated workspace-idle checks that cannot retire an idle workspace; the delay doubles from the base and resets on new activity or when the session wakes                                                                                                                                                                                                                                                              |
 | `TASK_RUN_ABSOLUTE_CEILING_MS`                     | `86400000` (24 hr)                     | Absolute runaway-cost ceiling; first requests sleep for a conversation within the sleep grace, then fails runtimes that cannot sleep, including demonstrably live ones. Measured from the age of the **currently allocated runtime generation** (`workspaces.created_at`), not from `tasks.started_at`, and applied only while a runtime generation exists — a conversation whose workspace has been released holds no compute for it to bound |
@@ -1821,7 +1839,7 @@ Deployment nodes use the tunnel for their VM agent connection only. Their app ro
 
 New public-DNS nodes generate `/etc/sam/tls/origin-ca-key.pem` locally in cloud-init and fetch only the signed certificate from `POST /api/nodes/:id/origin-ca-certificate` (`packages/cloud-init/src/template-ingress.ts`, `apps/api/src/routes/node-lifecycle.ts`). Legacy `ORIGIN_CA_CERT` and `ORIGIN_CA_KEY` Worker secrets are not required for new node provisioning.
 
-With `VM_AGENT_TRANSPORT=cloudflare-tunnel`, SAM creates one remotely managed tunnel per new managed VM incarnation, for workspace and deployment nodes alike, and points its existing backend hostname at that tunnel. The API still uses HTTPS to Cloudflare; cloudflared connects outbound from the VM and forwards to a dedicated authenticated loopback listener. The VM receives only its connector token, stored in a mode-0400 credential file readable by the dedicated connector service, and does not request an Origin CA certificate. Agent and SSH ports are blocked on public interfaces. Preview ports, terminals, and API agent calls use the tunnel. Deployment-node app routes do not: they stay public on ports 80 and 443 (see below). Instant containers retain their Durable Object transport. The setting does not migrate running nodes. Set it back to `vm-public-dns` to change future provisioning; existing tunnel nodes continue using their tunnels until deleted.
+With `VM_AGENT_TRANSPORT=cloudflare-tunnel`, SAM creates one remotely managed tunnel per new managed VM incarnation, for workspace and deployment nodes alike, and points its existing backend hostname at that tunnel. The API still uses HTTPS to Cloudflare; cloudflared connects outbound from the VM and forwards to a dedicated authenticated loopback listener. The VM receives only its connector token, stored in a mode-0400 credential file readable by the dedicated connector service, and does not request an Origin CA certificate. Agent and SSH ports are blocked on public interfaces. Preview ports, and API agent calls use the tunnel. Deployment-node app routes do not: they stay public on ports 80 and 443 (see below). Instant containers retain their Durable Object transport. The setting does not migrate running nodes. Set it back to `vm-public-dns` to change future provisioning; existing tunnel nodes continue using their tunnels until deleted.
 
 VM workspace admission uses persisted `workspaces.resolved_reservation_json` snapshots and provider capacity fields in a final single-statement D1 reservation (`apps/api/src/services/workspace-placement.ts`). Aggregate CPU, memory, and disk reservations plus `exclusiveNode` control packing. Fresh telemetry remains mandatory on occupied nodes; disk pressure and CPU saturation veto reuse, while live memory percentage is a scoring signal rather than a second capacity gate (`packages/scheduler-core/src/workspace-resource-capacity.ts`, `apps/api/src/durable-objects/task-runner/node-selection.ts`). There is no workspace-count or co-tenant cap: `MAX_WORKSPACES_PER_NODE` and `maxCoTenants` were removed, and legacy reservation rows that still carry `maxCoTenants` are admitted on their resource reservations alone. Live memory-threshold settings remain scoring inputs, not gates. VM agents report optional per-workspace memory telemetry in heartbeat metrics when Docker stats can be collected within the configured bounds (`packages/vm-agent/internal/server/health.go`, `packages/vm-agent/internal/sysinfo/docker_metrics.go`).
 
@@ -1873,6 +1891,17 @@ Files attached to a project chat message are staged in R2 and delivered with the
 enforces the built-in size and count limits as well, so lowering those takes effect but raising
 them doesn't; the upload-link lifetime isn't checked in the browser. Set them in `wrangler.toml`
 `[vars]`.
+
+The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). Just before a
+message is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
+(`keepChatAttachments()` in `apps/api/src/services/chat-attachments.ts`) so the sender and the
+project's members can open them again from the chat and the inbox. The copy is best effort: it
+is tried twice, and if both tries fail the message is still sent, the API logs
+`chat_attachments.keep_failed`, and the file's card says it is no longer available. A copy is
+written once and never replaced. Kept copies have no setting of their own: the limits below
+bound what can be sent, the copies do not count against the Library storage limit, and they are
+deleted with the project (one attempt; see
+[R2 object lifecycle retention](#r2-object-lifecycle-retention)).
 
 | Variable                            | Default              | Description                  |
 | ----------------------------------- | -------------------- | ---------------------------- |
@@ -1967,8 +1996,15 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 
 | Variable                                     | Default            | Description                                                                                                                                          |
 | -------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_FEATURE_MULTI_TERMINAL`                | `true`             | Terminal tabs on the workspace page. Every SAM deploy builds with `true`; `false` (one shell) only in a build of your own                            |
-| `VITE_FILE_PREVIEW_INLINE_MAX_BYTES`         | `10485760` (10 MB) | Images below this size render inline automatically                                                                                                   |
+| `VITE_FILE_PREVIEW_INLINE_MAX_BYTES`         | `10485760` (10 MB) | Largest file read for inline display: opened images, video frames on cards and Markdown previews                                                     |
+| `VITE_FILE_STILL_MAX_BYTES`                  | `3145728` (3 MB)   | Largest Library picture or PDF read to draw its card; a larger one shows its type icon                                                               |
+| `VITE_PDF_COVER_WIDTH_PX`                    | `240`              | Width, in pixels, a PDF's first page is drawn at for its card                                                                                        |
+| `VITE_PDF_COVER_CACHE_ENTRIES`               | `32`               | Covers of Library PDFs kept in memory, so a card shown again is not read again                                                                       |
+| `VITE_PDF_COVER_CACHE_TTL_MS`                | `300000`           | How long a kept cover is shown before the file is read again                                                                                         |
+| `VITE_PDF_COVER_DRAW_TIMEOUT_MS`             | `10000`            | Longest one PDF cover may take to parse and draw before the card keeps its icon                                                                      |
+| `VITE_FILE_STILL_READ_TIMEOUT_MS`            | `20000`            | How long a card waits for a file before it stays on its type icon                                                                                    |
+| `VITE_FILE_STILL_MAX_CONCURRENT_READS`       | `3`                | Library files read at once for cards (pictures, video frames, PDF covers); the rest wait their turn                                                  |
+| `VITE_FILE_STILL_RETRY_DELAY_MS`             | `2000`             | Wait before the one second try at a picture, frame or cover that would not load                                                                      |
 | `VITE_FILE_PREVIEW_LOAD_MAX_BYTES`           | `52428800` (50 MB) | Images below this size show click-to-load; above shows download link                                                                                 |
 | `VITE_PASTED_TEXT_ATTACHMENT_THRESHOLD`      | `4000`             | Pasted text at least this long becomes a text-file attachment. The deploy doesn't pass it through, so set it when you build the web app yourself     |
 | `VITE_ATTACHMENT_SNIFF_BYTES`                | `4096`             | Bytes read from an attachment's start to tell text from binary and draw its card's first line                                                        |
@@ -2426,3 +2462,17 @@ the Cloudflare API. A failure fails the staging deploy; the two vars are written
 before the step runs, so until a deploy succeeds, allowlisted calls fail at the gateway (no real key
 is spent). To use it on staging, list the test user in `aiProxy.testUpstreamUserIds`; to switch it
 off, empty that list.
+
+### Workspace connection tokens
+
+Browser chat, boot logs, files and Git use `POST /api/workspace-connection/token`
+(`apps/api/src/routes/workspace-connection.ts`). Human terminal routes are removed.
+
+| Variable                                | Default            | Description                                                                     |
+| --------------------------------------- | ------------------ | ------------------------------------------------------------------------------- |
+| `WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS`  | `3600000` (1 hour) | Workspace connection JWT lifetime, capped by the signing session's hard expiry. |
+| `RATE_LIMIT_WORKSPACE_CONNECTION_TOKEN` | `60`               | Token requests per authenticated user per hour.                                 |
+
+These replace `TERMINAL_TOKEN_EXPIRY_MS` and `RATE_LIMIT_TERMINAL_TOKEN`; update any custom
+configuration using the old names. The JWT audience remains `workspace-terminal` for older
+running VM agents (`apps/api/src/services/jwt-keys.ts`).

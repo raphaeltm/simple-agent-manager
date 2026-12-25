@@ -31,6 +31,7 @@ import {
   RUN_ROLES,
   SCAN_PAGE_ROWS,
   type ToolCallStates,
+  userMessageMetadata,
 } from './logical-transcript-model';
 import {
   type MessageContextReader,
@@ -58,6 +59,13 @@ export interface LogicalTranscriptRequest {
   includeLatest: boolean;
   /** Include bounded tool-call titles in activity summaries (they can contain command text). */
   includeToolTitles: boolean;
+  /**
+   * Return each user message's row metadata when it serializes to at most this many characters.
+   * A larger one is left out and the message is marked `toolMetadataOmitted`. Absent or 0
+   * returns none. Only the app's read of an inbox item's Context asks for it
+   * (`readAskContext` with `rowMetadata`); the Connector and agent reads never do.
+   */
+  userMetadataMaxChars?: number;
 }
 
 export interface LogicalTranscriptResult {
@@ -110,6 +118,19 @@ function prefix(request: LogicalTranscriptRequest) {
   return { offset: 0, maxChars: request.maxMessageChars };
 }
 
+/** An included message, with its row metadata when the request asked for a user message's. */
+function includedMessage(
+  run: Run,
+  request: LogicalTranscriptRequest,
+  complete: boolean
+): LogicalMessage {
+  const message = assembleMessage(run, prefix(request), complete);
+  const maxChars = request.userMetadataMaxChars ?? 0;
+  return run.role === 'user' && maxChars > 0
+    ? { ...message, ...userMessageMetadata(run, maxChars) }
+    : message;
+}
+
 /** Closes a run whose first row has been read. Returns false once the scan should stop. */
 function closeRun(
   state: ScanState,
@@ -134,7 +155,7 @@ function closeRun(
     state.pendingStart = start;
     return true;
   }
-  const message = assembleMessage(run, prefix(request), true);
+  const message = includedMessage(run, request, true);
   if (state.messages > 0 && state.pageChars + message.content.length > request.maxPageChars) {
     // Leave it for the next page, which starts after the last committed entry.
     state.pageFull = true;
@@ -165,7 +186,7 @@ function commitPartialSpan(
   }
   if (!open) return null;
   if (included.has(open.role)) {
-    state.entries.push(assembleMessage(open, prefix(request), false));
+    state.entries.push(includedMessage(open, request, false));
   } else {
     const activity = emptyActivity();
     addRunToActivity(activity, open, request.includeToolTitles, new Map());

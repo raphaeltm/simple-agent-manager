@@ -31,6 +31,7 @@ const edges = vi.hoisted(() => ({
   getKnowledgeEntity: vi.fn(),
   authorizeAgentWake: vi.fn(),
   createNotification: vi.fn(),
+  signalInboxChanged: vi.fn(),
 }));
 vi.mock('../../../../src/services/project-data', async () => ({
   ...(await vi.importActual<typeof import('../../../../src/services/project-data')>(
@@ -165,7 +166,11 @@ beforeEach(() => {
     BASE_DOMAIN: 'example.test',
     NOTIFICATION: {
       idFromName: (name: string) => name,
-      get: () => ({ createNotification: edges.createNotification }),
+      get: (userId: string) => ({
+        createNotification: edges.createNotification,
+        signalInboxChanged: (projectId: string | null) =>
+          edges.signalInboxChanged(userId, projectId),
+      }),
     },
   } as unknown as Env;
   for (const id of ['owner', 'outsider'])
@@ -780,6 +785,34 @@ describe('update, cancel and get: tenancy', () => {
       cancelAgentAsk(ctxFor('owner', P1), chat1, { ref: filed.ref, reason: 'x' }),
       'conflict'
     );
+  });
+
+  it("an agent's edit and cancel tell the person's open inbox to refresh", async () => {
+    // None of these sends a notification, so without the signal an open inbox stays stale.
+    const filed = await ask(chat1, { title: 'Old title', blocking: false });
+    edges.signalInboxChanged.mockClear();
+    await updateAgentAsk(ctxFor('owner', P1), chat1, { ref: filed.ref, title: 'New title' });
+    expect(edges.signalInboxChanged).toHaveBeenLastCalledWith('owner', P1);
+    await cancelAgentAsk(ctxFor('owner', P1), chat1, { ref: filed.ref, reason: 'Moot' });
+    expect(edges.signalInboxChanged).toHaveBeenCalledTimes(2);
+    expect(edges.signalInboxChanged.mock.calls.every(([user]) => user === 'owner')).toBe(true);
+  });
+
+  it('a refused edit signals nobody', async () => {
+    const filed = await ask(chat1, { title: 'Mine' });
+    edges.signalInboxChanged.mockClear();
+    await rejects(
+      updateAgentAsk(
+        ctxFor('outsider', P2),
+        { ...foreign, sessionId: 'chat-1' },
+        {
+          ref: filed.ref,
+          title: 'Hijacked',
+        }
+      ),
+      'not_found'
+    );
+    expect(edges.signalInboxChanged).not.toHaveBeenCalled();
   });
 
   it('an agent in project 2 cannot update, cancel or read an item of project 1', async () => {

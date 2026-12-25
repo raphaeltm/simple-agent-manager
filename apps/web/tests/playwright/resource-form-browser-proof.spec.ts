@@ -1014,47 +1014,45 @@ test.describe('ChatInput — Resource Submit and Reset', () => {
   test.describe('desktop 1280x800', () => {
     test.use({ viewport: { width: 1280, height: 800 }, isMobile: false });
 
-    test('submit VM task with resource overrides — payload includes resourceRequirements', async ({
-      page,
-    }) => {
+    test('submit VM task with fractional resources and exclusive node', async ({ page }) => {
       const { pageErrors, capturedRequests } = await setupMocks(page);
       await page.goto('/projects/proj-test-1/chat');
-      await page.waitForTimeout(2000);
-
-      const textarea = page.locator('textarea').first();
-      await expect(textarea).toBeVisible();
-
-      // Per-chat resources live under Chat options.
-      const optionsBtn = page.getByRole('button', { name: /^Chat options/ });
-      await expect(optionsBtn).toBeVisible({ timeout: 5000 });
-      await optionsBtn.click();
-      await page.waitForTimeout(300);
-
-      // Set vCPU override
-      await page.getByLabel('vCPU').fill('8');
-      await page.waitForTimeout(200);
-
-      // Type a message
-      await textarea.fill('Build the feature');
-
+      await page.getByRole('button', { name: /^Chat options/ }).click();
+      await page.getByLabel('vCPU').fill('2.5');
+      await page.getByLabel('Memory (GB)').fill('6');
+      await page.getByLabel('Exclusive node').check();
+      const message = 'Compile migration 🚀 <script>';
+      await page.locator('textarea').first().fill(message);
       await screenshot(page, 'chat-resource-override-filled-desktop');
+      await assertNoOverflow(page);
 
-      // Submit (press Enter or click send)
-      // Click Send button (Enter in textarea adds a newline)
       await page.getByRole('button', { name: 'Send' }).click();
-      await page.waitForTimeout(1000);
+      await expect
+        .poll(
+          () =>
+            capturedRequests.find((r) => r.method === 'POST' && r.path.endsWith('/tasks/submit'))
+              ?.body
+        )
+        .toMatchObject({
+          message,
+          resourceRequirements: { minVcpu: 2.5, minMemoryGb: 6, exclusiveNode: true },
+        });
+      assertNoPageErrors(pageErrors);
+    });
 
-      // Check the submit payload includes resourceRequirements
-      const submit = capturedRequests.find(
-        (r) => r.method === 'POST' && r.path.includes('/tasks/submit')
-      );
-      expect(submit).toBeTruthy();
-      const body = submit!.body as Record<string, unknown>;
-      expect(body.message).toBe('Build the feature');
-      const rr = body.resourceRequirements as Record<string, unknown> | undefined;
-      expect(rr).toBeTruthy();
-      expect(rr!.minVcpu).toBe(8);
-
+    test('clearing resource overrides restores inheritance on submit', async ({ page }) => {
+      const { pageErrors, capturedRequests } = await setupMocks(page);
+      await page.goto('/projects/proj-test-1/chat');
+      await page.getByRole('button', { name: /^Chat options/ }).click();
+      await page.getByLabel('vCPU').fill('4');
+      await page.getByRole('button', { name: 'Inherit profile/project default' }).click();
+      await expect(page.getByLabel('vCPU')).toHaveValue('');
+      await page.locator('textarea').first().fill('Use inherited resources');
+      await page.getByRole('button', { name: 'Send' }).click();
+      const submit = () =>
+        capturedRequests.find((r) => r.method === 'POST' && r.path.endsWith('/tasks/submit'))?.body;
+      await expect.poll(submit).toMatchObject({ message: 'Use inherited resources' });
+      expect(submit()).not.toHaveProperty('resourceRequirements');
       assertNoPageErrors(pageErrors);
     });
 
@@ -1081,9 +1079,10 @@ test.describe('ChatInput — Resource Submit and Reset', () => {
       await page.waitForTimeout(1000);
 
       // The chat opens; back on a new chat (same page, same state), the override is gone.
-      await page.getByRole('button', { name: '+ New Chat' }).click();
+      await page.getByRole('button', { name: 'New Chat', exact: true }).click();
       const options = page.getByRole('button', { name: /^Chat options/ });
       await expect(options).toHaveAccessibleName('Chat options');
+      await expect(page.locator('textarea').first()).toHaveValue('');
       // The panel may still be open from before the send; the values are what matter.
       if ((await options.getAttribute('aria-expanded')) !== 'true') await options.click();
       await expect(page.getByLabel('vCPU')).toHaveValue('');
@@ -1112,7 +1111,7 @@ test.describe('ChatInput — Resource Submit and Reset', () => {
       // Try to submit
       await textarea.fill('Bad resources task');
       await page.getByRole('button', { name: 'Send' }).click();
-      await page.waitForTimeout(500);
+      await expect(page.getByText(/minVcpu must be/)).toBeVisible();
 
       // No task should have been submitted
       const submit = capturedRequests.find(
@@ -1293,7 +1292,6 @@ test.describe('ChatInput — Profile Wizard', () => {
 });
 
 // =====================================================================================
-// TaskSubmitForm — dead code inventory
 // Edge cases: long data, Unicode, XSS, many items, empty state
 // =====================================================================================
 

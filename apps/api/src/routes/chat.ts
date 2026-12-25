@@ -23,6 +23,7 @@ import * as projectDataService from '../services/project-data';
 import { requireSessionWriter } from '../services/session-access';
 import { registerChatAcpInteractionRoutes } from './chat-acp-interactions';
 import { registerChatAgentCredentialRoute } from './chat-agent-credential';
+import { registerChatAttachmentRoute } from './chat-attachments';
 import { registerChatAttentionRoute } from './chat-attention';
 import { registerChatCancelRoute } from './chat-cancel';
 import { chatCommentRoutes } from './chat-comments';
@@ -266,6 +267,8 @@ chatRoutes.get('/:sessionId/durability', async (c) => {
 });
 
 registerChatPromptRoute(chatRoutes);
+
+registerChatAttachmentRoute(chatRoutes);
 
 registerChatAttentionRoute(chatRoutes);
 

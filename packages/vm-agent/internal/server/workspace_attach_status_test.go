@@ -13,7 +13,6 @@ import (
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
-	"github.com/workspace/vm-agent/internal/pty"
 )
 
 // State-machine audit D3. The agent and both terminal WebSocket handlers used to
@@ -32,26 +31,15 @@ type attachHandler struct {
 
 var attachHandlers = []attachHandler{
 	{"agent_ws.go handleAgentWS", func(s *Server) http.HandlerFunc { return s.handleAgentWS }},
-	{"websocket.go handleTerminalWS", func(s *Server) http.HandlerFunc { return s.handleTerminalWS }},
-	{"websocket.go handleMultiTerminalWS", func(s *Server) http.HandlerFunc { return s.handleMultiTerminalWS }},
 }
 
 func newAttachTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	cfg := &config.Config{
-		AllowedOrigins:             []string{"*"},
-		WSReadBufferSize:           4096,
-		WSWriteBufferSize:          4096,
-		DefaultShell:               "/bin/sh",
-		DefaultRows:                24,
-		DefaultCols:                80,
-		WorkspaceDir:               t.TempDir(),
-		TerminalWSMaxMessageBytes:  config.DefaultTerminalWSMaxMessageBytes,
-		TerminalWSReadTimeout:      config.DefaultTerminalWSReadTimeout,
-		TerminalWSPingInterval:     config.DefaultTerminalWSPingInterval,
-		TerminalWSMessageRate:      config.DefaultTerminalWSMessageRate,
-		TerminalWSMessageBurst:     config.DefaultTerminalWSMessageBurst,
-		TerminalSessionIDMaxLength: config.DefaultTerminalSessionIDMaxLength,
+		AllowedOrigins:    []string{"*"},
+		WSReadBufferSize:  4096,
+		WSWriteBufferSize: 4096,
+		WorkspaceDir:      t.TempDir(),
 	}
 	sm := auth.NewSessionManager("session", false, time.Hour)
 	sess, err := sm.CreateSession(&auth.Claims{
@@ -61,17 +49,9 @@ func newAttachTestServer(t *testing.T) (*Server, string) {
 	if err != nil {
 		t.Fatalf("create auth session: %v", err)
 	}
-	ptm := pty.NewManager(pty.ManagerConfig{
-		DefaultShell: "/bin/sh",
-		DefaultRows:  24,
-		DefaultCols:  80,
-		BufferSize:   4096,
-	})
-	t.Cleanup(ptm.CloseAllSessions)
 	s, _ := newServerWithoutReporter(t)
 	s.config = cfg
 	s.sessionManager = sm
-	s.ptyManager = ptm
 	if s.done == nil {
 		s.done = make(chan struct{})
 	}

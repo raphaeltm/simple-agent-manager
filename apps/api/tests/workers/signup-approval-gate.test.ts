@@ -337,7 +337,7 @@ describe('workspace cookie access follows runtime approval changes', () => {
     await setApprovalRequired(false);
     try {
       await seedWorkspace(workspaceId, null, PENDING_USER_ID, { status: 'stopped' });
-      const url = `https://ws-${workspaceId.toLowerCase()}.${testEnv.BASE_DOMAIN}/terminal`;
+      const url = `https://ws-${workspaceId.toLowerCase()}.${testEnv.BASE_DOMAIN}/agent/ws`;
       const requestWorkspace = () => SELF.fetch(url, { headers: { Cookie: pendingCookie } });
       const before = await requestWorkspace();
       expect(before.status).toBe(503);
@@ -357,7 +357,7 @@ describe('workspace cookie access follows runtime approval changes', () => {
     const workspaceId = ulid();
     await seedWorkspace(workspaceId, null, APPROVED_USER_ID, { status: 'stopped' });
     const response = await SELF.fetch(
-      `https://ws-${workspaceId.toLowerCase()}.${testEnv.BASE_DOMAIN}/terminal`,
+      `https://ws-${workspaceId.toLowerCase()}.${testEnv.BASE_DOMAIN}/agent/ws`,
       { headers: { Cookie: approvedCookie } }
     );
     expect(response.status).toBe(503);

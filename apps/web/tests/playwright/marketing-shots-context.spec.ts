@@ -993,7 +993,7 @@ async function setupMocks(page: Page) {
     }
     if (path === '/api/providers/catalog') return respond(route, 200, { catalogs: [] });
     if (path === '/api/report-issue/config') return respond(route, 200, { enabled: false });
-    if (path === '/api/terminal/token') return respond(route, 200, { token: 'marketing-token' });
+    if (path === '/api/workspace-connection/token') return respond(route, 200, { token: 'marketing-token' });
     if (path === '/api/dashboard/active-tasks') return respond(route, 200, { tasks: [] });
     if (path === '/api/chats' || path === '/api/chats/recent') return respond(route, 200, { chats: [] });
     if (path === '/api/account-map') return respond(route, 200, {});

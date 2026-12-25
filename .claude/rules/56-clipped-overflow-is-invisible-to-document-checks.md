@@ -2,7 +2,6 @@
 paths:
   - 'apps/web/**'
   - 'packages/acp-client/**'
-  - 'packages/terminal/**'
   - 'packages/ui/**'
 ---
 
@@ -10,7 +9,7 @@ paths:
 
 ## When This Applies
 
-Any UI work in `apps/web/`, `packages/ui/`, or `packages/terminal/`, and any test
+Any UI work in `apps/web/`, `packages/ui/`,, and any test
 that claims to verify "no horizontal overflow".
 
 ## Why This Rule Exists

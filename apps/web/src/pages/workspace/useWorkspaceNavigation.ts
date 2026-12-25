@@ -59,7 +59,7 @@ export function useWorkspaceNavigation(
   navigate: NavigateFunction,
   searchParams: URLSearchParams,
   workspaceUrl: string | undefined,
-  terminalToken: string | null,
+  connectionToken: string | null,
   isRunning: boolean
 ): UseWorkspaceNavigationResult {
   const worktreeParam = searchParams.get('worktree');
@@ -82,7 +82,7 @@ export function useWorkspaceNavigation(
 
   // ── Git status polling ──
   useEffect(() => {
-    if (!workspaceUrl || !terminalToken || !id || !isRunning) {
+    if (!workspaceUrl || !connectionToken || !id || !isRunning) {
       setGitStatus(null);
       setGitChangeCount(0);
       setGitStatusStale(false);
@@ -99,7 +99,7 @@ export function useWorkspaceNavigation(
           const status = await getGitStatus(
             workspaceUrl,
             id,
-            terminalToken,
+            connectionToken,
             activeWorktree ?? undefined
           );
           if (!disposed) applyGitStatus(status);
@@ -126,7 +126,7 @@ export function useWorkspaceNavigation(
     };
   }, [
     workspaceUrl,
-    terminalToken,
+    connectionToken,
     id,
     isRunning,
     activeWorktree,
@@ -141,30 +141,30 @@ export function useWorkspaceNavigation(
   const [remoteBranchesLoading, setRemoteBranchesLoading] = useState(false);
 
   const refreshWorktrees = useCallback(async () => {
-    if (!id || !workspaceUrl || !terminalToken || !isRunning) return;
+    if (!id || !workspaceUrl || !connectionToken || !isRunning) return;
     try {
       setWorktreeLoading(true);
-      const response = await getWorktrees(workspaceUrl, id, terminalToken);
+      const response = await getWorktrees(workspaceUrl, id, connectionToken);
       setWorktrees(response.worktrees ?? []);
     } catch {
       setWorktrees([]);
     } finally {
       setWorktreeLoading(false);
     }
-  }, [id, workspaceUrl, terminalToken, isRunning]);
+  }, [id, workspaceUrl, connectionToken, isRunning]);
 
   const fetchRemoteBranches = useCallback(async () => {
-    if (!id || !workspaceUrl || !terminalToken || !isRunning) return;
+    if (!id || !workspaceUrl || !connectionToken || !isRunning) return;
     try {
       setRemoteBranchesLoading(true);
-      const response = await getGitBranches(workspaceUrl, id, terminalToken);
+      const response = await getGitBranches(workspaceUrl, id, connectionToken);
       setRemoteBranches(response.branches ?? []);
     } catch {
       setRemoteBranches([]);
     } finally {
       setRemoteBranchesLoading(false);
     }
-  }, [id, workspaceUrl, terminalToken, isRunning]);
+  }, [id, workspaceUrl, connectionToken, isRunning]);
 
   useEffect(() => {
     void refreshWorktrees();
@@ -326,23 +326,23 @@ export function useWorkspaceNavigation(
 
   const handleCreateWorktree = useCallback(
     async (request: { branch: string; createBranch: boolean; baseBranch?: string }) => {
-      if (!id || !workspaceUrl || !terminalToken) return;
-      await createWorktree(workspaceUrl, id, terminalToken, request);
+      if (!id || !workspaceUrl || !connectionToken) return;
+      await createWorktree(workspaceUrl, id, connectionToken, request);
       await refreshWorktrees();
     },
-    [id, workspaceUrl, terminalToken, refreshWorktrees]
+    [id, workspaceUrl, connectionToken, refreshWorktrees]
   );
 
   const handleRemoveWorktree = useMemo(() => {
     return async (path: string, force: boolean) => {
-      if (!id || !workspaceUrl || !terminalToken) return;
-      await removeWorktree(workspaceUrl, id, terminalToken, path, force);
+      if (!id || !workspaceUrl || !connectionToken) return;
+      await removeWorktree(workspaceUrl, id, connectionToken, path, force);
       if (activeWorktree === path) {
         handleSelectWorktree(null);
       }
       await refreshWorktrees();
     };
-  }, [id, workspaceUrl, terminalToken, activeWorktree, handleSelectWorktree, refreshWorktrees]);
+  }, [id, workspaceUrl, connectionToken, activeWorktree, handleSelectWorktree, refreshWorktrees]);
 
   return {
     gitStatus,

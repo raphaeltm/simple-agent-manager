@@ -2780,20 +2780,6 @@ export async function runProjectDataManualToolPayloadCleanup(
 // =========================================================================
 
 /**
- * Record terminal activity for a workspace. Called when a terminal token
- * is requested or the frontend sends a terminal heartbeat.
- */
-export async function updateTerminalActivity(
-  env: Env,
-  projectId: string,
-  workspaceId: string,
-  sessionId: string | null
-): Promise<void> {
-  const stub = await getStub(env, projectId);
-  await stub.updateTerminalActivity(workspaceId, sessionId);
-}
-
-/**
  * Clean up workspace activity tracking for a workspace. Called when a workspace
  * is stopped or deleted to prevent phantom idle checks.
  */

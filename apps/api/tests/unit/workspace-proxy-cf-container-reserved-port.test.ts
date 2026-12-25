@@ -14,8 +14,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
-const mockVerifyTerminalToken = vi.fn();
-const mockSignTerminalToken = vi.fn();
+const mockVerifyWorkspaceConnectionToken = vi.fn();
+const mockSignWorkspaceConnectionToken = vi.fn();
 const mockVerifyPortAccessToken = vi.fn();
 let workspaceResult: {
   nodeId: string;
@@ -37,8 +37,8 @@ vi.mock('../../src/auth', () => ({
 }));
 
 vi.mock('../../src/services/jwt', () => ({
-  verifyTerminalToken: mockVerifyTerminalToken,
-  signTerminalToken: mockSignTerminalToken,
+  verifyWorkspaceConnectionToken: mockVerifyWorkspaceConnectionToken,
+  signWorkspaceConnectionToken: mockSignWorkspaceConnectionToken,
   verifyPortAccessToken: mockVerifyPortAccessToken,
 }));
 
@@ -116,8 +116,8 @@ describe('cf-container workspace port routes', () => {
       portsPublicEnabled: true,
     };
     mockGetSession.mockResolvedValue(null);
-    mockVerifyTerminalToken.mockRejectedValue(new Error('Invalid token'));
-    mockSignTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockRejectedValue(new Error('Invalid token'));
+    mockSignWorkspaceConnectionToken.mockResolvedValue({
       token: 'backend-port-token',
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -221,7 +221,7 @@ describe('cf-container workspace port routes', () => {
     const body = (await response.json()) as { error: string };
     expect(body.error).toBe('PORT_RESERVED');
     expect(proxyHttp).not.toHaveBeenCalled();
-    expect(mockSignTerminalToken).not.toHaveBeenCalled();
+    expect(mockSignWorkspaceConnectionToken).not.toHaveBeenCalled();
   });
 
   it('derives the reserved port from the container config', async () => {
@@ -299,7 +299,7 @@ describe('cf-container workspace port routes', () => {
   });
 
   it('marks non-port container routes as relayed too', async () => {
-    mockVerifyTerminalToken.mockResolvedValue({
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue({
       workspace: WORKSPACE_ID,
       subject: 'user-1',
       sessionToken: 'token-session-1',

@@ -13,10 +13,10 @@
 
 ## Staging Verification (REQUIRED for all code changes — merge-blocking)
 
-All checkboxes below are mandatory for any PR that changes runtime code (`.ts`, `.tsx`, `.go`, etc.). Write `N/A: docs-only` ONLY if the PR contains zero runtime code changes. See `.claude/rules/13-staging-verification.md`.
+Complete these checks for all changes except repository Markdown listed in `scripts/quality/staging-video.md`. A lack of UI does not waive video evidence. See `.claude/rules/13-staging-verification.md`.
 
 - [ ] **Staging deployment green** — this branch deployed through a staging installation's service (`scripts/deploy/staging-service.mjs deploy <installation> --wait` completed) and its smoke tests passed
-- [ ] **Live app verified via Playwright** — logged into `app.sammy.party` (staging) using test credentials and actively tested the application
+- [ ] **Live app verified via Playwright** — signed into the reserved staging or staging2 installation and actively tested the application
 - [ ] **Existing workflows confirmed working** — navigated dashboard, projects, and settings; confirmed no regressions in core flows (pages load, data displays, navigation works, no new console errors)
 - [ ] **New feature/fix verified on staging** — the specific changes in this PR work correctly on the live staging environment (describe what was tested below)
 - [ ] Infrastructure verification completed — VM provisioned and heartbeat confirmed (required for changes to cloud-init, VM agent, DNS, TLS, scripts/deploy). Write `N/A: no infra changes` ONLY if the PR does not touch any infrastructure paths.
@@ -26,6 +26,14 @@ All checkboxes below are mandatory for any PR that changes runtime code (`.ts`, 
 
 <!-- Describe what you tested on staging and what you observed. Include API responses, Playwright observations, or links to screenshots uploaded to the SAM project Library. Never commit screenshots or evidence files to the repository. -->
 <!-- If N/A: docs-only, explain why no code was changed. -->
+
+### Staging video
+
+<!-- Replace this heading and comment with the verified block from scripts/quality/staging-video.md.
+     Record an annotated MP4 on staging, including backend-only fixes. Show why it matters,
+     changes during development and the decisive result. Zoom in and highlight the evidence.
+     Keep the file in the project Library. Ready PRs require the current head and reviewed
+     playback. Only the guide’s listed Markdown paths are exempt. Keep UI screenshots below. -->
 
 ## UI Compliance Checklist (Required for UI changes)
 

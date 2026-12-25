@@ -3,7 +3,7 @@
  * method delegates to the path its store already uses; nothing here answers a store a second way.
  */
 import { OperationError, type OperationInboxPort } from '@simple-agent-manager/operations';
-import { maybeJsonRecord } from '@simple-agent-manager/worker-core';
+import { maybeJsonRecord, signalInboxChanged } from '@simple-agent-manager/worker-core';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -111,7 +111,9 @@ export function createInboxPort(env: Env): OperationInboxPort {
       inboxRef,
       replyCursor,
       responseCursor,
+      updateCursor,
       includeContext,
+      rowMetadata,
     }) {
       // The transcript is for readers of the source chat only (spec section 3.5).
       const access = await loadSessionReadAccess(env, projectId, sessionId, userId);
@@ -122,7 +124,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
               before: [],
               since: { messages: [], activityCount: 0, truncated: false },
             })
-          : readAskContext(env, { projectId, sessionId, askedAt }),
+          : readAskContext(env, { projectId, sessionId, askedAt, rowMetadata }),
         inboxRef
           ? readInboxConversation(env, {
               projectId,
@@ -130,6 +132,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
               inboxRef,
               replyCursor,
               responseCursor,
+              updateCursor,
             })
           : Promise.resolve(undefined),
       ]);
@@ -264,6 +267,8 @@ export function createInboxPort(env: Env): OperationInboxPort {
 
     withdrawQuestion: (input) => withdrawAgentQuestion(env, input),
     questionArchived: (input) => announceQuestionArchived(env, input),
+    signalInboxChanged: (projectId, userIds) =>
+      signalInboxChanged(env.NOTIFICATION, userIds, projectId),
 
     checkLinkTargets: (projectId, links) => checkAgentLinkTargets(env, projectId, links),
   };

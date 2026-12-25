@@ -175,10 +175,9 @@ type GatewayConfig struct {
 	// ProcessLauncher starts ACP subprocesses. Nil uses Docker exec, preserving
 	// the traditional VM/devcontainer path.
 	ProcessLauncher ProcessLauncher
-	// GitTokenFetcher returns a fresh GitHub installation token for the
-	// workspace. It is called at ACP session start to inject GH_TOKEN into
-	// the agent process. If nil or returns error, GH_TOKEN is omitted.
-	GitTokenFetcher func(ctx context.Context) (string, error)
+	// GitHubProject is true when the workspace's repository is on GitHub. The
+	// agent's GH_TOKEN is then the exec_with_secrets placeholder.
+	GitHubProject bool
 	// BootLog is the reporter for sending structured logs to the control plane.
 	// Agent errors (stderr, crashes) are reported here for observability.
 	BootLog BootLogReporter
