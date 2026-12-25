@@ -32,7 +32,7 @@ import {
   response,
   setupInboxFileMocks,
 } from './inbox-files-updates-fixtures';
-import { INBOX_USER } from './inbox-fixtures';
+import { generatedFileList, INBOX_USER } from './inbox-fixtures';
 
 // The service worker would answer a picture's read itself, past the route mocks. Full Chromium
 // rather than the default headless shell, which has no PDF viewer and downloads PDFs instead.
@@ -135,9 +135,6 @@ Raw log line: https://logs.example.com/a/very/long/unbroken/path/segment/that/sh
 Second line, typed right under the first.
 
 ![a picture from another site](https://elsewhere.example/pixel.png)`;
-// As `buildVisibleInitialPrompt` writes it: the app cuts exactly this list.
-const AGENT_LIST =
-  '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- `/workspaces/.private/u-picture/chart.png` (240000 bytes, image/png)\n';
 
 const SENT_ITEM = item({
   ref: 'ask:sent',
@@ -168,9 +165,9 @@ const personReply = (id: string, content: string, minutes: number, attachments: 
 });
 FILE_CONVERSATIONS['ask:sent'] = conversation({
   replies: [
-    personReply('r-mixed', `${MARKDOWN_REPLY}${AGENT_LIST}`, 30, MIXED),
-    personReply('r-many', `All twenty exports are here.${AGENT_LIST}`, 12, MANY),
-    personReply('r-files-only', AGENT_LIST, 4, [PICTURE]),
+    personReply('r-mixed', `${MARKDOWN_REPLY}${generatedFileList(MIXED)}`, 30, MIXED),
+    personReply('r-many', `All twenty exports are here.${generatedFileList(MANY)}`, 12, MANY),
+    personReply('r-files-only', generatedFileList([PICTURE]), 4, [PICTURE]),
   ],
   responses: [response('c-sent', 'Thanks. I will build the second layout.', 20)],
 });
@@ -228,9 +225,9 @@ function message(
   };
 }
 const CHAT_MESSAGES = [
-  message('m1', 'user', AGENT_LIST, { userId: 'user-test-1', attachments: MANY }),
+  message('m1', 'user', generatedFileList(MANY), { userId: 'user-test-1', attachments: MANY }),
   message('a1', 'assistant', 'All twenty parts are in the workspace.'),
-  message('m2', 'user', `Build the retry report from these.${AGENT_LIST}`, {
+  message('m2', 'user', `Build the retry report from these.${generatedFileList(MIXED)}`, {
     userId: 'user-test-1',
     attachments: MIXED,
   }),

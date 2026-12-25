@@ -7,7 +7,12 @@
  * stack landing on the next stack, the last item overall landing on the empty state, and a
  * refetch never unmounting the open item.
  */
-import type { InboxConversation, InboxItem } from '@simple-agent-manager/shared';
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+  type InboxConversation,
+  type InboxItem,
+} from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -1440,7 +1445,7 @@ describe('InboxPage — the item as a conversation', () => {
           {
             ...reply(
               'm1',
-              'See the graph.\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- `/workspaces/.private/u1/retry-graph.png`\n',
+              `See the graph.${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/u1/retry-graph.png\` (240000 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`,
               4
             ),
             attachments: [

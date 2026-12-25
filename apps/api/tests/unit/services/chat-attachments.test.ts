@@ -16,8 +16,22 @@ const file = (uploadId: string) => ({
   contentType: 'text/plain',
 });
 
-function bucket(staged: Record<string, string>, failPutFor: string[] = []) {
+function bucket(
+  staged: Record<string, string>,
+  failPutFor: string[] = [],
+  project: 'present' | 'deleted' | 'unreadable' = 'present'
+) {
   const kept = new Map<string, { body: string; type?: string; name?: string }>();
+  const database = {
+    prepare: vi.fn(() => ({
+      bind: () => ({
+        first: async () => {
+          if (project === 'unreadable') throw new Error('D1 unavailable');
+          return project === 'present' ? { present: 1 } : null;
+        },
+      }),
+    })),
+  };
   const r2 = {
     head: vi.fn(async (key: string) => (kept.has(key) ? {} : null)),
     get: vi.fn(async (key: string) =>
@@ -29,18 +43,33 @@ function bucket(staged: Record<string, string>, failPutFor: string[] = []) {
       async (
         key: string,
         body: ReadableStream,
-        options: { httpMetadata?: { contentType?: string }; customMetadata?: { filename?: string } }
+        options: {
+          onlyIf?: Headers;
+          httpMetadata?: { contentType?: string };
+          customMetadata?: { filename?: string };
+        }
       ) => {
         if (failPutFor.some((part) => key.endsWith(part))) throw new Error('R2 unavailable');
+        // As R2 answers `If-None-Match: *`: null, and nothing stored, where an object exists.
+        if (options.onlyIf?.get('If-None-Match') === '*' && kept.has(key)) return null;
         kept.set(key, {
           body: await new Response(body).text(),
           type: options.httpMetadata?.contentType,
           name: options.customMetadata?.filename,
         });
+        return { key };
       }
     ),
+    delete: vi.fn(async (keys: string[]) => {
+      for (const key of keys) kept.delete(key);
+    }),
   };
-  return { r2, kept, env: { R2: r2 as unknown as R2Bucket } };
+  return {
+    r2,
+    kept,
+    database,
+    env: { R2: r2 as unknown as R2Bucket, DATABASE: database as unknown as D1Database },
+  };
 }
 
 const sent = { projectId: 'project-1', sessionId: 'chat-1', uploaderUserId: 'user-1' };
@@ -131,6 +160,101 @@ describe('keepChatAttachments', () => {
     expect(r2.put).toHaveBeenCalledTimes(2);
     expect(cancelled).toEqual([true]);
     expect(mocks.log.error).not.toHaveBeenCalled();
+  });
+
+  it('leaves the first copy alone when another send kept the file between the check and the write', async () => {
+    const { env, r2, kept } = bucket({ 'temp-uploads/user-1/upload-1/notes.txt': 'replaced' });
+    const key = buildChatAttachmentKey('project-1', 'chat-1', 'upload-1');
+    // The other send's copy lands after this send looked and before it writes.
+    r2.head.mockImplementationOnce(async () => {
+      kept.set(key, { body: 'first', type: 'text/plain', name: 'notes.txt' });
+      return null;
+    });
+
+    const result = await keepChatAttachments(env, { ...sent, attachments: [file('upload-1')] });
+
+    expect(result).toEqual({ kept: 0, alreadyKept: 1, failed: 0 });
+    expect(kept.get(key)?.body).toBe('first');
+    expect(r2.put.mock.calls[0]?.[2].onlyIf?.get('If-None-Match')).toBe('*');
+    // The copy it did not write is not its to remove, whatever became of the project.
+    expect(r2.delete).not.toHaveBeenCalled();
+    expect(mocks.log.error).not.toHaveBeenCalled();
+  });
+
+  it('removes the copies it wrote when the project was deleted meanwhile, and only those', async () => {
+    const { env, r2, kept } = bucket(
+      {
+        'temp-uploads/user-1/upload-1/notes.txt': 'first',
+        'temp-uploads/user-1/upload-2/notes.txt': 'second',
+      },
+      [],
+      'deleted'
+    );
+    const earlier = buildChatAttachmentKey('project-1', 'chat-1', 'upload-1');
+    kept.set(earlier, { body: 'kept earlier' });
+
+    const result = await keepChatAttachments(env, {
+      ...sent,
+      attachments: [file('upload-1'), file('upload-2')],
+    });
+
+    expect(result).toEqual({ kept: 0, alreadyKept: 1, failed: 1 });
+    expect(r2.delete).toHaveBeenCalledWith([
+      buildChatAttachmentKey('project-1', 'chat-1', 'upload-2'),
+    ]);
+    expect([...kept.keys()]).toEqual([earlier]);
+    expect(mocks.log.warn).toHaveBeenCalledWith(
+      'chat_attachments.dropped_for_deleted_project',
+      expect.objectContaining({ projectId: 'project-1', dropped: 1 })
+    );
+  });
+
+  it('also removes a copy whose first write failed after landing, when the project is gone', async () => {
+    const { env, r2, kept } = bucket(
+      { 'temp-uploads/user-1/upload-1/notes.txt': 'first' },
+      [],
+      'deleted'
+    );
+    const key = buildChatAttachmentKey('project-1', 'chat-1', 'upload-1');
+    const write = r2.put.getMockImplementation()!;
+    // The write lands and its answer is lost: the retry finds the copy already kept.
+    r2.put.mockImplementationOnce(async (...args) => {
+      await write(...args);
+      throw new Error('response lost');
+    });
+
+    const result = await keepChatAttachments(env, { ...sent, attachments: [file('upload-1')] });
+
+    expect(r2.delete).toHaveBeenCalledWith([key]);
+    expect(kept.size).toBe(0);
+    expect(result).toEqual({ kept: 0, alreadyKept: 0, failed: 1 });
+  });
+
+  it('keeps its copies when the project cannot be read: a failed read deletes nothing', async () => {
+    const { env, r2, kept } = bucket(
+      { 'temp-uploads/user-1/upload-1/notes.txt': 'first' },
+      [],
+      'unreadable'
+    );
+
+    const result = await keepChatAttachments(env, { ...sent, attachments: [file('upload-1')] });
+
+    expect(result).toEqual({ kept: 1, alreadyKept: 0, failed: 0 });
+    expect(kept.size).toBe(1);
+    expect(r2.delete).not.toHaveBeenCalled();
+    expect(mocks.log.error).toHaveBeenCalledWith(
+      'chat_attachments.deleted_project_check_failed',
+      expect.objectContaining({ projectId: 'project-1', error: 'D1 unavailable' })
+    );
+  });
+
+  it('does not ask about the project when it wrote nothing', async () => {
+    const { env, database, kept } = bucket({ 'temp-uploads/user-1/upload-1/notes.txt': 'first' });
+    kept.set(buildChatAttachmentKey('project-1', 'chat-1', 'upload-1'), { body: 'first' });
+
+    await keepChatAttachments(env, { ...sent, attachments: [file('upload-1')] });
+
+    expect(database.prepare).not.toHaveBeenCalled();
   });
 
   it('does not copy a file whose id could leave its chat, and still does not throw', async () => {

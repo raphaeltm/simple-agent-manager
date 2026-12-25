@@ -172,6 +172,24 @@ and the result item, with the follow-up options (a retention rule on the prefix)
       (`chat-prompt-route-disconnect.test.ts`); `chat-attachments` added to the reserved
       namespaces named in `reference/configuration.md` and `guides/self-hosting.mdx`
 
+- [x] CodeRabbit review of `3f4ac94da` (10 findings, 3 design notes): the 416 answer is a JSON
+      error; the kept copy is written create-only and a copy written for a project deleted
+      meanwhile is removed (`dropCopiesOfDeletedProject`, one primary D1 read per message with
+      files); typed line breaks in a reply are kept in list items and beside embeds
+      (`remark-soft-breaks.ts`); the "Attached Files" cut needs the generated path of one of the
+      message's files; a player or PDF sent alone is reachable by keyboard
+      (`useModalInteraction`); docs say the copy and the project cleanup are best effort and
+      that retention and delivery are separate. Not done here, with a reason on each thread:
+      durable project cleanup (`2026-12-25-durable-r2-prefix-cleanup-on-project-delete.md`) and
+      pinning delivery to the kept copy
+      (`2026-12-25-deliver-chat-attachments-from-the-kept-copy.md`)
+- [x] Review of those fixes (cloudflare-specialist, security-auditor, ui-ux-specialist), no
+      CRITICAL or HIGH: a write that failed after landing is also removed for a deleted project;
+      the "Attached Files" cut needs the exact generated section to its last character
+      (`ATTACHED_FILES_SECTION_END`), so a person's own words after a look-alike list are never
+      hidden; Tab is left to the browser inside a player, so its own controls are reachable; two
+      files written on two lines still sit side by side
+
 ### Docs
 
 - [x] `guides/chat-features.md`, `guides/inbox.md`, `guides/library.md`,

@@ -78,7 +78,7 @@ function UserMessageBody({
   animated?: boolean;
 }) {
   const sent = projectId ? item.attachments : undefined;
-  const text = withoutAttachedFilesList(item.text, Boolean(sent)).trimEnd();
+  const text = withoutAttachedFilesList(item.text, sent?.files).trimEnd();
   return (
     <>
       {/* The timestamp is what turns on the bubble's Info + Copy actions. */}

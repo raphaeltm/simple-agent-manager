@@ -99,8 +99,19 @@ export function registerChatAttachmentRoute(chatRoutes: Hono<{ Bindings: Env }>)
     // A range applies to GET only (RFC 9110 §14.2): HEAD describes the whole file.
     const range = c.req.method === 'GET' ? parseByteRange(c.req.header('Range'), kept.size) : null;
     if (range === 'unsatisfiable') {
-      headers['Content-Range'] = `bytes */${kept.size}`;
-      return new Response(null, { status: 416, headers });
+      // An error like any other from this API: a JSON body, not an empty one typed as the file.
+      return c.json(
+        {
+          error: 'RANGE_NOT_SATISFIABLE',
+          message: 'The requested range is past the end of the file',
+        },
+        416,
+        {
+          'Content-Range': `bytes */${kept.size}`,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        }
+      );
     }
     const start = range ? range.start : 0;
     const length = (range ? range.end + 1 : kept.size) - start;

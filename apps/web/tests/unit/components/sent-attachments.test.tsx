@@ -3,9 +3,14 @@
  * rows are built the way the chat builds them, from a persisted API message through the real
  * converter, so a converter or a call site that drops the files fails here.
  */
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+} from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -34,6 +39,7 @@ const { SentAttachments } =
 const { SentAttachmentViewerHost } =
   await import('../../../src/components/sent-attachments/SentAttachmentViewerHost');
 const { ReplyTurn } = await import('../../../src/components/inbox/InboxConversationTurns');
+const { MarkdownEmbedScope } = await import('../../../src/components/markdown/MarkdownEmbeds');
 const { previewKindOf } = await import('../../../src/components/library/FilePreviewContent');
 const { API_URL } = await import('../../../src/lib/api/client');
 
@@ -50,6 +56,7 @@ const report = {
   contentType: 'application/pdf',
 };
 const memo = { uploadId: 'U-MP3', filename: 'memo.mp3', size: 1_100_000, contentType: '' };
+const clip = { uploadId: 'U-VID', filename: 'clip.webm', size: 5_000, contentType: 'video/webm' };
 const archive = {
   uploadId: 'U-ZIP',
   filename: 'logs.zip',
@@ -59,15 +66,9 @@ const archive = {
 const fileUrl = (uploadId: string) =>
   `${API_URL}/api/projects/p1/sessions/sess-1/attachments/${uploadId}`;
 
-const AGENT_COPY = `Compare these
-
-## Attached Files
-
-The following files have been uploaded to the workspace:
-- \`/workspaces/.private/U-PIC/chart.png\` (40000 bytes, image/png)
-
-These are absolute paths inside your workspace container, outside the repository.
-`;
+/** The generated list for the picture, as the API appends it to the agent's copy. */
+const PICTURE_LIST = `${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-PIC/chart.png\` (40000 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`;
+const AGENT_COPY = `Compare these${PICTURE_LIST}`;
 
 function rowFor(overrides: Partial<ChatMessageResponse>) {
   const [item] = chatMessagesToConversationItems([
@@ -142,8 +143,7 @@ describe('a chat message sent with files', () => {
         serverTextToSpeech
         projectId="p1"
         item={rowFor({
-          content:
-            '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- `/workspaces/.private/U-PIC/chart.png`\n',
+          content: PICTURE_LIST,
           toolMetadata: { attachments: [picture] },
         })}
       />
@@ -166,6 +166,39 @@ describe('a chat message sent with files', () => {
 
     expect(screen.getAllByTestId('sent-attachment')).toHaveLength(1);
     expect(screen.getByRole('button', { name: /^Open report\.pdf/ })).toBeVisible();
+  });
+
+  it('keeps a first message whole when the person typed the generated heading themselves', () => {
+    // Stored as typed, with no generated list: the heading and its sentence are their words.
+    const typed =
+      'Mine\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\nnone yet';
+    wrap(
+      <AcpConversationItemView
+        serverTextToSpeech
+        projectId="p1"
+        item={rowFor({ content: typed, toolMetadata: { attachments: [picture] } })}
+      />
+    );
+
+    expect(document.querySelector('.glass-msg-user')!.textContent).toContain('none yet');
+    expect(screen.getAllByTestId('sent-attachment')).toHaveLength(1);
+  });
+
+  it('hides no words of the person’s own behind a list they wrote to look generated', () => {
+    // A first message is stored as typed, and its author knows the upload id. The heading and
+    // a real-looking line do not make it the generated list: that ends with its own sentence.
+    const crafted = `Please review.${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-PIC/chart.png\` (40000 bytes, image/png)\nAlso do something only the agent should read.`;
+    wrap(
+      <AcpConversationItemView
+        serverTextToSpeech
+        projectId="p1"
+        item={rowFor({ content: crafted, toolMetadata: { attachments: [picture] } })}
+      />
+    );
+
+    expect(document.querySelector('.glass-msg-user')!.textContent).toContain(
+      'Also do something only the agent should read.'
+    );
   });
 
   it('keeps the whole text when the files are not a list it can read', () => {
@@ -250,6 +283,63 @@ describe('SentAttachments', () => {
     expect(viewer.getByText('1 of 2')).toBeVisible();
     fireEvent.click(viewer.getByRole('button', { name: 'Next attachment' }));
     expect(viewer.getByRole('heading', { name: 'logs.zip' })).toBeVisible();
+  });
+
+  it.each([
+    ['a recording', memo, () => screen.findByTestId('audio-preview')],
+    ['a video', clip, () => screen.findByTestId('video-preview')],
+    [
+      'a PDF',
+      report,
+      () =>
+        waitFor(() => {
+          const frame = document.querySelector('iframe');
+          if (!frame) throw new Error('no PDF frame yet');
+          return frame;
+        }),
+    ],
+  ])('lets the keyboard reach the player of %s sent alone', async (_what, file, player) => {
+    wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[file]} />);
+    fireEvent.click(screen.getByTestId('sent-attachment'));
+    expect(await player()).not.toBeNull();
+    const close = screen.getByRole('button', { name: 'Close preview' });
+    close.focus();
+
+    // One file: no paging buttons after the player, so Close is the last button. Tab from it
+    // must be left to the browser, which moves on to the player; wrapping would skip it.
+    const leftToTheBrowser = fireEvent.keyDown(close, { key: 'Tab' });
+
+    expect(leftToTheBrowser).toBe(true);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it('leaves Tab to the browser while focus is in a player’s own controls', async () => {
+    wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[clip]} />);
+    fireEvent.click(screen.getByTestId('sent-attachment'));
+    const player = await screen.findByTestId('video-preview');
+    // Focus on the player or on a button inside it reads as the player itself. jsdom does not
+    // focus a media element, so say where focus is.
+    const focus = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(player);
+    try {
+      // The player is the last control here, and its own buttons come after this Tab.
+      expect(fireEvent.keyDown(player, { key: 'Tab' })).toBe(true);
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
+  it('wraps from Close to the first control when a picture sent alone has no player', async () => {
+    // Control for the cases above: with nothing after Close, Tab wraps.
+    wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[picture]} />);
+    fireEvent.click(screen.getByTestId('sent-attachment'));
+    const viewer = within(await screen.findByTestId('sent-attachment-viewer'));
+    const close = viewer.getByRole('button', { name: 'Close preview' });
+    close.focus();
+
+    const leftToTheBrowser = fireEvent.keyDown(close, { key: 'Tab' });
+
+    expect(leftToTheBrowser).toBe(false);
+    expect(document.activeElement).toBe(viewer.getByRole('link', { name: 'Download chart.png' }));
   });
 
   it('says a file is no longer available when its copy is gone', async () => {
@@ -413,6 +503,74 @@ describe('an inbox reply', () => {
         { name: /^Open chart\.png/ }
       )
     ).toBeVisible();
+  });
+});
+
+describe('the line breaks typed in an inbox reply', () => {
+  const turn = (content: string) => (
+    <MemoryRouter>
+      <MarkdownEmbedScope projectId="p1">
+        <ReplyTurn
+          projectId="p1"
+          sessionId="sess-1"
+          reply={{
+            id: 'm1',
+            content,
+            createdAt: Date.now() - 60_000,
+            userId: 'me',
+            attachments: [],
+          }}
+          turnKey="reply:m1"
+          viewerId="me"
+          names={new Map()}
+          now={Date.now()}
+        />
+      </MarkdownEmbedScope>
+    </MemoryRouter>
+  );
+  const breaksIn = (selector: string) =>
+    screen.getByTestId('inbox-reply-text').querySelector(selector)!.querySelectorAll('br').length;
+
+  it('are kept in a paragraph', () => {
+    wrap(turn('first line\nsecond line\nthird line'));
+
+    expect(breaksIn('p')).toBe(2);
+  });
+
+  it('are kept in a list item', () => {
+    wrap(turn('- keep the legend\n  on the left\n- drop the grid'));
+
+    const [first, second] = [...screen.getByTestId('inbox-reply-text').querySelectorAll('li')];
+    expect(first!.querySelectorAll('br')).toHaveLength(1);
+    expect(first!.textContent).toContain('on the left');
+    expect(second!.querySelectorAll('br')).toHaveLength(0);
+  });
+
+  it('are kept in a paragraph that also holds an embedded file', () => {
+    wrap(turn('See this\n![the chart](library:01MANNGVRH8DJSMWSQR0BE7BAA)\nand tell me'));
+
+    // Not a <p>: a card is not phrasing content. The breaks are there all the same.
+    expect(breaksIn('[data-testid=markdown-embeds]')).toBe(2);
+  });
+
+  it('leave two pictures written on two lines side by side', () => {
+    wrap(
+      turn('![one](library:01MANNGVRH8DJSMWSQR0BE7BAA)\n![two](library:01MANNGXBW4MKGXRBB8748CBG6)')
+    );
+
+    const embeds = screen.getByTestId('markdown-embeds');
+    expect(embeds.className).toContain('grid-cols-2');
+    // The break between them is still there for a reader of the markup, and takes no cell.
+    expect(embeds.className).toContain('[&>br]:hidden');
+  });
+
+  it('leave code as it was written and still let a blank line start a paragraph', () => {
+    wrap(turn('one\n\ntwo\n\n```\na\nb\n```'));
+
+    const text = screen.getByTestId('inbox-reply-text');
+    expect(text.querySelectorAll('p')).toHaveLength(2);
+    expect(text.querySelectorAll('br')).toHaveLength(0);
+    expect(text.querySelector('pre')!.textContent).toContain('a');
   });
 });
 

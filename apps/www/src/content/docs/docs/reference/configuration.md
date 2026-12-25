@@ -447,7 +447,15 @@ the same rules on clean installs (`infra/resources/storage.ts:r2BucketLifecycle`
 `temp-uploads/` is transient browser-upload staging; `tts/` is a regenerable audio
 cache. Durable `library/` content is deleted only with its project, as are the files
 people sent in chats under `chat-attachments/` (`deleteProjectChatAttachments`,
-`apps/api/src/services/chat-attachments.ts`). Reachable
+`apps/api/src/services/chat-attachments.ts`). That deletion is one attempt, made after
+the project's rows are gone (the project delete route,
+`apps/api/src/routes/projects/crud.ts`), and is not retried. If it fails, the API logs
+`project_delete.library_cleanup_failed` or
+`project_delete.chat_attachment_cleanup_failed` with the project ID; a cleanup the
+platform ends early logs neither that nor its `..._cleanup_completed` line. Objects
+left behind can no longer be read through SAM, but they stay in the bucket until an
+operator deletes the `library/<projectId>/` and `chat-attachments/<projectId>/`
+prefixes with an S3-compatible tool. Reachable
 `compose-image-artifacts/` are governed by deployment release retention. Archived
 ProjectData tool payloads stay private and retrievable through Worker/MCP access
 paths while message rows retain their text in the Durable Object, so these durable
@@ -1887,9 +1895,13 @@ them doesn't; the upload-link lifetime isn't checked in the browser. Set them in
 The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). Just before a
 message is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
 (`keepChatAttachments()` in `apps/api/src/services/chat-attachments.ts`) so the sender and the
-project's members can open them again from the chat and the inbox. Kept copies have no setting
-of their own: the limits below bound what can be sent, the copies do not count against the
-Library storage limit, and they are deleted with the project.
+project's members can open them again from the chat and the inbox. The copy is best effort: it
+is tried twice, and if both tries fail the message is still sent, the API logs
+`chat_attachments.keep_failed`, and the file's card says it is no longer available. A copy is
+written once and never replaced. Kept copies have no setting of their own: the limits below
+bound what can be sent, the copies do not count against the Library storage limit, and they are
+deleted with the project (one attempt; see
+[R2 object lifecycle retention](#r2-object-lifecycle-retention)).
 
 | Variable                            | Default              | Description                  |
 | ----------------------------------- | -------------------- | ---------------------------- |

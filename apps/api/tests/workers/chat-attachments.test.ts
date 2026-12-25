@@ -20,6 +20,7 @@ import { chatRoutes } from '../../src/routes/chat';
 import {
   buildChatAttachmentKey,
   deleteProjectChatAttachments,
+  keepChatAttachments,
 } from '../../src/services/chat-attachments';
 import type { SubmitVmTaskInput } from '../../src/services/submit-vm-task';
 import { persistVmTaskSession } from '../../src/services/submit-vm-task-effects';
@@ -209,6 +210,12 @@ describe('a sent attachment can be opened again', () => {
     expect(new Uint8Array(await part.arrayBuffer())).toEqual(PNG_BYTES.slice(4, 12));
     expect(past.status).toBe(416);
     expect(past.headers.get('Content-Range')).toBe(`bytes */${PNG_BYTES.byteLength}`);
+    // The refusal is this API's JSON error, not an empty body typed as the picture.
+    expect(past.headers.get('Content-Type')).toContain('application/json');
+    expect(await past.json()).toEqual({
+      error: 'RANGE_NOT_SATISFIABLE',
+      message: 'The requested range is past the end of the file',
+    });
   });
 
   it('answers HEAD with the file’s facts and no body', async () => {
@@ -495,7 +502,74 @@ describe('the first message of a task', () => {
   });
 });
 
+describe('the kept copy', () => {
+  it('is written once: a send that lost the race to another leaves the first copy as it is', async () => {
+    const { f } = await chat();
+    const picture = await stage(f.userId, 'chart.png', PNG_BYTES, 'image/png');
+    const sent = {
+      projectId: f.projectId,
+      sessionId: f.chatSessionId,
+      uploaderUserId: f.userId,
+      attachments: [picture],
+    };
+    expect(await keepChatAttachments(testEnv, sent)).toEqual({
+      kept: 1,
+      alreadyKept: 0,
+      failed: 0,
+    });
+    await testEnv.R2.put(
+      `temp-uploads/${f.userId}/${picture.uploadId}/chart.png`,
+      new Uint8Array(PNG_BYTES.byteLength),
+      { httpMetadata: { contentType: 'image/png' } }
+    );
+    // The losing send looked before the first copy landed, so its check found nothing. Only
+    // the look is replaced: the write goes to the real bucket, which is what must refuse it.
+    const lookedTooEarly = new Proxy(testEnv.R2, {
+      get(target, property) {
+        if (property === 'head') return async () => null;
+        const value = Reflect.get(target, property);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    const second = await keepChatAttachments({ ...testEnv, R2: lookedTooEarly }, sent);
+
+    expect(second).toEqual({ kept: 0, alreadyKept: 1, failed: 0 });
+    const kept = await testEnv.R2.get(
+      buildChatAttachmentKey(f.projectId, f.chatSessionId, picture.uploadId)
+    );
+    expect(new Uint8Array(await kept!.arrayBuffer())).toEqual(PNG_BYTES);
+  });
+});
+
 describe('deleting a project', () => {
+  it('does not leave behind a copy that was still being written when the project went', async () => {
+    const { f } = await chat();
+    const kept = await stage(f.userId, 'chart.png', PNG_BYTES, 'image/png');
+    const late = await stage(f.userId, 'late.png', PNG_BYTES, 'image/png');
+    const sent = { sessionId: f.chatSessionId, uploaderUserId: f.userId };
+    // Control: while the project's row is there, the copy stays.
+    expect(
+      await keepChatAttachments(testEnv, { ...sent, projectId: f.projectId, attachments: [kept] })
+    ).toEqual({ kept: 1, alreadyKept: 0, failed: 0 });
+    // A project whose row is gone by the time the copy has landed: same chat, same uploader.
+    const gone = `deleted-${crypto.randomUUID()}`;
+
+    const result = await keepChatAttachments(testEnv, {
+      ...sent,
+      projectId: gone,
+      attachments: [late],
+    });
+
+    expect(result).toEqual({ kept: 0, alreadyKept: 0, failed: 1 });
+    expect(
+      await testEnv.R2.head(buildChatAttachmentKey(gone, f.chatSessionId, late.uploadId))
+    ).toBeNull();
+    expect(
+      await testEnv.R2.head(buildChatAttachmentKey(f.projectId, f.chatSessionId, kept.uploadId))
+    ).not.toBeNull();
+  });
+
   it('removes the files kept for its chats and leaves another project’s', async () => {
     const { f, cookie } = await chat();
     const other = await chat();

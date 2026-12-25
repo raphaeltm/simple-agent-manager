@@ -297,7 +297,7 @@ export function updateNoteSummary(update: InboxItemUpdateNote): string {
  * (`buildVisibleInitialPrompt`): the inbox shows attachments as cards instead.
  */
 export function replyDisplayText(reply: InboxReplyMessage): string {
-  return withoutAttachedFilesList(reply.content, reply.attachments.length > 0).trim();
+  return withoutAttachedFilesList(reply.content, reply.attachments).trim();
 }
 
 /** "You" for the viewer, the person's name, else "A teammate". */

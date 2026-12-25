@@ -37,3 +37,20 @@ State the worst case in the fix (for example a project with 100,000 objects at 1
 - [ ] A test drives the real deletion entry point with more objects than one pass handles and
       asserts the prefix ends empty.
 - [ ] The PR states throughput and worst-case completion time at the outer limit (rule 81).
+
+## Notes from review
+
+CodeRabbit raised the same gap on PR #3264 (2026-12-25) and rated it major. Slice 4 closed only
+the part it introduced: a copy still being written when the project is deleted is removed again
+(`dropCopiesOfDeletedProject`), and the docs now say the cleanup is one attempt. The durable part
+is this task.
+
+One design that needs no schema change, to weigh against a D1 table: before the delete batch,
+write a marker object `pending-project-purges/{projectId}`; remove it when all three cleanups
+finish; a daily job lists the markers, confirms on the primary that the project row is gone and
+that the marker is older than a grace period, runs the cleanups under a deadline and removes the
+marker when they complete. A purge keyed on "no row for this id" alone, without the marker, would
+delete every project's files on one bad read, so do not build that.
+
+Verify on staging by deleting a project that has Library files and sent attachments and reading
+the bucket through the Cloudflare API.

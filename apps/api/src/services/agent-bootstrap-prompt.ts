@@ -1,4 +1,7 @@
-import { ATTACHED_FILES_SECTION_START } from '@simple-agent-manager/shared';
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+} from '@simple-agent-manager/shared';
 
 import type { McpInstructionContextType } from './mcp-token';
 
@@ -24,9 +27,7 @@ export function buildVisibleInitialPrompt(input: BuildVisibleInitialPromptInput)
           `- \`/workspaces/.private/${a.uploadId ? `${a.uploadId}/` : ''}${a.filename}\` (${a.size} bytes, ${a.contentType})`
       )
       .join('\n');
-    attachmentContext =
-      `${ATTACHED_FILES_SECTION_START}${fileList}\n` +
-      `\nThese are absolute paths inside your workspace container, outside the repository. Open the exact paths listed above to read the attachments; do not look for them relative to the repository.\n`;
+    attachmentContext = `${ATTACHED_FILES_SECTION_START}${fileList}\n${ATTACHED_FILES_SECTION_END}`;
   }
 
   const systemPromptSuffix = input.systemPromptAppend ? `\n\n${input.systemPromptAppend}` : '';

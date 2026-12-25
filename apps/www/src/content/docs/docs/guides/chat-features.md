@@ -49,10 +49,13 @@ pictures, is offered as a **Download** (`sentViewerKind`,
 
 SAM keeps a copy of each file with the chat for this (`keepChatAttachments`,
 `apps/api/src/services/chat-attachments.ts`), so it works after the upload itself has expired, and
-for anyone who can read the chat. Keeping a copy does not change how files are delivered to the
-agent. The copies are deleted with the project. A file sent before SAM kept copies, or one whose
-copy could not be made, opens as **No longer available** with no download; the agent still received
-it. A first message sent before SAM kept copies lists no files.
+for anyone who can read the chat. Keeping a copy and delivering the file to the agent are separate
+steps: a copy that could not be made does not stop the message, and a missing copy says nothing
+about whether the agent received the file. A file sent before SAM kept copies, or one whose copy
+could not be made (it is tried twice), opens as **No longer available** with no download. A first
+message sent before SAM kept copies lists no files. Deleting the project deletes its copies; that
+cleanup runs once (see
+[R2 object lifecycle retention](/docs/reference/configuration/#r2-object-lifecycle-retention)).
 
 Limits: up to 20 files and 200 MB per message, and 50 MB per file. Any file name is accepted: SAM
 renames the file to safe characters before it uploads, so the agent sees the new name. Accents are

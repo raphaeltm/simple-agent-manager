@@ -1,7 +1,9 @@
-import type {
-  InboxConversation,
-  InboxItem,
-  InboxItemUpdateNote,
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+  type InboxConversation,
+  type InboxItem,
+  type InboxItemUpdateNote,
 } from '@simple-agent-manager/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -422,23 +424,34 @@ describe('files of an item', () => {
 });
 
 describe('replyDisplayText', () => {
+  /** The list as `buildVisibleInitialPrompt` writes it for one file. */
+  const LIST = `${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/u/a.png\` (1 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`;
+
   it('drops the file list only when the reply has attachments', () => {
     const files = [{ uploadId: 'u', filename: 'a.png', size: 1, contentType: 'image/png' }];
-    const text =
-      'Look\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- a.png';
+    const text = `Look${LIST}`;
     expect(replyDisplayText({ ...reply('r', 1, text), attachments: files })).toBe('Look');
-    expect(replyDisplayText(reply('r', 1, text))).toBe(text);
+    expect(replyDisplayText(reply('r', 1, text))).toBe(text.trim());
+  });
+  it('keeps the same heading and sentence when the person typed them and no generated list follows', () => {
+    // A first message is stored as typed. These are its own words, down to the sentence.
+    const files = [{ uploadId: 'u', filename: 'a.png', size: 1, contentType: 'image/png' }];
+    const typed =
+      'Look\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- a.png';
+    expect(replyDisplayText({ ...reply('r', 1, typed), attachments: files })).toBe(typed);
+    // Nor the whole generated shape when it names none of this message's files.
+    const other = `Look${LIST.replace('/u/a.png', '/x/other.png')}`;
+    expect(replyDisplayText({ ...reply('r', 1, other), attachments: files })).toBe(other.trim());
+    // Nor a list followed by anything but its own closing sentence.
+    const trailed = `Look${LIST}and one more thing`;
+    expect(replyDisplayText({ ...reply('r', 1, trailed), attachments: files })).toBe(trailed);
   });
   it('keeps the person’s own "Attached Files" heading: only the appended section goes', () => {
     const files = [{ uploadId: 'u', filename: 'a.png', size: 1, contentType: 'image/png' }];
     const own = 'Notes\n\n## Attached Files\n\nmine';
     expect(
       replyDisplayText({
-        ...reply(
-          'r',
-          1,
-          `${own}\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n- a.png`
-        ),
+        ...reply('r', 1, `${own}${LIST}`),
         attachments: files,
       })
     ).toBe(own);

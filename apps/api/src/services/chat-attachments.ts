@@ -12,10 +12,15 @@
  * reaches only files sent in a chat they may read. Kept files go with the project
  * (`deleteProjectChatAttachments`); a chat is never deleted alone. A copy whose message is then
  * refused is listed by no message, so nothing links to it; it goes with the project too.
+ *
+ * A kept copy is written once and never replaced (`CREATE_ONLY`). It is the staged upload as it
+ * was at that moment: until the uploader's upload link expires they can still replace the staged
+ * object, and the workspace is sent the staged object, so the two are not pinned to one version.
  */
 import type { TaskAttachment } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
+import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { log } from '../lib/logger';
 import { buildAttachmentR2Key } from './attachment-upload';
 import { deleteR2ObjectsUnderPrefix, type R2PrefixCleanupStats } from './r2-prefix-cleanup';
@@ -28,6 +33,13 @@ const KEPT_PREFIX = 'chat-attachments';
  * beside a short head or get. Three leaves room for both.
  */
 const KEEP_CONCURRENCY = 3;
+
+/**
+ * Write only where nothing is kept yet (`If-None-Match: *`). R2 takes HTTP conditional headers
+ * on `put` and returns null when the condition fails, so two sends racing cannot replace a copy
+ * that a card may already be showing.
+ */
+const CREATE_ONLY = new Headers({ 'If-None-Match': '*' });
 
 /** Project, chat and upload ids are ULIDs or UUIDs; nothing else may enter a key. */
 const KEY_PART = /^[A-Za-z0-9_-]{1,128}$/;
@@ -72,7 +84,13 @@ export interface KeepChatAttachmentsResult {
   failed: number;
 }
 
-type KeptOne = { outcome: 'kept' | 'alreadyKept'; bytes: number };
+type KeptOne = {
+  outcome: 'kept' | 'alreadyKept';
+  bytes: number;
+  key: string;
+  /** A first write failed, so a copy found afterwards may be that write having landed. */
+  retried?: boolean;
+};
 
 async function copyOnce(
   r2: R2Bucket,
@@ -81,16 +99,18 @@ async function copyOnce(
 ): Promise<KeptOne> {
   const key = buildChatAttachmentKey(input.projectId, input.sessionId, attachment.uploadId);
   // A repeated send (a retried request, a resumed inbox reply) finds its copy and leaves it.
-  // The check and the write are two steps, so two sends racing can both write: they write the
-  // same bytes, because an upload id is minted by the server and staged under its uploader.
-  if (await r2.head(key)) return { outcome: 'alreadyKept', bytes: 0 };
+  // The check and the write are two steps, so two sends racing can both reach the write: the
+  // write itself is create-only, and the one that loses leaves the first copy as it is.
+  if (await r2.head(key)) return { outcome: 'alreadyKept', bytes: 0, key };
   const staged = await r2.get(
     buildAttachmentR2Key(input.uploaderUserId, attachment.uploadId, attachment.filename)
   );
   if (!staged) throw new Error('staged upload not found');
+  let written: R2Object | null;
   try {
     // R2 to R2 as a stream: the Worker never holds the file.
-    await r2.put(key, staged.body, {
+    written = await r2.put(key, staged.body, {
+      onlyIf: CREATE_ONLY,
       httpMetadata: {
         contentType: staged.httpMetadata?.contentType || attachment.contentType,
       },
@@ -101,7 +121,56 @@ async function copyOnce(
     await staged.body.cancel().catch(() => undefined);
     throw err;
   }
-  return { outcome: 'kept', bytes: staged.size };
+  if (!written) {
+    // Another send kept it between the check and the write. Its copy stands.
+    await staged.body.cancel().catch(() => undefined);
+    return { outcome: 'alreadyKept', bytes: 0, key };
+  }
+  return { outcome: 'kept', bytes: staged.size, key };
+}
+
+/**
+ * Whether the project's row is still there, read from the primary: the request's own D1 session
+ * may answer from a replica that has not seen a deletion yet (`lib/d1-session.ts`).
+ */
+async function projectExists(database: D1Database, projectId: string): Promise<boolean> {
+  const row = await resolveD1BindingIdentity(database)
+    .prepare('SELECT 1 AS present FROM projects WHERE id = ?')
+    .bind(projectId)
+    .first<{ present: number }>();
+  return row !== null;
+}
+
+/**
+ * A project deleted while its files were being copied: its cleanup may have listed the prefix
+ * before these copies landed, so nothing would ever remove them. Deleting a project removes its
+ * row first and lists after, and this reads the row after the copies are written, so one of the
+ * two always sees the other. Returns whether it removed them. An unreadable row removes nothing.
+ */
+async function dropCopiesOfDeletedProject(
+  env: Pick<Env, 'R2' | 'DATABASE'>,
+  input: KeepChatAttachmentsInput,
+  written: string[]
+): Promise<boolean> {
+  if (written.length === 0) return false;
+  try {
+    if (await projectExists(env.DATABASE, input.projectId)) return false;
+    await env.R2.delete(written);
+    log.warn('chat_attachments.dropped_for_deleted_project', {
+      projectId: input.projectId,
+      sessionId: input.sessionId,
+      dropped: written.length,
+    });
+    return true;
+  } catch (err) {
+    log.error('chat_attachments.deleted_project_check_failed', {
+      projectId: input.projectId,
+      sessionId: input.sessionId,
+      written: written.length,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
 }
 
 /** One copy, tried again once from a fresh read: a stream that failed cannot be reused. */
@@ -113,7 +182,7 @@ async function keepOne(
   try {
     return await copyOnce(r2, input, attachment);
   } catch {
-    return copyOnce(r2, input, attachment);
+    return { ...(await copyOnce(r2, input, attachment)), retried: true };
   }
 }
 
@@ -122,6 +191,7 @@ async function keepOne(
  * before the message exists, because the message's cards read these copies as soon as it is
  * shown. Never throws: the files still reach the agent from the staged copy, so a copy that
  * fails only means the card later says the file is not kept. Each failure is logged with its ids.
+ * Copies written for a project that was deleted meanwhile are removed again and count as failed.
  *
  * Bound (rule 81): one message carries at most `ATTACHMENT_MAX_FILES` files and
  * `ATTACHMENT_UPLOAD_BATCH_MAX_BYTES` in total, checked before this runs (`validateAttachments`),
@@ -129,7 +199,7 @@ async function keepOne(
  * send waits for the copy, so its time is logged with the bytes copied (`chat_attachments.kept`).
  */
 export async function keepChatAttachments(
-  env: Pick<Env, 'R2'>,
+  env: Pick<Env, 'R2' | 'DATABASE'>,
   input: KeepChatAttachmentsInput
 ): Promise<KeepChatAttachmentsResult> {
   const result: KeepChatAttachmentsResult = { kept: 0, alreadyKept: 0, failed: 0 };
@@ -152,10 +222,13 @@ export async function keepChatAttachments(
   await Promise.all(
     Array.from({ length: Math.min(KEEP_CONCURRENCY, input.attachments.length) }, worker)
   );
+  // What this call wrote, or may have: a write that failed and was then found kept.
+  const written: KeptOne[] = [];
   outcomes.forEach((outcome, index) => {
     if (outcome.status === 'fulfilled') {
       result[outcome.value.outcome] += 1;
       bytes += outcome.value.bytes;
+      if (outcome.value.outcome === 'kept' || outcome.value.retried) written.push(outcome.value);
       return;
     }
     result.failed += 1;
@@ -167,6 +240,17 @@ export async function keepChatAttachments(
       error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
     });
   });
+  const dropped = await dropCopiesOfDeletedProject(
+    env,
+    input,
+    written.map((one) => one.key)
+  );
+  if (dropped) {
+    for (const one of written) {
+      result[one.outcome] -= 1;
+      result.failed += 1;
+    }
+  }
   if (result.kept > 0 || result.failed > 0) {
     log.info('chat_attachments.kept', {
       projectId: input.projectId,

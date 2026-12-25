@@ -594,6 +594,10 @@ export const ATTACHMENT_DEFAULTS = {
 export const ATTACHED_FILES_SECTION_START =
   '\n\n## Attached Files\n\nThe following files have been uploaded to the workspace:\n';
 
+/** How that list ends, after its last file. The app cuts the list only when it ends this way. */
+export const ATTACHED_FILES_SECTION_END =
+  '\nThese are absolute paths inside your workspace container, outside the repository. Open the exact paths listed above to read the attachments; do not look for them relative to the repository.\n';
+
 /** Regex for safe filenames — matches the VM agent pattern. */
 export const SAFE_FILENAME_REGEX = /^[a-zA-Z0-9._\- ]+$/;
 
