@@ -1,5 +1,5 @@
 import { classifyFailure, MAX_NOTIFICATION_BODY_LENGTH } from '@simple-agent-manager/shared';
-import { beforeEach,describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildActionUrl,
@@ -146,14 +146,17 @@ describe('Notification Service', () => {
         outputBranch: 'fix-bug',
       });
 
-      expect(createNotificationMock).toHaveBeenCalledWith('user-123', expect.objectContaining({
-        type: 'task_complete',
-        urgency: 'medium',
-        title: 'Task completed: Fix the bug',
-        projectId: 'proj-1',
-        taskId: 'task-1',
-        actionUrl: '/projects/proj-1',
-      }));
+      expect(createNotificationMock).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({
+          type: 'task_complete',
+          urgency: 'medium',
+          title: 'Task completed: Fix the bug',
+          projectId: 'proj-1',
+          taskId: 'task-1',
+          actionUrl: '/projects/proj-1',
+        })
+      );
 
       const call = createNotificationMock.mock.calls[0]![1];
       expect(call.body).toContain('PR ready for review');
@@ -220,12 +223,15 @@ describe('Notification Service', () => {
         errorMessage: 'Build failed: syntax error',
       });
 
-      expect(createNotificationMock).toHaveBeenCalledWith('user-123', expect.objectContaining({
-        type: 'error',
-        urgency: 'high',
-        title: 'Task failed: Deploy to prod',
-        body: classifyFailure('Build failed: syntax error').explanation,
-      }));
+      expect(createNotificationMock).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({
+          type: 'error',
+          urgency: 'high',
+          title: 'Task failed: Deploy to prod',
+          body: classifyFailure('Build failed: syntax error').explanation,
+        })
+      );
     });
 
     it('never puts the raw error text in the body', async () => {
@@ -257,6 +263,29 @@ describe('Notification Service', () => {
       expect(call.metadata.projectName).toBe('My Project');
     });
 
+    it('names its inbox item in metadata so open inboxes refresh, and only when there is one', async () => {
+      const { notificationTouchesInbox } = await import('@simple-agent-manager/shared');
+      await notifyTaskFailed(env, 'user-123', {
+        projectId: 'proj-1',
+        projectName: 'My Project',
+        taskId: 'task-1',
+        taskTitle: 'Deploy to prod',
+        inboxRef: 'ask:err-1',
+      });
+      await notifyTaskFailed(env, 'user-123', {
+        projectId: 'proj-1',
+        projectName: 'My Project',
+        taskId: 'task-2',
+        taskTitle: 'No item',
+      });
+
+      const [withRef, without] = createNotificationMock.mock.calls.map((c) => c[1]);
+      expect(withRef.metadata.inboxRef).toBe('ask:err-1');
+      expect(notificationTouchesInbox(withRef.type, withRef.metadata)).toBe(true);
+      expect(without.metadata).not.toHaveProperty('inboxRef');
+      expect(notificationTouchesInbox(without.type, without.metadata)).toBe(false);
+    });
+
     it('should use the unknown-failure sentence when no error is provided', async () => {
       await notifyTaskFailed(env, 'user-123', {
         projectId: 'proj-1',
@@ -281,18 +310,21 @@ describe('Notification Service', () => {
         branchName: 'sam/add-tests',
       });
 
-      expect(createNotificationMock).toHaveBeenCalledWith('user-123', expect.objectContaining({
-        type: 'pr_created',
-        urgency: 'medium',
-        title: 'PR created: Add tests',
-        body: 'Pull request is ready for review',
-        actionUrl: '/projects/proj-1',
-        metadata: {
-          projectName: 'My Project',
-          prUrl: 'https://github.com/org/repo/pull/99',
-          branchName: 'sam/add-tests',
-        },
-      }));
+      expect(createNotificationMock).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({
+          type: 'pr_created',
+          urgency: 'medium',
+          title: 'PR created: Add tests',
+          body: 'Pull request is ready for review',
+          actionUrl: '/projects/proj-1',
+          metadata: {
+            projectName: 'My Project',
+            prUrl: 'https://github.com/org/repo/pull/99',
+            branchName: 'sam/add-tests',
+          },
+        })
+      );
       const call = createNotificationMock.mock.calls[0]![1];
       expect(call.sessionId).toBeUndefined();
     });
@@ -310,20 +342,23 @@ describe('Notification Service', () => {
         options: ['Approve', 'Reject', 'Defer'],
       });
 
-      expect(createNotificationMock).toHaveBeenCalledWith('user-123', expect.objectContaining({
-        type: 'needs_input',
-        urgency: 'high',
-        title: 'Approval needed: Deploy to prod',
-        body: 'I need approval to proceed with the database migration',
-        projectId: 'proj-1',
-        taskId: 'task-1',
-        actionUrl: '/projects/proj-1',
-        metadata: {
-          projectName: 'My Project',
-          category: 'approval',
-          options: ['Approve', 'Reject', 'Defer'],
-        },
-      }));
+      expect(createNotificationMock).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({
+          type: 'needs_input',
+          urgency: 'high',
+          title: 'Approval needed: Deploy to prod',
+          body: 'I need approval to proceed with the database migration',
+          projectId: 'proj-1',
+          taskId: 'task-1',
+          actionUrl: '/projects/proj-1',
+          metadata: {
+            projectName: 'My Project',
+            category: 'approval',
+            options: ['Approve', 'Reject', 'Defer'],
+          },
+        })
+      );
     });
 
     it('a heading replaces "<label> needed" (an inbox result item)', async () => {
@@ -383,15 +418,18 @@ describe('Notification Service', () => {
         message: 'Completed step 3 of 5: database schema migration',
       });
 
-      expect(createNotificationMock).toHaveBeenCalledWith('user-123', expect.objectContaining({
-        type: 'progress',
-        urgency: 'low',
-        title: 'Progress: Implement feature',
-        body: 'Completed step 3 of 5: database schema migration',
-        projectId: 'proj-1',
-        taskId: 'task-1',
-        actionUrl: '/projects/proj-1',
-      }));
+      expect(createNotificationMock).toHaveBeenCalledWith(
+        'user-123',
+        expect.objectContaining({
+          type: 'progress',
+          urgency: 'low',
+          title: 'Progress: Implement feature',
+          body: 'Completed step 3 of 5: database schema migration',
+          projectId: 'proj-1',
+          taskId: 'task-1',
+          actionUrl: '/projects/proj-1',
+        })
+      );
     });
 
     it('should include projectName in metadata', async () => {
@@ -621,7 +659,9 @@ describe('Notification Service', () => {
 
       const sessionId = await getChatSessionId(env, 'ws-1');
       expect(sessionId).toBe('sess-42');
-      expect(env.DATABASE.prepare).toHaveBeenCalledWith('SELECT chat_session_id FROM workspaces WHERE id = ?');
+      expect(env.DATABASE.prepare).toHaveBeenCalledWith(
+        'SELECT chat_session_id FROM workspaces WHERE id = ?'
+      );
       expect(bindMock).toHaveBeenCalledWith('ws-1');
     });
 
@@ -672,11 +712,44 @@ describe('Notification Service', () => {
     // includes projectName in metadata so the frontend can display project names.
     it('every notification helper includes projectName in metadata', async () => {
       const helpers = [
-        () => notifyTaskComplete(env, 'u', { projectId: 'p', projectName: 'PN', taskId: 't', taskTitle: 'T' }),
-        () => notifyTaskFailed(env, 'u', { projectId: 'p', projectName: 'PN', taskId: 't', taskTitle: 'T' }),
-        () => notifyPrCreated(env, 'u', { projectId: 'p', projectName: 'PN', taskId: 't', taskTitle: 'T', prUrl: 'http://x' }),
-        () => notifyNeedsInput(env, 'u', { projectId: 'p', projectName: 'PN', taskId: 't', taskTitle: 'T', context: 'c' }),
-        () => notifyProgress(env, 'u', { projectId: 'p', projectName: 'PN', taskId: 't', taskTitle: 'T', message: 'm' }),
+        () =>
+          notifyTaskComplete(env, 'u', {
+            projectId: 'p',
+            projectName: 'PN',
+            taskId: 't',
+            taskTitle: 'T',
+          }),
+        () =>
+          notifyTaskFailed(env, 'u', {
+            projectId: 'p',
+            projectName: 'PN',
+            taskId: 't',
+            taskTitle: 'T',
+          }),
+        () =>
+          notifyPrCreated(env, 'u', {
+            projectId: 'p',
+            projectName: 'PN',
+            taskId: 't',
+            taskTitle: 'T',
+            prUrl: 'http://x',
+          }),
+        () =>
+          notifyNeedsInput(env, 'u', {
+            projectId: 'p',
+            projectName: 'PN',
+            taskId: 't',
+            taskTitle: 'T',
+            context: 'c',
+          }),
+        () =>
+          notifyProgress(env, 'u', {
+            projectId: 'p',
+            projectName: 'PN',
+            taskId: 't',
+            taskTitle: 'T',
+            message: 'm',
+          }),
       ];
 
       for (const helper of helpers) {

@@ -16,12 +16,17 @@ import {
 
 import { authorizeProjectOperation } from './authorization';
 import { OperationError } from './errors';
+import {
+  archiveDeclinedPermission,
+  closeSettlingDecline,
+  hasDeclinedPermissionRows,
+} from './inbox-declined-permission';
 import { answerErrorItem, archiveErrorItem } from './inbox-error-core';
 import { INBOX_NOT_FOUND, resolveInboxItem } from './inbox-item-core';
 import { TERMINAL_TASK_STATUSES } from './inbox-rows';
-import { getInboxLimits } from './inbox-settings';
+import { archiveCheckinHold, getInboxLimits } from './inbox-settings';
 import { archiveTask, completeTask } from './inbox-task-core';
-import type { ArchiveCheckinHold, InboxAskNoticeOutcome, InboxAskNoticeRow } from './ports';
+import type { InboxAskNoticeOutcome, InboxAskNoticeRow } from './ports';
 import type { OperationContext } from './types';
 
 export interface InboxAnswerInput {
@@ -42,20 +47,25 @@ export interface InboxAnswerInput {
 export async function requireActable(
   ctx: OperationContext,
   input: { projectId: string; ref: string },
-  allowRepliedPermission = false
+  allowRepliedPermission: false | 'reply' | 'archive' = false
 ): Promise<{ item: InboxItem; ref: ParsedInboxRef }> {
   await authorizeProjectOperation(ctx, input.projectId, 'task:write');
   const resolved = await resolveInboxItem(ctx, input, true);
   // A human task has its own rule for who may close it (`canWriteTask`); the task operation
   // checks it, so the inbox's assignee-only gate must not refuse the filer first.
   if (resolved.item.kind === 'task' && resolved.ref.store === 'ask') return resolved;
-  if (allowRepliedPermission && resolved.ref.store === 'attention' && resolved.item.kind === 'permission' &&
-      resolved.item.status === 'done') {
-    const replied = await ctx.env.DATABASE.prepare(
-      'SELECT 1 AS ok FROM inbox_replies WHERE project_id = ? AND item_ref = ? AND permission_rejected = 1 LIMIT 1'
-    ).bind(input.projectId, input.ref).first();
-    if (replied) return resolved;
-  }
+  // A permission declined by reply: its settled decline (`done`) can be replied to or archived,
+  // and an archive whose ledger stamp failed after the interaction archive (`archived`, rows
+  // still unarchived) can be retried to completion. A completed archive stays refused.
+  const status = resolved.item.status;
+  if (
+    allowRepliedPermission &&
+    resolved.ref.store === 'attention' &&
+    resolved.item.kind === 'permission' &&
+    (status === 'done' || (allowRepliedPermission === 'archive' && status === 'archived')) &&
+    (await hasDeclinedPermissionRows(ctx, input.projectId, input.ref, status === 'archived'))
+  )
+    return resolved;
   if (resolved.item.status !== 'open')
     throw new OperationError('conflict', `This inbox item is already ${resolved.item.status}`);
   if (!resolved.item.canAct) throw new OperationError('forbidden', 'You cannot act on this item');
@@ -200,6 +210,11 @@ async function answerAsk(
   askId: string,
   input: InboxAnswerInput
 ): Promise<InboxActionResponse> {
+  if (item.links.some((link) => link.kind === 'command_revision'))
+    throw new OperationError(
+      'invalid_input',
+      'Decide this revision in the Commands review. Generic acknowledgement cannot approve commands'
+    );
   // Length was checked against `inbox.answerMaxChars` by `answerInboxItem`.
   const answer = input.answer?.trim();
   if (item.kind === 'task') {
@@ -295,7 +310,7 @@ export async function prepareInboxArchive(
   ctx: OperationContext,
   input: { projectId: string; ref: string }
 ): Promise<void> {
-  const { ref } = await requireActable(ctx, input);
+  const { ref } = await requireActable(ctx, input, 'archive');
   if (ref.store === 'approval') requireWebApprovalDecision(ctx);
 }
 
@@ -410,27 +425,18 @@ export async function answerInboxItem(
 }
 
 /**
- * SAM's check-in hold for a question being archived (`inbox.archiveCheckinHoldHours`). Call it
- * before the closing write: `archivedAt` must precede any chat message that ends the hold.
- */
-async function archiveCheckinHold(ctx: OperationContext): Promise<ArchiveCheckinHold> {
-  const holdHours = (await getInboxLimits(ctx)).archiveCheckinHoldHours;
-  const archivedAt = Date.now();
-  return { archivedAt, holdCheckinsUntil: archivedAt + holdHours * 3_600_000 };
-}
-
-/**
  * Archive means closed, and it tells no agent anything (Raphaël, 2026-11-17, revising spec
  * decision 4 of idea 01M7G03ZCQ6TM6CMEYDRKQ8ST9): the agent stays where it is, and a person who
  * wants it to act answers or writes in the chat. A question, review, result or task closes; a secret
  * request closes as declined and an approval as denied, both unannounced; a pending permission
- * leaves the inbox and stays answerable in its chat.
+ * leaves the inbox and stays answerable in its chat; a permission already declined by a reply
+ * closes.
  */
 export async function archiveInboxItem(
   ctx: OperationContext,
   input: { projectId: string; ref: string }
 ): Promise<InboxActionResponse> {
-  const { item, ref } = await requireActable(ctx, input);
+  const { item, ref } = await requireActable(ctx, input, 'archive');
   const me = ctx.actor.userId;
   switch (ref.store) {
     case 'ask': {
@@ -456,8 +462,11 @@ export async function archiveInboxItem(
       return { ref: item.ref, outcome: 'archived', agentNotified: false };
     }
     case 'attention': {
+      if (item.kind === 'permission' && (item.status === 'done' || item.status === 'archived'))
+        return archiveDeclinedPermission(ctx, item);
       if (item.answerSpec.type === 'interaction') {
         await ctx.ports.inbox.archiveInteraction(me, item.projectId, ref.sessionId, ref.markerId);
+        if (item.kind === 'permission') await closeSettlingDecline(ctx, item);
         return { ref: item.ref, outcome: 'archived', agentNotified: false };
       }
       const result = await ctx.ports.inbox.archiveAttention(

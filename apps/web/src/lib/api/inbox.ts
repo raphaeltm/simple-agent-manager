@@ -49,6 +49,8 @@ export function getInboxCount(
 export interface InboxConversationCursor {
   replyCursor?: string;
   responseCursor?: number;
+  /** Older update notes (`conversation.nextUpdateCursor`). */
+  updateCursor?: string;
 }
 
 /**
@@ -66,6 +68,7 @@ export function getInboxItem(
     if (cursor.replyCursor) query.set('replyCursor', cursor.replyCursor);
     if (cursor.responseCursor !== undefined)
       query.set('responseCursor', String(cursor.responseCursor));
+    if (cursor.updateCursor) query.set('updateCursor', cursor.updateCursor);
   } else {
     query.set('context', 'true');
   }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -190,28 +191,50 @@ func TestSAMEnvFallbackMerge(t *testing.T) {
 	assertEnvContains(t, merged, "SAM_PROJECT_ID", "proj-789")
 }
 
-func TestResolveAgentEnvVarsPrefersFreshGitTokenOverStaleEnv(t *testing.T) {
+// The agent of a GitHub project sees where its token comes from, never a token,
+// and a GH_TOKEN variable of the project wins over that notice.
+func TestAgentGitHubTokenIsThePlaceholderUnlessTheUserSetsOne(t *testing.T) {
 	t.Parallel()
 
-	host := &SessionHost{
-		config: SessionHostConfig{
-			GatewayConfig: GatewayConfig{
-				WorkspaceID:    "ws-123",
-				SAMEnvFallback: []string{"GH_TOKEN=stale-static-token", "SAM_WORKSPACE_ID=ws-123"},
-				GitTokenFetcher: func(context.Context) (string, error) {
-					return "fresh-scoped-token", nil
+	placeholder := "GH_TOKEN=" + managedSecretPlaceholder("GH_TOKEN")
+	for _, tc := range []struct {
+		name          string
+		gitHubProject bool
+		assets        []RuntimeEnvVar
+		want          []string
+	}{
+		{"github project", true, nil, []string{placeholder}},
+		{"plain variable of the user", true, []RuntimeEnvVar{{Key: "GH_TOKEN", Value: "user-value"}}, []string{"GH_TOKEN=user-value"}},
+		{"secret of the user", true, []RuntimeEnvVar{{Key: "GH_TOKEN", Value: "user-secret", IsSecret: true}}, []string{placeholder}},
+		{"other repository host", false, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fallback := []string{"SAM_WORKSPACE_ID=ws-123"}
+			if tc.gitHubProject {
+				fallback = append(fallback, "GH_TOKEN=token-from-an-earlier-build")
+			}
+			host := NewSessionHost(SessionHostConfig{
+				GatewayConfig: GatewayConfig{
+					SessionID: "session", WorkspaceID: "ws-123", ContainerWorkDir: t.TempDir(),
+					ProcessLauncher: LocalLauncher{}, SAMEnvFallback: fallback, GitHubProject: tc.gitHubProject,
 				},
-			},
-		},
-	}
-
-	envVars := host.resolveAgentEnvVars(context.Background(), "missing-container")
-
-	if hasEnvEntry(envVars, "GH_TOKEN=stale-static-token") {
-		t.Fatalf("stale static GH_TOKEN should not be preserved: %v", envVars)
-	}
-	if !hasEnvEntry(envVars, "GH_TOKEN=fresh-scoped-token") {
-		t.Fatalf("fresh runtime GH_TOKEN missing: %v", envVars)
+				RuntimeAssetsProvider: func(context.Context) (RuntimeAssets, error) { return RuntimeAssets{EnvVars: tc.assets}, nil },
+			})
+			defer host.Stop()
+			startup, err := host.prepareAgentStartup(context.Background(), "claude-code", &agentCredential{
+				credential: "agent-key", credentialKind: "api-key",
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := envEntriesWithKey(startup.envVars, "GH_TOKEN"); !slices.Equal(got, tc.want) {
+				t.Fatalf("agent GH_TOKEN = %v, want %v", got, tc.want)
+			}
+			if !hasEnvEntry(startup.envVars, "SAM_WORKSPACE_ID=ws-123") {
+				t.Fatalf("agent environment was not assembled: %v", startup.envVars)
+			}
+		})
 	}
 }
 

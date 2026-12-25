@@ -1,5 +1,12 @@
-import { AppError, readResponseJson } from '@simple-agent-manager/worker-core';
+import {
+  AppError,
+  log,
+  parseCacheTtlSeconds,
+  readResponseJson,
+} from '@simple-agent-manager/worker-core';
 import * as v from 'valibot';
+
+import type { Env } from './env';
 
 export const githubErrorSchema = v.object({
   message: v.optional(v.string()),
@@ -51,6 +58,7 @@ export const installationDetailSchema = v.object({
       type: v.optional(v.string()),
     })
   ),
+  permissions: v.optional(v.record(v.string(), v.string())),
 });
 
 export const branchSchema = v.object({
@@ -70,6 +78,54 @@ export async function readGitHubError(response: Response, fallback: string): Pro
   }
 }
 
+/** GitHub answers some rate limits with 403, which otherwise means the request is not allowed. */
+export function isGitHubRateLimited(response: Response): boolean {
+  if (response.status === 429) return true;
+  return (
+    response.status === 403 &&
+    (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))
+  );
+}
+
+/**
+ * GitHub answered a token request and refused it. `status` lets a caller name the reason, so a
+ * rate limit is always 429, whichever status GitHub used for it.
+ */
+export class GitHubInstallationTokenError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'GitHubInstallationTokenError';
+  }
+
+  static async fromResponse(response: Response, action: string) {
+    const status = isGitHubRateLimited(response) ? 429 : response.status;
+    return new GitHubInstallationTokenError(
+      await readGitHubError(response, `Failed to ${action}: ${response.status}`),
+      status
+    );
+  }
+}
+
+/** Cache a value GitHub just returned. A failed write must not fail the request it served. */
+export async function cacheGitHubValue(env: Env, key: string, value: unknown): Promise<void> {
+  const ttl = parseCacheTtlSeconds(
+    env.GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS,
+    DEFAULT_GITHUB_INSTALLATION_TOKEN_CACHE_TTL_SECONDS
+  );
+  if (ttl <= 0) return;
+  try {
+    // KV refuses an expiration under 60 seconds.
+    await env.KV?.put(key, JSON.stringify(value), { expirationTtl: Math.max(60, ttl) });
+  } catch (err) {
+    log.warn('github_app.cache_write_failed', {
+      error: err instanceof Error ? err.name : 'unknown',
+    });
+  }
+}
+
 export async function githubRepositoryAccessError(response: Response): Promise<AppError> {
   if (response.status === 401) {
     return new AppError(
@@ -83,7 +139,11 @@ export async function githubRepositoryAccessError(response: Response): Promise<A
       response,
       'GitHub denied access to this repository or installation'
     );
-    return new AppError(403, 'GITHUB_FORBIDDEN', message);
+    return new AppError(
+      403,
+      isGitHubRateLimited(response) ? 'GITHUB_RATE_LIMITED' : 'GITHUB_FORBIDDEN',
+      message
+    );
   }
   const message = await readGitHubError(response, `GitHub API request failed: ${response.status}`);
   return new AppError(response.status >= 500 ? 502 : response.status, 'GITHUB_API_ERROR', message, {

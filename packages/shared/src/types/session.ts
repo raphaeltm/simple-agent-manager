@@ -221,11 +221,11 @@ export interface UpdateAgentSessionRequest {
 // =============================================================================
 // Terminal
 // =============================================================================
-export interface TerminalTokenRequest {
+export interface WorkspaceConnectionTokenRequest {
   workspaceId: string;
 }
 
-export interface TerminalTokenResponse {
+export interface WorkspaceConnectionTokenResponse {
   token: string;
   expiresAt: string;
   workspaceUrl?: string;
@@ -235,11 +235,11 @@ export interface TerminalTokenResponse {
 // Workspace Tabs (Persisted Session State)
 // =============================================================================
 
-/** A persisted workspace tab (terminal or chat session) from the VM agent. */
+/** A persisted workspace chat tab from the VM agent. */
 export interface WorkspaceTab {
   id: string;
   workspaceId: string;
-  type: 'terminal' | 'chat';
+  type: 'chat';
   label: string;
   agentId: string;
   sortOrder: number;

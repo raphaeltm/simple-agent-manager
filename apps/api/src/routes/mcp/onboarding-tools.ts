@@ -35,9 +35,12 @@ The environment variable \`SAM_WORKSPACE_ID\` is present when running inside a S
 - \`SAM_CHAT_SESSION_ID\` — The chat session
 - \`SAM_REPOSITORY\` — The repository (e.g., \`owner/repo\`)
 - \`SAM_BRANCH\` — The git branch
-- \`GH_TOKEN\` — GitHub token for git operations and API calls
 
 These variables are set automatically by SAM's workspace bootstrap. Agents don't need to configure anything to receive them.
+
+### GitHub Access
+
+Plain \`git fetch\` and \`git push\` work in the shell. On a GitHub project, run \`gh\` and other GitHub API calls through the \`exec_with_secrets\` tool with \`github: { access: "read" }\`, or \`"write"\` plus an \`idempotencyKey\` for a change. SAM gives that command a current token, limited by the agent profile. In the shell \`GH_TOKEN\` is only a placeholder, so don't write instructions that read it there.
 
 ### The Ephemeral Reality
 
@@ -91,7 +94,7 @@ This connects to the SAM control plane. It's how you interact with tasks, projec
 - \`tasks_read\` method \`dependencies\` — Upstream/downstream task dependency graph. Know where your work fits in the bigger picture.
 
 **CI/CD:**
-- Use the GitHub CLI (\`gh run list\`, \`gh run view\`) to check GitHub Actions workflow and deployment status after pushing.
+- Use the GitHub CLI through \`exec_with_secrets\` (\`gh run list\`, \`gh run view\`) to check GitHub Actions workflow and deployment status after pushing.
 
 **Observability:**
 - \`workspace_read\` method \`diff\` — Everything you've changed since workspace creation. Useful for self-review before completing.
@@ -112,14 +115,14 @@ These are patterns that work well across different types of tasks:
 **During work:**
 - \`update_task_status\` after each significant milestone
 - \`tasks_read\` method \`agents\` before touching heavily-shared files
-- \`gh run list\` after pushing to verify CI passes
+- \`gh run list\` (through \`exec_with_secrets\`) after pushing to verify CI passes
 - \`ideas_write\` method \`create\` when you notice something worth tracking but out of scope
 - \`inbox_write\` method \`ask\` when you need a decision — don't guess at ambiguous requirements, and don't end a turn with a question only in your message
 - Commit and push frequently — treat every push as a checkpoint
 
 **Wrapping up:**
 - \`workspace_read\` method \`diff\` to review everything you've done
-- \`gh run list\` to confirm CI is green
+- \`gh run list\` (through \`exec_with_secrets\`) to confirm CI is green
 - Push all changes to the output branch
 - \`complete_task\` with a clear summary of what was accomplished and the pull request URL in \`evidence.prUrl\` when one exists
 
@@ -149,9 +152,9 @@ Thoroughly analyze this repository:
 
 Think about how SAM's capabilities map to this specific project's workflows. Consider:
 
-- **Does this project have a CI pipeline?** If so, agents should check CI status (e.g. \`gh run list\`) after pushing and know what checks to expect.
+- **Does this project have a CI pipeline?** If so, agents should check CI status (e.g. \`gh run list\` through \`exec_with_secrets\`) after pushing and know what checks to expect.
 - **Is this a monorepo?** If so, agents should know build order, which packages to test after changes, and how to scope their work.
-- **Does it have a deployment process?** Agents should know how to check deployment status (e.g. \`gh run list\`) and any staging/production verification steps.
+- **Does it have a deployment process?** Agents should know how to check deployment status (e.g. \`gh run list\` through \`exec_with_secrets\`) and any staging/production verification steps.
 - **Are there dev servers to run?** Agents should know to \`expose_port\` when running preview servers so humans can see their work.
 - **Are there shared files that multiple agents might touch?** Identify hotspots where \`tasks_read\` method \`agents\` is especially important for conflict avoidance.
 - **What kind of tasks are typical?** Bug fixes, features, refactors, docs? Tailor the push/commit frequency guidance to the project's rhythm.
@@ -165,7 +168,7 @@ Guidelines for what to write:
 
 1. **Lead with detection.** Tell agents to check for \`SAM_WORKSPACE_ID\` and explain that SAM-specific behavior should activate only when present.
 
-2. **Integrate with existing workflows.** If the project's instructions say "run tests before committing," augment that with "and after pushing, check CI (e.g. \`gh run list\`) to verify CI agrees." Don't create a separate "SAM section" that feels bolted on — weave it in.
+2. **Integrate with existing workflows.** If the project's instructions say "run tests before committing," augment that with "and after pushing, check CI (e.g. \`gh run list\` through \`exec_with_secrets\`) to verify CI agrees." Don't create a separate "SAM section" that feels bolted on — weave it in.
 
 3. **Be specific to this project.** Don't just say "push frequently." Say "after updating schema files in \`src/db/\`, push immediately — these are high-conflict files. Check \`tasks_read\` method \`agents\` before modifying them." Tailor the guidance to what you learned about the project.
 

@@ -22,11 +22,6 @@
           "literal": 20
         },
         {
-          "pattern": "packages/terminal/**",
-          "regex": "^packages\\/terminal\\/.*$",
-          "literal": 18
-        },
-        {
           "pattern": "apps/www/src/content/docs/docs/**",
           "regex": "^apps\\/www\\/src\\/content\\/docs\\/docs\\/.*$",
           "literal": 31
@@ -115,11 +110,6 @@
           "pattern": "packages/acp-client/**",
           "regex": "^packages\\/acp-client\\/.*$",
           "literal": 20
-        },
-        {
-          "pattern": "packages/terminal/**",
-          "regex": "^packages\\/terminal\\/.*$",
-          "literal": 18
         },
         {
           "pattern": "packages/ui/**",
@@ -748,11 +738,6 @@
           "literal": 20
         },
         {
-          "pattern": "packages/terminal/**",
-          "regex": "^packages\\/terminal\\/.*$",
-          "literal": 18
-        },
-        {
           "pattern": "packages/ui/**",
           "regex": "^packages\\/ui\\/.*$",
           "literal": 12
@@ -873,11 +858,6 @@
           "pattern": "packages/acp-client/**",
           "regex": "^packages\\/acp-client\\/.*$",
           "literal": 20
-        },
-        {
-          "pattern": "packages/terminal/**",
-          "regex": "^packages\\/terminal\\/.*$",
-          "literal": 18
         },
         {
           "pattern": "packages/ui/**",

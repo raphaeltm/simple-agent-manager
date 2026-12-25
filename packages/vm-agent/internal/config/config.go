@@ -41,6 +41,7 @@ type Config struct {
 	RepoProvider                        string
 	CloneURL                            string
 	RepositoryHost                      string
+	InternalGitURL                      string
 	RepositoryPath                      string
 	WorkspaceDir                        string
 	BootstrapStatePath                  string
@@ -81,24 +82,8 @@ type Config struct {
 	HTTPCallbackTimeout time.Duration // timeout for outbound HTTP callbacks to the control plane
 
 	// WebSocket settings
-	WSReadBufferSize           int
-	WSWriteBufferSize          int
-	TerminalWSMaxMessageBytes  int64
-	TerminalWSReadTimeout      time.Duration
-	TerminalWSPingInterval     time.Duration
-	TerminalWSMessageRate      int
-	TerminalWSMessageBurst     int
-	TerminalSessionIDMaxLength int
-
-	// PTY settings
-	DefaultShell string
-	DefaultRows  int
-	DefaultCols  int
-
-	// PTY session persistence settings - configurable per constitution principle XI
-	PTYOrphanGracePeriod time.Duration // How long orphaned sessions survive before cleanup (0 = disabled)
-	PTYOutputBufferSize  int           // Ring buffer capacity per session in bytes
-	PTYCloseGracePeriod  time.Duration // Bounded wait after graceful PTY close signals (env: PTY_CLOSE_GRACE_PERIOD)
+	WSReadBufferSize  int
+	WSWriteBufferSize int
 
 	// ACP settings - configurable per constitution principle XI
 	CodexRuntimeInstallTimeout        time.Duration // CODEX_RUNTIME_INSTALL_TIMEOUT, default 5m

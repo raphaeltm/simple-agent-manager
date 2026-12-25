@@ -50,9 +50,9 @@ session:
   watch, adding a push notification subscription, making a workspace's ports public, and any
   BetterAuth account endpoint other than reading its session and signing out (so it cannot link
   a social account or list the account's other sessions).
-- **Capped:** terminal, port-access, node management and local-forward tokens it mints expire at
+- **Capped:** workspace connection, port-access, node management and local-forward tokens it mints expire at
   the session's hard expiry at the latest, and so does a node's own session cookie made from such
-  a terminal token.
+  a workspace connection token.
 - **Allowed:** everything else the target account can do, including starting chats, tasks and
   workspaces (which run under their own task and workspace lifetimes), storing credentials,
   editing profiles, skills and runtime settings, and deploying apps.
@@ -146,7 +146,7 @@ If a trusted workload may be compromised, end its sessions as well as turning th
      "DELETE FROM sessions WHERE hard_expires_at IS NOT NULL"
    ```
 
-   The next request with a deleted session is refused (`401`). Terminal tokens that session
+   The next request with a deleted session is refused (`401`). Workspace connection tokens that session
    minted stop working through the workspace proxy too, because the proxy checks each one
    against the live session.
 
@@ -156,13 +156,13 @@ If a trusted workload may be compromised, end its sessions as well as turning th
 4. **Stop the target account's workspaces** to cut what deleting sessions does not reach. Every
    token an agent session mints expires at the session's hard expiry at the latest, but these are
    not tied to the session row and keep working until then:
-   - a terminal token (1 hour by default) presented straight to a node, and the node's own
+   - a workspace connection token (1 hour by default) presented straight to a node, and the node's own
      session cookie made from it, which a current node ends at the session's hard expiry. A node
      running a VM agent older than this release keeps that cookie for its full `SESSION_TTL`
      (24 hours by default) until the node is replaced;
    - a port-access link (15 minutes by default), a node management token (1 hour by default) and
      a local-forward token (5 minutes by default);
-   - any terminal or port connection that is already open.
+   - any port connection that is already open.
 
 ### The audience
 

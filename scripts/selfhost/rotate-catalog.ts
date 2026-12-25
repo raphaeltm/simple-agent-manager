@@ -102,7 +102,7 @@ export const ROTATABLE_KEYS: readonly RotatableKey[] = [
     secrets: ['REVERSE_TUNNEL_GATEWAY_SECRET'],
     generate: () => ({ REVERSE_TUNNEL_GATEWAY_SECRET: random(32, 'hex') }),
     impact:
-      'frps, Caddy and sam-mx restart once to load the new value (the Worker accepts both meanwhile): every node tunnel reconnects (frpc retries on its own), open terminals and agent WebSockets drop and reconnect',
+      'frps, Caddy and sam-mx restart once to load the new value (the Worker accepts both meanwhile): every node tunnel reconnects (frpc retries on its own), open workspace connections and agent WebSockets drop and reconnect',
     downtime:
       'a few seconds of HTTPS interruption while Caddy restarts; node tunnels down until frpc reconnects (seconds)',
   },
@@ -163,7 +163,7 @@ export const ROTATABLE_KEYS: readonly RotatableKey[] = [
       return { JWT_PRIVATE_KEY: pair.privateKey, JWT_PUBLIC_KEY: pair.publicKey };
     },
     impact:
-      'none for users: terminals and previews get new-key tokens from the app. Nodes switch to new-key callback tokens on their next heartbeat; workspace callback tokens switch when the VM agent renews them (by default at half their 24 h life, at most at 90%), so the Worker keeps accepting callback tokens signed with the old key until the overlap ends (90% of the deployed callback-token lifetime plus 1 h: 23 h by default; --jwt-overlap-hours). During the overlap whoever holds the old key can still forge a callback token; --jwt-overlap-hours 0 removes that window but cuts every running node off (replace them)',
+      'none for users: previews get new-key tokens from the app. Nodes switch to new-key callback tokens on their next heartbeat; workspace callback tokens switch when the VM agent renews them (by default at half their 24 h life, at most at 90%), so the Worker keeps accepting callback tokens signed with the old key until the overlap ends (90% of the deployed callback-token lifetime plus 1 h: 23 h by default; --jwt-overlap-hours). During the overlap whoever holds the old key can still forge a callback token; --jwt-overlap-hours 0 removes that window but cuts every running node off (replace them)',
     downtime: 'none',
   },
 ];

@@ -59,16 +59,16 @@ func TestInsertAndListTabs(t *testing.T) {
 	}
 	defer store.Close()
 
-	// Insert terminal tab
+	// Insert chat tab
 	err = store.InsertTab(Tab{
 		ID:          "term-1",
 		WorkspaceID: "ws-1",
-		Type:        "terminal",
+		Type:        "chat",
 		Label:       "Terminal 1",
 		SortOrder:   0,
 	})
 	if err != nil {
-		t.Fatalf("InsertTab terminal: %v", err)
+		t.Fatalf("InsertTab chat: %v", err)
 	}
 
 	// Insert chat tab
@@ -88,7 +88,7 @@ func TestInsertAndListTabs(t *testing.T) {
 	err = store.InsertTab(Tab{
 		ID:          "term-2",
 		WorkspaceID: "ws-2",
-		Type:        "terminal",
+		Type:        "chat",
 		Label:       "Terminal 1",
 		SortOrder:   0,
 	})
@@ -250,8 +250,8 @@ func TestDeleteTab(t *testing.T) {
 	}
 	defer store.Close()
 
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal", Label: "Term 1"})
-	_ = store.InsertTab(Tab{ID: "t2", WorkspaceID: "ws-1", Type: "terminal", Label: "Term 2"})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat", Label: "Term 1"})
+	_ = store.InsertTab(Tab{ID: "t2", WorkspaceID: "ws-1", Type: "chat", Label: "Term 2"})
 
 	if err := store.DeleteTab("t1"); err != nil {
 		t.Fatalf("DeleteTab: %v", err)
@@ -278,9 +278,9 @@ func TestDeleteWorkspaceTabs(t *testing.T) {
 	}
 	defer store.Close()
 
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal"})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat"})
 	_ = store.InsertTab(Tab{ID: "t2", WorkspaceID: "ws-1", Type: "chat", AgentID: "claude-code"})
-	_ = store.InsertTab(Tab{ID: "t3", WorkspaceID: "ws-2", Type: "terminal"})
+	_ = store.InsertTab(Tab{ID: "t3", WorkspaceID: "ws-2", Type: "chat"})
 
 	if err := store.DeleteWorkspaceTabs("ws-1"); err != nil {
 		t.Fatalf("DeleteWorkspaceTabs: %v", err)
@@ -304,7 +304,7 @@ func TestUpdateTabLabel(t *testing.T) {
 	}
 	defer store.Close()
 
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal", Label: "Term 1"})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat", Label: "Term 1"})
 
 	if err := store.UpdateTabLabel("t1", "Renamed Terminal"); err != nil {
 		t.Fatalf("UpdateTabLabel: %v", err)
@@ -323,7 +323,7 @@ func TestUpdateTabOrder(t *testing.T) {
 	}
 	defer store.Close()
 
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal", SortOrder: 0})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat", SortOrder: 0})
 	_ = store.InsertTab(Tab{ID: "t2", WorkspaceID: "ws-1", Type: "chat", SortOrder: 1})
 
 	// Swap order
@@ -351,7 +351,7 @@ func TestTabCount(t *testing.T) {
 		t.Fatalf("expected 0, got %d", count)
 	}
 
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal"})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat"})
 	_ = store.InsertTab(Tab{ID: "t2", WorkspaceID: "ws-1", Type: "chat"})
 
 	count, _ = store.TabCount("ws-1")
@@ -368,7 +368,7 @@ func TestMigrationIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open 1: %v", err)
 	}
-	_ = store1.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal", Label: "Term"})
+	_ = store1.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat", Label: "Term"})
 	store1.Close()
 
 	// Reopen — migrations should be idempotent, data should persist
@@ -488,8 +488,8 @@ func TestInsertOrReplace(t *testing.T) {
 	}
 	defer store.Close()
 
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal", Label: "Original"})
-	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "terminal", Label: "Updated"})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat", Label: "Original"})
+	_ = store.InsertTab(Tab{ID: "t1", WorkspaceID: "ws-1", Type: "chat", Label: "Updated"})
 
 	tabs, _ := store.ListTabs("ws-1")
 	if len(tabs) != 1 {
@@ -1079,5 +1079,55 @@ func TestMigrationV3AddsLastPromptColumn(t *testing.T) {
 	tabs, _ = store2.ListTabs("ws-1")
 	if tabs[0].LastPrompt != "test prompt" {
 		t.Errorf("expected LastPrompt persisted after reopen, got %q", tabs[0].LastPrompt)
+	}
+}
+
+// Databases created by an older agent can retain terminal rows after rollout.
+// They stay inert; chat hydration and the next tab's ordering count only chats.
+func TestLegacyTerminalTabsRemainInertAfterReopen(t *testing.T) {
+	path := tempDBPath(t)
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tab := range []Tab{
+		{ID: "chat-current", WorkspaceID: "ws-current", Type: "chat", Label: "Current chat", AgentID: "openai-codex", SortOrder: 2},
+		{ID: "chat-other", WorkspaceID: "ws-other", Type: "chat", Label: "Other workspace chat", SortOrder: 0},
+	} {
+		if err := store.InsertTab(tab); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Seed the exact legacy discriminator directly instead of exposing a new
+	// terminal creation path in the current agent.
+	if _, err := store.db.Exec(`INSERT INTO tabs (id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt) VALUES ('legacy-shell', 'ws-current', 'terminal', 'Old shell', '', 0, '2026-11-25T00:00:00Z', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tabs, err := store.ListTabs("ws-current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tabs) != 1 || tabs[0].ID != "chat-current" || tabs[0].AgentID != "openai-codex" {
+		t.Fatalf("current workspace chat hydration = %#v", tabs)
+	}
+	count, err := store.TabCount("ws-current")
+	if err != nil || count != 1 {
+		t.Fatalf("chat count = %d (%v), want 1", count, err)
+	}
+	other, err := store.ListTabs("ws-other")
+	if err != nil || len(other) != 1 || other[0].ID != "chat-other" {
+		t.Fatalf("other workspace chat hydration = %#v (%v)", other, err)
+	}
+	var legacyRows int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM tabs WHERE id = 'legacy-shell'").Scan(&legacyRows); err != nil || legacyRows != 1 {
+		t.Fatalf("rollout discarded legacy storage: rows=%d err=%v", legacyRows, err)
 	}
 }

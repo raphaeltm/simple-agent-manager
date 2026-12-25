@@ -339,7 +339,7 @@ export function ProjectSettingsInfrastructure() {
         <div>
           <h2 className="sam-type-section-heading m-0 text-fg-primary">Workspace Idle Timeout</h2>
           <p className="m-0 mt-1 text-xs text-fg-muted">
-            How long workspaces stay active when idle. Workspaces with no messages or terminal
+            How long workspaces stay active when idle. Workspaces with no messages or agent
             activity beyond the timeout are automatically cleaned up.
           </p>
         </div>

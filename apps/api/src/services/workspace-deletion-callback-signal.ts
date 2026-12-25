@@ -8,6 +8,7 @@ import { log } from '../lib/logger';
 import * as projectDataService from './project-data';
 
 export type WorkspaceDeletionCallbackKind =
+  | 'approved_command'
   | 'acp_activity'
   | 'acp_interaction'
   | 'agent_credential_sync'

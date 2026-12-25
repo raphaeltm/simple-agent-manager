@@ -39,8 +39,8 @@ import { notificationRoutes } from '../../src/routes/notifications';
 import { projectScheduleRoutes } from '../../src/routes/project-schedules';
 import { projectStandingWatchRoutes } from '../../src/routes/project-standing-watches';
 import { projectsRoutes } from '../../src/routes/projects';
-import { terminalRoutes } from '../../src/routes/terminal';
 import { triggersRoutes } from '../../src/routes/triggers';
+import { workspaceConnectionRoutes } from '../../src/routes/workspace-connection';
 import { workspacesRoutes } from '../../src/routes/workspaces';
 import {
   isAgentSignInEnabled,
@@ -50,11 +50,11 @@ import { __resetAgentSignInKeyCacheForTest } from '../../src/services/agent-sign
 import { verifyPortAccessToken } from '../../src/services/jwt';
 import { __resetPlatformConfigCacheForTest } from '../../src/services/platform-config';
 import { createSessionCookieForUser } from '../../src/services/session-factory';
-import { assertTerminalTokenSessionLive } from '../../src/services/terminal-token-liveness';
 import {
   getWorkloadJWKS,
   signWorkloadIdentityToken,
 } from '../../src/services/workload-identity-token';
+import { assertWorkspaceConnectionTokenSessionLive } from '../../src/services/workspace-connection-token-liveness';
 import {
   applySqliteMigration,
   createAllSchemaTables,
@@ -142,7 +142,7 @@ function buildApp() {
   app.route('/api/projects/:projectId/standing-watches', projectStandingWatchRoutes);
   app.route('/api/admin', adminRoutes);
   app.route('/api/workspaces', workspacesRoutes);
-  app.route('/api/terminal', terminalRoutes);
+  app.route('/api/workspace-connection', workspaceConnectionRoutes);
   app.route('/api/nodes', nodesRoutes);
   app.route('/api/nodes', nodeLifecycleRoutes);
   app.route('/api/notifications', notificationRoutes);
@@ -841,7 +841,7 @@ describe('agent sign-in through workload identity (vertical slice)', () => {
         async (cookie) =>
           (
             (await (
-              await call('POST', '/api/terminal/token', cookie, { workspaceId: 'ws-1' })
+              await call('POST', '/api/workspace-connection/token', cookie, { workspaceId: 'ws-1' })
             ).json()) as {
               token: string;
             }
@@ -883,7 +883,7 @@ describe('agent sign-in through workload identity (vertical slice)', () => {
       }
     });
 
-    it('tells the VM agent to end the session it builds from a terminal token at the cap', async () => {
+    it('tells the VM agent to end the session it builds from a workspace connection token at the cap', async () => {
       const { cookie, capSeconds } = await agentSession();
       const terminal = decodeJwt(await MINTERS[1]![1](cookie));
       expect(terminal.sessionNotAfter).toBe(capSeconds);
@@ -905,7 +905,7 @@ describe('agent sign-in through workload identity (vertical slice)', () => {
       });
     });
 
-    it('refuses a terminal token once the session is past its hard expiry, even if extended', async () => {
+    it('refuses a workspace connection token once the session is past its hard expiry, even if extended', async () => {
       const { cookie } = await agentSession();
       const payload = decodeJwt(await MINTERS[1]![1](cookie));
       const terminal = {
@@ -913,14 +913,18 @@ describe('agent sign-in through workload identity (vertical slice)', () => {
         subject: TARGET_ID,
         sessionToken: payload.sessionToken as string,
       };
-      await expect(assertTerminalTokenSessionLive(env, terminal)).resolves.toBeUndefined();
+      await expect(
+        assertWorkspaceConnectionTokenSessionLive(env, terminal)
+      ).resolves.toBeUndefined();
       // A refresh that escaped the clamp: expires_at says 7 days, the hard cap has passed.
       sqlite
         .prepare(
           'UPDATE sessions SET expires_at = ?, hard_expires_at = ? WHERE hard_expires_at IS NOT NULL'
         )
         .run(Date.now() + 7 * 86_400_000, Date.now() - 1000);
-      await expect(assertTerminalTokenSessionLive(env, terminal)).rejects.toThrow(/expired/);
+      await expect(assertWorkspaceConnectionTokenSessionLive(env, terminal)).rejects.toThrow(
+        /expired/
+      );
     });
 
     it('the documented revocation ends every agent session and leaves ordinary sessions alone', async () => {
@@ -934,7 +938,7 @@ describe('agent sign-in through workload identity (vertical slice)', () => {
 
       expect((await me(cookie)).status).toBe(401);
       await expect(
-        assertTerminalTokenSessionLive(env, {
+        assertWorkspaceConnectionTokenSessionLive(env, {
           workspace: 'ws-1',
           subject: TARGET_ID,
           sessionToken: payload.sessionToken as string,

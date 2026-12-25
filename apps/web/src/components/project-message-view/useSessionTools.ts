@@ -12,7 +12,14 @@ import { useCallback, useMemo, useState } from 'react';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import type { ChatSessionResponse } from '../../lib/api';
 import { updateProjectTaskStatus } from '../../lib/api';
-import { reportIssueConfigQueryOptions } from '../../lib/query-options';
+import {
+  approvedCommandsQueryOptions,
+  reportIssueConfigQueryOptions,
+} from '../../lib/query-options';
+import {
+  awaitsViewerDecision,
+  hasApprovedCommandsContent,
+} from '../approved-commands/approved-commands-model';
 import {
   buildSessionToolActions,
   DEFAULT_TOOL_STRIP_MODE,
@@ -87,6 +94,9 @@ export interface UseSessionToolsResult {
   setDetailsExpanded: (expanded: boolean) => void;
   reportOpen: boolean;
   closeReport: () => void;
+  /** The approved-commands panel (rendered by `SessionMessageViewDialogs`). */
+  commandsOpen: boolean;
+  closeCommands: () => void;
   confirmCompleteOpen: boolean;
   /** What the open confirm dialog will do: complete a started task or cancel an unstarted one. */
   confirmIntent: 'completed' | 'cancelled';
@@ -126,6 +136,7 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
   const [mode, setMode] = useState<ToolStripMode>(readStoredMode);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [commandsOpen, setCommandsOpen] = useState(false);
   const [confirmCompleteOpen, setConfirmCompleteOpen] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
@@ -144,6 +155,17 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
   });
   // Null while the first load is outstanding; a failed load hides the action.
   const reportEnabled = reportConfig.data?.enabled ?? (reportConfig.isError ? false : null);
+
+  // The same query the Commands panel and the inbox review read, so opening the panel is
+  // instant and a decision in either place updates the rail. One GET per chat view; a 404
+  // (feature off) or an empty view hides the tool rather than offering an empty panel.
+  const sessionId = session?.id ?? '';
+  const approvedCommands = useQuery({
+    ...approvedCommandsQueryOptions(queryScope, projectId, sessionId),
+    enabled: Boolean(queryScope && projectId && sessionId),
+  });
+  const hasCommands = hasApprovedCommandsContent(approvedCommands.data);
+  const commandsNeedYou = awaitsViewerDecision(approvedCommands.data);
 
   /**
    * Sets the mode and remembers it.
@@ -211,6 +233,8 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
       hasTimelineHandler: !!onOpenTimeline,
       hasResourcesHandler: !!onOpenResources,
       hasAutomationHandler: !!onOpenAutomation,
+      hasCommandsHandler: hasCommands,
+      commandsNeedYou,
       hasReceiptHandler: !!onOpenReceipt,
       hasRelatedHandler: !!onOpenRelated,
       hasCommentsHandler: !!onOpenComments,
@@ -237,6 +261,8 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
     onOpenTimeline,
     onOpenResources,
     onOpenAutomation,
+    hasCommands,
+    commandsNeedYou,
     onOpenReceipt,
     onOpenRelated,
     onOpenComments,
@@ -267,6 +293,9 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
           break;
         case 'automation':
           onOpenAutomation?.();
+          break;
+        case 'commands':
+          setCommandsOpen(true);
           break;
         case 'related':
           onOpenRelated?.();
@@ -319,6 +348,7 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
   );
 
   const closeReport = useCallback(() => setReportOpen(false), []);
+  const closeCommands = useCallback(() => setCommandsOpen(false), []);
   const closeConfirmComplete = useCallback(() => setConfirmCompleteOpen(false), []);
   const dismissCompleteError = useCallback(() => setCompleteError(null), []);
 
@@ -331,6 +361,8 @@ export function useSessionTools(input: UseSessionToolsInput): UseSessionToolsRes
     setDetailsExpanded,
     reportOpen,
     closeReport,
+    commandsOpen,
+    closeCommands,
     confirmCompleteOpen,
     confirmIntent: endIntent ?? 'completed',
     closeConfirmComplete,

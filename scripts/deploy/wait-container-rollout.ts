@@ -47,7 +47,7 @@ async function main() {
       worker,
       environment
     );
-    writeFileSync(file, JSON.stringify(await snapshotApplications(api, names)));
+    writeFileSync(file, JSON.stringify(await snapshotApplications(api, names, timing)));
   } else {
     const before = parseSnapshot(JSON.parse(readFileSync(file, 'utf8')) as unknown);
     await waitForContainerRollouts(api, before, timing);

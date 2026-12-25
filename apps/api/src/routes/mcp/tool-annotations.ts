@@ -17,6 +17,8 @@ export interface McpToolAnnotations {
 }
 
 const READ_ONLY_TOOLS = new Set([
+  'approved_commands_list',
+  'approved_commands_status',
   'exec_with_secrets_status',
   'get_channel_history',
   'get_event',
@@ -59,11 +61,15 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 
 const DESTRUCTIVE_TOOLS = new Set([
+  'approved_commands_run',
+  'approved_commands_cancel',
   'cancel_mission',
   'cancel_publish',
   'cancel_project_event_subscription',
   'complete_task',
   'delete_agent_profile',
+  'delete_library_file',
+  'delete_library_files',
   'delete_skill',
   'delete_trigger',
   // Writes into the workspace and may overwrite an existing file at the target path.
@@ -77,9 +83,13 @@ const DESTRUCTIVE_TOOLS = new Set([
   'replace_library_file',
   'stop_subtask',
   'update_trigger',
+  // Moves or renames a file (changing its path for every reader) and removes tags.
+  'update_library_file',
 ]);
 
 const OPEN_WORLD_TOOLS = new Set([
+  'approved_commands_write',
+  'approved_commands_run',
   'deployments_write',
   'exec_with_secrets',
   'expose_port',

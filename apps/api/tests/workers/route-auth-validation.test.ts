@@ -399,7 +399,7 @@ describe('user-authenticated routes require auth', () => {
     { method: 'GET', path: '/api/projects' },
     { method: 'GET', path: '/api/workspaces' },
     { method: 'GET', path: '/api/nodes' },
-    { method: 'POST', path: '/api/terminal/token' },
+    { method: 'POST', path: '/api/workspace-connection/token' },
   ];
 
   for (const { method, path } of userAuthRoutes) {

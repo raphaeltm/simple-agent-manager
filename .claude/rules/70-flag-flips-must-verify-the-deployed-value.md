@@ -60,7 +60,8 @@ Tells:
 
 1. **Before merging a `wrangler.toml` var change, list the overrides.** Read the GitHub
    Environment variables for every environment the deploy targets and state, in the PR, whether
-   the changed var is overridden there:
+   the changed var is overridden there (in a SAM session, through `exec_with_secrets` with
+   `github: { access: "read" }`):
 
    ```bash
    gh api repos/<owner>/<repo>/environments/production/variables --paginate \

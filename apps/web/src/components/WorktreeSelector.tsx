@@ -134,7 +134,7 @@ export function WorktreeSelector({
         disabled={loading || busy}
         aria-label={triggerAriaLabel}
         style={{
-          minHeight: isMobile ? 44 : 56,
+          minHeight: isMobile ? 44 : 36,
           minWidth: isMobile ? 44 : undefined,
           borderRadius: isMobile ? 8 : 10,
           border: isMobile ? 'none' : '1px solid var(--sam-color-border-default)',

@@ -166,7 +166,8 @@ export function toProjectResponse(project: schema.Project): Project {
     repository: project.repository,
     defaultBranch: project.defaultBranch,
     repoProvider: (project.repoProvider as RepoProvider) || 'github',
-    artifactsRepoId: project.artifactsRepoId ?? null,
+    artifactsRepoId:
+      project.repoProvider === 'artifacts' ? (project.artifactsRepoId ?? null) : null,
     defaultVmSize: (project.defaultVmSize as Project['defaultVmSize']) ?? null,
     resourceRequirementsJson: project.resourceRequirementsJson ?? null,
     defaultAgentType: project.defaultAgentType ?? null,
