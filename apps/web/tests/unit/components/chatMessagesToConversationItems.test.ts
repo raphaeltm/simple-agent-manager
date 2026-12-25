@@ -207,6 +207,18 @@ describe('chatMessagesToConversationItems', () => {
     expect(planItem.entries[0]).toMatchObject({ content: 'New step A' });
   });
 
+  it('collapses two adjacent plan messages into one item', () => {
+    const plan = (content: string) =>
+      JSON.stringify([{ content, priority: 'high', status: 'pending' }]);
+    const items = chatMessagesToConversationItems([
+      msg({ role: 'plan', content: plan('Old step') }),
+      msg({ role: 'plan', content: plan('New step') }),
+    ]);
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'plan', entries: [{ content: 'New step' }] });
+  });
+
   it('skips plan with invalid JSON content', () => {
     const input = [msg({ role: 'plan', content: 'not-json' })];
     const items = chatMessagesToConversationItems(input);
