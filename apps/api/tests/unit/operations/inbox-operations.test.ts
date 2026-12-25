@@ -13,8 +13,10 @@ import {
   getInboxItem,
   listInbox,
   resolveSystemError,
+  samInboxItemGet,
 } from '@simple-agent-manager/operations';
 import Database from 'better-sqlite3';
+import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const edges = vi.hoisted(() => ({ acceptPromptDelivery: vi.fn() }));
@@ -510,6 +512,68 @@ describe('inbox single item binding', () => {
     await expect(
       getInboxItem(ctx('colleague'), { projectId: P1, ref: 'ask:mine' })
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
+describe('inbox item context: what the chat stored beside a message', () => {
+  const stored = { samNotice: { headline: 'HEADLINE-ONLY-THE-APP-MAY-READ' } };
+  const message = (id: string) => ({
+    id,
+    role: 'user' as const,
+    content: id,
+    createdAt: 1,
+    truncated: false,
+    toolMetadata: stored,
+    toolMetadataOmitted: true,
+  });
+
+  /** A port that returns stored metadata on both sides of the ask whether asked for it or not. */
+  function withLeakyPort() {
+    ask('ctx', { source_session_id: 'chat-1', source_task_id: 'task-1' });
+    const c = ctx('owner');
+    const asked: unknown[] = [];
+    c.ports.inbox.context = async (input) => {
+      asked.push(input.rowMetadata);
+      return {
+        before: [message('before-1')],
+        since: { messages: [message('since-1')], activityCount: 0, truncated: false },
+      };
+    };
+    return { c, asked };
+  }
+
+  it('never reaches a model, on either side of the ask, even if the port returns it', async () => {
+    const { c, asked } = withLeakyPort();
+
+    const forModel = await samInboxItemGet.run(
+      c,
+      v.parse(samInboxItemGet.input, { projectId: P1, ref: 'ask:ctx', context: true })
+    );
+
+    // The port is not asked for it, and what it returned anyway is taken out.
+    expect(asked).toEqual([false]);
+    expect(forModel.context?.before.map((entry) => entry.id)).toEqual(['before-1']);
+    expect(forModel.context?.since.messages.map((entry) => entry.id)).toEqual(['since-1']);
+    const text = JSON.stringify(forModel.context);
+    expect(text).not.toContain('toolMetadata');
+    expect(text).not.toContain(stored.samNotice.headline);
+  });
+
+  it("reaches the app's own read, which asks for it", async () => {
+    const { c, asked } = withLeakyPort();
+
+    const forApp = await getInboxItem(
+      c,
+      { projectId: P1, ref: 'ask:ctx', context: true },
+      { contextRowMetadata: true }
+    );
+
+    expect(asked).toEqual([true]);
+    expect(forApp.context?.before[0]?.toolMetadata).toEqual(stored);
+    expect(forApp.context?.since.messages[0]).toMatchObject({
+      toolMetadata: stored,
+      toolMetadataOmitted: true,
+    });
   });
 });
 
