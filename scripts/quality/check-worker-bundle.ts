@@ -32,6 +32,8 @@ export interface WorkerBundleReport {
 }
 
 const ROOT = resolve(import.meta.dirname, '../..');
+const API_DIR = join(ROOT, 'apps/api');
+const WRANGLER_BIN = join(API_DIR, 'node_modules/wrangler/bin/wrangler.js');
 const BUDGET_PATH = join(ROOT, 'scripts/quality/worker-bundle-budget.json');
 const EXCERPT_BEFORE = 50;
 const EXCERPT_AFTER = 20;
@@ -91,13 +93,11 @@ function buildWorkerBundle(): string {
   const outdir = mkdtempSync(join(tmpdir(), 'sam-worker-bundle-'));
   try {
     execFileSync(
-      'pnpm',
+      process.execPath,
       // Without --containers-rollout=none a dry run builds the container images.
-      // prettier-ignore
-      ['--filter', '@simple-agent-manager/api', 'exec', 'wrangler', 'deploy', '--dry-run',
-        '--containers-rollout=none', '--outdir', outdir],
+      [WRANGLER_BIN, 'deploy', '--dry-run', '--containers-rollout=none', '--outdir', outdir],
       {
-        cwd: ROOT,
+        cwd: API_DIR,
         env: { ...process.env, WRANGLER_SEND_METRICS: 'false' },
         stdio: ['ignore', 'ignore', 'inherit'],
       }
