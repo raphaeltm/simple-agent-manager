@@ -282,12 +282,12 @@ describe('suite filters follow the package dependency graph', () => {
       expect(source, line).not.toBe(workflowSource('ci.yml'));
       return pathFilters(loadWorkflow(source));
     };
-    // A dependency of apps/api only (repo-hosting) and a dependency of apps/web only (terminal).
+    // A dependency of apps/api only (repo-hosting) and a dependency of apps/web only (acp-client).
     expect(closureGaps(api, without('packages/repo-hosting/**'))).toContain(
       'packages/repo-hosting/package.json'
     );
-    expect(closureGaps(web, without('packages/terminal/**'))).toContain(
-      'packages/terminal/package.json'
+    expect(closureGaps(web, without('packages/acp-client/**'))).toContain(
+      'packages/acp-client/package.json'
     );
     // The shared root inputs live in one anchor every suite includes.
     expect(closureGaps(web, without('pnpm-lock.yaml'))).toEqual(['pnpm-lock.yaml']);
@@ -492,8 +492,8 @@ const TABLE: Array<[string, string[], string[]]> = [
   ],
   ['web only', ['apps/web/src/App.tsx'], ['test-web', 'playwright-visual']],
   [
-    'web-only package (terminal)',
-    ['packages/terminal/src/index.ts'],
+    'web-only package (acp-client)',
+    ['packages/acp-client/src/index.ts'],
     ['test-web', 'test-packages', 'playwright-visual'],
   ],
   [

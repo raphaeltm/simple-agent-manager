@@ -73,6 +73,13 @@ export {
   projectSkillsQueryOptions,
 } from './agents';
 export {
+  approvedCommandsQueryKeys,
+  approvedCommandsQueryOptions,
+  hasRunningCommand,
+  isApprovedCommandsMissing,
+  isApprovedCommandsView,
+} from './approved-commands';
+export {
   automationQueryKeys,
   type BoundedList,
   type ChannelCatalog,

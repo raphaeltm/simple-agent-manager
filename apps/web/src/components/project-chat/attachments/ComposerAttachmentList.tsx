@@ -1,24 +1,22 @@
 /**
  * The attachment row above the chat composer: images as square thumbnails, everything else as a
- * card with a typed icon, its name (or a paste's first line) and its size or line count.
+ * card with the shared file thumb (a PDF's cover, a video frame, or a typed icon), its name (or
+ * a paste's first line) and its facts: type, pages or length, size or line count.
  *
  * The card body opens the preview; remove is a separate button, so a tap meant for "show me"
  * can never discard the file. The row scrolls sideways rather than wrapping, so twenty files
  * don't push the message box off a phone screen.
  */
 import { AlertCircle, X } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { formatFileSize } from '../../../lib/file-utils';
+import type { AttachmentInfo } from '../../file-card/attachment-kind';
+import { fileFacts, type FileMedia } from '../../file-card/file-facts';
+import type { CardFile } from '../../file-card/file-still';
+import { FILE_CARD_BOX, FileThumb } from '../../file-card/FileCard';
 import type { ProjectChatComposerAttachment } from '../ProjectChatComposer';
-import type { AttachmentInfo } from './attachment-kind';
-import {
-  firstLine,
-  textMeta,
-  type TextStats,
-  useAttachmentInfo,
-  useObjectUrl,
-} from './useLocalFilePreview';
+import { firstLine, textMeta, type TextStats, useAttachmentInfo } from './useLocalFilePreview';
 
 /** Above this many attachments the row gets a count + total size line. */
 const SUMMARY_MIN_ATTACHMENTS = 4;
@@ -83,31 +81,6 @@ function UploadOverlay({ attachment }: { attachment: ProjectChatComposerAttachme
   return null;
 }
 
-function ImageThumb({ file, info }: { file: File; info: AttachmentInfo }) {
-  const url = useObjectUrl(file);
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    const Icon = info.Icon;
-    return (
-      <span className="flex h-full w-full items-center justify-center" style={{ color: info.tone }}>
-        <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
-      </span>
-    );
-  }
-  return url ? (
-    <img
-      src={url}
-      alt=""
-      draggable={false}
-      decoding="async"
-      onError={() => setFailed(true)}
-      className="h-full w-full object-cover"
-    />
-  ) : (
-    <span className="block h-full w-full animate-pulse bg-[var(--sam-hairline)]" />
-  );
-}
-
 interface ItemProps {
   attachment: ProjectChatComposerAttachment;
   onOpen: () => void;
@@ -117,6 +90,17 @@ interface ItemProps {
 
 function AttachmentItem({ attachment: a, onOpen, onRemove, disabled }: ItemProps) {
   const { info, stats } = useAttachmentInfo(a.file);
+  // The same file object for the life of the attachment, so its picture is read once.
+  const file = useMemo<CardFile>(
+    () => ({
+      name: a.file.name,
+      mimeType: a.file.type,
+      sizeBytes: a.file.size,
+      source: { from: 'local', file: a.file },
+    }),
+    [a.file]
+  );
+  const [media, setMedia] = useState<FileMedia>({});
   const snippet = info.isPaste ? firstLine(stats) : null;
   // Pastes are told apart by their first line, so two of them never share one remove label.
   const removeName = snippet ? `${info.displayName} “${snippet.slice(0, 40)}”` : info.displayName;
@@ -134,7 +118,7 @@ function AttachmentItem({ attachment: a, onOpen, onRemove, disabled }: ItemProps
   if (info.kind === 'image') {
     body = (
       <button {...trigger} className={`${TRIGGER} block h-14 w-14 ${borderTone}`}>
-        <ImageThumb file={a.file} info={info} />
+        <FileThumb file={file} size="fill" info={info} />
         <UploadOverlay attachment={a} />
       </button>
     );
@@ -147,20 +131,10 @@ function AttachmentItem({ attachment: a, onOpen, onRemove, disabled }: ItemProps
           ? (a.error ?? 'Upload failed')
           : info.kind === 'text'
             ? `${info.isPaste ? 'Pasted · ' : ''}${textMeta(stats, size)}`
-            : `${info.badge} · ${size}`;
-    const Icon = info.Icon;
+            : fileFacts(info, a.file.size, media);
     body = (
-      <button
-        {...trigger}
-        className={`${TRIGGER} flex h-14 w-[212px] items-center gap-2.5 py-0 pl-2 pr-3 text-left ${borderTone}`}
-      >
-        <span
-          className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-[8px] bg-[var(--sam-hairline)]"
-          style={{ color: info.tone }}
-        >
-          <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span className="text-[8px] font-bold leading-none tracking-wide">{info.badge}</span>
-        </span>
+      <button {...trigger} className={`${TRIGGER} ${FILE_CARD_BOX} text-left ${borderTone}`}>
+        <FileThumb file={file} size="sm" info={info} onMedia={setMedia} />
         <span className="flex min-w-0 flex-col">
           <span
             className={`truncate text-fg-primary ${snippet ? 'font-mono text-xs' : 'text-[13px] font-medium'}`}

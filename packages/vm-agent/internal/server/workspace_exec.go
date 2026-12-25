@@ -23,10 +23,6 @@ func standaloneWorkspaceCommandPath(command string) (string, error) {
 		return "/usr/bin/cp", nil
 	case "find":
 		return "/usr/bin/find", nil
-	case "gh":
-		// Use the installed refresh shim, never PATH or the unscoped system gh.
-		// If installation failed, execution fails rather than using stale credentials.
-		return standaloneGhShimDir + "/gh", nil
 	case "git":
 		return "/usr/bin/git", nil
 	case "mkdir":
@@ -87,9 +83,6 @@ func (s *Server) workspaceExecCommandWithEnv(ctx context.Context, containerID, u
 	}
 
 	if s.isStandaloneWorkspaceExec() {
-		if args[0] == "gh" && strings.TrimSpace(s.config.WorkspaceID) == "" {
-			return nil, fmt.Errorf("standalone git workspace identity unavailable")
-		}
 		commandPath, err := standaloneWorkspaceCommandPath(args[0])
 		if err != nil {
 			return nil, err

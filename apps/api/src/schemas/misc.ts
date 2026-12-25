@@ -7,8 +7,8 @@ import * as v from 'valibot';
 import { MAX_RESOURCE_ID_LENGTH } from './_validator';
 import { TaskAgentOverrideFields, TaskAttachmentSchema } from './tasks';
 
-// Terminal
-export const TerminalRequestSchema = v.object({
+// Workspace connections (chat, boot logs, files and Git)
+export const WorkspaceConnectionRequestSchema = v.object({
   workspaceId: v.string(),
 });
 

@@ -28,6 +28,7 @@ export const notificationWsMessageSchema = v.variant('type', [
   v.object({ type: v.literal('notification.dismissed'), notificationId: v.string() }),
   v.object({ type: v.literal('notification.all_read') }),
   v.object({ type: v.literal('notification.unread_count'), count: v.number() }),
+  v.object({ type: v.literal('inbox.changed'), projectId: v.nullable(v.string()) }),
   v.object({ type: v.literal('pong') }),
 ]);
 

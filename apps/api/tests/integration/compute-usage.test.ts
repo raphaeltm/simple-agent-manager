@@ -7,7 +7,7 @@
  * 3. Orphan cleanup cron is registered and calls closeOrphanedComputeUsage
  * 4. Admin and user API routes are mounted and use correct service functions
  * 5. Schema defines compute_usage table with required columns and indexes
- * 6. Service correctly calculates vCPU-hours with period clamping and node-level overlap merging
+ * 6. Service correctly calculates vCPU-hours with period clamping and shared-node accounting
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -19,14 +19,14 @@ import { describe, expect, it, vi } from 'vitest';
 import * as schema from '../../src/db/schema';
 import { log } from '../../src/lib/logger';
 import { startComputeTrackingForNode } from '../../src/routes/workspaces/workspace-create-helpers';
-import {
-  calculateVcpuHoursForPeriod,
-  startComputeTracking,
-} from '../../src/services/compute-usage';
+import { calculateNodeVcpuHoursForPeriod } from '../../src/services/node-usage';
 import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
 describe('compute usage metering pipeline', () => {
-  const schemaFile = readFileSync(resolve(process.cwd(), '../../packages/worker-core/src/schema.ts'), 'utf8');
+  const schemaFile = readFileSync(
+    resolve(process.cwd(), '../../packages/worker-core/src/schema.ts'),
+    'utf8'
+  );
   const serviceFile = readFileSync(resolve(process.cwd(), 'src/services/compute-usage.ts'), 'utf8');
   const nodeUsageServiceFile = ['node-usage-calculation.ts', 'node-usage-summaries.ts']
     .map((file) => readFileSync(resolve(process.cwd(), 'src/services', file), 'utf8'))
@@ -99,22 +99,6 @@ describe('compute usage metering pipeline', () => {
       expect(serviceFile).toContain('export async function stopComputeTracking(');
     });
 
-    it('exports calculateVcpuHoursForPeriod function', () => {
-      expect(serviceFile).toContain('export async function calculateVcpuHoursForPeriod(');
-    });
-
-    it('exports getUserUsageSummary function', () => {
-      expect(serviceFile).toContain('export async function getUserUsageSummary(');
-    });
-
-    it('exports getAllUsersUsageSummary function', () => {
-      expect(serviceFile).toContain('export async function getAllUsersUsageSummary(');
-    });
-
-    it('exports getUserDetailedUsage function', () => {
-      expect(serviceFile).toContain('export async function getUserDetailedUsage(');
-    });
-
     it('exports closeOrphanedComputeUsage function', () => {
       expect(serviceFile).toContain('export async function closeOrphanedComputeUsage(');
     });
@@ -128,56 +112,50 @@ describe('compute usage metering pipeline', () => {
       expect(serviceFile).toContain('isNull(schema.computeUsage.endedAt)');
     });
 
-    it('calculateVcpuHoursForPeriod clamps session boundaries to period', () => {
-      expect(serviceFile).toContain('effectiveStart');
-      expect(serviceFile).toContain('effectiveEnd');
-      expect(serviceFile).toContain('sessionStart < periodStart');
-      expect(serviceFile).toContain('sessionEnd > periodEnd');
-    });
-
-    it('aggregates overlapping workspaces once using the CPU count booked from observed hardware', async () => {
+    it('meters the shared node lifetime once using current hardware, independently of workspace bookings', async () => {
       const sqlite = new Database(':memory:');
+      vi.useFakeTimers();
       try {
-        createSchemaTables(sqlite, [schema.computeUsage]);
+        createSchemaTables(sqlite, [schema.computeUsage, schema.nodes]);
+        sqlite.exec(`INSERT INTO nodes
+          (id, user_id, status, credential_source, node_class, vm_size, provider_instance_vcpu_count,
+           observed_provider_instance_vcpu_count, created_at, updated_at)
+          VALUES ('node-1', 'user-1', 'running', 'platform', 'managed', 'small', 4, 8,
+          '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`);
         const db = drizzle(createSqliteD1(sqlite), { schema });
-        for (const workspaceId of ['workspace-1', 'workspace-2']) {
-          await startComputeTracking(db, {
+        const book = (workspaceId: string) =>
+          startComputeTrackingForNode(db, {
             userId: 'user-1',
             workspaceId,
             nodeId: 'node-1',
             vmSize: 'small',
-            providerInstanceVcpuCount: 4,
-            observedProviderInstanceVcpuCount: 8,
+            idempotencyKey: workspaceId,
+            propagateFailure: true,
           });
-        }
-        // Later plan/observation changes cannot rewrite already-booked usage.
-        sqlite.exec(`UPDATE compute_usage SET
-          started_at = '2026-09-01T00:00:00.000Z', ended_at = '2026-09-01T01:00:00.000Z',
-          provider_instance_vcpu_count = 16, observed_provider_instance_vcpu_count = 32`);
-        expect(
-          await calculateVcpuHoursForPeriod(
-            db,
-            'user-1',
-            new Date('2026-09-01T00:00:00Z'),
-            new Date('2026-09-01T01:00:00Z')
-          )
-        ).toBe(8);
+        vi.setSystemTime(new Date('2026-09-01T00:00:00Z'));
+        await book('workspace-1');
+        await book('workspace-2');
+
+        // Replaying a creation after a new observation must preserve the initial booking.
+        sqlite.exec('UPDATE nodes SET observed_provider_instance_vcpu_count = 12');
+        await book('workspace-1');
+        expect(sqlite.prepare('SELECT vcpu_count FROM compute_usage').all()).toEqual([
+          { vcpu_count: 8 },
+          { vcpu_count: 8 },
+        ]);
+
+        // The period covers 1.5 hours of this one 12-vCPU node.
+        sqlite.exec(`UPDATE nodes SET status = 'destroyed', updated_at = '2026-09-01T02:00:00.000Z'`);
+        const start = new Date('2026-09-01T00:30:00Z');
+        const end = new Date('2026-09-01T03:00:00Z');
+        vi.setSystemTime(end);
+        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end)).toBe(18);
+        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end, 'user')).toBe(0);
+        expect(await calculateNodeVcpuHoursForPeriod(db, 'user-1', start, end, 'platform')).toBe(18);
       } finally {
+        vi.useRealTimers();
         sqlite.close();
       }
-    });
-
-    it('calculateNodeVcpuHours groups rows by node before weighting duration', () => {
-      expect(serviceFile).toContain('const intervalsByNode = new Map');
-      expect(serviceFile).toContain('intervalsByNode.get(row.nodeId)');
-    });
-
-    it('calculateVcpuHoursForPeriod supports credentialSource filter', () => {
-      expect(serviceFile).toContain('eq(schema.computeUsage.credentialSource, credentialSource)');
-    });
-
-    it('getUserDetailedUsage returns currentPeriod matching shared type', () => {
-      expect(serviceFile).toContain('currentPeriod: summary.period');
     });
   });
 

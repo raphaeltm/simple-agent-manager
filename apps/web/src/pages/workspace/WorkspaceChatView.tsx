@@ -31,6 +31,7 @@ import {
 import { useCancelAgentPrompt } from '../../components/project-message-view/useCancelAgentPrompt';
 import { useCompletionDockWorking } from '../../components/project-message-view/useCompletionDockWorking';
 import { useToolCallGroupRowState } from '../../components/project-message-view/useToolCallGroupRowState';
+import { SentAttachmentViewerHost } from '../../components/sent-attachments/SentAttachmentViewerHost';
 import { usePlatformCapabilities } from '../../hooks/usePlatformCapabilities';
 import {
   getChatSession,
@@ -378,23 +379,28 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
 
       {/* Messages */}
       <div className="flex-1 min-h-0 relative">
-        <Virtuoso
-          ref={virtuosoRef}
-          data={conversationItems}
-          firstItemIndex={firstItemIndex}
-          initialTopMostItemIndex={conversationItems.length > 0 ? conversationItems.length - 1 : 0}
-          followOutput="smooth"
-          increaseViewportBy={{ top: 200, bottom: 100 }}
-          atBottomStateChange={(atBottom) => setShowScrollButton(!atBottom)}
-          startReached={
-            hasMore
-              ? () => {
-                  void loadMore();
-                }
-              : undefined
-          }
-          itemContent={renderConversationItem}
-        />
+        {/* Above the list: a sent file's viewer outlives the row that opened it. */}
+        <SentAttachmentViewerHost>
+          <Virtuoso
+            ref={virtuosoRef}
+            data={conversationItems}
+            firstItemIndex={firstItemIndex}
+            initialTopMostItemIndex={
+              conversationItems.length > 0 ? conversationItems.length - 1 : 0
+            }
+            followOutput="smooth"
+            increaseViewportBy={{ top: 200, bottom: 100 }}
+            atBottomStateChange={(atBottom) => setShowScrollButton(!atBottom)}
+            startReached={
+              hasMore
+                ? () => {
+                    void loadMore();
+                  }
+                : undefined
+            }
+            itemContent={renderConversationItem}
+          />
+        </SentAttachmentViewerHost>
 
         {loadingMore && (
           <div className="absolute top-2 left-1/2 -translate-x-1/2">
