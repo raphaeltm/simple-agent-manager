@@ -59,7 +59,6 @@ func (s *Server) handleStopWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.cancelSecretExecutionsForOwner(workspaceID, "")
-	runtime.PTY.CloseAllSessions()
 
 	sessions := s.agentSessions.List(workspaceID)
 	for _, session := range sessions {

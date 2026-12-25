@@ -37,15 +37,8 @@ func (*heldStartupUpload) Close() error { return nil }
 func TestStartupFinalCaptureDrainsAndFencesRealMutationSurfaces(t *testing.T) {
 	f, runtime, store, prepared, release := startupPreservationBarrierFixture(t)
 	s := f.server
-	conn := openStartupPreservationTerminal(t, s, runtime)
-	readMsgOfType(t, conn, MessageTypeSession)
-	if err := conn.WriteJSON(map[string]any{"type": "input", "data": map[string]string{"data": "printf 'terminal work survives' > terminal-edit.txt\n"}}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, func() bool {
-		body, _ := os.ReadFile(filepath.Join(runtime.WorkspaceDir, "terminal-edit.txt"))
-		return string(body) == "terminal work survives"
-	}, "early terminal work")
+	conn := openStartupPreservationLog(t, s, runtime)
+	runStartupWorkspaceCommand(t, runtime, "printf 'command work survives' > command-edit.txt")
 	f.releaseHandshake()
 	select {
 	case <-f.received:
@@ -87,9 +80,9 @@ func TestStartupFinalCaptureDrainsAndFencesRealMutationSurfaces(t *testing.T) {
 		t.Fatal("capture did not drain writers")
 	}
 	assertStartupLateMutationsRejected(t, s, mux)
-	_ = conn.WriteJSON(map[string]any{"type": "input", "data": map[string]string{"data": "printf unsafe > late-terminal.txt\n"}})
-	if runtime.PTY.SessionCount() != 0 {
-		t.Fatal("existing terminal survived final capture fence")
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("boot-log connection survived final capture fence")
 	}
 	close(release)
 	result := <-captured
@@ -110,12 +103,12 @@ func TestStartupFinalCaptureDrainsAndFencesRealMutationSurfaces(t *testing.T) {
 	if wrong.Code != http.StatusConflict {
 		t.Fatal("stale snapshot generation retained stop authority")
 	}
-	for _, name := range []string{"late-terminal.txt", "inflight.txt"} {
+	for _, name := range []string{"inflight.txt"} {
 		if _, err := os.Stat(filepath.Join(runtime.WorkspaceDir, name)); !os.IsNotExist(err) {
 			t.Fatalf("late write survived: %s %v", name, err)
 		}
 	}
-	assertStartupPreservedFile(t, filepath.Join(runtime.WorkspaceDir, "terminal-edit.txt"), "terminal work survives")
+	assertStartupPreservedFile(t, filepath.Join(runtime.WorkspaceDir, "command-edit.txt"), "command work survives")
 	remote, err := exec.Command("git", "-C", runtime.WorkspaceDir, "remote", "get-url", "origin").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +119,7 @@ func TestStartupFinalCaptureDrainsAndFencesRealMutationSurfaces(t *testing.T) {
 	if restored["status"] != "restored" {
 		t.Fatalf("fenced capture did not restore fresh harness: %#v", restored)
 	}
-	assertStartupPreservedFile(t, filepath.Join(destination, "terminal-edit.txt"), "terminal work survives")
+	assertStartupPreservedFile(t, filepath.Join(destination, "command-edit.txt"), "command work survives")
 }
 
 func startupPreservationBarrierFixture(t *testing.T) (*instantStartupFixture, *WorkspaceRuntime, *startupSnapshotStore, chan struct{}, chan struct{}) {
@@ -142,7 +135,7 @@ func startupPreservationBarrierFixture(t *testing.T) (*instantStartupFixture, *W
 		}
 		return store.serve(w, r)
 	}
-	f := newInstantStartupFixture(t, instantStartupScenario{mode: config.TaskModeConversation, freshWorkspace: true, terminalDuringHandshake: true, handleExtra: extra})
+	f := newInstantStartupFixture(t, instantStartupScenario{mode: config.TaskModeConversation, freshWorkspace: true, holdHandshake: true, handleExtra: extra})
 	f.prepareSession(t, instantStartupScenario{})
 	t.Cleanup(func() {
 		select {
@@ -204,7 +197,7 @@ func startHeldStartupUpload(t *testing.T, s *Server, mux http.Handler) (*heldSta
 }
 func assertStartupLateMutationsRejected(t *testing.T, s *Server, mux http.Handler) {
 	t.Helper()
-	for _, route := range []string{"POST /workspaces/workspace-1/files/upload", "POST /workspaces/workspace-1/agent-sessions", "POST /workspaces/workspace-1/agent-sessions/agent-1/start", "GET /terminal/ws", "GET /terminal/ws/multi", "GET /agent/ws", "POST /workspaces/workspace-1/worktrees", "GET /workspaces/workspace-1/ports/8080/hibernate"} {
+	for _, route := range []string{"POST /workspaces/workspace-1/files/upload", "POST /workspaces/workspace-1/agent-sessions", "POST /workspaces/workspace-1/agent-sessions/agent-1/start", "POST /workspaces/workspace-1/mcp/secret-exec", "GET /agent/ws", "POST /workspaces/workspace-1/worktrees", "GET /workspaces/workspace-1/ports/8080/hibernate"} {
 		method, path, _ := strings.Cut(route, " ")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
@@ -237,14 +230,14 @@ func TestStartupPreservationRefusesRealSurvivingProcess(t *testing.T) {
 	}
 }
 
-func TestStartupFinalCaptureRefusesDetachedTerminalWriter(t *testing.T) {
+func TestStartupFinalCaptureRefusesDetachedCommandWriter(t *testing.T) {
 	if _, err := exec.LookPath("setsid"); err != nil {
 		t.Skip("setsid unavailable")
 	}
 	f, runtime, store, _, release := startupPreservationBarrierFixture(t)
-	conn := openStartupPreservationTerminal(t, f.server, runtime)
-	readMsgOfType(t, conn, MessageTypeSession)
-	if err := conn.WriteJSON(map[string]any{"type": "input", "data": map[string]string{"data": "setsid /bin/sh -c 'echo $$ > detached.pid; exec sleep 30' </dev/null >/dev/null 2>&1 &\n"}}); err != nil {
+	process := exec.Command("setsid", "/bin/sh", "-c", "echo $$ > detached.pid; exec sleep 30")
+	process.Dir = runtime.WorkspaceDir
+	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
 	var pid int
@@ -252,10 +245,8 @@ func TestStartupFinalCaptureRefusesDetachedTerminalWriter(t *testing.T) {
 		body, _ := os.ReadFile(filepath.Join(runtime.WorkspaceDir, "detached.pid"))
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(body)))
 		return pid > 0
-	}, "detached terminal child")
-	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
-	_ = conn.Close()
-	waitUntil(t, func() bool { return runtime.PTY.SessionCount() == 0 }, "terminal closes independently of detached writer")
+	}, "detached command child")
+	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL); _ = process.Wait() })
 	f.releaseHandshake()
 	select {
 	case <-f.received:
@@ -301,4 +292,17 @@ func TestStartupFinalCaptureRefusesDetachedTerminalWriter(t *testing.T) {
 	if proof == "" {
 		t.Fatal("quiescent retry did not retain a held mutation proof")
 	}
+}
+
+// Shared bounded wait for lifecycle tests; formerly colocated with terminal tests.
+func waitUntil(t *testing.T, condition func() bool, description string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if condition() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", description)
 }

@@ -17,7 +17,7 @@ export async function lifecycleApiMock(
     ...(await importOriginal()),
     getWorkspace: vi.fn(),
     getNode: vi.fn(),
-    getTerminalToken: vi.fn(),
+    getWorkspaceConnectionToken: vi.fn(),
     getTranscribeApiUrl: vi.fn(() => 'https://api.test/api/transcribe'),
     resetIdleTimer: vi.fn(),
     sendFollowUpPrompt: vi.fn(),

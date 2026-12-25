@@ -724,6 +724,25 @@ describe('vertical: project creation to a workspace clone and push', () => {
     ]);
     expect(await readFile(join(check, 'agent.txt'), 'utf8')).toBe('agent output\n');
 
+    // The same store as an external project's secondary repository accepts
+    // workspace credentials only, and only while the project binds the URL.
+    await runtime.DATABASE.prepare(
+      "UPDATE projects SET repo_provider='github', internal_git_url=repository, repository='owner/repo' WHERE id=?"
+    )
+      .bind(project.id)
+      .run();
+    await gitOk(['push', 'origin', 'HEAD:refs/heads/experiments/secondary'], work);
+    expect((await git(['ls-remote', 'origin'], check)).code).not.toBe(0);
+    await runtime.DATABASE.prepare('UPDATE projects SET internal_git_url=NULL WHERE id=?')
+      .bind(project.id)
+      .run();
+    expect((await git(['ls-remote', 'origin'], work)).code).not.toBe(0);
+    await runtime.DATABASE.prepare(
+      "UPDATE projects SET repo_provider='artifacts', repository=? WHERE id=?"
+    )
+      .bind(project.repository, project.id)
+      .run();
+
     // Generation fence: a restarted runtime (rotated callback generation) retires the token.
     await runtime.DATABASE.prepare(
       `UPDATE workspaces SET callback_generation = 'rotated' WHERE id = ?`

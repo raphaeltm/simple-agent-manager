@@ -123,7 +123,6 @@ packages/
 ├── shared/       # Shared types and utilities
 ├── providers/    # Cloud provider abstraction (Hetzner, Scaleway, GCP, Vultr, Infomaniak, DigitalOcean, UpCloud)
 ├── cloud-init/   # Cloud-init template generator
-├── terminal/     # Shared terminal component (xterm.js)
 ├── ui/           # Design system components
 └── vm-agent/     # Go VM agent (PTY, WebSocket, ACP)
 ```

@@ -732,47 +732,6 @@ func TestDeployRuntimeTimeoutOverride(t *testing.T) {
 	}
 }
 
-func TestPTYOrphanGracePeriodDefaultDisabled(t *testing.T) {
-	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
-	t.Setenv("WORKSPACE_ID", "ws-123")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
-	if cfg.PTYOrphanGracePeriod != 0 {
-		t.Fatalf("PTYOrphanGracePeriod=%v, want 0", cfg.PTYOrphanGracePeriod)
-	}
-}
-
-func TestPTYOrphanGracePeriodOverride(t *testing.T) {
-	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
-	t.Setenv("WORKSPACE_ID", "ws-123")
-	t.Setenv("PTY_ORPHAN_GRACE_PERIOD", "300")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
-	if cfg.PTYOrphanGracePeriod != 5*time.Minute {
-		t.Fatalf("PTYOrphanGracePeriod=%v, want %v", cfg.PTYOrphanGracePeriod, 5*time.Minute)
-	}
-}
-
-func TestPTYCloseGracePeriodOverride(t *testing.T) {
-	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
-	t.Setenv("WORKSPACE_ID", "ws-123")
-	t.Setenv("PTY_CLOSE_GRACE_PERIOD", "750ms")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load returned error: %v", err)
-	}
-	if cfg.PTYCloseGracePeriod != 750*time.Millisecond {
-		t.Fatalf("PTYCloseGracePeriod=%v, want %v", cfg.PTYCloseGracePeriod, 750*time.Millisecond)
-	}
-}
-
 func TestDeriveBaseDomain(t *testing.T) {
 	t.Parallel()
 
@@ -1059,16 +1018,8 @@ func validConfig() *Config {
 		ControlPlaneURL:                         "https://api.example.com",
 		NodeID:                                  "node-1",
 		SessionMaxCount:                         100,
-		DefaultRows:                             24,
-		DefaultCols:                             80,
 		WSReadBufferSize:                        1024,
 		WSWriteBufferSize:                       1024,
-		TerminalWSMaxMessageBytes:               DefaultTerminalWSMaxMessageBytes,
-		TerminalWSReadTimeout:                   DefaultTerminalWSReadTimeout,
-		TerminalWSPingInterval:                  DefaultTerminalWSPingInterval,
-		TerminalWSMessageRate:                   DefaultTerminalWSMessageRate,
-		TerminalWSMessageBurst:                  DefaultTerminalWSMessageBurst,
-		TerminalSessionIDMaxLength:              DefaultTerminalSessionIDMaxLength,
 		GitCredentialTimeout:                    DefaultGitCredentialTimeout,
 		GitTokenTimeout:                         DefaultGitTokenTimeout,
 		GitTokenAttemptTimeout:                  DefaultGitTokenAttemptTimeout,
@@ -1505,36 +1456,6 @@ func TestValidateTLSPathsExist(t *testing.T) {
 	}
 }
 
-func TestValidateTerminalWSSettings(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		mutate  func(*Config)
-		wantKey string
-	}{
-		{"max message bytes", func(cfg *Config) { cfg.TerminalWSMaxMessageBytes = 0 }, "TERMINAL_WS_MAX_MESSAGE_BYTES"},
-		{"read timeout", func(cfg *Config) { cfg.TerminalWSReadTimeout = 0 }, "TERMINAL_WS_READ_TIMEOUT"},
-		{"ping interval", func(cfg *Config) { cfg.TerminalWSPingInterval = 0 }, "TERMINAL_WS_PING_INTERVAL"},
-		{"ping interval below read timeout", func(cfg *Config) { cfg.TerminalWSPingInterval = cfg.TerminalWSReadTimeout }, "TERMINAL_WS_PING_INTERVAL"},
-		{"message rate", func(cfg *Config) { cfg.TerminalWSMessageRate = 0 }, "TERMINAL_WS_MESSAGE_RATE"},
-		{"message burst", func(cfg *Config) { cfg.TerminalWSMessageBurst = 0 }, "TERMINAL_WS_MESSAGE_BURST"},
-		{"session ID max length", func(cfg *Config) { cfg.TerminalSessionIDMaxLength = 0 }, "TERMINAL_SESSION_ID_MAX_LENGTH"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := validConfig()
-			tc.mutate(cfg)
-			err := cfg.Validate()
-			if err == nil {
-				t.Fatal("Validate() should return error for invalid terminal WS setting")
-			}
-			if !strings.Contains(err.Error(), tc.wantKey) {
-				t.Fatalf("expected %s error, got: %v", tc.wantKey, err)
-			}
-		})
-	}
-}
-
 func TestValidateSessionMaxCount(t *testing.T) {
 	t.Parallel()
 	cfg := validConfig()
@@ -1553,7 +1474,6 @@ func TestValidateMultipleErrors(t *testing.T) {
 	cfg := validConfig()
 	cfg.Port = -1
 	cfg.SessionMaxCount = 0
-	cfg.DefaultRows = 0
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("Validate() should return error for multiple invalid fields")
@@ -1564,22 +1484,6 @@ func TestValidateMultipleErrors(t *testing.T) {
 	}
 	if !strings.Contains(errStr, "SESSION_MAX_COUNT") {
 		t.Errorf("expected SESSION_MAX_COUNT in error, got: %v", err)
-	}
-	if !strings.Contains(errStr, "DEFAULT_ROWS") {
-		t.Errorf("expected DEFAULT_ROWS in error, got: %v", err)
-	}
-}
-
-func TestValidateDefaultCols(t *testing.T) {
-	t.Parallel()
-	cfg := validConfig()
-	cfg.DefaultCols = 0
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("Validate() should return error for DefaultCols = 0")
-	}
-	if !strings.Contains(err.Error(), "DEFAULT_COLS") {
-		t.Fatalf("expected DEFAULT_COLS error, got: %v", err)
 	}
 }
 

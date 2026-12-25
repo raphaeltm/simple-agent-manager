@@ -440,11 +440,7 @@ func isMetadataCommand(p parsedArgs) bool {
 }
 
 func runScopedTaskSubmit(ctx context.Context, runtime Runtime, parsed parsedArgs, args []string) int {
-	client, config, err := authenticatedClientWithConfig(ctx, runtime)
-	if err != nil {
-		return fail(runtime.Stderr, err)
-	}
-	id, _, err := resolveProjectRef(ctx, client, parsed, config)
+	client, id, err := projectClient(ctx, runtime, parsed)
 	if err != nil {
 		return fail(runtime.Stderr, err)
 	}

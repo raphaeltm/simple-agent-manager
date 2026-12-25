@@ -1,11 +1,14 @@
+import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { AppError } from '../../../src/middleware/error';
 import { registerProjectCreateRoute } from '../../../src/routes/projects/project-create';
 import { registerArtifactsBackendFallback } from '../../../src/services/artifacts/backend';
+import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 /**
  * The Artifacts branch of `POST /api/projects` resolves its backend through
@@ -47,7 +50,13 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
   let app: Hono<{ Bindings: Env }>;
   let whereResponses: unknown[][];
   let limitResponses: unknown[][];
-  let insertedRows: unknown[];
+  let sqlite: Database.Database;
+  const insertedRows = () =>
+    sqlite
+      .prepare(
+        "SELECT repository,repo_provider AS repoProvider,artifacts_repo_id AS artifactsRepoId FROM projects WHERE repo_provider='artifacts'"
+      )
+      .all();
   let deletedProjectIds: unknown[];
   const mockEnv = { DATABASE: {} as D1Database } as Env;
 
@@ -69,7 +78,9 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
     vi.clearAllMocks();
     whereResponses = [];
     limitResponses = [];
-    insertedRows = [];
+    sqlite = new Database(':memory:');
+    createSchemaTables(sqlite, [schema.projects]);
+    mockEnv.DATABASE = createSqliteD1(sqlite);
     deletedProjectIds = [];
 
     const mockDB = {
@@ -79,12 +90,6 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
             Object.assign(Promise.resolve(whereResponses.shift() ?? []), {
               limit: () => Promise.resolve(limitResponses.shift() ?? []),
             }),
-        }),
-      })),
-      insert: vi.fn(() => ({
-        values: vi.fn((row: unknown) => {
-          insertedRows.push(row);
-          return Promise.resolve(undefined);
         }),
       })),
       delete: vi.fn(() => ({
@@ -110,7 +115,28 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
     app.route('/api/projects', createRoute);
   });
 
-  afterEach(() => registerArtifactsBackendFallback(null));
+  afterEach(() => {
+    sqlite.close();
+    registerArtifactsBackendFallback(null);
+  });
+
+  it('rechecks the shared quota when an external chat took the last slot during seeding', async () => {
+    const binding = backend('https://git.example.test/hosted-project-r1.git');
+    mocks.seedArtifactsReadme.mockImplementationOnce(async () => {
+      sqlite.exec(
+        "INSERT INTO projects (id,user_id,name,normalized_name,installation_id,repository,repo_provider,artifacts_repo_id) VALUES ('other','user-1','Other','other','installation','owner/repo','github','sam-other')"
+      );
+    });
+    const res = await createArtifactsProject({
+      ...mockEnv,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: binding,
+      ARTIFACTS_MAX_REPOS_PER_USER: '1',
+    } as Env);
+    expect(res.status).toBe(400);
+    expect(binding.delete).toHaveBeenCalledWith('hosted-project-r1');
+    expect(insertedRows()).toHaveLength(0);
+  });
 
   it('creates the repository with the Cloudflare binding (unchanged), never the fallback', async () => {
     const remote = 'https://acct.artifacts.cloudflare.net/git/default/hosted-project-r1.git';
@@ -128,23 +154,32 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
     expect(res.status).toBe(201);
     expect(binding.create).toHaveBeenCalledTimes(1);
     expect(fallback).not.toHaveBeenCalled();
-    expect(insertedRows[0]).toMatchObject({ repoProvider: 'artifacts', repository: remote });
+    expect(insertedRows()[0]).toMatchObject({ repoProvider: 'artifacts', repository: remote });
   });
 
   it('does not probe optional extension methods on a native RPC binding', async () => {
     const remote = 'https://acct.artifacts.cloudflare.net/git/default/hosted-project-r1.git';
-    const binding = new Proxy(backend(remote), { get(target, property, receiver) {
-      if (!(property in target)) return vi.fn().mockRejectedValue(new Error('Unknown RPC method'));
-      return Reflect.get(target, property, receiver);
-    } });
+    const binding = new Proxy(backend(remote), {
+      get(target, property, receiver) {
+        if (!(property in target))
+          return vi.fn().mockRejectedValue(new Error('Unknown RPC method'));
+        return Reflect.get(target, property, receiver);
+      },
+    });
     limitResponses.push([], [{ id: 'x', repository: remote }]);
     mocks.seedArtifactsReadme.mockImplementationOnce(async (options) => {
       if (options.fetchImpl) await options.fetchImpl(options.remote);
     });
-    const response = await createArtifactsProject({ ...mockEnv, ARTIFACTS_ENABLED: 'true', ARTIFACTS: binding } as Env);
+    const response = await createArtifactsProject({
+      ...mockEnv,
+      ARTIFACTS_ENABLED: 'true',
+      ARTIFACTS: binding,
+    } as Env);
     expect(response.status).toBe(201);
     expect(binding.create).toHaveBeenCalledOnce();
-    expect(mocks.seedArtifactsReadme).toHaveBeenCalledWith(expect.objectContaining({ fetchImpl: undefined }));
+    expect(mocks.seedArtifactsReadme).toHaveBeenCalledWith(
+      expect.objectContaining({ fetchImpl: undefined })
+    );
   });
 
   it('creates the repository with a registered self-host backend when no binding exists', async () => {
@@ -160,7 +195,7 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
     expect(mocks.seedArtifactsReadme).toHaveBeenCalledWith(
       expect.objectContaining({ remote, token: 'write-token' })
     );
-    expect(insertedRows[0]).toMatchObject({
+    expect(insertedRows()[0]).toMatchObject({
       repoProvider: 'artifacts',
       repository: remote,
       artifactsRepoId: 'hosted-project-r1',
@@ -176,13 +211,13 @@ describe('POST /api/projects — Artifacts provider through the hosted-git seam'
 
     expect(res.status).toBe(500);
     expect(hosted.delete).toHaveBeenCalledWith('hosted-project-r1');
-    expect(insertedRows).toHaveLength(0);
+    expect(insertedRows()).toHaveLength(0);
   });
 
   it('fails as before when Artifacts is enabled but no backend exists', async () => {
     const res = await createArtifactsProject({ ...mockEnv, ARTIFACTS_ENABLED: 'true' } as Env);
     expect(res.status).toBe(500);
-    expect(insertedRows).toHaveLength(0);
+    expect(insertedRows()).toHaveLength(0);
   });
 
   it('refuses when the flag is off, even with a registered backend', async () => {

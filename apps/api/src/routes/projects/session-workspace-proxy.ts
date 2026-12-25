@@ -10,7 +10,7 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { errors } from '../../middleware/error';
 import { requireProjectAccess } from '../../middleware/project-auth';
-import { signTerminalToken } from '../../services/jwt';
+import { signWorkspaceConnectionToken } from '../../services/jwt';
 import { fetchNodeAgent } from '../../services/node-agent';
 import { getNodeBackendBaseUrl } from '../../services/node-agent-readiness';
 import * as projectDataService from '../../services/project-data';
@@ -185,7 +185,7 @@ export async function resolveSessionWorkspace(
 
   const workspaceUrl = getNodeBackendBaseUrl(workspace.nodeId, env);
   // The workspace's owner, also for a teammate: the token selects the owner's resource.
-  const { token } = await signTerminalToken(workspace.userId, workspace.id, env);
+  const { token } = await signWorkspaceConnectionToken(workspace.userId, workspace.id, env);
 
   return {
     workspaceUrl,

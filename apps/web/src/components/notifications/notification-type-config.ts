@@ -49,29 +49,3 @@ export function notificationTypeConfig(type: string): NotificationTypeConfig {
     NOTIFICATION_TYPE_CONFIG.progress
   );
 }
-
-/**
- * Where each notification type lives now that the inbox replaced the bell (spec idea
- * 01M7G03ZCQ6TM6CMEYDRKQ8ST9). `inbox`: the ask it announces is an inbox item, so the inbox
- * shows the item and the notification would be a duplicate. `update`: an FYI, listed under the
- * inbox's Updates chip. Exhaustive, so a new type must choose.
- */
-export const NOTIFICATION_INBOX_ROLE: Record<NotificationType, 'inbox' | 'update'> = {
-  needs_input: 'inbox',
-  operations_approval: 'inbox',
-  secret_request: 'inbox',
-  task_complete: 'update',
-  error: 'update',
-  progress: 'update',
-  session_ended: 'update',
-  pr_created: 'update',
-  cron_failure: 'update',
-  mention: 'update',
-  comment: 'update',
-  session_access: 'update',
-};
-
-/** True for notifications the Updates chip lists (unknown types included, as neutral updates). */
-export function isUpdateNotification(type: string): boolean {
-  return (NOTIFICATION_INBOX_ROLE as Partial<Record<string, 'inbox' | 'update'>>)[type] !== 'inbox';
-}

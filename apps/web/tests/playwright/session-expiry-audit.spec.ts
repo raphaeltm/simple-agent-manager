@@ -167,7 +167,7 @@ async function setupApiMocks(
     const respond = (status: number, body: unknown) => respondJson(route, body, status);
 
     if (path.includes('/api/auth/')) return respond(200, MOCK_USER);
-    if (path === '/api/terminal/token') {
+    if (path === '/api/workspace-connection/token') {
       return respond(200, {
         token: 'terminal-token',
         expiresAt: new Date(NOW + 600000).toISOString(),

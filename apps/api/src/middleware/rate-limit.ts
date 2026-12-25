@@ -33,7 +33,7 @@ export interface RateLimitConfig {
  */
 export const DEFAULT_RATE_LIMITS = {
   WORKSPACE_CREATE: 30,
-  TERMINAL_TOKEN: 60,
+  WORKSPACE_CONNECTION_TOKEN: 60,
   CREDENTIAL_UPDATE: 30,
   ANONYMOUS: 100,
   CLIENT_ERRORS: 200,
@@ -189,9 +189,8 @@ export async function checkAiSpendRateLimit(
   windowSeconds: number
 ): Promise<RateLimitResult> {
   // These internal literals are the only SQL identifiers interpolated below.
-  const table = bucket === 'speech-synthesis'
-    ? 'speech_synthesis_rate_limits'
-    : 'ai_spend_rate_limits';
+  const table =
+    bucket === 'speech-synthesis' ? 'speech_synthesis_rate_limits' : 'ai_spend_rate_limits';
   const windowStart = getCurrentWindowStart(windowSeconds);
   const row = await db
     .prepare(
@@ -348,13 +347,13 @@ export function rateLimitWorkspaceCreate(env: Env): MiddlewareHandler<{ Bindings
 }
 
 /**
- * Rate limit middleware for terminal token generation.
+ * Rate limit middleware for workspace connection token generation.
  * Default: 60 requests per hour per user.
  */
-export function rateLimitTerminalToken(env: Env): MiddlewareHandler<{ Bindings: Env }> {
+export function rateLimitWorkspaceConnectionToken(env: Env): MiddlewareHandler<{ Bindings: Env }> {
   return rateLimit({
-    limit: getRateLimit(env, 'TERMINAL_TOKEN'),
-    keyPrefix: 'terminal-token',
+    limit: getRateLimit(env, 'WORKSPACE_CONNECTION_TOKEN'),
+    keyPrefix: 'workspace-connection-token',
   });
 }
 

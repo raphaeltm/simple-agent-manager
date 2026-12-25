@@ -459,7 +459,7 @@ func (s *Server) resolveContainerForWorkspaceContext(ctx context.Context, worksp
 		return "", workDir, user, nil
 	}
 
-	resolver := s.ptyManagerContainerResolverForLabelContext(runtime.ContainerLabelValue)
+	resolver := s.containerResolverForLabelContext(runtime.ContainerLabelValue)
 	if resolver == nil {
 		return "", "", "", fmt.Errorf("container mode is not enabled")
 	}

@@ -32,6 +32,7 @@ export { AppError, errors } from './errors';
 export { fetchWithTimeout, getTimeoutMs, IoTimeoutError, withDeadline } from './fetch-timeout';
 export { deadlineResponse } from './fetch-timeout-body';
 export { buildSafeFtsQuery } from './fts5';
+export { type InboxSignalTarget, signalInboxChanged } from './inbox-signal';
 export {
   createErrorSinkLogger,
   createModuleLogger,

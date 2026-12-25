@@ -1,16 +1,20 @@
 import { AlertTriangle } from 'lucide-react';
+import type { ReactNode } from 'react';
 
-import type { AttachmentInfo } from './attachment-kind';
+import type { AttachmentInfo } from '../../file-card/attachment-kind';
 
 /** The viewer body for a file it can't show: a typed icon, what it is, and what happens to it. */
 export function AttachmentPreviewFallback({
   info,
   title,
   body,
+  action,
 }: {
   info?: AttachmentInfo;
   title: string;
   body: string;
+  /** What the person can do instead (download the file). */
+  action?: ReactNode;
 }) {
   const Icon = info?.Icon;
   return (
@@ -28,6 +32,7 @@ export function AttachmentPreviewFallback({
       )}
       <p className="m-0 text-sm font-medium text-fg-primary">{title}</p>
       <p className="m-0 max-w-sm break-words text-sm text-fg-muted">{body}</p>
+      {action}
     </div>
   );
 }
