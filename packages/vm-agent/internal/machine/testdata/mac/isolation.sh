@@ -19,3 +19,6 @@ try allowed "use Git" git --version
 try allowed "run Node" node --version
 try allowed "reach the internet" curl -sf -m 10 -o /dev/null https://api.github.com/zen
 try allowed "own keychain" security create-keychain -p x "$HOME/own.keychain-db"
+# The coding agents install in the background after the Mac is online.
+for i in $(seq 90); do [ -x /opt/sam/agents/bin/codex-acp ] && [ -x /opt/sam/agents/bin/claude ] && break; sleep 2; done
+for a in claude codex codex-acp claude-agent-acp; do echo "AGENT $a | $("/opt/sam/agents/bin/$a" --version 2>&1 | head -1)"; done

@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/acp"
 )
 
 const defaultImage = "node:22-bookworm"
@@ -264,7 +266,14 @@ func uninstall(ctx context.Context, layout Layout) error {
 			return err
 		}
 	}
-	if err := errors.Join(os.Remove(servicePath()), removeTree(layout.Root)); err != nil {
+	for index := range maxSlotUsers {
+		if _, err := user.Lookup(slotUser(index)); err == nil {
+			if err := deleteSlotUser(ctx, slotUser(index)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := errors.Join(os.Remove(servicePath()), removeTree(layout.Root), removeTree(acp.SharedCodexRuntimeRoot)); err != nil {
 		return err
 	}
 	fmt.Println("sam: removed from this machine. Remove it in SAM as well if it is still listed.")

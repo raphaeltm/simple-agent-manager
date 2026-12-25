@@ -196,7 +196,12 @@ func (r *rig) create(t *testing.T, workspace string) *httptest.ResponseRecorder 
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 200 {
+	within(t, 10*time.Second, what, ok)
+}
+
+func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); {
 		if ok() {
 			return
 		}

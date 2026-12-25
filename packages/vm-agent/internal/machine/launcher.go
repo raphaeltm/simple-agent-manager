@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/acp"
 )
 
 // launchSpec is one slot's agent process, in terms every system understands.
@@ -44,6 +46,9 @@ func newLauncher(layout Layout, options SlotOptions) (launcher, error) {
 	}
 }
 
+// maxSlotUsers bounds the search for slot users an uninstall has to delete.
+const maxSlotUsers = 64
+
 func slotUnit(workspaceID string) string { return "sam-ws-" + strings.ToLower(workspaceID) }
 
 func command(ctx context.Context, name string, args ...string) error {
@@ -72,7 +77,7 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) error {
 		"--env-file", spec.EnvFile, "--env", "IS_SANDBOX=1",
 		"--volume", spec.Dir + ":" + spec.Dir,
 		"--workdir", spec.Dir}
-	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents()} {
+	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
 	}
 	if spec.MemoryMaxMB > 0 {

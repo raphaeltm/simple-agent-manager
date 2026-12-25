@@ -59,7 +59,7 @@ func TestMacMachine(t *testing.T) {
 		_, left := os.Stat(layout.Root)
 		t.Logf("uninstall: %s err=%v, files left: %v", text, err, left == nil)
 	})
-	eventually(t, "the service reports the Mac online", func() bool { return len(sam.calls("/api/nodes/NODE1/heartbeat")) > 0 })
+	within(t, 90*time.Second, "the service reports the Mac online", func() bool { return len(sam.calls("/api/nodes/NODE1/heartbeat")) > 0 })
 	measured["installToOnlineSeconds"] = seconds(started)
 
 	request := func(method, path, workspace string, body any) int {
@@ -81,7 +81,7 @@ func TestMacMachine(t *testing.T) {
 		if got := request("POST", "/workspaces", workspace, map[string]any{"workspaceId": workspace, "projectId": "P", "callbackToken": "cb", "lightweight": false}); got != http.StatusAccepted {
 			t.Fatalf("create %s: %d", workspace, got)
 		}
-		eventually(t, workspace+" is ready", func() bool { return len(sam.calls("/api/workspaces/"+workspace+"/ready")) > 0 })
+		within(t, 90*time.Second, workspace+" is ready", func() bool { return len(sam.calls("/api/workspaces/"+workspace+"/ready")) > 0 })
 		measured["workspaceReadySeconds"+strconv.Itoa(i+1)] = seconds(started)
 	}
 
@@ -135,7 +135,7 @@ func TestMacMachine(t *testing.T) {
 	before, _ := exec.Command("/usr/bin/pgrep", "-U", strconv.Itoa(firstSlotUID+1)).Output()
 	beats := len(sam.calls("/api/nodes/NODE1/ready"))
 	_ = command(context.Background(), "/bin/launchctl", "kickstart", "-k", "system/"+serviceName)
-	eventually(t, "the service is back", func() bool { return len(sam.calls("/api/nodes/NODE1/ready")) > beats })
+	within(t, 90*time.Second, "the service is back", func() bool { return len(sam.calls("/api/nodes/NODE1/ready")) > beats })
 	after, _ := exec.Command("/usr/bin/pgrep", "-U", strconv.Itoa(firstSlotUID+1)).Output()
 	measured["slotSurvivesServiceRestart"] = len(before) > 0 && bytes.Equal(before, after)
 

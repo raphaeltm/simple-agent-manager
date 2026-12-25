@@ -163,6 +163,10 @@ func unpack(archive, to string) error {
 // warm installs the shared coding agents. It runs in the background after the machine is already
 // online: a workspace that comes first installs its own.
 func (l Layout) warm(ctx context.Context) error {
+	id, err := l.loadIdentity()
+	if err != nil {
+		return err
+	}
 	for name, value := range map[string]string{
 		"HOME":              filepath.Join(l.State(), "home"),
 		"NPM_CONFIG_PREFIX": l.Agents(),
@@ -176,7 +180,7 @@ func (l Layout) warm(ctx context.Context) error {
 	var failed error
 	for _, agent := range sharedAgents {
 		started := time.Now()
-		_, err := acp.InstallShared(ctx, agent)
+		err := acp.InstallShared(ctx, agent, id.ControlPlaneURL)
 		slog.Info("machine: shared agent", "agent", agent, "ms", time.Since(started).Milliseconds(), "error", err)
 		failed = errors.Join(failed, err)
 	}

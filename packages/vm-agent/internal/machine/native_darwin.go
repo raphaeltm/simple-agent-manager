@@ -22,6 +22,10 @@ const firstSlotUID = 5200
 
 func slotUser(index int) string { return fmt.Sprintf("_samws%d", index) }
 
+func deleteSlotUser(ctx context.Context, name string) error {
+	return command(ctx, "/usr/bin/dscl", ".", "-delete", "/Users/"+name)
+}
+
 func (sandboxLauncher) Prepare(ctx context.Context, spec launchSpec) error {
 	name := slotUser(spec.Index)
 	if _, err := user.Lookup(name); err != nil {

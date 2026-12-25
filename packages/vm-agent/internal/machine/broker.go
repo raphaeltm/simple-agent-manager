@@ -89,7 +89,7 @@ func (b *broker) forward(w http.ResponseWriter, r *http.Request, path, authoriza
 		reply(w, http.StatusBadGateway, map[string]string{"error": "bad request"})
 		return
 	}
-	for _, name := range []string{"Content-Type", "X-SAM-Content-SHA256"} {
+	for _, name := range []string{"Content-Type", "X-Content-SHA256"} {
 		if value := r.Header.Get(name); value != "" {
 			req.Header.Set(name, value)
 		}
