@@ -176,5 +176,3 @@ export function createContext(options: { failBatch?: boolean; quotaEnforced?: bo
   } as unknown as TaskRunnerContext;
   return { rc, runs, batches, persisted: () => persisted };
 }
-
-/** Which server types the step actually asked the provider for, in order. */
