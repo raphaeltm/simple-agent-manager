@@ -28,7 +28,7 @@ const keptSaveFixtureID = "KEPTSAVEFIXTURE"
 // pins the script to this fixture. Here the same script unpacks bundles written by the agent's own
 // capture, for both runtimes.
 func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
-	script, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "kept-save-unpack-v1.sh"))
+	script, err := os.ReadFile(filepath.Join("testdata", "kept-save-unpack-v1.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

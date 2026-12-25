@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 import { buildUnpackScript } from '../../../src/services/session-kept-save-unpack';
 
-const FIXTURE = new URL('../../../../../tests/fixtures/kept-save-unpack-v1.sh', import.meta.url);
+const FIXTURE = new URL(
+  '../../../../../packages/vm-agent/internal/server/testdata/kept-save-unpack-v1.sh',
+  import.meta.url
+);
 
 describe('kept save unpack script', () => {
   // `TestKeptSaveUnpackScriptReadsRealCaptures` (packages/vm-agent/internal/server) runs this same
