@@ -5,6 +5,7 @@
  */
 import {
   formatInboxRef,
+  type InboxContextMessage,
   type InboxItem,
   type InboxItemResponse,
   type ParsedInboxRef,
@@ -247,12 +248,23 @@ export async function resolveInboxItem(
   return { item, ref };
 }
 
+function withoutRowMetadata(message: InboxContextMessage): InboxContextMessage {
+  const { toolMetadata: _dropped, ...rest } = message;
+  return rest;
+}
+
 export async function getInboxItem(
   ctx: OperationContext,
   input: {
     projectId: string;
     ref: string;
     context?: boolean;
+    /**
+     * Keep each context message's stored row metadata (`InboxContextMessage.toolMetadata`). Only
+     * the SAM app asks, to draw the messages as the chat does. Not an operation input: a model
+     * reading an item through the Connector or as an agent never receives it.
+     */
+    contextRowMetadata?: boolean;
     replyCursor?: string;
     responseCursor?: number;
     updateCursor?: string;
@@ -307,7 +319,15 @@ export async function getInboxItem(
   // Conversation is top-level only; context keeps its existing before/since contract.
   return {
     item,
-    context: input.context && context ? { before: context.before, since: context.since } : null,
+    context:
+      input.context && context
+        ? input.contextRowMetadata
+          ? { before: context.before, since: context.since }
+          : {
+              before: context.before.map(withoutRowMetadata),
+              since: { ...context.since, messages: context.since.messages.map(withoutRowMetadata) },
+            }
+        : null,
     task,
     conversation: read.conversation,
     ...(read.files ? { files: read.files.files } : {}),

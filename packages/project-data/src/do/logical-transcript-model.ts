@@ -82,6 +82,13 @@ export interface LogicalMessage {
    * cursors, or one from a read that ran out of time); null when that could not be checked in time.
    */
   continuesInNewerPage: boolean | null;
+  /**
+   * The stored row's metadata, on a user-role message and only when the request asked for it
+   * (`userMetadataMaxChars`): who or what sent the message and the files sent with it, which a
+   * reader needs to draw the message as the chat does. Null when the row has none, or when it
+   * is larger than the request allows.
+   */
+  toolMetadata?: Record<string, unknown> | null;
 }
 
 export type LogicalEntry = LogicalMessage | LogicalActivity;
@@ -142,6 +149,22 @@ function toolMetadata(row: Row): Record<string, unknown> {
   return meta && typeof meta === 'object' && !Array.isArray(meta)
     ? (meta as Record<string, unknown>)
     : {};
+}
+
+/**
+ * A user message's row metadata for a reader that asked for it, or null. A user message is one
+ * stored row (only `MERGED_MESSAGE_ROLES` merge), so the run's first row is the message.
+ * Metadata larger than `maxChars` once serialized is left out rather than cut: half an object
+ * would be read as a different message.
+ */
+export function userMessageMetadata(run: Run, maxChars: number): Record<string, unknown> | null {
+  const meta = run.rows[run.rows.length - 1]?.toolMetadata;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  try {
+    return JSON.stringify(meta).length <= maxChars ? (meta as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function emptyActivity(): LogicalActivity {

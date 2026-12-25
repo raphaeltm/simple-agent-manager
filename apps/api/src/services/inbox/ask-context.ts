@@ -28,6 +28,8 @@ function toMessages(page: TranscriptPage, keep: (createdAt: number) => boolean) 
               content: entry.content,
               createdAt: entry.createdAt,
               truncated: entry.truncated || !entry.complete,
+              origin: entry.origin,
+              ...(entry.toolMetadata === undefined ? {} : { toolMetadata: entry.toolMetadata }),
             },
           ]
         : []
@@ -60,6 +62,9 @@ export async function readAskContext(
     maxPageChars: bounds.transcriptPageChars,
     includeLatest: false,
     includeToolTitles: false,
+    // What the chat renderer needs to draw a person's message (`InboxContextMessage`). Both
+    // callers return this to a reader who can open the chat, never to an agent.
+    userMetadataMaxChars: bounds.transcriptMessageChars,
   };
   const [beforePage, latestPage] = await Promise.all([
     projectDataService.getLogicalTranscriptPage(env, input.projectId, input.sessionId, {

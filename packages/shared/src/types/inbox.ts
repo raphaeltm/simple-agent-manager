@@ -297,6 +297,14 @@ export interface InboxContextMessage {
   content: string;
   createdAt: number;
   truncated: boolean;
+  /** `system` marks a user-role prompt SAM injected; anything else was typed by a person. */
+  origin?: string | null;
+  /**
+   * A user message's stored row metadata, as the chat's own message read returns it: what the
+   * chat renderer needs to draw the message (a SAM notice, the files sent with it, the inbox
+   * item it replies to). Null when the row has none. Never set for another role.
+   */
+  toolMetadata?: Record<string, unknown> | null;
 }
 
 /** Transcript around the ask. Present only for a reader with access to the source chat. */

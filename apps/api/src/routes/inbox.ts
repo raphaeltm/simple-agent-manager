@@ -216,6 +216,8 @@ projectInboxRoutes.get('/items/:ref', ...session, async (c) => {
         projectId: requireRouteParam(c, 'projectId'),
         ref: requireRouteParam(c, 'ref'),
         context: c.req.query('context') === 'true',
+        // The app draws Context with the chat's renderer, which reads a message's row metadata.
+        contextRowMetadata: true,
         replyCursor: c.req.query('replyCursor') || undefined,
         responseCursor: limitParam(c.req.query('responseCursor')),
         updateCursor: c.req.query('updateCursor') || undefined,
