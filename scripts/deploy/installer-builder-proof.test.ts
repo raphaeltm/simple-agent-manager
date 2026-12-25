@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
 import {
   PROOF_COMPUTE_UPPER_USD,
@@ -5,6 +10,46 @@ import {
   ownsProofWorker,
   runProofWithCleanup,
 } from './installer-builder-proof';
+
+/** Runs the container's own clone commands on a local remote whose approved commit is off main. */
+function checkoutDownloadsOneBranch(supervisor: string, env: Record<string, string>): void {
+  const root = mkdtempSync(join(tmpdir(), 'sam-build-proof-'));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    const upstream = join(root, 'upstream');
+    git('init', '-b', 'main', upstream);
+    git('-C', upstream, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    const commit = (branch: string) => {
+      git('-C', upstream, 'checkout', '-B', branch);
+      git('-C', upstream, 'commit', '--allow-empty', '-m', branch);
+      return git('-C', upstream, 'rev-parse', 'HEAD');
+    };
+    commit('main');
+    const approved = commit('approved');
+    const later = commit('later');
+    git('-C', upstream, 'checkout', 'main');
+    const commands = /git clone .*?(?=; exec bash)/.exec(supervisor)?.[0] ?? '';
+    const source = join(root, 'source');
+    execFileSync(
+      'sh',
+      [
+        '-ec',
+        commands
+          .replace('https://github.com/raphaeltm/simple-agent-manager.git', `file://${upstream}`)
+          .replaceAll('/sam/source', source),
+      ],
+      { env: { ...process.env, ...env, SAM_SOURCE_COMMIT: approved }, stdio: 'ignore' }
+    );
+    expect(git('-C', source, 'rev-parse', 'HEAD')).toBe(approved);
+    expect(() => git('-C', source, 'cat-file', '-e', later)).toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 describe('bounded cold build proof', () => {
   it('keeps deployment credentials outside the container and never starts twice', async () => {
@@ -50,6 +95,7 @@ describe('bounded cold build proof', () => {
     expect(options.instance).toBe('standard-4');
     expect(options.env).not.toHaveProperty('CF_API_TOKEN');
     expect(options.env.SAM_BUILD_FIT_ONLY).toBe('1');
+    checkoutDownloadsOneBranch(options.entrypoint[2], options.env);
     const record = state.get('job');
     record.deadline = Date.now() - 1;
     state.set('job', record);

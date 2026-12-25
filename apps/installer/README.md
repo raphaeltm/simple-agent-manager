@@ -13,6 +13,8 @@ Public user instructions: [Installer guide](https://www.simple-agent-manager.org
 Requires Git, Node 22.23.4+ (or 24+), pnpm 9.15.9, a Cloudflare account with Workers Paid (SQLite Durable Objects), and an API token with three account permissions: Workers Scripts Edit, Account Settings Read and OAuth Client Edit (Cloudflare's API catalog calls Edit "Write", which is the name error messages also give). Serving the installer on your own domain (`BASE_DOMAIN`) also needs the zone permissions for Workers Custom Domains and Workers Routes. An already configured Worker with both OAuth secret bindings and unchanged scopes can redeploy without OAuth client-management access.
 
 ```sh
+git clone --single-branch https://github.com/raphaeltm/simple-agent-manager.git   # main only: 70 MB instead of 1.6 GB
+cd simple-agent-manager
 git checkout <full commit ID>   # one fixed upstream commit, never a branch; the public guide shows the current one
 pnpm install --frozen-lockfile
 # Supply credentials through your shell's secret manager; do not commit them.
@@ -284,7 +286,11 @@ Write only where the account offers them, `src/credentials.ts`).
   `http.<remote>.extraHeader` set through `GIT_CONFIG_*` environment variables;
   the supervisor deletes it before the engine runs, and the builder revokes it once
   the container reports prepared source; a revocation Cloudflare does not confirm
-  keeps the token ID and is retried. If the internal clone itself fails, the same pinned commit is cloned from GitHub without the header. A repo that lacks the commit (it lags GitHub,
+  keeps the token ID and is retried. The clone takes only the default branch
+  (`--single-branch`: 70 MB from GitHub instead of 1.6 GB). A commit that is not on it is
+  fetched by hash when the remote lists it as the head of a branch or tag, else by fetching
+  every branch and tag. A commit found in none of them is refused, even if GitHub would serve
+  it by hash from a fork or pull request. If the internal clone itself fails, the same pinned commit is cloned from GitHub without the header. A repo that lacks the commit (it lags GitHub,
   or the commit is not on `main`, such as a staging installer's branch commit), or
   no usable repo, means GitHub, as before, and the coordinator starts a sync for a
   lagging repo. While the internal repo only mirrors GitHub, a first build from it

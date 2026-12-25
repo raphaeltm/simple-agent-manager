@@ -502,3 +502,170 @@ test('falls back to the GitHub clone, without the header, when the internal clon
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// A full clone of the real repository is 1.6 GB: over 3,000 old branches and the tag that
+// archives the replaced history. A build needs one commit and its history (70 MB). These tests
+// use a file:// remote, so objects travel as they do over https: a plain path clone hard-links
+// the whole object store and would hide what is downloaded.
+async function withBranchyUpstream(run) {
+  const root = fs.mkdtempSync(join(tmpdir(), 'sam-source-branches-'));
+  const path = process.env.PATH;
+  try {
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const git = (...args) =>
+      execFileSync(realGit, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const upstream = join(root, 'upstream');
+    git('init', '-b', 'main', upstream);
+    git('-C', upstream, 'config', 'user.email', 'test@example.com');
+    git('-C', upstream, 'config', 'user.name', 'Test');
+    // GitHub answers a fetch for any commit it stores, on a branch or not.
+    git('-C', upstream, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+    const commit = (name) => {
+      fs.writeFileSync(join(upstream, name), name);
+      git('-C', upstream, 'add', '.');
+      git('-C', upstream, 'commit', '-m', name);
+      return git('-C', upstream, 'rev-parse', 'HEAD');
+    };
+    const commits = { root: commit('root') };
+    git('-C', upstream, 'tag', '-a', 'v2026.01.01', '-m', 'release');
+    commits.main = commit('main');
+    git('-C', upstream, 'checkout', '-b', 'old', commits.root);
+    commits.old = commit('old');
+    git('-C', upstream, 'checkout', '-b', 'staging', commits.root);
+    commits.stagingParent = commit('staging-parent');
+    commits.staging = commit('staging');
+    git('-C', upstream, 'checkout', '--orphan', 'replaced');
+    commits.archived = commit('archived');
+    git('-C', upstream, 'tag', '-a', 'archive/old-history', '-m', 'replaced history');
+    git('-C', upstream, 'checkout', '--detach', commits.root);
+    commits.pull = commit('pull-request-from-a-fork');
+    git('-C', upstream, 'update-ref', 'refs/pull/1/head', commits.pull);
+    git('-C', upstream, 'checkout', 'main');
+    git('-C', upstream, 'branch', '-D', 'replaced');
+    const bin = join(root, 'bin');
+    fs.mkdirSync(bin);
+    const log = join(root, 'git.log');
+    fs.writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\nprintf 'argv=%s value=%s\\n' "$*" "$GIT_CONFIG_VALUE_0" >> '${log}'\nexec '${realGit}' "$@"\n`,
+      { mode: 0o755 }
+    );
+    process.env.PATH = `${bin}:${path}`;
+    let count = 0;
+    const restore = async (commit, options = {}) => {
+      count += 1;
+      fs.writeFileSync(log, '');
+      const objects = new Map();
+      const directory = join(root, `restored-${count}`);
+      await restoreCanonicalSource({
+        remote: `file://${upstream}`,
+        directory,
+        work: join(root, `work-${count}`),
+        store: {
+          get: (key, file) => objects.has(key) && (fs.writeFileSync(file, objects.get(key)), true),
+          put: (key, file) => objects.has(key) || objects.set(key, fs.readFileSync(file)),
+        },
+        ...options,
+        environment: { SAM_SOURCE_COMMIT: commit, ...options.environment },
+      });
+      const holds = Object.keys(commits).filter((name) => {
+        try {
+          git('-C', directory, 'cat-file', '-e', `${commits[name]}^{commit}`);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      return { directory, holds: holds.sort(), log: fs.readFileSync(log, 'utf8').split('\n') };
+    };
+    await run({ root, git, upstream, commits, restore, log });
+  } finally {
+    process.env.PATH = path;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+const remoteCommands = (lines) =>
+  lines.filter((line) => /^argv=(-C \S+ )?(clone|fetch|ls-remote) /.test(line));
+
+test('downloads only the default branch for a commit on it, with its release tags', async () => {
+  await withBranchyUpstream(async ({ git, upstream, commits, restore }) => {
+    const { directory, holds, log } = await restore(commits.main);
+    assert.equal(git('-C', directory, 'rev-parse', 'HEAD'), commits.main);
+    assert.deepEqual(holds, ['main', 'root']);
+    assert.equal(remoteCommands(log).length, 1);
+    // `git describe` names a build that is given no version (packages/vm-agent/Makefile).
+    const described = git('-C', directory, 'describe', '--tags', '--always');
+    assert.match(described, /^v2026\.01\.01-1-g/);
+    assert.equal(described, git('-C', upstream, 'describe', '--tags', '--always', commits.main));
+  });
+});
+
+test('fetches exactly a commit at the head of another upstream branch or tag', async () => {
+  await withBranchyUpstream(async ({ git, commits, restore }) => {
+    const branch = await restore(commits.staging);
+    assert.equal(git('-C', branch.directory, 'rev-parse', 'HEAD'), commits.staging);
+    assert.deepEqual(branch.holds, ['main', 'root', 'staging', 'stagingParent']);
+    assert.equal(git('-C', branch.directory, 'rev-parse', '--is-shallow-repository'), 'false');
+    const tag = await restore(commits.archived);
+    assert.equal(git('-C', tag.directory, 'rev-parse', 'HEAD'), commits.archived);
+    assert.deepEqual(tag.holds, ['archived', 'main', 'root']);
+  });
+});
+
+test('still builds a commit inside another upstream branch', async () => {
+  await withBranchyUpstream(async ({ git, commits, restore }) => {
+    const { directory, holds } = await restore(commits.stagingParent);
+    assert.equal(git('-C', directory, 'rev-parse', 'HEAD'), commits.stagingParent);
+    // No ref names the commit, so every branch and tag was fetched, as before.
+    assert.ok(holds.includes('old') && holds.includes('archived'));
+    assert.ok(!holds.includes('pull'));
+  });
+});
+
+test('refuses a commit that only a fork or pull request holds, although the host serves it', async () => {
+  await withBranchyUpstream(async ({ root, git, upstream, commits, restore }) => {
+    await assert.rejects(restore(commits.pull));
+    await assert.rejects(restore('e'.repeat(40)));
+    // Control: the same remote hands that commit to anyone who asks for it by hash.
+    const probe = join(root, 'probe');
+    git('init', probe);
+    git('-C', probe, 'fetch', `file://${upstream}`, commits.pull);
+    assert.equal(git('-C', probe, 'rev-parse', 'FETCH_HEAD'), commits.pull);
+  });
+});
+
+test('refuses a shallow upstream', async () => {
+  await withBranchyUpstream(async ({ root, git, upstream, commits, restore }) => {
+    const shallow = join(root, 'shallow');
+    git('clone', '--bare', '--depth', '1', `file://${upstream}`, shallow);
+    await assert.rejects(
+      restore(commits.main, { remote: `file://${shallow}` }),
+      /Canonical source identity mismatch/
+    );
+  });
+});
+
+test('fetches another branch from the internal repo with the token only in the environment', async () => {
+  await withBranchyUpstream(async ({ git, commits, restore }) => {
+    const token = 'art_v2_x_' + 'f00d'.repeat(9) + '?expires=1999999999';
+    const { directory, log } = await restore(commits.staging, {
+      fallbackRemote: '/nonexistent',
+      environment: {
+        SAM_SOURCE_REMOTE: `https://${'a'.repeat(32)}.artifacts.cloudflare.net/git/default/x-source.git`,
+        SAM_SOURCE_TOKEN: token,
+      },
+    });
+    assert.equal(git('-C', directory, 'rev-parse', 'HEAD'), commits.staging);
+    const remote = remoteCommands(log);
+    assert.deepEqual(
+      remote.map((line) => /(clone|ls-remote|fetch) /.exec(line)[1]),
+      ['clone', 'ls-remote', 'fetch']
+    );
+    for (const line of log) {
+      const [argv, value] = line.split(' value=');
+      assert.ok(!argv.includes('f00d'), 'no git command line carries the token');
+      if (remote.includes(line)) assert.equal(value, `Authorization: Bearer ${token}`);
+      else assert.ok(!line.includes('f00d'), 'local git commands run without the token');
+    }
+  });
+});
