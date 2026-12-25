@@ -43,7 +43,14 @@ const MAX_ACTOR_ID_LENGTH = 200;
 export const BROWSER_SOCKET_ACTOR_HEADER = 'x-sam-browser-socket-actor';
 /** Close code for a socket whose user lost access to the project. */
 export const BROWSER_SOCKET_ACCESS_REVOKED_CLOSE_CODE = 4403;
-const SESSION_ID_PATTERN = /^[0-9a-f-]{36}$/i;
+/** The ids `generateId` creates. Stored lower case, and matched whatever case the client sends. */
+const UUID_SESSION_ID_PATTERN = /^[0-9a-f-]{36}$/i;
+/**
+ * Every chat id. Trigger and workflow chats are `chat_<execution id>`
+ * (`reservedIdentitiesForTriggerExecution`), up to 74 characters today, and hold upper-case ULIDs.
+ * The length bound keeps `session:<id>` inside the 256-character tag limit.
+ */
+const SESSION_ID_PATTERN = /^[\w-]{1,200}$/;
 /** Frames that carry transcript rows; sent only to sockets subscribed to the session. */
 const TRANSCRIPT_FRAME_TYPES: ReadonlySet<string> = new Set([
   'message.new',
@@ -86,9 +93,10 @@ export function admitBrowserSocket(
   }
   const requested = url.searchParams.get('sessionId');
   const tags: string[] = [actorTag(actorId)];
-  // Session IDs are stored lowercase; an uppercase spelling must still match the
-  // broadcast tag and the merge gate, or the socket would be invisible to both.
-  const sessionId = requested ? requested.toLowerCase() : null;
+  // The tag must equal the stored id, or the socket is invisible to broadcasts and the merge
+  // gate while its client believes it is live. Only UUIDs are case-insensitive.
+  const sessionId =
+    requested && UUID_SESSION_ID_PATTERN.test(requested) ? requested.toLowerCase() : requested;
   if (sessionId) {
     if (!SESSION_ID_PATTERN.test(sessionId))
       return new Response('Invalid sessionId format', { status: 400 });

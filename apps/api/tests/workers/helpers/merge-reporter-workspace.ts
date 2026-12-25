@@ -9,9 +9,10 @@ import { seedInstallation, seedNode, seedProject, seedUser } from './seed-d1';
 /**
  * A project with one chat session bound to a real reserved workspace, a current callback token
  * and merging switched on, so chunks can be delivered through the reporter callback route.
+ * `reservedSessionId` names the chat as a trigger or workflow does; omitted, the DO generates a UUID.
  */
 
-export async function startup() {
+export async function startup(reservedSessionId: string | null = null) {
   const prefix = `merge-startup-${crypto.randomUUID()}`;
   const user = `${prefix}-user`;
   const project = `${prefix}-project`;
@@ -38,7 +39,13 @@ export async function startup() {
     .run();
   const stub = env.PROJECT_DATA.get(env.PROJECT_DATA.idFromName(project));
   await stub.ensureProjectId(project);
-  const session = await stub.createSession(workspace, 'Reporter startup regression');
+  const session = await stub.createSession(
+    workspace,
+    'Reporter startup regression',
+    null,
+    null,
+    reservedSessionId
+  );
   // This is TaskRunner's actual workspace-creation writer. Never seed or
   // overwrite callback_generation: the test must consume its normal default.
   expect(
