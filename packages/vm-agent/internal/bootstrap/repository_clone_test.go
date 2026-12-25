@@ -25,6 +25,7 @@ const filteredCloneToken = "art_v1_canary?expires=1893456000"
 // without the token. failFetch makes the nth upload-pack fetch fail.
 type privateGitServer struct {
 	repo      string
+	filter    string
 	host      string
 	fetches   atomic.Int32
 	failFetch atomic.Int32
@@ -61,7 +62,7 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 		runCheckoutBranchGit(t, bare, "config", "uploadpack.allowAnySHA1InWant", "true")
 	}
 
-	remote := &privateGitServer{}
+	remote := &privateGitServer{filter: config.DefaultStandaloneCloneFilter}
 	backend := &cgi.Handler{Path: gitBinaryPath, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if user, password, ok := r.BasicAuth(); !ok || user != "oauth2" || password != filteredCloneToken {
@@ -83,13 +84,13 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 	return remote
 }
 
-// clone runs the real VM bootstrap step with the shipped default filter.
+// clone runs the real VM bootstrap step, with the shipped default filter unless a test changes it.
 func (remote *privateGitServer) clone(t *testing.T, workspace, base, branch string) error {
 	t.Helper()
 	return ensureRepositoryReady(context.Background(), &config.Config{
 		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: "gitlab", RepositoryHost: remote.host,
 		BaseBranch: base, Branch: branch, WorkspaceDir: workspace,
-		StandaloneCloneFilter: config.DefaultStandaloneCloneFilter,
+		StandaloneCloneFilter: remote.filter,
 	}, &bootstrapState{GitHubToken: filteredCloneToken}, "")
 }
 
@@ -153,6 +154,19 @@ func TestVMCloneFallsBackWhenRemoteIgnoresFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "existing.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := missingObjects(t, workspace); got != 0 {
+		t.Fatalf("full clone is missing %d objects", got)
+	}
+}
+
+// STANDALONE_CLONE_FILTER=off resolves to an empty filter.
+func TestVMCloneIsFullWhenFilterIsOff(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	remote.filter = ""
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := remote.clone(t, workspace, "main", "sam/existing"); err != nil {
 		t.Fatal(err)
 	}
 	if got := missingObjects(t, workspace); got != 0 {

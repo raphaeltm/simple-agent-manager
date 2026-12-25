@@ -35,7 +35,7 @@ The practical trade: an Instant session needs **no cloud provider credential**, 
 | --------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------- |
 | Your own cloud credential needed                    | No                                                 | Only when no project or platform credential is available |
 | Start time                                          | Seconds                                            | Minutes                                                  |
-| Repository clone                                    | Yes — partial clone by default                     | Yes                                                      |
+| Repository clone                                    | Yes — partial clone by default                     | Yes — partial clone by default                           |
 | SAM MCP tools                                       | Yes                                                | Yes                                                      |
 | Your `.devcontainer`                                | Not built — always a lightweight environment       | Built with the `full` profile                            |
 | Toolchain                                           | `git`, `gh`, `curl`, `jq`, `uv`, Node + agent CLIs | Whatever your devcontainer installs                      |

@@ -805,55 +805,83 @@ func cloneFilteredSnapshotRemote(t *testing.T, remote string, extraArgs ...strin
 	return clone
 }
 
+// cloneFullSnapshotRemote clones as VM agents did before filtered clones.
+func cloneFullSnapshotRemote(t *testing.T, remote string, extraArgs ...string) string {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "full")
+	args := append([]string{"clone", "--branch", "main"}, extraArgs...)
+	runGit(t, filepath.Dir(clone), append(args, "file://"+remote, clone)...)
+	runGit(t, clone, "config", "user.name", "Snapshot fixture")
+	runGit(t, clone, "config", "user.email", "snapshot@localhost")
+	return clone
+}
+
 // Workspaces of both runtimes are filtered clones. A basis bundle is a thin
 // pack, and main may have moved on by the time of the wake, so restoring depends
 // on git fetching missing delta bases and older file versions from origin.
+// During an agent rollout or rollback one side can still be a full clone.
 func TestBasisBundleRestoresIntoPartialClone(t *testing.T) {
-	for _, runtime := range []string{"standalone", "container"} {
-		for _, checkout := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/checkout=%t", runtime, checkout), func(t *testing.T) {
-				seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
-				large := strings.Repeat("shared line for delta compression\n", 4000)
-				mustWriteSnapshotFile(t, seed, "large.txt", large)
-				mustWriteSnapshotFile(t, seed, "unchanged.txt", "unchanged since the default branch")
-				runGit(t, seed, "add", "large.txt", "unchanged.txt")
-				runGit(t, seed, "commit", "-m", "add large file")
-				runGit(t, seed, "push", "origin", "main")
-				repo := cloneFilteredSnapshotRemote(t, remote)
-				wantHead := writeLocalTaskWork(t, repo, "sam/partial-clone-task")
-				mustWriteSnapshotFile(t, repo, "large.txt", large+"one more local line\n")
-				state, bundlePath, err := captureBasisRegressionBundle(t, runtime, repo)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer os.Remove(bundlePath)
+	cloneKinds := map[string]func(*testing.T, string, ...string) string{
+		"filtered": cloneFilteredSnapshotRemote,
+		"full":     cloneFullSnapshotRemote,
+	}
+	for _, tc := range []struct {
+		runtime, captured, restored string
+		checkout                    bool
+	}{
+		{"standalone", "filtered", "filtered", true},
+		{"standalone", "filtered", "filtered", false},
+		{"standalone", "full", "filtered", true},
+		{"standalone", "full", "filtered", false},
+		{"standalone", "filtered", "full", true},
+		{"container", "filtered", "filtered", true},
+		{"container", "filtered", "filtered", false},
+		{"container", "full", "filtered", true},
+		{"container", "full", "filtered", false},
+		{"container", "filtered", "full", true},
+	} {
+		t.Run(fmt.Sprintf("%s/%s to %s/checkout=%t", tc.runtime, tc.captured, tc.restored, tc.checkout), func(t *testing.T) {
+			seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
+			large := strings.Repeat("shared line for delta compression\n", 4000)
+			mustWriteSnapshotFile(t, seed, "large.txt", large)
+			mustWriteSnapshotFile(t, seed, "unchanged.txt", "unchanged since the default branch")
+			runGit(t, seed, "add", "large.txt", "unchanged.txt")
+			runGit(t, seed, "commit", "-m", "add large file")
+			runGit(t, seed, "push", "origin", "main")
+			repo := cloneKinds[tc.captured](t, remote)
+			wantHead := writeLocalTaskWork(t, repo, "sam/partial-clone-task")
+			mustWriteSnapshotFile(t, repo, "large.txt", large+"one more local line\n")
+			state, bundlePath, err := captureBasisRegressionBundle(t, tc.runtime, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.Remove(bundlePath)
 
-				mustWriteSnapshotFile(t, seed, "large.txt", "rewritten on main during sleep")
-				mustWriteSnapshotFile(t, seed, "unchanged.txt", "changed on main during sleep")
-				runGit(t, seed, "commit", "-am", "advance main during sleep")
-				runGit(t, seed, "push", "origin", "main")
+			mustWriteSnapshotFile(t, seed, "large.txt", "rewritten on main during sleep")
+			mustWriteSnapshotFile(t, seed, "unchanged.txt", "changed on main during sleep")
+			runGit(t, seed, "commit", "-am", "advance main during sleep")
+			runGit(t, seed, "push", "origin", "main")
 
-				var extraArgs []string
-				if !checkout {
-					extraArgs = []string{"--no-checkout"}
-				}
-				restored := cloneFilteredSnapshotRemote(t, remote, extraArgs...)
-				restoreBasisRegressionBundle(t, runtime, restored, bundlePath, state)
+			var extraArgs []string
+			if !tc.checkout {
+				extraArgs = []string{"--no-checkout"}
+			}
+			restored := cloneKinds[tc.restored](t, remote, extraArgs...)
+			restoreBasisRegressionBundle(t, tc.runtime, restored, bundlePath, state)
 
-				assertRestoredLocalTaskWork(t, restored, wantHead, "sam/partial-clone-task")
-				for name, want := range map[string]string{
-					"large.txt":     large + "one more local line\n",
-					"unchanged.txt": "unchanged since the default branch",
-				} {
-					if got, err := os.ReadFile(filepath.Join(restored, name)); err != nil || string(got) != want {
-						t.Fatalf("restored %s has %d bytes (err %v), want %d", name, len(got), err, len(want))
-					}
+			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/partial-clone-task")
+			for name, want := range map[string]string{
+				"large.txt":     large + "one more local line\n",
+				"unchanged.txt": "unchanged since the default branch",
+			} {
+				if got, err := os.ReadFile(filepath.Join(restored, name)); err != nil || string(got) != want {
+					t.Fatalf("restored %s has %d bytes (err %v), want %d", name, len(got), err, len(want))
 				}
-				if got, want := gitOutput(t, restored, "status", "--porcelain=v1"), gitOutput(t, repo, "status", "--porcelain=v1"); got != want {
-					t.Fatalf("restored status = %q, want %q", got, want)
-				}
-			})
-		}
+			}
+			if got, want := gitOutput(t, restored, "status", "--porcelain=v1"), gitOutput(t, repo, "status", "--porcelain=v1"); got != want {
+				t.Fatalf("restored status = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
