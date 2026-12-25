@@ -84,7 +84,7 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 - [x] Tool runs as one count line; "Since it asked" kept; a cut message marked, with a link to the chat
 - [x] Rendered tests: markdown, a SAM notice is not shown as the person's bubble, an injected prompt is collapsed, sent files are cards, a cut message, nothing since, many messages
 - [x] Playwright audit at 375x667 and 1280x800: normal, long text, a wide table and code, many messages, empty, a cut message; no sideways overflow inside the item (rule 56)
-- [ ] The prototype route `/prototype/inbox-v2` and `apps/web/src/pages/inbox-v2-prototype` are not in the diff
+- [x] The prototype route `/prototype/inbox-v2` and `apps/web/src/pages/inbox-v2-prototype` are not in the diff
 
 ### Docs
 - [x] Public docs that describe the inbox item's Context updated in the same commit
@@ -92,13 +92,13 @@ Slices 1 to 4: PRs #3256, #3259, #3261, #3264.
 
 ## Acceptance criteria
 
-- [ ] An agent reply with a list, a table and code is rendered in Context as it is in the chat (rendered test and audit screenshot)
-- [ ] A row SAM wrote to the agent is never drawn as the reader's own message (rendered test, workers test, staging)
-- [ ] A message the person sent with files shows the files as cards that open (rendered test, staging)
-- [ ] Tool runs appear as a count, never as tool output (rendered test)
-- [ ] The item read makes no more ProjectData or D1 round trips than before (stated count, test or trace)
-- [ ] Row metadata does not reach the Connector transcript read or the agent's item read (tests)
-- [ ] No sideways overflow at 375 px with a wide table and a long unbroken line in Context (audit)
+- [x] An agent reply with a list, a table and code is rendered in Context as it is in the chat (rendered test and audit screenshot)
+- [x] A row SAM wrote to the agent is never drawn as the reader's own message (rendered test, workers test, staging)
+- [x] A message the person sent with files shows the files as cards that open (rendered test, staging)
+- [x] Tool runs appear as a count, never as tool output (rendered test)
+- [x] The item read makes no more ProjectData or D1 round trips than before (stated count, test or trace)
+- [x] Row metadata does not reach the Connector transcript read or the agent's item read (tests)
+- [x] No sideways overflow at 375 px with a wide table and a long unbroken line in Context (audit)
 - [ ] On staging, a real item's Context is opened and matches the chat for the same messages
 
 ## References

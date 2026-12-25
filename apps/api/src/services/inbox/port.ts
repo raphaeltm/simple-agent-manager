@@ -113,6 +113,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
       responseCursor,
       updateCursor,
       includeContext,
+      rowMetadata,
     }) {
       // The transcript is for readers of the source chat only (spec section 3.5).
       const access = await loadSessionReadAccess(env, projectId, sessionId, userId);
@@ -123,7 +124,7 @@ export function createInboxPort(env: Env): OperationInboxPort {
               before: [],
               since: { messages: [], activityCount: 0, truncated: false },
             })
-          : readAskContext(env, { projectId, sessionId, askedAt, rowMetadata: true }),
+          : readAskContext(env, { projectId, sessionId, askedAt, rowMetadata }),
         inboxRef
           ? readInboxConversation(env, {
               projectId,

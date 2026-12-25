@@ -72,10 +72,12 @@ function UserMessageBody({
   item,
   projectId,
   animated,
+  actions,
 }: {
   item: UserMessage;
   projectId?: string;
   animated?: boolean;
+  actions: boolean;
 }) {
   const sent = projectId ? item.attachments : undefined;
   const text = withoutAttachedFilesList(item.text, sent?.files).trimEnd();
@@ -87,7 +89,7 @@ function UserMessageBody({
           text={text}
           role="user"
           animated={animated}
-          timestamp={item.timestamp}
+          timestamp={actions ? item.timestamp : undefined}
           bubbleClassName="glass-msg-user"
         />
       )}
@@ -202,6 +204,11 @@ interface AcpConversationItemViewProps {
    * Without it the bubble falls back to the browser's own speech synthesis.
    */
   serverTextToSpeech: boolean;
+  /**
+   * False leaves out a message's own actions (details, copy, read aloud), for a surface that
+   * shows messages to be read back rather than worked with: an inbox item's Context.
+   */
+  messageActions?: boolean;
 }
 
 const NOTICE_DELIVERY_PROBLEMS: ReadonlySet<UserMessageDelivery['status']> = new Set([
@@ -224,6 +231,7 @@ function AcpConversationItemViewImpl({
   onToggleGroup,
   groupLive,
   serverTextToSpeech,
+  messageActions = true,
 }: AcpConversationItemViewProps) {
   // Depend on `startPlayback` (a stable useCallback) rather than the whole
   // GlobalAudio context value — that value is memoized but re-created as
@@ -288,7 +296,12 @@ function AcpConversationItemViewImpl({
         <>
           {item.inboxReply && <InboxReplyChip inboxReply={item.inboxReply} projectId={projectId} />}
           {item.attribution && <UserMessageAttributionLine attribution={item.attribution} />}
-          <UserMessageBody item={item} projectId={projectId} animated={animateUserMessage} />
+          <UserMessageBody
+            item={item}
+            projectId={projectId}
+            animated={animateUserMessage}
+            actions={messageActions}
+          />
           {item.delivery && <UserMessageDeliveryChip delivery={item.delivery} />}
         </>
       );
@@ -300,7 +313,8 @@ function AcpConversationItemViewImpl({
           role="agent"
           streaming={item.streaming}
           animated={animateText}
-          timestamp={item.timestamp}
+          // The timestamp is what turns on the bubble's actions.
+          timestamp={messageActions ? item.timestamp : undefined}
           ttsApiUrl={serverTextToSpeech ? getTtsUrl() : undefined}
           ttsStorageId={item.id}
           onPlayAudio={handlePlayAudio}

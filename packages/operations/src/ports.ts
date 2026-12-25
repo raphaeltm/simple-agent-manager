@@ -509,6 +509,8 @@ export interface OperationInboxPort {
     /** Names the update-note stream only (D1); the port reads no chat stream for it. */
     updateCursor?: string;
     includeContext?: boolean;
+    /** Also read each context message's stored row metadata. Only the SAM app's read asks. */
+    rowMetadata?: boolean;
   }): Promise<(InboxItemContext & { conversation?: InboxConversationPage }) | null>;
   /**
    * Resolve a question with reason `archived`; the agent is not told, and SAM's check-ins stay

@@ -156,10 +156,49 @@ async function chatWithAnAsk() {
     sourceSessionId: f.chatSessionId,
     sourceTaskId: f.taskId,
   });
+
+  // After the ask: SAM delivers two more messages to the agent. The second carries more beside
+  // it than a Context returns (eight links at close to the longest address a notice may hold).
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await f.stub.acceptPromptDelivery({
+    deliveryId: `context-since-${f.id}`,
+    targetSessionId: f.chatSessionId,
+    displayContent: 'Human response to ask 01TESTASK2: Go ahead',
+    senderType: 'system',
+    sourceKind: 'inbox_reply',
+    notice: buildSamNotice({
+      type: 'inbox.answer',
+      headline: SINCE_HEADLINE,
+      severity: 'info',
+      refs: [],
+    }),
+  });
+  await f.stub.acceptPromptDelivery({
+    deliveryId: `context-large-${f.id}`,
+    targetSessionId: f.chatSessionId,
+    displayContent: 'Human response to ask 01TESTASK3: See the links',
+    senderType: 'system',
+    sourceKind: 'inbox_reply',
+    notice: LARGE_NOTICE,
+  });
   return { f, cookie, uploadId, ref: created.ref };
 }
 
 const NOTICE_HEADLINE = 'Your earlier question was answered: The second one';
+const SINCE_HEADLINE = 'Your later question was answered: Go ahead';
+const LARGE_HEADLINE = 'Your question was answered with eight links';
+const LARGE_NOTICE = buildSamNotice({
+  type: 'inbox.answer',
+  headline: LARGE_HEADLINE,
+  severity: 'info',
+  refs: Array.from({ length: 8 }, (_, index) => ({
+    kind: 'pull_request' as const,
+    id: `pr-${index}`,
+    label: `Pull request ${index}`,
+    status: null,
+    url: `https://example.com/${'segment/'.repeat(230)}${index}`,
+  })),
+});
 
 describe("an inbox item's Context holds the chat's own rows", () => {
   it('gives the app each message with what the chat renderer reads, and a model none of it', async () => {
@@ -203,6 +242,22 @@ describe("an inbox item's Context holds the chat's own rows", () => {
     // Tool output never rides along: a tool run is a count on the other side of the ask.
     expect(JSON.stringify(body.context)).not.toContain('total 4');
 
+    // What SAM delivered after the ask is told apart the same way on that side.
+    const since = body.context?.since.messages ?? [];
+    expect(since.map((message) => message.role)).toEqual(['user', 'user']);
+    const [later, large] = since;
+    expect(later?.toolMetadata).toMatchObject({
+      [SAM_NOTICE_METADATA_KEY]: expect.objectContaining({ headline: SINCE_HEADLINE }),
+    });
+    expect(later).not.toHaveProperty('toolMetadataOmitted');
+    // The large one really is stored whole, and really is over the bound a Context returns.
+    expect(JSON.stringify(LARGE_NOTICE).length).toBeGreaterThan(6_000);
+    expect(LARGE_NOTICE.refs).toHaveLength(8);
+    // Left out, and said to be: never returned as a message with nothing beside it, which the
+    // app would draw as the reader's own words.
+    expect(large).toMatchObject({ toolMetadata: null, toolMetadataOmitted: true });
+    expect(JSON.stringify(body.context)).not.toContain(LARGE_HEADLINE);
+
     // The same item through the operation a Connector or an agent calls.
     const forModel = await samInboxItemGet.run(
       operationContext(f.userId),
@@ -217,6 +272,27 @@ describe("an inbox item's Context holds the chat's own rows", () => {
     ]);
     expect(JSON.stringify(forModel.context)).not.toContain(NOTICE_HEADLINE);
     for (const message of modelMessages) expect(message).not.toHaveProperty('toolMetadata');
+    expect(modelMessages[0]?.content).toContain('chart.png');
+    // The same messages on the other side of the ask, with nothing beside them either.
+    const modelSince = forModel.context?.since.messages ?? [];
+    expect(modelSince.map((message) => message.id)).toEqual(since.map((message) => message.id));
+    for (const message of modelSince) {
+      expect(message).not.toHaveProperty('toolMetadata');
+      expect(message).not.toHaveProperty('toolMetadataOmitted');
+    }
+    expect(JSON.stringify(forModel.context)).not.toContain(SINCE_HEADLINE);
+
+    // An input cannot ask for it: the app's route is the only caller that can.
+    const asked = await samInboxItemGet.run(operationContext(f.userId), {
+      ...v.parse(samInboxItemGet.input, { projectId: f.projectId, ref, context: true }),
+      contextRowMetadata: true,
+      rowMetadata: true,
+    } as never);
+    const askedText = JSON.stringify(asked.context);
+    expect(asked.context?.before).toHaveLength(4);
+    expect(askedText).not.toContain('toolMetadata');
+    expect(askedText).not.toContain(NOTICE_HEADLINE);
+    expect(askedText).not.toContain(SINCE_HEADLINE);
     // The text still names the file (the agent's own copy of the message); the row's record of
     // what was sent does not come along.
     expect(JSON.stringify(forModel.context)).not.toContain('"attachments"');

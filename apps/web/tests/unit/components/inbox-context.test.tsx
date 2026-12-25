@@ -113,15 +113,125 @@ describe("an inbox item's Context, opened", () => {
     expect(document.querySelector('.glass-msg-agent')).not.toBeNull();
   });
 
-  it("draws the person's message as their bubble, with no role label", async () => {
-    const body = await openContext(
+  it("draws the person's message as their bubble", async () => {
+    await openContext(
       contextOf([message({ id: 'u1', role: 'user', content: 'Use the second chart.' })])
     );
 
     const bubble = document.querySelector<HTMLElement>('.glass-msg-user');
     expect(bubble?.textContent).toContain('Use the second chart.');
-    expect(body.queryByText(/^You:/)).not.toBeInTheDocument();
-    expect(body.queryByText(/^Agent:/)).not.toBeInTheDocument();
+  });
+
+  it('names who is speaking for a screen reader, where the row does not say so', async () => {
+    const notice = buildSamNotice({
+      type: 'inbox.answer',
+      headline: 'Your question was answered',
+      severity: 'info',
+      refs: [],
+    });
+    await openContext(
+      contextOf([
+        message({ id: 'u1', role: 'user', content: 'Use the second chart.' }),
+        message({ id: 'a1', content: 'Done.' }),
+        message({
+          id: 'n1',
+          role: 'user',
+          content: 'Delivered by SAM',
+          toolMetadata: { kind: 'durable_prompt_delivery', [SAM_NOTICE_METADATA_KEY]: notice },
+        }),
+        message({ id: 's1', role: 'user', origin: 'system', content: 'Injected by SAM' }),
+        message({
+          id: 't1',
+          role: 'user',
+          content: 'From a teammate',
+          toolMetadata: {
+            kind: 'durable_prompt_delivery',
+            source: 'user_followup',
+            onBehalfOfUserId: 'user-2',
+            senderName: 'Noor Haddad',
+          },
+        }),
+      ])
+    );
+
+    const spoken = turns().map((turn) => turn.querySelector('.sr-only')?.textContent ?? null);
+    expect(spoken.slice(0, 2)).toEqual(['Message to the agent:', 'Agent:']);
+    // A notice and a folded prompt name themselves; a teammate's message carries their name.
+    expect(turns()[2]?.textContent).not.toMatch(/Message to the agent:|Agent:/);
+    expect(turns()[3]?.textContent).not.toMatch(/Message to the agent:|Agent:/);
+    expect(turns()[4]?.textContent).not.toMatch(/Message to the agent:|Agent:/);
+    expect(within(turns()[4]!).getByTestId('user-message-attribution')).toHaveTextContent(
+      'Noor Haddad · shared access'
+    );
+  });
+
+  it('leaves a message’s own actions to the chat', async () => {
+    const body = await openContext(
+      contextOf([
+        message({ id: 'u1', role: 'user', content: 'Use the second chart.' }),
+        message({ id: 'a1', content: 'Done.' }),
+      ])
+    );
+
+    // Both messages are drawn; neither carries the chat's details, copy or read-aloud buttons.
+    expect(turns()).toHaveLength(2);
+    expect(body.queryByRole('button', { name: 'Message info' })).not.toBeInTheDocument();
+    expect(body.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+    expect(body.queryByRole('button', { name: /read aloud|listen|play/i })).not.toBeInTheDocument();
+    expect(body.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Hide context',
+    ]);
+  });
+
+  it('shows which inbox item a reply was about, as the chat does', async () => {
+    const body = await openContext(
+      contextOf([
+        message({
+          id: 'u1',
+          role: 'user',
+          content: 'Yes, include VAT.',
+          toolMetadata: {
+            kind: 'durable_prompt_delivery',
+            source: 'inbox_reply',
+            inboxRef: 'ask:01ASK',
+            inboxTitle: 'Should EU prices include VAT?',
+          },
+        }),
+      ])
+    );
+
+    expect(
+      body.getByRole('link', { name: 'Open the inbox item: Should EU prices include VAT?' })
+    ).toHaveTextContent('Re: Should EU prices include VAT?');
+    expect(document.querySelector('.glass-msg-user')?.textContent).toContain('Yes, include VAT.');
+  });
+
+  it('never draws a message as a bubble when what the chat stored beside it was left out', async () => {
+    const body = await openContext(
+      contextOf([
+        message({
+          id: 'n1',
+          role: 'user',
+          content: 'Human response to ask 01ASK: Yes',
+          toolMetadata: null,
+          toolMetadataOmitted: true,
+        }),
+        // Control: a message with nothing stored beside it is still the person's bubble.
+        message({ id: 'u1', role: 'user', content: 'Typed by me', toolMetadata: null }),
+      ])
+    );
+
+    expect(turns()[0]).toHaveAttribute('data-kind', 'not-shown');
+    expect(turns()[0]).toHaveTextContent('This message can’t be shown here. Read it in the chat');
+    expect(within(turns()[0]!).getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
+      'href',
+      '/projects/p1/chat/sess-1'
+    );
+    expect(body.queryByText(/Human response to ask/)).not.toBeInTheDocument();
+    const bubbles = [...document.querySelectorAll<HTMLElement>('.glass-msg-user')];
+    expect(bubbles.map((bubble) => bubble.textContent)).toEqual([
+      expect.stringContaining('Typed by me'),
+    ]);
   });
 
   it('shows the files sent with a message as cards, not the list of workspace paths', async () => {
@@ -211,7 +321,57 @@ describe("an inbox item's Context, opened", () => {
     expect(turns()[0]?.textContent).not.toContain('Second reply.');
   });
 
-  it('says when only the start of a message is shown, and links to the chat', async () => {
+  it('never shows part of the list of workspace paths when a long message was cut inside it', async () => {
+    const attachments = [
+      { uploadId: 'U-PIC', filename: 'chart.png', size: 40_000, contentType: 'image/png' },
+      { uploadId: 'U-TWO', filename: 'rates.csv', size: 900, contentType: 'text/csv' },
+    ];
+    const whole = `Compare these${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/U-PIC/chart.png\` (40000 bytes, image/png)\n- \`/workspaces/.private/U-TWO/rates.csv\` (900 bytes, text/csv)\n${ATTACHED_FILES_SECTION_END}`;
+    // Every place the server's cut can land inside the generated list.
+    const cuts = [
+      whole.indexOf('- `/workspaces') + 5,
+      whole.indexOf('chart.png` (') + 14,
+      whole.indexOf('- `/workspaces/.private/U-TWO'),
+      whole.indexOf('rates.csv') + 3,
+      whole.indexOf('These are absolute') + 9,
+    ];
+    const body = await openContext(
+      contextOf([
+        ...cuts.map((cut, index) =>
+          message({
+            id: `u${index}`,
+            role: 'user',
+            content: whole.slice(0, cut),
+            truncated: true,
+            toolMetadata: { attachments },
+          })
+        ),
+        // Control: a long message cut in the person's own words keeps its cut mark and note.
+        message({
+          id: 'own',
+          role: 'user',
+          content: 'My own long text',
+          truncated: true,
+          toolMetadata: { attachments },
+        }),
+      ])
+    );
+
+    expect(document.body.textContent).not.toContain('/workspaces');
+    expect(document.body.textContent).not.toContain('Attached Files');
+    const bubbles = [...document.querySelectorAll<HTMLElement>('.glass-msg-user')];
+    expect(bubbles.map((bubble) => bubble.textContent?.trim())).toEqual([
+      ...cuts.map(() => 'Compare these'),
+      'My own long text…',
+    ]);
+    expect(body.getAllByRole('list', { name: 'Files sent with this message' })).toHaveLength(6);
+    // The person's words are all there in the first five, so only the last says it was cut.
+    const notes = body.getAllByTestId('inbox-context-cut');
+    expect(notes).toHaveLength(1);
+    expect(turns()[5]).toContainElement(notes[0]!);
+  });
+
+  it('says when only part of a message is shown, and links to the chat', async () => {
     const body = await openContext(
       contextOf([
         message({ id: 'a1', content: 'A long reply that was cut', truncated: true }),
@@ -238,10 +398,48 @@ describe("an inbox item's Context, opened", () => {
       })
     );
 
-    expect(body.getByText('Since it asked')).toBeVisible();
     expect(body.getByText('migration').tagName).toBe('EM');
-    expect(body.getByTestId('inbox-context-tool-runs')).toHaveTextContent('41 tool runs and more');
+    expect(body.getByRole('heading', { level: 3, name: 'Since it asked' })).toBeVisible();
+    expect(body.getByTestId('inbox-context-tool-runs')).toHaveTextContent(
+      /^At least 41 tool runs$/
+    );
+    const more = body.getByTestId('inbox-context-more');
+    expect(more).toHaveTextContent('More happened since it asked. Read it in the chat');
+    expect(within(more).getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
+      'href',
+      '/projects/p1/chat/sess-1'
+    );
     expect(body.queryByText('Nothing yet.')).not.toBeInTheDocument();
+  });
+
+  it('counts tool runs exactly when everything since was read', async () => {
+    const body = await openContext(
+      contextOf([message({ id: 'a1', content: 'Asked.' })], { activityCount: 1 })
+    );
+
+    expect(body.getByTestId('inbox-context-tool-runs')).toHaveTextContent(/^1 tool run$/);
+    expect(body.queryByTestId('inbox-context-more')).not.toBeInTheDocument();
+  });
+
+  it('says more happened when the read stopped early with nothing to count', async () => {
+    const body = await openContext(
+      contextOf([message({ id: 'a1', content: 'Asked.' })], { truncated: true })
+    );
+
+    expect(body.getByTestId('inbox-context-more')).toBeVisible();
+    expect(body.queryByText('Nothing yet.')).not.toBeInTheDocument();
+    expect(body.queryByTestId('inbox-context-tool-runs')).not.toBeInTheDocument();
+  });
+
+  it('folds again from its end, and puts focus back on the button that opens it', async () => {
+    const body = await openContext(contextOf([message({ id: 'a1', content: 'Asked.' })]));
+
+    fireEvent.click(body.getByRole('button', { name: 'Hide context' }));
+
+    expect(screen.queryByTestId('inbox-context-messages')).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: /^Context/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveFocus();
   });
 
   it('says so when nothing happened since', async () => {

@@ -2,14 +2,47 @@ import type { ConversationItem } from '@simple-agent-manager/acp-client';
 import type { InboxContextMessage } from '@simple-agent-manager/shared';
 
 import type { ChatMessageResponse } from '../../lib/api';
+import { noticeOf } from '../project-message-view/sam-notice/notice-items';
 import { chatMessagesToConversationItems } from '../project-message-view/types';
+import { withoutCutOffAttachedFilesList } from '../sent-attachments/attached-files-text';
 
 /** One message of an item's Context, as the chat's renderer takes it. */
 export interface ContextTurn {
   key: string;
-  item: ConversationItem;
+  /**
+   * Null when the message cannot be drawn here: what the chat stored beside it was left out
+   * for size, and without that a message SAM delivered, or one a teammate sent, would be drawn
+   * as the reader's own.
+   */
+  item: ConversationItem | null;
   /** The server returned only the start of the message. */
   truncated: boolean;
+  /** Who is speaking, for a screen reader. Null where the row already says so itself. */
+  speaker: 'agent' | 'person' | null;
+}
+
+function speakerOf(item: ConversationItem): ContextTurn['speaker'] {
+  if (item.kind === 'agent_message') return 'agent';
+  if (item.kind !== 'user_message') return null;
+  // A notice and a folded SAM prompt name themselves; a teammate's message carries their name.
+  if (noticeOf(item) || item.origin === 'system' || item.attribution) return null;
+  return 'person';
+}
+
+/**
+ * A message returned in part. Its text ends where the server cut it, unless the cut landed
+ * inside the list of workspace paths the agent's copy ends in: that list is never shown, so
+ * the person's own words are all there and nothing is missing.
+ */
+function cutOff(item: ConversationItem): { item: ConversationItem; truncated: boolean } {
+  if (item.kind === 'user_message') {
+    const text = withoutCutOffAttachedFilesList(item.text, item.attachments?.files);
+    if (text !== item.text) return { item: { ...item, text }, truncated: false };
+  }
+  if (item.kind === 'user_message' || item.kind === 'agent_message') {
+    return { item: { ...item, text: `${item.text}…` }, truncated: true };
+  }
+  return { item, truncated: true };
 }
 
 /**
@@ -21,12 +54,15 @@ export function contextTurns(
   messages: readonly InboxContextMessage[],
   sessionId: string
 ): ContextTurn[] {
-  return messages.flatMap((message) => {
+  return messages.flatMap((message): ContextTurn[] => {
+    if (message.toolMetadataOmitted) {
+      return [{ key: message.id, item: null, truncated: message.truncated, speaker: null }];
+    }
     const row: ChatMessageResponse = {
       id: message.id,
       sessionId,
       role: message.role,
-      content: message.truncated ? `${message.content}…` : message.content,
+      content: message.content,
       toolMetadata: message.toolMetadata ?? null,
       createdAt: message.createdAt,
       origin: message.origin === 'system' ? 'system' : null,
@@ -34,10 +70,11 @@ export function contextTurns(
     // One message at a time. The converter joins neighbouring agent rows into one reply (they
     // are stored in chunks), and here two whole replies are neighbours whenever only tool runs
     // sat between them.
-    return chatMessagesToConversationItems([row]).map((item) => ({
-      key: message.id,
-      item,
-      truncated: message.truncated,
-    }));
+    return chatMessagesToConversationItems([row]).map((converted) => {
+      const { item, truncated } = message.truncated
+        ? cutOff(converted)
+        : { item: converted, truncated: false };
+      return { key: message.id, item, truncated, speaker: speakerOf(item) };
+    });
   });
 }

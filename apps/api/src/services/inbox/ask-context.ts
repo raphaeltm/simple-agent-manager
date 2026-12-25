@@ -30,6 +30,7 @@ function toMessages(page: TranscriptPage, keep: (createdAt: number) => boolean) 
               truncated: entry.truncated || !entry.complete,
               origin: entry.origin,
               ...(entry.toolMetadata === undefined ? {} : { toolMetadata: entry.toolMetadata }),
+              ...(entry.toolMetadataOmitted ? { toolMetadataOmitted: true } : {}),
             },
           ]
         : []
@@ -69,8 +70,8 @@ export async function readAskContext(
     maxPageChars: bounds.transcriptPageChars,
     includeLatest: false,
     includeToolTitles: false,
-    // What the chat renderer needs to draw a person's message. Only the inbox item read asks for
-    // it, and `getInboxItem` returns it to the app alone, never to an agent.
+    // What the chat renderer needs to draw a person's message. Only the app's read of an inbox
+    // item asks for it (`getInboxItem` with `contextRowMetadata`), never a model's.
     userMetadataMaxChars: input.rowMetadata ? bounds.transcriptMessageChars : 0,
   };
   const [beforePage, latestPage] = await Promise.all([

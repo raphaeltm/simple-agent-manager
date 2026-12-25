@@ -51,3 +51,30 @@ export function withoutAttachedFilesList(
     );
   return generated ? content.slice(0, cut) : content;
 }
+
+/** How every line of the generated list begins. */
+const LISTED_FILE_START = '- `/workspaces/.private/';
+
+/**
+ * The same cut for a message whose end was cut off (an inbox item's Context returns only the
+ * start of a long message), where the cut may have landed inside the generated list. The list
+ * goes only when what is left of it could only be the start of a generated one: the heading,
+ * whole file lines, then part of a file line or part of the closing sentence.
+ */
+export function withoutCutOffAttachedFilesList(
+  content: string,
+  attachments: readonly ListedAttachment[] | null | undefined
+): string {
+  if (!attachments?.length) return content;
+  const cut = content.lastIndexOf(ATTACHED_FILES_SECTION_START);
+  if (cut < 0) return content;
+  const lines = content.slice(cut + ATTACHED_FILES_SECTION_START.length).split('\n');
+  let whole = 0;
+  while (whole < lines.length - 1 && LISTED_FILE.test(lines[whole] ?? '')) whole += 1;
+  const rest = lines.slice(whole).join('\n');
+  const partOfAFileLine =
+    !rest.includes('\n') &&
+    (LISTED_FILE_START.startsWith(rest) || rest.startsWith(LISTED_FILE_START));
+  const partOfTheEnding = whole > 0 && ATTACHED_FILES_SECTION_END.startsWith(rest);
+  return partOfAFileLine || partOfTheEnding ? content.slice(0, cut) : content;
+}

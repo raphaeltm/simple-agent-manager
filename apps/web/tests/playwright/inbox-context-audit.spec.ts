@@ -4,11 +4,12 @@
  *
  * Mock and stress data: a reply with a list, an eight-column table, a code block with a
  * 160-character line and a 220-character unbroken link; a message SAM delivered; a prompt SAM
- * injected; a message sent with a file; a reply the server cut; 40 messages; an item with one
- * message and nothing since.
+ * injected; a message sent with a file; a reply the server cut; a message whose stored details
+ * were left out; a reply sent from the inbox; 40 messages; an item with one message and nothing
+ * since.
  */
-import { buildSamNotice, SAM_NOTICE_METADATA_KEY } from '@simple-agent-manager/shared';
 import { expect, type Page, test } from '@playwright/test';
+import { buildSamNotice, SAM_NOTICE_METADATA_KEY } from '@simple-agent-manager/shared';
 
 import { assertNoClippedOverflow, assertNoOverflow, screenshot } from './audit-helpers';
 import {
@@ -139,6 +140,17 @@ const RICH = {
       },
     },
     {
+      // What the chat stored beside this one was too large to return: never drawn as a bubble.
+      id: 'c4b',
+      role: 'user',
+      content: 'Human response to ask 01MAP2HKFQS7JTTZG5WHFWB95G: a very long answer',
+      createdAt: NOW - 22 * MIN,
+      truncated: false,
+      origin: null,
+      toolMetadata: null,
+      toolMetadataOmitted: true,
+    },
+    {
       id: 'c5',
       role: 'assistant',
       content: `${'The staging run finished and every invoice matched. '.repeat(30)}`,
@@ -149,6 +161,20 @@ const RICH = {
   ],
   since: {
     messages: [
+      {
+        id: 'c5b',
+        role: 'user',
+        content: 'Staging first, then tell me what the refunds look like.',
+        createdAt: NOW - 8 * MIN,
+        truncated: false,
+        origin: null,
+        toolMetadata: {
+          kind: 'durable_prompt_delivery',
+          source: 'inbox_reply',
+          inboxRef: 'ask:q-earlier',
+          inboxTitle: 'Which environment should the billing run use first?',
+        },
+      },
       {
         id: 'c6',
         role: 'assistant',
@@ -222,8 +248,14 @@ for (const viewport of [
       const body = await openContext(page, RICH);
 
       // The person's message is their bubble, with its file as a card and no path list.
-      await expect(body.locator('.glass-msg-user')).toHaveCount(1);
-      await expect(body.locator('.glass-msg-user')).toContainText('Ship the Stripe billing flow');
+      await expect(body.locator('.glass-msg-user')).toHaveCount(2);
+      await expect(body.locator('.glass-msg-user').first()).toContainText(
+        'Ship the Stripe billing flow'
+      );
+      // A reply sent from the inbox names the item it was about, as in the chat.
+      await expect(
+        body.getByRole('link', { name: /^Open the inbox item: Which environment/ })
+      ).toBeVisible();
       await expect(body.getByRole('button', { name: /^Open vat-rates\.csv/ })).toBeVisible();
       await expect(body.getByText(/workspaces\/\.private/)).toHaveCount(0);
       // What SAM wrote to the agent is not drawn as the reader's own words.
@@ -238,12 +270,30 @@ for (const viewport of [
       await expect(body.locator('pre').filter({ hasText: 'resolveVatRate' })).toBeVisible();
       await expect(body.getByText('| --- |')).toHaveCount(0);
       // The cut reply says so and points at the chat.
-      await expect(body.getByTestId('inbox-context-cut')).toHaveCount(1);
-      await expect(body.getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
+      const cut = body.getByTestId('inbox-context-cut');
+      await expect(cut).toHaveCount(1);
+      await expect(cut.getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
         'href',
         /\/projects\/p-billing\/chat\//
       );
-      await expect(body.getByTestId('inbox-context-tool-runs')).toHaveText('41 tool runs and more');
+      // A message that cannot be told apart safely is a plain line, not anyone's bubble.
+      await expect(body.getByText('This message can’t be shown here.')).toBeVisible();
+      await expect(body.getByText(/a very long answer/)).toHaveCount(0);
+      await expect(body.getByTestId('inbox-context-tool-runs')).toHaveText('At least 41 tool runs');
+      await expect(body.getByTestId('inbox-context-more')).toContainText(
+        'More happened since it asked.'
+      );
+      // Reading back only: a message's own actions stay in the chat.
+      await expect(body.getByRole('button', { name: 'Copy message' })).toHaveCount(0);
+      await expect(body.getByRole('button', { name: 'Message info' })).toHaveCount(0);
+      // On a phone the open panel takes the width under the agent's avatar too.
+      const panel = await body.boundingBox();
+      const title = await page
+        .getByTestId('inbox-ask')
+        .getByRole('heading', { level: 2 })
+        .boundingBox();
+      if (viewport.isMobile) expect(panel!.x).toBeLessThan(title!.x - 30);
+      else expect(Math.abs(panel!.x - title!.x)).toBeLessThan(4);
 
       await assertNoOverflow(page);
       await assertNoClippedOverflow(page);
@@ -299,6 +349,16 @@ for (const viewport of [
       await assertNoClippedOverflow(page);
       await expectTurnsInsidePanel(page);
       await screenshot(page, 'inbox-context-many');
+      // Forty messages down, the Context folds from its end and focus returns to its button.
+      const hide = body.getByRole('button', { name: 'Hide context' });
+      await hide.scrollIntoViewIfNeeded();
+      await screenshot(page, 'inbox-context-end');
+      await hide.click();
+      await expect(page.getByTestId('inbox-context-messages')).toHaveCount(0);
+      const toggle = page.getByRole('button', { name: /^Context/ });
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(toggle).toBeFocused();
+      await expect(toggle).toBeInViewport();
     });
 
     test('one message and nothing since', async ({ page }) => {

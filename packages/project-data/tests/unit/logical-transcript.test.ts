@@ -403,6 +403,9 @@ describe('logical transcript', () => {
       expect(byId.get('u1')?.toolMetadata).toEqual(files);
       // A user message with no metadata says so, rather than leaving the field out.
       expect(byId.get('u2')).toHaveProperty('toolMetadata', null);
+      // Nothing was left out of either: the flag is for metadata that exists and is too large.
+      expect(byId.get('u1')).not.toHaveProperty('toolMetadataOmitted');
+      expect(byId.get('u2')).not.toHaveProperty('toolMetadataOmitted');
       expect(byId.get('a1')).not.toHaveProperty('toolMetadata');
       expect(JSON.stringify(result.entries)).not.toContain('never');
     });
@@ -413,8 +416,37 @@ describe('logical transcript', () => {
       const small = await page({ userMetadataMaxChars: 100 });
       const large = await page({ userMetadataMaxChars: 1_000 });
 
-      expect(messages(small.entries)[0]).toHaveProperty('toolMetadata', null);
+      // Left out, and said so: without it nothing tells whose message this is.
+      expect(messages(small.entries)[0]).toMatchObject({
+        messageId: 'u1',
+        toolMetadata: null,
+        toolMetadataOmitted: true,
+      });
       expect(messages(large.entries)[0]?.toolMetadata).toEqual({ note: 'x'.repeat(500) });
+      expect(messages(large.entries)[0]).not.toHaveProperty('toolMetadataOmitted');
+    });
+
+    it('returns a message whose stored metadata is not an object, with none', async () => {
+      seed([
+        { id: 'u1', role: 'user', toolMetadata: ['not', 'an', 'object'] as never },
+        { id: 'a1', role: 'assistant' },
+        { id: 'u2', role: 'user', toolMetadata: 'a string' as never },
+        { id: 'a2', role: 'assistant' },
+        { id: 'u3', role: 'user' },
+      ]);
+      sql.exec(`UPDATE chat_messages SET tool_metadata = '{"cut": ' WHERE id = 'u3'`);
+
+      const result = await page({ userMetadataMaxChars: 10_000 });
+      const users = messages(result.entries).filter((message) => message.role === 'user');
+
+      // The row read already drops a row whose metadata is an array, alone (it logs
+      // `messages.list_row_skipped`); the page still comes back, and neither of the other two
+      // is marked as cut for size.
+      expect(users.map((message) => message.messageId).sort()).toEqual(['u2', 'u3']);
+      for (const message of users) {
+        expect(message).toHaveProperty('toolMetadata', null);
+        expect(message).not.toHaveProperty('toolMetadataOmitted');
+      }
     });
 
     it('never reports it on the latest messages a caller did not page to', async () => {

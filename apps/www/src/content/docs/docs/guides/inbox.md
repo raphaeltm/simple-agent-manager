@@ -170,8 +170,10 @@ time), the ask, the agent's reason, links to the ideas, files or pull requests i
 mentioned, and **Context** (the messages before the ask and what the agent has done since). Open
 Context and those messages look as they do in the chat: the agent's replies formatted, your own
 messages as your bubbles with the files you sent as cards, and what SAM wrote to the agent as a
-notice or folded under **Show system context**. A long message shows its start with a link to
-read the rest in the chat. The
+notice or folded under **Show system context** (`InboxContextMessages`,
+`apps/web/src/components/inbox/InboxContextMessages.tsx`). A message too long to show whole is
+cut, with a link to read it in the chat; copying a message or having it read aloud is done in
+the chat. **Hide context** at the end folds it again. The
 answer controls sit inside that message. Your replies, the agent's responses and a note for each
 edit the agent made to the item follow in time order, and once the agent responds or edits the
 item the controls move to that latest entry, so there is only one set. **Show more of the

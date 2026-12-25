@@ -305,6 +305,11 @@ export interface InboxContextMessage {
    * item it replies to). Null when the row has none. Never set for another role.
    */
   toolMetadata?: Record<string, unknown> | null;
+  /**
+   * True when the row has metadata that was too large to return. Nothing then says who sent the
+   * message, so it must not be drawn as the reader's own.
+   */
+  toolMetadataOmitted?: boolean;
 }
 
 /** Transcript around the ask. Present only for a reader with access to the source chat. */

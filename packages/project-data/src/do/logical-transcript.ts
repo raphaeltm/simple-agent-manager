@@ -61,8 +61,9 @@ export interface LogicalTranscriptRequest {
   includeToolTitles: boolean;
   /**
    * Return each user message's row metadata when it serializes to at most this many characters.
-   * Absent or 0 returns none. Only a read for a person who can open the chat asks for it (the
-   * inbox item's Context); the Connector and agent reads never do.
+   * A larger one is left out and the message is marked `toolMetadataOmitted`. Absent or 0
+   * returns none. Only the app's read of an inbox item's Context asks for it
+   * (`readAskContext` with `rowMetadata`); the Connector and agent reads never do.
    */
   userMetadataMaxChars?: number;
 }
@@ -126,7 +127,7 @@ function includedMessage(
   const message = assembleMessage(run, prefix(request), complete);
   const maxChars = request.userMetadataMaxChars ?? 0;
   return run.role === 'user' && maxChars > 0
-    ? { ...message, toolMetadata: userMessageMetadata(run, maxChars) }
+    ? { ...message, ...userMessageMetadata(run, maxChars) }
     : message;
 }
 

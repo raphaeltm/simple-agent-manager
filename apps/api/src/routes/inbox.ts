@@ -212,16 +212,19 @@ projectInboxRoutes.get('/items/:ref', ...session, async (c) => {
   const ctx = webOperationContext(c, getUserId(c));
   return c.json(
     await run(() =>
-      getInboxItem(ctx, {
-        projectId: requireRouteParam(c, 'projectId'),
-        ref: requireRouteParam(c, 'ref'),
-        context: c.req.query('context') === 'true',
+      getInboxItem(
+        ctx,
+        {
+          projectId: requireRouteParam(c, 'projectId'),
+          ref: requireRouteParam(c, 'ref'),
+          context: c.req.query('context') === 'true',
+          replyCursor: c.req.query('replyCursor') || undefined,
+          responseCursor: limitParam(c.req.query('responseCursor')),
+          updateCursor: c.req.query('updateCursor') || undefined,
+        },
         // The app draws Context with the chat's renderer, which reads a message's row metadata.
-        contextRowMetadata: true,
-        replyCursor: c.req.query('replyCursor') || undefined,
-        responseCursor: limitParam(c.req.query('responseCursor')),
-        updateCursor: c.req.query('updateCursor') || undefined,
-      })
+        { contextRowMetadata: true }
+      )
     )
   );
 });

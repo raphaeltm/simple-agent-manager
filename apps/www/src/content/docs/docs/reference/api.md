@@ -649,12 +649,18 @@ cursor) also returns `files`: the item's Library files from the ask and the resp
 first, one row per file, each with `link`, `addedAt` and `source`, at most `inbox.itemFilesMax`.
 `?context=true` adds the chat messages around the ask (`getInboxItem`,
 `packages/operations/src/inbox-item-core.ts`): `context.before` and `context.since.messages`, each
-`{ id, role, content, createdAt, truncated, origin, toolMetadata }`. `origin` is `system` for a
-prompt SAM injected. `toolMetadata` is what the chat stored beside one of your own messages (the
-files sent with it, a SAM notice), so the app can draw the message as the chat does
-(`readAskContext`, `apps/api/src/services/inbox/ask-context.ts`); it is `null` when there is none
-or it is larger than the per-message text limit, and agent replies never carry it. Only this route
-returns it: the agent and Connector read of an item (`samInboxItemGet`) leaves it out.
+`{ id, role, content, createdAt, truncated, origin, toolMetadata, toolMetadataOmitted }`. `origin`
+is `system` for a prompt SAM injected. `toolMetadata` is what the chat stored beside a user-role
+message (yours, a teammate's or one SAM delivered): the files sent with it, who sent it, a SAM
+notice. The app uses it to draw the message as the chat does (`readAskContext`,
+`apps/api/src/services/inbox/ask-context.ts`); agent replies never carry it. It is `null` when
+there is none. When it is larger than the per-message text limit
+(`connector.transcriptMessageChars`) it is `null` and `toolMetadataOmitted` is `true`
+(`userMessageMetadata`, `packages/project-data/src/do/logical-transcript-model.ts`): the app then
+shows a line linking to the chat instead of the message, because without it a message SAM
+delivered could not be told from your own. Only this route returns either field:
+`sam_inbox_item_get` (`samInboxItemGet`, used by the Connector) leaves them out
+(`getInboxItem`), and an agent's `inbox_read` `get` returns no Context.
 
 A human task (`ask:<id>` of kind `task`) adds its own routes beside these
 (`apps/api/src/routes/inbox-tasks.ts`, operations in `packages/operations/src/inbox-task-core.ts`).
