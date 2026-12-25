@@ -17,9 +17,9 @@ import { type InfomaniakSettingName } from './admin-settings-infomaniak-definiti
 import { type InstructionBudgetSettingName } from './admin-settings-instructions-definitions';
 import type { LibrarySettingName } from './admin-settings-library-definitions';
 import type { NodeTunnelSettingName } from './admin-settings-node-tunnel-definitions';
-import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
 import type { OrchestratorSettingName } from './admin-settings-orchestrator-definitions';
 import { type OutboundSettingName } from './admin-settings-outbound-definitions';
+import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
