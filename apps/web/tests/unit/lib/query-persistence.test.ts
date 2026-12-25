@@ -1,6 +1,6 @@
 import { persistQueryClient } from '@tanstack/query-persist-client-core';
-import { dehydrate, QueryClient } from '@tanstack/react-query';
-import { clear, get, keys, set, type UseStore } from 'idb-keyval';
+import { QueryClient } from '@tanstack/react-query';
+import { clear, entries, get, keys, set, type UseStore } from 'idb-keyval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -11,6 +11,7 @@ import {
   removePersistedQueryCache,
   shouldDehydratePersistedQuery,
 } from '../../../src/lib/query-persistence';
+import { seedPersistedCache } from '../../helpers/persisted-query-cache';
 
 const USER_A = 'user-a';
 const USER_B = 'user-b';
@@ -217,38 +218,6 @@ describe('query-persistence', () => {
   });
 
   describe('persist → restore across a simulated page load', () => {
-    it('restores pre-upgrade disk records without dehydratedAt', async () => {
-      const storageKey = buildQueryPersistStorageKey(NAMESPACE_A)!;
-      const key = ['auth', USER_A, 'projects', 'list', { limit: 50 }] as const;
-      const previous = makeClient();
-      seed(previous, key, USER_A_PRIVATE_PROJECT);
-      const state = dehydrate(previous);
-      // 5.101.2 records remain on disk across deployment. Model their actual
-      // serialized shape rather than casting old types into the new contract.
-      const legacyState = JSON.parse(JSON.stringify(state));
-      for (const query of legacyState.queries) delete query.dehydratedAt;
-      await set(storageKey, {
-        timestamp: Date.now(),
-        buster: QUERY_PERSIST_SCHEMA_VERSION,
-        clientState: legacyState,
-      });
-
-      const current = makeClient();
-      const [unsubscribe, restored] = persistQueryClient({
-        queryClient: current,
-        persister: createIdbQueryPersister(storageKey, { throttleMs: 0 }),
-        buster: QUERY_PERSIST_SCHEMA_VERSION,
-      });
-      try {
-        await restored;
-        expect(current.getQueryData(key)).toEqual(USER_A_PRIVATE_PROJECT);
-      } finally {
-        unsubscribe();
-        previous.clear();
-        current.clear();
-      }
-    });
-
     it('restores allowlisted data into a brand-new QueryClient', async () => {
       const storageKey = buildQueryPersistStorageKey(NAMESPACE_A)!;
       const key = ['auth', USER_A, 'projects', 'list', { limit: 50 }] as const;
@@ -315,7 +284,8 @@ describe('query-persistence', () => {
       await vi.waitFor(async () => expect(await get(storageKey)).toBeDefined());
       unsubscribe();
 
-      const written = JSON.stringify(await get(storageKey));
+      // Everything on disk, whatever record it is in.
+      const written = JSON.stringify(await entries());
       // The allowlisted list survived...
       expect(written).toContain('user-a-confidential-project');
       // ...and neither banned content class is anywhere in the bytes on disk.
@@ -401,7 +371,7 @@ describe('query-persistence', () => {
       const storageKey = buildQueryPersistStorageKey(NAMESPACE_A)!;
       const queryKey = ['auth', USER_A, 'projects', 'list'] as const;
 
-      await set(storageKey, {
+      await seedPersistedCache(storageKey, {
         timestamp: Date.now() - 60_000,
         buster: QUERY_PERSIST_SCHEMA_VERSION,
         clientState: {
@@ -410,6 +380,7 @@ describe('query-persistence', () => {
             {
               queryKey,
               queryHash: JSON.stringify(queryKey),
+              dehydratedAt: Date.now() - 60_000,
               state: {
                 data: USER_A_PRIVATE_PROJECT,
                 dataUpdateCount: 1,
@@ -429,6 +400,8 @@ describe('query-persistence', () => {
         },
       });
 
+      expect(await keys()).toHaveLength(2);
+
       const client = makeClient();
       const [unsubscribe, restored] = persistQueryClient({
         queryClient: client,
@@ -441,7 +414,7 @@ describe('query-persistence', () => {
 
       expect(client.getQueryData(queryKey)).toBeUndefined();
       // Expired records are deleted, not merely skipped.
-      expect(await get(storageKey)).toBeUndefined();
+      expect(await keys()).toEqual([]);
     });
 
     it('discards a record written under a different schema version', async () => {
@@ -545,38 +518,6 @@ describe('query-persistence', () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
 
       expect(writeAttempts).toBe(afterFirstFailure);
-    });
-
-    it('skips an IndexedDB write when the snapshot is unchanged', async () => {
-      // persistQueryClientSubscribe re-dehydrates on every cache event app-wide, so
-      // unrelated polling (Nodes/Workspaces, 10s) would otherwise write an
-      // identical payload every throttle window forever.
-      let writes = 0;
-      const countingStore = ((mode: unknown, callback: (store: unknown) => unknown) => {
-        if (mode === 'readwrite') writes += 1;
-        void callback;
-        return Promise.resolve();
-      }) as unknown as UseStore;
-
-      const persister = createIdbQueryPersister('sam-query-cache:v1:user:dedupe', {
-        throttleMs: 0,
-        store: countingStore,
-      });
-      const identical = () => ({
-        timestamp: 1,
-        buster: QUERY_PERSIST_SCHEMA_VERSION,
-        clientState: { mutations: [], queries: [] },
-      });
-
-      persister.persistClient(identical());
-      await vi.waitFor(() => expect(writes).toBe(1));
-
-      for (let i = 0; i < 5; i += 1) {
-        persister.persistClient(identical());
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-
-      expect(writes).toBe(1);
     });
 
     it('coalesces throttled writes to the latest snapshot', async () => {

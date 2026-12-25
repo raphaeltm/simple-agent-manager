@@ -107,7 +107,7 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
  * (`vite.config.ts` has no `define` block and CI injects no SHA), so a derived
  * buster would have to be invented rather than read.
  */
-export const QUERY_PERSIST_SCHEMA_VERSION = 'v1';
+export const QUERY_PERSIST_SCHEMA_VERSION = 'v2';
 
 function readPositiveIntEnv(raw: string | undefined, fallback: number): number {
   const parsed = raw ? Number(raw) : Number.NaN;
@@ -119,6 +119,15 @@ export const QUERY_PERSIST_MAX_AGE_MS = readPositiveIntEnv(
   import.meta.env?.VITE_QUERY_PERSIST_MAX_AGE_MS,
   DEFAULT_QUERY_PERSIST_MAX_AGE_MS
 );
+
+/**
+ * How far the saved-at time on disk may lag while nothing persisted changes.
+ *
+ * The max age counts from the last save, so an app left open on unchanged data
+ * still has to move that time forward, but not on every cache event. A small
+ * fraction of the max age keeps the error negligible (five minutes in 24 hours).
+ */
+export const QUERY_PERSIST_AGE_REFRESH_MS = QUERY_PERSIST_MAX_AGE_MS / 288;
 
 /** Minimum gap between IndexedDB writes. */
 export const QUERY_PERSIST_THROTTLE_MS = readPositiveIntEnv(
@@ -183,7 +192,8 @@ export const RESTORED_QUERY_GC_TIME_MS = Math.max(
 );
 
 /**
- * IndexedDB key for a user namespace. Returns `null` for an absent namespace, so
+ * IndexedDB key of a user namespace's header record; the records of its queries
+ * share this key as their prefix (`query-persistence.ts`). Returns `null` for an absent namespace, so
  * an unauthenticated session persists nothing at all.
  *
  * @param namespace the value from `buildLibraryCacheNamespace(userId)`
@@ -223,7 +233,38 @@ export function shouldDehydratePersistedQuery(query: Query, scope: string): bool
   return Date.now() - query.state.dataUpdatedAt <= persistedDataMaxAgeMs(persistedOperation);
 }
 
-type DehydratedQuery = DehydratedState['queries'][number];
+export type DehydratedQuery = DehydratedState['queries'][number];
+
+function persistedOperationOf(query: DehydratedQuery): string {
+  const [, , domain, operation] = query.queryKey;
+  return `${String(domain)}/${String(operation)}`;
+}
+
+/**
+ * Which queries found on disk may be restored.
+ *
+ * Every open tab adds its own queries to the user's records, so what is on disk
+ * can exceed what any one tab would keep. This applies the two limits a tab
+ * applies to itself: data already past its age limit at the last save is left
+ * out, and only the most recently updated chat transcripts are kept.
+ */
+export function restorableQueries(
+  queries: DehydratedQuery[],
+  savedAt: number,
+  maxTranscripts: number = CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS
+): DehydratedQuery[] {
+  let transcripts = 0;
+  return queries
+    .filter(
+      (query) =>
+        savedAt - query.state.dataUpdatedAt <= persistedDataMaxAgeMs(persistedOperationOf(query))
+    )
+    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
+    .filter(
+      (query) =>
+        persistedOperationOf(query) !== CHAT_TRANSCRIPT_OPERATION || ++transcripts <= maxTranscripts
+    );
+}
 
 /**
  * What a dehydrated query writes to disk. A chat transcript longer than
@@ -235,8 +276,7 @@ export function persistedQueryForDisk(
   query: DehydratedQuery,
   maxRows: number = CHAT_TRANSCRIPT_PERSIST_MAX_ROWS
 ): DehydratedQuery {
-  const [, , domain, operation] = query.queryKey;
-  if (`${String(domain)}/${String(operation)}` !== CHAT_TRANSCRIPT_OPERATION) return query;
+  if (persistedOperationOf(query) !== CHAT_TRANSCRIPT_OPERATION) return query;
   const data = query.state.data as { messages?: unknown; hasMore?: unknown } | undefined;
   if (!data || !Array.isArray(data.messages) || data.messages.length <= maxRows) return query;
   return {
