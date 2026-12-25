@@ -437,19 +437,25 @@ test('clones from the internal repo with the token only in an environment header
   }
 });
 
+/** An empty upstream repository, and git by its real path so a logging wrapper can go on PATH. */
+function createUpstream(root) {
+  const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const git = (...args) =>
+    execFileSync(realGit, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const upstream = join(root, 'upstream');
+  git('init', '-b', 'main', upstream);
+  git('-C', upstream, 'config', 'user.email', 'test@example.com');
+  git('-C', upstream, 'config', 'user.name', 'Test');
+  return { git, realGit, upstream };
+}
+
 // The internal repo is optional: if its clone fails, the same pinned commit comes from
 // GitHub, and the GitHub clone never carries the internal repo's header.
 test('falls back to the GitHub clone, without the header, when the internal clone fails', async () => {
   const root = fs.mkdtempSync(join(tmpdir(), 'sam-source-fallback-'));
   const path = process.env.PATH;
   try {
-    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    const git = (...args) =>
-      execFileSync(realGit, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const upstream = join(root, 'upstream');
-    git('init', '-b', 'main', upstream);
-    git('-C', upstream, 'config', 'user.email', 'test@example.com');
-    git('-C', upstream, 'config', 'user.name', 'Test');
+    const { git, realGit, upstream } = createUpstream(root);
     fs.writeFileSync(join(upstream, 'source'), 'approved');
     git('-C', upstream, 'add', '.');
     git('-C', upstream, 'commit', '-m', 'approved');
@@ -511,13 +517,7 @@ async function withBranchyUpstream(run) {
   const root = fs.mkdtempSync(join(tmpdir(), 'sam-source-branches-'));
   const path = process.env.PATH;
   try {
-    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-    const git = (...args) =>
-      execFileSync(realGit, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const upstream = join(root, 'upstream');
-    git('init', '-b', 'main', upstream);
-    git('-C', upstream, 'config', 'user.email', 'test@example.com');
-    git('-C', upstream, 'config', 'user.name', 'Test');
+    const { git, realGit, upstream } = createUpstream(root);
     // GitHub answers a fetch for any commit it stores, on a branch or not.
     git('-C', upstream, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
     const commit = (name) => {
