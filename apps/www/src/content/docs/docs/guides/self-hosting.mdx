@@ -755,6 +755,11 @@ exactly `false`. Optional `CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS` (default
 `180000`) bounds each fingerprint request and all of an image's lookups together, and `CONTAINER_REGISTRY_CREDENTIAL_MINUTES`
 (default `30`) sets the lifetime of each short-lived registry credential.
 
+An installation service reuses images by the same key
+(`scripts/deploy/installer-engine-images.ts`), with a stricter check: it accepts a tag only when
+the registry serves the digest recorded in a receipt that this installation signed when it pushed
+the image. The settings above belong to the Actions deploy; a service uses the defaults.
+
 ## First Login & Admin Access
 
 On ordinary deployments without an installer owner binding, the first genuine human to sign in becomes the **superadmin**: the account that can approve other users, manage platform credentials, and reach the admin dashboard. The promotion happens once, when that person's first session is created (`establishFirstSuperadmin`, `apps/api/src/services/first-superadmin.ts`), and only while they are the **only** real account on the instance.

@@ -86,21 +86,19 @@ test('pinned Wrangler passes host networking to its actual Docker build command'
     const dockerBuild = new Function(
       'node_child_process',
       bundle.slice(spawnStart, spawnEnd) + ';return dockerBuild;'
-    )(
-      {
-        spawn: (executable, args) => {
-          invocation = { executable, args };
-          const child = new EventEmitter();
-          child.stdin = {
-            write: () => {},
-            end: () => {
-              queueMicrotask(() => child.emit('exit', 0));
-            },
-          };
-          return child;
-        },
-      }
-    );
+    )({
+      spawn: (executable, args) => {
+        invocation = { executable, args };
+        const child = new EventEmitter();
+        child.stdin = {
+          write: () => {},
+          end: () => {
+            queueMicrotask(() => child.emit('exit', 0));
+          },
+        };
+        return child;
+      },
+    });
     const build = await dockerBuild('/usr/bin/docker', { ...after, verifyDockerIsRunning: false });
     await build.ready;
     assert.equal(invocation.executable, '/usr/bin/docker');
@@ -150,17 +148,46 @@ test('every checksum-pinned builder download names an immutable version', () => 
   assert.ok(!/^\s*curl /m.test(source.replace(/fetch_pinned\(\) \{[\s\S]*?\n\}\n/, '')));
   const calls = [
     ...source.matchAll(
-      /^fetch_pinned (\S+) ([a-f0-9]{64})((?: \\\n)?(?: +https:\/\/\S+(?: \\\n)?)+)/gm
+      /^(?:if SAM_FETCH_ATTEMPTS=2 )?fetch_pinned (\S+) ([a-f0-9]{64})((?: \\\n)?(?: +https:\/\/\S+(?: \\\n)?)+)/gm
     ),
   ];
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   assert.deepEqual(calls[0][3].match(/https:\/\/\S+/g), [
     'https://dl.google.com/go/go1.26.12.linux-amd64.tar.gz',
     'https://go.dev/dl/go1.26.12.linux-amd64.tar.gz',
   ]);
   const urls = calls.flatMap((call) => call[3].match(/https:\/\/\S+/g));
-  assert.equal(urls.length, 5);
+  assert.equal(urls.length, 7);
   for (const url of urls) assert.match(url, /[/-]v?\d+\.\d+\.\d+[/-]|go\d+\.\d+\.\d+\./, url);
+});
+
+test('the builder resolves PyPI inputs with the uv release the VM-agent image installs', () => {
+  // The key is only as good as its resolver: another uv could resolve another tree.
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const image = read('../../apps/api/Dockerfile.vm-agent-container');
+  const [, version] = image.match(/https:\/\/astral\.sh\/uv\/(\d+\.\d+\.\d+)\/install\.sh/);
+  const bootstrap = read('./installer-builder-bootstrap.sh');
+  assert.deepEqual(
+    [...bootstrap.matchAll(/uv\/releases\/download\/(\d+\.\d+\.\d+)\//g)].map((match) => match[1]),
+    [version, version]
+  );
+});
+
+test('a missing uv costs image reuse, never the installation', () => {
+  const source = readFileSync(new URL('./installer-builder-bootstrap.sh', import.meta.url), 'utf8');
+  const step = source.match(/^if SAM_FETCH_ATTEMPTS=2 fetch_pinned \/sam\/uv[\s\S]*?^fi$/m)[0];
+  const run = (fetched) =>
+    spawnSync(
+      'bash',
+      [
+        '-c',
+        `set -euo pipefail\nfetch_pinned() { echo "attempts=$SAM_FETCH_ATTEMPTS"; return ${fetched}; }\n` +
+          `tar() { echo "tar $*"; }\nrm() { :; }\n${step}\necho continued`,
+      ],
+      { encoding: 'utf8' }
+    );
+  assert.equal(run(1).stdout, 'attempts=2\ncontinued\n');
+  assert.match(run(0).stdout, /^attempts=2\ntar .* uv-x86_64-unknown-linux-gnu\/uv\ncontinued\n$/);
 });
 
 test('pinned downloads fail over between sources and reject wrong bytes', () => {

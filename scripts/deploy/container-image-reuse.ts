@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 
 import * as TOML from '@iarna/toml';
 
-import { fingerprintInputs } from './container-image-fingerprints';
+import { fingerprintInputs,type FingerprintIo } from './container-image-fingerprints';
 import {
   analyzeDockerfile,
   composeImageKey,
@@ -42,7 +42,7 @@ import {
 } from './container-image-registry';
 
 export { BUILD_FLAGS, type ContainerTarget, ImageBuildError, type RegistryIo };
-import { createRolloutApi, type Rollout } from './container-rollout';
+import { createRolloutApi, type Rollout, type RolloutApi } from './container-rollout';
 import { ACCOUNT_IMAGE_REFERENCE } from './installer-engine-prebuilt';
 import { containerImageOverrides } from './sync-wrangler-config';
 import { containerApplicationNames } from './wait-container-rollout';
@@ -155,6 +155,62 @@ export async function resolveContainerImage(
   }
 }
 
+/** Everything `resolveContainerImage` needs, from the deploy's own I/O. */
+export function resolveDeps(input: {
+  accountId: string;
+  contextDir: string;
+  registry: RegistryIo;
+  io: FingerprintIo;
+  uv: string;
+  timeoutMs: number;
+  /** A rollout API with a fresh deadline: an earlier image's build can take minutes. */
+  rolloutApi(): RolloutApi;
+}): ResolveDeps {
+  const { contextDir, timeoutMs } = input;
+  return {
+    accountId: input.accountId,
+    contextDir,
+    registry: input.registry,
+    latestRolloutFailed: async (applicationName) => {
+      const rollouts = input.rolloutApi();
+      const application = (await rollouts.applications([applicationName])).find(
+        (a) => a.name === applicationName
+      );
+      if (!application) return false; // First install: nothing to roll out again.
+      return latestRolloutFailedIn(await rollouts.rollouts(application.id));
+    },
+    readFile: (path) => readFileSync(path, 'utf8'),
+    now: Date.now,
+    fingerprint: (dockerfile) => {
+      const analysis = analyzeDockerfile(dockerfile);
+      if (!analysis.ok) return Promise.reject(new Error(analysis.reason));
+      return Promise.race([
+        fingerprintInputs({ contextDir, inputs: analysis.inputs, io: input.io, uv: input.uv }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs).unref()
+        ),
+      ]);
+    },
+  };
+}
+
+/** The top-level containers as build targets, in the repositories Wrangler deploys them from. */
+export function containerTargets(
+  wranglerToml: string,
+  worker: string,
+  environment: string
+): ContainerTarget[] {
+  const topLevel = TOML.parse(wranglerToml) as {
+    containers?: { class_name: string; image: string }[];
+  };
+  const names = containerApplicationNames(wranglerToml, worker, environment);
+  return (topLevel.containers ?? []).map((container, index) => ({
+    className: container.class_name,
+    dockerfile: container.image.replace(/^\.\//, ''),
+    repository: names[index],
+  }));
+}
+
 /**
  * Point the generated `[env.<environment>]` containers at the chosen images.
  * The env section must exist: the sync step generates it before this runs.
@@ -216,19 +272,12 @@ async function main() {
       'CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, API_WORKER_NAME and DEPLOY_ENV are required'
     );
   const toml = readFileSync(tomlPath, 'utf8');
-  const topLevel = TOML.parse(toml) as { containers?: { class_name: string; image: string }[] };
-  const names = containerApplicationNames(toml, worker, environment);
-  const targets: ContainerTarget[] = (topLevel.containers ?? []).map((container, index) => ({
-    className: container.class_name,
-    dockerfile: container.image.replace(/^\.\//, ''),
-    repository: names[index],
-  }));
+  const targets = containerTargets(toml, worker, environment);
   const timeoutMs = positiveInteger(
     env,
     'CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS',
     DEFAULT_FINGERPRINT_TIMEOUT_MS
   );
-  const io = fetchIo(timeoutMs);
   const registry = dockerRegistry({
     root,
     contextDir,
@@ -239,32 +288,15 @@ async function main() {
       MAX_REGISTRY_CREDENTIAL_MINUTES
     ),
   });
-  const deps: ResolveDeps = {
+  const deps = resolveDeps({
     accountId,
     contextDir,
     registry,
-    latestRolloutFailed: async (applicationName) => {
-      // A fresh deadline per read: an earlier image's build can take minutes.
-      const rollouts = createRolloutApi(accountId, token, AbortSignal.timeout(timeoutMs));
-      const application = (await rollouts.applications([applicationName])).find(
-        (a) => a.name === applicationName
-      );
-      if (!application) return false; // First install: nothing to roll out again.
-      return latestRolloutFailedIn(await rollouts.rollouts(application.id));
-    },
-    readFile: (path) => readFileSync(path, 'utf8'),
-    now: Date.now,
-    fingerprint: (dockerfile) => {
-      const analysis = analyzeDockerfile(dockerfile);
-      if (!analysis.ok) return Promise.reject(new Error(analysis.reason));
-      return Promise.race([
-        fingerprintInputs({ contextDir, inputs: analysis.inputs, io, uv: env.UV_BIN || 'uv' }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs).unref()
-        ),
-      ]);
-    },
-  };
+    io: fetchIo(timeoutMs),
+    uv: env.UV_BIN || 'uv',
+    timeoutMs,
+    rolloutApi: () => createRolloutApi(accountId, token, AbortSignal.timeout(timeoutMs)),
+  });
   const decisions: Decision[] = [];
   try {
     // Sequential: two concurrent multi-GB builds and pushes compete for one runner.

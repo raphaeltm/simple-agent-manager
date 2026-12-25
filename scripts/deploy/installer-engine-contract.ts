@@ -137,6 +137,8 @@ export interface EngineRunOptions {
    * reports no output tail (failureTail() can only scrub environment values).
    */
   privateOutput?: boolean;
+  /** Written to the command's stdin. */
+  input?: string;
 }
 export interface EngineRunner {
   run(command: EngineCommand, options: EngineRunOptions): Promise<string>;
@@ -385,8 +387,11 @@ export const processRunner: EngineRunner = {
         env: options.env,
         shell: false,
         detached: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       });
+      // A command that exits without reading its input is judged by its exit code.
+      child.stdin?.on('error', () => undefined);
+      child.stdin?.end(options.input);
       const stop = (reason: string) => {
         if (stopped) return;
         stopped = reason;
@@ -403,13 +408,13 @@ export const processRunner: EngineRunner = {
         if (size > maxCaptureBytes) stop('Stopped: command output exceeded the capture limit.');
         else if (!stopped) output += chunk.toString();
       };
-      child.stdout.on('data', (chunk: Buffer) => {
+      child.stdout?.on('data', (chunk: Buffer) => {
         remember(chunk);
         collect(chunk);
       });
       // Never return stderr; tools may print credentials. Its scrubbed tail only
       // describes a failure.
-      child.stderr.on('data', (chunk: Buffer) => {
+      child.stderr?.on('data', (chunk: Buffer) => {
         remember(chunk);
         if (options.includeStderr) collect(chunk);
       });

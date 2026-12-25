@@ -163,7 +163,7 @@ export function r2CacheStore({
   };
 }
 
-async function restore(store, authKey, key, root, files, work) {
+export async function restore(store, authKey, key, root, files, work) {
   const dir = mkdtempSync(join(work, 'restore-'));
   try {
     const manifestFile = join(dir, 'manifest.json');
@@ -225,7 +225,7 @@ async function restore(store, authKey, key, root, files, work) {
   }
 }
 
-async function save(store, authKey, key, root, files, work) {
+export async function save(store, authKey, key, root, files, work) {
   const entries = [];
   for (const path of files) {
     const file = join(root, path);
@@ -237,6 +237,9 @@ async function save(store, authKey, key, root, files, work) {
       mode: statSync(file).mode & 0o111 ? 0o755 : 0o644,
     });
   }
+  // Leave the files as a later restore will, modes included: a container image copies some of
+  // them, and its key covers their mode (the builder's umask 077 compiles 0700 binaries).
+  for (const [index, entry] of entries.entries()) chmodSync(join(root, files[index]), entry.mode);
   for (const [index, entry] of entries.entries())
     await store.put(`objects/${entry.sha256}`, join(root, files[index]));
   // Manifest last: a partially written entry is a miss, never a hit.

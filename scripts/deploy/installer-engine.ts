@@ -31,6 +31,7 @@ import {
 } from './installer-engine-contract.js';
 import { deployEngineApi } from './installer-engine-deploy.js';
 import { fakeAiUpstreamStep } from './installer-engine-fake-ai.js';
+import { reuseContainerImages } from './installer-engine-images.js';
 import { applyInfrastructure, ensureInstallationKeys } from './installer-engine-keys.js';
 import { vmAgentPrebuiltKey } from './installer-engine-prebuilt.js';
 import { prebuiltSteps } from './installer-engine-prebuilt-steps.js';
@@ -365,7 +366,7 @@ export async function runInstallerEngine(
   // from here on and persists across installations of this account and domain.
   // Not on a takeover: the cache lives in the state bucket, and a takeover that is refused must
   // leave that bucket exactly as it found it. The first update after it fills the cache.
-  const cached = await openEngineBuildCache({
+  const { cached, receipts } = await openEngineBuildCache({
     options,
     enabled: c.profile !== 'legacy-ci' && !c.adoption?.takeover,
     accountId: c.accountId,
@@ -541,7 +542,24 @@ export async function runInstallerEngine(
       databaseId: output('d1DatabaseId'),
     });
   await phase('bootstrap-api-tail', async () => {
-    const images = await imageImport;
+    const images = { ...(await imageImport) };
+    // Without this installation's receipts (legacy CI, a takeover) Wrangler builds every image.
+    if (receipts) {
+      operation = 'container.images';
+      Object.assign(
+        images,
+        await reuseContainerImages({
+          config: c,
+          runner,
+          root,
+          env,
+          worker: apiWorker,
+          receipts,
+          imported: Object.keys(images),
+          report: (tail) => options.emit({ phase: 'container-images', status: 'completed', tail }),
+        })
+      );
+    }
     if (Object.keys(images).length) {
       env.SAM_CONTAINER_IMAGE_OVERRIDES = JSON.stringify(images);
       await sync();
