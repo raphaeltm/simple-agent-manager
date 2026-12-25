@@ -226,6 +226,8 @@ export function InboxConversationThread({
           <ReplyTurn
             key={key}
             turnKey={key}
+            projectId={item.projectId}
+            sessionId={item.sessionId}
             reply={entry.reply}
             viewerId={viewerId}
             names={names}

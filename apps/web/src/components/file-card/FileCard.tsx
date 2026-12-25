@@ -29,6 +29,12 @@ import { useInView } from './useInView';
 /** How wide a card, or a grid of pictures, may be in a column of text. */
 export const FILE_CARD_WIDTH = 'max-w-[440px]';
 
+/**
+ * The small card of a file beside a message: above the message box before it is sent, under
+ * the message after. One box, so a file looks the same on both sides of sending.
+ */
+export const FILE_CARD_BOX = 'flex h-14 w-[212px] items-center gap-2.5 py-0 pl-2 pr-3';
+
 /** Where in a video the frame is taken: just past the start, so a fade-in is not all black. */
 const POSTER_TIME = '#t=0.1';
 
@@ -125,7 +131,7 @@ export function FileStillTile({
   const [ref, inView] = useInView<HTMLSpanElement>();
   const [duration, setDuration] = useState<number | undefined>(undefined);
   const visual = isVisualStill(kind);
-  const read = useStillRead(inView && visual, file.source?.from === 'library', onFailed);
+  const read = useStillRead(inView && visual, file.source?.from === 'stored', onFailed);
   if (!visual) return null;
   const grid = shape === 'grid';
   // A picture alone takes its own shape once it has loaded. A video's shape is not known until
@@ -221,7 +227,7 @@ export function FileThumb({
   // What would not draw, by the URL it was read from: a replaced file is tried afresh.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const failed = url !== null && failedUrl === url;
-  const turn = useStillRead(active && isVisualStill(kind), file.source?.from === 'library', () =>
+  const turn = useStillRead(active && isVisualStill(kind), file.source?.from === 'stored', () =>
     setFailedUrl(url)
   );
 

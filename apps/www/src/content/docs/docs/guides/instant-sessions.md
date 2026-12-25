@@ -168,7 +168,9 @@ the follow-up. See
 Initial Instant uploads keep their staged source until the installation’s temporary-upload
 retention expires (one day by default, configurable with `tempUploadTtlDays`). This also keeps
 the upload source available while startup preservation runs. **Retry** does not automatically
-restore these uploads; attach them again when starting a new task.
+restore these uploads; attach them again when starting a new task. The copy you can
+[open again from the chat](/docs/guides/chat-features/#attach-files-to-a-message) is kept
+separately and does not expire with the staged upload.
 
 If container sleep cannot be confirmed after the checkpoint, the workspace can show
 **Stopping** while durable cleanup retries: one minute initially, then

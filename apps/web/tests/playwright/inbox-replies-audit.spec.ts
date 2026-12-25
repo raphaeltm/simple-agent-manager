@@ -71,7 +71,10 @@ for (const viewport of [
       await expect(
         page.getByTestId('inbox-response').last().getByRole('button', { name: 'Per node' })
       ).toBeVisible();
-      await expect(page.getByText('retry-graph-week-46.png')).toBeVisible();
+      // The picture the person sent is a thumbnail named by its file.
+      await expect(
+        page.getByRole('button', { name: /^Open retry-graph-week-46\.png/ })
+      ).toBeVisible();
       await expect(page.getByText(/Attached Files/)).toHaveCount(0);
       await expectComposerPinned(page);
       await check(page, `inbox-replies-conversation-top-${viewport.label}`);
@@ -103,7 +106,9 @@ for (const viewport of [
         mimeType: 'image/png',
         buffer: Buffer.alloc(2048, 1),
       });
-      await expect(page.getByText('retry-graph-week-46.png').last()).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Remove retry-graph-week-46.png' })
+      ).toBeVisible();
       const send = page.getByRole('button', { name: /^Send/ });
       await expect(send).toBeEnabled();
       await expectComposerPinned(page);
