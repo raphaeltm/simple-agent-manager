@@ -249,7 +249,11 @@ for (const viewport of [
       await assertNoClippedOverflow(page);
       await expectTurnsInsidePanel(page);
       await screenshot(page, 'inbox-context-rich');
-      await body.getByText('Show system context').scrollIntoViewIfNeeded();
+      // Centred, so the folded prompt above the reply and the notice under it are both in view
+      // where the reply is short enough, and the capture is not the one above again.
+      await body
+        .getByText('Your earlier question was answered: Staging first')
+        .evaluate((element) => element.scrollIntoView({ block: 'center' }));
       await screenshot(page, 'inbox-context-sam-messages');
       // The wide table and the long code line scroll inside their own boxes.
       await body.getByRole('table').scrollIntoViewIfNeeded();
