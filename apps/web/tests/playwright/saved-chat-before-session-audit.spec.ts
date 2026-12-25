@@ -246,8 +246,10 @@ test.describe('Saved chat before the session check, installed app', () => {
     context,
     page,
   }) => {
+    // A page of this origin that is not the app: the app would renew the hint while it is read.
     const before = await context.newPage();
-    await before.goto('/robots.txt');
+    await before.goto('/favicon.png');
+    await expect(before.locator('#root')).toHaveCount(0);
     const diskBefore = await readDisk(before);
     await before.close();
 
@@ -255,6 +257,7 @@ test.describe('Saved chat before the session check, installed app', () => {
     backend.sent = [];
     await page.goto(CHAT);
     await expect(lastMessage(page)).toBeVisible();
+    await expect(page.getByTestId('saved-chat-frame')).toHaveCount(1);
     await lastMessage(page).evaluate((node) => node.setAttribute('data-same-node', ''));
 
     const palette = page.getByPlaceholder('Search pages, projects, chats, nodes...');
@@ -556,6 +559,8 @@ async function savedForChatFirst(page: Page): Promise<{ hint: string | null; cop
   return { hint, copies: copies.map(([, copy]) => copy) };
 }
 
+const SAVED_TEXTS = [LAST_MESSAGE, TOPIC, PROJECT.name, ALICE.user.name];
+
 /** Before the session check answers, a browser tab names neither the chat, the project nor the user. */
 async function expectOnlyTheWait(page: Page): Promise<void> {
   await expect(page.getByLabel('Verifying your session')).toBeVisible();
@@ -563,10 +568,10 @@ async function expectOnlyTheWait(page: Page): Promise<void> {
   await page.waitForTimeout(1_000);
   await expect(page.getByLabel('Verifying your session')).toBeVisible();
   await expect(page.getByTestId('saved-chat-frame')).toHaveCount(0);
-  const text = await page.locator('body').innerText();
-  for (const saved of [LAST_MESSAGE, TOPIC, PROJECT.name, ALICE.user.name]) {
-    expect(text).not.toContain(saved);
-  }
+  await expect(lastMessage(page)).toHaveCount(0);
+  // The whole text of the page, drawn or not.
+  const text = await page.locator('body').textContent();
+  for (const saved of SAVED_TEXTS) expect(text).not.toContain(saved);
 }
 
 // The build under test sets no VITE_CHAT_PAINT_BEFORE_AUTH, and nothing here says the page is
@@ -584,6 +589,11 @@ test.describe('Saved chat before the session check, browser tab', () => {
     answer(signedInAs(ALICE));
     await expect(lastMessage(page)).toBeVisible();
     await expect(composer(page)).toBeEnabled();
+    // Control: once confirmed, the same page does hold those texts (a phone never names the user).
+    const isWide = (page.viewportSize()?.width ?? 0) >= 1024;
+    for (const saved of SAVED_TEXTS.filter((text) => isWide || text !== ALICE.user.name)) {
+      await expect(page.locator('body')).toContainText(saved);
+    }
     await expect(page.getByTestId('saved-chat-frame')).toHaveCount(0);
     // Longer than the gap between two writes of the saved cache.
     await page.waitForTimeout(1_500);
