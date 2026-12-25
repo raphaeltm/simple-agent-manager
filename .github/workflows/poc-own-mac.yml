@@ -47,7 +47,7 @@ jobs:
           sudo launchctl bootstrap system /Library/LaunchDaemons/poc.proof.plist
           until [ -f /tmp/poc/done ]; do sleep 2; done
           sudo chmod -R a+rX /tmp/poc/out
-          for f in proof.log isolation.log ios.log; do echo "::group::$f"; cat "/tmp/poc/out/$f" || true; echo "::endgroup::"; done
+          for f in proof.log machine.log isolation.log ios.log; do echo "::group::$f"; cat "/tmp/poc/out/$f" || true; echo "::endgroup::"; done
           grep -qx code=0 /tmp/poc/done
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

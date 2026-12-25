@@ -50,6 +50,11 @@ func TestMacMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// Everything needed to explain a failure, because nobody can log in to this Mac.
+		state, _ := exec.Command("/bin/bash", "-c", `cd "$0" && tail -n 60 state/machine.log state/slots/*.log; ls -laR slots | head -60
+			for i in 0 1; do id _samws$i; dscl . -read /Users/_samws$i UniqueID NFSHomeDirectory; ps -U _samws$i -o pid,args; done
+			/usr/bin/sudo -u _samws0 /usr/bin/sandbox-exec -p '(version 1)(allow default)' "$0/bin/vm-agent" --version; true`, layout.Root).CombinedOutput()
+		_ = os.WriteFile(filepath.Join(out, "machine.log"), state, 0o644)
 		text, err := exec.Command(layout.Binary(), "machine", "uninstall").CombinedOutput()
 		_, left := os.Stat(layout.Root)
 		t.Logf("uninstall: %s err=%v, files left: %v", text, err, left == nil)
