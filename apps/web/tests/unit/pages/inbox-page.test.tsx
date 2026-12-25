@@ -7,7 +7,12 @@
  * stack landing on the next stack, the last item overall landing on the empty state, and a
  * refetch never unmounting the open item.
  */
-import type { InboxConversation, InboxItem } from '@simple-agent-manager/shared';
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+  type InboxConversation,
+  type InboxItem,
+} from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -1432,13 +1437,17 @@ describe('InboxPage — the item as a conversation', () => {
   });
 
   it('shows a reply without the file list the chat appends for the agent', async () => {
-    server.items = [item({ ref: 'ask:q', canReply: true })];
+    server.items = [item({ ref: 'ask:q', canReply: true, sessionId: 's-reply' })];
     server.conversations = {
       'ask:q': {
         ...empty,
         replies: [
           {
-            ...reply('m1', 'See the graph.\n\n## Attached Files\n\nThe following files…', 4),
+            ...reply(
+              'm1',
+              `See the graph.${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/u1/retry-graph.png\` (240000 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`,
+              4
+            ),
             attachments: [
               {
                 uploadId: 'u1',
@@ -1454,7 +1463,14 @@ describe('InboxPage — the item as a conversation', () => {
     installFetch(server);
     renderInbox();
     await screen.findByText('See the graph.');
-    expect(screen.getByText('retry-graph.png')).toBeTruthy();
+    // The picture is a thumbnail named by its file.
+    expect(screen.getByTestId('sent-attachment').getAttribute('title')).toBe('retry-graph.png');
+    // Read from the item's own chat, where the reply's files are kept.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('sent-attachment').querySelector('img')?.getAttribute('src')
+      ).toContain('/api/projects/p1/sessions/s-reply/attachments/u1')
+    );
     expect(screen.queryByText(/Attached Files/)).toBeNull();
   });
 

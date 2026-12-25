@@ -7,11 +7,11 @@ import type {
   InboxLink,
   InboxReplyMessage,
 } from '@simple-agent-manager/shared';
-import { Bot, MessageSquare, Paperclip, PencilLine } from 'lucide-react';
+import { Bot, MessageSquare, PencilLine } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { formatFileSize } from '../../lib/file-utils';
 import { RenderedMarkdown } from '../MarkdownRenderer';
+import { SentAttachments } from '../sent-attachments/SentAttachments';
 import { replierName, replyDisplayText, updateNoteSummary } from './inbox-conversation-model';
 import { formatAge } from './inbox-model';
 import { InboxLinks } from './InboxLinks';
@@ -87,24 +87,6 @@ export function AgentTurn({
   );
 }
 
-function ReplyAttachments({ reply }: { reply: InboxReplyMessage }) {
-  if (reply.attachments.length === 0) return null;
-  return (
-    <ul className="m-0 flex max-w-[85%] list-none flex-col items-end gap-1 p-0">
-      {reply.attachments.map((file) => (
-        <li
-          key={file.uploadId}
-          className="sam-raised flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-fg-secondary"
-        >
-          <Paperclip size={13} aria-hidden="true" className="shrink-0 text-fg-muted" />
-          <span className="min-w-0 truncate">{file.filename}</span>
-          <span className="shrink-0 text-[11px] text-fg-muted">{formatFileSize(file.size)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** "12m ago" for a millisecond timestamp. */
 function ago(at: number, now: number): string {
   return `${formatAge(new Date(at).toISOString(), now)} ago`;
@@ -112,12 +94,17 @@ function ago(at: number, now: number): string {
 
 /** The person's reply: an ordinary message in the agent's chat, shown here on the right. */
 export function ReplyTurn({
+  projectId,
+  sessionId,
   reply,
   turnKey,
   viewerId,
   names,
   now,
 }: {
+  projectId: string;
+  /** The agent's chat, where the reply was sent and its files are kept. */
+  sessionId: string | null;
   reply: InboxReplyMessage;
   turnKey: string;
   viewerId: string;
@@ -135,11 +122,25 @@ export function ReplyTurn({
     >
       <span className="sr-only">{who} replied:</span>
       {text && (
-        <div className="sam-raised max-w-[85%] rounded-2xl rounded-br-md px-3 py-2 text-[15px] whitespace-pre-wrap break-words text-fg-primary [overflow-wrap:anywhere]">
-          {text}
+        // The person's own markdown, as the chat shows it: the renderer never renders raw HTML
+        // and sanitizes links. The line breaks they typed are kept wherever the text sits (a
+        // paragraph, a list item, beside an embedded file), and a heading is held to the size
+        // of a bubble: the renderer's own are sized for a page.
+        <div
+          data-testid="inbox-reply-text"
+          className="sam-raised max-w-[85%] min-w-0 rounded-2xl rounded-br-md px-3 py-2 text-[15px] break-words text-fg-primary [overflow-wrap:anywhere] [&_[data-testid=rendered-markdown]]:text-[15px] [&_[data-testid=rendered-markdown]>:last-child]:mb-0! [&_[data-testid=rendered-markdown]>:first-child]:mt-0! [&_:is(h1,h2,h3)]:my-1.5! [&_:is(h1,h2,h3)]:text-[16px]!"
+        >
+          <RenderedMarkdown content={text} inline breaks />
         </div>
       )}
-      <ReplyAttachments reply={reply} />
+      <div className="max-w-[85%] min-w-0">
+        <SentAttachments
+          projectId={projectId}
+          sessionId={sessionId}
+          attachments={reply.attachments}
+          label={`Files ${who === 'You' ? 'you' : who} sent with this reply`}
+        />
+      </div>
       <span className="flex items-center gap-1 text-xs text-fg-muted">
         <MessageSquare size={12} aria-hidden="true" />
         {who === 'You' ? '' : `${who} · `}Sent in the agent’s chat · {ago(reply.createdAt, now)}

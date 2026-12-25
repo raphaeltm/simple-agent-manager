@@ -36,9 +36,24 @@ const PREVIEWABLE_VIDEO_MIMES = new Set([
   'video/ogg',
 ]);
 
+/** Audio types a browser plays in <audio>. Keep in sync with apps/api/src/services/file-serving-policy.ts */
+const PREVIEWABLE_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/flac',
+]);
+
 const PREVIEWABLE_MIMES = new Set([
   ...PREVIEWABLE_IMAGE_MIMES,
   ...PREVIEWABLE_VIDEO_MIMES,
+  ...PREVIEWABLE_AUDIO_MIMES,
   'application/pdf',
   'text/markdown',
   'text/html',
@@ -80,6 +95,11 @@ export function isPreviewableImageMime(mimeType: string, filename?: string): boo
 /** Check if a MIME type is a video the preview can play. */
 export function isVideoMime(mimeType: string, filename?: string): boolean {
   return PREVIEWABLE_VIDEO_MIMES.has(resolveEffectiveMimeType(mimeType, filename));
+}
+
+/** Check if a file is audio the preview API serves and a browser plays. */
+export function isAudioMime(mimeType: string, filename?: string): boolean {
+  return PREVIEWABLE_AUDIO_MIMES.has(resolveEffectiveMimeType(mimeType, filename));
 }
 
 /** Check if a MIME type is PDF. */
