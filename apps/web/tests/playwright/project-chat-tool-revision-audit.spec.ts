@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { assertNoOverflow } from './audit-helpers';
+import { assertNoOverflow, setupProjectChatMocks } from './audit-helpers';
 import { setupLiveChat } from './live-chat-fixture';
 
 const projectId = 'tool-revision-audit';
