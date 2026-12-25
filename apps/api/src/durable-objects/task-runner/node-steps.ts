@@ -23,6 +23,7 @@ import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-n
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
 import { noAvailableMachineError } from './machine-pool-error';
+import { findAnsweringMachine } from './machine-selection';
 import {
   findNodeWithCapacity,
   getTaskReservation,
@@ -230,15 +231,15 @@ export async function handleNodeSelection(
   // A pool of registered machines only: take one that can run this now, or fail with the reason.
   // Nothing is queued, no cloud VM is rented and no other runtime is tried.
   if (isMachinesOnlySelection(selection)) {
-    const machine = await findNodeWithCapacity(state, rc);
-    if (machine && (await verifyNodeAgentHealthy(machine.nodeId, rc))) {
+    const { machine, silent } = await findAnsweringMachine(state, rc);
+    if (machine) {
       adoptReusableNodeSelection(state, machine);
       await persistPlacementDiagnostics(state, rc, { queue: {} });
       await rc.advanceToStep(state, 'workspace_creation');
       return;
     }
     await persistPlacementDiagnostics(state, rc);
-    throw noAvailableMachineError(state, machine !== null);
+    throw noAvailableMachineError(state, silent);
   }
 
   // Spread deliberately grows the selected pool until its explicit limit. Once

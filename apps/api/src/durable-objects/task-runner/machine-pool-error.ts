@@ -1,3 +1,5 @@
+import { STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
+
 import type { TaskRunnerState } from './types';
 
 const POOL_LABELS = {
@@ -15,7 +17,8 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   const pool = scope ? POOL_LABELS[scope] : 'this pool';
   const hosts = state.stepResults.placementDiagnostics?.hosts ?? [];
   const reasons = [...new Set(hosts.flatMap((host) => host.reasons ?? []))];
-  const message = unreachable
+  const offline = unreachable || (reasons.length === 1 && reasons[0] === STALE_TELEMETRY_REASON);
+  const message = offline
     ? `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`
     : reasons.length > 0
       ? `No machine in ${pool} can take this run now: ${reasons.join('; ')}.`

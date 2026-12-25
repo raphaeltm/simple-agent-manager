@@ -170,6 +170,7 @@ export {
   normalizeLoadAverageToCpuPercent,
   parseWorkspaceAdmissionMetrics,
   resolveTrustedWorkspaceNodeCapacity,
+  STALE_TELEMETRY_REASON,
   usableMemoryMb,
   type WorkspaceResourceNode,
 } from './workspace-resource-capacity';
