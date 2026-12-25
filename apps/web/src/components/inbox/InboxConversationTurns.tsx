@@ -126,7 +126,7 @@ export function ReplyTurn({
         // and sanitizes links. A paragraph keeps the line breaks they typed.
         <div
           data-testid="inbox-reply-text"
-          className="sam-raised max-w-[85%] min-w-0 rounded-2xl rounded-br-md px-3 py-2 text-[15px] break-words text-fg-primary [overflow-wrap:anywhere] [&_p]:whitespace-pre-wrap"
+          className="sam-raised max-w-[85%] min-w-0 rounded-2xl rounded-br-md px-3 py-2 text-[15px] break-words text-fg-primary [overflow-wrap:anywhere] [&_[data-testid=rendered-markdown]]:text-[15px] [&_[data-testid=rendered-markdown]>:last-child]:mb-0! [&_p]:whitespace-pre-wrap"
         >
           <RenderedMarkdown content={text} inline />
         </div>

@@ -2,7 +2,9 @@
  * The files a person sent with a message, under that message in the chat and under their reply
  * in the inbox. They look as they did above the message box: a picture as a square thumbnail,
  * anything else as a card with its thumb (a PDF's cover, a video frame or a typed icon), its
- * name and its facts. A tap opens the file again (`SentAttachmentDialog`).
+ * name and its facts. Pictures come first, so they form one row of thumbnails instead of
+ * breaking up the cards. A tap opens the file again (`SentAttachmentDialog`), which pages in
+ * the order shown.
  *
  * The bytes come from the copy kept when the message was sent
  * (`apps/api/src/services/chat-attachments.ts`), read with the reader's own access.
@@ -80,10 +82,11 @@ export function SentAttachments({
   label?: string;
 }) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
-  const files = useMemo(
-    () => attachments.map((attachment) => sentFile(projectId, sessionId, attachment)),
-    [projectId, sessionId, attachments]
-  );
+  const files = useMemo(() => {
+    const all = attachments.map((attachment) => sentFile(projectId, sessionId, attachment));
+    const isPicture = (file: SentFile) => stillKindOf(file.card) === 'image';
+    return [...all.filter(isPicture), ...all.filter((file) => !isPicture(file))];
+  }, [projectId, sessionId, attachments]);
   if (files.length === 0) return null;
   return (
     <>

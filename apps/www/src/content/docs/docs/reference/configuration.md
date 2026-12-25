@@ -1881,6 +1881,13 @@ enforces the built-in size and count limits as well, so lowering those takes eff
 them doesn't; the upload-link lifetime isn't checked in the browser. Set them in `wrangler.toml`
 `[vars]`.
 
+The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). When a message
+is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
+(`keepChatAttachments()` in `apps/api/src/services/chat-attachments.ts`) so the sender and the
+project's members can open them again from the chat and the inbox. Kept copies have no setting
+of their own: the limits below bound what can be sent, the copies do not count against the
+Library storage limit, and they are deleted with the project.
+
 | Variable                            | Default              | Description                  |
 | ----------------------------------- | -------------------- | ---------------------------- |
 | `ATTACHMENT_UPLOAD_MAX_BYTES`       | `52428800` (50 MB)   | Max size per attached file   |

@@ -99,10 +99,12 @@ and the result item, with the follow-up options (a retention rule on the prefix)
 - [x] Project deletion clears `chat-attachments/{projectId}/`
 - [x] Files in this item: no change (see Design); its comment no longer says replies are
       unreadable
-- [ ] Tests: copy (idempotent, never overwrites, failure is logged not thrown), route
+- [x] Tests: copy (idempotent, never overwrites, failure is logged not thrown), route
       (owner control, other project, other session, missing, range, ceiling, PDF signature,
       non-previewable is a download, active content never inline), first-message metadata,
-      project deletion, item files with replies
+      project deletion (`tests/workers/chat-attachments.test.ts`,
+      `tests/unit/services/chat-attachments.test.ts`). The item file list has no code change,
+      so it keeps its existing tests (`tests/unit/operations/inbox-list-file-count.test.ts`)
 
 ### Web
 - [x] `lib/api/chat-attachments.ts`: attachment URL builders (ids are URL-encoded; the API refuses unsafe ones)
@@ -112,10 +114,14 @@ and the result item, with the follow-up options (a retention rule on the prefix)
 - [x] Inbox reply: markdown text, attachments as cards
 - [x] Chat user message: attachments as cards, generated path list hidden
 - [x] Library preview: audio player
-- [ ] Unit tests and Playwright audits at 375x667 and 1280x800
+- [x] Unit tests and Playwright audits at 375x667 and 1280x800
+      (`tests/unit/components/sent-attachments.test.tsx`,
+      `tests/playwright/sent-attachments-audit.spec.ts`)
+- [x] Found in the audit and fixed: pictures come first so thumbnails form one row; a file that
+      is gone offers no download; the reply bubble had a trailing gap under its last paragraph
 
 ### Docs
-- [ ] `guides/chat-features.md`, `guides/inbox.md`, `guides/library.md`,
+- [x] `guides/chat-features.md`, `guides/inbox.md`, `guides/library.md`,
       `guides/instant-sessions.md`, `guides/collaboration.md`, `reference/configuration.md`,
       `reference/api.md`, `architecture/security.md`
 
@@ -124,9 +130,9 @@ and the result item, with the follow-up options (a retention rule on the prefix)
 - [ ] After sending a chat message with a picture, a PDF, a video and an audio file, each shows
       as a card under the message and opens again after a reload (staging, real upload).
 - [ ] The same for an inbox reply, in the inbox item and in the chat it was sent to.
-- [ ] A reply's markdown renders (bold, list, link); a picture from another site stays a link.
-- [ ] A member of another project, and a request for another session's upload id, get 404.
-- [ ] An attachment whose bytes are gone shows "No longer available" and nothing breaks.
-- [ ] Files in this item and the list row's count are unchanged (agent files only).
-- [ ] A Library audio file plays in the preview.
+- [x] A reply's markdown renders (bold, list, link); a picture from another site stays a link.
+- [x] A member of another project, and a request for another session's upload id, get 404.
+- [x] An attachment whose bytes are gone shows "No longer available" and nothing breaks.
+- [x] Files in this item and the list row's count are unchanged (agent files only).
+- [x] A Library audio file plays in the preview.
 - [ ] Delivery of attachments to the agent's workspace is unchanged.

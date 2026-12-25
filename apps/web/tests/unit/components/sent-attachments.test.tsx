@@ -209,6 +209,20 @@ describe('SentAttachments', () => {
     expect(player.getAttribute('src')).toBe(fileUrl('U-MP3'));
   });
 
+  it('puts pictures first, and the viewer pages in the order shown', async () => {
+    wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[archive, picture]} />);
+
+    const shown = screen.getAllByTestId('sent-attachment');
+    expect(shown.map((item) => item.getAttribute('title'))).toEqual(['chart.png', 'logs.zip']);
+    fireEvent.click(shown[0]!);
+
+    const viewer = within(await screen.findByTestId('sent-attachment-viewer'));
+    expect(viewer.getByRole('heading', { name: 'chart.png' })).toBeVisible();
+    expect(viewer.getByText('1 of 2')).toBeVisible();
+    fireEvent.click(viewer.getByRole('button', { name: 'Next attachment' }));
+    expect(viewer.getByRole('heading', { name: 'logs.zip' })).toBeVisible();
+  });
+
   it('says a file is no longer available when its copy is gone', async () => {
     heads[fileUrl('U-PIC')] = 404;
     wrap(<SentAttachments projectId="p1" sessionId="sess-1" attachments={[picture]} />);
@@ -218,6 +232,8 @@ describe('SentAttachments', () => {
     const viewer = within(await screen.findByTestId('sent-attachment-viewer'));
     expect(await viewer.findByText('No longer available')).toBeVisible();
     expect(viewer.queryByAltText('chart.png')).toBeNull();
+    // Nothing is left to download, so no link offers it.
+    expect(viewer.queryByTestId('sent-attachment-download')).toBeNull();
     // Control: the frame is there and can be closed.
     expect(viewer.getByRole('button', { name: 'Close preview' })).toBeVisible();
   });

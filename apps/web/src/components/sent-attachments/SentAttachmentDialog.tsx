@@ -41,17 +41,22 @@ function DownloadLink({ file, compact = false }: { file: SentFile; compact?: boo
   );
 }
 
-function SentBody({ file }: { file: SentFile }) {
+/** Whether the file is still kept. The header and the body ask once between them. */
+function useSentCheck({ url, downloadUrl, viewer }: SentFile) {
   const queryScope = useQueryScope();
-  const { attachment, url, downloadUrl, viewer } = file;
-  const info = fileInfo(file.card);
-  const check = useQuery({
+  return useQuery({
     queryKey: [queryScope, 'sent-attachment', url],
     queryFn: () => checkSentAttachment(url ?? '', downloadUrl ?? '', viewer !== null),
     enabled: Boolean(queryScope) && url !== null,
     staleTime: SENT_ATTACHMENT_CHECK_STALE_MS,
     retry: 1,
   });
+}
+
+function SentBody({ file }: { file: SentFile }) {
+  const { attachment, url, downloadUrl, viewer } = file;
+  const info = fileInfo(file.card);
+  const check = useSentCheck(file);
   const download = <DownloadLink file={file} />;
 
   if (url === null || check.data === 'gone') {
@@ -149,17 +154,43 @@ export function SentAttachmentDialog({
 }) {
   const file = files[index];
   if (!file) return null;
+  return (
+    <SentViewer
+      file={file}
+      index={index}
+      count={files.length}
+      onNavigate={onNavigate}
+      onClose={onClose}
+    />
+  );
+}
+
+function SentViewer({
+  file,
+  index,
+  count,
+  onNavigate,
+  onClose,
+}: {
+  file: SentFile;
+  index: number;
+  count: number;
+  onNavigate: (index: number) => void;
+  onClose: () => void;
+}) {
   const info = fileInfo(file.card);
+  // A file that is gone has nothing to download: the link would open an error page.
+  const gone = useSentCheck(file).data === 'gone';
   return (
     <AttachmentViewerFrame
       title={file.attachment.filename}
       meta={`${info.typeLabel} · ${formatFileSize(file.attachment.size)}`}
       index={index}
-      count={files.length}
+      count={count}
       onNavigate={onNavigate}
       onClose={onClose}
       testId="sent-attachment-viewer"
-      actions={<DownloadLink file={file} compact />}
+      actions={gone ? null : <DownloadLink file={file} compact />}
     >
       {/* Remounts per file, so zoom, playback and a failed load never carry over. */}
       <SentBody key={file.attachment.uploadId} file={file} />
