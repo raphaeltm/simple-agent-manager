@@ -166,6 +166,18 @@ describe('parseBriefReply', () => {
     });
   });
 
+  it.each([
+    ['a curly apostrophe', '\u2019s run is waiting.'],
+    ['a straight apostrophe', "'s run is waiting."],
+    ['a comma', ', still waiting.'],
+  ])('puts no space between a ref and %s', (_label, text) => {
+    const result = parseBriefReply(reply(sentence({ ref: 'a1' }, { text })), handles);
+    if (!result.ok) throw new Error('expected ok');
+    expect(result.brief.sentences).toEqual([
+      { parts: [{ ref: handles.get('a1')!.ref }, { text }] },
+    ]);
+  });
+
   it('puts a space at every text/ref boundary the model left without one (real staging reply shape)', () => {
     // Captured from the first live staging brief: the model wrote no spaces around refs.
     const result = parseBriefReply(
