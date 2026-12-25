@@ -28,7 +28,7 @@ commits and uncommitted edits from before the first sleep are then gone.
    `degraded` rows had saved no files, and 3 failed only in the agent session. Instant: 1 restored,
    1 failed in Git.
 6. **Cause of all 6 recent failures.** `tar` exits 2 with `.claude: Cannot utime: Operation not
-   permitted`: the container's existing `~/.claude` belongs to another user. Every file had been
+permitted`: the container's existing `~/.claude` belongs to another user. Every file had been
    extracted. `--no-overwrite-dir` does not help, because tar then fails on chmod.
 7. The workspace upload endpoint (`handleFileUpload`) exists in every deployed agent and on both
    runtimes, with a 50 MB limit per file, so a save has to be sent in parts.

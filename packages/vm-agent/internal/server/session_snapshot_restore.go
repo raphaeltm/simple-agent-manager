@@ -10,17 +10,27 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 )
 
+// restoredSnapshotParts records which saved files a restore brought back. A part counts as restored
+// when the save did not contain it. The control plane reads it from a degraded response
+// (parseRestoredParts in apps/api/src/services/session-kept-saves.ts) to decide whether to keep the
+// save and what to tell the person; without it, it assumes files may be missing.
+type restoredSnapshotParts struct {
+	Home       bool `json:"home"`
+	Repository bool `json:"repository"`
+}
+
 func (s *Server) handleRestoreAgentSession(w http.ResponseWriter, r *http.Request) {
 	input, ok := s.sessionSnapshotHandlerInput(w, r, true)
 	if !ok {
 		return
 	}
 	result, err := s.runSessionRestore(r.Context(), input, func(ctx context.Context) map[string]interface{} {
-		result, restoreErr := s.restoreSessionSnapshot(ctx, input.runtime, input.sessionID, input.chatSessionID, input.agentType, input.callbackToken)
+		var parts restoredSnapshotParts
+		result, restoreErr := s.restoreSessionSnapshot(ctx, &parts, input.runtime, input.sessionID, input.chatSessionID, input.agentType, input.callbackToken)
 		if restoreErr != nil {
 			_ = s.reportSnapshotRestoreResult(context.Background(), input.workspaceID, input.chatSessionID, "degraded", restoreErr.Error(), input.callbackToken)
 			s.prepareFreshSessionAfterDegradedRestore(input.workspaceID, input.sessionID, restoreErr)
-			return map[string]interface{}{"status": "degraded", "message": "The saved workspace was restored, but the agent context could not be resumed."}
+			return map[string]interface{}{"status": "degraded", "message": degradedRestoreMessage(parts), "restoredParts": parts}
 		}
 		return result
 	})
@@ -29,6 +39,13 @@ func (s *Server) handleRestoreAgentSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func degradedRestoreMessage(parts restoredSnapshotParts) string {
+	if parts.Home && parts.Repository {
+		return "The saved workspace was restored, but the agent context could not be resumed."
+	}
+	return "The saved workspace could not be fully restored."
 }
 
 func (s *Server) prepareFreshSessionAfterDegradedRestore(workspaceID, sessionID string, restoreErr error) {
@@ -63,7 +80,7 @@ func (s *Server) prepareFreshSessionAfterDegradedRestore(workspaceID, sessionID 
 	})
 }
 
-func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceRuntime, sessionID, chatSessionID, agentType, callbackToken string) (result map[string]interface{}, resultErr error) {
+func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnapshotParts, runtime *WorkspaceRuntime, sessionID, chatSessionID, agentType, callbackToken string) (result map[string]interface{}, resultErr error) {
 	ctx, timings := startLifecycleTimings(ctx, "metadata")
 	defer func() { s.finishLifecycleTimings(timings, "wake", runtime.ID, chatSessionID, callbackToken, resultErr) }()
 	restore, err := s.fetchSnapshotRestore(ctx, runtime.ID, chatSessionID, callbackToken)
@@ -113,6 +130,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 			return nil, err
 		}
 	}
+	parts.Home = s.config.IsStandaloneMode()
 	nextLifecyclePhase(ctx, "git_restore")
 	if s.config.IsStandaloneMode() && restore.Download.WIP == "" {
 		workDir := standaloneWorkspaceWorkDir(runtime, s.config.WorkspaceDir, s.config.ContainerWorkDir)
@@ -150,6 +168,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 				return nil, err
 			}
 		}
+		parts.Home = true
 		nextLifecyclePhase(ctx, "git_restore")
 		gitCommand := func(ctx context.Context, env []string, args ...string) (string, error) {
 			return s.containerGit(ctx, target, env, args...)
@@ -174,6 +193,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 		}
 	}
 
+	parts.Repository = true
 	nextLifecyclePhase(ctx, "agent_restore")
 	acpSessionID, savedAgentType, freshHarness, identityErr := snapshotHarnessRestoreIdentity(restore.Manifest, sessionID, agentType)
 	if identityErr != nil {
@@ -216,6 +236,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, runtime *WorkspaceR
 	}
 	nextLifecyclePhase(ctx, "verify")
 	if err := s.reportRestoredSnapshotIfGitStateMatches(ctx, runtime.ID, chatSessionID, callbackToken, validateRestoredGitState); err != nil {
+		parts.Repository = false
 		return nil, err
 	}
 	return map[string]interface{}{"status": "restored", "degradation": restore.Degradation}, nil

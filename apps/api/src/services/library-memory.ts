@@ -39,6 +39,7 @@ export type LibraryMemoryHolder =
   | 'MCP replace'
   | 'MCP download'
   | 'debug package'
+  | 'saved files recovery'
   | 'unspecified';
 
 export interface LibraryMemoryOptions {

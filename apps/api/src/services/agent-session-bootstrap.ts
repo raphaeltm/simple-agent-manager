@@ -10,7 +10,7 @@ import { ulid } from '../lib/ulid';
 import { buildSamBootstrapInstructions } from './agent-bootstrap-prompt';
 import {
   createAcpSessionWithLogging,
-  type FreshStartReason,
+  type FreshStart,
   persistFreshStartNotice,
   prepareAcpSessionForFreshStart,
   runMaybePhased,
@@ -36,6 +36,8 @@ import {
   parseSessionRuntimeContract,
   resolveSessionRuntimeContract,
 } from './session-runtime-contract';
+import { failedRestoreAgentInstructions } from './session-kept-save-messages';
+import { keepSaveAfterFailedRestore, parseRestoredParts } from './session-kept-saves';
 import { TRANSCRIPT_ONLY_SLEEP_FALLBACK_REASON } from './session-snapshot-restore-response';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -153,7 +155,7 @@ async function ensureAgentSessionRow(
  * Anything else fails the wake. That includes `transcript-replay` for a snapshot that vanished
  * after the wake claimed it (`snapshot_missing_or_unavailable`), which this does not cover.
  */
-function snapshotRestoreOutcome(restored: unknown): 'restored' | FreshStartReason {
+function snapshotRestoreOutcome(restored: unknown): 'restored' | FreshStart['reason'] {
   const restoreRecord = maybeJsonRecord(restored);
   const status = restoreRecord?.status;
   if (status === 'restored') return 'restored';
@@ -307,9 +309,7 @@ export async function startSamAwareAgentSession(
     let acpSessionId = await createAcpSessionWithLogging(env, input, agentSessionId);
 
     let shouldStartFreshSession = true;
-    // A restore that resumed the saved agent keeps the degraded wording if its ACP session
-    // later needs the fresh-start repair (`transitionAcpSessionToRunning`).
-    let snapshotRestoreRepair: FreshStartReason | null = null;
+    let freshStart: FreshStart | null = null;
     const restoreSnapshotChatSessionId = input.restoreSnapshotChatSessionId;
     if (restoreSnapshotChatSessionId) {
       const restored = await runMaybePhased(input, 'restore_acp_session', () => {
@@ -332,8 +332,28 @@ export async function startSamAwareAgentSession(
       });
       const restoreOutcome = snapshotRestoreOutcome(restored);
       shouldStartFreshSession = restoreOutcome !== 'restored';
-      snapshotRestoreRepair = restoreOutcome === 'restored' ? 'degraded_restore' : restoreOutcome;
-      if (restoreOutcome !== 'restored') {
+      if (restoreOutcome === 'transcript_only') {
+        freshStart = { reason: restoreOutcome };
+      } else if (restoreOutcome === 'degraded_restore') {
+        // Before the fresh agent starts: only its next sleep can replace the save.
+        freshStart = {
+          reason: restoreOutcome,
+          report: await runMaybePhased(input, 'keep_save_after_failed_restore', () =>
+            keepSaveAfterFailedRestore(
+              db,
+              env,
+              {
+                chatSessionId: restoreSnapshotChatSessionId,
+                projectId: input.projectId,
+                userId: input.userId,
+              },
+              parseRestoredParts(restored)
+            )
+          ),
+        };
+      }
+      if (freshStart) {
+        const start = freshStart;
         log.warn('agent_session_bootstrap.snapshot_restore_degraded_starting_fresh', {
           projectId: input.projectId,
           chatSessionId: input.chatSessionId,
@@ -341,21 +361,17 @@ export async function startSamAwareAgentSession(
           workspaceId: input.workspaceId,
           agentSessionId,
           restoreOutcome,
+          savedFiles: start.reason === 'degraded_restore' ? start.report.kind : 'nothing_saved',
         });
         if (!acpSessionId) {
           acpSessionId = await createAcpSessionWithLogging(env, input, agentSessionId);
         }
         if (acpSessionId) {
-          acpSessionId = await prepareAcpSessionForFreshStart(
-            env,
-            input,
-            agentSessionId,
-            restoreOutcome
-          );
+          acpSessionId = await prepareAcpSessionForFreshStart(env, input, agentSessionId, start);
         } else {
           // ACP bookkeeping failed (logged); the chat must still learn what was not restored.
           await runMaybePhased(input, 'persist_fresh_start_notice', () =>
-            persistFreshStartNotice(env, input, agentSessionId, restoreOutcome)
+            persistFreshStartNotice(env, input, agentSessionId, start)
           );
         }
       }
@@ -365,6 +381,9 @@ export async function startSamAwareAgentSession(
       const injectedInstructions = [
         buildSamBootstrapInstructions({ contextType: input.promptKind }),
         input.historicalContext,
+        freshStart?.reason === 'degraded_restore'
+          ? failedRestoreAgentInstructions(freshStart.report)
+          : null,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -403,7 +422,12 @@ export async function startSamAwareAgentSession(
         input,
         runningAcpSessionId,
         agentSessionId,
-        snapshotRestoreRepair
+        // A resumed agent whose ACP session then fails gets the fresh-start repair too. Its files
+        // are back; only the agent's own session is lost.
+        freshStart ??
+          (restoreSnapshotChatSessionId
+            ? { reason: 'degraded_restore', report: { kind: 'files_restored', generation: null } }
+            : null)
       );
     }
     if (restoreSnapshotChatSessionId) {

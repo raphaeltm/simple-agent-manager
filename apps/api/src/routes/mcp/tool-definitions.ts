@@ -30,6 +30,7 @@ export { INBOX_TOOLS } from './tool-definitions-inbox-tools';
 export { INCIDENT_TOOLS } from './tool-definitions-incident-tools';
 export { KNOWLEDGE_TOOLS } from './tool-definitions-knowledge-tools';
 export { LIBRARY_FILE_COMMENT_TOOLS } from './tool-definitions-library-file-comment-tools';
+export { KEPT_SAVE_TOOLS } from './tool-definitions-kept-save-tools';
 export { LIBRARY_TOOLS } from './tool-definitions-library-tools';
 export { MISSION_TOOLS } from './tool-definitions-mission-tools';
 export { OPERATIONS_TOOLS } from './tool-definitions-operations-tools';
@@ -54,6 +55,7 @@ import { INCIDENT_TOOLS } from './tool-definitions-incident-tools';
 import { INSIGHTS_TOOLS } from './tool-definitions-insights-tools';
 import { KNOWLEDGE_TOOLS } from './tool-definitions-knowledge-tools';
 import { LIBRARY_FILE_COMMENT_TOOLS } from './tool-definitions-library-file-comment-tools';
+import { KEPT_SAVE_TOOLS } from './tool-definitions-kept-save-tools';
 import { LIBRARY_TOOLS } from './tool-definitions-library-tools';
 import { MISSION_TOOLS } from './tool-definitions-mission-tools';
 import { OPERATIONS_TOOLS } from './tool-definitions-operations-tools';
@@ -84,6 +86,7 @@ export const MCP_TOOLS = [
   ...AGENT_MODEL_TOOLS,
   ...DEPLOYMENT_TOOLS,
   ...LIBRARY_TOOLS,
+  ...KEPT_SAVE_TOOLS,
   ...ORCHESTRATION_TOOLS,
   ...COMMENT_TOOLS,
   ...LIBRARY_FILE_COMMENT_TOOLS,
