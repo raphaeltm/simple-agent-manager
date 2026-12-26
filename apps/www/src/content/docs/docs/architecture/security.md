@@ -440,7 +440,7 @@ A person can add a Linux machine or a Mac they already have to a compute pool (`
 
 **Who can use it.** The pool columns on the node row are its only membership, so a machine is in one pool. Work reaches it only for the person who added it, and in a project's pool only for that project (`buildMachineMembershipSql` in `apps/api/src/services/placement-authority.ts`). Adding to a project's pool needs a project owner or admin. A pool that has only machines, and never had a cloud account, decides nothing for people without a machine in it: their work uses the next pool as if it did not exist (`poolServesSql` in `apps/api/src/services/capacity-pool-precedence.ts`).
 
-**On the machine.** One root service holds the credentials. It downloads Node.js and the tunnel connector by a pinned checksum and Docker images by digest or tag; its own new versions come from the installation over HTTPS and replace the old one only after they answered with the expected version. Coding agents are installed by a container, or on a Mac a temporary user, that can write only to their own directory (`Warm`).
+**On the machine.** One root service holds the credentials. It downloads Node.js and the tunnel connector by a pinned checksum and Docker images by digest or tag; its own new versions come from the installation over HTTPS and replace the old one only after they answered with the expected version. Coding agents are installed by a container, or on a Mac a separate user, that can write only to their own directory (`Warm`).
 
 On Linux every workspace gets two containers of its own (`packages/vm-agent/internal/machine/container.go`):
 
@@ -452,7 +452,7 @@ On Linux every workspace gets two containers of its own (`packages/vm-agent/inte
 **On a Mac** there are no containers, because Apple's build tools do not run in them. Every workspace is a hidden user of its own instead (`packages/vm-agent/internal/machine/accounts.go`):
 
 - The user is alone in its group, has no password and no login shell, and belongs neither to `staff` nor to the administrators. It cannot open the home folders of the people who use the Mac, other workspaces, or the service's credentials.
-- When a workspace stops, the service ends every process of its user. When its files are deleted, the user goes too, with what it left in the folders that every user of a Mac may write to.
+- When a workspace stops, the service ends every process of its user. When a chat ends, the service deletes its files, also those it left in the folders that every user of a Mac may write to (`clearAccount`, `vacate`). The user itself stays, without files or processes, for the next chat: macOS lets a background service make users but not delete them, and SAM does not ask for the "Full Disk Access" that would allow it. macOS also guards a few folders that it manages itself in the user's `Library`. A workspace cannot write there either, so they hold nothing of a chat. Uninstalling deletes the users and these folders.
 - The packet filter refuses these users the cloud metadata network, as on Linux. All workspaces share the Mac's network otherwise. Before the service passes a request on to a workspace, it checks that the program listening there belongs to that workspace's user (`Address`), and a workspace's own secret is needed to use its connection to SAM.
 - There is no sandbox around the user: Xcode runs Swift macros in a sandbox of its own, and macOS refuses one inside another.
 

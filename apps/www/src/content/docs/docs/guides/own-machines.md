@@ -171,4 +171,8 @@ To delete SAM and those files, run this on the machine:
 sudo /opt/sam/bin/vm-agent machine uninstall
 ```
 
+On a Mac, SAM reuses its hidden user accounts. After a chat ends, its account stays behind empty, and
+uninstalling deletes it. macOS may refuse that to the Terminal app. The command then says so: allow
+Terminal under **Privacy & Security**, **Full Disk Access** in System Settings, and run it again.
+
 You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).
