@@ -126,6 +126,10 @@ const (
 	// SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT.
 	DefaultSessionSnapshotProgressReportTimeout = 5 * time.Second
 
+	// DefaultSessionSnapshotCheckoutUndoTimeout bounds putting the checkout's files
+	// back after a failed restore. It is local work on files Git already has.
+	DefaultSessionSnapshotCheckoutUndoTimeout = time.Minute
+
 	// DefaultSessionSnapshotUploadResponseHeaderTimeout bounds the wait for
 	// response headers after a snapshot artifact PUT has sent its last byte.
 	// R2 verifies x-amz-checksum-sha256 over the whole object before it answers,

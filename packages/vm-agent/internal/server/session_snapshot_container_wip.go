@@ -205,7 +205,7 @@ func (s *Server) downloadAndRestoreContainerWIPWithGitState(ctx context.Context,
 		if err := restoreSnapshotGitState(ctx, gitCommand, gitState); err != nil {
 			return err
 		}
-		if output, err := s.containerGit(ctx, target, nil, "read-tree", "--reset", "-u", worktreeCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, gitCommand, "read-tree", "--reset", "-u", worktreeCommit); err != nil {
 			return fmt.Errorf("materialize container snapshot worktree: %w: %s", err, output)
 		}
 		if strings.TrimSpace(gitState.BaseCommit) != "" {
@@ -229,7 +229,7 @@ func (s *Server) downloadAndRestoreContainerWIPWithGitState(ctx context.Context,
 	if err := restoreSnapshotGitState(ctx, gitCommand, gitState); err != nil {
 		return err
 	}
-	if output, err := s.containerGit(ctx, target, nil, "read-tree", "--reset", "-u", "FETCH_HEAD"); err != nil {
+	if output, err := replaceSnapshotCheckout(ctx, gitCommand, "read-tree", "--reset", "-u", "FETCH_HEAD"); err != nil {
 		return fmt.Errorf("materialize legacy container snapshot tree: %w: %s", err, output)
 	}
 	if strings.TrimSpace(gitState.BaseCommit) != "" {

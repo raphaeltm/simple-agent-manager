@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 type snapshotGitMetadata struct {
@@ -125,13 +128,13 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 		return err
 	}
 	if state.Git == nil {
-		if output, err := git(ctx, nil, "reset", "--hard", state.BaseCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, "reset", "--hard", state.BaseCommit); err != nil {
 			return fmt.Errorf("restore snapshot HEAD %s: %w: %s", state.BaseCommit, err, output)
 		}
 		return validateSnapshotGitState(ctx, git, state)
 	}
 	if state.Git.Detached {
-		if output, err := git(ctx, nil, "checkout", "--detach", "--force", state.BaseCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, "checkout", "--detach", "--force", state.BaseCommit); err != nil {
 			return fmt.Errorf("restore detached snapshot HEAD %s: %w: %s", state.BaseCommit, err, output)
 		}
 		return validateSnapshotGitState(ctx, git, state)
@@ -139,9 +142,28 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 	return restoreSnapshotBranchState(ctx, git, state)
 }
 
+// replaceSnapshotCheckout runs a git command that replaces the files in the checkout. In a clone
+// without old file contents the command may have to download them. Git first deletes the files the
+// target does not have, so when that download fails the checkout has lost files, for example those the
+// default branch gained during the sleep. The agent that starts next would take them for its own
+// deletions and could commit them, so the files of the current HEAD, which are here, are put back.
+func replaceSnapshotCheckout(ctx context.Context, git snapshotGitCommand, args ...string) (string, error) {
+	output, err := git(ctx, nil, args...)
+	if err == nil {
+		return output, nil
+	}
+	// The failure can be ctx running out while the Git host does not answer.
+	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultSessionSnapshotCheckoutUndoTimeout)
+	defer cancel()
+	if undoOutput, undoErr := git(undoCtx, nil, "reset", "--hard"); undoErr != nil {
+		slog.Warn("Failed to put back the checkout after a failed snapshot restore", "error", undoErr, "output", undoOutput)
+	}
+	return output, err
+}
+
 func restoreSnapshotBranchState(ctx context.Context, git snapshotGitCommand, state snapshotGitState) error {
 	branch := strings.TrimSpace(state.Git.Branch)
-	if output, err := git(ctx, nil, "checkout", "--force", "-B", branch, state.BaseCommit); err != nil {
+	if output, err := replaceSnapshotCheckout(ctx, git, "checkout", "--force", "-B", branch, state.BaseCommit); err != nil {
 		return fmt.Errorf("restore snapshot branch %q at %s: %w: %s", branch, state.BaseCommit, err, output)
 	}
 	upstream := strings.TrimSpace(state.Git.Upstream)

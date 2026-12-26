@@ -74,7 +74,8 @@ func newSleepRoundTrip(t *testing.T, container bool, prepareConfig map[string]an
 
 func (trip *sleepRoundTrip) sleep() snapshotManifest {
 	trip.t.Helper()
-	repo, remote, _ := initSnapshotRemoteRepoWithHistory(trip.t, 4096)
+	_, remote, _ := initSnapshotRemoteRepoWithHistory(trip.t, 4096)
+	repo := cloneFilteredSnapshotRemote(trip.t, remote)
 	trip.repo, trip.remote = repo, remote
 	writeLocalTaskWork(trip.t, repo, "sam/keeps")
 	for path, contents := range trip.repoFiles {
