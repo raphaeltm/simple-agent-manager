@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -221,5 +223,74 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
       sqlite.prepare('SELECT runtime_incarnation_id FROM nodes WHERE id = ?').get('node-1')
     ).toEqual({ runtime_incarnation_id: 'runtime-node-2' });
     expect(mocks.finalizeDeletion).not.toHaveBeenCalled();
+  });
+
+  describe('removing a machine its owner added', () => {
+    const machine = (id: string) => ({
+      id,
+      userId: 'user-1',
+      status: 'running',
+      healthStatus: 'healthy',
+      createdAt: '2026-09-04T08:00:00.000Z',
+      lastHeartbeatAt: null,
+      nodeRole: 'workspace',
+      nodeClass: 'user-owned',
+      capacityPoolId: 'pool-1',
+    });
+    const remove = async (id: string) => {
+      mocks.requireNodeOwnership.mockResolvedValue(machine(id));
+      const response = await app.request(`/api/nodes/${id}`, { method: 'DELETE' }, env);
+      expect(response.status).toBe(200);
+    };
+    const left = (table: string) =>
+      (sqlite.prepare(`SELECT id FROM ${table} ORDER BY id`).all() as { id: string }[]).map(
+        (row) => row.id
+      );
+
+    beforeEach(() => {
+      // The real migration, because its foreign keys are what end the machine's identity.
+      sqlite.exec('DROP TABLE IF EXISTS machine_enrollments');
+      sqlite.exec(
+        readFileSync(
+          new URL('../../../src/db/migrations/0282_machine_enrollments.sql', import.meta.url),
+          'utf8'
+        )
+      );
+      sqlite.exec(`
+        INSERT INTO users (id, email, name, created_at, updated_at)
+          VALUES ('user-1', 'a@example.com', 'A', 0, 0);
+        INSERT INTO capacity_pools (id, scope, owner_user_id, name, is_default)
+          VALUES ('pool-1', 'user', 'user-1', 'pool', 1);
+        INSERT INTO nodes (id, user_id, name, status, node_role, node_class, capacity_pool_id) VALUES
+          ('m-1', 'user-1', 'one', 'running', 'workspace', 'user-owned', 'pool-1'),
+          ('m-2', 'user-1', 'two', 'running', 'workspace', 'user-owned', 'pool-1');
+        INSERT INTO machine_enrollments
+          (id, user_id, name, pool_scope, code_hash, expires_at, node_id, created_at, updated_at) VALUES
+          ('e-1', 'user-1', 'one', 'user', 'h1', '', 'm-1', '', ''),
+          ('e-2', 'user-1', 'two', 'user', 'h2', '', 'm-2', '', '');`);
+    });
+
+    it('ends its identity, and its pool goes with the last machine', async () => {
+      await remove('m-1');
+      expect([left('nodes'), left('machine_enrollments'), left('capacity_pools')]).toEqual([
+        ['m-2'],
+        ['e-2'],
+        ['pool-1'],
+      ]);
+      await remove('m-2');
+      expect([left('nodes'), left('machine_enrollments'), left('capacity_pools')]).toEqual([
+        [],
+        [],
+        [],
+      ]);
+    });
+
+    it('keeps a pool that has a cloud account', async () => {
+      sqlite.exec(`INSERT INTO capacity_sources (id, scope, owner_user_id)
+        VALUES ('source-1', 'user', 'user-1')`);
+      await remove('m-1');
+      await remove('m-2');
+      expect(left('capacity_pools')).toEqual(['pool-1']);
+    });
   });
 });
