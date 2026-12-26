@@ -371,6 +371,22 @@ function makeCommentThread(
   };
 }
 
+function mockRunningWorkspace() {
+  mocks.getWorkspace.mockResolvedValue({
+    id: 'ws-test',
+    name: 'test',
+    status: 'running',
+    vmSize: 'medium',
+    vmLocation: 'fsn1',
+  });
+  mocks.getNode.mockResolvedValue({
+    id: 'node-test',
+    name: 'node-test',
+    status: 'active',
+    healthStatus: 'healthy',
+  });
+}
+
 function makeSessionResponse(sessionId: string, messages: ReturnType<typeof makeMessage>[]) {
   return {
     session: makeSession(sessionId),
@@ -395,7 +411,7 @@ function render(ui: ReactElement) {
 async function selectPhraseInMessage(fullText: string, selectedPhrase: string) {
   // Select once the page has settled, as a person does: the message-box composer focuses
   // itself when it mounts, which (as in a browser) moves the selection into its textarea.
-  // Both callers render a session the viewer can write to, so the composer always appears.
+  // Callers render a session the viewer can write to, so the composer always appears.
   await screen.findByRole('combobox');
   const message = await screen.findByText(fullText);
   const textNode = message.firstChild;
@@ -493,20 +509,7 @@ describe('ProjectMessageView — session isolation', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
     mockWsConnectionState = 'connected';
-    // Default workspace/node mocks — return pending promises to avoid side effects
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
   });
 
   afterEach(() => {
@@ -700,19 +703,7 @@ describe('ProjectMessageView — message rendering', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
   });
 
   afterEach(() => {
@@ -1863,19 +1854,7 @@ describe('ProjectMessageView — session context dropdown', () => {
 describe('ProjectMessageView — virtual scroll', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
   });
 
   it('renders messages via Virtuoso mock', async () => {
@@ -2043,19 +2022,7 @@ describe('ProjectMessageView — message anchored comments', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
     virtuosoMock.reset();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
     mocks.listMessageComments.mockResolvedValue({ comments: [] });
   });
 
@@ -2265,33 +2232,7 @@ describe('ProjectMessageView — message anchored comments', () => {
 
     render(<ProjectMessageView projectId="proj-1" sessionId="session-1" />);
 
-    // Wait for the composer, which focuses itself on mount (see selectPhraseInMessage).
-    await screen.findByRole('combobox');
-    const message = await screen.findByText(`${selectedPhrase} for a review comment.`);
-    const textNode = message.firstChild;
-    expect(textNode).toBeTruthy();
-
-    const range = document.createRange();
-    range.setStart(textNode!, 0);
-    range.setEnd(textNode!, selectedPhrase.length);
-    range.getBoundingClientRect = () =>
-      ({
-        left: 96,
-        right: 260,
-        top: 120,
-        bottom: 140,
-        width: 164,
-        height: 20,
-        x: 96,
-        y: 120,
-        toJSON: () => ({}),
-      }) as DOMRect;
-
-    await act(async () => {
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-      document.dispatchEvent(new Event('mouseup'));
-    });
+    await selectPhraseInMessage(`${selectedPhrase} for a review comment.`, selectedPhrase);
 
     const popover = await screen.findByRole('dialog', { name: 'Comment on selection' });
     const commentButton = within(popover).getByRole('button', { name: 'Comment' });
@@ -2388,19 +2329,7 @@ describe('ProjectMessageView — catch-up race regression', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
   });
 
   afterEach(() => {
@@ -2484,19 +2413,7 @@ describe('ProjectMessageView — cancel button', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
     mocks.cancelAgentPrompt.mockResolvedValue({
       status: 'cancelled',
       message: 'Prompt cancel signal sent',
@@ -2645,31 +2562,23 @@ describe('ProjectMessageView — inline idle indicator', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.clearAllMocks();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('shows Sleep control for awake idle conversation-mode session with onSleepConversation', async () => {
+  function renderIdleConversation(
+    sessionId: string,
+    status: 'active' | 'sleeping',
+    taskId: string
+  ) {
     const session = {
-      ...makeSession('sess-idle', 'active'),
+      ...makeSession(sessionId, status),
       isIdle: true,
       task: {
-        id: 'task-conv',
+        id: taskId,
         status: 'in_progress',
         taskMode: 'conversation' as const,
         executionStep: null,
@@ -2682,7 +2591,7 @@ describe('ProjectMessageView — inline idle indicator', () => {
     };
     mocks.getChatSession.mockResolvedValue({
       session,
-      messages: [makeMessage('m1', 'sess-idle', 'Hello')],
+      messages: [makeMessage('m1', sessionId, 'Hello')],
       hasMore: false,
     });
 
@@ -2691,11 +2600,17 @@ describe('ProjectMessageView — inline idle indicator', () => {
     render(
       <ProjectMessageView
         projectId="proj-1"
-        sessionId="sess-idle"
+        sessionId={sessionId}
         onSleepConversation={onSleep}
         onCloseConversation={onClose}
       />
     );
+
+    return { onSleep, onClose };
+  }
+
+  it('shows Sleep control for awake idle conversation-mode session with onSleepConversation', async () => {
+    const { onSleep, onClose } = renderIdleConversation('sess-idle', 'active', 'task-conv');
 
     // Awake idle conversation-mode dock morphs to the reversible Sleep control.
     await waitFor(() => {
@@ -2711,36 +2626,10 @@ describe('ProjectMessageView — inline idle indicator', () => {
   });
 
   it('shows Archive confirmation for sleeping conversation-mode session', async () => {
-    const session = {
-      ...makeSession('sess-sleeping', 'sleeping'),
-      isIdle: true,
-      task: {
-        id: 'task-conv-sleeping',
-        status: 'in_progress',
-        taskMode: 'conversation' as const,
-        executionStep: null,
-        errorMessage: null,
-        outputBranch: null,
-        outputPrUrl: null,
-        outputSummary: null,
-        finalizedAt: null,
-      },
-    };
-    mocks.getChatSession.mockResolvedValue({
-      session,
-      messages: [makeMessage('m1', 'sess-sleeping', 'Hello')],
-      hasMore: false,
-    });
-
-    const onSleep = vi.fn();
-    const onClose = vi.fn();
-    render(
-      <ProjectMessageView
-        projectId="proj-1"
-        sessionId="sess-sleeping"
-        onSleepConversation={onSleep}
-        onCloseConversation={onClose}
-      />
+    const { onSleep, onClose } = renderIdleConversation(
+      'sess-sleeping',
+      'sleeping',
+      'task-conv-sleeping'
     );
 
     await waitFor(() => {
@@ -2969,19 +2858,7 @@ describe('ProjectMessageView — timeline jump-to-message', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     virtuosoMock.scrollToIndexCalls.length = 0;
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
     mocks.listActivityEvents.mockResolvedValue({ events: [] });
     mocks.listNotifications.mockResolvedValue({ notifications: [], nextCursor: null });
   });
@@ -3092,19 +2969,7 @@ describe('ProjectMessageView — prepend anchors on rendered rows, not messages'
   beforeEach(() => {
     vi.clearAllMocks();
     virtuosoMock.reset();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
     mocks.listMessageComments.mockResolvedValue({ comments: [] });
   });
 
@@ -3262,19 +3127,7 @@ describe('ProjectMessageView — tool call activity groups', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     virtuosoMock.reset();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
     mocks.listChatMessages.mockResolvedValue({ messages: [], hasMore: false });
     mocks.listActivityEvents.mockResolvedValue({ events: [] });
     mocks.listNotifications.mockResolvedValue({ notifications: [], nextCursor: null });
@@ -3571,19 +3424,7 @@ describe('ProjectMessageView — SAM notice rows', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     virtuosoMock.reset();
-    mocks.getWorkspace.mockResolvedValue({
-      id: 'ws-test',
-      name: 'test',
-      status: 'running',
-      vmSize: 'medium',
-      vmLocation: 'fsn1',
-    });
-    mocks.getNode.mockResolvedValue({
-      id: 'node-test',
-      name: 'node-test',
-      status: 'active',
-      healthStatus: 'healthy',
-    });
+    mockRunningWorkspace();
     mocks.listChatMessages.mockResolvedValue({ messages: [], hasMore: false });
     mocks.listActivityEvents.mockResolvedValue({ events: [] });
     mocks.listNotifications.mockResolvedValue({ notifications: [], nextCursor: null });

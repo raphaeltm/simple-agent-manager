@@ -6,6 +6,12 @@ const focusableSelector = [
   'textarea:not([disabled])',
   'input:not([disabled])',
   'select:not([disabled])',
+  // A player with its own controls and an embedded page are tab stops of their own. Left out,
+  // a dialog whose last button comes before one wraps focus past it, and a keyboard never
+  // reaches the player.
+  'audio[controls]',
+  'video[controls]',
+  'iframe',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
@@ -147,7 +153,15 @@ export function useModalInteraction({
         return;
       }
 
-      if (!event.shiftKey && (active === last || active === currentModal || !activeIsInside)) {
+      // A player's own buttons are tab stops inside it, and while focus is on one of them the
+      // active element is still the player. Wrapping here would skip them, so the browser
+      // takes Tab from a player even when it is the last control.
+      const inPlayerControls = active instanceof HTMLMediaElement && active.controls;
+      if (
+        !event.shiftKey &&
+        !inPlayerControls &&
+        (active === last || active === currentModal || !activeIsInside)
+      ) {
         event.preventDefault();
         first.focus();
       }

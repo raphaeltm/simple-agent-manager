@@ -32,12 +32,12 @@ import {
   validateFilename,
 } from '../services/file-library';
 import {
-  contentDispositionFilename,
-  downloadContentType,
+  downloadResponseHeaders,
   hasPreviewableContent,
+  inlinePreviewCeiling,
+  inlinePreviewResponseHeaders,
   isInlinePreviewable,
   parseByteRange,
-  previewHeaders,
 } from '../services/file-serving-policy';
 import {
   assertDebugPackageVisibleTo,
@@ -253,13 +253,7 @@ libraryRoutes.get('/:fileId/download', requireAuth(), requireApproved(), async (
   try {
     const { data, file } = owned.value;
     assertDebugPackageVisibleTo(auth.user.role, file.directory);
-    const headers = {
-      'Content-Type': downloadContentType(file.mimeType),
-      'Content-Length': String(data.byteLength),
-      'Content-Disposition': `attachment; filename="${contentDispositionFilename(file.filename)}"`,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    };
+    const headers = downloadResponseHeaders(file.mimeType, file.filename, data.byteLength);
     if (c.req.method === 'HEAD') {
       owned.dispose();
       return new Response(null, { status: 200, headers });
@@ -337,21 +331,9 @@ libraryRoutes.get('/:fileId/preview', requireAuth(), requireApproved(), async (c
     throw errors.badRequest('File type is not supported for inline preview');
   }
 
-  // Enforce size limit before decrypting (reuse the configurable load-max from file-utils)
-  const previewMaxBytes = parseInt(
-    c.env.FILE_PREVIEW_MAX_BYTES ?? String(LIBRARY_DEFAULTS.FILE_PREVIEW_MAX_BYTES),
-    10
-  );
-  // A file card states the most it will take (`maxBytes`), below the general ceiling: what it
-  // knows of the file's size may describe an earlier version. It can only lower the ceiling,
-  // and the file as stored now is refused here, before anything is read from storage.
-  const askedMaxBytes = c.req.query('maxBytes');
-  if (askedMaxBytes !== undefined && !/^[1-9]\d{0,14}$/.test(askedMaxBytes)) {
-    throw errors.badRequest('maxBytes must be a positive integer');
-  }
-  const maxBytes = askedMaxBytes
-    ? Math.min(previewMaxBytes, Number(askedMaxBytes))
-    : previewMaxBytes;
+  // Enforce the size limit before decrypting. A file card may state a lower one (`maxBytes`);
+  // the file as stored now is refused here, before anything is read from storage.
+  const maxBytes = inlinePreviewCeiling(c.env, c.req.query('maxBytes'));
   if (file.sizeBytes > maxBytes) {
     throw errors.badRequest('File is too large for inline preview');
   }
@@ -371,15 +353,7 @@ libraryRoutes.get('/:fileId/preview', requireAuth(), requireApproved(), async (c
       throw errors.badRequest('File type is not supported for inline preview');
     }
 
-    const { contentType, contentSecurityPolicy } = previewHeaders(effectiveMime, c.env);
-    const headers: Record<string, string> = {
-      'Content-Type': contentType,
-      'Content-Disposition': `inline; filename="${contentDispositionFilename(file.filename)}"`,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': contentSecurityPolicy,
-      'Accept-Ranges': 'bytes',
-    };
+    const headers = inlinePreviewResponseHeaders(effectiveMime, file.filename, c.env);
     const range = parseByteRange(c.req.header('Range'), data.byteLength);
     if (range === 'unsatisfiable') {
       headers['Content-Range'] = `bytes */${data.byteLength}`;

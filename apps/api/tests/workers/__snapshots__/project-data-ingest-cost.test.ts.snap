@@ -112,7 +112,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
       },
       {
         "read": 0,
-        "statement": "SELECT id FROM chat_messages WHERE session_id = ? AND role = ? AND content = ? LIMIT 1",
+        "statement": "SELECT id FROM chat_messages WHERE session_id = ? AND role = ? AND (content = ? OR (content = ? AND CASE WHEN json_valid(tool_metadata) THEN json_type(tool_metadata, '$.attachments') = 'array' ELSE 0 END)) LIMIT 1",
         "written": 0,
       },
       {
@@ -268,7 +268,7 @@ exports[`message ingest row cost in real workerd > profiles long-session batches
       },
       {
         "read": 0,
-        "statement": "SELECT id FROM chat_messages WHERE session_id = ? AND role = ? AND content = ? LIMIT 1",
+        "statement": "SELECT id FROM chat_messages WHERE session_id = ? AND role = ? AND (content = ? OR (content = ? AND CASE WHEN json_valid(tool_metadata) THEN json_type(tool_metadata, '$.attachments') = 'array' ELSE 0 END)) LIMIT 1",
         "written": 0,
       },
       {

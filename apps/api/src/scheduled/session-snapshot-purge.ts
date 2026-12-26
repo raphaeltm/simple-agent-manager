@@ -10,6 +10,7 @@ import {
   expireDegradedSleepingConversations,
   expireSleepingConversation,
 } from '../services/session-expiry';
+import { isSaveKept, purgeKeptSaves } from '../services/session-kept-saves';
 import { DEFAULT_SESSION_SLEEP_CLAIM_LEASE_MS } from '../services/session-snapshots';
 import { destroyVmAgentContainer } from '../services/vm-agent-container';
 import {
@@ -25,6 +26,7 @@ export interface SessionSnapshotPurgeStats extends ScheduledSweepResult {
   batchSize: number;
   deletedSnapshots: number;
   deletedObjects: number;
+  deletedKeptSaves: number;
   errors: number;
 }
 
@@ -46,6 +48,7 @@ function emptySessionSnapshotPurgeStats(
     batchSize: sessionSnapshotPurgeBatchSize(env),
     deletedSnapshots: 0,
     deletedObjects: 0,
+    deletedKeptSaves: 0,
     errors: 0,
     ...overrides,
   };
@@ -84,7 +87,7 @@ export async function runSessionSnapshotPurge(
   ).toISOString();
   const candidates = await env.DATABASE.prepare(
     `SELECT id, project_id, workspace_id, node_id, chat_session_id, runtime,
-            home_r2_key, wip_r2_key, manifest_r2_key
+            home_r2_key, wip_r2_key, manifest_r2_key, snapshot_generation
      FROM session_snapshots
      WHERE expires_at < ?
        AND sleeping_at IS NOT NULL
@@ -109,6 +112,7 @@ export async function runSessionSnapshotPurge(
       home_r2_key: string | null;
       wip_r2_key: string | null;
       manifest_r2_key: string | null;
+      snapshot_generation: string | null;
     }>();
   let deletedSnapshots = 0;
   let deletedObjects = 0;
@@ -162,7 +166,11 @@ export async function runSessionSnapshotPurge(
         candidate.wip_r2_key,
         candidate.manifest_r2_key,
       ].filter((key): key is string => Boolean(key));
-      if (objectKeys.length > 0) {
+      // A kept save outlives the row that first recorded it; `purgeKeptSaves` deletes it later.
+      if (
+        objectKeys.length > 0 &&
+        !(await isSaveKept(env, candidate.chat_session_id, candidate.snapshot_generation))
+      ) {
         await env.R2.delete(objectKeys);
         deletedObjects += objectKeys.length;
       }
@@ -187,11 +195,14 @@ export async function runSessionSnapshotPurge(
     }
   }
 
+  const kept = await purgeKeptSaves(env, now, batchSize);
+
   return emptySessionSnapshotPurgeStats(env, {
     batchSize,
     deletedSnapshots,
-    deletedObjects,
-    errors,
+    deletedObjects: deletedObjects + kept.deletedObjects,
+    deletedKeptSaves: kept.deleted,
+    errors: errors + kept.errors,
   });
 }
 

@@ -77,7 +77,7 @@ Set **Zone Resources** to your specific domain and **Account Resources** to your
 
 The default deploy configures AI Gateway and writes Analytics Engine data, so keep the **AI Gateway** permission and enable **Analytics Engine** even if every user brings their own model keys. SAM also enables the Cloudflare Container instant-session runtime by default, so **Containers: Edit** is required for the default Worker deploy. The same deploy automatically builds and versions the container vm-agent; no prebuilt image, registry credential, or manual vm-agent version is required. The **Account → SSL and Certificates → Edit** permission is required for issuing per-node Origin CA certificates used for VM-agent TLS — without it, new nodes cannot obtain a TLS certificate and will fail to boot.
 
-**Optional — VM Cloudflare Tunnels:** To use outbound-only VM agent connections for newly provisioned workspace and deployment VMs, grant the runtime token **Account → Cloudflare One Connector: cloudflared → Edit** (the API catalog calls this `Cloudflare One Connector: cloudflared Write`) and set the GitHub Environment variable `VM_AGENT_TRANSPORT` to `cloudflare-tunnel`. Manual deployments use `CF_API_TOKEN` for runtime operations, so update that token before enabling the setting. The installer includes this permission in newly created runtime tokens; existing installations need their runtime token permission updated. DNS Edit is also required. No per-machine token setup is needed: SAM creates, configures, and removes the tunnels. Existing VMs and instant containers keep their current transport, and deployment VMs keep serving app routes on their public IP. See [VM transport configuration](/docs/reference/configuration/#vm-transport-and-tls).
+**Optional — VM Cloudflare Tunnels:** To use outbound-only VM agent connections for newly provisioned workspace and deployment VMs, grant the runtime token **Account → Cloudflare One Connector: cloudflared → Edit** (the API catalog calls this `Cloudflare One Connector: cloudflared Write`) and set the GitHub Environment variable `VM_AGENT_TRANSPORT` to `cloudflare-tunnel`. Manual deployments use `CF_API_TOKEN` for runtime operations, so update that token before enabling the setting. The installer includes this permission in newly created runtime tokens; existing installations need their runtime token permission updated. DNS Edit is also required. No per-machine token setup is needed: SAM creates, configures, and removes the tunnels. [Machines that people add themselves](/docs/architecture/security/#machines-people-add-themselves) always connect through a tunnel, whatever this setting says, so they need the same permission. Existing VMs and instant containers keep their current transport, and deployment VMs keep serving app routes on their public IP. See [VM transport configuration](/docs/reference/configuration/#vm-transport-and-tls).
 
 **Optional — Account Analytics read:** Add **Account → Account Analytics → Read** so superadmins see what the Cloudflare account costs. It powers the Cloudflare card on **Admin → Health & cost** (a daily usage-derived estimate of this month's Cloudflare cost and a projection) and the Analytics Engine charts on **Admin → Analytics**. Without it, the Cloudflare card says the token cannot read account analytics and what to add; the Admin → Analytics charts and the optional daily analytics forward fail with a generic error. Runtime tokens created by the installer do not include this permission yet. You can add it to an existing token in the Cloudflare dashboard; no redeploy is needed. See [Health & cost](/docs/guides/admin-settings/#cloudflare-cost-snapshot).
 
@@ -510,7 +510,7 @@ If deployment stops with a Durable Object migration-state error:
 - **"tag is not present in the checked-in history"** means `apps/api/wrangler.toml` lacks migration entries that were already applied to your Worker. Usually a hand-edited or reverted `wrangler.toml` dropped `[[migrations]]` entries: restore them so the deployed tag appears in the history, then redeploy. If instead you deployed an older release than the one already running (a rollback), don't edit `[[migrations]]`: put `main` back on the newer release and deploy it (see [Update forward, not back](#update-forward-not-back)).
 - **Never delete the API Worker to recover.** Deleting a Worker destroys every Durable Object namespace behind it — all chat sessions, messages, and task state. There is no undo.
 
-VM diagnostic evidence, ProjectData archived tool payloads, and terminal-session archive chunks/manifests use the existing application R2 bucket; there is no separate bucket or manually generated secret to configure. Pulumi creates an independent lifecycle rule for the private diagnostic prefix and the deployment sync binds the same bucket as `PROJECT_DATA_ARCHIVE_R2` for ProjectData archival. Optional stack settings are `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer). Keep the diagnostic prefix private and distinct from the reserved application namespaces `agents`, `cli`, `compose-image-artifacts`, `library`, `project-data`, `resource-history`, `session-snapshots`, `temp-uploads`, and `tts`; Pulumi rejects overrides whose top-level segment would expire objects owned by one of those features.
+VM diagnostic evidence, ProjectData archived tool payloads, and terminal-session archive chunks/manifests use the existing application R2 bucket; there is no separate bucket or manually generated secret to configure. Pulumi creates an independent lifecycle rule for the private diagnostic prefix and the deployment sync binds the same bucket as `PROJECT_DATA_ARCHIVE_R2` for ProjectData archival. Optional stack settings are `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer). Keep the diagnostic prefix private and distinct from the reserved application namespaces `agents`, `chat-attachments`, `cli`, `compose-image-artifacts`, `library`, `project-data`, `resource-history`, `session-snapshots`, `temp-uploads`, and `tts`; Pulumi rejects overrides whose top-level segment would expire objects owned by one of those features.
 
 ## Verification
 
@@ -671,7 +671,7 @@ without holding a finished rollout. Application version alone never establishes
 completion. Multiple new rollouts fail as ambiguous; no-op or
 metadata-only updates require no new rollout, but await an existing pending one.
 Gradual rollout behavior
-is preserved. During polling, HTTP 429, 5xx and network errors are logged and retried at the
+is preserved, except for deploys an installation service runs in staging mode, which use one step. During polling, HTTP 429, 5xx and network errors are logged and retried at the
 configured poll interval within the existing deadline. Other API errors, unreadable
 state and rollout failures remain immediate failures. Timeout diagnostics include
 the last read error. The pre-deploy snapshot (`snapshotApplications`) retries the same
@@ -718,42 +718,57 @@ outside its range fails the step. With the defaults the step takes at most about
 
 ### Container image reuse
 
-Before the API Worker is deployed, the **Resolve container images** step
-(`scripts/deploy/container-image-reuse.ts`) gives each Instant container image a
-content key. The key covers the Dockerfile, every file it copies, and a
+Before the API Worker is deployed, `scripts/deploy/container-image-reuse.ts` gives
+each Instant container image a content key. It runs as the **Resolve container
+images** step of a **Deploy Production** run, and in every install and update by an
+installation service (`resolveContainerImages()` in
+`scripts/deploy/installer-engine-container-images.ts`). There it covers the images SAM's
+release did not publish ready-made: a published image is used when the Dockerfile and the files
+it copies are the same, and network inputs are then as new as that release. The key covers the Dockerfile, every file it copies, and a
 fingerprint of every input installed from the network: the apt package indexes
 of each suite the image installs from, every URL the build fetches, the resolved
 dependency tree of each `npm install -g` package, and the resolved PyPI
 dependencies of each `uv tool install` (`container-image-inputs.ts`,
-`container-image-fingerprints.ts`). The registry tag `inputs-<key>` in your
-account's container registry records an image built from those inputs.
+`container-image-fingerprints.ts`). A deploy that pushes an image records its digest
+under that key in your Pulumi state bucket, signed with a key derived from the Pulumi
+passphrase (`container-image-records.ts`). Later deploys use only digests with a valid
+record.
 
 - **Inputs unchanged:** the deploy uses that image's digest. Nothing is built or
   pushed, and when it is the running image Wrangler reports no change and starts
   no rollout, so the rollout gate returns at once.
-- **Inputs changed** (including an upstream security update or dependency
+- **Only SAM's own compiled binaries changed** (the VM agent or the app builder):
+  the new binaries go in one layer on top of the last image that was built in full
+  from otherwise identical inputs, which has a record of its own. Nothing is rebuilt or
+  downloaded. This needs `crane`, which the installation service's builder has; a
+  **Deploy Production** run has no `crane` and builds the image in full.
+- **Any other input changed** (including an upstream security update or dependency
   release): the image is built and pushed under the new key, and the rollout
   gate waits for the rollout as usual.
-- **Latest rollout failed or cancelled** (or its state cannot be read): the image
-  is rebuilt to a fresh digest even when its inputs are unchanged, so the deploy
-  starts a new rollout instead of re-pointing at the one that failed.
+- **No rollout is known to have delivered the current image** (the latest one failed, was cancelled
+  or never started, or its state cannot be read): the image is rebuilt to a fresh digest, without
+  Docker's layer cache, even when its inputs are unchanged. The deploy then starts a new rollout
+  instead of re-pointing at the one that failed. A new installation has no rollout yet, so its
+  second deploy builds the images once more.
 - **Any doubt** (a Dockerfile command, fetched URL or npm install script outside
   the reviewed lists in `container-image-reviewed-inputs.ts`, a failed
   fingerprint, a registry error): the Dockerfile is left in place and Wrangler
-  builds the image as it would without this step. A failed image build fails the
-  deployment.
+  builds the image as it would without this step. An image that cannot be built fails
+  the deployment.
 
-Anyone who can push to a repository in your account's container registry can
-replace the image a tag points at, so registry write access is deploy access. That
-was already true of the deploy token, which can publish Workers too; keep
-production in a Cloudflare account, or behind a token, that staging cannot use.
+A registry tag is never trusted: it does not show who pushed the image. Without a valid record,
+or when the state bucket cannot be read, the image is built. The deploy token itself can publish
+Workers, so keep production in a Cloudflare account, or behind a token, that staging cannot use.
 
-The step's job summary lists each image's outcome and reason. A clean install
-has no recorded images, so its first deploy builds them. To always build with
-Wrangler, set the GitHub Environment variable `CONTAINER_IMAGE_REUSE_ENABLED` to
-exactly `false`. Optional `CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS` (default
+In a **Deploy Production** run, the step's job summary lists each image's outcome and
+reason. An installation service stores each image's outcome, cause and duration with the
+job's timings; if the step itself fails there, Wrangler builds the images and the
+update continues. A clean install has no recorded images, so its first deploy builds
+them. To make **Deploy Production** always build with Wrangler, set the GitHub
+Environment variable `CONTAINER_IMAGE_REUSE_ENABLED` to exactly `false`. Optional `CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS` (default
 `180000`) bounds each fingerprint request and all of an image's lookups together, and `CONTAINER_REGISTRY_CREDENTIAL_MINUTES`
-(default `30`) sets the lifetime of each short-lived registry credential.
+(default `30`) sets the lifetime of each short-lived registry credential. These three variables
+apply to **Deploy Production** runs; an installation service uses the defaults.
 
 ## First Login & Admin Access
 

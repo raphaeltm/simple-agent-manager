@@ -27,6 +27,7 @@ import {
 } from './session-sleep-episode';
 import { SessionSleepError, snapshotExceedsSizeLimit } from './session-sleep-errors';
 import { persistSessionSleepFallbackNotice } from './session-sleep-fallback-notices';
+import { askAgentBeforeSleep, SleepQuestionAskedError } from './session-sleep-question';
 import { confirmSessionSleepFallbackStopping } from './session-sleep-recovery-point';
 import { endAgentTurnForRequiredSleep } from './session-sleep-required-turn-end';
 import {
@@ -150,6 +151,12 @@ async function verifyAndBeginSleepTeardown(
     sleepStateChanged(stateAfter, stateAtStop, requirement)
   ) {
     throw new Error('Workspace activity changed during snapshot artifact verification');
+  }
+  if (
+    !freshHarnessExpected &&
+    (await askAgentBeforeSleep(env, { workspace, requirement, claimId, snapshot: verified }))
+  ) {
+    throw new SleepQuestionAskedError();
   }
   if (
     !(await beginSessionSnapshotStopping(db, workspace.chatSessionId, claimId, finalGeneration))
@@ -397,6 +404,8 @@ export async function sleepWorkspaceSession(
       outcome: 'success',
     });
   } catch (error) {
+    // Not a failure: the question released the claim and scheduled the next attempt.
+    if (error instanceof SleepQuestionAskedError) throw error;
     log.info('session_lifecycle.sleep_phase', {
       workspaceId: workspace.id,
       phase: teardownStartedAt === null ? 'snapshot_verify' : 'teardown',

@@ -101,7 +101,7 @@ func (s *Server) handleSendPrompt(w http.ResponseWriter, r *http.Request) {
 
 	if body.DeliveryID != "" {
 		s.handleVersionedPromptDelivery(w, host, workspaceID, sessionID, body.ProtocolVersion,
-			body.DeliveryID, body.MessageID, body.Prompt, syntheticReqID, promptParams)
+			body.DeliveryID, body.MessageID, body.Prompt, body.Housekeeping, syntheticReqID, promptParams)
 		return
 	}
 
@@ -156,6 +156,7 @@ func (s *Server) handleVersionedPromptDelivery(
 	workspaceID, sessionID string,
 	protocolVersion int,
 	deliveryID, messageID, prompt string,
+	housekeeping bool,
 	reqID, promptParams json.RawMessage,
 ) {
 	hash := promptDeliveryFingerprint(protocolVersion, messageID, prompt)
@@ -186,6 +187,9 @@ func (s *Server) handleVersionedPromptDelivery(
 		receipt.RuntimeIdentity = s.executionRuntimeID
 		writeVersionedPromptResponse(w, http.StatusConflict, "not_ready", sessionID, receipt)
 		return
+	}
+	if housekeeping {
+		accepted.MarkHousekeeping()
 	}
 	receipt, claimed, err := s.store.ClaimPromptDelivery(workspaceID, sessionID,
 		deliveryID, s.executionRuntimeID)

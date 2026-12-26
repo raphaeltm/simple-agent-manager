@@ -318,6 +318,15 @@ describe('Node page', () => {
     expect(screen.queryByText(/Failed to load events/)).not.toBeInTheDocument();
   });
 
+  it('does not offer to stop a machine that belongs to a person', async () => {
+    const machine = await mocks.getNode();
+    mocks.getNode.mockResolvedValue({ ...machine, name: 'studio', nodeClass: 'user-owned' });
+    renderNode('/nodes/node-1');
+    expect((await screen.findAllByText('studio')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /delete node/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /stop node/i })).not.toBeInTheDocument();
+  });
+
   it('optimistically shows node as stopping when stop is clicked', async () => {
     mocks.stopNode.mockReturnValue(new Promise(() => {}));
 

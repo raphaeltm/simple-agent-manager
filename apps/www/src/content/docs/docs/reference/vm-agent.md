@@ -3,7 +3,7 @@ title: VM Agent Reference
 description: The Go agent running on each VM — managing containers and AI coding agent sessions.
 ---
 
-The VM Agent is a Go binary (`packages/vm-agent/`) that runs on each provisioned node. It listens on port 8443 (HTTPS) and provides HTTP/WebSocket endpoints for container management and AI coding agent sessions (Claude Code, OpenAI Codex, Gemini CLI, Google Antigravity, Mistral Vibe, OpenCode, and Amp).
+The VM Agent is a Go binary (`packages/vm-agent/`) that runs on each provisioned node. On a [machine someone added](/docs/architecture/security/#machines-people-add-themselves) the same binary is also the background service (`vm-agent machine run`), and one more copy runs inside each workspace. On a rented node it listens on port 8443 (HTTPS) and provides HTTP/WebSocket endpoints for container management and AI coding agent sessions (Claude Code, OpenAI Codex, Gemini CLI, Google Antigravity, Mistral Vibe, OpenCode, and Amp).
 
 ## HTTP Endpoints
 
