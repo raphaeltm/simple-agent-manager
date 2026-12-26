@@ -65,7 +65,7 @@ export function EditMachinePane({
         className="grid min-w-0 gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if ((renamed || moved) && trimmed && !save.isPending) save.mutate();
+          save.mutate();
         }}
       >
         <MachineFields

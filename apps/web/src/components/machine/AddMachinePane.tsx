@@ -84,10 +84,6 @@ export function AddMachinePane({
       : owned >= data.maxMachines
         ? `You have ${owned} of ${data.maxMachines} machines. Remove one to add another.`
         : null;
-  const trimmed = name.trim();
-  // A link can name a project whose pool this person may not add to.
-  const poolAllowed =
-    pool.scope === 'user' || data?.poolProjects.some((project) => project.id === pool.projectId);
 
   return (
     <Pane aria-labelledby="add-machine-title" className="grid min-w-0 gap-4 p-4">
@@ -123,7 +119,7 @@ export function AddMachinePane({
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (trimmed && poolAllowed && !join.isPending) join.mutate({ name: trimmed, pool });
+            if (!join.isPending) join.mutate({ name: name.trim(), pool });
           }}
         >
           <p className="m-0 text-sm text-fg-muted">
