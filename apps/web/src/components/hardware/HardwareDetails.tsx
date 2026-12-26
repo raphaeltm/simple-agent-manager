@@ -14,7 +14,11 @@ export type Hardware = Pick<
   | 'observedProviderInstanceVcpuCount'
   | 'observedProviderInstanceMemoryMb'
   | 'observedProviderInstanceDiskGb'
-> & { vmSize?: string | null; cloudProvider?: string | null };
+> & {
+  vmSize?: string | null;
+  cloudProvider?: string | null;
+  nodeClass?: NodeResponse['nodeClass'];
+};
 
 function amount(value: number | null | undefined, unit: string, divisor = 1): string {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -23,6 +27,19 @@ function amount(value: number | null | undefined, unit: string, divisor = 1): st
 }
 
 export function hardwareRows(hardware: Partial<Hardware>): Array<[string, string]> {
+  if (hardware.nodeClass === 'user-owned') {
+    // Nobody ordered this one from a catalog, so there is no type and nothing to compare with.
+    return [
+      [
+        'Hardware',
+        [
+          amount(hardware.observedProviderInstanceVcpuCount, 'vCPU'),
+          amount(hardware.observedProviderInstanceMemoryMb, 'GB RAM', 1024),
+          amount(hardware.observedProviderInstanceDiskGb, 'GB disk'),
+        ].join(' · '),
+      ],
+    ];
+  }
   const configured =
     hardware.providerInstanceType ||
     hardware.providerInstanceVcpuCount ||
@@ -77,7 +94,11 @@ export function HardwareDetails({
       {showProvider && (
         <div>
           <dt className="text-fg-muted">Provider</dt>
-          <dd className="m-0 text-fg-primary">{hardware.cloudProvider ?? 'Unknown'}</dd>
+          <dd className="m-0 text-fg-primary">
+            {hardware.nodeClass === 'user-owned'
+              ? 'Your own machine'
+              : (hardware.cloudProvider ?? 'Unknown')}
+          </dd>
         </div>
       )}
       {hardwareRows(hardware).map(([label, value]) => (

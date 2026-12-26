@@ -305,6 +305,7 @@ export interface WorkspaceResponse {
   hardware?: Pick<
     NodeResponse,
     | 'cloudProvider'
+    | 'nodeClass'
     | 'vmSize'
     | 'providerInstanceType'
     | 'providerInstanceVcpuCount'

@@ -73,6 +73,7 @@ crudRoutes.get('/', requireAuth(), requireApproved(), async (c) => {
       node: {
         vmSize: schema.nodes.vmSize,
         cloudProvider: schema.nodes.cloudProvider,
+        nodeClass: schema.nodes.nodeClass,
         providerInstanceType: schema.nodes.providerInstanceType,
         providerInstanceVcpuCount: schema.nodes.providerInstanceVcpuCount,
         providerInstanceMemoryMb: schema.nodes.providerInstanceMemoryMb,

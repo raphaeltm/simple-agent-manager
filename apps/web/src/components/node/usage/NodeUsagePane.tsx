@@ -14,9 +14,11 @@ import { ChevronRight, Rocket, Server } from 'lucide-react';
 import { memo, useMemo } from 'react';
 import { Link } from 'react-router';
 
+import { machineStatus } from '../../../lib/own-machine';
 import { HardwareDetails } from '../../hardware/HardwareDetails';
 import { CPU_COLOR, MEMORY_COLOR, MirrorChart, Swatch } from './MirrorChart';
 import {
+  formatAge,
   formatGb,
   formatVcpu,
   formatVcpuBare,
@@ -61,7 +63,7 @@ function nodeActions(
   }
   items.push({
     id: 'delete',
-    label: 'Delete',
+    label: node.nodeClass === 'user-owned' ? 'Remove' : 'Delete',
     variant: 'danger',
     onClick: () => handlers.onDelete(node.id),
     disabled: node.status === 'creating' || node.status === 'stopping',
@@ -103,8 +105,18 @@ export interface NodeUsagePaneProps {
   sessions: NodeWorkspaceResourceUsage[] | undefined;
   usageWindow: UsageWindow | null;
   clock: number;
+  /** For a person's own machine: which chats it takes. */
+  machineUse?: string;
   onStop: (id: string) => void;
   onDelete: (id: string) => void;
+}
+
+/** "last heard from 3h ago", for an own machine that does not answer now. */
+function lastHeardFrom(node: NodeResponse, clock: number): string | null {
+  const at = Date.parse(node.lastHeartbeatAt ?? '');
+  if (Number.isNaN(at)) return null;
+  const age = formatAge(at, clock);
+  return `last heard from ${age === 'just now' ? age : `${age} ago`}`;
 }
 
 export const NodeUsagePane = memo(function NodeUsagePane({
@@ -112,11 +124,14 @@ export const NodeUsagePane = memo(function NodeUsagePane({
   sessions,
   usageWindow,
   clock,
+  machineUse,
   onStop,
   onDelete,
 }: NodeUsagePaneProps) {
   const spec = machineSpec(node);
-  const status = STATUS_CHIP[node.status] ?? STATUS_CHIP.running;
+  const own = node.nodeClass === 'user-owned';
+  const ownStatus = own ? machineStatus(node) : null;
+  const status = ownStatus ?? STATUS_CHIP[node.status] ?? STATUS_CHIP.running;
   const isDeployment = node.nodeRole === 'deployment';
   const live = useMemo(() => liveMemoryByWorkspace(node, clock), [node, clock]);
   const rows = useMemo(
@@ -182,7 +197,8 @@ export const NodeUsagePane = memo(function NodeUsagePane({
               <Chip tone={status.tone} size="sm" dot={status.dot}>
                 {status.label}
               </Chip>
-              {node.status === 'running' &&
+              {!own &&
+                node.status === 'running' &&
                 node.healthStatus &&
                 node.healthStatus !== 'healthy' && (
                   <Chip tone={node.healthStatus === 'unhealthy' ? 'danger' : 'muted'} size="sm">
@@ -200,7 +216,13 @@ export const NodeUsagePane = memo(function NodeUsagePane({
             </span>
           </div>
           <p className="m-0 mt-0.5 text-[12.5px] text-fg-muted [overflow-wrap:anywhere]">
-            {[spec.location, specLine(spec), isDeployment ? 'Deployment' : null]
+            {[
+              spec.location,
+              ownStatus?.label === 'Offline' ? lastHeardFrom(node, clock) : null,
+              machineUse,
+              specLine(spec),
+              isDeployment ? 'Deployment' : null,
+            ]
               .filter(Boolean)
               .join(' · ')}
             {node.providerInstancePriceDisplay ? ` · ${node.providerInstancePriceDisplay}` : ''}
