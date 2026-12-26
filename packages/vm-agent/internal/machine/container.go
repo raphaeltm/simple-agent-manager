@@ -7,15 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/config"
 )
 
 const (
-	// The same image a rented machine uses when a repository brings none. Its user 1000 has sudo.
+	// The same image a rented machine uses when a repository brings none.
 	slotImage    = config.DefaultDevcontainerImage
 	slotUserID   = 1000
 	slotUserName = "node"
@@ -27,6 +29,16 @@ const (
 	metadataNetwork     = "169.254.0.0/16"
 	appArmorProfile     = "sam-inner-docker"
 	appArmorProfilePath = "/etc/apparmor.d/" + appArmorProfile
+	warmContainer       = "sam-agents"
+
+	// More than a large build with a browser needs. A workspace that starts processes without end
+	// fails by itself, not together with the owner's computer.
+	slotProcessLimit = "8192"
+
+	// Docker answers these within seconds. A stuck one must not hold a workspace's lock forever.
+	containerStartTimeout  = 3 * time.Minute
+	containerRemoveTimeout = 2 * time.Minute
+	containerQueryTimeout  = 30 * time.Second
 )
 
 // containerLauncher runs a slot as two containers that share one private network:
@@ -36,7 +48,9 @@ const (
 //   - Docker for the workspace's own containers, running without root rights on this machine. It
 //     needs a looser system call filter, which is why the workspace does not run it itself.
 //
-// Neither gets this machine's Docker socket, its files, or a privileged container.
+// Neither gets this machine's Docker socket, its files, or a privileged container. The workspace
+// has no way to become root: root in a container is this machine's root behind a few walls, and
+// together with a second container that has looser ones it could step around them.
 type containerLauncher struct {
 	layout Layout
 	// innerProfile is the AppArmor profile of the second container; empty without AppArmor.
@@ -87,6 +101,8 @@ func slotContainer(workspaceID string) string { return "sam-ws-" + strings.ToLow
 func innerDocker(workspaceID string) string   { return slotContainer(workspaceID) + "-docker" }
 
 func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
+	defer cancel()
 	name := slotContainer(spec.WorkspaceID)
 	if err := removeContainers(ctx, spec.WorkspaceID); err != nil {
 		return "", err
@@ -122,6 +138,7 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, 
 func (c containerLauncher) slotArgs(spec launchSpec) []string {
 	args := []string{"run", "--detach", "--name", slotContainer(spec.WorkspaceID), "--label", machineLabel,
 		"--init", "--user", fmt.Sprintf("%d:%d", slotUserID, slotUserID),
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", slotProcessLimit,
 		// The supervisor starts it again: Docker would do so without the metadata block.
 		"--restart", "no",
 		"--network", slotContainer(spec.WorkspaceID),
@@ -147,6 +164,8 @@ func (c containerLauncher) innerArgs(spec launchSpec) []string {
 		"--oom-score-adj", "500",
 		"--log-driver", "local",
 		"--security-opt", "seccomp=unconfined", "--security-opt", "systempaths=unconfined",
+		// What rootless Docker needs to give its containers their own user ids, and nothing else.
+		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--pids-limit", slotProcessLimit,
 		"--device", "/dev/net/tun", "--device", "/dev/fuse",
 		"--volume", spec.Dir + ":" + spec.Dir,
 		"--mount", "type=volume,source=" + innerDocker(spec.WorkspaceID) +
@@ -163,9 +182,11 @@ func innerDockerHost(slotDir string) string {
 }
 
 func (containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, containerQueryTimeout)
+	defer cancel()
 	out, err := output(ctx, "docker", "port", slotContainer(workspaceID), strconv.Itoa(slotIngressPort)+"/tcp")
 	if err != nil {
-		if isMissing(err) || strings.Contains(err.Error(), "no public port") {
+		if isMissing(err) || strings.Contains(strings.ToLower(err.Error()), "no public port") {
 			return "", nil
 		}
 		return "", err
@@ -183,6 +204,8 @@ func removeContainers(ctx context.Context, workspaceID string) error {
 }
 
 func (containerLauncher) Remove(ctx context.Context, workspaceID string) error {
+	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
+	defer cancel()
 	if err := removeContainers(ctx, workspaceID); err != nil {
 		return err
 	}
@@ -215,9 +238,13 @@ func (containerLauncher) RemoveAll(ctx context.Context) error {
 	return errors.Join(command(ctx, "apparmor_parser", "--remove", appArmorProfilePath), os.Remove(appArmorProfilePath))
 }
 
+var missing = regexp.MustCompile(`no such (container|volume|network)|network \S+ not found`)
+
+// isMissing reports whether Docker itself answered that the thing does not exist. A machine without
+// a docker command, or a daemon that is away, says nothing about that.
 func isMissing(err error) bool {
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "no such ") || strings.Contains(text, "not found")
+	var ended *exec.ExitError
+	return errors.As(err, &ended) && missing.MatchString(strings.ToLower(err.Error()))
 }
 
 func unlessMissing(err error) error {
@@ -228,6 +255,7 @@ func unlessMissing(err error) error {
 }
 
 // prepareDocker fetches the images, and takes the Docker client for workspaces out of one of them.
+// It is quick when a machine already has them.
 func (l Layout) prepareDocker(ctx context.Context) error {
 	for _, image := range []string{slotImage, innerDockerImage} {
 		if command(ctx, "docker", "image", "inspect", image) == nil {
@@ -237,8 +265,7 @@ func (l Layout) prepareDocker(ctx context.Context) error {
 			return err
 		}
 	}
-	source := filepath.Join(l.Docker(), "image")
-	if from, err := os.ReadFile(source); err == nil && string(from) == innerDockerImage {
+	if _, err := os.Stat(filepath.Join(l.Docker(), "bin", "docker")); err == nil {
 		return nil
 	}
 	fresh := l.Docker() + ".new"
@@ -252,19 +279,33 @@ func (l Layout) prepareDocker(ctx context.Context) error {
 	if err := command(ctx, "docker", "create", "--name", name, "--label", machineLabel, innerDockerImage); err != nil {
 		return err
 	}
-	err := errors.Join(
+	if err := errors.Join(
 		command(ctx, "docker", "cp", name+":/usr/local/bin/docker", filepath.Join(fresh, "bin", "docker")),
 		command(ctx, "docker", "cp", name+":"+dockerPlugins, filepath.Join(fresh, "cli-plugins")),
-		command(ctx, "docker", "rm", "--force", "--volumes", name))
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(fresh, "image"), []byte(innerDockerImage), 0o644); err != nil {
-		return err
-	}
-	// Running workspaces keep the directory they mounted.
-	if err := os.RemoveAll(l.Docker()); err != nil {
+		command(ctx, "docker", "rm", "--force", "--volumes", name)); err != nil {
 		return err
 	}
 	return os.Rename(fresh, l.Docker())
+}
+
+// warmShared installs the shared coding agents. Installing one runs its authors' scripts, so it
+// happens in a container that can write only where the agents go.
+func (l Layout) warmShared(ctx context.Context, controlPlaneURL string) error {
+	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
+	defer cancel()
+	if err := unlessMissing(command(ctx, "docker", "rm", "--force", warmContainer)); err != nil {
+		return err
+	}
+	return command(ctx, "docker", l.warmArgs(controlPlaneURL)...)
+}
+
+func (l Layout) warmArgs(controlPlaneURL string) []string {
+	args := []string{"run", "--rm", "--name", warmContainer, "--label", machineLabel, "--log-driver", "none",
+		// Root, so that the agents belong to root and no workspace can change them.
+		"--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", slotProcessLimit,
+		"--volume", l.Binary() + ":" + l.Binary() + ":ro", "--volume", l.Node() + ":" + l.Node() + ":ro",
+		"--volume", l.Agents() + ":" + l.Agents(), "--volume", acp.SharedCodexRuntimeRoot + ":" + acp.SharedCodexRuntimeRoot,
+		"--env", "HOME=/tmp/home", "--env", "NPM_CONFIG_PREFIX=" + l.Agents(), "--env", "NPM_CONFIG_CACHE=/tmp/npm",
+		"--env", "PATH=" + filepath.Join(l.Agents(), "bin") + ":" + filepath.Join(l.Node(), "bin") + ":/usr/local/bin:/usr/bin:/bin"}
+	return append(args, "--entrypoint", l.Binary(), slotImage, "machine", "warm", "--url", controlPlaneURL)
 }

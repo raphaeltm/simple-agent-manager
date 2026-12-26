@@ -126,6 +126,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			session = resumed
+			s.rememberSessionStatus(workspaceID, requestedSessionID)
 			slog.Info("Auto-resumed suspended session on WebSocket attach", "workspace", workspaceID, "session", requestedSessionID)
 		}
 	}

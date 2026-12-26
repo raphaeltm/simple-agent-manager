@@ -79,10 +79,7 @@ export async function handleNodeProvisioning(
   }
   const requestedSizeBeforeProvisioning: VMSize = state.config.vmSize;
 
-  if (
-    state.config.capacityPoolSelection &&
-    state.config.capacityPoolSelection.candidates.length === 0
-  ) {
+  if (state.config.capacityPoolSelection?.candidates.length === 0) {
     throw capacityPoolNoCandidatesError(state.config.capacityPoolSelection);
   }
 

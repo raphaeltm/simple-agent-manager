@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,12 @@ type Slot struct {
 	Branch      string    `json:"branch"`
 	Secret      string    `json:"secret"`
 	CreatedAt   time.Time `json:"createdAt"`
+	// CallbackToken is the workspace's own credential, for reporting that it could not start.
+	CallbackToken string `json:"callbackToken"`
+	// HandedOver is set once the slot's agent has SAM's create call and reports for itself.
+	HandedOver bool `json:"handedOver,omitempty"`
+	// Failure is why the workspace never started. SAM is told, and then the slot is removed.
+	Failure string `json:"failure,omitempty"`
 	// Deleting is set before anything is removed, so a crash cannot bring a deleted slot back.
 	Deleting bool `json:"deleting,omitempty"`
 }
@@ -46,10 +53,16 @@ type createRequest struct {
 	CallbackToken string `json:"callbackToken"`
 }
 
+// slotHTTP reaches the agent of a slot, which must not send the supervisor elsewhere on the machine.
+var slotHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 type slotManager struct {
 	layout   Layout
+	cp       *controlPlane
 	id       *Identity
 	launcher launcher
+	// prepared is closed once this machine had its chance to install the shared agents.
+	prepared chan struct{}
 
 	mu    sync.Mutex
 	slots map[string]*Slot
@@ -57,11 +70,55 @@ type slotManager struct {
 	addresses map[string]string
 	// busy serializes work on one workspace without holding mu across process starts.
 	busy map[string]*sync.Mutex
+	// starting holds how to stop each workspace that is being created right now.
+	starting map[string]context.CancelFunc
 }
 
-func newSlotManager(layout Layout, id *Identity, l launcher) *slotManager {
-	return &slotManager{layout: layout, id: id, launcher: l, slots: map[string]*Slot{},
-		addresses: map[string]string{}, busy: map[string]*sync.Mutex{}}
+func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
+	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, prepared: make(chan struct{}),
+		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
+		starting: map[string]context.CancelFunc{}}
+}
+
+// beginStart marks a workspace as being created until the returned function runs. Deleting the
+// workspace ends ctx.
+func (m *slotManager) beginStart(base context.Context, workspaceID string) (ctx context.Context, done func()) {
+	ctx, cancel := context.WithCancel(base)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.starting[workspaceID] = cancel
+	return ctx, func() {
+		cancel()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.starting, workspaceID)
+	}
+}
+
+func (m *slotManager) cancelStart(workspaceID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cancel := m.starting[workspaceID]; cancel != nil {
+		cancel()
+	}
+}
+
+func (m *slotManager) startingCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.starting)
+}
+
+// change updates a slot's record on disk and in memory. Without a record there is nothing to do.
+func (m *slotManager) change(workspaceID string, apply func(*Slot)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stored := m.slots[workspaceID]
+	if stored == nil {
+		return nil
+	}
+	apply(stored)
+	return writeJSONFile(m.layout.SlotFile(workspaceID), stored)
 }
 
 // get and list return copies: the stored slot changes under mu.
@@ -132,7 +189,7 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 		return nil, false, err
 	}
 	slot = &Slot{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, Repository: req.Repository,
-		Branch: req.Branch, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC()}
+		Branch: req.Branch, CallbackToken: req.CallbackToken, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC()}
 	if err := writeJSONFile(m.layout.SlotFile(slot.WorkspaceID), slot); err != nil {
 		return nil, false, err
 	}
@@ -217,7 +274,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		return err
 	}
 	spec := launchSpec{WorkspaceID: slot.WorkspaceID, Binary: m.layout.Binary(),
-		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Env: env, Dir: dir}
+		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir}
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {
 		return err
@@ -237,14 +294,19 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	return nil
 }
 
+// slotURL is never encrypted: the address is this machine's own loopback.
+func slotURL(address, path string) string {
+	return (&url.URL{Scheme: "http", Host: address, Path: path}).String()
+}
+
 func healthy(ctx context.Context, address string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, slotURL(address, "/health"), nil)
 	if err != nil {
 		return false
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := slotHTTP.Do(req)
 	if err != nil {
 		return false
 	}
@@ -252,39 +314,54 @@ func healthy(ctx context.Context, address string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// remove ends the slot's processes and deletes its files, then proves both. It is safe to repeat.
-func (m *slotManager) remove(ctx context.Context, slot *Slot) error {
-	m.mu.Lock()
-	stored := m.slots[slot.WorkspaceID]
-	if stored == nil { // another request finished first
-		m.mu.Unlock()
-		return nil
-	}
-	stored.Deleting = true
-	err := writeJSONFile(m.layout.SlotFile(slot.WorkspaceID), stored)
-	m.mu.Unlock()
-	if err != nil {
+// remove ends the slot's processes and deletes its files, then proves both. It is safe to repeat,
+// and needs no record: one that became unreadable must not leave its workspace behind. The caller
+// holds the slot's lock.
+func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
+	if err := validWorkspaceID(workspaceID); err != nil {
 		return err
 	}
-	if err := m.launcher.Remove(ctx, slot.WorkspaceID); err != nil {
+	if err := m.change(workspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
 		return err
 	}
-	dir := m.layout.SlotDir(slot.WorkspaceID)
+	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
+		return err
+	}
+	dir := m.layout.SlotDir(workspaceID)
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("the workspace directory is still there")
 	}
-	_ = os.Remove(m.layout.SlotEnv(slot.WorkspaceID))
-	if err := os.Remove(m.layout.SlotFile(slot.WorkspaceID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	_ = os.Remove(m.layout.SlotEnv(workspaceID))
+	if err := os.Remove(m.layout.SlotFile(workspaceID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	m.mu.Lock()
-	delete(m.slots, slot.WorkspaceID)
-	delete(m.addresses, slot.WorkspaceID)
+	delete(m.slots, workspaceID)
+	delete(m.addresses, workspaceID)
 	m.mu.Unlock()
 	return nil
+}
+
+// giveUp tells SAM why the workspace never started and then removes it. Until SAM has heard it, the
+// record stays and settle tries again. If SAM refuses, the workspace is not one it still waits for:
+// it did start just before the service ended, or is being deleted. Then SAM decides. The caller
+// holds the slot's lock.
+func (m *slotManager) giveUp(ctx context.Context, slot *Slot) error {
+	path := "/api/workspaces/" + url.PathEscape(slot.WorkspaceID) + "/provisioning-failed"
+	message := map[string]string{"errorMessage": "This machine could not start the workspace: " + slot.Failure}
+	err := m.cp.post(ctx, path, slot.CallbackToken, message, nil)
+	var refused *statusError
+	if errors.As(err, &refused) && refused.status/100 == 4 {
+		slog.Warn("machine: SAM does not wait for this workspace any more", "workspaceId", slot.WorkspaceID, "error", err)
+		return m.change(slot.WorkspaceID, func(s *Slot) { s.Failure, s.HandedOver = "", true })
+	}
+	if err != nil {
+		return fmt.Errorf("failure not reported yet: %w", err)
+	}
+	return m.remove(ctx, slot.WorkspaceID)
 }
 
 // adopt reads the slots of the previous supervisor.
@@ -301,6 +378,9 @@ func (m *slotManager) adopt() error {
 			slog.Error("machine: unreadable slot record", "file", filepath.Base(file), "error", err)
 			continue
 		}
+		if !slot.HandedOver && slot.Failure == "" {
+			slot.Failure = "SAM's service on it restarted at that moment"
+		}
 		m.slots[slot.WorkspaceID] = slot
 	}
 	return nil
@@ -310,10 +390,7 @@ func (m *slotManager) adopt() error {
 func (m *slotManager) keep(ctx context.Context) {
 	for ctx.Err() == nil {
 		m.settle(ctx)
-		select {
-		case <-ctx.Done():
-		case <-time.After(slotCheckInterval):
-		}
+		pause(ctx, slotCheckInterval)
 	}
 }
 
@@ -342,7 +419,13 @@ func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error 
 		return nil
 	}
 	if slot.Deleting {
-		return m.remove(ctx, slot)
+		return m.remove(ctx, workspaceID)
+	}
+	if slot.Failure != "" {
+		return m.giveUp(ctx, slot)
+	}
+	if !slot.HandedOver {
+		return nil // about to be created
 	}
 	address, err := m.launcher.Address(ctx, workspaceID)
 	if err != nil {

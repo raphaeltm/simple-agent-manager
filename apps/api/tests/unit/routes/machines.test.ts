@@ -215,6 +215,11 @@ describe('limits and permissions', () => {
     expect((await create()).status).toBe(201);
   });
 
+  it('allows five machines when no admin has set a limit', async () => {
+    for (let n = 0; n < 5; n++) expect((await join()).status).toBe(201);
+    expect((await create()).body.message).toContain('already have 5 machines,');
+  });
+
   it('holds the limit when two codes race for the last place', async () => {
     state.settings['machines.maxPerUser'] = 1;
     const codes = [(await create()).body.code, (await create()).body.code];
@@ -271,6 +276,24 @@ describe('a registered machine', () => {
     expect(await token(machineKey, nodeId)).toBe(401);
     sqlite.exec(`DELETE FROM nodes`);
     expect(await token(machineKey, nodeId)).toBe(401);
+  });
+
+  it('is told which programs this installation runs, for its own processor', async () => {
+    env.VM_AGENT_REQUIRED_VERSION = 'release-2';
+    const { code } = (await create()).body;
+    const joined = await post('/enroll', {
+      code,
+      installId: crypto.randomUUID(),
+      facts: { ...facts, arch: 'arm64' },
+    });
+    const { nodeId, machineKey } = joined.body;
+    const ask = () => post(`/${nodeId}/token`, {}, { Authorization: `Bearer ${machineKey}` });
+    const { body } = await ask();
+    expect(body.agentRelease).toBe('release-2');
+    expect(body.cloudflared).toEqual(joined.body.cloudflared);
+    expect(body.cloudflared.url).toMatch(/cloudflared-linux-arm64$/);
+    sqlite.exec(`UPDATE machine_enrollments SET facts_json = 'broken'`);
+    expect(await ask()).toMatchObject({ status: 200, body: { cloudflared: null } });
   });
 
   it('cannot use its key for another machine', async () => {

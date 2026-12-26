@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
+	pathpkg "path"
 	"strings"
 )
 
-const maxBrokerBody = 4 << 20
+const (
+	maxBrokerBody  = 4 << 20
+	maxRenewalBody = 64 << 10
+)
 
 // broker answers the node-level calls of a slot's agent. The agent was written to hold the node
 // token; here it holds a slot secret instead, and this allow-list decides what that is worth:
@@ -42,12 +45,13 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path = "/" + path
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBrokerBody))
-	if err != nil {
-		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+	// The checks below read this path and SAM reads it again, so it must mean one thing only.
+	if path != pathpkg.Clean(path) || strings.ContainsAny(path, "%?#\\") {
+		reply(w, http.StatusForbidden, map[string]string{"error": "not allowed from a workspace"})
 		return
 	}
-	node := "/api/nodes/" + url.PathEscape(b.cp.id.NodeID)
+	node := b.cp.nodePath()
+	incidents := node + "/diagnostic-incidents/"
 
 	// Workspace token renewal carries two credentials: the workspace's in the header, the node's
 	// in the body. The slot sends its secret as the second.
@@ -55,6 +59,10 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var renewal struct {
 			NodeID    string `json:"nodeId"`
 			NodeToken string `json:"nodeToken"`
+		}
+		body, ok := readBody(w, r, maxRenewalBody)
+		if !ok {
+			return
 		}
 		if json.Unmarshal(body, &renewal) != nil || !slot.owns(renewal.NodeToken) {
 			reply(w, http.StatusUnauthorized, map[string]string{"error": "slot secret required"})
@@ -70,17 +78,28 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusUnauthorized, map[string]string{"error": "slot secret required"})
 		return
 	}
+	post := r.Method == http.MethodPost
 	switch {
 	case path == node+"/ready" || path == node+"/heartbeat":
 		// The machine is one node: the supervisor reports for it.
 		reply(w, http.StatusOK, map[string]string{"status": "running"})
-	case r.Method == http.MethodPost && slot.ProjectID != "" &&
-		path == "/api/projects/"+slot.ProjectID+"/node-acp-heartbeat",
-		path == node+"/errors", strings.HasPrefix(path, node+"/diagnostic-incidents/"):
-		b.forward(w, r, path, "Bearer "+b.cp.token(), body)
+	case post && slot.ProjectID != "" && path == "/api/projects/"+slot.ProjectID+"/node-acp-heartbeat",
+		post && path == node+"/errors",
+		(post || r.Method == http.MethodPut) && strings.HasPrefix(path, incidents):
+		if body, ok := readBody(w, r, maxBrokerBody); ok {
+			b.forward(w, r, path, "Bearer "+b.cp.token(), body)
+		}
 	default:
 		reply(w, http.StatusForbidden, map[string]string{"error": "not allowed from a workspace"})
 	}
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+	}
+	return body, err == nil
 }
 
 func (b *broker) forward(w http.ResponseWriter, r *http.Request, path, authorization string, body []byte) {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,7 +20,7 @@ func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
 	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "state.db")
 	s.config.ResumeSessionsOnStart = true
 	key := "ws:session"
-	mcp := []acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: "https://api.example.test/mcp", Token: "test-session-token"}}
+	mcp := []acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: "https://api.example.test/mcp", Token: "test-session-token", Headers: []acp.McpHeader{}}}
 	profile := profileOverrides{SettingsResolved: true, Model: "test-model", Effort: "high"}
 	task := taskCallbackContext{ProjectID: "project", TaskID: "task", WorkspaceID: "ws", TaskMode: "task", FreshWorkspace: true}
 	s.registerSessionMcpServers("ws", "session", mcp)
@@ -36,9 +37,10 @@ func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
 		t.Fatalf("mode %v", info.Mode())
 	}
 
-	s.agentSessions = agentsessions.NewManager()
-	s.sessionHosts, s.sessionMcpServers = map[string]*acp.SessionHost{}, map[string][]acp.McpServerEntry{}
-	s.sessionProfileOvr, s.sessionTaskCtx = map[string]profileOverrides{}, nil
+	// The token of its MCP server was renewed since the chat started.
+	mcp[0].Token = "renewed-session-token"
+	s.registerSessionMcpServers("ws", "session", mcp)
+	loseMemory(s)
 
 	original, delay := restoreResumedSessionAgent, sessionResumeDelay
 	sessionResumeDelay = 0
@@ -66,6 +68,58 @@ func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
 	task.FreshWorkspace = false
 	if s.sessionProfileOvr[key] != profile || s.sessionTaskCtx[key] != task || !reflect.DeepEqual(s.sessionMcpServers[key], mcp) || s.sessionHosts[key] == nil {
 		t.Errorf("settings lost: %+v %+v %+v", s.sessionProfileOvr[key], s.sessionTaskCtx[key], s.sessionMcpServers[key])
+	}
+}
+
+func loseMemory(s *Server) {
+	s.agentSessions = agentsessions.NewManager()
+	s.sessionHosts, s.sessionMcpServers = map[string]*acp.SessionHost{}, map[string][]acp.McpServerEntry{}
+	s.sessionProfileOvr, s.sessionTaskCtx = map[string]profileOverrides{}, nil
+}
+
+// An agent the owner stopped must not start again by itself, and must still be there to resume.
+func TestAStoppedChatStaysStoppedAfterTheMachineRestarts(t *testing.T) {
+	original := restoreResumedSessionAgent
+	defer func() { restoreResumedSessionAgent = original }()
+	starts := 0
+	restoreResumedSessionAgent = func(context.Context, *acp.SessionHost, string, string, string) error { starts++; return nil }
+	stop, suspend := (*Server).handleStopAgentSession, (*Server).handleSuspendAgentSession
+	for name, step := range map[string]struct {
+		handle func(*Server, http.ResponseWriter, *http.Request)
+		resume bool
+		want   agentsessions.Status
+	}{
+		"stopped":   {stop, false, agentsessions.StatusStopped},
+		"suspended": {suspend, false, agentsessions.StatusSuspended},
+		"resumed":   {suspend, true, agentsessions.StatusRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newRestoreRetryTestServer(t)
+			s.config.PersistenceDBPath, s.config.ResumeSessionsOnStart = filepath.Join(t.TempDir(), "state.db"), true
+			if err := s.store.InsertTab(persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat", AcpSessionID: "conversation-1"}); err != nil {
+				t.Fatal(err)
+			}
+			s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})
+			if w := nodeManagementPOST(t, s, func(w http.ResponseWriter, r *http.Request) { step.handle(s, w, r) }, "ws", "session", "/", nil); w.Code != http.StatusOK {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			if step.resume {
+				if w := nodeManagementPOST(t, s, s.handleResumeAgentSession, "ws", "session", "/", nil); w.Code != http.StatusOK {
+					t.Fatalf("resume: %d %s", w.Code, w.Body)
+				}
+			}
+			loseMemory(s)
+			starts = 0
+			s.resumeRememberedSession(s.rememberedSessionFile("session"))
+			defer s.stopSessionHost("ws", "session")
+			session, ok := s.agentSessions.Get("ws", "session")
+			if !ok || session.Status != step.want || session.AcpSessionID != "conversation-1" || session.AgentType != "claude-code" {
+				t.Errorf("session %+v", session)
+			}
+			if running := step.want == agentsessions.StatusRunning; running != (starts == 1) {
+				t.Errorf("%d agent starts", starts)
+			}
+		})
 	}
 }
 

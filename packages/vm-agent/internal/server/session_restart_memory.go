@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,12 +11,13 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
 )
 
 // A workspace on someone's own machine outlives a reboot: its files and the coding agent's own
 // history are still on disk. rememberedSession is the rest of what a chat needs to go on, which the
 // agent otherwise keeps only in memory. The file is readable by the workspace's own user alone,
-// like the state database beside it.
+// like the state database beside it, which already keeps the chat's MCP servers.
 type rememberedSession struct {
 	WorkspaceID   string
 	SessionID     string
@@ -24,8 +26,9 @@ type rememberedSession struct {
 	ChatSessionID string
 	Profile       profileOverrides
 	Task          *taskCallbackContext
-	McpServers    []acp.McpServerEntry
 	Interactions  acp.AcpInteractionRuntimeConfig
+	// Status is what the chat was last asked to be. Only a running one starts again by itself.
+	Status agentsessions.Status
 }
 
 const (
@@ -54,14 +57,57 @@ func (s *Server) rememberSession(workspaceID, sessionID, agentType string, inter
 	s.sessionHostMu.Lock()
 	remembered := rememberedSession{WorkspaceID: workspaceID, SessionID: sessionID, AgentType: agentType,
 		ProjectID: runtime.ProjectID, ChatSessionID: firstNonEmpty(session.RoutedChatSessionID(), runtime.ChatSessionID),
-		Profile: s.sessionProfileOvr[key], McpServers: s.sessionMcpServers[key], Interactions: interactions}
+		Profile: s.sessionProfileOvr[key], Interactions: interactions, Status: session.Status}
 	if task, ok := s.sessionTaskCtx[key]; ok {
 		task.FreshWorkspace = false // it has run: a later failure is not a first-start failure
 		remembered.Task = &task
 	}
 	s.sessionHostMu.Unlock()
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	s.saveRememberedSession(remembered)
+}
 
-	path := filepath.Join(s.rememberedSessionsDir(), sessionID+".json")
+// rememberSessionStatus is called when a chat was stopped, suspended or resumed, so that a restart
+// does not start an agent its owner had stopped.
+func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
+	if !s.config.ResumeSessionsOnStart {
+		return
+	}
+	session, ok := s.agentSessions.Get(workspaceID, sessionID)
+	if !ok {
+		return
+	}
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	remembered, err := readRememberedSession(s.rememberedSessionFile(sessionID))
+	if errors.Is(err, os.ErrNotExist) {
+		return // it never started
+	}
+	if err != nil {
+		slog.Error("Chat status not saved: its settings are unreadable", "sessionId", sessionID, "error", err)
+		return
+	}
+	remembered.Status = session.Status
+	s.saveRememberedSession(remembered)
+}
+
+func (s *Server) rememberedSessionFile(sessionID string) string {
+	return filepath.Join(s.rememberedSessionsDir(), sessionID+".json")
+}
+
+func readRememberedSession(file string) (rememberedSession, error) {
+	var remembered rememberedSession
+	body, err := os.ReadFile(file)
+	if err == nil {
+		err = json.Unmarshal(body, &remembered)
+	}
+	return remembered, err
+}
+
+// The caller holds rememberedSessionsMu.
+func (s *Server) saveRememberedSession(remembered rememberedSession) {
+	path := s.rememberedSessionFile(remembered.SessionID)
 	body, err := json.Marshal(remembered)
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(path), 0o700)
@@ -73,12 +119,12 @@ func (s *Server) rememberSession(workspaceID, sessionID, agentType string, inter
 		err = os.Rename(path+".tmp", path)
 	}
 	if err != nil {
-		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", sessionID, "error", err)
+		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", remembered.SessionID, "error", err)
 	}
 }
 
 // ResumeRememberedSessions brings every chat of this workspace back after a restart, in the same
-// conversation. SAM keeps messages for a chat whose agent is not up yet, so they arrive afterwards.
+// conversation and, for one that was stopped or suspended, in that state. SAM keeps messages for a chat whose agent is not up yet, so they arrive afterwards.
 func (s *Server) ResumeRememberedSessions() {
 	if !s.config.ResumeSessionsOnStart {
 		return
@@ -90,11 +136,7 @@ func (s *Server) ResumeRememberedSessions() {
 }
 
 func (s *Server) resumeRememberedSession(file string) {
-	var remembered rememberedSession
-	body, err := os.ReadFile(file)
-	if err == nil {
-		err = json.Unmarshal(body, &remembered)
-	}
+	remembered, err := readRememberedSession(file)
 	if err != nil {
 		slog.Error("Chat settings unreadable after a restart", "file", filepath.Base(file), "error", err)
 		return
@@ -125,40 +167,18 @@ func (s *Server) resumeFromMemory(m rememberedSession) error {
 	}
 	session, exists := s.agentSessions.Get(m.WorkspaceID, m.SessionID)
 	if !exists {
-		tabs, err := s.store.ListTabs(m.WorkspaceID)
-		if err != nil {
+		var err error
+		if session, err = s.registerFromMemory(m); err != nil {
 			return err
 		}
-		acpSessionID := ""
-		for _, tab := range tabs {
-			if tab.ID == m.SessionID {
-				acpSessionID = tab.AcpSessionID
-			}
-		}
-		if acpSessionID == "" {
-			return fmt.Errorf("the coding agent never opened this conversation")
-		}
-		if m.ProjectID != "" && m.ChatSessionID != "" && s.getOrCreateReporter(m.WorkspaceID, m.ProjectID, m.ChatSessionID) == nil {
-			return fmt.Errorf("message reporter unavailable")
-		}
-		key := m.WorkspaceID + ":" + m.SessionID
-		s.sessionHostMu.Lock()
-		s.sessionProfileOvr[key] = m.Profile
-		s.sessionMcpServers[key] = m.McpServers
-		if m.Task != nil {
-			if s.sessionTaskCtx == nil {
-				s.sessionTaskCtx = make(map[string]taskCallbackContext)
-			}
-			s.sessionTaskCtx[key] = *m.Task
-		}
-		s.sessionHostMu.Unlock()
-		if _, _, err = s.agentSessions.CreateRouted(m.WorkspaceID, m.SessionID, "", "", m.ProjectID, m.ChatSessionID); err != nil {
-			return err
-		}
-		if err = s.agentSessions.UpdateAcpSessionID(m.WorkspaceID, m.SessionID, acpSessionID, m.AgentType); err != nil {
-			return err
-		}
-		session, _ = s.agentSessions.Get(m.WorkspaceID, m.SessionID)
+	}
+	switch m.Status {
+	case agentsessions.StatusStopped:
+		_, err := s.agentSessions.Stop(m.WorkspaceID, m.SessionID)
+		return err
+	case agentsessions.StatusSuspended:
+		_, err := s.agentSessions.Suspend(m.WorkspaceID, m.SessionID)
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
 	defer cancel()
@@ -168,4 +188,43 @@ func (s *Server) resumeFromMemory(m rememberedSession) error {
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
 	return restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, "")
+}
+
+// registerFromMemory makes the session known again as it was, without starting anything.
+func (s *Server) registerFromMemory(m rememberedSession) (agentsessions.Session, error) {
+	none := agentsessions.Session{}
+	tabs, err := s.store.ListTabs(m.WorkspaceID)
+	if err != nil {
+		return none, err
+	}
+	acpSessionID := ""
+	for _, tab := range tabs {
+		if tab.ID == m.SessionID {
+			acpSessionID = tab.AcpSessionID
+		}
+	}
+	if acpSessionID == "" {
+		return none, fmt.Errorf("the coding agent never opened this conversation")
+	}
+	if m.ProjectID != "" && m.ChatSessionID != "" && s.getOrCreateReporter(m.WorkspaceID, m.ProjectID, m.ChatSessionID) == nil {
+		return none, fmt.Errorf("message reporter unavailable")
+	}
+	key := m.WorkspaceID + ":" + m.SessionID
+	s.sessionHostMu.Lock()
+	s.sessionProfileOvr[key] = m.Profile
+	if m.Task != nil {
+		if s.sessionTaskCtx == nil {
+			s.sessionTaskCtx = make(map[string]taskCallbackContext)
+		}
+		s.sessionTaskCtx[key] = *m.Task
+	}
+	s.sessionHostMu.Unlock()
+	if _, _, err := s.agentSessions.CreateRouted(m.WorkspaceID, m.SessionID, "", "", m.ProjectID, m.ChatSessionID); err != nil {
+		return none, err
+	}
+	if err := s.agentSessions.UpdateAcpSessionID(m.WorkspaceID, m.SessionID, acpSessionID, m.AgentType); err != nil {
+		return none, err
+	}
+	session, _ := s.agentSessions.Get(m.WorkspaceID, m.SessionID)
+	return session, nil
 }

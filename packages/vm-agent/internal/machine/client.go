@@ -31,6 +31,8 @@ func newControlPlane(layout Layout, id *Identity) *controlPlane {
 	return &controlPlane{layout: layout, id: id, http: &http.Client{Timeout: controlPlaneTimeout}}
 }
 
+func (c *controlPlane) nodePath() string { return "/api/nodes/" + url.PathEscape(c.id.NodeID) }
+
 func (c *controlPlane) token() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -86,16 +88,29 @@ func (c *controlPlane) post(ctx context.Context, path, bearer string, body, into
 	return json.Unmarshal(reply, into)
 }
 
+// wanted names the versions a machine of this installation runs. Empty means: no change.
+type wanted struct {
+	AgentRelease string    `json:"agentRelease"`
+	Cloudflared  Connector `json:"cloudflared"`
+}
+
 // renew exchanges the machine key for a fresh node token. The key is the machine's lasting
-// identity: the owner revokes it by removing the machine. It returns the agent release SAM wants.
-func (c *controlPlane) renew(ctx context.Context) (string, error) {
+// identity: the owner revokes it by removing the machine. It returns the programs SAM wants here.
+func (c *controlPlane) renew(ctx context.Context) (wanted, error) {
 	var reply struct {
 		CallbackToken string `json:"callbackToken"`
-		AgentRelease  string `json:"agentRelease"`
+		wanted
 	}
 	path := "/api/machines/" + url.PathEscape(c.id.NodeID) + "/token"
 	if err := c.post(ctx, path, c.id.MachineKey, struct{}{}, &reply); err != nil {
-		return "", err
+		return wanted{}, err
 	}
-	return reply.AgentRelease, c.adoptToken(reply.CallbackToken)
+	return reply.wanted, c.adoptToken(reply.CallbackToken)
+}
+
+func (c *controlPlane) adoptConnector(connector Connector) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.id.Cloudflared = connector
+	return writeJSONFile(c.layout.Identity(), c.id)
 }

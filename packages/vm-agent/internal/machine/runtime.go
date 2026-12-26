@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,6 +24,9 @@ import (
 const (
 	nodeVersion     = "v22.24.0"
 	downloadTimeout = 15 * time.Minute
+	warmTimeout     = 15 * time.Minute
+	warmRetryMin    = time.Minute
+	warmRetryMax    = time.Hour
 )
 
 // Node.js publishes these in SHASUMS256.txt. The coding agents need Node 22 or later, and what a
@@ -79,7 +81,7 @@ func platform() string {
 }
 
 func (l Layout) installNode(ctx context.Context) error {
-	if out, err := exec.CommandContext(ctx, filepath.Join(l.Node(), "bin", "node"), "--version").Output(); err == nil && strings.TrimSpace(string(out)) == nodeVersion {
+	if _, err := os.Stat(filepath.Join(l.Node(), "bin", "node")); err == nil {
 		return nil
 	}
 	sha := nodeSHA256[platform()]
@@ -97,9 +99,6 @@ func (l Layout) installNode(ctx context.Context) error {
 		return err
 	}
 	if err := unpack(archive, fresh); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(l.Node()); err != nil {
 		return err
 	}
 	return os.Rename(fresh, l.Node())
@@ -158,33 +157,41 @@ func unpack(archive, to string) error {
 	}
 }
 
-// warm installs the shared coding agents. It runs in the background after the machine is already
-// online: a workspace that comes first installs its own.
-func (l Layout) warm(ctx context.Context) error {
-	// After an update, for images the new version changed.
-	if err := l.prepareDocker(ctx); err != nil {
-		slog.Warn("machine: first workspaces will start slower", "error", err)
-	}
-	id, err := l.loadIdentity()
-	if err != nil {
-		return err
-	}
-	for name, value := range map[string]string{
-		"HOME":              filepath.Join(l.State(), "home"),
-		"NPM_CONFIG_PREFIX": l.Agents(),
-		"NPM_CONFIG_CACHE":  filepath.Join(l.State(), "npm-cache"),
-		"PATH":              filepath.Join(l.Agents(), "bin") + ":" + filepath.Join(l.Node(), "bin") + ":/usr/local/bin:/usr/bin:/bin",
-	} {
-		if err := os.Setenv(name, value); err != nil {
-			return err
+// installTools puts in place what every workspace needs to start. It is quick when nothing changed.
+func (l Layout) installTools(ctx context.Context) error {
+	return errors.Join(l.installNode(ctx), l.prepareDocker(ctx))
+}
+
+// prepare installs what this version of SAM pins, and tries again until it has everything. It calls
+// tools and agents after the first attempt at each, whether or not that worked.
+func (l Layout) prepare(ctx context.Context, controlPlaneURL string, tools, agents func()) {
+	missingTools := l.installTools(ctx)
+	tools()
+	for delay := warmRetryMin; ctx.Err() == nil; delay = min(2*delay, warmRetryMax) {
+		if missingTools != nil {
+			missingTools = l.installTools(ctx)
 		}
+		err := errors.Join(missingTools, l.warmShared(ctx, controlPlaneURL))
+		if agents != nil {
+			agents()
+			agents = nil
+		}
+		if err == nil {
+			slog.Info("machine: tools and shared agents ready")
+			return
+		}
+		slog.Warn("machine: tools or shared agents missing, trying again", "in", delay, "error", err)
+		pause(ctx, delay)
 	}
+}
+
+// warm installs the shared coding agents where NPM_CONFIG_PREFIX points. See warmShared.
+func warm(ctx context.Context, controlPlaneURL string) error {
 	var failed error
 	for _, agent := range sharedAgents {
-		started := time.Now()
-		err := acp.InstallShared(ctx, agent, id.ControlPlaneURL)
-		slog.Info("machine: shared agent", "agent", agent, "ms", time.Since(started).Milliseconds(), "error", err)
-		failed = errors.Join(failed, err)
+		if err := acp.InstallShared(ctx, agent, controlPlaneURL); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", agent, err))
+		}
 	}
 	return failed
 }

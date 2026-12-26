@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -23,6 +25,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
 const testNodeToken = "the-real-node-token"
@@ -37,6 +40,14 @@ type fakeSAM struct {
 	got []seen
 	// answers replaces the usual answer for some paths.
 	answers map[string]any
+	files   map[string]string
+	status  map[string]int
+}
+
+func (f *fakeSAM) setStatus(path string, status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status[path] = status
 }
 
 func newFakeSAM(t *testing.T) *fakeSAM {
@@ -44,7 +55,7 @@ func newFakeSAM(t *testing.T) *fakeSAM {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeSAM{key: key}
+	f := &fakeSAM{key: key, status: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/.well-known/jwks.json" {
 			e := big.NewInt(int64(key.E)).Bytes()
@@ -55,7 +66,16 @@ func newFakeSAM(t *testing.T) *fakeSAM {
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.got = append(f.got, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
+		status := f.status[r.URL.Path]
 		f.mu.Unlock()
+		if status != 0 {
+			reply(w, status, map[string]string{"error": "no"})
+			return
+		}
+		if file, ok := f.files[r.URL.Path]; ok {
+			_, _ = io.WriteString(w, file)
+			return
+		}
 		if answer := f.answers[r.URL.Path]; answer != nil {
 			reply(w, 200, answer)
 			return
@@ -98,11 +118,19 @@ type stubLauncher struct {
 	servers map[string]*httptest.Server
 	starts  int
 	fail    error
+	hang    bool  // Start waits until it is cancelled
 	unknown error // what Address answers when Docker itself is away
 	hits    []seen
 }
 
-func (l *stubLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
+func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+	if l.hang {
+		l.mu.Lock()
+		l.starts++
+		l.mu.Unlock()
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	if l.fail != nil {
 		return "", l.fail
 	}
@@ -175,8 +203,9 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	if stub != nil {
 		stub.servers = map[string]*httptest.Server{}
 	}
-	slots := newSlotManager(layout, id, l)
 	cp := newControlPlane(layout, id)
+	slots := newSlotManager(layout, cp, l)
+	close(slots.prepared)
 	validator, err := auth.NewJWTValidator(sam.URL+"/.well-known/jwks.json", id.NodeID, sam.URL, "workspace-terminal")
 	if err != nil {
 		t.Fatal(err)
@@ -358,9 +387,27 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 		"/slots/NOPE/api/nodes/NODE1/heartbeat":                     404,
 		"/api/nodes/NODE1/heartbeat":                                404,
 		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/i1/upload": 200,
+		// SAM's router would read these as another call, made with the machine's own token.
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/../origin-ca-certificate":         403,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/%2e%2e/origin-ca-certificate":     403,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/%252e%252e/origin-ca-certificate": 403,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/..%2f..%2f..%2fworkspaces":        403,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/..%5corigin-ca-certificate":       403,
+		"/slots/WS1/api/nodes/NODE1/errors%3Fx=/diagnostic-incidents/":                     403,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/x%23/artifacts":                   403,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents//artifacts":                       403,
+		"/slots/WS1/api/workspaces/WS1/../../nodes/NODE1/token":                            403,
 	} {
 		if got := do(path, one.Secret, map[string]string{}); got != want {
 			t.Errorf("%s: got %d, want %d", path, got, want)
+		}
+	}
+	if got := call(r.broker, "DELETE", "/slots/WS1/api/nodes/NODE1/diagnostic-incidents/i1", one.Secret, nil, nil).Code; got != 403 {
+		t.Errorf("a workspace deleted an incident: %d", got)
+	}
+	for _, sent := range r.sam.calls("/") {
+		if strings.Contains(sent.path, "..") || strings.Contains(sent.path, "origin-ca") {
+			t.Errorf("SAM got %s", sent.path)
 		}
 	}
 	if len(r.sam.calls("/api/nodes/NODE1/heartbeat")) != 0 {
@@ -383,12 +430,136 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 	}
 }
 
+func handedOver(s *Slot) { s.HandedOver = true }
+
+// SAM's create call is gone with the old service, so such a workspace can never become ready.
+func TestAnInterruptedStartIsReportedAfterARestart(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	ctx := context.Background()
+	const failed = "/api/workspaces/WS1/provisioning-failed"
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1", CallbackToken: "cb-WS1"}); err != nil {
+		t.Fatal(err)
+	}
+	next := newSlotManager(r.layout, r.slots.cp, r.launcher)
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	r.sam.setStatus(failed, 503)
+	next.settle(ctx)
+	if next.get("WS1") == nil {
+		t.Fatal("removed before SAM heard why")
+	}
+	r.sam.setStatus(failed, 0)
+	next.settle(ctx)
+	if calls := r.sam.calls(failed); len(calls) != 2 || calls[1].auth != "Bearer cb-WS1" || next.get("WS1") != nil || r.launcher.started() != 0 {
+		t.Fatalf("%+v, still there: %v", calls, next.get("WS1") != nil)
+	}
+
+	// The service ended between SAM's answer and its own note of it: the workspace runs.
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	r.sam.setStatus("/api/workspaces/WS2/provisioning-failed", 409)
+	next.settle(ctx)
+	next.settle(ctx)
+	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !healthy(ctx, next.address("WS2")) {
+		t.Fatalf("a workspace SAM uses was given up: %+v", slot)
+	}
+}
+
+func TestDeletingAWorkspaceEndsItsStart(t *testing.T) {
+	r := newRig(t, &stubLauncher{hang: true})
+	r.create(t, "WS1")
+	eventually(t, "the start is under way", func() bool { return r.launcher.started() == 1 })
+	if n := r.slots.startingCount(); n != 1 {
+		t.Fatalf("%d starting: an update would interrupt this one", n)
+	}
+	began := time.Now()
+	w := call(r.http, "DELETE", "/workspaces/WS1", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), deletion("WS1"))
+	if w.Code != 200 || time.Since(began) > 5*time.Second || r.slots.get("WS1") != nil {
+		t.Fatalf("delete: %d after %s", w.Code, time.Since(began))
+	}
+	eventually(t, "nothing is starting", func() bool { return r.slots.startingCount() == 0 })
+	if calls := r.sam.calls("/api/workspaces/WS1/provisioning-failed"); len(calls) != 0 {
+		t.Errorf("a deleted workspace was reported as failed: %+v", calls)
+	}
+}
+
+func TestDeletingAWorkspaceWithoutARecordStillRemovesIt(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	slot, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1"})
+	if err := r.slots.start(context.Background(), slot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.layout.SlotFile("WS1"), []byte("{half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := newSlotManager(r.layout, r.slots.cp, r.launcher)
+	if err := errors.Join(next.adopt(), next.remove(context.Background(), "WS1")); err != nil {
+		t.Fatal(err)
+	}
+	if address, _ := r.launcher.Address(context.Background(), "WS1"); address != "" {
+		t.Error("it still runs")
+	}
+	for _, path := range []string{r.layout.SlotDir("WS1"), r.layout.SlotFile("WS1"), r.layout.SlotEnv("WS1")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s is still there", path)
+		}
+	}
+}
+
+// A new version replaces the running one only when it is what SAM asked for and runs here.
+func TestUpdateKeepsTheOldAgentUnlessTheNewOneRuns(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	ctx := context.Background()
+	if err := os.WriteFile(r.layout.Binary(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agent := func() string { raw, _ := os.ReadFile(r.layout.Binary()); return string(raw) }
+	serve := func(content string) { r.sam.files = map[string]string{"/api/agent/download": content} }
+	for name, content := range map[string]string{
+		"another version": "#!/bin/sh\necho other\n", "no program": "<html>", "one that crashes": "#!/bin/sh\nexit 1\n",
+	} {
+		serve(content)
+		if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); updated || err == nil || agent() != "old" {
+			t.Errorf("%s: updated=%v err=%v", name, updated, err)
+		}
+	}
+	good := "#!/bin/sh\n[ \"$1 $2\" = \"machine version\" ] && echo new\n"
+	serve(good)
+	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); !updated || err != nil || agent() != good {
+		t.Errorf("updated=%v err=%v", updated, err)
+	}
+	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: sysinfo.Version}); updated || err != nil {
+		t.Errorf("an update to the same version: updated=%v err=%v", updated, err)
+	}
+
+	r.sam.files["/cloudflared"] = "connector"
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte("connector")))
+	connector := Connector{Version: "2", URL: r.sam.URL + "/cloudflared", SHA256: strings.Repeat("0", 64)}
+	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{Cloudflared: connector}); updated || err == nil {
+		t.Error("a tunnel connector with another checksum was accepted")
+	}
+	connector.SHA256 = sum
+	for _, want := range []bool{true, false} { // the second time it is already there
+		if updated, err := update(ctx, r.layout, r.slots.cp, wanted{Cloudflared: connector}); updated != want || err != nil {
+			t.Errorf("connector: updated=%v err=%v, want %v", updated, err, want)
+		}
+	}
+	if raw, _ := os.ReadFile(r.layout.Cloudflared()); string(raw) != "connector" {
+		t.Errorf("connector is %q", raw)
+	}
+}
+
 func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
 	ctx := context.Background()
 	for _, id := range []string{"RUNS", "ENDED", "DELETING"} {
 		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id})
-		if err != nil || r.slots.start(ctx, slot) != nil {
+		if err != nil || r.slots.start(ctx, slot) != nil || r.slots.change(id, handedOver) != nil {
 			t.Fatal("could not start", id, err)
 		}
 	}
@@ -399,7 +570,7 @@ func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
 	_ = writeJSONFile(r.layout.SlotFile("DELETING"), gone)
 	_ = r.launcher.Remove(ctx, "ENDED")
 
-	next := newSlotManager(r.layout, r.id, r.launcher)
+	next := newSlotManager(r.layout, r.slots.cp, r.launcher)
 	if err := next.adopt(); err != nil {
 		t.Fatal(err)
 	}
@@ -431,12 +602,16 @@ func TestASlotBeingCreatedIsLeftAlone(t *testing.T) {
 	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"}); err != nil {
 		t.Fatal(err)
 	}
+	r.slots.settle(context.Background())
 	unlock := r.slots.lock("WS1")
 	r.slots.settle(context.Background())
 	if n := r.launcher.started(); n != 0 {
 		t.Fatal("a second start raced with the first")
 	}
 	unlock()
+	if err := r.slots.change("WS1", handedOver); err != nil {
+		t.Fatal(err)
+	}
 	r.slots.settle(context.Background())
 	if n := r.launcher.started(); n != 1 {
 		t.Fatalf("%d starts", n)
@@ -466,7 +641,11 @@ func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, err
 	if err != nil {
 		return "", err
 	}
-	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = spec.Env, spec.Dir, log, log
+	env, err := os.ReadFile(spec.EnvFile)
+	if err != nil {
+		return "", err
+	}
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = strings.Split(strings.TrimSpace(string(env)), "\n"), spec.Dir, log, log
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runs[spec.WorkspaceID] = cmd

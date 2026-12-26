@@ -22,10 +22,11 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   );
   const reasons = [...new Set(hosts.flatMap((host) => host.reasons ?? []))];
   const offline = unreachable || (reasons.length === 1 && reasons[0] === STALE_TELEMETRY_REASON);
-  const message = offline
-    ? `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`
-    : reasons.length > 0
-      ? `No machine in ${pool} can take this run now: ${reasons.join('; ')}.`
-      : `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
+  let message = `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
+  if (offline) {
+    message = `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`;
+  } else if (reasons.length > 0) {
+    message = `No machine in ${pool} can take this run now: ${reasons.join('; ')}.`;
+  }
   return Object.assign(new Error(message), { permanent: true });
 }

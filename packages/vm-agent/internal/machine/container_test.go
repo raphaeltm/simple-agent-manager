@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,7 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	slot, inner := c.slotArgs(testSpec(layout)), c.innerArgs(testSpec(layout))
 	for name, args := range map[string][]string{"workspace": slot, "inner docker": inner} {
 		line := strings.Join(args, " ")
-		for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--cap-add", "--network host", "--pid", "0.0.0.0", layout.State() + ":"} {
+		for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--network host", "--pid=", "--pid host", "0.0.0.0", layout.State() + ":"} {
 			if strings.Contains(line, forbidden) {
 				t.Errorf("%s has %q: %s", name, forbidden, line)
 			}
@@ -50,11 +51,41 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	if user := values(slot, "--user"); !slices.Equal(user, []string{"1000:1000"}) {
 		t.Errorf("the workspace runs as %v", user)
 	}
-	if options := values(slot, "--security-opt"); len(options) != 0 {
-		t.Errorf("the workspace has looser confinement than Docker's own: %v", options)
+	// Root in the workspace, together with the looser second container, could take over the machine.
+	if options := values(slot, "--security-opt"); !slices.Equal(options, []string{"no-new-privileges"}) {
+		t.Errorf("the workspace's confinement: %v", options)
+	}
+	for name, want := range map[string]struct{ args, added []string }{
+		"workspace": {slot, nil}, "inner docker": {inner, []string{"SETUID", "SETGID"}},
+		"agent install": {layout.warmArgs("https://api.example.test"), nil},
+	} {
+		if drop, add := values(want.args, "--cap-drop"), values(want.args, "--cap-add"); !slices.Equal(drop, []string{"ALL"}) || !slices.Equal(add, want.added) {
+			t.Errorf("%s: drops %v, adds %v", name, drop, add)
+		}
+		if len(values(want.args, "--pids-limit")) != 1 {
+			t.Errorf("%s may start processes without end", name)
+		}
 	}
 	if restart := values(slot, "--restart"); !slices.Equal(restart, []string{"no"}) {
 		t.Errorf("Docker restarts the workspace (%v), and then without its metadata block", restart)
+	}
+}
+
+func TestOnlyDockersOwnAnswerMeansMissing(t *testing.T) {
+	ctx := context.Background()
+	for text, want := range map[string]bool{
+		"Error response from daemon: No such container: sam-ws-1":        true,
+		"Error response from daemon: get sam-ws-1: no such volume":       true,
+		"Error response from daemon: network sam-ws-1 not found":         true,
+		"Cannot connect to the Docker daemon. No such file or directory": false,
+		"docker: command not found":                                      false,
+	} {
+		if err := command(ctx, "sh", "-c", `echo "$0" >&2; exit 1`, text); isMissing(err) != want {
+			t.Errorf("%q: missing=%v", text, !want)
+		}
+	}
+	if err := command(ctx, "/nonexistent/docker"); err == nil || isMissing(err) {
+		t.Errorf("without Docker everything counts as removed: %v", err)
 	}
 }
 

@@ -78,6 +78,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 			logs, _ := output(ctx, "docker", "logs", slotContainer(id))
 			t.Fatalf("%v\n%s", err, logs)
 		}
+		if err := r.slots.change(id, handedOver); err != nil {
+			t.Fatal(err)
+		}
 		t.Logf("%s answers after %s", id, time.Since(began).Round(time.Millisecond))
 	}
 	in := func(id, script string) (string, error) {
@@ -92,20 +95,27 @@ func TestContainersOnRealDocker(t *testing.T) {
 	if _, err := in("LIVE2", "(node -e 'require(\"http\").createServer((q,s)=>s.end(\"two\")).listen(3000)' >/dev/null 2>&1 &) ; sleep 1; curl -sf http://localhost:3000"); err != nil {
 		t.Fatalf("a dev server inside a workspace: %v", err)
 	}
+	// Codex comes from SAM, which this test does without. Claude Code comes from npm.
+	if err := layout.warmShared(ctx, "http://127.0.0.1:9"); err == nil || strings.Contains(err.Error(), "claude-code:") {
+		t.Errorf("shared agents: %v", err)
+	}
 	for name, check := range map[string]struct{ script, want string }{
+		"has the shared agent at once":   {"claude --version >/dev/null && dirname $(command -v claude)", filepath.Join(layout.Agents(), "bin")},
+		"cannot change the shared agent": {"touch " + filepath.Join(layout.Agents(), "x") + " 2>/dev/null || echo refused", "refused"},
 		"is an ordinary user":            {"id -u", "1000"},
-		"may install packages":           {"sudo id -u", "0"},
+		"cannot become root":             {"sudo -n id -u 2>/dev/null || echo refused", "refused"},
+		"cannot forge network packets":   {"python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)' 2>/dev/null || echo refused", "refused"},
 		"writes files":                   {"echo hi > a && cat a", "hi"},
 		"reaches the internet":           {"curl -s -o /dev/null -w '%{http_code}' https://www.google.com/generate_204", "204"},
 		"runs a container":               {"docker run --rm alpine echo inside", "inside"},
 		"shares its files with one":      {"echo shared > s && docker run --rm -v $PWD:/w alpine cat /w/s", "shared"},
 		"reaches a published port":       {"docker run -d --rm -p 8088:80 nginx:alpine >/dev/null && sleep 2 && curl -s -o /dev/null -w '%{http_code}' http://localhost:8088", "200"},
 		"builds and composes":            {"printf 'services:\\n  a:\\n    build:\\n      dockerfile_inline: |\\n        FROM alpine\\n        RUN echo built > /x\\n    command: cat /x\\n' > compose.yml && docker compose run --rm --quiet-pull a 2>/dev/null", "built"},
-		"cannot see the machine's files": {"ls " + layout.State() + " 2>/dev/null; sudo ls " + layout.State() + " 2>&1 | grep -c 'No such file'", "1"},
+		"cannot see the machine's files": {"ls " + layout.State() + " 2>&1 | grep -c 'No such file'", "1"},
 		"cannot see its neighbour":       {"ls " + layout.Slots(), "LIVE1"},
 		"cannot call its neighbour":      {"curl -s -m 3 http://" + otherIP + ":3000 || echo refused", "refused"},
 		"has no cloud metadata":          {"curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
-		"cannot undo that":               {"sudo ip route del unreachable 169.254.0.0/16 2>/dev/null; sudo curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
+		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"has none in its containers":     {"docker run --rm alpine wget -T 3 -qO- http://169.254.169.254/ 2>/dev/null || echo unreachable", "unreachable"},
 		"cannot change the machine":      {"docker run --rm --privileged alpine sh -c 'echo x > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || echo refused", "refused"},
 	} {
@@ -134,7 +144,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
-	if err := r.slots.remove(ctx, r.slots.get("LIVE1")); err != nil {
+	if err := r.slots.remove(ctx, "LIVE1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(layout.SlotDir("LIVE1")); !os.IsNotExist(err) {
