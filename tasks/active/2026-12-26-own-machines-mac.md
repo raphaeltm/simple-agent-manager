@@ -54,8 +54,8 @@ the service for people's own machines ran only on Linux.
 - [x] A Mac with Apple silicon joins with the same command as a Linux machine (`machines.test.ts`,
       `machine-install-script.test.ts`)
 - [x] A chat keeps its folder, user and ports when it wakes (`accounts_test.go`)
-- [ ] A chat cannot read the owner's files, another chat's files or SAM's key (live test)
-- [ ] No process of a sleeping chat is left; nothing of a deleted chat is left (live test)
+- [x] A chat cannot read the owner's files, another chat's files or SAM's key (`accounts_live_test.go`)
+- [x] No process of a sleeping chat is left; nothing of a deleted chat is left (`service_live_test.go`)
 - [ ] A chat on staging builds and tests an iPhone app on a Mac
 
 ## First run on a real Mac (2026-12-26, about 20:10 UTC)
@@ -78,12 +78,25 @@ crash with a chat open, an iPhone app, sleep, wake, a full disk (caches go first
 next chat with the same account can read (nothing), and uninstall. By hand: after a restart of the Mac
 the service was up 13 s after boot, with the packet filter rule, and the chat came back with its files.
 
+Run again at 22:40 UTC with the last code (299 s, passes). The chat's commands now run with launchd's
+rights too, because what the test started over SSH could do more than a chat (cron jobs, more shared
+folders). That showed:
+
+- A file the chat locked (`chflags uchg`) in its temporary folder kept it from going to sleep. Fixed in
+  `accountLauncher.Remove`.
+- `crontab` and `at` are refused to a chat, so there is nothing of them to delete.
+- `security create-keychain <name>` is refused, because a service's default place for keychains is the
+  Mac's own. With a full path in the chat's home folder it works.
+- OpenCode had no installer for macOS. A Mac gets OpenCode's own signed build of the version SAM patches
+  for Linux, without the patch for messages during a turn. Antigravity, Vibe and Amp are refused with a
+  clear message, and the help page says so.
+
 ## What to look at on the real Mac (all done, except staging)
 
 - deleting `Library` of a user that is gone (protected folders, locked files), and simulators in
   `Library/Developer/CoreSimulator` when caches go first
 - Xcode with the login shell `/usr/bin/false`, and simulators for a user who never signed in
-- `launchctl bootout user/<uid>`, `crontab -u ... -r` for a user without a crontab, `lsof` as the service
+- `launchctl bootout user/<uid>`; cron jobs (refused, see above); who listens on a socket (the kernel says)
 - the packet filter rule after a restart, and next to the Mac's own firewall
 - the length of the socket path under `run/`
 - `/bin/realpath` exists; the file browser lists, opens and downloads files

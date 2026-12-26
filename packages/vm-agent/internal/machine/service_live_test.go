@@ -274,7 +274,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	if got, err := inChat("for d in " + strings.Join(append(sharedFolders, open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
 		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; echo secret > $d/sam-left.txt; done 2>&1" +
 		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
-		"; security create-keychain -p x left.keychain && security add-generic-password -a a -s secret -w secret left.keychain" +
+		"; mkdir -p ~/Library/Keychains; k=$HOME/Library/Keychains/left.keychain; security create-keychain -p x $k && security add-generic-password -a a -s secret -w secret $k" +
 		"; echo '* * * * * true' | crontab - 2>/dev/null && echo has cron; crontab -l 2>/dev/null; true"); got != "" || err != nil {
 		t.Errorf("leaving things everywhere: %q %v", got, err)
 	}
