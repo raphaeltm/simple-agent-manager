@@ -13,7 +13,7 @@ Public user instructions: [Installer guide](https://www.simple-agent-manager.org
 Requires Git, Node 22.23.4+ (or 24+), pnpm 9.15.9, a Cloudflare account with Workers Paid (SQLite Durable Objects), and an API token with three account permissions: Workers Scripts Edit, Account Settings Read and OAuth Client Edit (Cloudflare's API catalog calls Edit "Write", which is the name error messages also give). Serving the installer on your own domain (`BASE_DOMAIN`) also needs the zone permissions for Workers Custom Domains and Workers Routes. An already configured Worker with both OAuth secret bindings and unchanged scopes can redeploy without OAuth client-management access.
 
 ```sh
-git clone --single-branch https://github.com/raphaeltm/simple-agent-manager.git   # main only: 70 MB instead of 1.6 GB
+git clone --single-branch https://github.com/raphaeltm/simple-agent-manager.git   # main only: 75 MB instead of 1.6 GB
 cd simple-agent-manager
 git checkout <full commit ID>   # one fixed upstream commit, never a branch; the public guide shows the current one
 pnpm install --frozen-lockfile
