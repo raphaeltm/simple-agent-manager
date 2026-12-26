@@ -22,6 +22,8 @@ interface ReportedDecision {
   cause: string;
   reference: string | null;
   seconds: number;
+  /** Set when staging mode's exception was used: minutes since the image's full build started. */
+  ageMinutes?: number;
 }
 
 function isDecision(value: unknown): value is ReportedDecision {
@@ -35,7 +37,9 @@ function isDecision(value: unknown): value is ReportedDecision {
     typeof d.cause === 'string' &&
     CAUSE.test(d.cause) &&
     (d.reference === null || typeof d.reference === 'string') &&
-    typeof d.seconds === 'number'
+    typeof d.seconds === 'number' &&
+    (d.ageMinutes === undefined ||
+      (Number.isSafeInteger(d.ageMinutes) && Number(d.ageMinutes) >= 0))
   );
 }
 
@@ -107,6 +111,8 @@ async function runImageStep(input: ImageStep): Promise<Record<string, string>> {
     DEPLOY_ENV: config.environment,
     UV_BIN: join(uv, 'uv'),
     CONTAINER_IMAGE_DECISIONS_FILE: decisionsFile,
+    // The only place that turns on staging mode's exception (container-image-staging.ts).
+    CONTAINER_IMAGE_STAGING_MODE: config.stagingMode === true ? 'true' : undefined,
     ...(Object.keys(input.imported).length
       ? { SAM_CONTAINER_IMAGE_OVERRIDES: JSON.stringify(input.imported) }
       : {}),
@@ -115,10 +121,12 @@ async function runImageStep(input: ImageStep): Promise<Record<string, string>> {
   if (!Array.isArray(decisions) || !decisions.every(isDecision))
     throw new Error('Invalid container image decisions');
   // Stored with the job, so an image that every deploy rebuilds shows up together with its cause.
-  for (const { className, outcome, cause, seconds } of decisions)
+  for (const { className, outcome, cause, seconds, ageMinutes } of decisions)
     input.record({
       phase: 'bootstrap-api-tail',
-      label: `container-image ${className.toLowerCase()} ${outcome} ${cause}`,
+      label: `container-image ${className.toLowerCase()} ${outcome} ${cause}${
+        ageMinutes === undefined ? '' : ` ${ageMinutes}-minutes-old`
+      }`,
       ms: Math.max(0, Math.round(seconds * 1000)),
     });
   return Object.fromEntries(
