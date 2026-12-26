@@ -39,6 +39,8 @@ July; VM workspaces did not.
     workspace had been cleared, and the next attempt accepted an empty workspace. → 9
 12. Git before 2.31 in a devcontainer (Debian 11, Ubuntu 20.04) refuses `git bundle create --stdin` with
     "Refusing to create empty bundle", so uncommitted work could not be saved there. Also on `main`. → 10
+13. Git before about 2.29 still cannot save once the remote default branch moved. Also on `main`.
+    Deferred: `tasks/backlog/2026-12-26-old-git-cannot-save-after-main-moved.md`.
 
 ## Checklist
 
