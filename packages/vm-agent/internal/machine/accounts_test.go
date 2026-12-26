@@ -89,6 +89,53 @@ func TestSleepingFilesOfAMacAreCounted(t *testing.T) {
 	}
 }
 
+func TestWhatMacOSGuardsStopsNoCleanUp(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("nothing is guarded from root here")
+	}
+	r := newMacRig(t)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	r.put(t, "WS1", "home/Library/Caches/guarded/x", "home/Library/Developer/CoreSimulator/device", "home/.cache/x", "work/mine")
+	guarded := filepath.Join(r.layout.SlotDir("WS1"), "home/Library/Caches/guarded")
+	if err := os.Chmod(guarded, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(r.layout.Chats(), "0/home/Library/Caches/guarded"), 0o700) })
+	r.sleep(t, "WS1")
+	r.slots.tidy(t.Context(), keptRules{Days: 7})
+	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 512 {
+		t.Errorf("not counted: %+v", kept)
+	}
+	r.slots.dropCaches(t.Context(), r.slots.sleeping("WS1"))
+	if r.has("WS1", "home/Library/Developer/CoreSimulator") || r.has("WS1", "home/.cache") || !r.has("WS1", "work/mine") {
+		t.Error("caches are left, or more than caches is gone")
+	}
+}
+
+func TestOnlyALibraryMayStayOfAChat(t *testing.T) {
+	refused := errors.New("refused")
+	for file, stays := range map[string]bool{"home/Library/Preferences/x": true, "home/Library/x": true,
+		"home/x": false, "work/x": false, "x": false, "home/Library.old/x": false, "home/x/Library/x": false} {
+		folder := t.TempDir()
+		path := filepath.Join(folder, file)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if err := onlyGuardedLeft(folder, refused); (err == nil) != stays || (!stays && !errors.Is(err, refused)) {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	// The chat may have put a link there.
+	folder := t.TempDir()
+	if err := errors.Join(os.Mkdir(filepath.Join(folder, "home"), 0o700), os.Symlink("/etc", filepath.Join(folder, "home", "Library"))); err != nil {
+		t.Fatal(err)
+	}
+	if onlyGuardedLeft(folder, refused) == nil {
+		t.Error("a link was taken for the folder")
+	}
+}
+
 func TestAMacWorkspaceIsNotFoundOutsideTheChatsFolder(t *testing.T) {
 	r := newMacRig(t)
 	accounts := accountLauncher{r.layout}

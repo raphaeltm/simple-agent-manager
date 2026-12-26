@@ -479,22 +479,27 @@ func vacate(ctx context.Context, folder string) error {
 	if failed == nil {
 		return nil
 	}
-	library := filepath.Join(folder, "home", "Library")
-	if err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		switch {
-		case path == library && entry.IsDir():
-			return fs.SkipDir
-		case err != nil:
-			return err
-		case !strings.HasPrefix(library, path+string(filepath.Separator)) || !entry.IsDir():
-			return fmt.Errorf("%s is still there: %w", path, failed)
-		}
-		return nil
-	}); err != nil {
+	if err := onlyGuardedLeft(folder, failed); err != nil {
 		return err
 	}
 	// The last chat owned this folder, and may have opened it to other users.
 	return errors.Join(command(ctx, "/bin/chmod", "-N", folder), os.Chmod(folder, 0o700))
+}
+
+// onlyGuardedLeft returns why deleting failed, unless all that is left is in the user's Library.
+func onlyGuardedLeft(folder string, failed error) error {
+	library := filepath.Join(folder, "home", "Library")
+	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case path == library && entry.IsDir():
+			return fs.SkipDir
+		case !entry.IsDir() || !strings.HasPrefix(library, path+string(filepath.Separator)):
+			return fmt.Errorf("%s is still there: %w", path, failed)
+		}
+		return nil
+	})
 }
 
 var accountPattern = regexp.MustCompile(`^` + accountPrefix + `(\d+)$`)
