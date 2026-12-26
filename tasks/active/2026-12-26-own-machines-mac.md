@@ -51,3 +51,26 @@ the service for people's own machines ran only on Linux.
 - [ ] A chat cannot read the owner's files, another chat's files or SAM's key (live test)
 - [ ] No process of a sleeping chat is left; nothing of a deleted chat is left (live test)
 - [ ] A chat on staging builds and tests an iPhone app on a Mac
+
+## Hand-over notes (2026-12-26)
+
+Tested on Linux only so far: unit tests, cross-builds, the publishing scripts, and the reproducible build
+of `darwin-arm64`. **None of this code has run on a real Mac.** An earlier prototype did, on branch
+`sam/weve-previously-talked-setting-sqd01j` (`packages/vm-agent/internal/machine/`:
+`machine_darwin_test.go`, `testdata/mac/ios.sh` builds and UI-tests an app, `testdata/mac/isolation.sh`).
+
+Order: `accounts_live_test.go` first (its comment has the commands), then the same with
+`SAM_IOS_SCRIPT` set to the prototype's `ios.sh`, then a real join and chat on staging.
+
+To look at on the real Mac, because Linux cannot show it:
+
+- deleting `Library` of a user that is gone (protected folders, locked files), and simulators in
+  `Library/Developer/CoreSimulator` when caches go first
+- Xcode with the login shell `/usr/bin/false`, and simulators for a user who never signed in
+- `launchctl bootout user/<uid>`, `crontab -u ... -r` for a user without a crontab, `lsof` as the service
+- the packet filter rule after a restart, and next to the Mac's own firewall
+- the length of the socket path under `run/`
+- `/bin/realpath` exists; the file browser lists, opens and downloads files
+- the Mac stays awake and comes back after a restart; the service is replaced by an update with a chat open
+
+`internal/server/timeout_diagnostics_test.go` does not compile for macOS. That is older than this work.
