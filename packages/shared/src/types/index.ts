@@ -490,6 +490,15 @@ export {
 // Activity
 export type { ActivityActorType, ActivityEvent, ActivityEventType } from './activity';
 
+// Machines
+export type {
+  Machine,
+  MachineJoinCode,
+  MachinePool,
+  MachinesResponse,
+  UpdateMachineRequest,
+} from './machine';
+
 // Notification
 export type {
   AdminStrandedNode,
