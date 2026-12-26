@@ -48,14 +48,14 @@ plane ignores the new field):
 
 Control plane:
 
-- [ ] 6. A complete save of an unattended (`normal`) sleep that left out something important which
+- [x] 6. A complete save of an unattended (`normal`) sleep that left out something important which
   the agent was not asked about before: release the claim, record the question
   (`session_snapshots.sleep_question_json`), queue one prompt. The next attempt sleeps whatever it
   finds. A person's message or a finished sleep closes the question.
-- [ ] 7. Delivery source `sleep_question`, which never wakes a chat.
-- [ ] 8. Setting `sessionSnapshots.askAgentMinutes` (default 5, 0 = never ask).
-- [ ] 9. An Instant fallback keeps its recovery point, and the wake uses the restored repository.
-- [ ] 10. Docs: sleep guidance for agents, public docs, settings.
+- [x] 7. Delivery source `sleep_question`, which never wakes a chat.
+- [x] 8. Setting `sessionSnapshots.askAgentMinutes` (default 5, 0 = never ask).
+- [x] 9. An Instant fallback keeps its recovery point, and the wake uses the restored repository.
+- [x] 10. Docs: sleep guidance for agents, public docs, settings.
 
 Not asked: a sleep a person requested, a node past its lifetime, a provider-limit wait, a finished
 task, a preserved failed startup. Nobody waits longer in those cases.
@@ -74,12 +74,14 @@ task, a preserved failed startup. Nobody waits longer in those cases.
 
 - Evictions and other automatic saves can now be complete with important files left out, without
   asking. The woken agent is told what is missing, as for every left-out file.
+- The Sleep button no longer refuses when a new repository file is too large: the chat sleeps
+  without that file. Before, it failed three times and then lost everything outside Git as well.
 
 ## Acceptance criteria
 
-- [ ] A repository with a new file that does not fit goes to sleep and wakes with everything else.
-- [ ] The agent is asked once, and what it does about it is honoured.
-- [ ] An agent that does not answer does not prevent the sleep.
-- [ ] A question never wakes a sleeping chat.
-- [ ] A conversation that is too big does not cost the repository work, on VM and on Instant.
+- [x] A repository with a new file that does not fit goes to sleep and wakes with everything else.
+- [x] The agent is asked once, and what it does about it is honoured.
+- [x] An agent that does not answer does not prevent the sleep.
+- [x] A question never wakes a sleeping chat.
+- [x] A conversation that is too big does not cost the repository work, on VM and on Instant.
 - [ ] Real sleeps and wakes on staging show all of the above.

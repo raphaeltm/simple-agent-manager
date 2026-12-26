@@ -37,6 +37,40 @@
     },
     "createdAt": "2026-12-10T00:00:00Z"
   },
+  "completeManifestWithImportantFiles": {
+    "version": 1,
+    "chatSessionId": "chat-1",
+    "workspaceId": "ws-1",
+    "agentSessionId": "agent-session-1",
+    "acpSessionId": "acp-session-1",
+    "agentType": "claude-code",
+    "status": "available",
+    "degradation": "none",
+    "skipped": [],
+    "leftOut": [
+      {
+        "path": "/workspaces/repo/model.bin",
+        "reason": "did not fit in the save",
+        "sizeBytes": 314572800,
+        "files": 1,
+        "important": true
+      },
+      {
+        "path": "~/sdk",
+        "reason": "did not fit in the save",
+        "sizeBytes": 2147483648,
+        "files": 15432
+      }
+    ],
+    "leftOutCount": 2,
+    "artifacts": {
+      "wip": {
+        "sizeBytes": 3,
+        "sha256": "32e4caaf6344aea2380a7f150312f351897e2dc23de446b4e9c418298d1cbc97"
+      }
+    },
+    "createdAt": "2026-12-26T00:00:00Z"
+  },
   "completeManifestWithCompressedHome": {
     "version": 1,
     "chatSessionId": "chat-1",

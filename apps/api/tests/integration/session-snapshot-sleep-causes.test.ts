@@ -13,7 +13,9 @@ import type { Env } from '../../src/env';
 import { parseWithSchema } from '../../src/lib/runtime-validation';
 import { workspacesRoutes } from '../../src/routes/workspaces';
 import { SessionSnapshotManifestSchema } from '../../src/routes/workspaces/session-snapshot-manifest';
+import { importantLeftOutFiles } from '../../src/services/session-sleep-question';
 import {
+  sanitizeSessionSnapshotManifest,
   scrubStoredManifestJson,
   scrubStoredSessionSnapshotManifests,
   SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY,
@@ -113,17 +115,29 @@ async function postTimings(body: Record<string, unknown>) {
 }
 
 describe('VM agent contract fixture (tests/fixtures/session-snapshot-agent-contract-v1.json)', () => {
-  it.each(['completeManifestWithOmittedEntries', 'completeManifestWithCompressedHome'] as const)(
-    '%s parses through the real schema unchanged',
-    (name) => {
-      const parsed = parseWithSchema(
-        SessionSnapshotManifestSchema,
-        contract[name],
-        'contract manifest'
-      );
-      expect(parsed).toEqual(contract[name]);
-    }
-  );
+  it.each([
+    'completeManifestWithOmittedEntries',
+    'completeManifestWithCompressedHome',
+    'completeManifestWithImportantFiles',
+  ] as const)('%s parses through the real schema unchanged', (name) => {
+    const parsed = parseWithSchema(
+      SessionSnapshotManifestSchema,
+      contract[name],
+      'contract manifest'
+    );
+    expect(parsed).toEqual(contract[name]);
+  });
+
+  it('names only the files the agent marked important, after they are stored', () => {
+    const manifest = parseWithSchema(
+      SessionSnapshotManifestSchema,
+      contract.completeManifestWithImportantFiles,
+      'contract manifest'
+    );
+    expect(
+      importantLeftOutFiles(JSON.stringify(sanitizeSessionSnapshotManifest(manifest)))
+    ).toEqual([{ path: '/workspaces/repo/model.bin', sizeBytes: 314572800 }]);
+  });
 
   it('refuses a HOME compression SAM never offered, which no agent could restore', () => {
     const manifest = structuredClone(contract.completeManifestWithCompressedHome);

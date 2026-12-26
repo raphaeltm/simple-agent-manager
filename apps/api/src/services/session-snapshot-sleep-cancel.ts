@@ -4,6 +4,7 @@ import type { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import { blockedSleepEpisodeSql } from './session-sleep-episode';
+import { closedSleepQuestionSql } from './session-sleep-question-record';
 import { SLEEP_PRESERVED_TERMINAL_TASK_STATUS_SQL } from './sleep-preserved-task-status';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -66,6 +67,8 @@ export async function cancelScheduledSessionSleep(
         ? sql`CASE WHEN ${completing} THEN ${snapshots.startupFailureIntentJson} ELSE NULL END`
         : null,
       sleepFallbackJson: preserve ? sql`${snapshots.sleepFallbackJson}` : null,
+      // The agent's own turn answers the question, so only a person's message closes it.
+      ...(preserve ? {} : { sleepQuestionJson: closedSleepQuestionSql() }),
       sleepError: null,
       sleepClaimId: null,
       sleepClaimedAt: null,

@@ -132,6 +132,9 @@ export const PROMPT_DELIVERY_SOURCES = [
   // A person archived an inbox ask, or it expired; delivered to the filing agent's session
   // (`apps/api/src/services/inbox/ask-notice.ts`). Guarded like `secret_request`.
   'inbox_ask',
+  // SAM asks an idle agent which files to keep before a sleep
+  // (`apps/api/src/services/session-sleep-question.ts`). It never wakes a sleeping chat.
+  'sleep_question',
 ] as const;
 
 export type PromptDeliverySource = (typeof PROMPT_DELIVERY_SOURCES)[number];

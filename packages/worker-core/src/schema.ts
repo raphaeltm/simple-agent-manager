@@ -2870,6 +2870,8 @@ export const sessionSnapshots = sqliteTable(
     sleepRequiredEpisodeStartedAt: text('sleep_required_episode_started_at'),
     /** The bounded-failure decision record (`SessionSleepFallbackRecord`), or NULL. */
     sleepFallbackJson: text('sleep_fallback_json'),
+    /** What SAM last asked the agent before a sleep (`SleepQuestionRecord`), or NULL. */
+    sleepQuestionJson: text('sleep_question_json'),
     /** Exact startup-failure runtime/agent scope retained across queued sleep retries. */
     startupFailureIntentJson: text('startup_failure_intent_json'),
     cleanupIdentityJson: text('cleanup_identity_json'),

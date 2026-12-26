@@ -104,10 +104,18 @@ export interface SessionSnapshotManifest {
   /** Total omitted entries; `omitted` is bounded. */
   omittedCount?: number;
   /**
-   * Files outside the repository that were not saved because they did not fit or could not be
-   * read: never the conversation, and it does not degrade the snapshot. Older agents omit this.
+   * Files that were not saved because they did not fit or could not be read: never the
+   * conversation, commits or changes to committed files, and it does not degrade the snapshot.
+   * `important` marks new repository files, `~/keep` and attached files that did not fit; SAM asks
+   * the agent about them (`session-sleep-question.ts`). Older agents omit this.
    */
-  leftOut?: Array<{ path: string; reason: string; sizeBytes?: number; files?: number }>;
+  leftOut?: Array<{
+    path: string;
+    reason: string;
+    sizeBytes?: number;
+    files?: number;
+    important?: boolean;
+  }>;
   /** Total left-out entries; `leftOut` is bounded. */
   leftOutCount?: number;
   artifacts: {
