@@ -43,7 +43,7 @@ These are settings tabs. **Infrastructure** in the main navigation is something 
 **Nodes** page, which lists your machines.
 
 A pool you can edit opens straight into its editor (`ComputePoolEditor`). A status chip says
-**Ready · N in pool** or **Empty · Instant sessions only**. Below it:
+**Ready · N in pool**, **Your own machines only** or **Empty · Instant sessions only**. Below it:
 
 - **In your pool** (**In this project's pool** or **In the shared pool** for those scopes) lists the
   cloud accounts with the machines picked from each (machine · region · price), a switch per
@@ -200,7 +200,8 @@ rename, move or remove it.
   rents one as usual.
 - Joining creates the pool if there is none. Removing the last machine from a pool that never had a
   cloud account removes the pool again.
-- The pool's page lists the machines you have in it, and has a link to add one.
+- The pool's page lists the machines you have in it, and has a link to add one. In a pool that has only
+  machines there is nothing else to set, so it shows no editor.
 
 Workspaces on your machine use SAM's default image instead of your repository's devcontainer. Agents
 can run containers but have no `sudo`. See
@@ -798,7 +799,7 @@ problem as a warning in plain words:
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Available**                                      | _(no warning)_                                                                                                                                                                                              | Nothing to do.                                                                                                                                                                                                                                                               |
 | **Not configured**                                 | "No machines yet" or "You're using shared machines" (on a project: "No machines for this project yet" or "This project uses shared machines"; on the installation pool: "No platform cloud account yet")    | If it says you're using shared machines, nothing is needed. To get machines of your own, connect a cloud credential to the project or your account, and the pool is created for you. For the installation pool, a platform superadmin selects **Add a platform credential**. |
-| **Empty — no eligible offerings**                  | "Your pool is empty, so only Instant sessions can run." ("This project's pool…" or "The shared pool…" for those scopes; read-only views: "No machines are allowed, so SAM can't start any from this pool.") | Add a machine from **Available machines**, switch an account back on, or attach a credential.                                                                                                                                                                                |
+| **Empty — no eligible offerings**                  | "Your pool is empty, so only Instant sessions can run." ("This project's pool…" or "The shared pool…" for those scopes; read-only views: "No machines are allowed, so SAM can't start any from this pool.") | Add a machine from **Available machines**, switch an account back on, attach a credential, or [add your own machine](/docs/guides/own-machines/).                                                                                                                            |
 | **Unavailable — compute source disabled**          | "The cloud account behind this pool is turned off or was removed."                                                                                                                                          | Reconnect or re-enable the credential. The pool updates when you do.                                                                                                                                                                                                         |
 | **Unavailable — catalog refresh needed**           | "SAM couldn't read the provider's machine list. Try Refresh."                                                                                                                                               | **Refresh**, then add a machine that is still available.                                                                                                                                                                                                                     |
 | **Available, but the machine list didn't refresh** | "Machine list refresh failed. Check the connected cloud accounts, then select Refresh to retry." The pool keeps working from the list it last read.                                                         | Check that the cloud accounts are still connected and valid, then **Refresh**.                                                                                                                                                                                               |
