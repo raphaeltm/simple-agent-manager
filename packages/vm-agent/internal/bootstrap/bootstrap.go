@@ -840,24 +840,13 @@ func ensureRepositoryReady(ctx context.Context, cfg *config.Config, state *boots
 		}
 
 		slog.Info("Cloning repository", "repository", cfg.Repository, "branch", cloneBranch, "checkoutBranch", branch, "workspaceDir", cfg.WorkspaceDir)
-		// Never add --single-branch: a single-branch clone has no
-		// refs/remotes/origin/HEAD, which session snapshots use to leave
-		// default-branch history out of the WIP bundle
-		// (internal/server/session_snapshot_bundle.go).
-		cmd := exec.CommandContext(ctx, gitBinaryPath, "clone", "--branch", cloneBranch, cloneURL, cfg.WorkspaceDir)
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("git clone failed: %w: %s", err, redactSecret(strings.TrimSpace(string(output)), cloneToken))
-		}
-
-		// Persist origin without embedded credentials.
-		cmd = exec.CommandContext(ctx, gitBinaryPath, "-C", cfg.WorkspaceDir, "remote", "set-url", "origin", repoURL)
-		output, err = cmd.CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("failed to sanitize repository origin URL: %w: %s", err, strings.TrimSpace(string(output)))
-		}
-
-		if err := createCheckoutBranch(ctx, cfg.WorkspaceDir, cloneBranch, branch); err != nil {
+		if err := cloneWorkspaceRepository(ctx, cfg, repoURL, cloneURL, cloneToken, cloneBranch, branch); err != nil {
+			// A filtered clone downloads file contents in a second request, so a
+			// dropped connection can leave .git without its files. The check above
+			// would take that for a finished clone on the next attempt.
+			if clearErr := clearWorkspaceDirForClone(cfg.WorkspaceDir); clearErr != nil {
+				slog.Warn("Failed to clear workspace directory after clone failure", "workspaceDir", cfg.WorkspaceDir, "error", clearErr)
+			}
 			return err
 		}
 
@@ -2105,6 +2094,19 @@ fi
 	return nil
 }
 
+// containerRepositoryGit runs git in the workspace repository with the container's own git.
+func containerRepositoryGit(ctx context.Context, cfg *config.Config, containerID string) func(...string) (string, error) {
+	return func(args ...string) (string, error) {
+		cmd := []string{"exec"}
+		if cfg.ContainerUser != "" {
+			cmd = append(cmd, "--user", cfg.ContainerUser)
+		}
+		cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
+		out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
+		return string(out), err
+	}
+}
+
 func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 	if cfg.Repository == "" {
 		return nil
@@ -2122,16 +2124,13 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("failed to locate devcontainer for credential helper setup: %w", err)
 	}
 
+	if cfg.ContainerWorkDir != "" {
+		if err := gitrepo.SupportOldGitInPartialClone(containerRepositoryGit(ctx, cfg, containerID)); err != nil {
+			slog.Warn("Could not check whether git in the devcontainer supports partial clones", "containerID", containerID, "error", err)
+		}
+	}
 	if cfg.InternalGitURL != "" && cfg.ContainerWorkDir != "" {
-		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, func(args ...string) (string, error) {
-			cmd := []string{"exec"}
-			if cfg.ContainerUser != "" {
-				cmd = append(cmd, "--user", cfg.ContainerUser)
-			}
-			cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
-			out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
-			return string(out), err
-		})
+		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, containerRepositoryGit(ctx, cfg, containerID))
 	}
 
 	// The host helper is the canonical carrier of the workspace's exchange
@@ -3212,14 +3211,18 @@ func markWorkspaceReady(ctx context.Context, cfg *config.Config, status, workspa
 	})
 }
 
-func createCheckoutBranch(ctx context.Context, workspaceDir, cloneBranch, checkoutBranch string) error {
+// createCheckoutBranch checks out checkoutBranch, tracking origin's copy when one
+// exists. In a filtered clone that checkout downloads the branch's files, and
+// origin no longer carries credentials, so cloneURL stands in for repoURL for
+// that one command.
+func createCheckoutBranch(ctx context.Context, workspaceDir, cloneBranch, checkoutBranch, repoURL, cloneURL string) error {
 	if cloneBranch == checkoutBranch {
 		return nil
 	}
 	remoteRef := "refs/remotes/origin/" + checkoutBranch
 	cmd := exec.CommandContext(ctx, gitBinaryPath, "-C", workspaceDir, "show-ref", "--verify", "--quiet", remoteRef)
 	if err := cmd.Run(); err == nil {
-		cmd = exec.CommandContext(ctx, gitBinaryPath, "-C", workspaceDir, "checkout", "--track", "-b", checkoutBranch, "origin/"+checkoutBranch)
+		cmd = authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", workspaceDir, "checkout", "--track", "-b", checkoutBranch, "origin/"+checkoutBranch)
 		output, checkoutErr := cmd.CombinedOutput()
 		if checkoutErr != nil {
 			return fmt.Errorf("failed to check out existing remote branch %q: %w: %s", checkoutBranch, checkoutErr, strings.TrimSpace(string(output)))

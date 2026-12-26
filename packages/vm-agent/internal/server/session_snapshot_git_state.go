@@ -125,13 +125,13 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 		return err
 	}
 	if state.Git == nil {
-		if output, err := git(ctx, nil, "reset", "--hard", state.BaseCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, state.BaseCommit, "reset", "--hard"); err != nil {
 			return fmt.Errorf("restore snapshot HEAD %s: %w: %s", state.BaseCommit, err, output)
 		}
 		return validateSnapshotGitState(ctx, git, state)
 	}
 	if state.Git.Detached {
-		if output, err := git(ctx, nil, "checkout", "--detach", "--force", state.BaseCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, state.BaseCommit, "checkout", "--detach", "--force"); err != nil {
 			return fmt.Errorf("restore detached snapshot HEAD %s: %w: %s", state.BaseCommit, err, output)
 		}
 		return validateSnapshotGitState(ctx, git, state)
@@ -139,9 +139,26 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 	return restoreSnapshotBranchState(ctx, git, state)
 }
 
+// replaceSnapshotCheckout runs a git command that replaces the files in the checkout with those of
+// target, its last argument. In a clone without old file contents the command may have to download
+// them, and git deletes the files the target does not have before it does. If that download failed, the
+// agent that starts next would take the missing files for its own deletions and could commit them.
+// Comparing the two versions first downloads every file that differs, in one request, and changes
+// nothing in the checkout.
+func replaceSnapshotCheckout(ctx context.Context, git snapshotGitCommand, target string, args ...string) (string, error) {
+	// Without a commit checked out there are no files git could delete. The threshold keeps git from
+	// loading whole files to count their lines.
+	if _, err := git(ctx, nil, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		if output, err := git(ctx, nil, "-c", "core.bigFileThreshold=1", "diff-tree", "-r", "--no-renames", "--shortstat", "HEAD", target); err != nil {
+			return output, fmt.Errorf("download the files of %s: %w", target, err)
+		}
+	}
+	return git(ctx, nil, append(args, target)...)
+}
+
 func restoreSnapshotBranchState(ctx context.Context, git snapshotGitCommand, state snapshotGitState) error {
 	branch := strings.TrimSpace(state.Git.Branch)
-	if output, err := git(ctx, nil, "checkout", "--force", "-B", branch, state.BaseCommit); err != nil {
+	if output, err := replaceSnapshotCheckout(ctx, git, state.BaseCommit, "checkout", "--force", "-B", branch); err != nil {
 		return fmt.Errorf("restore snapshot branch %q at %s: %w: %s", branch, state.BaseCommit, err, output)
 	}
 	upstream := strings.TrimSpace(state.Git.Upstream)

@@ -584,9 +584,18 @@ func TestIntegration_EnsureGitCredentialHelper(t *testing.T) {
 	git("init", cfg.ContainerWorkDir)
 	const existing = "https://example.test/other.git"
 	git("-C", cfg.ContainerWorkDir, "remote", "add", "sam", existing)
+	// A clone without old file contents, used by a git that is too old to see that.
+	git("-C", cfg.ContainerWorkDir, "config", "remote.origin.promisor", "true")
+	oldGit := `real=$(command -v git); printf '#!/bin/sh\n[ "$1" = version ] && { echo "git version 2.20.1"; exit; }\nexec %s "$@"\n' "$real" > /usr/local/bin/git && chmod 755 /usr/local/bin/git`
+	if out, err := exec.CommandContext(ctx, "/usr/bin/docker", "exec", "--user", "root", containerID, "sh", "-c", oldGit).CombinedOutput(); err != nil {
+		t.Fatalf("install old git: %v: %s", err, out)
+	}
 
 	if err := ensureGitCredentialHelper(ctx, cfg); err != nil {
 		t.Fatalf("ensureGitCredentialHelper: %v", err)
+	}
+	if got := git("-C", cfg.ContainerWorkDir, "config", "extensions.partialClone"); got != "origin" {
+		t.Errorf("extensions.partialClone = %q, want origin", got)
 	}
 
 	for name, want := range map[string]string{"sam": existing, "sam-internal": cfg.InternalGitURL} {

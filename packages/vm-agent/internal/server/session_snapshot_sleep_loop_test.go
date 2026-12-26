@@ -782,43 +782,86 @@ func TestCreateWIPBundleSkipsOversizedEntriesInStandaloneRuntime(t *testing.T) {
 	}
 }
 
-// Instant workspaces clone with --filter=blob:none (cloneStandaloneRepository).
-// A basis bundle is a thin pack, so restoring it into a partial clone depends on
-// git fetching missing delta bases and blobs from the promisor remote.
+// cloneFilteredSnapshotRemote clones as both runtimes do by default
+// (cloneStandaloneRepository and bootstrap.cloneWorkspaceRepository).
+func cloneFilteredSnapshotRemote(t *testing.T, remote string, extraArgs ...string) string {
+	t.Helper()
+	runGit(t, remote, "config", "uploadpack.allowFilter", "true")
+	runGit(t, remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+	clone := filepath.Join(t.TempDir(), "filtered")
+	args := append([]string{"clone", "--filter=" + config.DefaultStandaloneCloneFilter, "--branch", "main"}, extraArgs...)
+	runGit(t, filepath.Dir(clone), append(args, "file://"+remote, clone)...)
+	runGit(t, clone, "config", "user.name", "Snapshot fixture")
+	runGit(t, clone, "config", "user.email", "snapshot@localhost")
+	if got := gitOutput(t, clone, "config", "remote.origin.promisor"); got != "true" {
+		t.Fatalf("precondition: not a partial clone (promisor=%q)", got)
+	}
+	return clone
+}
+
+// cloneFullSnapshotRemote clones as VM agents did before filtered clones.
+func cloneFullSnapshotRemote(t *testing.T, remote string, extraArgs ...string) string {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "full")
+	args := append([]string{"clone", "--branch", "main"}, extraArgs...)
+	runGit(t, filepath.Dir(clone), append(args, "file://"+remote, clone)...)
+	runGit(t, clone, "config", "user.name", "Snapshot fixture")
+	runGit(t, clone, "config", "user.email", "snapshot@localhost")
+	return clone
+}
+
+// Workspaces of both runtimes are filtered clones. A basis bundle is a thin
+// pack, and main may have moved on by the time of the wake, so restoring depends
+// on git fetching missing delta bases and older file versions from origin.
+// During an agent rollout or rollback one side can still be a full clone.
 func TestBasisBundleRestoresIntoPartialClone(t *testing.T) {
-	for _, checkout := range []bool{true, false} {
-		t.Run(fmt.Sprintf("checkout=%t", checkout), func(t *testing.T) {
-			repo, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
-			runGit(t, remote, "config", "uploadpack.allowFilter", "true")
-			runGit(t, remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+	cloneKinds := map[string]func(*testing.T, string, ...string) string{
+		"filtered": cloneFilteredSnapshotRemote,
+		"full":     cloneFullSnapshotRemote,
+	}
+	for _, tc := range []struct {
+		runtime, captured, restored string
+		checkout                    bool
+	}{
+		{"standalone", "filtered", "filtered", true},
+		{"standalone", "filtered", "filtered", false},
+		{"standalone", "full", "filtered", true},
+		{"standalone", "full", "filtered", false},
+		{"standalone", "filtered", "full", true},
+		{"container", "filtered", "filtered", true},
+		{"container", "filtered", "filtered", false},
+		{"container", "full", "filtered", true},
+		{"container", "full", "filtered", false},
+		{"container", "filtered", "full", true},
+	} {
+		t.Run(fmt.Sprintf("%s/%s to %s/checkout=%t", tc.runtime, tc.captured, tc.restored, tc.checkout), func(t *testing.T) {
+			seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
 			large := strings.Repeat("shared line for delta compression\n", 4000)
-			mustWriteSnapshotFile(t, repo, "large.txt", large)
-			mustWriteSnapshotFile(t, repo, "unchanged.txt", "unchanged since the default branch")
-			runGit(t, repo, "add", "large.txt", "unchanged.txt")
-			runGit(t, repo, "commit", "-m", "add large file")
-			runGit(t, repo, "push", "origin", "main")
+			mustWriteSnapshotFile(t, seed, "large.txt", large)
+			mustWriteSnapshotFile(t, seed, "unchanged.txt", "unchanged since the default branch")
+			runGit(t, seed, "add", "large.txt", "unchanged.txt")
+			runGit(t, seed, "commit", "-m", "add large file")
+			runGit(t, seed, "push", "origin", "main")
+			repo := cloneKinds[tc.captured](t, remote)
 			wantHead := writeLocalTaskWork(t, repo, "sam/partial-clone-task")
 			mustWriteSnapshotFile(t, repo, "large.txt", large+"one more local line\n")
-			state, err := captureStandaloneSnapshotGitState(context.Background(), repo)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, bundlePath, _, err := createWIPBundle(context.Background(), repo, 1<<20)
+			state, bundlePath, err := captureBasisRegressionBundle(t, tc.runtime, repo)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer os.Remove(bundlePath)
 
-			restored := filepath.Join(t.TempDir(), "restored")
-			args := []string{"clone", "--filter=blob:none", "--branch", "main"}
-			if !checkout {
-				args = append(args, "--no-checkout")
+			mustWriteSnapshotFile(t, seed, "large.txt", "rewritten on main during sleep")
+			mustWriteSnapshotFile(t, seed, "unchanged.txt", "changed on main during sleep")
+			runGit(t, seed, "commit", "-am", "advance main during sleep")
+			runGit(t, seed, "push", "origin", "main")
+
+			var extraArgs []string
+			if !tc.checkout {
+				extraArgs = []string{"--no-checkout"}
 			}
-			runGit(t, filepath.Dir(restored), append(args, "file://"+remote, restored)...)
-			if got := gitOutput(t, restored, "config", "remote.origin.promisor"); got != "true" {
-				t.Fatalf("precondition: restore target is not a partial clone (promisor=%q)", got)
-			}
-			restoreStandaloneSnapshotBundle(t, restored, bundlePath, state)
+			restored := cloneKinds[tc.restored](t, remote, extraArgs...)
+			restoreBasisRegressionBundle(t, tc.runtime, restored, bundlePath, state)
 
 			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/partial-clone-task")
 			for name, want := range map[string]string{
@@ -828,6 +871,61 @@ func TestBasisBundleRestoresIntoPartialClone(t *testing.T) {
 				if got, err := os.ReadFile(filepath.Join(restored, name)); err != nil || string(got) != want {
 					t.Fatalf("restored %s has %d bytes (err %v), want %d", name, len(got), err, len(want))
 				}
+			}
+			if got, want := gitOutput(t, restored, "status", "--porcelain=v1"), gitOutput(t, repo, "status", "--porcelain=v1"); got != want {
+				t.Fatalf("restored status = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Origin can become unreachable between the wake clone and the restore. Work
+// that needs nothing more from origin is restored. When main moved on, older
+// file versions are missing: the restore must say so, and succeed once origin
+// answers again.
+func TestRestoreIntoPartialCloneWhileOriginIsUnreachable(t *testing.T) {
+	for _, mainAdvanced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mainAdvanced=%t", mainAdvanced), func(t *testing.T) {
+			seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
+			mustWriteSnapshotFile(t, seed, "unchanged.txt", "version at capture")
+			runGit(t, seed, "add", "unchanged.txt")
+			runGit(t, seed, "commit", "-m", "add file")
+			runGit(t, seed, "push", "origin", "main")
+			repo := cloneFilteredSnapshotRemote(t, remote)
+			wantHead := writeLocalTaskWork(t, repo, "sam/offline-wake")
+			state, bundlePath, err := captureBasisRegressionBundle(t, "container", repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.Remove(bundlePath)
+			if mainAdvanced {
+				mustWriteSnapshotFile(t, seed, "unchanged.txt", "changed on main during sleep")
+				runGit(t, seed, "commit", "-am", "advance main during sleep")
+				runGit(t, seed, "push", "origin", "main")
+			}
+
+			restored := cloneFilteredSnapshotRemote(t, remote)
+			runGit(t, restored, "remote", "set-url", "origin", "file://"+remote+".unreachable")
+			bundleServer := serveSnapshotBundle(t, bundlePath)
+			defer bundleServer.Close()
+			s := &Server{config: &config.Config{Role: config.RoleStandalone, ControlPlaneURL: bundleServer.URL}}
+			restore := func() error {
+				return s.downloadAndRestoreContainerWIPWithGitState(context.Background(), &containerSnapshotTarget{workDir: restored}, bundleServer.URL, "token", time.Second, 1<<30, state)
+			}
+			err = restore()
+			if mainAdvanced {
+				if err == nil {
+					t.Fatal("restore reported success without the files it could not download")
+				}
+				runGit(t, restored, "remote", "set-url", "origin", "file://"+remote)
+				err = restore()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/offline-wake")
+			if got, err := os.ReadFile(filepath.Join(restored, "unchanged.txt")); err != nil || string(got) != "version at capture" {
+				t.Fatalf("restored unchanged.txt = %q (err %v)", got, err)
 			}
 		})
 	}

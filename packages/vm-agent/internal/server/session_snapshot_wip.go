@@ -103,15 +103,11 @@ func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string
 		_, _ = git(context.Background(), nil, "update-ref", "-d", worktreeRef)
 		_, _ = git(context.Background(), nil, "update-ref", "-d", indexRef)
 	}()
-	basis, err := snapshotWIPBundleBasis(ctx, git, input, worktreeRef, func(ctx context.Context) (string, error) { return snapshotRemoteAdvertisement(ctx, workDir, s, nil) })
-	if err != nil {
+	if err := writeSnapshotBundle(ctx, git, input, bundlePath, worktreeRef, indexRef, func(ctx context.Context) (string, error) {
+		return snapshotRemoteAdvertisement(ctx, workDir, s, nil)
+	}); err != nil {
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, err
-	}
-	revisions := append([]string{worktreeRef, indexRef}, basis...)
-	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", bundlePath, "--stdin"); err != nil {
-		_ = os.Remove(bundlePath)
-		return base, "", skipped, fmt.Errorf("create git bundle: %w", err)
 	}
 	info, err := os.Stat(bundlePath)
 	if err == nil {
