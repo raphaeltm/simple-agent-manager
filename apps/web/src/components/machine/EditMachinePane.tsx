@@ -30,6 +30,13 @@ export function EditMachinePane({
   const [before] = useState(() => ({ name: machine.name, pool: machinePool(machine) }));
   const [name, setName] = useState(before.name);
   const [pool, setPool] = useState(before.pool);
+  // The project it is in stays a choice for someone who may no longer add machines there, so that a
+  // new name alone can be saved.
+  const current = before.pool?.scope === 'project' ? before.pool.projectId : null;
+  const choices =
+    current === null || projects.some((project) => project.id === current)
+      ? projects
+      : [{ id: current, name: machine.projectName ?? 'a project you cannot open' }, ...projects];
   const heading = useFocusOnStep<HTMLHeadingElement>('form');
   const trimmed = name.trim();
   const renamed = trimmed !== '' && trimmed !== before.name;
@@ -73,7 +80,7 @@ export function EditMachinePane({
           onNameChange={setName}
           pool={pool}
           onPoolChange={setPool}
-          projects={projects}
+          projects={choices}
           joining={moved}
         />
         {moved && (
