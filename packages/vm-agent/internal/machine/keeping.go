@@ -17,7 +17,9 @@ import (
 const keptReportLimit = 500
 
 // keptCaches are folders in a workspace's home that programs fill again by themselves.
-var keptCaches = []string{".cache", ".npm/_cacache", ".gradle/caches", ".cargo/registry", "go/pkg/mod"}
+// On a Mac they include what Xcode built and its simulators.
+var keptCaches = []string{".cache", ".npm/_cacache", ".gradle/caches", ".cargo/registry", "go/pkg/mod",
+	"Library/Caches", "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator", ".cocoapods/repos"}
 
 // injectedSignIns are files in a workspace's home that SAM writes for the agent at each start, with
 // what it signs in with. The backup leaves the same ones out (homeExcludeFiles in the server package).

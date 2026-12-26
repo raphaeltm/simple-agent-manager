@@ -1,20 +1,23 @@
 ---
 title: Your Own Machines
-description: Run your chats on a Linux computer you already have. How to add it, what agents can do there, and how to rename, move or remove it.
+description: Run your chats on a Linux computer or a Mac you already have. How to add it, what agents can do there, and how to rename, move or remove it.
 ---
 
-A Linux computer you already have, at home, at the office or rented, can run your SAM chats. You add
-it with one command. It needs no cloud account, and no opened ports: the machine connects to SAM, not
-the other way round.
+A Linux computer or a Mac you already have, at home, at the office or rented, can run your SAM chats.
+You add it with one command. It needs no cloud account, and no opened ports: the machine connects to
+SAM, not the other way round.
 
-For now this is for Linux. A Mac cannot join yet.
+On a Mac, agents can build and test apps for iPhone, iPad and Mac.
 
 ## What you need
 
-- A Linux computer with an Intel, AMD or ARM processor (64-bit) that uses `systemd`, as Ubuntu, Debian
-  and Fedora do.
-- [Docker](https://docs.docker.com/engine/install/), installed and running.
-- `curl`, and a user who may use `sudo`. You need them only to add the machine and to take SAM off it.
+- One of these:
+  - **A Linux computer** with an Intel, AMD or ARM processor (64-bit) that uses `systemd`, as Ubuntu,
+    Debian and Fedora do, with [Docker](https://docs.docker.com/engine/install/) installed and running,
+    and `curl`.
+  - **A Mac with Apple silicon** (M1 or later). It needs no Docker. See
+    [Prepare a Mac](#prepare-a-mac) first.
+- A user who may use `sudo`. You need it only to add the machine and to take SAM off it.
 - At least 8 GB of memory and 2 processor cores, and 20 GB of free disk. A chat asks for 2 cores, 4 GB
   of memory and 15 GB of disk unless you
   [choose something else](/docs/guides/compute-pools/#resource-requirements-how-much-machine-work-asks-for),
@@ -23,6 +26,17 @@ For now this is for Linux. A Mac cannot join yet.
 Whoever runs your SAM installation can run anything on a machine that joins it. Read
 [what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves)
 before you add one that holds something private.
+
+### Prepare a Mac
+
+- **Install Apple's developer tools.** To build apps, install Xcode, open it once, and let it download
+  the simulators you want. For other work `xcode-select --install` is enough.
+- **Install tools your projects need**, such as XcodeGen or CocoaPods, with
+  [Homebrew](https://brew.sh). Agents can use what is there, and cannot add to it.
+- **Leave it on mains power.** SAM keeps such a Mac awake, but not one that runs on its battery or whose
+  lid is closed.
+- **Turn on starting up after a power failure** in System Settings, under Energy. If FileVault is on, a
+  Mac that restarted waits for someone to sign in before it comes back online.
 
 ## Add a machine
 
@@ -52,6 +66,12 @@ installation's cloud machines. The same happens to your chats in a project when 
 that project and it had no pool of its own. The form says so before you add the machine. To use both,
 add a cloud account to the same pool and choose at least one of its machines there.
 
+### Which chats a Mac should get
+
+SAM does not look at what a chat is about when it picks a machine. Give a Mac to the project that builds
+your app, and no other machine or cloud account, and all your chats in that project run on the Mac. In a
+pool with a Mac and other machines, a chat can start on any of them.
+
 A project with its own compute pool keeps using that pool.
 
 ## What runs on it
@@ -59,15 +79,30 @@ A project with its own compute pool keeps using that pool.
 Only your own chats, also when the machine is in a project's pool and others work in that project.
 Your chats and tasks start there by themselves when the machine has room.
 
-Each chat gets its own container with SAM's default image. Your repository's devcontainer is not used.
-Agents can:
+They have no administrator rights there: `sudo` does not work, because this is your computer and not one
+that is thrown away afterwards. Your repository's devcontainer is not used.
+
+### On Linux
+
+Each chat gets its own container with SAM's default image. Agents can:
 
 - work with files and run commands, as on a cloud machine;
 - open ports. SAM does not find these by itself: ask the agent for the address;
 - run containers of their own, with `docker` and `docker compose`.
 
-They have no administrator rights: `sudo` does not work, because this is your computer and not one
-that is thrown away afterwards. Tools that need installing with `apt` can run in a container instead.
+Tools that need installing with `apt` can run in a container instead.
+
+### On a Mac
+
+Each chat gets a hidden user account of its own, because apps for Apple's devices cannot be built in a
+container. Agents can:
+
+- work with files and run commands, but cannot open your files or those of another chat;
+- use Xcode, Swift, the simulators and what you installed with Homebrew;
+- open ports. All chats share the Mac's ports, so when two of them want port 3000, the second has to take
+  another one.
+
+They cannot use Docker, and nobody can see a simulator's window. Agents take screenshots of it instead.
 
 ## When a chat sleeps
 
@@ -76,7 +111,10 @@ machine. On your own machine its files stay where they are. Write in the chat ag
 all of them, also with what a backup leaves out, such as installed packages and build output. Containers
 the agent started, and the data inside them, are not kept.
 
-SAM also keeps a small backup of a sleeping chat. If the machine is off or full when you write, the chat
+A Mac keeps the chat's user account as well, with its simulators.
+
+SAM also keeps a small backup of a sleeping chat. On a Mac the backup has nothing from the account's
+`Library` folder, where Xcode keeps simulators, build output and signing keys. If the machine is off or full when you write, the chat
 goes on from that backup on another machine of its pool.
 
 The files of a sleeping chat are deleted:
@@ -84,7 +122,7 @@ The files of a sleeping chat are deleted:
 - when you archive or delete the chat;
 - after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
   can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
-- when the disk gets 80% full. SAM then deletes download caches of sleeping chats first, and after that the
+- when the disk gets 80% full. SAM then deletes download caches of sleeping chats first, on a Mac also simulators and what Xcode built, and after that the
   files of the chats that slept longest, until there is room again. Those chats go on from their backup.
 
 If you stop a workspace yourself before SAM could save all of it, its files stay until you delete it.

@@ -188,7 +188,7 @@ back to another pool.
 
 ### Your own machines
 
-A Linux machine you already have can join your own pool, or a project's pool if you are an owner or
+A Linux machine or a Mac you already have can join your own pool, or a project's pool if you are an owner or
 admin of the project. [Your Own Machines](/docs/guides/own-machines/) shows how to add one, and how to
 rename, move or remove it.
 
@@ -197,7 +197,7 @@ rename, move or remove it.
   no cloud account, and it fails at once with a clear message when no machine is online or has room.
   Everyone else's work, and app deployments, use the next pool as if this one did not exist.
 - **In a pool with cloud accounts**, your machine is used when it has room, and otherwise the pool
-  rents one as usual.
+  rents one as usual. A pool does not choose by operating system: give a Mac a project of its own.
 - Joining creates the pool if there is none. Removing the last machine from a pool that never had a
   cloud account removes the pool again.
 - The pool's page lists the machines you have in it, and has a link to add one. In a pool that has only

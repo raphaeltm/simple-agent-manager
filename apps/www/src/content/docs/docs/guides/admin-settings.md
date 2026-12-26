@@ -409,7 +409,7 @@ started is never cut or repeated: if it outlives the attempt, the next attempt (
 
 ## People's own machines
 
-These **Operations** settings control whether people can add a Linux machine they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
+These **Operations** settings control whether people can add a Linux machine or a Mac they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
 | Setting                          | Default | Range     | What it controls                                                                                                         |
 | -------------------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------ |

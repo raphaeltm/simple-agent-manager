@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -255,13 +256,22 @@ var homeExcludePrefixes = []string{
 // that contains an excluded path (validateSnapshotHomeTar and the standalone
 // extractor), and snapshots captured before these prefixes were skipped
 // legitimately contain them and must still wake.
-var homeCaptureExcludePrefixes = []string{
+var homeCaptureExcludePrefixes = append([]string{
 	".codex/cache", ".npm-global", ".local/share/uv",
 	".gemini/antigravity/bin", ".config/antigravity",
 	// Where `git credential store` keeps plaintext tokens when it uses the XDG
 	// path (~/.git-credentials is in homeExcludeFiles). Capture-only: sessions
 	// asleep since before this line can hold the file and must still wake.
 	".config/git/credentials",
+}, macHomeCaptureExcludePrefixes(runtime.GOOS)...)
+
+// macHomeCaptureExcludePrefixes are what else stays out on a Mac. Library holds simulators, Xcode's
+// build output and caches, often many gigabytes, and the user's keychain.
+func macHomeCaptureExcludePrefixes(system string) []string {
+	if system != "darwin" {
+		return nil
+	}
+	return []string{"Library", ".cocoapods/repos", ".swiftpm"}
 }
 
 // homeExcludeFiles are exact HOME-relative files excluded from the tar. Their

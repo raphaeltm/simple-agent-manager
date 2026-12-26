@@ -430,7 +430,7 @@ Git inside a workspace authenticates through a credential helper that asks the V
 
 ### Machines People Add Themselves
 
-A person can add a Linux machine they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`, `packages/vm-agent/internal/machine`). SAM rents and controls the other nodes; this one belongs to its owner, so two directions need protecting: SAM from the machine, and the machine from the work SAM sends it.
+A person can add a Linux machine or a Mac they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`, `packages/vm-agent/internal/machine`). SAM rents and controls the other nodes; this one belongs to its owner, so two directions need protecting: SAM from the machine, and the machine from the work SAM sends it.
 
 **The owner trusts the installation.** The service on the machine runs as root and replaces itself with the version the installation asks for (`update` in `packages/vm-agent/internal/machine/run.go`), as the agent on a rented machine comes from the installation too. Whoever operates the installation can therefore run anything on a machine that joined it. Add a machine only to an installation you would give an administrator account on it.
 
@@ -440,20 +440,29 @@ A person can add a Linux machine they already have to a compute pool (`apps/api/
 
 **Who can use it.** The pool columns on the node row are its only membership, so a machine is in one pool. Work reaches it only for the person who added it, and in a project's pool only for that project (`buildMachineMembershipSql` in `apps/api/src/services/placement-authority.ts`). Adding to a project's pool needs a project owner or admin. A pool that has only machines, and never had a cloud account, decides nothing for people without a machine in it: their work uses the next pool as if it did not exist (`poolServesSql` in `apps/api/src/services/capacity-pool-precedence.ts`).
 
-**On the machine.** One root service holds the credentials. It downloads Node.js and the tunnel connector by a pinned checksum and Docker images by digest or tag; its own new versions come from the installation over HTTPS and replace the old one only after they answered with the expected version. Coding agents are installed in a container that can write only to their own directory (`warmShared`). Every workspace gets two containers of its own (`packages/vm-agent/internal/machine/container.go`):
+**On the machine.** One root service holds the credentials. It downloads Node.js and the tunnel connector by a pinned checksum and Docker images by digest or tag; its own new versions come from the installation over HTTPS and replace the old one only after they answered with the expected version. Coding agents are installed by a container, or on a Mac a temporary user, that can write only to their own directory (`Warm`).
+
+On Linux every workspace gets two containers of its own (`packages/vm-agent/internal/machine/container.go`):
 
 - The workspace runs as an ordinary user in a container with its own network and its own directory. It has no capabilities and cannot gain any (`--cap-drop ALL`, `no-new-privileges`), so `sudo` does not work in it. Root in this container would be the machine's own root behind a few walls, and the second container has looser ones. It is not given the machine's Docker socket, other files, or the node token. Its agent holds a secret that the service accepts only for that workspace's own calls (`broker.go`). As on a rented machine, code in a workspace can read that workspace's own callback token.
 - Docker for the workspace's own containers runs in the second container without root rights on the machine. That container has no system call filter and sees all of `/proc`, because the kernel features that nested containers need are otherwise blocked. It keeps only the two capabilities that give containers their own user ids (`SETUID`, `SETGID`). An agent is root inside the containers it starts, and an ordinary user outside them. On systems that restrict user namespaces (Ubuntu 23.10 and later) SAM adds one AppArmor profile, `sam-inner-docker`, that permits them for this container.
 - The files of a sleeping chat stay in its own directory on the machine (`keepFiles` in `packages/vm-agent/internal/machine/keeping.go`), up to seven days by default. Other workspaces cannot read them; the machine's administrator can, and so can anyone who gets hold of its disk. SAM's own credentials for the workspace, and the sign-in files it writes for the agent, are deleted first (`stripSlot`). Whatever the agent itself signed in to stays. The clean-up runs as root and opens the directory so that no link a workspace leaves in it can lead out.
 - The cloud metadata network (`169.254.0.0/16`) is unreachable. The workspace's agent waits until that is so before it runs anything (`awaitMetadataBlock`).
 
+**On a Mac** there are no containers, because Apple's build tools do not run in them. Every workspace is a hidden user of its own instead (`packages/vm-agent/internal/machine/accounts.go`):
+
+- The user is alone in its group, has no password and no login shell, and belongs neither to `staff` nor to the administrators. It cannot open the home folders of the people who use the Mac, other workspaces, or the service's credentials.
+- When a workspace stops, the service ends every process of its user. When its files are deleted, the user goes too, with what it left in the folders that every user of a Mac may write to.
+- The packet filter refuses these users the cloud metadata network, as on Linux. All workspaces share the Mac's network otherwise. Before the service passes a request on to a workspace, it checks that the program listening there belongs to that workspace's user (`Address`), and a workspace's own secret is needed to use its connection to SAM.
+- There is no sandbox around the user: Xcode runs Swift macros in a sandbox of its own, and macOS refuses one inside another.
+
 **Limits to know about:**
 
 - A workspace can reach what the machine can reach, including the owner's home or office network, and services on the machine that listen on all addresses.
-- The boundary is Linux containers, not a virtual machine. A kernel flaw could let a workspace out, and it would then be on the owner's own machine. Do not add a machine that holds something no agent of yours may touch.
-- Inside a workspace, `docker run --privileged` cannot change the machine, and memory limits on inner containers have no effect.
-- An agent cannot install system packages in the workspace itself (`sudo apt install`). It can in a container it starts, and it can install tools into its home directory.
-- The repository's own devcontainer is not built. Every workspace uses SAM's default image.
+- The boundary is Linux containers, not a virtual machine. A kernel flaw could let a workspace out, and it would then be on the owner's own machine. On a Mac the boundary is weaker, that between two users of one computer: a workspace can read what every user may read, such as installed programs and files in `/Users/Shared`, see the names of running programs, and connect to anything that listens on the Mac itself. Do not add a machine that holds something no agent of yours may touch.
+- On Linux, inside a workspace, `docker run --privileged` cannot change the machine, and memory limits on inner containers have no effect.
+- An agent cannot install system packages in the workspace itself (`sudo apt install`). On Linux it can in a container it starts, and everywhere it can install tools into its home directory.
+- The repository's own devcontainer is not built. On Linux every workspace uses SAM's default image.
 
 ### Legacy Origin CA Rotation
 

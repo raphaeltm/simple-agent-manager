@@ -84,3 +84,12 @@ func TestStandaloneCommandsAreWhereEachSystemKeepsThem(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupOfAMacLeavesItsLibraryOut(t *testing.T) {
+	if got := macHomeCaptureExcludePrefixes("darwin"); !slices.Contains(got, "Library") {
+		t.Errorf("left out on a Mac: %v", got)
+	}
+	if got := macHomeCaptureExcludePrefixes("linux"); got != nil {
+		t.Errorf("left out on Linux: %v", got)
+	}
+}
