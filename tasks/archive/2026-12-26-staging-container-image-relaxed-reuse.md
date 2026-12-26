@@ -36,7 +36,16 @@ image step takes about 10 minutes. Raphaël approved a bounded exception for sta
 - [x] Planted or changed digest, tampered or missing receipt, unknown or future build time, failed
       rollout: rebuilt
 - [x] Receipts written before this change are harmless
-- [x] An older image never comes back once a newer one was built (found in review)
+- [x] A newer build of the same own inputs replaces the recorded image, in either mode (found in review)
+
+## Accepted limits
+
+Both are staging only and end when the recorded image is 24 hours old. Closing them needs another
+stored record per repository.
+
+- A deploy that cannot fingerprint the inputs leaves the record, so the next one can return to it.
+- An image whose rollout failed can be reused after a deploy with different own inputs succeeded.
+  The strict match already behaves this way when outside packages have not moved.
 
 ## Left for merge approval
 

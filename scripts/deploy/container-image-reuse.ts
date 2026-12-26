@@ -75,9 +75,10 @@ export interface RecentBuild {
 
 /**
  * The last image this installation built from each set of own inputs (`composeOwnInputsKey`).
- * Every build clears the record first and rewrites it after the push, in either mode, so an
- * older image can never come back once a newer one was built. A reuse is not recorded, so it
- * cannot extend an image's life.
+ * Every build from a key clears the record first and rewrites it after the push, in either mode,
+ * so a newer build replaces the older one. When the inputs cannot be keyed, Wrangler's build
+ * leaves the record alone, and the recorded image can return until it reaches the maximum age.
+ * A reuse is not recorded, so it cannot extend an image's life.
  */
 export interface RecentBuilds {
   /**
