@@ -88,10 +88,7 @@ func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	output, _, err := s.execInContainer(ctx, containerID, user, workDir,
-		"find", listPath, "-maxdepth", "1", "-not", "-name", ".",
-		"-printf", `%y\t%s\t%T@\t%f\n`,
-	)
+	output, err := s.listDirectory(ctx, containerID, user, workDir, listPath)
 	if err != nil {
 		slog.Error("Error listing directory", "path", dirPath, "workspace", workspaceID, "error", err)
 		http.Error(w, `{"error":"failed to list directory"}`, http.StatusInternalServerError)
@@ -294,8 +291,7 @@ func (s *Server) handleFileRaw(w http.ResponseWriter, r *http.Request) {
 
 	// Stat the file to get type, size, and mtime. Uses direct args (no shell)
 	// to avoid injection. Format: file_type\tsize_bytes\tmtime_epoch
-	statOut, statStderr, statErr := s.execInContainer(ctx, containerID, user, workDir,
-		"stat", "-c", "%F\t%s\t%Y", "--", readPath)
+	statOut, statStderr, statErr := s.statFile(ctx, containerID, user, workDir, readPath)
 	if statErr != nil {
 		slog.Warn("stat failed for raw file",
 			"path", filePath, "workspace", workspaceID,

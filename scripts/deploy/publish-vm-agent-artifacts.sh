@@ -10,14 +10,14 @@ set -euo pipefail
 : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
 
 publish_agent_artifact() {
-  local architecture="$1"
+  local target="$1"
   local legacy="${2:-false}"
-  local source_path="$GITHUB_WORKSPACE/packages/vm-agent/bin/vm-agent-linux-$architecture"
-  local object_path="$R2_BUCKET/agents/releases/$VM_AGENT_RELEASE/vm-agent-linux-$architecture"
+  local source_path="$GITHUB_WORKSPACE/packages/vm-agent/bin/vm-agent-$target"
+  local object_path="$R2_BUCKET/agents/releases/$VM_AGENT_RELEASE/vm-agent-$target"
   if [ "$legacy" = true ]; then
-    object_path="$R2_BUCKET/agents/vm-agent-linux-$architecture"
+    object_path="$R2_BUCKET/agents/vm-agent-$target"
   fi
-  local existing_path="$RUNNER_TEMP/vm-agent-linux-$architecture.existing"
+  local existing_path="$RUNNER_TEMP/vm-agent-$target.existing"
   local get_output
   local source_sha
   local existing_sha
@@ -52,9 +52,11 @@ publish_agent_artifact() {
   pnpm --filter @simple-agent-manager/api exec wrangler r2 object put "$object_path" --file "$source_path" --remote
 }
 
-publish_agent_artifact amd64
-publish_agent_artifact arm64
+publish_agent_artifact linux-amd64
+publish_agent_artifact linux-arm64
+# Macs people add themselves (packages/vm-agent/internal/machine). They only ask for a release.
+publish_agent_artifact darwin-arm64
 # skip_agent and unpinned development callers retain the legacy download path.
 # New installations need it initialized too; established installations keep it.
-publish_agent_artifact amd64 true
-publish_agent_artifact arm64 true
+publish_agent_artifact linux-amd64 true
+publish_agent_artifact linux-arm64 true

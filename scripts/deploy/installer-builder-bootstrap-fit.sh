@@ -22,7 +22,7 @@ pnpm build
 phase cli-build
 make -C packages/cli build-all
 phase vm-agent-build
-make -C packages/vm-agent -o prepare-codex-runtime prepare-container build-linux-arm64 VERSION="$SAM_SOURCE_COMMIT" BUILD_DATE="$(git show -s --format=%cI "$SAM_SOURCE_COMMIT")"
+make -C packages/vm-agent -o prepare-codex-runtime prepare-container build-linux-arm64 build-darwin-arm64 VERSION="$SAM_SOURCE_COMMIT" BUILD_DATE="$(git show -s --format=%cI "$SAM_SOURCE_COMMIT")"
 phase runtime-image-build
 docker build --network=host --load --provenance=false --platform=linux/amd64 -t sam-fit-vm-agent -f apps/api/Dockerfile.vm-agent-container apps/api
 phase runtime-image-verify

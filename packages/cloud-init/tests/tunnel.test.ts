@@ -194,6 +194,7 @@ describe('rendered tunnel-mode user-data', () => {
     const release = CLOUDFLARED_RELEASES[DEFAULT_CLOUDFLARED_VERSION]!;
     expect(block).toContain(`CF_SHA256=${release.amd64}`);
     expect(block).toContain(`CF_SHA256=${release.arm64}`);
+    expect(block).not.toContain(release.macArm64);
     expect(block).toContain(
       `https://github.com/cloudflare/cloudflared/releases/download/${DEFAULT_CLOUDFLARED_VERSION}/cloudflared-linux-$CF_ARCH`
     );

@@ -81,14 +81,20 @@ const positiveInt = (max: number) =>
 const EnrollSchema = v.object({
   code: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
   installId: v.pipe(v.string(), v.uuid()),
-  facts: v.object({
-    hostname: v.pipe(v.string(), v.maxLength(255)),
-    os: v.literal('linux'),
-    arch: v.picklist(['amd64', 'arm64']),
-    vcpu: positiveInt(1024),
-    memoryMb: positiveInt(16 * 1024 * 1024),
-    diskGb: positiveInt(1024 * 1024),
-  }),
+  facts: v.pipe(
+    v.object({
+      hostname: v.pipe(v.string(), v.maxLength(255)),
+      os: v.picklist(['linux', 'darwin']),
+      arch: v.picklist(['amd64', 'arm64']),
+      vcpu: positiveInt(1024),
+      memoryMb: positiveInt(16 * 1024 * 1024),
+      diskGb: positiveInt(1024 * 1024),
+    }),
+    v.check(
+      ({ os, arch }) => os !== 'darwin' || arch === 'arm64',
+      'Only Macs with Apple silicon can be added'
+    )
+  ),
 });
 
 machinesRoutes.get('/', requireAuth(), requireApproved(), async (c) =>

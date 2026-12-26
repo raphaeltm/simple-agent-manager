@@ -20,19 +20,28 @@ main() {
   done
   [ -n "$code" ] || fail "a join code is needed: add --code <code>"
   [ "$(id -u)" = 0 ] || fail "run this with sudo: it adds a background service"
-  [ "$(uname -s)" = Linux ] || fail "only Linux machines can be added for now"
-  command -v docker >/dev/null 2>&1 ||
-    fail "Docker is needed. Install it (https://docs.docker.com/engine/install/) and run this again."
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
     *) fail "this processor is not supported" ;;
   esac
+  case "$(uname -s)" in
+    Linux)
+      os=linux
+      command -v docker >/dev/null 2>&1 ||
+        fail "Docker is needed. Install it (https://docs.docker.com/engine/install/) and run this again."
+      ;;
+    Darwin)
+      os=darwin
+      [ "$arch" = arm64 ] || fail "only Macs with Apple silicon can be added"
+      ;;
+    *) fail "only Linux machines and Macs can be added" ;;
+  esac
 
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   echo "sam: downloading the agent"
-  curl -fsSL "${apiUrl}/api/agent/download?os=linux&arch=$arch${releaseQuery}" -o "$tmp/vm-agent" ||
+  curl -fsSL "${apiUrl}/api/agent/download?os=$os&arch=$arch${releaseQuery}" -o "$tmp/vm-agent" ||
     fail "the agent could not be downloaded"
   chmod 0755 "$tmp/vm-agent"
   SAM_JOIN_CODE="$code" "$tmp/vm-agent" machine install --url "${apiUrl}"

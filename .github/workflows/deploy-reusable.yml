@@ -1316,10 +1316,9 @@ jobs:
         # same version string as the container-baked binary (prepare-container
         # above), and so unchanged agent source rebuilds byte-identically under
         # the immutable release key that publish-vm-agent-artifacts.sh enforces.
-        # Linux only: publish-vm-agent-artifacts.sh uploads linux amd64/arm64 and
-        # nothing serves darwin builds of the VM agent.
+        # Exactly the targets publish-vm-agent-artifacts.sh uploads.
         run: |
-          make -C packages/vm-agent build-linux-amd64 build-linux-arm64 VERSION="$VM_AGENT_RELEASE" BUILD_DATE="$VM_AGENT_BUILD_DATE"
+          make -C packages/vm-agent build-linux-amd64 build-linux-arm64 build-darwin-arm64 VERSION="$VM_AGENT_RELEASE" BUILD_DATE="$VM_AGENT_BUILD_DATE"
         env:
           VM_AGENT_RELEASE: ${{ steps.deploy-sha.outputs.release }}
           VM_AGENT_BUILD_DATE: ${{ steps.deploy-sha.outputs.build_date }}

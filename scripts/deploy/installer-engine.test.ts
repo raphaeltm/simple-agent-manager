@@ -117,9 +117,10 @@ const BUILT_FILES: Record<string, string[]> = {
     'apps/api/container-artifacts/sam-builder-linux-amd64',
     'apps/api/container-artifacts/install-opencode.sh',
   ],
-  'vm-agent linux': [
+  'vm-agent binaries': [
     'packages/vm-agent/bin/vm-agent-linux-amd64',
     'packages/vm-agent/bin/vm-agent-linux-arm64',
+    'packages/vm-agent/bin/vm-agent-darwin-arm64',
   ],
   'cli build-all': [
     'packages/cli/bin/sam-linux-amd64',
@@ -133,8 +134,8 @@ const BUILT_FILES: Record<string, string[]> = {
 function makeTarget(args: string[]): string {
   if (args.includes('prepare-container')) return 'prepare-container';
   const line = args.join(' ');
-  if (line.includes('packages/vm-agent build-linux-amd64 build-linux-arm64'))
-    return 'vm-agent linux';
+  if (line.includes('packages/vm-agent build-linux-amd64 build-linux-arm64 build-darwin-arm64'))
+    return 'vm-agent binaries';
   if (line === '-C packages/cli build-all') return 'cli build-all';
   if (line === '-C packages/cli version') return 'cli version';
   throw new Error(`Unexpected make target: ${line}`);
@@ -535,7 +536,7 @@ describe('installation engine', () => {
       .filter((entry) => entry.executable === 'make')
       .map((entry) => entry.args.join(' '));
     const binaries = makes.findIndex((args) =>
-      args.includes('packages/vm-agent build-linux-amd64 build-linux-arm64')
+      args.includes('packages/vm-agent build-linux-amd64 build-linux-arm64 build-darwin-arm64')
     );
     const prepare = makes.findIndex((args) => args.includes('prepare-container'));
     expect(binaries).toBeGreaterThanOrEqual(0);
@@ -1348,7 +1349,7 @@ describe('installation engine', () => {
       },
     });
     expect(makeCalls(second.commands)).toBe(0);
-    for (const file of [...BUILT_FILES['vm-agent linux']!, ...BUILT_FILES['cli build-all']!])
+    for (const file of [...BUILT_FILES['vm-agent binaries']!, ...BUILT_FILES['cli build-all']!])
       expect(readFileSync(join(second.root, file))).toEqual(readFileSync(join(first.root, file)));
     expect(artifacts).toEqual([
       expect.objectContaining({ kind: 'vm-agent-container', version: 'd'.repeat(40) }),

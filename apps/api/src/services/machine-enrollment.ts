@@ -47,7 +47,7 @@ const CODE_REFUSED = 'This join code is invalid, expired or already used';
 
 export interface MachineFacts {
   hostname: string;
-  os: 'linux';
+  os: 'linux' | 'darwin';
   arch: 'amd64' | 'arm64';
   vcpu: number;
   memoryMb: number;
@@ -149,7 +149,10 @@ export async function createMachineEnrollment(
   return { id, code, expiresAt };
 }
 
-const StoredFactsSchema = v.object({ os: v.string(), arch: v.string() });
+const StoredFactsSchema = v.object({
+  os: v.picklist(['linux', 'darwin']),
+  arch: v.picklist(['amd64', 'arm64']),
+});
 
 export function readStoredFacts(factsJson: string | null) {
   if (!factsJson) return null;
@@ -194,7 +197,7 @@ export async function enrollMachine(
       port: Number(tunnel.tunnelPort),
       connectorToken: tunnel.connectorToken,
     },
-    cloudflared: cloudflaredDownload(env, input.facts.arch),
+    cloudflared: cloudflaredDownload(env, input.facts),
   };
 }
 
@@ -338,14 +341,19 @@ async function claimMachine(
   };
 }
 
-export function cloudflaredDownload(env: Env, arch: MachineFacts['arch']): EnrolledMachine['cloudflared'] {
+export function cloudflaredDownload(
+  env: Env,
+  { os, arch }: Pick<MachineFacts, 'os' | 'arch'>
+): EnrolledMachine['cloudflared'] {
   const version = env.CLOUDFLARED_VERSION?.trim() || DEFAULT_CLOUDFLARED_VERSION;
   const release = CLOUDFLARED_RELEASES[version];
   if (!release) throw errors.internal('No tunnel connector is pinned');
+  const mac = os === 'darwin';
+  const file = mac ? 'cloudflared-darwin-arm64.tgz' : `cloudflared-linux-${arch}`;
   return {
     version,
-    url: `${CLOUDFLARED_DOWNLOAD_BASE_URL}/${version}/cloudflared-linux-${arch}`,
-    sha256: release[arch],
+    url: `${CLOUDFLARED_DOWNLOAD_BASE_URL}/${version}/${file}`,
+    sha256: mac ? release.macArm64 : release[arch],
   };
 }
 
@@ -377,11 +385,11 @@ export async function refreshMachineToken(
     )
     .limit(1);
   if (!match) throw errors.unauthorized('This machine is no longer registered');
-  const arch = readStoredFacts(match.facts)?.arch;
+  const facts = readStoredFacts(match.facts);
   return {
     callbackToken: await signCurrentNodeCallbackToken(nodeId, env),
     agentRelease: env.VM_AGENT_REQUIRED_VERSION?.trim() || null,
     // The machine follows this installation's pinned tunnel connector, as rented machines do.
-    cloudflared: arch === 'amd64' || arch === 'arm64' ? cloudflaredDownload(env, arch) : null,
+    cloudflared: facts ? cloudflaredDownload(env, facts) : null,
   };
 }

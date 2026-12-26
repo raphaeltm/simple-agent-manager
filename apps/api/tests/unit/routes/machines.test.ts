@@ -333,6 +333,24 @@ describe('a registered machine', () => {
     expect(await ask()).toMatchObject({ status: 200, body: { cloudflared: null } });
   });
 
+  it('of a Mac gets the connector for Macs, when it joins and later', async () => {
+    const enrollAs = async (over: object) =>
+      post('/enroll', {
+        code: (await create()).body.code,
+        installId: crypto.randomUUID(),
+        facts: { ...facts, os: 'darwin', arch: 'arm64', ...over },
+      });
+    const { nodeId, machineKey, cloudflared } = (await enrollAs({})).body;
+    expect(cloudflared.url).toMatch(/\/cloudflared-darwin-arm64\.tgz$/);
+    const later = await post(`/${nodeId}/token`, {}, { Authorization: `Bearer ${machineKey}` });
+    expect(later.body.cloudflared).toEqual(cloudflared);
+    expect((await request('')).body.machines).toContainEqual(
+      expect.objectContaining({ nodeId, os: 'darwin', arch: 'arm64' })
+    );
+    // An Intel Mac has no agent to run.
+    expect((await enrollAs({ arch: 'amd64' })).status).toBe(400);
+  });
+
   it('hears which files of sleeping chats are still wanted', async () => {
     const { nodeId, machineKey } = (await join()).body;
     const slept = (id: string, node: string) =>
