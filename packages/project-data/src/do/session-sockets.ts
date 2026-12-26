@@ -47,7 +47,8 @@ export const BROWSER_SOCKET_ACCESS_REVOKED_CLOSE_CODE = 4403;
 const UUID_SESSION_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 /**
  * Every chat id. Trigger and workflow chats are `chat_<execution id>`
- * (`reservedIdentitiesForTriggerExecution`), up to 74 characters today, and hold upper-case ULIDs.
+ * (`reservedIdentitiesForTriggerExecution`), up to 74 characters today; scheduled actions, watches
+ * and operator dispatches use a bare ULID. ULIDs are upper case.
  * The length bound keeps `session:<id>` inside the 256-character tag limit.
  */
 const SESSION_ID_PATTERN = /^[\w-]{1,200}$/;

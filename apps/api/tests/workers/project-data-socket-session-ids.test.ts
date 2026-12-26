@@ -6,7 +6,7 @@
  *
  * Trigger and workflow chats are named `chat_<execution id>`, not a UUID. The upgrade used to
  * answer 400 for them. ULIDs are upper case, so lower-casing one opens a socket that receives
- * nothing: each case below asserts a delivered frame, not only the 101.
+ * nothing: the delivery cases assert a received frame, not only the 101.
  */
 import { projectDataPorts } from '@simple-agent-manager/project-data/internal/do/ports';
 import { SELF } from 'cloudflare:test';
@@ -155,11 +155,14 @@ describe('chat socket session ids', () => {
       const capable = await openSocket(f, cookie, requested(f.session));
       await toolCall(f, 'first', 1);
       expect(await contents(f)).toEqual(['first completed']);
+      // Closed again before the next output, so only the seal made at admission can explain it.
       const legacy = await openSocket(f, cookie, requested(f.session), APPEND);
+      const closed = new Promise((resolve) => legacy.ws.addEventListener('close', resolve));
+      legacy.ws.close(1000);
+      await closed;
       await toolCall(f, 'second', 3);
       expect(await contents(f)).toEqual(['first completed', 'second pending', 'second completed']);
       capable.ws.close(1000);
-      legacy.ws.close(1000);
 
       // Open before any output: admission has nothing to seal, so the ingest check must find it.
       const g = await startup(stored());
@@ -219,6 +222,7 @@ describe('chat socket session ids', () => {
     await f.stub.updateSessionTopic(other, 'Renamed');
     await eventually(() => expect(framesOf(others, 'session.updated')).toHaveLength(1));
     expect(framesOf(others, 'messages.batch')).toEqual([]);
+    expect(framesOf(own, 'session.updated')).toEqual([]);
 
     own.ws.close(4000);
     const again = await openSocket(f, cookie, f.session);
