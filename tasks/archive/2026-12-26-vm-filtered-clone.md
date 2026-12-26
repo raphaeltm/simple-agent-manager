@@ -21,12 +21,20 @@ July; VM workspaces did not.
    host failure then makes the restore fail. #3284 keeps that save and says so in the chat. → 4
 5. When that download fails, `git checkout` has already deleted the files `main` gained during the sleep
    (checked with git 2.39 and 2.56). HEAD does not move, so the fresh agent would see them as its own
-   uncommitted deletions and could commit them. → 5
+   uncommitted deletions and could commit them. The first fix, `git reset --hard` afterwards, could
+   delete work that was already in the checkout and failed on a left-over `index.lock` after a timeout.
+   → 5
 6. #3288 decides which new files to leave out by reading sizes and contents of committed files, and was
    tested only on full clones. → 6
 7. `git stash` entries are not in any save, on VM and Instant, with and without this change: a bundle
    holds only the `worktree` and `index` refs (`createContainerWIPBundleWithGitState`). Not caused by this
    PR and not changed here. Deferred: `tasks/backlog/2026-12-26-git-stash-is-lost-on-sleep.md`.
+8. Git before 2.24 in a devcontainer (Debian 10 has 2.20) does not know the clone is partial. A branch
+   checkout there reported success and left files out (reproduced with git 2.20.1). → 7
+9. The clone wrote its token to `.git/config` until it finished, which now includes a download. → 8
+10. On a branch with several pushed commits, a save needs their old file versions, so it now also fails
+    when the Git host answers `ls-remote` but not downloads. Before, only a host that did not answer
+    `ls-remote` made it fail. Deferred: `tasks/backlog/2026-12-26-saves-need-the-git-host.md`.
 
 ## Checklist
 
@@ -36,8 +44,12 @@ July; VM workspaces did not.
 - [x] 4. A wake into a filtered clone whose Git host fails reports the repository as not restored, and the
       save can be recovered into the same clone once the host answers, on both runtimes
       (`TestGitHostFailureDuringWakeLeavesTheSaveRecoverable`)
-- [x] 5. A failed restore puts the checkout's files back (`replaceSnapshotCheckout`)
+- [x] 5. A restore downloads the files before it touches the checkout (`replaceSnapshotCheckout`), so a host
+      that refuses or never answers changes nothing, including work that was there already
+      (`TestReplaceSnapshotCheckoutChangesNothingWithoutTheFiles`)
 - [x] 6. The sleep round-trip tests of #3283 and #3288 run on filtered clones
+- [x] 7. An old git in the devcontainer gets the setting it does read (`SupportOldGitInPartialClone`)
+- [x] 8. The token is never on disk (`authenticatedGitCommand`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
 
 ## Acceptance criteria

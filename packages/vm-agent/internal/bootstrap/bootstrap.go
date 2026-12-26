@@ -2094,6 +2094,19 @@ fi
 	return nil
 }
 
+// containerRepositoryGit runs git in the workspace repository with the container's own git.
+func containerRepositoryGit(ctx context.Context, cfg *config.Config, containerID string) func(...string) (string, error) {
+	return func(args ...string) (string, error) {
+		cmd := []string{"exec"}
+		if cfg.ContainerUser != "" {
+			cmd = append(cmd, "--user", cfg.ContainerUser)
+		}
+		cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
+		out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
+		return string(out), err
+	}
+}
+
 func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 	if cfg.Repository == "" {
 		return nil
@@ -2111,16 +2124,13 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("failed to locate devcontainer for credential helper setup: %w", err)
 	}
 
+	if cfg.ContainerWorkDir != "" {
+		if err := gitrepo.SupportOldGitInPartialClone(containerRepositoryGit(ctx, cfg, containerID)); err != nil {
+			slog.Warn("Could not check whether git in the devcontainer supports partial clones", "containerID", containerID, "error", err)
+		}
+	}
 	if cfg.InternalGitURL != "" && cfg.ContainerWorkDir != "" {
-		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, func(args ...string) (string, error) {
-			cmd := []string{"exec"}
-			if cfg.ContainerUser != "" {
-				cmd = append(cmd, "--user", cfg.ContainerUser)
-			}
-			cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
-			out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
-			return string(out), err
-		})
+		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, containerRepositoryGit(ctx, cfg, containerID))
 	}
 
 	// The host helper is the canonical carrier of the workspace's exchange
