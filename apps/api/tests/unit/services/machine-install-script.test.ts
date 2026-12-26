@@ -11,7 +11,12 @@ const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 /** Runs the real script with a pretend system: `curl` hands out an agent that prints its arguments. */
-function run(system: string, processor: string, programs: string[] = []) {
+function run(
+  system: string,
+  processor: string,
+  programs: string[] = [],
+  { appleSilicon = false, release = 'rel-1' as string | null } = {}
+) {
   const bin = mkdtempSync(join(tmpdir(), 'machine-install-'));
   dirs.push(bin);
   const program = (name: string, body: string) => {
@@ -20,6 +25,7 @@ function run(system: string, processor: string, programs: string[] = []) {
   };
   program('id', 'echo 0');
   program('uname', `[ "$1" = -s ] && echo ${system} || echo ${processor}`);
+  program('sysctl', `echo ${appleSilicon ? 1 : 0}`);
   program(
     'curl',
     `echo "download $2"\nprintf '#!/bin/sh\\necho "agent $* code=$SAM_JOIN_CODE"\\n' > "$4"`
@@ -27,7 +33,7 @@ function run(system: string, processor: string, programs: string[] = []) {
   for (const name of ['mktemp', 'chmod', 'rm', 'cat']) program(name, `exec /bin/${name} "$@"`);
   for (const name of programs) program(name, 'exit 0');
   const result = spawnSync('/bin/sh', ['-s', '--', '--code', 'samreg_x'], {
-    input: buildMachineInstallScript('https://api.example.com', 'rel-1'),
+    input: buildMachineInstallScript('https://api.example.com', release),
     env: { PATH: bin },
     encoding: 'utf8',
   });
@@ -39,8 +45,9 @@ describe('the add-a-machine script', () => {
     ['Linux', 'x86_64', ['docker'], 'os=linux&arch=amd64'],
     ['Linux', 'aarch64', ['docker'], 'os=linux&arch=arm64'],
     ['Darwin', 'arm64', [], 'os=darwin&arch=arm64'],
+    ['Darwin', 'x86_64', [], 'os=darwin&arch=arm64'], // a terminal that runs in Rosetta
   ])('starts the agent for %s on %s', (system, processor, programs, query) => {
-    const { status, output } = run(system, processor, programs);
+    const { status, output } = run(system, processor, programs, { appleSilicon: true });
     expect(output).toContain(
       `download https://api.example.com/api/agent/download?${query}&release=rel-1`
     );
@@ -58,5 +65,15 @@ describe('the add-a-machine script', () => {
     expect(status).toBe(1);
     expect(output).toContain(reason);
     expect(output).not.toContain('download ');
+  });
+
+  it('says so when the installation has no agent for Macs', () => {
+    const mac = run('Darwin', 'arm64', [], { appleSilicon: true, release: null });
+    expect(mac.status).toBe(1);
+    expect(mac.output).toContain('this SAM installation has no agent for Macs');
+    expect(mac.output).not.toContain('download ');
+    expect(run('Linux', 'x86_64', ['docker'], { release: null }).output).toContain(
+      'download https://api.example.com/api/agent/download?os=linux&arch=amd64\n'
+    );
   });
 });

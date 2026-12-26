@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -249,10 +250,7 @@ func TestServiceOnARealMac(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := accountLauncher{layout}.as(0, "/bin/bash", "-c", script)
-		cmd.Env, cmd.Dir, cmd.Stderr = strings.Split(strings.TrimSpace(string(env)), "\n"), work, os.Stderr
-		out, err := cmd.Output()
-		return strings.TrimSpace(string(out)), err
+		return runAsService(ctx, t, script, work, strings.Split(strings.TrimSpace(string(env)), "\n"))
 	}
 	if path := os.Getenv("SAM_IOS_SCRIPT"); path != "" {
 		script, err := os.ReadFile(path)
@@ -271,8 +269,8 @@ func TestServiceOnARealMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(open) })
-	// It leaves something everywhere it can, and locks it. macOS has no cron jobs for it, and lets no
-	// service delete the folders of a user's settings and pictures.
+	// It leaves something everywhere it can, and locks it. macOS lets no service add cron jobs, or delete
+	// the folders of a user's settings and pictures.
 	if got, err := inChat("for d in " + strings.Join(append(sharedFolders, open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
 		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; echo secret > $d/sam-left.txt; done 2>&1" +
 		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
@@ -349,6 +347,68 @@ func TestServiceOnARealMac(t *testing.T) {
 	if rules, err := output(ctx, "/sbin/pfctl", "-a", filterAnchor, "-s", "rules"); err != nil || rules != "" {
 		t.Errorf("uninstalled: packet filter rules are left: %q %v", rules, err)
 	}
+}
+
+// runAsService runs a script as the first chat's user, with the rights macOS gives to what a service
+// starts. What this test starts has those of the shell over SSH, which may do more.
+func runAsService(ctx context.Context, t *testing.T, script, dir string, env []string) (string, error) {
+	const label = launchdName + ".test"
+	escape := func(value string) string {
+		var out strings.Builder
+		if err := xml.EscapeText(&out, []byte(value)); err != nil {
+			t.Fatal(err)
+		}
+		return "<string>" + out.String() + "</string>"
+	}
+	var files [2]string
+	for i := range files {
+		file, err := os.CreateTemp("/private/var/tmp", "sam-test-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(file.Name())
+		if err := errors.Join(file.Chmod(0o666), file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		files[i] = file.Name()
+	}
+	var environment strings.Builder
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		environment.WriteString("<key>" + key + "</key>" + escape(value))
+	}
+	definition := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key>` + escape(label) +
+		`<key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string>` +
+		escape(`/bin/bash -c "$1"; printf '\nexit %s' $?`) + `<string>chat</string>` + escape(script) + `</array>` +
+		`<key>UserName</key>` + escape(accountName(0)) + `<key>GroupName</key>` + escape(accountName(0)) +
+		`<key>WorkingDirectory</key>` + escape(dir) + `<key>EnvironmentVariables</key><dict>` + environment.String() + `</dict>` +
+		`<key>StandardOutPath</key>` + escape(files[0]) + `<key>StandardErrorPath</key>` + escape(files[1]) +
+		`<key>RunAtLoad</key><true/><key>AbandonProcessGroup</key><true/></dict></plist>`
+	path := "/Library/LaunchDaemons/" + label + ".plist"
+	if err := os.WriteFile(path, []byte(definition), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	if err := command(ctx, "/bin/launchctl", "bootstrap", "system", path); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = command(context.WithoutCancel(ctx), "/bin/launchctl", "bootout", "system/"+label) }()
+	for ctx.Err() == nil {
+		out, err := os.ReadFile(files[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, code, ended := strings.Cut(string(out), "\nexit "); ended && code != "" {
+			said, _ := os.ReadFile(files[1])
+			_, _ = os.Stderr.Write(said)
+			if code != "0" {
+				err = errors.New("exit " + code)
+			}
+			return strings.TrimSpace(text), err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return "", ctx.Err()
 }
 
 // settles waits a moment for what is about to be true.

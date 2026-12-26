@@ -54,7 +54,7 @@ publish_agent_artifact() {
 
 publish_agent_artifact linux-amd64
 publish_agent_artifact linux-arm64
-# Macs people add themselves (packages/vm-agent/internal/machine). They only ask for a release.
+# Macs people add themselves (packages/vm-agent/internal/machine). They have no legacy key: without a pinned release the install script refuses Macs.
 publish_agent_artifact darwin-arm64
 # skip_agent and unpinned development callers retain the legacy download path.
 # New installations need it initialized too; established installations keep it.

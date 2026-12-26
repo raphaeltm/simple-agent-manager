@@ -34,7 +34,7 @@ export const VM_AGENT_BUILD_IMAGE =
   'golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff';
 
 const VM_AGENT_LEGACY_TARGETS = ['linux-amd64', 'linux-arm64'] as const;
-/** Macs people add themselves only ask for a release, so they have no legacy key. */
+/** Macs people add themselves have no legacy key: without a pinned release the install script refuses them. */
 const VM_AGENT_TARGETS = [...VM_AGENT_LEGACY_TARGETS, 'darwin-arm64'] as const;
 export type VmAgentTarget = (typeof VM_AGENT_TARGETS)[number];
 

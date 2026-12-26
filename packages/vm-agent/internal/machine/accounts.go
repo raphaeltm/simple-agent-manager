@@ -38,8 +38,9 @@ const (
 	filterAnchor = "com.apple/org.simple-agent-manager"
 )
 
-// sharedFolders are the places on every Mac where any user can put files.
-var sharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared", "/Library/Caches", "/Library/AppStore", "/Library/Preferences/Audio/Data"}
+// sharedFolders are the places on every Mac where a chat can put files. Two more look open to everybody,
+// but macOS keeps out what a service starts: /Library/AppStore and /Library/Preferences/Audio/Data.
+var sharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared", "/Library/Caches"}
 
 // accountLauncher runs a slot on a Mac as a hidden user of its own, alone in its own group, because
 // apps for Apple's devices cannot be built in a container. There is no Seatbelt sandbox around it:

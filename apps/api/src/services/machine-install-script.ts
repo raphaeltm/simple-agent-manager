@@ -33,8 +33,10 @@ main() {
       ;;
     Darwin)
       os=darwin
-      [ "$arch" = arm64 ] || fail "only Macs with Apple silicon can be added"
-      ;;
+      # A terminal that runs in Rosetta says x86_64 on a Mac with Apple silicon.
+      [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "only Macs with Apple silicon can be added"
+      arch=arm64
+${release ? '' : '      fail "this SAM installation has no agent for Macs. Deploy it with the VM agent first"\n'}      ;;
     *) fail "only Linux machines and Macs can be added" ;;
   esac
 
