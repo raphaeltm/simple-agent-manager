@@ -11,13 +11,21 @@ import (
 	"time"
 )
 
-// Every workspace has a network of its own, so these are the same in each.
+// slotPorts are what a slot's agent listens on, all of them on loopback: for the agent itself, for
+// what comes in through the tunnel (on a Mac that is a socket, see accountLauncher.socket), and for its
+// own calls to the machine's broker.
+type slotPorts struct{ Agent, Tunnel, Broker int }
+
+// Every container has a network of its own, so these are the same in each.
+var containerPorts = slotPorts{Agent: 18100, Tunnel: 18101, Broker: 18099}
+
 const (
-	slotAgentPort   = 18100
-	slotTunnelPort  = 18101
+	// slotIngressPort is where a container lets the machine in, which cannot reach its loopback.
 	slotIngressPort = 18102
-	slotBrokerPort  = 18099
 	brokerSocketEnv = "SAM_SLOT_BROKER_SOCKET"
+	brokerPortEnv   = "SAM_SLOT_BROKER_PORT"
+	// ownNetworkEnv is set for a slot whose network is its own, and not the machine's.
+	ownNetworkEnv = "SAM_SLOT_OWN_NETWORK"
 
 	metadataBlockTimeout = 30 * time.Second
 	metadataBlockPoll    = 50 * time.Millisecond
@@ -32,14 +40,15 @@ func ConnectSlot() error {
 	if broker == "" {
 		return nil
 	}
-	if os.Getenv("SAM_SLOT_AWAIT_METADATA_BLOCK") == "true" {
-		if err := awaitMetadataBlock("/proc/net/route", metadataBlockTimeout); err != nil {
-			return err
-		}
+	toBroker := relay("127.0.0.1:"+os.Getenv(brokerPortEnv), "unix", broker)
+	if os.Getenv(ownNetworkEnv) != "true" {
+		return toBroker
 	}
-	return errors.Join(
-		relay(fmt.Sprintf("127.0.0.1:%d", slotBrokerPort), "unix", broker),
-		relay(fmt.Sprintf(":%d", slotIngressPort), "tcp", fmt.Sprintf("127.0.0.1:%d", slotTunnelPort)))
+	if err := awaitMetadataBlock("/proc/net/route", metadataBlockTimeout); err != nil {
+		return err
+	}
+	return errors.Join(toBroker,
+		relay(fmt.Sprintf(":%d", slotIngressPort), "tcp", fmt.Sprintf("127.0.0.1:%d", containerPorts.Tunnel)))
 }
 
 // awaitMetadataBlock waits until the machine has made its metadata network unreachable from here.

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -433,5 +435,60 @@ func TestStopClosesMainListenerWhileTunnelRequestDrains(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop did not return after the tunnel request finished")
+	}
+}
+
+// On a Mac every workspace shares one loopback, so there the tunnel listener is a socket in the
+// workspace's own folder. It must be as external as the port is.
+func TestTunnelListenerOnASocket(t *testing.T) {
+	h := &tunnelHarness{relayHarness: newRelayHarness(t)}
+	socket := filepath.Join(t.TempDir(), "agent.sock")
+	if err := os.WriteFile(socket, []byte("of an earlier run"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.server.config.Host, h.server.config.Port = "127.0.0.1", freeLoopbackPort(t)
+	h.server.config.Tunnel = config.TunnelConfig{Enabled: true, Port: 8444, Socket: socket}
+	mux := http.NewServeMux()
+	h.server.setupRoutes(mux)
+	h.server.buildHTTPServers(mux)
+	served := make(chan error, 1)
+	go func() { served <- h.server.serveListeners() }()
+	mainURL := fmt.Sprintf("http://127.0.0.1:%d", h.server.config.Port)
+	waitForHealth(t, mainURL)
+	// Only for the workspace's own programs, and refused to everyone outside.
+	path := "/git-credential?host=github.com&workspaceId=" + relayTestWorkspaceID
+	helper := map[string]string{"Authorization": "Bearer " + h.installExchange()}
+
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
+	for path, want := range map[string]int{"/health": http.StatusOK, path: http.StatusUnauthorized} {
+		req, err := http.NewRequest(http.MethodGet, "http://workspace"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", helper["Authorization"])
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s over the socket: %d, want %d", path, res.StatusCode, want)
+		}
+	}
+	if status, _ := get(t, mainURL+path, helper); status != http.StatusOK {
+		t.Errorf("the workspace's own Git is refused: %d", status)
+	}
+	if h.server.isOwnListenerTarget("127.0.0.1", 8444) {
+		t.Error("a program of the workspace cannot use the port that the agent does not")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.server.shutdownListeners(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+		t.Errorf("served: %v", err)
 	}
 }

@@ -14,8 +14,8 @@ import {
   CLOUDFLARED_RELEASES,
   DEFAULT_CLOUDFLARED_VERSION,
 } from '@simple-agent-manager/cloud-init';
-import { DEFAULT_VM_SIZE } from '@simple-agent-manager/shared';
-import { and, desc, eq, gt, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { DEFAULT_VM_SIZE, type MachinePool } from '@simple-agent-manager/shared';
+import { and, eq, gt, isNull, ne, notInArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as v from 'valibot';
 
@@ -29,7 +29,6 @@ import type { MachineLimitName } from './admin-settings-machine-definitions';
 import { resolveAdminSetting } from './admin-settings-resolution';
 import {
   MACHINE_LOCATION,
-  type MachinePoolOwner,
   machinePoolScope,
   pruneEmptyMachinePool,
 } from './capacity-pool-machines';
@@ -48,7 +47,7 @@ const CODE_REFUSED = 'This join code is invalid, expired or already used';
 
 export interface MachineFacts {
   hostname: string;
-  os: 'linux';
+  os: 'linux' | 'darwin';
   arch: 'amd64' | 'arm64';
   vcpu: number;
   memoryMb: number;
@@ -109,7 +108,7 @@ async function countMachines(env: Env, userId: string): Promise<number> {
 /** Create a single-use join code. The caller has checked that `input.userId` may use the pool. */
 export async function createMachineEnrollment(
   env: Env,
-  input: { userId: string; name: string; pool: MachinePoolOwner }
+  input: { userId: string; name: string; pool: MachinePool }
 ): Promise<{ id: string; code: string; expiresAt: string }> {
   await requireRegistrationEnabled(env);
   const [limit, minutes, owned] = await Promise.all([
@@ -150,52 +149,12 @@ export async function createMachineEnrollment(
   return { id, code, expiresAt };
 }
 
-/** This user's machines, and the join codes still waiting for one. */
-export async function listMachines(env: Env, userId: string) {
-  const { machineEnrollments: enrollments, nodes } = schema;
-  const rows = await drizzle(env.DATABASE, { schema })
-    .select({
-      id: enrollments.id,
-      name: sql<string>`COALESCE(${nodes.name}, ${enrollments.name})`,
-      nodeId: nodes.id,
-      poolScope: sql<
-        string | null
-      >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolScope} ELSE ${nodes.capacityPoolScope} END`,
-      projectId: sql<
-        string | null
-      >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolProjectId} ELSE ${nodes.capacityPoolProjectId} END`,
-      codeExpiresAt: enrollments.expiresAt,
-      status: nodes.status,
-      healthStatus: nodes.healthStatus,
-      lastHeartbeatAt: nodes.lastHeartbeatAt,
-      agentVersion: nodes.agentVersion,
-      facts: enrollments.factsJson,
-    })
-    .from(enrollments)
-    .leftJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
-    .where(
-      and(
-        eq(enrollments.userId, userId),
-        or(isNotNull(nodes.id), gt(enrollments.expiresAt, new Date().toISOString()))
-      )
-    )
-    .orderBy(desc(enrollments.createdAt));
-  return rows.map(({ facts, codeExpiresAt, ...row }) => ({
-    ...row,
-    codeExpiresAt: row.nodeId ? null : codeExpiresAt,
-    ...machineSystem(facts),
-  }));
-}
+const StoredFactsSchema = v.object({
+  os: v.picklist(['linux', 'darwin']),
+  arch: v.picklist(['amd64', 'arm64']),
+});
 
-/** What the machine said it is when it joined. An unreadable value must not hide the machine. */
-function machineSystem(factsJson: string | null): { os: string | null; arch: string | null } {
-  const facts = readStoredFacts(factsJson);
-  return { os: facts?.os ?? null, arch: facts?.arch ?? null };
-}
-
-const StoredFactsSchema = v.object({ os: v.string(), arch: v.string() });
-
-function readStoredFacts(factsJson: string | null) {
+export function readStoredFacts(factsJson: string | null) {
   if (!factsJson) return null;
   try {
     const parsed = v.safeParse(StoredFactsSchema, JSON.parse(factsJson));
@@ -238,7 +197,7 @@ export async function enrollMachine(
       port: Number(tunnel.tunnelPort),
       connectorToken: tunnel.connectorToken,
     },
-    cloudflared: cloudflaredDownload(env, input.facts.arch),
+    cloudflared: cloudflaredDownload(env, input.facts),
   };
 }
 
@@ -360,13 +319,14 @@ async function claimMachine(
     .leftJoin(schema.nodes, eq(schema.nodes.id, enrollments.nodeId))
     .where(eq(enrollments.codeHash, codeHash))
     .limit(1);
+  // Nothing to do when the machine is in the pool. When it could not join, or joined earlier and was
+  // moved since, the pool made above may be empty, and an empty pool still outranks the ones below it.
+  await pruneEmptyMachinePool(env, pool.id);
   if (claimed && !claimed.nodeId) {
-    await pruneEmptyMachinePool(env, pool.id);
     if ((await countMachines(env, offer.userId)) >= limit) throw limitReached(limit);
     throw errors.conflict('The compute pool changed while this machine joined. Try again.');
   }
   if (!claimed?.id || claimed.installId !== input.installId) {
-    await pruneEmptyMachinePool(env, pool.id);
     throw errors.unauthorized(CODE_REFUSED);
   }
   if (!claimed.userId || !claimed.name || !claimed.runtimeIncarnationId) {
@@ -381,14 +341,19 @@ async function claimMachine(
   };
 }
 
-export function cloudflaredDownload(env: Env, arch: MachineFacts['arch']): EnrolledMachine['cloudflared'] {
+export function cloudflaredDownload(
+  env: Env,
+  { os, arch }: Pick<MachineFacts, 'os' | 'arch'>
+): EnrolledMachine['cloudflared'] {
   const version = env.CLOUDFLARED_VERSION?.trim() || DEFAULT_CLOUDFLARED_VERSION;
   const release = CLOUDFLARED_RELEASES[version];
   if (!release) throw errors.internal('No tunnel connector is pinned');
+  const mac = os === 'darwin';
+  const file = mac ? 'cloudflared-darwin-arm64.tgz' : `cloudflared-linux-${arch}`;
   return {
     version,
-    url: `${CLOUDFLARED_DOWNLOAD_BASE_URL}/${version}/cloudflared-linux-${arch}`,
-    sha256: release[arch],
+    url: `${CLOUDFLARED_DOWNLOAD_BASE_URL}/${version}/${file}`,
+    sha256: mac ? release.macArm64 : release[arch],
   };
 }
 
@@ -420,11 +385,11 @@ export async function refreshMachineToken(
     )
     .limit(1);
   if (!match) throw errors.unauthorized('This machine is no longer registered');
-  const arch = readStoredFacts(match.facts)?.arch;
+  const facts = readStoredFacts(match.facts);
   return {
     callbackToken: await signCurrentNodeCallbackToken(nodeId, env),
     agentRelease: env.VM_AGENT_REQUIRED_VERSION?.trim() || null,
     // The machine follows this installation's pinned tunnel connector, as rented machines do.
-    cloudflared: arch === 'amd64' || arch === 'arm64' ? cloudflaredDownload(env, arch) : null,
+    cloudflared: facts ? cloudflaredDownload(env, facts) : null,
   };
 }

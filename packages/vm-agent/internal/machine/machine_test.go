@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -156,6 +157,16 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 	return server.Listener.Addr().String(), nil
 }
 
+func (l *stubLauncher) Tools(context.Context) error        { return nil }
+func (l *stubLauncher) Warm(context.Context, string) error { return nil }
+func (l *stubLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
+
+func (l *stubLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return containerLauncher{}.Dial(ctx, address)
+}
+
 func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -231,10 +242,12 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
+		cancel()
+		// A start under way still writes the slot's record; the test's folder goes away next.
+		eventually(t, "the last start ends", func() bool { return slots.startingCount() == 0 })
 		for _, slot := range slots.list() {
 			_ = l.Remove(context.Background(), slot.WorkspaceID)
 		}
-		cancel()
 	})
 	return &rig{sam: sam, launcher: stub, slots: slots, layout: layout, id: id,
 		broker: &broker{cp: cp, slots: slots},
@@ -492,7 +505,7 @@ func TestAnInterruptedStartIsReportedAfterARestart(t *testing.T) {
 	r.sam.setStatus("/api/workspaces/WS2/provisioning-failed", 409)
 	next.settle(ctx)
 	next.settle(ctx)
-	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !healthy(ctx, next.address("WS2")) {
+	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !next.healthy(ctx, next.address("WS2")) {
 		t.Fatalf("a workspace SAM uses was given up: %+v", slot)
 	}
 }
@@ -560,6 +573,9 @@ func TestUpdateKeepsTheOldAgentUnlessTheNewOneRuns(t *testing.T) {
 	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); !updated || err != nil || agent() != good {
 		t.Errorf("updated=%v err=%v", updated, err)
 	}
+	if raw, _ := os.ReadFile(r.layout.previousBinary()); string(raw) != "old" {
+		t.Errorf("the version to go back to is %q", raw)
+	}
 	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: sysinfo.Version}); updated || err != nil {
 		t.Errorf("an update to the same version: updated=%v err=%v", updated, err)
 	}
@@ -612,7 +628,7 @@ func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
 		t.Fatalf("%d starts: only the ended slot needs another", n)
 	}
 	for _, id := range []string{"RUNS", "ENDED"} {
-		if !healthy(ctx, next.address(id)) {
+		if !next.healthy(ctx, next.address(id)) {
 			t.Errorf("%s does not answer after the restart", id)
 		}
 	}
@@ -662,6 +678,12 @@ type processLauncher struct {
 	runs map[string]*exec.Cmd
 }
 
+func (l *processLauncher) Tools(context.Context) error        { return nil }
+func (l *processLauncher) Warm(context.Context, string) error { return nil }
+func (l *processLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
+
 func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
 	cmd := exec.Command(spec.Binary)
 	log, err := os.Create(filepath.Join(filepath.Dir(spec.Dir), "agent.log"))
@@ -676,7 +698,10 @@ func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, err
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runs[spec.WorkspaceID] = cmd
-	return fmt.Sprintf("127.0.0.1:%d", slotIngressPort), cmd.Start()
+	return fmt.Sprintf("127.0.0.1:%d", containerPorts.Tunnel), cmd.Start()
+}
+func (l *processLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return containerLauncher{}.Dial(ctx, address)
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }

@@ -164,6 +164,7 @@ export {
 } from './workspace-reservation-usage';
 export {
   cpuBudgetMillis,
+  DISK_PRESSURE_REASON,
   evaluateWorkspaceReservationCapacity,
   hasWorkspaceReservationCapacity,
   MEASURED_MEMORY_OVERRUN_REASON,

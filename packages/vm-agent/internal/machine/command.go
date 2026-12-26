@@ -45,7 +45,7 @@ func Main(args []string) int {
 		if err = run(layout); errors.Is(err, errUpdated) {
 			return 0
 		}
-	case "warm": // only inside the container that warmShared starts
+	case "warm": // only as launcher.Warm starts it
 		err = warm(ctx, *controlPlaneURL)
 	case "version":
 		fmt.Println(sysinfo.Version)
@@ -72,14 +72,12 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 	if os.Geteuid() != 0 {
 		return errors.New("run this with sudo: it adds a background service")
 	}
-	if runtime.GOOS != "linux" {
-		return fmt.Errorf("this version of SAM cannot use a %s machine", runtime.GOOS)
-	}
 	id, notRegistered := layout.loadIdentity()
-	if notRegistered == nil && serviceRuns(ctx) {
+	if notRegistered == nil && hostService().Runs(ctx) {
 		return fmt.Errorf("this machine is already registered as %q; run `%s machine uninstall` first", id.Name, layout.Binary())
 	}
-	if _, err := newContainerLauncher(ctx, layout); err != nil {
+	l, err := newLauncher(ctx, layout)
+	if err != nil {
 		return err
 	}
 	if _, err := nobody(); err != nil {
@@ -98,7 +96,7 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 		}
 	}
 	step("registered as " + id.Name)
-	if err := finishInstall(ctx, layout, id, step); err != nil {
+	if err := finishInstall(ctx, layout, l, id, step); err != nil {
 		return fmt.Errorf("%w\nThis machine is registered but not in use yet. Run the same command again to go on, or `%s machine uninstall` to give up", err, layout.Binary())
 	}
 	fmt.Printf("sam: %s is in your pool. It shows as online in SAM within a few seconds.\n", id.Name)
@@ -133,23 +131,20 @@ func enroll(ctx context.Context, layout Layout, controlPlaneURL, code string) (*
 	return id, writeJSONFile(layout.Identity(), id)
 }
 
-func finishInstall(ctx context.Context, layout Layout, id *Identity, step func(string)) error {
-	if err := download(ctx, id.Cloudflared.URL, id.Cloudflared.SHA256, layout.Cloudflared(), 0o755); err != nil {
+func finishInstall(ctx context.Context, layout Layout, l launcher, id *Identity, step func(string)) error {
+	if err := layout.installConnector(ctx, id.Cloudflared); err != nil {
 		return fmt.Errorf("fetch the tunnel connector: %w", err)
 	}
 	step("tunnel connector ready")
-	if err := layout.installNode(ctx); err != nil {
-		return fmt.Errorf("install Node.js: %w", err)
+	if err := l.Tools(ctx); err != nil {
+		return fmt.Errorf("fetch what workspaces need: %w", err)
 	}
-	step("Node.js ready")
-	if err := layout.prepareDocker(ctx); err != nil {
-		return fmt.Errorf("fetch the workspace images: %w", err)
-	}
-	step("workspace images ready")
-	if err := os.WriteFile(servicePath, []byte(serviceDefinition(layout)), 0o644); err != nil {
+	step("tools for workspaces ready")
+	service := hostService()
+	if err := os.WriteFile(service.Path(), []byte(service.Definition(layout)), 0o644); err != nil {
 		return err
 	}
-	if err := startService(ctx); err != nil {
+	if err := service.Start(ctx); err != nil {
 		return err
 	}
 	step("service started")
@@ -218,16 +213,19 @@ func uninstall(ctx context.Context, layout Layout) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run this with sudo: it removes a background service")
 	}
-	if _, err := os.Stat(servicePath); err == nil {
-		if err := stopService(ctx); err != nil {
+	service := hostService()
+	if exists(service.Path()) {
+		if err := service.Stop(ctx); err != nil {
 			return err
 		}
 	}
 	removeWorkspaces := func(context.Context) error { return nil } // without Docker there are none
-	if _, err := exec.LookPath("docker"); err == nil {
+	if runtime.GOOS == "darwin" {
+		removeWorkspaces = accountLauncher{layout: layout}.RemoveAll
+	} else if _, err := exec.LookPath("docker"); err == nil {
 		removeWorkspaces = containerLauncher{layout: layout}.RemoveAll
 	}
-	if err := deleteAll(ctx, removeWorkspaces, servicePath, layout.Root, acp.SharedCodexRuntimeRoot); err != nil {
+	if err := deleteAll(ctx, removeWorkspaces, service.Path(), layout.Root, acp.SharedCodexRuntimeRoot); err != nil {
 		return err
 	}
 	fmt.Println("sam: removed from this machine. Remove it in SAM as well if it is still listed.")

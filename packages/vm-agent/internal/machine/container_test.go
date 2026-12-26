@@ -45,6 +45,10 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 			}
 		}
 	}
+	// Agents remember absolute paths, so a chat must find its files where they were before it slept.
+	if mounts := values(slot, "--volume"); !slices.Contains(mounts, layout.SlotDir("01WS")+":/workspaces") {
+		t.Errorf("the workspace's files are elsewhere: %v", mounts)
+	}
 	if publish := values(slot, "--publish"); !slices.Equal(publish, []string{"127.0.0.1::18102"}) {
 		t.Errorf("published: %v", publish)
 	}
@@ -52,8 +56,9 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 		t.Errorf("the workspace runs as %v", user)
 	}
 	// Its agent runs nothing before the block on the cloud's metadata address is in place.
-	if env := values(slot, "--env"); !slices.Contains(env, "SAM_SLOT_AWAIT_METADATA_BLOCK=true") {
-		t.Errorf("the workspace does not wait for its metadata block: %v", env)
+	at, err := c.Prepare(t.TempDir())
+	if err != nil || !slices.Contains(at.Env, "SAM_SLOT_OWN_NETWORK=true") {
+		t.Errorf("the workspace does not wait for its metadata block: %v %v", at.Env, err)
 	}
 	// Root in the workspace, together with the looser second container, could take over the machine.
 	if options := values(slot, "--security-opt"); !slices.Equal(options, []string{"no-new-privileges"}) {

@@ -32,8 +32,10 @@ const (
 // Node.js publishes these in SHASUMS256.txt. The coding agents need Node 22 or later, and what a
 // machine already has varies, so SAM brings its own and leaves the machine's alone.
 var nodeSHA256 = map[string]string{
-	"linux-arm64": "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
-	"linux-x64":   "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+	"darwin-arm64": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+	"darwin-x64":   "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+	"linux-arm64":  "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+	"linux-x64":    "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
 }
 
 // sharedAgents are installed ahead of time, so a workspace starts its agent instead of an install.
@@ -70,6 +72,44 @@ func download(ctx context.Context, from, sha, to string, mode os.FileMode) error
 		return fmt.Errorf("downloaded file does not match its published checksum (got %s)", got)
 	}
 	return os.Rename(tmp.Name(), to)
+}
+
+// installConnector puts the tunnel connector in place. For a Mac it comes as an archive with only the
+// program in it.
+func (l Layout) installConnector(ctx context.Context, from Connector) error {
+	if !strings.HasSuffix(from.URL, ".tgz") {
+		return download(ctx, from.URL, from.SHA256, l.Cloudflared(), 0o755)
+	}
+	archive := filepath.Join(l.State(), "cloudflared.tgz")
+	defer os.Remove(archive)
+	if err := download(ctx, from.URL, from.SHA256, archive, 0o600); err != nil {
+		return err
+	}
+	file, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	zipped, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	reader := tar.NewReader(zipped)
+	entry, err := reader.Next()
+	if err != nil || entry.Typeflag != tar.TypeReg || filepath.Base(entry.Name) != "cloudflared" {
+		return fmt.Errorf("unexpected content of the tunnel connector's archive: %w", err)
+	}
+	fresh := l.Cloudflared() + ".new"
+	defer os.Remove(fresh)
+	out, err := os.OpenFile(fresh, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, reader)
+	if err := errors.Join(copyErr, out.Chmod(0o755), out.Close()); err != nil {
+		return err
+	}
+	return os.Rename(fresh, l.Cloudflared())
 }
 
 func platform() string {
@@ -157,21 +197,16 @@ func unpack(archive, to string) error {
 	}
 }
 
-// installTools puts in place what every workspace needs to start. It is quick when nothing changed.
-func (l Layout) installTools(ctx context.Context) error {
-	return errors.Join(l.installNode(ctx), l.prepareDocker(ctx))
-}
-
 // prepare installs what this version of SAM pins, and tries again until it has everything. It calls
 // tools and agents after the first attempt at each, whether or not that worked.
-func (l Layout) prepare(ctx context.Context, controlPlaneURL string, tools, agents func()) {
-	missingTools := l.installTools(ctx)
+func prepare(ctx context.Context, l launcher, controlPlaneURL string, tools, agents func()) {
+	missingTools := l.Tools(ctx)
 	tools()
 	for delay := warmRetryMin; ctx.Err() == nil; delay = min(2*delay, warmRetryMax) {
 		if missingTools != nil {
-			missingTools = l.installTools(ctx)
+			missingTools = l.Tools(ctx)
 		}
-		err := errors.Join(missingTools, l.warmShared(ctx, controlPlaneURL))
+		err := errors.Join(missingTools, l.Warm(ctx, controlPlaneURL))
 		if agents != nil {
 			agents()
 			agents = nil
@@ -185,7 +220,7 @@ func (l Layout) prepare(ctx context.Context, controlPlaneURL string, tools, agen
 	}
 }
 
-// warm installs the shared coding agents where NPM_CONFIG_PREFIX points. See warmShared.
+// warm installs the shared coding agents where NPM_CONFIG_PREFIX points. See launcher.Warm.
 func warm(ctx context.Context, controlPlaneURL string) error {
 	var failed error
 	for _, agent := range sharedAgents {

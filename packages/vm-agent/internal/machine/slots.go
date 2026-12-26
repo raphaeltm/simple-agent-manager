@@ -7,14 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -44,8 +47,17 @@ type Slot struct {
 	Failure string `json:"failure,omitempty"`
 	// Deleting is set before anything is removed, so a crash cannot bring a deleted slot back.
 	Deleting bool `json:"deleting,omitempty"`
-	// DeleteBefore ends an automatic deletion's permission: SAM's backup is gone after it.
-	DeleteBefore time.Time `json:"deleteBefore,omitzero"`
+	// KeepFiles is set with Deleting when SAM only puts the chat to sleep.
+	KeepFiles bool `json:"keepFiles,omitempty"`
+	// KeptAt is set once the workspace is gone and only its files are left, for the chat to go on with.
+	KeptAt time.Time `json:"keptAt,omitzero"`
+	// KeptBytes is how much disk those take, once that was counted.
+	KeptBytes int64 `json:"keptBytes,omitempty"`
+	// Continues is the workspace whose kept files this one took over. If SAM deletes this one, it did
+	// not become the chat's workspace, and the files go back.
+	Continues string `json:"continues,omitempty"`
+	// HasFiles is set when it did: its agent then needs no download.
+	HasFiles bool `json:"hasFiles,omitempty"`
 	// Generation is the newest run of the workspace SAM restarted. A deletion meant for an older one
 	// must not take this one's files.
 	Generation string `json:"generation,omitempty"`
@@ -59,16 +71,20 @@ type createRequest struct {
 	Repository    string `json:"repository"`
 	Branch        string `json:"branch"`
 	CallbackToken string `json:"callbackToken"`
+	// Continues is the workspace this chat had before it slept.
+	Continues string `json:"continuesWorkspaceId"`
 }
 
-// slotHTTP reaches the agent of a slot, which must not send the supervisor elsewhere on the machine.
-var slotHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// asleep reports that only files are left of the workspace.
+func (s *Slot) asleep() bool { return !s.KeptAt.IsZero() && !s.Deleting }
 
 type slotManager struct {
 	layout   Layout
 	cp       *controlPlane
 	id       *Identity
 	launcher launcher
+	// http reaches the agents of the slots, which must not send the supervisor elsewhere on the machine.
+	http *http.Client
 	// prepared is closed once this machine had its chance to install the shared agents.
 	prepared chan struct{}
 	// removed is set while SAM no longer knows this machine. Its workspaces then stop, because SAM
@@ -89,12 +105,20 @@ type slotManager struct {
 	// deleted holds the workspaces SAM deleted since the service started. Their create call may
 	// still be on its way, and SAM never deletes twice.
 	deleted map[string]bool
+	// tidying is held while kept files are cleaned up, which may take longer than SAM's next answer.
+	tidying sync.Mutex
+	// diskPercent is how full the machine's disk is. A test sets its own.
+	diskPercent func() (float64, error)
 }
 
 func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
-	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, prepared: make(chan struct{}), answered: make(chan struct{}),
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) { return l.Dial(ctx, address) }
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
-		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}}
+		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, diskPercent: diskPercent}
 }
 
 // beginStart marks a workspace as being created until the returned function runs. Deleting the
@@ -138,12 +162,12 @@ func (m *slotManager) change(workspaceID string, apply func(*Slot)) error {
 	return writeJSONFile(m.layout.SlotFile(workspaceID), stored)
 }
 
-// get and list return copies: the stored slot changes under mu.
+// get and list return copies: the stored slot changes under mu. They leave out sleeping workspaces.
 func (m *slotManager) get(workspaceID string) *Slot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	slot := m.slots[workspaceID]
-	if slot == nil {
+	if slot == nil || slot.asleep() {
 		return nil
 	}
 	found := *slot
@@ -155,6 +179,9 @@ func (m *slotManager) list() []*Slot {
 	defer m.mu.Unlock()
 	out := make([]*Slot, 0, len(m.slots))
 	for _, slot := range m.slots {
+		if slot.asleep() {
+			continue
+		}
 		found := *slot
 		out = append(out, &found)
 	}
@@ -201,18 +228,21 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 		return nil, false, errors.New("this workspace was deleted")
 	}
 	if existing := m.slots[req.WorkspaceID]; existing != nil {
-		if existing.Deleting {
-			return nil, false, errors.New("this workspace is being deleted")
+		if existing.Deleting || existing.asleep() {
+			return nil, false, errors.New("this workspace was deleted")
 		}
 		found := *existing
 		return &found, false, nil
+	}
+	if validWorkspaceID(req.Continues) != nil || req.Continues == req.WorkspaceID {
+		req.Continues = ""
 	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, false, err
 	}
 	slot = &Slot{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, Repository: req.Repository,
-		Branch: req.Branch, CallbackToken: req.CallbackToken, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC()}
+		Branch: req.Branch, CallbackToken: req.CallbackToken, Continues: req.Continues, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC()}
 	if err := writeJSONFile(m.layout.SlotFile(slot.WorkspaceID), slot); err != nil {
 		return nil, false, err
 	}
@@ -223,14 +253,14 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 
 // environment is everything a slot's agent is told. The node token is not in it: CALLBACK_TOKEN is
 // the slot's own secret, which only the broker accepts.
-func (m *slotManager) environment(slot *Slot) []string {
-	dir := m.layout.SlotDir(slot.WorkspaceID)
+func (m *slotManager) environment(slot *Slot, at place) []string {
+	dir := at.Dir
 	home, work, state := filepath.Join(dir, "home"), filepath.Join(dir, "work"), filepath.Join(dir, "state")
-	path := strings.Join([]string{
+	path := strings.Join(slices.Concat([]string{
 		filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".local", "bin"), filepath.Join(dir, "bin"),
 		filepath.Join(m.layout.Agents(), "bin"), filepath.Join(m.layout.Node(), "bin"),
-		filepath.Join(m.layout.Docker(), "bin"), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":")
-	return []string{
+	}, at.Path, []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}), ":")
+	return append([]string{
 		"NODE_ROLE=standalone",
 		"NODE_ID=" + m.id.NodeID,
 		"NODE_USER_ID=" + m.id.UserID,
@@ -241,15 +271,16 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"BRANCH=" + slot.Branch,
 		"CONTROL_PLANE_URL=" + m.id.ControlPlaneURL,
 		brokerSocketEnv + "=" + m.layout.BrokerSocket(),
-		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(slotBrokerPort) + "/slots/" + slot.WorkspaceID,
+		brokerPortEnv + "=" + strconv.Itoa(at.Ports.Broker),
+		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(at.Ports.Broker) + "/slots/" + slot.WorkspaceID,
 		"CALLBACK_TOKEN=" + slot.Secret,
 		"CONTAINER_MODE=false",
 		"PORT_SCAN_ENABLED=false",
 		"VM_AGENT_HOST=127.0.0.1",
 		"VM_AGENT_PROTOCOL=http",
-		"VM_AGENT_PORT=" + strconv.Itoa(slotAgentPort),
+		"VM_AGENT_PORT=" + strconv.Itoa(at.Ports.Agent),
 		"VM_AGENT_TUNNEL_ENABLED=true",
-		"VM_AGENT_TUNNEL_PORT=" + strconv.Itoa(slotTunnelPort),
+		"VM_AGENT_TUNNEL_PORT=" + strconv.Itoa(at.Ports.Tunnel),
 		"WORKSPACE_DIR=" + work,
 		"CONTAINER_WORK_DIR=" + work,
 		"GIT_CREDENTIAL_HELPER_PATH=" + filepath.Join(dir, "bin", "git-credential-sam"),
@@ -260,14 +291,13 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"BOOTSTRAP_STATE_PATH=" + filepath.Join(state, "bootstrap-state.json"),
 		"RESOURCE_HISTORY_SPOOL_DIR=" + filepath.Join(state, "resource-history"),
 		"RESUME_SESSIONS_ON_START=true",
+		"WORKSPACE_FILES_KEPT=" + strconv.FormatBool(slot.HasFiles),
 		"HOME=" + home,
-		"DOCKER_HOST=" + innerDockerHost(dir),
 		"NPM_CONFIG_PREFIX=" + filepath.Join(home, ".npm-global"),
 		"SAM_AGENT_HOME=" + filepath.Join(home, ".local"),
 		"SHELL=/bin/bash",
-		"LANG=C.UTF-8",
 		"PATH=" + path,
-	}
+	}, at.Env...)
 }
 
 // start launches the slot's agent and waits until it answers. It is also how a slot comes back
@@ -275,19 +305,25 @@ func (m *slotManager) environment(slot *Slot) []string {
 // holds the slot's lock.
 func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	dir := m.layout.SlotDir(slot.WorkspaceID)
+	at, err := m.launcher.Prepare(dir)
+	if err != nil {
+		return err
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return err
+	}
 	for _, sub := range []string{"", "home", "work", "state", "bin", "run"} {
 		path := filepath.Join(dir, sub)
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			return err
 		}
 		if os.Geteuid() == 0 {
-			// Not the link's target: the slot may have put a link here.
-			if err := os.Lchown(path, slotUserID, slotUserID); err != nil {
+			if err := giveFolder(path, at.UserID); err != nil {
 				return err
 			}
 		}
 	}
-	env := m.environment(slot)
+	env := m.environment(slot, at)
 	for _, entry := range env {
 		if strings.ContainsAny(entry, "\r\n") {
 			return errors.New("a workspace setting contains a line break")
@@ -304,7 +340,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	}
 	m.setAddress(slot.WorkspaceID, address)
 	deadline := time.Now().Add(slotStartTimeout)
-	for !healthy(ctx, address) {
+	for !m.healthy(ctx, address) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the workspace agent did not answer within %s", slotStartTimeout)
 		}
@@ -317,19 +353,33 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	return nil
 }
 
-// slotURL is never encrypted: the address is this machine's own loopback.
+// giveFolder changes the owner of a folder that the slot can swap for something else at any moment. A
+// link, or another name of a file of root, stays with whoever has it.
+func giveFolder(path string, userID int) error {
+	folder, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Chown(userID, userID)
+}
+
+// slotURL is never encrypted: it does not leave this machine.
 func slotURL(address, path string) string {
 	return (&url.URL{Scheme: "http", Host: address, Path: path}).String()
 }
 
-func healthy(ctx context.Context, address string) bool {
+func (m *slotManager) healthy(ctx context.Context, address string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, slotURL(address, "/health"), nil)
 	if err != nil {
 		return false
 	}
-	resp, err := slotHTTP.Do(req)
+	resp, err := m.http.Do(req)
 	if err != nil {
 		return false
 	}
@@ -337,42 +387,48 @@ func healthy(ctx context.Context, address string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// remove ends the slot's processes and deletes its files, then proves both. It is safe to repeat,
-// and needs no record: one that became unreadable must not leave its workspace behind. The caller
-// holds the slot's lock.
+// remove ends the slot's processes and deletes its files, then proves both. A chat that only sleeps
+// keeps its files. It is safe to repeat, and needs no record: one that became unreadable must not
+// leave its workspace behind. The caller holds the slot's lock.
 func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 	if err := validWorkspaceID(workspaceID); err != nil {
 		return err
 	}
+	if m.sleeping(workspaceID) != nil {
+		return nil // SAM asks again after a lost answer
+	}
 	if err := m.change(workspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
 		return err
-	}
-	ctx, done := m.permitted(ctx, workspaceID)
-	defer done()
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
 	}
 	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
 		return err
 	}
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
-	}
 	dir := m.layout.SlotDir(workspaceID)
-	if err := os.RemoveAll(dir); err != nil {
+	if slot := m.get(workspaceID); slot != nil {
+		if slot.KeepFiles && exists(dir) {
+			return m.keepFiles(slot)
+		}
+		if err := m.giveBack(slot); err != nil {
+			return err
+		}
+	}
+	if err := m.layout.deleteSlotDir(ctx, workspaceID); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("the workspace directory is still there")
-	}
-	_ = os.Remove(m.layout.SlotEnv(workspaceID))
-	if err := os.Remove(m.layout.SlotFile(workspaceID)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+	return m.forget(workspaceID)
+}
+
+// forget deletes what the supervisor itself wrote down about a slot.
+func (m *slotManager) forget(workspaceID string) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, file := range []string{m.layout.SlotEnv(workspaceID), m.layout.SlotLog(workspaceID), m.layout.SlotFile(workspaceID)} {
+		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	delete(m.slots, workspaceID)
 	delete(m.addresses, workspaceID)
-	m.mu.Unlock()
 	return nil
 }
 
@@ -427,7 +483,7 @@ func (m *slotManager) adopt() error {
 			slog.Error("machine: unreadable slot record", "file", filepath.Base(file), "error", err)
 			continue
 		}
-		if !slot.HandedOver && slot.Failure == "" {
+		if !slot.HandedOver && slot.Failure == "" && slot.KeptAt.IsZero() {
 			slot.Failure = "SAM's service on it restarted at that moment"
 		}
 		m.slots[slot.WorkspaceID] = slot

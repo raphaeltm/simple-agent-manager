@@ -74,6 +74,7 @@ export function toWorkspaceResponse(
   node?: Pick<
     schema.Node,
     | 'cloudProvider'
+    | 'nodeClass'
     | 'vmSize'
     | 'providerInstanceType'
     | 'providerInstanceVcpuCount'
@@ -96,6 +97,7 @@ export function toWorkspaceResponse(
             cloudProvider: node.cloudProvider as NonNullable<
               WorkspaceResponse['hardware']
             >['cloudProvider'],
+            nodeClass: node.nodeClass as NonNullable<WorkspaceResponse['hardware']>['nodeClass'],
             vmSize: node.vmSize as WorkspaceResponse['vmSize'],
             providerInstanceType: node.providerInstanceType,
             providerInstanceVcpuCount: node.providerInstanceVcpuCount,

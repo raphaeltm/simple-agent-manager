@@ -1,6 +1,6 @@
 import type { ProviderCatalog } from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   updateUserDefaultCapacityPools: vi.fn(),
   updateInstallationDefaultCapacityPools: vi.fn(),
   useProviderCatalog: vi.fn(),
+  listMachines: vi.fn(),
   providerCatalogs: [] as ProviderCatalog[],
   toast: {
     success: vi.fn(),
@@ -47,6 +48,8 @@ vi.mock('../../../src/hooks/useToast', () => ({
   useToast: () => mocks.toast,
 }));
 
+vi.mock('../../../src/lib/api/machines', () => ({ listMachines: mocks.listMachines }));
+
 vi.mock('../../../src/lib/api/capacity-pools', () => ({
   fetchProjectDefaultCapacityPools: mocks.fetchProjectDefaultCapacityPools,
   fetchUserDefaultCapacityPools: mocks.fetchUserDefaultCapacityPools,
@@ -58,6 +61,10 @@ vi.mock('../../../src/lib/api/capacity-pools', () => ({
   updateUserDefaultCapacityPools: mocks.updateUserDefaultCapacityPools,
   updateInstallationDefaultCapacityPools: mocks.updateInstallationDefaultCapacityPools,
 }));
+
+function machines(list: unknown[], poolProjects: unknown[] = []) {
+  return { machines: list, registrationEnabled: true, maxMachines: 5, poolProjects };
+}
 
 function renderPanel(
   props:
@@ -85,6 +92,177 @@ describe('DefaultCapacityPoolsPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.providerCatalogs = [providerCatalog()];
+    mocks.listMachines.mockResolvedValue(machines([]));
+  });
+
+  describe("a person's own machines", () => {
+    const attic = {
+      id: 'join-1',
+      nodeId: 'node-1',
+      name: 'Attic',
+      poolScope: 'user',
+      projectId: null,
+      status: 'running',
+      healthStatus: 'healthy',
+      lastHeartbeatAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    it('are the whole pool when it has no cloud account, and it is not called empty', async () => {
+      mocks.listMachines.mockResolvedValue(machines([attic, { ...attic, id: 'j2', nodeId: null }]));
+      const pool = { ...summary('user'), sources: [], candidates: [] };
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', pool));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByRole('link', { name: /Attic/ })).toHaveAttribute(
+        'href',
+        '/nodes/node-1'
+      );
+      expect(screen.getByText('Online')).toBeInTheDocument();
+      expect(screen.getByText(/Work runs on your own machine\./)).toBeInTheDocument();
+      expect(screen.queryByText(/empty|Instant sessions only/i)).toBeNull();
+      expect(screen.getByRole('link', { name: 'Add a machine' })).toHaveAttribute(
+        'href',
+        '/nodes?add=machine&pool=user'
+      );
+    });
+
+    it('stand beside the cloud machines of a pool that has both', async () => {
+      mocks.listMachines.mockResolvedValue(machines([attic]));
+      const both = summary('user');
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(
+        response('user', {
+          ...both,
+          candidates: both.candidates.map((entry) => ({ ...entry, status: 'disabled' as const })),
+        })
+      );
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText('Your own machines only')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /Attic/ })).toBeInTheDocument();
+      expect(screen.queryByText(/Instant sessions only|is empty/)).toBeNull();
+    });
+
+    it('are not shown as ready when none of them is on', async () => {
+      mocks.listMachines.mockResolvedValue(machines([{ ...attic, healthStatus: 'unhealthy' }]));
+      const both = summary('user');
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(
+        response('user', {
+          ...both,
+          candidates: both.candidates.map((entry) => ({ ...entry, status: 'disabled' as const })),
+        })
+      );
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText('Your own machines only · none online')).toBeInTheDocument();
+      expect(screen.getByText('Offline')).toBeInTheDocument();
+    });
+
+    it('decide whether the pool is empty, so it is not called that before they are known', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      mocks.listMachines.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const pool = { ...summary('user'), sources: [], candidates: [] };
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', pool));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText('Loading your machines…')).toBeInTheDocument();
+      expect(screen.queryByText(/Instant sessions only/)).toBeNull();
+      answer(machines([]));
+      expect(await screen.findByText(/Empty · Instant sessions only/)).toBeInTheDocument();
+    });
+
+    it('that cannot be loaded are not taken for an empty pool', async () => {
+      mocks.listMachines.mockRejectedValue(new Error('down'));
+      const pool = { ...summary('user'), sources: [], candidates: [] };
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', pool));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText(/Could not load your own machines/)).toBeInTheDocument();
+      expect(screen.queryByText(/Instant sessions only/)).toBeNull();
+    });
+
+    it('cannot be added while an admin has turned that off', async () => {
+      mocks.listMachines.mockResolvedValue({ ...machines([attic]), registrationEnabled: false });
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', summary('user')));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByRole('link', { name: /Attic/ })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Add a machine' })).toBeNull();
+    });
+
+    it('are listed only in the project they are in', async () => {
+      mocks.listMachines.mockResolvedValue(
+        machines([
+          { ...attic, poolScope: 'project', projectId: 'project-1' },
+          { ...attic, id: 'j2', name: 'Cellar', poolScope: 'project', projectId: 'project-2' },
+          { ...attic, id: 'j3', name: 'Garage' },
+          {
+            ...attic,
+            id: 'j4',
+            name: 'Shed',
+            poolScope: 'project',
+            projectId: 'project-1',
+            status: 'error',
+          },
+        ])
+      );
+      mocks.fetchProjectDefaultCapacityPools.mockResolvedValue(
+        response('project', { ...summary('project'), sources: [], candidates: [] })
+      );
+      renderPanel({ projectId: 'project-1' });
+      const list = await screen.findByRole('region', { name: 'Your own machines' });
+      expect(
+        within(list)
+          .getAllByRole('link')
+          .map((link) => link.textContent)
+      ).toEqual(['AtticOnline', 'ShedNot in use']);
+      // Every choice in the editor is about cloud machines, and this pool has none.
+      expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
+    });
+
+    it('control: a pool with neither still reads as empty', async () => {
+      const none = summary('user');
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(
+        response('user', {
+          ...none,
+          candidates: none.candidates.map((entry) => ({ ...entry, status: 'disabled' as const })),
+        })
+      );
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText(/Empty · Instant sessions only/)).toBeInTheDocument();
+    });
+
+    it("of others do not hide which pool this person's chats use", async () => {
+      mocks.fetchProjectDefaultCapacityPools.mockResolvedValue({
+        ...response('project', { ...summary('project'), sources: [], candidates: [] }),
+        effective: summary('user'),
+      });
+      renderPanel({ projectId: 'project-1' });
+      expect(await screen.findByText(/This project uses/)).toHaveTextContent(
+        'your personal compute pool'
+      );
+      expect(screen.queryByText(/Instant sessions only|No machines are allowed/)).toBeNull();
+    });
+
+    it('can be added to a project only by someone who manages its pool', async () => {
+      mocks.fetchProjectDefaultCapacityPools.mockResolvedValue(
+        response('project', summary('project'))
+      );
+      const { unmount } = renderPanel({ projectId: 'project-1' });
+      expect(await screen.findByText(/^Ready · \d+ in pool$/)).toBeInTheDocument();
+      await waitFor(() => expect(mocks.listMachines).toHaveBeenCalled());
+      expect(screen.queryByRole('link', { name: 'Add a machine' })).toBeNull();
+      unmount();
+
+      mocks.listMachines.mockResolvedValue(machines([], [{ id: 'project-1', name: 'Website' }]));
+      renderPanel({ projectId: 'project-1' });
+      expect(await screen.findByRole('link', { name: 'Add a machine' })).toHaveAttribute(
+        'href',
+        '/nodes?add=machine&pool=project-1'
+      );
+    });
+
+    it('are never offered for the shared pool', async () => {
+      mocks.fetchInstallationDefaultCapacityPools.mockResolvedValue(
+        response('installation', summary('installation'))
+      );
+      renderPanel({ scope: 'installation' });
+      expect(await screen.findByText(/^Ready · \d+ in pool$/)).toBeInTheDocument();
+      expect(mocks.listMachines).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

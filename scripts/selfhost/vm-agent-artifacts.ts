@@ -4,7 +4,7 @@
  * binaries must be in the fleet bucket before a node can boot.
  *
  * Same object layout and rules as the Cloudflare pipeline:
- *   - `agents/releases/<release>/vm-agent-linux-<arch>` is immutable. Identical bytes are reused;
+ *   - `agents/releases/<release>/vm-agent-<os>-<arch>` is immutable. Identical bytes are reused;
  *     different bytes under an existing key fail closed.
  *   - `agents/vm-agent-linux-<arch>` (legacy, unpinned callers) is seeded once, never advanced.
  * The release is a content hash of the agent's build inputs in HEAD's tree
@@ -33,8 +33,10 @@ import { commandPath } from './command-path.js';
 export const VM_AGENT_BUILD_IMAGE =
   'golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff';
 
-const VM_AGENT_ARCHITECTURES = ['amd64', 'arm64'] as const;
-export type VmAgentArchitecture = (typeof VM_AGENT_ARCHITECTURES)[number];
+const VM_AGENT_LEGACY_TARGETS = ['linux-amd64', 'linux-arm64'] as const;
+/** Macs people add themselves have no legacy key: without a pinned release the install script refuses them. */
+const VM_AGENT_TARGETS = [...VM_AGENT_LEGACY_TARGETS, 'darwin-arm64'] as const;
+export type VmAgentTarget = (typeof VM_AGENT_TARGETS)[number];
 
 export interface VmAgentRelease {
   release: string;
@@ -65,12 +67,12 @@ export function parseVmAgentRelease(output: string): VmAgentRelease {
   return { release, buildDate };
 }
 
-export function vmAgentReleaseKey(release: string, arch: VmAgentArchitecture): string {
-  return `agents/releases/${release}/vm-agent-linux-${arch}`;
+export function vmAgentReleaseKey(release: string, target: VmAgentTarget): string {
+  return `agents/releases/${release}/vm-agent-${target}`;
 }
 
-export function vmAgentLegacyKey(arch: VmAgentArchitecture): string {
-  return `agents/vm-agent-linux-${arch}`;
+export function vmAgentLegacyKey(target: VmAgentTarget): string {
+  return `agents/vm-agent-${target}`;
 }
 
 export type VmAgentPublishAction = 'upload' | 'reuse' | 'preserve-legacy';
@@ -146,7 +148,7 @@ function docker(args: string[], what: string): void {
 }
 
 /**
- * Builds vm-agent-linux-{amd64,arm64} from HEAD's packages/vm-agent in the pinned Go image.
+ * Builds vm-agent-{linux-amd64,linux-arm64,darwin-arm64} from HEAD's packages/vm-agent in the pinned Go image.
  * HEAD's agent tree is the release tree: the release is a content hash of it.
  * Returns the directory holding the binaries; the caller removes it with `rmSync`.
  */
@@ -243,6 +245,7 @@ function runVmAgentBuild(src: string, cacheDir: string, { release, buildDate }: 
       'make',
       'build-linux-amd64',
       'build-linux-arm64',
+      'build-darwin-arm64',
       `VERSION=${release}`,
       `BUILD_DATE=${buildDate}`,
     ],
@@ -288,13 +291,13 @@ export function publishVmAgentArtifacts(options: PublishVmAgentOptions): void {
   const target: R2Target = { ...rest, bucketName: r2BucketName };
   // Same order as publish-vm-agent-artifacts.sh: every release key, then the legacy keys.
   const plan = [
-    ...VM_AGENT_ARCHITECTURES.map((arch) => ({ arch, kind: 'release' as const })),
-    ...VM_AGENT_ARCHITECTURES.map((arch) => ({ arch, kind: 'legacy' as const })),
+    ...VM_AGENT_TARGETS.map((target) => ({ target, kind: 'release' as const })),
+    ...VM_AGENT_LEGACY_TARGETS.map((target) => ({ target, kind: 'legacy' as const })),
   ];
-  for (const { arch, kind } of plan) {
-    const source = join(binDir, `vm-agent-linux-${arch}`);
+  for (const { target, kind } of plan) {
+    const source = join(binDir, `vm-agent-${target}`);
     const builtSha = sha256Hex(readFileSync(source));
-    const key = kind === 'release' ? vmAgentReleaseKey(release, arch) : vmAgentLegacyKey(arch);
+    const key = kind === 'release' ? vmAgentReleaseKey(release, target) : vmAgentLegacyKey(target);
     const action = decideVmAgentPublish(kind, key, existingObjectSha256(target, key), builtSha);
     if (action !== 'upload') {
       log(`vm-agent ${key}: ${action === 'reuse' ? 'identical, reused' : 'kept (legacy key)'}`);

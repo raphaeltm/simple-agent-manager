@@ -50,25 +50,32 @@ describe('object keys', () => {
       'utf8'
     );
     const asTemplate = (key: string): string =>
-      key.replace(RELEASE, '$VM_AGENT_RELEASE').replace(/amd64$/, '$architecture');
-    expect(script).toContain(`$R2_BUCKET/${asTemplate(vmAgentReleaseKey(RELEASE, 'amd64'))}"`);
-    expect(script).toContain(`$R2_BUCKET/${asTemplate(vmAgentLegacyKey('amd64'))}"`);
+      key.replace(RELEASE, '$VM_AGENT_RELEASE').replace(/linux-amd64$/, '$target');
+    expect(script).toContain(
+      `$R2_BUCKET/${asTemplate(vmAgentReleaseKey(RELEASE, 'linux-amd64'))}"`
+    );
+    expect(script).toContain(`$R2_BUCKET/${asTemplate(vmAgentLegacyKey('linux-amd64'))}"`);
   });
 
   it('match the keys /api/agent/download reads (routes/agent.ts)', () => {
-    expect(vmAgentReleaseKey(RELEASE, 'amd64')).toBe(
+    expect(vmAgentReleaseKey(RELEASE, 'linux-amd64')).toBe(
       `agents/releases/${RELEASE}/vm-agent-linux-amd64`
     );
-    expect(vmAgentLegacyKey('arm64')).toBe('agents/vm-agent-linux-arm64');
+    expect(vmAgentReleaseKey(RELEASE, 'darwin-arm64')).toBe(
+      `agents/releases/${RELEASE}/vm-agent-darwin-arm64`
+    );
+    expect(vmAgentLegacyKey('linux-arm64')).toBe('agents/vm-agent-linux-arm64');
   });
 });
 
 describe('decideVmAgentPublish', () => {
-  const key = vmAgentReleaseKey(RELEASE, 'amd64');
+  const key = vmAgentReleaseKey(RELEASE, 'linux-amd64');
 
   it('uploads a missing key of either kind', () => {
     expect(decideVmAgentPublish('release', key, null, SHA_A)).toBe('upload');
-    expect(decideVmAgentPublish('legacy', vmAgentLegacyKey('amd64'), null, SHA_A)).toBe('upload');
+    expect(decideVmAgentPublish('legacy', vmAgentLegacyKey('linux-amd64'), null, SHA_A)).toBe(
+      'upload'
+    );
   });
 
   it('reuses an identical release object', () => {
@@ -82,7 +89,7 @@ describe('decideVmAgentPublish', () => {
   });
 
   it('never advances an existing legacy object, whatever its bytes', () => {
-    const legacy = vmAgentLegacyKey('amd64');
+    const legacy = vmAgentLegacyKey('linux-amd64');
     expect(decideVmAgentPublish('legacy', legacy, SHA_A, SHA_B)).toBe('preserve-legacy');
     expect(decideVmAgentPublish('legacy', legacy, SHA_A, SHA_A)).toBe('preserve-legacy');
   });
@@ -115,7 +122,7 @@ describe('build pins', () => {
       resolve(import.meta.dirname, '../../packages/vm-agent/Makefile'),
       'utf8'
     );
-    for (const target of ['build-linux-amd64', 'build-linux-arm64']) {
+    for (const target of ['build-linux-amd64', 'build-linux-arm64', 'build-darwin-arm64']) {
       const recipe = new RegExp(`^${target}:\\n\\t(.*)$`, 'm').exec(makefile)?.[1];
       expect(recipe).toContain('$(GO) build');
       expect(recipe).not.toContain('CGO_ENABLED');

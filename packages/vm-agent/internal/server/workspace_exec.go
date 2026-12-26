@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -15,44 +16,32 @@ func (s *Server) isStandaloneWorkspaceExec() bool {
 	return s != nil && s.config != nil && s.config.IsStandaloneMode()
 }
 
-func standaloneWorkspaceCommandPath(command string) (string, error) {
-	switch command {
-	case "cat":
-		return "/usr/bin/cat", nil
-	case "cp":
-		return "/usr/bin/cp", nil
-	case "find":
-		return "/usr/bin/find", nil
-	case "git":
-		return "/usr/bin/git", nil
-	case "id":
-		return "/usr/bin/id", nil
-	case "mkdir":
-		return "/usr/bin/mkdir", nil
-	case "printenv":
-		return "/usr/bin/printenv", nil
-	case "pwd":
-		return "/usr/bin/pwd", nil
-	case "realpath":
-		return "/usr/bin/realpath", nil
-	case "stat":
-		return "/usr/bin/stat", nil
-	case "rm":
-		return "/usr/bin/rm", nil
-	case "tar":
-		return "/usr/bin/tar", nil
-	case "tee":
-		return "/usr/bin/tee", nil
-	default:
+// standaloneWorkspaceCommands are the only programs the runtime itself may run in a standalone
+// workspace.
+var standaloneWorkspaceCommands = map[string]bool{
+	"cat": true, "cp": true, "find": true, "git": true, "id": true, "mkdir": true, "printenv": true,
+	"pwd": true, "realpath": true, "stat": true, "rm": true, "tar": true, "tee": true,
+}
+
+// macCommandsInBin are the ones of them that a Mac has in /bin. Linux images have all in /usr/bin.
+var macCommandsInBin = map[string]bool{"cat": true, "cp": true, "mkdir": true, "pwd": true, "realpath": true, "rm": true}
+
+// standaloneWorkspaceCommandPath never consults PATH: the workspace can write to directories on it.
+func standaloneWorkspaceCommandPath(system, command string) (string, error) {
+	if !standaloneWorkspaceCommands[command] {
 		return "", fmt.Errorf("unsupported standalone workspace command %q", command)
 	}
+	if system == "darwin" && macCommandsInBin[command] {
+		return "/bin/" + command, nil
+	}
+	return "/usr/bin/" + command, nil
 }
 
 func validateWorkspaceExecArgs(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("workspace exec command is required")
 	}
-	if _, err := standaloneWorkspaceCommandPath(args[0]); err != nil {
+	if _, err := standaloneWorkspaceCommandPath(runtime.GOOS, args[0]); err != nil {
 		return err
 	}
 	for _, arg := range args {
@@ -85,7 +74,7 @@ func (s *Server) workspaceExecCommandWithEnv(ctx context.Context, containerID, u
 	}
 
 	if s.isStandaloneWorkspaceExec() {
-		commandPath, err := standaloneWorkspaceCommandPath(args[0])
+		commandPath, err := standaloneWorkspaceCommandPath(runtime.GOOS, args[0])
 		if err != nil {
 			return nil, err
 		}

@@ -409,7 +409,7 @@ started is never cut or repeated: if it outlives the attempt, the next attempt (
 
 ## People's own machines
 
-These **Operations** settings control whether people can add a Linux machine they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
+These **Operations** settings control whether people can add a Linux machine or a Mac they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
 | Setting                          | Default | Range     | What it controls                                                                                                         |
 | -------------------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -418,6 +418,7 @@ These **Operations** settings control whether people can add a Linux machine the
 | `machines.joinCodeMinutes`       | 15      | 1–1440    | Minutes a one-time join code stays valid                                                                                 |
 | `machines.joinAttemptsPerMinute` | 20      | 1–10,000  | Attempts to use a join code, per minute and internet address. Also how many codes one person can make per minute         |
 | `machines.keyRequestsPerMinute`  | 300     | 1–100,000 | Access renewals, per minute and internet address. Every machine asks about every two minutes                             |
+| `machines.keepFilesDays`         | 7       | 1–365     | Days a machine keeps the files of a sleeping chat. Never longer than SAM keeps its backup, which is 7 days by default    |
 
 ## Eviction recovery
 

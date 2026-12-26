@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -898,6 +900,9 @@ func installAgentBinary(ctx context.Context, containerID string, info agentComma
 	return nil
 }
 
+// agentsWithoutMacInstall have installers that work on Linux only.
+var agentsWithoutMacInstall = []string{"agy-acp", "vibe-acp", "acp-amp"}
+
 // installAgentBinaryLocal installs the ACP adapter binary in the LOCAL process
 // namespace (standalone / cf-container mode), mirroring installAgentBinary but
 // without docker exec. In standalone mode the vm-agent runs INSIDE the container,
@@ -931,6 +936,9 @@ func installAgentBinaryLocal(ctx context.Context, info agentCommandInfo) error {
 		return nil
 	}
 
+	if runtime.GOOS == "darwin" && slices.Contains(agentsWithoutMacInstall, info.command) {
+		return fmt.Errorf("%s cannot run on a Mac yet. Choose Claude Code, Codex, Gemini CLI or OpenCode", info.command)
+	}
 	slog.Info("Agent binary not found locally, installing", "command", info.command)
 
 	// For npm-based installs, clean up stale partial install directories left
@@ -1099,7 +1107,7 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 			args:          []string{"acp"},
 			envVarName:    "OPENCODE_API_KEY",
 			installCmd:    opencodeInstallScript,
-			validationCmd: versionCheckCommand("opencode", "opencode v"+opencodeVersion),
+			validationCmd: versionCheckCommand("opencode", "opencode v"+opencodeVersionOn(runtime.GOOS)),
 			injectionMode: "",
 			authFilePath:  "",
 		}

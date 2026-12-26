@@ -19,9 +19,6 @@ export const MACHINE_LOCATION = 'own-machine';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
-/** Whose pool a machine joins. A pool for the whole installation needs machine sharing first. */
-export type MachinePoolOwner = { scope: 'user' } | { scope: 'project'; projectId: string };
-
 /** The pool identity behind a stored enrollment row. */
 export function machinePoolScope(row: {
   userId: string;
@@ -46,8 +43,15 @@ export async function pruneEmptyMachinePool(
   env: Pick<Env, 'DATABASE'>,
   poolId: string | null
 ): Promise<void> {
-  if (!poolId) return;
-  await env.DATABASE.prepare(
+  if (poolId) await pruneEmptyMachinePoolStatement(env, poolId).run();
+}
+
+/** The same as one statement, for a write that takes a machine out of the pool. */
+export function pruneEmptyMachinePoolStatement(
+  env: Pick<Env, 'DATABASE'>,
+  poolId: string
+): D1PreparedStatement {
+  return env.DATABASE.prepare(
     `DELETE FROM capacity_pools AS p
       WHERE p.id = ? AND p.scope IN ('user', 'project')
         AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.capacity_pool_id = p.id)
@@ -56,9 +60,7 @@ export async function pruneEmptyMachinePool(
           SELECT 1 FROM capacity_sources s
            WHERE s.scope = p.scope AND s.owner_user_id IS p.owner_user_id
              AND s.owner_project_id IS p.owner_project_id)`
-  )
-    .bind(poolId)
-    .run();
+  ).bind(poolId);
 }
 
 /**

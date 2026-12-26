@@ -106,6 +106,10 @@ prepare-container: prepare-codex-runtime build-linux-amd64 prepare-builder
 build-linux-arm64:
 	$(GO_BUILD_ENV) GOOS=linux GOARCH=arm64 $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-linux-arm64 .
 
+# Build for Macs with Apple silicon, which people add as their own machines
+build-darwin-arm64:
+	$(GO_BUILD_ENV) GOOS=darwin GOARCH=arm64 $(GO) build $(GOFLAGS) -o bin/$(BINARY_NAME)-darwin-arm64 .
+
 # Run tests
 test:
 	$(GO) test -race -v ./...

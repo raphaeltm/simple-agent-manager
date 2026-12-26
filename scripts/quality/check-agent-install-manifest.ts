@@ -79,6 +79,7 @@ for (const spec of specs) {
       'linux-x64-baseline-musl',
       'linux-arm64',
       'linux-arm64-musl',
+      'darwin-arm64',
     ]) {
       const digest = spec.assets?.[target];
       if (

@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,33 @@ func (l Layout) Docker() string {
 }
 
 func (l Layout) SlotEnv(id string) string { return filepath.Join(l.State(), "slots", id+".env") }
+
+// SlotLog is what a slot's agent prints, where no container runtime keeps it.
+func (l Layout) SlotLog(id string) string { return filepath.Join(l.State(), "slots", id+".log") }
+
+// deleteSlotDir deletes a slot's directory and proves that it is gone. On a Mac it is a link: see
+// accountLauncher.
+func (l Layout) deleteSlotDir(ctx context.Context, id string) error {
+	dir := l.SlotDir(id)
+	folder, notLink := os.Readlink(dir)
+	if notLink == nil {
+		if err := vacate(ctx, folder); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("the workspace directory is still there")
+	}
+	if notLink == nil { // only now may another chat have the number
+		if err := os.Remove(l.number(filepath.Base(folder))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
 
 func (l Layout) create() error {
 	for dir, mode := range map[string]os.FileMode{

@@ -9,6 +9,8 @@ import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
+import { findMachineWithFiles } from '../../../src/durable-objects/task-runner/machine-selection';
+import { findNodeWithCapacity } from '../../../src/durable-objects/task-runner/node-selection';
 import {
   countPoolMachines,
   hasMachineInEffectivePool,
@@ -17,6 +19,8 @@ import {
   reserveWorkspacePlacement,
   type WorkspacePlacementInput,
 } from '../../../src/services/workspace-placement';
+import { capacityPoolRunnerState } from '../../helpers/capacity-pool-runner-state';
+import { createIncompatibleCapacityFixture } from '../../helpers/incompatible-agent-capacity-fixture';
 import { createAllSchemaTables, createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
 
 const POLICY = resolveWorkspaceAdmissionPolicy({} as never);
@@ -273,6 +277,56 @@ describe('placing a workspace on a registered machine', () => {
     seedPool('user');
     seedMachine('user', { status: 'creating' });
     expect(await place('user')).toBe(false);
+  });
+});
+
+describe('waking a chat that slept on a machine', () => {
+  const find = async (nodeId: string | null) => {
+    const state = capacityPoolRunnerState({ exhaustionPolicy: 'fail', maxNodes: 1 });
+    state.config.capacityPoolSelection = {
+      ...state.config.capacityPoolSelection!,
+      poolId: 'pool-user',
+      revision: 4,
+      candidates: [],
+      poolSnapshot: snapshot('user'),
+    };
+    state.config.sleptIn = nodeId ? { workspaceId: 'ws-slept', nodeId } : null;
+    const context = { env: { DATABASE: database } } as unknown as Parameters<
+      typeof findNodeWithCapacity
+    >[1];
+    return (await findNodeWithCapacity(state, context))?.nodeId;
+  };
+  const metrics = JSON.stringify({ cpuLoadAvg1: 0, memoryPercent: 5, diskPercent: 5 });
+  const seen = { last_heartbeat_at: NOW, last_metrics: metrics };
+
+  it('goes to the machine that has its files, unless that one cannot take it', async () => {
+    seedPool('user');
+    for (const id of ['machine-1', 'machine-2', 'machine-3']) seedMachine('user', { id, ...seen });
+    const usual = await find(null);
+    expect(usual).toBeTruthy();
+    for (const id of ['machine-1', 'machine-2', 'machine-3']) expect(await find(id)).toBe(id);
+    const other = usual === 'machine-1' ? 'machine-2' : 'machine-1';
+    sqlite.exec(`UPDATE nodes SET health_status = 'unhealthy' WHERE id = '${other}'`);
+    expect(await find(other)).toBe(usual);
+    expect(await find('a-machine-that-is-gone')).toBe(usual);
+  });
+
+  it('does not look for the files on a server SAM rents, which has deleted them', async () => {
+    const { sqlite: rented, state, rc } = createIncompatibleCapacityFixture();
+    const columns = (rented.pragma('table_info(nodes)') as { name: string }[])
+      .map(({ name }) => name)
+      .filter((name) => name !== 'id');
+    rented.exec(`UPDATE capacity_pools SET max_nodes = 2;
+      UPDATE nodes SET agent_version = 'current-agent', created_at = '${NOW}',
+        last_metrics = '${metrics}';
+      INSERT INTO nodes (id, ${columns}) SELECT 'slept-here', ${columns} FROM nodes`);
+    state.config.sleptIn = { workspaceId: 'ws-slept', nodeId: 'slept-here' };
+    // Both can take the chat, and the pool fills the busiest server first.
+    expect((await findNodeWithCapacity(state, rc))?.nodeId).toBe('existing-node');
+    rented.exec(`UPDATE nodes SET status = 'stopped' WHERE id = 'existing-node'`);
+    expect((await findNodeWithCapacity(state, rc))?.nodeId).toBe('slept-here');
+    expect(await findMachineWithFiles(state, rc)).toBeNull();
+    rented.close();
   });
 });
 

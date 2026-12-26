@@ -2491,6 +2491,72 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     }
   });
 
+  it.each(['explicit', 'automatic', 'removed'] as const)(
+    'keeps trying on a machine its owner switched off for days: %s',
+    async (variant) => {
+      const nodeId = `nl-test-delete-machine-off-${variant}`;
+      const wsId = `ws-delete-machine-off-${variant}`;
+      await seedTestNode(nodeId);
+      await env.DATABASE.prepare(
+        "UPDATE nodes SET node_class = 'user-owned', status = ? WHERE id = ?"
+      )
+        .bind(variant === 'removed' ? 'deleted' : 'running', nodeId)
+        .run();
+      await seedWorkspace(wsId, nodeId, TEST_USER_ID, { status: 'stopping' });
+      const stub = getStub(nodeId);
+      await setNodeLifecycleDeletionEnv(stub, { WORKSPACE_DELETION_MAX_RESIDENCE_MS: '100' });
+      try {
+        await stub.scheduleWorkspaceDeletion(nodeId, wsId, TEST_USER_ID);
+        // The chat's backup is past its time by now, so only a person may delete the workspace.
+        await env.DATABASE.prepare('DELETE FROM session_snapshots WHERE workspace_id = ?')
+          .bind(wsId)
+          .run();
+        await runInDurableObject(stub, async (instance) => {
+          const key = `ws-delete:${wsId}`;
+          const pending = await instance.ctx.storage.get<Record<string, unknown>>(key);
+          if (!pending) throw new Error('expected scheduled workspace deletion');
+          await instance.ctx.storage.put(key, {
+            ...pending,
+            mode: variant === 'automatic' ? 'automatic' : 'explicit',
+            deleteAt: Date.now() - 1,
+            firstScheduledAt: Date.now() - 1_000,
+            attemptCount: 30,
+            lastAttemptAt: Date.now() - 500,
+            claimId: 'claim-of-yesterday',
+          });
+          await instance.ctx.storage.setAlarm(Date.now() + 60_000);
+        });
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async () => {
+            throw new Error('the machine is off');
+          })
+        );
+        await runInDurableObject(stub, (instance) => alarmAndDrain(instance));
+        await vi.waitFor(async () => {
+          const entry = await runInDurableObject(stub, async (instance) =>
+            instance.ctx.storage.get<Record<string, unknown>>(`ws-delete:${wsId}`)
+          );
+          if (variant === 'explicit') {
+            expect(entry).toMatchObject({ attemptCount: 31 });
+            expect(entry?.deadLetteredAt ?? null).toBeNull();
+            expect(entry?.deleteAt).toBeGreaterThan(Date.now());
+          } else {
+            expect(entry).toMatchObject({
+              attemptCount: 30,
+              deadLetterReason: 'maximum retry residence exceeded',
+            });
+          }
+        });
+        expect((await getAlarm(stub)) !== null).toBe(variant === 'explicit');
+      } finally {
+        await setNodeLifecycleDeletionEnv(stub, {
+          WORKSPACE_DELETION_MAX_RESIDENCE_MS: undefined,
+        });
+      }
+    }
+  );
+
   it('claims and quarantines a timed-out deletion, refuses restart, then converges on retry', async () => {
     const nodeId = 'nl-test-delete-timeout-retry-001';
     const wsId = 'ws-delete-timeout-retry-001';
