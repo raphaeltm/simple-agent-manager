@@ -47,25 +47,27 @@ out (installed packages, build output, large files). The machine has the disk; t
    ones, and at the disk limit first caches of kept chats, then the oldest kept ones. Everything it logs, it reports.
 
 ## Implementation checklist
+
 - [x] Machine: keep, continue, explicit deletion of a kept folder, crash in each step (`internal/machine/keeping.go`)
 - [x] Machine: fixed path inside slots; attachments folder where snapshots look (`container.go:slotInside`)
 - [x] Machine: clean-up by age, by SAM's answer, by disk; caches first; never a chat in use (`keeping.go:tidy`)
 - [x] Machine: a chat's files keep their old name on record until it sleeps again, so a wake that fails late, or is
-  stopped and tried again, still gives them back (`keeping.go:giveBack`, `takeBack`)
+      stopped and tried again, still gives them back (`keeping.go:giveBack`, `takeBack`)
 - [x] Agent: restore uses kept files (`session_snapshot_restore.go`), and the backup when there are none
 - [x] API: `continuesWorkspaceId` in the create call; wake prefers its machine; answer to the kept list; one admin setting
-  (`machines.keepFilesDays`; the disk limit is the one that already stops new chats)
+      (`machines.keepFilesDays`; the disk limit is the one that already stops new chats)
 - [x] API: a switched-off machine's chats: deletions are repeated until the machine is back or removed; the machine also
-  names its workspaces and hears which ended; the workspace sweeps include `user-owned` nodes
+      names its workspaces and hears which ended; the workspace sweeps include `user-owned` nodes
 - [x] Disk full: sentence for the person (`machine-pool-error.ts`)
 - [x] Disk sync when a chat goes to sleep (`keepFiles`). Old images, Node and Docker client versions after updates:
-  deferred to `tasks/backlog/2026-12-26-own-machine-old-versions.md`
+      deferred to `tasks/backlog/2026-12-26-own-machine-old-versions.md`
 - [x] Update safety: `internal/machine/trial.go`
 - [x] Screen: sleeping chats and their size on the machine page, help page text
 - [x] Tests: vertical slice sleep -> keep -> wake, also on a real Docker (`container_live_test.go`: awake in 0.9 s)
 - [ ] Staging with a real machine: sleep, wake with the files a backup leaves out, archive, machine off
 
 ## Acceptance criteria
+
 1. A chat that slept and wakes on its machine has every file, also those a backup leaves out, and answers with its memory.
 2. With the machine off, the chat wakes on another machine of the pool from the backup, or says why it cannot.
 3. Archiving or deleting a sleeping chat removes its files from the machine within minutes of it being on.

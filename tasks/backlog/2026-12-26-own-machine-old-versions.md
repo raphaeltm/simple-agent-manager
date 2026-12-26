@@ -16,5 +16,5 @@ the update.
 
 - [ ] Once no slot container uses an older Node.js or Docker client folder, it is deleted
 - [ ] The machine records which image versions it pulled, and removes those that are no longer pinned; an image the owner
-  pulled for themselves stays
+      pulled for themselves stays
 - [ ] A test covers an update while a slot runs, and the clean-up after that slot ends
