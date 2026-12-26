@@ -188,9 +188,11 @@ describe('a machine that is full', () => {
     }
   );
 
-  it('names any other reason as it is', () => {
+  it('says what to do for any other reason, without the internal words for it', () => {
     const hosts = [{ location: 'own-machine', reasons: ['CPU share budget', 'something else'] }];
     const state = { config: {}, stepResults: { placementDiagnostics: { hosts } } } as never;
-    expect(noAvailableMachineError(state, false).message).toContain('something else');
+    expect(noAvailableMachineError(state, false).message).toBe(
+      'No machine in this pool can take this run now. Open the machine to see its state, or add another machine to the pool.'
+    );
   });
 });

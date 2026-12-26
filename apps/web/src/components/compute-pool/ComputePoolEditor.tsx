@@ -36,6 +36,8 @@ interface ComputePoolEditorProps {
   initialOrder: string[] | null;
   /** The person's own machines in this pool: with one, a pool without cloud machines still works. */
   ownMachineCount: number;
+  /** Whether one of them answers now. */
+  ownMachineOnline: boolean;
   saving: boolean;
   onDiscard: () => void;
   onSave: (request: DefaultCapacityPoolUpdateRequest) => void;
@@ -56,6 +58,7 @@ export function ComputePoolEditor({
   sources,
   initialOrder,
   ownMachineCount,
+  ownMachineOnline,
   saving,
   onDiscard,
   onSave,
@@ -127,8 +130,8 @@ export function ComputePoolEditor({
             Ready · {usableCount} in pool
           </Chip>
         ) : ownMachineCount > 0 ? (
-          <Chip tone="success" dot>
-            Your own machines only
+          <Chip tone={ownMachineOnline ? 'success' : 'warning'} dot>
+            {ownMachineOnline ? 'Your own machines only' : 'Your own machines only · none online'}
           </Chip>
         ) : (
           <Chip tone="warning" dot>

@@ -395,6 +395,8 @@ describe('Node page', () => {
         expect(mocks.updateMachine).toHaveBeenCalledWith('node-1', { name: 'attic' })
       );
       await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull());
+      expect(await screen.findByText('Machine saved')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Rename or move' })).toHaveFocus();
     });
 
     it('can be moved to a project, and a refusal keeps the form open', async () => {
@@ -412,6 +414,42 @@ describe('Node page', () => {
         pool: { scope: 'project', projectId: 'proj-web' },
       });
       expect(screen.getByLabelText('Use it for')).toHaveValue('proj-web');
+    });
+
+    it('can be moved from one project to another, without a button to remove it in reach', async () => {
+      mocks.listMachines.mockResolvedValue({
+        machines: [
+          { ...machine, poolScope: 'project', projectId: 'proj-web', projectName: 'Website' },
+        ],
+        registrationEnabled: true,
+        maxMachines: 5,
+        poolProjects: [
+          { id: 'proj-web', name: 'Website' },
+          { id: 'proj-shop', name: 'Shop' },
+        ],
+      });
+      renderNode('/nodes/node-1');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Rename or move' })).toBeEnabled()
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Rename or move' }));
+      expect(screen.getByRole('heading', { name: 'Rename or move' })).toHaveFocus();
+      expect(screen.queryByRole('button', { name: 'Remove machine' })).toBeNull();
+      expect(screen.getByLabelText('Use it for')).toHaveValue('proj-web');
+      fireEvent.change(screen.getByLabelText('Use it for'), { target: { value: 'proj-shop' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(mocks.updateMachine).toHaveBeenCalledWith('node-1', {
+          pool: { scope: 'project', projectId: 'proj-shop' },
+        })
+      );
+    });
+
+    it('says why it cannot be changed when its details do not load', async () => {
+      mocks.listMachines.mockRejectedValue(new Error('down'));
+      renderNode('/nodes/node-1');
+      expect(await screen.findByText(/Could not load this machine's name and pool/)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Remove machine' })).toBeEnabled();
     });
 
     it('is removed only after a confirmation', async () => {

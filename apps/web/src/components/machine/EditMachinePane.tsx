@@ -3,6 +3,7 @@ import { Alert, Button, Pane } from '@simple-agent-manager/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { useFocusOnStep } from '../../hooks/useFocusHandoff';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { updateMachine } from '../../lib/api/machines';
 import { machinePool, samePool } from '../../lib/own-machine';
@@ -29,6 +30,7 @@ export function EditMachinePane({
   const [before] = useState(() => ({ name: machine.name, pool: machinePool(machine) }));
   const [name, setName] = useState(before.name);
   const [pool, setPool] = useState(before.pool);
+  const heading = useFocusOnStep<HTMLHeadingElement>('form');
   const trimmed = name.trim();
   const renamed = trimmed !== '' && trimmed !== before.name;
   const moved = pool !== null && !samePool(pool, before.pool);
@@ -50,7 +52,15 @@ export function EditMachinePane({
   });
 
   return (
-    <Pane aria-label="Rename or move this machine" className="min-w-0 p-4">
+    <Pane aria-labelledby="edit-machine-title" className="grid min-w-0 gap-4 p-4">
+      <h2
+        ref={heading}
+        id="edit-machine-title"
+        tabIndex={-1}
+        className="m-0 text-[15px] font-semibold text-fg-primary outline-none"
+      >
+        Rename or move
+      </h2>
       <form
         className="grid min-w-0 gap-4"
         onSubmit={(event) => {

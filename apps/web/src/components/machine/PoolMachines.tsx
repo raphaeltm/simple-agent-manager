@@ -5,6 +5,9 @@ import { Link } from 'react-router';
 import { addMachineHref, machineStatus } from '../../lib/own-machine';
 import { TEXT_LINK_CLASS } from '../compute-pool/styles';
 
+/** Failed, or on its way out: its page says which. */
+const UNUSABLE = { label: 'Not in use', tone: 'muted', dot: false } as const;
+
 /** The person's own machines in a compute pool, above the cloud machines it may start. */
 export function PoolMachines({
   pool,
@@ -32,7 +35,7 @@ export function PoolMachines({
       {machines.length > 0 ? (
         <ul className="m-0 grid min-w-0 list-none divide-y divide-border-default rounded-md border border-border-default bg-inset p-0">
           {machines.map((machine) => {
-            const status = machineStatus(machine);
+            const status = machineStatus(machine) ?? UNUSABLE;
             return (
               <li key={machine.id}>
                 <Link
@@ -40,11 +43,9 @@ export function PoolMachines({
                   className="flex min-h-11 min-w-0 items-center justify-between gap-3 px-3 py-2 text-sm text-fg-primary no-underline hover:underline"
                 >
                   <span className="min-w-0 [overflow-wrap:anywhere]">{machine.name}</span>
-                  {status && (
-                    <Chip tone={status.tone} size="sm" dot={status.dot}>
-                      {status.label}
-                    </Chip>
-                  )}
+                  <Chip tone={status.tone} size="sm" dot={status.dot}>
+                    {status.label}
+                  </Chip>
                 </Link>
               </li>
             );

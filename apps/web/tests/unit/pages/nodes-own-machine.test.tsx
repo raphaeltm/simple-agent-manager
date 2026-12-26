@@ -134,9 +134,6 @@ beforeEach(() => {
 
 async function getCommand(user: ReturnType<typeof userEvent.setup>) {
   await user.type(await screen.findByLabelText('Name'), 'Attic');
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Get the command' })).toBeEnabled()
-  );
   await user.click(screen.getByRole('button', { name: 'Get the command' }));
 }
 
@@ -145,7 +142,7 @@ describe('adding a machine', () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole('button', { name: 'Add a machine' }));
-    await screen.findByRole('option', { name: 'My chats in Website' });
+    await screen.findByRole('option', { name: 'Your chats in Website' });
     await user.selectOptions(screen.getByLabelText('Use it for'), 'proj-web');
     await getCommand(user);
 
@@ -158,7 +155,8 @@ describe('adding a machine', () => {
 
     const [joining] = server.machines;
     server.machines = [{ ...joining!, nodeId: 'node-9', status: 'running', healthStatus: 'stale' }];
-    expect(await screen.findByText('The machine has joined and is starting up…')).toBeVisible();
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status).toHaveTextContent(/has joined and is starting up/));
 
     server.machines = [
       {
@@ -168,9 +166,12 @@ describe('adding a machine', () => {
       },
     ];
     mocks.listNodes.mockResolvedValue([ownNode({ id: 'node-9' })]);
-    expect(await screen.findByText(/Attic is online\./)).toHaveTextContent(
-      'Used for: Your chats in Website.'
+    // The same element, so a screen reader reads each change out.
+    await waitFor(() =>
+      expect(status).toHaveTextContent('Attic is online. Used for: Your chats in Website.')
     );
+    expect(status).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Add Attic' })).toHaveFocus();
     expect(screen.queryByText(COMMAND)).toBeNull();
     // The list under the form learned about it too, and the page stops asking.
     expect(await screen.findByRole('article', { name: /Attic/ })).toBeInTheDocument();
@@ -180,22 +181,99 @@ describe('adding a machine', () => {
 
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText(/is online\./)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add a machine' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add a machine' })).toHaveFocus();
   });
 
   it('offers a new command once the old one has expired unused', async () => {
     const user = userEvent.setup();
-    mocks.createMachineJoinCode.mockResolvedValue({
-      id: 'join-1',
-      code: 'x',
+    mocks.createMachineJoinCode.mockResolvedValueOnce({
+      id: 'join-old',
+      code: 'old',
       expiresAt: new Date(Date.now() + 50).toISOString(),
-      command: COMMAND,
+      command: 'old command',
     });
     renderPage('/nodes?add=machine');
     await getCommand(user);
     expect(await screen.findByText(/no longer works/)).toBeInTheDocument();
+    expect(screen.queryByText('old command')).toBeNull();
+    // Nothing can join with it any more, so the page stops asking.
+    const asked = mocks.listMachines.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(mocks.listMachines.mock.calls.length).toBe(asked);
+
     await user.click(screen.getByRole('button', { name: 'Get a new command' }));
-    expect(screen.getByLabelText('Name')).toHaveValue('Attic');
+    expect(await screen.findByText(COMMAND)).toBeInTheDocument();
+    expect(mocks.createMachineJoinCode.mock.calls[1]?.[0]).toEqual(
+      mocks.createMachineJoinCode.mock.calls[0]?.[0]
+    );
+  });
+
+  it('does not call a command unused when its machine joined and then went quiet', async () => {
+    const user = userEvent.setup();
+    renderPage('/nodes?add=machine');
+    mocks.createMachineJoinCode.mockImplementationOnce(async ({ name }) => {
+      server.machines = [machine({ name, healthStatus: 'unhealthy' })];
+      return {
+        id: 'join-1',
+        code: 'x',
+        expiresAt: new Date(Date.now() - 1000).toISOString(),
+        command: COMMAND,
+      };
+    });
+    await getCommand(user);
+    expect(await screen.findByText(/has joined but does not answer now/)).toBeInTheDocument();
+    expect(screen.queryByText(/no longer works/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open the machine' })).toHaveAttribute(
+      'href',
+      '/nodes/node-1'
+    );
+  });
+
+  it('does not wait for a machine that failed', async () => {
+    const user = userEvent.setup();
+    renderPage('/nodes?add=machine');
+    await getCommand(user);
+    await screen.findByText('Waiting for your machine…');
+    server.machines = [machine({ status: 'error', healthStatus: 'unhealthy' })];
+    expect(await screen.findByText('The machine has joined but cannot be used now.')).toBeVisible();
+  });
+
+  it('needs a name', async () => {
+    const user = userEvent.setup();
+    renderPage('/nodes?add=machine');
+    const name = await screen.findByLabelText('Name');
+    await user.type(name, '   ');
+    await user.click(screen.getByRole('button', { name: 'Get the command' }));
+    expect(name).toBeInvalid();
+    expect(mocks.createMachineJoinCode).not.toHaveBeenCalled();
+  });
+
+  it('puts the focus on the form when it opens', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Add a machine' }));
+    expect(await screen.findByRole('heading', { name: 'Add a machine of your own' })).toHaveFocus();
+  });
+
+  it('says so when it cannot load what the person may add to', async () => {
+    mocks.listMachines.mockRejectedValue(new Error('down'));
+    renderPage('/nodes?add=machine');
+    expect(await screen.findByText(/Could not load your machines and projects/)).toBeVisible();
+  });
+
+  it('opens on all chats for a link to the personal pool', async () => {
+    renderPage('/nodes?add=machine&pool=user');
+    expect(await screen.findByLabelText('Use it for')).toHaveValue('user');
+  });
+
+  it('says what changes in a project that uses another pool today', async () => {
+    mocks.fetchProjectDefaultCapacityPools.mockResolvedValue({
+      effectiveSummary: { scope: 'user' },
+    });
+    renderPage('/nodes?add=machine&pool=proj-web');
+    expect(
+      await screen.findByText(/Today your chats in this project run on your own compute pool/)
+    ).toBeVisible();
   });
 
   it('opens from a link on the pool it names, but not on one the person may not add to', async () => {
@@ -205,10 +283,12 @@ describe('adding a machine', () => {
     unmount();
 
     renderPage('/nodes?add=machine&pool=proj-other');
-    await screen.findByRole('option', { name: 'My chats in Website' });
+    await screen.findByRole('option', { name: 'Your chats in Website' });
     await user.type(screen.getByLabelText('Name'), 'Attic');
     expect(screen.getByLabelText('Use it for')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Get the command' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Get the command' }));
+    expect(screen.getByLabelText('Use it for')).toBeInvalid();
+    expect(mocks.createMachineJoinCode).not.toHaveBeenCalled();
   });
 
   it('says so when the machine takes the chats over from the shared cloud machines', async () => {
@@ -216,14 +296,16 @@ describe('adding a machine', () => {
       effectiveSummary: { scope: 'installation' },
     });
     renderPage('/nodes?add=machine');
-    expect(await screen.findByText(/now run on this installation's cloud machines/)).toBeVisible();
+    expect(
+      await screen.findByText(/Today your chats run on this installation's cloud machines/)
+    ).toBeVisible();
   });
 
   it('says nothing about it when the pool is already in use', async () => {
     renderPage('/nodes?add=machine');
     await waitFor(() => expect(mocks.fetchUserDefaultCapacityPools).toHaveBeenCalled());
     expect(await screen.findByLabelText('Name')).toBeInTheDocument();
-    expect(screen.queryByText(/now run on/)).toBeNull();
+    expect(screen.queryByText(/Today your chats/)).toBeNull();
   });
 
   it('shows why the server refused', async () => {
@@ -243,10 +325,14 @@ describe('adding a machine', () => {
     expect(screen.queryByLabelText('Name')).toBeNull();
     unmount();
 
-    server.machines = [machine({ status: 'destroying' })];
+    server.machines = [
+      machine({ status: 'destroying' }),
+      // A command that was not used yet is not a machine.
+      machine({ id: 'join-2', nodeId: null, status: null }),
+    ];
     renderPage('/nodes?add=machine');
     expect(await screen.findByLabelText('Name')).toBeInTheDocument();
-    await screen.findByRole('option', { name: 'My chats in Website' });
+    await screen.findByRole('option', { name: 'Your chats in Website' });
     expect(screen.queryByText(/of 1 machines/)).toBeNull();
   });
 
@@ -297,14 +383,31 @@ describe('a machine in the list', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Remove machine' }));
     expect(await screen.findByText('sudo /opt/sam/bin/vm-agent machine uninstall')).toBeVisible();
     expect(mocks.deleteNode).toHaveBeenLastCalledWith('node-1');
+    expect(screen.getByText(/is removed\./)).toHaveFocus();
     expect(screen.queryByRole('dialog')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/machine uninstall/)).toBeNull();
   });
 
+  it('can be removed while it has not finished joining', async () => {
+    const user = userEvent.setup();
+    server.machines = [machine({ status: 'creating', lastHeartbeatAt: null })];
+    mocks.listNodes.mockResolvedValue([ownNode({ status: 'creating' })]);
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Actions for Attic' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
   it('shows the clean-up command after a removal on the machine page', async () => {
+    const user = userEvent.setup();
     renderPage({ pathname: '/nodes', state: { removedMachine: 'Attic' } });
     expect(await screen.findByText('sudo /opt/sam/bin/vm-agent machine uninstall')).toBeVisible();
+    // Dismissing it leaves a form that was opened since alone.
+    await user.click(await screen.findByRole('button', { name: 'Add a machine' }));
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(/machine uninstall/)).toBeNull();
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
   });
 });

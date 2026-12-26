@@ -33,7 +33,7 @@ import {
 } from '../../lib/compute-pool-copy';
 import { buildMachineGroups } from '../../lib/compute-pool-machines';
 import { initialSourceOrder, orderableSources } from '../../lib/compute-pool-source-order';
-import { machinesInPool } from '../../lib/own-machine';
+import { machinesInPool, machineStatus } from '../../lib/own-machine';
 import { machinesQueryOptions } from '../../lib/query-options';
 import { capacityPoolQueryKeys } from '../../lib/query-options/capacity-pools';
 import { ComputePoolEditor } from '../compute-pool/ComputePoolEditor';
@@ -171,7 +171,7 @@ export function DefaultCapacityPoolsPanel(props: DefaultCapacityPoolsPanelProps)
     if (scope === 'user') return { scope };
     return scope === 'project' && projectId ? { scope, projectId } : null;
   }, [scope, projectId]);
-  const { data: machineData } = useQuery({
+  const { data: machineData, isError: machinesFailed } = useQuery({
     ...machinesQueryOptions(queryScope),
     enabled: Boolean(queryScope) && machinePool !== null,
   });
@@ -187,6 +187,9 @@ export function DefaultCapacityPoolsPanel(props: DefaultCapacityPoolsPanelProps)
   const machinesOnly = Boolean(
     ownedDefault && ownedDefault.sources.length === 0 && ownMachines.length > 0
   );
+  // Only the machines tell whether a pool without cloud accounts is empty.
+  const machinesUnknown =
+    machinePool !== null && !machineData && ownedDefault?.sources.length === 0;
   const canEdit = Boolean(query.data?.policyMutationSupported && ownedDefault);
   const catalogs = providerCatalog.catalogs;
   const groups = useMemo(
@@ -288,7 +291,18 @@ export function DefaultCapacityPoolsPanel(props: DefaultCapacityPoolsPanelProps)
             <PoolMachines pool={machinePool} machines={ownMachines} canAdd={canAddMachine} />
           )}
           {query.data &&
-            (machinesOnly ? (
+            (machinesUnknown ? (
+              machinesFailed ? (
+                <Alert variant="error">
+                  Could not load your own machines, so this pool cannot be shown. Reload the page to
+                  try again.
+                </Alert>
+              ) : (
+                <p className="m-0 text-sm text-fg-muted" role="status">
+                  Loading your machines…
+                </p>
+              )
+            ) : machinesOnly ? (
               <p className="m-0 text-sm text-fg-muted">
                 {ownMachinesOnlyTitle(ownMachines.length)}
               </p>
@@ -300,6 +314,9 @@ export function DefaultCapacityPoolsPanel(props: DefaultCapacityPoolsPanelProps)
                 sources={sources}
                 initialOrder={initialSourceOrder(sources, shown.pool.sourceOrder)}
                 ownMachineCount={ownMachines.length}
+                ownMachineOnline={ownMachines.some(
+                  (machine) => machineStatus(machine)?.label === 'Online'
+                )}
                 saving={updateMutation.isPending}
                 onDiscard={resetEditor}
                 onSave={(request) => updateMutation.mutate(request)}

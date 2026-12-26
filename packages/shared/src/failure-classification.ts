@@ -79,8 +79,9 @@ const FAILURE_RULES: FailureRule[] = [
   {
     code: 'own-machine',
     label: 'Your machine could not take the chat',
-    explanation: 'Your own machine could not take another chat, so this one could not start.',
-    guidance: 'Stop a chat that is open on the machine, or add another machine to the pool.',
+    explanation: 'Your own machine could not take this chat.',
+    guidance:
+      'Open the machine to see its state, stop a chat that is open there, or add another machine to the pool.',
     retryable: true,
     diagnosable: true,
     patterns: [/^no machine in [^.]*pool (has enough free|can take this run)\b/],

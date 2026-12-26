@@ -20,6 +20,7 @@ import {
 import { CreateNodeForm } from '../components/node/CreateNodeForm';
 import { CPU_COLOR, MEMORY_COLOR, Swatch } from '../components/node/usage/MirrorChart';
 import { NodeUsagePane, type UsageWindow } from '../components/node/usage/NodeUsagePane';
+import { useReturnFocus } from '../hooks/useFocusHandoff';
 import { useQueryScope } from '../hooks/useQueryScope';
 import { deleteNode, stopNode } from '../lib/api';
 import { ADD_MACHINE_PARAM, addMachineHref, machineUse } from '../lib/own-machine';
@@ -29,8 +30,6 @@ import {
   NODE_RESOURCE_USAGE_POLL_MS,
 } from '../lib/poll-intervals';
 import {
-  capacityPoolQueryKeys,
-  machineQueryKeys,
   machinesQueryOptions,
   nodeListQueryOptions,
   nodeQueryKeys,
@@ -60,13 +59,6 @@ function useClock(): number {
   return now;
 }
 
-interface MachineRemoval {
-  id: string;
-  name: string;
-  removing: boolean;
-  error: string | null;
-}
-
 function removedMachineFrom(state: unknown): string | null {
   if (typeof state !== 'object' || state === null || !('removedMachine' in state)) return null;
   return typeof state.removedMachine === 'string' ? state.removedMachine : null;
@@ -74,6 +66,7 @@ function removedMachineFrom(state: unknown): string | null {
 
 export function Nodes() {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const queryScope = useQueryScope();
   const clock = useClock();
@@ -92,10 +85,11 @@ export function Nodes() {
       ? { scope: 'project', projectId: poolParam }
       : { scope: 'user' };
   const closeAddMachine = () => setSearchParams({}, { replace: true });
-  const [removal, setRemoval] = useState<MachineRemoval | null>(null);
+  const [removal, setRemoval] = useState<{ id: string; name: string } | null>(null);
+  const addButton = useReturnFocus<HTMLButtonElement>(addingMachine);
   // Set here, or handed over by the page of a machine that was just removed.
   const [removedMachine, setRemovedMachine] = useState<string | null>(
-    removedMachineFrom(useLocation().state)
+    removedMachineFrom(location.state)
   );
 
   const {
@@ -123,7 +117,7 @@ export function Nodes() {
   const dismissRemoved = () => {
     setRemovedMachine(null);
     // The browser keeps the handed-over name with this page; without this a reload shows it again.
-    navigate('/nodes', { replace: true, state: null });
+    navigate({ search: location.search }, { replace: true, state: null });
   };
 
   const { data: machines } = useQuery(machinesQueryOptions(queryScope));
@@ -184,7 +178,7 @@ export function Nodes() {
     async (id: string) => {
       const targetNode = (nodes ?? []).find((n) => n.id === id);
       if (targetNode?.nodeClass === 'user-owned') {
-        setRemoval({ id, name: targetNode.name, removing: false, error: null });
+        setRemoval({ id, name: targetNode.name });
         return;
       }
       if (targetNode?.nodeRole === 'deployment') {
@@ -207,25 +201,6 @@ export function Nodes() {
     },
     [invalidate, nodes]
   );
-
-  const handleRemoveMachine = async () => {
-    if (!removal || removal.removing) return;
-    setRemoval({ ...removal, removing: true, error: null });
-    try {
-      await deleteNode(removal.id);
-      invalidate();
-      void queryClient.invalidateQueries({ queryKey: machineQueryKeys.all(queryScope) });
-      void queryClient.invalidateQueries({ queryKey: capacityPoolQueryKeys.all(queryScope) });
-      setRemovedMachine(removal.name);
-      setRemoval(null);
-    } catch (err) {
-      setRemoval({
-        ...removal,
-        removing: false,
-        error: err instanceof Error ? err.message : 'Failed to remove the machine',
-      });
-    }
-  };
 
   return (
     <PageLayout title="Nodes" maxWidth="xl">
@@ -270,7 +245,11 @@ export function Nodes() {
         </div>
         <div className="flex flex-wrap gap-2">
           {machines?.registrationEnabled && !addingMachine && !showCreateForm && (
-            <Button variant="secondary" onClick={() => navigate(addMachineHref({ scope: 'user' }))}>
+            <Button
+              ref={addButton}
+              variant="secondary"
+              onClick={() => navigate(addMachineHref({ scope: 'user' }))}
+            >
               Add a machine
             </Button>
           )}
@@ -292,10 +271,11 @@ export function Nodes() {
         </div>
       )}
       <RemoveMachineDialog
-        name={removal?.name ?? null}
-        removing={removal?.removing ?? false}
-        error={removal?.error ?? null}
-        onConfirm={() => void handleRemoveMachine()}
+        machine={removal}
+        onRemoved={(name) => {
+          setRemoval(null);
+          setRemovedMachine(name);
+        }}
         onClose={() => setRemoval(null)}
       />
 
@@ -355,7 +335,11 @@ export function Nodes() {
           <EmptyState
             icon={<Server size={48} />}
             heading="No nodes yet"
-            description="Create your first node to start hosting workspaces."
+            description={
+              machines?.registrationEnabled
+                ? 'Create a node in the cloud, or add a computer of your own.'
+                : 'Create your first node to start hosting workspaces.'
+            }
             action={{ label: 'Create Node', onClick: () => setShowCreateForm(true) }}
           />
         )

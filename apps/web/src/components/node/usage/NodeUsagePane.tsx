@@ -61,12 +61,14 @@ function nodeActions(
   if (node.status === 'running' && node.nodeClass !== 'user-owned') {
     items.push({ id: 'stop', label: 'Stop', onClick: () => handlers.onStop(node.id) });
   }
+  const own = node.nodeClass === 'user-owned';
   items.push({
     id: 'delete',
-    label: node.nodeClass === 'user-owned' ? 'Remove' : 'Delete',
+    label: own ? 'Remove' : 'Delete',
     variant: 'danger',
     onClick: () => handlers.onDelete(node.id),
-    disabled: node.status === 'creating' || node.status === 'stopping',
+    // One that never finished joining has to be removable too: SAM starts nothing on it.
+    disabled: (node.status === 'creating' && !own) || node.status === 'stopping',
     disabledReason: 'Cannot delete while node is transitioning',
   });
   return items;

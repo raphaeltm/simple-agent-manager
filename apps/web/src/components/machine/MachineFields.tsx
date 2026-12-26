@@ -45,6 +45,9 @@ export function MachineFields({
           <Input
             id={`${id}-name`}
             value={name}
+            required
+            pattern=".*\S.*"
+            title="Give the machine a name."
             maxLength={MACHINE_NAME_MAX_LENGTH}
             placeholder="Office workstation"
             autoComplete="off"
@@ -59,6 +62,7 @@ export function MachineFields({
             id={`${id}-pool`}
             className="min-w-0 max-w-full"
             value={known ? value : ''}
+            required
             aria-describedby={`${id}-pool-help`}
             onChange={(event) =>
               onPoolChange(
@@ -73,10 +77,10 @@ export function MachineFields({
                 Choose which chats
               </option>
             )}
-            <option value={USER_POOL}>All my chats</option>
+            <option value={USER_POOL}>All your chats</option>
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
-                My chats in {project.name}
+                Your chats in {project.name}
               </option>
             ))}
           </Select>
@@ -116,9 +120,9 @@ function PoolChangeNotice({ pool }: { pool: MachinePool }) {
   if (!now || now === pool.scope) return null;
   return (
     <Notice tone="info">
-      {pool.scope === 'user' ? 'Your chats' : 'Your chats in this project'} now run on {NOW_ON[now]}
-      . Once this machine joins, new ones run only on your own machines, and stop with a message
-      when none is on or has room.
+      Today {pool.scope === 'user' ? 'your chats' : 'your chats in this project'} run on{' '}
+      {NOW_ON[now]}. With this machine, new ones run only on your own machines, and stop with a
+      message when none is on or has room.
     </Notice>
   );
 }

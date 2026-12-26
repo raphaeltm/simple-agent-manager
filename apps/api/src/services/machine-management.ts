@@ -90,7 +90,7 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
           ? deriveNodeHealth(
               {
                 status: row.status,
-                healthStatus: row.healthStatus,
+                healthStatus: row.healthStatus ?? 'stale',
                 lastHeartbeatAt: row.lastHeartbeatAt,
                 createdAt,
                 heartbeatStaleAfterSeconds,
