@@ -526,7 +526,8 @@ also use this fresh continuation after repeated snapshot failures.
 repository or the HOME archive) or has to leave out part of the agent's own session state or of the
 repository, for example because it is over the size limit. Other files in HOME, `~/keep` and files
 attached to the chat do not fail it: SAM saves what fits, lists the rest under `leftOut` in the
-manifest, and tells the agent after the wake. Sockets, FIFOs and device files in HOME are different, and so are symbolic links that point
+manifest, and tells the agent after the wake. If attached files were saved but cannot be put back,
+the wake goes on and the agent is told to ask for them again (`snapshotLeftOutNote`). Sockets, FIFOs and device files in HOME are different, and so are symbolic links that point
 inside HOME or into a runtime or system directory such as `/tmp`, `/run` or `/usr`. Restore never recreates them and
 no data is lost without them, so the snapshot lists them under `omitted` in its manifest and they
 do not fail it (`nonRegularSnapshotEntry` in

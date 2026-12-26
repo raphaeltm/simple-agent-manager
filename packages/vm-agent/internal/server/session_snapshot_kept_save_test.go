@@ -119,6 +119,41 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 	}
 }
 
+// A failed unpack removes what it wrote, read-only folders included. Otherwise the next run would
+// call the partial result usable.
+func TestKeptSaveUnpackScriptRemovesAFailedResult(t *testing.T) {
+	home := t.TempDir()
+	writeNestedHomeFile(t, home, "readonly/file", "saved")
+	if err := os.Chmod(filepath.Join(home, "readonly"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, "readonly"), 0o755) })
+	archive, err := os.ReadFile(mustSaveTestHome(t, localTestHome(home), zstdHomeLimits(testMiB, testMiB)).path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join("testdata", "kept-save-unpack-v1.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := t.TempDir()
+	for name, body := range map[string][]byte{"home.tar.0000": archive, "changes.bundle.0000": []byte("not a "), "changes.bundle.0001": []byte("bundle"), "unpack.sh": script} {
+		mustWriteSnapshotFile(t, parts, "sam-kept-"+keptSaveFixtureID+"-"+name, string(body))
+	}
+	checkout := t.TempDir()
+	runGit(t, checkout, "init")
+	cmd := exec.Command("sh", filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-unpack.sh"))
+	cmd.Dir = checkout
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "Home folder files:") {
+		t.Fatalf("the script must fail after it unpacked the home files: %v\n%s", err, out)
+	}
+	assertAbsent(t, filepath.Join(parts, "sam-recovered-"+keptSaveFixtureID))
+	if _, err := os.Stat(filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-home.tar.0000")); err != nil {
+		t.Fatalf("a failed unpack must keep the downloaded parts: %v", err)
+	}
+}
+
 // uploadKeptSaveFiles sends files through the agent's own upload handler with no destination, as
 // sendKeptSave does (apps/api/src/services/session-kept-save-transfer.ts).
 func uploadKeptSaveFiles(t *testing.T, containerMode bool, checkout string, files map[string][]byte) {

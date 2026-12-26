@@ -123,7 +123,9 @@ behind a linked folder, or moved within HOME with `CODEX_HOME`, was treated as o
 `tar` could look like a complete archive. A second Go review of those fixes found four more, also
 fixed: an unrelated broken link in HOME failed a VM's save; a linked `CODEX_HOME` failed every save;
 state behind a link inside HOME was lost without a sign; and `CLAUDE_CONFIG_DIR=~/.config` would have
-saved credentials HOME excludes. Deferred, because it predates this work:
+saved credentials HOME excludes. A review of the merge with #3284 found no lost protection; fixed from
+it: attached files that could not be restored were only logged (the agent is now told), and a failed
+unpack of a kept save could leave a partial result that the next run called usable. Deferred, because it predates this work:
 `tasks/backlog/2026-12-25-snapshot-credential-exclusions-other-harnesses.md`.
 
 ## References

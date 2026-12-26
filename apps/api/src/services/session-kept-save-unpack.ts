@@ -107,7 +107,7 @@ if [ -e "$out" ]; then
 fi
 (cd "$here" && chmod 600 ${files.map(quote).join(' ')}) || fail 'parts are missing; call ${RECOVER_SAVED_FILES_TOOL} again'
 mkdir "$out"
-trap 'code=$?; [ "$code" = 0 ] || { rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
+trap 'code=$?; [ "$code" = 0 ] || { chmod -R u+rwX "$out" 2>/dev/null || true; rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
 ${home}${wip}
 drop_parts
 `;

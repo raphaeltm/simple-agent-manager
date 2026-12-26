@@ -48,13 +48,13 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 		return err
 	}
 	defer closeArchive()
-	skipAttachments := false
+	var attachmentsErr error
 	var folders restoredFolders
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
 			folders.applyModes()
-			return nil
+			return attachmentsErr
 		}
 		if err != nil {
 			return err
@@ -71,18 +71,33 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 		if !exists {
 			return fmt.Errorf("restored runtime does not define %s state destination", logicalName)
 		}
-		if relativeName == "." || (skipAttachments && logicalName == snapshotRootAttachments) {
+		if relativeName == "." || (attachmentsErr != nil && logicalName == snapshotRootAttachments) {
 			continue
 		}
 		if err := folders.restoreEntry(destination, relativeName, header, tr); err != nil {
 			if logicalName != snapshotRootAttachments {
 				return err
 			}
-			// Attached files are optional. They must not cost the user the conversation.
-			slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
-			skipAttachments = true
+			attachmentsErr = attachedFilesNotRestored(destination, err)
 		}
 	}
+}
+
+// errAttachedFilesNotRestored means everything but the chat's attached files was restored. They are
+// optional, so the wake goes on, and the agent is told (snapshotLeftOutNote).
+var errAttachedFilesNotRestored = errors.New("attached files were not restored")
+
+func attachedFilesNotRestored(destination string, err error) error {
+	slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
+	return fmt.Errorf("%w: %w", errAttachedFilesNotRestored, err)
+}
+
+// onlyAttachedFilesLost separates that case from a failure that must stop the wake.
+func onlyAttachedFilesLost(err error) (bool, error) {
+	if errors.Is(err, errAttachedFilesNotRestored) {
+		return true, nil
+	}
+	return false, err
 }
 
 // restoredFolders remembers the saved modes of folders. A read-only folder, such as those in a Go
@@ -114,7 +129,10 @@ func (f *restoredFolders) restoreEntry(destination, relativeName string, header 
 			return err
 		}
 		if mode&0o700 != 0o700 {
-			if err := os.Chmod(target, mode|0o700); err != nil { // It may already exist, read-only.
+			// It may already exist, read-only. One owned by another user keeps its mode.
+			if err := os.Chmod(target, mode|0o700); os.IsPermission(err) {
+				return nil
+			} else if err != nil {
 				return err
 			}
 			f.paths, f.modes = append(f.paths, target), append(f.modes, mode)

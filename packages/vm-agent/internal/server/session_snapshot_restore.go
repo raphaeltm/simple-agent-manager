@@ -124,8 +124,10 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 	}
 	nextLifecyclePhase(ctx, "home_restore")
 	var validateRestoredGitState func() error
+	attachmentsLost := false
 	if s.config.IsStandaloneMode() && restore.Download.Home != "" {
-		if err := s.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, callbackToken, idleTimeout, homeLimits); err != nil {
+		var err error
+		if attachmentsLost, err = onlyAttachedFilesLost(s.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, callbackToken, idleTimeout, homeLimits)); err != nil {
 			_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "home_failed", err.Error(), callbackToken)
 			return nil, err
 		}
@@ -163,7 +165,8 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		}
 		nextLifecyclePhase(ctx, "home_restore")
 		if restore.Download.Home != "" {
-			if err := s.downloadAndExtractContainerHome(ctx, target, restore.Download.Home, callbackToken, idleTimeout, homeLimits); err != nil {
+			var err error
+			if attachmentsLost, err = onlyAttachedFilesLost(s.downloadAndExtractContainerHome(ctx, target, restore.Download.Home, callbackToken, idleTimeout, homeLimits)); err != nil {
 				_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "home_failed", err.Error(), callbackToken)
 				return nil, err
 			}
@@ -234,7 +237,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 			return nil, fmt.Errorf("fresh restored agent has no durable session identity")
 		}
 	}
-	if note := snapshotLeftOutNote(restore.Manifest); note != "" {
+	if note := snapshotLeftOutNote(restore.Manifest, attachmentsLost); note != "" {
 		host.SetNextPromptNote(note)
 	}
 	nextLifecyclePhase(ctx, "verify")

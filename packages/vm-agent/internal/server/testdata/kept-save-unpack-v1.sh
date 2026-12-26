@@ -15,7 +15,7 @@ if [ -e "$out" ]; then
 fi
 (cd "$here" && chmod 600 'sam-kept-KEPTSAVEFIXTURE-home.tar.0000' 'sam-kept-KEPTSAVEFIXTURE-changes.bundle.0000' 'sam-kept-KEPTSAVEFIXTURE-changes.bundle.0001') || fail 'parts are missing; call recover_saved_files again'
 mkdir "$out"
-trap 'code=$?; [ "$code" = 0 ] || { rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
+trap 'code=$?; [ "$code" = 0 ] || { chmod -R u+rwX "$out" 2>/dev/null || true; rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
 
 (cd "$here" && cat 'sam-kept-KEPTSAVEFIXTURE-home.tar.0000') > "$out/home.tar"
 if [ "$(od -An -tx1 -N4 "$out/home.tar" | tr -d ' \n')" = 28b52ffd ]; then

@@ -4,13 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -199,6 +200,7 @@ func (s *Server) downloadAndExtractContainerHome(ctx context.Context, target *co
 	if err != nil {
 		return err
 	}
+	var attachmentsErr error
 	for _, logicalName := range append([]string{""}, snapshotExternalRootNames...) {
 		subset := snapshotArchiveSubsetNames(names, logicalName)
 		if len(subset) == 0 {
@@ -210,15 +212,14 @@ func (s *Server) downloadAndExtractContainerHome(ctx context.Context, target *co
 		}
 		err := s.extractContainerSnapshotSubset(ctx, target, destination, path, logicalName, subset)
 		if err != nil && logicalName == snapshotRootAttachments && ctx.Err() == nil {
-			// Attached files are optional. They must not cost the user the conversation.
-			slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
+			attachmentsErr = attachedFilesNotRestored(destination, err)
 			continue
 		}
 		if err != nil {
 			return err
 		}
 	}
-	return nil
+	return attachmentsErr
 }
 
 func (s *Server) resolveContainerSnapshotRestoreDestinations(ctx context.Context, target *containerSnapshotTarget) (map[string]string, error) {
@@ -334,7 +335,11 @@ func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *con
 	writeErr := writeSnapshotArchiveSubset(stdin, archivePath, logicalName, foreign)
 	_ = stdin.Close()
 	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("extract restored container snapshot state: %w: %s", err, strings.TrimSpace(stderr.String()))
+		err = fmt.Errorf("extract restored container snapshot state: %w: %s", err, strings.TrimSpace(stderr.String()))
+		if errors.Is(writeErr, syscall.EPIPE) {
+			return err // tar stopped first, so its own error is the cause.
+		}
+		return errors.Join(err, writeErr)
 	}
 	return writeErr
 }
