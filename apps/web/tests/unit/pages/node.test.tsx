@@ -459,6 +459,35 @@ describe('Node page', () => {
       );
     });
 
+    it.each([
+      ['Website', 'Your chats in Website'],
+      [null, 'Your chats in a project you cannot open'],
+    ])(
+      'can still be renamed in a project where its owner may no longer add machines (%s)',
+      async (projectName, use) => {
+        mocks.listMachines.mockResolvedValue({
+          machines: [{ ...machine, poolScope: 'project', projectId: 'proj-web', projectName }],
+          registrationEnabled: true,
+          maxMachines: 5,
+          poolProjects: [{ id: 'proj-shop', name: 'Shop' }],
+        });
+        renderNode('/nodes/node-1');
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Rename or move' })).toBeEnabled()
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Rename or move' }));
+        const select = screen.getByLabelText('Use it for');
+        expect(select).toHaveValue('proj-web');
+        expect(select).toBeValid();
+        expect(within(select).getByRole('option', { name: use })).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'attic' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() =>
+          expect(mocks.updateMachine).toHaveBeenCalledWith('node-1', { name: 'attic' })
+        );
+      }
+    );
+
     it('says why it cannot be changed when its details do not load', async () => {
       mocks.listMachines.mockRejectedValue(new Error('down'));
       renderNode('/nodes/node-1');
