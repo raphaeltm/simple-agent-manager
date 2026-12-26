@@ -123,6 +123,12 @@ describe('an image whose outside packages moved, in an installation in staging m
     expect((await deploy()).labels[0]).toBe('sandboxdo built inputs-changed');
   });
 
+  it('is built without the layer cache of Docker, so its packages are as new as its record', async () => {
+    expect(await deploy()).toMatchObject({ builds: 3, uncached: 3 });
+    sam.outside = 'second';
+    expect(await deploy(strict)).toMatchObject({ builds: 2, uncached: 0 });
+  });
+
   it('is built in full when one of its own files changed, alone', async () => {
     const first = await deploy();
     sam.outside = 'second';
@@ -210,6 +216,29 @@ describe('new SAM binaries on an image whose outside packages moved, in staging 
     now += HOUR;
     expect((await deploy({ binaries: 'v2' })).labels[1]).toBe(
       'vmagentcontainer built inputs-changed'
+    );
+  });
+
+  it('do not give an old base the age of a newer build when upstream goes back to it', async () => {
+    await deploy();
+    sam.outside = 'second';
+    now += 25 * HOUR;
+    await deploy();
+    sam.outside = 'first';
+    const appended = await deploy({ binaries: 'v2' });
+    expect(appended.labels[1]).toBe('vmagentcontainer appended binaries-changed');
+    sam.outside = 'third';
+    now += HOUR;
+    const next = await deploy({ binaries: 'v2' });
+    expect(next.labels[1]).toBe('vmagentcontainer appended staging-recent-base 60-minutes-old');
+    expect(next.images.VmAgentContainer).not.toBe(appended.images.VmAgentContainer);
+  });
+
+  it('are still appended strictly when the time of the base cannot be read', async () => {
+    await deploy();
+    for (const [key] of dated()) bucket.set(key, 'not a record');
+    expect((await deploy({ binaries: 'v2' })).labels[1]).toBe(
+      'vmagentcontainer appended binaries-changed'
     );
   });
 

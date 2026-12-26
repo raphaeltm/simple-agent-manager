@@ -766,8 +766,9 @@ image is built in full. So a security fix in an apt, npm or PyPI package can rea
 installation up to a day later than it would reach any other. The stored outcome names the
 exception and the image's age in minutes. Every other installation, and **Deploy Production**, never
 uses it. The first deploy after staging mode is turned off follows the ordinary rules: an image
-with older packages is replaced. If you turn staging mode on again within the same 24 hours, a
-deploy may return to the image recorded before.
+with older packages is replaced. Within the same 24 hours, a
+deploy in staging mode may return to the recorded image after a deploy that did not record its own:
+one outside staging mode, or one in which Wrangler built the image.
 
 A registry tag is never trusted: it does not show who pushed the image. Without a valid record,
 or when the state bucket cannot be read, the image is built. The deploy token itself can publish

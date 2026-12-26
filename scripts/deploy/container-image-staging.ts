@@ -36,8 +36,27 @@ export interface StagingNames {
 }
 
 /** What the rule allows: the image itself, or the full build to append new binaries to. */
-export type StagingMatch = ({ same: string } | { base: string }) &
-  RecentBuild & { ageMinutes: number };
+export type StagingMatch = ({ same: string } | { base: string }) & {
+  builtAt: number;
+  /** Set for this rule only: the outside packages of the image are not known to be current. */
+  recent: true;
+  why: ReturnType<typeof stagingReason>;
+};
+
+/** The decision's words, with the age that installations store. */
+function stagingReason(
+  cause: 'staging-recent-image' | 'staging-recent-base',
+  changed: string,
+  ageMs: number
+) {
+  const ageMinutes = Math.floor(ageMs / 60_000);
+  const age = `${Math.floor(ageMinutes / 60)} h ${ageMinutes % 60} min`;
+  return {
+    cause,
+    reason: `staging mode: only ${changed} changed, full build ${age} ago`,
+    ageMinutes,
+  };
+}
 
 /** The rule of a deploy the installation engine runs in staging mode, else undefined. */
 export function stagingRule(
@@ -65,39 +84,35 @@ export async function stagingMatch(
     const build = await rule.records.readBuild(repository, name);
     const age = build ? now - build.builtAt : Number.NaN;
     // A build time in the future is as unknown as a missing one.
-    return build && age >= 0 && age < rule.maxAgeMs
-      ? { digest: build.digest, builtAt: build.builtAt, ageMinutes: Math.floor(age / 60_000) }
-      : null;
+    return build && age >= 0 && age < rule.maxAgeMs ? { ...build, age } : null;
   };
   const same = await recent(names.tag);
-  if (same) return { ...same, same: same.digest };
+  if (same)
+    return {
+      same: same.digest,
+      builtAt: same.builtAt,
+      recent: true,
+      why: stagingReason('staging-recent-image', 'outside packages', same.age),
+    };
   const base = names.layers ? await recent(names.layers) : null;
-  return base && { ...base, base: base.digest };
+  return (
+    base && {
+      base: base.digest,
+      builtAt: base.builtAt,
+      recent: true,
+      why: stagingReason('staging-recent-base', 'compiled binaries and outside packages', base.age),
+    }
+  );
 }
 
 /** Does nothing outside staging mode, or for an image whose build time is unknown. */
 export async function recordBuild(
   rule: StagingRule | undefined,
   repository: string,
-  names: string[],
+  name: string,
   digest: string,
   builtAt: number | undefined
 ): Promise<void> {
-  if (!rule || builtAt === undefined) return;
-  for (const name of names) await rule.records.writeBuild(repository, name, { digest, builtAt });
-}
-
-/** The decision's words for a match of this rule, with the age that installations store. */
-export function stagingReason(match: StagingMatch) {
-  const { ageMinutes } = match;
-  const age = `${Math.floor(ageMinutes / 60)} h ${ageMinutes % 60} min`;
-  const [cause, changed] =
-    'same' in match
-      ? (['staging-recent-image', 'outside packages'] as const)
-      : (['staging-recent-base', 'compiled binaries and outside packages'] as const);
-  return {
-    cause,
-    reason: `staging mode: only ${changed} changed, full build ${age} ago`,
-    ageMinutes,
-  };
+  if (rule && builtAt !== undefined)
+    await rule.records.writeBuild(repository, name, { digest, builtAt });
 }

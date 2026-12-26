@@ -80,6 +80,8 @@ export interface Deploy {
 
 export interface Result {
   builds: number;
+  /** Builds that ignore Docker's layer cache. */
+  uncached: number;
   appends: number;
   pushes: number;
   rollouts: number;
@@ -113,7 +115,8 @@ export class FakeInstallation {
       'docker',
       `registry="${this.directory}/registry"; local="${this.directory}/local"
 case "$1 $2" in
-  build*) echo >> "$local-builds"; sha256sum "$local-builds" | cut -c1-64 > "$local";;
+  build*) case "$*" in *--no-cache*) echo uncached >> "${this.calls}";; esac
+    echo >> "$local-builds"; sha256sum "$local-builds" | cut -c1-64 > "$local";;
   push*) cat "$local" >> "$registry";;
   "image inspect") for image; do :; done; echo "[\\"\${image%:*}@sha256:$(cat "$local")\\"]";;
   "manifest inspect") grep -q "^\${4#*@sha256:}$" "$registry" 2>/dev/null || { echo "no such manifest" >&2; exit 1; }
@@ -390,6 +393,7 @@ echo "$digest" >> "$registry"; echo "\${7%:*}@sha256:$digest"`
     const appends = this.ran('crane append');
     return {
       builds,
+      uncached: this.ran('uncached'),
       appends,
       pushes: this.ran('docker push') + appends,
       rollouts,

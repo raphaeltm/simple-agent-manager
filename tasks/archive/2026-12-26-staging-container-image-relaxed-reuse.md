@@ -32,6 +32,13 @@ design is the one extended here.
 - [x] Docs: installer README, self-hosting guide, installer guide. The security page does not describe
       image reuse, so nothing there changed
 
+Added after local review:
+
+- [x] Full builds in staging mode ignore Docker's layer cache, so the recorded time is that of the packages
+- [x] A strict append takes the build time only from the record of its own base (test was missing)
+- [x] A strict append still works when that record cannot be read
+- [x] Docs: published images follow their release; when an earlier recorded image can return
+
 ## Acceptance criteria
 
 All in `scripts/deploy/installer-engine-staging-images.test.ts`.

@@ -56,10 +56,8 @@ import {
 export { BUILD_FLAGS, type ContainerTarget, ImageBuildError, type RegistryIo };
 import {
   recordBuild,
-  type StagingMatch,
   stagingMatch,
   type StagingNames,
-  stagingReason,
   type StagingRule,
   stagingRule,
 } from './container-image-staging';
@@ -212,23 +210,34 @@ async function rolloutDoubt(target: ContainerTarget, deps: ResolveDeps): Promise
   }
 }
 
+/** `recent` and `builtAt` belong to staging mode (`StagingMatch`). */
+type Found = { why: Doubt; builtAt?: number; recent?: true } & (
+  { same: string } | { base: string }
+);
+
 /** The digest an earlier deploy recorded for these inputs, else one to append to, else why not. */
 async function recordedImage(
   target: ContainerTarget,
   repository: string,
   names: { tag: string; layers?: string; staging: StagingNames },
   deps: ResolveDeps
-): Promise<{ same: string } | { base: string; builtAt?: number } | StagingMatch | Doubt> {
+): Promise<Found | Doubt> {
   const doubt = await rolloutDoubt(target, deps);
   if (doubt) return doubt;
   try {
     const same = await deps.records.read(repository, names.tag);
-    if (same) return { same };
+    if (same) return { same, why: { cause: 'inputs-unchanged', reason: 'inputs unchanged' } };
     const base = names.layers ? await deps.records.read(repository, names.layers) : null;
     if (base) {
-      const { layers = '' } = names.staging;
-      const build = await deps.staging?.records.readBuild(repository, layers);
-      return { base, builtAt: build?.digest === base ? build.builtAt : undefined };
+      // Without its build time the base is still current; the image only gets no staging record.
+      const build = await deps.staging?.records
+        .readBuild(repository, names.staging.layers ?? '')
+        .catch(() => null);
+      return {
+        base,
+        why: { cause: 'binaries-changed', reason: 'only compiled binaries changed' },
+        builtAt: build?.digest === base ? build.builtAt : undefined,
+      };
     }
     const recent =
       deps.staging && (await stagingMatch(deps.staging, repository, names.staging, deps.now()));
@@ -269,30 +278,24 @@ export async function resolveContainerImage(
       throw new Error(`Unexpected image reference ${value}`);
     return value;
   };
-  // The image is already pushed; an unwritten record only costs the next deploy a build.
+  // Already pushed. An unwritten record costs a build, or leaves staging mode its last record.
   const unwritten = (error: unknown) =>
     console.error(`Could not record ${target.className}: ${message(error)}`);
   const remember = async (names: string[], digest: string) => {
     for (const name of names) await deps.records.write(repository, name, digest).catch(unwritten);
   };
-  const rememberBuild = (names: string[], digest: string, builtAt?: number) =>
-    recordBuild(deps.staging, repository, names, digest, builtAt).catch(unwritten);
+  const rememberBuild = async (names: string[], digest: string, builtAt?: number) => {
+    for (const name of names)
+      await recordBuild(deps.staging, repository, name, digest, builtAt).catch(unwritten);
+  };
 
   const { layers, staging } = keys;
   const found = await recordedImage(target, repository, { tag, layers, staging }, deps);
-  // A `StagingMatch`: nothing but staging mode's exception allows it.
-  const recent = 'digest' in found ? found : null;
-  let why = 'cause' in found ? found : NOT_RECORDED;
+  let why: Doubt = 'cause' in found ? found : NOT_RECORDED;
   if ('same' in found) {
     try {
       if (await deps.registry.has(repository, found.same))
-        return decide(
-          'reused',
-          recent
-            ? stagingReason(recent)
-            : { cause: 'inputs-unchanged', reason: 'inputs unchanged' },
-          reference(found.same)
-        );
+        return decide('reused', found.why, reference(found.same));
     } catch (error) {
       const reason = `registry lookup failed: ${message(error)}`;
       return decide('rebuild-by-wrangler', { cause: 'registry-unreadable', reason }, null);
@@ -301,29 +304,23 @@ export async function resolveContainerImage(
   if ('base' in found) {
     try {
       const files = COMPILED_FILES[target.dockerfile] ?? [];
-      const pushTag = recent ? staging.tag : tag;
+      const pushTag = found.recent ? staging.tag : tag;
       const digest = await deps.registry.appendFiles(repository, found.base, pushTag, files);
       const image = reference(digest);
       // The packages of a recent base are not current, so the image must never match strictly.
-      if (!recent) await remember([tag], digest);
+      if (!found.recent) await remember([tag], digest);
       await rememberBuild([staging.tag], digest, found.builtAt);
-      const reason = 'only compiled binaries changed';
-      const strict: Doubt = { cause: 'binaries-changed', reason };
-      return decide('appended', recent ? stagingReason(recent) : strict, image);
+      return decide('appended', found.why, image);
     } catch (error) {
       const reason = `append failed (${message(error)}); building in full`;
       why = { cause: 'append-failed', reason };
     }
   }
   try {
-    // Before the build, so an image never looks newer than its packages.
+    // Staging mode: timed before an uncached build, so no image looks newer than its packages.
     const builtAt = deps.now();
-    const digest = await deps.registry.buildAndPush(
-      target,
-      repository,
-      tag,
-      why.cause === 'rollout-failed' || why.cause === 'rollout-unreadable'
-    );
+    const fresh = !!deps.staging || ['rollout-failed', 'rollout-unreadable'].includes(why.cause);
+    const digest = await deps.registry.buildAndPush(target, repository, tag, fresh);
     const image = reference(digest);
     await remember(layers ? [tag, layers] : [tag], digest);
     await rememberBuild(Object.values(staging), digest, builtAt);

@@ -33,7 +33,7 @@ export function signedImageRecords(input: {
   work: string;
 }): ImageRecords & BuildRecords {
   const authKey = cacheAuthKey(input.passphrase, MAC_CONTEXT) as Buffer;
-  const mac = (kind: 'location' | 'record' | 'build', fields: string[]) =>
+  const mac = (kind: 'location' | 'record' | 'build', fields: unknown[]) =>
     createHmac('sha256', authKey)
       .update(JSON.stringify([kind, ...fields]))
       .digest();
@@ -51,7 +51,7 @@ export function signedImageRecords(input: {
   const signature = (repository: string, name: string, digest: string, builtAt?: unknown) =>
     builtAt === undefined
       ? mac('record', [repository, name, digest])
-      : mac('build', [repository, name, digest, String(builtAt)]);
+      : mac('build', [repository, name, digest, builtAt]);
   const load = (repository: string, name: string, dated: boolean) =>
     scratch(async (file) => {
       if (!(await input.store.get(location(repository, name), file))) return null;
