@@ -68,6 +68,7 @@ interface Server {
   poolProjects: { id: string; name: string }[];
   effectiveScope: string;
   createError?: string;
+  codeSeconds?: number;
   created: unknown[];
   changed: unknown[];
   removed: string[];
@@ -142,7 +143,7 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
         machine({ id: 'join-new', nodeId: null, name: body.name, status: null, ...offline }),
         ...server.machines,
       ];
-      const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+      const expiresAt = new Date(Date.now() + (server.codeSeconds ?? 3600) * 1000).toISOString();
       return json(route, { id: 'join-new', code: 'x', expiresAt, command: COMMAND }, 201);
     }
     return json(route, {
@@ -207,6 +208,29 @@ for (const viewport of [
       await expect(page.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 12_000 });
       await expect(page.getByRole('article', { name: new RegExp(LONG_NAME) })).toBeVisible();
       await check(page, 'add-online');
+    });
+
+    test('adding one: joined but off, and a command that ran out', async ({ page }) => {
+      const server = await setup(page);
+      await page.goto('/nodes?add=machine');
+      await page.getByLabel('Name').fill('Attic');
+      await page.getByRole('button', { name: 'Get the command' }).click();
+      await expect(page.getByText('Waiting for your machine…')).toBeVisible();
+      server.machines = [machine({ id: 'join-new', name: 'Attic', ...offline })];
+      await expect(page.getByText(/has joined but does not answer now/)).toBeVisible({
+        timeout: 12_000,
+      });
+      await check(page, 'add-silent');
+
+      server.codeSeconds = 1;
+      await page.goto('/nodes?add=machine');
+      await page.getByLabel('Name').fill('Attic');
+      await page.getByRole('button', { name: 'Get the command' }).click();
+      server.machines = [];
+      await expect(page.getByRole('button', { name: 'Get a new command' })).toBeVisible({
+        timeout: 12_000,
+      });
+      await check(page, 'add-expired');
     });
 
     test('adding one: refused, at the limit, turned off', async ({ page }) => {
@@ -347,6 +371,20 @@ for (const viewport of [
       await section.scrollIntoViewIfNeeded();
       await check(page, 'pool');
       expect(server.created).toEqual([]);
+
+      // An admin can allow far more than the usual five.
+      server.machines = Array.from({ length: 32 }, (_, i) =>
+        machine({
+          id: `join-${i}`,
+          nodeId: `node-${i}`,
+          name: i % 3 ? `Rack ${i}` : `${LONG_NAME}-${i}`,
+          ...(i % 4 === 1 ? offline : {}),
+          ...(i % 8 === 2 ? { status: 'error' } : {}),
+        })
+      );
+      await page.reload();
+      await expect(section.getByRole('link', { name: /Rack 31/ })).toBeVisible();
+      await check(page, 'pool-many');
     });
   });
 }
