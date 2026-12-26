@@ -174,3 +174,37 @@ func protectManagedSecretEnv(env []string, keys map[string]bool) ([]string, erro
 	}
 	return env, nil
 }
+
+func (h *SessionHost) resolveAgentEnvVars(ctx context.Context, containerID string) []string {
+	var envVars []string
+	if containerID != "" {
+		if h.config.RuntimeAssetsProvider != nil {
+			// The live overlay owns project/profile/skill values. Reading their
+			// bootstrap snapshot would resurrect deleted keys absent from that overlay.
+			envVars = readContainerEnvFiles(ctx, containerID, []string{samPlatformEnvFile})
+		} else {
+			envVars = ReadContainerEnvFiles(ctx, containerID)
+		}
+	}
+	envVars = mergeSAMEnvFallback(envVars, h.samEnvFallbackSnapshot())
+
+	if h.config.GitHubProject {
+		// SAM keeps no GitHub token in the agent's environment. The placeholder
+		// tells whoever reads GH_TOKEN that exec_with_secrets supplies one. A
+		// GH_TOKEN variable of the project, profile or skill replaces it when the
+		// runtime assets are applied.
+		envVars = append(removeEnvVar(envVars, "GH_TOKEN"), "GH_TOKEN="+managedSecretPlaceholder("GH_TOKEN"))
+	}
+	return envVars
+}
+
+func removeEnvVar(envVars []string, key string) []string {
+	prefix := key + "="
+	filtered := envVars[:0]
+	for _, entry := range envVars {
+		if !strings.HasPrefix(entry, prefix) {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}

@@ -2,12 +2,9 @@
  * Domain tool groups: one `<domain>_read` and one `<domain>_write` tool per domain, each
  * taking a `method` parameter, replace the per-operation tools listed to agents.
  *
- * Why: agent harnesses (Claude Code, Codex) defer MCP tools behind their own tool search,
- * and model tool selection degrades past roughly 30-50 tools. Grouping by domain and
- * read/write keeps per-tool approval and `readOnlyHint`/`destructiveHint` meaningful while
- * cutting the listed catalogue. Each method maps to an existing tool, whose handler,
- * validation and authorization run unchanged (`tool-group-dispatch.ts`). The member tools
- * stay callable by name for sessions that cached an older `tools/list`.
+ * Grouping improves discovery while preserving per-tool approval and read/write hints,
+ * cutting the listed catalogue. `tool-group-dispatch.ts` preserves member handlers,
+ * validation and authorization; cached per-operation tool names remain callable.
  *
  * Kept out of groups on purpose: library tools (the web UI and vm-agent recognise the
  * write tools by name, and `download_library_file` writes into the workspace, so it
@@ -17,7 +14,7 @@
  * update schemas disagree on nullability), hard deletes, and Operations-only tools.
  */
 
-import { PROJECT_ENV_GUIDANCE } from '@simple-agent-manager/operations';
+import { PROFILE_SKILL_TOOL_GROUPS, PROJECT_ENV_TOOL_GROUPS } from './tool-groups-configuration';
 
 export interface McpToolGroupMethod {
   /** Existing tool this method runs. */
@@ -362,59 +359,7 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       },
     },
   },
-  {
-    name: 'profiles_read',
-    kind: 'read',
-    summary: 'Read agent profiles and their environment variables.',
-    methods: {
-      list: { tool: 'list_agent_profiles', summary: 'profiles available in this project' },
-      get: { tool: 'get_agent_profile', summary: 'one profile with every field' },
-      env_vars: {
-        tool: 'list_profile_env_vars',
-        summary: "a profile's environment variables (secrets masked)",
-      },
-    },
-  },
-  {
-    name: 'profiles_write',
-    kind: 'write',
-    destructive: true,
-    summary: 'Create and change agent profiles and their environment variables.',
-    methods: {
-      create: { tool: 'create_agent_profile', summary: 'new profile' },
-      update: { tool: 'update_agent_profile', summary: 'change only the fields you pass' },
-      set_env_var: {
-        tool: 'add_profile_env_var',
-        summary: 'set a profile environment variable (overrides project variables)',
-      },
-      remove_env_var: {
-        tool: 'remove_profile_env_var',
-        summary: 'remove a profile environment variable',
-      },
-    },
-  },
-  {
-    name: 'skills_read',
-    kind: 'read',
-    summary: 'Read project skills (reusable work configurations layered on a profile).',
-    methods: {
-      list: { tool: 'list_skills', summary: 'skills available in this project' },
-      get: { tool: 'get_skill', summary: 'one skill with every field' },
-    },
-  },
-  {
-    name: 'skills_write',
-    kind: 'write',
-    destructive: true,
-    summary: 'Create and change project skills.',
-    methods: {
-      create: {
-        tool: 'create_skill',
-        summary: 'new skill; only the fields it sets override the profile',
-      },
-      update: { tool: 'update_skill', summary: 'change only the fields you pass' },
-    },
-  },
+  ...PROFILE_SKILL_TOOL_GROUPS,
   {
     name: 'schedules_read',
     kind: 'read',
@@ -550,25 +495,5 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       cancel: { tool: 'approved_commands_cancel', summary: 'request cancellation of a runId' },
     },
   },
-  {
-    name: 'project_env_read',
-    kind: 'read',
-    summary: 'Read project environment variables. ' + PROJECT_ENV_GUIDANCE,
-    methods: {
-      list: {
-        tool: 'list_project_env_vars',
-        summary: 'names, secret flags and only non-secret values',
-      },
-    },
-  },
-  {
-    name: 'project_env_write',
-    kind: 'write',
-    destructive: true,
-    summary: 'Set and remove non-secret project environment variables. ' + PROJECT_ENV_GUIDANCE,
-    methods: {
-      set: { tool: 'set_project_env_var', summary: 'set a non-secret value for the whole project' },
-      remove: { tool: 'remove_project_env_var', summary: 'remove a non-secret project value' },
-    },
-  },
+  ...PROJECT_ENV_TOOL_GROUPS,
 ];
