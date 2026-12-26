@@ -10,6 +10,7 @@ import { FEATURE_SETTINGS } from './admin-settings-features-definitions';
 import { GCP_CATALOG_SETTINGS } from './admin-settings-gcp-catalog-definitions';
 import { INFOMANIAK_SETTINGS } from './admin-settings-infomaniak-definitions';
 import { INSTRUCTION_BUDGET_SETTINGS } from './admin-settings-instructions-definitions';
+import { KEPT_SAVE_SETTINGS } from './admin-settings-kept-save-definitions';
 import { LIBRARY_SETTINGS } from './admin-settings-library-definitions';
 import { LIFECYCLE_LATENCY_SETTINGS } from './admin-settings-lifecycle-latency-definitions';
 import { MESSAGE_MERGE_SETTINGS } from './admin-settings-message-merge-definitions';
@@ -60,6 +61,7 @@ const definitions = [
   ...INFOMANIAK_SETTINGS,
   ...OPERATOR_SETTINGS,
   ...ORCHESTRATOR_SETTINGS,
+  ...KEPT_SAVE_SETTINGS,
   ...LIFECYCLE_LATENCY_SETTINGS,
   ...OPERATIONS_TELEMETRY_SETTINGS,
   ...OUTBOUND_SETTINGS,

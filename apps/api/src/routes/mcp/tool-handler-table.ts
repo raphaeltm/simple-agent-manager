@@ -70,6 +70,7 @@ import {
   handleResolveIncident,
 } from './incident-tools';
 import { handleRequestHumanInput } from './instruction-tools';
+import { handleRecoverSavedFiles } from './kept-save-tools';
 import {
   handleAddKnowledge,
   handleConfirmKnowledge,
@@ -337,6 +338,7 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   ['get_peer_agent_output', handleGetPeerAgentOutput],
   ['list_library_files', handleListLibraryFiles],
   ['download_library_file', handleDownloadLibraryFile],
+  ['recover_saved_files', handleRecoverSavedFiles],
   ['upload_to_library', handleUploadToLibrary],
   ['replace_library_file', handleReplaceLibraryFile],
   ['display_from_library', handleDisplayFromLibrary],

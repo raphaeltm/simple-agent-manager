@@ -103,7 +103,7 @@ VM continuation can restore it with a fresh agent. Otherwise, including Instant 
 continuation starts fresh from the transcript. Active work remains protected, and failed runtime
 cleanup keeps retrying until confirmed. See [SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot).
 
-If a sleeping session cannot wake, SAM says so rather than leaving your message queued out of sight: the chat gets a system message starting **Wake failed:** with the reason, and the session list marks the chat **Wake failed** in red. [Session Troubleshooting](/docs/guides/session-troubleshooting/#wake-failed) explains each reason and what to do about it. If SAM can start compute but only from a degraded snapshot, the chat also records a system notice that the agent is starting fresh and must read the persisted transcript before continuing. A chat that slept through the fallback always wakes this way, because its saved agent session is older than its conversation.
+If a sleeping session cannot wake, SAM says so rather than leaving your message queued out of sight: the chat gets a system message starting **Wake failed:** with the reason, and the session list marks the chat **Wake failed** in red. [Session Troubleshooting](/docs/guides/session-troubleshooting/#wake-failed) explains each reason and what to do about it. If SAM can start compute but cannot restore the saved files, the agent starts fresh from the persisted transcript, and the chat says what could not be restored. If files are missing, SAM keeps that save for 7 days, and the agent can [get the files back](/docs/guides/session-troubleshooting/#get-the-files-back). A chat that slept through the fallback always starts a fresh agent from the transcript, because its saved agent session is older than its conversation.
 
 During an Instant wake you may see:
 
@@ -185,21 +185,22 @@ retries and can retain billed compute until the operator resolves the failure.
 
 ## Limits worth knowing
 
-| Behavior                                           | Default                   | Setting                                                                                |
-| -------------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------- |
-| Idle before sleeping                               | 1 hour                    | `CF_CONTAINER_SLEEP_AFTER`                                                             |
-| VM idle before sleeping                            | 15 minutes                | `SESSION_SLEEP_AFTER_MS`                                                               |
-| Completed task sleep intent                        | Immediate                 | task-completion lifecycle                                                              |
-| How long active work can hold sleep off            | 2 hours                   | `CF_CONTAINER_ACTIVE_WORK_MAX_MS`                                                      |
-| Interactive wake + restore budget                  | 2 minutes                 | `CF_CONTAINER_WAKE_TIMEOUT_MS`                                                         |
-| Snapshot restore attempts before the session fails | 2 (minimum)               | `CF_CONTAINER_RECOVERY_MAX_ATTEMPTS`                                                   |
-| Replacement-VM wake attempts in a row              | 3, then a 15-minute pause | `SESSION_SNAPSHOT_RECOVERY_MAX_ATTEMPTS`, `SESSION_SNAPSHOT_RECOVERY_ATTEMPT_DECAY_MS` |
-| Start budget (includes repo clone)                 | 2 minutes                 | `CF_CONTAINER_CREATE_WORKSPACE_TIMEOUT_MS`                                             |
-| Repository clone filter                            | `blob:none`               | `CF_CONTAINER_CLONE_FILTER`                                                            |
-| Snapshot retention                                 | 7 days                    | `SESSION_SNAPSHOT_TTL_DAYS`                                                            |
-| Snapshot size cap (combined)                       | 256 MiB                   | `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`                                                  |
-| Largest single file captured                       | 256 MiB                   | `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`                                               |
-| Final snapshot no-progress watchdog                | 2 minutes                 | `SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS`                                            |
+| Behavior                                | Default                   | Setting                                                                                |
+| --------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| Idle before sleeping                    | 1 hour                    | `CF_CONTAINER_SLEEP_AFTER`                                                             |
+| VM idle before sleeping                 | 15 minutes                | `SESSION_SLEEP_AFTER_MS`                                                               |
+| Completed task sleep intent             | Immediate                 | task-completion lifecycle                                                              |
+| How long active work can hold sleep off | 2 hours                   | `CF_CONTAINER_ACTIVE_WORK_MAX_MS`                                                      |
+| Interactive wake + restore budget       | 2 minutes                 | `CF_CONTAINER_WAKE_TIMEOUT_MS`                                                         |
+| Attempts to restore a snapshot          | 2 (minimum)               | `CF_CONTAINER_RECOVERY_MAX_ATTEMPTS`                                                   |
+| Replacement-VM wake attempts in a row   | 3, then a 15-minute pause | `SESSION_SNAPSHOT_RECOVERY_MAX_ATTEMPTS`, `SESSION_SNAPSHOT_RECOVERY_ATTEMPT_DECAY_MS` |
+| Start budget (includes repo clone)      | 2 minutes                 | `CF_CONTAINER_CREATE_WORKSPACE_TIMEOUT_MS`                                             |
+| Repository clone filter                 | `blob:none`               | `CF_CONTAINER_CLONE_FILTER`                                                            |
+| Snapshot retention                      | 7 days                    | `SESSION_SNAPSHOT_TTL_DAYS`                                                            |
+| Save kept after a failed restore        | 7 days                    | Admin setting `chat.keptSaveDays`                                                      |
+| Snapshot size cap (combined)            | 256 MiB                   | `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`                                                  |
+| Largest single file captured            | 256 MiB                   | `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`                                               |
+| Final snapshot no-progress watchdog     | 2 minutes                 | `SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS`                                            |
 
 Instant sessions clone with `--filter=blob:none` by default so start time tracks the size of your working tree rather than the size of your repository's entire history. Self-hosters can set `CF_CONTAINER_CLONE_FILTER=off` to force full clones.
 

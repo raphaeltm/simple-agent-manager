@@ -291,14 +291,14 @@ func (s *Server) downloadAndExtractContainerHome(ctx context.Context, target *co
 			}
 			continue
 		}
-		subsetPath, subsetNames, subsetErr := writeSnapshotArchiveSubset(path, logicalName)
+		subsetPath, subsetNames, subsetErr := writeSnapshotArchiveSubset(path, logicalName, nil)
 		if subsetErr != nil {
 			return subsetErr
 		}
 		if subsetPath == "" {
 			continue
 		}
-		extractErr := s.extractContainerSnapshotSubset(ctx, target, destination, subsetPath, subsetNames)
+		extractErr := s.extractContainerSnapshotSubset(ctx, target, destination, path, logicalName, subsetPath, subsetNames)
 		_ = os.Remove(subsetPath) // NOSONAR gosecurity:S6096 -- subsetPath is generated exclusively by os.CreateTemp, never from an archive entry
 		if extractErr != nil {
 			return extractErr
@@ -336,7 +336,9 @@ func (s *Server) resolveContainerSnapshotRestoreDestinations(ctx context.Context
 	return destinations, nil
 }
 
-func writeSnapshotArchiveSubset(sourcePath, logicalName string) (string, []string, error) {
+// writeSnapshotArchiveSubset copies one state root out of the archive. Directory entries named in
+// skipDirectories are left out; the files inside them are kept.
+func writeSnapshotArchiveSubset(sourcePath, logicalName string, skipDirectories map[string]bool) (string, []string, error) {
 	source, err := os.Open(sourcePath)
 	if err != nil {
 		return "", nil, err
@@ -376,6 +378,9 @@ func writeSnapshotArchiveSubset(sourcePath, logicalName string) (string, []strin
 		if relativeName == "." {
 			continue
 		}
+		if header.Typeflag == tar.TypeDir && skipDirectories[relativeName] {
+			continue
+		}
 		copyHeader := *header
 		copyHeader.Name = relativeName
 		copyHeader.Linkname = ""
@@ -404,7 +409,7 @@ func writeSnapshotArchiveSubset(sourcePath, logicalName string) (string, []strin
 	return tmpPath, names, nil
 }
 
-func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *containerSnapshotTarget, destination, subsetPath string, names []string) error {
+func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *containerSnapshotTarget, destination, archivePath, logicalName, subsetPath string, names []string) error {
 	if err := s.ensureSafeContainerSnapshotDestination(ctx, target, destination); err != nil {
 		return err
 	}
@@ -414,6 +419,17 @@ func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *con
 	}
 	if snapshotTargetTraversesSymlink(names, symlinks) {
 		return fmt.Errorf("snapshot target traverses an existing symlink")
+	}
+	if foreign := s.foreignSnapshotDirectories(ctx, target, destination, names); len(foreign) > 0 {
+		filteredPath, _, filterErr := writeSnapshotArchiveSubset(archivePath, logicalName, foreign)
+		if filterErr != nil {
+			return filterErr
+		}
+		if filteredPath == "" {
+			return nil // The archive held only directories that already exist.
+		}
+		defer os.Remove(filteredPath) // NOSONAR gosecurity:S6096 -- filteredPath is generated exclusively by os.CreateTemp
+		subsetPath = filteredPath
 	}
 	file, err := os.Open(subsetPath) // NOSONAR gosecurity:S6096 -- subsetPath is generated exclusively by os.CreateTemp after full archive validation
 	if err != nil {

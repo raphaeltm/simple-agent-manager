@@ -5,8 +5,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -116,4 +118,34 @@ func ensureSafeLocalSnapshotDestination(destination string) error {
 		return err
 	}
 	return rejectSymlinkPath(string(filepath.Separator), destination)
+}
+
+// foreignSnapshotDirectories lists the archive's directories that already exist at the destination
+// and belong to another user, such as a ~/.claude that a mount created. The container user can write
+// inside them but cannot set their times or mode, and tar then exits 2 although every file was
+// extracted. If the owners cannot be read, nothing is listed and the extraction decides, as before.
+func (s *Server) foreignSnapshotDirectories(ctx context.Context, target *containerSnapshotTarget, destination string, names []string) map[string]bool {
+	uid, err := s.runSnapshotWorkspaceCommand(ctx, target, nil, "id", "-u")
+	var output []byte
+	if err == nil {
+		output, err = s.runSnapshotWorkspaceCommandBounded(ctx, target, defaultSnapshotInventoryMaxBytes, nil,
+			"find", destination, "-mindepth", "1", "-xdev", "-type", "d", "!", "-uid", strings.TrimSpace(string(uid)), "-printf", "%P\\0")
+	}
+	if err != nil {
+		slog.Warn("Could not read directory owners before restoring the snapshot home", "error", err)
+		return nil
+	}
+	foreign := make(map[string]bool)
+	for _, name := range strings.Split(string(output), "\x00") {
+		if name != "" {
+			foreign[name] = true
+		}
+	}
+	existing := make(map[string]bool)
+	for _, name := range names {
+		if foreign[name] {
+			existing[name] = true
+		}
+	}
+	return existing
 }
