@@ -117,8 +117,8 @@ function PoolChangeNotice({ pool }: { pool: MachinePool }) {
   return (
     <Notice tone="info">
       {pool.scope === 'user' ? 'Your chats' : 'Your chats in this project'} now run on {NOW_ON[now]}
-      . From then on, new ones run only on your own machine, and stop with a message while it is off
-      or full.
+      . Once this machine joins, new ones run only on your own machines, and stop with a message
+      when none is on or has room.
     </Notice>
   );
 }
