@@ -210,7 +210,7 @@ for (const viewport of [
       await check(page, 'add-online');
     });
 
-    test('adding one: joined but off, and a command that ran out', async ({ page }) => {
+    test('adding one: joined but off', async ({ page }) => {
       const server = await setup(page);
       await page.goto('/nodes?add=machine');
       await page.getByLabel('Name').fill('Attic');
@@ -221,11 +221,16 @@ for (const viewport of [
         timeout: 12_000,
       });
       await check(page, 'add-silent');
+    });
 
+    test('adding one: a command that ran out', async ({ page }) => {
+      const server = await setup(page);
       server.codeSeconds = 1;
       await page.goto('/nodes?add=machine');
       await page.getByLabel('Name').fill('Attic');
       await page.getByRole('button', { name: 'Get the command' }).click();
+      await expect(page.getByText('Waiting for your machine…')).toBeVisible();
+      // The server stops listing a machine whose command ran out unused.
       server.machines = [];
       await expect(page.getByRole('button', { name: 'Get a new command' })).toBeVisible({
         timeout: 12_000,
