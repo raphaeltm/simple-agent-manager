@@ -819,6 +819,8 @@ describe('MCP Routes', () => {
           'policies_write',
           'profiles_read',
           'profiles_write',
+          'project_env_read',
+          'project_env_write',
           'schedules_read',
           'schedules_write',
           'sessions_read',

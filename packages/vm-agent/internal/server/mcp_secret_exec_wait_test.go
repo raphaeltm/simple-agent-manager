@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -284,18 +283,25 @@ func TestSecretExecRefusesAnotherContainer(t *testing.T) {
 func TestSecretExecEnvironmentModeReadsTheContainer(t *testing.T) {
 	h := newSecretExecHarness(t)
 	placeholder := "__SAM_SECRET_REQUIRES_EXEC_WITH_SECRETS__STORED__"
-	bin := t.TempDir()
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	originalReader := readSecretExecContainerEnvFiles
+	t.Cleanup(func() { readSecretExecContainerEnvFiles = originalReader })
 	for n, tc := range []struct{ held, want string }{
-		{"export OTHER='x'", "placeholder"},
+		{"OTHER=x", "placeholder"},
 		// Nothing readable proves nothing.
 		{"", "legacy"},
-		{"export STORED='" + placeholder + "'", "placeholder"},
-		{"export STORED='synthetic-old-value'", "legacy"},
+		{"STORED=" + placeholder, "placeholder"},
+		{"STORED=synthetic-old-value", "legacy"},
 	} {
-		script := "#!/bin/sh\n[ \"$4\" = /etc/sam/project-env ] && cat <<'EOF'\n" + tc.held + "\nEOF\nexit 0\n"
-		if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
+		reads := 0
+		readSecretExecContainerEnvFiles = func(_ context.Context, containerID string) []string {
+			reads++
+			if containerID != "container" {
+				t.Fatalf("read unexpected container %q", containerID)
+			}
+			if tc.held == "" {
+				return nil
+			}
+			return []string{tc.held}
 		}
 		h.s.secretExecContextResolver = func(context.Context, string, string) (string, string, string, error) {
 			return "container", "", h.dir, nil
@@ -305,6 +311,9 @@ func TestSecretExecEnvironmentModeReadsTheContainer(t *testing.T) {
 			SecretNames: []string{"MINTED"},
 			ManagedEnv:  []secretExecEnv{{Key: "MINTED", Value: "synthetic-minted", IsSecret: true}, {Key: "STORED", Value: placeholder, IsSecret: true}},
 		})
+		if reads != 1 {
+			t.Fatalf("container environment read %d times, want 1", reads)
+		}
 		if got := h.snapshot(rec).Execution.EnvironmentMode; got != tc.want {
 			t.Errorf("container holds %q: mode %q, want %q", tc.held, got, tc.want)
 		}
