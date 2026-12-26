@@ -26,7 +26,7 @@ import {
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const projectData = vi.hoisted(() => ({
   getResourceLinkSnapshot: vi.fn(),
@@ -152,15 +152,18 @@ beforeEach(() => {
     ...jwt,
   } as unknown as Env;
 });
-afterEach(() => sqlite.exec('DROP TABLE IF EXISTS sqlite_stat1'));
 
 /** Plans of the one lookup under test, without and then with planner statistics. */
 function expectLookupPlan(isLookup: RegExp, index: string) {
   const lookup = statements.find(({ sql }) => isLookup.test(sql.replace(/\s+/g, ' ')));
   if (!lookup) throw new Error(`The lookup never ran: ${isLookup}`);
   for (const statistics of [false, true]) {
-    if (statistics) sqlite.exec('ANALYZE');
-    const taskSteps = queryPlan(sqlite, lookup).filter((step) => /\btasks\b/.test(step));
+    // On a copy: a connection keeps the statistics in memory even after `sqlite_stat1` is dropped,
+    // which would silently turn every later "without statistics" pass into one with them.
+    const planned = statistics ? new Database(sqlite.serialize()) : sqlite;
+    if (statistics) planned.exec('ANALYZE');
+    const taskSteps = queryPlan(planned, lookup).filter((step) => /\btasks\b/.test(step));
+    if (statistics) planned.close();
     expect(taskSteps).toContainEqual(expect.stringContaining(index));
     // No step may enter `tasks` through the project: that reads the whole project.
     expect(taskSteps.filter((step) => step.includes('project_id=?'))).toEqual([]);
