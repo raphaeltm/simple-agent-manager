@@ -180,7 +180,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	if status, body := ask("POST", "/workspaces/LIVE1/files/upload", viewer, parts.FormDataContentType(), &form); status != http.StatusOK {
 		t.Errorf("upload: %d %s", status, body)
 	}
-	if err := errors.Join(os.Mkdir(filepath.Join(work, "ünï dir"), 0o755), os.Symlink("/etc/hosts", filepath.Join(work, "out")),
+	if err := errors.Join(os.Mkdir(filepath.Join(work, "ünï dir"), 0o755), os.Symlink("/etc/hosts", filepath.Join(work, "elsewhere")),
 		os.WriteFile(filepath.Join(work, "ünï dir", "deep.txt"), []byte("deep"), 0o644), os.WriteFile(filepath.Join(work, "top.txt"), []byte("top"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
@@ -196,10 +196,10 @@ func TestServiceOnARealMac(t *testing.T) {
 		{"find", "", 200, `ünï dir/deep.txt`},
 		{"raw", "ünï dir/deep.txt", 200, "deep"},
 		{"raw&confine=workdir", "top.txt", 200, "top"},
-		{"raw&confine=workdir", "out", 404, ""},
+		{"raw&confine=workdir", "elsewhere", 404, ""},
 		{"raw", "missing", 404, ""},
 		{"download", "top.txt", 200, "top"},
-		{"download&confine=workdir", "out", 404, ""},
+		{"download&confine=workdir", "elsewhere", 404, ""},
 	} {
 		endpoint, extra, _ := strings.Cut(check.path, "&")
 		status, body := ask("GET", "/workspaces/LIVE1/files/"+endpoint+"?"+extra+"&path="+url.QueryEscape(check.file), viewer, "", nil)
