@@ -9,6 +9,19 @@ const POOL_LABELS = {
   installation: "the installation's compute pool",
 } as const;
 
+/** What the person runs out of, by the word the scheduler's reason uses for it. */
+const RESOURCES = [
+  [/\bCPU\b/i, 'CPU'],
+  [/\bmemory\b/i, 'memory'],
+  [/\bdisk\b/i, 'disk space'],
+] as const;
+
+/** The resources that are short, or null when something else stands in the way too. */
+function shortResources(reasons: string[]): string | null {
+  const short = reasons.map((reason) => RESOURCES.find(([word]) => word.test(reason))?.[1]);
+  return short.length > 0 && short.every(Boolean) ? [...new Set(short)].join(' and ') : null;
+}
+
 /**
  * Why a pool of registered machines could not take this run. Permanent on purpose: the pool has
  * no cloud VM to fall back to, so the run fails at once with something the person can act on.
@@ -22,9 +35,12 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   );
   const reasons = [...new Set(hosts.flatMap((host) => host.reasons ?? []))];
   const offline = unreachable || (reasons.length === 1 && reasons[0] === STALE_TELEMETRY_REASON);
+  const short = shortResources(reasons);
   let message = `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
   if (offline) {
     message = `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`;
+  } else if (short) {
+    message = `No machine in ${pool} has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`;
   } else if (reasons.length > 0) {
     message = `No machine in ${pool} can take this run now: ${reasons.join('; ')}.`;
   }

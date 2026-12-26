@@ -1,3 +1,7 @@
+import {
+  evaluateWorkspaceReservationCapacity,
+  resolveWorkspaceAdmissionPolicy,
+} from '@simple-agent-manager/scheduler-core';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -74,5 +78,67 @@ describe('a machine that was just switched off', () => {
     const found = await findUsableRunningNode(state, context());
     expect(found).toMatchObject({ node: { nodeId: 'c' }, silentMachine: true });
     expect([health('a'), health('b'), health('c')]).toEqual(['unhealthy', 'unhealthy', 'healthy']);
+  });
+});
+
+describe('a machine that is full', () => {
+  // The reasons come from the scheduler itself, so a change of its wording shows up here.
+  const refusal = (used: { cpuMillis?: number; memoryMb?: number; diskMb?: number }) => {
+    const { reasons } = evaluateWorkspaceReservationCapacity(
+      {
+        id: 'machine',
+        nodeClass: 'user-owned',
+        observedHardwareSource: 'observed',
+        observedProviderInstanceVcpuCount: 4,
+        observedProviderInstanceMemoryMb: 16_000,
+        observedProviderInstanceDiskGb: 100,
+        lastHeartbeatAt: new Date().toISOString(),
+        lastMetrics: JSON.stringify({ cpuLoadAvg1: 0, memoryPercent: 5, diskPercent: 10 }),
+      },
+      {
+        activeCount: 2,
+        invalidCount: 0,
+        exclusiveCount: 0,
+        cpuMillis: 0,
+        memoryMb: 0,
+        diskMb: 0,
+        ...used,
+      },
+      {
+        cpuMillis: 2000,
+        memoryMb: 4096,
+        diskMb: 15_360,
+        exclusiveNode: false,
+        source: 'platform',
+        sourceId: 'platform',
+        version: 3,
+      },
+      resolveWorkspaceAdmissionPolicy({} as never)
+    );
+    const hosts = [{ location: 'own-machine', reasons }];
+    return noAvailableMachineError(
+      {
+        config: { capacityPoolSelection: { scope: 'project' } },
+        stepResults: { placementDiagnostics: { hosts } },
+      } as never,
+      false
+    ).message;
+  };
+
+  it.each([
+    [{ cpuMillis: 4000 }, 'CPU'],
+    [{ memoryMb: 15_000 }, 'memory'],
+    [{ diskMb: 100_000 }, 'disk space'],
+    [{ cpuMillis: 4000, memoryMb: 15_000 }, 'CPU and memory'],
+  ])('says what is short and what to do (%o)', (used, short) => {
+    expect(refusal(used)).toBe(
+      `No machine in this project's compute pool has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`
+    );
+  });
+
+  it('names any other reason as it is', () => {
+    const hosts = [{ location: 'own-machine', reasons: ['CPU share budget', 'something else'] }];
+    const state = { config: {}, stepResults: { placementDiagnostics: { hosts } } } as never;
+    expect(noAvailableMachineError(state, false).message).toContain('something else');
   });
 });
