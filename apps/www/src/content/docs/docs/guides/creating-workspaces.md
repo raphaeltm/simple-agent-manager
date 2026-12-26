@@ -27,11 +27,14 @@ A workspace runs either as an **Instant** container on Cloudflare's network or a
 A task you submit in SAM or with the CLI uses a VM unless its profile's runtime is Instant, so a
 project that mainly runs tasks on VM profiles needs cloud compute. Work started through the
 [Connector](/docs/guides/sam-connector/) with an **Auto** profile, or none, runs on Instant when
-neither you nor the project has a cloud credential connected.
+neither you nor the project has a cloud credential connected and none of
+[your own machines](/docs/guides/compute-pools/#your-own-machines) is in the pool.
 
 A VM belongs to you alone: SAM never places another person's workspace on it, though several of your
 own workspaces can share one. That machine, not the devcontainer, is the security boundary, which
 is why your repository's devcontainer settings, including Docker-in-Docker, are applied as written.
+A machine you added yourself is different: each workspace on it gets containers of its own, from
+SAM's default image.
 See the [workspace isolation model](/docs/architecture/security/#workspace-isolation-model).
 
 Everything below — providers, VM sizes, stop/restart/delete — describes the **VM** path. If your sessions are starting in seconds and the agent can't run your build tooling, you're on Instant; see [Instant Sessions](/docs/guides/instant-sessions/) for its behavior, limits, and how to pin a runtime explicitly.
@@ -160,7 +163,9 @@ Restarting starts from a clean checkout. Any uncommitted changes from the previo
 
 A machine's menu (**⋮**) on the Nodes page has **Stop** and **Delete**, and its page has **Stop Node** and **Delete Node** (**Delete Node Only** on a machine that
 hosts [app deployments](/docs/guides/app-deployments/)). Deleting a machine deletes its server at
-your cloud provider. SAM can take a while to finish, and it waits on purpose while something on the
+your cloud provider. A machine you added yourself is only removed from SAM. Its chats stop within about a minute, or as
+soon as it is back online, and their files stay on it. To take SAM and those files off it, run
+`sudo /opt/sam/bin/vm-agent machine uninstall` there. SAM can take a while to finish, and it waits on purpose while something on the
 machine still needs keeping; a red line on the machine says why. If a machine stays for a long time,
 see [A node won't go away](/docs/guides/session-troubleshooting/#a-node-wont-go-away).
 

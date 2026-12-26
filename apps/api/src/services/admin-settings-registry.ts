@@ -13,6 +13,7 @@ import { INSTRUCTION_BUDGET_SETTINGS } from './admin-settings-instructions-defin
 import { KEPT_SAVE_SETTINGS } from './admin-settings-kept-save-definitions';
 import { LIBRARY_SETTINGS } from './admin-settings-library-definitions';
 import { LIFECYCLE_LATENCY_SETTINGS } from './admin-settings-lifecycle-latency-definitions';
+import { MACHINE_SETTINGS } from './admin-settings-machine-definitions';
 import { MESSAGE_MERGE_SETTINGS } from './admin-settings-message-merge-definitions';
 import { NODE_TUNNEL_SETTINGS } from './admin-settings-node-tunnel-definitions';
 import { OPERATIONS_TELEMETRY_SETTINGS } from './admin-settings-operations-telemetry-definitions';
@@ -55,6 +56,7 @@ const definitions = [
   ...CORE_SETTINGS,
   ...CREDENTIAL_SETUP_SETTINGS,
   ...NODE_TUNNEL_SETTINGS,
+  ...MACHINE_SETTINGS,
   ...SESSION_SNAPSHOT_SETTINGS,
   ...APP_ROUTE_DNS_SETTINGS,
   ...DEPLOYMENT_NODE_EXISTENCE_SETTINGS,
