@@ -35,7 +35,7 @@ out (installed packages, build output, large files). The machine has the disk; t
 ## Design
 
 1. **Keep.** On an automatic deletion the supervisor removes the containers, network and inner Docker volume, deletes `state/`,
-   and keeps `home/`, `work/` and attachments. The slot record becomes `state/kept/<workspaceId>.json` {project, keptAt}.
+   and keeps `home/`, `work/` and attachments. The slot record stays, with `keptAt` and without credentials.
    SAM hears "deleted" as today: nothing runs any more. An explicit deletion also deletes a kept folder.
 2. **Continue.** The create call of a wake names the workspace it continues. If this machine keeps that one's folder (same
    project), it is renamed to the new slot's folder, and the slot's agent is told its files are there. It then skips
@@ -43,22 +43,27 @@ out (installed packages, build output, large files). The machine has the disk; t
 3. **Same machine first.** A wake prefers the machine of its last workspace if it answers and has room, else any other.
 4. **Same path.** Slots see their folder at one fixed path, so transcripts and worktrees keep working after a wake.
 5. **Clean-up.** With the token request the machine reports what it keeps; SAM answers which are no longer wanted (chat archived,
-   deleted or woken elsewhere) and the two limits (admin settings: days, disk percent). The machine deletes unwanted and too old
+   deleted or slept elsewhere since) and the two limits (days, disk percent). The machine deletes unwanted and too old
    ones, and at the disk limit first caches of kept chats, then the oldest kept ones. Everything it logs, it reports.
 
 ## Implementation checklist
-- [ ] Machine: keep, continue, explicit deletion of a kept folder, crash in each step (`internal/machine`)
-- [ ] Machine: fixed path inside slots; attachments folder where snapshots look (`snapshotAttachmentsDir`)
-- [ ] Machine: clean-up by age, by SAM's answer, by disk; caches first; never a running slot
-- [ ] Agent: restore uses kept files (`session_snapshot_restore.go`), falls back to the backup if they fail
-- [ ] API: `continuesWorkspaceId` in the create call; wake prefers its machine; answer to the kept list; two admin settings
-- [ ] API: a switched-off machine's idle chats; sweeps that skip `user-owned` nodes leave no workspace behind
-- [ ] Disk full: sentence for the person (`machine-pool-error.ts`)
-- [ ] Leftovers: old images, Node and Docker client versions after updates; fresh tokens on wake; disk sync on stop and sleep
-- [ ] Update safety (Raphaël asked, 2026-12-26): keep the previous binary; a new version that cannot reach SAM within a few minutes
-  is put back, and not tried again until SAM wants another one (`run.go:update` replaces the binary today with no way back)
-- [ ] Screen: kept chats and their size on the machine page (small), help page text
-- [ ] Tests: vertical slice sleep -> keep -> wake; race of keep with wake; staging with a real machine
+- [x] Machine: keep, continue, explicit deletion of a kept folder, crash in each step (`internal/machine/keeping.go`)
+- [x] Machine: fixed path inside slots; attachments folder where snapshots look (`container.go:slotInside`)
+- [x] Machine: clean-up by age, by SAM's answer, by disk; caches first; never a chat in use (`keeping.go:tidy`)
+- [x] Machine: a chat's files keep their old name on record until it sleeps again, so a wake that fails late, or is
+  stopped and tried again, still gives them back (`keeping.go:giveBack`, `takeBack`)
+- [x] Agent: restore uses kept files (`session_snapshot_restore.go`), and the backup when there are none
+- [x] API: `continuesWorkspaceId` in the create call; wake prefers its machine; answer to the kept list; one admin setting
+  (`machines.keepFilesDays`; the disk limit is the one that already stops new chats)
+- [x] API: a switched-off machine's chats: deletions are repeated until the machine is back or removed; the machine also
+  names its workspaces and hears which ended; the workspace sweeps include `user-owned` nodes
+- [x] Disk full: sentence for the person (`machine-pool-error.ts`)
+- [x] Disk sync when a chat goes to sleep (`keepFiles`). Old images, Node and Docker client versions after updates:
+  deferred to `tasks/backlog/2026-12-26-own-machine-old-versions.md`
+- [x] Update safety: `internal/machine/trial.go`
+- [x] Screen: sleeping chats and their size on the machine page, help page text
+- [x] Tests: vertical slice sleep -> keep -> wake, also on a real Docker (`container_live_test.go`: awake in 0.9 s)
+- [ ] Staging with a real machine: sleep, wake with the files a backup leaves out, archive, machine off
 
 ## Acceptance criteria
 1. A chat that slept and wakes on its machine has every file, also those a backup leaves out, and answers with its memory.
