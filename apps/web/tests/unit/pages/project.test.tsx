@@ -124,7 +124,6 @@ describe('Project page', () => {
       createdAt: '2026-02-18T00:00:00.000Z',
       updatedAt: '2026-02-18T00:00:00.000Z',
       summary: {
-        linkedWorkspaces: 1,
         taskCountsByStatus: { draft: 1 },
       },
     });
