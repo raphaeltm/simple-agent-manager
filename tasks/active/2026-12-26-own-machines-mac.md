@@ -38,7 +38,7 @@ the service for people's own machines ran only on Linux.
 - [x] API: a Mac joins, connector for Macs, install script; Intel Macs are refused
 - [x] Every path that publishes the agent publishes `darwin-arm64` too, and it builds reproducibly
 - [x] Screen texts, help pages, security page
-- [ ] Live test on a real Mac (`accounts_live_test.go`), with an iPhone app built in a chat's account
+- [x] Live test on a real Mac (`accounts_live_test.go`), with an iPhone app built in a chat's account
 - [ ] Staging: join a real Mac with the command, a real chat builds and tests an iPhone app, sleep and
       wake, archive, remove, uninstall
 - [ ] Reviews, video, merge
@@ -52,10 +52,25 @@ the service for people's own machines ran only on Linux.
 - [ ] No process of a sleeping chat is left; nothing of a deleted chat is left (live test)
 - [ ] A chat on staging builds and tests an iPhone app on a Mac
 
+## First run on a real Mac (2026-12-26, about 20:10 UTC)
+
+M2, 8 cores, 16 GB, macOS 26.7.5, Xcode 26.5, the iOS 26.5 Simulator and `/usr/local/bin/xcodegen`
+installed, no Homebrew.
+
+- `TestAccountsOnARealMac` passes (73 s) after two fixes. A user gets a fixed `GeneratedUID` when it is
+  created, because macOS refuses to change it later and keeps one protected folder per id under
+  `/private/var/folders`. That folder cannot be deleted by anybody, so its refusal is tolerated there only.
+- The block on the cloud's metadata address is tested against a fake server and was proven by removing it.
+- `testdata/mac/ios.sh` through `SAM_IOS_SCRIPT` builds an app, runs its UI test and starts it in 1 min 45 s.
+- Sleep took 0.13 s, wake 1.3 s, the first start of a workspace about 13 s.
+
+Not tried yet: installing the service, joining staging, a real chat, a restart of the Mac, an update with a
+chat open, clean-up of a nearly full disk, removal and uninstall.
+
 ## Hand-over notes (2026-12-26)
 
 Tested on Linux only so far: unit tests, cross-builds, the publishing scripts, and the reproducible build
-of `darwin-arm64`. **None of this code has run on a real Mac.** An earlier prototype did, on branch
+of `darwin-arm64`. See above for what has run on a real Mac since. An earlier prototype ran, on branch
 `sam/weve-previously-talked-setting-sqd01j` (`packages/vm-agent/internal/machine/`:
 `machine_darwin_test.go`, `testdata/mac/ios.sh` builds and UI-tests an app, `testdata/mac/isolation.sh`).
 
