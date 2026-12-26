@@ -17,6 +17,7 @@ import { machinePoolScope, pruneEmptyMachinePoolStatement } from './capacity-poo
 import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { MACHINE_POOL_CAPABILITY, machineSetting, readStoredFacts } from './machine-enrollment';
+import { deriveNodeHealth } from './node-health';
 
 /** This user's machines, the join codes still waiting for one, and what they may add. */
 export async function listMachines(env: Env, userId: string): Promise<MachinesResponse> {
@@ -35,8 +36,8 @@ export async function listMachines(env: Env, userId: string): Promise<MachinesRe
 }
 
 async function readMachines(env: Env, userId: string): Promise<Machine[]> {
-  const { machineEnrollments: enrollments, nodes, projects } = schema;
-  const projectId = sql<
+  const { machineEnrollments: enrollments, nodes, projectMembers: members, projects } = schema;
+  const poolProjectId = sql<
     string | null
   >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolProjectId} ELSE ${nodes.capacityPoolProjectId} END`;
   const rows = await drizzle(env.DATABASE, { schema })
@@ -47,18 +48,29 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
       poolScope: sql<
         string | null
       >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolScope} ELSE ${nodes.capacityPoolScope} END`,
-      projectId,
+      // Null when the project is gone or the person is no longer in it: the machine then takes no chats.
+      projectId: projects.id,
       projectName: projects.name,
       codeExpiresAt: enrollments.expiresAt,
       status: nodes.status,
       healthStatus: nodes.healthStatus,
       lastHeartbeatAt: nodes.lastHeartbeatAt,
+      createdAt: nodes.createdAt,
+      heartbeatStaleAfterSeconds: nodes.heartbeatStaleAfterSeconds,
       agentVersion: nodes.agentVersion,
       facts: enrollments.factsJson,
     })
     .from(enrollments)
     .leftJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
-    .leftJoin(projects, eq(projects.id, projectId))
+    .leftJoin(
+      members,
+      and(
+        eq(members.projectId, poolProjectId),
+        eq(members.userId, enrollments.userId),
+        eq(members.status, 'active')
+      )
+    )
+    .leftJoin(projects, eq(projects.id, members.projectId))
     .where(
       and(
         eq(enrollments.userId, userId),
@@ -66,11 +78,26 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
       )
     )
     .orderBy(desc(enrollments.createdAt));
-  return rows.map(({ facts, codeExpiresAt, ...row }) => {
+  const now = Date.now();
+  return rows.map(({ facts, codeExpiresAt, createdAt, heartbeatStaleAfterSeconds, ...row }) => {
     // What the machine said it is when it joined. An unreadable value must not hide the machine.
     const system = readStoredFacts(facts);
     return {
       ...row,
+      // Derived like the Nodes page does: silence changes nothing in the stored value.
+      healthStatus:
+        row.status && createdAt && heartbeatStaleAfterSeconds
+          ? deriveNodeHealth(
+              {
+                status: row.status,
+                healthStatus: row.healthStatus,
+                lastHeartbeatAt: row.lastHeartbeatAt,
+                createdAt,
+                heartbeatStaleAfterSeconds,
+              },
+              now
+            )
+          : null,
       codeExpiresAt: row.nodeId ? null : codeExpiresAt,
       os: system?.os ?? null,
       arch: system?.arch ?? null,
@@ -112,12 +139,13 @@ export async function updateMachine(
   if (!machine) throw errors.notFound('Machine');
   if (input.pool) await moveMachine(env, input, input.pool, machine.poolId);
   if (input.name === undefined) return;
-  await env.DATABASE.prepare(
+  const renamed = await env.DATABASE.prepare(
     `UPDATE nodes AS n SET name = ?, updated_at = ?
       WHERE n.id = ? AND n.user_id = ? AND ${liveMachineSql('n')}`
   )
     .bind(input.name, new Date().toISOString(), input.nodeId, input.userId)
     .run();
+  if (!renamed.meta.changes) throw errors.notFound('Machine');
 }
 
 async function moveMachine(

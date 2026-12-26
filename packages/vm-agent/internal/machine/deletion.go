@@ -49,22 +49,24 @@ func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
 
 // markDeleting records SAM's permission to delete one run of a workspace. An automatic deletion is
 // allowed until its backup expires; asking again renews that. A person's decision has no end, and
-// an automatic deletion that comes later does not give it one.
+// an automatic deletion that comes later does not give it one. In the same step it refuses creates
+// from now on: one that is still on its way finds either its record marked, or this refusal.
 func (m *slotManager) markDeleting(workspaceID, generation string, until time.Time) error {
-	superseded := false
-	err := m.change(workspaceID, func(s *Slot) {
-		if superseded = generation < s.Generation; superseded {
-			return
-		}
-		if !s.Deleting || !s.DeleteBefore.IsZero() {
-			s.DeleteBefore = until
-		}
-		s.Deleting = true
-	})
-	if superseded {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slot := m.slots[workspaceID]
+	if slot != nil && generation < slot.Generation {
 		return errSuperseded
 	}
-	return err
+	m.deleted[workspaceID] = true
+	if slot == nil {
+		return nil
+	}
+	if !slot.Deleting || !slot.DeleteBefore.IsZero() {
+		slot.DeleteBefore = until
+	}
+	slot.Deleting = true
+	return writeJSONFile(m.layout.SlotFile(workspaceID), slot)
 }
 
 // permitted ends a deletion, first or repeated, when its permission does.
@@ -73,10 +75,4 @@ func (m *slotManager) permitted(ctx context.Context, workspaceID string) (contex
 		return context.WithDeadlineCause(ctx, slot.DeleteBefore, errBackupExpired)
 	}
 	return context.WithCancel(ctx)
-}
-
-func (m *slotManager) noteDeleted(workspaceID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.deleted[workspaceID] = true
 }

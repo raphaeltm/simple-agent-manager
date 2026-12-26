@@ -262,10 +262,12 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 	return nil
 }
 
-// persistStandaloneWorkspace writes a copy: requests change the live runtime while this reads it.
+// persistStandaloneWorkspace holds the lock while it writes, so it cannot put an older copy over a
+// token that is renewed meanwhile.
 func (s *Server) persistStandaloneWorkspace(runtime *WorkspaceRuntime) {
-	snapshot := s.snapshotWorkspaceRuntime(runtime)
-	s.persistWorkspaceMetadata(&snapshot)
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	s.persistWorkspaceMetadata(runtime)
 }
 
 // reprovisionStandaloneWorkspace is a restart or rebuild where the agent itself runs inside the

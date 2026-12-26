@@ -316,13 +316,14 @@ async function claimMachine(
     .leftJoin(schema.nodes, eq(schema.nodes.id, enrollments.nodeId))
     .where(eq(enrollments.codeHash, codeHash))
     .limit(1);
+  // Nothing to do when the machine is in the pool. When it could not join, or joined earlier and was
+  // moved since, the pool made above may be empty, and an empty pool still outranks the ones below it.
+  await pruneEmptyMachinePool(env, pool.id);
   if (claimed && !claimed.nodeId) {
-    await pruneEmptyMachinePool(env, pool.id);
     if ((await countMachines(env, offer.userId)) >= limit) throw limitReached(limit);
     throw errors.conflict('The compute pool changed while this machine joined. Try again.');
   }
   if (!claimed?.id || claimed.installId !== input.installId) {
-    await pruneEmptyMachinePool(env, pool.id);
     throw errors.unauthorized(CODE_REFUSED);
   }
   if (!claimed.userId || !claimed.name || !claimed.runtimeIncarnationId) {

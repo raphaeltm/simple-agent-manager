@@ -242,11 +242,44 @@ func TestADeletionThatOvertakesACreateLeavesNothingRunning(t *testing.T) {
 	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
 		t.Fatalf("create: %d", w.Code)
 	}
-	r.slots.noteDeleted("WS1")
+	if err := r.slots.markDeleting("WS1", "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.slots.remove(context.Background(), "WS1"); err != nil {
 		t.Fatal(err)
 	}
 	unlock()
 	eventually(t, "the create ends", func() bool { return r.slots.startingCount() == 0 })
 	r.startsOnly(t, r.launcher, "WS2")
+}
+
+// As above, but the removal failed, so the record is still there and says "being deleted".
+func TestAnUnfinishedDeletionThatOvertakesACreateStartsNothing(t *testing.T) {
+	r := newRig(t, &stubLauncher{removeFails: 1})
+	unlock := r.slots.lock("WS1")
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d", w.Code)
+	}
+	if err := r.slots.markDeleting("WS1", "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.slots.remove(context.Background(), "WS1"); err == nil {
+		t.Fatal("the removal should fail")
+	}
+	unlock()
+	eventually(t, "the create ends", func() bool { return r.slots.startingCount() == 0 })
+	if n := r.launcher.started(); n != 0 {
+		t.Errorf("a workspace that is being deleted was started %d times", n)
+	}
+}
+
+// Marking and refusing are one step, so no create can come between them.
+func TestMarkingADeletionRefusesCreates(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if err := r.slots.markDeleting("WS1", "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if w := r.create(t, "WS1"); w.Code != http.StatusConflict {
+		t.Errorf("a create after the mark was accepted: %d", w.Code)
+	}
 }
