@@ -3,6 +3,7 @@ package server
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,13 @@ type sleepRoundTrip struct {
 	server    *Server
 	store     *startupSnapshotStore
 	repoFile  string // contents of an extra uncommitted file
+	repoFiles map[string]string
+	staged    []string          // of repoFiles
+	committed []string          // of repoFiles
+	edit      func(repo string) // the last changes before the sleep
+	agentType string
+	repo      string // set by sleep
+	remote    string // set by sleep
 }
 
 func forEachSnapshotRuntime(t *testing.T, config map[string]any, run func(t *testing.T, trip *sleepRoundTrip)) {
@@ -66,15 +74,29 @@ func newSleepRoundTrip(t *testing.T, container bool, prepareConfig map[string]an
 
 func (trip *sleepRoundTrip) sleep() snapshotManifest {
 	trip.t.Helper()
-	repo, _, _ := initSnapshotRemoteRepoWithHistory(trip.t, 4096)
+	repo, remote, _ := initSnapshotRemoteRepoWithHistory(trip.t, 4096)
+	trip.repo, trip.remote = repo, remote
 	writeLocalTaskWork(trip.t, repo, "sam/keeps")
+	for path, contents := range trip.repoFiles {
+		writeNestedHomeFile(trip.t, repo, path, contents)
+	}
+	for _, path := range trip.staged {
+		runGit(trip.t, repo, "add", "--", path)
+	}
+	for _, path := range trip.committed {
+		runGit(trip.t, repo, "add", "--", path)
+		runGit(trip.t, repo, "commit", "-q", "-m", "add "+path, "--", path)
+	}
 	if trip.repoFile != "" {
 		mustWriteSnapshotFile(trip.t, repo, "uncommitted.bin", trip.repoFile)
+	}
+	if trip.edit != nil {
+		trip.edit(repo)
 	}
 	input := &sessionSnapshotHandlerInput{
 		workspaceID: "ws-1", sessionID: "agent-1", chatSessionID: "chat-1", runtimeName: "vm",
 		runtime: &WorkspaceRuntime{ID: "ws-1", WorkspaceDir: repo}, callbackToken: "token",
-		agentType: "openai-codex", acpSessionID: "acp-1",
+		agentType: cmp.Or(trip.agentType, "openai-codex"), acpSessionID: "acp-1",
 	}
 	if trip.container {
 		input.runtime.WorkspaceDir = trip.t.TempDir()
@@ -980,7 +1002,7 @@ func TestFolderThatPassesTheEntryLimitIsLeftOut(t *testing.T) {
 	for index := range 5 {
 		writeNestedHomeFile(t, home, fmt.Sprintf("many/%d", index), "22")
 	}
-	archiver, err := newSnapshotHomeArchiver(localTestHome(home), zstdHomeLimits(testMiB, testMiB))
+	archiver, err := newSnapshotHomeArchiver(localTestHome(home), zstdHomeLimits(testMiB, testMiB), snapshotConversation{})
 	if err != nil {
 		t.Fatal(err)
 	}

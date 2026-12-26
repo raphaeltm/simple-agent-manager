@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -26,20 +27,25 @@ type snapshotHomeLimits struct {
 // part is written first and its size is known before the repository bundle is made; the optional
 // part is added afterwards, into whatever room the bundle leaves.
 type snapshotHomeArchiver struct {
-	source  snapshotHomeSource
-	limits  snapshotHomeLimits
-	writer  *snapshotArchiveWriter
-	roots   []snapshotArchiveRoot
-	skipped []snapshotSkippedEntry
-	leftOut []snapshotLeftOutEntry
+	source       snapshotHomeSource
+	limits       snapshotHomeLimits
+	writer       *snapshotArchiveWriter
+	conversation snapshotConversation
+	roots        []snapshotArchiveRoot
+	skipped      []snapshotSkippedEntry
+	leftOut      []snapshotLeftOutEntry
+	// others holds large harness files that a wake does not need, per root, for captureOptional.
+	others map[string][]*snapshotHomeGroup
+	// requiredTooBig means some required state did not fit, so this archive cannot resume the agent.
+	requiredTooBig bool
 }
 
-func newSnapshotHomeArchiver(source snapshotHomeSource, limits snapshotHomeLimits) (*snapshotHomeArchiver, error) {
+func newSnapshotHomeArchiver(source snapshotHomeSource, limits snapshotHomeLimits, conversation snapshotConversation) (*snapshotHomeArchiver, error) {
 	writer, err := newSnapshotArchiveWriter(limits)
 	if err != nil {
 		return nil, err
 	}
-	return &snapshotHomeArchiver{source: source, limits: limits, writer: writer}, nil
+	return &snapshotHomeArchiver{source: source, limits: limits, writer: writer, conversation: conversation, others: make(map[string][]*snapshotHomeGroup)}, nil
 }
 
 func (a *snapshotHomeArchiver) size() int64 { return a.writer.size + snapshotArchiveTrailerBytes }
@@ -60,7 +66,9 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		return err
 	}
 	a.roots = roots
-	for _, root := range roots {
+	inventories := make([][]snapshotInventoryEntry, len(roots))
+	var conversation func(string) bool
+	for index, root := range roots {
 		if root.logicalName == snapshotRootAttachments {
 			continue
 		}
@@ -72,9 +80,24 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		if truncated || len(entries) > a.writer.maxEntries {
 			return fmt.Errorf("snapshot HOME archive exceeds entry limit")
 		}
-		groups, skipped := planRequiredSnapshotGroups(root, entries, a.limits.fileBytes)
-		a.skipped = append(a.skipped, skipped...)
-		err = a.saveGroups(ctx, root, groups, false, func(group *snapshotHomeGroup, _ string) {
+		inventories[index] = entries
+		if slices.ContainsFunc(entries, func(entry snapshotInventoryEntry) bool {
+			return entry.kind == "f" && a.conversation.file(entry.rel)
+		}) {
+			conversation = a.conversation.owns
+		}
+	}
+	for index, root := range roots {
+		if root.logicalName == snapshotRootAttachments {
+			continue
+		}
+		plan := planRequiredSnapshotGroups(root, inventories[index], a.limits.fileBytes, conversation)
+		a.skipped = append(a.skipped, plan.skipped...)
+		a.leftOut = append(a.leftOut, plan.leftOut...)
+		a.others[root.logicalName] = plan.others
+		a.requiredTooBig = a.requiredTooBig || plan.tooBig
+		err = a.saveGroups(ctx, root, plan.groups, false, func(group *snapshotHomeGroup, _ string) {
+			a.requiredTooBig = true
 			// Name every lost file: the group is only a chunk of the listing, not a folder.
 			for _, entry := range group.entries {
 				if entry.kind == "f" {
@@ -89,7 +112,8 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 	return nil
 }
 
-// captureOptional adds ~/keep, attached files and the rest of HOME while they fit in archiveBytes.
+// captureOptional adds ~/keep, attached files, large harness files that are not the conversation
+// and the rest of HOME while they fit in archiveBytes.
 // It never fails the save: whatever could not be added is recorded as left out. Only a broken
 // archive file is an error.
 func (a *snapshotHomeArchiver) captureOptional(ctx context.Context, archiveBytes int64) error {
@@ -100,28 +124,52 @@ func (a *snapshotHomeArchiver) captureOptional(ctx context.Context, archiveBytes
 		ctx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
 		defer cancel()
 	}
-	for _, part := range a.optionalParts() {
-		entries, truncated, err := a.source.inventory(ctx, part.root, part.scope)
-		if err != nil {
-			reason := snapshotLeftOutUnreadable
-			if len(entries) > 0 {
-				reason = snapshotLeftOutPartly
-			}
-			a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: reason})
+	important, rest := a.optionalParts()
+	for _, part := range important {
+		before := len(a.leftOut)
+		if err := a.saveOptionalPart(ctx, part); err != nil {
+			return err
 		}
-		if truncated {
-			a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: snapshotLeftOutTooMany})
+		for index := before; index < len(a.leftOut); index++ {
+			reason := a.leftOut[index].Reason
+			a.leftOut[index].Important = reason == snapshotLeftOutTooBig || reason == snapshotLeftOutTooMany
 		}
-		groups, omitted, leftOut := planOptionalSnapshotGroups(part.root, entries, truncated, a.limits.fileBytes)
-		a.skipped = append(a.skipped, omitted...)
-		a.leftOut = append(a.leftOut, leftOut...)
-		if err := a.saveGroups(ctx, part.root, groups, true, func(group *snapshotHomeGroup, reason string) {
-			a.leftOut = append(a.leftOut, group.leftOut(reason))
-		}); err != nil {
+	}
+	for _, root := range a.roots {
+		if err := a.saveOptionalGroups(ctx, root, a.others[root.logicalName]); err != nil {
+			return err
+		}
+	}
+	for _, part := range rest {
+		if err := a.saveOptionalPart(ctx, part); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (a *snapshotHomeArchiver) saveOptionalPart(ctx context.Context, part snapshotOptionalPart) error {
+	entries, truncated, err := a.source.inventory(ctx, part.root, part.scope)
+	if err != nil {
+		reason := snapshotLeftOutUnreadable
+		if len(entries) > 0 {
+			reason = snapshotLeftOutPartly
+		}
+		a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: reason})
+	}
+	if truncated {
+		a.leftOut = append(a.leftOut, snapshotLeftOutEntry{Path: part.label, Reason: snapshotLeftOutTooMany})
+	}
+	groups, omitted, leftOut := planOptionalSnapshotGroups(part.root, entries, truncated, a.limits.fileBytes)
+	a.skipped = append(a.skipped, omitted...)
+	a.leftOut = append(a.leftOut, leftOut...)
+	return a.saveOptionalGroups(ctx, part.root, groups)
+}
+
+func (a *snapshotHomeArchiver) saveOptionalGroups(ctx context.Context, root snapshotArchiveRoot, groups []*snapshotHomeGroup) error {
+	return a.saveGroups(ctx, root, groups, true, func(group *snapshotHomeGroup, reason string) {
+		a.leftOut = append(a.leftOut, group.leftOut(reason))
+	})
 }
 
 type snapshotOptionalPart struct {
@@ -130,19 +178,20 @@ type snapshotOptionalPart struct {
 	label string
 }
 
-// optionalParts is the order in which optional files get the remaining room.
-func (a *snapshotHomeArchiver) optionalParts() []snapshotOptionalPart {
-	var keep, attachments, rest []snapshotOptionalPart
+// optionalParts is the order in which optional files get the remaining room: first what the
+// agent or a person put there on purpose, then the rest of HOME.
+func (a *snapshotHomeArchiver) optionalParts() (important, rest []snapshotOptionalPart) {
+	var attachments []snapshotOptionalPart
 	for _, root := range a.roots {
 		switch root.logicalName {
 		case "":
-			keep = append(keep, snapshotOptionalPart{root: root, scope: snapshotScopeKeep, label: "~/" + snapshotKeepDir})
+			important = append(important, snapshotOptionalPart{root: root, scope: snapshotScopeKeep, label: "~/" + snapshotKeepDir})
 			rest = append(rest, snapshotOptionalPart{root: root, scope: snapshotScopeRest, label: "~"})
 		case snapshotRootAttachments:
 			attachments = append(attachments, snapshotOptionalPart{root: root, scope: snapshotScopeRest, label: root.path})
 		}
 	}
-	return append(append(keep, attachments...), rest...)
+	return append(important, attachments...), rest
 }
 
 func (a *snapshotHomeArchiver) finish() (string, int64, error) {

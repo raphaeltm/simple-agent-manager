@@ -18,8 +18,9 @@ import type { SessionSnapshotManifest } from './session-snapshot-artifacts';
 /**
  * Remove signed URLs and credential shapes from every free-text field before the manifest is
  * stored in D1 and copied to R2. Transport errors quote presigned R2 upload URLs, and signed
- * URLs must never be stored. Paths only lose URL query strings, so a path is never rewritten
- * by a generic secret shape.
+ * URLs must never be stored. Paths only lose URL query strings and signed-URL parameters (a
+ * download can be saved under its URL's name), so a path is never rewritten by a generic secret
+ * shape.
  */
 export function sanitizeSessionSnapshotManifest(
   manifest: SessionSnapshotManifest
@@ -28,14 +29,14 @@ export function sanitizeSessionSnapshotManifest(
     ...manifest,
     skipped: manifest.skipped.map((entry) => ({
       ...entry,
-      path: redactUrlQueryStrings(entry.path),
+      path: stripSignedUrls(entry.path),
       reason: sanitizeSnapshotDiagnosticText(entry.reason),
     })),
     ...(manifest.omitted
       ? {
           omitted: manifest.omitted.map((entry) => ({
             ...entry,
-            path: redactUrlQueryStrings(entry.path),
+            path: stripSignedUrls(entry.path),
           })),
         }
       : {}),
@@ -43,7 +44,7 @@ export function sanitizeSessionSnapshotManifest(
       ? {
           leftOut: manifest.leftOut.map((entry) => ({
             ...entry,
-            path: redactUrlQueryStrings(entry.path),
+            path: stripSignedUrls(entry.path),
             reason: sanitizeSnapshotDiagnosticText(entry.reason),
           })),
         }

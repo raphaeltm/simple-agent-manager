@@ -48,14 +48,19 @@ func snapshotRestoreHomeLimits(restore *snapshotRestoreResponse, totalBudget int
 	return snapshotHomeLimits{compression: snapshotCompressionZstd, archiveBytes: totalBudget, contentBytes: contentBytes, fileBytes: contentBytes}
 }
 
-// applySnapshotLeftOut records optional files that were not saved, largest first and bounded like
-// the omitted list.
+// applySnapshotLeftOut records files that were not saved: important ones first, then largest
+// first, bounded like the omitted list.
 func applySnapshotLeftOut(manifest *snapshotManifest, entries []snapshotLeftOutEntry) {
 	if len(entries) == 0 {
 		return
 	}
 	ordered := append([]snapshotLeftOutEntry(nil), entries...)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].SizeBytes > ordered[j].SizeBytes })
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].Important != ordered[j].Important {
+			return ordered[i].Important
+		}
+		return ordered[i].SizeBytes > ordered[j].SizeBytes
+	})
 	manifest.LeftOutCount = len(ordered)
 	if len(ordered) > snapshotOmittedEntriesMax {
 		ordered = ordered[:snapshotOmittedEntriesMax]

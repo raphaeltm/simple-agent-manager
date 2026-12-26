@@ -82,6 +82,23 @@ func TestSnapshotAgentContractManifestWithCompressedHome(t *testing.T) {
 	assertSameJSON(t, "completeManifestWithCompressedHome", manifest, loadSnapshotAgentContract(t)["completeManifestWithCompressedHome"])
 }
 
+func TestSnapshotAgentContractManifestWithImportantFiles(t *testing.T) {
+	manifest := snapshotManifest{
+		Version: 1, ChatSessionID: "chat-1", WorkspaceID: "ws-1", AgentSessionID: "agent-session-1",
+		AcpSessionID: "acp-session-1", AgentType: "claude-code", Status: "available", Degradation: "none",
+		Skipped: []snapshotSkippedEntry{},
+		Artifacts: map[string]snapshotArtifact{
+			"wip": {SizeBytes: 3, SHA256: "32e4caaf6344aea2380a7f150312f351897e2dc23de446b4e9c418298d1cbc97"},
+		},
+		CreatedAt: "2026-12-26T00:00:00Z",
+	}
+	applySnapshotLeftOut(&manifest, []snapshotLeftOutEntry{
+		{Path: "~/sdk", Reason: snapshotLeftOutTooBig, SizeBytes: 2 << 30, Files: 15432},
+		{Path: "/workspaces/repo/model.bin", Reason: snapshotLeftOutTooBig, SizeBytes: 300 << 20, Files: 1, Important: true},
+	})
+	assertSameJSON(t, "completeManifestWithImportantFiles", manifest, loadSnapshotAgentContract(t)["completeManifestWithImportantFiles"])
+}
+
 func TestSnapshotAgentContractDegradedCheckpointTrace(t *testing.T) {
 	timings := &lifecycleTimings{
 		durations: map[string]int64{"prepare": 800, "home_capture": 500, "home_upload": 120000},

@@ -280,6 +280,7 @@ func TestSteeringSupportFromInitialize(t *testing.T) {
 func TestSteerInjectsIntoRunningTurnWithoutStartingAnEpoch(t *testing.T) {
 	h := newSteerHarness(t, verifiedSteering)
 	promptID, attempt := h.startTurn(t)
+	attempt.housekeeping.Store(true)
 
 	done := h.steerAsync("use tabs, not spaces", "msg-steer-1", nil)
 	seen := h.agent.nextSteer(t)
@@ -301,6 +302,9 @@ func TestSteerInjectsIntoRunningTurnWithoutStartingAnEpoch(t *testing.T) {
 
 	if call.result.Outcome != SteerInjected || !call.claimed {
 		t.Fatalf("result = %+v claimed=%v", call.result, call.claimed)
+	}
+	if attempt.housekeeping.Load() {
+		t.Fatal("a turn that took on a message is still treated as SAM's own question")
 	}
 	if want := attempt.startedAt.UnixMilli(); call.claimEpoch != want || call.result.PromptEpoch != want {
 		t.Fatalf("steer epoch claim=%d result=%d, want attached attempt %d", call.claimEpoch, call.result.PromptEpoch, want)
