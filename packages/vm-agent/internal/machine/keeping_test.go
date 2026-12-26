@@ -449,7 +449,11 @@ func TestDeletingASleepingChatDeletesItsFiles(t *testing.T) {
 func TestSlotsSeeTheSamePathAfterEveryWake(t *testing.T) {
 	layout := Layout{Root: "/opt/sam"}
 	m := newSlotManager(layout, newControlPlane(layout, &Identity{}), containerLauncher{layout: layout})
-	first, second := m.environment(&Slot{WorkspaceID: "WS1", ProjectID: "p"}), m.environment(&Slot{WorkspaceID: "WS2", ProjectID: "p"})
+	at, err := m.launcher.Prepare(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := m.environment(&Slot{WorkspaceID: "WS1", ProjectID: "p"}, at), m.environment(&Slot{WorkspaceID: "WS2", ProjectID: "p"}, at)
 	for i, entry := range first {
 		if strings.Contains(entry, layout.SlotDir("WS1")) || (entry != second[i] && !strings.Contains(entry, "WS1")) {
 			t.Errorf("%s changes with the workspace", entry)

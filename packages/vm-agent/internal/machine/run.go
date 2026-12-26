@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -45,7 +46,7 @@ func run(layout Layout) error {
 	if err := layout.create(); err != nil {
 		return err
 	}
-	l, err := newContainerLauncher(ctx, layout)
+	l, err := newLauncher(ctx, layout)
 	if err != nil {
 		return err
 	}
@@ -80,8 +81,9 @@ func run(layout Layout) error {
 		return err
 	}
 	serve(tunnelListener, (&server{id: id, cp: cp, slots: slots, jwt: jwt, base: ctx}).routes(), 0) // it carries browser sockets and uploads
-	go layout.prepare(ctx, id.ControlPlaneURL, func() { go slots.keep(ctx) }, func() { close(slots.prepared) })
+	go prepare(ctx, l, id.ControlPlaneURL, func() { go slots.keep(ctx) }, func() { close(slots.prepared) })
 	go keepTunnel(ctx, layout, id, unprivileged)
+	go keepAwake(ctx)
 	go func() { failed <- stayRegistered(ctx, layout, cp, slots) }()
 
 	select {
@@ -92,8 +94,8 @@ func run(layout Layout) error {
 	}
 }
 
-// listenForSlots opens the broker's socket for the user that every slot runs as. Which slot is
-// calling, the broker knows by its secret.
+// listenForSlots opens the broker's socket for the slots. Which slot is calling, the broker knows by
+// its secret.
 func listenForSlots(path string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -101,6 +103,9 @@ func listenForSlots(path string) (net.Listener, error) {
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "darwin" { // each slot is another user
+		return listener, os.Chmod(path, 0o666)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		return nil, err
@@ -132,6 +137,16 @@ func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.Sy
 		slog.Warn("machine: tunnel ended, starting it again", "error", err, "in", delay)
 		pause(ctx, delay)
 		delay = min(2*delay, tunnelRetryMax)
+	}
+}
+
+// keepAwake stops a Mac on mains power from falling asleep by itself while it is in use for SAM.
+func keepAwake(ctx context.Context) {
+	for runtime.GOOS == "darwin" && ctx.Err() == nil {
+		if err := command(ctx, "/usr/bin/caffeinate", "-s"); err != nil && ctx.Err() == nil {
+			slog.Warn("machine: this Mac may fall asleep", "error", err)
+		}
+		pause(ctx, time.Minute)
 	}
 }
 
@@ -201,7 +216,8 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	if err != nil {
 		return err
 	}
-	layout.passTrial() // from here on it can get the next version, whatever else is wrong with it
+	trimLog(layout.machineLog()) // nothing on a Mac does that for a service
+	layout.passTrial()           // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart.
 	if slots.startingCount() > 0 {
@@ -221,7 +237,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (bool, error) {
 	updated := false
 	if want.Cloudflared.SHA256 != "" && want.Cloudflared.SHA256 != cp.id.Cloudflared.SHA256 {
-		if err := download(ctx, want.Cloudflared.URL, want.Cloudflared.SHA256, layout.Cloudflared(), 0o755); err != nil {
+		if err := layout.installConnector(ctx, want.Cloudflared); err != nil {
 			return false, fmt.Errorf("tunnel connector %s: %w", want.Cloudflared.Version, err)
 		}
 		if err := cp.adoptConnector(want.Cloudflared); err != nil {

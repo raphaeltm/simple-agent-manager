@@ -1,12 +1,14 @@
 package machine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -42,6 +44,32 @@ func (l Layout) Docker() string {
 }
 
 func (l Layout) SlotEnv(id string) string { return filepath.Join(l.State(), "slots", id+".env") }
+
+// SlotLog is what a slot's agent prints, where no container runtime keeps it.
+func (l Layout) SlotLog(id string) string { return filepath.Join(l.State(), "slots", id+".log") }
+
+// deleteSlotDir deletes a slot's directory and proves that it is gone. On a Mac it is a link: see
+// accountLauncher.
+func (l Layout) deleteSlotDir(ctx context.Context, id string) error {
+	dir := l.SlotDir(id)
+	paths := []string{dir}
+	if real, err := os.Readlink(dir); err == nil {
+		paths = []string{real, dir}
+	}
+	for _, path := range paths {
+		if err := os.RemoveAll(path); err != nil && runtime.GOOS == "darwin" {
+			// A program may have locked its own files there, which stops even root.
+			_ = command(ctx, "/usr/bin/chflags", "-R", "nouchg,nouappnd", path)
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+		if exists(path) {
+			return errors.New("the workspace directory is still there")
+		}
+	}
+	return nil
+}
 
 func (l Layout) create() error {
 	for dir, mode := range map[string]os.FileMode{

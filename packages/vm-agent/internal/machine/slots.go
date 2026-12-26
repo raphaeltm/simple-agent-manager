@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,14 +248,14 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 
 // environment is everything a slot's agent is told. The node token is not in it: CALLBACK_TOKEN is
 // the slot's own secret, which only the broker accepts.
-func (m *slotManager) environment(slot *Slot) []string {
-	dir := m.launcher.Inside(m.layout.SlotDir(slot.WorkspaceID))
+func (m *slotManager) environment(slot *Slot, at place) []string {
+	dir := at.Dir
 	home, work, state := filepath.Join(dir, "home"), filepath.Join(dir, "work"), filepath.Join(dir, "state")
-	path := strings.Join([]string{
+	path := strings.Join(slices.Concat([]string{
 		filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".local", "bin"), filepath.Join(dir, "bin"),
 		filepath.Join(m.layout.Agents(), "bin"), filepath.Join(m.layout.Node(), "bin"),
-		filepath.Join(m.layout.Docker(), "bin"), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":")
-	return []string{
+	}, at.Path, []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}), ":")
+	return append([]string{
 		"NODE_ROLE=standalone",
 		"NODE_ID=" + m.id.NodeID,
 		"NODE_USER_ID=" + m.id.UserID,
@@ -265,15 +266,16 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"BRANCH=" + slot.Branch,
 		"CONTROL_PLANE_URL=" + m.id.ControlPlaneURL,
 		brokerSocketEnv + "=" + m.layout.BrokerSocket(),
-		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(slotBrokerPort) + "/slots/" + slot.WorkspaceID,
+		brokerPortEnv + "=" + strconv.Itoa(at.Ports.Broker),
+		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(at.Ports.Broker) + "/slots/" + slot.WorkspaceID,
 		"CALLBACK_TOKEN=" + slot.Secret,
 		"CONTAINER_MODE=false",
 		"PORT_SCAN_ENABLED=false",
 		"VM_AGENT_HOST=127.0.0.1",
 		"VM_AGENT_PROTOCOL=http",
-		"VM_AGENT_PORT=" + strconv.Itoa(slotAgentPort),
+		"VM_AGENT_PORT=" + strconv.Itoa(at.Ports.Agent),
 		"VM_AGENT_TUNNEL_ENABLED=true",
-		"VM_AGENT_TUNNEL_PORT=" + strconv.Itoa(slotTunnelPort),
+		"VM_AGENT_TUNNEL_PORT=" + strconv.Itoa(at.Ports.Tunnel),
 		"WORKSPACE_DIR=" + work,
 		"CONTAINER_WORK_DIR=" + work,
 		"GIT_CREDENTIAL_HELPER_PATH=" + filepath.Join(dir, "bin", "git-credential-sam"),
@@ -286,13 +288,11 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"RESUME_SESSIONS_ON_START=true",
 		"WORKSPACE_FILES_KEPT=" + strconv.FormatBool(slot.HasFiles),
 		"HOME=" + home,
-		"DOCKER_HOST=" + innerDockerHost(dir),
 		"NPM_CONFIG_PREFIX=" + filepath.Join(home, ".npm-global"),
 		"SAM_AGENT_HOME=" + filepath.Join(home, ".local"),
 		"SHELL=/bin/bash",
-		"LANG=C.UTF-8",
 		"PATH=" + path,
-	}
+	}, at.Env...)
 }
 
 // start launches the slot's agent and waits until it answers. It is also how a slot comes back
@@ -300,6 +300,13 @@ func (m *slotManager) environment(slot *Slot) []string {
 // holds the slot's lock.
 func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	dir := m.layout.SlotDir(slot.WorkspaceID)
+	at, err := m.launcher.Prepare(dir)
+	if err != nil {
+		return err
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return err
+	}
 	for _, sub := range []string{"", "home", "work", "state", "bin", "run"} {
 		path := filepath.Join(dir, sub)
 		if err := os.MkdirAll(path, 0o700); err != nil {
@@ -307,12 +314,12 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		}
 		if os.Geteuid() == 0 {
 			// Not the link's target: the slot may have put a link here.
-			if err := os.Lchown(path, slotUserID, slotUserID); err != nil {
+			if err := os.Lchown(path, at.UserID, at.UserID); err != nil {
 				return err
 			}
 		}
 	}
-	env := m.environment(slot)
+	env := m.environment(slot, at)
 	for _, entry := range env {
 		if strings.ContainsAny(entry, "\r\n") {
 			return errors.New("a workspace setting contains a line break")
@@ -387,11 +394,8 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := m.layout.deleteSlotDir(ctx, workspaceID); err != nil {
 		return err
-	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("the workspace directory is still there")
 	}
 	return m.forget(workspaceID)
 }
@@ -400,7 +404,7 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 func (m *slotManager) forget(workspaceID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, file := range []string{m.layout.SlotEnv(workspaceID), m.layout.SlotFile(workspaceID)} {
+	for _, file := range []string{m.layout.SlotEnv(workspaceID), m.layout.SlotLog(workspaceID), m.layout.SlotFile(workspaceID)} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

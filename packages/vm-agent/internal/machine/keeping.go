@@ -305,7 +305,11 @@ func (m *slotManager) measure(ctx context.Context, slot *Slot) {
 // count adds up the disk space of kept files, for the machine's page in SAM.
 func (m *slotManager) count(ctx context.Context, slot *Slot) error {
 	var bytes int64
-	err := filepath.WalkDir(m.layout.SlotDir(slot.WorkspaceID), func(_ string, entry fs.DirEntry, err error) error {
+	dir, err := filepath.EvalSymlinks(m.layout.SlotDir(slot.WorkspaceID))
+	if err != nil {
+		return err
+	}
+	err = filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil || ctx.Err() != nil {
 			return errors.Join(err, ctx.Err())
 		}

@@ -156,7 +156,11 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 	return server.Listener.Addr().String(), nil
 }
 
-func (l *stubLauncher) Inside(dir string) string { return dir }
+func (l *stubLauncher) Tools(context.Context) error        { return nil }
+func (l *stubLauncher) Warm(context.Context, string) error { return nil }
+func (l *stubLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
 
 func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 	l.mu.Lock()
@@ -666,7 +670,11 @@ type processLauncher struct {
 	runs map[string]*exec.Cmd
 }
 
-func (l *processLauncher) Inside(dir string) string { return dir }
+func (l *processLauncher) Tools(context.Context) error        { return nil }
+func (l *processLauncher) Warm(context.Context, string) error { return nil }
+func (l *processLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
 
 func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
 	cmd := exec.Command(spec.Binary)
@@ -682,7 +690,7 @@ func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, err
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runs[spec.WorkspaceID] = cmd
-	return fmt.Sprintf("127.0.0.1:%d", slotIngressPort), cmd.Start()
+	return fmt.Sprintf("127.0.0.1:%d", containerPorts.Tunnel), cmd.Start()
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }

@@ -103,7 +103,20 @@ func loadInnerProfile(ctx context.Context) (string, error) {
 func slotContainer(workspaceID string) string { return "sam-ws-" + strings.ToLower(workspaceID) }
 func innerDocker(workspaceID string) string   { return slotContainer(workspaceID) + "-docker" }
 
-func (containerLauncher) Inside(string) string { return slotInside }
+func (c containerLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: slotInside, UserID: slotUserID, Ports: containerPorts,
+		Path: []string{filepath.Join(c.layout.Docker(), "bin")},
+		Env:  []string{"DOCKER_HOST=" + innerDockerHost(slotInside), "LANG=C.UTF-8", ownNetworkEnv + "=true", "USER=" + slotUserName},
+	}, os.MkdirAll(dir, 0o700)
+}
+
+func (c containerLauncher) Tools(ctx context.Context) error {
+	return errors.Join(c.layout.installNode(ctx), c.layout.prepareDocker(ctx))
+}
+
+func (c containerLauncher) Warm(ctx context.Context, controlPlaneURL string) error {
+	return c.layout.warmShared(ctx, controlPlaneURL)
+}
 
 func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
@@ -151,7 +164,7 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		// When memory runs out, workspaces go before the owner's own programs.
 		"--oom-score-adj", "500",
 		"--log-driver", "local",
-		"--env-file", spec.EnvFile, "--env", "SAM_SLOT_AWAIT_METADATA_BLOCK=true", "--env", "USER=" + slotUserName,
+		"--env-file", spec.EnvFile,
 		"--volume", spec.Dir + ":" + slotInside,
 		"--volume", c.layout.Run() + ":" + c.layout.Run() + ":ro",
 		"--volume", filepath.Join(c.layout.Docker(), "cli-plugins") + ":" + dockerPlugins + ":ro",

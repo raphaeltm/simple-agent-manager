@@ -1,0 +1,166 @@
+package machine
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/workspace/vm-agent/internal/sysinfo"
+)
+
+// macLauncher gives slots their folders as on a Mac, and has a stand-in for the processes.
+type macLauncher struct {
+	*stubLauncher
+	accounts accountLauncher
+}
+
+func (l macLauncher) Prepare(dir string) (place, error) {
+	at, err := l.accounts.Prepare(dir)
+	at.UserID = os.Getuid() // a test cannot give files away
+	return at, err
+}
+
+func newMacRig(t *testing.T) *rig {
+	layout := Layout{Root: t.TempDir()}
+	if err := errors.Join(layout.create(), os.Mkdir(layout.Chats(), 0o711)); err != nil {
+		t.Fatal(err)
+	}
+	return newRigAt(t, macLauncher{&stubLauncher{servers: map[string]*httptest.Server{}}, accountLauncher{layout}}, layout)
+}
+
+func TestAMacChatKeepsItsFolderUserAndPortsWhenItWakes(t *testing.T) {
+	r := newMacRig(t)
+	accounts := accountLauncher{r.layout}
+	r.asleep(t, "WS1")
+	before, err := accounts.Prepare(r.layout.SlotDir("WS1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.create(t, "OTHER")
+	r.runs(t, "OTHER")
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.runs(t, "WS2")
+	after, err := accounts.Prepare(r.layout.SlotDir("WS2"))
+	if err != nil || after.Dir != before.Dir || after.UserID != before.UserID || after.Ports != before.Ports || !slices.Equal(after.Env, before.Env) {
+		t.Errorf("before %+v, after %+v, %v", before, after, err)
+	}
+	if !r.has("WS2", "work/node_modules/big") {
+		t.Error("the files are gone")
+	}
+	other, err := accounts.Prepare(r.layout.SlotDir("OTHER"))
+	if err != nil || other.Dir == after.Dir || other.UserID == after.UserID || other.Ports.Broker == after.Ports.Agent || other.Ports.Agent == after.Ports.Broker {
+		t.Errorf("two chats share something: %+v %+v %v", other, after, err)
+	}
+	// The new workspace never slept, so its files go back to the sleeping chat, until that ends too.
+	if status := r.remove(t, "WS2"); status != http.StatusOK || !r.has("WS1", "work/node_modules/big") || exists(r.layout.SlotDir("WS2")) {
+		t.Errorf("delete the new workspace: %d", status)
+	}
+	if status := r.remove(t, "WS1"); status != http.StatusOK || exists(after.Dir) || exists(r.layout.SlotDir("WS1")) {
+		t.Errorf("delete the chat: %d, folder left: %v", status, exists(after.Dir))
+	}
+	if !exists(other.Dir) {
+		t.Error("deleting one chat deleted another")
+	}
+	r.create(t, "WS3")
+	r.runs(t, "WS3")
+	if next, err := accounts.Prepare(r.layout.SlotDir("WS3")); err != nil || next.Dir != after.Dir {
+		t.Errorf("a free number is not used again: %+v %v", next, err)
+	}
+}
+
+func TestSleepingFilesOfAMacAreCounted(t *testing.T) {
+	r := newMacRig(t)
+	r.asleep(t, "WS1")
+	r.slots.tidy(t.Context(), keptRules{Days: 7})
+	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 512 {
+		t.Errorf("%+v", kept)
+	}
+}
+
+func TestAMacWorkspaceIsNotFoundOutsideTheChatsFolder(t *testing.T) {
+	r := newMacRig(t)
+	accounts := accountLauncher{r.layout}
+	for _, target := range []string{"/etc", filepath.Join(r.layout.Chats(), "-1"), filepath.Join(r.layout.Chats(), strconv.Itoa(accountLimit))} {
+		link := r.layout.SlotDir("ODD")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if at, err := accounts.Prepare(link); err == nil {
+			t.Errorf("%s accepted: %+v", target, at)
+		}
+		_ = os.Remove(link)
+	}
+}
+
+func TestAMacReportsItsLoadAndMemory(t *testing.T) {
+	answers := map[string]string{"vm.loadavg": "{ 1.50 1.40 1.30 }", "hw.memsize": "17179869184",
+		"kern.boottime": "{ sec = 1798300000, usec = 5 } Sat Dec 26 15:46:40 2026"}
+	ask := func(name string, args ...string) (string, error) {
+		if strings.HasSuffix(name, "memory_pressure") {
+			return "The system has 17179869184 (1048576 pages with a page size of 16384).\nSystem-wide memory free percentage: 75%", nil
+		}
+		return answers[args[len(args)-1]], nil
+	}
+	read := func(path string) (string, error) { return macSystemFile(path, ask) }
+	metrics, err := sysinfo.NewCollector(sysinfo.CollectorConfig{ReadFileFunc: read}).CollectQuick()
+	if err != nil || metrics.CPULoadAvg1 != 1.5 || metrics.MemoryPercent != 25 {
+		t.Errorf("%+v %v", metrics, err)
+	}
+	info, err := read("/proc/meminfo")
+	if total := sysinfo.ParseMemInfo(info).TotalBytes; err != nil || total != 17179869184 {
+		t.Errorf("memory: %d %v", total, err)
+	}
+	if uptime, err := read("/proc/uptime"); err != nil || sysinfo.ParseUptime(uptime).Seconds <= 0 {
+		t.Errorf("uptime: %q %v", uptime, err)
+	}
+	if _, err := read("/proc/net/dev"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file a Mac has nothing for: %v", err)
+	}
+}
+
+func TestTheTunnelConnectorOfAMacComesInAnArchive(t *testing.T) {
+	archive := func(name string) []byte {
+		var out bytes.Buffer
+		zipped := gzip.NewWriter(&out)
+		files := tar.NewWriter(zipped)
+		if err := errors.Join(files.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: 7, Typeflag: tar.TypeReg}),
+			func() error { _, err := files.Write([]byte("program")); return err }(), files.Close(), zipped.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	for name, works := range map[string]bool{"cloudflared": true, "something-else": false} {
+		layout := Layout{Root: t.TempDir()}
+		if err := layout.create(); err != nil {
+			t.Fatal(err)
+		}
+		content := archive(name)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(content) }))
+		defer server.Close()
+		sum := sha256.Sum256(content)
+		err := layout.installConnector(context.Background(), Connector{URL: server.URL + "/cloudflared-darwin-arm64.tgz", SHA256: hex.EncodeToString(sum[:])})
+		got, _ := os.ReadFile(layout.Cloudflared())
+		if (err == nil) != works || (string(got) == "program") != works {
+			t.Errorf("%s: %v, installed %q", name, err, got)
+		}
+		info, err := os.Stat(layout.Cloudflared())
+		if works && (err != nil || info.Mode().Perm() != 0o755) {
+			t.Errorf("mode %v %v", info, err)
+		}
+		if files, _ := os.ReadDir(layout.State()); len(files) != 1 {
+			t.Errorf("left behind: %v", files)
+		}
+	}
+}
