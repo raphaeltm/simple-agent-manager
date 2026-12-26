@@ -277,19 +277,21 @@ export function listIdeaAssetLinksForTargets(
   const targets = JSON.stringify(ideaIds);
   return sql
     .exec(
-      // `col IN (SELECT value FROM json_each(?))`, never a CTE joined to `json_each`. The two
-      // are equivalent in SQL and NOT equivalent to the planner: with no `ANALYZE` statistics
-      // — and nothing runs `ANALYZE` on Durable Object SQLite — the join form drives the loop
-      // from `resource_links`, seeking on `source_kind` alone and scanning every idea-sourced
-      // row in the PROJECT to filter against the page's ids. `EXPLAIN QUERY PLAN` shows the
-      // `IN` form keeps the two-column seek on `idx_resource_links_source`. The cost of the
-      // join form is proportional to the project's whole link history rather than to the page,
-      // and no fixture reveals it: a test table with a handful of rows plans the same either
-      // way (rule 69's harness-ceiling class). `listLinksForTargets` above already uses the
-      // `IN` form; this matches it.
+      // Nothing runs `ANALYZE` on Durable Object SQLite, so the planner guesses, and two details
+      // here keep its guess proportional to the page instead of to the project's link history:
+      //
+      // - `col IN (SELECT value FROM json_each(?))`, never a CTE joined to `json_each`. The join
+      //   form seeks on `source_kind` alone and filters every idea-sourced row in the project.
+      // - The unary `+` on `strong`'s `source_kind`. It stops that column from being used for an
+      //   index, so `strong` is found by idea (`target_kind`, `target_id`) and drives the join.
+      //   Without it SQLite walks every chat link in the project and probes each one against
+      //   every idea asked for: links x ideas (1.2M rows for 15k links and 120 ideas, 10k with it).
+      //
+      // The results are the same either way, so only a rows-read assertion notices a regression:
+      // `apps/api/tests/workers/project-data-idea-work.test.ts`.
       `WITH strong AS (
       SELECT l.target_id AS idea_id, l.source_id AS session_id FROM resource_links l
-      WHERE l.source_kind='session' AND l.target_kind='idea'
+      WHERE +l.source_kind='session' AND l.target_kind='idea'
         AND l.target_id IN (SELECT value FROM json_each(?))
         AND l.relation IN ${STRONG_SQL}
     ),
