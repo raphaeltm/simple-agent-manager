@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
 
@@ -256,8 +257,26 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 	}
 
 	gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
+	configureStandaloneGitIdentity(ctx, runtime)
 	s.persistWorkspaceMetadata(runtime)
 	return nil
+}
+
+// configureStandaloneGitIdentity lets the agent commit as the person whose workspace this is. It
+// writes the user's own Git settings, which a restored home folder may replace afterwards. Without
+// it Git refuses to commit, which the agent can still solve itself, so a failure does not stop the
+// workspace.
+func configureStandaloneGitIdentity(ctx context.Context, runtime *WorkspaceRuntime) {
+	name, email, ok := bootstrap.GitIdentity(runtime.GitUserName, runtime.GitUserEmail, runtime.GitHubID)
+	if !ok {
+		slog.Warn("Git author not set: nothing is known about the workspace's user", "workspace", runtime.ID)
+		return
+	}
+	for key, value := range map[string]string{"user.name": name, "user.email": email} {
+		if output, err := runStandaloneGitCommand(ctx, "", nil, "config", "--global", key, value); err != nil {
+			slog.Warn("Git author not set", "workspace", runtime.ID, "setting", key, "error", err, "output", output)
+		}
+	}
 }
 
 func (s *Server) standaloneCloneSpec(ctx context.Context, runtime *WorkspaceRuntime) (standaloneCloneSpec, error) {
