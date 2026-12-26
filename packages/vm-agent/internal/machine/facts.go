@@ -8,8 +8,11 @@ import (
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
-// collector measures the disk that workspaces are on, which need not be the system's.
-var collector = sysinfo.NewCollector(sysinfo.CollectorConfig{DiskMountPath: DefaultRoot, StatFSFunc: statDisk})
+// measured is the disk that workspaces are on, which need not be the system's.
+var measured = sysinfo.CollectorConfig{DiskMountPath: DefaultRoot, StatFSFunc: statDisk}
+
+// collector answers from memory for a few seconds.
+var collector = sysinfo.NewCollector(measured)
 
 func statDisk(path string) (*syscall.Statfs_t, error) {
 	var stat syscall.Statfs_t
@@ -28,8 +31,10 @@ type facts struct {
 	DiskGB   int    `json:"diskGb"`
 }
 
+// diskPercent measures anew each time. With an answer from before its last deletion, the clean-up
+// would go on and delete the files of chats that could have stayed.
 func diskPercent() (float64, error) {
-	metrics, err := collector.CollectQuick()
+	metrics, err := sysinfo.NewCollector(measured).CollectQuick()
 	if err != nil {
 		return 0, err
 	}
