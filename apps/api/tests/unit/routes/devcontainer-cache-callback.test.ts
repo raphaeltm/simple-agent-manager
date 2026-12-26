@@ -62,13 +62,13 @@ function env(overrides: Partial<Env> = {}): Env {
 
 function addNode(
   id: string,
-  columns: { status?: string; nodeClass?: string; runtime?: string } = {}
+  columns: { userId?: string; status?: string; nodeClass?: string; runtime?: string } = {}
 ) {
   sqlite
     .prepare('INSERT INTO nodes (id, user_id, status, node_class, runtime) VALUES (?, ?, ?, ?, ?)')
     .run(
       id,
-      'user-1',
+      columns.userId ?? 'user-1',
       columns.status ?? 'running',
       columns.nodeClass ?? 'managed',
       columns.runtime ?? 'vm'
@@ -228,7 +228,7 @@ describe('devcontainer cache links', () => {
 
   it('never lets one member of a project supply the image another member starts from', async () => {
     addNode('node-1');
-    addNode('node-2');
+    addNode('node-2', { userId: 'user-2' });
     addWorkspace('ws-a', { nodeId: 'node-1', userId: 'user-1' });
     addWorkspace('ws-a2', { nodeId: 'node-1', userId: 'user-1' });
     addMember('project-a', 'user-2');
@@ -238,6 +238,18 @@ describe('devcontainer cache links', () => {
     expect(objectKey(await uploadUrl({ workspaceId: 'ws-a2' }))).toBe(mine);
     const theirs = await uploadUrl({ nodeId: 'node-2', workspaceId: 'ws-other' });
     expect(objectKey(theirs)).not.toBe(mine);
+  });
+
+  it('refuses a workspace whose owner is not the node’s owner', async () => {
+    addNode('node-1', { userId: 'user-1' });
+    addMember('project-a', 'user-2');
+    addWorkspace('ws-mixed', { userId: 'user-2' });
+    addWorkspace('ws-a', { userId: 'user-1' });
+    for (const action of ['download-url', 'upload-url'] as const) {
+      const refused = await request(action, upload(), { workspaceId: 'ws-mixed' });
+      expect(refused.status).toBe(404);
+    }
+    await uploadUrl({ workspaceId: 'ws-a' });
   });
 
   it('keeps repositories, configs and CPU types apart', async () => {

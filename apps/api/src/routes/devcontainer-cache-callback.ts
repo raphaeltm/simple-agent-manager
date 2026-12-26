@@ -76,7 +76,14 @@ async function requireCacheScope(
     })
     .from(schema.workspaces)
     .innerJoin(schema.nodes, eq(schema.nodes.id, schema.workspaces.nodeId))
-    .where(and(eq(schema.workspaces.id, workspaceId), eq(schema.workspaces.nodeId, nodeId)))
+    .where(
+      and(
+        eq(schema.workspaces.id, workspaceId),
+        eq(schema.workspaces.nodeId, nodeId),
+        // Placement never mixes owners. If it ever did, the node must not reach the other owner's image.
+        eq(schema.nodes.userId, schema.workspaces.userId)
+      )
+    )
     .get();
 
   // The same answer for a missing workspace and one on another node, so a node learns nothing.

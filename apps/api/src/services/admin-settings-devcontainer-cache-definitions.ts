@@ -19,7 +19,7 @@ export const DEVCONTAINER_CACHE_SETTINGS: readonly AdminSettingDefinition[] = [
     'devcontainerCache.enabled',
     false,
     'Operations',
-    'Keep built devcontainer images in R2 and reuse them on other machines. Turning this off builds every devcontainer from scratch; images already stored expire on their own. Needs R2 access keys.',
+    'Keep built devcontainer images in R2 and reuse them on other machines. Turning this off takes effect at once and builds every devcontainer from scratch; images already stored expire on their own. Turning it on reaches machines created afterwards. Needs R2 access keys.',
     { legacyEnvironment: 'DEVCONTAINER_CACHE_ENABLED' }
   ),
   integerDefinition(

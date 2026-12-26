@@ -103,7 +103,8 @@ Each machine fetches and stores the image directly with a short-lived link
 - [Machines people added themselves](/docs/architecture/security/#machines-people-add-themselves) and
   Instant workspaces do not build repository devcontainers, so they do not use it.
 - Superadmins can turn this off (`devcontainerCache.enabled`) or change the size limit in
-  [Admin → Settings](/docs/guides/admin-settings/). It needs the installation's
+  [Admin → Settings](/docs/guides/admin-settings/). Turning it off takes effect at once. Turning it back on
+  reaches machines created after that. It needs the installation's
   [R2 access keys](/docs/reference/configuration/); without them, every devcontainer is built from
   scratch.
 

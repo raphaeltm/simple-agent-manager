@@ -633,8 +633,10 @@ A node keeps built devcontainer images in the installation's R2 bucket through p
 
 - **One object per link.** The Worker derives the object key from the workspace's own row: project,
   owner, repository, devcontainer configuration and CPU type (`devcontainerCacheKey` in
-  `apps/api/src/services/devcontainer-cache.ts`). A request cannot name a key, so a link for one project
-  or person never reaches another's image. An upload link is signed for one exact size.
+  `apps/api/src/services/devcontainer-cache.ts`). A request cannot name a key, so a link reaches one
+  project's image for one person and nothing else. An upload link is signed for one exact size. A link
+  that was already issued keeps working until it expires (`devcontainerCache.urlMinutes`, 15 minutes
+  unless changed), even if the workspace stops or its owner leaves the project in the meantime.
 - **SAM's own VMs only.** The route accepts the callback token of a VM SAM created, for a live workspace on
   that VM whose owner may still work on the project. It refuses machines people added themselves and
   Instant containers. A workspace's own token is refused too, because processes inside the devcontainer
@@ -644,8 +646,11 @@ A node keeps built devcontainer images in the installation's R2 bucket through p
 - **Links are never logged.** Transfer errors drop the URL (`transferError` in
   `packages/vm-agent/internal/cache/client.go`).
 - **Nothing is shared between people.** A digest shows that an image arrived intact, not who built it. Code
-  that escapes a devcontainer can use its VM's token to replace the image that the same person's next
-  workspace for that project starts from. It cannot replace anyone else's.
+  on the VM itself, which includes a repository's `initializeCommand`, can read the VM's token. With it,
+  that code can read or replace the stored images of the same person's projects that have a live workspace
+  on that VM. A replaced image is what that person's next workspace for that project starts from, on any
+  branch. It cannot reach another person's images. If you open a branch you do not trust, open it in a
+  project of its own on its own machine.
 
 ### Where security review should focus
 
