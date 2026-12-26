@@ -4,9 +4,9 @@
  * lives in `container-image-reuse.ts` and is tested without these.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { type FingerprintIo, jsonObject } from './container-image-fingerprints';
 
@@ -23,14 +23,41 @@ export interface ContainerTarget {
   repository: string;
 }
 
+/** A file compiled from this repository that a Dockerfile only copies into the image. */
+export interface CompiledFile {
+  /** Path relative to the build context. */
+  source: string;
+  /** Absolute path in the image. */
+  destination: string;
+  mode: number;
+}
+
 /** A failed `docker build`. Wrangler's build of the same Dockerfile would fail too. */
 export class ImageBuildError extends Error {}
 
 export interface RegistryIo {
   /** Digest of `<repository>:<tag>`, null when the tag does not exist. Throws on doubt. */
   lookup(repository: string, tag: string): Promise<string | null>;
-  /** Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest. */
-  buildAndPush(target: ContainerTarget, repository: string, tag: string): Promise<string>;
+  /**
+   * Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest.
+   * `layersTag` also names the image as a base for `appendFiles`, best effort.
+   */
+  buildAndPush(
+    target: ContainerTarget,
+    repository: string,
+    tag: string,
+    layersTag?: string
+  ): Promise<string>;
+  /**
+   * Put `files` in one new layer on `<repository>@<base>`, push it as `<repository>:<tag>`,
+   * return the pushed digest. Runs no Dockerfile and downloads no base layer.
+   */
+  appendFiles(
+    repository: string,
+    base: string,
+    tag: string,
+    files: readonly CompiledFile[]
+  ): Promise<string>;
 }
 
 function message(error: unknown): string {
@@ -80,6 +107,8 @@ export function runProcess(
     });
     child.on('error', reject);
     child.on('close', (code) => resolvePromise({ code: code ?? 1, stdout, stderr }));
+    // A command may exit without reading its input (EPIPE); its exit code decides, not the write.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(options.input ?? '');
   });
 }
@@ -196,7 +225,7 @@ export function dockerRegistry(input: {
         throw new Error('Registry returned no single-image digest');
       return digest;
     },
-    async buildAndPush(target, repository, tag) {
+    async buildAndPush(target, repository, tag, layersTag) {
       const image = `${repository}:${tag}`;
       try {
         await runChecked(
@@ -207,6 +236,9 @@ export function dockerRegistry(input: {
             '-t',
             image,
             ...BUILD_FLAGS,
+            // The installation builder's Docker has no bridge network. Wrangler reads the same
+            // variable for its own builds (installer-builder-bootstrap.sh).
+            ...(process.env.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST ? ['--network', 'host'] : []),
             '-f',
             join(input.contextDir, target.dockerfile),
             input.contextDir,
@@ -228,7 +260,53 @@ export function dockerRegistry(input: {
             ?.split('@')[1]
         : undefined;
       if (!digest) throw new Error(`No pushed digest for ${image}`);
+      if (layersTag) {
+        // Every blob is in the registry already, so this writes a tag only. Without it the next
+        // deploy that changes a compiled file builds the image in full.
+        const layers = `${repository}:${layersTag}`;
+        await runChecked('docker', ['tag', image, layers])
+          .then(() => runChecked('docker', ['push', layers], { env }))
+          .catch((error: unknown) =>
+            console.error(`Could not tag the append base: ${message(error)}`)
+          );
+      }
       return digest;
+    },
+    async appendFiles(repository, base, tag, files) {
+      const stage = mkdtempSync(join(tmpdir(), 'sam-layer-'));
+      try {
+        for (const file of files) {
+          const staged = join(stage, 'root', file.destination);
+          mkdirSync(dirname(staged), { recursive: true });
+          copyFileSync(join(input.contextDir, file.source), staged);
+          chmodSync(staged, file.mode);
+        }
+        const layer = join(stage, 'layer.tar.gz');
+        // Files only, no directory entries: the image's directories keep their owner and mode.
+        await runChecked('tar', [
+          '--owner=0',
+          '--group=0',
+          '--numeric-owner',
+          '--mtime=@0',
+          '-C',
+          join(stage, 'root'),
+          '-czf',
+          layer,
+          ...files.map((file) => file.destination.replace(/^\//, '')),
+        ]);
+        const env = await login(['--push', '--pull']);
+        const image = `${repository}:${tag}`;
+        await runChecked(
+          'crane',
+          ['append', '--base', `${repository}@${base}`, '--new_layer', layer, '--new_tag', image],
+          { env }
+        );
+        const digest = (await runChecked('crane', ['digest', image], { env })).trim();
+        if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error(`No pushed digest for ${image}`);
+        return digest;
+      } finally {
+        rmSync(stage, { recursive: true, force: true });
+      }
     },
     dispose: () => rmSync(configDir, { recursive: true, force: true }),
   };

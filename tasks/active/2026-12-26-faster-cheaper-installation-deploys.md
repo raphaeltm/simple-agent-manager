@@ -32,18 +32,18 @@ Measured on staging2 on 2026-12-25 with an experiment branch, each case once. Ma
 
 ## Implementation checklist
 
-- [ ] `installer-build-cache.mjs`: same file modes for built and restored outputs; drop macOS agent files and `version.json`
-- [ ] Engine: compile only the Linux agent targets
-- [ ] Publisher (`installer-artifacts.yml`) and build-fit script: same Linux targets, so published files match what the engine expects
-- [ ] Engine: build only the web app and the packages the Workers bundle
-- [ ] CLI: reproducible build flags; cache keyed by the `packages/cli` tree and Go version; `version.json` always written
-- [ ] `container-image-registry.ts` and `container-image-reuse.ts`: `layers-<key>` tag, `appendFiles`, `appended` outcome, host networking for the builder's Docker
-- [ ] Engine: run the image step in installations; any failure falls back to Wrangler and is reported
-- [ ] Record each image's outcome in the stored timings
-- [ ] One uv install script shared by the engine and `deploy-reusable.yml`
-- [ ] One-step rollout only with `stagingMode`
-- [ ] Tests, each guard proven by deleting it once
-- [ ] Docs: `self-hosting.mdx`, `installer.mdx`, `vm-agent.md` where affected
+- [x] `installer-build-cache.mjs`: same file modes for built and restored outputs; drop macOS agent files and `version.json`
+- [x] Engine: compile only the Linux agent targets
+- [x] Publisher (`installer-artifacts.yml`) and build-fit script: same Linux targets, so published files match what the engine expects
+- [x] Engine: build only the web app and the packages the Workers bundle
+- [x] CLI: reproducible build flags; cache keyed by the `packages/cli` tree and Go version; `version.json` always written
+- [x] `container-image-registry.ts` and `container-image-reuse.ts`: `layers-<key>` tag, `appendFiles`, `appended` outcome, host networking for the builder's Docker
+- [x] Engine: run the image step in installations; any failure falls back to Wrangler and is reported
+- [x] Record each image's outcome in the stored timings
+- [x] One uv install script shared by the engine and `deploy-reusable.yml`
+- [x] One-step rollout only with `stagingMode`
+- [x] Tests, each guard proven by deleting it once
+- [x] Docs: `self-hosting.mdx`, `installer.mdx`, `vm-agent.md` where affected
 
 ## Acceptance criteria
 

@@ -8,6 +8,7 @@ import { fingerprintInputs, type FingerprintIo } from './container-image-fingerp
 import { analyzeDockerfile } from './container-image-inputs';
 import {
   applyImageOverrides,
+  COMPILED_FILES,
   type ContainerTarget,
   ImageBuildError,
   latestRolloutFailedIn,
@@ -23,6 +24,8 @@ const REPOSITORY = 'sam-api-staging-vmagentcontainer-staging';
 const REGISTRY_REPOSITORY = `registry.cloudflare.com/${ACCOUNT}/${REPOSITORY}`;
 const DIGEST = `sha256:${'d'.repeat(64)}`;
 const NEW_DIGEST = `sha256:${'e'.repeat(64)}`;
+/** A first build looks for the image, then for one to append to. */
+const FIRST_BUILD_LOOKUPS = 2;
 const target: ContainerTarget = {
   className: 'VmAgentContainer',
   dockerfile: 'Dockerfile.vm-agent-container',
@@ -98,8 +101,10 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
   let registry: RegistryIo & {
     lookup: ReturnType<typeof vi.fn>;
     buildAndPush: ReturnType<typeof vi.fn>;
+    appendFiles: ReturnType<typeof vi.fn>;
   };
   let published: Map<string, string>;
+  let appends: number;
   let network: ReturnType<typeof fakeNetwork>;
   let rolloutState: 'completed' | 'failed' | 'unreadable';
 
@@ -138,12 +143,21 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     rolloutState = 'completed';
     // A registry that remembers what was pushed, like the account registry does.
     published = new Map();
+    appends = 0;
     registry = {
       lookup: vi.fn(
         async (repository: string, tag: string) => published.get(`${repository}:${tag}`) ?? null
       ),
-      buildAndPush: vi.fn(async (_target: ContainerTarget, repository: string, tag: string) => {
-        const digest = published.size ? NEW_DIGEST : DIGEST;
+      buildAndPush: vi.fn(
+        async (_target: ContainerTarget, repository: string, tag: string, layersTag?: string) => {
+          const digest = published.size ? NEW_DIGEST : DIGEST;
+          published.set(`${repository}:${tag}`, digest);
+          if (layersTag) published.set(`${repository}:${layersTag}`, digest);
+          return digest;
+        }
+      ),
+      appendFiles: vi.fn(async (repository: string, _base: string, tag: string) => {
+        const digest = `sha256:${String(++appends).repeat(64)}`;
         published.set(`${repository}:${tag}`, digest);
         return digest;
       }),
@@ -183,7 +197,8 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     expect(registry.buildAndPush).toHaveBeenCalledWith(
       target,
       REGISTRY_REPOSITORY,
-      `inputs-${first.key}`
+      `inputs-${first.key}`,
+      expect.stringMatching(/^layers-[a-f0-9]{64}$/)
     );
 
     const second = await resolveContainerImage(target, deps());
@@ -209,9 +224,103 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
       expect(next).toMatchObject({ outcome: 'built', key: first.key });
       expect(next.reason).toMatch(reason);
       expect(next.reference).toBe(`${REGISTRY_REPOSITORY}@${NEW_DIGEST}`);
-      expect(registry.lookup).toHaveBeenCalledTimes(1);
+      expect(registry.lookup).toHaveBeenCalledTimes(FIRST_BUILD_LOOKUPS);
     }
   );
+
+  describe('when only compiled binaries changed', () => {
+    const agent = 'container-artifacts/vm-agent-linux-amd64';
+    const version = 'container-artifacts/vm-agent-version.json';
+    const release = (bytes: string) => {
+      writeFileSync(join(context, agent), bytes);
+      writeFileSync(join(context, version), `{"sha256":"${bytes}"}`);
+    };
+
+    it('puts them on the last full build, never on an earlier append, then reuses the result', async () => {
+      const first = await resolveContainerImage(target, deps());
+      for (const [index, bytes] of ['v2', 'v3'].entries()) {
+        release(bytes);
+        const next = await resolveContainerImage(target, deps());
+        const digest = `sha256:${String(index + 1).repeat(64)}`;
+        expect(next).toMatchObject({
+          outcome: 'appended',
+          reference: `${REGISTRY_REPOSITORY}@${digest}`,
+        });
+        expect(next.key).not.toBe(first.key);
+        expect(registry.appendFiles).toHaveBeenLastCalledWith(
+          REGISTRY_REPOSITORY,
+          DIGEST,
+          `inputs-${next.key}`,
+          COMPILED_FILES[target.dockerfile]
+        );
+        expect(await resolveContainerImage(target, deps())).toMatchObject({
+          outcome: 'reused',
+          reference: `${REGISTRY_REPOSITORY}@${digest}`,
+        });
+      }
+      expect(registry.buildAndPush).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [
+        'a Debian security update',
+        () => {
+          upstream.aptIndex['bookworm-security'] = 'f'.repeat(64);
+        },
+      ],
+      [
+        'a transitive npm release',
+        () => {
+          upstream.npm.zod = '4.7.0';
+        },
+      ],
+      [
+        'another copied file',
+        () =>
+          writeFileSync(
+            join(context, 'container-entrypoints/vm-agent-bootstrap.sh'),
+            '#!/bin/sh\n'
+          ),
+      ],
+      [
+        'the Dockerfile',
+        () => {
+          const path = join(context, target.dockerfile);
+          writeFileSync(path, `${readFileSync(path, 'utf8')}\nLABEL changed=yes\n`);
+        },
+      ],
+    ])('builds in full when %s changed as well', async (_name, change) => {
+      await resolveContainerImage(target, deps());
+      release('v2');
+      change();
+      expect((await resolveContainerImage(target, deps())).outcome).toBe('built');
+      expect(registry.appendFiles).not.toHaveBeenCalled();
+      expect(registry.buildAndPush).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['failed', 'unreadable'] as const)(
+      'builds in full when the latest rollout is %s',
+      async (state) => {
+        await resolveContainerImage(target, deps());
+        release('v2');
+        rolloutState = state;
+        expect((await resolveContainerImage(target, deps())).outcome).toBe('built');
+        expect(registry.appendFiles).not.toHaveBeenCalled();
+      }
+    );
+
+    it('builds in full and says why when the append fails', async () => {
+      await resolveContainerImage(target, deps());
+      release('v2');
+      registry.appendFiles.mockRejectedValueOnce(new Error('spawn crane ENOENT'));
+      const next = await resolveContainerImage(target, deps());
+      expect(next).toMatchObject({
+        outcome: 'built',
+        reference: `${REGISTRY_REPOSITORY}@${NEW_DIGEST}`,
+      });
+      expect(next.reason).toMatch(/append failed \(spawn crane ENOENT\)/);
+    });
+  });
 
   it('never reuses when a resolved npm tree runs an unreviewed install script', async () => {
     await resolveContainerImage(target, deps());
@@ -233,11 +342,6 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
   });
 
   it.each([
-    [
-      'a new vm-agent binary',
-      (c: string, _u: Upstream) =>
-        writeFileSync(join(c, 'container-artifacts/vm-agent-linux-amd64'), 'v2'),
-    ],
     [
       'a Debian security update',
       (_c: string, u: Upstream) => (u.aptIndex['bookworm-security'] = 'f'.repeat(64)),
@@ -272,7 +376,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     const decision = await resolveContainerImage(target, deps());
     expect(decision).toMatchObject({ outcome: 'rebuild-by-wrangler', reference: null, key: null });
     expect(decision.reason).toMatch(/^fingerprint failed/);
-    expect(registry.lookup).toHaveBeenCalledTimes(1);
+    expect(registry.lookup).toHaveBeenCalledTimes(FIRST_BUILD_LOOKUPS);
   });
 
   it('never reuses when a copied input is missing', async () => {
@@ -347,7 +451,9 @@ describe('resolveContainerImage for the sandbox image', () => {
       let pushes = 0;
       const registry: RegistryIo = {
         lookup: async (repository, tag) => published.get(`${repository}:${tag}`) ?? null,
-        buildAndPush: async (_target, repository, tag) => {
+        appendFiles: () => Promise.reject(new Error('the sandbox image has no compiled files')),
+        buildAndPush: async (_target, repository, tag, layersTag) => {
+          expect(layersTag).toBeUndefined();
           const digest = pushes++ ? NEW_DIGEST : DIGEST;
           published.set(`${repository}:${tag}`, digest);
           return digest;
@@ -388,6 +494,57 @@ describe('resolveContainerImage for the sandbox image', () => {
     } finally {
       rmSync(context, { recursive: true, force: true });
     }
+  });
+});
+
+describe('COMPILED_FILES', () => {
+  // An append skips every build step after the COPY. That is only the same image when those
+  // steps do not read the compiled file, so each one is listed here in full.
+  const HARMLESS_LATER_STEPS: Record<string, string[]> = {
+    'Dockerfile.vm-agent-container': [
+      'RUN chmod +x /usr/local/bin/vm-agent-bootstrap /usr/local/bin/vm-agent && mkdir -p /workspaces /var/lib/vm-agent/agents/bin /var/lib/vm-agent/agents/npm /var/lib/vm-agent/agents/uv-tools /var/lib/vm-agent/agents/uv-python && touch /usr/local/bin/git-credential-sam && chown -R node:node /workspaces /var/lib/vm-agent /usr/local/bin/git-credential-sam',
+    ],
+    'Dockerfile.compose-builder': [
+      'RUN chmod 0755 /usr/local/bin/sam-builder /usr/local/bin/compose-builder',
+    ],
+  };
+  const instructions = (dockerfile: string) =>
+    readFileSync(join(root, 'apps/api', dockerfile), 'utf8')
+      .split('\n')
+      .filter((line) => !line.startsWith('#'))
+      .join('\n')
+      .replace(/\\\n\s*/g, '')
+      .split('\n')
+      .map((line) => line.trim().replace(/\s+/g, ' '))
+      .filter(Boolean);
+
+  it('names every binary the agent build puts into an image', () => {
+    const compiled = ['Dockerfile.sandbox', ...Object.keys(COMPILED_FILES)].flatMap((dockerfile) =>
+      instructions(dockerfile).flatMap((line) => {
+        const copy =
+          /^COPY (?:--chmod=\d+ )?(container-artifacts\/(?:vm-agent|sam-builder)-\S+) (\S+)$/;
+        const match = copy.exec(line);
+        return match ? [[dockerfile, match[1], match[2]]] : [];
+      })
+    );
+    expect(compiled).toEqual(
+      Object.entries(COMPILED_FILES).flatMap(([dockerfile, files]) =>
+        files.map((file) => [dockerfile, file.source, file.destination])
+      )
+    );
+  });
+
+  it.each(Object.keys(COMPILED_FILES))('are only given a mode after their COPY in %s', (name) => {
+    const lines = instructions(name);
+    const first = lines.findIndex((line) =>
+      COMPILED_FILES[name].some((file) => line.includes(file.source))
+    );
+    expect(first).toBeGreaterThan(-1);
+    const later = lines.slice(first);
+    expect(later.filter((line) => /^(?:RUN|ADD|ONBUILD|VOLUME)\b/.test(line))).toEqual(
+      HARMLESS_LATER_STEPS[name]
+    );
+    expect(later.some((line) => line.startsWith('FROM'))).toBe(false);
   });
 });
 

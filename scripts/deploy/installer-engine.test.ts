@@ -117,25 +117,31 @@ const BUILT_FILES: Record<string, string[]> = {
     'apps/api/container-artifacts/sam-builder-linux-amd64',
     'apps/api/container-artifacts/install-opencode.sh',
   ],
-  'vm-agent build-all': [
+  'vm-agent linux': [
     'packages/vm-agent/bin/vm-agent-linux-amd64',
     'packages/vm-agent/bin/vm-agent-linux-arm64',
-    'packages/vm-agent/bin/vm-agent-darwin-amd64',
-    'packages/vm-agent/bin/vm-agent-darwin-arm64',
   ],
   'cli build-all': [
     'packages/cli/bin/sam-linux-amd64',
     'packages/cli/bin/sam-linux-arm64',
     'packages/cli/bin/sam-darwin-amd64',
     'packages/cli/bin/sam-darwin-arm64',
-    'packages/cli/bin/version.json',
   ],
+  'cli version': ['packages/cli/bin/version.json'],
 };
+/** The make target a command names; anything else fails the test instead of building nothing. */
+function makeTarget(args: string[]): string {
+  if (args.includes('prepare-container')) return 'prepare-container';
+  const line = args.join(' ');
+  if (line.includes('packages/vm-agent build-linux-amd64 build-linux-arm64'))
+    return 'vm-agent linux';
+  if (line === '-C packages/cli build-all') return 'cli build-all';
+  if (line === '-C packages/cli version') return 'cli version';
+  throw new Error(`Unexpected make target: ${line}`);
+}
 /** Simulates the make targets: every build writes distinguishable bytes. */
 function simulateMake(root: string, args: string[]) {
-  const target = args.includes('prepare-container')
-    ? 'prepare-container'
-    : `${args.includes('packages/cli') ? 'cli' : 'vm-agent'} build-all`;
+  const target = makeTarget(args);
   const build = ++outputBuilds.count;
   for (const file of BUILT_FILES[target] ?? []) {
     mkdirSync(join(root, file, '..'), { recursive: true });
@@ -153,8 +159,9 @@ function simulateMake(root: string, args: string[]) {
     );
   }
 }
-const makeCalls = (commands: Array<{ executable: string }>) =>
-  commands.filter((entry) => entry.executable === 'make').length;
+/** Compile steps only: `version` writes one line of JSON and runs on every deploy. */
+const makeCalls = (commands: Array<{ executable: string; args: string[] }>) =>
+  commands.filter((entry) => entry.executable === 'make' && !entry.args.includes('version')).length;
 function fixture(failOn?: string) {
   const root = mkdtempSync(join(tmpdir(), 'installer-engine-'));
   // The API Worker's secrets as Cloudflare holds them: a fresh installation has none.
@@ -171,6 +178,9 @@ function fixture(failOn?: string) {
     '[[containers]]\nclass_name = "SandboxDO"\nimage = "./Dockerfile.sandbox"\n'
   );
   let dirty = '';
+  let cliTree = 'c'.repeat(40);
+  // What container-image-reuse.ts reports; null means it reports nothing.
+  let imageDecisions: unknown = [];
   const commands: Array<{
     executable: string;
     args: string[];
@@ -201,6 +211,13 @@ function fixture(failOn?: string) {
       if (command.executable === 'make') simulateMake(root, command.args);
       if (command.executable === 'go') return 'go version go1.26.12 linux/amd64';
       if (command.executable === 'git' && command.args[0] === 'status') return dirty;
+      if (command.executable === 'git' && command.args.includes('HEAD:packages/cli'))
+        return `${cliTree}\n`;
+      if (command.args.includes('scripts/deploy/container-image-reuse.ts') && imageDecisions)
+        writeFileSync(
+          String(options.env.CONTAINER_IMAGE_DECISIONS_FILE),
+          JSON.stringify(imageDecisions)
+        );
       if (command.executable === 'git')
         return command.args.includes('HEAD') ? `${config.sourceCommit}\n` : 'false\n';
       if (command.args.includes('scripts/deploy/resolve-vm-agent-release.sh'))
@@ -286,6 +303,12 @@ function fixture(failOn?: string) {
     keyWrites,
     setDirty: (value: string) => {
       dirty = value;
+    },
+    setCliTree: (value: string) => {
+      cliTree = value;
+    },
+    setImageDecisions: (value: unknown) => {
+      imageDecisions = value;
     },
   };
 }
@@ -489,7 +512,7 @@ describe('installation engine', () => {
       ...inner,
       async run(command, options) {
         const line = [command.executable, ...command.args].join(' ');
-        if (line.includes('packages/vm-agent build-all')) started.vmAgent = true;
+        if (line.includes('packages/vm-agent build-linux-amd64')) started.vmAgent = true;
         if (line.includes('packages/cli build-all')) started.cli = true;
         if (started.vmAgent && started.cli) release();
         if (line === 'pulumi up --yes --skip-preview') {
@@ -511,15 +534,17 @@ describe('installation engine', () => {
     const makes = f.commands
       .filter((entry) => entry.executable === 'make')
       .map((entry) => entry.args.join(' '));
-    const buildAll = makes.findIndex((args) => args.includes('packages/vm-agent build-all'));
+    const binaries = makes.findIndex((args) =>
+      args.includes('packages/vm-agent build-linux-amd64 build-linux-arm64')
+    );
     const prepare = makes.findIndex((args) => args.includes('prepare-container'));
-    expect(buildAll).toBeGreaterThanOrEqual(0);
-    expect(prepare).toBeGreaterThan(buildAll);
+    expect(binaries).toBeGreaterThanOrEqual(0);
+    expect(prepare).toBeGreaterThan(binaries);
     expect(makes[prepare]).toContain('-o build-linux-amd64');
   });
 
   it('reports a failed background Go build at the build phase, after infrastructure', async () => {
-    const f = fixture('build-all');
+    const f = fixture('build-linux-arm64');
     const events: Array<{ phase?: string; status?: string }> = [];
     let state: EngineCheckpoint | undefined;
     await expect(
@@ -609,10 +634,12 @@ describe('installation engine', () => {
       save() {},
     });
     const lines = f.commands.map((entry) => [entry.executable, ...entry.args].join(' '));
-    expect(lines.some((line) => line.includes('packages/vm-agent build-all'))).toBe(false);
+    expect(lines.some((line) => line.includes('packages/vm-agent build-linux-amd64'))).toBe(false);
     expect(lines.some((line) => line.includes('prepare-container'))).toBe(false);
     for (const path of VM_AGENT_OUTPUTS)
       expect(readFileSync(join(root, path), 'utf8')).toBe(`prebuilt ${path}`);
+    // Published images win: this account's own reuse step does not run.
+    expect(lines.some((line) => line.includes('container-image-reuse.ts'))).toBe(false);
     const reference = `registry.cloudflare.com/${config.accountId}/${config.prefix}-api-prod-sandboxdo-prebuilt@${digest}`;
     const resync = f.commands.findIndex(
       (entry) =>
@@ -645,8 +672,154 @@ describe('installation engine', () => {
       save() {},
     });
     const lines = f.commands.map((entry) => [entry.executable, ...entry.args].join(' '));
-    expect(lines.some((line) => line.includes('packages/vm-agent build-all'))).toBe(true);
+    expect(lines.some((line) => line.includes('packages/vm-agent build-linux-amd64'))).toBe(true);
     expect(f.commands.some((entry) => entry.env.SAM_CONTAINER_IMAGE_OVERRIDES)).toBe(false);
+  });
+
+  describe('container images', () => {
+    const digest = `sha256:${'b'.repeat(64)}`;
+    const reference = `registry.cloudflare.com/${config.accountId}/${config.prefix}-api-prod-sandboxdo-production@${digest}`;
+    const decision = { className: 'SandboxDO', outcome: 'reused', reference, seconds: 4 };
+    const lines = (commands: Array<{ executable: string; args: string[] }>) =>
+      commands.map((entry) => [entry.executable, ...entry.args].join(' '));
+    const isReuse = (line: string) => line.includes('scripts/deploy/container-image-reuse.ts');
+    const isApiDeploy = (line: string) =>
+      line.includes('@simple-agent-manager/api exec wrangler deploy');
+
+    it('deploys the images the reuse step chose, and stores each outcome', async () => {
+      const f = fixture();
+      f.setImageDecisions([
+        decision,
+        {
+          className: 'VmAgentContainer',
+          outcome: 'rebuild-by-wrangler',
+          reference: null,
+          seconds: 1,
+        },
+      ]);
+      let state: EngineCheckpoint | undefined;
+      const events: Array<{ phase?: string }> = [];
+      await runInstallerEngine(config, {
+        ...f,
+        environment: privateEnv,
+        emit: (event) => events.push(event),
+        save: (value) => {
+          state = structuredClone(value);
+        },
+      });
+      const all = lines(f.commands);
+      const reuse = all.findIndex(isReuse);
+      const prepared = all.findIndex((line) => line.includes('prepare-container'));
+      // The images copy the compiled agent, so it must exist when their keys are computed.
+      expect(prepared).toBeGreaterThan(-1);
+      expect(reuse).toBeGreaterThan(prepared);
+      expect(f.commands[reuse].env).toMatchObject({
+        API_WORKER_NAME: `${config.prefix}-api-prod`,
+        DEPLOY_ENV: config.environment,
+      });
+      const deploys = f.commands.filter((entry) =>
+        isApiDeploy([entry.executable, ...entry.args].join(' '))
+      );
+      expect(deploys.length).toBeGreaterThan(0);
+      // Only the class with a reference is overridden; Wrangler builds the other.
+      for (const deploy of deploys)
+        expect(deploy.env.SAM_CONTAINER_IMAGE_OVERRIDES).toBe(
+          JSON.stringify({ SandboxDO: reference })
+        );
+      const resync = f.commands.findIndex(
+        (entry) =>
+          entry.args.includes('scripts/deploy/sync-wrangler-config.ts') &&
+          entry.env.SAM_CONTAINER_IMAGE_OVERRIDES !== undefined
+      );
+      expect(resync).toBeGreaterThan(reuse);
+      expect(resync).toBeLessThan(all.findIndex(isApiDeploy));
+      expect(state?.timings?.commands).toEqual(
+        expect.arrayContaining([
+          { phase: 'bootstrap-api-tail', label: 'container-image sandboxdo reused', ms: 4000 },
+          {
+            phase: 'bootstrap-api-tail',
+            label: 'container-image vmagentcontainer rebuild-by-wrangler',
+            ms: 1000,
+          },
+        ])
+      );
+      // The service drops every timing when one label has another shape (builder-validate.ts).
+      for (const { label } of state?.timings?.commands ?? [])
+        expect(label).toMatch(/^[a-z0-9][a-z0-9 .-]{0,159}$/);
+      expect(events.some((event) => event.phase === 'container-images')).toBe(false);
+    });
+
+    it.each([
+      ['the step fails', (f: ReturnType<typeof fixture>) => f],
+      [
+        'it reports nothing',
+        (f: ReturnType<typeof fixture>) => {
+          f.setImageDecisions(null);
+          return f;
+        },
+      ],
+      [
+        'it reports an unknown outcome',
+        (f: ReturnType<typeof fixture>) => {
+          f.setImageDecisions([{ ...decision, outcome: 'guessed' }]);
+          return f;
+        },
+      ],
+    ])('leaves the images to Wrangler and says so when %s', async (name, prepare) => {
+      const f = prepare(
+        fixture(name === 'the step fails' ? 'scripts/deploy/container-image-reuse.ts' : undefined)
+      );
+      const events: Array<Record<string, unknown>> = [];
+      const state = await runInstallerEngine(config, {
+        ...f,
+        environment: privateEnv,
+        emit: (event) => events.push({ ...event }),
+        save() {},
+      });
+      expect(state.status).toBe('completed');
+      expect(lines(f.commands).some(isReuse)).toBe(true);
+      expect(lines(f.commands).some(isApiDeploy)).toBe(true);
+      expect(f.commands.some((entry) => entry.env.SAM_CONTAINER_IMAGE_OVERRIDES)).toBe(false);
+      expect(events.filter((event) => event.status === 'failed')).toEqual([
+        expect.objectContaining({
+          phase: 'container-images',
+          operation: 'container-image-reuse',
+          ...(name === 'the step fails' ? { exitCode: 23 } : {}),
+        }),
+      ]);
+    });
+
+    it('never reads the decisions of an earlier run in the same checkout', async () => {
+      const f = fixture();
+      f.setImageDecisions(null);
+      mkdirSync(join(f.root, '.wrangler/installer-engine'), { recursive: true });
+      writeFileSync(
+        join(f.root, '.wrangler/installer-engine/container-images.json'),
+        JSON.stringify([decision])
+      );
+      await runInstallerEngine(config, { ...f, environment: privateEnv, emit() {}, save() {} });
+      expect(lines(f.commands).some(isReuse)).toBe(true);
+      expect(f.commands.some((entry) => entry.env.SAM_CONTAINER_IMAGE_OVERRIDES)).toBe(false);
+    });
+  });
+
+  it('builds the web app and the packages the Workers import, and nothing else', async () => {
+    const f = fixture();
+    await runInstallerEngine(config, { ...f, environment: privateEnv, emit() {}, save() {} });
+    const builds = f.commands.filter(
+      (entry) => entry.executable === 'pnpm' && entry.args.includes('build')
+    );
+    expect(builds.map((entry) => entry.args)).toEqual([
+      [
+        'exec',
+        'turbo',
+        'run',
+        'build',
+        '--filter=@simple-agent-manager/web...',
+        '--filter=@simple-agent-manager/api^...',
+        '--filter=@simple-agent-manager/tail-worker^...',
+      ],
+    ]);
   });
 
   it('runs the migration checks without capturing their progress output', async () => {
@@ -751,7 +924,8 @@ describe('installation engine', () => {
     ).toBe(false);
     expect(
       f.commands.some(
-        (entry) => entry.args.includes('packages/vm-agent') && entry.args.includes('build-all')
+        (entry) =>
+          entry.args.includes('packages/vm-agent') && entry.args.includes('build-linux-arm64')
       )
     ).toBe(false);
     expect(
@@ -1151,7 +1325,7 @@ describe('installation engine', () => {
       },
     });
     expect(makeCalls(second.commands)).toBe(0);
-    for (const file of [...BUILT_FILES['vm-agent build-all']!, ...BUILT_FILES['cli build-all']!])
+    for (const file of [...BUILT_FILES['vm-agent linux']!, ...BUILT_FILES['cli build-all']!])
       expect(readFileSync(join(second.root, file))).toEqual(readFileSync(join(first.root, file)));
     expect(artifacts).toEqual([
       expect.objectContaining({ kind: 'vm-agent-container', version: 'd'.repeat(40) }),
@@ -1164,6 +1338,47 @@ describe('installation engine', () => {
           entry.args.includes(join(second.root, 'packages/cli/bin/sam-linux-amd64'))
       )
     ).toBe(true);
+  });
+  it('reuses the CLI across commits until packages/cli changes, and names each commit', async () => {
+    const cache = memoryStore();
+    const options = { environment: privateEnv, emit() {}, save() {}, buildCache: cache.buildCache };
+    const cliMakes = (commands: Array<{ executable: string; args: string[] }>) =>
+      commands
+        .filter((entry) => entry.executable === 'make' && entry.args.includes('packages/cli'))
+        .map((entry) => entry.args.at(-1));
+    const first = fixture();
+    await runInstallerEngine(config, { ...first, ...options });
+    expect(cliMakes(first.commands)).toEqual(['build-all', 'version']);
+
+    // A later commit that left packages/cli alone. version.json names the commit, so it is
+    // written again and published with the reused binaries.
+    const later = fixture();
+    const inner = later.runner;
+    const nextCommit = 'b'.repeat(40);
+    const runner: EngineRunner = {
+      ...inner,
+      run: async (command, opts) =>
+        command.executable === 'git' && command.args.includes('HEAD')
+          ? `${nextCommit}\n`
+          : inner.run(command, opts),
+    };
+    await expect(
+      runInstallerEngine({ ...config, sourceCommit: nextCommit }, { ...later, runner, ...options })
+    ).rejects.toThrow('phase health'); // The fixture's health answers name the first commit.
+    expect(cliMakes(later.commands)).toEqual(['version']);
+    expect(readFileSync(join(later.root, 'packages/cli/bin/sam-linux-amd64'))).toEqual(
+      readFileSync(join(first.root, 'packages/cli/bin/sam-linux-amd64'))
+    );
+    expect(
+      later.commands.some((entry) =>
+        entry.args.includes(join(later.root, 'packages/cli/bin/version.json'))
+      )
+    ).toBe(true);
+
+    const changed = fixture();
+    changed.setCliTree('d'.repeat(40));
+    await runInstallerEngine(config, { ...changed, ...options });
+    expect(cliMakes(changed.commands)).toEqual(['build-all', 'version']);
   });
   it('rebuilds instead of trusting a corrupted cache entry, then repairs it', async () => {
     const cache = memoryStore();

@@ -718,9 +718,11 @@ outside its range fails the step. With the defaults the step takes at most about
 
 ### Container image reuse
 
-Before the API Worker is deployed, the **Resolve container images** step
-(`scripts/deploy/container-image-reuse.ts`) gives each Instant container image a
-content key. The key covers the Dockerfile, every file it copies, and a
+Before the API Worker is deployed, `scripts/deploy/container-image-reuse.ts` gives
+each Instant container image a content key. It runs as the **Resolve container
+images** step of a **Deploy Production** run, and in every install and update by an
+installation service (`resolveContainerImages()` in
+`scripts/deploy/installer-engine-container-images.ts`). The key covers the Dockerfile, every file it copies, and a
 fingerprint of every input installed from the network: the apt package indexes
 of each suite the image installs from, every URL the build fetches, the resolved
 dependency tree of each `npm install -g` package, and the resolved PyPI
@@ -731,7 +733,12 @@ account's container registry records an image built from those inputs.
 - **Inputs unchanged:** the deploy uses that image's digest. Nothing is built or
   pushed, and when it is the running image Wrangler reports no change and starts
   no rollout, so the rollout gate returns at once.
-- **Inputs changed** (including an upstream security update or dependency
+- **Only SAM's own compiled binaries changed** (the VM agent or the app builder):
+  the new binaries go in one layer on top of the last image that was built in full
+  from otherwise identical inputs, tagged `layers-<key>`. Nothing is rebuilt or
+  downloaded. This needs `crane`, which the installation service's builder has; a
+  **Deploy Production** run has no `crane` and builds the image in full.
+- **Any other input changed** (including an upstream security update or dependency
   release): the image is built and pushed under the new key, and the rollout
   gate waits for the rollout as usual.
 - **Latest rollout failed or cancelled** (or its state cannot be read): the image
@@ -748,10 +755,12 @@ replace the image a tag points at, so registry write access is deploy access. Th
 was already true of the deploy token, which can publish Workers too; keep
 production in a Cloudflare account, or behind a token, that staging cannot use.
 
-The step's job summary lists each image's outcome and reason. A clean install
-has no recorded images, so its first deploy builds them. To always build with
-Wrangler, set the GitHub Environment variable `CONTAINER_IMAGE_REUSE_ENABLED` to
-exactly `false`. Optional `CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS` (default
+In a **Deploy Production** run, the step's job summary lists each image's outcome and
+reason. An installation service stores each image's outcome and duration with the
+job's timings; if the step itself fails there, Wrangler builds every image and the
+update continues. A clean install has no recorded images, so its first deploy builds
+them. To make **Deploy Production** always build with Wrangler, set the GitHub
+Environment variable `CONTAINER_IMAGE_REUSE_ENABLED` to exactly `false`. Optional `CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS` (default
 `180000`) bounds each fingerprint request and all of an image's lookups together, and `CONTAINER_REGISTRY_CREDENTIAL_MINUTES`
 (default `30`) sets the lifetime of each short-lived registry credential.
 

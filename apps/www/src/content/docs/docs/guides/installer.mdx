@@ -233,7 +233,14 @@ A channel with nothing published says so, for example **No Versioned release yet
 
 Prebuilt parts come from SAM's latest Daily release and are reused only when the code they were
 built from is unchanged, so an Edge or Versioned update may build a few more parts itself and take
-a little longer.
+a little longer. Your service also reuses what its own last builds produced: container images,
+VM agent binaries and the CLI are built again only when something that goes into them changed
+([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). An update that
+changes none of them takes minutes instead of rebuilding everything.
+
+New container images replace the running ones in two steps, so a broken image reaches part of
+your containers first. While staging mode is on, agent deploys replace them all in one step,
+which is faster (`deployEngineApi()` in `scripts/deploy/installer-engine-deploy.ts`).
 
 Services created before channels arrived (around 22 December 2026) have no **Update channel**
 control and follow Daily, as before; they get the control with their next update.

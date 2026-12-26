@@ -10,8 +10,12 @@
  *
  * - tag present: deploy its digest. Same digest as the running application means
  *   Wrangler applies no change and starts no rollout.
- * - tag absent: build with Wrangler's flags, push under the tag, deploy the digest.
- *   The rollout gate (`wait-container-rollout.ts`) waits for it as before.
+ * - tag absent, but an image exists whose other inputs are the same and only the binaries
+ *   compiled from this repository differ (tag `layers-<key without them>`): put the new
+ *   binaries in one layer on top of it. Any other changed input, an apt or npm release
+ *   included, changes that key too, so an append never carries an old package forward.
+ * - neither tag: build with Wrangler's flags, push under both tags, deploy the digest.
+ *   The rollout gate (`wait-container-rollout.ts`) waits for a new digest as before.
  * - no key, or any lookup/push doubt: no override; Wrangler builds the Dockerfile
  *   exactly as it did before this step existed.
  *
@@ -32,6 +36,7 @@ import {
 } from './container-image-inputs';
 import {
   BUILD_FLAGS,
+  type CompiledFile,
   type ContainerTarget,
   dockerRegistry,
   fetchIo,
@@ -51,7 +56,34 @@ export const DEFAULT_FINGERPRINT_TIMEOUT_MS = 180_000;
 export const DEFAULT_REGISTRY_CREDENTIAL_MINUTES = 30;
 export const MAX_REGISTRY_CREDENTIAL_MINUTES = 120;
 
-export type Outcome = 'reused' | 'built' | 'rebuild-by-wrangler';
+/**
+ * The files each Dockerfile copies in from this repository's own compile step. Listing one here
+ * claims that no later build step reads it, only sets its mode (container-image-reuse.test.ts
+ * checks that against the Dockerfiles).
+ */
+export const COMPILED_FILES: Readonly<Record<string, readonly CompiledFile[]>> = {
+  'Dockerfile.vm-agent-container': [
+    {
+      source: 'container-artifacts/vm-agent-linux-amd64',
+      destination: '/usr/local/bin/vm-agent',
+      mode: 0o755,
+    },
+    {
+      source: 'container-artifacts/vm-agent-version.json',
+      destination: '/etc/sam/vm-agent-version.json',
+      mode: 0o644,
+    },
+  ],
+  'Dockerfile.compose-builder': [
+    {
+      source: 'container-artifacts/sam-builder-linux-amd64',
+      destination: '/usr/local/bin/sam-builder',
+      mode: 0o755,
+    },
+  ],
+};
+
+export type Outcome = 'reused' | 'appended' | 'built' | 'rebuild-by-wrangler';
 
 export interface Decision {
   className: string;
@@ -107,16 +139,23 @@ export async function resolveContainerImage(
   const dockerfile = deps.readFile(join(deps.contextDir, target.dockerfile));
   const analysis = analyzeDockerfile(dockerfile);
   if (!analysis.ok) return rebuild(`inputs not keyable: ${analysis.reason}`);
+  const compiled = COMPILED_FILES[target.dockerfile] ?? [];
   let key: string;
+  let layersTag: string | undefined;
   try {
     const fingerprints = await deps.fingerprint(dockerfile);
-    key = composeImageKey({
-      dockerfilePath: target.dockerfile,
-      dockerfile,
-      inputs: analysis.inputs,
-      fingerprints,
-      buildFlags: BUILD_FLAGS,
-    });
+    const keyFor = (copies: string[]) =>
+      composeImageKey({
+        dockerfilePath: target.dockerfile,
+        dockerfile,
+        inputs: { ...analysis.inputs, copies },
+        fingerprints,
+        buildFlags: BUILD_FLAGS,
+      });
+    const { copies } = analysis.inputs;
+    key = keyFor(copies);
+    if (compiled.length)
+      layersTag = `layers-${keyFor(copies.filter((path) => !compiled.some((file) => file.source === path)))}`;
   } catch (error) {
     return rebuild(`fingerprint failed: ${message(error)}`);
   }
@@ -146,8 +185,19 @@ export async function resolveContainerImage(
       return rebuild(`registry lookup failed: ${message(error)}`, key);
     }
   }
+  if (layersTag && !rolloutFailed) {
+    try {
+      const base = await deps.registry.lookup(repository, layersTag);
+      if (base) {
+        const digest = await deps.registry.appendFiles(repository, base, tag, compiled);
+        return decide('appended', 'only compiled binaries changed', key, reference(digest));
+      }
+    } catch (error) {
+      buildReason = `append failed (${message(error)}); building in full`;
+    }
+  }
   try {
-    const digest = await deps.registry.buildAndPush(target, repository, tag);
+    const digest = await deps.registry.buildAndPush(target, repository, tag, layersTag);
     return decide('built', buildReason, key, reference(digest));
   } catch (error) {
     if (error instanceof ImageBuildError) throw error;
@@ -276,6 +326,9 @@ async function main() {
     decisions.filter((d) => d.reference).map((d) => [d.className, d.reference as string])
   );
   writeFileSync(tomlPath, applyImageOverrides(toml, environment, overrides), 'utf8');
+  // The installation engine has no GITHUB_ENV; it reads the decisions from this file.
+  if (env.CONTAINER_IMAGE_DECISIONS_FILE)
+    writeFileSync(env.CONTAINER_IMAGE_DECISIONS_FILE, JSON.stringify(decisions), 'utf8');
   if (env.GITHUB_ENV)
     appendFileSync(env.GITHUB_ENV, `SAM_CONTAINER_IMAGE_OVERRIDES=${JSON.stringify(overrides)}\n`);
   const summary = summaryMarkdown(decisions);
