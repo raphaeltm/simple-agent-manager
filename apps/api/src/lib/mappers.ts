@@ -210,7 +210,6 @@ export function toProjectSummaryResponse(
     lastActivityAt: project.lastActivityAt ?? null,
     createdAt: project.createdAt,
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
   };
 }
 

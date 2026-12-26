@@ -76,7 +76,6 @@ const PROJECT = {
     activeSessionCount: 5,
     lastActivityAt: NOW - 5 * MIN,
     taskCountsByStatus: {},
-    linkedWorkspaces: 2,
   },
 };
 

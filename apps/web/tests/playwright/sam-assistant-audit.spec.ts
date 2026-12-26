@@ -29,7 +29,6 @@ const project = {
     activeSessionCount: 0,
     lastActivityAt: null,
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
   },
 };
 function turn(id: string, overrides: Record<string, unknown> = {}) {

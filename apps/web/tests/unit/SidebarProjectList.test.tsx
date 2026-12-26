@@ -26,7 +26,6 @@ function makeProject(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
     lastActivityAt: overrides.lastActivityAt ?? new Date().toISOString(),
     createdAt: new Date().toISOString(),
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
     ...overrides,
   };
 }

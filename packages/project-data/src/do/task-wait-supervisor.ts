@@ -89,10 +89,12 @@ async function loadTaskObservations(
   for (let offset = 0; offset < taskIds.length; offset += D1_TASK_IDS_PER_QUERY) {
     const chunk = taskIds.slice(offset, offset + D1_TASK_IDS_PER_QUERY);
     const placeholders = chunk.map(() => '?').join(', ');
+    // Unary `+`: the project is still checked on every row, but it cannot pick the index. For
+    // three or more ids SQLite otherwise reads every task of the project.
     const result = await env.DATABASE.prepare(
       `SELECT id, status, chat_session_id, title
 		   FROM tasks
-		   WHERE project_id = ? AND id IN (${placeholders})`
+		   WHERE +project_id = ? AND id IN (${placeholders})`
     )
       .bind(projectId, ...chunk)
       .all<Record<string, unknown>>();
