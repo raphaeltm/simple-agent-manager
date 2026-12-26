@@ -143,7 +143,7 @@ func oversizedSnapshotFiles(ctx context.Context, w snapshotTreeWriter, onDisk, s
 }
 
 func oversizedNewSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string, excluded map[string]bool, threshold int64, reason string) ([]snapshotSkippedEntry, error) {
-	added, _, err := addedSnapshotFiles(ctx, git, env, excluded)
+	added, err := addedSnapshotFiles(ctx, git, env, excluded)
 	if err != nil {
 		return nil, err
 	}
@@ -159,42 +159,48 @@ func oversizedNewSnapshotFiles(ctx context.Context, git snapshotGitInputCommand,
 	if err != nil {
 		return nil, err
 	}
+	moved, err := movedSnapshotFiles(ctx, git, env)
+	if err != nil {
+		return nil, err
+	}
 	var skipped []snapshotSkippedEntry
 	for _, entry := range oversized {
-		if !committed[objects[entry.Path]] {
+		if !committed[objects[entry.Path]] && !moved[entry.Path] {
 			skipped = append(skipped, entry)
 		}
 	}
 	return skipped, nil
 }
 
-// addedSnapshotFiles lists the files an index holds under a path that HEAD does not have. Committed
-// files that moved are listed apart, also if they changed on the way: leaving one out would delete it.
-// Git compares contents only up to -l moved files; beyond that, moved files that changed are new ones.
-func addedSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string, excluded map[string]bool) (added []snapshotIndexEntry, moved []string, err error) {
-	output, err := git(ctx, env, nil, "diff", "--cached", "--raw", "--no-abbrev", "-M", "-l1000", "--diff-filter=AR", "-z", "HEAD", "--")
+// addedSnapshotFiles lists the files an index holds under a path that HEAD does not have.
+func addedSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string, excluded map[string]bool) ([]snapshotIndexEntry, error) {
+	output, err := git(ctx, env, nil, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=A", "-z", "HEAD", "--")
 	if err != nil {
-		return nil, nil, fmt.Errorf("list new files in the snapshot: %w", err)
+		return nil, fmt.Errorf("list new files in the snapshot: %w", err)
 	}
-	// Records are ":<old mode> <mode> <old object> <object> A" NUL "<path>" NUL, or with "R<score>" and
-	// "<old path>" NUL "<path>" NUL.
+	// Records are ":<old mode> <mode> <old object> <object> A" NUL "<path>" NUL.
+	var entries []snapshotIndexEntry
 	fields := strings.Split(output, "\x00")
 	for index := 0; index+1 < len(fields); index += 2 {
 		meta := strings.Fields(fields[index])
-		if len(meta) != 5 {
-			return nil, nil, fmt.Errorf("list new files in the snapshot: unexpected record %q", fields[index])
-		}
-		if strings.HasPrefix(meta[4], "R") && index+2 < len(fields) {
-			index++
-			moved = append(moved, filepath.ToSlash(filepath.Clean(fields[index+1])))
-			continue
-		}
 		path := filepath.ToSlash(filepath.Clean(fields[index+1]))
-		if !excluded[path] {
-			added = append(added, snapshotIndexEntry{object: meta[3], path: path})
+		if len(meta) == 5 && !excluded[path] {
+			entries = append(entries, snapshotIndexEntry{object: meta[3], path: path})
 		}
 	}
-	return added, moved, nil
+	return entries, nil
+}
+
+// movedSnapshotFiles returns the new paths of committed files that were moved, also if they changed on
+// the way: leaving one out would delete the file. Git decides: at least half the contents are the same,
+// and changed files are compared only while there are about a thousand or fewer. It reads contents, so
+// it is asked only when something has to be left out.
+func movedSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string) (map[string]bool, error) {
+	output, err := git(ctx, env, nil, "diff", "--cached", "--name-only", "-M50%", "-l1000", "--diff-filter=R", "-z", "HEAD", "--")
+	if err != nil {
+		return nil, fmt.Errorf("list moved files in the snapshot: %w", err)
+	}
+	return snapshotPathSet(strings.Split(strings.TrimSuffix(output, "\x00"), "\x00")), nil
 }
 
 // committedSnapshotObjects returns the contents HEAD holds. An added path whose content is in it is

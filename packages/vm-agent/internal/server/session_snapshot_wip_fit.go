@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,13 +52,17 @@ func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand,
 	f.bundleBytes = size
 	f.newFiles, f.packed = nil, make(map[string]int64)
 	files := make(map[string]map[string]bool) // path -> objects
-	var committedPaths []string
+	moved := make(map[string]bool)
 	for _, env := range envs {
-		added, moved, err := addedSnapshotFiles(ctx, git, env, nil)
+		added, err := addedSnapshotFiles(ctx, git, env, nil)
 		if err != nil {
 			return err
 		}
-		committedPaths = append(committedPaths, moved...)
+		movedHere, err := movedSnapshotFiles(ctx, git, env)
+		if err != nil {
+			return err
+		}
+		maps.Copy(moved, movedHere)
 		for _, entry := range added {
 			if files[entry.path] == nil {
 				files[entry.path] = make(map[string]bool)
@@ -66,7 +71,7 @@ func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand,
 		}
 	}
 	// A file can be moved on disk and still be new to the index. It is left out of both or of neither.
-	for _, path := range committedPaths {
+	for path := range moved {
 		delete(files, path)
 	}
 	if len(files) == 0 {

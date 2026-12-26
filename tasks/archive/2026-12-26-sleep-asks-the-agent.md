@@ -41,7 +41,8 @@ plane ignores the new field):
       `manifest.leftOut` with `important: true`. The save stays complete.
 - [x] 2. A bundle over the budget leaves out the biggest files Git has never committed, at most 4
       builds (8 when the repository is saved again without the conversation). Commits and committed
-      files, also moved, copied or moved and edited, are never left out. New files under 1/256 of the budget are not
+      files, also moved, copied or moved and edited, are never left out. (Git
+      recognizes a move while at least half of the contents are the same.) New files under 1/256 of the budget are not
       given up to make room for the conversation.
 - [x] 3. When a harness file is named after the current session, only that conversation and small
       harness files are required; other harness files of 8 MiB or more are optional.
@@ -88,4 +89,5 @@ task, a preserved failed startup. Nobody waits longer in those cases.
 - [x] An agent that does not answer does not prevent the sleep.
 - [x] A question never wakes a sleeping chat.
 - [x] A conversation that is too big does not cost the repository work, on VM and on Instant.
-- [ ] Real sleeps and wakes on staging show all of the above.
+- [x] Real sleeps and wakes on staging show all of the above (evidence and video: PR #3288, which
+      does not merge without them).
