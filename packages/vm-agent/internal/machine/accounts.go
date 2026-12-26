@@ -114,7 +114,9 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 		// Tools such as XcodeGen refuse to run without a user name, and CocoaPods without a UTF-8
 		// locale.
 		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run"),
-			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number)},
+			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number),
+			// The Mac's own Git settings ask the keychain for a password before they ask SAM.
+			"GIT_CONFIG_NOSYSTEM=1"},
 	}, nil
 }
 

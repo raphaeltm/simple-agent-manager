@@ -150,6 +150,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 		"cannot become root":               {"sudo -n true" + refused, "refused"},
 		"writes files":                     {"echo hi > a && cat a", "hi"},
 		"reaches the internet":             {"curl -s -o /dev/null -w '%{http_code}' https://www.google.com/generate_204", "204"},
+		"asks only SAM to sign in":         {"basename -a $(/usr/bin/git config --get-all credential.helper)", "git-credential-sam"},
 		"uses Git without a wait":          {"/usr/bin/git init -q r && [ $SECONDS -lt 3 ] && echo quick || echo $SECONDS seconds", "quick"},
 		"finds Homebrew's programs":        {"[ -x /opt/homebrew/bin/brew ] && command -v brew || echo /opt/homebrew/bin/brew", "/opt/homebrew/bin/brew"},
 		"cannot see the machine's key":     {"ls " + layout.State() + refused, "refused"},
