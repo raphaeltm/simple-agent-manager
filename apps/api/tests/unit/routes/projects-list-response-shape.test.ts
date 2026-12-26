@@ -136,7 +136,6 @@ describe('GET /api/projects — ListProjectsResponse.projects shape', () => {
       activeSessionCount: 3,
       activeWorkspaceCount: 2,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     });
 
     // Project-only required fields must be absent. If the route ever regresses
