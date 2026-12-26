@@ -2,6 +2,7 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -11,8 +12,7 @@ import (
 type launchSpec struct {
 	WorkspaceID string
 	Binary      string
-	Env         []string
-	EnvFile     string // Env as KEY=value lines, readable only by the supervisor
+	EnvFile     string // the agent's environment as KEY=value lines, readable only by the supervisor
 	Dir         string // the slot's own directory, the only one it may write
 }
 
@@ -37,10 +37,13 @@ func command(ctx context.Context, name string, args ...string) error {
 }
 
 func output(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	text := strings.TrimSpace(string(out))
+	out, err := exec.CommandContext(ctx, name, args...).Output()
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s", name, err, text)
+		var ended *exec.ExitError
+		if errors.As(err, &ended) {
+			return "", fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(ended.Stderr)))
+		}
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
-	return text, nil
+	return strings.TrimSpace(string(out)), nil
 }

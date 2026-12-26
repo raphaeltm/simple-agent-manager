@@ -129,8 +129,8 @@ import {
 import { knowledgeRoutes } from './routes/knowledge';
 import { libraryRoutes } from './routes/library';
 import { libraryCommentRoutes } from './routes/library-comments';
-import { mailboxRoutes } from './routes/mailbox';
 import { machinesRoutes } from './routes/machines';
+import { mailboxRoutes } from './routes/mailbox';
 import { mcpRoutes } from './routes/mcp';
 import { projectMcpConnectionRoutes, userMcpConnectionRoutes } from './routes/mcp-connections';
 import { missionRoutes } from './routes/missions';

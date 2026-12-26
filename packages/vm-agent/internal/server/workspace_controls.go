@@ -63,6 +63,7 @@ func (s *Server) handleStopWorkspace(w http.ResponseWriter, r *http.Request) {
 	sessions := s.agentSessions.List(workspaceID)
 	for _, session := range sessions {
 		_, _ = s.agentSessions.Stop(workspaceID, session.ID)
+		s.rememberSessionStatus(workspaceID, session.ID)
 		s.stopSessionHost(workspaceID, session.ID)
 	}
 

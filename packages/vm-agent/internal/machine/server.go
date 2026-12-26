@@ -16,7 +16,14 @@ import (
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
-const maxCreateBody = 4 << 20
+const (
+	maxCreateBody = 4 << 20
+	// A large clone happens inside the create call. SAM gives up on a workspace before this.
+	handOverTimeout = 45 * time.Minute
+	// How long the first workspaces wait for the shared agents. Without them a workspace installs
+	// its own Claude Code, but cannot run Codex.
+	preparedTimeout = 5 * time.Minute
+)
 
 // server is what SAM reaches through the tunnel. It creates and deletes slots itself and hands
 // every other workspace request to that workspace's agent, which checks the caller's token again.
@@ -124,42 +131,55 @@ func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if created {
-		go s.provision(slot, req, body, r.Header.Clone())
+		ctx, done := s.slots.beginStart(s.base, slot.WorkspaceID)
+		go func() {
+			defer done()
+			s.provision(ctx, slot, body, r.Header.Clone())
+		}()
 	}
 	reply(w, http.StatusAccepted, map[string]string{"workspaceId": slot.WorkspaceID, "status": "creating"})
 }
 
 // provision starts the slot and passes SAM's create call on. From then on the slot's agent reports
 // to SAM itself; the supervisor reports only a failure that kept the agent from taking over.
-func (s *server) provision(slot *Slot, req createRequest, body []byte, header http.Header) {
+func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header http.Header) {
 	defer s.slots.lock(slot.WorkspaceID)()
 	started := time.Now()
-	err := s.slots.start(s.base, slot)
+	select {
+	case <-s.slots.prepared:
+	case <-time.After(preparedTimeout):
+	case <-ctx.Done():
+	}
+	err := ctx.Err()
+	if err == nil {
+		err = s.slots.start(ctx, slot)
+	}
 	if err == nil {
 		slog.Info("machine: slot started", "workspaceId", slot.WorkspaceID, "ms", time.Since(started).Milliseconds())
-		err = s.handOver(slot, body, header)
+		err = s.handOver(ctx, slot, body, header)
+	}
+	if err == nil {
+		err = s.slots.change(slot.WorkspaceID, func(s *Slot) { s.HandedOver = true })
 	}
 	if err == nil {
 		slog.Info("machine: workspace handed over", "workspaceId", slot.WorkspaceID, "ms", time.Since(started).Milliseconds())
 		return
 	}
 	slog.Error("machine: workspace could not start", "workspaceId", slot.WorkspaceID, "error", err)
-	if s.base.Err() != nil {
-		return // The service is restarting. The next one adopts the slot.
+	if ctx.Err() != nil {
+		return // It is being deleted, or the service restarts and the next one reports the failure.
 	}
-	// SAM does not always delete a workspace that never started. The reason is in the log and in SAM.
-	if err := s.slots.remove(s.base, slot); err != nil {
-		slog.Error("machine: failed workspace not removed", "workspaceId", slot.WorkspaceID, "error", err)
+	slot.Failure = err.Error()
+	if err := s.slots.change(slot.WorkspaceID, func(s *Slot) { s.Failure = slot.Failure }); err != nil {
+		slog.Error("machine: failure not recorded", "workspaceId", slot.WorkspaceID, "error", err)
 	}
-	path := "/api/workspaces/" + url.PathEscape(slot.WorkspaceID) + "/provisioning-failed"
-	message := map[string]string{"errorMessage": "This machine could not start the workspace: " + err.Error()}
-	if err := retry(s.base, 5, func() error { return s.cp.post(s.base, path, req.CallbackToken, message, nil) }); err != nil {
-		slog.Error("machine: failure not reported", "workspaceId", slot.WorkspaceID, "error", err)
+	if err := s.slots.giveUp(ctx, slot); err != nil {
+		slog.Warn("machine: failed workspace still here, trying again", "workspaceId", slot.WorkspaceID, "error", err)
 	}
 }
 
-func (s *server) handOver(slot *Slot, body []byte, header http.Header) error {
-	ctx, cancel := context.WithTimeout(s.base, 10*time.Minute) // a large clone happens inside this call
+func (s *server) handOver(ctx context.Context, slot *Slot, body []byte, header http.Header) error {
+	ctx, cancel := context.WithTimeout(ctx, handOverTimeout)
 	defer cancel()
 	// A slot has no devcontainer to build, whatever profile the workspace was asked for.
 	var fields map[string]json.RawMessage
@@ -171,14 +191,14 @@ func (s *server) handOver(slot *Slot, body []byte, header http.Header) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+s.slots.address(slot.WorkspaceID)+"/workspaces", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, slotURL(s.slots.address(slot.WorkspaceID), "/workspaces"), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	for _, name := range []string{"Authorization", "Content-Type", "X-Sam-Node-Id", "X-Sam-Workspace-Id"} {
 		req.Header[name] = header.Values(name)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := slotHTTP.Do(req)
 	if err != nil {
 		return err
 	}
@@ -226,17 +246,16 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if slot := s.slots.get(workspaceID); slot != nil {
-		unlock := s.slots.lock(workspaceID)
-		err := s.slots.remove(context.WithoutCancel(r.Context()), slot)
-		unlock()
-		if err != nil {
-			slog.Error("machine: workspace not deleted yet", "workspaceId", workspaceID, "error", err)
-			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "physical cleanup pending: " + err.Error()})
-			return
-		}
-		slog.Info("machine: workspace deleted", "workspaceId", workspaceID)
+	s.slots.cancelStart(workspaceID)
+	unlock := s.slots.lock(workspaceID)
+	err := s.slots.remove(context.WithoutCancel(r.Context()), workspaceID)
+	unlock()
+	if err != nil {
+		slog.Error("machine: workspace not deleted yet", "workspaceId", workspaceID, "error", err)
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "physical cleanup pending: " + err.Error()})
+		return
 	}
+	slog.Info("machine: workspace deleted", "workspaceId", workspaceID)
 	reply(w, http.StatusOK, struct {
 		deletionIdentity
 		PhysicalDeleted bool `json:"physicalDeleted"`

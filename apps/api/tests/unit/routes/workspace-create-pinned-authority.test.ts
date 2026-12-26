@@ -54,14 +54,14 @@ async function pinnedHost() {
       : c.json({ error: error.message }, 500)
   );
   registerWorkspaceCreateRoute(app);
-  const create = async (name: string) => {
+  const create = async (name: string, nodeId: string | undefined = 'host') => {
     const pending: Promise<unknown>[] = [];
     const response = await app.request(
       '/',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, projectId: 'project-1', nodeId: 'host' }),
+        body: JSON.stringify({ name, projectId: 'project-1', nodeId: nodeId || undefined }),
       },
       f.env,
       {
@@ -136,6 +136,19 @@ describe('workspace creation pinned to your own machine', () => {
     const placed = await create('own-machine');
     expect(placed.status, JSON.stringify(placed.body)).toBe(201);
     expect(placed.body.nodeId).toBe('host');
+  });
+
+  it('does not count toward the limit on rented machines', async () => {
+    const rented = await pinnedHost();
+    Object.assign(rented.f.env, { MAX_NODES_PER_USER: '1' });
+    const refused = await rented.create('second-rented', '');
+    expect(refused.body.message).toBe('Maximum 1 nodes allowed');
+
+    const own = await machineIn('project-2');
+    Object.assign(own.f.env, { MAX_NODES_PER_USER: '1' });
+    const allowed = await own.create('first-rented', '');
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(201);
+    expect(allowed.body.nodeId).not.toBe('host');
   });
 
   it("refuses a machine in another project's pool", async () => {

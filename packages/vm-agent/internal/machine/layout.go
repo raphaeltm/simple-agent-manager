@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 // DefaultRoot holds everything SAM puts on the machine.
@@ -18,7 +19,7 @@ type Layout struct{ Root string }
 
 func (l Layout) Binary() string           { return filepath.Join(l.Root, "bin", "vm-agent") }
 func (l Layout) Cloudflared() string      { return filepath.Join(l.Root, "bin", "cloudflared") }
-func (l Layout) Node() string             { return filepath.Join(l.Root, "node") }
+func (l Layout) Node() string             { return filepath.Join(l.Root, "node", nodeVersion) }
 func (l Layout) Agents() string           { return filepath.Join(l.Root, "agents") }
 func (l Layout) Slots() string            { return filepath.Join(l.Root, "slots") }
 func (l Layout) State() string            { return filepath.Join(l.Root, "state") }
@@ -32,14 +33,19 @@ func (l Layout) SlotFile(id string) string {
 func (l Layout) Run() string          { return filepath.Join(l.Root, "run") }
 func (l Layout) BrokerSocket() string { return filepath.Join(l.Run(), "broker.sock") }
 
-// Docker holds the Docker client that slots use for their own containers.
-func (l Layout) Docker() string { return filepath.Join(l.Root, "docker") }
+// Docker holds the Docker client that slots use for their own containers. Like Node, it has a
+// directory for each version, because running slots keep the one they started with.
+func (l Layout) Docker() string {
+	_, digest, _ := strings.Cut(innerDockerImage, "sha256:")
+	return filepath.Join(l.Root, "docker", digest[:12])
+}
 
 func (l Layout) SlotEnv(id string) string { return filepath.Join(l.State(), "slots", id+".env") }
 
 func (l Layout) create() error {
 	for dir, mode := range map[string]os.FileMode{
-		l.Root: 0o755, filepath.Join(l.Root, "bin"): 0o755, l.Agents(): 0o755, l.Node(): 0o755, l.Run(): 0o755, l.Docker(): 0o755,
+		l.Root: 0o755, filepath.Join(l.Root, "bin"): 0o755, l.Agents(): 0o755, l.Run(): 0o755,
+		filepath.Dir(l.Node()): 0o755, filepath.Dir(l.Docker()): 0o755,
 		// Closed to this machine's users: a workspace may be root in its own container, and could
 		// leave a program there that makes whoever runs it root.
 		l.Slots(): 0o700,
@@ -65,7 +71,6 @@ type Identity struct {
 	CallbackToken        string    `json:"callbackToken"`
 	MachineKey           string    `json:"machineKey"`
 	ControlPlaneURL      string    `json:"controlPlaneUrl"`
-	AgentRelease         string    `json:"agentRelease"`
 	Tunnel               Tunnel    `json:"tunnel"`
 	Cloudflared          Connector `json:"cloudflared"`
 }

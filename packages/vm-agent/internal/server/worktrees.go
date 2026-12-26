@@ -361,6 +361,7 @@ func (s *Server) stopAgentSessionsBoundToWorktree(workspaceID, worktreePath stri
 	for _, target := range targets {
 		if s.agentSessions != nil {
 			_, _ = s.agentSessions.Stop(workspaceID, target.sessionID)
+			s.rememberSessionStatus(workspaceID, target.sessionID)
 		}
 		if s.store != nil {
 			_ = s.store.DeleteTab(target.sessionID)

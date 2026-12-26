@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -17,21 +18,24 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
 // Main runs `vm-agent machine <command>` and returns the exit code.
 func Main(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|run|warm|uninstall")
+		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|run|warm|version")
 		return 2
 	}
 	flags := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
-	root := flags.String("root", DefaultRoot, "where SAM keeps its files")
 	controlPlaneURL := flags.String("url", "", "the SAM API address")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
-	layout := Layout{Root: *root}
+	// Workspaces run as another user and must be able to read what this writes. What they must not
+	// read has its own mode.
+	syscall.Umask(0o022)
+	layout := Layout{Root: DefaultRoot}
 	ctx := context.Background()
 	var err error
 	switch args[0] {
@@ -41,8 +45,10 @@ func Main(args []string) int {
 		if err = run(layout); errors.Is(err, errUpdated) {
 			return 0
 		}
-	case "warm":
-		err = layout.warm(ctx)
+	case "warm": // only inside the container that warmShared starts
+		err = warm(ctx, *controlPlaneURL)
+	case "version":
+		fmt.Println(sysinfo.Version)
 	case "uninstall":
 		err = uninstall(ctx, layout)
 	default:
@@ -55,15 +61,13 @@ func Main(args []string) int {
 	return 0
 }
 
-// install registers this machine and starts its service. Everything that can fail on this machine
-// is checked before the single-use code is spent.
+// install registers this machine and starts its service. What can be checked on this machine is
+// checked before the single-use code is spent, and the code is spent before anything large is
+// downloaded, so that it is worthless within seconds. A repeated install goes on from there.
 func install(ctx context.Context, layout Layout, controlPlaneURL, code string) error {
 	parsed, err := url.Parse(controlPlaneURL)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Hostname() != "127.0.0.1") {
 		return errors.New("--url must be the https address of your SAM API")
-	}
-	if code == "" {
-		return errors.New("a join code is needed")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("run this with sudo: it adds a background service")
@@ -71,10 +75,14 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 	if runtime.GOOS != "linux" {
 		return fmt.Errorf("this version of SAM cannot use a %s machine", runtime.GOOS)
 	}
-	if existing, err := layout.loadIdentity(); err == nil {
-		return fmt.Errorf("this machine is already registered as %q; run `%s machine uninstall` first", existing.Name, layout.Binary())
+	id, notRegistered := layout.loadIdentity()
+	if notRegistered == nil && serviceRuns(ctx) {
+		return fmt.Errorf("this machine is already registered as %q; run `%s machine uninstall` first", id.Name, layout.Binary())
 	}
 	if _, err := newContainerLauncher(ctx, layout); err != nil {
+		return err
+	}
+	if _, err := nobody(); err != nil {
 		return err
 	}
 	if err := layout.create(); err != nil {
@@ -84,21 +92,30 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 		return err
 	}
 	step := timer()
-	if err := layout.installNode(ctx); err != nil {
-		return fmt.Errorf("install Node.js: %w", err)
+	if notRegistered != nil {
+		if id, err = enroll(ctx, layout, controlPlaneURL, code); err != nil {
+			return err
+		}
 	}
-	step("Node.js ready")
-	if err := layout.prepareDocker(ctx); err != nil {
-		return fmt.Errorf("fetch the workspace images: %w", err)
+	step("registered as " + id.Name)
+	if err := finishInstall(ctx, layout, id, step); err != nil {
+		return fmt.Errorf("%w\nThis machine is registered but not in use yet. Run the same command again to go on, or `%s machine uninstall` to give up", err, layout.Binary())
 	}
-	step("workspace images ready")
+	fmt.Printf("sam: %s is in your pool. It shows as online in SAM within a few seconds.\n", id.Name)
+	return nil
+}
+
+func enroll(ctx context.Context, layout Layout, controlPlaneURL, code string) (*Identity, error) {
+	if code == "" {
+		return nil, errors.New("a join code is needed")
+	}
 	machineFacts, err := collectFacts()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	installID, err := installationID(layout)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id := &Identity{ControlPlaneURL: controlPlaneURL}
 	cp := newControlPlane(layout, id)
@@ -107,21 +124,28 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 		return cp.post(ctx, "/api/machines/enroll", "", map[string]any{"code": code, "installId": installID, "facts": machineFacts}, id)
 	})
 	if err != nil {
-		return fmt.Errorf("SAM did not accept this machine: %w", err)
+		return nil, fmt.Errorf("SAM did not accept this machine: %w", err)
+	}
+	if id.Cloudflared.SHA256 == "" {
+		return nil, errors.New("SAM sent no checksum for cloudflared")
 	}
 	id.InstallID = installID
-	if err := writeJSONFile(layout.Identity(), id); err != nil {
-		return err
-	}
-	step("registered as " + id.Name)
+	return id, writeJSONFile(layout.Identity(), id)
+}
 
-	if id.Cloudflared.SHA256 == "" {
-		return errors.New("SAM sent no checksum for cloudflared")
-	}
+func finishInstall(ctx context.Context, layout Layout, id *Identity, step func(string)) error {
 	if err := download(ctx, id.Cloudflared.URL, id.Cloudflared.SHA256, layout.Cloudflared(), 0o755); err != nil {
-		return err
+		return fmt.Errorf("fetch the tunnel connector: %w", err)
 	}
 	step("tunnel connector ready")
+	if err := layout.installNode(ctx); err != nil {
+		return fmt.Errorf("install Node.js: %w", err)
+	}
+	step("Node.js ready")
+	if err := layout.prepareDocker(ctx); err != nil {
+		return fmt.Errorf("fetch the workspace images: %w", err)
+	}
+	step("workspace images ready")
 	if err := os.WriteFile(servicePath, []byte(serviceDefinition(layout)), 0o644); err != nil {
 		return err
 	}
@@ -129,7 +153,6 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 		return err
 	}
 	step("service started")
-	fmt.Printf("sam: %s is in your pool. It shows as online in SAM within a few seconds.\n", id.Name)
 	return nil
 }
 
@@ -176,17 +199,17 @@ func installationID(layout Layout) (string, error) {
 }
 
 // nobody runs the connector without privileges: it needs only the network and its token.
-func nobody() *syscall.SysProcAttr {
+func nobody() (*syscall.SysProcAttr, error) {
 	account, err := user.Lookup("nobody")
-	if err != nil || os.Geteuid() != 0 {
-		return nil
+	if err != nil {
+		return nil, err
 	}
-	uid, uidErr := strconv.ParseInt(account.Uid, 10, 64)
-	gid, gidErr := strconv.ParseInt(account.Gid, 10, 64)
-	if uidErr != nil || gidErr != nil {
-		return nil
+	uid, uidErr := strconv.ParseUint(account.Uid, 10, 32)
+	gid, gidErr := strconv.ParseUint(account.Gid, 10, 32)
+	if err := errors.Join(uidErr, gidErr); err != nil {
+		return nil, err
 	}
-	return &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	return &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}, nil
 }
 
 // uninstall stops everything SAM runs here and deletes what it put on the machine. It also cleans up
@@ -200,12 +223,11 @@ func uninstall(ctx context.Context, layout Layout) error {
 			return err
 		}
 	}
-	l, err := newContainerLauncher(ctx, layout)
-	if err != nil {
-		return err
-	}
-	if err := l.RemoveAll(ctx); err != nil {
-		return err
+	// Without Docker there are no workspaces. With one that does not answer, some could stay behind.
+	if _, err := exec.LookPath("docker"); err == nil {
+		if err := (containerLauncher{layout: layout}).RemoveAll(ctx); err != nil {
+			return fmt.Errorf("the workspaces could not be removed, so nothing was deleted: %w", err)
+		}
 	}
 	for _, path := range []string{servicePath, layout.Root, acp.SharedCodexRuntimeRoot} {
 		if err := os.RemoveAll(path); err != nil {

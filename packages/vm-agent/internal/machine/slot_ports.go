@@ -21,6 +21,7 @@ const (
 
 	metadataBlockTimeout = 30 * time.Second
 	metadataBlockPoll    = 50 * time.Millisecond
+	relayRetryDelay      = 100 * time.Millisecond
 )
 
 // ConnectSlot runs inside a workspace, before its agent. The agent listens on loopback only and
@@ -70,9 +71,13 @@ func relay(listen, network, to string) error {
 	go func() {
 		for {
 			in, err := listener.Accept()
-			if err != nil {
-				slog.Error("machine: relay ended", "listen", listen, "error", err)
+			if errors.Is(err, net.ErrClosed) {
 				return
+			}
+			if err != nil { // too many open files, for example: that passes
+				slog.Warn("machine: relay could not accept", "listen", listen, "error", err)
+				time.Sleep(relayRetryDelay)
+				continue
 			}
 			go func() {
 				defer in.Close()
