@@ -3,8 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
-import { instantTranscriptFallbackStart } from '../../../src/services/instant-transcript-fallback';
-import { serializeSessionSleepFallbackRecord } from '../../../src/services/session-sleep-episode';
+import {
+  instantRecoveryPointStart,
+  instantTranscriptFallbackStart,
+} from '../../../src/services/instant-transcript-fallback';
+import {
+  serializeSessionSleepFallbackRecord,
+  type SessionSleepFallbackRecord,
+} from '../../../src/services/session-sleep-episode';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 describe('Instant transcript-only continuation', () => {
@@ -110,5 +116,68 @@ describe('Instant transcript-only continuation', () => {
     await expect(instantTranscriptFallbackStart(env, { ...input, contract: null })).rejects.toThrow(
       /contract unavailable/
     );
+  });
+
+  describe('with a saved repository', () => {
+    const RESTORED = { status: 'degraded', restoredParts: { home: true, repository: true } };
+
+    beforeEach(() => {
+      const record = JSON.parse(
+        String(sqlite.prepare('SELECT sleep_fallback_json FROM session_snapshots').pluck().get())
+      ) as SessionSleepFallbackRecord;
+      sqlite
+        .prepare(
+          "UPDATE session_snapshots SET snapshot_generation = 'gen-1', sleep_fallback_json = ?"
+        )
+        .run(
+          serializeSessionSleepFallbackRecord({
+            ...record,
+            recoveryPoint: {
+              generation: 'gen-1',
+              commit: 'a'.repeat(40),
+              branch: 'sam/work',
+              detached: false,
+              upstream: null,
+              capturedAt: '2026-10-19T00:00:00Z',
+              snapshotStatus: 'degraded',
+              degradation: 'home-skipped',
+              workingTreeSaved: true,
+              homeSaved: false,
+            },
+          })
+        );
+    });
+
+    it('leaves the start to the restore, then names the restored commit', async () => {
+      await expect(instantTranscriptFallbackStart(env, input)).resolves.toBeNull();
+      const result = await instantRecoveryPointStart(env, input, RESTORED);
+      expect(result).toMatchObject({ agentType: 'codex', deliveryId: 'sleep-fallback-agent-1-42' });
+      expect(result?.initialPrompt).toContain('a'.repeat(40).slice(0, 7));
+    });
+
+    it.each([{ home: false, repository: true }, { home: true, repository: false }, undefined])(
+      'is a failed restore when files are missing: %j',
+      async (restoredParts) => {
+        await expect(
+          instantRecoveryPointStart(env, input, { status: 'degraded', restoredParts })
+        ).resolves.toBeNull();
+      }
+    );
+
+    it('refuses the record of another runtime', async () => {
+      await expect(
+        instantRecoveryPointStart(env, { ...input, nodeId: 'other' }, RESTORED)
+      ).resolves.toBeNull();
+    });
+  });
+
+  it('is a failed restore when an ordinary sleep comes back degraded', async () => {
+    sqlite.prepare('UPDATE session_snapshots SET sleep_fallback_json = NULL').run();
+    await expect(
+      instantRecoveryPointStart(env, input, {
+        status: 'degraded',
+        restoredParts: { home: true, repository: true },
+      })
+    ).resolves.toBeNull();
   });
 });

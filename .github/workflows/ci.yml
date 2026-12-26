@@ -1574,6 +1574,11 @@ jobs:
         working-directory: packages/vm-agent
         run: go test -race -v -tags integration -timeout 15m ./internal/bootstrap/ ./internal/acp/
 
+      # Root, as the service on a person's own machine is.
+      - name: Run workspaces of an own machine on real Docker
+        working-directory: packages/vm-agent
+        run: sudo env "PATH=$PATH" go test -v -tags integration -timeout 10m -run RealDocker ./internal/machine/
+
       - name: Run VM Agent E2E tests
         working-directory: packages/vm-agent
         run: go test -race -v -tags e2e -timeout 15m ./internal/e2e/

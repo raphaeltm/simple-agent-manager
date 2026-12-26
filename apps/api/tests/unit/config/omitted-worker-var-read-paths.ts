@@ -48,6 +48,7 @@ import { resolveOrchestratorConfig, resolveSamConfig } from '@simple-agent-manag
 
 import { resolveD1SessionMode } from '../../../src/lib/d1-session';
 import { resolveSearchQueryLimits } from '../../../src/lib/search-query-limits';
+import { AppError } from '../../../src/middleware/error';
 import { getRateLimit } from '../../../src/middleware/rate-limit';
 import { resolveModelId } from '../../../src/routes/ai-proxy-model-resolution';
 import { getMcpLimits } from '../../../src/routes/mcp/_helpers';
@@ -65,6 +66,7 @@ import { resolveDiagnosisCompletedStepDelayMs } from '../../../src/services/diag
 import { resolveDiagnosticIncidentConfig } from '../../../src/services/diagnostic-incident-config';
 import { githubTriggerRecoveryConfig } from '../../../src/services/github-trigger-recovery-config';
 import { getRuntimeLimits } from '../../../src/services/limits';
+import { cloudflaredDownload } from '../../../src/services/machine-enrollment';
 import { buildNodeCloudInit } from '../../../src/services/node-provisioning-cloud-init';
 import { provisionsExtensionTransportNodes } from '../../../src/services/node-transport-extension';
 import {
@@ -190,6 +192,19 @@ export const READ_PATHS: readonly ReadPath[] = [
         isReverseTunnelInstallation(asEnv(env)),
         provisionsExtensionTransportNodes(asEnv(env)),
       ];
+    },
+  },
+  {
+    label: "tunnel connector of a person's own machine",
+    sources: [`${API}/services/machine-enrollment.ts`],
+    read: (env) => {
+      try {
+        return cloudflaredDownload(asEnv(env), 'amd64');
+      } catch (error) {
+        // A release without pinned checksums is refused, never passed on to a machine.
+        if (!(error instanceof AppError)) throw error;
+        return error.message;
+      }
     },
   },
   {

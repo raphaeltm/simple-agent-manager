@@ -55,7 +55,8 @@ function nodeActions(
   handlers: { onStop: (id: string) => void; onDelete: (id: string) => void }
 ): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = [];
-  if (node.status === 'running') {
+  // SAM cannot power off a person's own machine.
+  if (node.status === 'running' && node.nodeClass !== 'user-owned') {
     items.push({ id: 'stop', label: 'Stop', onClick: () => handlers.onStop(node.id) });
   }
   items.push({
@@ -80,6 +81,7 @@ function emptyNote(node: NodeResponse): string {
     case 'error':
       return 'Nothing running.';
     default:
+      if (node.nodeClass === 'user-owned') return 'Nothing running.';
       return 'Nothing running. SAM keeps an idle machine warm for a while so the next session starts fast.';
   }
 }

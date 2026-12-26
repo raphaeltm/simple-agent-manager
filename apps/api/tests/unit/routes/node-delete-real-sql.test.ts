@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+
 import Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -43,6 +46,8 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import { nodesRoutes } from '../../../src/routes/nodes';
 import { deleteOwnedNode } from '../../../src/routes/nodes/delete';
+import { assertReplacementDeletionConfirmed } from '../../../src/services/replacement-deletion-fence';
+import { cleanupWorkspaceForDeletion } from '../../../src/services/workspace-cleanup';
 
 const TERMINATION_PROOF_AT = '2026-09-04T09:00:00.000Z';
 const ORIGINAL_INCARNATION = 'runtime-node-1';
@@ -221,5 +226,168 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
       sqlite.prepare('SELECT runtime_incarnation_id FROM nodes WHERE id = ?').get('node-1')
     ).toEqual({ runtime_incarnation_id: 'runtime-node-2' });
     expect(mocks.finalizeDeletion).not.toHaveBeenCalled();
+  });
+
+  describe('removing a machine its owner added', () => {
+    const machine = (id: string) => ({
+      id,
+      userId: 'user-1',
+      status: 'running',
+      healthStatus: 'healthy',
+      createdAt: '2026-09-04T08:00:00.000Z',
+      lastHeartbeatAt: null,
+      nodeRole: 'workspace',
+      nodeClass: 'user-owned',
+      capacityPoolId: 'pool-1',
+    });
+    const remove = async (id: string) => {
+      mocks.requireNodeOwnership.mockResolvedValue(machine(id));
+      const response = await app.request(`/api/nodes/${id}`, { method: 'DELETE' }, env);
+      expect(response.status).toBe(200);
+    };
+    const left = (table: string) =>
+      (sqlite.prepare(`SELECT id FROM ${table} ORDER BY id`).all() as { id: string }[]).map(
+        (row) => row.id
+      );
+
+    beforeEach(() => {
+      // The real migration, because its foreign keys are what end the machine's identity.
+      sqlite.exec('DROP TABLE IF EXISTS machine_enrollments');
+      sqlite.exec(
+        readFileSync(
+          new URL('../../../src/db/migrations/0282_machine_enrollments.sql', import.meta.url),
+          'utf8'
+        )
+      );
+      sqlite.exec(`
+        INSERT INTO users (id, email, name, created_at, updated_at)
+          VALUES ('user-1', 'a@example.com', 'A', 0, 0);
+        INSERT INTO capacity_pools (id, scope, owner_user_id, name, is_default)
+          VALUES ('pool-1', 'user', 'user-1', 'pool', 1);
+        INSERT INTO nodes (id, user_id, name, status, node_role, node_class, capacity_pool_id) VALUES
+          ('m-1', 'user-1', 'one', 'running', 'workspace', 'user-owned', 'pool-1'),
+          ('m-2', 'user-1', 'two', 'running', 'workspace', 'user-owned', 'pool-1');
+        INSERT INTO machine_enrollments
+          (id, user_id, name, pool_scope, code_hash, expires_at, node_id, created_at, updated_at) VALUES
+          ('e-1', 'user-1', 'one', 'user', 'h1', '', 'm-1', '', ''),
+          ('e-2', 'user-1', 'two', 'user', 'h2', '', 'm-2', '', '');`);
+    });
+
+    it('ends its identity, and its pool goes with the last machine', async () => {
+      await remove('m-1');
+      expect([left('nodes'), left('machine_enrollments'), left('capacity_pools')]).toEqual([
+        ['m-2'],
+        ['e-2'],
+        ['pool-1'],
+      ]);
+      await remove('m-2');
+      expect([left('nodes'), left('machine_enrollments'), left('capacity_pools')]).toEqual([
+        [],
+        [],
+        [],
+      ]);
+    });
+
+    it("keeps a joined machine's identity when its pool's project is deleted", async () => {
+      sqlite.exec(`
+        INSERT INTO projects
+          (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
+          VALUES ('project-1', 'user-1', 'P', 'p', 'i', 'o/r', 'user-1', '', '');
+        UPDATE machine_enrollments SET pool_scope = 'project', pool_project_id = 'project-1'
+          WHERE id = 'e-1';
+        DELETE FROM projects;`);
+      expect(
+        sqlite.prepare(`SELECT node_id, pool_project_id FROM machine_enrollments`).all()
+      ).toEqual([
+        { node_id: 'm-1', pool_project_id: null },
+        { node_id: 'm-2', pool_project_id: null },
+      ]);
+    });
+
+    it("drops the pool although someone else's pool has a cloud account", async () => {
+      sqlite.exec(`INSERT INTO capacity_sources (id, scope, owner_user_id)
+        VALUES ('source-2', 'user', 'user-2')`);
+      await remove('m-1');
+      await remove('m-2');
+      expect(left('capacity_pools')).toEqual([]);
+    });
+
+    it('ends the chats that ran on it', async () => {
+      const { deleteNodeResources } = await vi.importActual<
+        typeof import('../../../src/services/nodes')
+      >('../../../src/services/nodes');
+      mocks.deleteNodeResources.mockImplementation(deleteNodeResources as never);
+      const seed = sqlite.prepare(`INSERT INTO workspaces (id, node_id, user_id, name, repository,
+        branch, status, vm_size, vm_location) VALUES (?, ?, 'user-1', ?, 'o/r', 'main', 'running',
+        'medium', 'own-machine')`);
+      seed.run('w-1', 'm-1', 'w-1');
+      seed.run('w-2', 'm-2', 'w-2');
+      await remove('m-1');
+      const status = (id: string) =>
+        (sqlite.prepare('SELECT status FROM workspaces WHERE id = ?').get(id) as { status: string })
+          ?.status ?? 'deleted';
+      expect([status('w-1'), status('w-2')]).toEqual(['deleted', 'running']);
+      expect(left('machine_enrollments')).toEqual(['e-2']);
+    });
+
+    it('leaves its sleeping chats free to wake elsewhere, or to be archived', async () => {
+      const { deleteNodeResources } = await vi.importActual<
+        typeof import('../../../src/services/nodes')
+      >('../../../src/services/nodes');
+      mocks.deleteNodeResources.mockImplementation(deleteNodeResources as never);
+      sqlite.exec(`
+        INSERT INTO projects
+          (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
+          VALUES ('project-1', 'user-1', 'P', 'p', 'i', 'o/r', 'user-1', '', '');`);
+      for (const [n, nodeId] of [
+        ['1', 'm-1'],
+        ['2', 'm-2'],
+      ]) {
+        sqlite.exec(`
+          INSERT INTO workspaces (id, node_id, user_id, project_id, chat_session_id, name, repository,
+            branch, status, vm_size, vm_location) VALUES ('w-${n}', '${nodeId}', 'user-1', 'project-1',
+            'chat-${n}', 'w', 'o/r', 'main', 'stopping', 'medium', 'own-machine');
+          INSERT INTO tasks (id, project_id, user_id, workspace_id, title, status, created_by)
+            VALUES ('t-${n}', 'project-1', 'user-1', 'w-${n}', 't', 'sleeping', 'user-1');
+          INSERT INTO session_snapshots (id, project_id, workspace_id, node_id, chat_session_id, user_id,
+            runtime, status) VALUES ('s-${n}', 'project-1', 'w-${n}', '${nodeId}', 'chat-${n}',
+            'user-1', 'vm', 'available');`);
+      }
+      const wake = (sourceTaskId: string) =>
+        assertReplacementDeletionConfirmed(env, {
+          sourceTaskId,
+          projectId: 'project-1',
+          userId: 'user-1',
+        });
+      await remove('m-1');
+      await expect(wake('t-1')).resolves.toBeUndefined();
+      // The other machine is still there, so its chat is still fenced.
+      await expect(wake('t-2')).rejects.toThrow('w-2 deletion is unconfirmed');
+
+      // What the real foreign key does; the drizzle-built test tables carry none.
+      sqlite.exec(`UPDATE workspaces SET node_id = NULL WHERE node_id = 'm-1'`);
+      const db = drizzle(env.DATABASE, { schema });
+      const [workspace] = await db
+        .select()
+        .from(schema.workspaces)
+        .where(eq(schema.workspaces.id, 'w-1'));
+      expect(workspace).toMatchObject({ nodeId: null, status: 'deleted', chatSessionId: 'chat-1' });
+      const archived = await cleanupWorkspaceForDeletion({
+        db,
+        env,
+        workspace: workspace!,
+        userId: 'user-1',
+        logContext: {},
+      });
+      expect(archived).toMatchObject({ status: 'confirmed', proof: 'node_runtime_terminated' });
+    });
+
+    it('keeps a pool that has a cloud account', async () => {
+      sqlite.exec(`INSERT INTO capacity_sources (id, scope, owner_user_id)
+        VALUES ('source-1', 'user', 'user-1')`);
+      await remove('m-1');
+      await remove('m-2');
+      expect(left('capacity_pools')).toEqual(['pool-1']);
+    });
   });
 });

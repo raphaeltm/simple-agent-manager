@@ -6,7 +6,7 @@ import {
   DEFAULT_WORKSPACE_PROFILE,
   type ResolvedResourceReservation,
 } from '@simple-agent-manager/shared';
-import { and, count, eq, inArray } from 'drizzle-orm';
+import { and, count, eq, inArray, ne } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { type Hono } from 'hono';
 
@@ -227,7 +227,9 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
           and(
             eq(schema.nodes.userId, userId),
             inArray(schema.nodes.status, ['running', 'creating', 'recovery']),
-            eq(schema.nodes.nodeRole, 'workspace')
+            eq(schema.nodes.nodeRole, 'workspace'),
+            // The limit is about rented machines. People's own have a limit of their own.
+            ne(schema.nodes.nodeClass, 'user-owned')
           )
         );
       const userNodeCountVal = userNodeCount?.count ?? 0;
@@ -274,11 +276,10 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
         authorityNodeClass = node.nodeClass === 'user-owned' ? 'user-owned' : 'managed';
         if (authorityNodeClass === 'managed') {
           await assertPinnedNodeAllocationPlanCurrent(c.env, nodeId, userId, linkedProject.id);
-          const nodeSnapshot = toCapacityPlacementSnapshot(node);
-          capacityPlacementSnapshot = nodeSnapshot.capacityPoolId ? nodeSnapshot : null;
-        } else {
-          capacityPlacementSnapshot = null;
         }
+        const nodeSnapshot = toCapacityPlacementSnapshot(node);
+        capacityPlacementSnapshot =
+          nodeSnapshot.capacityPoolId || authorityNodeClass === 'user-owned' ? nodeSnapshot : null;
         credentialAttributionUserId = node.credentialAttributionUserId ?? userId;
         credentialAttributionSource =
           normalizeCredentialSource(node.credentialAttributionSource) ??

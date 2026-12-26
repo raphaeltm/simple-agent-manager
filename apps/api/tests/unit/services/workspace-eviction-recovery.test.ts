@@ -47,6 +47,10 @@ describe('workspace eviction recovery', () => {
       nodeId: 'node',
       generation: 'generation-1',
     };
+    // SAM had asked the agent what to keep; the eviction put the chat to sleep instead.
+    sqlite
+      .prepare('UPDATE session_snapshots SET sleep_question_json = ?')
+      .run(JSON.stringify({ askedAt: 'then', open: true, paths: ['/repo/model.bin'] }));
     await expect(recoverWorkspaceAfterEviction(env, identity)).resolves.toEqual({
       status: 'waking',
       taskId: 'recovery-task',
@@ -61,6 +65,15 @@ describe('workspace eviction recovery', () => {
         sleep_status: 'sleeping',
       }
     );
+    const question = sqlite
+      .prepare('SELECT sleep_question_json FROM session_snapshots')
+      .pluck()
+      .get() as string;
+    expect(JSON.parse(question)).toEqual({
+      askedAt: 'then',
+      open: false,
+      paths: ['/repo/model.bin'],
+    });
     expect(mocks.ensureSessionRecovery).toHaveBeenLastCalledWith(
       env,
       'project',

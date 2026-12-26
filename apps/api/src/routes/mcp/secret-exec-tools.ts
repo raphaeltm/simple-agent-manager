@@ -39,7 +39,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 import { secretExecErrorMessage, secretExecFailureCause } from './secret-exec-failures';
@@ -358,9 +358,7 @@ export async function handleSecretExec(
         /* Read surfaces explicitly disclose incomplete observation coverage. */
       }
     }
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(snapshot.output) }],
-    });
+    return jsonTextResult(requestId, snapshot.output);
   } catch (err) {
     // No remote body/exception echo: transport and decryption failures can carry secrets.
     log.warn('secret_exec.failed', {

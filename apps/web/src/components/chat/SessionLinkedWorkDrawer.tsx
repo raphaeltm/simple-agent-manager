@@ -16,7 +16,7 @@ import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router';
 
 import { projectIdeaPath } from '../../lib/project-routes';
-import { readLibraryPreview } from '../library/library-preview-context';
+import { readFilePreview } from '../library/library-preview-context';
 import {
   describeRelations,
   formatCappedTotal,
@@ -182,7 +182,7 @@ export function SessionLinkedWorkDrawer({
 }: Readonly<{ projectId: string; linkedWork: SessionLinkedWork; onClose: () => void }>) {
   const panelRef = useRef<HTMLDivElement>(null);
   // While a file from this panel is open over it, Tab and Escape belong to that viewer.
-  const previewOpen = readLibraryPreview(useLocation().state) !== null;
+  const previewOpen = readFilePreview(useLocation().state) !== null;
   useDialogFocusTrap(panelRef, onClose, !previewOpen);
 
   // The preview hands focus back to the row that opened it. If a refetch removed that row in

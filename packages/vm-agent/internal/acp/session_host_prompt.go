@@ -83,6 +83,7 @@ func (h *SessionHost) AcceptPrompt(
 	// mirrored as if the agent had consumed it.
 	h.persistLastPrompt(promptReq.firstTextContent)
 	h.injectUserMessageNotifications(promptReq.sessionID, promptReq.blocks, promptReq.messageID)
+	promptReq.blocks = h.withNextPromptNote(promptReq.blocks, promptReq.firstTextContent)
 	h.cancelAutoSuspendTimer()
 
 	return &AcceptedPrompt{
@@ -97,6 +98,10 @@ func (h *SessionHost) AcceptPrompt(
 		trustedSource: trustedSource,
 	}, true
 }
+
+// MarkHousekeeping says that the prompt is SAM's own question about the session, not work on the
+// task. Call it before Run.
+func (p *AcceptedPrompt) MarkHousekeeping() { p.attempt.housekeeping.Store(true) }
 
 // Abort releases an accepted prompt before ACP invocation. It is used only
 // when the durable receipt claim fails closed.
