@@ -23,7 +23,7 @@ import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-n
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
 import { noAvailableMachineError } from './machine-pool-error';
-import { findUsableRunningNode, machineAnswers } from './machine-selection';
+import { findMachineWithFiles, findUsableRunningNode, machineAnswers } from './machine-selection';
 import {
   getTaskReservation,
   hasReusableNodeReservationCapacity,
@@ -246,6 +246,14 @@ export async function handleNodeSelection(
     throw selection.hasCloudAccount
       ? capacityPoolNoCandidatesError(selection)
       : noAvailableMachineError(state, silentMachine);
+  }
+
+  const machineWithFiles = await findMachineWithFiles(state, rc);
+  if (machineWithFiles) {
+    adoptReusableNodeSelection(state, machineWithFiles);
+    await persistPlacementDiagnostics(state, rc, { queue: {} });
+    await rc.advanceToStep(state, 'workspace_creation');
+    return;
   }
 
   // Spread deliberately grows the selected pool until its explicit limit. Once

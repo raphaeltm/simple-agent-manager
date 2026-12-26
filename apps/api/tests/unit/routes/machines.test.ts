@@ -344,6 +344,19 @@ describe('a registered machine', () => {
         )
         .run(`snap-${id}`, id, node, `chat-${id}`);
     slept('ws-here', nodeId);
+    // These woke since, in a workspace that is still there, and in one that was deleted with the chat.
+    for (const [id, status] of [
+      ['ws-woke', 'running'],
+      ['ws-woke-and-ended', 'deleted'],
+    ] as const) {
+      slept(id, nodeId);
+      sqlite.exec(
+        `INSERT INTO workspaces (id, node_id, user_id, name, status, created_at, updated_at)
+           VALUES ('next-${id}', '${nodeId}', 'user-1', 'w', '${status}', '', '');
+         UPDATE session_snapshots SET recovery_status = 'restored', recovery_workspace_id = 'next-${id}'
+          WHERE workspace_id = '${id}'`
+      );
+    }
     slept('ws-elsewhere', 'another-node');
     const ask = (kept?: string[]) =>
       post(
@@ -351,13 +364,20 @@ describe('a registered machine', () => {
         kept ? { kept: kept.map((workspaceId) => ({ workspaceId, keptAt: 'x', bytes: 1 })) } : {},
         { Authorization: `Bearer ${machineKey}` }
       ).then((res) => res.body.kept);
-    expect(await ask(['ws-here', 'ws-elsewhere', 'ws-ended'])).toEqual({
-      forget: ['ws-elsewhere', 'ws-ended'],
+    expect(
+      await ask(['ws-here', 'ws-elsewhere', 'ws-ended', 'ws-woke', 'ws-woke-and-ended'])
+    ).toEqual({
+      forget: ['ws-elsewhere', 'ws-ended', 'ws-woke-and-ended'],
       days: 7,
       diskPercent: 80,
     });
     state.settings = { 'machines.keepFilesDays': 2 };
     expect(await ask([])).toEqual({ forget: [], days: 2, diskPercent: 80 });
+    // Asleep once more: the workspace it woke in is gone, and the files are the chat's again.
+    sqlite.exec(
+      `UPDATE session_snapshots SET sleeping_at = '2026' WHERE chat_session_id = 'chat-ws-woke-and-ended'`
+    );
+    expect((await ask(['ws-woke-and-ended'])).forget).toEqual([]);
     // A machine of an earlier release does not know the question.
     expect(await ask()).toBeNull();
   });
@@ -365,22 +385,29 @@ describe('a registered machine', () => {
   it('hears which of its workspaces SAM ended while it was off', async () => {
     const { nodeId, machineKey } = (await join()).body;
     const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-    const rows: [id: string, node: string, status: string, updatedAt: string][] = [
-      ['runs', nodeId, 'running', daysAgo(30)],
-      ['starts', nodeId, 'creating', daysAgo(30)],
-      ['stopped', nodeId, 'stopped', daysAgo(6)],
-      ['stopped-long-ago', nodeId, 'stopped', daysAgo(8)],
-      ['quarantined', nodeId, 'stopping', daysAgo(8)],
-      ['deleted', nodeId, 'deleted', daysAgo(0)],
-      ['elsewhere', 'another-node', 'running', daysAgo(0)],
-    ];
-    for (const [id, node, status, updatedAt] of rows) {
+    const rows: [id: string, node: string, status: string, updatedAt: string, receipt?: string][] =
+      [
+        ['runs', nodeId, 'running', daysAgo(30)],
+        ['starts', nodeId, 'creating', daysAgo(30)],
+        ['stopped', nodeId, 'stopped', daysAgo(6)],
+        ['stopped-unsaved', nodeId, 'stopped', daysAgo(30)],
+        ['failed-unsaved', nodeId, 'error', daysAgo(30)],
+        ['saved', nodeId, 'stopped', daysAgo(6), '{}'],
+        ['saved-long-ago', nodeId, 'stopped', daysAgo(8), '{}'],
+        ['slept', nodeId, 'sleeping', daysAgo(6)],
+        ['slept-long-ago', nodeId, 'sleeping', daysAgo(8)],
+        ['quarantined', nodeId, 'stopping', daysAgo(8)],
+        ['deleted', nodeId, 'deleted', daysAgo(0)],
+        ['elsewhere', 'another-node', 'running', daysAgo(0)],
+      ];
+    for (const [id, node, status, updatedAt, receipt] of rows) {
       sqlite
         .prepare(
-          `INSERT INTO workspaces (id, node_id, user_id, name, status, created_at, updated_at)
-           VALUES (?, ?, 'user-1', 'w', ?, ?, ?)`
+          `INSERT INTO workspaces
+             (id, node_id, user_id, name, status, created_at, updated_at, preservation_receipt_json)
+           VALUES (?, ?, 'user-1', 'w', ?, ?, ?, ?)`
         )
-        .run(id, node, status, updatedAt, updatedAt);
+        .run(id, node, status, updatedAt, updatedAt, receipt ?? null);
     }
     const { status, body } = await post(
       `/${nodeId}/token`,
@@ -389,7 +416,8 @@ describe('a registered machine', () => {
     );
     expect(status).toBe(200);
     expect(body.kept.forget).toEqual([
-      'stopped-long-ago',
+      'saved-long-ago',
+      'slept-long-ago',
       'quarantined',
       'deleted',
       'elsewhere',

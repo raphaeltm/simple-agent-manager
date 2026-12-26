@@ -58,7 +58,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.keepFilesDays',
     DEFAULT_MACHINE_KEEP_FILES_DAYS,
     'Operations',
-    "Days a person's own machine keeps the files of a sleeping chat, so that it goes on at once and with everything it had. Files of a chat that ended go within minutes, and a machine whose disk is nearly full deletes the longest-sleeping ones earlier. A chat can wake from its backup in SAM either way, for as long as SAM keeps that.",
+    "Days a person's own machine keeps the files of a sleeping chat, so that it goes on at once and with everything it had. Files of a chat that ended go within minutes, and a machine whose disk is nearly full deletes the longest-sleeping ones earlier. A chat can also wake from its backup in SAM. Files never stay longer than that backup, which SAM keeps for 7 days unless the installation says otherwise.",
     { min: 1, max: 365 }
   ),
 ];

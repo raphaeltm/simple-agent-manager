@@ -3,11 +3,21 @@ package machine
 import (
 	"os"
 	"runtime"
+	"syscall"
 
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
-var collector = sysinfo.NewCollector(sysinfo.CollectorConfig{})
+// collector measures the disk that workspaces are on, which need not be the system's.
+var collector = sysinfo.NewCollector(sysinfo.CollectorConfig{DiskMountPath: DefaultRoot, StatFSFunc: statDisk})
+
+func statDisk(path string) (*syscall.Statfs_t, error) {
+	var stat syscall.Statfs_t
+	if syscall.Statfs(path, &stat) == nil {
+		return &stat, nil
+	}
+	return &stat, syscall.Statfs("/", &stat) // not installed yet
+}
 
 type facts struct {
 	Hostname string `json:"hostname"`

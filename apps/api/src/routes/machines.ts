@@ -14,6 +14,7 @@ import * as v from 'valibot';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { extractBearerToken } from '../lib/auth-helpers';
+import { log, serializeError } from '../lib/logger';
 import {
   getAuth,
   rejectAgentSignInSession,
@@ -146,6 +147,10 @@ machinesRoutes.post('/:nodeId/token', tokenRateLimit, jsonValidator(KeptFilesSch
   const nodeId = c.req.param('nodeId');
   const key = extractBearerToken(c.req.header('Authorization'));
   const renewed = await refreshMachineToken(c.env, nodeId, key);
-  const kept = await keptFilesRules(c.env, nodeId, c.req.valid('json'));
+  // Without an answer about its files the machine keeps them all. It must get its token regardless.
+  const kept = await keptFilesRules(c.env, nodeId, c.req.valid('json')).catch((err: unknown) => {
+    log.error('machines.kept_files_rules_failed', { nodeId, ...serializeError(err) });
+    return null;
+  });
   return c.json({ ...renewed, kept }, 200, { 'Cache-Control': 'no-store' });
 });

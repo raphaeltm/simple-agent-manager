@@ -777,6 +777,8 @@ of them can take the work (`noAvailableMachineError` in
   its connection.
 - **No machine in … has enough free CPU, memory or disk space**: stop a chat that is open there, or
   free up its disk.
+- **The disk of the machine in … is nearly full**: delete files of your own there, or add another
+  machine. SAM has already deleted what sleeping chats could spare.
 - **No machine in … can take this run now**: open the machine under **Infrastructure** to see its state.
 
 Then use **Retry**.

@@ -21,6 +21,27 @@ export async function machineAnswers(nodeId: string, rc: TaskRunnerContext): Pro
 }
 
 /**
+ * The person's own machine that has the files of this sleeping chat, if it can take the chat now.
+ * It goes ahead of a cloud VM, which would start from the backup and without what that leaves out.
+ */
+export async function findMachineWithFiles(
+  state: TaskRunnerState,
+  rc: TaskRunnerContext
+): Promise<ReusableNodeSelection | null> {
+  const nodeId = state.config.sleptIn?.nodeId;
+  if (!nodeId) return null;
+  const machine = await rc.env.DATABASE.prepare(
+    `SELECT id FROM nodes WHERE id = ? AND node_class = 'user-owned'`
+  )
+    .bind(nodeId)
+    .first();
+  if (!machine) return null;
+  // Its ranking puts that machine first (`findNodeWithCapacity`).
+  const { node } = await findUsableRunningNode(state, rc);
+  return node?.nodeId === nodeId ? node : null;
+}
+
+/**
  * The best running node that can take this run. A machine that does not answer is marked
  * unhealthy, which moves the search to the next node; its next heartbeat makes it healthy again.
  * A node SAM rents is returned as found: the caller checks it as before.

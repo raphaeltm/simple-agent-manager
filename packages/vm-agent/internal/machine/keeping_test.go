@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -20,7 +21,7 @@ func (r *rig) asleep(t *testing.T, workspace string) {
 		t.Fatalf("create %s: %d", workspace, w.Code)
 	}
 	r.runs(t, workspace)
-	r.put(t, workspace, "home/.claude/memory", "work/node_modules/big", "home/.cache/pip/wheel", "state/state.db")
+	r.put(t, workspace, "home/.claude/memory", "work/node_modules/big", "home/.cache/pip/wheel", "home/.codex/auth.json", "home/.codex/sessions/1", "state/state.db")
 	r.sleep(t, workspace)
 }
 
@@ -77,6 +78,9 @@ func TestASleepingChatGoesOnWithItsFiles(t *testing.T) {
 	}
 	if !r.has("WS1", "work/node_modules/big") || r.has("WS1", "state") || there(r.layout.SlotEnv("WS1")) {
 		t.Fatal("the files, and only those, must stay")
+	}
+	if r.has("WS1", "home/.codex/auth.json") || !r.has("WS1", "home/.codex/sessions/1") {
+		t.Error("the agent's sign-in, and only that, must not stay in its home")
 	}
 	if record, _ := os.ReadFile(r.layout.SlotFile("WS1")); strings.Contains(string(record), "cb-WS1") {
 		t.Error("a credential of the old workspace is still on the disk")
@@ -194,13 +198,68 @@ func TestTheNextWakeTakesTheFilesFromAnUnfinishedOne(t *testing.T) {
 		t.Error("the next wake did not get the files")
 	}
 	// Ending the chat from here deletes the workspace, and SAM's next answer the files.
+	if err := r.slots.change("WS1", func(s *Slot) { s.KeptAt, s.KeptBytes = time.Now().AddDate(0, 0, -8), 5 }); err != nil {
+		t.Fatal(err)
+	}
 	r.remove(t, "WS3")
+	r.slots.tidy(context.Background(), keptRules{Days: 7}) // the chat used them a moment ago
 	if kept := r.slots.kept(); len(kept) != 1 || kept[0].WorkspaceID != "WS1" || !r.has("WS1", "work/newer") {
 		t.Fatalf("SAM must decide about the files: %+v", kept)
 	}
 	r.slots.tidy(context.Background(), keptRules{Days: 7, Forget: []string{"WS1"}})
 	if r.has("WS1", "") || there(r.layout.SlotFile("WS1")) {
 		t.Error("an ended chat left its files")
+	}
+}
+
+// SAM only stops a workspace that it could not save completely. Its files are here all the same.
+func TestAWakeGetsFilesThatSAMCouldNotSave(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	r.put(t, "WS1", "work/unsaved")
+	r.wake(t, "FOREIGN", "WS1", "another")
+	r.runs(t, "FOREIGN")
+	if r.slots.get("WS1") == nil || r.has("FOREIGN", "work/unsaved") {
+		t.Fatal("another project ended the workspace")
+	}
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.runs(t, "WS2")
+	if !r.has("WS2", "work/unsaved") || !r.toldOfFiles("WS2") || r.slots.get("WS1") != nil {
+		t.Error("the chat goes on without them")
+	}
+}
+
+func TestTwoWakesOfOneChatDoNotWaitForEachOther(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.asleep(t, "WS1")
+	r.slots.prepared = make(chan struct{}) // the machine has just started
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.wake(t, "WS3", "WS1", "proj-WS1")
+	time.Sleep(20 * time.Millisecond) // both hold their own lock
+	close(r.slots.prepared)
+	r.runs(t, "WS3")
+	if r.slots.get("WS2") != nil || !r.has("WS3", "work/node_modules/big") {
+		t.Error("the newer one must win, with the files")
+	}
+}
+
+func TestDeletingAChatThatIsGoingToSleep(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	if err := r.slots.markDeleting("WS1", "", true); err != nil {
+		t.Fatal(err)
+	}
+	goes := r.slots.get("WS1")
+	if err := r.slots.markDeleting("WS1", "", false); err != nil { // the person, at that moment
+		t.Fatal(err)
+	}
+	if err := r.slots.keepFiles(goes); err == nil || r.slots.sleeping("WS1") != nil {
+		t.Error("the deletion was forgotten")
+	}
+	if status := r.remove(t, "WS1"); status != http.StatusOK || r.has("WS1", "") || there(r.layout.SlotFile("WS1")) {
+		t.Errorf("deleting it then: %d", status)
 	}
 }
 
@@ -213,6 +272,13 @@ func TestAnUnusualEndLosesNoFiles(t *testing.T) {
 	r.put(t, "WS2", "work/other") // the kept files never moved here
 	if status := r.remove(t, "WS2"); status != http.StatusOK || !r.has("WS1", "work/node_modules/big") || r.has("WS1", "work/other") {
 		t.Errorf("a wake without the files ended with %d", status)
+	}
+	// Something is in the way of the files.
+	r.put(t, "BLOCKED", "work/other")
+	r.wake(t, "BLOCKED", "WS1", "proj-WS1")
+	r.runs(t, "BLOCKED")
+	if r.toldOfFiles("BLOCKED") || r.slots.get("BLOCKED").Continues != "" || !r.has("WS1", "work/node_modules/big") {
+		t.Error("a wake without the files must leave them alone from then on")
 	}
 	// Going to sleep takes several steps, and SAM's answer may come in between.
 	r.create(t, "HALF")
@@ -325,6 +391,50 @@ func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
 	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
 	if len(r.slots.kept()) != 1 {
 		t.Error("files went although nobody knows how full the disk is")
+	}
+}
+
+// A workspace may do anything to its own folder, and the clean-up runs as root.
+func TestCleaningUpNeverLeavesTheWorkspace(t *testing.T) {
+	owners := t.TempDir()
+	files := []string{filepath.Join(owners, ".cache"), filepath.Join(owners, ".codex", "auth.json")}
+	if err := errors.Join(os.Mkdir(files[0], 0o700), os.Mkdir(filepath.Dir(files[1]), 0o700), os.WriteFile(files[1], nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for name, trick := range map[string]func(home string) error{
+		"link": func(home string) error { return os.Symlink(owners, home) },
+		"pipe": func(home string) error { return syscall.Mkfifo(home, 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, &stubLauncher{})
+			r.create(t, "WS1")
+			r.runs(t, "WS1")
+			home := filepath.Join(r.layout.SlotDir("WS1"), "home")
+			if err := errors.Join(os.RemoveAll(home), trick(home)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				r.sleep(t, "WS1")
+				full := true
+				r.slots.diskPercent = func() (float64, error) { defer func() { full = false }(); return map[bool]float64{true: 90}[full], nil }
+				r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the clean-up hangs")
+			}
+			for _, file := range files {
+				if !there(file) {
+					t.Errorf("%s, outside the workspace, is gone", file)
+				}
+			}
+			if r.slots.sleeping("WS1") == nil {
+				t.Error("it did not go to sleep")
+			}
+		})
 	}
 }
 

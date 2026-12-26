@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -140,7 +139,6 @@ func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.Sy
 func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
 	ready := false
 	var renewed time.Time
-	var passed sync.Once
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
@@ -171,8 +169,6 @@ func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots 
 		if err := heartbeat(ctx, cp, slots); err != nil {
 			slog.Warn("machine: heartbeat failed", "error", err)
 			renewed = time.Time{} // most likely an expired token
-		} else {
-			passed.Do(layout.passTrial)
 		}
 		if ready {
 			pause(ctx, heartbeatInterval)
@@ -205,6 +201,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	if err != nil {
 		return err
 	}
+	layout.passTrial() // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart.
 	if slots.startingCount() > 0 {

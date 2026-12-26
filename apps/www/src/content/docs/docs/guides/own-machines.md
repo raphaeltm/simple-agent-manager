@@ -82,10 +82,12 @@ goes on from that backup on another machine of its pool.
 The files of a sleeping chat are deleted:
 
 - when you archive or delete the chat;
-- after seven days asleep. An admin can
-  [change that](/docs/guides/admin-settings/#peoples-own-machines);
+- after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
+  can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets 80% full. SAM then deletes download caches of sleeping chats first, and after that the
   files of the chats that slept longest, until there is room again. Those chats go on from their backup.
+
+If you stop a workspace yourself before SAM could save all of it, its files stay until you delete it.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.

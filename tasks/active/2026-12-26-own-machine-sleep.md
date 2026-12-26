@@ -71,4 +71,4 @@ out (installed packages, build output, large files). The machine has the disk; t
 1. A chat that slept and wakes on its machine has every file, also those a backup leaves out, and answers with its memory.
 2. With the machine off, the chat wakes on another machine of the pool from the backup, or says why it cannot.
 3. Archiving or deleting a sleeping chat removes its files from the machine within minutes of it being on.
-4. After 7 days, or at 80% disk, kept files go in the promised order; the chat still wakes from its backup.
+4. After 7 days, or at 80% disk, kept files go in the promised order. A chat whose files made room still wakes from its backup; after 7 days that has expired too.

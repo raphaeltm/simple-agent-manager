@@ -48,6 +48,35 @@ func TestANewVersionThatCannotReachSAMIsUndone(t *testing.T) {
 	}
 }
 
+// A version that SAM hears, but that cannot ask which version to run, could never be replaced.
+func TestANewVersionThatCannotAskForUpdatesIsUndone(t *testing.T) {
+	r := updated(t)
+	r.sam.setStatus("/api/machines/NODE1/token", 400)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() { ended <- stayRegistered(ctx, r.layout, r.slots.cp, r.slots) }()
+	eventually(t, "SAM hears it", func() bool { return len(r.sam.calls("/api/nodes/NODE1/heartbeat")) > 0 })
+	cancel()
+	<-ended
+	if !there(r.layout.trialFile()) || !there(r.layout.previousBinary()) {
+		t.Error("it stays for good")
+	}
+}
+
+func TestANewVersionStartsOnAFullDisk(t *testing.T) {
+	r := updated(t)
+	if err := os.Chmod(r.layout.State(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(r.layout.State(), 0o700)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := r.layout.beginTrial(ctx, time.Hour, func(error) {}); err != nil {
+		t.Errorf("it ends, and nothing makes room: %v", err)
+	}
+}
+
 func TestANewVersionThatKeepsEndingIsUndone(t *testing.T) {
 	r := updated(t)
 	ctx, cancel := context.WithCancel(context.Background())

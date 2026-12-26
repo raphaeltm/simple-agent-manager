@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type {
+  SleptIn,
   TaskRunnerContext,
   TaskRunnerState,
 } from '../../../src/durable-objects/task-runner/types';
@@ -85,6 +86,14 @@ async function post(path: string, body: unknown, token?: string, method = 'POST'
   return (await res.json()) as Record<string, string>;
 }
 
+const METRICS = {
+  cpuLoadAvg1: 0,
+  memoryPercent: 10,
+  diskPercent: 10,
+  keptChats: 2,
+  keptBytes: 5e9,
+};
+
 /** Joins a machine and lets it report for the first time, all through the routes it calls. */
 async function joinedMachine(pool: object): Promise<string> {
   const { code } = await post('/machines', { name: 'Box', pool });
@@ -101,7 +110,7 @@ async function joinedMachine(pool: object): Promise<string> {
   await post(`/nodes/${nodeId}/ready`, { agentVersion: RELEASE }, joined.callbackToken);
   await post(
     `/nodes/${nodeId}/heartbeat`,
-    { agentVersion: RELEASE, metrics: { cpuLoadAvg1: 0, memoryPercent: 10, diskPercent: 10 } },
+    { agentVersion: RELEASE, metrics: METRICS },
     joined.callbackToken
   );
   return nodeId;
@@ -152,6 +161,9 @@ async function selectNode(
   preferredNodeId?: string,
   options: {
     rented?: boolean;
+    /** The pool rents a new VM for each chat while it may. */
+    spread?: boolean;
+    sleptIn?: SleptIn;
     step?: (s: TaskRunnerState, rc: TaskRunnerContext) => Promise<unknown>;
   } = {}
 ) {
@@ -169,6 +181,7 @@ async function selectNode(
     { env, ensure: false, failOpen: false }
   );
   if (options.rented) selection!.candidates = [RENTED as never];
+  if (options.spread) Object.assign(selection!, { strategy: 'spread', maxNodes: 3 });
   const state = {
     version: 1,
     taskId: 'task-1',
@@ -182,6 +195,7 @@ async function selectNode(
       vmLocation: 'nbg1',
       capacityPoolSelection: selection,
       preferredNodeId,
+      sleptIn: options.sleptIn,
     },
   } as unknown as TaskRunnerState;
   const advanceToStep = vi.fn().mockResolvedValue(undefined);
@@ -302,6 +316,27 @@ describe('a chat in a pool that holds only a machine', () => {
     expect(error).toBeNull();
     expect(next).toBe('node_provisioning');
     expect(health(machine)).toBe('unhealthy');
+  });
+
+  it('leaves the number of sleeping chats for the page of the machine', async () => {
+    const nodeId = await joinedMachine({ scope: 'user' });
+    const row = sqlite.prepare('SELECT last_metrics AS m FROM nodes WHERE id = ?').get(nodeId);
+    expect(JSON.parse((row as { m: string }).m)).toMatchObject(METRICS);
+  });
+
+  it('goes back to the machine it slept on, although the pool would rent a cloud VM', async () => {
+    const nodeId = await joinedMachine({ scope: 'user' });
+    const pool = { rented: true, spread: true };
+    expect((await selectNode('project-1', undefined, pool)).next).toBe('node_provisioning');
+    const slept = { ...pool, sleptIn: { workspaceId: 'ws-1', nodeId } };
+    const { state, next } = await selectNode('project-1', undefined, slept);
+    expect([next, state.stepResults.nodeId]).toEqual(['workspace_creation', nodeId]);
+    // It slept on a server SAM rented, which has no files any more.
+    const elsewhere = { ...pool, sleptIn: { workspaceId: 'ws-1', nodeId: 'rented-1' } };
+    expect((await selectNode('project-1', undefined, elsewhere)).next).toBe('node_provisioning');
+    // Its backup is better than waiting for a machine that is off.
+    answers = false;
+    expect((await selectNode('project-1', undefined, slept)).next).toBe('node_provisioning');
   });
 
   it('is not given a silent machine by the last look before a cloud VM is rented', async () => {

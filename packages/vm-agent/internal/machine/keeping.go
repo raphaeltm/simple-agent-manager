@@ -19,6 +19,10 @@ const keptReportLimit = 500
 // keptCaches are folders in a workspace's home that programs fill again by themselves.
 var keptCaches = []string{".cache", ".npm/_cacache", ".gradle/caches", ".cargo/registry", "go/pkg/mod"}
 
+// injectedSignIns are files in a workspace's home that SAM writes for the agent at each start, with
+// what it signs in with. The backup leaves the same ones out (homeExcludeFiles in the server package).
+var injectedSignIns = []string{".codex/auth.json", ".codex/config.toml", ".vibe/config.toml"}
+
 // keptFiles is what SAM hears about a sleeping chat's files on this machine.
 type keptFiles struct {
 	WorkspaceID string    `json:"workspaceId"`
@@ -96,10 +100,18 @@ func (m *slotManager) keepFiles(slot *Slot) error {
 	// cut they must not be empty.
 	syscall.Sync()
 	m.setAddress(slot.WorkspaceID, "")
-	if err := m.change(slot.WorkspaceID, func(s *Slot) {
+	ended := false
+	err := m.change(slot.WorkspaceID, func(s *Slot) {
+		if ended = !s.KeepFiles; ended {
+			return
+		}
 		*s = Slot{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, Repository: s.Repository, Branch: s.Branch,
 			CreatedAt: s.CreatedAt, Generation: s.Generation, KeptAt: time.Now().UTC()}
-	}); err != nil || slot.Continues == "" {
+	})
+	if ended {
+		return errors.New("this workspace was deleted while it went to sleep")
+	}
+	if err != nil || slot.Continues == "" {
 		return err
 	}
 	// The chat's files have their new name now. If this fails, tidy finds the record without a folder.
@@ -108,10 +120,21 @@ func (m *slotManager) keepFiles(slot *Slot) error {
 }
 
 // stripSlot deletes what belongs to the workspace and not to the chat: its agent's databases, its
-// credential helper and its sockets.
+// credential helper, its sockets, and the sign-ins SAM wrote for the agent.
 func stripSlot(dir string) error {
-	return errors.Join(os.RemoveAll(filepath.Join(dir, "state")), os.RemoveAll(filepath.Join(dir, "run")),
-		os.RemoveAll(filepath.Join(dir, "bin")))
+	// The workspace could have put links here. A root never follows one out of the folder, and only
+	// the folder itself is out of the workspace's reach: "home" is not.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range injectedSignIns {
+		if err := root.RemoveAll(filepath.Join("home", name)); err != nil { // an odd home must not keep the chat awake
+			slog.Error("machine: sign-in of a sleeping chat not deleted", "file", name, "error", err)
+		}
+	}
+	return errors.Join(root.RemoveAll("state"), root.RemoveAll("run"), root.RemoveAll("bin"))
 }
 
 // continueFiles moves the files of the chat's last workspace into its new one, if they are here.
@@ -129,28 +152,30 @@ func (m *slotManager) continueFiles(ctx context.Context, slot *Slot) (*Slot, err
 	}
 	if err := os.Rename(m.layout.SlotDir(old.WorkspaceID), m.layout.SlotDir(slot.WorkspaceID)); err != nil {
 		slog.Error("machine: kept files not usable, the backup is used", "workspaceId", slot.WorkspaceID, "error", err)
-		return slot, nil
+		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
 	slot.HasFiles = true
 	return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.HasFiles = true })
 }
 
-// takeBack removes what an earlier wake of the same chat left running. SAM starts another one only
-// after giving that up, and stopping a workspace leaves its files with it.
+// takeBack ends the workspaces this chat had before, which SAM has given up by now. It stops a
+// workspace that it could not save completely, and a wake that went wrong, but does not delete them.
 func (m *slotManager) takeBack(ctx context.Context, slot *Slot) {
 	for _, earlier := range m.list() {
-		if earlier.Continues != slot.Continues || earlier.WorkspaceID == slot.WorkspaceID || earlier.ProjectID != slot.ProjectID {
+		last := earlier.WorkspaceID == slot.Continues
+		// Only older ones: two wakes that waited for each other would wait for ever.
+		if (!last && earlier.Continues != slot.Continues) || earlier.ProjectID != slot.ProjectID || !earlier.CreatedAt.Before(slot.CreatedAt) {
 			continue
 		}
-		if err := m.release(ctx, earlier); err != nil { // the new workspace then uses the backup
+		if err := m.release(ctx, earlier, last); err != nil { // the new workspace then uses the backup
 			slog.Error("machine: earlier wake not removed", "workspaceId", earlier.WorkspaceID, "error", err)
 		}
 	}
 }
 
 // release removes a workspace that SAM is done with, although its deletion never arrived here.
-func (m *slotManager) release(ctx context.Context, slot *Slot) error {
-	if err := m.markDeleting(slot.WorkspaceID, slot.Generation, false); err != nil {
+func (m *slotManager) release(ctx context.Context, slot *Slot, keepFiles bool) error {
+	if err := m.markDeleting(slot.WorkspaceID, slot.Generation, keepFiles); err != nil {
 		return err
 	}
 	m.cancelStart(slot.WorkspaceID)
@@ -172,7 +197,11 @@ func (m *slotManager) giveBack(slot *Slot) error {
 	if err := stripSlot(from); err != nil {
 		return err
 	}
-	return os.Rename(from, to)
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	// The chat worked on them until now.
+	return m.change(slot.Continues, func(s *Slot) { s.KeptAt, s.KeptBytes = time.Now().UTC(), 0 })
 }
 
 // tidy deletes kept files that SAM no longer wants, that are too old, or that the disk needs, and
@@ -188,7 +217,7 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 			continue
 		}
 		slog.Info("machine: SAM no longer has this workspace", "workspaceId", slot.WorkspaceID)
-		if err := m.release(ctx, slot); err != nil {
+		if err := m.release(ctx, slot, false); err != nil {
 			slog.Error("machine: ended workspace not removed", "workspaceId", slot.WorkspaceID, "error", err)
 		}
 	}
@@ -254,14 +283,13 @@ func (m *slotManager) discard(ctx context.Context, slot *Slot, why string) {
 
 func (m *slotManager) dropCaches(ctx context.Context, slot *Slot) {
 	m.asleepLocked(slot, func() error {
-		// The workspace could have put links here. A root never follows one out of the home.
-		home, err := os.OpenRoot(filepath.Join(m.layout.SlotDir(slot.WorkspaceID), "home"))
+		root, err := os.OpenRoot(m.layout.SlotDir(slot.WorkspaceID)) // not "home": see stripSlot
 		if err != nil {
 			return err
 		}
-		defer home.Close()
+		defer root.Close()
 		for _, cache := range keptCaches {
-			if err := home.RemoveAll(cache); err != nil {
+			if err := root.RemoveAll(filepath.Join("home", cache)); err != nil {
 				return err
 			}
 		}

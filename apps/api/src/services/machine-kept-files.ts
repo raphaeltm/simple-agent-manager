@@ -25,7 +25,8 @@ export type KeptFilesReport = v.InferOutput<typeof KeptFilesSchema>;
 export interface KeptFilesRules {
   /**
    * Kept files no chat can continue with, because it ended, its time was up, or it slept elsewhere
-   * since. And workspaces SAM ended, or stopped that long ago, whose deletion never got through.
+   * since. And workspaces SAM ended, or that slept that long, whose deletion never got through. One
+   * that was stopped with work SAM could not save stays until a person deletes it.
    */
   forget: string[];
   days: number;
@@ -54,7 +55,8 @@ export async function keptFilesRules(
 
 /**
  * A chat's snapshot row names the workspace it last slept in. It goes when the chat ends
- * (`deleteSessionSnapshotState`) or can no longer wake (`session-snapshot-purge.ts`).
+ * (`deleteSessionSnapshotState`) or can no longer wake (`session-snapshot-purge.ts`). It stays,
+ * and still names the earlier one, when a chat ends after it woke and before its next save.
  */
 async function stillWanted(
   env: Env,
@@ -64,13 +66,17 @@ async function stillWanted(
   days: number
 ): Promise<Set<string>> {
   if (!kept.length && !running.length) return new Set();
+  // The plus sign makes SQLite look the ids up instead of reading every workspace the machine had.
   const { results } = await env.DATABASE.prepare(
-    `SELECT workspace_id AS id FROM session_snapshots
-      WHERE node_id = ?1 AND workspace_id IN (SELECT value FROM json_each(?2))
+    `SELECT s.workspace_id AS id FROM session_snapshots s
+      WHERE s.node_id = ?1 AND s.workspace_id IN (SELECT value FROM json_each(?2))
+        AND NOT (s.sleeping_at IS NULL AND s.recovery_status IS 'restored' AND NOT EXISTS (
+          SELECT 1 FROM workspaces w WHERE w.id = s.recovery_workspace_id AND w.status != 'deleted'))
      UNION ALL
      SELECT id FROM workspaces
-      WHERE node_id = ?1 AND id IN (SELECT value FROM json_each(?3)) AND status != 'deleted'
+      WHERE +node_id = ?1 AND id IN (SELECT value FROM json_each(?3)) AND status != 'deleted'
         AND (status IN ('pending', 'creating', 'running', 'recovery')
+          OR (status IN ('stopped', 'error') AND preservation_receipt_json IS NULL)
           OR julianday(updated_at) >= julianday('now', ?4))`
   )
     .bind(nodeId, JSON.stringify(kept), JSON.stringify(running), `-${days} days`)

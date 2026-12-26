@@ -68,8 +68,8 @@ func (l Layout) beginTrial(ctx context.Context, period time.Duration, undo func(
 		return nil
 	}
 	t.Starts++
-	if err := writeJSONFile(l.trialFile(), t); err != nil {
-		return err
+	if err := writeJSONFile(l.trialFile(), t); err != nil { // a full disk, and cleaning up needs this service
+		slog.Error("machine: start of a new version not counted", "error", err)
 	}
 	if t.Starts > trialStarts {
 		if err := l.undoUpdate("it keeps ending"); errors.Is(err, errUpdated) {
@@ -97,7 +97,7 @@ func (l Layout) undoUpdate(why string) error {
 	return errors.Join(errUpdated, writeJSONFile(l.trialFile(), trial{Version: sysinfo.Version, FailedAt: time.Now().UTC()}))
 }
 
-// passTrial keeps this version for good. SAM has answered it.
+// passTrial keeps this version for good. SAM has told it which version to run.
 func (l Layout) passTrial() {
 	if t := l.loadTrial(); t.Version != sysinfo.Version {
 		return
