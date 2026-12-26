@@ -233,10 +233,10 @@ A channel with nothing published says so, for example **No Versioned release yet
 
 Prebuilt parts come from SAM's latest Daily release and are reused only when the code they were
 built from is unchanged, so an Edge or Versioned update may build a few more parts itself and take
-a little longer. Your service also reuses what its own last builds produced: container images,
-VM agent binaries and the CLI are built again only when something that goes into them changed,
-or, for an image, when its last rollout did not finish
-([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). An update that
+a little longer. Your service can also reuse what its own last builds produced: container images,
+VM agent binaries and the CLI. It builds one of them again when something that goes into it changed
+or the stored copy or image record cannot be read, and an image also when its last rollout did not
+finish ([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). An update that
 changes none of them takes minutes instead of rebuilding everything.
 
 New container images replace the running ones in two steps, so a broken image reaches part of

@@ -38,8 +38,16 @@ export class ImageBuildError extends Error {}
 export interface RegistryIo {
   /** Whether `<repository>@<digest>` exists. Throws on doubt. */
   has(repository: string, digest: string): Promise<boolean>;
-  /** Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest. */
-  buildAndPush(target: ContainerTarget, repository: string, tag: string): Promise<string>;
+  /**
+   * Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest. `fresh`
+   * ignores Docker's layer cache, which on a retry would give the digest of the last attempt.
+   */
+  buildAndPush(
+    target: ContainerTarget,
+    repository: string,
+    tag: string,
+    fresh?: boolean
+  ): Promise<string>;
   /**
    * Put `files` in one new layer on `<repository>@<base>`, push it as `<repository>:<tag>`,
    * return the pushed digest. Runs no Dockerfile and downloads no base layer.
@@ -226,7 +234,7 @@ export function dockerRegistry(input: {
         throw new Error('Registry returned another image');
       return true;
     },
-    async buildAndPush(target, repository, tag) {
+    async buildAndPush(target, repository, tag, fresh) {
       const image = `${repository}:${tag}`;
       try {
         await runChecked(
@@ -237,6 +245,7 @@ export function dockerRegistry(input: {
             '-t',
             image,
             ...BUILD_FLAGS,
+            ...(fresh ? ['--no-cache'] : []),
             // The installation builder's Docker has no bridge network. Wrangler reads the same
             // variable for its own builds (installer-builder-bootstrap.sh).
             ...(process.env.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST ? ['--network', 'host'] : []),

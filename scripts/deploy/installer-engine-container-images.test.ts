@@ -122,6 +122,22 @@ describe('resolveContainerImages with the real reuse step', () => {
     expect(ran).toEqual([]);
   });
 
+  it('lets Wrangler build when the step fails after it pinned an image', async () => {
+    const toml = join(root, 'apps/api/wrangler.toml');
+    const before = readFileSync(toml, 'utf8');
+    const references = await step({}, async (cwd, env) => {
+      // The images are pinned, then the decisions cannot be written.
+      await resolveCheckoutImages(cwd, {
+        ...env,
+        SAM_CONTAINER_IMAGE_OVERRIDES: JSON.stringify({ SandboxDO: image('sandboxdo') }),
+        CONTAINER_IMAGE_DECISIONS_FILE: join(root, 'missing/decisions.json'),
+      }).finally(() => expect(readFileSync(toml, 'utf8')).toContain(image('sandboxdo')));
+    });
+    expect(references).toEqual({});
+    expect(events).toEqual([expect.objectContaining({ status: 'failed' })]);
+    expect(readFileSync(toml, 'utf8')).toBe(before);
+  });
+
   it('keeps the published images when the step fails', async () => {
     rmSync(join(root, 'apps/api/Dockerfile.x'));
     const imported = { SandboxDO: image('sandboxdo') };

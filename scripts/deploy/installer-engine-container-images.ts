@@ -1,4 +1,4 @@
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as TOML from '@iarna/toml';
@@ -57,9 +57,12 @@ interface ImageStep {
  * included; Wrangler builds the classes left out.
  *
  * A failed step adds none and is reported as its own optional step, because the deploy goes on:
- * Wrangler builds the Dockerfiles, and a build that really is broken fails there.
+ * Wrangler builds the Dockerfiles, and a build that really is broken fails there. The step may
+ * have pinned images in the Wrangler configuration before it failed, so that is put back first.
  */
 export async function resolveContainerImages(input: ImageStep): Promise<Record<string, string>> {
+  const wranglerToml = join(input.root, 'apps/api/wrangler.toml');
+  const before = readFileSync(wranglerToml, 'utf8');
   try {
     return { ...input.imported, ...(await runImageStep(input)) };
   } catch (error) {
@@ -71,6 +74,7 @@ export async function resolveContainerImages(input: ImageStep): Promise<Record<s
         ? { exitCode: error.exitCode, signal: error.signal, tail: error.tail }
         : {}),
     });
+    writeFileSync(wranglerToml, before, 'utf8');
     return input.imported;
   }
 }

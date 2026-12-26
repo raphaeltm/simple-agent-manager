@@ -190,7 +190,8 @@ before publishing the API Worker and waits for completion through the shared
 `scripts/deploy/container-rollout.ts` gate. A service deploy completes only after its pinned
 rollouts finish. A service deploy reuses or appends to unchanged images and, in staging mode, rolls
 new ones out in one step; the job's timings name each image's outcome and cause
-(`container-image <class> <outcome> <cause>`). A `reused` image starts no rollout. Still verify the new Instant node's recorded `agent_version` matches the deployed
+(`container-image <class> <outcome> <cause>`). A `reused` image starts no rollout when the application already runs it; one recorded by an
+earlier deploy than the last can still start one, and the gate waits for it. Still verify the new Instant node's recorded `agent_version` matches the deployed
 `VM_AGENT_REQUIRED_VERSION`: the authenticated `/ready` callback logs
 `instant_session.agent_version_mismatch` without rejecting readiness, while `/health` reports liveness.
 

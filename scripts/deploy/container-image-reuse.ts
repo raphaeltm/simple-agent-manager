@@ -118,8 +118,8 @@ export interface ResolveDeps {
   records: ImageRecords;
   fingerprint(dockerfile: string): Promise<InputFingerprints>;
   /**
-   * True when the application's latest container rollout failed, was cancelled
-   * or never started (`latestRolloutFailedIn`). Throws when that cannot be read. Either way the image is rebuilt
+   * True unless the application's latest container rollout is running or delivered its image
+   * (`latestRolloutFailedIn`). Throws when that cannot be read. Either way the image is rebuilt
    * to a fresh digest so the deploy starts a new rollout: reusing the digest of a
    * failed rollout would start none, and the rollout gate would fail every deploy.
    */
@@ -176,7 +176,7 @@ async function rolloutDoubt(target: ContainerTarget, deps: ResolveDeps): Promise
       ? {
           cause: 'rollout-failed',
           reason:
-            'latest rollout failed or never started; building a fresh digest to roll out again',
+            'no rollout is known to have delivered the image; building a fresh digest to roll out',
         }
       : null;
   } catch (error) {
@@ -276,7 +276,12 @@ export async function resolveContainerImage(
     }
   }
   try {
-    const digest = await deps.registry.buildAndPush(target, repository, tag);
+    const digest = await deps.registry.buildAndPush(
+      target,
+      repository,
+      tag,
+      why.cause === 'rollout-failed' || why.cause === 'rollout-unreadable'
+    );
     const image = reference(digest);
     await remember(keys.layers ? [tag, keys.layers] : [tag], digest);
     return decide('built', why, image);
@@ -313,19 +318,19 @@ export function applyImageOverrides(
 
 /**
  * Whether the running instances may lack the application's image: the highest-target rollout ended
- * without completing, or it completed for another image. The second happens when Wrangler updated
- * the application and stopped before it started the rollout; it would see no change next time.
+ * without completing, or none is known to have completed for that image. The second happens when
+ * Wrangler updated the application and stopped before it started the rollout; it would see no
+ * change next time. An application that was only ever created has no rollout either, so the second
+ * deploy of a new installation builds once more.
  */
 export function latestRolloutFailedIn(
   history: Pick<Rollout, 'status' | 'target_version' | 'targetImage'>[],
   applicationImage?: string
 ): boolean {
   const latest = [...history].sort((a, b) => b.target_version - a.target_version)[0];
-  if (!latest) return false;
+  if (!latest) return true;
   if (latest.status === 'completed')
-    return Boolean(
-      applicationImage && latest.targetImage && latest.targetImage !== applicationImage
-    );
+    return !applicationImage || latest.targetImage !== applicationImage;
   return ['failed', 'cancelled', 'canceled'].includes(latest.status);
 }
 

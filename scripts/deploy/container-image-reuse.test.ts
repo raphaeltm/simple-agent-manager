@@ -208,7 +208,8 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     expect(registry.buildAndPush).toHaveBeenCalledWith(
       target,
       REGISTRY_REPOSITORY,
-      `inputs-${first.key}`
+      `inputs-${first.key}`,
+      false
     );
 
     const second = await resolveContainerImage(target, deps());
@@ -221,7 +222,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
   });
 
   it.each([
-    ['failed', /latest rollout failed/],
+    ['failed', /no rollout is known to have delivered the image/],
     ['unreadable', /rollout state unreadable/],
   ] as const)(
     'builds a fresh digest instead of reusing when the latest rollout is %s',
@@ -234,6 +235,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
       expect(next).toMatchObject({ outcome: 'built', key: first.key });
       expect(next.reason).toMatch(reason);
       expect(next.reference).toBe(`${REGISTRY_REPOSITORY}@${NEW_DIGEST}`);
+      expect(registry.buildAndPush.mock.lastCall?.[3]).toBe(true);
       // The new digest replaces the recorded one, so the next deploy does not go back.
       rolloutState = 'completed';
       expect(await resolveContainerImage(target, deps())).toMatchObject({
@@ -647,12 +649,14 @@ describe('applyImageOverrides', () => {
 
 describe('latestRolloutFailedIn', () => {
   it('reads the highest-target rollout only', () => {
-    expect(latestRolloutFailedIn([])).toBe(false);
     expect(
-      latestRolloutFailedIn([
-        { status: 'failed', target_version: 3 },
-        { status: 'completed', target_version: 4 },
-      ])
+      latestRolloutFailedIn(
+        [
+          { status: 'failed', target_version: 3 },
+          { status: 'completed', target_version: 4, targetImage: 'image@now' },
+        ],
+        'image@now'
+      )
     ).toBe(false);
     for (const status of ['failed', 'cancelled', 'canceled'])
       expect(
@@ -670,7 +674,14 @@ describe('latestRolloutFailedIn', () => {
     expect(latestRolloutFailedIn(rollout('completed'), 'image@old')).toBe(false);
     // While a rollout runs, the application still names the previous image.
     expect(latestRolloutFailedIn(rollout('progressing'), 'image@before')).toBe(false);
-    expect(latestRolloutFailedIn(rollout('completed'))).toBe(false);
+  });
+
+  it('trusts no history that cannot show the image was delivered', () => {
+    const completed = { status: 'completed', target_version: 4 };
+    expect(latestRolloutFailedIn([], 'image@now')).toBe(true);
+    expect(latestRolloutFailedIn([completed], 'image@now')).toBe(true);
+    expect(latestRolloutFailedIn([{ ...completed, targetImage: 'image@now' }])).toBe(true);
+    expect(latestRolloutFailedIn([completed])).toBe(true);
   });
 });
 

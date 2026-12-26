@@ -745,9 +745,11 @@ record.
 - **Any other input changed** (including an upstream security update or dependency
   release): the image is built and pushed under the new key, and the rollout
   gate waits for the rollout as usual.
-- **Latest rollout failed, was cancelled or never started** (or its state cannot be read): the image
-  is rebuilt to a fresh digest even when its inputs are unchanged, so the deploy
-  starts a new rollout instead of re-pointing at the one that failed.
+- **No rollout is known to have delivered the current image** (the latest one failed, was cancelled
+  or never started, or its state cannot be read): the image is rebuilt to a fresh digest, without
+  Docker's layer cache, even when its inputs are unchanged. The deploy then starts a new rollout
+  instead of re-pointing at the one that failed. A new installation has no rollout yet, so its
+  second deploy builds the images once more.
 - **Any doubt** (a Dockerfile command, fetched URL or npm install script outside
   the reviewed lists in `container-image-reviewed-inputs.ts`, a failed
   fingerprint, a registry error): the Dockerfile is left in place and Wrangler

@@ -101,6 +101,12 @@ describe('dockerRegistry', () => {
       'docker image',
     ]);
     expect(calls()[0]).not.toContain('--network');
+    expect(calls()[0]).not.toContain('--no-cache');
+  });
+
+  it('ignores the layer cache for a fresh build', async () => {
+    await registry.buildAndPush(target, REPOSITORY, 'inputs-a', true);
+    expect(calls()[0]).toMatch(/^docker build .*--no-cache /);
   });
 
   it.each([

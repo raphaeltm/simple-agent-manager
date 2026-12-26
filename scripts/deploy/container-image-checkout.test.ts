@@ -27,6 +27,8 @@ const ACCOUNT = 'a'.repeat(32);
 const NAME = 'sam-api-prod-composebuildercontainer-production';
 const REPOSITORY = `registry.cloudflare.com/${ACCOUNT}/${NAME}`;
 const BUILT = `${REPOSITORY}@sha256:${'b'.repeat(64)}`;
+/** What Docker makes of the same Dockerfile when it does not use its layer cache. */
+const REBUILT = `${REPOSITORY}@sha256:${'d'.repeat(64)}`;
 const APPENDED = `${REPOSITORY}@sha256:${'c'.repeat(64)}`;
 const BINARY = 'apps/api/container-artifacts/sam-builder-linux-amd64';
 
@@ -78,7 +80,8 @@ describe('resolveCheckoutImages across deploys', () => {
     tool(
       'docker',
       `case "$1 $2" in
-  "image inspect") echo '["${BUILT}"]';;
+  build*) case "$*" in *--no-cache*) echo '["${REBUILT}"]';; *) echo '["${BUILT}"]';; esac > "${root}/built";;
+  "image inspect") cat "${root}/built";;
   "manifest inspect") echo "{\\"Descriptor\\":{\\"digest\\":\\"\${4#*@}\\"}}";;
 esac`
     );
@@ -95,15 +98,17 @@ esac`
               configuration: { image: rollout.applicationImage },
             },
           ]
-        : [
-            {
-              id: 'rollout',
-              status: rollout.status,
-              target_version: 2,
-              target_configuration: { image: rollout.targetImage },
-              steps: [{ status: 'completed', step_size: { percentage: 100 } }],
-            },
-          ];
+        : rollout.status === 'none'
+          ? []
+          : [
+              {
+                id: 'rollout',
+                status: rollout.status,
+                target_version: 2,
+                target_configuration: { image: rollout.targetImage },
+                steps: [{ status: 'completed', step_size: { percentage: 100 } }],
+              },
+            ];
       return Response.json({ success: true, result });
     });
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -129,10 +134,19 @@ esac`
   it.each([
     ['failed', { status: 'failed' }],
     ['never started', { targetImage: APPENDED }],
-  ])('builds a fresh image when the latest rollout %s', async (_name, latest) => {
+    ['is missing', { status: 'none' }],
+  ])('builds an image with another digest when the latest rollout %s', async (_name, latest) => {
     await deploy();
     Object.assign(rollout, latest);
-    expect(await deploy()).toEqual(['built', 'rollout-failed', BUILT]);
+    // The digest the application already names would start no rollout.
+    expect(rollout.applicationImage).toBe(BUILT);
+    expect(await deploy()).toEqual(['built', 'rollout-failed', REBUILT]);
     expect(ran('docker build')).toBe(2);
+    Object.assign(rollout, {
+      status: 'completed',
+      applicationImage: REBUILT,
+      targetImage: REBUILT,
+    });
+    expect(await deploy()).toEqual(['reused', 'inputs-unchanged', REBUILT]);
   });
 });

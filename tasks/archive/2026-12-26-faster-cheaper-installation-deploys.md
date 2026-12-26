@@ -58,13 +58,19 @@ Measured on staging2 on 2026-12-25 with an experiment branch, each case once. Ma
 - [x] A real VM starts, sends a heartbeat and is reachable (staging)
 - [x] Before and after times and cost are in the PR
 
-Staging evidence, times and cost are in PR #3286.
+Staging checks were made on staging2 with this branch, not the earlier experiment branch:
+
+- Nothing changed (`ba3202c7f`, jobs `bef3fd1e` and `e40f59ad`): all three images `reused inputs-unchanged`. The second started no container rollout.
+- Only the agent and builder binaries changed (`e96712814`, a throwaway commit on top of this branch, job `0db81869`): sandbox reused, the other two appended. An instant chat ran the new agent, a Docker Compose app was built and answered 200, and a real VM sent its first heartbeat after about two minutes and ran an agent.
+
+Times, cost and the final run are in PR #3286.
 
 ## Changed during review
 
 - Images were first looked up by registry tag. A tag does not show which deploy pushed it, so digests are now recorded, signed, in the Pulumi state bucket (`container-image-records.ts`).
 - One image that SAM's release published ready-made switched reuse off for the others. The step now resolves the rest.
 - A completed rollout for another image than the application's also forces a fresh build: Wrangler had updated the application but never started the rollout.
+- CodeRabbit found that an application with no rollout history, or one that names no image, was trusted, and that a failed image step could leave pinned images in the Wrangler configuration. Both now lead to a build. A rebuild after a doubtful rollout also skips Docker's layer cache, which on a retry would give the same digest.
 - The test review found that nothing drove the whole step across deploys. `container-image-checkout.test.ts` does.
 
 ## Left for later (idea `01MAQE6C8W2K1NRP7F65Y0ZPYW`)
