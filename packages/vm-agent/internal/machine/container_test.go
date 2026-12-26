@@ -45,6 +45,10 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 			}
 		}
 	}
+	// Agents remember absolute paths, so a chat must find its files where they were before it slept.
+	if mounts := values(slot, "--volume"); !slices.Contains(mounts, layout.SlotDir("01WS")+":/workspaces") {
+		t.Errorf("the workspace's files are elsewhere: %v", mounts)
+	}
 	if publish := values(slot, "--publish"); !slices.Equal(publish, []string{"127.0.0.1::18102"}) {
 		t.Errorf("published: %v", publish)
 	}

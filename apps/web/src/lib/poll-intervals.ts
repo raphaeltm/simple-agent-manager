@@ -259,6 +259,13 @@ export const NODE_LIST_POLL_MS = resolveIntervalMs(
   DEFAULT_NODE_LIST_POLL_MS
 );
 
+/** Checks for a machine of your own to come online, only while the page waits for it to join. */
+export const DEFAULT_MACHINE_JOIN_POLL_MS = 5_000;
+export const MACHINE_JOIN_POLL_MS = resolveIntervalMs(
+  import.meta.env.VITE_MACHINE_JOIN_POLL_MS,
+  DEFAULT_MACHINE_JOIN_POLL_MS
+);
+
 /**
  * Per-session CPU and memory history on the `/nodes` page. History arrives from VM agents
  * in 15-minute batches and live memory rides on the node list poll, so this can be slow.

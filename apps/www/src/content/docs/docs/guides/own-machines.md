@@ -1,0 +1,135 @@
+---
+title: Your Own Machines
+description: Run your chats on a Linux computer you already have. How to add it, what agents can do there, and how to rename, move or remove it.
+---
+
+A Linux computer you already have, at home, at the office or rented, can run your SAM chats. You add
+it with one command. It needs no cloud account, and no opened ports: the machine connects to SAM, not
+the other way round.
+
+For now this is for Linux. A Mac cannot join yet.
+
+## What you need
+
+- A Linux computer with an Intel, AMD or ARM processor (64-bit) that uses `systemd`, as Ubuntu, Debian
+  and Fedora do.
+- [Docker](https://docs.docker.com/engine/install/), installed and running.
+- `curl`, and a user who may use `sudo`. You need them only to add the machine and to take SAM off it.
+- At least 8 GB of memory and 2 processor cores, and 20 GB of free disk. A chat asks for 2 cores, 4 GB
+  of memory and 15 GB of disk unless you
+  [choose something else](/docs/guides/compute-pools/#resource-requirements-how-much-machine-work-asks-for),
+  and SAM keeps 1 GB of memory free for the machine itself. More room means more chats at once.
+
+Whoever runs your SAM installation can run anything on a machine that joins it. Read
+[what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves)
+before you add one that holds something private.
+
+## Add a machine
+
+1. Open **Infrastructure** in the main menu and choose **Add a machine**.
+2. Give it a name, and choose which chats may use it: all your chats, or only your chats in one
+   project. You can choose a project when you are its owner or an admin.
+3. Choose **Get the command**, copy it, and run it in a terminal on the machine.
+
+The command has to run on the machine itself. If you opened SAM on another device, such as your phone,
+send the command to the machine.
+
+The page changes by itself when the machine has joined, and again when it is online. The first time
+can take a few minutes, because the machine downloads what the chats need.
+
+The command works once and for a short time, 15 minutes by default. Keep it to yourself: whoever runs
+it adds their machine to your account. If the installation stops halfway, for example because Docker
+is missing, fix the cause and run the same command again. If the 15 minutes have passed, get a new one.
+
+You can have five machines at a time. An admin can
+[change that, or turn adding machines off](/docs/guides/admin-settings/#peoples-own-machines).
+
+### If you have used cloud machines until now
+
+A machine for **all your chats** goes into your own [compute pool](/docs/guides/compute-pools/). If you
+had no pool of your own, your new chats now run only on your machines, and no longer on the
+installation's cloud machines. The same happens to your chats in a project when you add a machine to
+that project and it had no pool of its own. The form says so before you add the machine. To use both,
+add a cloud account to the same pool and choose at least one of its machines there.
+
+A project with its own compute pool keeps using that pool.
+
+## What runs on it
+
+Only your own chats, also when the machine is in a project's pool and others work in that project.
+Your chats and tasks start there by themselves when the machine has room.
+
+Each chat gets its own container with SAM's default image. Your repository's devcontainer is not used.
+Agents can:
+
+- work with files and run commands, as on a cloud machine;
+- open ports. SAM does not find these by itself: ask the agent for the address;
+- run containers of their own, with `docker` and `docker compose`.
+
+They have no administrator rights: `sudo` does not work, because this is your computer and not one
+that is thrown away afterwards. Tools that need installing with `apt` can run in a container instead.
+
+## When a chat sleeps
+
+When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
+machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
+all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
+containers the agent started, the data inside them, and files outside the repository and the home
+folder, such as in `/tmp`.
+
+SAM also keeps a small backup of a sleeping chat. If the machine is off or full when you write, the chat
+goes on from that backup on another machine of its pool. If the pool has no other, it says why, and you
+can try again when the machine is back.
+
+The files of a sleeping chat are deleted:
+
+- when you archive or delete the chat;
+- after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
+  can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
+- when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, and after that the
+  files of the chats that slept longest, until there is room again. Those chats go on from their backup;
+- when a chat went on from its backup on another machine and falls asleep there. What the backup left out
+  is then gone.
+
+If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
+
+SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
+many chats sleep there and how much disk they take.
+
+## When the machine is off or full
+
+If your pool has only machines, a chat that cannot start says so at once instead of waiting:
+
+- **The machine did not answer**, or **no machine is online.** Turn it on, check its connection, and try
+  again.
+- **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
+  or add another machine.
+- **The disk is nearly full.** SAM starts no chats on a machine whose disk is nearly full. It deletes what
+  sleeping chats can spare within a few minutes. If the message stays, delete files of your own there,
+  or add another machine.
+
+In a pool that also has cloud accounts, SAM rents a cloud machine instead.
+
+After a restart the machine comes back online by itself. If its power is cut, a file that was written
+in the last half minute may be empty. Commit and push work that you cannot lose.
+
+## Rename or move a machine
+
+Open the machine under **Infrastructure** and choose **Rename or move**. Moving it to other chats changes where new
+chats start. Chats that are open on it keep running. A stopped chat of a project that the machine no
+longer serves cannot be started again there, and a sleeping one goes on from its backup.
+
+## Remove a machine
+
+Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it stop, and SAM
+starts no new ones there. Chats that sleep there can only go on from their backup, without what a backup
+leaves out.
+
+SAM cannot delete anything on a machine it no longer reaches. The files its chats left stay there.
+To delete SAM and those files, run this on the machine:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine uninstall
+```
+
+You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

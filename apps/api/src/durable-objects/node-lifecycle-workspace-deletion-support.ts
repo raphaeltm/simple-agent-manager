@@ -8,6 +8,7 @@ import {
 
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { liveMachineSql } from '../services/capacity-pool-precedence';
 import { persistError } from '../services/observability';
 import type {
   WorkspaceDeletionIdentity,
@@ -96,6 +97,24 @@ export function workspaceDeletionMaxResidenceMs(env: NodeLifecycleDeletionEnv): 
   return Number.isFinite(parsed) && parsed > 0
     ? parsed
     : DEFAULT_WORKSPACE_DELETION_MAX_RESIDENCE_MS;
+}
+
+/**
+ * A person's own machine may be off for weeks and still has the workspace when it comes back. Its
+ * deletions are repeated until the machine is removed from SAM; an automatic one only while the
+ * chat's backup still permits it.
+ */
+export async function onOwnMachine(
+  env: NodeLifecycleDeletionEnv,
+  nodeId: string | undefined
+): Promise<boolean> {
+  if (!nodeId) return false;
+  const machine = await env.DATABASE.prepare(
+    `SELECT 1 FROM nodes n WHERE n.id = ? AND ${liveMachineSql('n')}`
+  )
+    .bind(nodeId)
+    .first();
+  return machine !== null;
 }
 
 export async function claimWorkspaceDeletionInD1(

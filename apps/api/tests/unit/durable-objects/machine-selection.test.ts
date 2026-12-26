@@ -3,11 +3,15 @@ import {
   resolveWorkspaceAdmissionPolicy,
   STALE_TELEMETRY_REASON,
 } from '@simple-agent-manager/scheduler-core';
+import { classifyFailure } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { noAvailableMachineError } from '../../../src/durable-objects/task-runner/machine-pool-error';
-import { findUsableRunningNode } from '../../../src/durable-objects/task-runner/machine-selection';
+import {
+  findMachineWithFiles,
+  findUsableRunningNode,
+} from '../../../src/durable-objects/task-runner/machine-selection';
 import { createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
 
 let sqlite: Database.Database;
@@ -73,6 +77,15 @@ describe('a machine that was just switched off', () => {
     expect(noAvailableMachineError(state, found.silentMachine).message).toContain('did not answer');
   });
 
+  it('does not send a chat that slept on it to another node in its place', async () => {
+    const slept = { ...(state as object), config: { sleptIn: { nodeId: 'a' } } } as never;
+    answering = new Set(['a', 'b']);
+    expect((await findMachineWithFiles(slept, context()))?.nodeId).toBe('a');
+    // Which other node is best depends on the pool, and is not decided here.
+    answering = new Set(['b']);
+    expect(await findMachineWithFiles(slept, context())).toBeNull();
+  });
+
   it('gives way to a rented node in the same pool, which is not asked', async () => {
     answering = new Set();
     sqlite.exec(`INSERT INTO nodes VALUES ('c', 'healthy', 'managed')`);
@@ -82,9 +95,15 @@ describe('a machine that was just switched off', () => {
   });
 });
 
+const OFF = 'Your machine is not available';
+const REFUSED = 'Your machine could not take the chat';
+
 describe('a machine that is full', () => {
   // The reasons come from the scheduler itself, so a change of its wording shows up here.
-  const refusal = (used: { cpuMillis?: number; memoryMb?: number; diskMb?: number }) => {
+  const refusal = (
+    used: { cpuMillis?: number; memoryMb?: number; diskMb?: number },
+    diskPercent = 10
+  ) => {
     const { reasons } = evaluateWorkspaceReservationCapacity(
       {
         id: 'machine',
@@ -94,7 +113,7 @@ describe('a machine that is full', () => {
         observedProviderInstanceMemoryMb: 16_000,
         observedProviderInstanceDiskGb: 100,
         lastHeartbeatAt: new Date().toISOString(),
-        lastMetrics: JSON.stringify({ cpuLoadAvg1: 0, memoryPercent: 5, diskPercent: 10 }),
+        lastMetrics: JSON.stringify({ cpuLoadAvg1: 0, memoryPercent: 5, diskPercent }),
       },
       {
         activeCount: 2,
@@ -137,6 +156,18 @@ describe('a machine that is full', () => {
     );
   });
 
+  it('says that the disk is nearly full, which stopping a chat does not change', () => {
+    const message = refusal({}, 80);
+    expect(message).toBe(
+      "The disk of the machine in this project's compute pool is nearly full. Delete files you no longer need there, or add another machine to the pool."
+    );
+    expect(classifyFailure(message, 'node_selection')).toMatchObject({
+      code: 'own-machine',
+      label: "Your machine's disk is nearly full",
+    });
+    expect(refusal({ memoryMb: 15_000 }, 80)).toMatch(/enough free .*memory/);
+  });
+
   it('says a machine is off even when it was full, and does not count it beside one that is on', () => {
     const message = (...hosts: string[][]) =>
       noAvailableMachineError(
@@ -155,9 +186,40 @@ describe('a machine that is full', () => {
     expect(message(off, ['memory reservation'])).toContain('enough free memory for');
   });
 
-  it('names any other reason as it is', () => {
+  it.each(['user', 'project', 'installation', undefined] as const)(
+    'is told to the person as a problem with their machine, whatever the pool (%s)',
+    (scope) => {
+      const failure = (unreachable: boolean, ...reasons: string[]) =>
+        classifyFailure(
+          noAvailableMachineError(
+            {
+              config: scope ? { capacityPoolSelection: { scope } } : {},
+              stepResults: reasons.length
+                ? { placementDiagnostics: { hosts: [{ location: 'own-machine', reasons }] } }
+                : {},
+            } as never,
+            unreachable
+          ).message,
+          'node_selection'
+        );
+      expect(failure(false)).toMatchObject({ code: 'own-machine', label: OFF });
+      expect(failure(true)).toMatchObject({ code: 'own-machine', label: OFF });
+      expect(failure(false, 'memory reservation')).toMatchObject({
+        code: 'own-machine',
+        label: REFUSED,
+      });
+      expect(failure(false, 'timed out while cancelled')).toMatchObject({
+        code: 'own-machine',
+        label: REFUSED,
+      });
+    }
+  );
+
+  it('says what to do for any other reason, without the internal words for it', () => {
     const hosts = [{ location: 'own-machine', reasons: ['CPU share budget', 'something else'] }];
     const state = { config: {}, stepResults: { placementDiagnostics: { hosts } } } as never;
-    expect(noAvailableMachineError(state, false).message).toContain('something else');
+    expect(noAvailableMachineError(state, false).message).toBe(
+      'No machine in this pool can take this run now. Open the machine to see its state, or add another machine to the pool.'
+    );
   });
 });

@@ -149,6 +149,11 @@ func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 // to SAM itself; the supervisor reports only a failure that kept the agent from taking over.
 func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header http.Header) {
 	defer s.slots.lock(slot.WorkspaceID)()
+	// The whole deletion may have run before this got the lock. Without its record a slot would run
+	// with nobody knowing it.
+	if current := s.slots.get(slot.WorkspaceID); current == nil || current.Deleting {
+		return
+	}
 	started := time.Now()
 	select {
 	case <-s.slots.prepared:
@@ -156,6 +161,9 @@ func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header 
 	case <-ctx.Done():
 	}
 	err := ctx.Err()
+	if err == nil {
+		slot, err = s.slots.continueFiles(ctx, slot)
+	}
 	if err == nil {
 		err = s.slots.start(ctx, slot)
 	}
@@ -167,7 +175,7 @@ func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header 
 		err = s.slots.change(slot.WorkspaceID, func(s *Slot) { s.HandedOver = true })
 	}
 	if err == nil {
-		slog.Info("machine: workspace handed over", "workspaceId", slot.WorkspaceID, "ms", time.Since(started).Milliseconds())
+		slog.Info("machine: workspace handed over", "workspaceId", slot.WorkspaceID, "filesKept", slot.HasFiles, "ms", time.Since(started).Milliseconds())
 		return
 	}
 	slog.Error("machine: workspace could not start", "workspaceId", slot.WorkspaceID, "error", err)
@@ -243,17 +251,15 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusConflict, map[string]string{"error": "node deletion ownership or incarnation mismatch"})
 		return
 	}
-	// An automatic deletion is allowed only while SAM's snapshot of the workspace still exists.
-	var expiry time.Time
+	// An automatic deletion puts a chat to sleep, and only while SAM's snapshot of it still exists.
 	if req.DeletionMode != "explicit" {
-		var err error
-		expiry, err = time.Parse(time.RFC3339Nano, req.PreservationExpiresAt)
+		expiry, err := time.Parse(time.RFC3339Nano, req.PreservationExpiresAt)
 		if req.DeletionMode != "automatic" || err != nil || !expiry.After(time.Now()) {
 			reply(w, http.StatusConflict, map[string]string{"error": "automatic deletion preservation expired"})
 			return
 		}
 	}
-	if err := s.slots.markDeleting(workspaceID, req.WorkspaceGeneration, expiry); err != nil {
+	if err := s.slots.markDeleting(workspaceID, req.WorkspaceGeneration, req.DeletionMode == "automatic"); err != nil {
 		slog.Warn("machine: deletion refused", "workspaceId", workspaceID, "generation", req.WorkspaceGeneration, "error", err)
 		status := http.StatusServiceUnavailable
 		if errors.Is(err, errSuperseded) {
@@ -265,16 +271,13 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	s.slots.cancelStart(workspaceID)
 	unlock := s.slots.lock(workspaceID)
 	err := s.slots.remove(context.WithoutCancel(r.Context()), workspaceID)
-	if err == nil {
-		s.slots.noteDeleted(workspaceID)
-	}
 	unlock()
 	if err != nil {
 		slog.Error("machine: workspace not deleted yet", "workspaceId", workspaceID, "error", err)
 		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "physical cleanup pending: " + err.Error()})
 		return
 	}
-	slog.Info("machine: workspace deleted", "workspaceId", workspaceID)
+	slog.Info("machine: workspace deleted", "workspaceId", workspaceID, "filesKept", s.slots.sleeping(workspaceID) != nil)
 	reply(w, http.StatusOK, struct {
 		deletionIdentity
 		PhysicalDeleted bool `json:"physicalDeleted"`

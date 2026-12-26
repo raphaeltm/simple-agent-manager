@@ -110,6 +110,8 @@ const NodeMetricsSchema = v.object({
   cpuLoadAvg1: v.optional(v.number()),
   memoryPercent: v.optional(v.number()),
   diskPercent: v.optional(v.number()),
+  keptChats: v.optional(v.number()),
+  keptBytes: v.optional(v.number()),
   workspaceMemory: v.optional(
     v.array(
       v.object({

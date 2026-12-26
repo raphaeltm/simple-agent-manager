@@ -68,21 +68,32 @@ const defaultEvents = [
 
 describe('FailureCard', () => {
   it('shows the Instant bootstrap reason in the collapsed task failure summary', () => {
-    renderWithQuery(<FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({
-      errorMessage: 'Instant container bootstrap failed: baked_artifact_missing (vm-agent is not executable or version metadata is unreadable). Retry after the update completes.',
-      executionStep: null,
-    })} />);
+    renderWithQuery(
+      <FailureCard
+        projectId="proj-1"
+        taskEmbed={makeTaskEmbed({
+          errorMessage:
+            'Instant container bootstrap failed: baked_artifact_missing (vm-agent is not executable or version metadata is unreadable). Retry after the update completes.',
+          executionStep: null,
+        })}
+      />
+    );
     expect(screen.getByText('Instant startup failed')).toBeInTheDocument();
     expect(screen.getByText(/startup files \(baked_artifact_missing\)/)).toBeInTheDocument();
     expect(screen.queryByText(/could not automatically classify/)).not.toBeInTheDocument();
   });
   it('shows safe generic prompt guidance without a credential settings action', async () => {
     renderWithQuery(
-      <FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({ errorMessage: 'agent_prompt_failed' })}
-        isSessionCreator />
+      <FailureCard
+        projectId="proj-1"
+        taskEmbed={makeTaskEmbed({ errorMessage: 'agent_prompt_failed' })}
+        isSessionCreator
+      />
     );
     expect(screen.getByText('Agent request failed')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /connections|MCP settings/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: /connections|MCP settings/i })
+    ).not.toBeInTheDocument();
   });
   beforeEach(() => {
     mocks.useAuth.mockReturnValue({ isSuperadmin: false });
@@ -95,20 +106,40 @@ describe('FailureCard', () => {
     ['mcp_endpoint_needs_auth', 'Review personal MCP settings', '/settings/mcp-servers'],
   ] as const)('links a creator to existing settings for %s', (errorMessage, label, href) => {
     renderWithQuery(
-      <FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({ errorMessage })}
-        recoverable={false} isSessionCreator />
+      <FailureCard
+        projectId="proj-1"
+        taskEmbed={makeTaskEmbed({ errorMessage })}
+        recoverable={false}
+        isSessionCreator
+      />
     );
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(label === 'Review personal MCP settings' ? 'Tool connection needs sign-in' : 'Agent connection', 'i') }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: new RegExp(
+          label === 'Review personal MCP settings'
+            ? 'Tool connection needs sign-in'
+            : 'Agent connection',
+          'i'
+        ),
+      })
+    );
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
     if (label === 'Review personal MCP settings') {
-      expect(screen.getByRole('link', { name: 'View project MCP settings' })).toHaveAttribute('href', '/projects/proj-1/settings/runtime');
+      expect(screen.getByRole('link', { name: 'View project MCP settings' })).toHaveAttribute(
+        'href',
+        '/projects/proj-1/settings/runtime'
+      );
     }
   });
 
   it('does not offer credential management to another session member', () => {
     renderWithQuery(
-      <FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({ errorMessage: 'mcp_endpoint_needs_auth' })}
-        recoverable={false} isSessionCreator={false} />
+      <FailureCard
+        projectId="proj-1"
+        taskEmbed={makeTaskEmbed({ errorMessage: 'mcp_endpoint_needs_auth' })}
+        recoverable={false}
+        isSessionCreator={false}
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: /tool connection needs sign-in/i }));
     expect(screen.queryByRole('link', { name: /MCP settings/ })).not.toBeInTheDocument();
@@ -116,12 +147,20 @@ describe('FailureCard', () => {
 
   it('does not suggest changing credentials for unsupported model access', () => {
     renderWithQuery(
-      <FailureCard projectId="proj-1" taskEmbed={makeTaskEmbed({ errorMessage: 'model_unavailable' })}
-        recoverable={false} isSessionCreator />
+      <FailureCard
+        projectId="proj-1"
+        taskEmbed={makeTaskEmbed({ errorMessage: 'model_unavailable' })}
+        recoverable={false}
+        isSessionCreator
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: /model unavailable for this account/i }));
-    expect(screen.getByText(/changing a working login alone may not grant access/i)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /connections|MCP settings/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/changing a working login alone may not grant access/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: /connections|MCP settings/i })
+    ).not.toBeInTheDocument();
   });
 
   it('renders classification label and explanation for agent crash', () => {
@@ -145,6 +184,28 @@ describe('FailureCard', () => {
     );
 
     expect(screen.getByText('Cloud capacity')).toBeInTheDocument();
+  });
+
+  it('says why a machine of your own did not take the chat, once and in plain words', async () => {
+    const errorMessage =
+      'The machine in your compute pool did not answer. Check that it is on and connected, then try again.';
+    renderWithQuery(
+      <FailureCard
+        projectId="proj-1"
+        taskEmbed={makeTaskEmbed({ errorMessage, executionStep: 'node_selection' })}
+        recoverable={false}
+        isSessionCreator
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Your machine is not available/i }));
+
+    expect(await screen.findByRole('link', { name: 'Open your machines' })).toHaveAttribute(
+      'href',
+      '/nodes'
+    );
+    expect(screen.getAllByText(errorMessage)).toHaveLength(1);
+    expect(screen.queryByText('node selection')).not.toBeInTheDocument();
+    expect(screen.queryByText('Next step')).not.toBeInTheDocument();
   });
 
   it('renders classification for cancelled tasks', () => {

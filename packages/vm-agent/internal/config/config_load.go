@@ -77,6 +77,7 @@ func Load() (*Config, error) {
 
 		NodeControlPlaneURL:     getEnv("NODE_CONTROL_PLANE_URL", controlPlaneURL),
 		ResumeSessionsOnStart:   getEnvBool("RESUME_SESSIONS_ON_START", false),
+		WorkspaceFilesKept:      getEnvBool("WORKSPACE_FILES_KEPT", false),
 		GitCredentialHelperPath: getEnv("GIT_CREDENTIAL_HELPER_PATH", DefaultGitCredentialHelperPath),
 
 		// JWT settings - derived from control plane URL by default

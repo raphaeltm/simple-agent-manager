@@ -110,7 +110,7 @@ export function useSessionLifecycle(
   });
 
   const wake = useWakeProgress(sessionId);
-  const { onSessionUpdated, invalidateStatus } = useSessionStatusPush(
+  const { onSessionUpdated, reconcileStop } = useSessionStatusPush(
     projectId,
     sessionId,
     mergeRecentWindow,
@@ -208,13 +208,13 @@ export function useSessionLifecycle(
       [appendMessages, startVerifyDecayTimer]
     ),
     onSessionStopped: useCallback(() => {
-      invalidateStatus();
+      reconcileStop();
       setSession((prev) => (prev ? { ...prev, status: 'stopped' } : prev));
       setAgentActivity('idle');
       setPromptStartedAt(null);
       // Stop any pending verify timer so it can't re-arm and flash the bar back on.
       stopVerifyDecayTimer();
-    }, [invalidateStatus, stopVerifyDecayTimer]),
+    }, [reconcileStop, stopVerifyDecayTimer]),
     onSessionAccessChanged,
     onCatchUp: useSessionCatchUp(setSession, mergeRecentWindow, hydrateState),
     // What the agent's runtime did with a steer, on its transcript row.

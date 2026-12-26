@@ -26,6 +26,9 @@ type Config struct {
 	// ResumeSessionsOnStart keeps what a chat needs on disk and resumes it when the agent starts.
 	// Set where a workspace's disk outlives its agent: a slot on someone's own machine.
 	ResumeSessionsOnStart bool
+	// WorkspaceFilesKept is set when this workspace took over the files of the chat's last one. They
+	// are newer and more complete than the backup, so a wake must not unpack that over them.
+	WorkspaceFilesKept bool
 	JWKSEndpoint          string
 	// GitCredentialHelperPath is where standalone mode installs its git credential helper.
 	// Several slots share one machine, so each has its own.

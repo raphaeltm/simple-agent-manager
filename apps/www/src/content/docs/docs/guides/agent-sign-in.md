@@ -42,7 +42,7 @@ must already exist and pass the same approval checks as any other sign-in.
 An agent session can use the app like the target user, but it cannot make its access outlast the
 session:
 
-- **Refused:** creating a personal access token, approving a CLI device sign-in, granting
+- **Refused:** creating a personal access token, creating a code that adds a machine, approving a CLI device sign-in, granting
   connector (OAuth) consent, creating a project invite link, approving a project access request,
   approving accounts, changing roles or signup approval, creating a trigger of any kind (cron,
   email, GitHub or webhook), changing a trigger other than pausing or disabling it, rotating a

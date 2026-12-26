@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { runNodeCleanupSweep } from '../../../src/scheduled/node-cleanup';
+import { stopWorkspaceOnNode } from '../../../src/services/node-agent';
 import { deleteNodeResourcesStrict } from '../../../src/services/nodes';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
@@ -275,5 +276,43 @@ describe('node-cleanup sweep excludes user-owned nodes', () => {
 
     expect(stopCalls).toContain('managed-cf'); // control proves the cf-container query IS reached
     expect(stopCalls).not.toContain('byo-cf');
+  });
+
+  it('ends a forgotten workspace on an own machine, and leaves the machine alone', async () => {
+    seedNode({ id: 'byo-busy', nodeClass: 'user-owned', status: 'running', warmSince: null });
+    seedWorkspaceWithTerminalTask('ws-forgotten', 'byo-busy', 'task-over');
+    await runNodeCleanupSweep(makeEnv());
+    expect(stopWorkspaceOnNode).toHaveBeenCalledWith(
+      'byo-busy',
+      'ws-forgotten',
+      expect.anything(),
+      'user-1',
+      expect.anything()
+    );
+    expect(sqlite?.prepare('SELECT status FROM workspaces').get()).toEqual({ status: 'stopped' });
+    expect(sqlite?.prepare('SELECT status FROM nodes').get()).toEqual({ status: 'running' });
+    expect([...deleteCalls, ...stopCalls]).toEqual([]);
+  });
+
+  it('asks an own machine again to delete a workspace that is saved', async () => {
+    seedNode({ id: 'byo-busy', nodeClass: 'user-owned', status: 'running', warmSince: null });
+    sqlite?.exec(`
+      INSERT INTO workspaces (id, node_id, user_id, status, created_at, updated_at)
+        VALUES ('ws-saved', 'byo-busy', 'user-1', 'sleeping', '${OLD}', '${OLD}'),
+               ('ws-unsaved', 'byo-busy', 'user-1', 'sleeping', '${OLD}', '${OLD}');
+      INSERT INTO session_snapshots (id, project_id, workspace_id, node_id, user_id, chat_session_id,
+          runtime, manifest_r2_key, expires_at, created_at, updated_at, cleanup_identity_json)
+        VALUES ('s', 'p', 'ws-saved', 'byo-busy', 'user-1', 'chat', 'vm', 'm', '2999', '', '', '{"preserved":1}')`);
+    const scheduleWorkspaceDeletion = vi.fn(async (_node: string, _workspace: string) => true);
+    const NODE_LIFECYCLE = {
+      idFromName: (id: string) => id,
+      get: () => ({ scheduleWorkspaceDeletion }),
+    };
+    await runNodeCleanupSweep({ ...makeEnv(), NODE_LIFECYCLE } as unknown as Env);
+    const asked = scheduleWorkspaceDeletion.mock.calls.map(([node, workspace]) => [
+      node,
+      workspace,
+    ]);
+    expect(asked).toEqual([['byo-busy', 'ws-saved']]);
   });
 });

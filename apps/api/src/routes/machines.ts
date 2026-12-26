@@ -1,10 +1,12 @@
 /**
  * People's own machines in a compute pool.
  *
- * People (session auth): create a join code, list machines. Removing one is `DELETE /api/nodes/:id`.
+ * People (session auth): create a join code, list, rename and move machines. Removing one is
+ * `DELETE /api/nodes/:id`.
  * Machines (no session): `/install.sh`, `/enroll` (join code), `/:nodeId/token` (machine key).
  * Auth is per route on purpose: a wildcard would put session auth in front of the machine routes.
  */
+import type { MachinePool } from '@simple-agent-manager/shared';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono, type MiddlewareHandler } from 'hono';
 import * as v from 'valibot';
@@ -12,7 +14,13 @@ import * as v from 'valibot';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { extractBearerToken } from '../lib/auth-helpers';
-import { getAuth, requireApproved, requireAuth } from '../middleware/auth';
+import { log, serializeError } from '../lib/logger';
+import {
+  getAuth,
+  rejectAgentSignInSession,
+  requireApproved,
+  requireAuth,
+} from '../middleware/auth';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { rateLimit } from '../middleware/rate-limit';
 import { jsonValidator } from '../schemas';
@@ -20,12 +28,13 @@ import type { MachineLimitName } from '../services/admin-settings-machine-defini
 import {
   createMachineEnrollment,
   enrollMachine,
-  listMachines,
   MACHINE_POOL_CAPABILITY,
   machineSetting,
   refreshMachineToken,
 } from '../services/machine-enrollment';
 import { buildMachineInstallScript } from '../services/machine-install-script';
+import { keptFilesRules, KeptFilesSchema } from '../services/machine-kept-files';
+import { listMachines, updateMachine } from '../services/machine-management';
 
 export const machinesRoutes = new Hono<{ Bindings: Env }>();
 
@@ -44,16 +53,27 @@ const createRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-
 const enrollRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-enroll', true);
 const tokenRateLimit = perMinute('machines.keyRequestsPerMinute', 'rl:machine-token', true);
 
-const CreateSchema = v.object({
-  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64)),
-  pool: v.variant('scope', [
-    v.object({ scope: v.literal('user') }),
-    v.object({
-      scope: v.literal('project'),
-      projectId: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
-    }),
-  ]),
-});
+const NameSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64));
+// A pool for the whole installation needs machine sharing first.
+const PoolSchema = v.variant('scope', [
+  v.object({ scope: v.literal('user') }),
+  v.object({
+    scope: v.literal('project'),
+    projectId: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
+  }),
+]);
+const CreateSchema = v.object({ name: NameSchema, pool: PoolSchema });
+const UpdateSchema = v.pipe(
+  v.object({ name: v.optional(NameSchema), pool: v.optional(PoolSchema) }),
+  v.check((body) => Boolean(body.name || body.pool), 'Give a name or a pool to change')
+);
+
+/** Adding a machine to a pool, or moving one there, needs the same right. */
+async function requireMayUsePool(env: Env, userId: string, pool: MachinePool | undefined) {
+  if (pool?.scope !== 'project') return;
+  const db = drizzle(env.DATABASE, { schema });
+  await requireProjectCapability(db, pool.projectId, userId, MACHINE_POOL_CAPABILITY);
+}
 
 const positiveInt = (max: number) =>
   v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max));
@@ -72,26 +92,21 @@ const EnrollSchema = v.object({
 });
 
 machinesRoutes.get('/', requireAuth(), requireApproved(), async (c) =>
-  c.json({ machines: await listMachines(c.env, getAuth(c).user.id) })
+  c.json(await listMachines(c.env, getAuth(c).user.id))
 );
 
 machinesRoutes.post(
   '/',
   requireAuth(),
   requireApproved(),
+  // A machine keeps its own key, and gets every later chat of this person.
+  rejectAgentSignInSession(),
   createRateLimit,
   jsonValidator(CreateSchema),
   async (c) => {
     const { user } = getAuth(c);
     const { name, pool } = c.req.valid('json');
-    if (pool.scope === 'project') {
-      await requireProjectCapability(
-        drizzle(c.env.DATABASE, { schema }),
-        pool.projectId,
-        user.id,
-        MACHINE_POOL_CAPABILITY
-      );
-    }
+    await requireMayUsePool(c.env, user.id, pool);
     const created = await createMachineEnrollment(c.env, { userId: user.id, name, pool });
     const script = `https://api.${c.env.BASE_DOMAIN}/api/machines/install.sh`;
     return c.json(
@@ -99,6 +114,20 @@ machinesRoutes.post(
       201,
       { 'Cache-Control': 'no-store' }
     );
+  }
+);
+
+machinesRoutes.patch(
+  '/:nodeId',
+  requireAuth(),
+  requireApproved(),
+  jsonValidator(UpdateSchema),
+  async (c) => {
+    const { user } = getAuth(c);
+    const change = c.req.valid('json');
+    await requireMayUsePool(c.env, user.id, change.pool);
+    await updateMachine(c.env, { userId: user.id, nodeId: c.req.param('nodeId'), ...change });
+    return c.json({ success: true });
   }
 );
 
@@ -114,9 +143,14 @@ machinesRoutes.post('/enroll', enrollRateLimit, jsonValidator(EnrollSchema), asy
   c.json(await enrollMachine(c.env, c.req.valid('json')), 201, { 'Cache-Control': 'no-store' })
 );
 
-machinesRoutes.post('/:nodeId/token', tokenRateLimit, async (c) => {
+machinesRoutes.post('/:nodeId/token', tokenRateLimit, jsonValidator(KeptFilesSchema), async (c) => {
+  const nodeId = c.req.param('nodeId');
   const key = extractBearerToken(c.req.header('Authorization'));
-  return c.json(await refreshMachineToken(c.env, c.req.param('nodeId'), key), 200, {
-    'Cache-Control': 'no-store',
+  const renewed = await refreshMachineToken(c.env, nodeId, key);
+  // Without an answer about its files the machine keeps them all. It must get its token regardless.
+  const kept = await keptFilesRules(c.env, nodeId, c.req.valid('json')).catch((err: unknown) => {
+    log.error('machines.kept_files_rules_failed', { nodeId, ...serializeError(err) });
+    return null;
   });
+  return c.json({ ...renewed, kept }, 200, { 'Cache-Control': 'no-store' });
 });

@@ -156,6 +156,8 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 	return server.Listener.Addr().String(), nil
 }
 
+func (l *stubLauncher) Inside(dir string) string { return dir }
+
 func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -231,10 +233,12 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
+		cancel()
+		// A start under way still writes the slot's record; the test's folder goes away next.
+		eventually(t, "the last start ends", func() bool { return slots.startingCount() == 0 })
 		for _, slot := range slots.list() {
 			_ = l.Remove(context.Background(), slot.WorkspaceID)
 		}
-		cancel()
 	})
 	return &rig{sam: sam, launcher: stub, slots: slots, layout: layout, id: id,
 		broker: &broker{cp: cp, slots: slots},
@@ -560,6 +564,9 @@ func TestUpdateKeepsTheOldAgentUnlessTheNewOneRuns(t *testing.T) {
 	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); !updated || err != nil || agent() != good {
 		t.Errorf("updated=%v err=%v", updated, err)
 	}
+	if raw, _ := os.ReadFile(r.layout.previousBinary()); string(raw) != "old" {
+		t.Errorf("the version to go back to is %q", raw)
+	}
 	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: sysinfo.Version}); updated || err != nil {
 		t.Errorf("an update to the same version: updated=%v err=%v", updated, err)
 	}
@@ -661,6 +668,8 @@ type processLauncher struct {
 	mu   sync.Mutex
 	runs map[string]*exec.Cmd
 }
+
+func (l *processLauncher) Inside(dir string) string { return dir }
 
 func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
 	cmd := exec.Command(spec.Binary)
