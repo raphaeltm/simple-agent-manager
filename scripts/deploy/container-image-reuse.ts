@@ -151,11 +151,8 @@ function message(error: unknown): string {
 
 type Doubt = Pick<Decision, 'cause' | 'reason' | 'ageMinutes'>;
 
-/**
- * `key` names all inputs of the image; `layers` leaves out the compiled files, if it has any.
- * The `staging` names leave out what the image installs from outside, which staging mode may ignore
- * for a day.
- */
+// `key` names all inputs of the image; `layers` leaves out the compiled files, if it has any. The
+// `staging` names leave out what it installs from outside, which staging mode may ignore for a day.
 async function imageKeys(
   target: ContainerTarget,
   deps: ResolveDeps
