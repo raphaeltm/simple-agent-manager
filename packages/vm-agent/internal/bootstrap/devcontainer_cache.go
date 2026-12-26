@@ -55,7 +55,8 @@ func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []strin
 	run := func(parent context.Context, args []string) {
 		buildCtx, cancel := devcontainerBuildContext(parent, cfg)
 		defer cancel()
-		output, err = exec.CommandContext(buildCtx, "devcontainer", args...).CombinedOutput()
+		// The CLI comes from the VM agent's own PATH, like every other devcontainer call in this package.
+		output, err = exec.CommandContext(buildCtx, "devcontainer", args...).CombinedOutput() // NOSONAR go:S4036 -- see comment above
 		timedOut = buildCtx.Err() == context.DeadlineExceeded
 	}
 	source := build.CacheFrom()
