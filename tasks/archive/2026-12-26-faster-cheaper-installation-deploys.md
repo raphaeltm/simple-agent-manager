@@ -10,12 +10,12 @@ Raphaël approved items 1 to 5 of idea `01MAQE6C8W2K1NRP7F65Y0ZPYW` on 2026-12-2
 
 Measured on staging2 on 2026-12-25 with an experiment branch, each case once. Machine speed varied by about 40%.
 
-| Case | Time | Cost |
-|---|---|---|
-| Current main (4 deploys) | 878 to 938 s | 4.7 cents (one metered) |
-| Only the agent binary changed | 483 s | 2.2 cents |
-| Only the agent changed, one-step rollout | 459 s | 2.5 cents (slow machine) |
-| Nothing changed | 261 s | about 1.3 cents (estimate) |
+| Case                                     | Time         | Cost                       |
+| ---------------------------------------- | ------------ | -------------------------- |
+| Current main (4 deploys)                 | 878 to 938 s | 4.7 cents (one metered)    |
+| Only the agent binary changed            | 483 s        | 2.2 cents                  |
+| Only the agent changed, one-step rollout | 459 s        | 2.5 cents (slow machine)   |
+| Nothing changed                          | 261 s        | about 1.3 cents (estimate) |
 
 1. `container-image-reuse.ts` already reuses unchanged images, but only `deploy-reusable.yml` calls it. The installation engine (`installer-engine.ts`) never does, so Wrangler rebuilds all three images and starts new rollouts on every deploy.
 2. Image keys include file modes. The builder uses umask 077, so a freshly compiled binary is 0700 while the same bytes restored from the cache are 0755. The same image then looks changed. The cache must give both the same mode.
@@ -47,16 +47,29 @@ Measured on staging2 on 2026-12-25 with an experiment branch, each case once. Ma
 
 ## Acceptance criteria
 
-- [ ] A second deploy with unchanged inputs builds no image and starts no container rollout (test and staging)
-- [ ] A deploy that changes only the agent appends the binaries, and an instant chat runs the new agent (test and staging)
-- [ ] An app build with Docker Compose works on the deployed builder image (staging)
-- [ ] An upstream package change still causes a full image build (test)
-- [ ] A failed or unreadable latest rollout still gets a fresh digest (test)
-- [ ] A failed image step does not fail the deploy; Wrangler builds the images (test)
-- [ ] Production and self-hosted deploys keep the gradual rollout (test)
-- [ ] The CLI is reused when only other code changed, and `version.json` names the new commit (test)
-- [ ] A real VM starts, sends a heartbeat and is reachable (staging)
-- [ ] Before and after times and cost are in the PR
+- [x] A second deploy with unchanged inputs builds no image and starts no container rollout (test and staging)
+- [x] A deploy that changes only the agent appends the binaries, and an instant chat runs the new agent (test and staging)
+- [x] An app build with Docker Compose works on the deployed builder image (staging)
+- [x] An upstream package change still causes a full image build (test)
+- [x] A failed or unreadable latest rollout still gets a fresh digest (test)
+- [x] A failed image step does not fail the deploy; Wrangler builds the images (test)
+- [x] Production and self-hosted deploys keep the gradual rollout (test)
+- [x] The CLI is reused when only other code changed, and `version.json` names the new commit (test)
+- [x] A real VM starts, sends a heartbeat and is reachable (staging)
+- [x] Before and after times and cost are in the PR
+
+Staging evidence, times and cost are in PR #3286.
+
+## Changed during review
+
+- Images were first looked up by registry tag. A tag does not show which deploy pushed it, so digests are now recorded, signed, in the Pulumi state bucket (`container-image-records.ts`).
+- One image that SAM's release published ready-made switched reuse off for the others. The step now resolves the rest.
+- A completed rollout for another image than the application's also forces a fresh build: Wrangler had updated the application but never started the rollout.
+- The test review found that nothing drove the whole step across deploys. `container-image-checkout.test.ts` does.
+
+## Left for later (idea `01MAQE6C8W2K1NRP7F65Y0ZPYW`)
+
+Skipping deploys that change nothing deployable, expiring old source copies, a Go build cache, and waiting for rollouts outside the paid container.
 
 ## References
 
