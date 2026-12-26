@@ -35,6 +35,15 @@ describe('the documented own-account recipe', () => {
     expect(`git checkout ${'a'.repeat(40)}`).not.toMatch(MOVING_CHECKOUT);
     expect('git checkout <full commit ID>').not.toMatch(MOVING_CHECKOUT);
   });
+  // A full clone downloads every old branch and tag: 1.6 GB instead of 75 MB.
+  it.each([GUIDE, PAGE, README])('%s clones only the main branch', (path) => {
+    const clones = read(path).match(
+      /(?:git|gh repo) clone\b.*?raphaeltm\/simple-agent-manager[^\s`<]*/g
+    );
+    expect(clones).toEqual([
+      'git clone --single-branch https://github.com/raphaeltm/simple-agent-manager.git',
+    ]);
+  });
   it('the guide checks out the placeholder that the site build replaces with its commit', () => {
     const checkouts = read(GUIDE).match(/^.*git checkout.*$/gm) ?? [];
     expect(checkouts.map((line) => line.trim())).toEqual(['git checkout <full commit ID>']);
