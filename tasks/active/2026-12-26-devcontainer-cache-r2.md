@@ -30,6 +30,8 @@ objects reached through short-lived presigned URLs, and delete the registry cred
   Archive: 1.06 GB (containerd store, compressed layers), 2.84 GB (overlay2, uncompressed layers).
   `docker save` takes 15-19 s.
 
+- A stored archive with one damaged layer made BuildKit fetch it again and again; the build had not
+  finished after 250 s. The agent therefore checks every blob before the build starts.
 - A fully cached rebuild has the same layer list as the archive, so `RootFS.Layers` tells whether an
   upload would change anything.
 - Presigned URL machinery exists: `getR2ObjectUrlSigner()` (`apps/api/src/services/r2-s3-client.ts`),
@@ -74,11 +76,11 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 - [x] API: remove the registry push-credential route, its services, tests and environment variables
 - [x] API: deploy release payload carries no registry credentials
 - [x] API: image tag resolver uses anonymous access only
-- [ ] VM agent: R2 cache client (restore, save, fingerprint, disk checks, URL-free errors)
-- [ ] VM agent: `--cache-from` wiring, retry without the cache, remove the override key and GHCR login
-- [ ] VM agent: remove cache credential request fields, deploy registry login, unused publish types
+- [x] VM agent: R2 cache client (restore, save, fingerprint, disk checks, URL-free errors)
+- [x] VM agent: `--cache-from` wiring, retry without the cache, remove the override key and GHCR login
+- [x] VM agent: remove cache credential request fields, deploy registry login, unused publish types
 - [x] Infrastructure: R2 lifecycle rule for `devcontainer-cache/`
-- [ ] Deploy scripts, env reference, docs, rules and code comments
+- [x] Deploy scripts, env reference, docs, rules and code comments
 - [x] Remove `.github/workflows/devcontainer-cache-experiments.yml` if nothing needs it
 
 ## Acceptance criteria

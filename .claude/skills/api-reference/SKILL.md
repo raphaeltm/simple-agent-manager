@@ -297,6 +297,8 @@ The MCP `create_trigger` tool creates cron, GitHub, and webhook triggers in the 
 - `POST /api/nodes/:id/errors` — VM agent error report batch. An optional stable ULID `incidentId` makes persistence idempotent; error-level entries create the same-installation diagnostic incident before acknowledgment.
 - `POST /api/nodes/:id/diagnostic-incidents/:incidentId/artifacts` — Register bounded, redacted VM evidence metadata using the node callback JWT
 - `PUT /api/nodes/:id/diagnostic-incidents/:incidentId/artifacts/:artifactId/content` — Stream the registered gzip artifact into private R2 storage using the node callback JWT
+- `POST /api/nodes/:id/workspaces/:workspaceId/devcontainer-cache/download-url` — Node callback JWT only. Body `{architecture: "amd64"|"arm64"}`; returns `{enabled: false}` or `{enabled: true, download: {url, etag, sizeBytes} | null}`. `403` for a machine its owner added, `404` when the workspace is not on the node, `410` when either is ending
+- `POST /api/nodes/:id/workspaces/:workspaceId/devcontainer-cache/upload-url` — Same rules. Body `{architecture, sizeBytes}`; returns `{enabled: false}` or `{enabled: true, uploadUrl}`, signed for that exact size. `400` above `devcontainerCache.maxArchiveMb`
 - `POST /api/workspaces/:id/ready` — Workspace ready callback
 - `POST /api/workspaces/:id/provisioning-failed` — Workspace provisioning failure callback (sets workspace to `error`)
 - `POST /api/workspaces/:id/heartbeat` — Workspace activity heartbeat callback

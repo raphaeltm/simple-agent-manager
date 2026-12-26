@@ -84,6 +84,24 @@ When you start a chat you can optionally choose:
 Claude Code, Codex, Gemini CLI, OpenCode, and Amp are installed with npm and need **Node.js 22 or newer** inside the workspace. If the `node` on your devcontainer's `PATH` is older, or there is no npm, SAM installs Node 22 with `n` before it starts the agent. `n` installs into `/usr/local`, where many images (including the official `node` images) keep their own Node, so your project's commands can end up running on Node 22 in that workspace. To avoid that, make Node 22 or later your devcontainer's default `node`, and SAM installs nothing. If your build needs an older Node, install it alongside with a version manager such as nvm, select it explicitly where your build runs, and tell the agent which version your build uses.
 :::
 
+### Reusing a built devcontainer
+
+After SAM builds a repository's devcontainer for a **Full** workspace, it stores the built image in the
+installation's own R2 bucket. The next workspace for the same project, repository and devcontainer
+configuration starts its build from that image, even on a new machine, so only changed steps run again.
+Each machine fetches and stores the image directly with a short-lived link
+(`restoreDevcontainerCache` and `saveDevcontainerCache` in
+`packages/vm-agent/internal/bootstrap/devcontainer_cache.go`).
+
+- One image is kept per project, repository, configuration and CPU type. It is replaced when the build
+  changes and removed 30 days after it was last stored.
+- The stored image is never required. If it is missing, damaged, too large or slow to arrive, the
+  devcontainer is built from scratch.
+- [Machines people added themselves](/docs/architecture/security/#machines-people-add-themselves) and
+  Instant workspaces do not build repository devcontainers, so they do not use it.
+- Superadmins can change the size limit in [Admin → Settings](/docs/guides/admin-settings/). An operator
+  turns the whole feature off with `DEVCONTAINER_CACHE_ENABLED=false`.
+
 ## Using a Workspace Directly
 
 Most work happens through chat, but every workspace also has a direct view for hands-on control.
