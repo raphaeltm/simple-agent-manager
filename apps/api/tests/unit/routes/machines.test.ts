@@ -358,3 +358,112 @@ describe('a registered machine', () => {
     expect((await request('')).body.machines).toMatchObject([{ name: 'My box', os: null }]);
   });
 });
+
+describe('changing a machine', () => {
+  const patch = (nodeId: string, body: unknown) =>
+    request(`/${nodeId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const node = () => sqlite.prepare('SELECT * FROM nodes').get() as Record<string, unknown>;
+  const pools = () =>
+    sqlite.prepare('SELECT scope, owner_project_id AS project FROM capacity_pools').all();
+
+  it('renames it and moves it, leaving no empty pool behind', async () => {
+    const { nodeId } = (await join()).body;
+    expect((await patch(nodeId, { name: '  Attic  ', pool: PROJECT_POOL })).status).toBe(200);
+    expect(pools()).toEqual([{ scope: 'project', project: 'project-1' }]);
+    expect(node()).toMatchObject({
+      name: 'Attic',
+      capacity_pool_id: (sqlite.prepare('SELECT id FROM capacity_pools').get() as { id: string }).id,
+      capacity_pool_scope: 'project',
+      capacity_pool_project_id: 'project-1',
+    });
+    expect((await request('')).body.machines).toMatchObject([
+      { name: 'Attic', poolScope: 'project', projectId: 'project-1', projectName: 'P' },
+    ]);
+    // And back again.
+    expect((await patch(nodeId, { pool: { scope: 'user' } })).status).toBe(200);
+    expect(pools()).toEqual([{ scope: 'user', project: null }]);
+    expect(node()).toMatchObject({ capacity_pool_scope: 'user', capacity_pool_project_id: null });
+  });
+
+  it('keeps the old pool while another machine or a cloud account is in it', async () => {
+    const { nodeId } = (await join()).body;
+    await join();
+    await patch(nodeId, { pool: PROJECT_POOL });
+    expect(pools()).toHaveLength(2);
+  });
+
+  it('changes nothing when the machine is already there', async () => {
+    const { nodeId } = (await join()).body;
+    const before = node();
+    expect((await patch(nodeId, { pool: { scope: 'user' } })).status).toBe(200);
+    expect(node()).toEqual(before);
+    expect(pools()).toHaveLength(1);
+  });
+
+  it('is only for its owner, and only into a pool they may add to', async () => {
+    const { nodeId } = (await join()).body;
+    const before = node();
+    as('user-2');
+    expect((await patch(nodeId, { name: 'Mine now' })).status).toBe(404);
+    expect((await patch(nodeId, { pool: { scope: 'user' } })).status).toBe(404);
+    expect((await patch(nodeId, { pool: PROJECT_POOL })).status).toBe(403);
+    expect(node()).toEqual(before);
+    expect(pools()).toEqual([{ scope: 'user', project: null }]);
+    as('user-1');
+    expect((await patch(nodeId, { name: 'Attic' })).status).toBe(200);
+  });
+
+  it('refuses a machine that is being removed, and a machine SAM rents', async () => {
+    const { nodeId } = (await join()).body;
+    sqlite.exec(`UPDATE nodes SET status = 'destroying'`);
+    expect((await patch(nodeId, { name: 'x' })).status).toBe(404);
+    sqlite.exec(`UPDATE nodes SET status = 'running', node_class = 'managed'`);
+    expect((await patch(nodeId, { name: 'x' })).status).toBe(404);
+    sqlite.exec(`UPDATE nodes SET node_class = 'user-owned'`);
+    expect((await patch(nodeId, { name: 'x' })).status).toBe(200);
+  });
+
+  it('refuses an empty change', async () => {
+    const { nodeId } = (await join()).body;
+    expect((await patch(nodeId, {})).status).toBe(400);
+    expect((await patch(nodeId, { name: '   ' })).status).toBe(400);
+  });
+
+  it('ends with the machine in one pool and no empty one when two moves race', async () => {
+    sqlite.exec(`
+      INSERT INTO projects
+        (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
+        VALUES ('project-2', 'user-1', 'Q', 'q', 'i', 'o/q', 'user-1', '', '');
+      INSERT INTO project_members (project_id, user_id, role, status, created_at, updated_at)
+        VALUES ('project-2', 'user-1', 'admin', 'active', '', '');`);
+    const { nodeId } = (await join()).body;
+    const answers = await Promise.all([
+      patch(nodeId, { pool: PROJECT_POOL }),
+      patch(nodeId, { pool: { scope: 'project', projectId: 'project-2' } }),
+    ]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(pools()).toHaveLength(1);
+    expect(pools()).toMatchObject([{ project: node().capacity_pool_project_id }]);
+  });
+});
+
+describe('what a person may add', () => {
+  it('offers the projects whose pool they may use, and says when machines are off or full', async () => {
+    expect((await request('')).body).toMatchObject({
+      registrationEnabled: true,
+      maxMachines: 5,
+      poolProjects: [{ id: 'project-1', name: 'P' }],
+    });
+    state.settings = { 'machines.registrationEnabled': false, 'machines.maxPerUser': 2 };
+    as('user-2');
+    expect((await request('')).body).toMatchObject({
+      registrationEnabled: false,
+      maxMachines: 2,
+      poolProjects: [],
+    });
+  });
+});
