@@ -1,6 +1,6 @@
 import type {
   ListTaskEventsResponse,
-  ListTasksResponse,
+  ListTaskSummariesResponse,
   SubmitTaskRequest as SharedSubmitTaskRequest,
   Task,
   TaskDetailResponse,
@@ -148,11 +148,12 @@ export async function closeConversationTask(
 // =============================================================================
 // Tasks (CRUD)
 // =============================================================================
+/** Lists task summaries: a page of full tasks is megabytes. Read one task for its full record. */
 export async function listProjectTasks(
   projectId: string,
   params: ListProjectTasksParams = {}
-): Promise<ListTasksResponse> {
-  const searchParams = new URLSearchParams();
+): Promise<ListTaskSummariesResponse> {
+  const searchParams = new URLSearchParams({ fields: 'summary' });
   if (params.status) {
     searchParams.set('status', params.status);
   }
@@ -169,12 +170,9 @@ export async function listProjectTasks(
     searchParams.set('cursor', params.cursor);
   }
 
-  const query = searchParams.toString();
-  const endpoint = query
-    ? `/api/projects/${projectId}/tasks?${query}`
-    : `/api/projects/${projectId}/tasks`;
-
-  return request<ListTasksResponse>(endpoint);
+  return request<ListTaskSummariesResponse>(
+    `/api/projects/${projectId}/tasks?${searchParams.toString()}`
+  );
 }
 
 export async function getProjectTask(

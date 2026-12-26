@@ -1,4 +1,4 @@
-import type { Task } from '@simple-agent-manager/shared';
+import type { Task, TaskSummary } from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -1111,6 +1111,100 @@ describe('ProjectChat new chat button', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Task hierarchy' });
     expect(dialog).toHaveAttribute('data-focus-task-id', 'child-task');
+  });
+
+  it('asks for task summaries and renders the same sidebar from them as from full tasks', async () => {
+    const at = Date.now() - 60 * 60 * 1000;
+    const chat = (taskId: string, status: string, topic: string) => ({
+      ...SESSION_2,
+      id: `chat-${taskId}`,
+      taskId,
+      topic,
+      status,
+      startedAt: at,
+      createdAt: at,
+      lastMessageAt: at,
+      endedAt: status === 'stopped' ? at : null,
+    });
+    mocks.listChatSessions.mockResolvedValue({
+      sessions: [
+        chat('parent', 'active', 'Parent work'),
+        chat('blocked', 'active', 'Waiting work'),
+        chat('failed', 'stopped', 'Broken work'),
+        chat('connector', 'stopped', 'Desk work'),
+      ],
+      total: 4,
+    });
+    const long = 'A long prompt. '.repeat(200);
+    const fullTasks = [
+      makeTask({ id: 'parent', title: 'Parent work', status: 'in_progress', description: long }),
+      makeTask({
+        id: 'blocked',
+        title: 'Waiting work',
+        status: 'queued',
+        parentTaskId: 'parent',
+        dispatchDepth: 1,
+        triggeredBy: 'mcp',
+        blocked: true,
+        description: long,
+      }),
+      makeTask({ id: 'failed', title: 'Broken work', status: 'failed', errorMessage: 'Crashed' }),
+      makeTask({
+        id: 'connector',
+        title: 'Desk work',
+        taskMode: 'conversation',
+        triggeredBy: 'connector',
+        connectorClientName: 'Desk client',
+      }),
+    ];
+    const summaries: TaskSummary[] = fullTasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      parentTaskId: task.parentTaskId,
+      status: task.status,
+      terminalReason: task.terminalReason,
+      errorMessage: task.errorMessage,
+      executionStep: task.executionStep,
+      blocked: task.blocked,
+      triggeredBy: task.triggeredBy,
+      connectorClientName: task.connectorClientName,
+      dispatchDepth: task.dispatchDepth,
+      taskMode: task.taskMode,
+    }));
+
+    // The real client call, so the request it makes is part of the test.
+    const { listProjectTasks } =
+      await vi.importActual<typeof import('../../../src/lib/api')>('../../../src/lib/api');
+    const renderSidebar = async (tasks: TaskSummary[]) => {
+      mocks.listProjectTasks.mockImplementation(listProjectTasks);
+      const fetchMock = vi.fn((_url: string) =>
+        Promise.resolve(Response.json({ tasks, nextCursor: null }))
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const view = renderProjectChat();
+        fireEvent.click(await screen.findByRole('button', { name: /^History/ }));
+        await screen.findAllByText('Desk client');
+        await screen.findAllByText('Waiting on: Parent work');
+        await screen.findAllByLabelText('Has subtasks');
+        const html = screen.getByRole('button', { name: /^History/ }).closest('nav')?.innerHTML;
+        const url = fetchMock.mock.calls
+          .map(([input]) => new URL(String(input)))
+          .find(({ pathname }) => pathname === `/api/projects/${PROJECT_ID}/tasks`);
+        view.unmount();
+        return { html, url };
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    const fromFull = await renderSidebar(fullTasks);
+    const fromSummaries = await renderSidebar(summaries);
+
+    expect(fromSummaries.url?.searchParams.get('fields')).toBe('summary');
+    expect(fromSummaries.url?.searchParams.get('limit')).toBe('200');
+    expect(fromSummaries.html).toContain('Broken work');
+    expect(fromSummaries.html).toBe(fromFull.html);
   });
 
   it('groups the sidebar by state: attention, awake, sleeping, then folded history', async () => {
