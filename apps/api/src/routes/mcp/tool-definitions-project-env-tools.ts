@@ -19,7 +19,6 @@ export const PROJECT_ENV_TOOLS = [
         value: { type: 'string', description: 'A non-secret value' },
         isSecret: {
           type: 'boolean',
-          enum: [false],
           description: 'Only false is allowed. Use request_secret or project settings for secrets.',
         },
       },
