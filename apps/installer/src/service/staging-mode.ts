@@ -5,8 +5,10 @@
 // On: an agent deploy may build any commit the internal repo holds, `agent/*` branches and older
 // commits included, and a takeover accepts a database ahead of the code
 // (scripts/deploy/installer-engine-adoption.ts, refuseRollback). Every deploy rolls new container
-// images out in one step instead of two (scripts/deploy/installer-engine-deploy.ts). Destructive-SQL migration gates
-// still run: they are part of deploying, not of this policy. The service adds no checks either way.
+// images out in one step instead of two (scripts/deploy/installer-engine-deploy.ts), and may keep an
+// image for a day after its full build although its outside packages moved
+// (scripts/deploy/container-image-staging.ts). Destructive-SQL migration gates still run: they are
+// part of deploying, not of this policy. The service adds no checks either way.
 //
 // Written only by the owner route `/staging-mode` (coordinator.ts), behind the recovery-credential
 // session and the same-origin check. No agent route writes it; agent answers report it as `mode`.

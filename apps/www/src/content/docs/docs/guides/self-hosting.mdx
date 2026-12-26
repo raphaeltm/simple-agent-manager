@@ -756,6 +756,21 @@ record.
   builds the image as it would without this step. An image that cannot be built fails
   the deployment.
 
+**One exception, in staging mode only.** When an installation service runs a deploy requested in
+[staging mode](/docs/guides/installer/), an image whose own inputs are unchanged (Dockerfile, base
+image, copied files, build flags) may be used although network inputs moved, and new SAM binaries
+may be added to it, for less than 24 hours after its full build started
+(`stagingMatch()` in `scripts/deploy/container-image-staging.ts`). The signed record holds that
+time; neither reusing the image nor adding binaries to it extends it, and without a valid time the
+image is built in full. So a security fix in an apt, npm or PyPI package can reach a staging
+installation up to a day later than it would reach any other. The stored outcome names the
+exception and the image's age in minutes. Every other installation, and **Deploy Production**, never
+uses it. The first deploy after staging mode is turned off follows the ordinary rules: an image
+with older packages is replaced. Within the same 24 hours, a
+deploy in staging mode may return to the recorded image after a deploy that did not record its own:
+one outside staging mode, one in which Wrangler built the image because of a doubt, or one that
+could not write to the state bucket.
+
 A registry tag is never trusted: it does not show who pushed the image. Without a valid record,
 or when the state bucket cannot be read, the image is built. The deploy token itself can publish
 Workers, so keep production in a Cloudflare account, or behind a token, that staging cannot use.
