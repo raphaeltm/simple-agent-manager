@@ -40,7 +40,9 @@ plane ignores the new field):
 - [x] 1. A new repository file over the per-file limit is left out and reported as
       `manifest.leftOut` with `important: true`. The save stays complete.
 - [x] 2. A bundle over the budget leaves out the biggest files Git has never committed, at most 4
-      builds. Commits and changes to committed files are never left out.
+      builds (8 when the repository is saved again without the conversation). Commits and committed
+      files, also renamed or copied, are never left out. New files under 1/256 of the budget are not
+      given up to make room for the conversation.
 - [x] 3. When a harness file is named after the current session, only that conversation and small
       harness files are required; other harness files of 8 MiB or more are optional.
 - [x] 4. If the conversation and the repository cannot both be saved, the repository is saved.
@@ -52,7 +54,8 @@ Control plane:
       the agent was not asked about before: release the claim, record the question
       (`session_snapshots.sleep_question_json`), queue one prompt. The next attempt sleeps whatever it
       finds. A person's message or a finished sleep closes the question.
-- [x] 7. Delivery source `sleep_question`, which never wakes a chat.
+- [x] 7. Delivery source `sleep_question`, which never wakes a chat, is dropped once a person wrote, and whose turn can
+      neither fail nor park the task (`housekeeping`).
 - [x] 8. Setting `sessionSnapshots.askAgentMinutes` (default 5, 0 = never ask).
 - [x] 9. An Instant fallback keeps its recovery point, and the wake uses the restored repository.
 - [x] 10. Docs: sleep guidance for agents, public docs, settings.
@@ -62,7 +65,8 @@ task, a preserved failed startup. Nobody waits longer in those cases.
 
 ## Bounds (rule 81)
 
-- Bundle builds: at most 4 per capture. Git's own packed sizes decide what to drop, so one rebuild
+- Bundle builds: at most 4 per pass and 8 per capture (a second pass only when the repository is
+  saved without the conversation). Git's own packed sizes decide what to drop, so one rebuild
   is the normal case. Each build is bounded by the capture deadline.
 - Question: at most one per idle period, and one per file over the life of the chat's record. It
   costs one more save (at most 256 MiB uploaded) and one agent turn. If the agent does not start

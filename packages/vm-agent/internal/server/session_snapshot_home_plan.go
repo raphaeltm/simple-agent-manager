@@ -10,8 +10,8 @@ import (
 // What a sleep saves from outside the repository, and in which order
 // (tasks: 2026-12-25-sleep-keeps-what-matters).
 //
-// Required: the agent's conversation and harness state. If any of it cannot be saved the
-// snapshot is degraded.
+// Required: the agent's conversation and small harness files; also large ones when nothing names
+// the current conversation. If any of it cannot be saved the snapshot is degraded.
 //
 // Optional, in this order: ~/keep, files attached to the chat, large harness files that are not
 // this conversation (older conversations, logs), then the rest of HOME. Optional files that do
@@ -28,7 +28,7 @@ const snapshotKeepDir = "keep"
 var snapshotAttachmentsDir = "/workspaces/.private"
 
 // snapshotHarnessPaths are the HOME paths that hold conversations and harness state. A path here
-// is required; everything else in HOME is optional.
+// is required, except large files of other conversations; everything else in HOME is optional.
 var snapshotHarnessPaths = []string{
 	".claude", ".claude.json",
 	".codex",
@@ -40,7 +40,8 @@ var snapshotHarnessPaths = []string{
 
 // snapshotRequiredChunkBytes splits required state into groups that are saved or dropped one by
 // one, so a huge log that does not fit cannot take the rest of the conversation state with it.
-// Files at least this large are a group of their own and go last.
+// Files at least this large are a group of their own and go last. It is also the size from which a
+// harness file is optional when another file is known to be the current conversation.
 const snapshotRequiredChunkBytes int64 = 8 * 1024 * 1024
 
 // snapshotScope is one part of a root, listed and saved on its own so that a flood of ordinary
@@ -115,6 +116,12 @@ func (c snapshotConversation) file(rel string) bool {
 		return strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, "-"+c.acpSessionID+".jsonl")
 	}
 	return false
+}
+
+// owns reports whether a wake needs a harness file for this conversation: the conversation itself,
+// or a file in a folder named after the session, where Claude Code keeps its subagents' part.
+func (c snapshotConversation) owns(rel string) bool {
+	return c.file(rel) || slices.Contains(strings.Split(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel))), "/"), c.acpSessionID)
 }
 
 const (

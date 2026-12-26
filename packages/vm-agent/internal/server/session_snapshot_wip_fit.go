@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,76 +16,85 @@ var errSnapshotBundleTooBig = errors.New("snapshot WIP artifact exceeds remainin
 // reports are the ones it packs, so one rebuild is normally enough.
 const snapshotWIPFitAttempts = 4
 
+// snapshotWIPSmallFileShare is the part of the budget (1/256, so 1 MiB of 256 MiB) below which a new
+// file is not given up to make room for the conversation: it is more likely written than downloaded,
+// and leaving out many of them would gain little.
+const snapshotWIPSmallFileShare = 256
+
 // snapshotWIPFit makes the repository bundle fit. Commits and changes to committed files cannot be
 // left out, but files Git has never committed can: a downloaded model or data dump in the
 // repository must not cost the conversation (task 2026-12-26-sleep-asks-the-agent).
 type snapshotWIPFit struct {
-	maxBytes int64
-	leaveOut []string // paths the next bundle must not contain
+	maxBytes   int64
+	totalBytes int64    // the room there would be without a conversation; 0 if there is none
+	leaveOut   []string // paths the next bundle must not contain
 	// Set when a bundle did not fit.
+	wholeBytes  int64 // the first bundle, with every file
 	bundleBytes int64
 	newFiles    []snapshotNewFile
+	packed      map[string]int64 // object -> about what it adds to the bundle
 }
 
 // snapshotNewFile is a file the bundle contains and HEAD does not.
 type snapshotNewFile struct {
-	path        string
-	bytes       int64 // file size
-	bundleBytes int64 // about what it adds to the bundle
-}
-
-// removeLeftOut takes the left-out paths out of a snapshot index.
-func (f *snapshotWIPFit) removeLeftOut(ctx context.Context, git snapshotGitInputCommand, env []string) error {
-	if f == nil || len(f.leaveOut) == 0 {
-		return nil
-	}
-	if _, err := git(ctx, env, []byte(strings.Join(f.leaveOut, "\x00")+"\x00"), "update-index", "-z", "--force-remove", "--stdin"); err != nil {
-		return fmt.Errorf("leave files out of the snapshot index: %w", err)
-	}
-	return nil
+	path    string
+	bytes   int64
+	objects []string // more than one if the staged version differs from the one on disk
 }
 
 // check returns errSnapshotBundleTooBig when a bundle of this size does not fit, after listing the
-// new files it contains. worktreeEnv selects the snapshot's index; the repository's own index is
-// checked too, because a staged version can differ from the file on disk.
-func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand, worktreeEnv []string, size int64) error {
-	if f == nil || f.maxBytes <= 0 || size <= f.maxBytes {
+// new files it contains. envs select the indexes the bundle's two trees came from.
+func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand, size int64, envs ...[]string) error {
+	if f == nil || size <= f.maxBytes {
 		return nil
 	}
 	f.bundleBytes = size
-	left := snapshotPathSet(f.leaveOut)
-	blobs := make(map[string]map[string]bool) // path -> objects
-	var input strings.Builder
-	for _, env := range [][]string{worktreeEnv, nil} {
-		output, err := git(ctx, env, nil, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=A", "-z", "HEAD", "--")
+	if f.wholeBytes == 0 {
+		f.wholeBytes = size
+	}
+	f.newFiles, f.packed = nil, make(map[string]int64)
+	files := make(map[string]map[string]bool) // path -> objects
+	for _, env := range envs {
+		added, err := addedSnapshotFiles(ctx, git, env, nil)
 		if err != nil {
-			return fmt.Errorf("list new files in the snapshot: %w", err)
+			return err
 		}
-		// Records are ":<old mode> <mode> <old object> <object> A" NUL "<path>" NUL.
-		fields := strings.Split(output, "\x00")
-		for index := 0; index+1 < len(fields); index += 2 {
-			meta := strings.Fields(fields[index])
-			path := filepath.ToSlash(filepath.Clean(fields[index+1]))
-			if len(meta) < 5 || left[path] {
-				continue
+		for _, entry := range added {
+			if files[entry.path] == nil {
+				files[entry.path] = make(map[string]bool)
 			}
-			if blobs[path] == nil {
-				blobs[path] = make(map[string]bool)
-			}
-			blobs[path][meta[3]] = true
-			input.WriteString(meta[3] + "\n")
+			files[entry.path][entry.object] = true
 		}
 	}
-	f.newFiles = nil
-	if len(blobs) == 0 {
+	if len(files) == 0 {
+		return errSnapshotBundleTooBig
+	}
+	committed, err := committedSnapshotObjects(ctx, git)
+	if err != nil {
+		return err
+	}
+	var input strings.Builder
+	for path, objects := range files {
+		file := snapshotNewFile{path: path}
+		for object := range objects {
+			if !committed[object] {
+				file.objects = append(file.objects, object)
+				input.WriteString(object + "\n")
+			}
+		}
+		if len(file.objects) > 0 {
+			sort.Strings(file.objects)
+			f.newFiles = append(f.newFiles, file)
+		}
+	}
+	if len(f.newFiles) == 0 {
 		return errSnapshotBundleTooBig
 	}
 	output, err := git(ctx, nil, []byte(input.String()), "cat-file", "--batch-check=%(objectname) %(objectsize) %(objectsize:disk)")
 	if err != nil {
 		return fmt.Errorf("size new files in the snapshot: %w", err)
 	}
-	type blobSize struct{ bytes, packed int64 }
-	sizes := make(map[string]blobSize)
+	sizes := make(map[string]int64)
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 3 {
@@ -95,16 +103,13 @@ func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand,
 		bytes, bytesErr := strconv.ParseInt(fields[1], 10, 64)
 		packed, packedErr := strconv.ParseInt(fields[2], 10, 64)
 		if bytesErr == nil && packedErr == nil {
-			sizes[fields[0]] = blobSize{bytes, packed}
+			sizes[fields[0]], f.packed[fields[0]] = bytes, packed
 		}
 	}
-	for path, objects := range blobs {
-		file := snapshotNewFile{path: path}
-		for object := range objects {
-			file.bytes = max(file.bytes, sizes[object].bytes)
-			file.bundleBytes += sizes[object].packed
+	for index := range f.newFiles {
+		for _, object := range f.newFiles[index].objects {
+			f.newFiles[index].bytes = max(f.newFiles[index].bytes, sizes[object])
 		}
-		f.newFiles = append(f.newFiles, file)
 	}
 	return errSnapshotBundleTooBig
 }
@@ -112,26 +117,59 @@ func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand,
 // smallest is about how big a bundle without any new file would be.
 func (f *snapshotWIPFit) smallest() int64 {
 	size := f.bundleBytes
-	for _, file := range f.newFiles {
-		size -= file.bundleBytes
+	for _, packed := range f.packed {
+		size -= packed
 	}
 	return max(size, 1)
+}
+
+func (f *snapshotWIPFit) packedBytes(file snapshotNewFile) (size int64) {
+	for _, object := range file.objects {
+		size += f.packed[object]
+	}
+	return size
 }
 
 // dropBiggest decides which new files the next bundle leaves out: the biggest first, until the
 // rest should fit. It returns nil when leaving files out cannot help.
 func (f *snapshotWIPFit) dropBiggest() []snapshotNewFile {
-	sort.Slice(f.newFiles, func(i, j int) bool {
-		if f.newFiles[i].bundleBytes != f.newFiles[j].bundleBytes {
-			return f.newFiles[i].bundleBytes > f.newFiles[j].bundleBytes
+	// If the whole repository could be saved without the conversation, only big files make room
+	// for it. The rest is worth more than the conversation (snapshotArtifactCapture.capture).
+	var least int64
+	if f.wholeBytes <= f.totalBytes {
+		least = f.totalBytes / snapshotWIPSmallFileShare
+	}
+	files := make([]snapshotNewFile, 0, len(f.newFiles))
+	holders := make(map[string]int) // files that still hold an object
+	for _, file := range f.newFiles {
+		for _, object := range file.objects {
+			holders[object]++
 		}
-		return f.newFiles[i].path < f.newFiles[j].path
+		if file.bytes >= least {
+			files = append(files, file)
+		}
+	}
+	// Copies of one file sort next to each other: Git stores them once, so room is only gained
+	// when the last copy goes.
+	sort.Slice(files, func(i, j int) bool {
+		left, right := f.packedBytes(files[i]), f.packedBytes(files[j])
+		if left != right {
+			return left > right
+		}
+		if leftObjects, rightObjects := strings.Join(files[i].objects, " "), strings.Join(files[j].objects, " "); leftObjects != rightObjects {
+			return leftObjects < rightObjects
+		}
+		return files[i].path < files[j].path
 	})
 	excess := f.bundleBytes - f.maxBytes
-	for index, file := range f.newFiles {
-		excess -= file.bundleBytes
+	for index, file := range files {
+		for _, object := range file.objects {
+			if holders[object]--; holders[object] == 0 {
+				excess -= f.packed[object]
+			}
+		}
 		if excess < 0 {
-			dropped := f.newFiles[:index+1]
+			dropped := files[:index+1]
 			for _, entry := range dropped {
 				f.leaveOut = append(f.leaveOut, entry.path)
 			}

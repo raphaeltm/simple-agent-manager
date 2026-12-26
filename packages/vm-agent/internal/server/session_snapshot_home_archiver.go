@@ -84,7 +84,7 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		if slices.ContainsFunc(entries, func(entry snapshotInventoryEntry) bool {
 			return entry.kind == "f" && a.conversation.file(entry.rel)
 		}) {
-			conversation = a.conversation.file
+			conversation = a.conversation.owns
 		}
 	}
 	for index, root := range roots {

@@ -38,8 +38,9 @@ type sleepRoundTrip struct {
 	store     *startupSnapshotStore
 	repoFile  string // contents of an extra uncommitted file
 	repoFiles map[string]string
-	staged    []string // of repoFiles
-	committed []string // of repoFiles
+	staged    []string          // of repoFiles
+	committed []string          // of repoFiles
+	edit      func(repo string) // the last changes before the sleep
 	agentType string
 	repo      string // set by sleep
 	remote    string // set by sleep
@@ -88,6 +89,9 @@ func (trip *sleepRoundTrip) sleep() snapshotManifest {
 	}
 	if trip.repoFile != "" {
 		mustWriteSnapshotFile(trip.t, repo, "uncommitted.bin", trip.repoFile)
+	}
+	if trip.edit != nil {
+		trip.edit(repo)
 	}
 	input := &sessionSnapshotHandlerInput{
 		workspaceID: "ws-1", sessionID: "agent-1", chatSessionID: "chat-1", runtimeName: "vm",

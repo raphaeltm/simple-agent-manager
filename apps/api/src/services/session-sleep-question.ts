@@ -27,7 +27,11 @@ import {
   parseSleepQuestionRecord,
   type SleepQuestionRecord,
 } from './session-sleep-question-record';
-import { resolveSleepRequirement, type SleepRequirement } from './session-sleep-requirement';
+import {
+  isPersonRequiredSleepEpisode,
+  resolveSleepRequirement,
+  type SleepRequirement,
+} from './session-sleep-requirement';
 import { loadSleepWorkspace, type SleepWorkspace } from './session-sleep-workspace';
 import { getSessionSnapshotConfig } from './session-snapshot-artifacts';
 
@@ -48,7 +52,10 @@ export class SleepQuestionAskedError extends Error {
   }
 }
 
-export function importantLeftOutFiles(manifestJson: string | null): ImportantLeftOutFile[] {
+export function importantLeftOutFiles(
+  manifestJson: string | null,
+  chatSessionId: string
+): ImportantLeftOutFile[] {
   if (!manifestJson) return [];
   try {
     const { leftOut } = parseJsonRecord(manifestJson, 'session snapshot manifest');
@@ -64,7 +71,8 @@ export function importantLeftOutFiles(manifestJson: string | null): ImportantLef
           ]
         : [];
     });
-  } catch {
+  } catch (error) {
+    log.warn('session_sleep.manifest_unreadable', { chatSessionId, ...serializeError(error) });
     return [];
   }
 }
@@ -74,13 +82,20 @@ function sizeLabel(bytes: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
 }
 
+/** Control, formatting and line-separator characters, which can hide or reorder text. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
 /** Quoted and cut, so that a file name can neither add lines nor pass for SAM's own words. */
 function fileLine(file: ImportantLeftOutFile): string {
   const path =
     file.path.length > NAMED_PATH_MAX_CHARS
       ? `${file.path.slice(0, NAMED_PATH_MAX_CHARS)}…`
       : file.path;
-  return `- ${JSON.stringify(path)}${file.sizeBytes ? ` (${sizeLabel(file.sizeBytes)})` : ''}`;
+  const quoted = JSON.stringify(path).replace(
+    UNPRINTABLE,
+    (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`
+  );
+  return `- ${quoted}${file.sizeBytes ? ` (${sizeLabel(file.sizeBytes)})` : ''}`;
 }
 
 export function sleepQuestionPrompt(
@@ -99,6 +114,7 @@ export function sleepQuestionPrompt(
       '- Needed later: upload the file to the SAM Library, or commit and push it if it belongs in Git.',
       '- Needed on this machine: make it smaller, or delete large files you do not need, so that it fits.',
     ].join('\n'),
+    'Never upload or commit credentials or private data.',
     `Do not start other work, and do not ask a person about this. If you do nothing, the chat goes to sleep in about ${options.minutes} ${options.minutes === 1 ? 'minute' : 'minutes'} without these files.`,
   ].join('\n\n');
 }
@@ -129,13 +145,15 @@ export async function askAgentBeforeSleep(
     requirement: SleepRequirement;
     claimId: string;
     snapshot: Pick<schema.SessionSnapshot, 'manifestJson' | 'sleepQuestionJson'>;
-    now?: Date;
   }
 ): Promise<boolean> {
   const { workspace, claimId } = input;
-  const important = importantLeftOutFiles(input.snapshot.manifestJson);
+  const important = importantLeftOutFiles(input.snapshot.manifestJson, workspace.chatSessionId);
   if (important.length === 0 || !mayAsk(workspace, input.requirement)) return false;
-  const previous = parseSleepQuestionRecord(input.snapshot.sleepQuestionJson);
+  const previous = parseSleepQuestionRecord(
+    input.snapshot.sleepQuestionJson,
+    workspace.chatSessionId
+  );
   if (previous?.open) return false;
   const asked = new Set(previous?.paths);
   const files = important.filter((file) => !asked.has(file.path));
@@ -143,7 +161,7 @@ export async function askAgentBeforeSleep(
   const minutes = await sleepQuestionMinutes(env);
   if (minutes <= 0 || !resolveDurableExecutionConfig(env).deliveryEnabled) return false;
 
-  const now = input.now ?? new Date();
+  const now = new Date();
   const limitMs = minutes * 60_000;
   const record: SleepQuestionRecord = {
     askedAt: now.toISOString(),
@@ -161,6 +179,10 @@ export async function askAgentBeforeSleep(
       sleepError: null,
       sleepClaimId: null,
       sleepClaimedAt: null,
+      // This attempt saved everything it had to, so earlier failures no longer count. Without this
+      // the minutes spent waiting could end the episode, and the files with it.
+      sleepEpisodeStartedAt: null,
+      sleepEpisodeFailures: 0,
       sleepQuestionJson: JSON.stringify(record),
       updatedAt: now.toISOString(),
     })
@@ -195,7 +217,8 @@ export async function askAgentBeforeSleep(
       deliveryContent: prompt,
       senderType: 'system',
       senderId: SLEEP_QUESTION_SENDER_ID,
-      messageClass: 'deliver',
+      // Below 'deliver', so a person's message that is already waiting goes first.
+      messageClass: 'notify',
       sourceKind: 'sleep_question',
       notice: safeNotice(() => sleepQuestionNotice(files.length, minutes), {
         chatSessionId: workspace.chatSessionId,
@@ -216,12 +239,15 @@ export async function askInstantAgentBeforeSleep(
   input: { claimId: string; snapshot: schema.SessionSnapshot }
 ): Promise<boolean> {
   const { claimId, snapshot } = input;
-  if (!snapshot.workspaceId || importantLeftOutFiles(snapshot.manifestJson).length === 0) {
+  if (
+    !snapshot.workspaceId ||
+    importantLeftOutFiles(snapshot.manifestJson, snapshot.chatSessionId).length === 0
+  ) {
     return false;
   }
   const workspace = await loadSleepWorkspace(env, snapshot.workspaceId, snapshot.userId);
   const requirement = await resolveSleepRequirement(env, workspace, new Date(), {
-    requestedByPerson: false,
+    requestedByPerson: isPersonRequiredSleepEpisode(snapshot),
   });
   return askAgentBeforeSleep(env, { workspace, requirement, claimId, snapshot });
 }

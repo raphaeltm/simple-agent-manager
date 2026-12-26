@@ -15,6 +15,7 @@ type snapshotArtifactCapture struct {
 	workDir, token    string
 	prepare           *snapshotPrepareResponse
 	threshold, budget int64 // budget is what is left for both artifacts
+	total             int64 // the budget before anything was saved
 	homeLimits        snapshotHomeLimits
 	home              *snapshotHomeArchiver
 	conversation      snapshotConversation
@@ -46,18 +47,19 @@ func (c *snapshotArtifactCapture) uploadArtifact(ctx context.Context, legacyPath
 // files. The conversation comes first, but if both cannot be saved the repository wins: without the
 // conversation the agent starts again from the transcript, and the work is what it cannot get back.
 func (c *snapshotArtifactCapture) capture(ctx context.Context) (homeFailed, wipFailed bool) {
-	budget, skipped := c.budget, len(c.manifest.Skipped)
+	c.total = c.budget
+	skipped := len(c.manifest.Skipped)
 	c.captureHomeState(ctx)
 	repositoryFirst := c.home != nil && c.home.requiredTooBig
 	if !repositoryFirst {
 		var needed int64
 		wipFailed, needed = c.captureWIP(ctx)
-		repositoryFirst = c.home != nil && needed > 0 && needed <= budget
+		repositoryFirst = c.home != nil && needed > 0 && needed <= c.total
 	}
 	if repositoryFirst {
 		c.home.discard()
 		c.home, c.leftOut = nil, nil
-		c.budget, c.failedPhase = budget, ""
+		c.budget, c.failedPhase = c.total, ""
 		c.manifest.Skipped = c.manifest.Skipped[:skipped]
 		wipFailed, _ = c.captureWIP(ctx)
 		c.captureHomeState(ctx)
@@ -69,7 +71,7 @@ func (c *snapshotArtifactCapture) capture(ctx context.Context) (homeFailed, wipF
 
 // createWIP bundles the repository work, leaving out the biggest new files if it does not fit.
 func (c *snapshotArtifactCapture) createWIP(ctx context.Context, gitState *snapshotGitState) (baseCommit, path string, skipped []snapshotSkippedEntry, tooBig int64, err error) {
-	fit := &snapshotWIPFit{maxBytes: c.budget}
+	fit := &snapshotWIPFit{maxBytes: c.budget, totalBytes: c.total}
 	var dropped []snapshotNewFile
 	for attempt := 1; ; attempt++ {
 		if c.target == nil {
@@ -93,13 +95,7 @@ func (c *snapshotArtifactCapture) createWIP(ctx context.Context, gitState *snaps
 }
 
 func (c *snapshotArtifactCapture) leaveOutOfWIP(path string, size int64) {
-	path = filepath.Join(c.workDir, filepath.FromSlash(path))
-	for _, entry := range c.leftOut {
-		if entry.Path == path {
-			return
-		}
-	}
-	c.leftOut = append(c.leftOut, snapshotLeftOutEntry{Path: path, Reason: snapshotLeftOutTooBig, SizeBytes: size, Files: 1, Important: true})
+	c.leftOut = append(c.leftOut, snapshotLeftOutEntry{Path: filepath.Join(c.workDir, filepath.FromSlash(path)), Reason: snapshotLeftOutTooBig, SizeBytes: size, Files: 1, Important: true})
 }
 
 // captureWIP saves the repository work. tooBig is the room it needs at least, if it did not fit.
@@ -124,7 +120,7 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) (failed bool, 
 	}
 	for _, entry := range wipSkipped {
 		if entry.SizeBytes > 0 {
-			// Over the per-file limit. The rest of the repository is complete without it.
+			// A new file over the per-file limit. The rest of the repository is complete without it.
 			c.leaveOutOfWIP(entry.Path, entry.SizeBytes)
 			continue
 		}

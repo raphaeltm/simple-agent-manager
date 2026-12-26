@@ -1,10 +1,8 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,59 +27,6 @@ func (s *Server) containerGitOperationInProgress(ctx context.Context, target *co
 	return false
 }
 
-func (s *Server) skipOversizedContainerUntracked(ctx context.Context, target *containerSnapshotTarget, syntheticIndex string, threshold int64, excludedPaths []string) []snapshotSkippedEntry {
-	output, err := s.runSnapshotWorkspaceCommand(ctx, target, nil, "git", "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil || len(output) == 0 {
-		return nil
-	}
-	excluded := snapshotPathSet(excludedPaths)
-	untracked := make(map[string]bool)
-	for _, raw := range bytes.Split(output, []byte{0}) {
-		if path := filepath.ToSlash(filepath.Clean(string(raw))); len(raw) > 0 && !excluded[path] {
-			untracked[path] = true
-		}
-	}
-	if len(untracked) == 0 {
-		return nil
-	}
-	// `git add -A` already hashed the untracked files into the synthetic index,
-	// so their sizes come from one batched lookup instead of a `stat` per file.
-	syntheticEnv := []string{"GIT_INDEX_FILE=" + syntheticIndex}
-	staged, err := s.runSnapshotWorkspaceCommand(ctx, target, syntheticEnv, "git", "ls-files", "-s", "-z")
-	if err != nil {
-		return nil
-	}
-	var entries []snapshotIndexEntry
-	for _, entry := range parseSnapshotIndexEntries(string(staged), nil) {
-		if untracked[entry.path] {
-			entries = append(entries, entry)
-		}
-	}
-	skipped, err := oversizedSnapshotIndexEntries(ctx, s.containerSnapshotGitWithInput(target), entries, threshold, "entry exceeds size threshold")
-	if err != nil {
-		slog.Warn("Container snapshot untracked-entry size check failed; capturing untracked files unfiltered", "workspace", target.workDir, "error", err)
-		return nil
-	}
-	for _, entry := range skipped {
-		_, _ = s.containerGit(ctx, target, syntheticEnv, "reset", "--", entry.Path)
-	}
-	return skipped
-}
-
-func (s *Server) oversizedContainerIndexEntries(ctx context.Context, target *containerSnapshotTarget, threshold int64, excludedPaths []string) []snapshotSkippedEntry {
-	output, err := s.runSnapshotWorkspaceCommand(ctx, target, nil, "git", "ls-files", "-s", "-z")
-	if err != nil || len(output) == 0 {
-		return nil
-	}
-	entries := parseSnapshotIndexEntries(string(output), snapshotPathSet(excludedPaths))
-	skipped, err := oversizedSnapshotIndexEntries(ctx, s.containerSnapshotGitWithInput(target), entries, threshold, "staged entry exceeds size threshold")
-	if err != nil {
-		slog.Warn("Container snapshot staged-entry size check failed; capturing the index unfiltered", "workspace", target.workDir, "error", err)
-		return nil
-	}
-	return skipped
-}
-
 func (s *Server) resolveContainerSnapshotWIPExcludedPaths(ctx context.Context, target *containerSnapshotTarget) ([]string, error) {
 	homeOutput, err := s.runSnapshotWorkspaceCommand(ctx, target, nil, "printenv", "HOME")
 	if err != nil {
@@ -96,15 +41,6 @@ func (s *Server) resolveContainerSnapshotWIPExcludedPaths(ctx context.Context, t
 		}
 	}
 	return snapshotWIPExcludedPaths(target.workDir, home, func(key string) string { return envValues[key] })
-}
-
-func (s *Server) resetContainerSnapshotIndexPaths(ctx context.Context, target *containerSnapshotTarget, env, paths []string) error {
-	for _, path := range paths {
-		if _, err := s.containerGit(ctx, target, env, "reset", "--", path); err != nil {
-			return fmt.Errorf("reset %q in temporary container snapshot index: %w", path, err)
-		}
-	}
-	return nil
 }
 
 func (s *Server) createContainerWIPBundle(ctx context.Context, target *containerSnapshotTarget, entryThreshold, maxBytes int64, reportProgress func(context.Context, string)) (string, string, []snapshotSkippedEntry, error) {
@@ -149,62 +85,33 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 	defer s.removeContainerSnapshotPath(target, filteredIndex)
 	defer s.removeContainerSnapshotPath(target, containerBundle)
 	worktreeEnv := []string{"GIT_INDEX_FILE=" + worktreeIndex}
-	if _, err := s.containerGit(ctx, target, worktreeEnv, "read-tree", "HEAD"); err != nil {
-		return base, "", nil, fmt.Errorf("initialize container snapshot index: %w", err)
-	}
-	if _, err := s.containerGit(ctx, target, worktreeEnv, "add", "-A"); err != nil {
-		return base, "", nil, fmt.Errorf("stage container snapshot index: %w", err)
-	}
-	if err := s.resetContainerSnapshotIndexPaths(ctx, target, worktreeEnv, excludedPaths); err != nil {
-		return base, "", nil, fmt.Errorf("filter regenerated harness state from container snapshot worktree: %w", err)
-	}
 	input := s.containerSnapshotGitWithInput(target)
-	skipped := s.skipOversizedContainerUntracked(ctx, target, worktreeIndex, entryThreshold, excludedPaths)
-	if err := fit.removeLeftOut(ctx, input, worktreeEnv); err != nil {
+	trees, err := snapshotTreeWriter{
+		git: gitCommand, input: input, worktreeEnv: worktreeEnv, excluded: excludedPaths, threshold: entryThreshold, fit: fit,
+		copyIndex: func(ctx context.Context) ([]string, error) {
+			indexPath, err := s.containerGit(ctx, target, nil, "rev-parse", "--git-path", "index")
+			if err != nil {
+				return nil, fmt.Errorf("resolve container repository index: %w", err)
+			}
+			if _, err := s.runSnapshotWorkspaceCommand(ctx, target, nil, "cp", "--", indexPath, filteredIndex); err != nil {
+				return nil, fmt.Errorf("copy container repository index: %w", err)
+			}
+			return []string{"GIT_INDEX_FILE=" + filteredIndex}, nil
+		},
+	}.write(ctx)
+	skipped := trees.skipped
+	if err != nil {
 		return base, "", skipped, err
-	}
-	worktreeTree, err := s.containerGit(ctx, target, worktreeEnv, "write-tree")
-	if err != nil {
-		return base, "", skipped, fmt.Errorf("write container snapshot tree: %w", err)
-	}
-
-	indexSkipped := s.oversizedContainerIndexEntries(ctx, target, entryThreshold, excludedPaths)
-	skipped = append(skipped, indexSkipped...)
-	indexTree := ""
-	if len(indexSkipped) == 0 && len(excludedPaths) == 0 && len(fit.leaveOut) == 0 {
-		indexTree, err = s.containerGit(ctx, target, nil, "write-tree")
-	} else {
-		indexPath, resolveErr := s.containerGit(ctx, target, nil, "rev-parse", "--git-path", "index")
-		if resolveErr != nil {
-			return base, "", skipped, fmt.Errorf("resolve container repository index: %w", resolveErr)
-		}
-		if _, copyErr := s.runSnapshotWorkspaceCommand(ctx, target, nil, "cp", "--", indexPath, filteredIndex); copyErr != nil {
-			return base, "", skipped, fmt.Errorf("copy container repository index: %w", copyErr)
-		}
-		filteredEnv := []string{"GIT_INDEX_FILE=" + filteredIndex}
-		for _, entry := range indexSkipped {
-			_, _ = s.containerGit(ctx, target, filteredEnv, "reset", "--", entry.Path)
-		}
-		if resetErr := s.resetContainerSnapshotIndexPaths(ctx, target, filteredEnv, excludedPaths); resetErr != nil {
-			return base, "", skipped, resetErr
-		}
-		if removeErr := fit.removeLeftOut(ctx, input, filteredEnv); removeErr != nil {
-			return base, "", skipped, removeErr
-		}
-		indexTree, err = s.containerGit(ctx, target, filteredEnv, "write-tree")
-	}
-	if err != nil {
-		return base, "", skipped, fmt.Errorf("write container snapshot index tree: %w", err)
 	}
 
 	commitEnv := append(worktreeEnv,
 		"GIT_AUTHOR_NAME=SAM Snapshot", "GIT_AUTHOR_EMAIL=snapshot@localhost",
 		"GIT_COMMITTER_NAME=SAM Snapshot", "GIT_COMMITTER_EMAIL=snapshot@localhost")
-	worktreeCommit, err := s.containerGit(ctx, target, commitEnv, "commit-tree", worktreeTree, "-p", base, "-m", "SAM session worktree snapshot")
+	worktreeCommit, err := s.containerGit(ctx, target, commitEnv, "commit-tree", trees.worktree, "-p", base, "-m", "SAM session worktree snapshot")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("create container snapshot worktree commit: %w", err)
 	}
-	indexCommit, err := s.containerGit(ctx, target, commitEnv, "commit-tree", indexTree, "-p", base, "-m", "SAM session index snapshot")
+	indexCommit, err := s.containerGit(ctx, target, commitEnv, "commit-tree", trees.index, "-p", base, "-m", "SAM session index snapshot")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("create container snapshot index commit: %w", err)
 	}
@@ -234,7 +141,7 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 	}
 	size, err := s.containerSnapshotArtifactSize(ctx, target, containerBundle)
 	if err == nil {
-		err = fit.check(ctx, input, worktreeEnv, size)
+		err = fit.check(ctx, input, size, worktreeEnv, trees.indexEnv)
 	}
 	if err != nil {
 		return base, "", skipped, err

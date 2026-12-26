@@ -4,7 +4,6 @@ import type {
 } from '@simple-agent-manager/project-data';
 import {
   isUrgentMessageClass,
-  type PromptDeliverySource,
   VM_PROMPT_DELIVERY_PROTOCOL_VERSION,
   type VmPromptDeliveryCapabilities,
   type VmPromptDeliveryResponse,
@@ -31,6 +30,7 @@ import {
   lookupDeliveryReceipt,
   runSideEffectGuard,
 } from './vm-prompt-delivery-runtime-queries';
+import { mayWakeChat, refuseOutdatedSleepQuestion } from './vm-prompt-delivery-sleep-question';
 import {
   type ResolveTargetOptions,
   resolveVmPromptDeliveryTarget,
@@ -53,11 +53,6 @@ function isMissingActiveAgentSession(error: unknown): boolean {
     error.statusCode === 404 &&
     error.responseBody.toLowerCase().includes('no active agent session found')
   );
-}
-
-/** A question about going to sleep is only for an agent that is still awake. */
-function mayWakeChat(sourceKind: PromptDeliverySource): boolean {
-  return sourceKind !== 'sleep_question';
 }
 
 export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
@@ -99,6 +94,8 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
   > {
     const rejection = await this.prepareInboxReply(input);
     if (rejection) return rejection;
+    const outdated = await refuseOutdatedSleepQuestion(this.env, input.claim.message);
+    if (outdated) return outdated;
     const resolution: TargetResolution = input.resolvedTarget
       ? { kind: 'ready', target: input.resolvedTarget }
       : await this.resolveTarget(input.projectId, input.claim.message.targetSessionId, input, {
@@ -212,6 +209,7 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
                 deliveryId: input.claim.message.id,
               }
             : {}),
+          ...(input.claim.message.sourceKind === 'sleep_question' ? { housekeeping: true } : {}),
           ...(input.sourceTaskGuard ? { sourceTaskGuard: input.sourceTaskGuard } : {}),
           beforeExternalMutation: async () => {
             const denied = await runSideEffectGuard(input);
