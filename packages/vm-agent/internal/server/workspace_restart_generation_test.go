@@ -379,6 +379,37 @@ func TestWorkspaceBootstrapRestoresFenceAndSkipsPreservedEvictedOverlay(t *testi
 	}
 }
 
+// A workspace on someone's own machine is created once and restarted many times.
+func TestARestartedWorkspaceStillReachesItsRepository(t *testing.T) {
+	s, _, finish := newRestartGenerationTestServer(t, "running")
+	defer finish(errors.New("test complete"))
+	saved := persistence.WorkspaceMetadata{WorkspaceID: "boot-workspace", Repository: "group/repo", Branch: "sam/work",
+		BaseBranch: "develop", DefaultBranch: "trunk", RepoProvider: "gitlab", CloneURL: "https://git.example.test/group/repo.git",
+		RepositoryHost: "git.example.test", RepositoryPath: "group/repo", InternalGitURL: "https://internal.example.test/repo.git"}
+	if err := s.store.UpsertWorkspaceMetadata(saved); err != nil {
+		t.Fatal(err)
+	}
+	cfg := *s.config
+	cfg.WorkspaceID, cfg.ResumeSessionsOnStart = saved.WorkspaceID, true
+	if err := s.initializeBootWorkspace(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !s.isAllowedCredentialHostForWorkspace(saved.WorkspaceID, "git.example.test") ||
+		!s.isAllowedCredentialPathForWorkspace(saved.WorkspaceID, "group/repo.git") {
+		t.Error("its own repository is refused")
+	}
+	if s.isAllowedCredentialHostForWorkspace(saved.WorkspaceID, "other.example.test") ||
+		s.isAllowedCredentialPathForWorkspace(saved.WorkspaceID, "group/other.git") {
+		t.Error("another repository is allowed")
+	}
+	if s.internalGitRemote(saved.WorkspaceID) == nil {
+		t.Error("the internal remote is unknown")
+	}
+	if runtime := s.workspaces[saved.WorkspaceID]; runtime.DefaultBranch != "trunk" || runtime.BaseBranch != "develop" || runtime.CloneURL != saved.CloneURL {
+		t.Errorf("branches or address lost: %+v", runtime)
+	}
+}
+
 func TestWorkspaceLifecycleLockReclaimsEntriesAfterWaitersAndCancellation(t *testing.T) {
 	s := &Server{}
 	first := s.workspaceLifecycleLock("ws")
