@@ -1,6 +1,8 @@
 package server
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -72,6 +74,58 @@ func wakeWithBackup(t *testing.T, kept bool, download map[string]string) {
 	raw, _ := os.ReadFile(filepath.Join(checkout, "README.md"))
 	if untouched := string(raw) == "newer than the backup"; untouched != (kept || broken) {
 		t.Errorf("the file is now %q", raw)
+	}
+}
+
+// A backup brings the Git settings of the machine the chat slept on. Its sign-in helper is not here,
+// so the chat could no longer push, nor sleep, because that asks the repository what it has.
+func TestARestoredHomeKeepsThisMachinesGitSignIn(t *testing.T) {
+	for name, tc := range map[string]struct{ saved, author string }{
+		"no author": {"", "person@example.test"},
+		"an author": {"[user]\n\tname = Chosen\n\temail = chosen@example.test\n", "chosen@example.test"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkout, _ := initSnapshotRemoteRepo(t)
+			commit := gitOutput(t, checkout, "rev-parse", "HEAD")
+			var backup bytes.Buffer
+			tw := tar.NewWriter(&backup)
+			writeTarFile(t, tw, ".gitconfig", "[credential]\n\thelper = /elsewhere/one\n\thelper = /elsewhere/two\n"+tc.saved)
+			if err := tw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+			t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(home, "not", "writable"))
+			var s *Server
+			s, restoreRequest := newStandaloneRestoreHandlerServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
+					s.markEvictionFinalizing("ws") // fences the agent's start, which comes later
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"available": true, "baseCommit": commit,
+						"manifest": map[string]any{"agentType": "claude-code", "acpSessionId": "saved", "artifacts": map[string]any{"home": map[string]any{}}},
+						"download": map[string]string{"home": "/home"},
+					})
+				case r.URL.Path == "/home":
+					_, _ = w.Write(backup.Bytes())
+				default:
+					_, _ = w.Write([]byte(`{}`))
+				}
+			})
+			s.config.GitCredentialHelperPath = "/here/git-credential-sam"
+			runtime := s.workspaces["ws"]
+			runtime.WorkspaceDir, runtime.ContainerWorkDir, runtime.GitUserEmail = checkout, checkout, "person@example.test"
+			rec := httptest.NewRecorder()
+			s.handleRestoreAgentSession(rec, restoreRequest(context.Background()))
+			for setting, want := range map[string]string{
+				"credential.helper": "/here/git-credential-sam", "credential.useHttpPath": "true", "user.email": tc.author,
+			} {
+				if got, err := runStandaloneGitCommand(t.Context(), home, nil, "config", "--global", "--get-all", setting); err != nil || got != want {
+					t.Errorf("%s is %q (%v), want %q; the restore said %s", setting, got, err, want, rec.Body)
+				}
+			}
+		})
 	}
 }
 
