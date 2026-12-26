@@ -2,6 +2,7 @@ import type {
   CapacityPoolScope,
   DefaultCapacityPoolSummary,
   DefaultCapacityPoolUpdateRequest,
+  MachinePool,
   ProjectDefaultCapacityPoolsResponse,
 } from '@simple-agent-manager/shared';
 import { Alert, Button } from '@simple-agent-manager/ui';
@@ -25,14 +26,21 @@ import {
   updateUserDefaultCapacityPools,
 } from '../../lib/api/capacity-pools';
 import { ApiClientError } from '../../lib/api/client';
-import { POOL_EDIT_CONFLICT_MESSAGE, POOL_SCOPE_COPY } from '../../lib/compute-pool-copy';
+import {
+  ownMachinesOnlyTitle,
+  POOL_EDIT_CONFLICT_MESSAGE,
+  POOL_SCOPE_COPY,
+} from '../../lib/compute-pool-copy';
 import { buildMachineGroups } from '../../lib/compute-pool-machines';
 import { initialSourceOrder, orderableSources } from '../../lib/compute-pool-source-order';
+import { machinesInPool } from '../../lib/own-machine';
+import { machinesQueryOptions } from '../../lib/query-options';
 import { capacityPoolQueryKeys } from '../../lib/query-options/capacity-pools';
 import { ComputePoolEditor } from '../compute-pool/ComputePoolEditor';
 import { ComputePoolEmptyState } from '../compute-pool/ComputePoolEmptyState';
 import { ComputePoolOverview } from '../compute-pool/ComputePoolOverview';
 import { TEXT_LINK_CLASS } from '../compute-pool/styles';
+import { PoolMachines } from '../machine/PoolMachines';
 
 type DefaultCapacityPoolsPanelProps =
   | { scope?: 'project'; projectId: string }
@@ -146,14 +154,39 @@ export function DefaultCapacityPoolsPanel(props: DefaultCapacityPoolsPanelProps)
   const [editorKey, setEditorKey] = useState(0);
   const resetEditor = () => setEditorKey((key) => key + 1);
 
-  const ownedDefault =
+  const effective = query.data?.effective ?? null;
+  const visibleDefault =
     query.data?.defaults.find((item) => item.scope === scope && item.visibility === 'visible')
       ?.summary ?? null;
-  const effective = query.data?.effective ?? null;
+  // A project pool that holds only other people's machines never serves this person, so show the
+  // pool their chats do use (`poolServesSql` in the API decides which one is effective).
+  const servesOthersOnly =
+    visibleDefault?.sources.length === 0 &&
+    effective !== null &&
+    effective.pool.id !== visibleDefault.pool.id;
+  const ownedDefault = servesOthersOnly ? null : visibleDefault;
+
+  // People's own machines join a personal or a project pool, never the shared one.
+  const machinePool = useMemo<MachinePool | null>(() => {
+    if (scope === 'user') return { scope };
+    return scope === 'project' && projectId ? { scope, projectId } : null;
+  }, [scope, projectId]);
+  const { data: machineData } = useQuery({
+    ...machinesQueryOptions(queryScope),
+    enabled: Boolean(queryScope) && machinePool !== null,
+  });
+  const ownMachines = machinePool ? machinesInPool(machineData, machinePool) : [];
+  const canAddMachine =
+    machineData?.registrationEnabled === true &&
+    (scope === 'user' || machineData.poolProjects.some((project) => project.id === projectId));
   // A scope that owns a pool always shows it, even when it allows no machines yet, so it
   // stays editable. Otherwise show the pool this scope falls back to, read-only.
   const shown = useMemo(() => connectedOnly(ownedDefault ?? effective), [ownedDefault, effective]);
   const fallbackScope = !ownedDefault && effective ? effective.pool.scope : null;
+  // Nothing to set: every choice in the editor is about cloud machines.
+  const machinesOnly = Boolean(
+    ownedDefault && ownedDefault.sources.length === 0 && ownMachines.length > 0
+  );
   const canEdit = Boolean(query.data?.policyMutationSupported && ownedDefault);
   const catalogs = providerCatalog.catalogs;
   const groups = useMemo(
@@ -251,14 +284,22 @@ export function DefaultCapacityPoolsPanel(props: DefaultCapacityPoolsPanelProps)
       ) : (
         <>
           {query.isError && <Alert variant="error">{loadErrorMessage(query.error, scope)}</Alert>}
+          {machinePool && query.data && (
+            <PoolMachines pool={machinePool} machines={ownMachines} canAdd={canAddMachine} />
+          )}
           {query.data &&
-            (canEdit && shown ? (
+            (machinesOnly ? (
+              <p className="m-0 text-sm text-fg-muted">
+                {ownMachinesOnlyTitle(ownMachines.length)}
+              </p>
+            ) : canEdit && shown ? (
               <ComputePoolEditor
                 key={editorKey}
                 pool={shown.pool}
                 groups={groups}
                 sources={sources}
                 initialOrder={initialSourceOrder(sources, shown.pool.sourceOrder)}
+                ownMachineCount={ownMachines.length}
                 saving={updateMutation.isPending}
                 onDiscard={resetEditor}
                 onSave={(request) => updateMutation.mutate(request)}

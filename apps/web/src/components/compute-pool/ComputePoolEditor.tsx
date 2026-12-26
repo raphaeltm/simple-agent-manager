@@ -34,6 +34,8 @@ interface ComputePoolEditorProps {
   sources: OrderableSource[];
   /** The order the editor opened with (see `initialSourceOrder`). */
   initialOrder: string[] | null;
+  /** The person's own machines in this pool: with one, a pool without cloud machines still works. */
+  ownMachineCount: number;
   saving: boolean;
   onDiscard: () => void;
   onSave: (request: DefaultCapacityPoolUpdateRequest) => void;
@@ -53,6 +55,7 @@ export function ComputePoolEditor({
   groups,
   sources,
   initialOrder,
+  ownMachineCount,
   saving,
   onDiscard,
   onSave,
@@ -123,6 +126,10 @@ export function ComputePoolEditor({
           <Chip tone="success" dot>
             Ready · {usableCount} in pool
           </Chip>
+        ) : ownMachineCount > 0 ? (
+          <Chip tone="success" dot>
+            Your own machines only
+          </Chip>
         ) : (
           <Chip tone="warning" dot>
             Empty · Instant sessions only
@@ -147,6 +154,7 @@ export function ComputePoolEditor({
         excluded={excluded}
         order={order}
         usableCount={usableCount}
+        ownMachineCount={ownMachineCount}
         ambiguous={ambiguous}
         onAccountChange={(sourceId, on) =>
           setExcluded((current) => {
