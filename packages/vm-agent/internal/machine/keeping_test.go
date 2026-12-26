@@ -99,9 +99,11 @@ func TestASleepingChatGoesOnWithItsFiles(t *testing.T) {
 	if !next.has("WS2", "work/node_modules/big") || !next.has("WS2", "home/.claude/memory") || next.has("WS1", "") || !next.toldOfFiles("WS2") {
 		t.Error("the chat goes on without its files")
 	}
-	eventually(t, "the old record is gone", func() bool { return !there(r.layout.SlotFile("WS1")) })
 	// And once more, under its new name.
 	next.sleep(t, "WS2")
+	if kept := next.slots.kept(); len(kept) != 1 || kept[0].WorkspaceID != "WS2" || there(r.layout.SlotFile("WS1")) {
+		t.Errorf("asleep again: %+v", kept)
+	}
 	next.wake(t, "WS3", "WS2", "proj-WS1")
 	next.runs(t, "WS3")
 	if !next.has("WS3", "work/node_modules/big") {
@@ -142,7 +144,7 @@ func TestAFailedWakeGivesTheFilesBack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.slots.continueFiles(slot); err != nil || !r.has("WS2", "work/node_modules/big") {
+			if _, err := r.slots.continueFiles(context.Background(), slot); err != nil || !r.has("WS2", "work/node_modules/big") {
 				t.Fatal("the files did not move", err)
 			}
 			r.slots = newSlotManager(r.layout, r.slots.cp, r.launcher)
@@ -173,13 +175,43 @@ func TestAFailedWakeGivesTheFilesBack(t *testing.T) {
 	}
 }
 
+// SAM stops a wake that worked but went wrong later. Stopping leaves the workspace where it is.
+func TestTheNextWakeTakesTheFilesFromAnUnfinishedOne(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.asleep(t, "WS1")
+	r.wake(t, "WS2", "WS1", "proj-WS1")
+	r.runs(t, "WS2")
+	r.put(t, "WS2", "work/newer")
+	r.wake(t, "FOREIGN", "WS1", "another")
+	r.runs(t, "FOREIGN")
+	if r.slots.get("WS2") == nil {
+		t.Fatal("another project ended the chat's workspace")
+	}
+	r.wake(t, "WS3", "WS1", "proj-WS1")
+	r.runs(t, "WS3")
+	if r.slots.get("WS2") != nil || r.has("WS2", "") || !r.has("WS3", "work/newer") || !r.has("WS3", "work/node_modules/big") {
+		t.Error("the next wake did not get the files")
+	}
+	// Ending the chat from here deletes the workspace, and SAM's next answer the files.
+	r.remove(t, "WS3")
+	if kept := r.slots.kept(); len(kept) != 1 || kept[0].WorkspaceID != "WS1" || !r.has("WS1", "work/newer") {
+		t.Fatalf("SAM must decide about the files: %+v", kept)
+	}
+	r.slots.tidy(context.Background(), keptRules{Days: 7, Forget: []string{"WS1"}})
+	if r.has("WS1", "") || there(r.layout.SlotFile("WS1")) {
+		t.Error("an ended chat left its files")
+	}
+}
+
 func TestKeptFilesGoWhenSAMSaysSo(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
 	for _, id := range []string{"OLD", "ARCHIVED", "STAYS"} {
 		r.asleep(t, id)
 	}
-	r.create(t, "RUNS")
-	r.runs(t, "RUNS")
+	for _, id := range []string{"RUNS", "ENDED"} { // SAM ended one while this machine was off
+		r.create(t, id)
+		r.runs(t, id)
+	}
 	if err := r.slots.change("OLD", func(s *Slot) { s.KeptAt = s.KeptAt.AddDate(0, 0, -8) }); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +222,7 @@ func TestKeptFilesGoWhenSAMSaysSo(t *testing.T) {
 		t.Fatal("files went without SAM's rules")
 	}
 	r.slots.diskPercent = func() (float64, error) { return 10, nil }
-	r.slots.tidy(ctx, keptRules{Forget: []string{"ARCHIVED", "RUNS"}, Days: 7, DiskPercent: 80})
+	r.slots.tidy(ctx, keptRules{Forget: []string{"ARCHIVED", "ENDED"}, Days: 7, DiskPercent: 80})
 	kept := r.slots.kept()
 	if len(kept) != 1 || kept[0].WorkspaceID != "STAYS" || kept[0].Bytes < 1 || r.has("OLD", "") || r.has("ARCHIVED", "") || !r.has("STAYS", "home/.cache/pip/wheel") {
 		t.Errorf("left: %+v", kept)
@@ -198,14 +230,20 @@ func TestKeptFilesGoWhenSAMSaysSo(t *testing.T) {
 	if !r.has("RUNS", "work") {
 		t.Error("a running workspace lost its files")
 	}
+	if address, _ := r.launcher.Address(ctx, "ENDED"); address != "" || r.has("ENDED", "") || r.slots.get("ENDED") != nil {
+		t.Error("an ended workspace is still here")
+	}
 	// The whole path: the machine reports what it keeps, and acts on the answer.
 	const token = "/api/machines/NODE1/token"
 	r.sam.answers = map[string]any{token: map[string]any{"callbackToken": "fresh", "kept": map[string]any{"forget": []string{"STAYS"}, "days": 7, "diskPercent": 80}}}
 	if err := renewAndUpdate(ctx, r.layout, r.slots.cp, r.slots); err != nil {
 		t.Fatal(err)
 	}
-	var asked struct{ Kept []keptFiles }
-	if err := json.Unmarshal([]byte(r.sam.calls(token)[0].body), &asked); err != nil || len(asked.Kept) != 1 || asked.Kept[0] != kept[0] {
+	var asked struct {
+		Kept    []keptFiles
+		Running []string
+	}
+	if err := json.Unmarshal([]byte(r.sam.calls(token)[0].body), &asked); err != nil || len(asked.Kept) != 1 || asked.Kept[0] != kept[0] || !slices.Equal(asked.Running, []string{"RUNS"}) {
 		t.Errorf("SAM heard %+v, %v", asked, err)
 	}
 	eventually(t, "the last kept files go", func() bool { return len(r.slots.kept()) == 0 && !r.has("STAYS", "") })

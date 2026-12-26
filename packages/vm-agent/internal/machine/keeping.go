@@ -28,7 +28,7 @@ type keptFiles struct {
 
 // keptRules is what SAM answers. Without an answer everything stays.
 type keptRules struct {
-	// Forget are the workspaces no chat can go on from any more.
+	// Forget are the workspaces, running or asleep, that no chat needs any more.
 	Forget []string `json:"forget"`
 	// Days is how long files are kept. Zero means that SAM said nothing.
 	Days int `json:"days"`
@@ -96,10 +96,15 @@ func (m *slotManager) keepFiles(slot *Slot) error {
 	// cut they must not be empty.
 	syscall.Sync()
 	m.setAddress(slot.WorkspaceID, "")
-	return m.change(slot.WorkspaceID, func(s *Slot) {
+	if err := m.change(slot.WorkspaceID, func(s *Slot) {
 		*s = Slot{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, Repository: s.Repository, Branch: s.Branch,
 			CreatedAt: s.CreatedAt, Generation: s.Generation, KeptAt: time.Now().UTC()}
-	})
+	}); err != nil || slot.Continues == "" {
+		return err
+	}
+	// The chat's files have their new name now. If this fails, tidy finds the record without a folder.
+	defer m.lock(slot.Continues)()
+	return m.forget(slot.Continues)
 }
 
 // stripSlot deletes what belongs to the workspace and not to the chat: its agent's databases, its
@@ -110,16 +115,18 @@ func stripSlot(dir string) error {
 }
 
 // continueFiles moves the files of the chat's last workspace into its new one, if they are here.
-// If not, the new workspace restores SAM's backup. The old record stays until the new workspace
-// works, so that a failed start can give the files back. The caller holds the new slot's lock.
-func (m *slotManager) continueFiles(slot *Slot) (*Slot, error) {
+// If not, the new workspace restores SAM's backup. The old record stays until the chat sleeps again,
+// so that the files can go back. The caller holds the new slot's lock.
+func (m *slotManager) continueFiles(ctx context.Context, slot *Slot) (*Slot, error) {
 	if slot.Continues == "" {
 		return slot, nil
 	}
+	m.takeBack(ctx, slot)
 	defer m.lock(slot.Continues)()
 	old := m.sleeping(slot.Continues)
 	if old == nil || old.ProjectID != slot.ProjectID || !exists(m.layout.SlotDir(old.WorkspaceID)) {
-		return slot, nil
+		slot.Continues = ""
+		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
 	if err := os.Rename(m.layout.SlotDir(old.WorkspaceID), m.layout.SlotDir(slot.WorkspaceID)); err != nil {
 		slog.Error("machine: kept files not usable, the backup is used", "workspaceId", slot.WorkspaceID, "error", err)
@@ -129,10 +136,33 @@ func (m *slotManager) continueFiles(slot *Slot) (*Slot, error) {
 	return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.HasFiles = true })
 }
 
-// giveBack returns the files to the sleeping chat when its new workspace never got to work. The
-// caller holds the new slot's lock.
+// takeBack removes what an earlier wake of the same chat left running. SAM starts another one only
+// after giving that up, and stopping a workspace leaves its files with it.
+func (m *slotManager) takeBack(ctx context.Context, slot *Slot) {
+	for _, earlier := range m.list() {
+		if earlier.Continues != slot.Continues || earlier.WorkspaceID == slot.WorkspaceID || earlier.ProjectID != slot.ProjectID {
+			continue
+		}
+		if err := m.release(ctx, earlier); err != nil { // the new workspace then uses the backup
+			slog.Error("machine: earlier wake not removed", "workspaceId", earlier.WorkspaceID, "error", err)
+		}
+	}
+}
+
+// release removes a workspace that SAM is done with, although its deletion never arrived here.
+func (m *slotManager) release(ctx context.Context, slot *Slot) error {
+	if err := m.markDeleting(slot.WorkspaceID, slot.Generation, false); err != nil {
+		return err
+	}
+	m.cancelStart(slot.WorkspaceID)
+	defer m.lock(slot.WorkspaceID)()
+	return m.remove(ctx, slot.WorkspaceID)
+}
+
+// giveBack returns the files to the sleeping chat. If the chat has ended, SAM says so with its next
+// answer. The caller holds the new slot's lock.
 func (m *slotManager) giveBack(slot *Slot) error {
-	if slot.Continues == "" || slot.HandedOver {
+	if slot.Continues == "" {
 		return nil
 	}
 	defer m.lock(slot.Continues)()
@@ -146,23 +176,23 @@ func (m *slotManager) giveBack(slot *Slot) error {
 	return os.Rename(from, to)
 }
 
-// handedOver records that the slot's agent has taken over, and with it the files of the chat.
-func (m *slotManager) handedOver(workspaceID string) error {
-	slot := m.get(workspaceID)
-	if err := m.change(workspaceID, func(s *Slot) { s.HandedOver, s.Continues = true, "" }); err != nil || slot == nil || !slot.HasFiles {
-		return err
-	}
-	defer m.lock(slot.Continues)()
-	return m.forget(slot.Continues)
-}
-
-// tidy deletes kept files that SAM no longer wants, that are too old, or that the disk needs. It
-// never touches a running workspace or anything the owner put on this machine.
+// tidy deletes kept files that SAM no longer wants, that are too old, or that the disk needs, and
+// workspaces SAM ended while this machine was off. It never touches a chat that is in use, or
+// anything the owner put on this machine.
 func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 	if rules.Days <= 0 || !m.tidying.TryLock() {
 		return
 	}
 	defer m.tidying.Unlock()
+	for _, slot := range m.list() {
+		if ctx.Err() != nil || slot.Deleting || !slices.Contains(rules.Forget, slot.WorkspaceID) {
+			continue
+		}
+		slog.Info("machine: SAM no longer has this workspace", "workspaceId", slot.WorkspaceID)
+		if err := m.release(ctx, slot); err != nil {
+			slog.Error("machine: ended workspace not removed", "workspaceId", slot.WorkspaceID, "error", err)
+		}
+	}
 	oldest := time.Now().AddDate(0, 0, -rules.Days)
 	for _, slot := range m.allSleeping() {
 		switch {

@@ -193,7 +193,11 @@ func pause(ctx context.Context, wait time.Duration) {
 // renewAndUpdate gets a fresh token and installs what SAM wants here. It returns errUpdated when the
 // service must start again for that, and errRemoved when the owner removed this machine.
 func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
-	want, err := cp.renew(ctx, slots.kept())
+	running := []string{}
+	for _, slot := range slots.list() {
+		running = append(running, slot.WorkspaceID)
+	}
+	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)])
 	var status *statusError
 	if errors.As(err, &status) && (status.status == http.StatusUnauthorized || status.status == http.StatusGone) {
 		return errRemoved

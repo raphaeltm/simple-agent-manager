@@ -162,7 +162,7 @@ func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header 
 	}
 	err := ctx.Err()
 	if err == nil {
-		slot, err = s.slots.continueFiles(slot)
+		slot, err = s.slots.continueFiles(ctx, slot)
 	}
 	if err == nil {
 		err = s.slots.start(ctx, slot)
@@ -172,7 +172,7 @@ func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header 
 		err = s.handOver(ctx, slot, body, header)
 	}
 	if err == nil {
-		err = s.slots.handedOver(slot.WorkspaceID)
+		err = s.slots.change(slot.WorkspaceID, func(s *Slot) { s.HandedOver = true })
 	}
 	if err == nil {
 		slog.Info("machine: workspace handed over", "workspaceId", slot.WorkspaceID, "filesKept", slot.HasFiles, "ms", time.Since(started).Milliseconds())

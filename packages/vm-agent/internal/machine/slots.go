@@ -50,7 +50,8 @@ type Slot struct {
 	KeptAt time.Time `json:"keptAt,omitzero"`
 	// KeptBytes is how much disk those take, once that was counted.
 	KeptBytes int64 `json:"keptBytes,omitempty"`
-	// Continues is the workspace whose kept files this one takes over, until it has done so.
+	// Continues is the workspace whose kept files this one took over. If SAM deletes this one, it did
+	// not become the chat's workspace, and the files go back.
 	Continues string `json:"continues,omitempty"`
 	// HasFiles is set when it did: its agent then needs no download.
 	HasFiles bool `json:"hasFiles,omitempty"`
