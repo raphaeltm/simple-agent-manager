@@ -21,8 +21,11 @@ import (
 // wake with a working host must bring it back exactly.
 func TestSaveOnPushedBranchDoesNotNeedTheGitHost(t *testing.T) {
 	for _, runtime := range []string{"standalone", "container"} {
-		for _, outage := range []string{"refuses downloads", "refuses everything", "refuses downloads after main moved"} {
+		for _, outage := range []string{"refuses downloads", "refuses everything", "never answers", "refuses downloads after main moved"} {
 			t.Run(runtime+"/"+outage, func(t *testing.T) {
+				if outage == "never answers" {
+					t.Setenv("GIT_HTTP_LOW_SPEED_TIME", "1") // instead of the agent's minute
+				}
 				seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
 				runGit(t, seed, "checkout", "-b", "sam/pushed")
 				for _, body := range []string{"first pushed version", "second pushed version", "third pushed version"} {
@@ -38,6 +41,10 @@ func TestSaveOnPushedBranchDoesNotNeedTheGitHost(t *testing.T) {
 					Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(remote), "GIT_HTTP_EXPORT_ALL=1"}}
 				host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					body, _ := io.ReadAll(r.Body)
+					if down.Load() && outage == "never answers" {
+						<-r.Context().Done()
+						return
+					}
 					if down.Load() && (outage == "refuses everything" || strings.Contains(string(body), "command=fetch")) {
 						w.WriteHeader(http.StatusTooManyRequests)
 						return
@@ -79,6 +86,38 @@ func TestSaveOnPushedBranchDoesNotNeedTheGitHost(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The commits of a pushed branch are in the save whenever their files are on disk, as they are for work
+// the agent did here. The branch can then be deleted during the sleep, even if the Git host was down
+// when the chat went to sleep.
+func TestSaveWithoutTheGitHostKeepsPushedCommitsThatAreOnDisk(t *testing.T) {
+	for _, runtime := range []string{"standalone", "container"} {
+		t.Run(runtime, func(t *testing.T) {
+			_, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
+			runGit(t, remote, "config", "uploadpack.allowFilter", "true")
+			saved := filepath.Join(t.TempDir(), "saved")
+			runGit(t, filepath.Dir(saved), "clone", "--filter="+config.DefaultStandaloneCloneFilter, "file://"+remote, saved)
+			runGit(t, saved, "config", "user.name", "Snapshot fixture")
+			runGit(t, saved, "config", "user.email", "snapshot@localhost")
+			wantHead := writeLocalTaskWork(t, saved, "sam/pushed")
+			runGit(t, saved, "push", "origin", "sam/pushed")
+			runGit(t, saved, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone.git"))
+
+			state, bundle, err := captureBasisRegressionBundle(t, runtime, saved)
+			if err != nil {
+				t.Fatalf("the work was not saved: %v", err)
+			}
+			t.Cleanup(func() { _ = os.Remove(bundle) })
+			runGit(t, remote, "update-ref", "-d", "refs/heads/sam/pushed")
+			runGit(t, remote, "gc", "--prune=now", "--quiet")
+
+			restored := filepath.Join(t.TempDir(), "restored")
+			runGit(t, filepath.Dir(restored), "clone", "file://"+remote, restored)
+			restoreBasisRegressionBundle(t, runtime, restored, bundle, state)
+			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/pushed")
+		})
 	}
 }
 

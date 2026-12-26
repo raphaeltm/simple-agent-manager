@@ -39,8 +39,8 @@ July; VM workspaces did not. The numbers are for GitHub.
     workspace had been cleared, and the next attempt accepted an empty workspace. → 9
 12. Git before 2.31 in a devcontainer (Debian 11, Ubuntu 20.04) refuses `git bundle create --stdin` with
     "Refusing to create empty bundle", so uncommitted work could not be saved there. Also on `main`. → 10
-13. Git before about 2.29 still cannot save once the remote default branch moved. Also on `main`.
-    Deferred: `tasks/backlog/2026-12-26-old-git-cannot-save-after-main-moved.md`.
+13. Git before about 2.29 could not save once the remote default branch moved, also on `main`. It now saves
+    from what is on disk (→ 11). What remains: `tasks/backlog/2026-12-26-old-git-cannot-save-after-main-moved.md`.
 14. When the agent dies during a clone, the next bootstrap accepts a checkout without files. Older than
     this change. Deferred: `tasks/backlog/2026-12-26-agent-death-during-clone-leaves-no-files.md`.
 15. When the chat's remote branch is deleted during the sleep, uncommitted work is not put back and the
@@ -48,6 +48,10 @@ July; VM workspaces did not. The numbers are for GitHub.
 16. The filter does not help on every host. On one staging VM, the same repository from Cloudflare Artifacts
     took 57-60 s with the filter and 29-50 s without; from GitHub 16 s instead of 107 s. From GitLab.com a
     large repository took 3-4 s instead of 20 s. → 12
+17. Git before 2.17 in a devcontainer cannot read a filtered clone, and only a warning is logged. Deferred:
+    `tasks/backlog/2026-12-26-git-before-2-17-cannot-read-a-filtered-clone.md`.
+18. Instant workspaces keep the filter for Artifacts, where a VM was slower with it. Not measured there.
+    Deferred: `tasks/backlog/2026-12-26-instant-clones-from-artifacts-are-filtered.md`.
 
 ## Checklist
 
@@ -67,7 +71,8 @@ July; VM workspaces did not. The numbers are for GitHub.
       `TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind`)
 - [x] 10. A save passes its revisions as arguments (`createSnapshotBundle`, `TestSnapshotBundleNeedsNoStdinForOldGit`)
 - [x] 11. A save works while the Git host refuses downloads or does not answer (`writeSnapshotBundle`,
-      `TestSaveOnPushedBranchDoesNotNeedTheGitHost`)
+      `TestSaveOnPushedBranchDoesNotNeedTheGitHost`), and keeps pushed commits whose files are on disk
+      (`TestSaveWithoutTheGitHostKeepsPushedCommitsThatAreOnDisk`)
 - [x] 12. VMs use the filter only for github.com and gitlab.com (`gitrepo.CloneFilterSpeedsUp`,
       `TestVMCloneIsFilteredOnlyWhereThatIsFaster`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
