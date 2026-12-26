@@ -158,14 +158,22 @@ func (s *Server) removeContainerSnapshotPath(target *containerSnapshotTarget, pa
 	_, _ = s.runSnapshotWorkspaceCommand(context.Background(), target, nil, "rm", "-f", "--", path)
 }
 
-func (s *Server) copyContainerSnapshotArtifact(ctx context.Context, target *containerSnapshotTarget, containerPath, localPattern string, maxBytes int64) (string, error) {
+func (s *Server) containerSnapshotArtifactSize(ctx context.Context, target *containerSnapshotTarget, containerPath string) (int64, error) {
 	statOutput, err := s.runSnapshotWorkspaceCommand(ctx, target, nil, "stat", "-c", "%s", "--", containerPath)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	size, err := strconv.ParseInt(strings.TrimSpace(string(statOutput)), 10, 64)
 	if err != nil || size < 0 {
-		return "", fmt.Errorf("invalid container snapshot artifact size")
+		return 0, fmt.Errorf("invalid container snapshot artifact size")
+	}
+	return size, nil
+}
+
+func (s *Server) copyContainerSnapshotArtifact(ctx context.Context, target *containerSnapshotTarget, containerPath, localPattern string, maxBytes int64) (string, error) {
+	size, err := s.containerSnapshotArtifactSize(ctx, target, containerPath)
+	if err != nil {
+		return "", err
 	}
 	if maxBytes > 0 && size > maxBytes {
 		return "", fmt.Errorf("snapshot artifact exceeds remaining budget: %d > %d", size, maxBytes)

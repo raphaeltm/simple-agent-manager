@@ -14,10 +14,10 @@ func createWIPBundle(ctx context.Context, workDir string, entryThreshold int64) 
 }
 
 func createWIPBundleWithGitState(ctx context.Context, workDir string, entryThreshold int64, capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
-	return (*Server)(nil).createWIPBundleWithGitState(ctx, workDir, entryThreshold, capturedState)
+	return (*Server)(nil).createWIPBundleWithGitState(ctx, workDir, entryThreshold, nil, capturedState)
 }
 
-func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string, entryThreshold int64, capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
+func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string, entryThreshold int64, fit *snapshotWIPFit, capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
 	git := s.standaloneSnapshotGit(workDir)
 	input := s.standaloneSnapshotGitWithInput(workDir)
 
@@ -74,11 +74,14 @@ func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string
 			_, _ = git(ctx, gitEnv, "reset", "--", entry.Path)
 		}
 	}
+	if err := fit.removeLeftOut(ctx, input, gitEnv); err != nil {
+		return base, "", skipped, err
+	}
 	worktreeTree, err := git(ctx, gitEnv, "write-tree")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("write snapshot tree: %w", err)
 	}
-	indexTree, indexSkipped, err := s.writeFilteredIndexTree(ctx, workDir, entryThreshold, excludedPaths)
+	indexTree, indexSkipped, err := s.writeFilteredIndexTree(ctx, workDir, entryThreshold, excludedPaths, fit)
 	skipped = append(skipped, indexSkipped...)
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("write snapshot index tree: %w", err)
@@ -123,6 +126,14 @@ func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string
 	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", bundlePath, "--stdin"); err != nil {
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, fmt.Errorf("create git bundle: %w", err)
+	}
+	info, err := os.Stat(bundlePath)
+	if err == nil {
+		err = fit.check(ctx, input, gitEnv, info.Size())
+	}
+	if err != nil {
+		_ = os.Remove(bundlePath)
+		return base, "", skipped, err
 	}
 	return base, bundlePath, skipped, nil
 }
@@ -177,12 +188,12 @@ func skipOversizedUntracked(workDir string, threshold int64, excludedPaths []str
 // staged entries are returned so the manifest records the degradation; their
 // staged-ness is lost on restore, mirroring the worktree oversized-skip.
 func writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64, excludedPaths []string) (string, []snapshotSkippedEntry, error) {
-	return (*Server)(nil).writeFilteredIndexTree(ctx, workDir, threshold, excludedPaths)
+	return (*Server)(nil).writeFilteredIndexTree(ctx, workDir, threshold, excludedPaths, nil)
 }
 
-func (s *Server) writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64, excludedPaths []string) (string, []snapshotSkippedEntry, error) {
+func (s *Server) writeFilteredIndexTree(ctx context.Context, workDir string, threshold int64, excludedPaths []string, fit *snapshotWIPFit) (string, []snapshotSkippedEntry, error) {
 	skipped := s.skipOversizedStagedIndexEntries(ctx, workDir, threshold, excludedPaths)
-	if len(skipped) == 0 && len(excludedPaths) == 0 {
+	if len(skipped) == 0 && len(excludedPaths) == 0 && (fit == nil || len(fit.leaveOut) == 0) {
 		tree, err := s.standaloneSnapshotGit(workDir)(ctx, nil, "write-tree")
 		return tree, nil, err
 	}
@@ -198,6 +209,9 @@ func (s *Server) writeFilteredIndexTree(ctx context.Context, workDir string, thr
 		}
 	}
 	if err := s.resetStandaloneSnapshotIndexPaths(ctx, workDir, env, excludedPaths); err != nil {
+		return "", skipped, err
+	}
+	if err := fit.removeLeftOut(ctx, s.standaloneSnapshotGitWithInput(workDir), env); err != nil {
 		return "", skipped, err
 	}
 	tree, err := s.standaloneSnapshotGit(workDir)(ctx, env, "write-tree")

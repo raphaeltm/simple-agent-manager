@@ -11,11 +11,12 @@ import (
 // (tasks: 2026-12-25-sleep-keeps-what-matters).
 //
 // Required: the agent's conversation and harness state. If any of it cannot be saved the
-// snapshot is degraded, exactly as before.
+// snapshot is degraded.
 //
-// Optional, in this order: ~/keep, files attached to the chat, then the rest of HOME. Optional
-// files that do not fit, or cannot be read, are left out and recorded in manifest.leftOut. They
-// never fail the save: one downloaded toolchain used to cost the user the whole session.
+// Optional, in this order: ~/keep, files attached to the chat, large harness files that are not
+// this conversation (older conversations, logs), then the rest of HOME. Optional files that do
+// not fit, or cannot be read, are left out and recorded in manifest.leftOut. They never fail the
+// save: one downloaded toolchain used to cost the user the whole session.
 
 // snapshotKeepDir is the HOME folder agents are told to use for files that must survive a sleep.
 // The text that names it is in apps/api/src/routes/mcp/sleep-instructions.ts.
@@ -88,6 +89,32 @@ type snapshotLeftOutEntry struct {
 	Reason    string `json:"reason"`
 	SizeBytes int64  `json:"sizeBytes,omitempty"`
 	Files     int    `json:"files,omitempty"`
+	// Important marks files the agent or a person put there on purpose and that did not fit:
+	// repository files, ~/keep and attached files. The control plane asks the agent about them
+	// before it stops the machine (apps/api/src/services/session-sleep-question.ts).
+	Important bool `json:"important,omitempty"`
+}
+
+// snapshotConversation names the conversation a wake resumes.
+type snapshotConversation struct {
+	agentType    string
+	acpSessionID string
+}
+
+// file reports whether a harness file is this conversation. Only harnesses that name the file
+// after the session are recognized; for the others every harness file stays required.
+func (c snapshotConversation) file(rel string) bool {
+	if c.acpSessionID == "" {
+		return false
+	}
+	name := filepath.Base(filepath.FromSlash(rel))
+	switch c.agentType {
+	case "claude-code":
+		return name == c.acpSessionID+".jsonl"
+	case "openai-codex":
+		return strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, "-"+c.acpSessionID+".jsonl")
+	}
+	return false
 }
 
 const (
@@ -99,14 +126,24 @@ const (
 	snapshotLeftOutTime       = "saving took too long"
 )
 
-// planRequiredSnapshotGroups turns harness entries into groups. Entries that cannot be saved at
-// all are returned as skipped, which degrades the snapshot.
-func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInventoryEntry, fileLimit int64) ([]*snapshotHomeGroup, []snapshotSkippedEntry) {
-	var skipped []snapshotSkippedEntry
-	var chunks, large []*snapshotHomeGroup
+// snapshotRequiredPlan sorts one root's harness entries.
+type snapshotRequiredPlan struct {
+	groups  []*snapshotHomeGroup   // must be saved
+	others  []*snapshotHomeGroup   // large files that are not the conversation; saved if they fit
+	leftOut []snapshotLeftOutEntry // the same, but over the per-file limit
+	skipped []snapshotSkippedEntry // required and cannot be saved at all: degrades the snapshot
+	tooBig  bool                   // a skipped entry is over the per-file limit
+}
+
+// planRequiredSnapshotGroups turns harness entries into groups. conversation tells large files
+// that a wake needs from ones it does not; nil means they cannot be told apart, so all are needed.
+func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInventoryEntry, fileLimit int64, conversation func(string) bool) snapshotRequiredPlan {
+	var plan snapshotRequiredPlan
+	var large []*snapshotHomeGroup
 	var current *snapshotHomeGroup
 	for _, entry := range entries {
 		display := snapshotDisplayPath(root.logicalName, entry.rel)
+		needed := conversation == nil || conversation(entry.rel)
 		switch {
 		case entry.kind == "d":
 		case entry.kind != "f":
@@ -115,23 +152,38 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 				// The link is not restored, so the harness would not find its conversations after a wake.
 				lost = snapshotSkippedEntry{Path: display, Reason: "symbolic link to the agent's state"}
 			}
-			skipped = append(skipped, lost)
+			plan.skipped = append(plan.skipped, lost)
+			continue
+		case entry.size > fileLimit && !needed && entry.size >= snapshotRequiredChunkBytes:
+			plan.leftOut = append(plan.leftOut, snapshotLeftOutEntry{Path: display, Reason: snapshotLeftOutTooBig, SizeBytes: entry.size, Files: 1})
 			continue
 		case entry.size > fileLimit:
-			skipped = append(skipped, snapshotSkippedEntry{Path: display, Reason: "entry exceeds size threshold", SizeBytes: entry.size})
+			plan.tooBig = true
+			plan.skipped = append(plan.skipped, snapshotSkippedEntry{Path: display, Reason: "entry exceeds size threshold", SizeBytes: entry.size})
 			continue
 		case entry.size >= snapshotRequiredChunkBytes:
-			large = append(large, &snapshotHomeGroup{label: display, entries: []snapshotInventoryEntry{entry}, bytes: entry.size, files: 1})
+			group := &snapshotHomeGroup{label: display, entries: []snapshotInventoryEntry{entry}, bytes: entry.size, files: 1}
+			if needed {
+				large = append(large, group)
+			} else {
+				plan.others = append(plan.others, group)
+			}
 			continue
 		}
 		if current == nil || current.bytes+entry.size > snapshotRequiredChunkBytes {
 			current = &snapshotHomeGroup{label: display}
-			chunks = append(chunks, current)
+			plan.groups = append(plan.groups, current)
 		}
 		current.add(entry)
 	}
-	sort.SliceStable(large, func(i, j int) bool { return large[i].bytes < large[j].bytes })
-	return append(chunks, large...), skipped
+	smallestFirst(large)
+	smallestFirst(plan.others)
+	plan.groups = append(plan.groups, large...)
+	return plan
+}
+
+func smallestFirst(groups []*snapshotHomeGroup) {
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].bytes < groups[j].bytes })
 }
 
 // leadsToHarnessState reports whether rel is a harness state path in HOME, or a parent of one.
@@ -184,7 +236,7 @@ func planOptionalSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 			kept = append(kept, group)
 		}
 	}
-	sort.SliceStable(kept, func(i, j int) bool { return kept[i].bytes < kept[j].bytes })
+	smallestFirst(kept)
 	return kept, omitted, leftOut
 }
 

@@ -108,10 +108,10 @@ func (s *Server) resetContainerSnapshotIndexPaths(ctx context.Context, target *c
 }
 
 func (s *Server) createContainerWIPBundle(ctx context.Context, target *containerSnapshotTarget, entryThreshold, maxBytes int64, reportProgress func(context.Context, string)) (string, string, []snapshotSkippedEntry, error) {
-	return s.createContainerWIPBundleWithGitState(ctx, target, entryThreshold, maxBytes, reportProgress, nil)
+	return s.createContainerWIPBundleWithGitState(ctx, target, entryThreshold, &snapshotWIPFit{maxBytes: maxBytes}, reportProgress, nil)
 }
 
-func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, target *containerSnapshotTarget, entryThreshold, maxBytes int64, reportProgress func(context.Context, string), capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
+func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, target *containerSnapshotTarget, entryThreshold int64, fit *snapshotWIPFit, reportProgress func(context.Context, string), capturedState *snapshotGitState) (string, string, []snapshotSkippedEntry, error) {
 	present, err := s.containerGit(ctx, target, nil, "rev-parse", "--is-inside-work-tree")
 	if err != nil || present != "true" {
 		return "", "", nil, nil
@@ -158,7 +158,11 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 	if err := s.resetContainerSnapshotIndexPaths(ctx, target, worktreeEnv, excludedPaths); err != nil {
 		return base, "", nil, fmt.Errorf("filter regenerated harness state from container snapshot worktree: %w", err)
 	}
+	input := s.containerSnapshotGitWithInput(target)
 	skipped := s.skipOversizedContainerUntracked(ctx, target, worktreeIndex, entryThreshold, excludedPaths)
+	if err := fit.removeLeftOut(ctx, input, worktreeEnv); err != nil {
+		return base, "", skipped, err
+	}
 	worktreeTree, err := s.containerGit(ctx, target, worktreeEnv, "write-tree")
 	if err != nil {
 		return base, "", skipped, fmt.Errorf("write container snapshot tree: %w", err)
@@ -167,7 +171,7 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 	indexSkipped := s.oversizedContainerIndexEntries(ctx, target, entryThreshold, excludedPaths)
 	skipped = append(skipped, indexSkipped...)
 	indexTree := ""
-	if len(indexSkipped) == 0 && len(excludedPaths) == 0 {
+	if len(indexSkipped) == 0 && len(excludedPaths) == 0 && len(fit.leaveOut) == 0 {
 		indexTree, err = s.containerGit(ctx, target, nil, "write-tree")
 	} else {
 		indexPath, resolveErr := s.containerGit(ctx, target, nil, "rev-parse", "--git-path", "index")
@@ -183,6 +187,9 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 		}
 		if resetErr := s.resetContainerSnapshotIndexPaths(ctx, target, filteredEnv, excludedPaths); resetErr != nil {
 			return base, "", skipped, resetErr
+		}
+		if removeErr := fit.removeLeftOut(ctx, input, filteredEnv); removeErr != nil {
+			return base, "", skipped, removeErr
 		}
 		indexTree, err = s.containerGit(ctx, target, filteredEnv, "write-tree")
 	}
@@ -212,20 +219,27 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 		return base, "", skipped, fmt.Errorf("create container index snapshot ref: %w", err)
 	}
 	defer func() { _, _ = s.containerGit(context.Background(), target, nil, "update-ref", "-d", indexRef) }()
-	basis, err := snapshotWIPBundleBasis(ctx, gitCommand, s.containerSnapshotGitWithInput(target), worktreeRef, func(ctx context.Context) (string, error) {
+	basis, err := snapshotWIPBundleBasis(ctx, gitCommand, input, worktreeRef, func(ctx context.Context) (string, error) {
 		return snapshotRemoteAdvertisement(ctx, target.workDir, s, target)
 	})
 	if err != nil {
 		return base, "", skipped, err
 	}
 	revisions := append([]string{worktreeRef, indexRef}, basis...)
-	if _, err := s.containerSnapshotGitWithInput(target)(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", containerBundle, "--stdin"); err != nil {
+	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", containerBundle, "--stdin"); err != nil {
 		return base, "", skipped, fmt.Errorf("create container git bundle: %w", err)
 	}
 	if reportProgress != nil {
 		reportProgress(ctx, "wip-capture")
 	}
-	localPath, err := s.copyContainerSnapshotArtifact(ctx, target, containerBundle, "sam-session-wip-*.bundle", maxBytes)
+	size, err := s.containerSnapshotArtifactSize(ctx, target, containerBundle)
+	if err == nil {
+		err = fit.check(ctx, input, worktreeEnv, size)
+	}
+	if err != nil {
+		return base, "", skipped, err
+	}
+	localPath, err := s.copyContainerSnapshotArtifact(ctx, target, containerBundle, "sam-session-wip-*.bundle", fit.maxBytes)
 	if err != nil {
 		return base, "", skipped, err
 	}

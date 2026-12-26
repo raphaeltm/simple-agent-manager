@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -15,6 +17,8 @@ type snapshotArtifactCapture struct {
 	threshold, budget int64 // budget is what is left for both artifacts
 	homeLimits        snapshotHomeLimits
 	home              *snapshotHomeArchiver
+	conversation      snapshotConversation
+	leftOut           []snapshotLeftOutEntry
 	idleTimeout       time.Duration
 	progress          *snapshotProgressReporter
 	manifest          *snapshotManifest
@@ -38,19 +42,73 @@ func (c *snapshotArtifactCapture) uploadArtifact(ctx context.Context, legacyPath
 	return c.server.uploadSessionSnapshotArtifact(ctx, legacyPath, directPath, filePath, c.token, c.idleTimeout)
 }
 
-func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
+// capture saves the conversation and the repository work, then fills what is left with optional
+// files. The conversation comes first, but if both cannot be saved the repository wins: without the
+// conversation the agent starts again from the transcript, and the work is what it cannot get back.
+func (c *snapshotArtifactCapture) capture(ctx context.Context) (homeFailed, wipFailed bool) {
+	budget, skipped := c.budget, len(c.manifest.Skipped)
+	c.captureHomeState(ctx)
+	repositoryFirst := c.home != nil && c.home.requiredTooBig
+	if !repositoryFirst {
+		var needed int64
+		wipFailed, needed = c.captureWIP(ctx)
+		repositoryFirst = c.home != nil && needed > 0 && needed <= budget
+	}
+	if repositoryFirst {
+		c.home.discard()
+		c.home, c.leftOut = nil, nil
+		c.budget, c.failedPhase = budget, ""
+		c.manifest.Skipped = c.manifest.Skipped[:skipped]
+		wipFailed, _ = c.captureWIP(ctx)
+		c.captureHomeState(ctx)
+	}
+	homeFailed = c.finishHome(ctx)
+	applySnapshotLeftOut(c.manifest, c.leftOut)
+	return homeFailed, wipFailed
+}
+
+// createWIP bundles the repository work, leaving out the biggest new files if it does not fit.
+func (c *snapshotArtifactCapture) createWIP(ctx context.Context, gitState *snapshotGitState) (baseCommit, path string, skipped []snapshotSkippedEntry, tooBig int64, err error) {
+	fit := &snapshotWIPFit{maxBytes: c.budget}
+	var dropped []snapshotNewFile
+	for attempt := 1; ; attempt++ {
+		if c.target == nil {
+			baseCommit, path, skipped, err = c.server.createWIPBundleWithGitState(ctx, c.workDir, c.threshold, fit, gitState)
+		} else {
+			baseCommit, path, skipped, err = c.server.createContainerWIPBundleWithGitState(ctx, c.target, c.threshold, fit, c.progress.Report, gitState)
+		}
+		if !errors.Is(err, errSnapshotBundleTooBig) {
+			break
+		}
+		more := fit.dropBiggest()
+		if attempt == snapshotWIPFitAttempts || len(more) == 0 {
+			return baseCommit, "", skipped, fit.smallest(), fmt.Errorf("%w: %d > %d", errSnapshotBundleTooBig, fit.bundleBytes, fit.maxBytes)
+		}
+		dropped = append(dropped, more...)
+	}
+	for _, file := range dropped {
+		c.leaveOutOfWIP(file.path, file.bytes)
+	}
+	return baseCommit, path, skipped, 0, err
+}
+
+func (c *snapshotArtifactCapture) leaveOutOfWIP(path string, size int64) {
+	path = filepath.Join(c.workDir, filepath.FromSlash(path))
+	for _, entry := range c.leftOut {
+		if entry.Path == path {
+			return
+		}
+	}
+	c.leftOut = append(c.leftOut, snapshotLeftOutEntry{Path: path, Reason: snapshotLeftOutTooBig, SizeBytes: size, Files: 1, Important: true})
+}
+
+// captureWIP saves the repository work. tooBig is the room it needs at least, if it did not fit.
+func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) (failed bool, tooBig int64) {
 	nextLifecyclePhase(ctx, "wip_capture")
 	stop := c.progress.heartbeat(ctx, "wip-capturing")
 	defer stop()
-	var err error
-	var baseCommit, wipPath string
-	var wipSkipped []snapshotSkippedEntry
 	var gitState snapshotGitState
-	if c.target == nil {
-		baseCommit, wipPath, wipSkipped, err = c.server.createWIPBundleWithGitState(ctx, c.workDir, c.threshold, &gitState)
-	} else {
-		baseCommit, wipPath, wipSkipped, err = c.server.createContainerWIPBundleWithGitState(ctx, c.target, c.threshold, c.budget, c.progress.Report, &gitState)
-	}
+	baseCommit, wipPath, wipSkipped, tooBig, err := c.createWIP(ctx, &gitState)
 	c.manifest.BaseCommit = baseCommit
 	if baseCommit != "" && err == nil {
 		if c.target == nil {
@@ -64,47 +122,40 @@ func (c *snapshotArtifactCapture) captureWIP(ctx context.Context) bool {
 			c.manifest.Git = gitState.Git
 		}
 	}
-	c.manifest.Skipped = append(c.manifest.Skipped, wipSkipped...)
-	wipCaptureFailed := err != nil
+	for _, entry := range wipSkipped {
+		if entry.SizeBytes > 0 {
+			// Over the per-file limit. The rest of the repository is complete without it.
+			c.leaveOutOfWIP(entry.Path, entry.SizeBytes)
+			continue
+		}
+		c.manifest.Skipped = append(c.manifest.Skipped, entry)
+	}
 	if err != nil {
 		c.noteFailure("wip_capture")
 		c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: err.Error()})
 		if wipPath != "" {
 			_ = os.Remove(wipPath)
-			wipPath = ""
 		}
+		return true, tooBig
 	}
-
-	if wipPath != "" {
-		info, statErr := os.Stat(wipPath)
-		if statErr != nil || info.Size() > c.budget {
-			reason := fmt.Sprintf("snapshot WIP artifact exceeds remaining budget: %d", c.budget)
-			if statErr != nil {
-				reason = statErr.Error()
-			}
-			c.noteFailure("wip_capture")
-			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: reason})
-			_ = os.Remove(wipPath)
-			return true
-		}
-		nextLifecyclePhase(ctx, "wip_upload")
-		size, sha, uploadErr := c.uploadArtifact(ctx, c.prepare.Upload.WIP, c.prepare.DirectUpload.WIP, wipPath, "wip-uploading")
-		_ = os.Remove(wipPath)
-		if uploadErr != nil {
-			wipCaptureFailed = true
-			c.noteFailure("wip_upload")
-			c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: uploadErr.Error()})
-		} else {
-			c.manifest.Artifacts["wip"] = snapshotArtifact{SizeBytes: size, SHA256: sha}
-			c.budget -= size
-		}
-		c.progress.Report(ctx, "wip-upload")
+	if wipPath == "" {
+		return false, 0
 	}
-	return wipCaptureFailed
+	nextLifecyclePhase(ctx, "wip_upload")
+	size, sha, uploadErr := c.uploadArtifact(ctx, c.prepare.Upload.WIP, c.prepare.DirectUpload.WIP, wipPath, "wip-uploading")
+	_ = os.Remove(wipPath)
+	if uploadErr != nil {
+		c.noteFailure("wip_upload")
+		c.manifest.Skipped = append(c.manifest.Skipped, snapshotSkippedEntry{Path: c.workDir, Reason: uploadErr.Error()})
+	} else {
+		c.manifest.Artifacts["wip"] = snapshotArtifact{SizeBytes: size, SHA256: sha}
+		c.budget -= size
+	}
+	c.progress.Report(ctx, "wip-upload")
+	return uploadErr != nil, 0
 }
 
-// captureHomeState saves the agent's conversation and harness state. It runs before the WIP
-// bundle, so a rejected or unexpectedly large bundle cannot take that state's room.
+// captureHomeState saves the agent's conversation and harness state.
 func (c *snapshotArtifactCapture) captureHomeState(ctx context.Context) {
 	nextLifecyclePhase(ctx, "home_capture")
 	stop := c.progress.heartbeat(ctx, "home-copy")
@@ -113,7 +164,9 @@ func (c *snapshotArtifactCapture) captureHomeState(ctx context.Context) {
 	if c.target != nil {
 		source = containerSnapshotHomeSource{server: c.server, target: c.target}
 	}
-	home, err := newSnapshotHomeArchiver(source, c.homeLimits)
+	limits := c.homeLimits
+	limits.archiveBytes = min(limits.archiveBytes, c.budget)
+	home, err := newSnapshotHomeArchiver(source, limits, c.conversation)
 	if err == nil {
 		err = home.captureRequired(ctx)
 		c.manifest.Skipped = append(c.manifest.Skipped, home.takeSkipped()...)
@@ -164,7 +217,7 @@ func (c *snapshotArtifactCapture) addOptionalHome(ctx context.Context) (path str
 		return "", 0, err
 	}
 	c.manifest.Skipped = append(c.manifest.Skipped, c.home.takeSkipped()...)
-	applySnapshotLeftOut(c.manifest, c.home.leftOut)
+	c.leftOut = append(c.leftOut, c.home.leftOut...)
 	return c.home.finish()
 }
 

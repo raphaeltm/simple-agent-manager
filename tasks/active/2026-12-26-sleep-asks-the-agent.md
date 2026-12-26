@@ -1,0 +1,85 @@
+# Sleep asks the agent what to keep when something important does not fit
+
+Idea `01MAQ134AW01VY9C4PK344Z2RD`, second part. The first part is #3283
+(`tasks/archive/2026-12-25-sleep-keeps-what-matters.md`): conversation, repository work and
+`~/keep` are saved first, everything else outside the repository is optional.
+
+## Problem
+
+After #3283 a sleep still fails, and after 3 attempts or 15 minutes falls back to transcript and
+Git, when something *important* is too big:
+
+- a big new file in the repository (a downloaded model, a data dump, a build result);
+- old conversations and logs of the harness, which counted as required state;
+- a conversation that does not fit, which also cost the repository work.
+
+`~/keep` and attached files that do not fit are left out without anyone being asked. On Instant
+the fallback drops the saved repository work completely.
+
+## Research findings
+
+1. `captureWIP` recorded a repository file over the per-file limit as `skipped`, and a bundle over
+   the budget as a failure. Both make the save incomplete. → 1, 2
+2. `planRequiredSnapshotGroups` treated every file in `~/.claude` / `~/.codex` as required. → 3
+3. The conversation is captured first; if it does not fit nothing guarantees the repository. → 4
+4. `verifyAndBeginSleepTeardown` (`session-sleep-execution.ts`) is the only place that knows the
+   finished save, holds the claim and has just confirmed that the agent is idle. → 6
+5. A queued prompt to a sleeping chat wakes it (`resolveVmPromptDeliveryTarget`, `allowWake`). A
+   question about a sleep must never do that. → 7
+6. An agent's own turn clears the sleep intent and episode
+   (`cancelScheduledSessionSleep(..., { preserveCompletedTaskIntent: true })`), so "already asked"
+   needs its own durable record. → 6
+7. `runSessionSleepFallback` records a recovery point for VM only, and the Instant wake starts
+   fresh without the repository. → 9
+
+## Design
+
+Agent (one capture mode, no protocol flag; an older agent behaves as before, an older control
+plane ignores the new field):
+
+- [x] 1. A new repository file over the per-file limit is left out and reported as
+  `manifest.leftOut` with `important: true`. The save stays complete.
+- [x] 2. A bundle over the budget leaves out the biggest files Git has never committed, at most 4
+  builds. Commits and changes to committed files are never left out.
+- [x] 3. When a harness file is named after the current session, only that conversation and small
+  harness files are required; other harness files of 8 MiB or more are optional.
+- [x] 4. If the conversation and the repository cannot both be saved, the repository is saved.
+- [x] 5. `~/keep` and attached files that did not fit are `important` and listed first.
+
+Control plane:
+
+- [ ] 6. A complete save of an unattended (`normal`) sleep that left out something important which
+  the agent was not asked about before: release the claim, record the question
+  (`session_snapshots.sleep_question_json`), queue one prompt. The next attempt sleeps whatever it
+  finds. A person's message or a finished sleep closes the question.
+- [ ] 7. Delivery source `sleep_question`, which never wakes a chat.
+- [ ] 8. Setting `sessionSnapshots.askAgentMinutes` (default 5, 0 = never ask).
+- [ ] 9. An Instant fallback keeps its recovery point, and the wake uses the restored repository.
+- [ ] 10. Docs: sleep guidance for agents, public docs, settings.
+
+Not asked: a sleep a person requested, a node past its lifetime, a provider-limit wait, a finished
+task, a preserved failed startup. Nobody waits longer in those cases.
+
+## Bounds (rule 81)
+
+- Bundle builds: at most 4 per capture. Git's own packed sizes decide what to drop, so one rebuild
+  is the normal case. Each build is bounded by the capture deadline.
+- Question: at most one per idle period, and one per file over the life of the chat's record. It
+  costs one more save (at most 256 MiB uploaded) and one agent turn. If the agent does not start
+  answering, the sleep happens at the first sweep after the limit: 5 + at most 5 minutes later. If
+  it answers, the normal idle interval (15 minutes) runs once more after its turn.
+- Prompt: at most 20 file names, each at most 200 characters.
+
+## Accepted consequences
+
+- Evictions and other automatic saves can now be complete with important files left out, without
+  asking. The woken agent is told what is missing, as for every left-out file.
+
+## Acceptance criteria
+
+- [ ] A repository with a new file that does not fit goes to sleep and wakes with everything else.
+- [ ] The agent is asked once, and what it does about it is honoured.
+- [ ] An agent that does not answer does not prevent the sleep.
+- [ ] A question never wakes a sleeping chat.
+- [ ] A conversation that is too big does not cost the repository work, on VM and on Instant.
+- [ ] Real sleeps and wakes on staging show all of the above.

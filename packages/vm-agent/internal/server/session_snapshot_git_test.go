@@ -196,7 +196,7 @@ func TestCaptureWIPUploadsAndRestoresCleanLocalOnlyCommit(t *testing.T) {
 		progress:    &snapshotProgressReporter{},
 		manifest:    manifest,
 	}
-	if failed := capture.captureWIP(context.Background()); failed {
+	if failed, _ := capture.captureWIP(context.Background()); failed {
 		t.Fatalf("captureWIP failed: skipped=%#v", manifest.Skipped)
 	}
 	if len(uploaded) == 0 {

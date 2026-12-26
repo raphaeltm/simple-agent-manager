@@ -21,7 +21,7 @@ type savedTestHome struct {
 
 // saveTestHome runs the real capture sequence of snapshotArtifactCapture without a WIP bundle.
 func saveTestHome(ctx context.Context, source snapshotHomeSource, limits snapshotHomeLimits) (savedTestHome, error) {
-	archiver, err := newSnapshotHomeArchiver(source, limits)
+	archiver, err := newSnapshotHomeArchiver(source, limits, snapshotConversation{})
 	if err != nil {
 		return savedTestHome{}, err
 	}
