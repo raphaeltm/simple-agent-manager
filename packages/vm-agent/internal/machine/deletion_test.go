@@ -79,6 +79,12 @@ func TestADelayedDeletionSparesARestartedWorkspace(t *testing.T) {
 			if slot := r.slots.get("WS1"); !there(file) || slot == nil || slot.Deleting || r.slots.address("WS1") == "" {
 				t.Fatal("a deletion meant for an earlier run took this one")
 			}
+			r.slots.mu.Lock()
+			refused := r.slots.deleted["WS1"]
+			r.slots.mu.Unlock()
+			if refused {
+				t.Fatal("a refused deletion made the workspace count as deleted")
+			}
 			if status := r.delete(t, map[string]string{"workspaceGeneration": secondRun}); status != 200 || there(file) {
 				t.Fatalf("the current run could not be deleted: %d", status)
 			}

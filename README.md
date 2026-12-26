@@ -96,12 +96,12 @@ Sessions sleep when they go idle and wake when you reply, with the conversation 
 
 ## How it works
 
-| Part              | What it does                                                      | Built on                                              |
-| ----------------- | ----------------------------------------------------------------- | ----------------------------------------------------- |
-| **Control plane** | API, auth, scheduling, chat history, agent-to-agent messaging     | Cloudflare Workers, D1, Durable Objects, KV, R2       |
-| **Nodes**         | VMs that run workspaces. Several agents can share one VM          | Your cloud account, a Go agent on each VM, Docker     |
-| **Workspaces**    | One dev container per task, with the agent, your repo, and Docker | Your repo's `.devcontainer`, or a fast prebuilt image |
-| **Instant**       | Containers for quick work when you don't need a VM                | Cloudflare Containers                                 |
+| Part              | What it does                                                      | Built on                                                                 |
+| ----------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Control plane** | API, auth, scheduling, chat history, agent-to-agent messaging     | Cloudflare Workers, D1, Durable Objects, KV, R2                          |
+| **Nodes**         | VMs that run workspaces. Several agents can share one VM          | Your cloud account or your own Linux machine, a Go agent on each, Docker |
+| **Workspaces**    | One dev container per task, with the agent, your repo, and Docker | Your repo's `.devcontainer`, or a fast prebuilt image                    |
+| **Instant**       | Containers for quick work when you don't need a VM                | Cloudflare Containers                                                    |
 
 The control plane runs on Cloudflare Workers, so there is no control-plane VM to maintain. Read the [architecture overview](https://simple-agent-manager.org/docs/architecture/overview/) for the details.
 

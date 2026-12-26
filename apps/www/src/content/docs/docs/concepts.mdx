@@ -11,7 +11,7 @@ A **workspace** is the environment an AI coding agent runs in: your repository, 
 
 Every workspace has one or more agent chat sessions and its own lifecycle: `pending` → `creating` → `running` → `sleeping` → `recovery`, plus terminal stop and delete states. Sleeping is resumable for seven days; archive is terminal.
 
-A **VM workspace** additionally gives the agent a full Linux toolchain, Docker, and your `.devcontainer`; and automatic port detection for dev servers (see below). An **Instant** workspace trades all of that for a start measured in seconds.
+A **VM workspace** additionally gives the agent a full Linux toolchain, Docker, and your `.devcontainer`; and automatic port detection for dev servers (see below). On [your own machine](/docs/guides/own-machines/) it has the toolchain and Docker only. An **Instant** workspace trades all of that for a start measured in seconds.
 
 Workspace compute is **ephemeral**. Persistent sessions keep the conversation and uncommitted repository work while sleeping, then the folder `~/keep`, attached files and the rest of the home directory as far as they fit. If snapshots keep failing, SAM releases idle compute while keeping the conversation and available backups; unpublished files and saved agent state may be lost. Either way the snapshot expires after seven days, so push anything you need to keep longer.
 
@@ -19,10 +19,10 @@ Workspace compute is **ephemeral**. Persistent sessions keep the conversation an
 
 A workspace runs in one of two places:
 
-| Runtime     | Where it runs                                                                                             | Trade-off                                                                      |
-| ----------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| **Instant** | A container on Cloudflare's network                                                                       | Starts in seconds, no cloud account needed — but no devcontainer and no Docker |
-| **VM**      | A cloud VM on your provider account, or [your own machine](/docs/guides/own-machines/) | Your full environment, at the cost of a minute or two of provisioning          |
+| Runtime     | Where it runs                                                                          | Trade-off                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Instant** | A container on Cloudflare's network                                                    | Starts in seconds, no cloud account needed — but no devcontainer and no Docker                   |
+| **VM**      | A cloud VM on your provider account, or [your own machine](/docs/guides/own-machines/) | Your full environment, at the cost of a minute or two of provisioning (none on your own machine) |
 
 Which one you get is an [agent profile](#agent-profiles) setting: a profile whose runtime is **Instant container** starts chats on Instant; everything else you start in SAM or with the CLI runs on a VM, as a **Task** or a **Chat** depending on the profile (see [Chat or Task](/docs/guides/chat-features/#chat-or-task)). Work started through the [SAM Connector](/docs/guides/sam-connector/) or the [SAM assistant](/docs/guides/sam-assistant/) with an **Auto** profile, or none, can run on Instant instead; see [Workspaces](/docs/guides/creating-workspaces/#two-kinds-of-workspace-instant-and-vm). A Task runs on its own until its agent reports the work complete (SAM tells it to push its branch first); a Chat stays open for back-and-forth. SAM itself doesn't commit, push, or open pull requests, and agents open one only when asked (see [Where the work lands](/docs/guides/idea-execution/#where-the-work-lands)). Instant needs no cloud provider credential, so it's how you work before connecting a cloud account.
 
