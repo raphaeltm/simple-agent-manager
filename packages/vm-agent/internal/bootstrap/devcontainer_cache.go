@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/cache"
@@ -18,8 +19,8 @@ func restoreDevcontainerCache(ctx context.Context, cfg *config.Config, state Pro
 	if state.DevcontainerCache == nil {
 		return nil
 	}
-	if _, err := findDevcontainerID(ctx, cfg); err == nil {
-		return nil // Already running: nothing will be built.
+	if devcontainerWasCreated(ctx, cfg) {
+		return nil // The CLI starts the existing container again, so nothing will be built or stored.
 	}
 	reporter.Log("devcontainer_cache", "started", "Looking for a stored devcontainer image")
 	build, err := state.DevcontainerCache.Restore(ctx, cache.Scope{
@@ -45,33 +46,52 @@ func restoreDevcontainerCache(ctx context.Context, cfg *config.Config, state Pro
 // runRepoDevcontainerUp runs `devcontainer up` for the repo's own config. If the build fails
 // or times out with the stored image before a container exists, it runs once more without that
 // image, so a bad image costs time and never the repo's devcontainer.
+//
+// Both builds and the caller's fallback to the default image share the provisioning deadline. The
+// first build may use a third of what is left and the second two thirds, each at most
+// DevcontainerBuildTimeout, so the fallback keeps at least two ninths. With the default 30-minute
+// deadline that is 10 minutes, 13 minutes and over 6 minutes.
 func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []string, build *cache.Build) (output []byte, timedOut bool, err error) {
-	run := func(args []string) {
-		buildCtx, cancel := devcontainerBuildContext(ctx, cfg)
+	run := func(parent context.Context, args []string) {
+		buildCtx, cancel := devcontainerBuildContext(parent, cfg)
 		defer cancel()
 		output, err = exec.CommandContext(buildCtx, "devcontainer", args...).CombinedOutput()
 		timedOut = buildCtx.Err() == context.DeadlineExceeded
 	}
 	source := build.CacheFrom()
 	if source == "" {
-		run(args)
+		run(ctx, args)
 		return output, timedOut, err
 	}
 
-	run(append(append([]string{}, args...), "--cache-from", source))
+	firstCtx, cancelFirst := withShareOfDeadline(ctx, 1.0/3)
+	defer cancelFirst()
+	run(firstCtx, append(append([]string{}, args...), "--cache-from", source))
 	build.Release()
-	if err == nil || ctx.Err() != nil || devcontainerWasCreated(ctx, cfg) {
+	if err == nil || devcontainerWasCreated(ctx, cfg) {
 		return output, timedOut, err
 	}
 	slog.Warn("Devcontainer build failed with the stored image, retrying without it",
 		"workspaceId", cfg.WorkspaceID, "error", err, "timedOut", timedOut, "output", strings.TrimSpace(string(output)))
 	build.Reject()
-	run(args)
+	retryCtx, cancelRetry := withShareOfDeadline(ctx, 2.0/3)
+	defer cancelRetry()
+	run(retryCtx, args)
 	return output, timedOut, err
+}
+
+// withShareOfDeadline limits a step to a share of the time left before the parent's deadline.
+func withShareOfDeadline(parent context.Context, share float64) (context.Context, context.CancelFunc) {
+	deadline, ok := parent.Deadline()
+	if !ok {
+		return context.WithCancel(parent)
+	}
+	return context.WithTimeout(parent, time.Duration(float64(time.Until(deadline))*share))
 }
 
 // devcontainerWasCreated reports whether the build got as far as creating a container, running
 // or not. After that point a failure comes from the repo's own setup, not from the image cache.
+// When it cannot tell, it says yes, so that nothing is built twice.
 func devcontainerWasCreated(ctx context.Context, cfg *config.Config) bool {
 	output, err := exec.CommandContext(ctx, container.DockerCLIPath(), "ps", "-aq", "--filter",
 		"label="+cfg.ContainerLabelKey+"="+cfg.ContainerLabelValue).Output()

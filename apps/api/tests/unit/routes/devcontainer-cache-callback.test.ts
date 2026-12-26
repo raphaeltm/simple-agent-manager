@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import contract from '../../../../../tests/fixtures/devcontainer-cache-contract-v1.json';
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { handleAppError } from '../../../src/middleware/app-error-handler';
@@ -244,7 +245,7 @@ describe('devcontainer cache links', () => {
     addWorkspace('ws-a', { repository: 'acme/app' });
     addWorkspace('ws-repo', { repository: 'acme/other' });
     addWorkspace('ws-config', { repository: 'acme/app', config: 'gpu' });
-    addWorkspace('ws-tricky', { repository: 'acme/app","gpu' });
+    addWorkspace('ws-tricky', { repository: 'acme/appgpu' });
 
     const keys = new Set<string>();
     for (const workspaceId of ['ws-a', 'ws-repo', 'ws-config', 'ws-tricky']) {
@@ -282,6 +283,45 @@ describe('devcontainer cache links', () => {
     for (const action of ['download-url', 'upload-url'] as const) {
       expect((await request(action, upload())).status).toBe(status);
     }
+  });
+
+  // The image is stored in the background, usually after the workspace has started.
+  it.each(['creating', 'running', 'recovery'])('serves a %s workspace', async (status) => {
+    addNode('node-1');
+    addWorkspace('ws-a', { status });
+    for (const action of ['download-url', 'upload-url'] as const) {
+      expect((await request(action, upload())).status).toBe(200);
+    }
+  });
+
+  it('answers the VM agent in the shape its tests expect (rule 23)', async () => {
+    addNode('node-1');
+    addWorkspace('ws-1');
+    const token = await signNodeCallbackToken('node-1', env(), { callbackGeneration: null });
+    const send = async (path: string, body: unknown, bindings = env()) => {
+      const response = await app().request(
+        path,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        bindings
+      );
+      // Links differ on every call, so only their place is compared.
+      return JSON.parse((await response.text()).replace(/"https:[^"]+"/g, '"<link>"'));
+    };
+    const { downloadPath, downloadRequest, uploadPath, uploadRequest } = contract;
+
+    expect(await send(downloadPath, downloadRequest)).toEqual(contract.downloadEmpty);
+    expect(await send(uploadPath, uploadRequest)).toEqual(contract.upload);
+    const key = objectKey(await uploadUrl({ workspaceId: 'ws-1' }));
+    stored.set(key, { size: 1234, httpEtag: '"etag-1"' });
+    expect(await send(downloadPath, downloadRequest)).toEqual(contract.downloadFound);
+
+    const off = env({ DEVCONTAINER_CACHE_ENABLED: 'false' });
+    expect(await send(downloadPath, downloadRequest, off)).toEqual(contract.off);
+    expect(await send(uploadPath, uploadRequest, off)).toEqual(contract.off);
   });
 
   it('stops when the workspace’s owner leaves the project or may only read it', async () => {

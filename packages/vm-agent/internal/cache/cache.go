@@ -204,24 +204,27 @@ func (b *Build) Reject() {
 }
 
 // Save stores the image of the devcontainer with the given label, unless the store already has
-// it. It is meant for a background goroutine and bounds itself with the upload timeout.
+// it. It is meant for a background goroutine: it waits for another save for at most the upload
+// timeout, and then has the same time for its own work.
 func (b *Build) Save(ctx context.Context, labelKey, labelValue string) error {
 	if b == nil {
 		return nil
 	}
 	s := b.store
+	if err := s.takeSaveSlot(ctx); err != nil {
+		return err
+	}
+	defer func() { <-s.saveSlot }()
 	ctx, cancel := context.WithTimeout(ctx, s.opts.UploadTimeout)
 	defer cancel()
-	select {
-	case s.saveSlot <- struct{}{}:
-		defer func() { <-s.saveSlot }()
-	case <-ctx.Done():
-		return fmt.Errorf("another cache save is still running: %w", ctx.Err())
-	}
 
 	image, err := builtImage(ctx, labelKey, labelValue)
 	if err != nil {
 		return err
+	}
+	if image == nil {
+		slog.Info("Devcontainer has no built image to store", "workspaceId", b.scope.WorkspaceID)
+		return nil
 	}
 	if known, ok := s.lookup(b.scope); ok && known.layers == image.layers {
 		known.imageID = image.id
@@ -236,7 +239,18 @@ func (b *Build) Save(ctx context.Context, labelKey, labelValue string) error {
 	if err := s.requireFreeSpace(image.sizeBytes, 1); err != nil {
 		return err
 	}
-	return s.saveImage(ctx, b.scope, image)
+	return s.saveImage(ctx, b.scope, *image)
+}
+
+func (s *Store) takeSaveSlot(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, s.opts.UploadTimeout)
+	defer cancel()
+	select {
+	case s.saveSlot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("another cache save is still running: %w", ctx.Err())
+	}
 }
 
 func (s *Store) saveImage(ctx context.Context, scope Scope, image localImage) error {
@@ -332,7 +346,7 @@ func (s *Store) requireFreeSpace(archiveBytes int64, factor int64) error {
 	if err := syscall.Statfs(s.opts.Dir, &stat); err != nil {
 		return fmt.Errorf("read free disk space: %w", err)
 	}
-	free := int64(stat.Bavail) * stat.Bsize
+	free := int64(stat.Bavail) * int64(stat.Bsize) // The field types differ between systems.
 	if need := archiveBytes*factor + s.opts.MinFreeBytes; free < need {
 		return fmt.Errorf("not enough disk for the devcontainer cache: %d bytes free, %d needed", free, need)
 	}

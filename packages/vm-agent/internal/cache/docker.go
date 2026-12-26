@@ -15,6 +15,10 @@ import (
 // BuildKit's cache metadata; the image it was derived from, without the suffix, still has it.
 const userImageSuffix = "-uid"
 
+// builtImagePrefix starts the name of every image the devcontainer CLI builds. Any other name is an
+// image the repository only refers to.
+const builtImagePrefix = "vsc-"
+
 type localImage struct {
 	name      string
 	id        string
@@ -22,27 +26,40 @@ type localImage struct {
 	sizeBytes int64
 }
 
-// builtImage finds the image the devcontainer CLI built for the container with this label.
-func builtImage(ctx context.Context, labelKey, labelValue string) (localImage, error) {
+// builtImage finds the image the devcontainer CLI built for the container with this label. It
+// returns nil when the CLI built none that a later build could reuse.
+func builtImage(ctx context.Context, labelKey, labelValue string) (*localImage, error) {
 	output, err := docker(ctx, "ps", "-q", "--filter", fmt.Sprintf("label=%s=%s", labelKey, labelValue))
 	if err != nil {
-		return localImage{}, fmt.Errorf("find devcontainer: %w", err)
+		return nil, fmt.Errorf("find devcontainer: %w", err)
 	}
 	containers := strings.Fields(output)
 	if len(containers) == 0 {
-		return localImage{}, errors.New("no running devcontainer to store")
+		return nil, errors.New("no running devcontainer to store")
 	}
-	output, err = docker(ctx, "inspect", "--type", "container", "--format", "{{.Config.Image}}", containers[0])
+	output, err = docker(ctx, "inspect", "--type", "container", "--format",
+		`{{index .Config.Labels "com.docker.compose.project"}}|{{.Config.Image}}`, containers[0])
 	if err != nil {
-		return localImage{}, fmt.Errorf("find devcontainer image: %w", err)
+		return nil, fmt.Errorf("find devcontainer image: %w", err)
 	}
-	name := strings.TrimSpace(output)
-	if base := strings.TrimSuffix(name, userImageSuffix); base != name {
-		if image, err := inspectImage(ctx, base); err == nil {
-			return image, nil
+	composeProject, name, _ := strings.Cut(strings.TrimSpace(output), "|")
+	// Docker Compose does not accept the cache source a restore passes to the build, so a stored
+	// image would only make every later build fail once.
+	if composeProject != "" || !strings.HasPrefix(name, builtImagePrefix) {
+		return nil, nil
+	}
+	base := strings.TrimSuffix(name, userImageSuffix)
+	image, err := inspectImage(ctx, base)
+	if err != nil && base != name {
+		// Only the derived image exists: the CLI built nothing else.
+		if _, derivedErr := inspectImage(ctx, name); derivedErr == nil {
+			return nil, nil
 		}
 	}
-	return inspectImage(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return &image, nil
 }
 
 func inspectImage(ctx context.Context, name string) (localImage, error) {

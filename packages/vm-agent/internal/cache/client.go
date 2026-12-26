@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
@@ -156,6 +158,14 @@ func transferError(ctx context.Context, operation string, err error) error {
 	for errors.As(err, &urlErr) {
 		err = urlErr.Err
 		urlErr = nil
+	}
+	var dnsErr *net.DNSError
+	var errno syscall.Errno
+	switch {
+	case errors.As(err, &dnsErr):
+		return fmt.Errorf("cache %s failed: the object store's name was not found", operation)
+	case errors.As(err, &errno):
+		return fmt.Errorf("cache %s failed: %s", operation, errno.Error())
 	}
 	return fmt.Errorf("cache %s failed (%T)", operation, err)
 }

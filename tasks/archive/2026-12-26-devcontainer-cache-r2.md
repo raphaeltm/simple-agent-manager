@@ -44,14 +44,17 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 - `POST /api/nodes/:id/workspaces/:workspaceId/devcontainer-cache/{download-url,upload-url}`
   (`apps/api/src/routes/devcontainer-cache-callback.ts`), authenticated with the node's callback
   token. The workspace's own token is not accepted: processes inside the devcontainer can read it.
-  A person's own machine is not served. The object key comes from the workspace row (project,
-  repository, config name) plus the CPU architecture. The request can never name a key. The upload
-  URL is signed for one exact size.
+  A person's own machine and an Instant container are not served. The object key comes from the
+  workspace row (project, owner, repository, config name) plus the CPU architecture. The request can
+  never name a key. The upload URL is signed for one exact size.
 - The VM agent streams the archive from R2 into a temporary directory, passes it to `devcontainer up`
   as `--cache-from type=local,...`, and removes it after the build. If the build fails with the cache,
-  it retries once without it.
+  it retries once without it. A build with the stored image may use a third of the provisioning time
+  that is left and the retry two thirds, so the default image keeps at least two ninths. With the
+  30-minute default that is 10, 13 and over 6 minutes.
 - After a build that changed the image, the agent saves and uploads in the background.
-- One object per key, overwritten in place. An R2 lifecycle rule expires objects 30 days after upload.
+- Docker Compose devcontainers are not stored: Compose does not accept this cache source.
+- One object per key, overwritten in place, deleted with the project. An R2 lifecycle rule expires objects 30 days after upload.
 
 ### Work bounds (rule 81)
 
@@ -59,7 +62,7 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 - At 50 MB/s a 4 GiB transfer takes about 86 s; the download deadline is 3 minutes, after which the
   workspace builds without a cache. Upload runs in the background with a 10 minute deadline.
 - Temporary disk: one unpacked archive while building, one archive while uploading; both check free space.
-- R2 growth: at most one object of up to 4 GiB per project, repository, config and architecture, for 30 days.
+- R2 growth: at most one object of up to 4 GiB per project, owner, repository, config and architecture, for 30 days.
 
 ### Rollout
 
@@ -85,15 +88,17 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 
 ## Acceptance criteria
 
-- [ ] No API response or VM payload carries a registry credential, tested at the real dispatch and deploy
+- [x] No API response or VM payload carries a registry credential, tested at the real dispatch and deploy
       callback boundaries with tests that fail on the old code
-- [ ] A URL issued for one project cannot reach another project's cache object (with an owner control)
-- [ ] Public images still deploy; release tag resolution still works for public registries
-- [ ] Cache failure (missing, slow, corrupt, too large, disk full, disabled) never blocks a workspace
-- [ ] An unchanged image is not uploaded again
+- [x] A URL issued for one project cannot reach another project's cache object (with an owner control)
+- [x] Public images still deploy; release tag resolution still works for public registries
+- [x] Cache failure (missing, slow, corrupt, too large, disk full, disabled) never blocks a workspace
+- [x] An unchanged image is not uploaded again
 - [ ] Staging, real VM: the first full workspace fills the cache, a second on a fresh node uses it, and an
       app publish and deploy still works
 - [ ] Before/after timings recorded in the PR
+
+The two open criteria need the staging run. PR #3292 records their result and does not merge without it.
 
 ## References
 

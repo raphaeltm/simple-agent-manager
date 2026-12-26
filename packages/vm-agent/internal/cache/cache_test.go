@@ -15,8 +15,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -137,6 +140,23 @@ func sparseEntry(name string, size int64) []byte {
 		return append(out, make([]byte, (512-len(body)%512)%512)...)
 	}
 	return append(block("PaxHeaders.0/x", tar.TypeXHeader, records), block("GNUSparseFile.0/x", tar.TypeReg, "")...)
+}
+
+// sparsePair adds two sparse files that each claim less than the archive's size, but more together.
+func sparsePair(archive []byte) []byte {
+	size := int64(len(archive))
+	zeros := sha256.Sum256(make([]byte, size))
+	pair := append(sparseEntry("repositories", size), sparseEntry("blobs/sha256/"+hex.EncodeToString(zeros[:]), size)...)
+	return append(pair, archive...)
+}
+
+func freeDisk(t *testing.T) int64 {
+	t.Helper()
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(t.TempDir(), &stat); err != nil {
+		t.Fatal(err)
+	}
+	return int64(stat.Bavail) * int64(stat.Bsize)
 }
 
 func mustJSON(value any) []byte {
@@ -291,7 +311,7 @@ esac
 // build cache, as on a real node.
 func (d fakeDocker) run(name, id string, image testImage) {
 	d.t.Helper()
-	d.write("container-image", []byte(name+"-uid\n"))
+	d.write("container-image", []byte("|"+name+"-uid\n"))
 	d.write("archive.tar", image.archive())
 	inspect := func(id string, layers []string) []byte {
 		return mustJSON(map[string]any{"id": id, "size": 100, "layers": layers})
@@ -458,6 +478,93 @@ func TestRejectMakesTheNextSaveReplaceTheImage(t *testing.T) {
 	}
 }
 
+// What the node remembers is only good while the store still has that same image.
+func TestTheStoreChangedSinceTheNodeLastLooked(t *testing.T) {
+	built := newTestImage(true, "layer")
+	newer := newTestImage(true, "newer layer")
+	tests := []struct {
+		name         string
+		object       []byte
+		wantErr      bool
+		wantDownload bool
+	}{
+		{name: "expired", object: nil},
+		{name: "damaged", object: newTestImage(false, "layer").archive(), wantErr: true},
+		{name: "replaced by another node", object: newer.archive(), wantDownload: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := newFakeBackend(t)
+			newFakeDocker(t).run("vsc-repo-features", "sha256:built", built)
+			store := newTestStore(t, backend, nil)
+			if err := (&Build{store: store, scope: testScope}).Save(context.Background(), labelKey, labelValue); err != nil {
+				t.Fatal(err)
+			}
+			backend.object = tt.object
+			build, err := store.Restore(context.Background(), testScope)
+			if (err != nil) != tt.wantErr || build == nil || (build.CacheFrom() != "") != tt.wantDownload {
+				t.Fatalf("Restore: build=%+v err=%v", build, err)
+			}
+			if err := build.Save(context.Background(), labelKey, labelValue); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(backend.object, built.archive()) {
+				t.Fatal("the image this node built was not stored again")
+			}
+		})
+	}
+}
+
+// The control plane's tests send and expect the same documents (rule 23).
+func TestLinkRequestsMatchTheControlPlaneContract(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "devcontainer-cache-contract-v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract struct {
+		DownloadPath, UploadPath                  string
+		DownloadRequest, UploadRequest            map[string]any
+		DownloadFound, DownloadEmpty, Upload, Off json.RawMessage
+	}
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatal(err)
+	}
+	contract.DownloadRequest["architecture"], contract.UploadRequest["architecture"] = runtime.GOARCH, runtime.GOARCH
+
+	var answer json.RawMessage
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := map[string]map[string]any{contract.DownloadPath: contract.DownloadRequest, contract.UploadPath: contract.UploadRequest}[r.URL.Path]
+		var got map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || r.Method != http.MethodPost || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s %s sent %v, want %v", r.Method, r.URL.Path, got, want)
+		}
+		_, _ = w.Write(answer)
+	}))
+	t.Cleanup(server.Close)
+	store := NewStore(Options{ControlPlaneURL: server.URL, NodeID: "node-1", NodeToken: func() string { return nodeToken }, Dir: t.TempDir()})
+
+	ctx := context.Background()
+	answer = contract.DownloadFound
+	if enabled, object, err := store.downloadLink(ctx, testScope); err != nil || !enabled || object == nil || *object != (remoteObject{URL: "<link>", ETag: `"etag-1"`, SizeBytes: 1234}) {
+		t.Fatalf("found: %v %+v %v", enabled, object, err)
+	}
+	answer = contract.DownloadEmpty
+	if enabled, object, err := store.downloadLink(ctx, testScope); err != nil || !enabled || object != nil {
+		t.Fatalf("empty: %v %+v %v", enabled, object, err)
+	}
+	answer = contract.Upload
+	if enabled, link, err := store.uploadLink(ctx, testScope, 1234); err != nil || !enabled || link != "<link>" {
+		t.Fatalf("upload: %v %q %v", enabled, link, err)
+	}
+	answer = contract.Off
+	if enabled, _, err := store.downloadLink(ctx, testScope); err != nil || enabled {
+		t.Fatalf("off: %v %v", enabled, err)
+	}
+	if enabled, _, err := store.uploadLink(ctx, testScope, 1234); err != nil || enabled {
+		t.Fatalf("off: %v %v", enabled, err)
+	}
+}
+
 func TestScopesDoNotShareWhatTheNodeKnows(t *testing.T) {
 	backend := newFakeBackend(t)
 	docker := newFakeDocker(t)
@@ -499,7 +606,15 @@ func TestRestoreWithoutACache(t *testing.T) {
 		{name: "object replaced after the link", backend: func(b *fakeBackend) {
 			b.transfer = func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("ETag", `"other"`)
+				w.Header().Set("Content-Length", fmt.Sprint(len(stored)))
 				_, _ = w.Write(stored)
+			}
+		}, wantErr: "changed during the download"},
+		{name: "object of another size", backend: func(b *fakeBackend) {
+			b.transfer = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("ETag", etagOf(stored))
+				w.Header().Set("Content-Length", fmt.Sprint(len(stored)+512))
+				_, _ = w.Write(append(append([]byte{}, stored...), make([]byte, 512)...))
 			}
 		}, wantErr: "changed during the download"},
 		{name: "connection lost", backend: func(b *fakeBackend) {
@@ -514,7 +629,10 @@ func TestRestoreWithoutACache(t *testing.T) {
 		}, options: func(o *Options) { o.DownloadTimeout = 200 * time.Millisecond }, wantErr: "timed out"},
 		{name: "store unreachable", backend: func(b *fakeBackend) {
 			b.answer = `{"enabled":true,"download":{"url":"http://127.0.0.1:1/object?` + linkSecret + `","etag":"e","sizeBytes":5}}`
-		}, wantErr: "cache download failed"},
+		}, wantErr: "cache download failed: connection refused"},
+		{name: "room for the archive but not for Docker's copy", backend: func(b *fakeBackend) {
+			b.answer = fmt.Sprintf(`{"enabled":true,"download":{"url":"http://127.0.0.1:1/object","etag":"e","sizeBytes":%d}}`, freeDisk(t)/2)
+		}, wantErr: "not enough disk"},
 		{name: "disk nearly full", options: func(o *Options) { o.MinFreeBytes = 1 << 60 }, wantErr: "not enough disk"},
 		{name: "no node token", options: func(o *Options) { o.NodeToken = func() string { return "" } }, wantErr: "no node callback token"},
 	}
@@ -563,8 +681,8 @@ func TestRestoreRefusesAnUnusableArchive(t *testing.T) {
 	with := func(change func([]tarEntry) []tarEntry) []byte {
 		return tarOf(change(append([]tarEntry{}, good.entries...)))
 	}
-	tooMany := make([]tarEntry, 0, maxArchiveEntries+1)
-	for i := 0; i <= maxArchiveEntries; i++ {
+	tooMany := append(make([]tarEntry, 0, maxArchiveEntries+len(good.entries)), good.entries...)
+	for i := len(tooMany); i <= maxArchiveEntries; i++ {
 		data := []byte(fmt.Sprint(i))
 		sum := sha256.Sum256(data)
 		tooMany = append(tooMany, tarEntry{name: "blobs/sha256/" + hex.EncodeToString(sum[:]), data: data})
@@ -586,6 +704,12 @@ func TestRestoreRefusesAnUnusableArchive(t *testing.T) {
 			e[4].data = mustJSON([]any{map[string]any{"Config": e[1].name}})
 			return e
 		}),
+		"two images": with(func(e []tarEntry) []tarEntry {
+			image := map[string]any{"Config": e[1].name, "Layers": good.files}
+			e[4].data = mustJSON([]any{image, image})
+			return e
+		}),
+		"sparse files":   sparsePair(good.archive()),
 		"sparse file":    append(sparseEntry("repositories", sparseSize), good.archive()...),
 		"no index":       with(func(e []tarEntry) []tarEntry { return append(e[:3:3], e[4:]...) }),
 		"no build cache": newTestImage(false, "layer").archive(),
@@ -666,18 +790,40 @@ func TestSaveGivesUpQuietly(t *testing.T) {
 	}
 }
 
-func TestSaveWithoutADerivedUserImage(t *testing.T) {
-	backend := newFakeBackend(t)
-	docker := newFakeDocker(t)
+func TestSaveStoresOnlyAnImageTheCLIBuilt(t *testing.T) {
 	image := newTestImage(true, "layer")
-	docker.run("vsc-repo", "sha256:built", image)
-	docker.write("container-image", []byte("vsc-repo\n"))
-	build := &Build{store: newTestStore(t, backend, nil), scope: testScope}
-	if err := build.Save(context.Background(), labelKey, labelValue); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name      string
+		container string // the image the container runs
+		missing   string // an image Docker does not have
+		compose   string // the container's Docker Compose project
+		want      bool
+	}{
+		{name: "built image", container: "vsc-repo", want: true},
+		{name: "image derived for the user", container: "vsc-repo-uid", want: true},
+		{name: "derived from an image the CLI did not build", container: "vsc-repo-uid", missing: "vsc-repo"},
+		{name: "Docker Compose devcontainer", container: "vsc-repo-uid", compose: "repo_devcontainer"},
+		{name: "public image used as it is", container: "example.com/public:1"},
 	}
-	if !bytes.Equal(backend.object, image.archive()) {
-		t.Fatal("the image was not stored")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := newFakeBackend(t)
+			docker := newFakeDocker(t)
+			docker.run("vsc-repo", "sha256:built", image)
+			docker.write("container-image", []byte(tt.compose+"|"+tt.container+"\n"))
+			if tt.missing != "" {
+				if err := os.Remove(filepath.Join(docker.dir, "image-"+tt.missing+".json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			build := &Build{store: newTestStore(t, backend, nil), scope: testScope}
+			if err := build.Save(context.Background(), labelKey, labelValue); err != nil {
+				t.Fatal(err)
+			}
+			if stored := bytes.Equal(backend.object, image.archive()); stored != tt.want || (docker.exports() == 1) != tt.want {
+				t.Fatalf("stored=%v exports=%d, want stored=%v", stored, docker.exports(), tt.want)
+			}
+		})
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
+	"github.com/workspace/vm-agent/internal/cache"
 	"github.com/workspace/vm-agent/internal/config"
 )
 
@@ -162,6 +163,31 @@ func TestNewServerUsesTheDevcontainerCacheOnlyWhenEnabled(t *testing.T) {
 	})
 	if srv.devcontainerCache == nil {
 		t.Fatal("a node with the cache on has no cache store")
+	}
+}
+
+// The workspace's token must not be used: processes inside the devcontainer can read it.
+func TestDevcontainerCacheAsksWithTheNodeToken(t *testing.T) {
+	var asked string
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/devcontainer-cache/") {
+			asked = r.Header.Get("Authorization") + " " + r.URL.Path
+			_, _ = w.Write([]byte(`{"enabled":true,"download":null}`))
+		}
+	}))
+	t.Cleanup(controlPlane.Close)
+	srv := newWorkspaceBuildQueueDepthTestServer(t, "node-cache", 1, func(cfg *config.Config) {
+		cfg.DevcontainerCacheEnabled = true
+		cfg.DevcontainerCacheDir = t.TempDir()
+		cfg.CallbackToken = "node-token"
+		cfg.NodeControlPlaneURL = controlPlane.URL // Where the node's own token goes.
+	})
+	build, err := srv.devcontainerCache.Restore(context.Background(), cache.Scope{WorkspaceID: "ws-1"})
+	if err != nil || build == nil {
+		t.Fatalf("Restore: build=%v err=%v", build, err)
+	}
+	if want := "Bearer node-token /api/nodes/node-cache/workspaces/ws-1/devcontainer-cache/download-url"; asked != want {
+		t.Fatalf("asked %q, want %q", asked, want)
 	}
 }
 

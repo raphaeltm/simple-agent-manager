@@ -33,13 +33,14 @@ type cacheNode struct {
 	uploads  chan []byte
 	links    atomic.Int32
 	off      bool // the control plane says the cache is turned off
+	deadline time.Duration
 }
 
 // newCacheNode installs a fake devcontainer CLI running upScript for `devcontainer up`. It sees
 // $STATE, and $CACHED is set when the build got a stored image.
 func newCacheNode(t *testing.T, upScript string) *cacheNode {
 	t.Helper()
-	n := &cacheNode{state: t.TempDir(), cacheDir: filepath.Join(t.TempDir(), "cache"), uploads: make(chan []byte, 4)}
+	n := &cacheNode{state: t.TempDir(), cacheDir: filepath.Join(t.TempDir(), "cache"), uploads: make(chan []byte, 4), deadline: 20 * time.Second}
 	stored := savedImage("stored layer")
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,15 +85,16 @@ if [ -n "$CACHED" ] && [ ! -f "$source/index.json" ]; then echo "the stored imag
 	write(filepath.Join(bin, "docker"), `#!/bin/sh
 STATE='`+n.state+`'
 case "$1" in
-  ps) case "$*" in *-aq*) cat "$STATE/created" 2>/dev/null ;; *) cat "$STATE/running" 2>/dev/null ;; esac ;;
-  inspect) echo repo-image ;;
-  image) printf '{"id":"sha256:built","size":10,"layers":["sha256:other"]}' ;;
+  ps) [ -f "$STATE/docker-down" ] && exit 1
+    case "$*" in *-aq*) cat "$STATE/created" 2>/dev/null ;; *) cat "$STATE/running" 2>/dev/null ;; esac ;;
+  inspect) echo '|vsc-repo-features-uid' ;;
+  image) cat "$STATE/image.json" ;;
   save) cp "$STATE/built.tar" "$3" ;;
 esac
 exit 0
 `, 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	write(filepath.Join(n.state, "built.tar"), string(savedImage("built layer")), 0o600)
+	n.setBuiltImage(t, "built layer")
 
 	workspace := t.TempDir()
 	write(filepath.Join(workspace, ".devcontainer.json"), `{"image":"test-image"}`, 0o600)
@@ -105,6 +107,17 @@ exit 0
 		ControlPlaneURL: server.URL, NodeID: "node-1", NodeToken: func() string { return "node-token" }, Dir: n.cacheDir,
 	})
 	return n
+}
+
+// setBuiltImage chooses the image that the fake devcontainer CLI builds.
+func (n *cacheNode) setBuiltImage(t *testing.T, layer string) {
+	t.Helper()
+	inspect := fmt.Sprintf(`{"id":"sha256:built","size":10,"layers":["sha256:%x"]}`, sha256.Sum256([]byte(layer)))
+	for name, data := range map[string][]byte{"built.tar": savedImage(layer), "image.json": []byte(inspect)} {
+		if err := os.WriteFile(filepath.Join(n.state, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // savedImage is a minimal `docker save` archive with BuildKit's inline cache.
@@ -132,7 +145,7 @@ func savedImage(layer string) []byte {
 
 func (n *cacheNode) prepare(t *testing.T, change func(*ProvisionState)) (recovery bool, phases string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), n.deadline)
 	defer cancel()
 	state := ProvisionState{DevcontainerCache: n.store}
 	if change != nil {
@@ -212,6 +225,8 @@ func TestWorkspaceBuildsFromTheStoredImageAndStoresTheResult(t *testing.T) {
 func TestFailedBuildIsRetriedOnceWithoutTheStoredImage(t *testing.T) {
 	n := newCacheNode(t, `[ -n "$CACHED" ] && { echo "cache import failed" >&2; exit 1; }
 echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
+	// The retry builds the same layers, and the rejected object must still be replaced.
+	n.setBuiltImage(t, "stored layer")
 	if recovery, _ := n.prepare(t, nil); recovery {
 		t.Fatal("a bad stored image cost the workspace its own devcontainer")
 	}
@@ -223,17 +238,36 @@ echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
 }
 
 // An image that stalls the build would otherwise keep every later workspace on the default image.
-func TestStalledBuildIsRetriedWithoutTheStoredImage(t *testing.T) {
-	n := newCacheNode(t, `[ -n "$CACHED" ] && exec sleep 5
-echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
-	n.cfg.DevcontainerBuildTimeout = time.Second
-	if recovery, _ := n.prepare(t, nil); recovery {
-		t.Fatal("a stalling stored image cost the workspace its own devcontainer")
+// All builds share the provisioning deadline, so a stalled one must leave time for the next.
+func TestStalledBuildsLeaveTimeForTheNextStep(t *testing.T) {
+	created := `echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`
+	tests := []struct {
+		name         string
+		script       string
+		buildTimeout time.Duration
+		wantRecovery bool
+		wantBuilds   string
+	}{
+		{"stored image stalls", `[ -n "$CACHED" ] && exec sleep 60`, 0, false, "[true false]"},
+		{"stored image stalls, short build timeout", `[ -n "$CACHED" ] && exec sleep 60`, time.Second, false, "[true false]"},
+		{"every build of the repo stalls", `case "$*" in *default.json*) ;; *) exec sleep 60 ;; esac`, time.Hour, true, "[true false false]"},
 	}
-	if got := fmt.Sprint(n.builds(t)); got != "[true false]" {
-		t.Fatalf("builds with the stored image = %s, want [true false]", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n := newCacheNode(t, tt.script+"\n"+created)
+			n.cfg.DevcontainerBuildTimeout = tt.buildTimeout
+			n.deadline = 9 * time.Second
+			if recovery, _ := n.prepare(t, nil); recovery != tt.wantRecovery {
+				t.Fatalf("default image used = %v, want %v", recovery, tt.wantRecovery)
+			}
+			if got := fmt.Sprint(n.builds(t)); got != tt.wantBuilds {
+				t.Fatalf("builds with the stored image = %s, want %s", got, tt.wantBuilds)
+			}
+			if !tt.wantRecovery {
+				n.waitForUpload(t)
+			}
+		})
 	}
-	n.waitForUpload(t)
 }
 
 func TestNoRetryWhenTheStoredImageIsNotTheCause(t *testing.T) {
@@ -241,6 +275,7 @@ func TestNoRetryWhenTheStoredImageIsNotTheCause(t *testing.T) {
 	tests := []struct{ name, script string }{
 		{"repo setup failed", `[ -n "$CACHED" ] && { echo c1 > "$STATE/created"; exit 1; }`},
 		{"repo setup timed out", `[ -n "$CACHED" ] && { echo c1 > "$STATE/created"; exec sleep 5; }`},
+		{"docker cannot tell", `rm -f "$STATE/docker-down"; [ -n "$CACHED" ] && { touch "$STATE/docker-down"; exit 1; }`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -270,14 +305,25 @@ func TestCacheIsSkippedWhenNothingWillBeBuilt(t *testing.T) {
 			t.Fatalf("phases=%q link requests=%d, want none", phases, n.links.Load())
 		}
 	})
-	t.Run("container already running", func(t *testing.T) {
+	t.Run("repository without a devcontainer", func(t *testing.T) {
 		n := newCacheNode(t, run)
-		if err := os.WriteFile(filepath.Join(n.state, "running"), []byte("c1\n"), 0o600); err != nil {
+		if err := os.Remove(filepath.Join(n.cfg.WorkspaceDir, ".devcontainer.json")); err != nil {
 			t.Fatal(err)
 		}
 		if _, phases := n.prepare(t, nil); phases != "" || n.links.Load() != 0 {
 			t.Fatalf("phases=%q link requests=%d, want none", phases, n.links.Load())
 		}
+	})
+	// The CLI starts an existing container again, running or not, instead of building an image.
+	t.Run("container already exists", func(t *testing.T) {
+		n := newCacheNode(t, run)
+		if err := os.WriteFile(filepath.Join(n.state, "created"), []byte("c1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, phases := n.prepare(t, nil); phases != "" || n.links.Load() != 0 {
+			t.Fatalf("phases=%q link requests=%d, want none", phases, n.links.Load())
+		}
+		n.assertNoUpload(t)
 	})
 	t.Run("cache turned off in the control plane", func(t *testing.T) {
 		n := newCacheNode(t, run)

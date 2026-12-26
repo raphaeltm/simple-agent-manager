@@ -97,9 +97,9 @@ Each machine fetches and stores the image directly with a short-lived link
   starts from an image someone else's workspace stored. It is replaced when the build changes. It is
   removed 30 days after it was last stored, or when the project is deleted.
 - A configuration that only names a ready-made `image`, with no Dockerfile or features, has nothing to
-  store.
+  store. Docker Compose configurations are not stored either.
 - The stored image is never required. If it is missing, damaged, too large or slow to arrive, the
-  devcontainer is built from scratch.
+  devcontainer is built from scratch. A build that fails or stalls with it runs once more without it.
 - [Machines people added themselves](/docs/architecture/security/#machines-people-add-themselves) and
   Instant workspaces do not build repository devcontainers, so they do not use it.
 - Superadmins can turn this off (`devcontainerCache.enabled`) or change the size limit in

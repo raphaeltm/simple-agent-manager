@@ -302,7 +302,7 @@ func New(cfg *config.Config) (*Server, error) {
 	}
 	if cfg.DevcontainerCacheEnabled {
 		s.devcontainerCache = cache.NewStore(cache.Options{
-			ControlPlaneURL:       cfg.ControlPlaneURL,
+			ControlPlaneURL:       firstNonEmpty(cfg.NodeControlPlaneURL, cfg.ControlPlaneURL),
 			NodeID:                cfg.NodeID,
 			NodeToken:             s.getCallbackToken,
 			Dir:                   cfg.DevcontainerCacheDir,
