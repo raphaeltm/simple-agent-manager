@@ -119,6 +119,27 @@ function ageText(ms: number): string {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/**
+ * Staging mode's match, tried after the full key missed (`tag` is that key's): the recorded build
+ * of the same own inputs, if it is young enough and the registry still serves exactly its digest.
+ */
+async function recentBuild(
+  deps: ResolveDeps,
+  repository: string,
+  tag: string,
+  ownKey: string
+): Promise<{ digest: string; age: number } | null> {
+  const maxAgeMs = deps.recentBuilds?.stagingMaxAgeMs;
+  if (!deps.recentBuilds || !maxAgeMs) return null;
+  const recent = await deps.recentBuilds.read(repository, ownKey);
+  if (!recent || recent.tag === tag) return null;
+  const age = deps.now() - recent.builtAt;
+  // A build time in the future is as untrustworthy as a missing one.
+  if (age < 0 || age >= maxAgeMs) return null;
+  const served = await deps.registry.lookup(repository, recent.tag);
+  return served === recent.digest ? { digest: served, age } : null;
+}
+
 /** Decide one image. Only a failed build throws; every other doubt rebuilds via Wrangler. */
 export async function resolveContainerImage(
   target: ContainerTarget,
@@ -181,20 +202,14 @@ export async function resolveContainerImage(
     try {
       const existing = await deps.registry.lookup(repository, tag);
       if (existing) return decide('reused', 'inputs unchanged', key, reference(existing));
-      const maxAgeMs = deps.recentBuilds?.stagingMaxAgeMs;
-      const recent = maxAgeMs ? await deps.recentBuilds?.read(repository, ownKey) : null;
-      const age = recent ? deps.now() - recent.builtAt : NaN;
-      // An unknown (NaN) or future build time fails this test, so the image is built.
-      if (maxAgeMs && recent && recent.tag !== tag && age >= 0 && age < maxAgeMs) {
-        const served = await deps.registry.lookup(repository, recent.tag);
-        if (served === recent.digest)
-          return decide(
-            'reused',
-            `staging mode: only outside packages changed, image built ${ageText(age)} ago`,
-            key,
-            reference(served)
-          );
-      }
+      const recent = await recentBuild(deps, repository, tag, ownKey);
+      if (recent)
+        return decide(
+          'reused',
+          `staging mode: only outside packages changed, image built ${ageText(recent.age)} ago`,
+          key,
+          reference(recent.digest)
+        );
     } catch (error) {
       await deps.recentBuilds?.write(repository, ownKey, null); // Wrangler builds a newer image.
       return rebuild(`registry lookup failed: ${message(error)}`, key);

@@ -148,7 +148,9 @@ export async function reuseContainerImages(input: {
       hostNetwork: !!env.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST,
       run,
     });
-    const note = (line: string) => void lines.push(line);
+    const note = (line: string) => {
+      lines.push(line);
+    };
     const deps = resolveDeps({
       accountId: c.accountId,
       contextDir,
