@@ -834,7 +834,7 @@ a node or schedule provisioning (`apps/api/src/services/nodes.ts:createNodeRecor
 
 ### Machines you add yourself
 
-A Linux machine you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`). The app does the same under **Nodes**: see [Your Own Machines](/docs/guides/own-machines/).
+A Linux machine you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`). The app does the same under **Infrastructure**: see [Your Own Machines](/docs/guides/own-machines/).
 
 - `POST /api/machines` with `{ "name": "...", "pool": { "scope": "user" } }`, or `{ "scope": "project", "projectId": "..." }` as a project owner or admin, returns `201` with a one-time `code`, its `expiresAt`, and the `command` to run on the machine. If the pool does not exist yet, it is created when the machine joins. Returns `403` when an administrator turned machines off, `409` at the machine limit, and `429` when one person asks for codes too fast.
 - `GET /api/machines` returns `{ machines, poolProjects, registrationEnabled, maxMachines }`: your machines and your unused codes, the projects whose pool you may add to, and what the administrator allows. An entry's `nodeId` is the machine, and `null` until the code is used.

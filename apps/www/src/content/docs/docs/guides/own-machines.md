@@ -24,7 +24,7 @@ before you add one that holds something private.
 
 ## Add a machine
 
-1. Open **Nodes** and choose **Add a machine**.
+1. Open **Infrastructure** in the main menu and choose **Add a machine**.
 2. Give it a name, and choose which chats may use it: all your chats, or only your chats in one
    project. You can choose a project when you are its owner or an admin.
 3. Choose **Get the command**, copy it, and run it in a terminal on the machine.
@@ -77,13 +77,13 @@ in the last half minute may be empty. Commit and push work that you cannot lose.
 
 ## Rename or move a machine
 
-Open the machine in **Nodes** and choose **Rename or move**. Moving it to other chats changes where new
+Open the machine under **Infrastructure** and choose **Rename or move**. Moving it to other chats changes where new
 chats start. Chats that are open on it keep running. A stopped chat of a project that the machine no
 longer serves cannot be started again there.
 
 ## Remove a machine
 
-Open the machine in **Nodes** and choose **Remove machine**. Chats that are open on it stop, and SAM
+Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it stop, and SAM
 starts no new ones there.
 
 SAM cannot delete anything on a machine it no longer reaches. To delete SAM and the files its chats left,
