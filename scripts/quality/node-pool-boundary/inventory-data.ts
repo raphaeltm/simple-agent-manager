@@ -170,6 +170,17 @@ export const ALLOCATION_WRITER_INVENTORY: readonly AllocationWriterInventoryEntr
     canonicalService: 'explicit repair adapter',
   },
   {
+    filePath: 'apps/api/src/services/machine-enrollment.ts',
+    table: 'nodes',
+    owner: 'claimMachine',
+    role: "a person's own machine joining a pool; allocates no cloud capacity",
+    canonicalService: 'enrollMachine -> claimMachine',
+    requiredEvidence: [
+      { kind: 'export', name: 'enrollMachine' },
+      { kind: 'call', name: 'createDefaultPoolIfAbsent' },
+    ],
+  },
+  {
     filePath: 'apps/api/src/services/nodes.ts',
     table: 'nodes',
     owner: 'createNodeRecord',

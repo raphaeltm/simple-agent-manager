@@ -1,6 +1,6 @@
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import { type JsonRpcResponse, jsonRpcSuccess, type McpTokenData } from './_helpers';
+import { type JsonRpcResponse, jsonTextResult, type McpTokenData } from './_helpers';
 import { resolveOwnedTrigger } from './trigger-tool-shared';
 
 export async function handleDeleteTrigger(
@@ -29,7 +29,5 @@ export async function handleDeleteTrigger(
     userId: tokenData.userId,
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ success: true, triggerId }) }],
-  });
+  return jsonTextResult(requestId, { success: true, triggerId });
 }

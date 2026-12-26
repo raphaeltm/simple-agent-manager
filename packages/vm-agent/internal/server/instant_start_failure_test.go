@@ -30,6 +30,7 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 		}
 		if err := decoder.Decode(&req); err != nil {
 			os.Exit(0)
@@ -45,6 +46,11 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 			} else {
 				response["error"] = map[string]any{"code": -32000, "message": "Authentication required"}
 			}
+		} else if req.Method == "session/prompt" {
+			if appendInstantTestPrompt(req.Params) != nil {
+				os.Exit(4)
+			}
+			response["result"] = map[string]any{"stopReason": "end_turn"}
 		} else {
 			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}
 		}
@@ -52,6 +58,21 @@ func TestInstantRejectedACPProcess(t *testing.T) {
 			os.Exit(2)
 		}
 	}
+}
+
+// appendInstantTestPrompt records what the agent process received, one JSON line per prompt.
+func appendInstantTestPrompt(params json.RawMessage) error {
+	path := os.Getenv("SAM_TEST_INSTANT_PROMPT_LOG")
+	if path == "" {
+		return nil
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = file.Write(append(params, '\n'))
+	return err
 }
 
 func waitForInstantTestHandshakeBarrier() {
@@ -82,6 +103,9 @@ func (l instantRejectedACPLauncher) Start(cfg acp.ProcessConfig) (*acp.AgentProc
 	cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_REJECT_AUTH=1")
 	if l.acceptAuth {
 		cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_ACCEPT_AUTH=1")
+	}
+	if promptLog := os.Getenv("SAM_TEST_INSTANT_PROMPT_LOG"); promptLog != "" {
+		cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_PROMPT_LOG="+promptLog)
 	}
 	if l.handshakeBarrierURL != "" {
 		cfg.EnvVars = append(cfg.EnvVars, "SAM_TEST_INSTANT_HANDSHAKE_BARRIER="+l.handshakeBarrierURL)

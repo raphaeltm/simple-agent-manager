@@ -196,7 +196,7 @@ func TestCaptureWIPUploadsAndRestoresCleanLocalOnlyCommit(t *testing.T) {
 		progress:    &snapshotProgressReporter{},
 		manifest:    manifest,
 	}
-	if failed := capture.captureWIP(context.Background()); failed {
+	if failed, _ := capture.captureWIP(context.Background()); failed {
 		t.Fatalf("captureWIP failed: skipped=%#v", manifest.Skipped)
 	}
 	if len(uploaded) == 0 {
@@ -695,7 +695,7 @@ func TestDownloadAndExtractTarRejectsExistingHomeSymlink(t *testing.T) {
 	}))
 	defer server.Close()
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
-	if err := s.downloadAndExtractTar(context.Background(), server.URL, "token", time.Second); err == nil || !strings.Contains(err.Error(), "symlink") {
+	if err := s.downloadAndExtractSessionStateTar(context.Background(), server.URL, "token", time.Second, plainHomeLimits(1<<20, 1<<30)); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("error = %v, want symlink rejection", err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "credential")); !os.IsNotExist(err) {

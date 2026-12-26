@@ -16,7 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -41,17 +41,12 @@ func TestCreateHomeTarExcludesCachesAndRecordsOversizedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tarPath, skipped, err := createHomeTar(func() (string, error) { return home, nil }, 8, 1024)
-	if err != nil {
-		t.Fatal(err)
-	}
+	saved := mustSaveTestHome(t, localTestHome(home), plainHomeLimits(8, 16*1024))
+	tarPath := saved.path
 	defer os.Remove(tarPath)
 
-	if len(skipped) != 1 {
-		t.Fatalf("skipped len = %d, want 1: %#v", len(skipped), skipped)
-	}
-	if skipped[0].Path != "~/large.bin" {
-		t.Fatalf("skipped path = %q, want ~/large.bin", skipped[0].Path)
+	if len(saved.skipped) != 0 || len(saved.leftOut) != 1 || saved.leftOut[0].Path != "~/large.bin" {
+		t.Fatalf("skipped %#v, left out %#v, want only ~/large.bin left out", saved.skipped, saved.leftOut)
 	}
 
 	names := tarNames(t, tarPath)
@@ -254,75 +249,39 @@ func TestPrepareFreshSessionAfterDegradedRestoreClearsStrictRestoreState(t *test
 	}
 }
 
-func TestBuildContainerHomeArchiveList(t *testing.T) {
+func TestParseContainerSnapshotInventory(t *testing.T) {
+	root := snapshotArchiveRoot{path: "/home/node"}
 	inventory := []byte(strings.Join([]string{
-		"d", "0", "700", "", ".codex",
-		"f", "7", "600", "", ".codex/session.jsonl",
-		"f", "8", "600", "", ".codex/auth.json",
-		"f", "8", "600", "", ".codex/config.toml",
-		"d", "0", "755", "", ".cache",
-		"f", "5", "600", "", ".cache/tool",
-		"f", "12", "600", "", "large.bin",
-		"l", "4", "777", "/persist/linked-data", "linked",
-		"f", "4", "600", "", "notes.txt",
+		"d", "0", "", "/home/node/.codex",
+		"f", "7", "", "/home/node/.codex/session.jsonl",
+		"f", "8", "", "/home/node/.codex/auth.json",
+		"f", "5", "", "/home/node/.cache/tool",
+		"l", "4", "/persist/linked-data", "/home/node/linked",
 		"",
 	}, "\x00"))
-
-	fileList, skipped, selectedBytes, err := buildContainerHomeArchiveList(inventory, "/home/node", 10, 20)
+	entries, err := parseContainerSnapshotInventory(inventory, root, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ".codex\x00.codex/session.jsonl\x00notes.txt\x00"
-	if string(fileList) != want {
-		t.Fatalf("archive list = %q, want %q", fileList, want)
+	want := []snapshotInventoryEntry{
+		{kind: "d", rel: ".codex"},
+		{kind: "f", size: 7, rel: ".codex/session.jsonl"},
+		{kind: "l", size: 4, rel: "linked", linkTarget: "/persist/linked-data"},
 	}
-	if selectedBytes != 11 {
-		t.Fatalf("selected bytes = %d, want 11", selectedBytes)
+	if !reflect.DeepEqual(entries, want) {
+		t.Fatalf("entries = %#v, want %#v", entries, want)
 	}
-	if len(skipped) != 2 {
-		t.Fatalf("skipped = %#v, want large and symlink entries", skipped)
-	}
-	if skipped[0].Path != "~/large.bin" || skipped[1].Path != "~/linked" {
-		t.Fatalf("skipped = %#v", skipped)
-	}
-}
 
-func TestBuildContainerHomeArchiveListPrioritizesHarnessStateUnderBudgetPressure(t *testing.T) {
-	inventory := []byte(strings.Join([]string{
-		"f", "18", "600", "", "ordinary-first.log",
-		"d", "0", "700", "", ".claude",
-		"f", "7", "600", "", ".claude/session.jsonl",
-		"d", "0", "700", "", ".codex",
-		"f", "8", "600", "", ".codex/session.jsonl",
-		"f", "4", "600", "", "notes.txt",
-		"",
-	}, "\x00"))
-
-	fileList, skipped, selectedBytes, err := buildContainerHomeArchiveList(inventory, "/home/node", 50, 20)
-	if err != nil {
-		t.Fatal(err)
+	cut := inventory[:len(inventory)-8]
+	if _, err := parseContainerSnapshotInventory(cut, root, false); err == nil {
+		t.Fatal("a malformed complete inventory was accepted")
 	}
-	want := ".claude\x00.claude/session.jsonl\x00.codex\x00.codex/session.jsonl\x00notes.txt\x00"
-	if string(fileList) != want {
-		t.Fatalf("archive list = %q, want %q", fileList, want)
+	if entries, err := parseContainerSnapshotInventory(cut, root, true); err != nil || len(entries) != 2 {
+		t.Fatalf("truncated inventory = %#v, %v, want its complete entries", entries, err)
 	}
-	if selectedBytes != 19 {
-		t.Fatalf("selected bytes = %d, want 19", selectedBytes)
-	}
-	if len(skipped) != 1 || skipped[0].Path != "~/ordinary-first.log" || skipped[0].Reason != "snapshot budget exhausted" {
-		t.Fatalf("skipped = %#v, want ordinary file skipped after harness selection", skipped)
-	}
-}
-
-func TestBuildContainerHomeArchiveListRejectsEntryFlood(t *testing.T) {
-	var inventory bytes.Buffer
-	for index := 0; index <= defaultSnapshotMaxArchiveEntries; index++ {
-		inventory.WriteString("f\x001\x00600\x00\x00entry-")
-		inventory.WriteString(strconv.Itoa(index))
-		inventory.WriteByte(0)
-	}
-	if _, _, _, err := buildContainerHomeArchiveList(inventory.Bytes(), "/home/node", 10, 1<<30); err == nil || !strings.Contains(err.Error(), "entry limit") {
-		t.Fatalf("error = %v, want entry limit rejection", err)
+	outside := []byte("f\x001\x00\x00/etc/passwd\x00")
+	if _, err := parseContainerSnapshotInventory(outside, root, false); err == nil {
+		t.Fatal("an entry outside the root was accepted")
 	}
 }
 
@@ -522,20 +481,9 @@ func TestValidateSnapshotHomeTarRejectsReservedRootAbuseAndConflicts(t *testing.
 	}
 }
 
-func TestContainerSnapshotTarDereferencesHardLinksAndNamespacesExternalRoot(t *testing.T) {
-	args := containerSnapshotTarArgs(
-		snapshotArchiveRoot{logicalName: snapshotRootCodex, path: "/workspace/project/.codex"},
-		"-rf",
-		"/tmp/state.tar",
-	)
-	joined := strings.Join(args, "\x00")
-	for _, required := range []string{
-		"--hard-dereference",
-		"--transform\x00s,^," + snapshotExternalRootsPrefix + "/codex/,",
-	} {
-		if !strings.Contains(joined, required) {
-			t.Fatalf("tar args = %#v, missing %q", args, required)
-		}
+func TestContainerSnapshotTarDereferencesHardLinks(t *testing.T) {
+	if args := containerSnapshotTarArgs("/workspace/project/.codex", false); !containsString(args, "--hard-dereference") || containsString(args, "--ignore-failed-read") {
+		t.Fatalf("required tar args = %#v", args)
 	}
 }
 
@@ -852,8 +800,8 @@ func TestDownloadAndExtractTarRejectsPathTraversal(t *testing.T) {
 	defer server.Close()
 
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
-	if err := s.downloadAndExtractTar(context.Background(), "/artifact", "token", time.Second); err == nil {
-		t.Fatal("downloadAndExtractTar returned nil error for traversal archive")
+	if err := s.downloadAndExtractSessionStateTar(context.Background(), "/artifact", "token", time.Second, plainHomeLimits(1<<20, 1<<30)); err == nil {
+		t.Fatal("downloadAndExtractSessionStateTar returned nil error for traversal archive")
 	}
 
 	if _, err := os.Stat(filepath.Join(home, "session.jsonl")); !os.IsNotExist(err) {

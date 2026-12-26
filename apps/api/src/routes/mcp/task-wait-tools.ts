@@ -8,7 +8,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 
@@ -19,12 +19,6 @@ interface TaskWaitTargetRow {
 }
 
 const WAIT_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-
-function textResult(requestId: string | number | null, payload: Record<string, unknown>) {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-  });
-}
 
 export async function handleWaitForSubtasks(
   requestId: string | number | null,
@@ -157,7 +151,7 @@ export async function handleWaitForSubtasks(
   if (!registered.subscription) {
     throw new Error('Task wait registration returned no durable subscription');
   }
-  return textResult(requestId, {
+  return jsonTextResult(requestId, {
     registered: true,
     created: registered.created,
     waitId: registered.subscription.id,

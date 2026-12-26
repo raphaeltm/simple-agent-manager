@@ -18,6 +18,7 @@ import { cancelScheduledSessionSleep } from '../services/session-snapshots';
 import { buildVisibleInitialPrompt } from './agent-bootstrap-prompt';
 import { authorizeAgentWake } from './agent-wake-authorization';
 import { validateAttachments } from './attachment-upload';
+import { keepChatAttachments } from './chat-attachments';
 import type { SessionWriterContext } from './session-access';
 import { buildSharedSessionSpeakerLine, loadSharedSessionNames } from './shared-session-names';
 
@@ -132,6 +133,18 @@ export async function sendChat(
     writer.ownerUserId,
     env
   );
+  // Keep the message's files for the life of the chat, so the person can open them again from
+  // the chat and the inbox. This comes before acceptance, not after: acceptance tells every
+  // open chat about the message, and its cards read these copies at once. It also comes before
+  // the checks below, which must stay next to the effects they guard: a large copy takes
+  // seconds. A failed copy is logged and never thrown; a copy whose message is then refused is
+  // listed by no message and goes with the project.
+  await keepChatAttachments(env, {
+    projectId,
+    sessionId,
+    uploaderUserId: userId,
+    attachments,
+  });
   // A follow-up is an immediate keep-awake gesture. Cancel only an unclaimed
   // idle sleep; durable delivery wakes a sleep that has already begun.
   await assertEffectAllowed?.();

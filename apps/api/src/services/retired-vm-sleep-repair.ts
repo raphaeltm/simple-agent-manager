@@ -3,6 +3,7 @@ import { DEFAULT_WORKSPACE_CLEANUP_SWEEP_LIMIT } from '@simple-agent-manager/sha
 
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { CLOSED_SLEEP_QUESTION_SQL } from './session-sleep-question-record';
 
 export async function repairRetiredVmSleepSnapshots(
   env: Env,
@@ -18,6 +19,7 @@ export async function repairRetiredVmSleepSnapshots(
     SET sleeping_at = COALESCE(sleeping_at, (
           SELECT n.runtime_termination_confirmed_at FROM nodes n WHERE n.id = ?)),
         sleep_status = 'sleeping', sleep_after = NULL, sleep_claim_id = NULL, sleep_claimed_at = NULL,
+        sleep_question_json = ${CLOSED_SLEEP_QUESTION_SQL},
         status = CASE WHEN sleep_status = 'stopping'
           AND CASE WHEN json_valid(sleep_fallback_json)
             THEN json_type(sleep_fallback_json, '$.recoveryPoint') = 'null' ELSE 0 END

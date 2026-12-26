@@ -39,20 +39,20 @@ const pdf = (overrides: Partial<CardFile> = {}): CardFile => ({
   name: 'report.pdf',
   mimeType: 'application/pdf',
   sizeBytes: SIZE,
-  source: { from: 'library', url: PREVIEW, version: 'v1' },
+  source: { from: 'stored', url: PREVIEW, version: 'v1' },
   ...overrides,
 });
 const picture: CardFile = {
   name: 'chart.png',
   mimeType: 'image/png',
   sizeBytes: 40_000,
-  source: { from: 'library', url: PREVIEW },
+  source: { from: 'stored', url: PREVIEW },
 };
 const video: CardFile = {
   name: 'walk.mp4',
   mimeType: 'video/mp4',
   sizeBytes: 6_000_000,
-  source: { from: 'library', url: PREVIEW },
+  source: { from: 'stored', url: PREVIEW },
 };
 
 let screenEdge: ReturnType<typeof installIntersectionObserver>;
@@ -150,7 +150,7 @@ describe('a PDF card', () => {
     await screen.findByTestId('file-pdf-cover');
 
     rerender(
-      <FileSummaryRow file={pdf({ source: { from: 'library', url: PREVIEW, version: 'v2' } })} />
+      <FileSummaryRow file={pdf({ source: { from: 'stored', url: PREVIEW, version: 'v2' } })} />
     );
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
@@ -265,7 +265,7 @@ describe('a PDF card', () => {
     fetchMock.mockImplementation(() => new Promise((resolve) => reads.push({ resolve })));
     const bytesOf = () => new Response(new Uint8Array([37, 80]));
     const at = (version: string, size: number) =>
-      pdf({ sizeBytes: size, source: { from: 'library', url: PREVIEW, version } });
+      pdf({ sizeBytes: size, source: { from: 'stored', url: PREVIEW, version } });
 
     const { rerender } = render(<FileSummaryRow file={at('v1', 1000)} />);
     screenEdge.reveal();
@@ -377,7 +377,7 @@ describe('a picture or video tile', () => {
   const many = (count: number) =>
     Array.from({ length: count }, (_, index) => ({
       ...picture,
-      source: { from: 'library' as const, url: `${PREVIEW}?n=${index}` },
+      source: { from: 'stored' as const, url: `${PREVIEW}?n=${index}` },
     }));
 
   it('reads three Library files at a time: the next starts when one is done', () => {
@@ -453,7 +453,7 @@ describe('a picture or video tile', () => {
   it('asks for a replaced file again, where the address alone would show the old one', () => {
     const at = (version: string): CardFile => ({
       ...video,
-      source: { from: 'library', url: PREVIEW, version },
+      source: { from: 'stored', url: PREVIEW, version },
     });
     const { rerender } = render(<FileStillTile file={at('v1')} alt="Walkthrough" />);
     screenEdge.reveal();

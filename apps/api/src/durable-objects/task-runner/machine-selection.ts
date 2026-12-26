@@ -1,0 +1,47 @@
+import { log } from '../../lib/logger';
+import { probeNodeHealthForTaskLiveness } from '../../services/task-runtime-liveness-node-probe';
+import { findNodeWithCapacity, verifyNodeAgentHealthy } from './node-selection';
+import type { ReusableNodeSelection } from './node-selection-shared';
+import type { TaskRunnerContext, TaskRunnerState } from './types';
+
+/**
+ * Whether a person's own machine answers right now. People switch their machines off and close the
+ * lid, and the last heartbeat stays "fresh" for minutes after that, so the machine itself is asked.
+ */
+export async function machineAnswers(nodeId: string, rc: TaskRunnerContext): Promise<boolean> {
+  if (!(await verifyNodeAgentHealthy(nodeId, rc))) return false;
+  const probe = await probeNodeHealthForTaskLiveness(rc.env, nodeId, 'cloudflare-tunnel');
+  if (probe.outcome === 'ok') return true;
+  log.info('task_runner_do.machine_silent', {
+    nodeId,
+    outcome: probe.outcome,
+    status: probe.status,
+  });
+  return false;
+}
+
+/**
+ * The best running node that can take this run. A machine that does not answer is marked
+ * unhealthy, which moves the search to the next node; its next heartbeat makes it healthy again.
+ * A node SAM rents is returned as found: the caller checks it as before.
+ */
+export async function findUsableRunningNode(
+  state: TaskRunnerState,
+  rc: TaskRunnerContext
+): Promise<{ node: ReusableNodeSelection | null; silentMachine: boolean }> {
+  const asked = new Set<string>();
+  for (;;) {
+    const node = await findNodeWithCapacity(state, rc);
+    if (!node || asked.has(node.nodeId)) return { node: null, silentMachine: asked.size > 0 };
+    const isMachine = node.capacityPlacementSnapshot?.nodeClass === 'user-owned';
+    if (!isMachine || (await machineAnswers(node.nodeId, rc))) {
+      return { node, silentMachine: asked.size > 0 };
+    }
+    asked.add(node.nodeId);
+    await rc.env.DATABASE.prepare(
+      `UPDATE nodes SET health_status = 'unhealthy' WHERE id = ? AND node_class = 'user-owned'`
+    )
+      .bind(node.nodeId)
+      .run();
+  }
+}

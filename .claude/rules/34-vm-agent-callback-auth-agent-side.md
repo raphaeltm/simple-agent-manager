@@ -95,6 +95,10 @@ A route is a VM agent callback if ANY of these are true:
 | `../deploy-release-callback.ts`            | `POST /api/nodes/:id/deploy-release`, `POST /api/nodes/:id/deploy-routes`                                                                                              | VM agent deployment release fetch            |
 | `../deployment-release-events-callback.ts` | `POST /api/nodes/:id/deployment-release-events`                                                                                                                        | `deploy/events.go:reportApplyEvent()`        |
 
+`POST /api/machines/enroll` and `POST /api/machines/:nodeId/token`
+are deliberately not callback-JWT routes: a machine calls them with its one-time join code or its
+machine key, to get a callback token.
+
 ### Mounting Order in `index.ts`
 
 ```typescript

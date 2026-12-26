@@ -4,7 +4,8 @@
 // the deployed one, and the owner updates to the latest release.
 // On: an agent deploy may build any commit the internal repo holds, `agent/*` branches and older
 // commits included, and a takeover accepts a database ahead of the code
-// (scripts/deploy/installer-engine-adoption.ts, refuseRollback). Destructive-SQL migration gates
+// (scripts/deploy/installer-engine-adoption.ts, refuseRollback). Every deploy rolls new container
+// images out in one step instead of two (scripts/deploy/installer-engine-deploy.ts). Destructive-SQL migration gates
 // still run: they are part of deploying, not of this policy. The service adds no checks either way.
 //
 // Written only by the owner route `/staging-mode` (coordinator.ts), behind the recovery-credential
@@ -86,7 +87,7 @@ export async function stagingModeSection(service: ServiceContext): Promise<strin
     chip(on ? 'On' : 'Off', on ? 'warn' : 'neutral') +
     '</div>' +
     (on
-      ? '<p>Agent deploys may build any commit in the internal repo, in any order, and a database ahead of the code is accepted. Migration safety checks still run.</p>'
+      ? '<p>Agent deploys may build any commit in the internal repo, in any order, and a database ahead of the code is accepted. New container images replace the running ones in one step. Migration safety checks still run.</p>'
       : '<p>Agent deploys need a commit on GitHub main that is newer than the deployed one.</p>') +
     '<form method="post" action="/staging-mode"><input type="hidden" name="mode" value="' +
     (on ? 'off' : 'on') +
