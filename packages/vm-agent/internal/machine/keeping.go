@@ -291,7 +291,8 @@ func (m *slotManager) dropCaches(ctx context.Context, slot *Slot) {
 		}
 		defer root.Close()
 		for _, cache := range keptCaches {
-			if err := root.RemoveAll(filepath.Join("home", cache)); err != nil {
+			// Without the few files that macOS guards: see vacate.
+			if err := root.RemoveAll(filepath.Join("home", cache)); err != nil && !errors.Is(err, os.ErrPermission) {
 				return err
 			}
 		}
@@ -311,11 +312,17 @@ func (m *slotManager) count(ctx context.Context, slot *Slot) error {
 	if err != nil {
 		return err
 	}
-	err = filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil || ctx.Err() != nil {
-			return errors.Join(err, ctx.Err())
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		info, err := entry.Info()
+		var info fs.FileInfo
+		if err == nil {
+			info, err = entry.Info()
+		}
+		if path != dir && errors.Is(err, os.ErrPermission) {
+			return nil // a folder that macOS guards: see vacate
+		}
 		if err != nil {
 			return err
 		}

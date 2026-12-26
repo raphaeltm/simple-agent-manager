@@ -24,17 +24,21 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// TestServiceOnARealMac installs SAM's service with the command a person runs, gives it a workspace,
-// updates it, and uninstalls it. It needs a Mac without SAM, and two builds of the agent whose
-// versions differ:
+// TestServiceOnARealMac installs SAM's service with the command a person runs, and takes chats through
+// their life on it. Only launchd starts a service with the rights it has on a person's Mac: what a
+// shell over SSH may delete there, the service may not. It needs a Mac without SAM, and two builds of
+// the agent whose versions differ:
 //
 //	sudo SAM_AGENT_BINARY=$PWD/one SAM_AGENT_NEXT=$PWD/two ./mac.test -test.run ServiceOnARealMac -test.v
+//
+// With SAM_IOS_SCRIPT=testdata/mac/ios.sh a chat also builds, tests and starts an iPhone app, which
+// leaves the most behind. That needs Xcode with an iOS Simulator, and XcodeGen.
 func TestServiceOnARealMac(t *testing.T) {
 	layout, service := Layout{Root: DefaultRoot}, launchdService{}
 	if os.Geteuid() != 0 || exists(layout.Root) || exists(service.Path()) {
 		t.Fatal("run this as root, on a Mac without SAM")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
 	binary, next := os.Getenv("SAM_AGENT_BINARY"), os.Getenv("SAM_AGENT_NEXT")
 	versionOf := func(path string) string {
@@ -57,17 +61,18 @@ func TestServiceOnARealMac(t *testing.T) {
 	sam := newFakeSAM(t)
 	cloudflared := Connector{Version: "test", URL: sam.URL + "/cloudflared", SHA256: hex.EncodeToString(digest[:])}
 	sam.files = map[string]string{"/cloudflared": connector, "/api/agent/download": string(nextContent)}
-	answer := func(release string) {
+	answer := func(release string, kept keptRules) {
 		sam.mu.Lock()
 		defer sam.mu.Unlock()
 		sam.answers = map[string]any{
 			"/api/machines/enroll": Identity{NodeID: "NODE1", UserID: "user1", Name: "test Mac", RuntimeIncarnationID: "inc1",
 				CallbackToken: testNodeToken, MachineKey: "key", ControlPlaneURL: sam.URL,
 				Tunnel: Tunnel{Port: port, ConnectorToken: "none"}, Cloudflared: cloudflared},
-			"/api/machines/NODE1/token": map[string]any{"callbackToken": testNodeToken, "agentRelease": release, "cloudflared": cloudflared},
+			"/api/machines/NODE1/token": map[string]any{"callbackToken": testNodeToken, "agentRelease": release, "cloudflared": cloudflared, "kept": kept},
 		}
 	}
-	answer(oldVersion)
+	week := keptRules{Days: 7, DiskPercent: 99}
+	answer(oldVersion, week)
 
 	helpers := map[string]string{"service": "^" + layout.Binary() + " machine run", "connector": layout.Cloudflared(), "caffeinate": "/usr/bin/caffeinate -s"}
 	running := func(what string) []string {
@@ -109,6 +114,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	within(t, time.Minute, "the machine is ready", func() bool { return len(sam.calls("/api/nodes/NODE1/ready")) > 0 })
 	oneOfEach("installed")
 
+	workspace := ""
 	ask := func(method, path, token, contentType string, body io.Reader) (int, string) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1:"+strconv.Itoa(port)+path, body)
@@ -117,7 +123,7 @@ func TestServiceOnARealMac(t *testing.T) {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-SAM-Node-Id", "NODE1")
-		req.Header.Set("X-SAM-Workspace-Id", "LIVE1")
+		req.Header.Set("X-SAM-Workspace-Id", workspace)
 		req.Header.Set("Content-Type", contentType)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -127,12 +133,32 @@ func TestServiceOnARealMac(t *testing.T) {
 		content, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(content)
 	}
-	management := func() string { return sam.management(t, "NODE1", "LIVE1", "user1") }
-	create, _ := json.Marshal(map[string]any{"workspaceId": "LIVE1", "projectId": "P", "callbackToken": "cb"})
-	if status, body := ask("POST", "/workspaces", management(), "application/json", bytes.NewReader(create)); status != http.StatusAccepted {
-		t.Fatalf("create: %d %s", status, body)
+	send := func(method, path string, body map[string]any) (int, string) {
+		t.Helper()
+		content, _ := json.Marshal(body)
+		return ask(method, path, sam.management(t, "NODE1", workspace, "user1"), "application/json", bytes.NewReader(content))
 	}
-	within(t, preparedTimeout, "the workspace is ready", func() bool { return len(sam.calls("/api/workspaces/LIVE1/ready")) > 0 })
+	start := func(id, continues string) {
+		t.Helper()
+		workspace = id
+		if status, body := send("POST", "/workspaces", map[string]any{"workspaceId": id, "projectId": "P", "callbackToken": "cb",
+			"continuesWorkspaceId": continues}); status != http.StatusAccepted {
+			t.Fatalf("create %s: %d %s", id, status, body)
+		}
+		within(t, preparedTimeout, id+" is ready", func() bool { return len(sam.calls("/api/workspaces/"+id+"/ready")) > 0 })
+	}
+	sleep := func() {
+		t.Helper()
+		body := map[string]any{"preservationExpiresAt": time.Now().Add(time.Hour).Format(time.RFC3339Nano)}
+		for key, value := range deletion(workspace) {
+			body[key] = value
+		}
+		body["deletionMode"] = "automatic"
+		if status, answer := send("DELETE", "/workspaces/"+workspace+"/physical-deletion", body); status != http.StatusOK {
+			t.Fatalf("sleep: %d %s", status, answer)
+		}
+	}
+	start("LIVE1", "")
 
 	// What the file browser asks for.
 	viewer := func() string {
@@ -188,7 +214,7 @@ func TestServiceOnARealMac(t *testing.T) {
 		return found
 	}
 	before := slotProcess()
-	answer(newVersion)
+	answer(newVersion, week)
 	within(t, 2*renewInterval, "the new version reports", func() bool {
 		calls := sam.calls("/api/nodes/NODE1/heartbeat")
 		return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, newVersion)
@@ -197,11 +223,82 @@ func TestServiceOnARealMac(t *testing.T) {
 	if after := slotProcess(); before == "" || after != before {
 		t.Errorf("the update replaced the workspace's process %q by %q", before, after)
 	}
-	if !settles(func() bool {
+	answers := func() bool {
 		status, _ := ask("GET", "/workspaces/LIVE1/files/raw?path=top.txt", viewer, "", nil)
 		return status == http.StatusOK
-	}) {
+	}
+	if !settles(answers) {
 		t.Error("the workspace does not answer after the update")
+	}
+	// The service starts again by itself, and asks SAM at once.
+	crash := func() {
+		t.Helper()
+		if err := command(ctx, "/usr/bin/pkill", "-KILL", "-f", helpers["service"]); err != nil {
+			t.Fatal(err)
+		}
+		pause(ctx, 3*time.Second)
+	}
+	crash()
+	oneOfEach("after a crash")
+	if after := slotProcess(); after != before || !settles(answers) {
+		t.Errorf("the crash replaced the workspace's process %q by %q", before, after)
+	}
+
+	inChat := func(script string) (string, error) {
+		env, err := os.ReadFile(layout.SlotEnv(workspace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := accountLauncher{layout}.as(0, "/bin/bash", "-c", script)
+		cmd.Env, cmd.Dir, cmd.Stderr = strings.Split(strings.TrimSpace(string(env)), "\n"), work, os.Stderr
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	if path := os.Getenv("SAM_IOS_SCRIPT"); path != "" {
+		script, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := inChat(string(script))
+		t.Logf("%s\nan iPhone app: %v", out, err)
+		if err != nil {
+			t.Fail()
+		}
+	}
+	// macOS lets no service delete the folder of a user's settings.
+	if _, err := inChat("mkdir -p ~/Library/Preferences ~/Library/Caches/big && echo secret | tee ~/Library/Preferences/x ~/Library/Caches/big/x > ~/mine" +
+		" && touch locked && chflags uchg locked && chmod 755 ~/.. && (nohup sleep 9999 >/dev/null 2>&1 &)"); err != nil {
+		t.Fatal(err)
+	}
+	sleep()
+	if left := slotProcess(); left != "" {
+		t.Errorf("a sleeping chat still runs %q", left)
+	}
+	start("LIVE2", "LIVE1")
+	if got, err := inChat("cat ~/mine top.txt; echo $WORKSPACE_FILES_KEPT"); err != nil || got != "secret\ntoptrue" {
+		t.Errorf("the woken chat has %q (%v)", got, err)
+	}
+	sleep()
+	crash()
+	within(t, 2*heartbeatInterval, "the size of the kept files is reported", func() bool {
+		calls := sam.calls("/api/nodes/NODE1/heartbeat")
+		return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, `"keptChats":1`) && !strings.Contains(calls[len(calls)-1].body, `"keptBytes":0`)
+	})
+	// The disk is too full, and stays so: caches go first, and then the chat.
+	answer(newVersion, keptRules{Days: 7, DiskPercent: 0.01})
+	crash()
+	within(t, time.Minute, "the chat is gone", func() bool { return !exists(layout.SlotDir("LIVE2")) && !exists(layout.number("0")) })
+	logs, _ := os.ReadFile(layout.machineLog())
+	if caches, chat := strings.Index(string(logs), "caches of a sleeping chat deleted"), strings.Index(string(logs), "kept files deleted"); caches < 0 || chat < caches {
+		t.Errorf("caches were deleted at %d, the chat at %d", caches, chat)
+	}
+	if left, err := output(ctx, "/usr/bin/grep", "-rl", "secret", filepath.Dir(work)); left != "" {
+		t.Errorf("left of the chat: %s (%v)", left, err)
+	}
+	answer(newVersion, week)
+	start("LIVE3", "")
+	if got, err := inChat("id -u; ls -A; ls ~/mine ~/Library/Caches/big 2>/dev/null; stat -f %Lp ../"); got != strconv.Itoa(firstUserID)+"\n700" {
+		t.Errorf("the next chat with that number finds %q (%v)", got, err)
 	}
 
 	if err := uninstall(); err != nil {

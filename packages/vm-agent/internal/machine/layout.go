@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 )
 
@@ -52,20 +51,21 @@ func (l Layout) SlotLog(id string) string { return filepath.Join(l.State(), "slo
 // accountLauncher.
 func (l Layout) deleteSlotDir(ctx context.Context, id string) error {
 	dir := l.SlotDir(id)
-	paths := []string{dir}
-	if real, err := os.Readlink(dir); err == nil {
-		paths = []string{real, dir}
-	}
-	for _, path := range paths {
-		if err := os.RemoveAll(path); err != nil && runtime.GOOS == "darwin" {
-			// A program may have locked its own files there, which stops even root.
-			_ = command(ctx, "/usr/bin/chflags", "-R", "nouchg,nouappnd", path)
-		}
-		if err := os.RemoveAll(path); err != nil {
+	folder, notLink := os.Readlink(dir)
+	if notLink == nil {
+		if err := vacate(ctx, folder); err != nil {
 			return err
 		}
-		if exists(path) {
-			return errors.New("the workspace directory is still there")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if exists(dir) {
+		return errors.New("the workspace directory is still there")
+	}
+	if notLink == nil { // only now may another chat have the number
+		if err := os.Remove(l.number(filepath.Base(folder))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil

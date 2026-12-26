@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,10 @@ import (
 
 const (
 	accountPrefix = "_samws"
-	firstUserID   = 5200
-	firstPort     = 18200
+	// What macOS records as the home of the user that installs. Nothing is ever there.
+	noHome      = "/var/empty"
+	firstUserID = 5200
+	firstPort   = 18200
 	// Far more than a Mac can run. The user ids and ports of all of them are SAM's.
 	accountLimit = 1000
 	// The coding agents are installed as this user, which then has nothing left running.
@@ -40,9 +43,17 @@ const (
 // A chat keeps one number for as long as its files are here. Its user, its folder and its ports
 // follow from that, so nothing changes for it when it wakes up in another slot: the slot's directory
 // is a link to the chat's folder, and only the link gets another name.
+//
+// macOS lets a background service make a user, but not delete one, move its home, or delete some
+// folders in there, unless the owner gives it "Full Disk Access". SAM does without that. A user that
+// was made stays, without a process or a file of its last chat, for the next chat with its number.
+// `machine uninstall`, which the owner runs, deletes them all.
 type accountLauncher struct{ layout Layout }
 
 func (l Layout) Chats() string { return filepath.Join(l.Root, "chats") }
+
+// number is the folder that says that a chat has this number. The chat cannot reach it.
+func (l Layout) number(number string) string { return filepath.Join(l.State(), "numbers", number) }
 
 // xcrunCache holds Apple's lookup of its own tools. /usr/bin/git and the other tools in /usr/bin ask
 // xcrun first, and for a user without this cache that takes 20 to 35 seconds, so the machine does it
@@ -107,17 +118,21 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 
 // claim gives a new chat the lowest number that is free.
 func (a accountLauncher) claim(slotDir string) (int, error) {
+	if err := os.MkdirAll(a.layout.number(""), 0o700); err != nil {
+		return 0, err
+	}
 	for number := range accountLimit {
-		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
-		err := os.Mkdir(folder, 0o700)
+		name := strconv.Itoa(number)
+		err := os.Mkdir(a.layout.number(name), 0o700)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {
 			return 0, err
 		}
-		if err := os.Symlink(folder, slotDir); err != nil {
-			return 0, errors.Join(err, os.Remove(folder))
+		folder := filepath.Join(a.layout.Chats(), name)
+		if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
+			return 0, errors.Join(err, os.Remove(a.layout.number(name)))
 		}
 		return number, nil
 	}
@@ -156,10 +171,10 @@ func (a accountLauncher) Warm(ctx context.Context, controlPlaneURL string) error
 		return err
 	}
 	defer os.RemoveAll(home)
-	if err := a.createAccount(ctx, installerNumber, home); err != nil {
+	// Programs are told their home. macOS is not, or it would guard that folder against deletion.
+	if err := a.createAccount(ctx, installerNumber, noHome); err != nil {
 		return err
 	}
-	defer func() { _ = a.deleteAccount(context.WithoutCancel(ctx), installerNumber) }()
 	owner := strconv.Itoa(firstUserID + installerNumber)
 	if err := command(ctx, "/usr/sbin/chown", "-R", owner+":"+owner, home, a.layout.Agents()); err != nil {
 		return err
@@ -183,22 +198,48 @@ func dscl(ctx context.Context, args ...string) error {
 	return command(ctx, "/usr/bin/dscl", append([]string{"."}, args...)...)
 }
 
-// createAccount makes the hidden user, or repairs what is left of an earlier attempt.
+// record reads what macOS knows of a user or group. One that does not exist has no values.
+func record(ctx context.Context, path string, keys ...string) map[string]string {
+	out, _ := output(ctx, "/usr/bin/dscl", append([]string{".", "-read", path}, keys...)...)
+	values := map[string]string{}
+	for line := range strings.Lines(out) {
+		if key, value, ok := strings.Cut(strings.TrimPrefix(line, "dsAttrTypeNative:"), ": "); ok {
+			values[key] = strings.TrimSpace(value)
+		}
+	}
+	return values
+}
+
+// createAccount makes the hidden user, or completes what is left of an earlier attempt.
 func (a accountLauncher) createAccount(ctx context.Context, number int, home string) error {
 	id, user, group := strconv.Itoa(firstUserID+number), "/Users/"+accountName(number), "/Groups/"+accountName(number)
-	// macOS names the user's folder in /var/folders after this id, so a number keeps one folder there
-	// and does not leave another each time its chat wakes (see removeAccount). Only a new user can
-	// get an id of our choice.
-	unique := fmt.Sprintf("53414D00-0000-4000-8000-%012X", number)
-	if has, _ := output(ctx, "/usr/bin/dscl", ".", "-read", user, "GeneratedUID"); !strings.HasSuffix(has, unique) {
-		_ = dscl(ctx, "-delete", user)
-		if err := dscl(ctx, "-create", user, "GeneratedUID", unique); err != nil {
-			return err
+	fixed := [][2]string{
+		// macOS names the user's folder in /var/folders after this id, so a number keeps one folder
+		// there. Only a new user can get an id of our choice, so it comes first.
+		{"GeneratedUID", fmt.Sprintf("53414D00-0000-4000-8000-%012X", number)},
+		{"UniqueID", id}, {"NFSHomeDirectory", home},
+	}
+	has := record(ctx, user, "GeneratedUID", "UniqueID", "NFSHomeDirectory")
+	for _, value := range fixed {
+		if was := has[value[0]]; was != "" && was != value[1] { // SAM was installed elsewhere before
+			if err := dscl(ctx, "-delete", user); err != nil {
+				return err
+			}
+			has = nil
+			break
+		}
+	}
+	for _, value := range fixed {
+		// Not even the same value may be written again.
+		if has[value[0]] == "" {
+			if err := dscl(ctx, "-create", user, value[0], value[1]); err != nil {
+				return err
+			}
 		}
 	}
 	for _, record := range [][]string{
 		{group}, {group, "PrimaryGroupID", id}, {group, "Password", "*"},
-		{user, "UniqueID", id}, {user, "PrimaryGroupID", id}, {user, "NFSHomeDirectory", home}, {user, "IsHidden", "1"},
+		{user, "PrimaryGroupID", id}, {user, "IsHidden", "1"},
 		// Nobody signs in as this user, whatever the workspace writes into its home.
 		{user, "Password", "*"}, {user, "UserShell", "/usr/bin/false"},
 	} {
@@ -367,19 +408,16 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
-	return a.removeAccount(ctx, number)
+	return a.clearAccount(ctx, number)
 }
 
-// removeAccount ends the user and deletes what it left in the places that are open to every user. The
+// clearAccount ends the user and deletes what it left in the places that are open to every user. The
 // next chat with this number must not find any of it.
-func (a accountLauncher) removeAccount(ctx context.Context, number int) error {
+func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 	if err := a.kill(ctx, number); err != nil {
 		return err
 	}
 	_ = command(ctx, "/usr/bin/crontab", "-u", accountName(number), "-r")
-	if err := a.deleteAccount(ctx, number); err != nil {
-		return err
-	}
 	for _, pattern := range []string{"/private/tmp/*", "/private/tmp/.*", "/private/var/tmp/*", "/private/var/tmp/.*", "/Users/Shared/*", "/Users/Shared/.*", "/private/var/folders/*/*"} {
 		found, err := filepath.Glob(pattern)
 		if err != nil {
@@ -403,6 +441,7 @@ func (a accountLauncher) removeAccount(ctx context.Context, number int) error {
 	return nil
 }
 
+// RemoveAll also deletes the users, which macOS allows only a person's own terminal.
 func (a accountLauncher) RemoveAll(ctx context.Context) error {
 	names, err := output(ctx, "/usr/bin/dscl", ".", "-list", "/Users")
 	if err != nil {
@@ -417,11 +456,45 @@ func (a accountLauncher) RemoveAll(ctx context.Context) error {
 		if err != nil || number > installerNumber {
 			continue
 		}
-		if err := a.removeAccount(ctx, number); err != nil {
+		if err := a.clearAccount(ctx, number); err != nil {
 			return err
+		}
+		if err := a.deleteAccount(ctx, number); err != nil {
+			return fmt.Errorf("macOS did not let this program delete the users that SAM made. In System Settings, under Privacy & Security, Full Disk Access, allow the app you run this in, such as Terminal, and run it again: %w", err)
 		}
 	}
 	return command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "all")
+}
+
+// vacate empties the folder of a chat that ended. macOS keeps some folders that it manages itself in
+// the user's Library, such as its settings of the simulator service, from every background service.
+// They stay for the next chat with this number, and go with the uninstall.
+func vacate(ctx context.Context, folder string) error {
+	if err := os.RemoveAll(folder); err == nil {
+		return nil
+	}
+	// A program may have locked its own files there, which stops even root.
+	_ = command(ctx, "/usr/bin/chflags", "-R", "nouchg,nouappnd", folder)
+	failed := os.RemoveAll(folder)
+	if failed == nil {
+		return nil
+	}
+	library := filepath.Join(folder, "home", "Library")
+	if err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case path == library && entry.IsDir():
+			return fs.SkipDir
+		case err != nil:
+			return err
+		case !strings.HasPrefix(library, path+string(filepath.Separator)) || !entry.IsDir():
+			return fmt.Errorf("%s is still there: %w", path, failed)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	// The last chat owned this folder, and may have opened it to other users.
+	return errors.Join(command(ctx, "/bin/chmod", "-N", folder), os.Chmod(folder, 0o700))
 }
 
 var accountPattern = regexp.MustCompile(`^` + accountPrefix + `(\d+)$`)

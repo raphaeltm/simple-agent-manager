@@ -22,9 +22,6 @@ import (
 //
 //	GOOS=darwin GOARCH=arm64 go test -tags integration -c -o mac.test ./internal/machine
 //	sudo SAM_AGENT_BINARY=$PWD/vm-agent-darwin-arm64 ./mac.test -test.run RealMac -test.v
-//
-// With SAM_IOS_SCRIPT=testdata/mac/ios.sh it also builds, tests and starts an iPhone app in a
-// workspace. That needs Xcode with an iOS Simulator, and XcodeGen.
 func TestAccountsOnARealMac(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("run this as root")
@@ -182,16 +179,6 @@ func TestAccountsOnARealMac(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Error("the agent never reached the broker")
-	}
-
-	if script := os.Getenv("SAM_IOS_SCRIPT"); script != "" {
-		body, err := os.ReadFile(script)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := command("LIVE1", string(body))
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stdout
-		timed("an app is built and tested", cmd.Run)
 	}
 
 	// Another user on the port of a workspace whose agent is gone is not that workspace.

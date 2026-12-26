@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -121,6 +123,7 @@ func listenForSlots(path string) (net.Listener, error) {
 func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.SysProcAttr) {
 	delay := time.Second
 	for ctx.Err() == nil {
+		endTunnel(ctx, layout)
 		started := time.Now()
 		cmd := exec.CommandContext(ctx, layout.Cloudflared(), "tunnel", "--no-autoupdate", "run")
 		// In the environment, not the arguments: every user on the machine can list arguments.
@@ -140,10 +143,19 @@ func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.Sy
 	}
 }
 
+// endTunnel ends a connector that outlived its supervisor. On Linux systemd does that. launchd would
+// end the slots with it, so SAM tells it not to: see launchdService.Definition.
+func endTunnel(ctx context.Context, layout Layout) {
+	if runtime.GOOS == "darwin" {
+		_ = command(ctx, "/usr/bin/pkill", "-KILL", "-U", "nobody", "-f", regexp.QuoteMeta(layout.Cloudflared()))
+	}
+}
+
 // keepAwake stops a Mac on mains power from falling asleep by itself while it is in use for SAM.
+// caffeinate watches this process, and ends with it.
 func keepAwake(ctx context.Context) {
 	for runtime.GOOS == "darwin" && ctx.Err() == nil {
-		if err := command(ctx, "/usr/bin/caffeinate", "-s"); err != nil && ctx.Err() == nil {
+		if err := command(ctx, "/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(os.Getpid())); err != nil && ctx.Err() == nil {
 			slog.Warn("machine: this Mac may fall asleep", "error", err)
 		}
 		pause(ctx, time.Minute)
