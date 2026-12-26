@@ -1,6 +1,5 @@
 import {
   PROJECT_DATA_ARCHIVE_DEFAULT_SHARD_COUNT,
-  PROJECT_DATA_ARCHIVE_JOURNAL_STATES,
   PROJECT_DATA_ARCHIVE_LOCATION_STATES,
   PROJECT_DATA_ARCHIVE_OWNER_KINDS,
   PROJECT_DATA_ARCHIVE_ROUTING_SCHEMA_VERSION,
@@ -48,11 +47,6 @@ type RawLocationRow = {
   routing_schema_version?: unknown;
 };
 
-type RawJournalRow = {
-  state?: unknown;
-  lease_epoch?: unknown;
-};
-
 export function isProjectDataArchiveLocationState(
   value: unknown
 ): value is ProjectDataArchiveLocationState {
@@ -68,15 +62,6 @@ export function isProjectDataArchiveOwnerKind(
   return (
     typeof value === 'string' &&
     PROJECT_DATA_ARCHIVE_OWNER_KINDS.includes(value as ProjectDataArchiveOwnerKind)
-  );
-}
-
-export function isProjectDataArchiveJournalState(
-  value: unknown
-): value is ProjectDataArchiveJournalState {
-  return (
-    typeof value === 'string' &&
-    PROJECT_DATA_ARCHIVE_JOURNAL_STATES.includes(value as ProjectDataArchiveJournalState)
   );
 }
 
@@ -333,25 +318,6 @@ export function assertArchiveJournalTransition(
   }
 }
 
-export async function readArchiveJournalState(
-  env: Env,
-  migrationId: string
-): Promise<ProjectDataArchiveJournalState | null> {
-  const row = await env.DATABASE.prepare(
-    'SELECT state FROM project_data_archive_migrations WHERE migration_id = ?'
-  )
-    .bind(migrationId)
-    .first<RawJournalRow>();
-  if (!row) return null;
-  if (!isProjectDataArchiveJournalState(row.state)) {
-    throw new ProjectDataArchiveJournalError(
-      'unknown_state',
-      'ProjectData archive journal row has an unknown state'
-    );
-  }
-  return row.state;
-}
-
 export async function casArchiveJournalState(
   env: Env,
   input: {
@@ -415,14 +381,4 @@ export async function casArchiveJournalState(
     .bind(...values, input.migrationId, input.from)
     .run();
   return (result.meta.changes ?? 0) > 0;
-}
-
-export async function hasProjectDataArchiveNonRootPointers(env: Env): Promise<boolean> {
-  const row = await env.DATABASE.prepare(
-    `SELECT 1 AS present
-     FROM project_data_session_locations
-     WHERE location_state != 'root'
-     LIMIT 1`
-  ).first<{ present: number }>();
-  return row?.present === 1;
 }

@@ -14,7 +14,7 @@ import { collectSourceFiles, SRC_ROOT } from '../../helpers/source-tree';
 
 /** Calls that resolve a platform credential or send a request upstream on one (not definitions). */
 const PLATFORM_SPEND_CALL =
-  /(?<!function )\b(?:resolveUpstreamAuth|resolveOpenAIProxyCredential|forwardToAnthropic|forwardToOpenAI|forwardToOpenAIResponses|forwardToWorkersAI|upstreamFetch)\(/;
+  /(?<!function )\b(?:resolveUpstreamAuth|resolveOpenAIProxyCredential|forwardToAnthropic|forwardToOpenAI|forwardToWorkersAI|upstreamFetch)\(/;
 /**
  * The native Anthropic routes run their gates in one shared admission step
  * (`ai-proxy-anthropic-prelude.ts`). A call to it counts as both gates only because the last test

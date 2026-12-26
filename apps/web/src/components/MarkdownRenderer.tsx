@@ -18,6 +18,7 @@ import { importWithRetry } from '../lib/lazy-with-retry';
 import { markdownUrlTransform } from './markdown/markdown-embed-ref';
 import { MarkdownImage, MarkdownParagraph } from './markdown/MarkdownEmbeds';
 import { MarkdownLink } from './markdown/MarkdownLink';
+import { remarkSoftBreaks } from './markdown/remark-soft-breaks';
 
 // ---------- Mermaid Loading ----------
 
@@ -321,11 +322,17 @@ export const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
+/** Module scope for the same reason as `MARKDOWN_COMPONENTS`: one identity across renders. */
+const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS_WITH_BREAKS = [remarkGfm, remarkSoftBreaks];
+
 export const RenderedMarkdownImpl: FC<{
   content: string;
   style?: CSSProperties;
   inline?: boolean;
-}> = ({ content, style, inline }) => {
+  /** Keep the line breaks typed inside a paragraph (a person's own short text). */
+  breaks?: boolean;
+}> = ({ content, style, inline, breaks }) => {
   return (
     <div
       className={
@@ -337,7 +344,7 @@ export const RenderedMarkdownImpl: FC<{
       data-testid="rendered-markdown"
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS}
         components={MARKDOWN_COMPONENTS}
         urlTransform={markdownUrlTransform}
       >

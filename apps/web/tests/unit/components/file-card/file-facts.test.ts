@@ -77,7 +77,7 @@ describe('fileFacts', () => {
 });
 
 describe('stillKindOf', () => {
-  const library = { from: 'library' as const, url: 'https://api.test/f/preview' };
+  const library = { from: 'stored' as const, url: 'https://api.test/f/preview' };
   const remote = (name: string, mimeType: string, sizeBytes?: number): CardFile => ({
     name,
     mimeType,
@@ -133,7 +133,7 @@ describe('stillKindOf', () => {
   it('draws nothing for a type that is not a picture, a video or a PDF', () => {
     expect(stillKindOf(remote('a.csv', 'text/csv', 10))).toBeNull();
     expect(stillKindOf(remote('a.zip', 'application/zip', 10))).toBeNull();
-    // The Library's preview does not serve audio or SVG.
+    // A stored recording is not read for a card, and the API does not serve SVG.
     expect(stillKindOf(remote('a.mp3', 'audio/mpeg', 10))).toBeNull();
     expect(stillKindOf(remote('a.svg', 'image/svg+xml', 10))).toBeNull();
   });

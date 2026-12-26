@@ -1,4 +1,3 @@
-import type { ProviderCatalog } from '@simple-agent-manager/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -37,8 +36,6 @@ export type { PendingDerived } from './types';
 
 export type SessionScope = 'my' | 'all';
 
-const EMPTY_PROVIDER_CATALOGS: ProviderCatalog[] = [];
-
 export function useProjectChatState() {
   const navigate = useNavigate();
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -56,35 +53,8 @@ export function useProjectChatState() {
   const initialLoadRef = useRef<Promise<ChatSessionResponse[]>>(Promise.resolve([]));
   // The new-chat composer and its start path, shared with the Project Overview's task box.
   const composer = useNewChatComposer();
-  const {
-    message,
-    setMessage,
-    submitting,
-    submitError,
-    setSubmitError,
-    configuredAgents,
-    selectedAgentType,
-    setSelectedAgentType,
-    agentProfiles,
-    selectedProfileId,
-    profileChoice,
-    skills,
-    selectedSkillId,
-    setSelectedSkillId,
-    attachments,
-    hasCloudCredentials,
-    hasUserCloudCredentials,
-    transcribeApiUrl,
-  } = composer;
-  const {
-    taskResourceReqs,
-    setTaskResourceReqs,
-    taskResourceErrors,
-    setTaskResourceErrors,
-    agentOverrides,
-    setAgentOverrides,
-    resetComposerOverrides,
-  } = composer.overrides;
+  const { setMessage, setSubmitError, hasCloudCredentials } = composer;
+  const { resetComposerOverrides } = composer.overrides;
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Sidebar filtering
@@ -98,12 +68,8 @@ export function useProjectChatState() {
   // Track explicit "new chat" intent so auto-select doesn't override it
   const newChatIntentRef = useRef(false);
 
-  // The catalog is only meaningful once the user can actually provision, matching the
-  // previous behaviour where it was fetched inside the `hasCloud` branch.
-  const { catalogs: allProviderCatalogs } = useProviderCatalog(
-    hasCloudCredentials ? queryScope : ''
-  );
-  const providerCatalogs = hasCloudCredentials ? allProviderCatalogs : EMPTY_PROVIDER_CATALOGS;
+  // Warm the catalog query only after compute becomes available.
+  useProviderCatalog(hasCloudCredentials ? queryScope : '');
 
   // Slash command cache for pre-session autocomplete
   // Pass sessionId as refreshKey so cached commands are re-fetched when switching sessions
@@ -482,51 +448,11 @@ export function useProjectChatState() {
     sessionList,
     taskTitleMap,
     taskInfoMap,
-    message,
-    setMessage,
-    submitting,
-    submitError,
+    composer,
     handleSubmit,
     handleNewChat,
     handleSelect,
-    configuredAgents,
-    selectedAgentType,
-    setSelectedAgentType,
-    agentProfiles,
-    profilesLoading: profileChoice.profilesLoading,
-    selectedProfileId,
-    setSelectedProfileId: profileChoice.setSelectedProfileId,
-    profilePicker: profileChoice.profilePicker,
-    profileSheet: profileChoice.profileSheet,
-    openProfileSheet: profileChoice.openProfileSheet,
-    closeProfileSheet: profileChoice.closeProfileSheet,
-    skills,
-    selectedSkillId,
-    setSelectedSkillId,
-    providerCatalogs,
-    hasUserCloudCredentials,
-    profileWizard: profileChoice.profileWizard,
-    openProfileWizard: profileChoice.openProfileWizard,
-    closeProfileWizard: profileChoice.closeProfileWizard,
-    updateProfileWizard: profileChoice.updateProfileWizard,
-    createProfileFromWizard: profileChoice.createProfileFromWizard,
-    createDefaultChatProfile: profileChoice.createDefaultChatProfile,
-    suggestProfileName: profileChoice.suggestProfileName,
-    handleUpdateProfile: profileChoice.handleUpdateProfile,
     slashCommands,
-    selectedWorkspaceProfile: composer.selectedWorkspaceProfile,
-    setSelectedWorkspaceProfile: composer.setSelectedWorkspaceProfile,
-    selectedDevcontainerConfigName: composer.selectedDevcontainerConfigName,
-    setSelectedDevcontainerConfigName: composer.setSelectedDevcontainerConfigName,
-    selectedTaskMode: composer.selectedTaskMode,
-    handleTaskModeChange: composer.handleTaskModeChange,
-    taskResourceReqs,
-    setTaskResourceReqs,
-    taskResourceErrors,
-    setTaskResourceErrors,
-    agentOverrides,
-    setAgentOverrides,
-    ...attachments,
     provisioning,
     bootLogs,
     bootLogPanelOpen,
@@ -536,7 +462,6 @@ export function useProjectChatState() {
     handleFork,
     handleRetry,
     ...conversationActions,
-    transcribeApiUrl,
     getSessionState,
   };
 }

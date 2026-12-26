@@ -4,10 +4,11 @@
  * list_ideas, search_ideas).
  */
 import { ideaTaskPredicateSql } from '@simple-agent-manager/operations';
-import { listLinks, recordLink, removeLink } from '@simple-agent-manager/operations';
+import { recordLink, removeLink } from '@simple-agent-manager/operations';
 
 import type { Env } from '../../env';
 import { operationDeps } from '../../operation-ports';
+import { listSessionIdeas } from '../../services/session-ideas';
 import {
   getMcpLimits,
   INVALID_PARAMS,
@@ -141,26 +142,8 @@ export async function handleListLinkedIdeas(
     );
   }
 
-  const links = (await listLinks(operationDeps(env), tokenData.projectId, 'session', sessionId))
-    .filter((l) => l.sourceKind === 'session' && l.targetKind === 'idea')
-    .filter(
-      (link, index, all) =>
-        all.findIndex((candidate) => candidate.targetId === link.targetId) === index
-    );
-
-  // Enrich with task details from D1
-  const enriched: Array<{
-    taskId: string;
-    title: string | null;
-    status: string | null;
-    context: string | null;
-    linkedAt: number;
-    relation: string;
-  }> = [];
-
-  if (links.length > 0) {
-    // Batch-fetch task details in a single D1 query
-    const placeholders = links.map(() => '?').join(', ');
+  const enriched = await listSessionIdeas(env, tokenData.projectId, sessionId, async (ids) => {
+    const placeholders = ids.map(() => '?').join(', ');
     const rows = await env.DATABASE.prepare(
       // Through the shared predicate: a link to a row that is not an idea can only be a
       // legacy one, and showing it to an agent as a linked IDEA would be a claim this
@@ -168,23 +151,10 @@ export async function handleListLinkedIdeas(
       `SELECT id, title, status FROM tasks
         WHERE project_id = ? AND ${ideaTaskPredicateSql()} AND id IN (${placeholders})`
     )
-      .bind(tokenData.projectId, ...links.map((l) => l.targetId))
+      .bind(tokenData.projectId, ...ids)
       .all<{ id: string; title: string; status: string }>();
-
-    const taskMap = new Map((rows.results ?? []).map((t) => [t.id, t]));
-
-    for (const link of links) {
-      const task = taskMap.get(link.targetId);
-      enriched.push({
-        taskId: link.targetId,
-        title: task?.title ?? null,
-        status: task?.status ?? null,
-        context: link.context,
-        linkedAt: link.firstAt,
-        relation: link.relation,
-      });
-    }
-  }
+    return rows.results ?? [];
+  });
 
   return jsonRpcSuccess(requestId, {
     content: [

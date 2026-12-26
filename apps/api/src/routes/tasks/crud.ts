@@ -40,6 +40,7 @@ import {
   isLifecycleTaskStatus,
   recordTaskLifecycleEventBestEffort,
 } from '../../services/project-lifecycle-events';
+import { deleteKeptSavesForChat } from '../../services/session-kept-saves';
 import { type TaskDependencyEdge, wouldCreateTaskDependencyCycle } from '../../services/task-graph';
 import {
   canTransitionTaskStatus,
@@ -933,6 +934,13 @@ crudRoutes.post('/:taskId/close', requireAuth(), requireApproved(), async (c) =>
         action: 'skipped',
       });
     }
+  }
+
+  // An archived chat cannot wake, so nobody could recover its kept saves.
+  if (archiveChatSessionId) {
+    c.executionCtx.waitUntil(
+      deleteKeptSavesForChat(c.env, { chatSessionId: archiveChatSessionId, projectId, userId })
+    );
   }
 
   log.info('task.conversation_closed', { taskId, projectId, userId });

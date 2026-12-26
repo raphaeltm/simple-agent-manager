@@ -14,7 +14,7 @@ import { formatFileSize } from '../../../lib/file-utils';
 import type { AttachmentInfo } from '../../file-card/attachment-kind';
 import { fileFacts, type FileMedia } from '../../file-card/file-facts';
 import type { CardFile } from '../../file-card/file-still';
-import { FileThumb } from '../../file-card/FileCard';
+import { FILE_CARD_BOX, FileThumb } from '../../file-card/FileCard';
 import type { ProjectChatComposerAttachment } from '../ProjectChatComposer';
 import { firstLine, textMeta, type TextStats, useAttachmentInfo } from './useLocalFilePreview';
 
@@ -133,10 +133,7 @@ function AttachmentItem({ attachment: a, onOpen, onRemove, disabled }: ItemProps
             ? `${info.isPaste ? 'Pasted · ' : ''}${textMeta(stats, size)}`
             : fileFacts(info, a.file.size, media);
     body = (
-      <button
-        {...trigger}
-        className={`${TRIGGER} flex h-14 w-[212px] items-center gap-2.5 py-0 pl-2 pr-3 text-left ${borderTone}`}
-      >
+      <button {...trigger} className={`${TRIGGER} ${FILE_CARD_BOX} text-left ${borderTone}`}>
         <FileThumb file={file} size="sm" info={info} onMedia={setMedia} />
         <span className="flex min-w-0 flex-col">
           <span

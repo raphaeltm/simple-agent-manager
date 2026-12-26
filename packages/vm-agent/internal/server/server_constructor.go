@@ -77,7 +77,7 @@ func New(cfg *config.Config) (*Server, error) {
 	}
 
 	// Create error reporter for sending VM agent errors to CF observability.
-	errorReporter := errorreport.New(cfg.ControlPlaneURL, cfg.NodeID, cfg.CallbackToken, errorreport.Config{
+	errorReporter := errorreport.New(firstNonEmpty(cfg.NodeControlPlaneURL, cfg.ControlPlaneURL), cfg.NodeID, cfg.CallbackToken, errorreport.Config{
 		FlushInterval:    cfg.ErrorReportFlushInterval,
 		MaxBatchSize:     cfg.ErrorReportMaxBatchSize,
 		MaxBatchBytes:    cfg.ErrorReportMaxBatchBytes,

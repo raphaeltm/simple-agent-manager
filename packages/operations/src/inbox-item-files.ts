@@ -5,7 +5,8 @@
  * and on each of its responses (D1 `inbox_conversation_entries`, kind `response_links`). The
  * item read and the list both derive them here, from the same rows under the same cap
  * (`inbox.itemFilesMax`), so the count on a row and the list in the item agree. A person's own
- * reply attachments are not part of it: they are not readable after sending.
+ * reply attachments are not part of it: these are the files the agent handed over, and a
+ * person's own files show on the reply that sent them.
  */
 import {
   INBOX_FILE_LINK_KINDS,

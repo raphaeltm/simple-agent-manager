@@ -379,6 +379,75 @@ func TestWorkspaceBootstrapRestoresFenceAndSkipsPreservedEvictedOverlay(t *testi
 	}
 }
 
+// A workspace on someone's own machine is created once and restarted many times.
+func TestARestartedWorkspaceStillReachesItsRepository(t *testing.T) {
+	s, _, finish := newRestartGenerationTestServer(t, "running")
+	defer finish(errors.New("test complete"))
+	saved := persistence.WorkspaceMetadata{WorkspaceID: "boot-workspace", Repository: "group/repo", Branch: "sam/work",
+		BaseBranch: "develop", DefaultBranch: "trunk", RepoProvider: "gitlab", CloneURL: "https://git.example.test/group/repo.git",
+		RepositoryHost: "git.example.test", RepositoryPath: "group/repo", InternalGitURL: "https://internal.example.test/repo.git"}
+	if err := s.store.UpsertWorkspaceMetadata(saved); err != nil {
+		t.Fatal(err)
+	}
+	cfg := *s.config
+	cfg.WorkspaceID, cfg.ResumeSessionsOnStart = saved.WorkspaceID, true
+	if err := s.initializeBootWorkspace(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !s.isAllowedCredentialHostForWorkspace(saved.WorkspaceID, "git.example.test") ||
+		!s.isAllowedCredentialPathForWorkspace(saved.WorkspaceID, "group/repo.git") {
+		t.Error("its own repository is refused")
+	}
+	if s.isAllowedCredentialHostForWorkspace(saved.WorkspaceID, "other.example.test") ||
+		s.isAllowedCredentialPathForWorkspace(saved.WorkspaceID, "group/other.git") {
+		t.Error("another repository is allowed")
+	}
+	if s.internalGitRemote(saved.WorkspaceID) == nil {
+		t.Error("the internal remote is unknown")
+	}
+	if runtime := s.workspaces[saved.WorkspaceID]; runtime.DefaultBranch != "trunk" || runtime.BaseBranch != "develop" || runtime.CloneURL != saved.CloneURL {
+		t.Errorf("branches or address lost: %+v", runtime)
+	}
+}
+
+// On someone's own machine the agent starts again with the machine, and the machine can be off when
+// SAM sends a restart. Neither may leave the workspace and its unpushed work out of reach.
+func TestAWorkspaceOnAnOwnMachineCanAlwaysBeRestarted(t *testing.T) {
+	const later = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+	restart := func(next, expected string) string {
+		return `{"evictionGeneration":"` + next + `","expectedEvictionGeneration":"` + expected + `"}`
+	}
+	for _, tt := range []struct {
+		name, status, action, body string
+		own                        bool
+		want                       int
+	}{
+		{"stopped before a reboot", "running", "restart", restart(restartTestNextGeneration, restartTestGeneration), true, http.StatusAccepted},
+		{"an earlier restart never arrived", "stopped", "restart", restart(later, restartTestNextGeneration), true, http.StatusAccepted},
+		{"nor did an earlier rebuild", "running", "rebuild", restart(later, restartTestNextGeneration), true, http.StatusAccepted},
+		{"a late older restart", "stopped", "restart", restart("01ARZ3NDEKTSV4RRFFQ69G5FAA", ""), true, http.StatusConflict},
+		{"the same restart twice", "stopped", "restart", restart(restartTestGeneration, restartTestGeneration), true, http.StatusConflict},
+		{"a rented machine that runs", "running", "restart", restart(restartTestNextGeneration, restartTestGeneration), false, http.StatusConflict},
+		{"a rented machine that missed one", "stopped", "restart", restart(later, restartTestNextGeneration), false, http.StatusConflict},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, token, finish := newRestartGenerationTestServer(t, tt.status)
+			s.config.ResumeSessionsOnStart = tt.own
+			if changed, err := s.store.CompareAndSwapWorkspaceEvictionGeneration("ws-restart", "", restartTestGeneration); err != nil || !changed {
+				t.Fatal(changed, err)
+			}
+			s.workspaces["ws-restart"].EvictionGeneration = restartTestGeneration
+			if rec := postWorkspaceReprovision(t, s, token, tt.action, tt.body); rec.Code != tt.want {
+				t.Fatalf("got %d: %s; want %d", rec.Code, rec.Body, tt.want)
+			}
+			finish(errors.New("test complete"))
+			if tt.want == http.StatusAccepted {
+				waitForRestartProvisionFailure(t, s)
+			}
+		})
+	}
+}
+
 func TestWorkspaceLifecycleLockReclaimsEntriesAfterWaitersAndCancellation(t *testing.T) {
 	s := &Server{}
 	first := s.workspaceLifecycleLock("ws")
