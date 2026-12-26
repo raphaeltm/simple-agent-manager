@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { runNodeCleanupSweep } from '../../../src/scheduled/node-cleanup';
+import { stopWorkspaceOnNode } from '../../../src/services/node-agent';
 import { deleteNodeResourcesStrict } from '../../../src/services/nodes';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
@@ -275,5 +276,21 @@ describe('node-cleanup sweep excludes user-owned nodes', () => {
 
     expect(stopCalls).toContain('managed-cf'); // control proves the cf-container query IS reached
     expect(stopCalls).not.toContain('byo-cf');
+  });
+
+  it('ends a forgotten workspace on an own machine, and leaves the machine alone', async () => {
+    seedNode({ id: 'byo-busy', nodeClass: 'user-owned', status: 'running', warmSince: null });
+    seedWorkspaceWithTerminalTask('ws-forgotten', 'byo-busy', 'task-over');
+    await runNodeCleanupSweep(makeEnv());
+    expect(stopWorkspaceOnNode).toHaveBeenCalledWith(
+      'byo-busy',
+      'ws-forgotten',
+      expect.anything(),
+      'user-1',
+      expect.anything()
+    );
+    expect(sqlite?.prepare('SELECT status FROM workspaces').get()).toEqual({ status: 'stopped' });
+    expect(sqlite?.prepare('SELECT status FROM nodes').get()).toEqual({ status: 'running' });
+    expect([...deleteCalls, ...stopCalls]).toEqual([]);
   });
 });

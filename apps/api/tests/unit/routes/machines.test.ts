@@ -362,6 +362,41 @@ describe('a registered machine', () => {
     expect(await ask()).toBeNull();
   });
 
+  it('hears which of its workspaces SAM ended while it was off', async () => {
+    const { nodeId, machineKey } = (await join()).body;
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const rows: [id: string, node: string, status: string, updatedAt: string][] = [
+      ['runs', nodeId, 'running', daysAgo(30)],
+      ['starts', nodeId, 'creating', daysAgo(30)],
+      ['stopped', nodeId, 'stopped', daysAgo(6)],
+      ['stopped-long-ago', nodeId, 'stopped', daysAgo(8)],
+      ['quarantined', nodeId, 'stopping', daysAgo(8)],
+      ['deleted', nodeId, 'deleted', daysAgo(0)],
+      ['elsewhere', 'another-node', 'running', daysAgo(0)],
+    ];
+    for (const [id, node, status, updatedAt] of rows) {
+      sqlite
+        .prepare(
+          `INSERT INTO workspaces (id, node_id, user_id, name, status, created_at, updated_at)
+           VALUES (?, ?, 'user-1', 'w', ?, ?, ?)`
+        )
+        .run(id, node, status, updatedAt, updatedAt);
+    }
+    const { status, body } = await post(
+      `/${nodeId}/token`,
+      { kept: [], running: [...rows.map(([id]) => id), 'unknown'] },
+      { Authorization: `Bearer ${machineKey}` }
+    );
+    expect(status).toBe(200);
+    expect(body.kept.forget).toEqual([
+      'stopped-long-ago',
+      'quarantined',
+      'deleted',
+      'elsewhere',
+      'unknown',
+    ]);
+  });
+
   it('cannot use its key for another machine', async () => {
     const mine = (await join()).body;
     const other = (await join()).body;

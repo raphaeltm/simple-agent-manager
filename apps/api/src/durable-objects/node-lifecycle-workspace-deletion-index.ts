@@ -99,9 +99,7 @@ export async function repairWorkspaceDeletionDueIndex(
 }
 
 type WorkspaceDeletionIndexInspection =
-  | { status: 'empty' }
-  | { status: 'valid'; deleteAt: number }
-  | { status: 'repaired' };
+  { status: 'empty' } | { status: 'valid'; deleteAt: number } | { status: 'repaired' };
 
 async function inspectFirstWorkspaceDeletionIndex(
   storage: DurableObjectStorage
