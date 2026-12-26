@@ -202,6 +202,51 @@ describe('placing a workspace on a registered machine', () => {
     expect(await place('user')).toBe(false);
   });
 
+  it('refuses a plan that names no pool', async () => {
+    seedPool('user');
+    seedMachine('user');
+    expect(
+      await place('user', { capacityPlacementSnapshot: null, authorityNodeClass: 'user-owned' })
+    ).toBe(false);
+    expect(
+      await place('user', {
+        capacityPlacementSnapshot: snapshot('user', {
+          capacityPoolId: null,
+          capacityPoolScope: null,
+        }),
+      })
+    ).toBe(false);
+  });
+
+  it("is not outranked by a project pool that only holds someone else's machine", async () => {
+    seedPool('user');
+    seedMachine('user');
+    seedPool('project');
+    seedMachine('project', { id: 'machine-2', user_id: 'user-2' });
+    expect(await place('user')).toBe(true);
+    // Their own machine in it, or a cloud account of the project, makes that pool theirs to use.
+    seedMachine('project', { id: 'machine-3' });
+    expect(await place('user')).toBe(false);
+  });
+
+  it('is outranked by a project pool that has had a cloud account', async () => {
+    seedPool('user');
+    seedMachine('user');
+    seedPool('project');
+    seedMachine('project', { id: 'machine-2', user_id: 'user-2' });
+    insert('capacity_sources', {
+      id: 'source-1',
+      scope: 'project',
+      owner_project_id: PROJECT,
+      provider: 'hetzner',
+      source_kind: 'cloud-provider-credential',
+      status: 'disabled',
+      created_at: NOW,
+      updated_at: NOW,
+    });
+    expect(await place('user')).toBe(false);
+  });
+
   it('refuses when the plan names a pool the machine is not in', async () => {
     seedPool('user');
     seedPool('installation');

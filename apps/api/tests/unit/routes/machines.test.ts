@@ -87,8 +87,9 @@ beforeEach(() => {
   as('user-1');
   state.settings = {};
   sqlite.exec(`
-    INSERT INTO users (id, email, name, created_at, updated_at) VALUES
-      ('user-1', 'a@example.com', 'A', 0, 0), ('user-2', 'b@example.com', 'B', 0, 0);
+    INSERT INTO users (id, email, name, role, status, created_at, updated_at) VALUES
+      ('user-1', 'a@example.com', 'A', 'user', 'active', 0, 0),
+      ('user-2', 'b@example.com', 'B', 'user', 'active', 0, 0);
     INSERT INTO projects
       (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
       VALUES ('project-1', 'user-1', 'P', 'p', 'i', 'o/r', 'user-1', '', '');
@@ -103,6 +104,20 @@ beforeEach(() => {
 afterEach(() => sqlite.close());
 
 describe('joining', () => {
+  it.each([
+    [
+      'lost their project role',
+      `UPDATE project_members SET role = 'viewer' WHERE user_id = 'user-1'`,
+    ],
+    ['was suspended', `UPDATE users SET status = 'suspended' WHERE id = 'user-1'`],
+  ])('refuses a code whose owner %s since, and leaves no pool behind', async (_why, change) => {
+    const { code } = (await create(PROJECT_POOL)).body;
+    sqlite.exec(change);
+    expect((await enroll(code)).status).toBe(403);
+    expect(count('nodes')).toBe(0);
+    expect(count('capacity_pools')).toBe(0);
+  });
+
   it('puts the machine in the chosen pool, as a machine SAM does not own', async () => {
     const created = await create();
     expect(created.status).toBe(201);
@@ -239,6 +254,14 @@ describe('limits and permissions', () => {
 });
 
 describe('a registered machine', () => {
+  it('gets no more tokens while its owner is suspended', async () => {
+    const { nodeId, machineKey } = (await join()).body;
+    sqlite.exec(`UPDATE users SET status = 'suspended' WHERE id = 'user-1'`);
+    expect(await token(machineKey, nodeId)).toBe(401);
+    sqlite.exec(`UPDATE users SET status = 'active' WHERE id = 'user-1'`);
+    expect(await token(machineKey, nodeId)).toBe(200);
+  });
+
   it('gets a fresh token for its key only while it is registered', async () => {
     const { nodeId, machineKey } = (await join()).body;
     expect(await token(machineKey, nodeId)).toBe(200);

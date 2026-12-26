@@ -105,7 +105,7 @@ export function buildPlacementAuthoritySqlPredicate(
   }
 
   if (nodeClass === 'user-owned') {
-    if (!snapshot?.capacityPoolId) return { sql: clauses.join('\n'), binds };
+    if (!snapshot) return impossiblePredicate();
     const membership = buildMachineMembershipSql(nodeAlias, nodeUserIdSql, input, snapshot);
     return joinPredicates({ sql: clauses.join('\n'), binds }, membership);
   }
@@ -146,7 +146,7 @@ export function buildPlacementAuthoritySqlPredicate(
   const higherPrecedenceExclusion = buildHigherPrecedenceDefaultCapacityPoolExclusionSql(
     concrete.capacityPoolScope,
     { userId: input.userId, projectId: input.projectId ?? null },
-    { userIdSql: nodeUserIdSql }
+    { userIdSql: nodeUserIdSql, workloadRole: input.workloadRole }
   );
 
   clauses.push(
@@ -277,7 +277,7 @@ function buildLegacyUnpooledAuthorityPredicate(
 ): PlacementAuthoritySqlPredicate {
   const exclusion = buildAnyDefaultCapacityPoolExclusionSql(
     { userId: input.userId, projectId: input.projectId ?? null },
-    { userIdSql: nodeUserIdSql }
+    { userIdSql: nodeUserIdSql, workloadRole: input.workloadRole }
   );
 
   const unpooledSql = `AND ${nodeAlias}.capacity_pool_id IS NULL
@@ -465,7 +465,7 @@ function buildMachineMembershipSql(
   const outranked = buildHigherPrecedenceDefaultCapacityPoolExclusionSql(
     scope,
     { userId: input.userId, projectId: input.projectId ?? null },
-    { userIdSql: nodeUserIdSql }
+    { userIdSql: nodeUserIdSql, workloadRole: input.workloadRole }
   );
   return {
     sql: `AND ${nodeAlias}.status = 'running'

@@ -1,5 +1,6 @@
 import { STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
 
+import { MACHINE_LOCATION } from '../../services/capacity-pool-machines';
 import type { TaskRunnerState } from './types';
 
 const POOL_LABELS = {
@@ -15,7 +16,10 @@ const POOL_LABELS = {
 export function noAvailableMachineError(state: TaskRunnerState, unreachable: boolean): Error {
   const scope = state.config.capacityPoolSelection?.scope;
   const pool = scope ? POOL_LABELS[scope] : 'this pool';
-  const hosts = state.stepResults.placementDiagnostics?.hosts ?? [];
+  // The person's cloud VMs from other pools were looked at too, and say nothing about the machine.
+  const hosts = (state.stepResults.placementDiagnostics?.hosts ?? []).filter(
+    (host) => host.location === MACHINE_LOCATION
+  );
   const reasons = [...new Set(hosts.flatMap((host) => host.reasons ?? []))];
   const offline = unreachable || (reasons.length === 1 && reasons[0] === STALE_TELEMETRY_REASON);
   const message = offline

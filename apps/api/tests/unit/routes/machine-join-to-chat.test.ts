@@ -46,6 +46,7 @@ import { handleNodeSelection } from '../../../src/durable-objects/task-runner/no
 import { machinesRoutes } from '../../../src/routes/machines';
 import {
   resolveTaskStartCapacityPoolSelection,
+  resolveTaskStartPlacementCredentialAttribution,
   type TaskStartPlacement,
 } from '../../../src/services/placement-resolver';
 import { reserveWorkspacePlacement } from '../../../src/services/workspace-placement';
@@ -93,6 +94,34 @@ async function joinedMachine(pool: object): Promise<string> {
     )
     .run(RELEASE, now, now, '{"cpuLoadAvg1":0,"memoryPercent":10,"diskPercent":10}', nodeId!);
   return nodeId!;
+}
+
+/** What every way of starting a run asks first: where may it go, and who pays? */
+function resolveStart(userId = 'user-1', workloadRole: 'workspace' | 'deployment' = 'workspace') {
+  return resolveTaskStartPlacementCredentialAttribution(
+    drizzle(env.DATABASE, { schema }),
+    {
+      entryPoint: 'task-submit',
+      taskId: 'task-1',
+      projectId: 'project-1',
+      userId,
+      project: {},
+      explicit: {},
+      credentialProjectPolicy: 'current-project',
+      taskModeDefault: 'workspace-profile',
+      workloadRole,
+    } as never,
+    { env, capacityPoolEnsure: false }
+  );
+}
+
+/** An empty pool SAM's admin made for everyone. */
+function installationPool() {
+  sqlite.exec(`
+    INSERT INTO capacity_pools (id, scope, name, is_default, revision, status, configuration_state,
+      strategy, deployment_strategy, exhaustion_policy, migration_state, created_at, updated_at)
+    VALUES ('pool-all', 'installation', 'All', 1, 1, 'active', 'configured-ready', 'balanced', 'balanced',
+      'queue', 'complete', '', '')`);
 }
 
 async function selectNode(projectId = 'project-1', preferredNodeId?: string) {
@@ -143,13 +172,16 @@ beforeEach(() => {
   sqlite = new Database(':memory:');
   createAllSchemaTables(sqlite, schema);
   sqlite.exec(`
-    INSERT INTO users (id, email, name, created_at, updated_at) VALUES ('user-1', 'a@example.com', 'A', 0, 0);
+    INSERT INTO users (id, email, name, role, status, created_at, updated_at) VALUES
+      ('user-1', 'a@example.com', 'A', 'user', 'active', 0, 0),
+      ('user-2', 'b@example.com', 'B', 'user', 'active', 0, 0);
     INSERT INTO projects
       (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
       VALUES ('project-1', 'user-1', 'P', 'p', 'i', 'o/r', 'user-1', '', ''),
              ('project-2', 'user-1', 'Q', 'q', 'i', 'o/s', 'user-1', '', '');
     INSERT INTO project_members (project_id, user_id, role, status, created_at, updated_at) VALUES
       ('project-1', 'user-1', 'owner', 'active', '', ''),
+      ('project-1', 'user-2', 'owner', 'active', '', ''),
       ('project-2', 'user-1', 'owner', 'active', '', '');`);
   env = {
     DATABASE: withNumberedD1Bindings(createSqliteD1(sqlite)),
@@ -235,5 +267,45 @@ describe('a chat in a pool that holds only a machine', () => {
     const machine = await joinedMachine({ scope: 'project', projectId: 'project-1' });
     expect((await selectNode('project-2')).state.stepResults.nodeId).not.toBe(machine);
     expect((await selectNode('project-1')).state.stepResults.nodeId).toBe(machine);
+  });
+});
+
+describe('a run on your own machine', () => {
+  it('needs no cloud account and is charged to nobody', async () => {
+    await joinedMachine({ scope: 'user' });
+    expect(await resolveStart()).toMatchObject({
+      credential: null,
+      effectiveProvider: null,
+      credentialAttributionSource: 'self-hosted',
+      quotaCredentialSource: 'self-hosted',
+    });
+  });
+
+  it('still needs one when no machine joined', async () => {
+    expect(await resolveStart()).toMatchObject({ errorKind: 'credentials' });
+  });
+});
+
+describe('a pool with only one person’s machine', () => {
+  beforeEach(async () => {
+    installationPool();
+    await joinedMachine({ scope: 'project', projectId: 'project-1' });
+  });
+  const poolOf = async (userId: string, role?: 'deployment') => {
+    const start = await resolveStart(userId, role);
+    // An empty cloud pool refuses; its message names the pool that decided.
+    return 'error' in start ? start.error : start.capacityPoolSelection?.scope;
+  };
+
+  it('decides for that person', async () => {
+    expect(await poolOf('user-1')).toBe('project');
+  });
+
+  it('leaves the other members of the project on the pool they had', async () => {
+    expect(await poolOf('user-2')).toContain('shared compute pool');
+  });
+
+  it('leaves app deployments on the pool they had', async () => {
+    expect(await poolOf('user-1', 'deployment')).toContain('shared compute pool');
   });
 });
