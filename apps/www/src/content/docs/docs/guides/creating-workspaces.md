@@ -98,6 +98,9 @@ Each machine fetches and stores the image directly with a short-lived link
   removed 30 days after it was last stored, or when the project is deleted.
 - A configuration that only names a ready-made `image`, with no Dockerfile or features, has nothing to
   store. Docker Compose configurations are not stored either.
+- Storing an image needs Docker's BuildKit builder (`docker buildx`). SAM adds it to machines that use the
+  Linux distribution's own Docker package. If it can't be added, devcontainers still build, without a
+  stored image.
 - The stored image is never required. If it is missing, damaged, too large or slow to arrive, the
   devcontainer is built from scratch. A build that fails or stalls with it runs once more without it.
 - [Machines people added themselves](/docs/architecture/security/#machines-people-add-themselves) and

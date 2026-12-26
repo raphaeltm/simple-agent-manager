@@ -1,7 +1,13 @@
 package dockersetup
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -103,5 +109,66 @@ func TestComposeArchSupported(t *testing.T) {
 		if got := composeArch(); got != "aarch64" {
 			t.Fatalf("composeArch() = %q, want aarch64", got)
 		}
+	}
+}
+
+// fakeHost puts a docker, dpkg-query, apt-cache and apt-get on PATH. docker has buildx once the
+// buildx file exists, and apt-get creates that file. dpkg stays real, for its version comparison.
+func fakeHost(t *testing.T, dockerPackage string, hasBuildx bool, candidate string) (aptLog string) {
+	t.Helper()
+	dir := t.TempDir()
+	aptLog = filepath.Join(dir, "apt.log")
+	plugin := filepath.Join(dir, "buildx")
+	if hasBuildx {
+		writeFile(t, plugin, "")
+	}
+	writeFile(t, filepath.Join(dir, "apt-get"), fmt.Sprintf("#!/bin/sh\necho \"$@\" >> %s\n: > %s\n", aptLog, plugin))
+	writeFile(t, filepath.Join(dir, "apt-cache"), fmt.Sprintf(
+		"#!/bin/sh\n[ -z %[1]q ] || printf 'docker-buildx:\\n  Candidate: %%s\\n' %[1]q\n", candidate))
+	writeFile(t, filepath.Join(dir, "docker"), fmt.Sprintf("#!/bin/sh\n[ \"$1\" = buildx ] && [ -e %s ]\n", plugin))
+	writeFile(t, filepath.Join(dir, "dpkg-query"), fmt.Sprintf(
+		"#!/bin/sh\nfor last; do :; done\n[ \"$last\" = %q ] && printf installed\n", dockerPackage))
+	t.Setenv("SAM_DOCKER_CLI_PATH", "")
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	return aptLog
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnsureBuildx(t *testing.T) {
+	if _, err := exec.LookPath("dpkg"); err != nil {
+		t.Skip("needs dpkg to compare versions")
+	}
+	const current = "0.30.1-0ubuntu1~24.04.2"
+	cases := []struct {
+		name          string
+		dockerPackage string
+		hasBuildx     bool
+		candidate     string
+		wantInstall   bool
+		wantErr       bool
+	}{
+		{"docker.io without buildx gets it", "docker.io", false, current, true, false},
+		{"an installed plugin is left alone", "docker.io", true, current, false, false},
+		{"another Docker package is never replaced", "docker-ce", false, current, false, true},
+		{"a plugin too old for compose is not installed", "docker.io", false, "0.13.1+ds1-3", false, true},
+		{"a distribution without the package reports it", "docker.io", false, "", false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			aptLog := fakeHost(t, c.dockerPackage, c.hasBuildx, c.candidate)
+			if err := EnsureBuildx(context.Background()); (err != nil) != c.wantErr {
+				t.Fatalf("EnsureBuildx() = %v, want error %v", err, c.wantErr)
+			}
+			log, _ := os.ReadFile(aptLog)
+			if installed := strings.Contains(string(log), "install -y -qq docker-buildx"); installed != c.wantInstall {
+				t.Fatalf("apt-get calls = %q, want install %v", log, c.wantInstall)
+			}
+		})
 	}
 }

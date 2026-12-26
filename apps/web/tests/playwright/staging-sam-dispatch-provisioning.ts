@@ -70,6 +70,8 @@ export async function scopedDispatchQuery(
 const phases = new Set([
   'packages',
   'docker',
+  'buildx-plugin',
+  'compose-plugin',
   'docker-model-runner',
   'firewall',
   'tls-permissions',

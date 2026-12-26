@@ -82,6 +82,9 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 - [x] VM agent: R2 cache client (restore, save, fingerprint, disk checks, URL-free errors)
 - [x] VM agent: `--cache-from` wiring, retry without the cache, remove the override key and GHCR login
 - [x] VM agent: remove cache credential request fields, deploy registry login, unused publish types
+- [x] VM agent: install the `docker buildx` plugin where the distribution's Docker package lacks it. Found on
+      staging: without it the devcontainer CLI uses Docker's older builder, which records no build cache, so
+      nothing was stored
 - [x] Infrastructure: R2 lifecycle rule for `devcontainer-cache/`
 - [x] Deploy scripts, env reference, docs, rules and code comments
 - [x] Remove `.github/workflows/devcontainer-cache-experiments.yml` if nothing needs it
