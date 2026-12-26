@@ -157,7 +157,7 @@ Production data loss is catastrophic and irreversible. Multiple deterministic ga
 ## Key Concepts
 
 - **Workspace**: AI coding environment (VM + devcontainer + Claude Code)
-- **Node**: VM host that runs multiple workspaces
+- **Node**: rented VM or own machine hosting workspaces
 - **Provider**: Cloud infrastructure abstraction for supported compute providers (Hetzner, Scaleway, Vultr, Infomaniak, DigitalOcean, UpCloud, and GCP)
 - **Project**: Primary organizational unit linking a GitHub repo to workspaces, chat sessions, tasks, and activity
 - **ProjectData DO**: Per-project Durable Object with embedded SQLite for chat sessions, messages, activity events, ACP sessions (spec 027), and canonical `project_event_*` event-subscription storage. Accessed via `env.PROJECT_DATA.idFromName(projectId)`

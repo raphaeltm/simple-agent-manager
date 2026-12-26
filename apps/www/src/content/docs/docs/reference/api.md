@@ -836,11 +836,11 @@ a node or schedule provisioning (`apps/api/src/services/nodes.ts:createNodeRecor
 
 A Linux machine you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`).
 
-- `POST /api/machines` with `{ "name": "...", "pool": { "scope": "user" } }`, or `{ "scope": "project", "projectId": "..." }` as a project owner or admin, returns `201` with a one-time `code`, its `expiresAt`, and the `command` to run on the machine. Returns `403` when an administrator turned machines off and `409` at the machine limit.
+- `POST /api/machines` with `{ "name": "...", "pool": { "scope": "user" } }`, or `{ "scope": "project", "projectId": "..." }` as a project owner or admin, returns `201` with a one-time `code`, its `expiresAt`, and the `command` to run on the machine. If the pool does not exist yet, it is created when the machine joins. Returns `403` when an administrator turned machines off `409` at the machine limit, and `429` when one person asks for codes too fast.
 - `GET /api/machines` lists your machines and your unused codes.
-- `DELETE /api/nodes/:id` removes a machine. `POST /api/nodes/:id/stop` answers `409`: SAM cannot power off your machine.
+- `DELETE /api/nodes/:id` removes a machine from SAM, and its pool if that never had a cloud account and is empty now. Its tunnel and DNS record are deleted by the next cleanup sweep. Nothing on the machine is stopped or deleted. `POST /api/nodes/:id/stop` answers `409`: SAM cannot power off your machine.
 
-The command installs a background service and needs Docker on the machine. To take SAM off again, run `sudo /opt/sam/bin/vm-agent machine uninstall`.
+The command installs a background service and needs Docker on the machine. If the installation stops halfway, run the same command again. To take SAM off the machine, run `sudo /opt/sam/bin/vm-agent machine uninstall`.
 
 ### `GET /api/nodes`
 
@@ -860,7 +860,7 @@ Stop a running node. All workspaces on the node must be stopped first.
 
 ### `DELETE /api/nodes/:id`
 
-Delete a node and clean up DNS records and Hetzner resources.
+Delete a node, its DNS records and its server at the cloud provider. A [machine you added yourself](#machines-you-add-yourself) is only removed from SAM.
 
 ### `POST /api/nodes/:id/manual-deletion`
 

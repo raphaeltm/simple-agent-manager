@@ -55,6 +55,7 @@ the VM agent assumes it may change its host.
       (rename and move belong to the step 2 screen, which is their only user)
 - [x] Per-user limit enforced inside the claiming write, so two joins cannot both pass
 - [x] Tunnel fence accepts user-owned nodes; removing a machine releases tunnel and DNS
+      (the cleanup sweep deletes them, not the request)
 - [x] "Stop" on a user-owned node is refused with a clear message instead of ending its callbacks
 - [x] Authority SQL: a machine is placeable only through its current pool, project and owner
 - [x] Selection and runtime decision know machines; clear error for a machines-only pool
@@ -68,16 +69,28 @@ the VM agent assumes it may change its host.
 - [x] Container driver is the default: own network per workspace, nothing published beyond loopback,
       cloud metadata unreachable, host files not mounted
 - [x] Containers can be used inside a workspace without giving it root on the machine
-- [x] Downloads are verified; the machine updates itself to the required release
+- [x] Node.js and the tunnel connector are checked against pinned checksums, images by digest or tag;
+      the agent binary comes from the installation over HTTPS and must answer with the expected
+      version before it replaces the old one. The machine follows the installation's versions
+- [x] No admin rights (`sudo`) in a workspace: root there plus the looser inner Docker container could
+      take over the owner's computer. Agents can still run containers
 - [x] Workspaces return after a reboot and after an update
 
 ### Docs and tests
 
 - [x] Security architecture page (trust boundary, credentials), configuration/admin settings page
-- [x] Rules and skills that list callback routes, node classes and API routes
+- [x] Rules and skills that list callback routes, node classes and API routes (rules 34 and 61)
 - [x] Real-SQL tests: single use, expiry, wrong install, limit race, foreign user/project/pool, each
       with an owner control; one vertical test from enrollment to a placed workspace
-- [x] Go tests with `-race`: slot lifecycle, broker allow-list, container arguments, update, uninstall
+- [x] Go tests with `-race`: slot lifecycle, broker allow-list, container arguments, update;
+      real-Docker test (CI, as root) for isolation, reboot, deletion and what `uninstall` removes
+
+### Left for step 3 (sleep and clean-up)
+
+- Workspaces that SAM lost track of stay on a machine: the orphan and stopped-workspace sweeps skip
+  `user-owned` nodes (`apps/api/src/scheduled/node-cleanup/workspace-phases.ts`).
+- Old images and old versions of Node.js and the Docker client stay on a machine after an update.
+- "Stop workspace" stops its chats but not its containers.
 
 ## Acceptance criteria
 

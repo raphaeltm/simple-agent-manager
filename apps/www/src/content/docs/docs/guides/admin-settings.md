@@ -416,7 +416,7 @@ These **Operations** settings control whether people can add a Linux machine the
 | `machines.registrationEnabled`   | on      | on, off   | Whether new machines can join. Machines that already joined keep working when it is off                                  |
 | `machines.maxPerUser`            | 5       | 1–100     | Machines one person can have at a time. Each uses one tunnel and one DNS record in the installation's Cloudflare account |
 | `machines.joinCodeMinutes`       | 15      | 1–1440    | Minutes a one-time join code stays valid                                                                                 |
-| `machines.joinAttemptsPerMinute` | 20      | 1–10,000  | Attempts to use a join code, per minute and internet address                                                             |
+| `machines.joinAttemptsPerMinute` | 20      | 1–10,000  | Attempts to use a join code, per minute and internet address. Also how many codes one person can make per minute         |
 | `machines.keyRequestsPerMinute`  | 300     | 1–100,000 | Access renewals, per minute and internet address. Every machine asks about every two minutes                             |
 
 ## Eviction recovery
