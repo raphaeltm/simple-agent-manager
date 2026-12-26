@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"io"
 	"net/http"
 	"net/http/cgi"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
 )
@@ -30,6 +32,9 @@ type privateGitServer struct {
 	fetches   atomic.Int32
 	failFetch atomic.Int32
 	workspace atomic.Value
+	// resume, when set, makes the file download stop halfway until it is closed.
+	resume  chan struct{}
+	resumed chan struct{}
 }
 
 func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
@@ -53,6 +58,9 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 	}
 	commit("app.txt", "old version, only in history")
 	commit("app.txt", "current version")
+	large := make([]byte, 4<<20)
+	_, _ = rand.Read(large)
+	commit("large.bin", string(large))
 	runCheckoutBranchGit(t, seed, "checkout", "-b", "sam/existing")
 	commit("existing.txt", "only on the existing branch")
 	runCheckoutBranchGit(t, seed, "checkout", "main")
@@ -84,6 +92,20 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
+		if remote.resume != nil && remote.fetches.Load() == 2 && bytes.Contains(body, []byte("command=fetch")) {
+			whole := httptest.NewRecorder()
+			backend.ServeHTTP(whole, r)
+			for name, values := range whole.Header() {
+				w.Header()[name] = values
+			}
+			half := whole.Body.Len() / 2
+			_, _ = w.Write(whole.Body.Next(half))
+			w.(http.Flusher).Flush()
+			<-remote.resume
+			_, _ = io.Copy(w, whole.Body)
+			close(remote.resumed)
+			return
+		}
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
@@ -95,8 +117,12 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 // clone runs the real VM bootstrap step, with the shipped default filter unless a test changes it.
 func (remote *privateGitServer) clone(t *testing.T, workspace, base, branch string) error {
 	t.Helper()
+	return remote.cloneWithin(context.Background(), workspace, base, branch)
+}
+
+func (remote *privateGitServer) cloneWithin(ctx context.Context, workspace, base, branch string) error {
 	remote.workspace.Store(workspace)
-	return ensureRepositoryReady(context.Background(), &config.Config{
+	return ensureRepositoryReady(ctx, &config.Config{
 		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: "gitlab", RepositoryHost: remote.host,
 		BaseBranch: base, Branch: branch, WorkspaceDir: workspace,
 		StandaloneCloneFilter: remote.filter,
@@ -208,6 +234,31 @@ func TestVMCloneRetriesAfterFileDownloadFails(t *testing.T) {
 				t.Fatalf("retried branch = %q", got)
 			}
 		})
+	}
+}
+
+// The deadline passes while the files arrive, and the host sends the rest later. No part of the first
+// clone may write into the cleared directory: a new .git would make the next attempt skip the clone.
+func TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	remote.resume, remote.resumed = make(chan struct{}), make(chan struct{})
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := remote.cloneWithin(ctx, workspace, "main", "main"); err == nil || ctx.Err() == nil || remote.fetches.Load() != 2 {
+		t.Fatalf("error = %v, deadline = %v after %d fetches, want the deadline during the second", err, ctx.Err(), remote.fetches.Load())
+	}
+	close(remote.resume)
+	<-remote.resumed
+	time.Sleep(time.Second) // A process that is still running needs a moment to write what it received.
+	if _, err := os.Stat(filepath.Join(workspace, ".git")); !os.IsNotExist(err) {
+		t.Fatalf(".git came back after the workspace was cleared (stat error %v)", err)
+	}
+	if err := remote.clone(t, workspace, "main", "main"); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(workspace, "app.txt")); err != nil || string(got) != "current version" {
+		t.Fatalf("retried checkout = %q, %v", got, err)
 	}
 }
 

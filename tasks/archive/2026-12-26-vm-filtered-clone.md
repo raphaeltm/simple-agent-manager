@@ -35,6 +35,10 @@ July; VM workspaces did not.
 10. On a branch with several pushed commits, a save needs their old file versions, so it now also fails
     when the Git host answers `ls-remote` but not downloads. Before, only a host that did not answer
     `ls-remote` made it fail. Deferred: `tasks/backlog/2026-12-26-saves-need-the-git-host.md`.
+11. A clone stopped at its deadline left its download helper running. It recreated `.git` after the
+    workspace had been cleared, and the next attempt accepted an empty workspace. → 9
+12. Git before 2.31 in a devcontainer (Debian 11, Ubuntu 20.04) refuses `git bundle create --stdin` with
+    "Refusing to create empty bundle", so uncommitted work could not be saved there. Also on `main`. → 10
 
 ## Checklist
 
@@ -50,6 +54,9 @@ July; VM workspaces did not.
 - [x] 6. The sleep round-trip tests of #3283 and #3288 run on filtered clones
 - [x] 7. An old git in the devcontainer gets the setting it does read (`SupportOldGitInPartialClone`)
 - [x] 8. The token is never on disk (`authenticatedGitCommand`)
+- [x] 9. Stopping git also stops its helpers (`gitrepo.StopWithHelpers`,
+  `TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind`)
+- [x] 10. A save passes its revisions as arguments (`createSnapshotBundle`, `TestSnapshotBundleNeedsNoStdinForOldGit`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
 
 ## Acceptance criteria

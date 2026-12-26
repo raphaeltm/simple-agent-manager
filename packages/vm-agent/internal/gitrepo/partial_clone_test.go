@@ -14,6 +14,8 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 		wantErr       bool
 	}{
 		{name: "old git", version: "git version 2.20.1", partial: true, want: "origin"},
+		{name: "first git with the extension", version: "git version 2.17.1", partial: true, want: "origin"},
+		{name: "git that refuses the extension", version: "git version 2.16.6", partial: true, wantErr: true},
 		{name: "last git without support", version: "git version 2.23.4", partial: true, want: "origin"},
 		{name: "first git with support", version: "git version 2.24.0", partial: true},
 		{name: "vendor suffix", version: "git version 2.39.5 (Apple Git-154)", partial: true},

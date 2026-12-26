@@ -133,7 +133,7 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 		return base, "", skipped, err
 	}
 	revisions := append([]string{worktreeRef, indexRef}, basis...)
-	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", containerBundle, "--stdin"); err != nil {
+	if err := createSnapshotBundle(ctx, input, containerBundle, revisions); err != nil {
 		return base, "", skipped, fmt.Errorf("create container git bundle: %w", err)
 	}
 	if reportProgress != nil {

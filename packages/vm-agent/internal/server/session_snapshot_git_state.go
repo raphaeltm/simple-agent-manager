@@ -146,9 +146,10 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 // Comparing the two versions first downloads every file that differs, in one request, and changes
 // nothing in the checkout.
 func replaceSnapshotCheckout(ctx context.Context, git snapshotGitCommand, target string, args ...string) (string, error) {
-	// Without a commit checked out there are no files git could delete.
+	// Without a commit checked out there are no files git could delete. The threshold keeps git from
+	// loading whole files to count their lines.
 	if _, err := git(ctx, nil, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
-		if output, err := git(ctx, nil, "diff-tree", "-r", "--no-renames", "--shortstat", "HEAD", target); err != nil {
+		if output, err := git(ctx, nil, "-c", "core.bigFileThreshold=1", "diff-tree", "-r", "--no-renames", "--shortstat", "HEAD", target); err != nil {
 			return output, fmt.Errorf("download the files of %s: %w", target, err)
 		}
 	}

@@ -113,6 +113,22 @@ func snapshotWIPBundleBasis(ctx context.Context, git snapshotGitCommand, input s
 	return boundary, nil
 }
 
+// snapshotBundleMaxArguments bounds the revisions passed as arguments, well below the system's limit.
+const snapshotBundleMaxArguments = 1000
+
+// createSnapshotBundle writes the revisions to a bundle. `git bundle create --stdin` before git 2.31
+// (Debian 11, Ubuntu 20.04) ignores the refs it reads and refuses "to create empty bundle", so the
+// revisions are arguments unless there are too many.
+func createSnapshotBundle(ctx context.Context, input snapshotGitInputCommand, path string, revisions []string) error {
+	args := []string{"bundle", "create", path}
+	if len(revisions) <= snapshotBundleMaxArguments {
+		_, err := input(ctx, nil, nil, append(args, revisions...)...)
+		return err
+	}
+	_, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), append(args, "--stdin")...)
+	return err
+}
+
 // Only the remote default and history archives have a retention contract.
 // Installations retain refs/tags/archive/* until dependent snapshots expire;
 // arbitrary tags and feature branches can be deleted as soon as a PR closes.

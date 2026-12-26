@@ -48,8 +48,7 @@ func cloneWorkspaceRepository(ctx context.Context, cfg *config.Config, repoURL, 
 func authenticatedGitCommand(ctx context.Context, repoURL, cloneURL string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, gitBinaryPath, args...)
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
-	// Git's download helper outlives a git that is stopped at the deadline, and holds the output open.
-	cmd.WaitDelay = config.DefaultSessionSnapshotProgressReportTimeout
+	gitrepo.StopWithHelpers(cmd)
 	return cmd
 }
 

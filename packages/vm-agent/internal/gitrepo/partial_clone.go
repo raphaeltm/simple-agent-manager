@@ -28,6 +28,10 @@ func SupportOldGitInPartialClone(run func(...string) (string, error)) error {
 	if major > 2 || (major == 2 && minor >= 24) {
 		return nil
 	}
+	if major < 2 || minor < 17 {
+		// It would refuse every command in a repository with an extension it does not know.
+		return fmt.Errorf("git %d.%d does not support partial clones: files can be missing after a checkout", major, minor)
+	}
 	if _, err := run("config", "--local", "extensions.partialClone", "origin"); err != nil {
 		return fmt.Errorf("enable partial clone for git %d.%d: %w", major, minor, err)
 	}

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/workspace/vm-agent/internal/bootstrap"
-	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
 
@@ -31,8 +30,7 @@ var runStandaloneGitCommand = func(ctx context.Context, workDir string, extraEnv
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
 	}
-	// A download helper that git started outlives it and holds the output open.
-	cmd.WaitDelay = config.DefaultSessionSnapshotProgressReportTimeout
+	gitrepo.StopWithHelpers(cmd)
 	output, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(output)), err
 }

@@ -109,7 +109,7 @@ func (s *Server) createWIPBundleWithGitState(ctx context.Context, workDir string
 		return base, "", skipped, err
 	}
 	revisions := append([]string{worktreeRef, indexRef}, basis...)
-	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", bundlePath, "--stdin"); err != nil {
+	if err := createSnapshotBundle(ctx, input, bundlePath, revisions); err != nil {
 		_ = os.Remove(bundlePath)
 		return base, "", skipped, fmt.Errorf("create git bundle: %w", err)
 	}
