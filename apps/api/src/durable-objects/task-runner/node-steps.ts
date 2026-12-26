@@ -16,13 +16,15 @@ import {
   type CapacityAwareNodePlacementRow,
   capacityPoolNoCandidatesError,
   hasNoCapacityPoolCandidates,
+  isMachinesOnlySelection,
   resolveReusableNodeCapacitySnapshot,
 } from '../../services/placement-resolver';
 import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-node-authority';
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
+import { noAvailableMachineError } from './machine-pool-error';
+import { findUsableRunningNode, machineAnswers } from './machine-selection';
 import {
-  findNodeWithCapacity,
   getTaskReservation,
   hasReusableNodeReservationCapacity,
   nodeSatisfiesTaskResources,
@@ -211,7 +213,11 @@ export async function handleNodeSelection(
     }
 
     // Verify the VM agent is actually reachable before reusing
-    if (await verifyNodeAgentHealthy(node.id, rc)) {
+    const answers =
+      capacityPlacementSnapshot?.nodeClass === 'user-owned'
+        ? await machineAnswers(node.id, rc)
+        : await verifyNodeAgentHealthy(node.id, rc);
+    if (answers) {
       // An explicit pin has no alternative node, so it carries no backlog guard.
       adoptReusableNodeSelection(state, { nodeId: node.id, capacityPlacementSnapshot });
       await persistPlacementDiagnostics(state, rc, { queue: {} });
@@ -223,6 +229,20 @@ export async function handleNodeSelection(
       nodeId: node.id,
     });
     throw Object.assign(new Error('Specified node is not reachable'), { permanent: true });
+  }
+
+  // A pool that holds only people's own machines: take one that can run this now, or fail with the
+  // reason. Nothing is queued, no cloud VM is rented and no other runtime is tried.
+  if (isMachinesOnlySelection(selection)) {
+    const { node: machine, silentMachine } = await findUsableRunningNode(state, rc);
+    if (machine) {
+      adoptReusableNodeSelection(state, machine);
+      await persistPlacementDiagnostics(state, rc, { queue: {} });
+      await rc.advanceToStep(state, 'workspace_creation');
+      return;
+    }
+    await persistPlacementDiagnostics(state, rc);
+    throw noAvailableMachineError(state, silentMachine);
   }
 
   // Spread deliberately grows the selected pool until its explicit limit. Once
@@ -254,7 +274,7 @@ export async function handleNodeSelection(
   // Try existing running nodes with capacity. A node busy building another workspace is
   // still a candidate: this start queues behind its build slot, and ranking prefers the
   // shortest queue. Nothing here provisions because a build queue is long.
-  const existingNode = await findNodeWithCapacity(state, rc);
+  const { node: existingNode } = await findUsableRunningNode(state, rc);
   if (existingNode) {
     if (await verifyNodeAgentHealthy(existingNode.nodeId, rc)) {
       adoptReusableNodeSelection(state, existingNode);

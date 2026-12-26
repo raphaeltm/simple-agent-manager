@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -15,37 +16,27 @@ func (s *Server) isStandaloneWorkspaceExec() bool {
 	return s != nil && s.config != nil && s.config.IsStandaloneMode()
 }
 
+// standaloneWorkspaceCommands are the only programs the runtime itself may run in a standalone
+// workspace.
+var standaloneWorkspaceCommands = map[string]bool{
+	"cat": true, "cp": true, "find": true, "git": true, "id": true, "mkdir": true, "printenv": true,
+	"pwd": true, "realpath": true, "stat": true, "rm": true, "tar": true, "tee": true,
+}
+
+// standaloneWorkspaceCommandPath resolves an allowed program to a system path. Linux images keep
+// all of them in /usr/bin; macOS keeps some in /bin. PATH is never consulted: the workspace can
+// write to directories on it.
 func standaloneWorkspaceCommandPath(command string) (string, error) {
-	switch command {
-	case "cat":
-		return "/usr/bin/cat", nil
-	case "cp":
-		return "/usr/bin/cp", nil
-	case "find":
-		return "/usr/bin/find", nil
-	case "git":
-		return "/usr/bin/git", nil
-	case "id":
-		return "/usr/bin/id", nil
-	case "mkdir":
-		return "/usr/bin/mkdir", nil
-	case "printenv":
-		return "/usr/bin/printenv", nil
-	case "pwd":
-		return "/usr/bin/pwd", nil
-	case "realpath":
-		return "/usr/bin/realpath", nil
-	case "stat":
-		return "/usr/bin/stat", nil
-	case "rm":
-		return "/usr/bin/rm", nil
-	case "tar":
-		return "/usr/bin/tar", nil
-	case "tee":
-		return "/usr/bin/tee", nil
-	default:
+	if !standaloneWorkspaceCommands[command] {
 		return "", fmt.Errorf("unsupported standalone workspace command %q", command)
 	}
+	inBin := "/bin/" + command
+	if runtime.GOOS == "darwin" {
+		if _, err := os.Stat(inBin); err == nil {
+			return inBin, nil
+		}
+	}
+	return "/usr/bin/" + command, nil
 }
 
 func validateWorkspaceExecArgs(args []string) error {

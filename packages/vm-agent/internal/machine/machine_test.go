@@ -1,0 +1,503 @@
+package machine
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/workspace/vm-agent/internal/auth"
+)
+
+const testNodeToken = "the-real-node-token"
+
+type seen struct{ method, path, auth, body string }
+
+// fakeSAM is the control plane: it signs management tokens and records what machines send.
+type fakeSAM struct {
+	*httptest.Server
+	key *rsa.PrivateKey
+	mu  sync.Mutex
+	got []seen
+	// answers replaces the usual answer for some paths.
+	answers map[string]any
+}
+
+func newFakeSAM(t *testing.T) *fakeSAM {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeSAM{key: key}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.well-known/jwks.json" {
+			e := big.NewInt(int64(key.E)).Bytes()
+			reply(w, 200, map[string]any{"keys": []any{map[string]string{"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "k",
+				"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(e)}}})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.got = append(f.got, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
+		f.mu.Unlock()
+		if answer := f.answers[r.URL.Path]; answer != nil {
+			reply(w, 200, answer)
+			return
+		}
+		reply(w, 200, map[string]string{"answer": "from SAM"})
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeSAM) calls(path string) (out []seen) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, call := range f.got {
+		if strings.HasPrefix(call.path, path) {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+func (f *fakeSAM) management(t *testing.T, node, workspace, user string) string {
+	claims := jwt.MapClaims{"iss": f.URL, "aud": "node-management", "sub": user, "node": node, "type": "node-management",
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()}
+	if workspace != "" {
+		claims["workspace"] = workspace
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	token.Header["kid"] = "k"
+	signed, err := token.SignedString(f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+// stubLauncher stands in for a slot's agent process with a listener on the slot's port.
+type stubLauncher struct {
+	mu      sync.Mutex
+	servers map[string]*http.Server
+	fail    error
+	hits    []seen
+}
+
+func (l *stubLauncher) Prepare(context.Context, launchSpec) error { return nil }
+func (l *stubLauncher) Start(_ context.Context, spec launchSpec) error {
+	if l.fail != nil {
+		return l.fail
+	}
+	slot := Slot{Index: spec.Index}
+	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", slot.tunnelPort()), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path != "/health" {
+			l.mu.Lock()
+			l.hits = append(l.hits, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
+			l.mu.Unlock()
+		}
+		reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
+	})}
+	l.mu.Lock()
+	l.servers[spec.WorkspaceID] = server
+	l.mu.Unlock()
+	go func() { _ = server.ListenAndServe() }()
+	return nil
+}
+func (l *stubLauncher) Stop(_ context.Context, id string, _ int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if server := l.servers[id]; server != nil {
+		_ = server.Close()
+		delete(l.servers, id)
+	}
+	return nil
+}
+
+type rig struct {
+	sam      *fakeSAM
+	launcher *stubLauncher
+	slots    *slotManager
+	broker   http.Handler
+	http     http.Handler
+	layout   Layout
+	id       *Identity
+}
+
+func newRig(t *testing.T, l launcher) *rig {
+	sam := newFakeSAM(t)
+	layout := Layout{Root: t.TempDir()}
+	if err := layout.create(); err != nil {
+		t.Fatal(err)
+	}
+	id := &Identity{NodeID: "NODE1", UserID: "user1", RuntimeIncarnationID: "inc1", CallbackToken: testNodeToken,
+		MachineKey: "key", ControlPlaneURL: sam.URL, Slots: SlotOptions{Max: 2}}
+	stub, _ := l.(*stubLauncher)
+	if stub != nil {
+		stub.servers = map[string]*http.Server{}
+	}
+	slots := newSlotManager(layout, id, l)
+	cp := newControlPlane(layout, id)
+	validator, err := auth.NewJWTValidator(sam.URL+"/.well-known/jwks.json", id.NodeID, sam.URL, "workspace-terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		for _, slot := range slots.list() {
+			_ = l.Stop(context.Background(), slot.WorkspaceID, slot.Index)
+		}
+		cancel()
+	})
+	return &rig{sam: sam, launcher: stub, slots: slots, layout: layout, id: id,
+		broker: &broker{cp: cp, slots: slots},
+		http:   (&server{id: id, cp: cp, slots: slots, jwt: validator, base: ctx}).routes()}
+}
+
+func call(h http.Handler, method, path, token string, header map[string]string, body any) *httptest.ResponseRecorder {
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for name, value := range header {
+		req.Header.Set(name, value)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func route(workspace string) map[string]string {
+	return map[string]string{"X-SAM-Node-Id": "NODE1", "X-SAM-Workspace-Id": workspace}
+}
+
+func (r *rig) create(t *testing.T, workspace string) *httptest.ResponseRecorder {
+	return call(r.http, "POST", "/workspaces", r.sam.management(t, "NODE1", workspace, "user1"), route(workspace),
+		map[string]any{"workspaceId": workspace, "projectId": "proj-" + workspace, "callbackToken": "cb-" + workspace, "lightweight": false})
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	within(t, 10*time.Second, what, ok)
+}
+
+func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); {
+		if ok() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("never happened: %s", what)
+}
+
+func deletion(workspace string) map[string]string {
+	return map[string]string{"workspaceId": workspace, "nodeId": "NODE1", "nodeRuntimeIncarnationId": "inc1", "userId": "user1",
+		"workspaceGeneration": "", "deletionMode": "explicit"}
+}
+
+func TestWorkspaceLifecycle(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	eventually(t, "the create call reaches the slot's agent", func() bool {
+		r.launcher.mu.Lock()
+		defer r.launcher.mu.Unlock()
+		return len(r.launcher.hits) == 1 && r.launcher.hits[0].path == "/workspaces" && strings.Contains(r.launcher.hits[0].body, "cb-WS1")
+	})
+	// SAM repeats the call when an answer is lost. It must not start a second agent.
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted || len(r.slots.list()) != 1 {
+		t.Fatalf("repeated create: %d, %d slots", w.Code, len(r.slots.list()))
+	}
+	if w := call(r.http, "GET", "/workspaces/WS1/git/status", "", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "WS1") {
+		t.Fatalf("proxy: %d %s", w.Code, w.Body)
+	}
+	env, _ := os.ReadFile(r.layout.SlotEnv("WS1"))
+	if len(env) == 0 || bytes.Contains(env, []byte(testNodeToken)) || bytes.Contains(env, []byte("MACHINE_KEY")) {
+		t.Fatal("the node token must never reach a slot")
+	}
+
+	token := r.sam.management(t, "NODE1", "WS1", "user1")
+	other := deletion("WS1")
+	other["nodeRuntimeIncarnationId"] = "another"
+	if w := call(r.http, "DELETE", "/workspaces/WS1", token, route("WS1"), other); w.Code != http.StatusConflict {
+		t.Fatalf("deletion for another incarnation: %d", w.Code)
+	}
+	expired := deletion("WS1")
+	expired["deletionMode"], expired["preservationExpiresAt"] = "automatic", time.Now().Add(-time.Minute).Format(time.RFC3339Nano)
+	if w := call(r.http, "DELETE", "/workspaces/WS1", token, route("WS1"), expired); w.Code != http.StatusConflict {
+		t.Fatalf("automatic deletion without a live snapshot: %d", w.Code)
+	}
+	if r.slots.get("WS1") == nil {
+		t.Fatal("a refused deletion removed the workspace")
+	}
+	for range 2 { // the second call is SAM's retry
+		w := call(r.http, "DELETE", "/workspaces/WS1", token, route("WS1"), deletion("WS1"))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"physicalDeleted":true`) || !strings.Contains(w.Body.String(), `"nodeRuntimeIncarnationId":"inc1"`) {
+			t.Fatalf("delete: %d %s", w.Code, w.Body)
+		}
+	}
+	if _, err := os.Stat(r.layout.SlotDir("WS1")); !os.IsNotExist(err) {
+		t.Fatal("the workspace's files are still there")
+	}
+}
+
+func TestManagementTokensAreBoundToNodeAndWorkspace(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	body := map[string]string{"workspaceId": "WS1"}
+	for name, token := range map[string]string{
+		"none": "", "garbage": "x", "another node": r.sam.management(t, "NODE2", "WS1", "user1"),
+		"another workspace": r.sam.management(t, "NODE1", "WS2", "user1"), "node-wide": r.sam.management(t, "NODE1", "", "user1"),
+	} {
+		if w := call(r.http, "POST", "/workspaces", token, route("WS1"), body); w.Code != http.StatusUnauthorized {
+			t.Errorf("%s token: %d", name, w.Code)
+		}
+	}
+	if len(r.slots.list()) != 0 {
+		t.Fatal("a refused create made a slot")
+	}
+	if w := call(r.http, "GET", "/workspaces", r.sam.management(t, "NODE1", "WS1", "user1"), nil, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("a workspace token listed the node: %d", w.Code)
+	}
+	if w := call(r.http, "GET", "/workspaces", r.sam.management(t, "NODE1", "", "user1"), nil, nil); w.Code != 200 {
+		t.Errorf("node token: %d", w.Code)
+	}
+}
+
+// The app's machine page formats these without checking, so a missing one breaks the whole page.
+func TestMachinePageGetsEverySection(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	w := call(r.http, "GET", "/system-info", r.sam.management(t, "NODE1", "", "user1"), map[string]string{"X-SAM-Node-Id": "NODE1"}, nil)
+	var got map[string]map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != 200 || err != nil {
+		t.Fatalf("system info: %d %s", w.Code, w.Body)
+	}
+	for section, fields := range map[string][]string{
+		"cpu": {"loadAvg1", "loadAvg5", "loadAvg15", "numCpu"}, "memory": {"totalBytes", "usedBytes", "usedPercent"},
+		"disk": {"usedBytes", "usedPercent"}, "network": {"rxBytes"}, "uptime": {"seconds"},
+		"docker": {"containerList"}, "software": {"nodeVersion"}, "agent": {"version"},
+	} {
+		for _, field := range fields {
+			if got[section][field] == nil {
+				t.Errorf("%s.%s is missing", section, field)
+			}
+		}
+	}
+}
+
+func TestOwnerLimitAndFailureReport(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.create(t, "WS1")
+	r.create(t, "WS2")
+	if w := r.create(t, "WS3"); w.Code != http.StatusConflict {
+		t.Fatalf("a third workspace on a machine for two: %d", w.Code)
+	}
+	// SAM gives a sleeping workspace's place away long before it deletes the workspace.
+	act := func(workspace, action string) {
+		t.Helper()
+		eventually(t, workspace+" answers "+action, func() bool {
+			return call(r.http, "POST", "/workspaces/"+workspace+"/"+action, "", nil, nil).Code == http.StatusOK
+		})
+	}
+	act("WS1", "git/status") // any other call leaves it counted
+	if w := r.create(t, "WS3"); w.Code != http.StatusConflict {
+		t.Fatalf("a third workspace beside two running ones: %d", w.Code)
+	}
+	act("WS1", "stop")
+	if w := r.create(t, "WS3"); w.Code != http.StatusAccepted {
+		t.Fatalf("a new workspace beside a sleeping one: %d %s", w.Code, w.Body)
+	}
+	act("WS1", "restart")
+	if w := r.create(t, "WS4"); w.Code != http.StatusConflict {
+		t.Fatalf("a woken workspace does not count: %d", w.Code)
+	}
+
+	broken := newRig(t, &stubLauncher{fail: fmt.Errorf("no space left")})
+	broken.create(t, "WS9")
+	broken.create(t, "WS8")
+	eventually(t, "workspaces that never started give their places back", func() bool { return len(broken.slots.list()) == 0 })
+	if w := broken.create(t, "WS7"); w.Code != http.StatusAccepted {
+		t.Fatalf("a new workspace after two failed ones: %d %s", w.Code, w.Body)
+	}
+	eventually(t, "the failure is reported to SAM", func() bool {
+		calls := broken.sam.calls("/api/workspaces/WS9/provisioning-failed")
+		return len(calls) == 1 && calls[0].auth == "Bearer cb-WS9" && strings.Contains(calls[0].body, "no space left")
+	})
+}
+
+func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	one, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1", ProjectID: "P1"})
+	two, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "P2"})
+	do := func(path, token string, body any) int {
+		return call(r.broker, "POST", path, token, nil, body).Code
+	}
+	for path, want := range map[string]int{
+		"/slots/WS1/api/nodes/NODE1/ready":                          200,
+		"/slots/WS1/api/nodes/NODE1/heartbeat":                      200,
+		"/slots/WS1/api/projects/P1/node-acp-heartbeat":             200,
+		"/slots/WS1/api/nodes/NODE1/errors":                         200,
+		"/slots/WS1/api/projects/P2/node-acp-heartbeat":             403,
+		"/slots/WS1/api/nodes/NODE2/errors":                         403,
+		"/slots/WS1/api/nodes/NODE1/origin-ca-certificate":          403,
+		"/slots/WS1/api/nodes/NODE1/token":                          403,
+		"/slots/WS1/api/workspaces/WS2/callback-token/renew":        403,
+		"/slots/WS2/api/projects/P2/node-acp-heartbeat":             401, // WS1's secret on WS2's path
+		"/slots/NOPE/api/nodes/NODE1/heartbeat":                     404,
+		"/api/nodes/NODE1/heartbeat":                                404,
+		"/slots/WS1/api/nodes/NODE1/diagnostic-incidents/i1/upload": 200,
+	} {
+		if got := do(path, one.Secret, map[string]string{}); got != want {
+			t.Errorf("%s: got %d, want %d", path, got, want)
+		}
+	}
+	if len(r.sam.calls("/api/nodes/NODE1/heartbeat")) != 0 {
+		t.Error("a slot's heartbeat was passed on: it would report the node with one workspace")
+	}
+	if calls := r.sam.calls("/api/projects/P1/"); len(calls) != 1 || calls[0].auth != "Bearer "+testNodeToken {
+		t.Errorf("project heartbeat forwarded as %+v", calls)
+	}
+
+	renew := "/slots/WS1/api/workspaces/WS1/callback-token/renew"
+	if got := do(renew, "workspace-token", map[string]string{"nodeId": "NODE1", "nodeToken": two.Secret}); got != 401 {
+		t.Errorf("renewal with another slot's secret: %d", got)
+	}
+	if got := do(renew, "workspace-token", map[string]string{"nodeId": "NODE1", "nodeToken": one.Secret}); got != 200 {
+		t.Errorf("renewal: %d", got)
+	}
+	calls := r.sam.calls("/api/workspaces/WS1/")
+	if len(calls) != 1 || calls[0].auth != "Bearer workspace-token" || !strings.Contains(calls[0].body, testNodeToken) {
+		t.Errorf("renewal forwarded as %+v", calls)
+	}
+}
+
+func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.create(t, "WS1")
+	r.create(t, "WS2")
+	eventually(t, "both slots run", func() bool {
+		return r.slots.healthy(context.Background(), &Slot{Index: 0}) && r.slots.healthy(context.Background(), &Slot{Index: 1})
+	})
+	before := r.slots.get("WS1").Secret
+	// The machine loses power while WS2 is being deleted.
+	gone := r.slots.get("WS2")
+	gone.Deleting = true
+	_ = writeJSONFile(r.layout.SlotFile("WS2"), gone)
+	_ = r.launcher.Stop(context.Background(), "WS1", 0)
+	_ = r.launcher.Stop(context.Background(), "WS2", 1)
+
+	next := newSlotManager(r.layout, r.id, r.launcher)
+	if err := next.adopt(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "WS1 runs again and WS2 is gone", func() bool {
+		one := next.get("WS1")
+		return one != nil && one.Secret == before && next.healthy(context.Background(), one) && next.get("WS2") == nil
+	})
+}
+
+func TestWorkspaceIDsCannotLeaveTheSlotsDirectory(t *testing.T) {
+	for _, id := range []string{"", "..", "a/b", "a b", "a;b", strings.Repeat("a", 65)} {
+		if validWorkspaceID(id) == nil {
+			t.Errorf("%q accepted", id)
+		}
+	}
+	if validWorkspaceID("01MAP0S95VBMGZXQAPS3SQD01J") != nil {
+		t.Error("a real id was refused")
+	}
+}
+
+// processLauncher runs the real agent as this user, without confinement.
+type processLauncher struct {
+	mu   sync.Mutex
+	runs map[string]*exec.Cmd
+}
+
+func (l *processLauncher) Prepare(context.Context, launchSpec) error { return nil }
+func (l *processLauncher) Start(_ context.Context, spec launchSpec) error {
+	cmd := exec.Command(spec.Binary, spec.Args...)
+	log, err := os.Create(filepath.Join(filepath.Dir(spec.Dir), "agent.log"))
+	if err != nil {
+		return err
+	}
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = spec.Env, spec.Dir, log, log
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.runs[spec.WorkspaceID] = cmd
+	return cmd.Start()
+}
+func (l *processLauncher) Stop(_ context.Context, id string, _ int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if cmd := l.runs[id]; cmd != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		delete(l.runs, id)
+	}
+	return nil
+}
+
+// The slot's side of the contract is the unmodified standalone agent, so run it.
+func TestSlotRunsTheRealAgent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the agent")
+	}
+	r := newRig(t, &processLauncher{runs: map[string]*exec.Cmd{}})
+	if out, err := exec.Command("go", "build", "-o", r.layout.Binary(), "../..").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// The broker's port is fixed, as on a real machine.
+	brokerServer := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", brokerPort), Handler: r.broker}
+	go func() { _ = brokerServer.ListenAndServe() }()
+	t.Cleanup(func() { _ = brokerServer.Close() })
+	t.Cleanup(func() {
+		if t.Failed() {
+			log, _ := os.ReadFile(filepath.Join(r.layout.Slots(), "agent.log"))
+			t.Logf("agent log:\n%s\nSAM saw: %+v", log, r.sam.calls("/"))
+		}
+	})
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	eventually(t, "the agent reports the workspace ready", func() bool {
+		return len(r.sam.calls("/api/workspaces/WS1/ready")) > 0
+	})
+	if calls := r.sam.calls("/api/nodes/NODE1/ready"); len(calls) != 0 {
+		t.Errorf("the slot reported as the node: %+v", calls)
+	}
+	for _, sent := range r.sam.calls("/") {
+		if slot := r.slots.get("WS1"); strings.Contains(sent.auth+sent.body, slot.Secret) {
+			t.Errorf("a slot secret left the machine: %s %s", sent.method, sent.path)
+		}
+	}
+	w := call(r.http, "GET", "/workspaces/WS1/agent-sessions", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), nil)
+	if w.Code != 200 {
+		t.Errorf("sessions through the machine: %d %s", w.Code, w.Body)
+	}
+	if w := call(r.http, "GET", "/workspaces/WS1/agent-sessions", "", route("WS1"), nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("sessions without a token: %d", w.Code)
+	}
+	if w := call(r.http, "DELETE", "/workspaces/WS1", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), deletion("WS1")); w.Code != 200 {
+		t.Errorf("delete: %d %s", w.Code, w.Body)
+	}
+}

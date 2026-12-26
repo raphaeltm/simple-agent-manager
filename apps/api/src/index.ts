@@ -130,6 +130,7 @@ import { knowledgeRoutes } from './routes/knowledge';
 import { libraryRoutes } from './routes/library';
 import { libraryCommentRoutes } from './routes/library-comments';
 import { mailboxRoutes } from './routes/mailbox';
+import { machinesRoutes } from './routes/machines';
 import { mcpRoutes } from './routes/mcp';
 import { projectMcpConnectionRoutes, userMcpConnectionRoutes } from './routes/mcp-connections';
 import { missionRoutes } from './routes/missions';
@@ -414,6 +415,8 @@ app.route('/api/acp/codex-runtime', codexRuntimeRoutes);
 app.route('/api/agents', agentsCatalogRoutes);
 app.route('/api/model-catalog', modelCatalogRoutes);
 app.route('/api/bootstrap', bootstrapRoutes);
+// People's own machines. Session auth is per route: enroll/token authenticate the machine itself.
+app.route('/api/machines', machinesRoutes);
 app.route('/api/ui-governance', uiGovernanceRoutes);
 app.route('/api/transcribe', transcribeRoutes);
 app.route('/api/tts', ttsRoutes);

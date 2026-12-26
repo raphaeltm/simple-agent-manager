@@ -238,9 +238,12 @@ export interface TaskStartCapacityPoolSelection {
   workloadRole: CapacityWorkloadRole;
   poolSnapshot: CapacityPlacementSnapshot;
   candidates: TaskStartCapacityCandidate[];
+  /** Registered machines that are members of this pool. Absent on older persisted selections. */
+  machineCount?: number;
 }
 
 export interface CapacityAwareNodePlacementRow {
+  nodeClass?: string | null;
   vmSize: string | null;
   vmLocation: string | null;
   cloudProvider: string | null;
