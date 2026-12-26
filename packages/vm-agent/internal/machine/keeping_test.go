@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -391,6 +392,33 @@ func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
 	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
 	if len(r.slots.kept()) != 1 {
 		t.Error("files went although nobody knows how full the disk is")
+	}
+}
+
+// The list that a clean-up works through is a moment old.
+func TestCleaningUpSparesAChatThatIsWakingUp(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.asleep(t, "WS1")
+	stale := r.slots.sleeping("WS1")
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "proj-WS1", Continues: "WS1"}); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.discard(context.Background(), stale, "asleep too long")
+	r.slots.dropCaches(context.Background(), stale)
+	if !r.has("WS1", "work/node_modules/big") || !r.has("WS1", "home/.cache/pip/wheel") {
+		t.Error("the files went while their chat was waking up")
+	}
+}
+
+// SAM refuses a longer list, and the machine would then get neither its rules nor a new token.
+func TestAReportOfKeptFilesStaysWithinItsLimit(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	for i := range keptReportLimit + 1 {
+		id := fmt.Sprintf("WS%d", i)
+		r.slots.slots[id] = &Slot{WorkspaceID: id, KeptAt: time.Now().Add(time.Duration(i) * time.Minute)}
+	}
+	if kept := r.slots.kept(); len(kept) != keptReportLimit || kept[0].WorkspaceID != "WS0" {
+		t.Errorf("%d reported, first %q", len(kept), kept[0].WorkspaceID)
 	}
 }
 

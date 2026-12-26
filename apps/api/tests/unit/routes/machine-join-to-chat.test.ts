@@ -331,7 +331,7 @@ describe('a chat in a pool that holds only a machine', () => {
     const slept = { ...pool, sleptIn: { workspaceId: 'ws-1', nodeId } };
     const { state, next } = await selectNode('project-1', undefined, slept);
     expect([next, state.stepResults.nodeId]).toEqual(['workspace_creation', nodeId]);
-    // It slept on a server SAM rented, which has no files any more.
+    // It slept on a server SAM rented, which is gone.
     const elsewhere = { ...pool, sleptIn: { workspaceId: 'ws-1', nodeId: 'rented-1' } };
     expect((await selectNode('project-1', undefined, elsewhere)).next).toBe('node_provisioning');
     // Its backup is better than waiting for a machine that is off.

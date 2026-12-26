@@ -9,6 +9,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
+import { findMachineWithFiles } from '../../../src/durable-objects/task-runner/machine-selection';
 import { findNodeWithCapacity } from '../../../src/durable-objects/task-runner/node-selection';
 import {
   countPoolMachines,
@@ -19,6 +20,7 @@ import {
   type WorkspacePlacementInput,
 } from '../../../src/services/workspace-placement';
 import { capacityPoolRunnerState } from '../../helpers/capacity-pool-runner-state';
+import { createIncompatibleCapacityFixture } from '../../helpers/incompatible-agent-capacity-fixture';
 import { createAllSchemaTables, createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
 
 const POLICY = resolveWorkspaceAdmissionPolicy({} as never);
@@ -306,8 +308,25 @@ describe('waking a chat that slept on a machine', () => {
     const other = usual === 'machine-1' ? 'machine-2' : 'machine-1';
     sqlite.exec(`UPDATE nodes SET health_status = 'unhealthy' WHERE id = '${other}'`);
     expect(await find(other)).toBe(usual);
-    // A rented server has deleted the files: where the chat was before says nothing there.
-    expect(await find('a-server-that-is-gone')).toBe(usual);
+    expect(await find('a-machine-that-is-gone')).toBe(usual);
+  });
+
+  it('does not look for the files on a server SAM rents, which has deleted them', async () => {
+    const { sqlite: rented, state, rc } = createIncompatibleCapacityFixture();
+    const columns = (rented.pragma('table_info(nodes)') as { name: string }[])
+      .map(({ name }) => name)
+      .filter((name) => name !== 'id');
+    rented.exec(`UPDATE capacity_pools SET max_nodes = 2;
+      UPDATE nodes SET agent_version = 'current-agent', created_at = '${NOW}',
+        last_metrics = '${metrics}';
+      INSERT INTO nodes (id, ${columns}) SELECT 'slept-here', ${columns} FROM nodes`);
+    state.config.sleptIn = { workspaceId: 'ws-slept', nodeId: 'slept-here' };
+    // Both can take the chat, and the pool fills the busiest server first.
+    expect((await findNodeWithCapacity(state, rc))?.nodeId).toBe('existing-node');
+    rented.exec(`UPDATE nodes SET status = 'stopped' WHERE id = 'existing-node'`);
+    expect((await findNodeWithCapacity(state, rc))?.nodeId).toBe('slept-here');
+    expect(await findMachineWithFiles(state, rc)).toBeNull();
+    rented.close();
   });
 });
 
