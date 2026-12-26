@@ -231,10 +231,12 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
+		cancel()
+		// A start under way still writes the slot's record; the test's folder goes away next.
+		eventually(t, "the last start ends", func() bool { return slots.startingCount() == 0 })
 		for _, slot := range slots.list() {
 			_ = l.Remove(context.Background(), slot.WorkspaceID)
 		}
-		cancel()
 	})
 	return &rig{sam: sam, launcher: stub, slots: slots, layout: layout, id: id,
 		broker: &broker{cp: cp, slots: slots},
