@@ -10,6 +10,7 @@ import { log } from '../../lib/logger';
 import { getUserId } from '../../middleware/auth';
 import { errors } from '../../middleware/error';
 import { requireNodeOwnership } from '../../middleware/node-auth';
+import { pruneEmptyMachinePool } from '../../services/capacity-pool-machines';
 import { collectEnvironmentRouteHostnames } from '../../services/deployment-routing';
 import { cleanupAppRouteDNSRecords } from '../../services/dns';
 import { finalizeDeletion as finalizeNodeLifecycleDeletion } from '../../services/node-lifecycle';
@@ -112,6 +113,7 @@ async function removeDeletedNodeRecords(input: {
   userId: string;
   nodeRole: string | null;
   nodeClass: string | null;
+  capacityPoolId: string | null;
   cleanup: DeleteNodeResourcesResult;
 }): Promise<void> {
   if ((input.nodeRole ?? 'workspace') === 'deployment') {
@@ -137,6 +139,7 @@ async function removeDeletedNodeRecords(input: {
     await input.db
       .delete(schema.nodes)
       .where(and(eq(schema.nodes.id, input.nodeId), eq(schema.nodes.userId, input.userId)));
+    await pruneEmptyMachinePool(input.env, input.capacityPoolId);
     return;
   }
   await removeManagedNodeRecords(input.db, input.nodeId, input.userId, input.cleanup);
@@ -168,7 +171,7 @@ export async function deleteOwnedNode(
   db: NodesDb,
   node: Pick<
     typeof schema.nodes.$inferSelect,
-    'id' | 'nodeRole' | 'nodeClass' | 'lastHeartbeatAt' | 'createdAt'
+    'id' | 'nodeRole' | 'nodeClass' | 'capacityPoolId' | 'lastHeartbeatAt' | 'createdAt'
   >,
   userId: string
 ): Promise<void> {
@@ -236,7 +239,7 @@ export async function completeOwnerNodeRemoval(input: {
   db: NodesDb;
   node: Pick<
     typeof schema.nodes.$inferSelect,
-    'id' | 'nodeRole' | 'nodeClass' | 'lastHeartbeatAt' | 'createdAt'
+    'id' | 'nodeRole' | 'nodeClass' | 'capacityPoolId' | 'lastHeartbeatAt' | 'createdAt'
   >;
   userId: string;
   cleanup: DeleteNodeResourcesResult;
@@ -258,6 +261,7 @@ export async function completeOwnerNodeRemoval(input: {
     userId,
     nodeRole: node.nodeRole,
     nodeClass: node.nodeClass,
+    capacityPoolId: node.capacityPoolId,
     cleanup,
   });
 

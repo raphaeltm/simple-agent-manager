@@ -233,7 +233,16 @@ A channel with nothing published says so, for example **No Versioned release yet
 
 Prebuilt parts come from SAM's latest Daily release and are reused only when the code they were
 built from is unchanged, so an Edge or Versioned update may build a few more parts itself and take
-a little longer.
+a little longer. Your service can also reuse what its own last builds produced: container images,
+VM agent binaries and the CLI. It builds one of them again when something that goes into it changed
+or the stored copy or image record cannot be read, and an image also when its last rollout did not
+finish ([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). In staging mode
+it may keep an image for up to a day although packages the image installs have newer versions. An update that
+changes none of them takes minutes instead of rebuilding everything.
+
+New container images replace the running ones in two steps, so a broken image reaches part of
+your containers first. Deploys requested while staging mode is on replace them all in one step,
+which is faster (`deployEngineApi()` in `scripts/deploy/installer-engine-deploy.ts`).
 
 Services created before channels arrived (around 22 December 2026) have no **Update channel**
 control and follow Daily, as before; they get the control with their next update.
@@ -436,14 +445,16 @@ mode it was requested under, including when you resume it. To turn it on, tick t
   width="320"
 />
 
-|                                             | Off (default)                                                                               | On                                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Commits an agent may deploy                 | On GitHub `main`, newer than the deployed commit, with the internal `main` following GitHub | Any commit the internal repo holds: `agent/...` branches, older commits and the deployed commit included |
-| Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                 |
-| A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
-| Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
-| This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
-| Your updates                                | Latest release on your update channel, forward only, with your approval                     | The same                                                                                                 |
+|                                             | Off (default)                                                                               | On                                                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Commits an agent may deploy                 | On GitHub `main`, newer than the deployed commit, with the internal `main` following GitHub | Any commit the internal repo holds: `agent/...` branches, older commits and the deployed commit included                                      |
+| Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                                                      |
+| A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                                                            |
+| Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                                                           |
+| New container images                        | Replace the running ones in two steps                                                       | Replace them all in one step, your own updates included                                                                                       |
+| Newer packages inside container images      | Picked up by the next deploy (in images SAM published: by the next release)                 | Picked up by the first deploy a day or more after the last full build, security fixes included (in images SAM published: by the next release) |
+| This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                                                      |
+| Your updates                                | Latest release on your update channel, forward only, with your approval                     | The same                                                                                                                                      |
 
 **Deploy queue.** One agent at a time may deploy, in reservation order
 (`apps/installer/src/service/agent-queue.ts`). It follows the same rules the staging GitHub

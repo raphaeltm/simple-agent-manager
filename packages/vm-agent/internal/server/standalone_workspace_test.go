@@ -159,3 +159,34 @@ func TestStandaloneCheckoutKeepsCredentialsAndRedactsFailure(t *testing.T) {
 		t.Fatalf("temporary credential helper remains: %v", err)
 	}
 }
+
+func TestStandaloneCommitsCarryTheUsersName(t *testing.T) {
+	for name, tc := range map[string]struct{ user, email, want string }{
+		"known user":   {"Test Person", "person@example.test", "Test Person <person@example.test>"},
+		"without name": {"", "person@example.test", "person <person@example.test>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, remote := initSnapshotRemoteRepo(t)
+			home, workDir := t.TempDir(), filepath.Join(t.TempDir(), "work")
+			for _, inherited := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_CONFIG_GLOBAL"} {
+				t.Setenv(inherited, "")
+				_ = os.Unsetenv(inherited)
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", home)
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			runGit(t, home, "config", "--global", "url."+remote+".insteadOf", "https://git.example.test/owner/repo.git")
+			runtime := &WorkspaceRuntime{ID: "ws", Repository: "https://git.example.test/owner/repo.git", Branch: "main",
+				WorkspaceDir: workDir, GitUserName: tc.user, GitUserEmail: tc.email}
+			s := &Server{config: &config.Config{Role: config.RoleStandalone}, workspaces: map[string]*WorkspaceRuntime{"ws": runtime}}
+			if err := s.prepareStandaloneWorkspaceRuntime(t.Context(), runtime); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, workDir, "commit", "--allow-empty", "-m", "by the agent")
+			author, err := runStandaloneGitCommand(t.Context(), workDir, nil, "log", "-1", "--format=%an <%ae>")
+			if err != nil || author != tc.want {
+				t.Fatalf("author %q (%v), want %q", author, err, tc.want)
+			}
+		})
+	}
+}

@@ -185,7 +185,7 @@ interface AcpConversationItemViewProps {
   item: DisplayItem;
   onFileClick?: (path: string, line?: number | null) => void;
   onLoadToolContent?: (messageId: string) => Promise<ToolCallContentItem[]>;
-  /** When true, agent_message text is animated with per-character fade. */
+  /** When true, agent_message text that arrives is typed out. */
   animateText?: boolean;
   /** When true, user_message text is animated with per-character fade. */
   animateUserMessage?: boolean;
@@ -226,8 +226,8 @@ const NOTICE_DELIVERY_PROBLEMS: ReadonlySet<UserMessageDelivery['status']> = new
 ]);
 
 /** Renders a single ACP ConversationItem using the shared acp-client components.
- *  When `animateText` is true for agent_message items, MessageBubble renders with
- *  per-character fade-in animation via TypewriterText. */
+ *  When `animateText` is true for agent_message items, MessageBubble types out new text
+ *  via TypewriterText. */
 
 function AcpConversationItemViewImpl({
   item,

@@ -26,8 +26,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 import { VmAgentResponseError } from './vm-agent-response-error';
 
@@ -189,29 +189,6 @@ export async function proxyToVmAgent(
   return fetchVmAgentJson(env, workspace.nodeId, vmUrl, method, headers, body, timeoutMs);
 }
 
-/**
- * Privileged VM-agent proxy for SAM-owned MCP operations. This uses the
- * node-management audience, not browser/workspace-session auth, so direct
- * workspace requests cannot trigger privileged host build/publish behavior.
- */
-export async function proxyToVmAgentWithNodeManagement(
-  env: Env,
-  workspaceId: string,
-  userId: string,
-  projectId: string,
-  toolPath: VmAgentToolPath,
-  method: 'GET' | 'POST' = 'GET',
-  body?: unknown,
-  timeoutOverrideMs?: number
-): Promise<unknown> {
-  const workspace = await lookupWorkspaceForVmAgent(env, workspaceId, projectId);
-  const vmUrl = vmAgentToolUrl(env, workspace.nodeId, workspaceId, toolPath);
-  const timeoutMs = timeoutOverrideMs ?? getWorkspaceToolTimeout(env);
-
-  const headers = await nodeManagementHeaders(env, userId, workspace.nodeId, workspaceId);
-  return fetchVmAgentJson(env, workspace.nodeId, vmUrl, method, headers, body, timeoutMs);
-}
-
 export async function startBuildPublishJobOnVm(
   env: Env,
   workspaceId: string,
@@ -293,9 +270,7 @@ export async function handleGetWorkspaceInfo(
       tokenData.projectId,
       'workspace-info'
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, result);
   } catch (e) {
     return jsonRpcError(
       requestId,
@@ -320,9 +295,7 @@ export async function handleGetCredentialStatus(
       tokenData.projectId,
       'credential-status'
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, result);
   } catch (e) {
     return jsonRpcError(
       requestId,
@@ -347,9 +320,7 @@ export async function handleGetNetworkInfo(
       tokenData.projectId,
       'network-info'
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, result);
   } catch (e) {
     return jsonRpcError(
       requestId,
@@ -402,9 +373,7 @@ export async function handleExposePort(
       result.externalUrl = url.toString();
     }
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, result);
   } catch (e) {
     return jsonRpcError(
       requestId,
@@ -429,9 +398,7 @@ export async function handleGetWorkspaceDiffSummary(
       tokenData.projectId,
       'diff-summary'
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, result);
   } catch (e) {
     return jsonRpcError(
       requestId,

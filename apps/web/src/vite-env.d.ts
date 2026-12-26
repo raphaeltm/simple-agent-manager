@@ -9,6 +9,7 @@ interface ImportMetaEnv {
   readonly VITE_PDF_COVER_CACHE_TTL_MS?: string;
   readonly VITE_PDF_COVER_DRAW_TIMEOUT_MS?: string;
   readonly VITE_FILE_STILL_READ_TIMEOUT_MS?: string;
+  readonly VITE_GALLERY_LANDING_MS?: string;
   readonly VITE_FILE_STILL_MAX_BYTES?: string;
   readonly VITE_FILE_STILL_MAX_CONCURRENT_READS?: string;
   readonly VITE_FILE_STILL_RETRY_DELAY_MS?: string;

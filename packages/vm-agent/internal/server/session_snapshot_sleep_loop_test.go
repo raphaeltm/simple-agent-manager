@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -400,12 +401,10 @@ func TestSnapshotCaptureSkipsRegenerableHomeCaches(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tarPath, skipped, err := createSessionStateTar(func() (string, error) { return home, nil }, 1<<20, 1<<30, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	saved := mustSaveTestHome(t, localTestHome(home), plainHomeLimits(1<<20, 1<<30))
+	tarPath, skipped := saved.path, saved.skipped
 	defer os.Remove(tarPath)
-	if len(skipped) != 0 {
+	if len(skipped) != 0 || len(saved.leftOut) != 0 {
 		t.Fatalf("skipped = %#v: excluded caches must not be recorded as lost state (their symlinks used to mark snapshots degraded)", skipped)
 	}
 	names := snapshotTarNames(t, tarPath)
@@ -422,25 +421,20 @@ func TestSnapshotCaptureSkipsRegenerableHomeCaches(t *testing.T) {
 		}
 	}
 
-	inventory := []byte("f\x0010\x00644\x00\x00sessions/s.jsonl\x00f\x0010\x00644\x00\x00cache/catalog.json\x00")
-	selected, rootSkipped, _, err := buildContainerSnapshotArchiveList(inventory, "/home/node/.codex", snapshotRootCodex, 1<<20, 1<<30)
-	if err != nil {
-		t.Fatal(err)
+	inventory := []byte("f\x0010\x00\x00/home/node/.codex/sessions/s.jsonl\x00f\x0010\x00\x00/home/node/.codex/cache/catalog.json\x00")
+	selected, err := parseContainerSnapshotInventory(inventory, snapshotArchiveRoot{logicalName: snapshotRootCodex, path: "/home/node/.codex"}, false)
+	if err != nil || len(selected) != 1 || selected[0].rel != "sessions/s.jsonl" {
+		t.Fatalf("external Codex root selection = %#v (err %v), want sessions without cache", selected, err)
 	}
-	if got := strings.Split(strings.TrimSuffix(string(selected), "\x00"), "\x00"); !reflect.DeepEqual(got, []string{"sessions/s.jsonl"}) || len(rootSkipped) != 0 {
-		t.Fatalf("external Codex root selection = %q (skipped %#v), want sessions without cache", got, rootSkipped)
-	}
-	homeInventory := []byte("f\x0010\x00644\x00\x00.codex/sessions/s.jsonl\x00f\x0010\x00644\x00\x00.npm-global/lib/cli.js\x00f\x0010\x00644\x00\x00.codex/cache/catalog.json\x00" +
-		"f\x0010\x00755\x00\x00.gemini/antigravity/bin/webm_encoder\x00f\x0010\x00600\x00\x00.config/antigravity/plugin-secrets.json\x00f\x0010\x00600\x00\x00.config/git/credentials\x00f\x0010\x00644\x00\x00.gemini/antigravity-acp/conversations/agy.db\x00")
-	homeSelected, homeSkipped, _, err := buildContainerSnapshotArchiveList(homeInventory, "/home/node", "", 1<<20, 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Split(strings.TrimSuffix(string(homeSelected), "\x00"), "\x00"); !reflect.DeepEqual(got, []string{".codex/sessions/s.jsonl", ".gemini/antigravity-acp/conversations/agy.db"}) || len(homeSkipped) != 0 {
-		t.Fatalf("container HOME selection = %q (skipped %#v), want sessions without regenerable caches", got, homeSkipped)
-	}
-	if args := strings.Join(containerSnapshotInventoryArgs("/home/node", ""), " "); !strings.Contains(args, "-path /home/node/.npm-global") {
-		t.Fatalf("container HOME inventory does not prune .npm-global: %s", args)
+	container := containerSnapshotHomeSource{server: &Server{config: &config.Config{Role: config.RoleStandalone}}, target: &containerSnapshotTarget{}}
+	t.Setenv("HOME", home)
+	fromContainer := mustSaveTestHome(t, container, plainHomeLimits(1<<20, 1<<30))
+	defer os.Remove(fromContainer.path)
+	containerNames := snapshotTarNames(t, fromContainer.path)
+	sort.Strings(names)
+	sort.Strings(containerNames)
+	if !reflect.DeepEqual(names, containerNames) {
+		t.Fatalf("container runtime saved %v, local runtime saved %v", containerNames, names)
 	}
 }
 
