@@ -563,18 +563,24 @@ describe('COMPILED_FILES', () => {
       .map((line) => line.trim().replace(/\s+/g, ' '))
       .filter(Boolean);
 
-  it('names every binary the agent build puts into an image', () => {
+  it('names every binary the agent build puts into an image, with the mode it runs with', () => {
+    // An append skips the Dockerfile's chmod, so a wrong mode here is a container that cannot start.
+    const modes: Record<string, number> = {
+      '/usr/local/bin/vm-agent': 0o755,
+      '/etc/sam/vm-agent-version.json': 0o644,
+      '/usr/local/bin/sam-builder': 0o755,
+    };
     const compiled = ['Dockerfile.sandbox', ...Object.keys(COMPILED_FILES)].flatMap((dockerfile) =>
       instructions(dockerfile).flatMap((line) => {
         const copy =
           /^COPY (?:--chmod=\d+ )?(container-artifacts\/(?:vm-agent|sam-builder)-\S+) (\S+)$/;
         const match = copy.exec(line);
-        return match ? [[dockerfile, match[1], match[2]]] : [];
+        return match ? [[dockerfile, match[1], match[2], modes[match[2]]]] : [];
       })
     );
     expect(compiled).toEqual(
       Object.entries(COMPILED_FILES).flatMap(([dockerfile, files]) =>
-        files.map((file) => [dockerfile, file.source, file.destination])
+        files.map((file) => [dockerfile, file.source, file.destination, file.mode])
       )
     );
   });

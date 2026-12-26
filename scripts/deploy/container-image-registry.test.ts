@@ -133,6 +133,29 @@ describe('dockerRegistry', () => {
     expect(readFileSync(join(work, 'docker-env'), 'utf8')).toBe('');
   });
 
+  it.each([
+    ['push', 'docker', () => registry.buildAndPush(target, REPOSITORY, 'inputs-a')],
+    ['append', 'crane', () => registry.appendFiles(REPOSITORY, BASE, 'inputs-new', files)],
+    ['lookup', 'docker', () => registry.has(REPOSITORY, PUSHED)],
+  ])('gives a %s the registry login it needs', async (name, command, use) => {
+    // The last call per tool is the one that talks to the registry, bar `docker image inspect`.
+    const login = `[ -z "$DOCKER_CONFIG" ] || cp "$DOCKER_CONFIG/config.json" "${work}/login"`;
+    const inspect = `case "$1" in image) echo '["${REPOSITORY}@${PUSHED}"]';; manifest) echo '{"Descriptor":{"digest":"${PUSHED}"}}';; append) echo "${REPOSITORY}@${PUSHED}";; esac`;
+    tool(command, `${login}\n${inspect}`);
+    await use();
+    const auth = JSON.parse(readFileSync(join(work, 'login'), 'utf8')).auths[
+      'registry.cloudflare.com'
+    ].auth;
+    expect(Buffer.from(auth, 'base64').toString()).toBe('v1:registry-password');
+    const credentials = readFileSync(join(work, 'calls'), 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('pnpm'));
+    expect(credentials).toHaveLength(1);
+    // Only a write asks for write access.
+    expect(credentials[0].includes('--push --pull')).toBe(name !== 'lookup');
+    expect(credentials[0]).toContain('--pull');
+  });
+
   it("builds on the host network where the installation builder's Docker has no bridge", async () => {
     vi.stubEnv('WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST', '1');
     await registry.buildAndPush(target, REPOSITORY, 'inputs-a');

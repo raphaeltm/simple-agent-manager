@@ -39,6 +39,18 @@ describe('install-uv.sh', () => {
   });
   afterEach(() => rmSync(work, { recursive: true, force: true }));
 
+  it('pins the release the image installs', () => {
+    const script = readFileSync(join(import.meta.dirname, 'install-uv.sh'), 'utf8');
+    const dockerfile = readFileSync(
+      join(import.meta.dirname, '../../apps/api/Dockerfile.vm-agent-container'),
+      'utf8'
+    );
+    const [, version, sha256] =
+      /astral\.sh\/uv\/([\d.]+)\/install\.sh[\s\S]*?echo "([a-f0-9]{64}) /.exec(dockerfile) ?? [];
+    expect(version).toBeTruthy();
+    expect(script).toContain(`\nversion=${version}\nsha256=${sha256}\n`);
+  });
+
   it('never runs an installer with another checksum, and does not fail the deploy', () => {
     expect(run()).toContain('::warning::uv installer missing or changed');
     expect(existsSync(join(work, 'ran'))).toBe(false);

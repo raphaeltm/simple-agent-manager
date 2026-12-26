@@ -20,6 +20,7 @@ describe('resolveContainerImages with the real reuse step', () => {
   let recorded: EngineTimings['commands'];
   let events: Array<{ status: string }>;
   let ran: string[];
+  let uvBin: string | undefined;
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'sam-engine-images-'));
@@ -44,14 +45,16 @@ describe('resolveContainerImages with the real reuse step', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const step = (imported: Record<string, string>) => {
+  const step = (imported: Record<string, string>, reuse = resolveCheckoutImages) => {
     const runner: EngineRunner = {
       request: () => Promise.reject(new Error('no request expected')),
       sleep: async () => undefined,
       async run(command, options) {
         ran.push(command.args.join(' '));
-        if (command.args.includes('scripts/deploy/container-image-reuse.ts'))
-          await resolveCheckoutImages(options.cwd, options.env);
+        if (command.args.includes('scripts/deploy/container-image-reuse.ts')) {
+          uvBin = options.env.UV_BIN;
+          await reuse(options.cwd, options.env);
+        }
         return '';
       },
     };
@@ -75,6 +78,32 @@ describe('resolveContainerImages with the real reuse step', () => {
         (name) => `container-image ${name.toLowerCase()} rebuild-by-wrangler inputs-not-keyable`
       )
     );
+  });
+
+  it('installs uv and hands it to the script, which cannot key the VM-agent image without it', async () => {
+    await step({});
+    const directory = /^scripts\/deploy\/install-uv\.sh (\/\S+)$/.exec(ran[0])?.[1];
+    expect(directory).toBeTruthy();
+    expect(uvBin).toBe(`${directory}/uv`);
+  });
+
+  it.each(['reused', 'appended', 'built'])('deploys an image the script %s', async (outcome) => {
+    const decision = { className: 'SandboxDO', outcome, cause: 'inputs-changed', seconds: 2 };
+    const references = await step({}, async (_root, env) =>
+      writeFileSync(
+        env.CONTAINER_IMAGE_DECISIONS_FILE ?? '',
+        JSON.stringify([{ ...decision, reference: image('sandboxdo') }])
+      )
+    );
+    expect(references).toEqual({ SandboxDO: image('sandboxdo') });
+    expect(events).toEqual([]);
+    expect(recorded).toEqual([
+      {
+        phase: 'bootstrap-api-tail',
+        label: `container-image sandboxdo ${outcome} inputs-changed`,
+        ms: 2000,
+      },
+    ]);
   });
 
   it('resolves the images a publisher did not provide and keeps the ones it did', async () => {

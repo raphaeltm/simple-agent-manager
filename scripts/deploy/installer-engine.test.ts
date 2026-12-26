@@ -1362,7 +1362,7 @@ describe('installation engine', () => {
       )
     ).toBe(true);
   });
-  it('reuses the CLI across commits until packages/cli changes, and names each commit', async () => {
+  it('reuses the CLI across commits until packages/cli or Go changes, and rewrites its version file', async () => {
     const cache = memoryStore();
     const options = { environment: privateEnv, emit() {}, save() {}, buildCache: cache.buildCache };
     const cliMakes = (commands: Array<{ executable: string; args: string[] }>) =>
@@ -1402,6 +1402,20 @@ describe('installation engine', () => {
     changed.setCliTree('d'.repeat(40));
     await runInstallerEngine(config, { ...changed, ...options });
     expect(cliMakes(changed.commands)).toEqual(['build-all', 'version']);
+
+    const toolchain = fixture();
+    await runInstallerEngine(config, {
+      ...toolchain,
+      ...options,
+      runner: {
+        ...toolchain.runner,
+        run: async (command, opts) =>
+          command.executable === 'go'
+            ? 'go version go1.26.12 linux/arm64'
+            : toolchain.runner.run(command, opts),
+      },
+    });
+    expect(cliMakes(toolchain.commands)).toEqual(['build-all', 'version']);
   });
   it('rebuilds instead of trusting a corrupted cache entry, then repairs it', async () => {
     const cache = memoryStore();
