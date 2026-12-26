@@ -7,6 +7,7 @@ import type { Env } from '../../../src/env';
 import type { AuthContext } from '../../../src/middleware/auth';
 import { AppError } from '../../../src/middleware/error';
 import { crudRoutes } from '../../../src/routes/projects/crud';
+import { purgeKeptSaves } from '../../../src/services/session-kept-saves';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 const mocks = vi.hoisted(() => ({
@@ -223,6 +224,35 @@ describe('DELETE /api/projects/:id library cleanup — real SQL vertical slice',
     expect(env.R2.list).toHaveBeenCalledWith(
       expect.objectContaining({ prefix: 'library/project-a/' })
     );
+  });
+
+  it('hands the saves this project kept after failed restores to the snapshot purge', async () => {
+    addProject(PROJECT_A, OWNER_A);
+    addProject(PROJECT_B, OWNER_A);
+    for (const project of [PROJECT_A, PROJECT_B]) {
+      sqlite
+        .prepare(
+          `INSERT INTO session_snapshot_kept_saves
+             (id, chat_session_id, snapshot_generation, project_id, user_id, home_r2_key,
+              total_bytes, created_at, expires_at)
+           VALUES (?, ?, 'gen-1', ?, ?, ?, 1, '2026-08-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')`
+        )
+        .run(`save-${project}`, `chat-${project}`, project, OWNER_A, `kept/${project}/home.tar`);
+      objects.add(`kept/${project}/home.tar`);
+    }
+    const response = await app.fetch(
+      new Request(`https://api.test/api/projects/${PROJECT_A}`, { method: 'DELETE' }),
+      env,
+      { waitUntil: () => undefined, passThroughOnException: vi.fn() } as unknown as ExecutionContext
+    );
+    expect(response.status).toBe(200);
+    await purgeKeptSaves(env, new Date('2026-08-02T00:00:00.000Z'), 10);
+    expect(sqlite.prepare('SELECT id FROM session_snapshot_kept_saves').all()).toEqual([
+      { id: `save-${PROJECT_B}` },
+    ]);
+    expect([...objects].filter((key) => key.startsWith('kept/'))).toEqual([
+      `kept/${PROJECT_B}/home.tar`,
+    ]);
   });
 
   it('returns after registering waitUntil without waiting for R2 cleanup', async () => {

@@ -155,6 +155,33 @@ export function getOverlappingNodeConditions(
   return conditions;
 }
 
+const nodeUsageColumns = {
+  id: schema.nodes.id,
+  name: schema.nodes.name,
+  vmSize: schema.nodes.vmSize,
+  vmLocation: schema.nodes.vmLocation,
+  cloudProvider: schema.nodes.cloudProvider,
+  providerInstanceType: schema.nodes.providerInstanceType,
+  providerInstanceVcpuCount: schema.nodes.providerInstanceVcpuCount,
+  providerInstanceMemoryMb: schema.nodes.providerInstanceMemoryMb,
+  providerInstanceDiskGb: schema.nodes.providerInstanceDiskGb,
+  providerInstanceBootDiskSizeGb: schema.nodes.providerInstanceBootDiskSizeGb,
+  providerInstanceImage: schema.nodes.providerInstanceImage,
+  providerInstanceArchitecture: schema.nodes.providerInstanceArchitecture,
+  observedProviderInstanceType: schema.nodes.observedProviderInstanceType,
+  observedProviderInstanceVcpuCount: schema.nodes.observedProviderInstanceVcpuCount,
+  observedProviderInstanceMemoryMb: schema.nodes.observedProviderInstanceMemoryMb,
+  observedProviderInstanceDiskGb: schema.nodes.observedProviderInstanceDiskGb,
+  observedHardwareJson: schema.nodes.observedHardwareJson,
+  observedHardwareSource: schema.nodes.observedHardwareSource,
+  providerInstancePriceDisplay: schema.nodes.providerInstancePriceDisplay,
+  credentialSource: schema.nodes.credentialSource,
+  nodeClass: schema.nodes.nodeClass,
+  status: schema.nodes.status,
+  createdAt: schema.nodes.createdAt,
+  updatedAt: schema.nodes.updatedAt,
+};
+
 export async function getUserOverlappingNodeRows(
   db: DrizzleD1Database<typeof schema>,
   userId: string,
@@ -163,32 +190,7 @@ export async function getUserOverlappingNodeRows(
   credentialSource?: CredentialSource
 ): Promise<NodeUsageRow[]> {
   return db
-    .select({
-      id: schema.nodes.id,
-      name: schema.nodes.name,
-      vmSize: schema.nodes.vmSize,
-      vmLocation: schema.nodes.vmLocation,
-      cloudProvider: schema.nodes.cloudProvider,
-      providerInstanceType: schema.nodes.providerInstanceType,
-      providerInstanceVcpuCount: schema.nodes.providerInstanceVcpuCount,
-      providerInstanceMemoryMb: schema.nodes.providerInstanceMemoryMb,
-      providerInstanceDiskGb: schema.nodes.providerInstanceDiskGb,
-      providerInstanceBootDiskSizeGb: schema.nodes.providerInstanceBootDiskSizeGb,
-      providerInstanceImage: schema.nodes.providerInstanceImage,
-      providerInstanceArchitecture: schema.nodes.providerInstanceArchitecture,
-      observedProviderInstanceType: schema.nodes.observedProviderInstanceType,
-      observedProviderInstanceVcpuCount: schema.nodes.observedProviderInstanceVcpuCount,
-      observedProviderInstanceMemoryMb: schema.nodes.observedProviderInstanceMemoryMb,
-      observedProviderInstanceDiskGb: schema.nodes.observedProviderInstanceDiskGb,
-      observedHardwareJson: schema.nodes.observedHardwareJson,
-      observedHardwareSource: schema.nodes.observedHardwareSource,
-      providerInstancePriceDisplay: schema.nodes.providerInstancePriceDisplay,
-      credentialSource: schema.nodes.credentialSource,
-      nodeClass: schema.nodes.nodeClass,
-      status: schema.nodes.status,
-      createdAt: schema.nodes.createdAt,
-      updatedAt: schema.nodes.updatedAt,
-    })
+    .select(nodeUsageColumns)
     .from(schema.nodes)
     .where(
       and(
@@ -204,33 +206,7 @@ export async function getAllOverlappingNodeRows(
   periodEndIso: string
 ): Promise<UserNodeUsageRow[]> {
   return db
-    .select({
-      id: schema.nodes.id,
-      userId: schema.nodes.userId,
-      name: schema.nodes.name,
-      vmSize: schema.nodes.vmSize,
-      vmLocation: schema.nodes.vmLocation,
-      cloudProvider: schema.nodes.cloudProvider,
-      providerInstanceType: schema.nodes.providerInstanceType,
-      providerInstanceVcpuCount: schema.nodes.providerInstanceVcpuCount,
-      providerInstanceMemoryMb: schema.nodes.providerInstanceMemoryMb,
-      providerInstanceDiskGb: schema.nodes.providerInstanceDiskGb,
-      providerInstanceBootDiskSizeGb: schema.nodes.providerInstanceBootDiskSizeGb,
-      providerInstanceImage: schema.nodes.providerInstanceImage,
-      providerInstanceArchitecture: schema.nodes.providerInstanceArchitecture,
-      observedProviderInstanceType: schema.nodes.observedProviderInstanceType,
-      observedProviderInstanceVcpuCount: schema.nodes.observedProviderInstanceVcpuCount,
-      observedProviderInstanceMemoryMb: schema.nodes.observedProviderInstanceMemoryMb,
-      observedProviderInstanceDiskGb: schema.nodes.observedProviderInstanceDiskGb,
-      observedHardwareJson: schema.nodes.observedHardwareJson,
-      observedHardwareSource: schema.nodes.observedHardwareSource,
-      providerInstancePriceDisplay: schema.nodes.providerInstancePriceDisplay,
-      credentialSource: schema.nodes.credentialSource,
-      nodeClass: schema.nodes.nodeClass,
-      status: schema.nodes.status,
-      createdAt: schema.nodes.createdAt,
-      updatedAt: schema.nodes.updatedAt,
-    })
+    .select({ ...nodeUsageColumns, userId: schema.nodes.userId })
     .from(schema.nodes)
     .where(and(...getOverlappingNodeConditions(periodStartIso, periodEndIso)));
 }
