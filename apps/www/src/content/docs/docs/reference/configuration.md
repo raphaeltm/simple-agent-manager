@@ -1795,7 +1795,7 @@ The lint rule `sam/no-unguarded-outbound-fetch` keeps new requests on this path
 
 ## VM transport and TLS
 
-The tunnel environment settings below are provisioning inputs: a VM keeps the transport, connector binary and systemd configuration it received at creation. They do not reconfigure existing VMs.
+The tunnel environment settings below are provisioning inputs: a VM keeps the transport, connector binary and systemd configuration it received at creation. They do not reconfigure existing VMs. A [machine someone added](/docs/architecture/security/#machines-people-add-themselves) always uses a Cloudflare Tunnel, whatever `VM_AGENT_TRANSPORT` says, and the runtime token needs **Cloudflare One Connector: cloudflared → Edit** and **DNS → Edit** for it.
 
 Tunnel API retries and resource cleanup use **Admin → Settings → Operations** instead of deployment variables. These controls apply to subsequent calls and cleanup sweeps without redeploying:
 

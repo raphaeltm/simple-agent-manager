@@ -15,10 +15,7 @@ import {
   CAPACITY_PLACEMENT_SNAPSHOT_SQL_ASSIGNMENTS,
   capacityPlacementSnapshotSqlValues,
 } from '../../services/capacity-placement-snapshot';
-import {
-  capacityPoolNoCandidatesError,
-  hasNoCapacityPoolCandidates,
-} from '../../services/placement-resolver';
+import { capacityPoolNoCandidatesError } from '../../services/placement-resolver';
 import {
   assertVmProvisioningLease,
   markVmProvisioningLeaseInflightNode,
@@ -82,10 +79,7 @@ export async function handleNodeProvisioning(
   }
   const requestedSizeBeforeProvisioning: VMSize = state.config.vmSize;
 
-  if (
-    state.config.capacityPoolSelection &&
-    hasNoCapacityPoolCandidates(state.config.capacityPoolSelection)
-  ) {
+  if (state.config.capacityPoolSelection?.candidates.length === 0) {
     throw capacityPoolNoCandidatesError(state.config.capacityPoolSelection);
   }
 
