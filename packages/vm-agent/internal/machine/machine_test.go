@@ -568,6 +568,9 @@ func TestUpdateKeepsTheOldAgentUnlessTheNewOneRuns(t *testing.T) {
 	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); !updated || err != nil || agent() != good {
 		t.Errorf("updated=%v err=%v", updated, err)
 	}
+	if raw, _ := os.ReadFile(r.layout.previousBinary()); string(raw) != "old" {
+		t.Errorf("the version to go back to is %q", raw)
+	}
 	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: sysinfo.Version}); updated || err != nil {
 		t.Errorf("an update to the same version: updated=%v err=%v", updated, err)
 	}

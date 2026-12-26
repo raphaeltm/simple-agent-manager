@@ -390,7 +390,8 @@ describe('a registered machine', () => {
       diskPercent: 80,
     });
     state.settings = { 'machines.keepFilesDays': 2 };
-    expect(await ask([])).toEqual({ forget: [], days: 2, diskPercent: 80 });
+    env.TASK_RUN_NODE_DISK_PRESSURE_THRESHOLD_PERCENT = '70';
+    expect(await ask([])).toEqual({ forget: [], days: 2, diskPercent: 70 });
     // Asleep once more: the workspace it woke in is gone, and the files are the chat's again.
     sqlite.exec(
       `UPDATE session_snapshots SET sleeping_at = '2026' WHERE chat_session_id = 'chat-ws-woke-and-ended'`
@@ -398,6 +399,18 @@ describe('a registered machine', () => {
     expect((await ask(['ws-woke-and-ended'])).forget).toEqual([]);
     // A machine of an earlier release does not know the question.
     expect(await ask()).toBeNull();
+  });
+
+  it('gets its new token although SAM cannot say which files are wanted', async () => {
+    const { nodeId, machineKey } = (await join()).body;
+    sqlite.exec('ALTER TABLE session_snapshots RENAME TO unreachable');
+    const { status, body } = await post(
+      `/${nodeId}/token`,
+      { kept: [{ workspaceId: 'ws-1' }] },
+      { Authorization: `Bearer ${machineKey}` }
+    );
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ callbackToken: expect.any(String), kept: null });
   });
 
   it('hears which of its workspaces SAM ended while it was off', async () => {
@@ -441,6 +454,13 @@ describe('a registered machine', () => {
       'elsewhere',
       'unknown',
     ]);
+    state.settings = { 'machines.keepFilesDays': 9 };
+    const later = await post(
+      `/${nodeId}/token`,
+      { kept: [], running: ['saved-long-ago', 'slept-long-ago', 'deleted'] },
+      { Authorization: `Bearer ${machineKey}` }
+    );
+    expect(later.body.kept.forget).toEqual(['deleted']);
   });
 
   it('cannot use its key for another machine', async () => {

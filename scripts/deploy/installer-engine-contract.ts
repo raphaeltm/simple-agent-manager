@@ -34,8 +34,9 @@ interface EngineConfigBase {
   cloudflareApiUrl?: string;
   /**
    * Set (always true) by an installation service in staging mode (apps/installer/src/service/
-   * staging-mode.ts). A takeover then accepts a database ahead of the source (refuseRollback), and
-   * new container images roll out in one step (installer-engine-deploy.ts).
+   * staging-mode.ts). A takeover then accepts a database ahead of the source (refuseRollback),
+   * new container images roll out in one step (installer-engine-deploy.ts), and a recent image may
+   * be reused although its outside packages have moved (container-image-staging.ts).
    * Migration safety gates for destructive SQL run either way. Absent means production.
    */
   stagingMode?: true;

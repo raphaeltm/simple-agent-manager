@@ -46,7 +46,7 @@ The old `POST /api/sam/chat` inference path is closed: enabled clients receive `
 - `PATCH /api/machines/:nodeId` — Session auth, owner only. `{ name?, pool? }` renames or moves the machine; a project pool needs `secret:write` there. `409` when it changed in the meantime
 - `GET /api/machines/install.sh` — Public POSIX script behind `command`
 - `POST /api/machines/enroll` — No session; the join code is the credential. `{ code, installId, facts }` returns the machine's identity (`machineKey`, `callbackToken`, tunnel). The same `installId` may retry until the code expires; it gets a new key. Per-IP rate limit
-- `POST /api/machines/:nodeId/token` — `Authorization: Bearer <machine key>`; returns a fresh node callback token and the required agent release. `401` once the machine is removed. Per-IP rate limit
+- `POST /api/machines/:nodeId/token` — `Authorization: Bearer <machine key>`; body `{ kept?: [{ workspaceId }], running?: [workspaceId] }` (at most 500 each). Returns a fresh node callback token, the required agent release and connector, and `kept: { forget, days, diskPercent }`, which is `null` when the machine sent no list or the lookup failed. `401` once the machine is removed. Per-IP rate limit
 
 ## Workspace Management
 

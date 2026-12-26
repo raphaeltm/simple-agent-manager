@@ -383,7 +383,7 @@ describe('Node page', () => {
     });
 
     it.each([
-      [{ keptChats: 3, keptBytes: 4_509_715_661 }, '3 (4.2 GB on its disk)'],
+      [{ keptChats: 3, keptBytes: 4_509_715_661 }, '3 · 4.2 GB on disk'],
       [{ keptChats: 1, keptBytes: 0 }, '1'], // not measured yet
       [{ keptChats: 0, keptBytes: 0 }, 'None'],
       [{}, null], // an earlier release of SAM on the machine
@@ -499,7 +499,7 @@ describe('Node page', () => {
       renderNode('/nodes/node-1');
       fireEvent.click(await screen.findByRole('button', { name: 'Remove machine' }));
       const dialog = await screen.findByRole('dialog');
-      expect(dialog).toHaveTextContent('Their files stay on the machine');
+      expect(dialog).toHaveTextContent('stay on the machine until you uninstall SAM');
       expect(mocks.deleteNode).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remove machine' }));
       await waitFor(() => expect(mocks.deleteNode).toHaveBeenCalledWith('node-1'));

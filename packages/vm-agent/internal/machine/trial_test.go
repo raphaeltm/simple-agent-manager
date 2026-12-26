@@ -99,6 +99,32 @@ func TestANewVersionThatKeepsEndingIsUndone(t *testing.T) {
 	}
 }
 
+// The service counts its own starts, before anything that could end it.
+func TestTheServiceUndoesAVersionThatKeepsEnding(t *testing.T) {
+	r := updated(t) // it has no identity here, so that run ends whatever happens
+	if err := writeJSONFile(r.layout.trialFile(), trial{Version: sysinfo.Version, Starts: trialStarts}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(r.layout); !errors.Is(err, errUpdated) || r.binary() != "before" {
+		t.Errorf("%v, %q runs next", err, r.binary())
+	}
+}
+
+func TestAVersionThatFailedIsNotInstalledAgainAtOnce(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.sam.files = map[string]string{"/api/agent/download": "#!/bin/sh\necho new\n"}
+	want := wanted{AgentRelease: "new"}
+	for failed, again := range map[time.Duration]bool{time.Minute: false, trialPause + time.Minute: true} {
+		if err := errors.Join(os.WriteFile(r.layout.Binary(), []byte("before"), 0o755),
+			writeJSONFile(r.layout.trialFile(), trial{Version: "new", FailedAt: time.Now().Add(-failed)})); err != nil {
+			t.Fatal(err)
+		}
+		if installed, err := update(context.Background(), r.layout, r.slots.cp, want); installed != again || err != nil || (r.binary() == "before") == again {
+			t.Errorf("%v after it failed: installed=%v err=%v", failed, installed, err)
+		}
+	}
+}
+
 func TestANewVersionThatReachesSAMStays(t *testing.T) {
 	r := updated(t)
 	r.sam.answers = map[string]any{"/api/machines/NODE1/token": map[string]string{"callbackToken": "fresh", "agentRelease": sysinfo.Version}}

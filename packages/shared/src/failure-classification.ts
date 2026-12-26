@@ -89,7 +89,7 @@ const FAILURE_RULES: FailureRule[] = [
   {
     code: 'own-machine',
     label: "Your machine's disk is nearly full",
-    explanation: 'SAM starts no new chats on a machine whose disk is nearly full.',
+    explanation: 'SAM starts no chats on a machine whose disk is nearly full.',
     guidance:
       'Delete files you no longer need on the machine, or add another machine to the pool, then try again.',
     retryable: true,

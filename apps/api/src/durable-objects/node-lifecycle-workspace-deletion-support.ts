@@ -101,7 +101,8 @@ export function workspaceDeletionMaxResidenceMs(env: NodeLifecycleDeletionEnv): 
 
 /**
  * A person's own machine may be off for weeks and still has the workspace when it comes back. Its
- * deletions are repeated until the machine is removed from SAM.
+ * deletions are repeated until the machine is removed from SAM; an automatic one only while the
+ * chat's backup still permits it.
  */
 export async function onOwnMachine(
   env: NodeLifecycleDeletionEnv,
