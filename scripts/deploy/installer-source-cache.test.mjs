@@ -622,6 +622,20 @@ test('still builds a commit inside another upstream branch', async () => {
   });
 });
 
+test('fetches every branch and tag when the remote refuses a fetch by hash', async () => {
+  await withBranchyUpstream(async ({ root, git, commits, restore }) => {
+    const wrapper = join(root, 'bin', 'git');
+    const [shebang, ...rest] = fs.readFileSync(wrapper, 'utf8').split('\n');
+    const refuse = `case "$*" in *"fetch origin ${commits.staging}") echo refused >> '${root}/refused'; exit 128;; esac`;
+    fs.writeFileSync(wrapper, [shebang, refuse, ...rest].join('\n'));
+    const { directory, holds } = await restore(commits.staging);
+    assert.equal(fs.readFileSync(join(root, 'refused'), 'utf8'), 'refused\n');
+    assert.equal(git('-C', directory, 'rev-parse', 'HEAD'), commits.staging);
+    assert.ok(holds.includes('old') && holds.includes('archived'));
+    assert.ok(!holds.includes('pull'));
+  });
+});
+
 test('refuses a commit that only a fork or pull request holds, although the host serves it', async () => {
   await withBranchyUpstream(async ({ root, git, upstream, commits, restore }) => {
     await assert.rejects(restore(commits.pull));
