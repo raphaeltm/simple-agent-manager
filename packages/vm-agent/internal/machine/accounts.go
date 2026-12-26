@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -31,9 +33,13 @@ const (
 	slotLogLimit = 20 << 20
 	killAttempts = 50
 	killPause    = 100 * time.Millisecond
+	shareTimeout = 10 * time.Second
 	// The packet filter's rules below com.apple are read by the rules every Mac has.
 	filterAnchor = "com.apple/org.simple-agent-manager"
 )
+
+// sharedFolders are the places on every Mac where any user can put files.
+var sharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared", "/Library/Caches", "/Library/AppStore", "/Library/Preferences/Audio/Data"}
 
 // accountLauncher runs a slot on a Mac as a hidden user of its own, alone in its own group, because
 // apps for Apple's devices cannot be built in a container. There is no Seatbelt sandbox around it:
@@ -55,11 +61,6 @@ func (l Layout) Chats() string { return filepath.Join(l.Root, "chats") }
 
 // number is the folder that says that a chat has this number. The chat cannot reach it.
 func (l Layout) number(number string) string { return filepath.Join(l.State(), "numbers", number) }
-
-// xcrunCache holds Apple's lookup of its own tools. /usr/bin/git and the other tools in /usr/bin ask
-// xcrun first, and for a user without this cache that takes 20 to 35 seconds, so the machine does it
-// once and every new workspace gets a copy.
-func (l Layout) xcrunCache() string { return filepath.Join(l.State(), "xcrun") }
 
 func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	if err := command(ctx, "/usr/bin/xcode-select", "--print-path"); err != nil {
@@ -107,13 +108,14 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	}
 	name := accountName(number)
 	dir := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
-	port := firstPort + 3*number
+	port := firstPort + 2*number
 	return place{Dir: dir, UserID: firstUserID + number,
-		Ports: slotPorts{Agent: port, Tunnel: port + 1, Broker: port + 2},
+		Ports: slotPorts{Agent: port, Broker: port + 1},
 		Path:  []string{"/opt/homebrew/bin"},
 		// Tools such as XcodeGen refuse to run without a user name, and CocoaPods without a UTF-8
-		// locale. xcrun keeps its cache in TMPDIR.
-		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run")},
+		// locale.
+		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run"),
+			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number)},
 	}, nil
 }
 
@@ -155,22 +157,39 @@ func (a accountLauncher) Tools(ctx context.Context) error {
 	return errors.Join(a.layout.installNode(ctx), a.cacheTools(ctx))
 }
 
+// cacheTools has xcrun find what a workspace starts with. Apple's git and compilers ask xcrun first,
+// which takes 13 to 35 seconds for a user it does not know, and keeps the answers per user.
 func (a accountLauncher) cacheTools(ctx context.Context) error {
-	// Built beside the old one: Xcode may have been updated since, and workspaces may be starting.
-	cache := a.layout.xcrunCache()
-	fresh := cache + ".new"
-	if err := errors.Join(os.RemoveAll(fresh), os.MkdirAll(fresh, 0o700)); err != nil {
-		return err
-	}
 	for _, tool := range []string{"git", "clang", "swift", "xcodebuild", "simctl"} {
-		find := exec.CommandContext(ctx, "/usr/bin/xcrun", "--find", tool)
-		find.Env = []string{"TMPDIR=" + fresh, "HOME=" + fresh, "PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
 		// Without Xcode only the first three are there, and that is enough for much work.
-		if out, err := find.CombinedOutput(); err != nil && tool == "git" {
-			return fmt.Errorf("find Apple's Git: %w: %s", err, strings.TrimSpace(string(out)))
+		if err := command(ctx, "/usr/bin/xcrun", "--find", tool); err != nil && tool == "git" {
+			return fmt.Errorf("find Apple's Git: %w", err)
 		}
 	}
-	return errors.Join(os.RemoveAll(cache), os.Rename(fresh, cache))
+	return nil
+}
+
+// userTools is the file with xcrun's answers for the user who asks.
+const userTools = `"$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)/xcrun_db"`
+
+// shareTools gives a workspace the answers. It writes them itself: root would have to write to a
+// place that the workspace can swap for another. Without them it only starts more slowly.
+func (a accountLauncher) shareTools(ctx context.Context, number int) {
+	answers, err := output(ctx, "/bin/sh", "-c", "/usr/bin/base64 -i "+userTools)
+	write := a.as(number, "/bin/sh", "-c", "/bin/rm -rf "+userTools+" && /usr/bin/base64 -d > "+userTools)
+	write.Stdin = strings.NewReader(answers)
+	if err == nil {
+		err = write.Start()
+	}
+	if err == nil {
+		// The workspace may have put something there that takes no end.
+		limit := time.AfterFunc(shareTimeout, func() { _ = syscall.Kill(-write.Process.Pid, syscall.SIGKILL) })
+		err = write.Wait()
+		limit.Stop()
+	}
+	if err != nil {
+		slog.Warn("machine: this workspace has to look for Apple's tools itself", "error", err)
+	}
 }
 
 // Warm runs the agents' own install scripts as a user that can write nowhere else, and then takes
@@ -319,9 +338,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 		return "", err
 	}
 	cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), at.Dir
-	if err := a.shareToolCache(at); err != nil {
-		return "", err
-	}
+	a.shareTools(ctx, number)
 	log, err := os.OpenFile(a.layout.SlotLog(spec.WorkspaceID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -332,41 +349,38 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 		return "", err
 	}
 	go func() { _ = cmd.Wait() }()
-	return slotAddress(at), nil
+	return accountName(number), nil
 }
 
-// shareToolCache writes through a root, because the workspace owns the folder it writes to.
-func (a accountLauncher) shareToolCache(at place) error {
-	cached, err := filepath.Glob(filepath.Join(a.layout.xcrunCache(), "xcrun_db*"))
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(at.Dir) // not "run", which may be a link
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for _, file := range cached {
-		content, err := os.ReadFile(file)
-		if errors.Is(err, os.ErrNotExist) { // being made again right now, and only a matter of speed
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		name := filepath.Join("run", filepath.Base(file))
-		_ = root.Remove(name)
-		if err := errors.Join(root.WriteFile(name, content, 0o600), root.Lchown(name, at.UserID, at.UserID)); err != nil {
-			return err
-		}
-	}
-	return nil
+// socket is where a chat's agent listens. Ports are every user's, and another chat could take one.
+func (a accountLauncher) socket(number int) string {
+	return filepath.Join(a.layout.Chats(), strconv.Itoa(number), "run", "agent.sock")
 }
 
-func slotAddress(at place) string { return "127.0.0.1:" + strconv.Itoa(at.Ports.Tunnel) }
+var errStranger = errors.New("someone else listens for a workspace")
 
-// Address asks who listens, not only whether somebody does: the ports are every user's, and
-// what goes to a workspace must not reach another one.
+// Dial asks macOS who listens there, because the chat could put a link to someone else's socket in
+// that place, which would then see a caller that is root.
+func (a accountLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	name, _, _ := strings.Cut(address, ":")
+	number, err := strconv.Atoi(strings.TrimPrefix(name, accountPrefix))
+	if err != nil {
+		return nil, fmt.Errorf("unexpected workspace address %q", address)
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", a.socket(number))
+	if err != nil {
+		return nil, err
+	}
+	listener, err := listenerUser(conn.(*net.UnixConn))
+	if err == nil && listener != firstUserID+number {
+		err = fmt.Errorf("%w: user %d in place of %s", errStranger, listener, name)
+	}
+	if err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return conn, nil
+}
+
 func (a accountLauncher) Address(ctx context.Context, workspaceID string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerQueryTimeout)
 	defer cancel()
@@ -378,20 +392,14 @@ func (a accountLauncher) Address(ctx context.Context, workspaceID string) (strin
 		return "", err
 	}
 	trimLog(a.layout.SlotLog(workspaceID))
-	at, err := a.Prepare(a.layout.SlotDir(workspaceID))
-	if err != nil {
-		return "", err
-	}
-	_, err = output(ctx, "/usr/sbin/lsof", "-wnP", "-a", "-u", strconv.Itoa(firstUserID+number),
-		"-iTCP@"+slotAddress(at), "-sTCP:LISTEN", "-t")
-	var ended *exec.ExitError
-	if errors.As(err, &ended) && ended.ExitCode() == 1 && len(ended.Stderr) == 0 { // it found nothing
+	conn, err := a.Dial(ctx, accountName(number))
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, errStranger) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	return slotAddress(at), nil
+	return accountName(number), conn.Close()
 }
 
 // trimLog starts a log again that became too long. Whoever writes to it appends, and goes on.
@@ -453,8 +461,17 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 	if err := a.kill(ctx, number); err != nil {
 		return err
 	}
-	_ = command(ctx, "/usr/bin/crontab", "-u", accountName(number), "-r")
-	for _, pattern := range []string{"/private/tmp/*", "/private/tmp/.*", "/private/var/tmp/*", "/private/var/tmp/.*", "/Users/Shared/*", "/Users/Shared/.*", "/private/var/folders/*/*"} {
+	id := strconv.Itoa(firstUserID + number)
+	// What is in a folder that someone else opened to everybody. find holds on to the folder it is in,
+	// so nobody can send it elsewhere. It says so where macOS does not let it in, and others can disturb
+	// it: neither may keep the chat here.
+	nested := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id, "!", "-type", "d", "-delete"})
+	_ = command(ctx, "/usr/bin/find", nested...)
+	patterns := []string{"/private/var/folders/*/*"}
+	for _, folder := range sharedFolders {
+		patterns = append(patterns, folder+"/*", folder+"/.*")
+	}
+	for _, pattern := range patterns {
 		found, err := filepath.Glob(pattern)
 		if err != nil {
 			return err

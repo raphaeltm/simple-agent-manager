@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -160,6 +161,10 @@ func (l *stubLauncher) Tools(context.Context) error        { return nil }
 func (l *stubLauncher) Warm(context.Context, string) error { return nil }
 func (l *stubLauncher) Prepare(dir string) (place, error) {
 	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
+
+func (l *stubLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return containerLauncher{}.Dial(ctx, address)
 }
 
 func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
@@ -500,7 +505,7 @@ func TestAnInterruptedStartIsReportedAfterARestart(t *testing.T) {
 	r.sam.setStatus("/api/workspaces/WS2/provisioning-failed", 409)
 	next.settle(ctx)
 	next.settle(ctx)
-	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !healthy(ctx, next.address("WS2")) {
+	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !next.healthy(ctx, next.address("WS2")) {
 		t.Fatalf("a workspace SAM uses was given up: %+v", slot)
 	}
 }
@@ -623,7 +628,7 @@ func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
 		t.Fatalf("%d starts: only the ended slot needs another", n)
 	}
 	for _, id := range []string{"RUNS", "ENDED"} {
-		if !healthy(ctx, next.address(id)) {
+		if !next.healthy(ctx, next.address(id)) {
 			t.Errorf("%s does not answer after the restart", id)
 		}
 	}
@@ -694,6 +699,9 @@ func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, err
 	defer l.mu.Unlock()
 	l.runs[spec.WorkspaceID] = cmd
 	return fmt.Sprintf("127.0.0.1:%d", containerPorts.Tunnel), cmd.Start()
+}
+func (l *processLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return containerLauncher{}.Dial(ctx, address)
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }

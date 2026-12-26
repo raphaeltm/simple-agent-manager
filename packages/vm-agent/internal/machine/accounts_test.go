@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
@@ -216,5 +218,59 @@ func TestTheTunnelConnectorOfAMacComesInAnArchive(t *testing.T) {
 		if files, _ := os.ReadDir(layout.State()); len(files) != 1 {
 			t.Errorf("left behind: %v", files)
 		}
+	}
+}
+
+func TestTheConnectorEndsWithTheSupervisor(t *testing.T) {
+	// The supervisor ended, however it did: the other end of the connector's input is closed.
+	cmd := exec.Command("/bin/sh", "-c", endWithInput, "sh", "/bin/sleep", "60")
+	input, err := cmd.StdinPipe()
+	if err != nil || cmd.Start() != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		t.Fatalf("it did not even run: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_ = input.Close()
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Error("it goes on without the supervisor")
+	}
+	// It ended by itself, which the supervisor must notice.
+	cmd, err = connector(t.Context(), "darwin", "/bin/sh", "-c", "echo $1; exit 3", "sh", "a b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	var exit *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 3 || out.String() != "a b\n" {
+		t.Errorf("%v, %q", err, out.String())
+	}
+}
+
+func TestAFolderSwappedForSomethingElseIsNotGivenAway(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "file"), filepath.Join(dir, "link")
+	if err := errors.Join(os.WriteFile(file, nil, 0o600), os.Symlink("/etc", link)); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{file, link} {
+		// Nobody but root may give away files, so to try would fail here.
+		if err := giveFolder(path, os.Getuid()+1); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	if err := giveFolder(dir, os.Getuid()); err != nil {
+		t.Error(err)
+	}
+	if os.Getuid() != 0 && giveFolder(dir, os.Getuid()+1) == nil {
+		t.Error("a folder was not given to its user")
 	}
 }

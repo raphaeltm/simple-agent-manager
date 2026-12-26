@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -45,6 +46,8 @@ type launcher interface {
 	// Address returns where a running slot answers, or "" if it does not run. An error means that
 	// this could not be found out, which is no reason to start the slot again.
 	Address(ctx context.Context, workspaceID string) (string, error)
+	// Dial connects to such an address, and to nothing but the slot that has it.
+	Dial(ctx context.Context, address string) (net.Conn, error)
 	// Stop ends every process of the slot and keeps its files. It is safe to repeat.
 	Stop(ctx context.Context, workspaceID string) error
 	// Remove ends every process of the slot and deletes what Start made outside the slot's

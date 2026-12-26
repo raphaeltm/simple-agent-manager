@@ -29,6 +29,9 @@ type TunnelConfig struct {
 	Enabled bool
 	// Port is the loopback port of the tunnel listener (env: VM_AGENT_TUNNEL_PORT).
 	Port int
+	// Socket replaces the port by a unix socket at this path (env: VM_AGENT_TUNNEL_SOCKET). On a Mac
+	// that a person added, every workspace shares one loopback, and could take another one's port.
+	Socket string
 }
 
 // Addr returns the listen address of the tunnel listener.
@@ -59,6 +62,8 @@ func loadTunnelConfig(agentPort int) (TunnelConfig, error) {
 		cfg.Port = port
 	}
 
+	cfg.Socket = os.Getenv("VM_AGENT_TUNNEL_SOCKET")
+
 	if err := cfg.validate(agentPort); err != nil {
 		return TunnelConfig{}, err
 	}
@@ -66,7 +71,7 @@ func loadTunnelConfig(agentPort int) (TunnelConfig, error) {
 }
 
 func (t TunnelConfig) validate(agentPort int) error {
-	if !t.Enabled {
+	if !t.Enabled || t.Socket != "" {
 		return nil
 	}
 	if t.Port < 1 || t.Port > 65535 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,6 +198,11 @@ func (c containerLauncher) innerArgs(spec launchSpec) []string {
 
 func innerDockerHost(inside string) string {
 	return "unix://" + filepath.Join(inside, "run", "docker.sock")
+}
+
+// Dial needs no check: Docker keeps the port for as long as the container has it.
+func (containerLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 }
 
 func (containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {

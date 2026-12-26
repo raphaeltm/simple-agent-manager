@@ -155,7 +155,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 		"cannot become root":               {"sudo -n true" + refused, "refused"},
 		"writes files":                     {"echo hi > a && cat a", "hi"},
 		"reaches the internet":             {"curl -s -o /dev/null -w '%{http_code}' https://www.google.com/generate_204", "204"},
-		"uses Git without a wait":          {"/usr/bin/git init -q r && [ $SECONDS -lt 5 ] && echo quick", "quick"},
+		"uses Git without a wait":          {"/usr/bin/git init -q r && [ $SECONDS -lt 3 ] && echo quick || echo $SECONDS seconds", "quick"},
 		"finds Homebrew's programs":        {"[ -x /opt/homebrew/bin/brew ] && command -v brew || echo /opt/homebrew/bin/brew", "/opt/homebrew/bin/brew"},
 		"cannot see the machine's key":     {"ls " + layout.State() + refused, "refused"},
 		"cannot list the chats":            {"ls " + layout.Chats() + refused, "refused"},
@@ -181,20 +181,58 @@ func TestAccountsOnARealMac(t *testing.T) {
 		t.Error("the agent never reached the broker")
 	}
 
-	// Another user on the port of a workspace whose agent is gone is not that workspace.
-	if err := l.kill(ctx, first.UserID-firstUserID); err != nil {
+	// Its agent ends, and it puts others in the agent's place: a program of root's, and its neighbour.
+	// macOS says who listens, so neither gets what is meant for it, and the agent starts again.
+	for _, stranger := range []string{layout.BrokerSocket(), l.socket(second.UserID - firstUserID)} {
+		if err := l.kill(ctx, first.UserID-firstUserID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := in("LIVE1", "ln -sfn "+stranger+" ../run/agent.sock"); err != nil {
+			t.Fatal(err)
+		}
+		if conn, err := net.Dial("unix", stranger); err != nil {
+			t.Fatalf("nobody listens there, so this proves nothing: %v", err)
+		} else {
+			conn.Close()
+		}
+		if conn, err := l.Dial(ctx, accountName(first.UserID-firstUserID)+":80"); !errors.Is(err, errStranger) {
+			t.Errorf("%s was taken for LIVE1: %v %v", stranger, conn, err)
+		}
+		if address, err := l.Address(ctx, "LIVE1"); err != nil || address != "" {
+			t.Errorf("LIVE1 seems to run: %q %v", address, err)
+		}
+	}
+	// Everyone may give a file of root another name. That must not make it theirs.
+	system := filepath.Join(root, "system")
+	if err := errors.Join(os.Mkdir(system, 0o755), os.WriteFile(filepath.Join(system, "file"), []byte("root"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	thief := command("LIVE2", "exec node -e 'require(\"http\").createServer((q,s)=>s.end()).listen("+strconv.Itoa(first.Ports.Tunnel)+",\"127.0.0.1\")'")
-	if err := thief.Start(); err != nil {
+	ownerOf := func(path string) string {
+		owner, err := output(ctx, "/usr/bin/stat", "-f", "%u", path)
+		if err != nil {
+			t.Error(err)
+		}
+		return owner
+	}
+	if _, err := in("LIVE1", "mkdir ../gift && touch ../gift/own && ln "+system+"/file ../gift/file && ln -s "+system+" ../gift/link"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Second)
-	if address, err := l.Address(ctx, "LIVE1"); err != nil || address != "" {
-		t.Errorf("another workspace's listener was taken for LIVE1: %q %v", address, err)
+	gift, nobody := filepath.Join(first.Dir, "gift"), firstUserID+accountLimit-1
+	for _, name := range []string{"file", "link"} {
+		if err := giveFolder(filepath.Join(gift, name), nobody); err != nil {
+			t.Error(err)
+		}
 	}
-	_ = thief.Process.Kill()
-	_ = thief.Wait()
+	if err := give(ctx, strconv.Itoa(nobody), gift); err != nil {
+		t.Error(err)
+	}
+	if ownerOf(system) != "0" || ownerOf(filepath.Join(system, "file")) != "0" || ownerOf(filepath.Join(gift, "own")) != strconv.Itoa(nobody) || ownerOf(gift) != strconv.Itoa(nobody) {
+		t.Error("the wrong files were given away")
+	}
+	// The start writes Apple's answers there, and this never takes them.
+	if _, err := in("LIVE1", "cd $(getconf DARWIN_USER_TEMP_DIR) && rm -f xcrun_db && mkfifo xcrun_db"); err != nil {
+		t.Fatal(err)
+	}
 	r.slots.settle(ctx)
 	within(t, time.Minute, "the workspace is back with its files", func() bool {
 		address, err := l.Address(ctx, "LIVE1")

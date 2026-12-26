@@ -219,7 +219,6 @@ func uninstall(ctx context.Context, layout Layout) error {
 			return err
 		}
 	}
-	endTunnel(ctx, layout)
 	removeWorkspaces := func(context.Context) error { return nil } // without Docker there are none
 	if runtime.GOOS == "darwin" {
 		removeWorkspaces = accountLauncher{layout: layout}.RemoveAll

@@ -10,8 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -123,14 +123,18 @@ func listenForSlots(path string) (net.Listener, error) {
 func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.SysProcAttr) {
 	delay := time.Second
 	for ctx.Err() == nil {
-		endTunnel(ctx, layout)
 		started := time.Now()
-		cmd := exec.CommandContext(ctx, layout.Cloudflared(), "tunnel", "--no-autoupdate", "run")
+		cmd, err := connector(ctx, runtime.GOOS, layout.Cloudflared(), "tunnel", "--no-autoupdate", "run")
+		if err != nil {
+			slog.Error("machine: tunnel", "error", err)
+			pause(ctx, tunnelRetryMax)
+			continue
+		}
 		// In the environment, not the arguments: every user on the machine can list arguments.
 		cmd.Env = []string{"TUNNEL_TOKEN=" + id.Tunnel.ConnectorToken, "HOME=/nonexistent", "PATH=/usr/bin:/bin"}
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		cmd.SysProcAttr = as
-		err := cmd.Run()
+		err = cmd.Run()
 		if ctx.Err() != nil {
 			return
 		}
@@ -143,12 +147,20 @@ func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.Sy
 	}
 }
 
-// endTunnel ends a connector that outlived its supervisor. On Linux systemd does that. launchd would
-// end the slots with it, so SAM tells it not to: see launchdService.Definition.
-func endTunnel(ctx context.Context, layout Layout) {
-	if runtime.GOOS == "darwin" {
-		_ = command(ctx, "/usr/bin/pkill", "-KILL", "-U", "nobody", "-f", regexp.QuoteMeta(layout.Cloudflared()))
+// endWithInput runs a program that is killed as soon as its input closes.
+const endWithInput = `exec 3<&0; (read -r _ <&3; kill -9 $$) >/dev/null 2>&1 & exec "$@" 3<&- </dev/null`
+
+// connector is the tunnel's program. If it outlived the supervisor, it would pass what SAM sends to
+// whichever program takes the supervisor's port next. On Linux systemd ends it. launchd would end the
+// slots with it, so SAM tells it not to (launchdService.Definition), and the connector ends by itself:
+// the other end of its input closes with this process, however that ends.
+func connector(ctx context.Context, system, name string, args ...string) (*exec.Cmd, error) {
+	if system != "darwin" {
+		return exec.CommandContext(ctx, name, args...), nil
 	}
+	cmd := exec.CommandContext(ctx, "/bin/sh", slices.Concat([]string{"-c", endWithInput, "sh", name}, args)...)
+	_, err := cmd.StdinPipe()
+	return cmd, err
 }
 
 // keepAwake stops a Mac on mains power from falling asleep by itself while it is in use for SAM.

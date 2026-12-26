@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -77,14 +78,13 @@ type createRequest struct {
 // asleep reports that only files are left of the workspace.
 func (s *Slot) asleep() bool { return !s.KeptAt.IsZero() && !s.Deleting }
 
-// slotHTTP reaches the agent of a slot, which must not send the supervisor elsewhere on the machine.
-var slotHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
 type slotManager struct {
 	layout   Layout
 	cp       *controlPlane
 	id       *Identity
 	launcher launcher
+	// http reaches the agents of the slots, which must not send the supervisor elsewhere on the machine.
+	http *http.Client
 	// prepared is closed once this machine had its chance to install the shared agents.
 	prepared chan struct{}
 	// removed is set while SAM no longer knows this machine. Its workspaces then stop, because SAM
@@ -112,7 +112,11 @@ type slotManager struct {
 }
 
 func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
-	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, prepared: make(chan struct{}), answered: make(chan struct{}),
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) { return l.Dial(ctx, address) }
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
 		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, diskPercent: diskPercent}
 }
@@ -336,7 +340,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	}
 	m.setAddress(slot.WorkspaceID, address)
 	deadline := time.Now().Add(slotStartTimeout)
-	for !m.answers(ctx, slot.WorkspaceID, address) {
+	for !m.healthy(ctx, address) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the workspace agent did not answer within %s", slotStartTimeout)
 		}
@@ -347,16 +351,6 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		}
 	}
 	return nil
-}
-
-// answers says whether the slot itself answers there. On a Mac another workspace could listen on that
-// port, and would be handed what is meant for this one.
-func (m *slotManager) answers(ctx context.Context, workspaceID, address string) bool {
-	if !healthy(ctx, address) {
-		return false
-	}
-	own, err := m.launcher.Address(ctx, workspaceID)
-	return err == nil && own == address
 }
 
 // giveFolder changes the owner of a folder that the slot can swap for something else at any moment. A
@@ -373,19 +367,19 @@ func giveFolder(path string, userID int) error {
 	return folder.Chown(userID, userID)
 }
 
-// slotURL is never encrypted: the address is this machine's own loopback.
+// slotURL is never encrypted: it does not leave this machine.
 func slotURL(address, path string) string {
 	return (&url.URL{Scheme: "http", Host: address, Path: path}).String()
 }
 
-func healthy(ctx context.Context, address string) bool {
+func (m *slotManager) healthy(ctx context.Context, address string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, slotURL(address, "/health"), nil)
 	if err != nil {
 		return false
 	}
-	resp, err := slotHTTP.Do(req)
+	resp, err := m.http.Do(req)
 	if err != nil {
 		return false
 	}

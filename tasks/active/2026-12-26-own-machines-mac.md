@@ -19,8 +19,14 @@ the service for people's own machines ran only on Linux.
 
 - Xcode runs Swift macros in a sandbox, and macOS refuses a sandbox inside a sandbox, so there is no
   Seatbelt profile around a chat. The boundary is that between two users.
-- `/usr/bin/git` asks `xcrun` first, which takes 20 to 35 seconds for a user without its cache. The
-  machine fills the cache once and each chat gets a copy.
+- `/usr/bin/git` asks `xcrun` first, which takes 13 to 35 seconds for a user without its cache. The
+  machine fills the cache once and each chat gets a copy. The cache is in the user's folder below
+  `/private/var/folders`, not in `TMPDIR`; the first version copied it to the wrong place.
+- A background service on macOS has fewer rights than root over SSH. It can make users, not delete them,
+  and not delete `Pictures` and a few folders in `Library`. So accounts are emptied and used again.
+- Every user may give a file of root a second name. Root must not hand over files by path.
+- Ports are every user's. A chat's agent listens on a socket in the chat's own folder, and the service
+  asks macOS which user listens there.
 - macOS has no control groups. Everything of a user is ended by user id, after `launchctl bootout`, or
   launchd would start the user's own services again.
 - A woken chat has a new workspace id. On Linux its folder is mounted at a fixed path. On a Mac the
@@ -64,20 +70,15 @@ installed, no Homebrew.
 - `testdata/mac/ios.sh` through `SAM_IOS_SCRIPT` builds an app, runs its UI test and starts it in 1 min 45 s.
 - Sleep took 0.13 s, wake 1.3 s, the first start of a workspace about 13 s.
 
-Not tried yet: installing the service, joining staging, a real chat, a restart of the Mac, an update with a
-chat open, clean-up of a nearly full disk, removal and uninstall.
+## With the service installed (2026-12-26, about 22:30 UTC)
 
-## Hand-over notes (2026-12-26)
+`TestServiceOnARealMac` installs the service with the command a person runs. launchd's rights showed what
+SSH had hidden; the findings above are the result. It covers install, the file browser, an update and a
+crash with a chat open, an iPhone app, sleep, wake, a full disk (caches go first, then chats), what the
+next chat with the same account can read (nothing), and uninstall. By hand: after a restart of the Mac
+the service was up 13 s after boot, with the packet filter rule, and the chat came back with its files.
 
-Tested on Linux only so far: unit tests, cross-builds, the publishing scripts, and the reproducible build
-of `darwin-arm64`. See above for what has run on a real Mac since. An earlier prototype ran, on branch
-`sam/weve-previously-talked-setting-sqd01j` (`packages/vm-agent/internal/machine/`:
-`machine_darwin_test.go`, `testdata/mac/ios.sh` builds and UI-tests an app, `testdata/mac/isolation.sh`).
-
-Order: `accounts_live_test.go` first (its comment has the commands), then the same with
-`SAM_IOS_SCRIPT` set to the prototype's `ios.sh`, then a real join and chat on staging.
-
-To look at on the real Mac, because Linux cannot show it:
+## What to look at on the real Mac (all done, except staging)
 
 - deleting `Library` of a user that is gone (protected folders, locked files), and simulators in
   `Library/Developer/CoreSimulator` when caches go first

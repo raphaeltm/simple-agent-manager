@@ -12,7 +12,8 @@ import (
 )
 
 // slotPorts are what a slot's agent listens on, all of them on loopback: for the agent itself, for
-// what comes in through the tunnel, and for its own calls to the machine's broker.
+// what comes in through the tunnel (on a Mac that is a socket, see accountLauncher.socket), and for its
+// own calls to the machine's broker.
 type slotPorts struct{ Agent, Tunnel, Broker int }
 
 // Every container has a network of its own, so these are the same in each.

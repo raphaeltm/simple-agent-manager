@@ -74,7 +74,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	week := keptRules{Days: 7, DiskPercent: 99}
 	answer(oldVersion, week)
 
-	helpers := map[string]string{"service": "^" + layout.Binary() + " machine run", "connector": layout.Cloudflared(), "caffeinate": "/usr/bin/caffeinate -s"}
+	helpers := map[string]string{"service": "^" + layout.Binary() + " machine run", "connector": "^/bin/sh " + layout.Cloudflared(), "connector's end": "read -r _ <&3", "caffeinate": "/usr/bin/caffeinate -s"}
 	running := func(what string) []string {
 		found, _ := output(ctx, "/usr/bin/pgrep", "-f", helpers[what])
 		return strings.Fields(found)
@@ -265,7 +265,21 @@ func TestServiceOnARealMac(t *testing.T) {
 			t.Fail()
 		}
 	}
-	// macOS lets no service delete the folder of a user's settings.
+	// A folder that someone on this Mac opened to everybody.
+	open := "/Users/Shared/sam-test-open"
+	if err := errors.Join(os.MkdirAll(open, 0o777), os.Chmod(open, 0o777), os.WriteFile(filepath.Join(open, "theirs"), nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(open) })
+	// It leaves something everywhere it can, and locks it. macOS has no cron jobs for it, and lets no
+	// service delete the folders of a user's settings and pictures.
+	if got, err := inChat("for d in " + strings.Join(append(sharedFolders, open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
+		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; echo secret > $d/sam-left.txt; done 2>&1" +
+		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
+		"; security create-keychain -p x left.keychain && security add-generic-password -a a -s secret -w secret left.keychain" +
+		"; echo '* * * * * true' | crontab - 2>/dev/null && echo has cron; crontab -l 2>/dev/null; true"); got != "" || err != nil {
+		t.Errorf("leaving things everywhere: %q %v", got, err)
+	}
 	if _, err := inChat("mkdir -p ~/Library/Preferences ~/Library/Caches/big && echo secret | tee ~/Library/Preferences/x ~/Library/Caches/big/x > ~/mine" +
 		" && touch locked && chflags uchg locked && chmod 755 ~/.. && (nohup sleep 9999 >/dev/null 2>&1 &)"); err != nil {
 		t.Fatal(err)
@@ -292,11 +306,25 @@ func TestServiceOnARealMac(t *testing.T) {
 	if caches, chat := strings.Index(string(logs), "caches of a sleeping chat deleted"), strings.Index(string(logs), "kept files deleted"); caches < 0 || chat < caches {
 		t.Errorf("caches were deleted at %d, the chat at %d", caches, chat)
 	}
+	// Its user has nothing left that the next chat with that number could read, on the whole Mac.
+	left, _ := output(ctx, "/usr/bin/find", "-x", "/System/Volumes/Data", "-uid", strconv.Itoa(firstUserID), "!", "-type", "d")
+	t.Logf("files left of the user: %s", left)
+	for path := range strings.Lines(left) {
+		if !strings.HasPrefix(path, "/System/Volumes/Data/private/var/folders/") {
+			t.Errorf("left of the user: %s", path)
+		}
+	}
+	if !exists(filepath.Join(open, "theirs")) {
+		t.Error("someone else's file is gone")
+	}
 	if left, err := output(ctx, "/usr/bin/grep", "-rl", "secret", filepath.Dir(work)); left != "" {
 		t.Errorf("left of the chat: %s (%v)", left, err)
 	}
 	answer(newVersion, week)
 	start("LIVE3", "")
+	if got, _ := inChat("grep -rl secret $(getconf DARWIN_USER_DIR) ~/Library ~/Pictures 2>/dev/null; security find-generic-password -s secret 2>/dev/null; launchctl print user/$(id -u) | grep -c sam"); got != "0" {
+		t.Errorf("the next chat with that number can read %q", got)
+	}
 	if got, err := inChat("id -u; ls -A; ls ~/mine ~/Library/Caches/big 2>/dev/null; stat -f %Lp ../"); got != strconv.Itoa(firstUserID)+"\n700" {
 		t.Errorf("the next chat with that number finds %q (%v)", got, err)
 	}
