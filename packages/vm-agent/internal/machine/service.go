@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 // service is how this machine keeps the supervisor running, also after a restart.
@@ -63,7 +64,11 @@ func (systemdService) Stop(ctx context.Context) error {
 
 type launchdService struct{}
 
-const launchdName = "org.simple-agent-manager.machine"
+const (
+	launchdName       = "org.simple-agent-manager.machine"
+	bootstrapAttempts = 10
+	bootstrapPause    = 500 * time.Millisecond
+)
 
 func (launchdService) Path() string { return "/Library/LaunchDaemons/" + launchdName + ".plist" }
 
@@ -91,7 +96,14 @@ func (s launchdService) Start(ctx context.Context) error {
 			return err
 		}
 	}
-	return command(ctx, "/bin/launchctl", "bootstrap", "system", s.Path())
+	var err error
+	for range bootstrapAttempts { // launchd may still be ending the old one
+		if err = command(ctx, "/bin/launchctl", "bootstrap", "system", s.Path()); err == nil {
+			return nil
+		}
+		pause(ctx, bootstrapPause)
+	}
+	return err
 }
 
 func (launchdService) Runs(ctx context.Context) bool {

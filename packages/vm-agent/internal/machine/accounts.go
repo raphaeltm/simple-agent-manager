@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -122,6 +123,9 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 		return 0, err
 	}
 	for number := range accountLimit {
+		if foreign(number) {
+			continue
+		}
 		name := strconv.Itoa(number)
 		err := os.Mkdir(a.layout.number(name), 0o700)
 		if errors.Is(err, os.ErrExist) {
@@ -137,6 +141,14 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 		return number, nil
 	}
 	return 0, errors.New("this Mac has no room for another workspace")
+}
+
+// foreign says whether somebody else on this Mac has the number's id, such as an account of a company.
+func foreign(number int) bool {
+	id := strconv.Itoa(firstUserID + number)
+	owner, userErr := user.LookupId(id)
+	group, groupErr := user.LookupGroupId(id)
+	return (userErr == nil && owner.Username != accountName(number)) || (groupErr == nil && group.Name != accountName(number))
 }
 
 func (a accountLauncher) Tools(ctx context.Context) error {
@@ -166,7 +178,13 @@ func (a accountLauncher) cacheTools(ctx context.Context) error {
 func (a accountLauncher) Warm(ctx context.Context, controlPlaneURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
 	defer cancel()
+	if foreign(installerNumber) {
+		return errors.New("another account of this Mac has the user id that SAM installs agents with")
+	}
 	home := filepath.Join(a.layout.Root, "installer")
+	if err := a.kill(ctx, installerNumber); err != nil { // of a service that ended halfway
+		return err
+	}
 	if err := errors.Join(os.RemoveAll(home), os.MkdirAll(home, 0o700)); err != nil {
 		return err
 	}
@@ -176,7 +194,7 @@ func (a accountLauncher) Warm(ctx context.Context, controlPlaneURL string) error
 		return err
 	}
 	owner := strconv.Itoa(firstUserID + installerNumber)
-	if err := command(ctx, "/usr/sbin/chown", "-R", owner+":"+owner, home, a.layout.Agents()); err != nil {
+	if err := give(ctx, owner+":"+owner, home, a.layout.Agents()); err != nil {
 		return err
 	}
 	install := a.as(installerNumber, a.layout.Binary(), "machine", "warm", "--url", controlPlaneURL)
@@ -189,7 +207,16 @@ func (a accountLauncher) Warm(ctx context.Context, controlPlaneURL string) error
 	if err != nil {
 		err = fmt.Errorf("%w: %s", err, tail(strings.TrimSpace(string(out)), 500))
 	}
-	return errors.Join(err, a.kill(ctx, installerNumber), command(ctx, "/usr/sbin/chown", "-R", "root:wheel", a.layout.Agents()))
+	ending, cancelEnding := context.WithTimeout(context.WithoutCancel(ctx), containerRemoveTimeout)
+	defer cancelEnding()
+	return errors.Join(err, a.kill(ending, installerNumber), give(ending, "root:wheel", a.layout.Agents()))
+}
+
+// give hands folders over with all that is in them, but no file that has a second name. macOS lets
+// everyone make another name for a file of root, and an install script that did would be given it.
+func give(ctx context.Context, owner string, folders ...string) error {
+	args := slices.Concat([]string{"-P"}, folders, []string{"(", "-type", "d", "-o", "-links", "1", ")", "-exec", "/usr/sbin/chown", "-h", owner, "{}", "+"})
+	return command(ctx, "/usr/bin/find", args...)
 }
 
 func tail(text string, limit int) string { return text[max(0, len(text)-limit):] }
@@ -273,6 +300,8 @@ func (accountLauncher) as(number int, name string, args ...string) *exec.Cmd {
 }
 
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
+	defer cancel()
 	at, err := a.Prepare(a.layout.SlotDir(spec.WorkspaceID))
 	if err != nil {
 		return "", err
@@ -312,17 +341,20 @@ func (a accountLauncher) shareToolCache(at place) error {
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(filepath.Join(at.Dir, "run"))
+	root, err := os.OpenRoot(at.Dir) // not "run", which may be a link
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	for _, file := range cached {
 		content, err := os.ReadFile(file)
+		if errors.Is(err, os.ErrNotExist) { // being made again right now, and only a matter of speed
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		name := filepath.Base(file)
+		name := filepath.Join("run", filepath.Base(file))
 		_ = root.Remove(name)
 		if err := errors.Join(root.WriteFile(name, content, 0o600), root.Lchown(name, at.UserID, at.UserID)); err != nil {
 			return err
@@ -350,7 +382,7 @@ func (a accountLauncher) Address(ctx context.Context, workspaceID string) (strin
 	if err != nil {
 		return "", err
 	}
-	_, err = output(ctx, "/usr/sbin/lsof", "-nP", "-a", "-u", strconv.Itoa(firstUserID+number),
+	_, err = output(ctx, "/usr/sbin/lsof", "-wnP", "-a", "-u", strconv.Itoa(firstUserID+number),
 		"-iTCP@"+slotAddress(at), "-sTCP:LISTEN", "-t")
 	var ended *exec.ExitError
 	if errors.As(err, &ended) && ended.ExitCode() == 1 && len(ended.Stderr) == 0 { // it found nothing
@@ -390,6 +422,8 @@ func (accountLauncher) kill(ctx context.Context, number int) error {
 }
 
 func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
+	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
+	defer cancel()
 	number, err := a.number(a.layout.SlotDir(workspaceID))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -401,6 +435,8 @@ func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 }
 
 func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
+	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
+	defer cancel()
 	number, err := a.number(a.layout.SlotDir(workspaceID))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -433,7 +469,7 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 			}
 			// In a user's folder there, macOS keeps its list of the user's apps in a data vault, which
 			// nobody can read or delete, root and the user included.
-			if err := os.RemoveAll(path); err != nil && !(strings.HasPrefix(path, "/private/var/folders/") && errors.Is(err, os.ErrPermission)) {
+			if err := removeLocked(ctx, path); err != nil && !(strings.HasPrefix(path, "/private/var/folders/") && errors.Is(err, os.ErrPermission)) {
 				return err
 			}
 		}
@@ -466,39 +502,53 @@ func (a accountLauncher) RemoveAll(ctx context.Context) error {
 	return command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "all")
 }
 
-// vacate empties the folder of a chat that ended. macOS keeps some folders that it manages itself in
-// the user's Library, such as its settings of the simulator service, from every background service.
-// They stay for the next chat with this number, and go with the uninstall.
-func vacate(ctx context.Context, folder string) error {
-	if err := os.RemoveAll(folder); err == nil {
+// removeLocked deletes also what a program locked, which stops even root. Apple's rm unlocks it.
+func removeLocked(ctx context.Context, path string) error {
+	if err := os.RemoveAll(path); err == nil {
 		return nil
 	}
-	// A program may have locked its own files there, which stops even root.
-	_ = command(ctx, "/usr/bin/chflags", "-R", "nouchg,nouappnd", folder)
-	failed := os.RemoveAll(folder)
+	_ = command(ctx, "/bin/rm", "-rf", path)
+	return os.RemoveAll(path)
+}
+
+// vacate empties the folder of a chat that ended. macOS keeps a few folders of a user, such as
+// Pictures and some that it manages itself in the Library, from every background service. They stay
+// for the next chat with this number, and go with the uninstall. A chat can only write there what the
+// service can delete.
+func vacate(ctx context.Context, folder string) error {
+	failed := removeLocked(ctx, folder)
 	if failed == nil {
 		return nil
 	}
 	if err := onlyGuardedLeft(folder, failed); err != nil {
 		return err
 	}
-	// The last chat owned this folder, and may have opened it to other users.
-	return errors.Join(command(ctx, "/bin/chmod", "-N", folder), os.Chmod(folder, 0o700))
+	// The last chat owned these, and may have opened them to others or closed them to itself.
+	for _, path := range []string{folder, filepath.Join(folder, "home"), filepath.Join(folder, "home", "Library")} {
+		if !exists(path) {
+			continue
+		}
+		if err := errors.Join(command(ctx, "/bin/chmod", "-N", path), os.Chmod(path, 0o700)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// onlyGuardedLeft returns why deleting failed, unless all that is left is in the user's Library.
+// onlyGuardedLeft returns why deleting failed, unless all that is left are folders of the user's home
+// and what is in its Library.
 func onlyGuardedLeft(folder string, failed error) error {
-	library := filepath.Join(folder, "home", "Library")
+	home := filepath.Join(folder, "home")
 	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		switch {
+		case entry != nil && entry.IsDir() && path == filepath.Join(home, "Library"):
+			return fs.SkipDir
 		case err != nil:
 			return err
-		case path == library && entry.IsDir():
-			return fs.SkipDir
-		case !entry.IsDir() || !strings.HasPrefix(library, path+string(filepath.Separator)):
-			return fmt.Errorf("%s is still there: %w", path, failed)
+		case entry.IsDir() && (path == folder || path == home || strings.HasPrefix(path, home+string(filepath.Separator))):
+			return nil
 		}
-		return nil
+		return fmt.Errorf("%s is still there: %w", path, failed)
 	})
 }
 

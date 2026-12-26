@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"sync/atomic"
 	"time"
 )
@@ -313,8 +314,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 			return err
 		}
 		if os.Geteuid() == 0 {
-			// Not the link's target: the slot may have put a link here.
-			if err := os.Lchown(path, at.UserID, at.UserID); err != nil {
+			if err := giveFolder(path, at.UserID); err != nil {
 				return err
 			}
 		}
@@ -336,7 +336,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	}
 	m.setAddress(slot.WorkspaceID, address)
 	deadline := time.Now().Add(slotStartTimeout)
-	for !healthy(ctx, address) {
+	for !m.answers(ctx, slot.WorkspaceID, address) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the workspace agent did not answer within %s", slotStartTimeout)
 		}
@@ -347,6 +347,30 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		}
 	}
 	return nil
+}
+
+// answers says whether the slot itself answers there. On a Mac another workspace could listen on that
+// port, and would be handed what is meant for this one.
+func (m *slotManager) answers(ctx context.Context, workspaceID, address string) bool {
+	if !healthy(ctx, address) {
+		return false
+	}
+	own, err := m.launcher.Address(ctx, workspaceID)
+	return err == nil && own == address
+}
+
+// giveFolder changes the owner of a folder that the slot can swap for something else at any moment. A
+// link, or another name of a file of root, stays with whoever has it.
+func giveFolder(path string, userID int) error {
+	folder, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Chown(userID, userID)
 }
 
 // slotURL is never encrypted: the address is this machine's own loopback.

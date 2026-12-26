@@ -116,7 +116,7 @@ func TestWhatMacOSGuardsStopsNoCleanUp(t *testing.T) {
 func TestOnlyALibraryMayStayOfAChat(t *testing.T) {
 	refused := errors.New("refused")
 	for file, stays := range map[string]bool{"home/Library/Preferences/x": true, "home/Library/x": true,
-		"home/x": false, "work/x": false, "x": false, "home/Library.old/x": false, "home/x/Library/x": false} {
+		"home/x": false, "home/Pictures/x": false, "work/x": false, "x": false, "home/Library.old/x": false, "home/x/Library/x": false} {
 		folder := t.TempDir()
 		path := filepath.Join(folder, file)
 		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, nil, 0o600)); err != nil {
@@ -125,6 +125,13 @@ func TestOnlyALibraryMayStayOfAChat(t *testing.T) {
 		if err := onlyGuardedLeft(folder, refused); (err == nil) != stays || (!stays && !errors.Is(err, refused)) {
 			t.Errorf("%s: %v", file, err)
 		}
+	}
+	empty := t.TempDir()
+	if err := errors.Join(os.MkdirAll(filepath.Join(empty, "home", "Pictures"), 0o700), onlyGuardedLeft(empty, refused)); err != nil {
+		t.Errorf("an empty folder of the home: %v", err)
+	}
+	if os.Mkdir(filepath.Join(empty, "work"), 0o700) != nil || onlyGuardedLeft(empty, refused) == nil {
+		t.Error("a folder outside the home was tolerated")
 	}
 	// The chat may have put a link there.
 	folder := t.TempDir()

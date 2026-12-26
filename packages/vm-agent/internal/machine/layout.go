@@ -60,7 +60,7 @@ func (l Layout) deleteSlotDir(ctx context.Context, id string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if exists(dir) {
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("the workspace directory is still there")
 	}
 	if notLink == nil { // only now may another chat have the number
