@@ -1,0 +1,81 @@
+package machine
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testSpec(layout Layout) launchSpec {
+	return launchSpec{WorkspaceID: "01WS", Binary: layout.Binary(), EnvFile: layout.SlotEnv("01WS"), Dir: layout.SlotDir("01WS")}
+}
+
+func values(args []string, flag string) (out []string) {
+	for i, arg := range args[:len(args)-1] {
+		if arg == flag {
+			out = append(out, args[i+1])
+		}
+	}
+	return out
+}
+
+func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
+	layout := Layout{Root: "/opt/sam"}
+	c := containerLauncher{layout: layout, innerProfile: appArmorProfile}
+	slot, inner := c.slotArgs(testSpec(layout)), c.innerArgs(testSpec(layout))
+	for name, args := range map[string][]string{"workspace": slot, "inner docker": inner} {
+		line := strings.Join(args, " ")
+		for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--cap-add", "--network host", "--pid", "0.0.0.0", layout.State() + ":"} {
+			if strings.Contains(line, forbidden) {
+				t.Errorf("%s has %q: %s", name, forbidden, line)
+			}
+		}
+		for _, mount := range values(args, "--volume") {
+			source, options, _ := strings.Cut(mount, ":")
+			// The slot could replace anything inside its directory with a link to elsewhere.
+			if strings.HasPrefix(source, layout.SlotDir("01WS")+"/") {
+				t.Errorf("%s mounts %s, which the workspace controls", name, source)
+			}
+			if source != layout.SlotDir("01WS") && !strings.HasSuffix(options, ":ro") {
+				t.Errorf("%s can write to %s", name, source)
+			}
+		}
+	}
+	if publish := values(slot, "--publish"); !slices.Equal(publish, []string{"127.0.0.1::18102"}) {
+		t.Errorf("published: %v", publish)
+	}
+	if user := values(slot, "--user"); !slices.Equal(user, []string{"1000:1000"}) {
+		t.Errorf("the workspace runs as %v", user)
+	}
+	if options := values(slot, "--security-opt"); len(options) != 0 {
+		t.Errorf("the workspace has looser confinement than Docker's own: %v", options)
+	}
+	if restart := values(slot, "--restart"); !slices.Equal(restart, []string{"no"}) {
+		t.Errorf("Docker restarts the workspace (%v), and then without its metadata block", restart)
+	}
+}
+
+func TestAWorkspaceWaitsForItsMetadataBlock(t *testing.T) {
+	routes := filepath.Join(t.TempDir(), "route")
+	const head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n" +
+		"eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+	write := func(content string) {
+		if err := os.WriteFile(routes, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A route to that network is the opposite of a block.
+	for name, line := range map[string]string{"no route": "", "a real route": "eth0\t0000FEA9\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"} {
+		write(head + line)
+		if awaitMetadataBlock(routes, 10*time.Millisecond) == nil {
+			t.Errorf("started with %s", name)
+		}
+	}
+	time.AfterFunc(100*time.Millisecond, func() { write(head + "*\t0000FEA9\t00000000\t0201\t0\t0\t0\t0000FFFF\t0\t0\t0\n") })
+	if err := awaitMetadataBlock(routes, 10*time.Second); err != nil {
+		t.Error(err)
+	}
+}

@@ -26,6 +26,10 @@ func main() {
 		os.Exit(machine.Main(os.Args[2:]))
 	}
 	slog.Info("Starting VM Agent...")
+	if err := machine.ConnectSlot(); err != nil {
+		slog.Error("Failed to connect to this machine", "error", err)
+		os.Exit(1)
+	}
 
 	// Load configuration
 	cfg, err := config.Load()
