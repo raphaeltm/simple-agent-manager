@@ -4,6 +4,7 @@ import { type RefObject, useEffect, useState } from 'react';
 
 import {
   FILE_PREVIEW_LOAD_MAX_BYTES,
+  isAudioMime,
   isHtmlMime,
   isMarkdownMime,
   isPdfMime,
@@ -11,6 +12,7 @@ import {
   isVideoMime,
 } from '../../lib/file-utils';
 import { RenderedMarkdown, SyntaxHighlightedCode } from '../MarkdownRenderer';
+import { AudioViewer } from '../shared-file-viewer/AudioViewer';
 import { ImageViewer } from '../shared-file-viewer/ImageViewer';
 import { VideoViewer } from '../shared-file-viewer/VideoViewer';
 import { InteractiveHtmlPreview } from './InteractiveHtmlPreview';
@@ -22,7 +24,7 @@ const PDF_LOAD_TIMEOUT_MS = import.meta.env.VITE_PDF_LOAD_TIMEOUT_MS
   ? parseInt(import.meta.env.VITE_PDF_LOAD_TIMEOUT_MS, 10)
   : DEFAULT_PDF_LOAD_TIMEOUT_MS;
 
-export type PreviewKind = 'image' | 'video' | 'pdf' | 'markdown' | 'html' | 'none';
+export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'html' | 'none';
 
 /**
  * Which viewer a file opens in. Pass the filename so an octet-stream/empty stored type (agent
@@ -31,6 +33,7 @@ export type PreviewKind = 'image' | 'video' | 'pdf' | 'markdown' | 'html' | 'non
 export function previewKindOf(file: Pick<FileWithTags, 'mimeType' | 'filename'>): PreviewKind {
   if (isPreviewableImageMime(file.mimeType, file.filename)) return 'image';
   if (isVideoMime(file.mimeType, file.filename)) return 'video';
+  if (isAudioMime(file.mimeType, file.filename)) return 'audio';
   if (isPdfMime(file.mimeType, file.filename)) return 'pdf';
   if (isMarkdownMime(file.mimeType, file.filename)) return 'markdown';
   if (isHtmlMime(file.mimeType, file.filename)) return 'html';
@@ -39,11 +42,20 @@ export function previewKindOf(file: Pick<FileWithTags, 'mimeType' | 'filename'>)
 
 /** The preview API refuses anything above the load ceiling, so those files are download-only. */
 export function isTooLargeToPreview(kind: PreviewKind, sizeBytes: number): boolean {
-  return (kind === 'html' || kind === 'video') && sizeBytes > FILE_PREVIEW_LOAD_MAX_BYTES;
+  return (
+    (kind === 'html' || kind === 'video' || kind === 'audio') &&
+    sizeBytes > FILE_PREVIEW_LOAD_MAX_BYTES
+  );
 }
 
 /** Every state where the artifact cannot be shown says why and offers the download instead. */
-function PreviewFallback({ message, onDownload }: { message: string; onDownload: () => void }) {
+export function PreviewFallback({
+  message,
+  onDownload,
+}: {
+  message: string;
+  onDownload: () => void;
+}) {
   return (
     <div className="flex h-full min-h-[40vh] flex-col items-center justify-center gap-3 p-8 text-center">
       <AlertTriangle size={28} className="text-fg-muted" aria-hidden="true" />
@@ -56,7 +68,7 @@ function PreviewFallback({ message, onDownload }: { message: string; onDownload:
   );
 }
 
-function PdfPreview({
+export function PdfPreview({
   src,
   filename,
   onDownload,
@@ -159,6 +171,19 @@ export function FilePreviewContent({
           fallback={
             <PreviewFallback
               message="This video can't play in your browser. Download it to watch."
+              onDownload={onDownload}
+            />
+          }
+        />
+      );
+    case 'audio':
+      return (
+        <AudioViewer
+          src={previewUrl}
+          filename={file.filename}
+          fallback={
+            <PreviewFallback
+              message="This audio can't play in your browser. Download it to listen."
               onDownload={onDownload}
             />
           }

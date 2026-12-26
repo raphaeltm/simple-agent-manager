@@ -1,5 +1,6 @@
 import { createModuleLogger, serializeError } from '@simple-agent-manager/worker-core';
 
+import { rawNumber } from './storage-number';
 import type {
   ArchivedToolPayloadItem,
   ArchivedToolPayloadListResult,
@@ -19,16 +20,6 @@ import type { Env } from './types';
 
 const log = createModuleLogger('project_data.tool_payload_archive_read');
 const DEFAULT_TOOL_PAYLOAD_ARCHIVE_RETRIEVAL_MAX_METADATA_BYTES = 1_900_000;
-
-function rawNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
-  if (typeof value === 'bigint' && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
-  if (typeof value === 'string') {
-    const parsed = Number.parseInt(value, 10);
-    return Number.isSafeInteger(parsed) ? parsed : null;
-  }
-  return null;
-}
 
 function parsePositiveInteger(value: string | undefined, fallback: number): number {
   if (!value) return fallback;

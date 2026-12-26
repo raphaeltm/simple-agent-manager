@@ -31,7 +31,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 import {
@@ -123,9 +123,7 @@ export async function handleProjectInsights(
 
   try {
     const result = await projectInsights(ctx, parsed.output);
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify(result) }],
-    });
+    return jsonTextResult(requestId, result);
   } catch (error) {
     if (error instanceof OperationError) return operationErrorToWorkspaceJsonRpc(requestId, error);
     // Never pass a storage or runtime error's text to the agent.

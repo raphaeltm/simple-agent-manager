@@ -62,6 +62,14 @@ func (s *Server) makeTaskCompletionCallback(
 				"taskId", taskID, "workspaceId", workspaceID)
 			return
 		}
+		housekeeping := len(completion) == 1 && completion[0].Housekeeping
+		if housekeeping && (promptErr != nil || stopReason == "error" || stopReason == fatalErrorStopReason) {
+			// SAM asked this idle agent what to keep before a sleep. A question that ran into a usage
+			// limit or an error must not fail or park the finished work.
+			slog.Warn("Housekeeping prompt failed; task status unchanged", "taskId", taskID, "workspaceId", workspaceID, "stopReason", stopReason, "error", taskCallbackErrorMessage(promptErr))
+			s.postTaskCallback(callbackURL, taskID, s.callbackTokenForWorkspace(workspaceID), awaitingFollowupCallbackBody(nil))
+			return
+		}
 		if isPromptCancellation(stopReason, promptErr) {
 			s.postTaskCallback(
 				callbackURL,

@@ -408,14 +408,14 @@ sleep, including a repeat after sleep has completed, returns `200` with `status:
 The chat route translates expected outcomes in `registerChatSessionControlRoutes`
 (`apps/api/src/routes/chat-session-controls.ts`):
 
-| Status                    | Condition                                                      | Message                                                                                                        |
-| ------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `409 CONFLICT`            | Another sleep owns the claim                                   | Sleep is already in progress. Wait a moment and try again.                                                     |
-| `409 CONFLICT`            | No resumable agent session                                     | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
-| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed                 | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
-| `409 CONFLICT`            | Hibernate acknowledgement timed out                            | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
-| `409 CONFLICT`            | Final snapshot incomplete                                      | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
-| `422 SNAPSHOT_SIZE_LIMIT` | Manifest reports a file threshold or total size budget refusal | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
+| Status                    | Condition                                                 | Message                                                                                                        |
+| ------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `409 CONFLICT`            | Another sleep owns the claim                              | Sleep is already in progress. Wait a moment and try again.                                                     |
+| `409 CONFLICT`            | No resumable agent session                                | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
+| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed            | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
+| `409 CONFLICT`            | Hibernate acknowledgement timed out                       | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
+| `409 CONFLICT`            | Final snapshot incomplete                                 | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
+| `422 SNAPSHOT_SIZE_LIMIT` | Session state or repository changes exceed the size limit | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
 
 These responses retain the existing required-sleep retries and eventual compute release;
 a refusal does not cancel the required sleep or promise that files were saved. The web chat
@@ -584,6 +584,32 @@ bypass the queued fallback for a stock Claude ACP. The control plane calls
 prompt returns its existing receipt, and with a different prompt returns `409`. The VM agent bounds
 one steering request to the adapter with `ACP_STEER_TIMEOUT` (default `20s`).
 
+### Files sent in a chat
+
+`GET` or `HEAD /api/projects/:id/sessions/:sessionId/attachments/:uploadId` returns a file a
+person sent in that chat, in a message or an inbox reply
+(`apps/api/src/routes/chat-attachments.ts`). It needs `task:read` on the project, so any active
+member who can read the chat can read its files, a teammate's uploads included. The file is the
+copy `keepChatAttachments` (`apps/api/src/services/chat-attachments.ts`) made just before the
+message was accepted.
+
+- Without `download`, a picture (PNG, JPEG, GIF, WebP, AVIF), a video, audio or a PDF is served
+  inline under the file serving policy (`inlinePreviewResponseHeaders`). `?maxBytes=N` lowers the
+  inline size ceiling (`FILE_PREVIEW_MAX_BYTES`, 50 MB by default) for that request and cannot
+  raise it.
+- `?download=1` serves any kept file as an attachment with `nosniff`. It sends the stored content
+  type, or `application/octet-stream` for a type a browser could run (`downloadResponseHeaders`).
+- A `GET` for an inline file honours a single `Range`: `206` with `Content-Range`, or `416` with
+  `Content-Range: bytes */<size>` when the range starts past the end. `HEAD` returns the same
+  status and headers as a whole-file `GET`, with no body, and ignores `Range`.
+- `400`: the type is not shown inline, the file is larger than the inline ceiling, a file named as
+  a PDF does not start with the PDF signature, or `maxBytes` is not a positive integer. In the
+  first three cases, `?download=1` still serves the file.
+- `404`: the chat is not in that project, the upload id was not sent in that chat, or no copy is
+  kept.
+
+Responses that describe or carry a file are `Cache-Control: private, no-store`.
+
 ### Agent requests
 
 The permission requests, questions, and links an agent puts in a chat while it waits (see [When the Agent Needs You](/docs/guides/chat-features/#when-the-agent-needs-you)).
@@ -622,7 +648,21 @@ more. It is `null` for someone who can see the item but cannot read its chat. Th
 cursor) also returns `files`: the item's Library files from the ask and the responses, newest
 first, one row per file, each with `link`, `addedAt` and `source`, at most `inbox.itemFilesMax`.
 `?context=true` adds the chat messages around the ask (`getInboxItem`,
-`packages/operations/src/inbox-item-core.ts`).
+`packages/operations/src/inbox-item-core.ts`): `context.before` and `context.since.messages`, each
+`{ id, role, content, createdAt, truncated, origin, toolMetadata, toolMetadataOmitted }`. `origin`
+is `system` for a prompt SAM injected. `toolMetadata` is what the chat stored beside a user-role
+message (yours, a teammate's or one SAM delivered): the files sent with it, who sent it, a SAM
+notice. The app uses it to draw the message as the chat does (`readAskContext`,
+`apps/api/src/services/inbox/ask-context.ts`); agent replies never carry it. On this route it is
+always stated for a user-role message and is `null` when there is none; the app does not draw a
+user-role message that arrives without it (`contextTurns`,
+`apps/web/src/components/inbox/inbox-context-items.ts`). When it is larger than the per-message text limit
+(`connector.transcriptMessageChars`) it is `null` and `toolMetadataOmitted` is `true`
+(`userMessageMetadata`, `packages/project-data/src/do/logical-transcript-model.ts`): the app then
+shows a line linking to the chat instead of the message, because without it a message SAM
+delivered could not be told from your own. Only this route returns either field:
+`sam_inbox_item_get` (`samInboxItemGet`, used by the Connector) leaves them out
+(`getInboxItem`), and an agent's `inbox_read` `get` returns no Context.
 
 A human task (`ask:<id>` of kind `task`) adds its own routes beside these
 (`apps/api/src/routes/inbox-tasks.ts`, operations in `packages/operations/src/inbox-task-core.ts`).
@@ -733,7 +773,7 @@ Archiving an error item tells no agent.
 
 ### Shared chat access
 
-A chat's creator can give another project member the same controls in that one chat (see [Share a chat](/docs/guides/collaboration/#share-a-chat)). Every route that drives a chat — `POST .../prompt`, cancel, stop, archive, `POST .../comments/:threadId/send`, idle reset, answering agent requests, and the two below — accepts the creator or an active grantee, and returns `403` to other members. For a grantee, the server also requires that the grantee and the creator are both still active members with `task:write`; nothing else is checked. Grantee prompts must use durable delivery (`409` when it is off); their attachments must be the grantee's own uploads (`400` otherwise) and are copied only into the chat's workspace. Work still resolves resources and credentials as the session's creator; the grantee is recorded as the sender.
+A chat's creator can give another project member the same controls in that one chat (see [Share a chat](/docs/guides/collaboration/#share-a-chat)). Every route that drives a chat — `POST .../prompt`, cancel, stop, archive, `POST .../comments/:threadId/send`, idle reset, answering agent requests, and the two below — accepts the creator or an active grantee, and returns `403` to other members. For a grantee, the server also requires that the grantee and the creator are both still active members with `task:write`; nothing else is checked. Grantee prompts must use durable delivery (`409` when it is off); their attachments must be the grantee's own uploads (`400` otherwise) and are copied only into the chat's workspace. SAM also keeps a copy with the chat, which everyone who can read the chat can open (see [Files sent in a chat](#files-sent-in-a-chat)). Work still resolves resources and credentials as the session's creator; the grantee is recorded as the sender.
 
 | Method | Endpoint                                                                      | Purpose                                               |
 | ------ | ----------------------------------------------------------------------------- | ----------------------------------------------------- |

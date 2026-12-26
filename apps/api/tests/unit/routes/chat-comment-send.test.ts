@@ -39,6 +39,10 @@ vi.mock('../../../src/middleware/project-auth', () => ({
   hasProjectCapability: mocks.hasProjectCapability,
 }));
 
+vi.mock('../../../src/services/session-snapshots', () => ({
+  cancelScheduledSessionSleep: vi.fn(),
+}));
+
 vi.mock('../../../src/routes/projects/_helpers', () => ({
   requireRepositoryAccess: mocks.requireRepositoryAccess,
 }));

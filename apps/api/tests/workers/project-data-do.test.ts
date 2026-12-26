@@ -4,6 +4,10 @@
  * Runs inside the workerd runtime via @cloudflare/vitest-pool-workers,
  * exercising real SQLite storage, DO lifecycle, and migrations.
  */
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+} from '@simple-agent-manager/shared';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -1565,6 +1569,56 @@ describe('ProjectData Durable Object', () => {
       expect(messages).toHaveLength(2); // 1 from persistMessage + 1 assistant from batch
       const userMsgs = messages.filter((m) => m.role === 'user');
       expect(userMsgs).toHaveLength(1);
+    });
+
+    it('takes the agent’s copy of a first message sent with a file as the same message', async () => {
+      const stub = getStub('project-batch-first-message-with-files');
+      const sessionId = await stub.createSession(null, null);
+      const attachments = [
+        { uploadId: 'upload-1', filename: 'chart.png', size: 10, contentType: 'image/png' },
+      ];
+      // What the agent is sent: the message, then the generated list of its files.
+      const sentToAgent = (message: string) =>
+        `${message}${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/upload-1/chart.png\` (10 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`;
+      const fromAgent = (content: string) => ({
+        messageId: crypto.randomUUID(),
+        role: 'user',
+        content,
+        toolMetadata: null,
+        timestamp: new Date().toISOString(),
+      });
+
+      // The rows written at submit hold the message alone, with its files as metadata.
+      const metadata = JSON.stringify({ attachments });
+      const typedHeading = `My notes${ATTACHED_FILES_SECTION_START}a list I typed myself`;
+      await stub.persistMessage(sessionId, 'user', 'Which chart is better?', metadata);
+      await stub.persistMessage(sessionId, 'user', typedHeading, metadata);
+      // A message sent without files never stands in for one sent with files.
+      await stub.persistMessage(sessionId, 'user', 'No files on this one.', null);
+
+      const result = await stub.persistMessageBatch(sessionId, [
+        fromAgent(sentToAgent('Which chart is better?')),
+        // A profile's instructions follow the list in what the agent is sent.
+        fromAgent(`${sentToAgent('Which chart is better?')}\n\nAnswer in one line.`),
+        // The person typed the heading themselves; the generated list is the last one.
+        fromAgent(sentToAgent(typedHeading)),
+        // Controls: nothing stored with files has this text, so each is a new message.
+        fromAgent(sentToAgent('A different question.')),
+        fromAgent(sentToAgent('No files on this one.')),
+      ]);
+
+      expect(result).toMatchObject({ persisted: 2, duplicates: 3 });
+      const { messages } = await stub.getMessages(sessionId);
+      const users = messages.filter((m) => m.role === 'user');
+      expect(users.map((m) => m.content)).toEqual([
+        'Which chart is better?',
+        typedHeading,
+        'No files on this one.',
+        sentToAgent('A different question.'),
+        sentToAgent('No files on this one.'),
+      ]);
+      const kept = users[0]?.toolMetadata;
+      expect(typeof kept === 'string' ? JSON.parse(kept) : kept).toMatchObject({ attachments });
     });
 
     it('does not content-deduplicate non-user messages', async () => {

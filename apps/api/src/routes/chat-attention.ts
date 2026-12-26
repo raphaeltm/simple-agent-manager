@@ -42,6 +42,7 @@ import {
 } from '../services/inbox/question-asks';
 import * as projectDataService from '../services/project-data';
 import { recordSharedSessionAnswer, requireSessionWriter } from '../services/session-access';
+import { cancelScheduledSessionSleep } from '../services/session-snapshots';
 import { preparePromptForLiveAgent, sendPreparedPromptToLiveAgent } from './chat-prompt-forward';
 
 /** The `request_human_input` category stored with the question, or null when absent/unknown. */
@@ -327,6 +328,8 @@ export async function answerAttention(
       userId: writer.ownerUserId,
       content: answer,
     });
+    // A person wrote, as in the chat (`sendChat`): an open question about going to sleep is settled.
+    await cancelScheduledSessionSleep(db, sessionId);
   } catch (cause) {
     // Resolution/enrichment failed before the mutating request began, so this
     // claim is definitively safe to retry.

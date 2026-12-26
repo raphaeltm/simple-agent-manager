@@ -14,7 +14,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
   sanitizeUserInput,
 } from './_helpers';
@@ -60,9 +60,7 @@ export async function handleCreateMission(
     );
   }
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ id, status: 'planning', title }) }],
-  });
+  return jsonTextResult(requestId, { id, status: 'planning', title });
 }
 
 // ─── get_mission ───────────────────────────────────────────��────────────────
@@ -95,18 +93,16 @@ export async function handleGetMission(
     tasks[status] = count;
   }
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({
-      id: mission.id,
-      title: mission.title,
-      description: mission.description,
-      status: mission.status,
-      rootTaskId: mission.root_task_id,
-      budgetConfig: mission.budget_config ? JSON.parse(mission.budget_config as string) : null,
-      taskSummary: tasks,
-      createdAt: mission.created_at,
-      updatedAt: mission.updated_at,
-    }) }],
+  return jsonTextResult(requestId, {
+    id: mission.id,
+    title: mission.title,
+    description: mission.description,
+    status: mission.status,
+    rootTaskId: mission.root_task_id,
+    budgetConfig: mission.budget_config ? JSON.parse(mission.budget_config as string) : null,
+    taskSummary: tasks,
+    createdAt: mission.created_at,
+    updatedAt: mission.updated_at,
   });
 }
 
@@ -151,9 +147,7 @@ export async function handlePublishMissionState(
     title, content, tokenData.taskId,
   );
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ id: result.id, entryType, title }) }],
-  });
+  return jsonTextResult(requestId, { id: result.id, entryType, title });
 }
 
 // ─── get_mission_state ──────────────────────────────────────────────────────
@@ -185,9 +179,7 @@ export async function handleGetMissionState(
     env, tokenData.projectId, missionId, entryType,
   );
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ missionId, entries }) }],
-  });
+  return jsonTextResult(requestId, { missionId, entries });
 }
 
 // ─── publish_handoff ────────────────────────────────────────────────────────
@@ -229,9 +221,7 @@ export async function handlePublishHandoff(
     summary, facts, openQuestions, artifactRefs, suggestedActions,
   );
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ id: result.id, missionId, fromTaskId: tokenData.taskId }) }],
-  });
+  return jsonTextResult(requestId, { id: result.id, missionId, fromTaskId: tokenData.taskId });
 }
 
 // ─── get_handoff ────────────────────────────────────────────��───────────────
@@ -255,7 +245,5 @@ export async function handleGetHandoff(
 
   const packets = await projectDataService.getHandoffPackets(env, tokenData.projectId, missionId);
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ missionId, handoffs: packets }) }],
-  });
+  return jsonTextResult(requestId, { missionId, handoffs: packets });
 }

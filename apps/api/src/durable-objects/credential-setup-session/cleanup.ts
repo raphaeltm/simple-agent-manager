@@ -7,6 +7,7 @@
  */
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { shellQuote } from '../../lib/shell-quote';
 import {
   getSetupSessionCleanupRecoveryStepTimeoutMs,
   type SetupSessionStatus,
@@ -15,7 +16,6 @@ import {
   destroySandboxInstance,
   getSandboxConfig,
   getSandboxInstance,
-  shellQuote,
   withTimeout,
 } from '../../services/sandbox';
 import { releaseSetupSlot } from '../../services/setup-session-pool';

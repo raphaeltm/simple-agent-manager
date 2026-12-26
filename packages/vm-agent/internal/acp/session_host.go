@@ -390,6 +390,9 @@ type SessionHost struct {
 	// Auto-suspend timer (guarded by viewerMu)
 	suspendTimer *time.Timer
 
+	// nextPromptNote is delivered to the agent once (SetNextPromptNote).
+	nextPromptNote atomic.Pointer[string]
+
 	// Lifecycle
 	ctx    context.Context
 	cancel context.CancelFunc

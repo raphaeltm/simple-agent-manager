@@ -69,6 +69,9 @@ func sanitizeSnapshotManifestDiagnostics(manifest *snapshotManifest) {
 	for index := range manifest.Omitted {
 		manifest.Omitted[index].Path = sanitizeSnapshotDiagnostic(manifest.Omitted[index].Path)
 	}
+	for index := range manifest.LeftOut {
+		manifest.LeftOut[index].Path = sanitizeSnapshotDiagnostic(manifest.LeftOut[index].Path)
+	}
 }
 
 // Non-regular HOME entries cannot be snapshotted: restore rejects links and special entries as

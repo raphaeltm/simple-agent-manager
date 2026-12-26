@@ -17,7 +17,18 @@ import {
   updateKnowledgeEntity,
   updateObservation,
 } from '../../lib/api';
-import { Badge, FOCUS_RING, GLASS_CARD, GLASS_CARD_MUTED, SectionHeader } from './index';
+import {
+  Badge,
+  CancelButton,
+  clampConfidence,
+  DeleteDialog,
+  FOCUS_RING,
+  formatDate,
+  GLASS_CARD,
+  GLASS_CARD_MUTED,
+  IconButton,
+  SectionHeader,
+} from './shared';
 
 const entityTypeColors: Record<string, string> = {
   preference: 'bg-info-tint text-info-fg border-info/30',
@@ -35,45 +46,6 @@ type DeleteTarget =
 
 function getTypeColor(type: string): string {
   return entityTypeColors[type] ?? 'bg-inset text-fg-muted border-border-default';
-}
-
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function clampConfidence(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
-
-function IconButton({
-  label,
-  children,
-  className = '',
-  onClick,
-}: {
-  label: string;
-  children: ReactNode;
-  className?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--sam-form-border)] bg-accent-tint text-fg-muted transition-colors hover:border-[var(--sam-form-border-hover)] hover:text-fg-primary ${FOCUS_RING} ${className}`}
-    >
-      {children}
-    </button>
-  );
 }
 
 function FormButton({
@@ -97,79 +69,6 @@ function FormButton({
     >
       {children}
     </button>
-  );
-}
-
-function CancelButton({
-  children = 'Cancel',
-  onClick,
-}: {
-  children?: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      className={`min-h-11 rounded-lg border border-[var(--sam-form-border)] bg-transparent px-3 text-sm font-medium text-fg-muted transition-colors hover:text-fg-primary ${FOCUS_RING}`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function DeleteDialog({
-  target,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  target: DeleteTarget;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
-      <button
-        type="button"
-        aria-label="Cancel delete"
-        className="absolute inset-0 bg-overlay backdrop-blur-md"
-        onClick={onCancel}
-      />
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="memory-delete-title"
-        aria-describedby="memory-delete-description"
-        className={`${GLASS_CARD} relative w-full max-w-md p-4 shadow-overlay`}
-      >
-        <h3 id="memory-delete-title" className="m-0 text-base font-semibold text-fg-primary">
-          Delete {target.kind}
-        </h3>
-        <p
-          id="memory-delete-description"
-          className="m-0 mt-2 text-sm leading-relaxed text-fg-muted"
-        >
-          This will delete <span className="text-fg-primary">{target.label}</span>. This action
-          cannot be undone.
-        </p>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <CancelButton onClick={onCancel} />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className={`min-h-11 rounded-lg border border-danger/30 bg-danger-tint px-3 text-sm font-medium text-danger-fg transition-colors hover:border-danger disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS_RING}`}
-          >
-            {busy ? 'Deleting...' : 'Delete'}
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 

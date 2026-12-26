@@ -244,7 +244,8 @@ describe('what the user and the woken agent are told', () => {
     expect(notice).toContain(
       'SAM is putting this session to sleep using its last complete snapshot.'
     );
-    expect(notice).toContain('Not kept: any change made after that snapshot was saved.');
+    expect(notice).toContain('Not kept: any change made after that snapshot was saved, and');
+    expect(notice).toContain('files Git ignores, and files outside the repository and the home');
     expect(notice).toContain('the agent starts a new session');
   });
 
@@ -300,6 +301,20 @@ describe('what the user and the woken agent are told', () => {
     expect(notice).not.toMatch(/retry.*cleanup/i);
   });
 
+  it.each([
+    [false, '- the home folder, including installed tools'],
+    [true, '- files in the home folder that the snapshot skipped'],
+  ])('names everything a partial fallback loses when homeSaved is %s', (homeSaved, homeLine) => {
+    const notice = sessionSleepFallbackNotice(
+      record({ recoveryPoint: { ...record().recoveryPoint!, homeSaved } })
+    );
+    const lost = notice.slice(notice.indexOf('Not kept:'));
+    expect(lost).toContain(homeLine);
+    // Ignored files live inside the repository, which the notice lists as kept.
+    expect(lost).toContain('files Git ignores, also inside the repository');
+    expect(lost).toContain('such as /tmp');
+  });
+
   it('keeps the ordinary wake prompt for a normal sleep', () => {
     expect(sessionRecoveryInitialPrompt(null)).toBe(SESSION_RECOVERY_INITIAL_PROMPT);
     expect(
@@ -313,7 +328,9 @@ describe('what the user and the woken agent are told', () => {
     const prompt = sessionRecoveryInitialPrompt(record());
     expect(prompt).toContain('Use sessions_read method messages for this chat session');
     expect(prompt).toContain(`SAM restored commit ${'f'.repeat(40)} on branch sam/feature`);
-    expect(prompt).toContain('Files outside the repository and any changes made after');
+    expect(prompt).toContain(
+      'Files outside the repository, files Git ignores, and any changes made after'
+    );
     expect(prompt).toContain('You are starting a new agent session');
     expect(prompt).toContain(`confirm the workspace is at commit ${'f'.repeat(12)}`);
     expect(prompt).toContain('pushes, pull requests, deployments, messages, or API calls');
@@ -330,7 +347,9 @@ describe('what the user and the woken agent are told', () => {
         },
       })
     );
-    expect(prompt).toContain('Files the snapshot skipped and any changes made after');
+    expect(prompt).toContain(
+      'Files the snapshot skipped, files Git ignores, and any changes made after'
+    );
     expect(prompt).not.toContain('Files outside the repository');
     expect(prompt).toContain('You are starting a new agent session');
   });

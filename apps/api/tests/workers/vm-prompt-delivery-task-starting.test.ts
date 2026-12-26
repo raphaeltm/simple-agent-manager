@@ -52,6 +52,7 @@ async function startingConversation(status = 'queued') {
       user: { id: userId },
       body: {},
       message: 'Initial task',
+      validatedAttachments: [],
       setOperation: () => undefined,
       getOperation: () => 'session_create',
     } as SubmitVmTaskInput,

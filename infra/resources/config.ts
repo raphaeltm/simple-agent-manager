@@ -13,6 +13,7 @@ export const DEFAULT_DIAGNOSTIC_INCIDENT_PREFIX = 'diagnostic-incidents';
 export const DEFAULT_DIAGNOSTIC_INCIDENT_TTL_DAYS = 7;
 export const RESERVED_R2_TOP_LEVEL_PREFIXES = new Set([
   'agents',
+  'chat-attachments',
   'cli',
   'compose-image-artifacts',
   'library',
