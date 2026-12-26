@@ -143,7 +143,7 @@ func oversizedSnapshotFiles(ctx context.Context, w snapshotTreeWriter, onDisk, s
 }
 
 func oversizedNewSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string, excluded map[string]bool, threshold int64, reason string) ([]snapshotSkippedEntry, error) {
-	added, err := addedSnapshotFiles(ctx, git, env, excluded)
+	added, _, err := addedSnapshotFiles(ctx, git, env, excluded)
 	if err != nil {
 		return nil, err
 	}
@@ -168,23 +168,33 @@ func oversizedNewSnapshotFiles(ctx context.Context, git snapshotGitInputCommand,
 	return skipped, nil
 }
 
-// addedSnapshotFiles lists the files an index holds under a path that HEAD does not have.
-func addedSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string, excluded map[string]bool) ([]snapshotIndexEntry, error) {
-	output, err := git(ctx, env, nil, "diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=A", "-z", "HEAD", "--")
+// addedSnapshotFiles lists the files an index holds under a path that HEAD does not have. Committed
+// files that moved are listed apart, also if they changed on the way: leaving one out would delete it.
+// Git compares contents only up to -l moved files; beyond that, moved files that changed are new ones.
+func addedSnapshotFiles(ctx context.Context, git snapshotGitInputCommand, env []string, excluded map[string]bool) (added []snapshotIndexEntry, moved []string, err error) {
+	output, err := git(ctx, env, nil, "diff", "--cached", "--raw", "--no-abbrev", "-M", "-l1000", "--diff-filter=AR", "-z", "HEAD", "--")
 	if err != nil {
-		return nil, fmt.Errorf("list new files in the snapshot: %w", err)
+		return nil, nil, fmt.Errorf("list new files in the snapshot: %w", err)
 	}
-	// Records are ":<old mode> <mode> <old object> <object> A" NUL "<path>" NUL.
-	var entries []snapshotIndexEntry
+	// Records are ":<old mode> <mode> <old object> <object> A" NUL "<path>" NUL, or with "R<score>" and
+	// "<old path>" NUL "<path>" NUL.
 	fields := strings.Split(output, "\x00")
 	for index := 0; index+1 < len(fields); index += 2 {
 		meta := strings.Fields(fields[index])
+		if len(meta) != 5 {
+			return nil, nil, fmt.Errorf("list new files in the snapshot: unexpected record %q", fields[index])
+		}
+		if strings.HasPrefix(meta[4], "R") && index+2 < len(fields) {
+			index++
+			moved = append(moved, filepath.ToSlash(filepath.Clean(fields[index+1])))
+			continue
+		}
 		path := filepath.ToSlash(filepath.Clean(fields[index+1]))
-		if len(meta) == 5 && !excluded[path] {
-			entries = append(entries, snapshotIndexEntry{object: meta[3], path: path})
+		if !excluded[path] {
+			added = append(added, snapshotIndexEntry{object: meta[3], path: path})
 		}
 	}
-	return entries, nil
+	return added, moved, nil
 }
 
 // committedSnapshotObjects returns the contents HEAD holds. An added path whose content is in it is

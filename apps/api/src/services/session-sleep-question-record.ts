@@ -14,7 +14,7 @@ export interface SleepQuestionRecord {
   askedAt: string;
   /** Until the chat sleeps or a person writes, SAM does not ask again: the next attempt sleeps. */
   open: boolean;
-  /** Every file this chat's agent was asked about. It is not asked about the same file again. */
+  /** The files the agent was asked about, as long as they do not fit. It is not asked again. */
   paths: string[];
 }
 

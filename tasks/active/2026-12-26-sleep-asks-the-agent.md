@@ -41,7 +41,7 @@ plane ignores the new field):
       `manifest.leftOut` with `important: true`. The save stays complete.
 - [x] 2. A bundle over the budget leaves out the biggest files Git has never committed, at most 4
       builds (8 when the repository is saved again without the conversation). Commits and committed
-      files, also renamed or copied, are never left out. New files under 1/256 of the budget are not
+      files, also moved, copied or moved and edited, are never left out. New files under 1/256 of the budget are not
       given up to make room for the conversation.
 - [x] 3. When a harness file is named after the current session, only that conversation and small
       harness files are required; other harness files of 8 MiB or more are optional.

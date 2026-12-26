@@ -88,8 +88,14 @@ func (c *snapshotArtifactCapture) createWIP(ctx context.Context, gitState *snaps
 		}
 		dropped = append(dropped, more...)
 	}
+	overLimit := make(map[string]bool, len(skipped)) // captureWIP lists these
+	for _, entry := range skipped {
+		overLimit[entry.Path] = true
+	}
 	for _, file := range dropped {
-		c.leaveOutOfWIP(file.path, file.bytes)
+		if !overLimit[file.path] {
+			c.leaveOutOfWIP(file.path, file.bytes)
+		}
 	}
 	return baseCommit, path, skipped, 0, err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -225,19 +226,72 @@ func TestNothingFitsWhenNoRoomIsLeft(t *testing.T) {
 	}
 }
 
-// The sizes of a later bundle say nothing about the whole repository.
+// A file that was moved and then edited is not the file Git has, but leaving it out deletes it.
+func TestMovedAndEditedCommittedFileIsNeverLeftOut(t *testing.T) {
+	for _, limit := range []int64{3 * testMiB, 8 * testMiB} { // over the per-file limit, and not
+		for name, move := range map[string][]string{"staged": {"mv", "old.bin", "moved.bin"}, "new name staged": {"add", "moved.bin"}, "on disk": nil} {
+			t.Run(fmt.Sprintf("%s/%d", name, limit), func(t *testing.T) {
+				settings := compressedSnapshotConfig(8*testMiB, 64*testMiB)
+				settings["entryThresholdBytes"] = limit
+				forEachSnapshotRuntime(t, settings, func(t *testing.T, trip *sleepRoundTrip) {
+					edited := incompressible(1, 5*testMiB) + "edited"
+					trip.repoFiles = map[string]string{"old.bin": edited[:5*testMiB], "download.bin": incompressible(2, 4*testMiB)}
+					trip.committed = []string{"old.bin"}
+					trip.edit = func(repo string) {
+						if name == "staged" {
+							runGit(t, repo, move...)
+						} else {
+							if err := os.Remove(filepath.Join(repo, "old.bin")); err != nil {
+								t.Fatal(err)
+							}
+						}
+						mustWriteSnapshotFile(t, repo, "moved.bin", edited)
+						if name == "new name staged" {
+							runGit(t, repo, move...)
+						}
+					}
+					manifest := trip.mustSleepCompletely()
+					if got := importantLeftOut(manifest); !slices.Equal(got, []string{filepath.Join(trip.repo, "download.bin")}) {
+						t.Fatalf("left out %q, want only the download", got)
+					}
+					assertStartupPreservedFile(t, filepath.Join(trip.restoreRepository(manifest), "moved.bin"), edited)
+				})
+			})
+		}
+	}
+}
+
+// The download would push the repository over the whole budget. Leaving it out is enough.
+func TestBigDownloadDoesNotTakeSmallFilesWithIt(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressible(1, 7*testMiB))
+		trip.repoFiles = map[string]string{"download.bin": incompressible(2, 7*testMiB)}
+		for index := range 100 {
+			trip.repoFiles[fmt.Sprintf("src/%03d.ts", index)] = incompressible(int64(100+index), 24*1024)
+		}
+		manifest := trip.sleep()
+		if got := importantLeftOut(manifest); !slices.Equal(got, []string{filepath.Join(trip.repo, "download.bin")}) {
+			t.Fatalf("left out %d files, want only the download", len(got))
+		}
+		assertStartupPreservedFile(t, filepath.Join(trip.restoreRepository(manifest), "src/042.ts"), trip.repoFiles["src/042.ts"])
+	})
+}
+
+// Once small files have to go, a smaller second bundle does not protect them again.
 func TestSecondBundleStillKnowsTheRepositoryCannotFitAlone(t *testing.T) {
 	repo := initSnapshotTestRepo(t)
 	mustWriteSnapshotFile(t, repo, "small.txt", "work")
 	runGit(t, repo, "add", "small.txt")
 	git := standaloneSnapshotGitWithInput(repo)
 	fit := &snapshotWIPFit{maxBytes: 4 * testMiB, totalBytes: 5 * testMiB}
+	var dropped []snapshotNewFile
 	for _, size := range []int64{6 * testMiB, 4*testMiB + 1} {
 		if err := fit.check(context.Background(), git, size, nil); !errors.Is(err, errSnapshotBundleTooBig) {
 			t.Fatal(err)
 		}
+		dropped = fit.dropBiggest()
 	}
-	if dropped := fit.dropBiggest(); len(dropped) != 1 || dropped[0].path != "small.txt" {
+	if len(dropped) != 1 || dropped[0].path != "small.txt" {
 		t.Fatalf("dropped %#v, want the small file", dropped)
 	}
 }

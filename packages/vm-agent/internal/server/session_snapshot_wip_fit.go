@@ -28,8 +28,8 @@ type snapshotWIPFit struct {
 	maxBytes   int64
 	totalBytes int64    // the room there would be without a conversation; 0 if there is none
 	leaveOut   []string // paths the next bundle must not contain
+	smallToo   bool     // small new files may be left out as well
 	// Set when a bundle did not fit.
-	wholeBytes  int64 // the first bundle, with every file
 	bundleBytes int64
 	newFiles    []snapshotNewFile
 	packed      map[string]int64 // object -> about what it adds to the bundle
@@ -49,22 +49,25 @@ func (f *snapshotWIPFit) check(ctx context.Context, git snapshotGitInputCommand,
 		return nil
 	}
 	f.bundleBytes = size
-	if f.wholeBytes == 0 {
-		f.wholeBytes = size
-	}
 	f.newFiles, f.packed = nil, make(map[string]int64)
 	files := make(map[string]map[string]bool) // path -> objects
+	var committedPaths []string
 	for _, env := range envs {
-		added, err := addedSnapshotFiles(ctx, git, env, nil)
+		added, moved, err := addedSnapshotFiles(ctx, git, env, nil)
 		if err != nil {
 			return err
 		}
+		committedPaths = append(committedPaths, moved...)
 		for _, entry := range added {
 			if files[entry.path] == nil {
 				files[entry.path] = make(map[string]bool)
 			}
 			files[entry.path][entry.object] = true
 		}
+	}
+	// A file can be moved on disk and still be new to the index. It is left out of both or of neither.
+	for _, path := range committedPaths {
+		delete(files, path)
 	}
 	if len(files) == 0 {
 		return errSnapshotBundleTooBig
@@ -133,11 +136,23 @@ func (f *snapshotWIPFit) packedBytes(file snapshotNewFile) (size int64) {
 // dropBiggest decides which new files the next bundle leaves out: the biggest first, until the
 // rest should fit. It returns nil when leaving files out cannot help.
 func (f *snapshotWIPFit) dropBiggest() []snapshotNewFile {
-	// If the whole repository could be saved without the conversation, only big files make room
-	// for it. The rest is worth more than the conversation (snapshotArtifactCapture.capture).
-	var least int64
-	if f.wholeBytes <= f.totalBytes {
-		least = f.totalBytes / snapshotWIPSmallFileShare
+	// If the repository could be saved without its big new files and without the conversation, only
+	// big files make room. The rest is worth more than the conversation (snapshotArtifactCapture.capture).
+	least := f.totalBytes / snapshotWIPSmallFileShare
+	if !f.smallToo {
+		rest, counted := f.bundleBytes, make(map[string]bool)
+		for _, file := range f.newFiles {
+			for _, object := range file.objects {
+				if file.bytes >= least && !counted[object] {
+					counted[object] = true
+					rest -= f.packed[object]
+				}
+			}
+		}
+		f.smallToo = rest > f.totalBytes
+	}
+	if f.smallToo {
+		least = 0
 	}
 	files := make([]snapshotNewFile, 0, len(f.newFiles))
 	holders := make(map[string]int) // files that still hold an object
