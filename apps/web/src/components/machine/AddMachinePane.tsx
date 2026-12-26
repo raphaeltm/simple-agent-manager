@@ -10,6 +10,7 @@ import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
+import { useFocusOnStep } from '../../hooks/useFocusHandoff';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { createMachineJoinCode } from '../../lib/api/machines';
 import { countMachines, machineStatus, machineUse } from '../../lib/own-machine';
@@ -28,6 +29,11 @@ function joined(data: MachinesResponse | undefined, code: MachineJoinCode | unde
 
 function isOnline(machine: Machine | undefined): boolean {
   return Boolean(machine && machineStatus(machine)?.label === 'Online');
+}
+
+/** Judged at the last answer, so a machine that joined in the last second is not missed. */
+function isExpired(machine: Machine | undefined, code: MachineJoinCode, checkedAt: number) {
+  return !machine && checkedAt >= Date.parse(code.expiresAt);
 }
 
 /** Adds a machine of your own: a name and a pool, then one command, then the machine is online. */
@@ -49,11 +55,20 @@ export function AddMachinePane({
   const code = join.data;
   const { data, isError, dataUpdatedAt } = useQuery({
     ...machinesQueryOptions(queryScope),
-    refetchInterval: (query) =>
-      code && !isOnline(joined(query.state.data, code)) ? MACHINE_JOIN_POLL_MS : false,
+    refetchInterval: ({ state }) => {
+      if (!code) return false;
+      const entry = joined(state.data, code);
+      return isOnline(entry) || isExpired(entry, code, state.dataUpdatedAt)
+        ? false
+        : MACHINE_JOIN_POLL_MS;
+    },
   });
   const machine = joined(data, code);
   const online = isOnline(machine);
+  const expired = Boolean(code && isExpired(machine, code, dataUpdatedAt));
+  const heading = useFocusOnStep<HTMLHeadingElement>(
+    !code ? 'form' : online ? 'online' : expired ? 'expired' : 'command'
+  );
 
   useEffect(() => {
     if (!online) return;
@@ -73,11 +88,15 @@ export function AddMachinePane({
   // A link can name a project whose pool this person may not add to.
   const poolAllowed =
     pool.scope === 'user' || data?.poolProjects.some((project) => project.id === pool.projectId);
-  const ready = Boolean(trimmed && poolAllowed);
 
   return (
     <Pane aria-labelledby="add-machine-title" className="grid min-w-0 gap-4 p-4">
-      <h2 id="add-machine-title" className="m-0 text-[15px] font-semibold text-fg-primary">
+      <h2
+        ref={heading}
+        id="add-machine-title"
+        tabIndex={-1}
+        className="m-0 text-[15px] font-semibold text-fg-primary outline-none [overflow-wrap:anywhere]"
+      >
         {code ? `Add ${join.variables.name}` : 'Add a machine of your own'}
       </h2>
       {code ? (
@@ -85,9 +104,9 @@ export function AddMachinePane({
           code={code}
           machine={machine}
           online={online}
-          checkedAt={dataUpdatedAt}
+          expired={expired}
           checkFailed={isError}
-          onAgain={() => join.reset()}
+          onAgain={() => join.mutate(join.variables)}
           onClose={onClose}
         />
       ) : refusal ? (
@@ -104,13 +123,18 @@ export function AddMachinePane({
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ready && !join.isPending) join.mutate({ name: trimmed, pool });
+            if (trimmed && poolAllowed && !join.isPending) join.mutate({ name: trimmed, pool });
           }}
         >
           <p className="m-0 text-sm text-fg-muted">
-            Any Linux computer with Docker works. Agents run there in containers, without
-            administrator rights.
+            For a Linux computer with Docker and at least 8 GB of memory. You need administrator
+            rights on it to set it up; the agents run in containers without them.
           </p>
+          {isError && !data && (
+            <Alert variant="error">
+              Could not load your machines and projects. Reload the page to try again.
+            </Alert>
+          )}
           <MachineFields
             name={name}
             onNameChange={setName}
@@ -128,7 +152,7 @@ export function AddMachinePane({
             <Button type="button" variant="raised" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" variant="accent" disabled={!ready} loading={join.isPending}>
+            <Button type="submit" variant="accent" loading={join.isPending}>
               Get the command
             </Button>
           </div>
@@ -138,11 +162,31 @@ export function AddMachinePane({
   );
 }
 
+/** What to tell the person while their machine is on its way, from what the list says about it. */
+function joinMessage(machine: Machine | undefined, checkFailed: boolean) {
+  if (checkFailed) return { waiting: true, text: 'Could not check for the machine. Trying again…' };
+  if (!machine?.nodeId) return { waiting: true, text: 'Waiting for your machine…' };
+  switch (machineStatus(machine)?.label) {
+    case 'Joining':
+      return {
+        waiting: true,
+        text: 'The machine has joined and is starting up. If this takes more than a few minutes, look for an error in the terminal on it.',
+      };
+    case 'Offline':
+      return {
+        waiting: false,
+        text: 'The machine has joined but does not answer now. Check that it is on and connected.',
+      };
+    default:
+      return { waiting: false, text: 'The machine has joined but cannot be used now.' };
+  }
+}
+
 function JoinSteps({
   code,
   machine,
   online,
-  checkedAt,
+  expired,
   checkFailed,
   onAgain,
   onClose,
@@ -151,79 +195,71 @@ function JoinSteps({
   /** What the list says about this code; missing once the code has expired unused. */
   machine: Machine | undefined;
   online: boolean;
-  checkedAt: number;
+  expired: boolean;
   checkFailed: boolean;
   onAgain: () => void;
   onClose: () => void;
 }) {
-  const expiresAt = Date.parse(code.expiresAt);
-  // Judged at the last answer, so a machine that joined in the last second is not missed.
-  const expired = !machine && checkedAt >= expiresAt;
-
-  if (online) {
-    return (
-      <>
-        <p role="status" className="m-0 flex items-center gap-2 text-sm text-fg-primary">
+  const now = joinMessage(machine, checkFailed);
+  return (
+    <>
+      {!online && !expired && (
+        <>
+          <p className="m-0 text-sm text-fg-primary">
+            Run this in a terminal on the machine. If you are on another device, send it there.
+          </p>
+          <MachineCommand label="join command" command={code.command} />
+          <p className="m-0 text-[13px] text-fg-muted">
+            It works once, until{' '}
+            {new Date(code.expiresAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+            . Keep it to yourself: whoever runs it adds their machine to your account.
+          </p>
+        </>
+      )}
+      {/* One element for every state: a screen reader announces changes in it, not a new one. */}
+      <p role="status" className="m-0 flex min-w-0 items-center gap-2 text-sm text-fg-primary">
+        {online ? (
           <Check size={18} aria-hidden="true" className="shrink-0 text-success-fg" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            {machine?.name ?? 'Your machine'} is online.{' '}
-            {machine && `Used for: ${machineUse(machine)}.`}
-          </span>
-        </p>
-        <div className="flex flex-wrap justify-end gap-2">
-          {machine?.nodeId && (
-            <Link
-              to={`/nodes/${machine.nodeId}`}
-              className={buttonClassName({ variant: 'raised' })}
-            >
-              Open the machine
-            </Link>
-          )}
+        ) : (
+          !expired &&
+          now.waiting && (
+            // The words beside it say what it waits for.
+            <span aria-hidden="true">
+              <Spinner size="sm" />
+            </span>
+          )
+        )}
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {online && machine
+            ? `${machine.name} is online. Used for: ${machineUse(machine)}.`
+            : expired
+              ? 'The command was not used in time and no longer works.'
+              : now.text}
+        </span>
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        {machine?.nodeId && (
+          <Link to={`/nodes/${machine.nodeId}`} className={buttonClassName({ variant: 'raised' })}>
+            Open the machine
+          </Link>
+        )}
+        {online ? (
           <Button variant="accent" onClick={onClose}>
             Done
           </Button>
-        </div>
-      </>
-    );
-  }
-  if (expired) {
-    return (
-      <>
-        <p role="status" className="m-0 text-sm text-fg-primary">
-          The command was not used in time and no longer works.
-        </p>
-        <div className="flex flex-wrap justify-end gap-2">
+        ) : (
           <Button variant="raised" onClick={onClose}>
             Close
           </Button>
+        )}
+        {expired && (
           <Button variant="accent" onClick={onAgain}>
             Get a new command
           </Button>
-        </div>
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="m-0 text-sm text-fg-primary">Run this in a terminal on the machine:</p>
-      <MachineCommand label="join command" command={code.command} />
-      <p className="m-0 text-[13px] text-fg-muted">
-        It works once, until{' '}
-        {new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Keep
-        it to yourself: whoever runs it adds their machine to your account.
-      </p>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p role="status" className="m-0 flex min-w-0 items-center gap-2 text-sm text-fg-primary">
-          <Spinner size="sm" />
-          {checkFailed
-            ? 'Could not check for the machine. Trying again…'
-            : machine?.nodeId
-              ? 'The machine has joined and is starting up…'
-              : 'Waiting for your machine…'}
-        </p>
-        <Button variant="raised" onClick={onClose}>
-          Close
-        </Button>
+        )}
       </div>
     </>
   );

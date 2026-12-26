@@ -186,7 +186,9 @@ for (const viewport of [
       const server = await setup(page, { effectiveScope: 'installation' });
       await page.goto('/nodes');
       await page.getByRole('button', { name: 'Add a machine' }).click();
-      await expect(page.getByText(/now run on this installation's cloud machines/)).toBeVisible();
+      await expect(
+        page.getByText(/Today your chats run on this installation's cloud machines/)
+      ).toBeVisible();
       await check(page, 'add-form');
 
       await page.getByLabel('Name').fill(LONG_NAME);

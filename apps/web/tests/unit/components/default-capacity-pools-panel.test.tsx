@@ -1,6 +1,6 @@
 import type { ProviderCatalog } from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -138,6 +138,79 @@ describe('DefaultCapacityPoolsPanel', () => {
       expect(await screen.findByText('Your own machines only')).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Attic/ })).toBeInTheDocument();
       expect(screen.queryByText(/Instant sessions only|is empty/)).toBeNull();
+    });
+
+    it('are not shown as ready when none of them is on', async () => {
+      mocks.listMachines.mockResolvedValue(machines([{ ...attic, healthStatus: 'unhealthy' }]));
+      const both = summary('user');
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(
+        response('user', {
+          ...both,
+          candidates: both.candidates.map((entry) => ({ ...entry, status: 'disabled' as const })),
+        })
+      );
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText('Your own machines only · none online')).toBeInTheDocument();
+      expect(screen.getByText('Offline')).toBeInTheDocument();
+    });
+
+    it('decide whether the pool is empty, so it is not called that before they are known', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      mocks.listMachines.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const pool = { ...summary('user'), sources: [], candidates: [] };
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', pool));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText('Loading your machines…')).toBeInTheDocument();
+      expect(screen.queryByText(/Instant sessions only/)).toBeNull();
+      answer(machines([]));
+      expect(await screen.findByText(/Empty · Instant sessions only/)).toBeInTheDocument();
+    });
+
+    it('that cannot be loaded are not taken for an empty pool', async () => {
+      mocks.listMachines.mockRejectedValue(new Error('down'));
+      const pool = { ...summary('user'), sources: [], candidates: [] };
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', pool));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByText(/Could not load your own machines/)).toBeInTheDocument();
+      expect(screen.queryByText(/Instant sessions only/)).toBeNull();
+    });
+
+    it('cannot be added while an admin has turned that off', async () => {
+      mocks.listMachines.mockResolvedValue({ ...machines([attic]), registrationEnabled: false });
+      mocks.fetchUserDefaultCapacityPools.mockResolvedValue(response('user', summary('user')));
+      renderPanel({ scope: 'user' });
+      expect(await screen.findByRole('link', { name: /Attic/ })).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Add a machine' })).toBeNull();
+    });
+
+    it('are listed only in the project they are in', async () => {
+      mocks.listMachines.mockResolvedValue(
+        machines([
+          { ...attic, poolScope: 'project', projectId: 'project-1' },
+          { ...attic, id: 'j2', name: 'Cellar', poolScope: 'project', projectId: 'project-2' },
+          { ...attic, id: 'j3', name: 'Garage' },
+          {
+            ...attic,
+            id: 'j4',
+            name: 'Shed',
+            poolScope: 'project',
+            projectId: 'project-1',
+            status: 'error',
+          },
+        ])
+      );
+      mocks.fetchProjectDefaultCapacityPools.mockResolvedValue(
+        response('project', { ...summary('project'), sources: [], candidates: [] })
+      );
+      renderPanel({ projectId: 'project-1' });
+      const list = await screen.findByRole('region', { name: 'Your own machines' });
+      expect(
+        within(list)
+          .getAllByRole('link')
+          .map((link) => link.textContent)
+      ).toEqual(['AtticOnline', 'ShedNot in use']);
+      // Every choice in the editor is about cloud machines, and this pool has none.
+      expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
     });
 
     it('control: a pool with neither still reads as empty', async () => {

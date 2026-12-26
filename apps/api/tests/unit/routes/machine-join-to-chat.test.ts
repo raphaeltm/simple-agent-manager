@@ -63,7 +63,7 @@ let sqlite: Database.Database;
 let env: Env;
 let answers: boolean;
 
-async function post(path: string, body: unknown, token?: string) {
+async function post(path: string, body: unknown, token?: string, method = 'POST') {
   const app = new Hono<{ Bindings: Env }>();
   app.onError(handleAppError);
   app.route('/api/machines', machinesRoutes);
@@ -71,7 +71,7 @@ async function post(path: string, body: unknown, token?: string) {
   const res = await app.request(
     `/api${path}`,
     {
-      method: 'POST',
+      method,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -342,6 +342,14 @@ describe('a chat in a pool that holds only a machine', () => {
     const machine = await joinedMachine({ scope: 'project', projectId: 'project-1' });
     expect((await selectNode('project-2')).state.stepResults.nodeId).not.toBe(machine);
     expect((await selectNode('project-1')).state.stepResults.nodeId).toBe(machine);
+  });
+
+  it('follows a machine to the pool its owner moves it to', async () => {
+    const machine = await joinedMachine({ scope: 'project', projectId: 'project-1' });
+    const pool = { scope: 'project', projectId: 'project-2' };
+    await post(`/machines/${machine}`, { pool }, undefined, 'PATCH');
+    expect((await selectNode('project-2')).state.stepResults.nodeId).toBe(machine);
+    expect((await selectNode('project-1')).state.stepResults.nodeId).toBeNull();
   });
 });
 

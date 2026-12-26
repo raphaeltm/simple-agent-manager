@@ -44,7 +44,8 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   } else if (short) {
     message = `No machine in ${pool} has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`;
   } else if (reasons.length > 0) {
-    message = `No machine in ${pool} can take this run now: ${reasons.join('; ')}.`;
+    // The scheduler's own words are for us; they stay in the run's placement diagnostics.
+    message = `No machine in ${pool} can take this run now. Open the machine to see its state, or add another machine to the pool.`;
   }
   return Object.assign(new Error(message), { permanent: true });
 }

@@ -544,4 +544,9 @@ describe('what a person may add', () => {
       poolProjects: [],
     });
   });
+
+  it('does not offer a project the person has left', async () => {
+    sqlite.exec(`UPDATE project_members SET status = 'removed' WHERE user_id = 'user-1'`);
+    expect((await request('')).body.poolProjects).toEqual([]);
+  });
 });
