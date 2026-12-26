@@ -1,6 +1,6 @@
 /**
- * The devcontainer build cache: one `docker save` archive per project, repository, devcontainer
- * config and CPU architecture, stored in R2.
+ * The devcontainer build cache: one `docker save` archive per project, workspace owner, repository,
+ * devcontainer config and CPU architecture, stored in R2.
  *
  * The VM agent (`packages/vm-agent/internal/cache`) moves the bytes itself through short-lived
  * presigned URLs, so they never pass through the Worker. It never names an object: the key comes
@@ -14,9 +14,10 @@ import { errors } from '../middleware/error';
 import {
   DEFAULT_DEVCONTAINER_CACHE_MAX_ARCHIVE_MB,
   DEFAULT_DEVCONTAINER_CACHE_URL_MINUTES,
-  type DevcontainerCacheSettingName,
 } from './admin-settings-devcontainer-cache-definitions';
 import { resolveAdminSetting } from './admin-settings-resolution';
+import { sha256Hex } from './credential-limit-events/values';
+import { deleteR2ObjectsUnderPrefix, type R2PrefixCleanupStats } from './r2-prefix-cleanup';
 import { resolveR2ObjectUrlSigner } from './r2-s3-client';
 
 /** `infra/resources/storage.ts` expires objects under this prefix. */
@@ -30,6 +31,8 @@ const BYTES_PER_MB = 1024 * 1024;
 /** What a cached image belongs to. Every field comes from the database, never from the caller. */
 export interface DevcontainerCacheScope {
   projectId: string;
+  /** The workspace's owner. One person's workspaces never start from an image another's stored. */
+  userId: string;
   repository: string;
   devcontainerConfigName: string | null;
 }
@@ -44,55 +47,55 @@ export type DevcontainerCacheDownload =
 
 export type DevcontainerCacheUpload = { enabled: false } | { enabled: true; uploadUrl: string };
 
-export function isDevcontainerCacheEnabled(env: Pick<Env, 'DEVCONTAINER_CACHE_ENABLED'>): boolean {
-  return env.DEVCONTAINER_CACHE_ENABLED === 'true';
+function projectPrefix(projectId: string): string {
+  return `${DEVCONTAINER_CACHE_R2_PREFIX}${projectId}/`;
 }
 
 /**
- * The one object a scope may use. Repository and config name are hashed as a JSON pair, so no two
- * scopes share a key and no value can add a path segment.
+ * The one object a scope may use. Its owner, repository and config name are hashed as a JSON list,
+ * so no two scopes share a key and no value can add a path segment.
  */
 export async function devcontainerCacheKey(
   scope: DevcontainerCacheScope,
   architecture: DevcontainerCacheArchitecture
 ): Promise<string> {
-  const identity = JSON.stringify([scope.repository, scope.devcontainerConfigName ?? '']);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
-  const hash = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
-  return `${DEVCONTAINER_CACHE_R2_PREFIX}${scope.projectId}/${hash}/${architecture}.tar`;
+  const hash = await sha256Hex(
+    JSON.stringify([scope.userId, scope.repository, scope.devcontainerConfigName ?? ''])
+  );
+  return `${projectPrefix(scope.projectId)}${hash}/${architecture}.tar`;
+}
+
+/** The admin setting, or `DEVCONTAINER_CACHE_ENABLED` while nobody has changed it. */
+export async function isDevcontainerCacheEnabled(env: Env): Promise<boolean> {
+  return (await resolveAdminSetting(env, 'devcontainerCache.enabled')) === true;
 }
 
 /** Null when the cache is off, or when nothing can sign a URL that goes straight to the store. */
-function cacheUrlSigner(env: Env): ObjectUrlSigner | null {
-  if (!isDevcontainerCacheEnabled(env)) return null;
+async function cacheUrlSigner(env: Env): Promise<ObjectUrlSigner | null> {
+  if (!(await isDevcontainerCacheEnabled(env))) return unavailable('turned_off');
   const signer = resolveR2ObjectUrlSigner(env);
+  if (!signer) return unavailable('r2_links_not_configured');
   // A self-hosted box's own upload route would carry gigabytes through SAM.
-  return signer?.kind === 'presign' ? signer : null;
+  return signer.kind === 'presign' ? signer : unavailable('links_do_not_go_to_the_store');
 }
 
-async function setting(
+function unavailable(reason: string): null {
+  log.info('devcontainer_cache.unavailable', { reason });
+  return null;
+}
+
+async function numberSetting(
   env: Env,
-  name: DevcontainerCacheSettingName,
+  name: 'devcontainerCache.maxArchiveMb' | 'devcontainerCache.urlMinutes',
   fallback: number
 ): Promise<number> {
-  try {
-    const value = await resolveAdminSetting(env, name);
-    return typeof value === 'number' ? value : fallback;
-  } catch (error) {
-    // The cache only saves time: an unreadable setting must not fail the request.
-    log.warn('devcontainer_cache.setting_unavailable', {
-      name,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return fallback;
-  }
+  const value = await resolveAdminSetting(env, name);
+  return typeof value === 'number' ? value : fallback;
 }
 
 async function maxArchiveBytes(env: Env, signer: ObjectUrlSigner): Promise<number> {
   const configured =
-    (await setting(
+    (await numberSetting(
       env,
       'devcontainerCache.maxArchiveMb',
       DEFAULT_DEVCONTAINER_CACHE_MAX_ARCHIVE_MB
@@ -102,8 +105,11 @@ async function maxArchiveBytes(env: Env, signer: ObjectUrlSigner): Promise<numbe
 
 async function urlLifetimeSeconds(env: Env): Promise<number> {
   return (
-    (await setting(env, 'devcontainerCache.urlMinutes', DEFAULT_DEVCONTAINER_CACHE_URL_MINUTES)) *
-    60
+    (await numberSetting(
+      env,
+      'devcontainerCache.urlMinutes',
+      DEFAULT_DEVCONTAINER_CACHE_URL_MINUTES
+    )) * 60
   );
 }
 
@@ -112,12 +118,15 @@ export async function createDevcontainerCacheDownload(
   scope: DevcontainerCacheScope,
   architecture: DevcontainerCacheArchitecture
 ): Promise<DevcontainerCacheDownload> {
-  const signer = cacheUrlSigner(env);
+  const signer = await cacheUrlSigner(env);
   if (!signer) return { enabled: false };
 
   const key = await devcontainerCacheKey(scope, architecture);
   const stored = await env.R2.head(key);
-  if (!stored || stored.size > (await maxArchiveBytes(env, signer))) {
+  if (!stored) return { enabled: true, download: null };
+  const maxBytes = await maxArchiveBytes(env, signer);
+  if (stored.size > maxBytes) {
+    log.info('devcontainer_cache.stored_image_over_limit', { sizeBytes: stored.size, maxBytes });
     return { enabled: true, download: null };
   }
   return {
@@ -136,7 +145,7 @@ export async function createDevcontainerCacheUpload(
   architecture: DevcontainerCacheArchitecture,
   sizeBytes: number
 ): Promise<DevcontainerCacheUpload> {
-  const signer = cacheUrlSigner(env);
+  const signer = await cacheUrlSigner(env);
   if (!signer) return { enabled: false };
 
   const maxBytes = await maxArchiveBytes(env, signer);
@@ -152,4 +161,18 @@ export async function createDevcontainerCacheUpload(
       contentLength: sizeBytes,
     }),
   };
+}
+
+/** Delete every image kept for a project. Used when the project is deleted. */
+export async function deleteProjectDevcontainerCache(
+  r2: R2Bucket,
+  projectId: string,
+  batchSize: number
+): Promise<R2PrefixCleanupStats> {
+  return deleteR2ObjectsUnderPrefix(
+    r2,
+    projectPrefix(projectId),
+    batchSize,
+    'project devcontainer cache'
+  );
 }

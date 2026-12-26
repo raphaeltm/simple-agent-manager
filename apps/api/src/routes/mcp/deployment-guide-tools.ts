@@ -35,7 +35,7 @@ SAM app deployment is **agent-first** and **never goes through CI**. This is the
 What this means for you:
 
 - **You never run \`docker build\`, \`docker push\`, or any registry command yourself.** \`deployments_write\` method \`publish\` does it.
-- **You never receive or need registry credentials.** SAM mints them server-side.
+- **You never receive or need registry credentials.** Images you build go to SAM's own storage. An \`image:\` you did not build must be public, because the deployment node pulls it without signing in.
 - **You never set up CI to deploy.** Do not create or edit GitHub Actions / CI deploy jobs for app deployment. That is not how SAM ships apps.
 - **You author Compose YAML; SAM does the rest.**
 
@@ -158,7 +158,7 @@ After the publish job reaches \`succeeded\`:
 ## Part 4: Common Pitfalls
 
 - **Trying to deploy through CI.** SAM is agent-first. Do not write or edit CI deploy jobs. Call \`deployments_write\` method \`publish\`.
-- **Looking for registry credentials.** You never need them; SAM mints them server-side.
+- **Looking for registry credentials.** You never need them. SAM stores the images it builds, and any other \`image:\` must be publicly pullable.
 - **Putting a Secret in a build arg or image tag.** Secrets never reach build nodes — the value will be empty there. Use a Variable for anything the build needs.
 - **Treating job start as success.** \`deployments_write\` method \`publish\` starts a durable job. You must poll \`deployments_read\` method \`publish_status\` until terminal before claiming publish success.
 - **Skipping apply verification.** A successful publish job records a release; it does not prove the containers are healthy. Always read deployment logs/apply events to confirm.

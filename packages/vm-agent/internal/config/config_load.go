@@ -62,6 +62,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	devcontainerCacheMinFreeBytes, err := getEnvInt64Strict("DEVCONTAINER_CACHE_MIN_FREE_BYTES", DefaultDevcontainerCacheMinFreeBytes)
+	if err != nil {
+		return nil, err
+	}
 
 	cfg := &Config{
 		// Node role
@@ -207,10 +211,10 @@ func Load() (*Config, error) {
 
 		// Devcontainer cache settings — opportunistic image caching.
 		DevcontainerCacheEnabled:         getEnvBool("DEVCONTAINER_CACHE_ENABLED", false),
-		DevcontainerCacheDir:             getEnv("DEVCONTAINER_CACHE_DIR", "/var/lib/vm-agent/devcontainer-cache"),
+		DevcontainerCacheDir:             getEnv("DEVCONTAINER_CACHE_DIR", DefaultDevcontainerCacheDir),
 		DevcontainerCacheDownloadTimeout: getEnvDuration("DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT", DefaultDevcontainerCacheDownloadTimeout),
 		DevcontainerCachePushTimeout:     getEnvDuration("DEVCONTAINER_CACHE_PUSH_TIMEOUT", DefaultDevcontainerCachePushTimeout),
-		DevcontainerCacheMinFreeBytes:    getEnvInt64("DEVCONTAINER_CACHE_MIN_FREE_BYTES", DefaultDevcontainerCacheMinFreeBytes),
+		DevcontainerCacheMinFreeBytes:    devcontainerCacheMinFreeBytes,
 
 		// Cloud provider (set via cloud-init)
 		Provider: getEnv("PROVIDER", ""),

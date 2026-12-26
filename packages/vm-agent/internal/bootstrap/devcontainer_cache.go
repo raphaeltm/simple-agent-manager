@@ -9,6 +9,7 @@ import (
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/cache"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/container"
 )
 
 // restoreDevcontainerCache fetches the repository's stored devcontainer image. It never fails
@@ -31,6 +32,8 @@ func restoreDevcontainerCache(ctx context.Context, cfg *config.Config, state Pro
 	case err != nil:
 		slog.Warn("Devcontainer cache unavailable, building without it", "workspaceId", cfg.WorkspaceID, "error", err)
 		reporter.Log("devcontainer_cache", "failed", "Stored devcontainer image unavailable, building without it")
+	case build == nil:
+		reporter.Log("devcontainer_cache", "completed", "The devcontainer cache is turned off")
 	case build.Hit():
 		reporter.Log("devcontainer_cache", "completed", "Using the stored devcontainer image")
 	default:
@@ -40,8 +43,8 @@ func restoreDevcontainerCache(ctx context.Context, cfg *config.Config, state Pro
 }
 
 // runRepoDevcontainerUp runs `devcontainer up` for the repo's own config. If the build fails
-// with the stored image before a container exists, it runs once more without that image, so a
-// bad image costs time and never the repo's devcontainer.
+// or times out with the stored image before a container exists, it runs once more without that
+// image, so a bad image costs time and never the repo's devcontainer.
 func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []string, build *cache.Build) (output []byte, timedOut bool, err error) {
 	run := func(args []string) {
 		buildCtx, cancel := devcontainerBuildContext(ctx, cfg)
@@ -57,11 +60,11 @@ func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []strin
 
 	run(append(append([]string{}, args...), "--cache-from", source))
 	build.Release()
-	if err == nil || timedOut || ctx.Err() != nil || devcontainerWasCreated(ctx, cfg) {
+	if err == nil || ctx.Err() != nil || devcontainerWasCreated(ctx, cfg) {
 		return output, timedOut, err
 	}
 	slog.Warn("Devcontainer build failed with the stored image, retrying without it",
-		"workspaceId", cfg.WorkspaceID, "error", err, "output", strings.TrimSpace(string(output)))
+		"workspaceId", cfg.WorkspaceID, "error", err, "timedOut", timedOut, "output", strings.TrimSpace(string(output)))
 	build.Reject()
 	run(args)
 	return output, timedOut, err
@@ -70,9 +73,13 @@ func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []strin
 // devcontainerWasCreated reports whether the build got as far as creating a container, running
 // or not. After that point a failure comes from the repo's own setup, not from the image cache.
 func devcontainerWasCreated(ctx context.Context, cfg *config.Config) bool {
-	output, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter",
+	output, err := exec.CommandContext(ctx, container.DockerCLIPath(), "ps", "-aq", "--filter",
 		"label="+cfg.ContainerLabelKey+"="+cfg.ContainerLabelValue).Output()
-	return err != nil || strings.TrimSpace(string(output)) != ""
+	if err != nil {
+		slog.Warn("Cannot tell whether the devcontainer was created", "workspaceId", cfg.WorkspaceID, "error", err)
+		return true
+	}
+	return strings.TrimSpace(string(output)) != ""
 }
 
 // saveDevcontainerCache stores the built image in the background.

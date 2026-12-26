@@ -145,10 +145,10 @@ export const READ_PATHS: readonly ReadPath[] = [
       `${API}/selfhost/reverse-tunnel/env.ts`,
       `${API}/services/node-transport-extension.ts`,
     ],
-    read: (env) => {
+    read: async (env) => {
       let boot: string;
       try {
-        boot = buildNodeCloudInit({
+        boot = await buildNodeCloudInit({
           env: asEnv({ ...env, BASE_DOMAIN: 'example.com' }),
           node: { id: 'node-probe', userId: 'user-probe' },
           runtimeIncarnationId: null,

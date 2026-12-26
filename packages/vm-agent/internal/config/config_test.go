@@ -389,6 +389,11 @@ func TestLoadDevcontainerCache(t *testing.T) {
 		cfg.DevcontainerCacheMinFreeBytes != 1024 {
 		t.Fatalf("overrides were not applied: dir=%q download=%v", cfg.DevcontainerCacheDir, cfg.DevcontainerCacheDownloadTimeout)
 	}
+
+	t.Setenv("DEVCONTAINER_CACHE_MIN_FREE_BYTES", "2GB")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEVCONTAINER_CACHE_MIN_FREE_BYTES") {
+		t.Fatalf("an unreadable size was accepted: %v", err)
+	}
 }
 
 func TestLoadDefaultsContainerUserEmpty(t *testing.T) {
@@ -1202,6 +1207,7 @@ func TestValidateOperationalTimeouts(t *testing.T) {
 		{"usage probe", func(cfg *Config) { cfg.ACPUsageProbeTimeout = 0 }, "ACP_USAGE_PROBE_TIMEOUT"},
 		{"harness activity debounce", func(cfg *Config) { cfg.ACPHarnessActivityReportDebounce = 0 }, "ACP_HARNESS_ACTIVITY_REPORT_DEBOUNCE"},
 		{"cache push", func(cfg *Config) { cfg.DevcontainerCachePushTimeout = 0 }, "DEVCONTAINER_CACHE_PUSH_TIMEOUT"},
+		{"cache free space", func(cfg *Config) { cfg.DevcontainerCacheMinFreeBytes = -1 }, "DEVCONTAINER_CACHE_MIN_FREE_BYTES"},
 		{"deploy preflight", func(cfg *Config) { cfg.DeployPreflightCommandTimeout = 0 }, "DEPLOY_PREFLIGHT_COMMAND_TIMEOUT"},
 		{"log stream ping write", func(cfg *Config) { cfg.LogStreamPingWriteTimeout = 0 }, "LOG_STREAM_PING_WRITE_TIMEOUT"},
 		{"workspace build queue depth low", func(cfg *Config) { cfg.WorkspaceBuildQueueDepth = 0 }, "WORKSPACE_BUILD_QUEUE_DEPTH"},

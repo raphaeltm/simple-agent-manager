@@ -38,8 +38,9 @@ type archiveInfo struct {
 	hasInlineCache bool
 }
 
-// extractArchive unpacks an image archive into dir, checking every blob against its name.
-func extractArchive(source io.Reader, dir string) (archiveInfo, error) {
+// extractArchive unpacks an image archive of size bytes into dir, checking every blob against its
+// name.
+func extractArchive(source io.Reader, size int64, dir string) (archiveInfo, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return archiveInfo{}, fmt.Errorf("open cache directory: %w", err)
@@ -48,7 +49,8 @@ func extractArchive(source io.Reader, dir string) (archiveInfo, error) {
 	if err := root.MkdirAll("blobs/sha256", 0o700); err != nil {
 		return archiveInfo{}, fmt.Errorf("create cache directory: %w", err)
 	}
-	err = walkArchive(source, func(name string, content io.Reader) error {
+	files := map[string]bool{}
+	err = walkArchive(source, size, func(name string, content io.Reader) error {
 		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			return unusable("%s appears twice", name)
@@ -64,12 +66,13 @@ func extractArchive(source io.Reader, dir string) (archiveInfo, error) {
 		if strings.HasPrefix(name, "blobs/") && hex.EncodeToString(hash.Sum(nil)) != path.Base(name) {
 			return unusable("%s does not match its digest", name)
 		}
+		files[name] = true
 		return nil
 	})
 	if err != nil {
 		return archiveInfo{}, err
 	}
-	info, err := describeArchive(func(name string) ([]byte, error) {
+	info, err := describeArchive(files, func(name string) ([]byte, error) {
 		file, err := root.Open(filepath.FromSlash(name))
 		if err != nil {
 			return nil, err
@@ -84,13 +87,24 @@ func extractArchive(source io.Reader, dir string) (archiveInfo, error) {
 }
 
 // inspectArchive reads an archive `docker save` just wrote, under the rules a restore applies.
-func inspectArchive(file io.ReadSeeker) (archiveInfo, error) {
-	return describeArchive(func(wanted string) ([]byte, error) {
+func inspectArchive(file io.ReadSeeker, size int64) (archiveInfo, error) {
+	walk := func(visit func(name string, content io.Reader) error) error {
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return nil, err
+			return err
 		}
+		return walkArchive(file, size, visit)
+	}
+	files := map[string]bool{}
+	err := walk(func(name string, _ io.Reader) error {
+		files[name] = true
+		return nil
+	})
+	if err != nil {
+		return archiveInfo{}, err
+	}
+	return describeArchive(files, func(wanted string) ([]byte, error) {
 		var found []byte
-		err := walkArchive(file, func(name string, content io.Reader) error {
+		err := walk(func(name string, content io.Reader) error {
 			if name != wanted {
 				return nil
 			}
@@ -105,7 +119,8 @@ func inspectArchive(file io.ReadSeeker) (archiveInfo, error) {
 	})
 }
 
-func describeArchive(read func(name string) ([]byte, error)) (archiveInfo, error) {
+// describeArchive checks that an archive holds one complete image, given the files in it.
+func describeArchive(files map[string]bool, read func(name string) ([]byte, error)) (archiveInfo, error) {
 	var index struct {
 		Manifests []struct {
 			Digest string `json:"digest"`
@@ -115,13 +130,20 @@ func describeArchive(read func(name string) ([]byte, error)) (archiveInfo, error
 		return archiveInfo{}, err
 	}
 	var images []struct {
-		Config string `json:"Config"`
+		Config string   `json:"Config"`
+		Layers []string `json:"Layers"`
 	}
 	if err := readJSON(read, "manifest.json", &images); err != nil {
 		return archiveInfo{}, err
 	}
 	if len(index.Manifests) != 1 || !sha256Digest.MatchString(index.Manifests[0].Digest) || len(images) != 1 {
 		return archiveInfo{}, unusable("it does not hold exactly one image")
+	}
+	// BuildKit fetches layers one by one and keeps retrying a missing one.
+	for _, name := range append([]string{blobName(index.Manifests[0].Digest)}, images[0].Layers...) {
+		if !files[name] {
+			return archiveInfo{}, unusable("%s is missing", name)
+		}
 	}
 	var imageConfig struct {
 		RootFS struct {
@@ -133,14 +155,18 @@ func describeArchive(read func(name string) ([]byte, error)) (archiveInfo, error
 	if err := readJSON(read, images[0].Config, &imageConfig); err != nil {
 		return archiveInfo{}, err
 	}
-	if len(imageConfig.RootFS.DiffIDs) == 0 {
-		return archiveInfo{}, unusable("its image has no layers")
+	if len(imageConfig.RootFS.DiffIDs) == 0 || len(images[0].Layers) != len(imageConfig.RootFS.DiffIDs) {
+		return archiveInfo{}, unusable("its image has no layers or an incomplete list of them")
 	}
 	return archiveInfo{
 		digest:         index.Manifests[0].Digest,
 		layers:         layersFingerprint(imageConfig.RootFS.DiffIDs),
 		hasInlineCache: len(imageConfig.InlineCache) > 0,
 	}, nil
+}
+
+func blobName(digest string) string {
+	return "blobs/" + strings.Replace(digest, ":", "/", 1)
 }
 
 func readJSON(read func(string) ([]byte, error), name string, value any) error {
@@ -168,8 +194,8 @@ func readMetadata(source io.Reader) ([]byte, error) {
 	return data, err
 }
 
-// walkArchive visits the regular files of an image archive and refuses anything else.
-func walkArchive(source io.Reader, visit func(name string, content io.Reader) error) error {
+// walkArchive visits the regular files of an image archive of size bytes and refuses anything else.
+func walkArchive(source io.Reader, size int64, visit func(name string, content io.Reader) error) error {
 	reader := tar.NewReader(source)
 	for entries := 0; ; entries++ {
 		header, err := reader.Next()
@@ -189,6 +215,12 @@ func walkArchive(source io.Reader, visit func(name string, content io.Reader) er
 		if header.Typeflag != tar.TypeReg || !archiveFile.MatchString(name) {
 			return unusable("it contains an unexpected entry")
 		}
+		// A sparse entry can claim far more content than the archive holds, and reading it would fill
+		// the disk with zeros.
+		if header.Size > size {
+			return unusable("%s is larger than the archive", name)
+		}
+		size -= header.Size
 		if err := visit(name, reader); err != nil {
 			if errors.Is(err, tar.ErrHeader) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return unusable("it is cut short")

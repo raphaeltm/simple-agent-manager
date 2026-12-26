@@ -14,10 +14,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,13 +27,12 @@ import (
 	"github.com/workspace/vm-agent/internal/transferscratch"
 )
 
-// ServiceRelease records one re-pushed service image for the release submission.
+// ServiceRelease records one uploaded service image for the release submission.
 type ServiceRelease struct {
 	ServiceName         string    `json:"serviceName"`
 	RegistryServiceName string    `json:"registryServiceName,omitempty"`
 	SourceRef           string    `json:"sourceRef"`
 	LocalImageRef       string    `json:"localImageRef,omitempty"`
-	PushedRef           string    `json:"pushedRef,omitempty"`
 	Digest              string    `json:"digest,omitempty"`
 	R2Key               string    `json:"r2Key,omitempty"`
 	SizeBytes           int64     `json:"sizeBytes,omitempty"`
@@ -110,7 +111,7 @@ type ReleaseResult struct {
 	Status    string `json:"status"`
 }
 
-// ControlPlane mints push credentials and submits the captured release.
+// ControlPlane hands out upload links and submits the captured release.
 type ControlPlane interface {
 	InitArtifactUploads(ctx context.Context, projectID string, req ArtifactUploadRequest) (*ArtifactUploadInitResponse, error)
 	CompleteArtifactUploads(ctx context.Context, projectID string, req ArtifactCompleteRequest) error
@@ -399,6 +400,11 @@ func (o *Orchestrator) uploadArchive(ctx context.Context, uploadURL, mediaType, 
 	}
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
+		// The HTTP client quotes the whole upload link, which works for anyone who reads it.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("publish: upload archive: %w", err)
 	}
 	defer resp.Body.Close()

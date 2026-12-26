@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/container"
 )
 
 // userImageSuffix marks the image the devcontainer CLI derives to match the user's UID. It drops
@@ -75,7 +77,7 @@ func exportImage(ctx context.Context, name, path string) error {
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {
-	output, err := exec.CommandContext(ctx, "docker", args...).Output()
+	output, err := exec.CommandContext(ctx, container.DockerCLIPath(), args...).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {

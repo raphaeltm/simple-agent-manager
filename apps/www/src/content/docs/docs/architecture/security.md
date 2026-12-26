@@ -632,16 +632,20 @@ A node keeps built devcontainer images in the installation's R2 bucket through p
 (`apps/api/src/routes/devcontainer-cache-callback.ts`). Nodes hold no registry or storage credential.
 
 - **One object per link.** The Worker derives the object key from the workspace's own row: project,
-  repository, devcontainer configuration and CPU type (`devcontainerCacheKey` in
+  owner, repository, devcontainer configuration and CPU type (`devcontainerCacheKey` in
   `apps/api/src/services/devcontainer-cache.ts`). A request cannot name a key, so a link for one project
-  never reaches another project's image. An upload link is signed for one exact size.
-- **Node token only.** The route accepts the node's callback token and only for a live workspace on that
-  node. A workspace's own token is refused, because processes inside the devcontainer can read it.
+  or person never reaches another's image. An upload link is signed for one exact size.
+- **SAM's own VMs only.** The route accepts the callback token of a VM SAM created, for a live workspace on
+  that VM whose owner may still work on the project. It refuses machines people added themselves and
+  Instant containers. A workspace's own token is refused too, because processes inside the devcontainer
+  can read it.
 - **Checked before use.** The VM agent accepts only the files `docker save` writes and checks every blob
-  against its digest before the build sees it (`packages/vm-agent/internal/cache/archive.go`).
+  against its digest and the archive's size before the build sees it (`packages/vm-agent/internal/cache/archive.go`).
 - **Links are never logged.** Transfer errors drop the URL (`transferError` in
   `packages/vm-agent/internal/cache/client.go`).
-- Members of a project share its images, as they share its repository.
+- **Nothing is shared between people.** A digest shows that an image arrived intact, not who built it. Code
+  that escapes a devcontainer can use its VM's token to replace the image that the same person's next
+  workspace for that project starts from. It cannot replace anyone else's.
 
 ### Where security review should focus
 

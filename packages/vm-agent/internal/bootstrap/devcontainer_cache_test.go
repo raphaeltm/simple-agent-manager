@@ -32,6 +32,7 @@ type cacheNode struct {
 	state    string // files the fake commands read and write
 	uploads  chan []byte
 	links    atomic.Int32
+	off      bool // the control plane says the cache is turned off
 }
 
 // newCacheNode installs a fake devcontainer CLI running upScript for `devcontainer up`. It sees
@@ -45,6 +46,10 @@ func newCacheNode(t *testing.T, upScript string) *cacheNode {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/devcontainer-cache/download-url"):
 			n.links.Add(1)
+			if n.off {
+				_, _ = io.WriteString(w, `{"enabled":false}`)
+				return
+			}
 			_, _ = fmt.Fprintf(w, `{"enabled":true,"download":{"url":"%s/object","etag":"\"v1\"","sizeBytes":%d}}`, server.URL, len(stored))
 		case strings.HasSuffix(r.URL.Path, "/devcontainer-cache/upload-url"):
 			_, _ = fmt.Fprintf(w, `{"enabled":true,"uploadUrl":"%s/object"}`, server.URL)
@@ -120,7 +125,7 @@ func savedImage(layer string) []byte {
 	imageConfig := blob([]byte(`{"rootfs":{"diff_ids":["sha256:` + diffID + `"]},"moby.buildkit.cache.v0":"e30="}`))
 	manifest := blob([]byte(`{"config":{"digest":"sha256:` + imageConfig + `"}}`))
 	add("index.json", []byte(`{"manifests":[{"digest":"sha256:`+manifest+`"}]}`))
-	add("manifest.json", []byte(`[{"Config":"blobs/sha256/`+imageConfig+`"}]`))
+	add("manifest.json", []byte(`[{"Config":"blobs/sha256/`+imageConfig+`","Layers":["blobs/sha256/`+diffID+`"]}]`))
 	_ = archive.Close()
 	return out.Bytes()
 }
@@ -217,11 +222,25 @@ echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
 	n.waitForUpload(t)
 }
 
+// An image that stalls the build would otherwise keep every later workspace on the default image.
+func TestStalledBuildIsRetriedWithoutTheStoredImage(t *testing.T) {
+	n := newCacheNode(t, `[ -n "$CACHED" ] && exec sleep 5
+echo c1 > "$STATE/running"; echo c1 > "$STATE/created"`)
+	n.cfg.DevcontainerBuildTimeout = time.Second
+	if recovery, _ := n.prepare(t, nil); recovery {
+		t.Fatal("a stalling stored image cost the workspace its own devcontainer")
+	}
+	if got := fmt.Sprint(n.builds(t)); got != "[true false]" {
+		t.Fatalf("builds with the stored image = %s, want [true false]", got)
+	}
+	n.waitForUpload(t)
+}
+
 func TestNoRetryWhenTheStoredImageIsNotTheCause(t *testing.T) {
+	// The container exists, so the image was built and the repo's own setup failed or stalled.
 	tests := []struct{ name, script string }{
-		// The container exists, so the image was built and the repo's own setup failed.
 		{"repo setup failed", `[ -n "$CACHED" ] && { echo c1 > "$STATE/created"; exit 1; }`},
-		{"build timed out", `[ -n "$CACHED" ] && exec sleep 5`},
+		{"repo setup timed out", `[ -n "$CACHED" ] && { echo c1 > "$STATE/created"; exec sleep 5; }`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -259,6 +278,17 @@ func TestCacheIsSkippedWhenNothingWillBeBuilt(t *testing.T) {
 		if _, phases := n.prepare(t, nil); phases != "" || n.links.Load() != 0 {
 			t.Fatalf("phases=%q link requests=%d, want none", phases, n.links.Load())
 		}
+	})
+	t.Run("cache turned off in the control plane", func(t *testing.T) {
+		n := newCacheNode(t, run)
+		n.off = true
+		if _, phases := n.prepare(t, nil); phases != "started,completed" {
+			t.Fatalf("phases=%q", phases)
+		}
+		if got := fmt.Sprint(n.builds(t)); got != "[false]" {
+			t.Fatalf("builds = %s, want one plain build", got)
+		}
+		n.assertNoUpload(t)
 	})
 	t.Run("cache off on this node", func(t *testing.T) {
 		n := newCacheNode(t, run)

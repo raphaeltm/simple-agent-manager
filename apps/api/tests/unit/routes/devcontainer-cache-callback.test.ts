@@ -9,6 +9,7 @@ import { handleAppError } from '../../../src/middleware/app-error-handler';
 import { devcontainerCacheCallbackRoute } from '../../../src/routes/devcontainer-cache-callback';
 import { nodesRoutes } from '../../../src/routes/nodes';
 import { signCallbackToken, signNodeCallbackToken } from '../../../src/services/jwt';
+import * as r2Client from '../../../src/services/r2-s3-client';
 import { createSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 const MB = 1024 * 1024;
@@ -27,7 +28,13 @@ beforeAll(async () => {
 
 beforeEach(() => {
   sqlite = new Database(':memory:');
-  createSchemaTables(sqlite, [schema.nodes, schema.workspaces, schema.platformSettings]);
+  createSchemaTables(sqlite, [
+    schema.nodes,
+    schema.workspaces,
+    schema.platformSettings,
+    schema.projectMembers,
+  ]);
+  for (const projectId of ['project-a', 'project-b']) addMember(projectId, 'user-1');
   stored = new Map();
 });
 
@@ -52,16 +59,35 @@ function env(overrides: Partial<Env> = {}): Env {
   } as unknown as Env;
 }
 
-function addNode(id: string, columns: { status?: string; nodeClass?: string } = {}) {
+function addNode(
+  id: string,
+  columns: { status?: string; nodeClass?: string; runtime?: string } = {}
+) {
   sqlite
     .prepare('INSERT INTO nodes (id, user_id, status, node_class, runtime) VALUES (?, ?, ?, ?, ?)')
-    .run(id, 'user-1', columns.status ?? 'running', columns.nodeClass ?? 'managed', 'vm');
+    .run(
+      id,
+      'user-1',
+      columns.status ?? 'running',
+      columns.nodeClass ?? 'managed',
+      columns.runtime ?? 'vm'
+    );
+}
+
+function addMember(projectId: string, userId: string, role = 'admin') {
+  sqlite
+    .prepare(
+      `INSERT INTO project_members (project_id, user_id, role, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'active', 'now', 'now')`
+    )
+    .run(projectId, userId, role);
 }
 
 function addWorkspace(
   id: string,
   columns: {
     nodeId?: string;
+    userId?: string;
     projectId?: string | null;
     repository?: string;
     config?: string | null;
@@ -76,7 +102,7 @@ function addWorkspace(
     .run(
       id,
       columns.nodeId ?? 'node-1',
-      'user-1',
+      columns.userId ?? 'user-1',
       columns.projectId === undefined ? 'project-a' : columns.projectId,
       columns.repository ?? 'acme/app',
       columns.config ?? null,
@@ -199,6 +225,20 @@ describe('devcontainer cache links', () => {
     expect(objectKey(smuggled)).toBe(objectKey(theirs));
   });
 
+  it('never lets one member of a project supply the image another member starts from', async () => {
+    addNode('node-1');
+    addNode('node-2');
+    addWorkspace('ws-a', { nodeId: 'node-1', userId: 'user-1' });
+    addWorkspace('ws-a2', { nodeId: 'node-1', userId: 'user-1' });
+    addMember('project-a', 'user-2');
+    addWorkspace('ws-other', { nodeId: 'node-2', userId: 'user-2' });
+
+    const mine = objectKey(await uploadUrl({ workspaceId: 'ws-a' }));
+    expect(objectKey(await uploadUrl({ workspaceId: 'ws-a2' }))).toBe(mine);
+    const theirs = await uploadUrl({ nodeId: 'node-2', workspaceId: 'ws-other' });
+    expect(objectKey(theirs)).not.toBe(mine);
+  });
+
   it('keeps repositories, configs and CPU types apart', async () => {
     addNode('node-1');
     addWorkspace('ws-a', { repository: 'acme/app' });
@@ -234,12 +274,25 @@ describe('devcontainer cache links', () => {
     ['deleted workspace', { status: 'deleted' }, {}, 410],
     ['deleted node', {}, { status: 'deleted' }, 410],
     ['person’s own machine', {}, { nodeClass: 'user-owned' }, 403],
+    ['Instant container', {}, { runtime: 'cf-container' }, 403],
     ['workspace without a project', { projectId: null }, {}, 403],
   ])('refuses a %s', async (_name, workspace, node, status) => {
     addNode('node-1', node);
     addWorkspace('ws-a', workspace);
     for (const action of ['download-url', 'upload-url'] as const) {
       expect((await request(action, upload())).status).toBe(status);
+    }
+  });
+
+  it('stops when the workspace’s owner leaves the project or may only read it', async () => {
+    addNode('node-1');
+    addWorkspace('ws-a');
+    await uploadUrl(); // Control: a current member.
+    for (const change of ["role = 'viewer'", "role = 'admin', status = 'removed'"]) {
+      sqlite.prepare(`UPDATE project_members SET ${change} WHERE user_id = 'user-1'`).run();
+      for (const action of ['download-url', 'upload-url'] as const) {
+        expect((await request(action, upload())).status).toBe(403);
+      }
     }
   });
 
@@ -279,6 +332,38 @@ describe('devcontainer cache links', () => {
       const response = await request(action, upload(), { env: bindings });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ enabled: false });
+    }
+  });
+
+  it('refuses links that would carry the image through SAM', async () => {
+    addNode('node-1');
+    addWorkspace('ws-a');
+    vi.spyOn(r2Client, 'resolveR2ObjectUrlSigner').mockReturnValue({
+      kind: 'box',
+      getUrl: async () => 'https://box.example/get',
+      putUrl: async () => 'https://box.example/put',
+    } as unknown as ReturnType<typeof r2Client.resolveR2ObjectUrlSigner>);
+    expect(await (await request('upload-url', upload())).json()).toEqual({ enabled: false });
+  });
+
+  it('applies the admin settings: size limit, link lifetime and the off switch', async () => {
+    addNode('node-1');
+    addWorkspace('ws-a');
+    // Each request gets its own database binding, so no earlier read is cached.
+    const set = (name: string, value: boolean | number) =>
+      sqlite
+        .prepare('INSERT INTO platform_settings(key,value,updated_at) VALUES (?,?,?)')
+        .run(name, JSON.stringify(value), 'now');
+    set('devcontainerCache.maxArchiveMb', 1);
+    set('devcontainerCache.urlMinutes', 5);
+    expect((await request('upload-url', upload(MB + 1))).status).toBe(400);
+    const put = await uploadUrl({}, upload(MB));
+    expect(Number(put.searchParams.get('X-Amz-Expires'))).toBe(5 * 60);
+
+    // The setting wins over DEVCONTAINER_CACHE_ENABLED=true from the deploy.
+    set('devcontainerCache.enabled', false);
+    for (const action of ['download-url', 'upload-url'] as const) {
+      expect(await (await request(action, upload(MB))).json()).toEqual({ enabled: false });
     }
   });
 

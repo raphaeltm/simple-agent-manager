@@ -95,6 +95,8 @@ describe('DELETE /api/projects/:id library cleanup — real SQL vertical slice',
       // Files people sent in each project's chats.
       'chat-attachments/project-a/chat-1/upload-1',
       'chat-attachments/project-b/chat-1/upload-1',
+      'devcontainer-cache/project-a/hash/amd64.tar',
+      'devcontainer-cache/project-b/hash/amd64.tar',
     ]);
     deletedObjects = [];
     waitUntilPromises = [];
@@ -212,6 +214,7 @@ describe('DELETE /api/projects/:id library cleanup — real SQL vertical slice',
     expect(ids('project_file_tags', 'file_id')).toEqual(['b-file-1']);
     expect([...deletedObjects].sort()).toEqual([
       'chat-attachments/project-a/chat-1/upload-1',
+      'devcontainer-cache/project-a/hash/amd64.tar',
       'library/project-a/a-file-1',
       'library/project-a/a-file-2',
     ]);
@@ -220,6 +223,7 @@ describe('DELETE /api/projects/:id library cleanup — real SQL vertical slice',
     expect([...objects]).toEqual([
       'library/project-b/b-file-1',
       'chat-attachments/project-b/chat-1/upload-1',
+      'devcontainer-cache/project-b/hash/amd64.tar',
     ]);
     expect(env.R2.list).toHaveBeenCalledWith(
       expect.objectContaining({ prefix: 'library/project-a/' })
@@ -282,7 +286,7 @@ describe('DELETE /api/projects/:id library cleanup — real SQL vertical slice',
 
     expect(outcome).toBe('response');
     expect(waitUntilPromises).toHaveLength(1);
-    expect(resolveLists).toHaveLength(2);
+    expect(resolveLists).toHaveLength(3);
     for (const resolve of resolveLists) resolve({ objects: [], truncated: false } as R2Objects);
     await Promise.all(waitUntilPromises);
     expect((await responsePromise).status).toBe(200);

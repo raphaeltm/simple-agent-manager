@@ -79,7 +79,7 @@ type Config struct {
 	SessionSnapshotOperationTimeout            time.Duration // Overall background/final snapshot deadline (env: SESSION_SNAPSHOT_OPERATION_TIMEOUT, default: 15m)
 	SessionSnapshotProgressReportInterval      time.Duration // Min interval between snapshot progress callbacks (env: SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL, default: 15s)
 	SessionSnapshotProgressReportTimeout       time.Duration // Timeout for each snapshot progress callback (env: SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT, default: 5s)
-	SessionSnapshotUploadResponseHeaderTimeout time.Duration // Wait for response headers after a snapshot artifact PUT body (env: SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT, default: 2m)
+	SessionSnapshotUploadResponseHeaderTimeout time.Duration // Wait for response headers after a snapshot artifact PUT body or a devcontainer image transfer (env: SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT, default: 2m)
 	CookieName                                 string
 	CookieSecure                               bool
 

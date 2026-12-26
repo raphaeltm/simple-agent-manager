@@ -10,6 +10,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parseWithSchema, readRequestJsonRecord } from '../lib/runtime-validation';
 import { errors } from '../middleware/error';
+import { hasProjectCapability } from '../middleware/project-auth';
 import {
   createDevcontainerCacheDownload,
   createDevcontainerCacheUpload,
@@ -20,22 +21,18 @@ import {
   nodeStatusTerminatesCallbacks,
   verifyNodeCallbackAuth,
 } from '../services/node-callback-auth';
+import { WORKSPACE_CALLBACK_ACTIVE_STATUSES } from '../services/workspace-callback-identity';
 
 /**
  * Devcontainer cache links for a node's VM agent. Mounted BEFORE nodesRoutes in index.ts, because
  * the VM agent holds a callback JWT, not a session cookie (.claude/rules/34).
  *
  * These routes take the NODE's callback token, not the workspace's. Processes inside a devcontainer
- * can read the workspace token, and must not be able to replace an image that every later workspace
- * of the project starts from. The node token never enters a container.
+ * are handed the workspace token, and must not be able to replace the image later workspaces start
+ * from. SAM never hands a managed VM's node token to a devcontainer. An Instant session's container
+ * holds its node token, so those nodes are refused below.
  */
 const devcontainerCacheCallbackRoute = new Hono<{ Bindings: Env }>();
-
-const WORKSPACE_STATUSES_USING_CACHE: ReadonlySet<string> = new Set([
-  'creating',
-  'running',
-  'recovery',
-]);
 
 const downloadRequestSchema = v.object({
   architecture: v.picklist(DEVCONTAINER_CACHE_ARCHITECTURES),
@@ -64,15 +61,18 @@ async function requireCacheScope(
   nodeId: string,
   workspaceId: string
 ): Promise<DevcontainerCacheScope> {
-  const row = await drizzle(c.env.DATABASE, { schema })
+  const db = drizzle(c.env.DATABASE, { schema });
+  const row = await db
     .select({
       nodeId: schema.workspaces.nodeId,
       projectId: schema.workspaces.projectId,
+      userId: schema.workspaces.userId,
       repository: schema.workspaces.repository,
       devcontainerConfigName: schema.workspaces.devcontainerConfigName,
       status: schema.workspaces.status,
       nodeStatus: schema.nodes.status,
       nodeClass: schema.nodes.nodeClass,
+      runtime: schema.nodes.runtime,
     })
     .from(schema.workspaces)
     .innerJoin(schema.nodes, eq(schema.nodes.id, schema.workspaces.nodeId))
@@ -91,19 +91,39 @@ async function requireCacheScope(
   if (nodeStatusTerminatesCallbacks(row.nodeStatus)) {
     throw errors.gone(`Node is ${row.nodeStatus}; callback resource is gone`);
   }
-  if (!WORKSPACE_STATUSES_USING_CACHE.has(row.status)) {
+  if (!WORKSPACE_CALLBACK_ACTIVE_STATUSES.has(row.status)) {
     throw errors.gone(`Workspace is ${row.status}; callback resource is gone`);
   }
-  // A person's own machine is under that person's control, so it must not supply an image that other
-  // members' workspaces start from. It also keeps its own Docker build cache between chats.
-  if (isUserOwnedNodeClass(row.nodeClass)) {
+  // Only SAM's own VMs build devcontainers. A person's own machine and an Instant container never do,
+  // and whoever controls them holds their node token, so they must not supply an image.
+  if (row.runtime !== 'vm' || isUserOwnedNodeClass(row.nodeClass)) {
+    log.warn('devcontainer_cache.node_not_allowed', {
+      nodeId,
+      workspaceId,
+      projectId: row.projectId,
+      runtime: row.runtime,
+      nodeClass: row.nodeClass,
+      action: 'rejected',
+    });
     throw errors.forbidden('Devcontainer cache is not available on this node');
   }
   if (!row.projectId) {
     throw errors.forbidden('Workspace is not linked to a project');
   }
+  // The image holds the project's source, so its owner must still be allowed to work on the project.
+  if (!(await hasProjectCapability(db, row.projectId, row.userId, 'workspace:write'))) {
+    log.warn('devcontainer_cache.owner_lost_access', {
+      nodeId,
+      workspaceId,
+      projectId: row.projectId,
+      userId: row.userId,
+      action: 'rejected',
+    });
+    throw errors.forbidden('The workspace owner can no longer work on this project');
+  }
   return {
     projectId: row.projectId,
+    userId: row.userId,
     repository: row.repository,
     devcontainerConfigName: row.devcontainerConfigName,
   };

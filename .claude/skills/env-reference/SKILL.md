@@ -523,7 +523,7 @@ by the read-only cron-liveness check.
 
 ### Devcontainer Cache
 
-- `DEVCONTAINER_CACHE_ENABLED` — `true` keeps built devcontainer images in the installation's R2 bucket so a fresh node can reuse them (code default: off; shipped: `true`; self-host sets `false`). Size and link lifetime are admin settings: `devcontainerCache.maxArchiveMb`, `devcontainerCache.urlMinutes`. VM-agent tunables: `DEVCONTAINER_CACHE_DIR`, `DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT`, `DEVCONTAINER_CACHE_PUSH_TIMEOUT`, `DEVCONTAINER_CACHE_MIN_FREE_BYTES` (`packages/vm-agent/.env.example`)
+- `DEVCONTAINER_CACHE_ENABLED` — `true` keeps built devcontainer images in the installation's R2 bucket so a fresh node can reuse them (code default: off; shipped: `true`; self-host sets `false`). The admin setting `devcontainerCache.enabled` wins over it. Size and link lifetime are admin settings: `devcontainerCache.maxArchiveMb`, `devcontainerCache.urlMinutes`. VM-agent tunables: `DEVCONTAINER_CACHE_DIR`, `DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT`, `DEVCONTAINER_CACHE_PUSH_TIMEOUT`, `DEVCONTAINER_CACHE_MIN_FREE_BYTES` (`packages/vm-agent/.env.example`)
 
 ### Google OAuth and GCP
 

@@ -302,15 +302,19 @@ func New(cfg *config.Config) (*Server, error) {
 	}
 	if cfg.DevcontainerCacheEnabled {
 		s.devcontainerCache = cache.NewStore(cache.Options{
-			ControlPlaneURL: cfg.ControlPlaneURL,
-			NodeID:          cfg.NodeID,
-			NodeToken:       s.getCallbackToken,
-			Dir:             cfg.DevcontainerCacheDir,
-			DownloadTimeout: cfg.DevcontainerCacheDownloadTimeout,
-			UploadTimeout:   cfg.DevcontainerCachePushTimeout,
-			MinFreeBytes:    cfg.DevcontainerCacheMinFreeBytes,
-			APITimeout:      cfg.HTTPCallbackTimeout,
+			ControlPlaneURL:       cfg.ControlPlaneURL,
+			NodeID:                cfg.NodeID,
+			NodeToken:             s.getCallbackToken,
+			Dir:                   cfg.DevcontainerCacheDir,
+			DownloadTimeout:       cfg.DevcontainerCacheDownloadTimeout,
+			UploadTimeout:         cfg.DevcontainerCachePushTimeout,
+			MinFreeBytes:          cfg.DevcontainerCacheMinFreeBytes,
+			APITimeout:            cfg.HTTPCallbackTimeout,
+			ResponseHeaderTimeout: cfg.SessionSnapshotUploadResponseHeaderTimeout,
 		})
+		if s.devcontainerCache == nil {
+			slog.Warn("Devcontainer cache is on but this node has no control plane or cache directory to use")
+		}
 	}
 	s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
 	if resourceGuard != nil {

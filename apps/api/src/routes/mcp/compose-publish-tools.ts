@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
  * release/error details.
  *
  * Gated behind the same phase-D environment-scoped agent-deploy policy as the
- * registry credential path.
+ * other deployment tools.
  */
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -74,8 +74,8 @@ function publishArguments(toolArgs: Record<string, unknown>) {
 /**
  * Handle the build_and_publish MCP tool call.
  *
- * No rate limiting here: the downstream credential mint + release ingestion the
- * vm-agent triggers are themselves rate-limited at their own endpoints.
+ * No rate limiting here: the upload links and release ingestion the vm-agent
+ * asks for are themselves rate-limited at their own endpoints.
  */
 export async function handleBuildAndPublish(
   requestId: PublishRequestId,

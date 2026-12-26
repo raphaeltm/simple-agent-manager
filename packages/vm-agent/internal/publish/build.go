@@ -170,7 +170,7 @@ func Build(ctx context.Context, opts BuildOptions) (*BuildArtifact, error) {
 		opts.Events.Event(ctx, Event{Status: "validating", CurrentStep: "compose_config", EventType: "publish.compose_config.completed", Message: "compose configuration validated", Detail: map[string]any{"serviceCount": len(cfg.Services)}})
 	}
 
-	// Only services with a `build` section produce images we re-push. Services
+	// Only services with a `build` section produce images we upload. Services
 	// without build (e.g. postgres:15) are pulled by the deployment node.
 	type buildTarget struct {
 		service string

@@ -170,7 +170,9 @@ func TestProvisionWorkspaceRuntimeAppliesDetectedContainerUser(t *testing.T) {
 	originalPrepare := prepareWorkspaceForRuntime
 	defer func() { prepareWorkspaceForRuntime = originalPrepare }()
 
-	prepareWorkspaceForRuntime = func(_ context.Context, cfg *config.Config, _ bootstrap.ProvisionState, _ *bootlog.Reporter) (bool, error) {
+	var capturedState bootstrap.ProvisionState
+	prepareWorkspaceForRuntime = func(_ context.Context, cfg *config.Config, state bootstrap.ProvisionState, _ *bootlog.Reporter) (bool, error) {
+		capturedState = state
 		cfg.ContainerUser = "vscode"
 		return false, nil
 	}
@@ -205,12 +207,16 @@ func TestProvisionWorkspaceRuntimeAppliesDetectedContainerUser(t *testing.T) {
 			WorkspaceDir:      "/workspace",
 			ContainerLabelKey: "devcontainer.local_folder",
 		},
-		workspaces:      map[string]*WorkspaceRuntime{runtime.ID: runtime},
-		workspaceEvents: map[string][]EventRecord{},
+		workspaces:        map[string]*WorkspaceRuntime{runtime.ID: runtime},
+		workspaceEvents:   map[string][]EventRecord{},
+		devcontainerCache: &cache.Store{},
 	}
 
 	if _, err := s.provisionWorkspaceRuntime(context.Background(), runtime); err != nil {
 		t.Fatalf("provisionWorkspaceRuntime() error = %v", err)
+	}
+	if capturedState.DevcontainerCache != s.devcontainerCache {
+		t.Fatal("a new workspace does not get the node's devcontainer cache")
 	}
 
 	if runtime.ContainerUser != "vscode" {

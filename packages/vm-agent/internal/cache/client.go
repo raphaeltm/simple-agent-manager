@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ func (s *Store) downloadLink(ctx context.Context, scope Scope) (enabled bool, ob
 		Enabled  bool          `json:"enabled"`
 		Download *remoteObject `json:"download"`
 	}
-	err = s.askForLink(ctx, scope, "download-url", map[string]any{"architecture": architecture()}, &response)
+	err = s.askForLink(ctx, scope, "download-url", map[string]any{"architecture": runtime.GOARCH}, &response)
 	if err != nil || !response.Enabled {
 		return false, nil, err
 	}
@@ -47,7 +48,7 @@ func (s *Store) uploadLink(ctx context.Context, scope Scope, sizeBytes int64) (e
 		Enabled   bool   `json:"enabled"`
 		UploadURL string `json:"uploadUrl"`
 	}
-	body := map[string]any{"architecture": architecture(), "sizeBytes": sizeBytes}
+	body := map[string]any{"architecture": runtime.GOARCH, "sizeBytes": sizeBytes}
 	if err = s.askForLink(ctx, scope, "upload-url", body, &response); err != nil || !response.Enabled {
 		return false, "", err
 	}
@@ -93,8 +94,8 @@ func (s *Store) askForLink(ctx context.Context, scope Scope, action string, body
 	return nil
 }
 
-func newTransferClient(timeout time.Duration) *http.Client {
-	client := config.NewSnapshotArtifactUploadClient(timeout, 0)
+func newTransferClient(timeout, responseHeaderTimeout time.Duration) *http.Client {
+	client := config.NewSnapshotArtifactUploadClient(timeout, responseHeaderTimeout)
 	// A presigned link is for one host. Never carry the request anywhere else.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return client
@@ -120,7 +121,7 @@ func (s *Store) fetchArchive(ctx context.Context, object *remoteObject, dir stri
 		return archiveInfo{}, errors.New("cache object changed during the download")
 	}
 	body := &trackedReader{reader: io.LimitReader(reply.Body, object.SizeBytes)}
-	archive, err := extractArchive(body, dir)
+	archive, err := extractArchive(body, object.SizeBytes, dir)
 	if body.err != nil {
 		return archiveInfo{}, transferError(ctx, "download", body.err)
 	}

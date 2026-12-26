@@ -87,20 +87,25 @@ Claude Code, Codex, Gemini CLI, OpenCode, and Amp are installed with npm and nee
 ### Reusing a built devcontainer
 
 After SAM builds a repository's devcontainer for a **Full** workspace, it stores the built image in the
-installation's own R2 bucket. The next workspace for the same project, repository and devcontainer
+installation's own R2 bucket. Your next workspace for the same project, repository and devcontainer
 configuration starts its build from that image, even on a new machine, so only changed steps run again.
 Each machine fetches and stores the image directly with a short-lived link
 (`restoreDevcontainerCache` and `saveDevcontainerCache` in
 `packages/vm-agent/internal/bootstrap/devcontainer_cache.go`).
 
-- One image is kept per project, repository, configuration and CPU type. It is replaced when the build
-  changes and removed 30 days after it was last stored.
+- One image is kept per person, project, repository, configuration and CPU type, so nobody's workspace
+  starts from an image someone else's workspace stored. It is replaced when the build changes. It is
+  removed 30 days after it was last stored, or when the project is deleted.
+- A configuration that only names a ready-made `image`, with no Dockerfile or features, has nothing to
+  store.
 - The stored image is never required. If it is missing, damaged, too large or slow to arrive, the
   devcontainer is built from scratch.
 - [Machines people added themselves](/docs/architecture/security/#machines-people-add-themselves) and
   Instant workspaces do not build repository devcontainers, so they do not use it.
-- Superadmins can change the size limit in [Admin → Settings](/docs/guides/admin-settings/). An operator
-  turns the whole feature off with `DEVCONTAINER_CACHE_ENABLED=false`.
+- Superadmins can turn this off (`devcontainerCache.enabled`) or change the size limit in
+  [Admin → Settings](/docs/guides/admin-settings/). It needs the installation's
+  [R2 access keys](/docs/reference/configuration/); without them, every devcontainer is built from
+  scratch.
 
 ## Using a Workspace Directly
 

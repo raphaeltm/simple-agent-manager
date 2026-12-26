@@ -62,6 +62,9 @@ const (
 	// without the cache. Override via DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT.
 	DefaultDevcontainerCacheDownloadTimeout = 3 * time.Minute
 
+	// DefaultDevcontainerCacheDir is where the devcontainer cache unpacks and writes archives.
+	DefaultDevcontainerCacheDir = "/var/lib/vm-agent/devcontainer-cache"
+
 	// DefaultDevcontainerCacheMinFreeBytes is the disk space the devcontainer cache leaves
 	// free. Override via DEVCONTAINER_CACHE_MIN_FREE_BYTES.
 	DefaultDevcontainerCacheMinFreeBytes = 2 << 30

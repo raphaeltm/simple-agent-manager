@@ -1,8 +1,8 @@
 // Package cache keeps a repository's built devcontainer image in object storage, so a
 // fresh node can build the same devcontainer from cached layers.
 //
-// The control plane hands out short-lived links to one object per project, repository,
-// devcontainer config and CPU type. The bytes go directly between this node and the store.
+// The control plane hands out short-lived links to one object per project, workspace owner,
+// repository, devcontainer config and CPU type. The bytes go directly between this node and the store.
 // Everything here is best effort: a caller that gets an error builds without the cache.
 //
 // A link is a credential. Nothing in this package logs one or puts one in an error.
@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,15 +38,20 @@ type Options struct {
 	ControlPlaneURL string
 	NodeID          string
 	// NodeToken returns the node's current callback token. The workspace's token must not be
-	// used: processes inside the devcontainer can read it, and could replace a shared image.
+	// used: processes inside the devcontainer can read it, and could replace the image later
+	// workspaces start from.
 	NodeToken func() string
-	// Dir holds unpacked and outgoing archives. The Store owns everything in it.
+	// Dir holds unpacked and outgoing archives. The Store owns everything in it. It is not the
+	// transferscratch area: that one reclaims files by age and byte budget, and an unpacked image
+	// must stay whole until its build ends.
 	Dir             string
 	DownloadTimeout time.Duration
 	UploadTimeout   time.Duration
 	// MinFreeBytes is left free on the disk after an archive is written.
 	MinFreeBytes int64
 	APITimeout   time.Duration
+	// ResponseHeaderTimeout is how long the object store may take to answer once a transfer is sent.
+	ResponseHeaderTimeout time.Duration
 }
 
 // Store restores and saves devcontainer images for one node.
@@ -100,8 +104,8 @@ func NewStore(opts Options) *Store {
 	return &Store{
 		opts:         opts,
 		api:          config.NewControlPlaneClient(opts.APITimeout),
-		download:     newTransferClient(opts.DownloadTimeout),
-		upload:       newTransferClient(opts.UploadTimeout),
+		download:     newTransferClient(opts.DownloadTimeout, opts.ResponseHeaderTimeout),
+		upload:       newTransferClient(opts.UploadTimeout, opts.ResponseHeaderTimeout),
 		saveSlot:     make(chan struct{}, 1),
 		known:        map[string]storedImage{},
 		notCacheable: map[string]bool{},
@@ -226,6 +230,7 @@ func (b *Build) Save(ctx context.Context, labelKey, labelValue string) error {
 		return nil
 	}
 	if s.isNotCacheable(image.id) {
+		slog.Info("Devcontainer image cannot be stored", "workspaceId", b.scope.WorkspaceID)
 		return nil
 	}
 	if err := s.requireFreeSpace(image.sizeBytes, 1); err != nil {
@@ -252,19 +257,21 @@ func (s *Store) saveImage(ctx context.Context, scope Scope, image localImage) er
 	}
 	defer file.Close()
 	// Read it the way a restore will, so an archive no node can use is never stored.
-	archive, err := inspectArchive(file)
+	info, err := file.Stat()
 	if err != nil {
-		s.markNotCacheable(image.id)
+		return fmt.Errorf("read cache archive size: %w", err)
+	}
+	archive, err := inspectArchive(file, info.Size())
+	if err != nil {
+		if errors.Is(err, errUnusableArchive) {
+			s.markNotCacheable(image.id)
+		}
 		return err
 	}
 	if !archive.hasInlineCache {
 		s.markNotCacheable(image.id)
 		slog.Info("Devcontainer image has no build cache to store", "workspaceId", scope.WorkspaceID)
 		return nil
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return fmt.Errorf("read cache archive size: %w", err)
 	}
 	exported := time.Now()
 
@@ -350,5 +357,3 @@ func removeTree(path string) {
 		slog.Warn("Failed to delete devcontainer cache files", "path", path, "error", err)
 	}
 }
-
-func architecture() string { return runtime.GOARCH }

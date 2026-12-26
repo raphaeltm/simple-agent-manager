@@ -559,8 +559,9 @@ longer sync with SAM's `main`
    Cloudflare and delete the secrets from the fork's GitHub Environment, including its copy of the
    passphrase. One exception: other Worker secrets are left as they are, so if the same token was
    also set as `CF_AIG_TOKEN`, replace that one first. SAM no longer uses
-   `DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN` or `DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID`; delete
-   those secrets if you set them.
+   `DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN` or `DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID`. If you
+   set them, delete those GitHub secrets and revoke the token in Cloudflare; each deploy removes the
+   Worker's copies.
    Keep your own copy of the passphrase somewhere safe; the service cannot show it back to you.
 
 The takeover deploys the installer's approved source over your deployment. It first checks that

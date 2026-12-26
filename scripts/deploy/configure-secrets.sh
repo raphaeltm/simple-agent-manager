@@ -273,14 +273,14 @@ else
   echo -e "${YELLOW}ℹ  Skipping GitLab OAuth secrets (GITLAB_HOST/CLIENT_ID/CLIENT_SECRET not set — configure GitLab via /setup)${NC}"
 fi
 
-# Configure R2 S3-compatible API credentials (optional — only needed for task attachment uploads)
+# Configure R2 S3-compatible API credentials (optional — needed for presigned links: attachments, snapshots, app images, devcontainer cache)
 R2_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:-}"
 R2_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:-}"
 if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
   set_worker_secret "R2_ACCESS_KEY_ID" "$R2_ACCESS_KEY_ID" "$ENVIRONMENT" "true" || FAILED=true
   set_worker_secret "R2_SECRET_ACCESS_KEY" "$R2_SECRET_ACCESS_KEY" "$ENVIRONMENT" "true" || FAILED=true
 else
-  echo -e "${YELLOW}ℹ  Skipping R2 S3 credentials (R2_ACCESS_KEY_ID/SECRET not set — task attachment uploads disabled)${NC}"
+  echo -e "${YELLOW}ℹ  Skipping R2 S3 credentials (R2_ACCESS_KEY_ID/SECRET not set — presigned uploads disabled)${NC}"
 fi
 
 # Configure analytics forwarding secrets (optional — only needed for external event forwarding)
@@ -343,6 +343,8 @@ STALE_SECRETS=(
   "AI_PROXY_ENABLED"         # Migrated to wrangler.toml [vars]
   "TRIAL_CLAIM_TOKEN_SECRET" # Retired anonymous-trial product (2026-11-08)
   "ANTHROPIC_API_KEY_TRIAL"  # Retired anonymous-trial product (2026-11-08)
+  "DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN"  # Retired registry cache (2026-12-26); images are kept in R2
+  "DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID" # Retired registry cache (2026-12-26)
 )
 
 echo ""

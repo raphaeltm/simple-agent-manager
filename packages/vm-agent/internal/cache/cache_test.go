@@ -39,6 +39,7 @@ type tarEntry struct {
 type testImage struct {
 	digest  string
 	diffIDs []string
+	files   []string
 	entries []tarEntry
 }
 
@@ -55,6 +56,7 @@ func newTestImage(inlineCache bool, layers ...string) testImage {
 	for _, layer := range layers {
 		digest := "sha256:" + blob([]byte(layer))
 		image.diffIDs = append(image.diffIDs, digest)
+		image.files = append(image.files, blobName(digest))
 		layerRefs = append(layerRefs, map[string]any{"digest": digest, "size": len(layer)})
 	}
 	imageConfig := map[string]any{"rootfs": map[string]any{"type": "layers", "diff_ids": image.diffIDs}}
@@ -68,7 +70,7 @@ func newTestImage(inlineCache bool, layers ...string) testImage {
 	image.digest = "sha256:" + manifest
 	image.entries = append(image.entries,
 		tarEntry{name: "index.json", data: mustJSON(map[string]any{"schemaVersion": 2, "manifests": []any{map[string]any{"digest": image.digest}}})},
-		tarEntry{name: "manifest.json", data: mustJSON([]any{map[string]any{"Config": "blobs/sha256/" + configDigest}})},
+		tarEntry{name: "manifest.json", data: mustJSON([]any{map[string]any{"Config": "blobs/sha256/" + configDigest, "Layers": image.files}})},
 		tarEntry{name: "oci-layout", data: []byte(`{"imageLayoutVersion":"1.0.0"}`)},
 	)
 	return image
@@ -99,6 +101,42 @@ func tarOf(entries []tarEntry) []byte {
 	}
 	_ = writer.Close()
 	return buffer.Bytes()
+}
+
+// sparseSize is far above any test archive, and small enough to be harmless if it is ever unpacked.
+const sparseSize = 64 << 20
+
+// sparseEntry is a tar entry of a few hundred bytes that unpacks to size bytes of zeros. The tar
+// writer cannot produce one, so the PAX records are written by hand.
+func sparseEntry(name string, size int64) []byte {
+	var records string
+	for _, record := range []string{
+		"GNU.sparse.major=0", "GNU.sparse.minor=1", "GNU.sparse.name=" + name,
+		fmt.Sprintf("GNU.sparse.size=%d", size), "GNU.sparse.numblocks=0", "GNU.sparse.map=",
+	} {
+		length := len(record) + 3 // the space, the newline and at least one digit
+		for len(fmt.Sprint(length))+len(record)+2 != length {
+			length++
+		}
+		records += fmt.Sprintf("%d %s\n", length, record)
+	}
+	block := func(name string, kind byte, body string) []byte {
+		header := make([]byte, 512, 1024)
+		copy(header, name)
+		copy(header[100:], "0000644\x000000000\x000000000\x00")
+		copy(header[124:], fmt.Sprintf("%011o\x00", len(body)))
+		copy(header[136:], "00000000000\x00        ")
+		header[156] = kind
+		copy(header[257:], "ustar\x0000")
+		sum := 0
+		for _, b := range header {
+			sum += int(b)
+		}
+		copy(header[148:], fmt.Sprintf("%06o\x00 ", sum))
+		out := append(header, body...)
+		return append(out, make([]byte, (512-len(body)%512)%512)...)
+	}
+	return append(block("PaxHeaders.0/x", tar.TypeXHeader, records), block("GNUSparseFile.0/x", tar.TypeReg, "")...)
 }
 
 func mustJSON(value any) []byte {
@@ -510,6 +548,15 @@ func TestRestoreWithoutACache(t *testing.T) {
 	}
 }
 
+// Go's tar reader must see the crafted entry as a huge ordinary file, or the case below is empty.
+func TestSparseEntryClaimsMoreThanItHolds(t *testing.T) {
+	entry := sparseEntry("repositories", sparseSize)
+	header, err := tar.NewReader(bytes.NewReader(entry)).Next()
+	if err != nil || header.Typeflag != tar.TypeReg || header.Name != "repositories" || header.Size != sparseSize {
+		t.Fatalf("header = %+v, %v", header, err)
+	}
+}
+
 // A damaged or hostile archive is refused before Docker sees it, and the next save replaces it.
 func TestRestoreRefusesAnUnusableArchive(t *testing.T) {
 	good := newTestImage(true, "layer")
@@ -533,6 +580,13 @@ func TestRestoreRefusesAnUnusableArchive(t *testing.T) {
 		}),
 		"file twice":     with(func(e []tarEntry) []tarEntry { return append(e, e[0]) }),
 		"too many files": tarOf(tooMany),
+		// The layer is gone, so BuildKit would keep asking for it.
+		"layer missing": with(func(e []tarEntry) []tarEntry { return e[1:] }),
+		"layer not listed": with(func(e []tarEntry) []tarEntry {
+			e[4].data = mustJSON([]any{map[string]any{"Config": e[1].name}})
+			return e
+		}),
+		"sparse file":    append(sparseEntry("repositories", sparseSize), good.archive()...),
 		"no index":       with(func(e []tarEntry) []tarEntry { return append(e[:3:3], e[4:]...) }),
 		"no build cache": newTestImage(false, "layer").archive(),
 		"no layers":      newTestImage(true).archive(),
