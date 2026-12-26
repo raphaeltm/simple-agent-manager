@@ -1,12 +1,11 @@
 /**
  * Which image digests this installation's own deploys pushed, and for which inputs.
  *
- * A registry tag is not proof of that: credentials for the account registry can push to any
- * repository in it, and workspaces receive some for their build cache. So `container-image-reuse.ts`
- * deploys, or appends to, only a digest that a deploy computed itself and recorded here. A record is
- * an object in the installation's Pulumi state bucket, which only deploys can write, carrying an
- * HMAC made from the private Pulumi passphrase (the scheme of installer-build-cache.mjs). Without
- * a valid record the image is built.
+ * A registry tag is not proof of that: it names whatever was pushed last. So
+ * `container-image-reuse.ts` deploys, or appends to, only a digest that a deploy computed itself and
+ * recorded here. A record is an object in the installation's Pulumi state bucket, which only deploys
+ * can write, carrying an HMAC made from the private Pulumi passphrase (the scheme of
+ * installer-build-cache.mjs). Without a valid record the image is built.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
