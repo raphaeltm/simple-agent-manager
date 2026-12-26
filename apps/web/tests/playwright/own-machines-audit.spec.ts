@@ -296,9 +296,20 @@ for (const viewport of [
     });
 
     test('its page: rename or move, then remove', async ({ page }) => {
-      const server = await setup(page, { nodes: [ownNode()], machines: [machine()] });
+      const lastMetrics = {
+        cpuLoadAvg1: 2.1,
+        memoryPercent: 34,
+        diskPercent: 61,
+        keptChats: 12,
+        keptBytes: 48 * 1024 ** 3,
+      };
+      const server = await setup(page, {
+        nodes: [ownNode({ lastMetrics })],
+        machines: [machine()],
+      });
       await page.goto('/nodes/node-own');
       await expect(page.getByText('All your chats')).toBeVisible();
+      await expect(page.getByText(/^12 \(48(\.0)? GB on its disk\)$/)).toBeVisible();
       await check(page, 'page');
 
       await page.getByRole('button', { name: 'Rename or move' }).click();
