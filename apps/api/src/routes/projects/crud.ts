@@ -253,6 +253,14 @@ crudRoutes.delete('/:id', async (c) => {
       .where(eq(schema.workspaces.projectId, projectId))
   );
 
+  // Saves kept after a failed restore lose their project, so the snapshot purge deletes them.
+  statements.push(
+    db
+      .update(schema.sessionSnapshotKeptSaves)
+      .set({ projectId: null })
+      .where(eq(schema.sessionSnapshotKeptSaves.projectId, projectId))
+  );
+
   // Delete the project itself
   statements.push(
     db

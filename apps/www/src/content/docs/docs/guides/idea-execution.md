@@ -120,8 +120,8 @@ way.
 
 Unpushed work normally survives a sleep. The sleep snapshot keeps the repository's changed files,
 staged changes, and local commits for seven days, and waking the chat brings them back. Taking the
-snapshot doesn't push anything or switch branches. Files outside the repository's working tree,
-such as a second worktree next to it, aren't covered. **Archive** deletes the saved workspace, so ask
+snapshot doesn't push anything or switch branches. A second worktree next to the
+repository isn't covered. **Archive** deletes the saved workspace, so ask
 the agent to push anything you want to keep first.
 
 The exception is a snapshot that keeps failing. After three failed attempts or 15 minutes, SAM shuts

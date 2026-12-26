@@ -9,7 +9,6 @@ import {
   analyzeDockerfile,
   aptSourceId,
   composeImageKey,
-  composeOwnInputsKey,
   type ImageInputs,
   type InputFingerprints,
   pypiToolId,
@@ -221,11 +220,11 @@ describe('composeImageKey', () => {
   });
   const key = (
     patch: (f: InputFingerprints) => void = () => {},
-    extra: { text?: string; flags?: string[]; own?: boolean } = {}
+    extra: { text?: string; flags?: string[] } = {}
   ) => {
     const f = fingerprints();
     patch(f);
-    return (extra.own ? composeOwnInputsKey : composeImageKey)({
+    return composeImageKey({
       dockerfilePath: 'Dockerfile.vm-agent-container',
       dockerfile: extra.text ?? dockerfile,
       inputs,
@@ -233,26 +232,6 @@ describe('composeImageKey', () => {
       buildFlags: extra.flags ?? ['--platform', 'linux/amd64'],
     });
   };
-
-  it('keeps outside versions out of the own-inputs key, and everything else in it', () => {
-    const own = (patch?: (f: InputFingerprints) => void, extra = {}) =>
-      key(patch, { ...extra, own: true });
-    for (const table of ['apt', 'urls', 'npm', 'pypi'] as const) {
-      const moved = (f: InputFingerprints) => {
-        expect(Object.keys(f[table]).length).toBeGreaterThan(0);
-        for (const id of Object.keys(f[table])) f[table][id] = 'moved';
-      };
-      expect(own(moved)).toBe(own());
-      expect(key(moved)).not.toBe(key());
-    }
-    for (const path of inputs.copies.filter((copy) => !REVIEWED_BUILD_SCRIPTS[copy])) {
-      expect(own((f) => (f.files[path] = `755:${'a'.repeat(64)}`))).not.toBe(own());
-      expect(own((f) => (f.files[path] = `644:${'b'.repeat(64)}`))).not.toBe(own());
-    }
-    expect(own(undefined, { text: `${dockerfile}\n# edited` })).not.toBe(own());
-    expect(own(undefined, { flags: ['--platform', 'linux/arm64'] })).not.toBe(own());
-    expect(own()).not.toBe(key());
-  });
 
   it('is stable for identical inputs', () => {
     expect(key()).toMatch(/^[a-f0-9]{64}$/);

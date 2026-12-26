@@ -1,13 +1,12 @@
 /**
- * Process and network boundary of image reuse (`container-image-reuse.ts` and
- * the installer engine's `installer-engine-images.ts`): Docker and
+ * Process and network boundary of `container-image-reuse.ts`: Docker and
  * Wrangler commands, registry credentials, and fingerprint I/O. Decision logic
  * lives in `container-image-reuse.ts` and is tested without these.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { type FingerprintIo, jsonObject } from './container-image-fingerprints';
 
@@ -24,18 +23,54 @@ export interface ContainerTarget {
   repository: string;
 }
 
+/** A file compiled from this repository that a Dockerfile only copies into the image. */
+export interface CompiledFile {
+  /** Path relative to the build context. */
+  source: string;
+  /** Absolute path in the image. */
+  destination: string;
+  mode: number;
+}
+
 /** A failed `docker build`. Wrangler's build of the same Dockerfile would fail too. */
 export class ImageBuildError extends Error {}
 
 export interface RegistryIo {
-  /** Digest of `<repository>:<tag>`, null when the tag does not exist. Throws on doubt. */
-  lookup(repository: string, tag: string): Promise<string | null>;
-  /** Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest. */
-  buildAndPush(target: ContainerTarget, repository: string, tag: string): Promise<string>;
+  /** Whether `<repository>@<digest>` exists. Throws on doubt. */
+  has(repository: string, digest: string): Promise<boolean>;
+  /**
+   * Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest. `fresh`
+   * ignores Docker's layer cache, which on a retry would give the digest of the last attempt.
+   */
+  buildAndPush(
+    target: ContainerTarget,
+    repository: string,
+    tag: string,
+    fresh?: boolean
+  ): Promise<string>;
+  /**
+   * Put `files` in one new layer on `<repository>@<base>`, push it as `<repository>:<tag>`,
+   * return the pushed digest. Runs no Dockerfile and downloads no base layer.
+   */
+  appendFiles(
+    repository: string,
+    base: string,
+    tag: string,
+    files: readonly CompiledFile[]
+  ): Promise<string>;
 }
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+const SECRET_NAME = /TOKEN|SECRET|KEY|PASSPHRASE|PASSWORD|NONCE|CREDENTIAL/i;
+
+/** The deploy's environment without its credentials, except the ones `keep` names. */
+function withoutSecrets(keep: string[] = []): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => keep.includes(name) || !SECRET_NAME.test(name))
+  );
 }
 
 interface RunResult {
@@ -44,35 +79,27 @@ interface RunResult {
   stderr: string;
 }
 
-interface RunOptions {
-  cwd?: string;
-  input?: string;
-  env?: NodeJS.ProcessEnv;
-  echo?: boolean;
-  /** Run without the deploy's secrets (registry resolvers can execute upstream code). */
-  isolated?: boolean;
-  /** The output holds a credential, so a failure must not report any of it. */
-  privateOutput?: boolean;
-}
-
-/** Runs a command to its end. Rejects only when the command cannot start. */
-export type ProcessRun = (
+export function runProcess(
   command: string,
   args: string[],
-  options?: RunOptions
-) => Promise<RunResult>;
-
-/** The part of a deploy's environment an isolated command may see: no secrets. */
-export function isolatedEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    ['PATH', 'HOME', 'TMPDIR', 'LANG']
-      .filter((name) => env[name] !== undefined)
-      .map((name) => [name, env[name]])
-  );
-}
-
-export const runProcess: ProcessRun = (command, args, options = {}) => {
-  const base = options.isolated ? isolatedEnvironment(process.env) : process.env;
+  options: {
+    cwd?: string;
+    input?: string;
+    env?: NodeJS.ProcessEnv;
+    echo?: boolean;
+    /** Run with a minimal environment (registry resolvers can execute upstream code). */
+    isolated?: boolean;
+    /** Deploy credentials the command needs; it sees no others. */
+    secrets?: string[];
+  } = {}
+): Promise<RunResult> {
+  const base = options.isolated
+    ? Object.fromEntries(
+        ['PATH', 'HOME', 'TMPDIR', 'LANG']
+          .filter((name) => process.env[name] !== undefined)
+          .map((name) => [name, process.env[name]])
+      )
+    : withoutSecrets(options.secrets);
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
@@ -91,17 +118,18 @@ export const runProcess: ProcessRun = (command, args, options = {}) => {
     });
     child.on('error', reject);
     child.on('close', (code) => resolvePromise({ code: code ?? 1, stdout, stderr }));
+    // A command may exit without reading its input (EPIPE); its exit code decides, not the write.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(options.input ?? '');
   });
-};
+}
 
 export async function runChecked(
   command: string,
   args: string[],
-  options: RunOptions = {},
-  run: ProcessRun = runProcess
+  options: Parameters<typeof runProcess>[2] = {}
 ): Promise<string> {
-  const result = await run(command, args, options);
+  const result = await runProcess(command, args, options);
   if (result.code !== 0)
     throw new Error(
       `${command} ${args[0] ?? ''} exited ${result.code}: ${result.stderr.trim().slice(-400)}`
@@ -123,21 +151,17 @@ export function positiveInteger(
   return value;
 }
 
-export function fetchIo(
-  timeoutMs: number,
-  fetcher: (url: string, init?: RequestInit) => Promise<Response> = fetch,
-  run: ProcessRun = runProcess
-): FingerprintIo {
+export function fetchIo(timeoutMs: number): FingerprintIo {
   return {
     async fetchBytes(url) {
-      const response = await fetcher(url, {
+      const response = await fetch(url, {
         signal: AbortSignal.timeout(timeoutMs),
         redirect: 'follow',
       });
       if (!response.ok) throw new Error(`GET ${url} returned ${response.status}`);
       return Buffer.from(await response.arrayBuffer());
     },
-    run: (command, args, options) => runChecked(command, args, { ...options, isolated: true }, run),
+    run: (command, args, options) => runChecked(command, args, { ...options, isolated: true }),
   };
 }
 
@@ -145,15 +169,7 @@ export function dockerRegistry(input: {
   root: string;
   contextDir: string;
   credentialMinutes: number;
-  /**
-   * Build with `--network host`, as Wrangler does under WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST:
-   * the installer's builder runs dockerd without a NAT bridge. It decides how a `RUN` reaches
-   * the network, not what the image contains, so it is not part of the key.
-   */
-  hostNetwork?: boolean;
-  run?: ProcessRun;
 }): RegistryIo & { dispose(): void } {
-  const run = input.run ?? runProcess;
   const configDir = mkdtempSync(join(tmpdir(), 'sam-registry-'));
   // A fresh short-lived credential per use: a build can outlast one. Lookups get
   // pull-only credentials; only the push after a build may write.
@@ -174,8 +190,7 @@ export function dockerRegistry(input: {
         '--expiration-minutes',
         String(input.credentialMinutes),
       ],
-      { cwd: input.root, privateOutput: true },
-      run
+      { cwd: input.root, secrets: ['CLOUDFLARE_API_TOKEN'] }
     ).catch(() => {
       // The output may contain the password; never echo it.
       throw new Error('Could not obtain registry credentials');
@@ -196,28 +211,30 @@ export function dockerRegistry(input: {
     return { DOCKER_CONFIG: configDir };
   };
   return {
-    async lookup(repository, tag) {
+    async has(repository, digest) {
       const env = await login(['--pull']);
-      const result = await run('docker', ['manifest', 'inspect', '-v', `${repository}:${tag}`], {
-        env,
-      });
+      const result = await runProcess(
+        'docker',
+        ['manifest', 'inspect', '-v', `${repository}@${digest}`],
+        { env }
+      );
       if (result.code !== 0) {
         if (/no such manifest|manifest unknown|name unknown|not found/i.test(result.stderr))
-          return null;
+          return false;
         throw new Error(
           `docker manifest inspect exited ${result.code}: ${result.stderr.trim().slice(-300)}`
         );
       }
       const descriptor = jsonObject(result.stdout, 'registry manifest').Descriptor;
-      const digest =
-        descriptor && typeof descriptor === 'object'
-          ? (descriptor as Record<string, unknown>).digest
-          : undefined;
-      if (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest))
-        throw new Error('Registry returned no single-image digest');
-      return digest;
+      if (
+        !descriptor ||
+        typeof descriptor !== 'object' ||
+        (descriptor as Record<string, unknown>).digest !== digest
+      )
+        throw new Error('Registry returned another image');
+      return true;
     },
-    async buildAndPush(target, repository, tag) {
+    async buildAndPush(target, repository, tag, fresh) {
       const image = `${repository}:${tag}`;
       try {
         await runChecked(
@@ -228,26 +245,23 @@ export function dockerRegistry(input: {
             '-t',
             image,
             ...BUILD_FLAGS,
-            ...(input.hostNetwork ? ['--network', 'host'] : []),
+            ...(fresh ? ['--no-cache'] : []),
+            // The installation builder's Docker has no bridge network. Wrangler reads the same
+            // variable for its own builds (installer-builder-bootstrap.sh).
+            ...(process.env.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST ? ['--network', 'host'] : []),
             '-f',
             join(input.contextDir, target.dockerfile),
             input.contextDir,
           ],
-          { echo: true },
-          run
+          { echo: true }
         );
       } catch (error) {
         throw new ImageBuildError(message(error));
       }
       const env = await login(['--push', '--pull']);
-      await runChecked('docker', ['push', image], { env, echo: true }, run);
+      await runChecked('docker', ['push', image], { env, echo: true });
       const digests = JSON.parse(
-        await runChecked(
-          'docker',
-          ['image', 'inspect', '--format', '{{json .RepoDigests}}', image],
-          {},
-          run
-        )
+        await runChecked('docker', ['image', 'inspect', '--format', '{{json .RepoDigests}}', image])
       ) as unknown;
       const digest = Array.isArray(digests)
         ? digests
@@ -257,6 +271,45 @@ export function dockerRegistry(input: {
         : undefined;
       if (!digest) throw new Error(`No pushed digest for ${image}`);
       return digest;
+    },
+    async appendFiles(repository, base, tag, files) {
+      const stage = mkdtempSync(join(tmpdir(), 'sam-layer-'));
+      try {
+        for (const file of files) {
+          const staged = join(stage, 'root', file.destination);
+          mkdirSync(dirname(staged), { recursive: true });
+          copyFileSync(join(input.contextDir, file.source), staged);
+          chmodSync(staged, file.mode);
+        }
+        const layer = join(stage, 'layer.tar.gz');
+        // Files only, no directory entries: the image's directories keep their owner and mode.
+        await runChecked('tar', [
+          '--owner=0',
+          '--group=0',
+          '--numeric-owner',
+          '--mtime=@0',
+          '-C',
+          join(stage, 'root'),
+          '-czf',
+          layer,
+          ...files.map((file) => file.destination.replace(/^\//, '')),
+        ]);
+        const env = await login(['--push', '--pull']);
+        const image = `${repository}:${tag}`;
+        const pushed = await runChecked(
+          'crane',
+          ['append', '--base', `${repository}@${base}`, '--new_layer', layer, '--new_tag', image],
+          { env }
+        );
+        // crane prints the digest of the image it assembled. Reading the tag back instead would
+        // trust whoever wrote that tag last.
+        const digest = pushed.trim().split('\n').at(-1)?.split(`${repository}@`)[1];
+        if (!digest || !/^sha256:[a-f0-9]{64}$/.test(digest))
+          throw new Error(`No pushed digest for ${image}`);
+        return digest;
+      } finally {
+        rmSync(stage, { recursive: true, force: true });
+      }
     },
     dispose: () => rmSync(configDir, { recursive: true, force: true }),
   };

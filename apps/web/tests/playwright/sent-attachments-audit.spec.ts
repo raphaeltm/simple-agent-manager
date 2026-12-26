@@ -327,7 +327,8 @@ for (const viewport of [
       const viewer = page.getByTestId('sent-attachment-viewer');
       await expect(viewer.getByRole('heading', { name: PICTURE.filename })).toBeVisible();
       await expect(viewer.getByAltText(PICTURE.filename)).toBeVisible();
-      await expect(viewer.getByText(`1 of ${MIXED.length}`)).toBeVisible();
+      // The whole conversation is one gallery: this reply's files, then the two later replies'.
+      await expect(viewer.getByText(`1 of ${MIXED.length + MANY.length + 1}`)).toBeVisible();
       await check(page, `sent-viewer-picture-${viewport.label}`);
 
       // Pictures come first, then the other files, and the viewer pages in that order.

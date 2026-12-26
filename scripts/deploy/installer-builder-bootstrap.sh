@@ -61,15 +61,6 @@ fetch_pinned /sam/crane.tar.gz c14340087103ba9dadf61d45acd20675490fd0ccbd56ac790
   https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_x86_64.tar.gz
 tar -xzf /sam/crane.tar.gz -C /usr/local/bin crane
 rm /sam/crane.tar.gz
-# uv resolves the PyPI inputs of the VM-agent image's reuse key (container-image-fingerprints.ts),
-# without credentials in its environment. Same release as apps/api/Dockerfile.vm-agent-container.
-# Optional: without it that image is built, not reused, so it gets two attempts, not six.
-if SAM_FETCH_ATTEMPTS=2 fetch_pinned /sam/uv.tar.gz 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 \
-  https://github.com/astral-sh/uv/releases/download/0.13.8/uv-x86_64-unknown-linux-gnu.tar.gz \
-  https://releases.astral.sh/github/uv/releases/download/0.13.8/uv-x86_64-unknown-linux-gnu.tar.gz; then
-  tar -xzf /sam/uv.tar.gz --strip-components=1 -C /usr/local/bin uv-x86_64-unknown-linux-gnu/uv
-  rm /sam/uv.tar.gz
-fi
 dockerd --iptables=false --ip6tables=false --ip-forward=false >/dev/null 2>&1 &
 for attempt in $(seq 1 120); do docker info >/dev/null 2>&1 && break; sleep 1; done
 docker info >/dev/null 2>&1

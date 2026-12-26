@@ -13,6 +13,7 @@ import {
   refuseUnopenableState,
 } from './installer-engine-adoption.js';
 import { CLI_OUTPUTS, openEngineBuildCache, VM_AGENT_OUTPUTS } from './installer-engine-cache.js';
+import { resolveContainerImages } from './installer-engine-container-images.js';
 import {
   commandLabel,
   DEFAULT_CLOUDFLARE_API_URL,
@@ -24,6 +25,7 @@ import {
   engineFingerprint,
   type EngineOptions,
   type EngineRunner,
+  type EngineTimings,
   MAX_TIMED_COMMANDS,
   processRunner,
   stackNameForEnvironment,
@@ -31,7 +33,6 @@ import {
 } from './installer-engine-contract.js';
 import { deployEngineApi } from './installer-engine-deploy.js';
 import { fakeAiUpstreamStep } from './installer-engine-fake-ai.js';
-import { reuseContainerImages } from './installer-engine-images.js';
 import { applyInfrastructure, ensureInstallationKeys } from './installer-engine-keys.js';
 import { vmAgentPrebuiltKey } from './installer-engine-prebuilt.js';
 import { prebuiltSteps } from './installer-engine-prebuilt-steps.js';
@@ -68,6 +69,11 @@ export async function runInstallerEngine(
   const state = startingCheckpoint(options.checkpoint, engineFingerprint(c));
   const baseRunner = options.runner ?? processRunner;
   const timings = (state.timings ??= { phases: {}, commands: [] });
+  const recordCommand = (command: EngineTimings['commands'][number]) => {
+    timings.commands.push(command);
+    if (timings.commands.length > MAX_TIMED_COMMANDS)
+      timings.commands.splice(0, timings.commands.length - MAX_TIMED_COMMANDS);
+  };
   const runner: EngineRunner = {
     ...baseRunner,
     async run(command, runOptions) {
@@ -75,13 +81,11 @@ export async function runInstallerEngine(
       try {
         return await baseRunner.run(command, runOptions);
       } finally {
-        timings.commands.push({
+        recordCommand({
           phase: state.activePhase ?? '',
           label: commandLabel(command),
           ms: Date.now() - started,
         });
-        if (timings.commands.length > MAX_TIMED_COMMANDS)
-          timings.commands.splice(0, timings.commands.length - MAX_TIMED_COMMANDS);
       }
     },
   };
@@ -366,7 +370,7 @@ export async function runInstallerEngine(
   // from here on and persists across installations of this account and domain.
   // Not on a takeover: the cache lives in the state bucket, and a takeover that is refused must
   // leave that bucket exactly as it found it. The first update after it fills the cache.
-  const { cached, receipts } = await openEngineBuildCache({
+  const cached = await openEngineBuildCache({
     options,
     enabled: c.profile !== 'legacy-ci' && !c.adoption?.takeover,
     accountId: c.accountId,
@@ -410,10 +414,16 @@ export async function runInstallerEngine(
           `VERSION=${env.VM_AGENT_RELEASE}`,
           `BUILD_DATE=${env.VM_AGENT_BUILD_DATE}`,
         ];
-        // build-all already produces linux/amd64, so prepare-container reuses it
-        // instead of compiling it a second time.
+        // The two architectures publish-vm-agent-artifacts.sh uploads. prepare-container
+        // reuses the linux/amd64 one instead of compiling it a second time.
         if (!c.skipAgent)
-          await execute('make', ['-C', 'packages/vm-agent', 'build-all', ...version]);
+          await execute('make', [
+            '-C',
+            'packages/vm-agent',
+            'build-linux-amd64',
+            'build-linux-arm64',
+            ...version,
+          ]);
         await execute('make', [
           '-C',
           'packages/vm-agent',
@@ -427,13 +437,17 @@ export async function runInstallerEngine(
     )
   );
   // Container images are keyed by their build inputs, which include the VM-agent
-  // outputs, so the import waits for them. Any failure leaves Wrangler building.
+  // outputs, so the import waits for them. It returns only the images that match.
   const imageImport = prebuilt.images(vmAgentBuild);
-  const cliBuild = background(() =>
-    cached('cli', { commit: c.sourceCommit, go: goVersion }, CLI_OUTPUTS, 'packages/cli', () =>
-      execute('make', ['-C', 'packages/cli', 'build-all', 'version'])
-    )
-  );
+  const cliBuild = background(async () => {
+    // The CLI imports nothing outside packages/cli, and its build embeds no commit
+    // (packages/cli/Makefile), so the directory's tree and the toolchain decide its bytes.
+    const tree = (await execute('git', ['rev-parse', 'HEAD:packages/cli'])).trim();
+    await cached('cli', { tree, go: goVersion }, CLI_OUTPUTS, 'packages/cli', () =>
+      execute('make', ['-C', 'packages/cli', 'build-all'])
+    );
+    await execute('make', ['-C', 'packages/cli', 'version']);
+  });
   const apiWorker = `${prefix}-api-${stack}`;
   await phase('infrastructure', () =>
     applyInfrastructure({
@@ -492,7 +506,18 @@ export async function runInstallerEngine(
     await script('verify-pages-domain.sh');
   });
   await phase('build', async () => {
-    await pnpm('build');
+    // Only what this deploy publishes: the web app, and the packages the API and Tail Workers
+    // import. Wrangler bundles the Workers from source, and service-artifact.mjs bundles the
+    // installation service from source, so neither needs its own build here.
+    await pnpm(
+      'exec',
+      'turbo',
+      'run',
+      'build',
+      '--filter=@simple-agent-manager/web...',
+      '--filter=@simple-agent-manager/api^...',
+      '--filter=@simple-agent-manager/tail-worker^...'
+    );
     await vmAgentBuild;
     if (options.reportArtifact)
       await options.reportArtifact(
@@ -542,24 +567,21 @@ export async function runInstallerEngine(
       databaseId: output('d1DatabaseId'),
     });
   await phase('bootstrap-api-tail', async () => {
-    const images = { ...(await imageImport) };
-    // Without this installation's receipts (legacy CI, a takeover) Wrangler builds every image.
-    if (receipts) {
-      operation = 'container.images';
-      Object.assign(
-        images,
-        await reuseContainerImages({
-          config: c,
-          runner,
-          root,
-          env,
-          worker: apiWorker,
-          receipts,
-          imported: Object.keys(images),
-          report: (tail) => options.emit({ phase: 'container-images', status: 'completed', tail }),
-        })
-      );
-    }
+    // Published images where they match, this account's own for the rest. CI runs container-image-reuse.ts as its own step.
+    const imported = await imageImport;
+    const images =
+      c.profile === 'legacy-ci'
+        ? imported
+        : await resolveContainerImages({
+            config: c,
+            runner,
+            root,
+            env,
+            worker: apiWorker,
+            imported,
+            record: recordCommand,
+            emit: options.emit,
+          });
     if (Object.keys(images).length) {
       env.SAM_CONTAINER_IMAGE_OVERRIDES = JSON.stringify(images);
       await sync();

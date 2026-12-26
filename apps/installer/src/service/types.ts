@@ -134,7 +134,7 @@ export interface BuilderJobConfig extends Omit<InstallationConfig, 'adoption'> {
   /**
    * Present (always true) on a job requested while staging mode was on (staging-mode.ts): the
    * builder verifies the source without order, and the engine accepts a database ahead of the
-   * code on a takeover. Absent means production behaviour.
+   * code on a takeover and rolls new container images out in one step. Absent means production behaviour.
    */
   stagingMode?: true;
   /**

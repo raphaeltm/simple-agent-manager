@@ -8,8 +8,8 @@
 // installation's state credential could still write to it:
 // - Build outputs (binaries) are reused only when their manifest carries an HMAC made
 //   with a key derived from THIS installation's private Pulumi passphrase. Entries from
-//   any other writer are a miss, so binaries are shared across retries and resumes of
-//   one installation, never between installations.
+//   any other writer are a miss, so binaries are shared across retries, resumes and
+//   updates of one installation, never between installations.
 // - The source bundle may be shared across installations because the restore never
 //   trusts its manifest: it accepts only a repository whose approved commit hash, and
 //   so its tree, it verifies itself (installer-source-cache.mjs).
@@ -38,35 +38,34 @@ const MAX_MANIFEST_BYTES = 65536;
 const KEY = /^[a-z0-9][a-z0-9./-]{0,255}$/;
 const HEX64 = /^[a-f0-9]{64}$/;
 
-/** Outputs of the engine's `build` phase VM-agent steps (`make prepare-container`
- * and `make build-all`). Order is part of the manifest contract. */
+/** Outputs of the engine's `build` phase VM-agent steps (`make build-linux-amd64
+ * build-linux-arm64` and `make prepare-container`). Order is part of the manifest contract. */
 export const VM_AGENT_OUTPUTS = [
   'packages/vm-agent/bin/vm-agent-linux-amd64',
   'packages/vm-agent/bin/vm-agent-linux-arm64',
-  'packages/vm-agent/bin/vm-agent-darwin-amd64',
-  'packages/vm-agent/bin/vm-agent-darwin-arm64',
   'apps/api/container-artifacts/vm-agent-linux-amd64',
   'apps/api/container-artifacts/sam-builder-linux-amd64',
   'apps/api/container-artifacts/install-opencode.sh',
   'apps/api/container-artifacts/vm-agent-version.json',
 ];
-/** Outputs of the `publish-cli` phase (`make -C packages/cli build-all version`). */
+/** Outputs of `make -C packages/cli build-all`. `version.json` names the deployed commit, so it is
+ * written on every deploy and never cached. */
 export const CLI_OUTPUTS = [
   'packages/cli/bin/sam-linux-amd64',
   'packages/cli/bin/sam-linux-arm64',
   'packages/cli/bin/sam-darwin-amd64',
   'packages/cli/bin/sam-darwin-arm64',
-  'packages/cli/bin/version.json',
 ];
 
+const restoredMode = (file) => (statSync(file).mode & 0o111 ? 0o755 : 0o644);
 const sha256File = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const MAC_CONTEXT = 'sam-installer-build-cache-v1';
 
 /** Per-installation manifest key. Derived in memory only; never written or logged. */
-export function cacheAuthKey(passphrase) {
+export function cacheAuthKey(passphrase, context = MAC_CONTEXT) {
   if (typeof passphrase !== 'string' || passphrase.length < 16)
     throw new Error('Build cache authentication unavailable');
-  return createHmac('sha256', passphrase).update(MAC_CONTEXT).digest();
+  return createHmac('sha256', passphrase).update(context).digest();
 }
 // Manifest location is installation-scoped too: another installation's entry for the
 // same inputs is never found, and neither installation overwrites the other's.
@@ -163,7 +162,7 @@ export function r2CacheStore({
   };
 }
 
-export async function restore(store, authKey, key, root, files, work) {
+async function restore(store, authKey, key, root, files, work) {
   const dir = mkdtempSync(join(work, 'restore-'));
   try {
     const manifestFile = join(dir, 'manifest.json');
@@ -225,7 +224,7 @@ export async function restore(store, authKey, key, root, files, work) {
   }
 }
 
-export async function save(store, authKey, key, root, files, work) {
+async function save(store, authKey, key, root, files, work) {
   const entries = [];
   for (const path of files) {
     const file = join(root, path);
@@ -234,12 +233,9 @@ export async function save(store, authKey, key, root, files, work) {
       path,
       sha256: sha256File(file),
       bytes: statSync(file).size,
-      mode: statSync(file).mode & 0o111 ? 0o755 : 0o644,
+      mode: restoredMode(file),
     });
   }
-  // Leave the files as a later restore will, modes included: a container image copies some of
-  // them, and its key covers their mode (the builder's umask 077 compiles 0700 binaries).
-  for (const [index, entry] of entries.entries()) chmodSync(join(root, files[index]), entry.mode);
   for (const [index, entry] of entries.entries())
     await store.put(`objects/${entry.sha256}`, join(root, files[index]));
   // Manifest last: a partially written entry is a miss, never a hit.
@@ -271,6 +267,13 @@ export async function cachedOutputs({ store: candidate, authKey, key, root, file
     }
   }
   await build();
+  // Give a compiled file the mode a restored one gets. The container image key includes file
+  // modes (container-image-fingerprints.ts), and the builder's umask of 077 would otherwise
+  // make the same bytes look like a new image.
+  for (const path of files) {
+    const file = join(root, path);
+    if (existsSync(file) && lstatSync(file).isFile()) chmodSync(file, restoredMode(file));
+  }
   if (!store) return 'built';
   try {
     return (await save(store, authKey, key, root, files, work)) ? 'stored' : 'built';

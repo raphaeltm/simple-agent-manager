@@ -95,6 +95,37 @@ describe('useAgentChat', () => {
       expect(result.current.messages[1].content).toBe('Hi there!');
     });
 
+    it('pairs results in order within the last parsed call list, local to each history', async () => {
+      const row = (id: string, role: string, content: string, calls: string | null = null) => ({
+        id, role, content, sequence: Number(id), created_at: '2026-04-28T10:00:00Z',
+        tool_calls_json: calls, tool_call_id: role === 'tool_result' ? id : null,
+      });
+      mockExistingConversation('first', [
+        row('1', 'assistant', '', '[{"name":"a"},{"name":"b"},{"name":"c"}]'),
+        row('2', 'tool_result', 'false'),
+        row('3', 'assistant', '', '{broken'),
+        row('4', 'user', 'hi'),
+        row('5', 'tool_result', 'raw'),
+        row('6', 'tool_result', '42'),
+        row('7', 'assistant', '', '[]'),
+        row('8', 'tool_result', 'ignored'),
+        row('9', 'assistant', '', '[{"name":"open"}]'),
+      ]);
+      const { result, rerender } = renderHook((apiBase) => useAgentChat({ apiBase }), {
+        initialProps: '/api/first',
+      });
+      await vi.waitFor(() => expect(result.current.messages).toHaveLength(5));
+      const first = result.current.messages;
+      expect(first[0].toolCalls).toEqual([
+        { name: 'a', result: 'raw' }, { name: 'b', result: 42 }, { name: 'c' },
+      ]);
+      expect(first[3].toolCalls).toEqual([]);
+      mockExistingConversation('second', [row('1', 'tool_result', 'orphan'), row('2', 'user', 'new')]);
+      rerender('/api/second');
+      await vi.waitFor(() => expect(result.current.messages[0]?.content).toBe('new'));
+      expect(first[4].toolCalls).toEqual([{ name: 'open' }]);
+    });
+
     it('handles failed conversation fetch gracefully', async () => {
       fetchMock.mockResolvedValueOnce({ ok: false, status: 500 });
 

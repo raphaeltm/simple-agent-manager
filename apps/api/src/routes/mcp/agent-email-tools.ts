@@ -7,8 +7,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 
 export async function handleReplyToEmail(
@@ -29,9 +29,7 @@ export async function handleReplyToEmail(
       { projectId: tokenData.projectId, taskId: tokenData.taskId, body: params.body },
       await activeAgentEmailSender(env)
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({ sent: true, ...result }, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, { sent: true, ...result });
   } catch (error) {
     if (error instanceof AgentEmailReplyError) {
       const code = error.code === 'send_failed' ? INTERNAL_ERROR : INVALID_PARAMS;

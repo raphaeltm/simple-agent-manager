@@ -35,7 +35,7 @@ interface EngineConfigBase {
   /**
    * Set (always true) by an installation service in staging mode (apps/installer/src/service/
    * staging-mode.ts). A takeover then accepts a database ahead of the source (refuseRollback), and
-   * a recent container image survives new outside package versions (installer-engine-images.ts).
+   * new container images roll out in one step (installer-engine-deploy.ts).
    * Migration safety gates for destructive SQL run either way. Absent means production.
    */
   stagingMode?: true;
@@ -138,8 +138,6 @@ export interface EngineRunOptions {
    * reports no output tail (failureTail() can only scrub environment values).
    */
   privateOutput?: boolean;
-  /** Written to the command's stdin. */
-  input?: string;
 }
 export interface EngineRunner {
   run(command: EngineCommand, options: EngineRunOptions): Promise<string>;
@@ -388,11 +386,8 @@ export const processRunner: EngineRunner = {
         env: options.env,
         shell: false,
         detached: true,
-        stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'pipe'],
       });
-      // A command that exits without reading its input is judged by its exit code.
-      child.stdin?.on('error', () => undefined);
-      child.stdin?.end(options.input);
       const stop = (reason: string) => {
         if (stopped) return;
         stopped = reason;
@@ -409,13 +404,13 @@ export const processRunner: EngineRunner = {
         if (size > maxCaptureBytes) stop('Stopped: command output exceeded the capture limit.');
         else if (!stopped) output += chunk.toString();
       };
-      child.stdout?.on('data', (chunk: Buffer) => {
+      child.stdout.on('data', (chunk: Buffer) => {
         remember(chunk);
         collect(chunk);
       });
       // Never return stderr; tools may print credentials. Its scrubbed tail only
       // describes a failure.
-      child.stderr?.on('data', (chunk: Buffer) => {
+      child.stderr.on('data', (chunk: Buffer) => {
         remember(chunk);
         if (options.includeStderr) collect(chunk);
       });

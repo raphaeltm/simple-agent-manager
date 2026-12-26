@@ -13,10 +13,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { enforceComputeQuota } from '../../../src/durable-objects/task-runner/node-provisioning-gates';
 import { handleNodeProvisioning } from '../../../src/durable-objects/task-runner/node-steps';
-import type {
-  TaskRunnerContext,
-  TaskRunnerState,
-} from '../../../src/durable-objects/task-runner/types';
+import type { TaskRunnerState } from '../../../src/durable-objects/task-runner/types';
+import { createContext, provisioningState } from './task-runner-provider-fixtures';
 
 const createNodeRecord = vi.fn();
 const provisionNode = vi.fn();
@@ -302,150 +300,19 @@ function createState(
   policy: 'fail' | 'queue' | 'fallback-chain' = 'fallback-chain'
 ): TaskRunnerState {
   const candidates = offerings.map(candidate);
-  return {
-    version: 1,
-    taskId: 'task-1',
-    projectId: 'project-1',
-    userId: 'user-1',
-    currentStep: 'node_provisioning',
-    stepResults: {
-      nodeId: null,
-      autoProvisioned: false,
-      workspaceId: null,
-      chatSessionId: null,
-      agentSessionId: null,
-      agentStarted: false,
-      mcpToken: null,
-      provisionedVmSize: null,
-    },
-    config: {
-      vmSize: 'medium',
-      vmLocation: candidates[0]?.location ?? GCP_ZONE,
-      branch: 'main',
-      preferredNodeId: null,
-      userName: null,
-      userEmail: null,
-      githubId: null,
-      taskTitle: 'tiers',
-      taskDescription: null,
-      repository: 'owner/repo',
-      installationId: '123',
-      outputBranch: null,
-      defaultBranch: 'main',
-      projectDefaultVmSize: null,
-      chatSessionId: null,
-      agentType: null,
-      workspaceProfile: null,
-      devcontainerConfigName: null,
-      cloudProvider: candidates[0]?.provider ?? 'gcp',
-      credentialAttributionUserId: 'user-1',
-      credentialAttributionProjectId: null,
-      credentialAttributionSource: 'user',
-      taskMode: 'task',
-      model: null,
-      effort: null,
-      permissionMode: null,
-      opencodeProvider: null,
-      opencodeBaseUrl: null,
-      systemPromptAppend: null,
-      agentProfileHint: null,
-      attachments: null,
-      projectScaling: null,
-      resolvedReservation: { cpuMillis: 400, memoryMb: 820, diskMb: 2048 },
-      capacityPoolSelection: {
-        poolId: 'pool-user-1',
-        scope: 'user',
-        revision: 3,
-        strategy: 'balanced',
-        exhaustionPolicy: policy,
-        capacityPoolProjectId: null,
-        workloadRole: 'workspace',
-        effectiveState: 'configured-ready',
-        poolSnapshot: {
-          capacityPoolId: 'pool-user-1',
-          capacityPoolScope: 'user',
-          capacityPoolRevision: 3,
-          capacitySourceId: null,
-          capacityPoolCandidateId: null,
-          placementCredentialSource: null,
-          placementCredentialReference: null,
-          placementCredentialVersion: null,
-          capacityPoolProjectId: null,
-          workloadRole: 'workspace',
-        },
-        candidates,
-      },
-      vmSizeSource: 'task',
-    },
-    retryCount: 0,
-    workspaceReadyReceived: false,
-    workspaceReadyStatus: null,
-    workspaceErrorMessage: null,
-    createdAt: Date.now(),
-    lastStepAt: Date.now(),
-    provisioningStartedAt: null,
-    agentReadyStartedAt: null,
-    workspaceDispatchStartedAt: null,
-    workspaceDispatchAttempts: 0,
-    workspaceDispatchLastAttemptAt: null,
-    workspaceDispatchLastError: null,
-    workspaceDispatchAckedAt: null,
-    lastD1Step: null,
-    completed: false,
-  } as unknown as TaskRunnerState;
+  return provisioningState({
+    candidates,
+    vmSize: 'medium',
+    vmLocation: candidates[0]?.location ?? GCP_ZONE,
+    cloudProvider: candidates[0]?.provider ?? 'gcp',
+    taskTitle: 'tiers',
+    taskMode: 'task',
+    revision: 3,
+    strategy: 'balanced',
+    exhaustionPolicy: policy,
+  });
 }
 
-function createContext(options: { quotaEnforced?: boolean } = {}) {
-  const runs: Array<{ sql: string; args: unknown[] }> = [];
-  const DATABASE = {
-    prepare(sql: string) {
-      let bound: unknown[] = [];
-      return {
-        sql,
-        bind(...args: unknown[]) {
-          bound = args;
-          return this;
-        },
-        first() {
-          if (
-            sql.includes('SELECT id FROM tasks WHERE id = ? AND project_id = ? AND user_id = ?')
-          ) {
-            return Promise.resolve({ id: bound[0] });
-          }
-          if (sql.includes('SELECT COUNT(*) as c FROM nodes')) return Promise.resolve({ c: 0 });
-          if (sql.includes('SELECT status, error_message FROM nodes')) {
-            return Promise.resolve({ status: 'running', error_message: null });
-          }
-          return Promise.resolve(null);
-        },
-        all: () => Promise.resolve({ results: [] }),
-        run() {
-          runs.push({ sql, args: bound });
-          return Promise.resolve({ success: true, meta: { changes: 1 } });
-        },
-      };
-    },
-    async batch(statements: Array<{ run: () => Promise<unknown> }>) {
-      return Promise.all(statements.map((statement) => statement.run()));
-    },
-  };
-  const rc = {
-    env: {
-      DATABASE,
-      MAX_NODES_PER_USER: '10',
-      COMPUTE_QUOTA_ENFORCEMENT_ENABLED: options.quotaEnforced ? 'true' : 'false',
-    },
-    ctx: { storage: { put: vi.fn().mockResolvedValue(undefined), setAlarm: vi.fn() } },
-    assertRecoveryAuthority: vi.fn().mockResolvedValue(undefined),
-    advanceToStep: vi.fn().mockResolvedValue(undefined),
-    getProvisionPollIntervalMs: () => 1000,
-    getProvisionTimeoutMs: () => 600_000,
-    updateD1ExecutionStep: vi.fn().mockResolvedValue(undefined),
-  } as unknown as TaskRunnerContext;
-  return { rc, runs };
-}
-
-/** `provider type` the step asked for, in order. */
 function attempted(): string[] {
   return createNodeRecord.mock.calls.map((call) => {
     const opts = call[1] as { cloudProvider: string; providerInstanceType: string };

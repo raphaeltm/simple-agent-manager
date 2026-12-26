@@ -30,12 +30,16 @@ export function snapshotExceedsSizeLimit(manifestJson: string | null | undefined
     return (
       Array.isArray(manifest.skipped) &&
       manifest.skipped.some((value: unknown) => {
-        const entry = maybeJsonRecord(value);
-        return [
-          'entry exceeds size threshold',
-          'staged entry exceeds size threshold',
-          'snapshot budget exhausted',
-        ].includes(String(entry?.reason));
+        const reason = String(maybeJsonRecord(value)?.reason);
+        return (
+          [
+            'entry exceeds size threshold',
+            'staged entry exceeds size threshold',
+            'snapshot budget exhausted',
+          ].includes(reason) ||
+          // Followed by the sizes: commits and changes to committed files cannot be left out.
+          reason.startsWith('snapshot WIP artifact exceeds remaining budget')
+        );
       })
     );
   } catch {

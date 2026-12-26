@@ -490,60 +490,39 @@ export interface InputFingerprints {
 /** Bumping this invalidates every recorded key. */
 export const IMAGE_KEY_SCHEMA = 'sam-container-image-key-v1';
 
-interface ImageKeyInput {
+/**
+ * Content key of an image. Throws when any input lacks a fingerprint, so a
+ * partial fingerprint can never produce a key.
+ */
+export function composeImageKey(input: {
   dockerfilePath: string;
   dockerfile: string;
   inputs: ImageInputs;
   fingerprints: InputFingerprints;
   buildFlags: readonly string[];
-}
-
-function pick(table: Record<string, string>, id: string): [string, string] {
-  const value = table[id];
-  if (!value) throw new Error(`Missing fingerprint for ${id}`);
-  return [id, value];
-}
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-
-/** The inputs SAM's own source decides: everything but the versions outside sources serve. */
-function ownInputs(schema: string, input: ImageKeyInput) {
+}): string {
   const { inputs, fingerprints } = input;
+  const pick = (table: Record<string, string>, id: string) => {
+    const value = table[id];
+    if (!value) throw new Error(`Missing fingerprint for ${id}`);
+    return [id, value];
+  };
   for (const script of inputs.scripts) {
     const reviewed = REVIEWED_BUILD_SCRIPTS[script];
     if (!reviewed || fingerprints.files[script]?.split(':')[1] !== reviewed.sha256)
       throw new Error(`${script} differs from its reviewed content (REVIEWED_BUILD_SCRIPTS)`);
   }
-  return {
-    schema,
-    dockerfile: [input.dockerfilePath, sha256(input.dockerfile)],
+  const canonical = JSON.stringify({
+    schema: IMAGE_KEY_SCHEMA,
+    dockerfile: [input.dockerfilePath, createHash('sha256').update(input.dockerfile).digest('hex')],
     buildFlags: input.buildFlags,
     bases: inputs.bases,
     files: inputs.copies.map((path) => pick(fingerprints.files, path)),
-  };
-}
-
-/**
- * Key of an image's own inputs only. Images with equal keys can differ in their apt, npm and PyPI
- * packages and fetched URLs, so this never proves that an image is current.
- */
-export function composeOwnInputsKey(input: ImageKeyInput): string {
-  return sha256(JSON.stringify(ownInputs(`${IMAGE_KEY_SCHEMA}/own-inputs`, input)));
-}
-
-/**
- * Content key of an image. Throws when any input lacks a fingerprint, so a
- * partial fingerprint can never produce a key.
- */
-export function composeImageKey(input: ImageKeyInput): string {
-  const { inputs, fingerprints } = input;
-  const canonical = JSON.stringify({
-    ...ownInputs(IMAGE_KEY_SCHEMA, input),
     apt: inputs.apt.map((source) => pick(fingerprints.apt, aptSourceId(source))),
     urls: inputs.urls.map((url) => pick(fingerprints.urls, url)),
     npm: inputs.npm.map((spec) => pick(fingerprints.npm, spec)),
     npmScripts: inputs.npmScripts,
     pypi: inputs.pypi.map((tool) => pick(fingerprints.pypi, pypiToolId(tool))),
   });
-  return sha256(canonical);
+  return createHash('sha256').update(canonical).digest('hex');
 }
