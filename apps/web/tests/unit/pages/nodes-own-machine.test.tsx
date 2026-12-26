@@ -168,7 +168,9 @@ describe('adding a machine', () => {
       },
     ];
     mocks.listNodes.mockResolvedValue([ownNode({ id: 'node-9' })]);
-    expect(await screen.findByText(/Attic is online\./)).toHaveTextContent('your chats in website');
+    expect(await screen.findByText(/Attic is online\./)).toHaveTextContent(
+      'Used for: Your chats in Website.'
+    );
     expect(screen.queryByText(COMMAND)).toBeNull();
     // The list under the form learned about it too, and the page stops asking.
     expect(await screen.findByRole('article', { name: /Attic/ })).toBeInTheDocument();

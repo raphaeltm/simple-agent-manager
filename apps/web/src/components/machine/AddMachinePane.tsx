@@ -167,7 +167,7 @@ function JoinSteps({
           <Check size={18} aria-hidden="true" className="shrink-0 text-success-fg" />
           <span className="min-w-0 [overflow-wrap:anywhere]">
             {machine?.name ?? 'Your machine'} is online.{' '}
-            {machine && `It takes: ${machineUse(machine).toLowerCase()}.`}
+            {machine && `Used for: ${machineUse(machine)}.`}
           </span>
         </p>
         <div className="flex flex-wrap justify-end gap-2">
