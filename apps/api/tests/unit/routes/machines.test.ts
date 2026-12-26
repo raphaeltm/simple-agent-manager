@@ -333,6 +333,35 @@ describe('a registered machine', () => {
     expect(await ask()).toMatchObject({ status: 200, body: { cloudflared: null } });
   });
 
+  it('hears which files of sleeping chats are still wanted', async () => {
+    const { nodeId, machineKey } = (await join()).body;
+    const slept = (id: string, node: string) =>
+      sqlite
+        .prepare(
+          `INSERT INTO session_snapshots
+             (id, project_id, workspace_id, node_id, user_id, chat_session_id, runtime, manifest_r2_key, expires_at, created_at, updated_at)
+           VALUES (?, 'project-1', ?, ?, 'user-1', ?, 'vm', 'm', '2999', '', '')`
+        )
+        .run(`snap-${id}`, id, node, `chat-${id}`);
+    slept('ws-here', nodeId);
+    slept('ws-elsewhere', 'another-node');
+    const ask = (kept?: string[]) =>
+      post(
+        `/${nodeId}/token`,
+        kept ? { kept: kept.map((workspaceId) => ({ workspaceId, keptAt: 'x', bytes: 1 })) } : {},
+        { Authorization: `Bearer ${machineKey}` }
+      ).then((res) => res.body.kept);
+    expect(await ask(['ws-here', 'ws-elsewhere', 'ws-ended'])).toEqual({
+      forget: ['ws-elsewhere', 'ws-ended'],
+      days: 7,
+      diskPercent: 80,
+    });
+    state.settings = { 'machines.keepFilesDays': 2 };
+    expect(await ask([])).toEqual({ forget: [], days: 2, diskPercent: 80 });
+    // A machine of an earlier release does not know the question.
+    expect(await ask()).toBeNull();
+  });
+
   it('cannot use its key for another machine', async () => {
     const mine = (await join()).body;
     const other = (await join()).body;

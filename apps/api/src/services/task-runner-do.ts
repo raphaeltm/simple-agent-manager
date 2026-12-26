@@ -183,6 +183,7 @@ export async function startTaskRunnerDO(
     defaultBranch?: string;
     preferredNodeId?: string | null;
     excludedNodeId?: string | null;
+    sleptIn?: { workspaceId: string; nodeId: string | null } | null;
     userName?: string | null;
     userEmail?: string | null;
     githubId?: string | null;
@@ -301,6 +302,7 @@ export async function startTaskRunnerDO(
       defaultBranch: input.defaultBranch ?? input.branch,
       preferredNodeId: input.preferredNodeId ?? null,
       excludedNodeId: input.excludedNodeId ?? null,
+      sleptIn: input.sleptIn ?? null,
       userName: input.userName ?? null,
       userEmail: input.userEmail ?? null,
       githubId: input.githubId ?? null,

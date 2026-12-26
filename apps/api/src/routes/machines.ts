@@ -32,6 +32,7 @@ import {
   refreshMachineToken,
 } from '../services/machine-enrollment';
 import { buildMachineInstallScript } from '../services/machine-install-script';
+import { keptFilesRules, KeptFilesSchema } from '../services/machine-kept-files';
 import { listMachines, updateMachine } from '../services/machine-management';
 
 export const machinesRoutes = new Hono<{ Bindings: Env }>();
@@ -141,9 +142,10 @@ machinesRoutes.post('/enroll', enrollRateLimit, jsonValidator(EnrollSchema), asy
   c.json(await enrollMachine(c.env, c.req.valid('json')), 201, { 'Cache-Control': 'no-store' })
 );
 
-machinesRoutes.post('/:nodeId/token', tokenRateLimit, async (c) => {
+machinesRoutes.post('/:nodeId/token', tokenRateLimit, jsonValidator(KeptFilesSchema), async (c) => {
+  const nodeId = c.req.param('nodeId');
   const key = extractBearerToken(c.req.header('Authorization'));
-  return c.json(await refreshMachineToken(c.env, c.req.param('nodeId'), key), 200, {
-    'Cache-Control': 'no-store',
-  });
+  const renewed = await refreshMachineToken(c.env, nodeId, key);
+  const kept = await keptFilesRules(c.env, nodeId, c.req.valid('json'));
+  return c.json({ ...renewed, kept }, 200, { 'Cache-Control': 'no-store' });
 });

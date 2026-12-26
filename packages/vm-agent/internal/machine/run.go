@@ -256,8 +256,13 @@ func heartbeat(ctx context.Context, cp *controlPlane, slots *slotManager) error 
 	body := map[string]any{"nodeId": cp.id.NodeID, "agentVersion": sysinfo.Version,
 		"activeWorkspaces": len(slots.list()), "creatingWorkspaces": slots.startingCount()}
 	if metrics, err := collector.CollectQuick(); err == nil {
+		kept, bytes := slots.kept(), int64(0)
+		for _, files := range kept {
+			bytes += files.Bytes
+		}
 		body["metrics"] = map[string]float64{"cpuLoadAvg1": metrics.CPULoadAvg1,
-			"memoryPercent": metrics.MemoryPercent, "diskPercent": metrics.DiskPercent}
+			"memoryPercent": metrics.MemoryPercent, "diskPercent": metrics.DiskPercent,
+			"keptChats": float64(len(kept)), "keptBytes": float64(bytes)}
 	}
 	var answer struct {
 		RefreshedToken string `json:"refreshedToken"`
