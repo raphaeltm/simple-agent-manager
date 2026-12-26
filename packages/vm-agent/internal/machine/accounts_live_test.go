@@ -1,0 +1,238 @@
+//go:build integration && darwin
+
+package machine
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestAccountsOnARealMac proves what the commands only claim. It needs root, Apple's developer tools
+// and an agent binary, and makes and deletes hidden users on the Mac it runs on:
+//
+//	GOOS=darwin GOARCH=arm64 go test -tags integration -c -o mac.test ./internal/machine
+//	sudo SAM_AGENT_BINARY=$PWD/vm-agent-darwin-arm64 ./mac.test -test.run RealMac -test.v
+//
+// With SAM_IOS_SCRIPT it also runs that script in a workspace, to build an app.
+func TestAccountsOnARealMac(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Fatal("run this as root")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	defer cancel()
+	root, err := os.MkdirTemp("/opt", "sam-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	layout := Layout{Root: root}
+	if err := errors.Join(os.Chmod(root, 0o755), layout.create()); err != nil {
+		t.Fatal(err)
+	}
+	if err := command(ctx, "/bin/cp", os.Getenv("SAM_AGENT_BINARY"), layout.Binary()); err != nil {
+		t.Fatal(err)
+	}
+	made, err := newAccountLauncher(ctx, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := made.(accountLauncher)
+	t.Cleanup(func() {
+		names, err := output(context.Background(), "/usr/bin/dscl", ".", "-list", "/Users")
+		if groups, _ := output(context.Background(), "/usr/bin/dscl", ".", "-list", "/Groups"); err != nil || strings.Contains(names+groups, accountPrefix) {
+			t.Errorf("users are left behind: %v", err)
+		}
+	})
+	timed := func(what string, work func() error) {
+		t.Helper()
+		began := time.Now()
+		if err := work(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		t.Logf("%s: %s", what, time.Since(began).Round(time.Millisecond))
+	}
+	timed("tools", func() error { return l.Tools(ctx) })
+	// Codex comes from SAM, which this test does without. Claude Code comes from npm.
+	timed("agents", func() error {
+		if err := l.Warm(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
+			return err
+		}
+		return nil
+	})
+
+	r := newRigAt(t, l, layout)
+	listener, err := listenForSlots(layout.BrokerSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokered := make(chan string, 100)
+	go func() {
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			select {
+			case brokered <- req.URL.Path:
+			default:
+			}
+			r.broker.ServeHTTP(w, req)
+		}))
+	}()
+	start := func(slot *Slot, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		if err := r.slots.start(ctx, slot); err != nil {
+			logs, _ := os.ReadFile(layout.SlotLog(slot.WorkspaceID))
+			t.Fatalf("%v\n%s", err, logs)
+		}
+		if err := r.slots.change(slot.WorkspaceID, handedOver); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s answers after %s", slot.WorkspaceID, time.Since(began).Round(time.Millisecond))
+	}
+	for _, id := range []string{"LIVE1", "LIVE2"} {
+		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id, ProjectID: "P"})
+		start(slot, err)
+	}
+	command := func(id, script string) *exec.Cmd {
+		number, err := l.number(layout.SlotDir(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := os.ReadFile(layout.SlotEnv(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := l.as(number, "/bin/bash", "-c", script)
+		cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), filepath.Join(layout.Chats(), strconv.Itoa(number), "work")
+		return cmd
+	}
+	in := func(id, script string) (string, error) {
+		out, err := command(id, script).Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	first, err := l.Prepare(layout.SlotDir("LIVE1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := l.Prepare(layout.SlotDir("LIVE2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := os.Getenv("SUDO_USER")
+
+	refused := " >/dev/null 2>&1 && echo allowed || echo refused"
+	for name, check := range map[string]struct{ script, want string }{
+		"has the shared agent at once":     {"claude --version >/dev/null && dirname $(command -v claude)", filepath.Join(layout.Agents(), "bin")},
+		"cannot change the shared agent":   {"touch " + filepath.Join(layout.Agents(), "x") + refused, "refused"},
+		"is a user of its own":             {"echo $(id -u) $(id -g) $(id -Gn | grep -cwE 'staff|admin|wheel')", strconv.Itoa(first.UserID) + " " + strconv.Itoa(first.UserID) + " 0"},
+		"cannot become root":               {"sudo -n true" + refused, "refused"},
+		"writes files":                     {"echo hi > a && cat a", "hi"},
+		"reaches the internet":             {"curl -s -o /dev/null -w '%{http_code}' https://www.google.com/generate_204", "204"},
+		"uses Git without a wait":          {"/usr/bin/git init -q r && [ $SECONDS -lt 5 ] && echo quick", "quick"},
+		"finds Homebrew's programs":        {"[ -x /opt/homebrew/bin/brew ] && command -v brew || echo /opt/homebrew/bin/brew", "/opt/homebrew/bin/brew"},
+		"cannot see the machine's key":     {"ls " + layout.State() + refused, "refused"},
+		"cannot list the chats":            {"ls " + layout.Chats() + refused, "refused"},
+		"cannot see its neighbour":         {"ls " + second.Dir + refused, "refused"},
+		"cannot signal its neighbour":      {"kill -0 $(pgrep -U " + strconv.Itoa(second.UserID) + " | head -1)" + refused, "refused"},
+		"cannot see the owner's home":      {"ls ~" + owner + "/" + refused, "refused"},
+		"cannot add a service of the Mac":  {"touch /Library/LaunchDaemons/x.plist" + refused, "refused"},
+		"has no cloud metadata":            {"curl -s -m 3 http://169.254.169.254/ ; [ $? = 7 ] && echo refused", "refused"},
+		"can leave files in shared places": {"touch /tmp/sam-left /Users/Shared/sam-left && echo left", "left"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := in("LIVE1", check.script); err != nil || got != check.want {
+				t.Errorf("got %q (%v), want %q", got, err, check.want)
+			}
+		})
+	}
+	select {
+	case path := <-brokered:
+		if !strings.HasPrefix(path, "/slots/LIVE") {
+			t.Errorf("the broker got %s", path)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("the agent never reached the broker")
+	}
+
+	if script := os.Getenv("SAM_IOS_SCRIPT"); script != "" {
+		body, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := command("LIVE1", string(body))
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stdout
+		timed("an app is built and tested", cmd.Run)
+	}
+
+	// Another user on the port of a workspace whose agent is gone is not that workspace.
+	if err := l.kill(ctx, first.UserID-firstUserID); err != nil {
+		t.Fatal(err)
+	}
+	thief := command("LIVE2", "exec node -e 'require(\"http\").createServer((q,s)=>s.end()).listen("+strconv.Itoa(first.Ports.Tunnel)+",\"127.0.0.1\")'")
+	if err := thief.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	if address, err := l.Address(ctx, "LIVE1"); err != nil || address != "" {
+		t.Errorf("another workspace's listener was taken for LIVE1: %q %v", address, err)
+	}
+	_ = thief.Process.Kill()
+	_ = thief.Wait()
+	r.slots.settle(ctx)
+	within(t, time.Minute, "the workspace is back with its files", func() bool {
+		address, err := l.Address(ctx, "LIVE1")
+		got, _ := in("LIVE1", "cat a")
+		return err == nil && address != "" && got == "hi"
+	})
+
+	// Asleep: no process is left, not even one that launchd or cron would start again.
+	if _, err := in("LIVE1", "(nohup sleep 9999 >/dev/null 2>&1 &); mkdir -p ~/Library/Caches/big && echo x > ~/Library/Caches/big/x"); err != nil {
+		t.Fatal(err)
+	}
+	timed("going to sleep", func() error {
+		return errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1"))
+	})
+	if left, _ := output(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(first.UserID)); left != "" {
+		t.Errorf("a sleeping workspace still runs %q", left)
+	}
+	r.slots.tidy(ctx, keptRules{Days: 7, DiskPercent: 100})
+	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 4096 {
+		t.Errorf("kept: %+v", kept)
+	}
+	r.slots.dropCaches(ctx, r.slots.sleeping("LIVE1"))
+	if exists(filepath.Join(first.Dir, "home", "Library", "Caches", "big")) {
+		t.Error("caches are left")
+	}
+	woken, _, err := r.slots.allocate(createRequest{WorkspaceID: "LIVE3", ProjectID: "P", Continues: "LIVE1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(r.slots.continueFiles(ctx, woken))
+	if got, err := in("LIVE3", "cat a && pwd && id -u && echo $WORKSPACE_FILES_KEPT"); err != nil || got != "hi\n"+first.Dir+"/work\n"+strconv.Itoa(first.UserID)+"\ntrue" {
+		t.Errorf("the woken workspace: %q %v", got, err)
+	}
+
+	// The chat ends: its folder, its user and what it left elsewhere are gone, and the others are not.
+	timed("deleting", func() error { return r.slots.remove(ctx, "LIVE3") })
+	r.slots.tidy(ctx, keptRules{Days: 7, Forget: []string{"LIVE1"}})
+	for _, path := range []string{layout.SlotDir("LIVE1"), layout.SlotDir("LIVE3"), first.Dir, "/tmp/sam-left", "/Users/Shared/sam-left"} {
+		if exists(path) {
+			t.Errorf("%s is left", path)
+		}
+	}
+	if address, err := l.Address(ctx, "LIVE2"); err != nil || address == "" {
+		t.Errorf("deleting one workspace disturbed another: %q %v", address, err)
+	}
+	if err := l.RemoveAll(ctx); err != nil {
+		t.Error(err)
+	}
+}

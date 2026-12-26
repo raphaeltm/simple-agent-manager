@@ -1,0 +1,53 @@
+# Your own machines: Macs
+
+Step 4 of idea 01KY7M8N1RBC4ZV6ZKSNG878B3. Steps 1 to 3: Linux machines (#3289), the "Add a machine"
+screen (#3290), sleep and clean-up.
+
+## Problem
+
+People want agents to build iPhone apps. Apple's tools run only on macOS and not in a container, and
+the service for people's own machines ran only on Linux.
+
+## Decisions (Raphaël)
+
+- A hidden user account per chat on a Mac, containers on Linux. No Docker on a Mac.
+- Two chats that want the same port on a Mac clash. That is accepted.
+- Sleep, wake and clean-up as on Linux: stop at once, keep the files, wake on the same machine, delete
+  after seven days or when the disk is 80% full. Rebuildable files go first.
+
+## Findings
+
+- Xcode runs Swift macros in a sandbox, and macOS refuses a sandbox inside a sandbox, so there is no
+  Seatbelt profile around a chat. The boundary is that between two users.
+- `/usr/bin/git` asks `xcrun` first, which takes 20 to 35 seconds for a user without its cache. The
+  machine fills the cache once and each chat gets a copy.
+- macOS has no control groups. Everything of a user is ended by user id, after `launchctl bootout`, or
+  launchd would start the user's own services again.
+- A woken chat has a new workspace id. On Linux its folder is mounted at a fixed path. On a Mac the
+  path is what it is, so the chat keeps a number, and the slot's directory is a link to that folder.
+- BSD `find` and `stat` cannot print what the file browser asks for, and five of the programs it runs
+  are in `/bin`.
+- Intel Macs get no new macOS versions. Only Apple silicon is supported.
+
+## Checklist
+
+- [x] `packages/vm-agent/internal/machine`: launcher for accounts, launchd service, facts, connector
+      archive, Node for macOS, kept awake
+- [x] `packages/vm-agent/internal/server`: command paths, file list and facts, backup without `Library`
+- [x] Caches that go first include Xcode's build output and simulators
+- [x] API: a Mac joins, connector for Macs, install script; Intel Macs are refused
+- [x] Every path that publishes the agent publishes `darwin-arm64` too, and it builds reproducibly
+- [x] Screen texts, help pages, security page
+- [ ] Live test on a real Mac (`accounts_live_test.go`), with an iPhone app built in a chat's account
+- [ ] Staging: join a real Mac with the command, a real chat builds and tests an iPhone app, sleep and
+      wake, archive, remove, uninstall
+- [ ] Reviews, video, merge
+
+## Acceptance criteria
+
+- [x] A Mac with Apple silicon joins with the same command as a Linux machine (`machines.test.ts`,
+      `machine-install-script.test.ts`)
+- [x] A chat keeps its folder, user and ports when it wakes (`accounts_test.go`)
+- [ ] A chat cannot read the owner's files, another chat's files or SAM's key (live test)
+- [ ] No process of a sleeping chat is left; nothing of a deleted chat is left (live test)
+- [ ] A chat on staging builds and tests an iPhone app on a Mac
