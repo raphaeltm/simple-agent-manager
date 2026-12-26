@@ -23,7 +23,8 @@ import (
 //	GOOS=darwin GOARCH=arm64 go test -tags integration -c -o mac.test ./internal/machine
 //	sudo SAM_AGENT_BINARY=$PWD/vm-agent-darwin-arm64 ./mac.test -test.run RealMac -test.v
 //
-// With SAM_IOS_SCRIPT it also runs that script in a workspace, to build an app.
+// With SAM_IOS_SCRIPT=testdata/mac/ios.sh it also builds, tests and starts an iPhone app in a
+// workspace. That needs Xcode with an iOS Simulator, and XcodeGen.
 func TestAccountsOnARealMac(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("run this as root")
