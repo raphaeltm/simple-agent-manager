@@ -42,7 +42,7 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   if (offline) {
     message = `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`;
   } else if (reasons.length > 0 && reasons.every((reason) => reason === DISK_PRESSURE_REASON)) {
-    // The machine has deleted what it keeps for sleeping chats by then (`keeping.go:tidy`).
+    // The machine also makes room itself, within minutes, from what sleeping chats can spare (`keeping.go:tidy`).
     message = `The disk of the machine in ${pool} is nearly full. Delete files you no longer need there, or add another machine to the pool.`;
   } else if (short) {
     message = `No machine in ${pool} has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`;

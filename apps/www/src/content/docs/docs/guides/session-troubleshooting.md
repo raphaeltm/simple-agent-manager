@@ -578,6 +578,7 @@ older sleep attempt. If cleanup remains stuck, [report it](/docs/guides/reportin
 your administrator.
 
 After a VM session saves a verified complete snapshot, SAM queues physical cleanup immediately.
+On your own machine this ends the chat's processes and keeps its files.
 A new message waits for confirmed removal of the old workspace before starting its replacement.
 Failed or incomplete snapshots do not authorize physical deletion.
 
@@ -777,8 +778,8 @@ of them can take the work (`noAvailableMachineError` in
   its connection.
 - **No machine in … has enough free CPU, memory or disk space**: stop a chat that is open there, or
   free up its disk.
-- **The disk of the machine in … is nearly full**: delete files of your own there, or add another
-  machine. SAM has already deleted what sleeping chats could spare.
+- **The disk of the machine in … is nearly full**: SAM deletes what sleeping chats there can spare
+  within a few minutes. If the message stays, delete files of your own, or add another machine.
 - **No machine in … can take this run now**: open the machine under **Infrastructure** to see its state.
 
 Then use **Retry**.

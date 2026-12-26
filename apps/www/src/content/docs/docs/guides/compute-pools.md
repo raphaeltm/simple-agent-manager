@@ -132,7 +132,9 @@ work. (`resolveProvider()` and `resolveVmLocation()` in
 **Waking a sleeping session** keeps the resources the session originally resolved, not its machine
 type or region. The region it slept in is a preference: a running machine there is reused first,
 but a machine with room in any other region the pool allows is reused before a new one is started,
-and the whole pool stays available if one has to be. A snapshot restores in any region. Only a
+and the whole pool stays available if one has to be. A chat that slept on
+[your own machine](/docs/guides/own-machines/#when-a-chat-sleeps) goes back to that machine first, if
+it can take it. A snapshot restores in any region. Only a
 conversation whose first run explicitly requested a region (through the API or an agent's
 `dispatch_task`) is woken back into that region. A workspace moved off its machine by eviction is
 placed like new work, with no preference for its old region.

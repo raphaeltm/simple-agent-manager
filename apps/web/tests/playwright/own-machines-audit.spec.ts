@@ -309,7 +309,7 @@ for (const viewport of [
       });
       await page.goto('/nodes/node-own');
       await expect(page.getByText('All your chats')).toBeVisible();
-      await expect(page.getByText(/^12 \(48(\.0)? GB on its disk\)$/)).toBeVisible();
+      await expect(page.getByText('12, 48 GB on disk')).toBeVisible();
       await check(page, 'page');
 
       await page.getByRole('button', { name: 'Rename or move' }).click();

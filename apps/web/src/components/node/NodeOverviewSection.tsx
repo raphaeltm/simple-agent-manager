@@ -6,9 +6,9 @@ import { Server } from 'lucide-react';
 import type { FC } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
+import { formatFileSize } from '../../lib/file-utils';
 import { machineStatus, machineUse } from '../../lib/own-machine';
 import { machinesQueryOptions } from '../../lib/query-options';
-import { formatBytes } from '../chat/resource-timeline/format';
 import { HardwareDetails } from '../hardware/HardwareDetails';
 import { Section } from './Section';
 import { SectionHeader } from './SectionHeader';
@@ -176,8 +176,9 @@ export const NodeOverviewSection: FC<NodeOverviewSectionProps> = ({ node, system
               style={{ fontSize: 'var(--sam-type-secondary-size)' }}
             >
               {node.lastMetrics.keptChats || 'None'}
-              {Boolean(node.lastMetrics.keptBytes) &&
-                ` (${formatBytes(node.lastMetrics.keptBytes)} on its disk)`}
+              {node.lastMetrics.keptBytes
+                ? `, ${formatFileSize(node.lastMetrics.keptBytes)} on disk`
+                : null}
             </div>
           </div>
         )}

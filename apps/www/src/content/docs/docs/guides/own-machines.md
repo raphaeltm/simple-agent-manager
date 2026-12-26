@@ -73,21 +73,25 @@ that is thrown away afterwards. Tools that need installing with `apt` can run in
 
 When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
 machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
-all of them, also with what a backup leaves out, such as installed packages and build output. Containers
-the agent started, and the data inside them, are not kept.
+all of them, also with what a backup leaves out, such as installed packages and build output. Not kept are
+containers the agent started, the data inside them, and files outside the repository and the home
+folder, such as in `/tmp`.
 
 SAM also keeps a small backup of a sleeping chat. If the machine is off or full when you write, the chat
-goes on from that backup on another machine of its pool.
+goes on from that backup on another machine of its pool. If the pool has no other, it says why, and you
+can try again when the machine is back.
 
 The files of a sleeping chat are deleted:
 
 - when you archive or delete the chat;
 - after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
   can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
-- when the disk gets 80% full. SAM then deletes download caches of sleeping chats first, and after that the
-  files of the chats that slept longest, until there is room again. Those chats go on from their backup.
+- when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, and after that the
+  files of the chats that slept longest, until there is room again. Those chats go on from their backup;
+- when a chat went on from its backup on another machine and falls asleep there. What the backup left out
+  is then gone.
 
-If you stop a workspace yourself before SAM could save all of it, its files stay until you delete it.
+If a workspace stops or fails before SAM could save all of it, its files stay until you delete it.
 
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.
@@ -100,8 +104,9 @@ If your pool has only machines, a chat that cannot start says so at once instead
   again.
 - **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
   or add another machine.
-- **The disk is nearly full.** SAM starts no new chats on a machine whose disk is 80% full after it has
-  deleted what it could. Delete files of your own there, or add another machine.
+- **The disk is nearly full.** SAM starts no chats on a machine whose disk is nearly full. It deletes what
+  sleeping chats can spare within a few minutes. If the message stays, delete files of your own there,
+  or add another machine.
 
 In a pool that also has cloud accounts, SAM rents a cloud machine instead.
 
@@ -112,12 +117,13 @@ in the last half minute may be empty. Commit and push work that you cannot lose.
 
 Open the machine under **Infrastructure** and choose **Rename or move**. Moving it to other chats changes where new
 chats start. Chats that are open on it keep running. A stopped chat of a project that the machine no
-longer serves cannot be started again there.
+longer serves cannot be started again there, and a sleeping one goes on from its backup.
 
 ## Remove a machine
 
 Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it stop, and SAM
-starts no new ones there.
+starts no new ones there. Chats that sleep there can only go on from their backup, without what a backup
+leaves out.
 
 SAM cannot delete anything on a machine it no longer reaches. The files its chats left stay there.
 To delete SAM and those files, run this on the machine:
