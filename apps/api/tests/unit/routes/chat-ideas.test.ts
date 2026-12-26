@@ -53,12 +53,14 @@ vi.mock('../../../src/services/admin-settings', () => ({
 }));
 
 const { chatRoutes } = await import('../../../src/routes/chat');
+const { handleListLinkedIdeas } = await import('../../../src/routes/mcp/idea-tools');
 
 const SESSIONS = '/api/projects/project-1/sessions';
 
 function makeEnv(): Env {
   const sqlite = new Database(':memory:');
-  createSchemaTables(sqlite, [schema.tasks]);
+  createSchemaTables(sqlite, [schema.tasks, schema.workspaces]);
+  sqlite.exec("INSERT INTO workspaces (id, chat_session_id) VALUES ('workspace-1', 'session-1')");
   const insert = sqlite.prepare(
     'INSERT INTO tasks (id, project_id, title, status, is_idea) VALUES (?, ?, ?, ?, ?)'
   );
@@ -162,6 +164,51 @@ describe('session–idea routes mounted under chatRoutes', () => {
       'session-1',
       50
     );
+  });
+
+  // A legacy link can name a task that is not an idea. People still see its title; an agent
+  // must not be told that it is an idea. Neither may see another project's task.
+  it('names a linked ordinary task over HTTP but not over MCP', async () => {
+    mocks.listResourceLinks.mockResolvedValue(
+      ['idea-1', 'ordinary-draft', 'foreign-idea'].map((targetId, index) => ({
+        sourceKind: 'session',
+        sourceId: 'session-1',
+        targetKind: 'idea',
+        targetId,
+        relation: 'linked',
+        context: null,
+        firstAt: index,
+      }))
+    );
+    const env = makeEnv();
+    const titles = (body: { ideas: Array<{ taskId: string; title: string | null }> }) =>
+      Object.fromEntries(body.ideas.map((idea) => [idea.taskId, idea.title]));
+
+    const http = await makeApp().request(`${SESSIONS}/session-1/ideas`, {}, env);
+    expect(titles(await http.json())).toEqual({
+      'idea-1': 'Tighten proxy',
+      'ordinary-draft': 'Undispatched task',
+      'foreign-idea': null,
+    });
+
+    const mcp = await handleListLinkedIdeas(
+      'req-1',
+      {},
+      {
+        taskId: 'task-1',
+        projectId: 'project-1',
+        userId: 'user-1',
+        workspaceId: 'workspace-1',
+        createdAt: '2026-12-25T00:00:00.000Z',
+      },
+      env
+    );
+    const { content } = mcp.result as { content: Array<{ text: string }> };
+    expect(titles(JSON.parse(content[0]?.text ?? '{}'))).toEqual({
+      'idea-1': 'Tighten proxy',
+      'ordinary-draft': null,
+      'foreign-idea': null,
+    });
   });
 
   it('links an idea from the same project', async () => {
