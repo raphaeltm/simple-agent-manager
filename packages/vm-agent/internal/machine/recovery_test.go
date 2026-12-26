@@ -157,12 +157,41 @@ func TestARemovedMachineStopsItsWorkspacesAndKeepsTheirFiles(t *testing.T) {
 	if hears(http.StatusBadGateway) {
 		t.Error("an outage started it again")
 	}
+	// The machine starts again and cannot reach SAM yet.
+	next := newSlotManager(r.layout, r.slots.cp, r.launcher)
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	next.settle(background)
+	if address, _ := r.launcher.Address(background, "WS1"); address != "" {
+		t.Error("a reboot started it again")
+	}
 	if raw, _ := os.ReadFile(work); string(raw) != "work" {
 		t.Error("its files are gone")
 	}
 	if !hears(0) {
 		t.Error("it did not start again once SAM knew the machine")
 	}
+	if there(r.layout.Removed()) {
+		t.Error("the machine still counts as removed")
+	}
+}
+
+// A machine that was removed while it was off does not know that yet when it starts.
+func TestAfterAStartSAMSpeaksBeforeWorkspacesRun(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"}); err != nil || r.slots.change("WS1", handedOver) != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.slots.keep(ctx)
+	time.Sleep(300 * time.Millisecond)
+	if n := r.launcher.started(); n != 0 {
+		t.Fatalf("%d workspaces started before SAM answered", n)
+	}
+	r.slots.heard(false)
+	eventually(t, "it starts", func() bool { return r.launcher.started() == 1 })
 }
 
 func TestJoiningAgainAfterALostAnswerIsTheSameMachine(t *testing.T) {

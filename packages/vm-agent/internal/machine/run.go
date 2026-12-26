@@ -139,8 +139,8 @@ func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
-			if err == nil || errors.Is(err, errRemoved) { // SAM answered
-				slots.removed.Store(err != nil)
+			if err == nil || errors.Is(err, errRemoved) || errors.Is(err, errUpdated) { // SAM answered
+				slots.heard(errors.Is(err, errRemoved))
 			}
 			switch {
 			case errors.Is(err, errUpdated):

@@ -2,6 +2,7 @@ package machine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -66,10 +67,16 @@ func (m *slotManager) markDeleting(workspaceID, generation string, until time.Ti
 	return err
 }
 
-// mayDelete is asked before every step that destroys something, however often a deletion is repeated.
-func (m *slotManager) mayDelete(workspaceID string) error {
-	if slot := m.get(workspaceID); slot != nil && !slot.DeleteBefore.IsZero() && !slot.DeleteBefore.After(time.Now()) {
-		return errBackupExpired
+// permitted ends a deletion, first or repeated, when its permission does.
+func (m *slotManager) permitted(ctx context.Context, workspaceID string) (context.Context, context.CancelFunc) {
+	if slot := m.get(workspaceID); slot != nil && !slot.DeleteBefore.IsZero() {
+		return context.WithDeadlineCause(ctx, slot.DeleteBefore, errBackupExpired)
 	}
-	return nil
+	return context.WithCancel(ctx)
+}
+
+func (m *slotManager) noteDeleted(workspaceID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deleted[workspaceID] = true
 }

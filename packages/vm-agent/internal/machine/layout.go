@@ -24,6 +24,7 @@ func (l Layout) Agents() string           { return filepath.Join(l.Root, "agents
 func (l Layout) Slots() string            { return filepath.Join(l.Root, "slots") }
 func (l Layout) State() string            { return filepath.Join(l.Root, "state") }
 func (l Layout) Identity() string         { return filepath.Join(l.State(), "machine.json") }
+func (l Layout) Removed() string          { return filepath.Join(l.State(), "removed") }
 func (l Layout) SlotDir(id string) string { return filepath.Join(l.Slots(), id) }
 func (l Layout) SlotFile(id string) string {
 	return filepath.Join(l.State(), "slots", id+".json")

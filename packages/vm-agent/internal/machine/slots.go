@@ -24,6 +24,8 @@ const (
 	slotPollInterval = 100 * time.Millisecond
 	// How soon a slot whose container ended is started again, and an unfinished deletion repeated.
 	slotCheckInterval = 15 * time.Second
+	// How long workspaces wait after a start for SAM's first answer. Without a network they start then.
+	firstAnswerTimeout = time.Minute
 )
 
 // Slot is one workspace on this machine.
@@ -72,6 +74,9 @@ type slotManager struct {
 	// removed is set while SAM no longer knows this machine. Its workspaces then stop, because SAM
 	// may continue their chats elsewhere, and their files stay.
 	removed atomic.Bool
+	// answered is closed when SAM first says whether it still knows this machine.
+	answered chan struct{}
+	once     sync.Once
 
 	mu    sync.Mutex
 	slots map[string]*Slot
@@ -81,12 +86,15 @@ type slotManager struct {
 	busy map[string]*sync.Mutex
 	// starting holds how to stop each workspace that is being created right now.
 	starting map[string]context.CancelFunc
+	// deleted holds the workspaces SAM deleted since the service started. Their create call may
+	// still be on its way, and SAM never deletes twice.
+	deleted map[string]bool
 }
 
 func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
-	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, prepared: make(chan struct{}),
+	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
-		starting: map[string]context.CancelFunc{}}
+		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}}
 }
 
 // beginStart marks a workspace as being created until the returned function runs. Deleting the
@@ -189,6 +197,9 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.deleted[req.WorkspaceID] {
+		return nil, false, errors.New("this workspace was deleted")
+	}
 	if existing := m.slots[req.WorkspaceID]; existing != nil {
 		if existing.Deleting {
 			return nil, false, errors.New("this workspace is being deleted")
@@ -336,14 +347,16 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 	if err := m.change(workspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
 		return err
 	}
-	if err := m.mayDelete(workspaceID); err != nil {
-		return err
+	ctx, done := m.permitted(ctx, workspaceID)
+	defer done()
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
 	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
 		return err
 	}
-	if err := m.mayDelete(workspaceID); err != nil {
-		return err
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
 	dir := m.layout.SlotDir(workspaceID)
 	if err := os.RemoveAll(dir); err != nil {
@@ -382,8 +395,26 @@ func (m *slotManager) giveUp(ctx context.Context, slot *Slot) error {
 	return m.remove(ctx, slot.WorkspaceID)
 }
 
+// heard records what SAM said about this machine. That it was removed is kept on disk: after a
+// reboot its workspaces must not start again before SAM answers.
+func (m *slotManager) heard(removed bool) {
+	was := m.removed.Swap(removed)
+	m.once.Do(func() { close(m.answered) })
+	var err error
+	if removed {
+		err = writePrivate(m.layout.Removed(), nil)
+	} else if was {
+		err = os.Remove(m.layout.Removed())
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Error("machine: removal not recorded", "removed", removed, "error", err)
+	}
+}
+
 // adopt reads the slots of the previous supervisor.
 func (m *slotManager) adopt() error {
+	_, err := os.Lstat(m.layout.Removed())
+	m.removed.Store(err == nil)
 	files, err := filepath.Glob(filepath.Join(m.layout.State(), "slots", "*.json"))
 	if err != nil {
 		return err
@@ -404,8 +435,14 @@ func (m *slotManager) adopt() error {
 	return nil
 }
 
-// keep holds the machine to its slot records until ctx ends.
+// keep holds the machine to its slot records until ctx ends. It lets SAM speak first: the machine may
+// have been removed while it was off.
 func (m *slotManager) keep(ctx context.Context) {
+	select {
+	case <-m.answered:
+	case <-time.After(firstAnswerTimeout):
+	case <-ctx.Done():
+	}
 	for ctx.Err() == nil {
 		m.settle(ctx)
 		pause(ctx, slotCheckInterval)

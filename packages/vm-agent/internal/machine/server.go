@@ -265,6 +265,9 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	s.slots.cancelStart(workspaceID)
 	unlock := s.slots.lock(workspaceID)
 	err := s.slots.remove(context.WithoutCancel(r.Context()), workspaceID)
+	if err == nil {
+		s.slots.noteDeleted(workspaceID)
+	}
 	unlock()
 	if err != nil {
 		slog.Error("machine: workspace not deleted yet", "workspaceId", workspaceID, "error", err)

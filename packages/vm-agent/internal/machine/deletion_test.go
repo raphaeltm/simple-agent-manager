@@ -2,7 +2,9 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,6 +121,53 @@ func TestAnAutomaticDeletionIsRepeatedWhileItsBackupLasts(t *testing.T) {
 	r.slots.settle(context.Background())
 	if there(file) || r.slots.get("WS1") != nil {
 		t.Fatal("the deletion was not repeated")
+	}
+}
+
+// slowLauncher works on until its context ends, like a Docker that hangs.
+type slowLauncher struct{ stubLauncher }
+
+func (l *slowLauncher) Remove(ctx context.Context, _ string) error {
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+	}
+	return nil // Docker finished at the very last moment; the files are next
+}
+
+func TestADeletionUnderWayEndsWithItsBackup(t *testing.T) {
+	slow := &slowLauncher{}
+	r := newRig(t, slow)
+	slow.servers = map[string]*httptest.Server{}
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(r.layout.SlotDir("WS1"), "unsaved.txt")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.slots.markDeleting("WS1", "", time.Now().Add(300*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.slots.remove(context.Background(), "WS1"); !errors.Is(err, errBackupExpired) || !there(file) {
+		t.Fatalf("the last copy went after its backup: %v", err)
+	}
+	r.slots.mu.Lock() // the clean-up of this test would wait for the slow Docker
+	clear(r.slots.slots)
+	r.slots.mu.Unlock()
+}
+
+// The tunnel can deliver a create call after the deletion that overtook it.
+func TestALateCreateDoesNotBringADeletedWorkspaceBack(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if status := r.remove(t, "WS1"); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	if w := r.create(t, "WS1"); w.Code != http.StatusConflict || r.slots.get("WS1") != nil {
+		t.Errorf("a deleted workspace was created: %d", w.Code)
+	}
+	if w := r.create(t, "WS2"); w.Code != http.StatusAccepted {
+		t.Errorf("another workspace was refused: %d", w.Code)
 	}
 }
 
