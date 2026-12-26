@@ -395,6 +395,33 @@ func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
 	}
 }
 
+// The machine's page shows a reading that may be seconds old. The clean-up must not go by that one.
+func TestTheCleanUpStopsAsSoonAsTheDiskHasRoom(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	for i, id := range []string{"A", "B", "C"} {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real := measured
+	t.Cleanup(func() { measured = real })
+	measured.StatFSFunc = func(string) (*syscall.Statfs_t, error) { // each chat takes 1% of the disk
+		used := uint64(78)
+		for _, id := range []string{"A", "B", "C"} {
+			if r.has(id, "") {
+				used++
+			}
+		}
+		return &syscall.Statfs_t{Blocks: 100, Bfree: 100 - used, Bavail: 100 - used, Bsize: 4096}, nil
+	}
+	r.slots.diskPercent = diskPercent
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	if r.has("A", "") || r.has("B", "") || !r.has("C", "") {
+		t.Errorf("at 81%% two chats had to go and the last had to stay: A %v, B %v, C %v", r.has("A", ""), r.has("B", ""), r.has("C", ""))
+	}
+}
+
 // The list that a clean-up works through is a moment old.
 func TestCleaningUpSparesAChatThatIsWakingUp(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
