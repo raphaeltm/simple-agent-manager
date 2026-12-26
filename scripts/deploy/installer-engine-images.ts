@@ -15,6 +15,7 @@ import {
   DEFAULT_REGISTRY_CREDENTIAL_MINUTES,
   ImageBuildError,
   MAX_REGISTRY_CREDENTIAL_MINUTES,
+  type RecentBuilds,
   type RegistryIo,
   resolveContainerImage,
   resolveDeps,
@@ -60,6 +61,26 @@ export function receiptedRegistry(
       }
       return digest;
     },
+  };
+}
+
+/** How long staging mode may keep an image whose outside packages have moved on. */
+export const DEFAULT_STAGING_IMAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Staging mode's record of recent builds, kept in this installation's authenticated receipts. */
+function stagingRecentBuilds(
+  receipts: ImageReceipts,
+  maxAgeMs: number,
+  note: (line: string) => void
+): RecentBuilds {
+  return {
+    maxAgeMs,
+    // Unreadable is unknown: the image is built, which also replaces the record.
+    read: (repository, ownKey) => receipts.readBuild(repository, ownKey).catch(() => null),
+    write: (repository, ownKey, build) =>
+      receipts
+        .writeBuild(repository, ownKey, build)
+        .catch(() => note(`${repository}: build time not stored; staging mode cannot reuse it`)),
   };
 }
 
@@ -127,10 +148,24 @@ export async function reuseContainerImages(input: {
       hostNetwork: !!env.WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST,
       run,
     });
+    const note = (line: string) => void lines.push(line);
     const deps = resolveDeps({
       accountId: c.accountId,
       contextDir,
-      registry: receiptedRegistry(registry, input.receipts, (line) => lines.push(line)),
+      registry: receiptedRegistry(registry, input.receipts, note),
+      // The only place the relaxed rule is turned on. Without it the full key decides alone.
+      recentBuilds:
+        c.stagingMode === true
+          ? stagingRecentBuilds(
+              input.receipts,
+              positiveInteger(
+                env,
+                'CONTAINER_IMAGE_STAGING_MAX_AGE_MS',
+                DEFAULT_STAGING_IMAGE_MAX_AGE_MS
+              ),
+              note
+            )
+          : undefined,
       io: fetchIo(timeoutMs, runner.request, run),
       uv: env.UV_BIN || 'uv',
       timeoutMs,

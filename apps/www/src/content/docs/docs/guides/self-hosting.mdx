@@ -760,6 +760,12 @@ An installation service reuses images by the same key
 the registry serves the digest recorded in a receipt that this installation signed when it pushed
 the image. The settings above belong to the Actions deploy; a service uses the defaults.
 
+An installation service in [staging mode](/docs/guides/installer/) makes one exception: when only
+outside packages (apt, npm, PyPI, fetched URLs) have changed, it still reuses an image whose build
+started less than 24 hours ago. A security fix in an outside package can therefore reach a staging
+installation up to a day later. Reusing an image does not extend that time, and a change to SAM's
+own files always builds a new image. Production installations and the Actions deploy never do this.
+
 ## First Login & Admin Access
 
 On ordinary deployments without an installer owner binding, the first genuine human to sign in becomes the **superadmin**: the account that can approve other users, manage platform credentials, and reach the admin dashboard. The promotion happens once, when that person's first session is created (`establishFirstSuperadmin`, `apps/api/src/services/first-superadmin.ts`), and only while they are the **only** real account on the instance.

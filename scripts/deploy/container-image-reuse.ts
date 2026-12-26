@@ -15,6 +15,9 @@
  * - no key, or any lookup/push doubt: no override; Wrangler builds the Dockerfile
  *   exactly as it did before this step existed.
  *
+ * An installation service in staging mode adds one exception, `RecentBuilds`. This step never
+ * passes it, so here a new outside package version always builds a new image.
+ *
  * The chosen references go to `GITHUB_ENV` as `SAM_CONTAINER_IMAGE_OVERRIDES`, so
  * the later tail-consumer re-sync keeps them, and into the generated env section.
  */
@@ -28,6 +31,7 @@ import { fingerprintInputs, type FingerprintIo } from './container-image-fingerp
 import {
   analyzeDockerfile,
   composeImageKey,
+  composeOwnInputsKey,
   type InputFingerprints,
 } from './container-image-inputs';
 import {
@@ -62,6 +66,26 @@ export interface Decision {
   seconds: number;
 }
 
+/** An image this installation built: its registry tag and digest, and when its build started. */
+export interface RecentBuild {
+  tag: string;
+  digest: string;
+  builtAt: number;
+}
+
+/**
+ * Staging mode's exception: the last image built from the same own inputs (`composeOwnInputsKey`)
+ * may be reused although outside packages have moved, while it is younger than `maxAgeMs`. Only a
+ * build is recorded, never a reuse, so reusing an image cannot extend its life.
+ */
+export interface RecentBuilds {
+  maxAgeMs: number;
+  /** Null when there is no trustworthy record. Never throws. */
+  read(repository: string, ownKey: string): Promise<RecentBuild | null>;
+  /** Never throws: without a record the next deploy only builds again. */
+  write(repository: string, ownKey: string, build: RecentBuild): Promise<void>;
+}
+
 export interface ResolveDeps {
   accountId: string;
   contextDir: string;
@@ -76,10 +100,17 @@ export interface ResolveDeps {
   latestRolloutFailed(applicationName: string): Promise<boolean>;
   readFile(path: string): string;
   now(): number;
+  /** Absent everywhere but an installation in staging mode: only the full key counts then. */
+  recentBuilds?: RecentBuilds;
 }
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function ageText(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 /** Decide one image. Only a failed build throws; every other doubt rebuilds via Wrangler. */
@@ -108,15 +139,17 @@ export async function resolveContainerImage(
   const analysis = analyzeDockerfile(dockerfile);
   if (!analysis.ok) return rebuild(`inputs not keyable: ${analysis.reason}`);
   let key: string;
+  let ownKey: string;
   try {
-    const fingerprints = await deps.fingerprint(dockerfile);
-    key = composeImageKey({
+    const keyInput = {
       dockerfilePath: target.dockerfile,
       dockerfile,
       inputs: analysis.inputs,
-      fingerprints,
+      fingerprints: await deps.fingerprint(dockerfile),
       buildFlags: BUILD_FLAGS,
-    });
+    };
+    key = composeImageKey(keyInput);
+    ownKey = composeOwnInputsKey(keyInput);
   } catch (error) {
     return rebuild(`fingerprint failed: ${message(error)}`);
   }
@@ -142,12 +175,29 @@ export async function resolveContainerImage(
     try {
       const existing = await deps.registry.lookup(repository, tag);
       if (existing) return decide('reused', 'inputs unchanged', key, reference(existing));
+      const recent = await deps.recentBuilds?.read(repository, ownKey);
+      const age = recent ? deps.now() - recent.builtAt : NaN;
+      // An unknown (NaN) or future build time fails this test, so the image is built.
+      const young = age >= 0 && age < (deps.recentBuilds?.maxAgeMs ?? 0);
+      if (recent && young && recent.tag !== tag) {
+        const served = await deps.registry.lookup(repository, recent.tag);
+        if (served === recent.digest)
+          return decide(
+            'reused',
+            `staging mode: only outside packages changed, image built ${ageText(age)} ago`,
+            key,
+            reference(served)
+          );
+      }
     } catch (error) {
       return rebuild(`registry lookup failed: ${message(error)}`, key);
     }
   }
   try {
+    // Before the build, so the recorded age is never younger than the packages in the image.
+    const builtAt = deps.now();
     const digest = await deps.registry.buildAndPush(target, repository, tag);
+    await deps.recentBuilds?.write(repository, ownKey, { tag, digest, builtAt });
     return decide('built', buildReason, key, reference(digest));
   } catch (error) {
     if (error instanceof ImageBuildError) throw error;
@@ -165,12 +215,14 @@ export function resolveDeps(input: {
   timeoutMs: number;
   /** A rollout API with a fresh deadline: an earlier image's build can take minutes. */
   rolloutApi(): RolloutApi;
+  recentBuilds?: RecentBuilds;
 }): ResolveDeps {
   const { contextDir, timeoutMs } = input;
   return {
     accountId: input.accountId,
     contextDir,
     registry: input.registry,
+    recentBuilds: input.recentBuilds,
     latestRolloutFailed: async (applicationName) => {
       const rollouts = input.rolloutApi();
       const application = (await rollouts.applications([applicationName])).find(

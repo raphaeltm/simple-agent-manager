@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { jsonObject } from './container-image-fingerprints.js';
+import type { RecentBuild } from './container-image-reuse.js';
 // @ts-expect-error Shared JavaScript cache helpers have no declaration file.
 import * as buildCache from './installer-build-cache.mjs';
 import type { BuildCacheStore, EngineOptions } from './installer-engine-contract.js';
@@ -20,9 +22,16 @@ export interface ImageReceipts {
   /** The authenticated digest, or null. Throws when the store cannot be read. */
   read(repository: string, tag: string): Promise<string | null>;
   write(repository: string, tag: string, digest: string): Promise<void>;
+  /**
+   * The image last built from these own inputs, with its build time (staging mode only, see
+   * RecentBuilds in container-image-reuse.ts). Null when any field is missing or malformed.
+   */
+  readBuild(repository: string, ownKey: string): Promise<RecentBuild | null>;
+  writeBuild(repository: string, ownKey: string, build: RecentBuild): Promise<void>;
 }
 
 const RECEIPT = '.wrangler/installer-engine/container-image-receipt';
+const DIGEST = /^sha256:[a-f0-9]{64}$/;
 
 /**
  * Receipts are build-cache entries, so they carry the same HMAC as the cached binaries. A
@@ -36,26 +45,42 @@ function imageReceipts(
   root: string,
   work: string
 ): ImageReceipts {
-  const key = (repository: string, tag: string) =>
-    buildCache.cacheKey('container-image', { repository, tag }) as string;
   const file = join(root, RECEIPT);
   const prepare = () => {
     mkdirSync(work, { recursive: true, mode: 0o700 });
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   };
+  const load = async (key: string): Promise<string | null> => {
+    prepare();
+    if (!(await buildCache.restore(store, authKey, key, root, [RECEIPT], work))) return null;
+    return readFileSync(file, 'utf8');
+  };
+  const save = async (key: string, content: string) => {
+    prepare();
+    writeFileSync(file, content);
+    await buildCache.save(store, authKey, key, root, [RECEIPT], work);
+  };
+  const tagKey = (repository: string, tag: string) =>
+    buildCache.cacheKey('container-image', { repository, tag }) as string;
+  const buildKey = (repository: string, ownKey: string) =>
+    buildCache.cacheKey('container-image-build', { repository, ownKey }) as string;
   return {
     async read(repository, tag) {
-      prepare();
-      if (!(await buildCache.restore(store, authKey, key(repository, tag), root, [RECEIPT], work)))
-        return null;
-      const digest = readFileSync(file, 'utf8');
-      return /^sha256:[a-f0-9]{64}$/.test(digest) ? digest : null;
+      const digest = await load(tagKey(repository, tag));
+      return digest !== null && DIGEST.test(digest) ? digest : null;
     },
-    async write(repository, tag, digest) {
-      prepare();
-      writeFileSync(file, digest);
-      await buildCache.save(store, authKey, key(repository, tag), root, [RECEIPT], work);
+    write: (repository, tag, digest) => save(tagKey(repository, tag), digest),
+    async readBuild(repository, ownKey) {
+      const text = await load(buildKey(repository, ownKey));
+      if (text === null) return null;
+      const { tag, digest, builtAt } = jsonObject(text, 'image build receipt');
+      if (typeof tag !== 'string' || !/^inputs-[a-f0-9]{64}$/.test(tag)) return null;
+      if (typeof digest !== 'string' || !DIGEST.test(digest)) return null;
+      if (typeof builtAt !== 'number' || !Number.isSafeInteger(builtAt)) return null;
+      return { tag, digest, builtAt };
     },
+    writeBuild: (repository, ownKey, build) =>
+      save(buildKey(repository, ownKey), JSON.stringify(build)),
   };
 }
 

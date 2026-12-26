@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// @ts-expect-error Shared JavaScript cache helpers have no declaration file.
+import * as buildCache from './installer-build-cache.mjs';
 import { processRunner } from './installer-engine-contract.js';
 import {
   FakeAccount,
@@ -87,6 +91,204 @@ describe('container image reuse through the installer engine', () => {
     // The compose builder installs nothing from the network.
     expect(counts(await deploy())).toEqual({ builds: 2, pushes: 2, rollouts: 2 });
     expect(counts(await deploy())).toEqual({ builds: 0, pushes: 0, rollouts: 0 });
+  });
+
+  describe('when only outside packages changed', () => {
+    const HOUR = 60 * 60 * 1000;
+    const START = Date.parse('2026-12-26T08:00:00Z');
+    const NONE = { builds: 0, pushes: 0, rollouts: 0 };
+    /** The compose builder installs nothing from the network, so it always matches strictly. */
+    const TWO = { builds: 2, pushes: 2, rollouts: 2 };
+    const staging = { config: { stagingMode: true } } as Parameters<FakeAccount['deploy']>[0];
+    let releases = 0;
+    const outsideRelease = () => {
+      account.aptIndex = createHash('sha256').update(`${++releases}`).digest('hex');
+    };
+    /** A deploy `hours` after the first one, with outside packages that moved just before it. */
+    const deployAfter = async (
+      hours: number,
+      job: Parameters<FakeAccount['deploy']>[0] = staging
+    ) => {
+      vi.setSystemTime(START + hours * HOUR);
+      outsideRelease();
+      return deploy(job);
+    };
+    /** Stored receipts that carry a build time: storage key of the manifest, and its content. */
+    const buildReceipts = () =>
+      [...account.objects]
+        .filter(([key]) => key.startsWith('outputs/'))
+        .map(([key, value]) => {
+          const manifest = JSON.parse(value.toString());
+          const content = account.objects.get(`objects/${manifest.files[0].sha256}`)?.toString();
+          return { key, manifest, content: content ?? '' };
+        })
+        .filter(({ content }) => content.includes('builtAt'));
+    /** Replace a receipt's content, authenticated with this installation's own key. */
+    const rewrite = async (change: (build: Record<string, unknown>) => unknown) => {
+      const root = mkdtempSync(join(tmpdir(), 'installer-receipt-'));
+      account.directories.push(root);
+      const store = {
+        put: async (key: string, file: string) => void account.objects.set(key, readFileSync(file)),
+      };
+      const receipts = buildReceipts();
+      expect(receipts).toHaveLength(3);
+      for (const { manifest, content } of receipts) {
+        const path = manifest.files[0].path as string;
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        writeFileSync(join(root, path), JSON.stringify(change(JSON.parse(content))));
+        const authKey = buildCache.cacheAuthKey(SECRETS.PULUMI_CONFIG_PASSPHRASE);
+        await buildCache.save(store, authKey, manifest.key, root, [path], root);
+      }
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: START });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('reuses a 23-hour-old image in staging mode, and says so', async () => {
+      const first = await deploy(staging);
+      expect(counts(first)).toEqual({ builds: 3, pushes: 3, rollouts: 0 });
+      const second = await deployAfter(23);
+      expect(counts(second)).toEqual(NONE);
+      expect(second.images).toEqual(first.images);
+      const reason = 'staging mode: only outside packages changed, image built 23 h 0 min ago';
+      expect(tail(second)).toEqual([
+        `SandboxDO: reused (${reason})`,
+        `VmAgentContainer: reused (${reason})`,
+        'ComposeBuilderContainer: reused (inputs unchanged)',
+      ]);
+    });
+
+    it('builds the same image outside staging mode', async () => {
+      // Built and recorded in staging mode, so only the mode of the second deploy differs.
+      await deploy(staging);
+      expect(counts(await deployAfter(1, {}))).toEqual(TWO);
+      expect(buildReceipts()).toHaveLength(3);
+    });
+
+    it('stores no build time outside staging mode, and nothing breaks without one', async () => {
+      // These are exactly the receipts written before staging mode had this rule.
+      await deploy();
+      expect(buildReceipts()).toHaveLength(0);
+      expect(counts(await deployAfter(1))).toEqual(TWO);
+      expect(counts(await deployAfter(2))).toEqual(NONE);
+    });
+
+    it('returns to the strict rule on the next deploy after staging mode is turned off', async () => {
+      const first = await deploy(staging);
+      expect(counts(await deployAfter(1))).toEqual(NONE);
+      const strict = await deploy();
+      expect(counts(strict)).toEqual(TWO);
+      expect(strict.images.SandboxDO).not.toBe(first.images.SandboxDO);
+    });
+
+    it('builds again at 24 hours, however often the image was reused before', async () => {
+      const first = await deploy(staging);
+      for (const hours of [6, 12, 18, 23.99])
+        expect(counts(await deployAfter(hours))).toEqual(NONE);
+      const rebuilt = await deployAfter(24);
+      expect(counts(rebuilt)).toEqual(TWO);
+      expect(rebuilt.images.SandboxDO).not.toBe(first.images.SandboxDO);
+      // The new image has its own 24 hours.
+      expect(counts(await deployAfter(47))).toEqual(NONE);
+      expect(counts(await deployAfter(48))).toEqual(TWO);
+    });
+
+    it('takes the maximum age from its setting', async () => {
+      const env = { CONTAINER_IMAGE_STAGING_MAX_AGE_MS: String(2 * HOUR) };
+      await deploy({ ...staging, env });
+      expect(counts(await deployAfter(1, { ...staging, env }))).toEqual(NONE);
+      expect(counts(await deployAfter(2, { ...staging, env }))).toEqual(TWO);
+    });
+
+    it('builds an image whose own file changed, and reuses the other', async () => {
+      await deploy(staging);
+      const second = await deployAfter(1, { ...staging, sandboxScript: 'console.log("edited");' });
+      expect(counts(second)).toEqual({ builds: 1, pushes: 1, rollouts: 1 });
+      expect(tail(second)[0]).toBe('SandboxDO: built (no image for these inputs)');
+      expect(tail(second)[1]).toContain('VmAgentContainer: reused (staging mode');
+    });
+
+    it('builds the images that hold a changed VM agent', async () => {
+      await deploy(staging);
+      const second = await deployAfter(1, { ...staging, vmAgent: 'v2' });
+      expect(counts(second)).toEqual(TWO);
+      expect(tail(second)[0]).toContain('SandboxDO: reused (staging mode');
+    });
+
+    it('never deploys a digest someone else pushed over the recorded tag', async () => {
+      await deploy(staging);
+      const planted = `sha256:${'e'.repeat(64)}`;
+      for (const tag of account.tags.keys()) account.tags.set(tag, planted);
+      const second = await deployAfter(1);
+      expect(counts(second)).toEqual({ builds: 3, pushes: 3, rollouts: 3 });
+      expect(Object.values(second.deployed)).not.toContain(planted);
+      expect(tail(second)[0]).toContain('is not the one this installation pushed');
+    });
+
+    it('builds when the image is gone from the registry', async () => {
+      await deploy(staging);
+      account.tags.clear();
+      expect(counts(await deployAfter(1))).toEqual({ builds: 3, pushes: 3, rollouts: 3 });
+    });
+
+    it('builds when a build time was changed without this installation’s key', async () => {
+      await deploy(staging);
+      const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+      for (const { key, manifest, content } of buildReceipts()) {
+        const forged = content.replace(String(START), String(START + 23 * HOUR));
+        expect(forged).not.toBe(content);
+        const files = [{ ...manifest.files[0], sha256: sha(forged) }];
+        account.objects.set(`objects/${sha(forged)}`, Buffer.from(forged));
+        account.objects.set(key, Buffer.from(JSON.stringify({ ...manifest, files })));
+      }
+      // Were the forged time believed, these images would be two hours old.
+      expect(counts(await deployAfter(25))).toEqual(TWO);
+    });
+
+    it('builds when the receipt is gone or unreadable, and replaces it', async () => {
+      await deploy(staging);
+      for (const { key } of buildReceipts()) account.objects.delete(key);
+      expect(counts(await deployAfter(1))).toEqual(TWO);
+      for (const { key } of buildReceipts()) account.objects.set(key, Buffer.from('not JSON'));
+      expect(counts(await deployAfter(2))).toEqual(TWO);
+      expect(counts(await deployAfter(3))).toEqual(NONE);
+    });
+
+    it.each([
+      ['no build time', ({ tag, digest }: Record<string, unknown>) => ({ tag, digest })],
+      ['a build time of null', (build: object) => ({ ...build, builtAt: null })],
+      ['a build time in words', (build: object) => ({ ...build, builtAt: 'today' })],
+      ['a build time in the future', (build: object) => ({ ...build, builtAt: START + 2 * HOUR })],
+      ['another digest', (build: object) => ({ ...build, digest: `sha256:${'e'.repeat(64)}` })],
+      ['another tag', (build: object) => ({ ...build, tag: 'latest' })],
+      ['no object', () => null],
+    ])('builds when an authentic receipt has %s', async (_name, change) => {
+      await deploy(staging);
+      await rewrite(change);
+      expect(counts(await deployAfter(1))).toEqual(TWO);
+    });
+
+    it('reuses after an authentic receipt is rewritten unchanged', async () => {
+      // The control for the cases above: rewriting alone does not cause the builds.
+      await deploy(staging);
+      await rewrite((build) => build);
+      expect(counts(await deployAfter(1))).toEqual(NONE);
+    });
+
+    it('builds a fresh digest after a failed rollout', async () => {
+      await deploy(staging);
+      const edited = { ...staging, sandboxScript: 'console.log("edited");' };
+      const failed = await account.deploy({ ...edited, rollout: 'failed' });
+      expect(failed.error?.message).toContain('publish-application failed');
+      const retry = await deployAfter(1, edited);
+      expect(counts(retry)).toEqual({ builds: 1, pushes: 1, rollouts: 1 });
+      expect(retry.images.SandboxDO).not.toBe(failed.images.SandboxDO);
+      expect(tail(retry)[0]).toContain('latest rollout failed');
+    });
   });
 
   describe('trusts only a digest this installation pushed', () => {

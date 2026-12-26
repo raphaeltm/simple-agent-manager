@@ -67,6 +67,8 @@ interface Job {
   vmAgent?: string;
   passphrase?: string;
   config?: Partial<InstallerEngineConfig>;
+  /** Extra settings in the builder's environment. */
+  env?: Record<string, string>;
   checkpoint?: EngineCheckpoint;
   /** Status new container rollouts end with. */
   rollout?: 'completed' | 'failed' | 'progressing';
@@ -399,6 +401,7 @@ export class FakeAccount {
           WRANGLER_CI_OVERRIDE_NETWORK_MODE_HOST: '1',
           ...SECRETS,
           PULUMI_CONFIG_PASSPHRASE: job.passphrase ?? SECRETS.PULUMI_CONFIG_PASSPHRASE,
+          ...job.env,
         },
         checkpoint: job.checkpoint,
         save: (state) => {
