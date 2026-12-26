@@ -23,4 +23,12 @@ describe('images loaded on every first visit', () => {
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, width]);
     expect(png.byteLength).toBeLessThanOrEqual(maxBytes);
   });
+
+  it('keeps the head transparent, so it has no box around it on the dark pages', () => {
+    const png = readFileSync(resolve(__dirname, '../../../public/sam-head.png'));
+
+    // A palette PNG (colour type 3, byte 25) stores its transparency in a tRNS chunk.
+    expect(png[25]).toBe(3);
+    expect(png.includes('tRNS')).toBe(true);
+  });
 });
