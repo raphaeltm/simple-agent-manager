@@ -12,11 +12,7 @@ import type {
   MessageCommentRealtimeEvent,
   SessionStateSnapshot,
 } from '../../lib/api';
-import {
-  getTranscribeApiUrl,
-  getWorkspaceConnectionToken,
-  sendFollowUpPrompt,
-} from '../../lib/api';
+import { getTranscribeApiUrl, getWorkspaceConnectionToken, sendFollowUpPrompt } from '../../lib/api';
 import type { PromptDeliveryUpdate } from '../../lib/prompt-delivery-update';
 import { deliveryUpdateMetadataPatch } from '../../lib/prompt-delivery-update';
 import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
