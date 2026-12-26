@@ -106,6 +106,7 @@ Claude Code, Codex, Gemini CLI and OpenCode work on a Mac. Antigravity, Mistral 
 OpenCode, a message you send while the agent works waits until it has finished.
 
 Agents cannot use Docker there, and nobody can see a simulator's window. Agents take screenshots of it instead.
+Signing an app for a real iPhone or for the App Store has not been tried yet.
 
 ## When a chat sleeps
 
