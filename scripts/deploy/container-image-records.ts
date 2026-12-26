@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from 'node:path';
 
 import { jsonObject } from './container-image-fingerprints';
+import type { BuildRecords } from './container-image-staging';
 // @ts-expect-error Shared JavaScript cache helpers have no declaration file.
 import { cacheAuthKey, r2CacheStore } from './installer-build-cache.mjs';
 import type { BuildCacheStore } from './installer-engine-contract';
@@ -30,9 +31,9 @@ export function signedImageRecords(input: {
   store: BuildCacheStore;
   passphrase: string | undefined;
   work: string;
-}): ImageRecords {
+}): ImageRecords & BuildRecords {
   const authKey = cacheAuthKey(input.passphrase, MAC_CONTEXT) as Buffer;
-  const mac = (kind: 'location' | 'record', fields: string[]) =>
+  const mac = (kind: 'location' | 'record' | 'build', fields: unknown[]) =>
     createHmac('sha256', authKey)
       .update(JSON.stringify([kind, ...fields]))
       .digest();
@@ -47,30 +48,47 @@ export function signedImageRecords(input: {
       rmSync(directory, { recursive: true, force: true });
     }
   };
+  const signature = (repository: string, name: string, digest: string, builtAt?: unknown) =>
+    builtAt === undefined
+      ? mac('record', [repository, name, digest])
+      : mac('build', [repository, name, digest, builtAt]);
+  const load = (repository: string, name: string, dated: boolean) =>
+    scratch(async (file) => {
+      if (!(await input.store.get(location(repository, name), file))) return null;
+      if (statSync(file).size > MAX_RECORD_BYTES) return null;
+      const record = jsonObject(readFileSync(file, 'utf8'), 'container image record');
+      const { digest, builtAt, mac: signed } = record;
+      if (typeof digest !== 'string' || !DIGEST.test(digest)) return null;
+      if (typeof signed !== 'string' || !/^[a-f0-9]{64}$/.test(signed)) return null;
+      const expected = signature(repository, name, digest, dated ? builtAt : undefined);
+      return timingSafeEqual(Buffer.from(signed, 'hex'), expected) ? { digest, builtAt } : null;
+    });
+  const save = (repository: string, name: string, digest: string, builtAt?: number) =>
+    scratch(async (file) => {
+      if (!DIGEST.test(digest)) throw new Error('Unexpected container image digest');
+      const signed = signature(repository, name, digest, builtAt).toString('hex');
+      // JSON leaves out an undefined time.
+      writeFileSync(file, JSON.stringify({ digest, builtAt, mac: signed }), { mode: 0o600 });
+      await input.store.put(location(repository, name), file);
+    });
   return {
-    read: (repository, name) =>
-      scratch(async (file) => {
-        if (!(await input.store.get(location(repository, name), file))) return null;
-        if (statSync(file).size > MAX_RECORD_BYTES) return null;
-        const record = jsonObject(readFileSync(file, 'utf8'), 'container image record');
-        const { digest, mac: signature } = record;
-        if (typeof digest !== 'string' || !DIGEST.test(digest)) return null;
-        if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature)) return null;
-        const expected = mac('record', [repository, name, digest]);
-        return timingSafeEqual(Buffer.from(signature, 'hex'), expected) ? digest : null;
-      }),
-    write: (repository, name, digest) =>
-      scratch(async (file) => {
-        if (!DIGEST.test(digest)) throw new Error('Unexpected container image digest');
-        const signature = mac('record', [repository, name, digest]).toString('hex');
-        writeFileSync(file, JSON.stringify({ digest, mac: signature }), { mode: 0o600 });
-        await input.store.put(location(repository, name), file);
-      }),
+    read: async (repository, name) => (await load(repository, name, false))?.digest ?? null,
+    write: (repository, name, digest) => save(repository, name, digest),
+    async readBuild(repository, name) {
+      const record = await load(repository, name, true);
+      return record && typeof record.builtAt === 'number' && Number.isSafeInteger(record.builtAt)
+        ? { digest: record.digest, builtAt: record.builtAt }
+        : null;
+    },
+    writeBuild: (repository, name, { digest, builtAt }) => save(repository, name, digest, builtAt),
   };
 }
 
 /** Records in the state bucket of the deploy environment. Throws when it cannot be used. */
-export function imageRecordsFromEnv(env: NodeJS.ProcessEnv, work: string): ImageRecords {
+export function imageRecordsFromEnv(
+  env: NodeJS.ProcessEnv,
+  work: string
+): ImageRecords & BuildRecords {
   return signedImageRecords({
     store: r2CacheStore({
       accountId: env.CLOUDFLARE_ACCOUNT_ID ?? '',
