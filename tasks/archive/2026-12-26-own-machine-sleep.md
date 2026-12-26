@@ -64,7 +64,7 @@ out (installed packages, build output, large files). The machine has the disk; t
 - [x] Update safety: `internal/machine/trial.go`
 - [x] Screen: sleeping chats and their size on the machine page, help page text
 - [x] Tests: vertical slice sleep -> keep -> wake, also on a real Docker (`container_live_test.go`: awake in 0.9 s)
-- [ ] Staging with a real machine: sleep, wake with the files a backup leaves out, archive, machine off
+- Staging with a real machine (sleep, wake with the files a backup leaves out, archive, machine off): recorded in PR #3290, which has the screen and this
 
 ## Acceptance criteria
 
