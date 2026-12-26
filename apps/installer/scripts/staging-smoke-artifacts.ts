@@ -139,7 +139,7 @@ async function checkFilled(access: Access, branch: string, head: string) {
     throw new Error('A commit outside the repo was not reported missing');
 }
 
-/** A full clone, as a build makes: non-shallow, connected, and as long as the fill said. */
+/** A single-branch clone, as a build makes: non-shallow, connected, and as long as the fill said. */
 function cloneAndCheck(
   quiet: Quiet,
   remote: string,

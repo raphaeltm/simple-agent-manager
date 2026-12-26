@@ -286,7 +286,11 @@ Write only where the account offers them, `src/credentials.ts`).
   `http.<remote>.extraHeader` set through `GIT_CONFIG_*` environment variables;
   the supervisor deletes it before the engine runs, and the builder revokes it once
   the container reports prepared source; a revocation Cloudflare does not confirm
-  keeps the token ID and is retried. If the internal clone itself fails, the same pinned commit is cloned from GitHub without the header. A repo that lacks the commit (it lags GitHub,
+  keeps the token ID and is retried. The clone takes only the default branch
+  (`--single-branch`: 70 MB from GitHub instead of 1.6 GB). A commit that is not on it is
+  fetched by hash when the remote lists it as the head of a branch or tag, else by fetching
+  every branch and tag. A commit found in none of them is refused, even if GitHub would serve
+  it by hash from a fork or pull request. If the internal clone itself fails, the same pinned commit is cloned from GitHub without the header. A repo that lacks the commit (it lags GitHub,
   or the commit is not on `main`, such as a staging installer's branch commit), or
   no usable repo, means GitHub, as before, and the coordinator starts a sync for a
   lagging repo. While the internal repo only mirrors GitHub, a first build from it
