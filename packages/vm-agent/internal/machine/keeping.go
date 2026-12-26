@@ -125,7 +125,6 @@ func (m *slotManager) continueFiles(ctx context.Context, slot *Slot) (*Slot, err
 	defer m.lock(slot.Continues)()
 	old := m.sleeping(slot.Continues)
 	if old == nil || old.ProjectID != slot.ProjectID || !exists(m.layout.SlotDir(old.WorkspaceID)) {
-		slot.Continues = ""
 		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
 	if err := os.Rename(m.layout.SlotDir(old.WorkspaceID), m.layout.SlotDir(slot.WorkspaceID)); err != nil {

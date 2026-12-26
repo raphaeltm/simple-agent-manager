@@ -184,8 +184,9 @@ func TestTheNextWakeTakesTheFilesFromAnUnfinishedOne(t *testing.T) {
 	r.put(t, "WS2", "work/newer")
 	r.wake(t, "FOREIGN", "WS1", "another")
 	r.runs(t, "FOREIGN")
-	if r.slots.get("WS2") == nil {
-		t.Fatal("another project ended the chat's workspace")
+	r.remove(t, "FOREIGN")
+	if r.slots.get("WS2") == nil || r.has("WS1", "") {
+		t.Fatal("another project ended the chat's workspace, or left it its own files")
 	}
 	r.wake(t, "WS3", "WS1", "proj-WS1")
 	r.runs(t, "WS3")
@@ -200,6 +201,29 @@ func TestTheNextWakeTakesTheFilesFromAnUnfinishedOne(t *testing.T) {
 	r.slots.tidy(context.Background(), keptRules{Days: 7, Forget: []string{"WS1"}})
 	if r.has("WS1", "") || there(r.layout.SlotFile("WS1")) {
 		t.Error("an ended chat left its files")
+	}
+}
+
+func TestAnUnusualEndLosesNoFiles(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.asleep(t, "WS1")
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "proj-WS1", Continues: "WS1"}); err != nil {
+		t.Fatal(err)
+	}
+	r.put(t, "WS2", "work/other") // the kept files never moved here
+	if status := r.remove(t, "WS2"); status != http.StatusOK || !r.has("WS1", "work/node_modules/big") || r.has("WS1", "work/other") {
+		t.Errorf("a wake without the files ended with %d", status)
+	}
+	// Going to sleep takes several steps, and SAM's answer may come in between.
+	r.create(t, "HALF")
+	r.runs(t, "HALF")
+	if err := r.slots.markDeleting("HALF", "", true); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.tidy(context.Background(), keptRules{Days: 7, Forget: []string{"HALF"}})
+	r.slots.settle(context.Background())
+	if r.slots.sleeping("HALF") == nil || !r.has("HALF", "work") {
+		t.Error("a chat on its way to sleep lost its files")
 	}
 }
 
