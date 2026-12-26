@@ -111,12 +111,17 @@ func ConfigureStandaloneGitCredentialHelper(helperPath, workspaceID string, time
 		return
 	}
 
-	// Prefer system config so the helper applies regardless of HOME/user. Fall
-	// back to global if the system gitconfig is not writable.
+	useStandaloneGitCredentialHelper(helperPath)
+}
+
+// useStandaloneGitCredentialHelper points Git at the helper. It prefers system config so the helper
+// applies regardless of HOME/user, and falls back to global if the system gitconfig is not writable.
+// That one is in the home folder, which a restored backup replaces, so a restore calls this again.
+func useStandaloneGitCredentialHelper(helperPath string) {
 	if out, err := exec.Command(standaloneGitBinaryPath, "config", "--system", "credential.helper", helperPath).CombinedOutput(); err != nil {
 		slog.Warn("standalone git: system credential.helper config failed, trying global",
 			"error", err, "output", strings.TrimSpace(string(out)))
-		if out2, err2 := exec.Command(standaloneGitBinaryPath, "config", "--global", "credential.helper", helperPath).CombinedOutput(); err2 != nil {
+		if out2, err2 := exec.Command(standaloneGitBinaryPath, "config", "--global", "--replace-all", "credential.helper", helperPath).CombinedOutput(); err2 != nil {
 			slog.Warn("standalone git: global credential.helper config failed; agent git auth unavailable",
 				"error", err2, "output", strings.TrimSpace(string(out2)))
 			return
@@ -125,7 +130,7 @@ func ConfigureStandaloneGitCredentialHelper(helperPath, workspaceID string, time
 	if out, err := exec.Command(standaloneGitBinaryPath, "config", "--system", "credential.useHttpPath", "true").CombinedOutput(); err != nil {
 		slog.Warn("standalone git: system credential.useHttpPath config failed, trying global",
 			"error", err, "output", strings.TrimSpace(string(out)))
-		if out2, err2 := exec.Command(standaloneGitBinaryPath, "config", "--global", "credential.useHttpPath", "true").CombinedOutput(); err2 != nil {
+		if out2, err2 := exec.Command(standaloneGitBinaryPath, "config", "--global", "--replace-all", "credential.useHttpPath", "true").CombinedOutput(); err2 != nil {
 			slog.Warn("standalone git: global credential.useHttpPath config failed; GitLab git auth may be unavailable",
 				"error", err2, "output", strings.TrimSpace(string(out2)))
 		}

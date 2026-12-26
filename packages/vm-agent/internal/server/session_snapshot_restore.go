@@ -133,6 +133,11 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 			_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "home_failed", err.Error(), callbackToken)
 			return nil, err
 		}
+		// The chat may have slept on another machine, whose Git settings are now in the home folder.
+		if s.config.GitCredentialHelperPath != "" {
+			useStandaloneGitCredentialHelper(s.config.GitCredentialHelperPath)
+		}
+		configureStandaloneGitIdentity(ctx, runtime)
 	}
 	parts.Home = s.config.IsStandaloneMode()
 	nextLifecyclePhase(ctx, "git_restore")
