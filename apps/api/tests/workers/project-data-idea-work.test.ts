@@ -472,6 +472,86 @@ describe('getIdeaWorkSnapshots', () => {
     });
   });
 
+  /**
+   * What the page costs must depend on the page, not on the project's link history. A wrong
+   * query plan returns the same rows, so only counting the rows SQLite read can catch it
+   * (`listIdeaAssetLinksForTargets` once read every chat link once per idea asked for).
+   */
+  it('reads no more rows when thousands of unrelated links exist', async () => {
+    await runInDurableObject(
+      env.PROJECT_DATA.get(env.PROJECT_DATA.idFromName('idea-work-read-cost')),
+      async (instance: ProjectData) => {
+        const ideaIds = Array.from({ length: 50 }, (_, index) => `idea-${index}`);
+        const record = (
+          sourceId: string,
+          targetKind: LinkWrite['targetKind'],
+          targetId: string,
+          relation: LinkRelation
+        ) =>
+          instance.recordResourceLink(
+            {
+              sourceKind: 'session',
+              sourceId,
+              targetKind,
+              targetId,
+              relation,
+              origin: 'explicit',
+              context: null,
+            },
+            LIMITS
+          );
+        for (const ideaId of ideaIds) {
+          const sessionId = await instance.createSession(null, `Chat for ${ideaId}`, null);
+          await record(sessionId, 'idea', ideaId, 'works_on');
+          await record(sessionId, 'file', `file-of-${ideaId}`, 'uploaded');
+        }
+
+        // Count through the object's own SQL handle, so the read is the real RPC method's.
+        const target = instance as unknown as { sql: SqlStorage };
+        const readCost = async () => {
+          const sql = target.sql;
+          const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+          target.sql = new Proxy(sql, {
+            get(inner, prop) {
+              if (prop !== 'exec') return Reflect.get(inner, prop);
+              return (query: string, ...args: SqlStorageValue[]) => {
+                const cursor = inner.exec(query, ...args);
+                cursors.push(cursor);
+                return cursor;
+              };
+            },
+          });
+          try {
+            const snapshots = await instance.getIdeaWorkSnapshots(ideaIds, CAPS);
+            return { snapshots, rows: cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0) };
+          } finally {
+            target.sql = sql;
+          }
+        };
+
+        const before = await readCost();
+        // Other chats' links to other ideas, files and pull requests: all noise for this page.
+        target.sql.exec(
+          `WITH RECURSIVE noise(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM noise WHERE n < 6000)
+           INSERT INTO resource_links (id, source_kind, source_id, target_kind, target_id,
+             relation, origin, first_at, last_at)
+           SELECT 'noise-' || n, 'session', 'other-chat-' || (n % 500),
+             CASE n % 3 WHEN 0 THEN 'idea' WHEN 1 THEN 'file' ELSE 'pr' END,
+             'other-target-' || n, 'works_on', 'auto', n, n FROM noise`
+        );
+        const after = await readCost();
+
+        // The page has content, and the noise changed none of it.
+        for (const ideaId of ideaIds) {
+          expect(after.snapshots[ideaId]?.fileIds).toEqual([`file-of-${ideaId}`]);
+        }
+        expect(after.snapshots).toEqual(before.snapshots);
+        expect(before.rows).toBeGreaterThan(ideaIds.length);
+        expect(after.rows).toBeLessThanOrEqual(before.rows + 10);
+      }
+    );
+  });
+
   it('counts the notes on each idea, and omits deleted ones', async () => {
     const stub = getStub('idea-work-updates');
     const sessionId = await stub.createSession(null, 'Working on it', 'task-work');
