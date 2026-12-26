@@ -5,22 +5,24 @@
  * Wrangler builds Dockerfiles itself and, on a fresh runner, always pushes a new
  * digest, which starts a container rollout (2026-11: ~6 min build and push plus
  * ~6 min rollout per deploy). Here every image input is keyed
- * (`container-image-inputs.ts`). A registry tag `inputs-<key>` in the repository
- * Wrangler uses records an image built from those inputs:
+ * (`container-image-inputs.ts`), and a deploy that pushes an image records its digest
+ * under that key (`container-image-records.ts`; a registry tag would not show who pushed it):
  *
- * - tag present: deploy its digest. Same digest as the running application means
- *   Wrangler applies no change and starts no rollout.
- * - tag absent, but an image exists whose other inputs are the same and only the binaries
- *   compiled from this repository differ (tag `layers-<key without them>`): put the new
+ * - recorded for these inputs: deploy that digest. Same digest as the running application
+ *   means Wrangler applies no change and starts no rollout.
+ * - not recorded, but a full build is whose other inputs are the same and only the binaries
+ *   compiled from this repository differ (record `layers-<key without them>`): put the new
  *   binaries in one layer on top of it. Any other changed input, an apt or npm release
  *   included, changes that key too, so an append never carries an old package forward.
- * - neither tag: build with Wrangler's flags, push under both tags, deploy the digest.
+ * - neither: build with Wrangler's flags, push, record under both names, deploy the digest.
  *   The rollout gate (`wait-container-rollout.ts`) waits for a new digest as before.
- * - no key, or any lookup/push doubt: no override; Wrangler builds the Dockerfile
- *   exactly as it did before this step existed.
+ * - no key, or any registry doubt: no override; Wrangler builds the Dockerfile exactly as
+ *   it did before this step existed.
  *
- * The chosen references go to `GITHUB_ENV` as `SAM_CONTAINER_IMAGE_OVERRIDES`, so
- * the later tail-consumer re-sync keeps them, and into the generated env section.
+ * Classes that already have an image in `SAM_CONTAINER_IMAGE_OVERRIDES` are left alone. The
+ * chosen references go into the generated env section, to `GITHUB_ENV` in CI (so the later
+ * tail-consumer re-sync keeps them), and to `CONTAINER_IMAGE_DECISIONS_FILE` for the
+ * installation engine.
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -34,6 +36,7 @@ import {
   composeImageKey,
   type InputFingerprints,
 } from './container-image-inputs';
+import { type ImageRecords, imageRecordsFromEnv } from './container-image-records';
 import {
   BUILD_FLAGS,
   type CompiledFile,
@@ -84,11 +87,25 @@ export const COMPILED_FILES: Readonly<Record<string, readonly CompiledFile[]>> =
 };
 
 export type Outcome = 'reused' | 'appended' | 'built' | 'rebuild-by-wrangler';
+/** Why, as fixed words: installation services store these with the job. */
+export type Cause =
+  | 'inputs-unchanged'
+  | 'binaries-changed'
+  | 'inputs-changed'
+  | 'records-unreadable'
+  | 'rollout-failed'
+  | 'rollout-unreadable'
+  | 'append-failed'
+  | 'inputs-not-keyable'
+  | 'fingerprint-failed'
+  | 'registry-unreadable'
+  | 'push-failed';
 
 export interface Decision {
   className: string;
   key: string | null;
   outcome: Outcome;
+  cause: Cause;
   reason: string;
   reference: string | null;
   seconds: number;
@@ -98,10 +115,11 @@ export interface ResolveDeps {
   accountId: string;
   contextDir: string;
   registry: RegistryIo;
+  records: ImageRecords;
   fingerprint(dockerfile: string): Promise<InputFingerprints>;
   /**
-   * True when the application's latest container rollout failed or was
-   * cancelled. Throws when that cannot be read. Either way the image is rebuilt
+   * True when the application's latest container rollout failed, was cancelled
+   * or never started (`latestRolloutFailedIn`). Throws when that cannot be read. Either way the image is rebuilt
    * to a fresh digest so the deploy starts a new rollout: reusing the digest of a
    * failed rollout would start none, and the rollout gate would fail every deploy.
    */
@@ -122,6 +140,7 @@ export async function resolveContainerImage(
   const started = deps.now();
   const decide = (
     outcome: Outcome,
+    cause: Cause,
     reason: string,
     key: string | null,
     reference: string | null
@@ -129,19 +148,20 @@ export async function resolveContainerImage(
     className: target.className,
     key,
     outcome,
+    cause,
     reason,
     reference,
     seconds: Math.round((deps.now() - started) / 1000),
   });
-  const rebuild = (reason: string, key: string | null = null) =>
-    decide('rebuild-by-wrangler', reason, key, null);
+  const rebuild = (cause: Cause, reason: string, key: string | null = null) =>
+    decide('rebuild-by-wrangler', cause, reason, key, null);
 
   const dockerfile = deps.readFile(join(deps.contextDir, target.dockerfile));
   const analysis = analyzeDockerfile(dockerfile);
-  if (!analysis.ok) return rebuild(`inputs not keyable: ${analysis.reason}`);
+  if (!analysis.ok) return rebuild('inputs-not-keyable', `inputs not keyable: ${analysis.reason}`);
   const compiled = COMPILED_FILES[target.dockerfile] ?? [];
   let key: string;
-  let layersTag: string | undefined;
+  let layers: string | undefined;
   try {
     const fingerprints = await deps.fingerprint(dockerfile);
     const keyFor = (copies: string[]) =>
@@ -155,9 +175,9 @@ export async function resolveContainerImage(
     const { copies } = analysis.inputs;
     key = keyFor(copies);
     if (compiled.length)
-      layersTag = `layers-${keyFor(copies.filter((path) => !compiled.some((file) => file.source === path)))}`;
+      layers = `layers-${keyFor(copies.filter((path) => !compiled.some((file) => file.source === path)))}`;
   } catch (error) {
-    return rebuild(`fingerprint failed: ${message(error)}`);
+    return rebuild('fingerprint-failed', `fingerprint failed: ${message(error)}`);
   }
   const repository = `${REGISTRY}/${deps.accountId}/${target.repository}`;
   const tag = `inputs-${key}`;
@@ -167,41 +187,63 @@ export async function resolveContainerImage(
       throw new Error(`Unexpected image reference ${value}`);
     return value;
   };
-  let buildReason = 'no image for these inputs';
-  let rolloutFailed: boolean;
+  // The image is already pushed; an unwritten record only costs the next deploy a build.
+  const remember = async (names: string[], digest: string) => {
+    for (const name of names)
+      await deps.records
+        .write(repository, name, digest)
+        .catch((error: unknown) =>
+          console.error(`Could not record ${target.className}: ${message(error)}`)
+        );
+  };
+
+  let cause: Cause = 'inputs-changed';
+  let reason = 'no recorded image for these inputs';
+  let recorded: string | null = null;
+  let base: string | null = null;
   try {
-    rolloutFailed = await deps.latestRolloutFailed(target.repository);
+    if (await deps.latestRolloutFailed(target.repository)) {
+      cause = 'rollout-failed';
+      reason = 'latest rollout failed or never started; building a fresh digest to roll out again';
+    }
   } catch (error) {
-    rolloutFailed = true;
-    buildReason = `rollout state unreadable (${message(error)}); building a fresh digest`;
+    cause = 'rollout-unreadable';
+    reason = `rollout state unreadable (${message(error)}); building a fresh digest`;
   }
-  if (rolloutFailed && buildReason === 'no image for these inputs')
-    buildReason = 'latest rollout failed; building a fresh digest to roll out again';
-  if (!rolloutFailed) {
+  if (cause === 'inputs-changed') {
     try {
-      const existing = await deps.registry.lookup(repository, tag);
-      if (existing) return decide('reused', 'inputs unchanged', key, reference(existing));
+      recorded = await deps.records.read(repository, tag);
+      if (!recorded && layers) base = await deps.records.read(repository, layers);
     } catch (error) {
-      return rebuild(`registry lookup failed: ${message(error)}`, key);
-    }
-  }
-  if (layersTag && !rolloutFailed) {
-    try {
-      const base = await deps.registry.lookup(repository, layersTag);
-      if (base) {
-        const digest = await deps.registry.appendFiles(repository, base, tag, compiled);
-        return decide('appended', 'only compiled binaries changed', key, reference(digest));
-      }
-    } catch (error) {
-      buildReason = `append failed (${message(error)}); building in full`;
+      cause = 'records-unreadable';
+      reason = `image records unreadable: ${message(error)}`;
     }
   }
   try {
-    const digest = await deps.registry.buildAndPush(target, repository, tag, layersTag);
-    return decide('built', buildReason, key, reference(digest));
+    if (recorded && (await deps.registry.has(repository, recorded)))
+      return decide('reused', 'inputs-unchanged', 'inputs unchanged', key, reference(recorded));
+  } catch (error) {
+    return rebuild('registry-unreadable', `registry lookup failed: ${message(error)}`, key);
+  }
+  if (base) {
+    try {
+      const digest = await deps.registry.appendFiles(repository, base, tag, compiled);
+      const image = reference(digest);
+      await remember([tag], digest);
+      return decide('appended', 'binaries-changed', 'only compiled binaries changed', key, image);
+    } catch (error) {
+      cause = 'append-failed';
+      reason = `append failed (${message(error)}); building in full`;
+    }
+  }
+  try {
+    const digest = await deps.registry.buildAndPush(target, repository, tag);
+    const image = reference(digest);
+    await remember(layers ? [tag, layers] : [tag], digest);
+    return decide('built', cause, reason, key, image);
   } catch (error) {
     if (error instanceof ImageBuildError) throw error;
-    return rebuild(`push failed: ${message(error)}`, key);
+    return rebuild('push-failed', `push failed: ${message(error)}`, key);
   }
 }
 
@@ -229,12 +271,22 @@ export function applyImageOverrides(
   return TOML.stringify(config as TOML.JsonMap);
 }
 
-/** Whether the highest-target rollout ended without completing. */
+/**
+ * Whether the running instances may lack the application's image: the highest-target rollout ended
+ * without completing, or it completed for another image. The second happens when Wrangler updated
+ * the application and stopped before it started the rollout; it would see no change next time.
+ */
 export function latestRolloutFailedIn(
-  history: Pick<Rollout, 'status' | 'target_version'>[]
+  history: Pick<Rollout, 'status' | 'target_version' | 'targetImage'>[],
+  applicationImage?: string
 ): boolean {
   const latest = [...history].sort((a, b) => b.target_version - a.target_version)[0];
-  return latest !== undefined && ['failed', 'cancelled', 'canceled'].includes(latest.status);
+  if (!latest) return false;
+  if (latest.status === 'completed')
+    return Boolean(
+      applicationImage && latest.targetImage && latest.targetImage !== applicationImage
+    );
+  return ['failed', 'cancelled', 'canceled'].includes(latest.status);
 }
 
 export function summaryMarkdown(decisions: Decision[]): string {
@@ -252,9 +304,11 @@ export function summaryMarkdown(decisions: Decision[]): string {
   ].join('\n');
 }
 
-async function main() {
-  const env = process.env;
-  const root = resolve(import.meta.dirname, '../..');
+/** No records: every image is built. */
+const NO_RECORDS: ImageRecords = { read: async () => null, write: async () => undefined };
+
+/** The step as deploys run it, on the checkout at `root`. */
+export async function resolveCheckoutImages(root: string, env: NodeJS.ProcessEnv): Promise<void> {
   const contextDir = join(root, 'apps/api');
   const tomlPath = join(contextDir, 'wrangler.toml');
   const accountId = env.CLOUDFLARE_ACCOUNT_ID;
@@ -268,11 +322,14 @@ async function main() {
   const toml = readFileSync(tomlPath, 'utf8');
   const topLevel = TOML.parse(toml) as { containers?: { class_name: string; image: string }[] };
   const names = containerApplicationNames(toml, worker, environment);
-  const targets: ContainerTarget[] = (topLevel.containers ?? []).map((container, index) => ({
-    className: container.class_name,
-    dockerfile: container.image.replace(/^\.\//, ''),
-    repository: names[index],
-  }));
+  const given = containerImageOverrides(env.SAM_CONTAINER_IMAGE_OVERRIDES ?? '');
+  const targets: ContainerTarget[] = (topLevel.containers ?? [])
+    .map((container, index) => ({
+      className: container.class_name,
+      dockerfile: container.image.replace(/^\.\//, ''),
+      repository: names[index],
+    }))
+    .filter((target) => !Object.hasOwn(given, target.className));
   const timeoutMs = positiveInteger(
     env,
     'CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS',
@@ -289,10 +346,17 @@ async function main() {
       MAX_REGISTRY_CREDENTIAL_MINUTES
     ),
   });
+  let records = NO_RECORDS;
+  try {
+    records = imageRecordsFromEnv(env, join(root, '.wrangler', 'container-image-records'));
+  } catch (error) {
+    console.error(`No image is reused: ${message(error)}`);
+  }
   const deps: ResolveDeps = {
     accountId,
     contextDir,
     registry,
+    records,
     latestRolloutFailed: async (applicationName) => {
       // A fresh deadline per read: an earlier image's build can take minutes.
       const rollouts = createRolloutApi(accountId, token, AbortSignal.timeout(timeoutMs));
@@ -300,7 +364,7 @@ async function main() {
         (a) => a.name === applicationName
       );
       if (!application) return false; // First install: nothing to roll out again.
-      return latestRolloutFailedIn(await rollouts.rollouts(application.id));
+      return latestRolloutFailedIn(await rollouts.rollouts(application.id), application.image);
     },
     readFile: (path) => readFileSync(path, 'utf8'),
     now: Date.now,
@@ -322,9 +386,12 @@ async function main() {
   } finally {
     registry.dispose();
   }
-  const overrides = Object.fromEntries(
-    decisions.filter((d) => d.reference).map((d) => [d.className, d.reference as string])
-  );
+  const overrides = {
+    ...given,
+    ...Object.fromEntries(
+      decisions.filter((d) => d.reference).map((d) => [d.className, d.reference as string])
+    ),
+  };
   writeFileSync(tomlPath, applyImageOverrides(toml, environment, overrides), 'utf8');
   // The installation engine has no GITHUB_ENV; it reads the decisions from this file.
   if (env.CONTAINER_IMAGE_DECISIONS_FILE)
@@ -338,7 +405,7 @@ async function main() {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   try {
-    await main();
+    await resolveCheckoutImages(resolve(import.meta.dirname, '../..'), process.env);
   } catch (error) {
     console.error(message(error));
     process.exitCode = 1;

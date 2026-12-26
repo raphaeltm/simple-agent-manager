@@ -638,7 +638,7 @@ describe('installation engine', () => {
     expect(lines.some((line) => line.includes('prepare-container'))).toBe(false);
     for (const path of VM_AGENT_OUTPUTS)
       expect(readFileSync(join(root, path), 'utf8')).toBe(`prebuilt ${path}`);
-    // Published images win: this account's own reuse step does not run.
+    // Every image was published, so nothing is left for this account's own reuse step.
     expect(lines.some((line) => line.includes('container-image-reuse.ts'))).toBe(false);
     const reference = `registry.cloudflare.com/${config.accountId}/${config.prefix}-api-prod-sandboxdo-prebuilt@${digest}`;
     const resync = f.commands.findIndex(
@@ -679,7 +679,13 @@ describe('installation engine', () => {
   describe('container images', () => {
     const digest = `sha256:${'b'.repeat(64)}`;
     const reference = `registry.cloudflare.com/${config.accountId}/${config.prefix}-api-prod-sandboxdo-production@${digest}`;
-    const decision = { className: 'SandboxDO', outcome: 'reused', reference, seconds: 4 };
+    const decision = {
+      className: 'SandboxDO',
+      outcome: 'reused',
+      cause: 'inputs-unchanged',
+      reference,
+      seconds: 4,
+    };
     const lines = (commands: Array<{ executable: string; args: string[] }>) =>
       commands.map((entry) => [entry.executable, ...entry.args].join(' '));
     const isReuse = (line: string) => line.includes('scripts/deploy/container-image-reuse.ts');
@@ -693,6 +699,7 @@ describe('installation engine', () => {
         {
           className: 'VmAgentContainer',
           outcome: 'rebuild-by-wrangler',
+          cause: 'fingerprint-failed',
           reference: null,
           seconds: 1,
         },
@@ -735,10 +742,14 @@ describe('installation engine', () => {
       expect(resync).toBeLessThan(all.findIndex(isApiDeploy));
       expect(state?.timings?.commands).toEqual(
         expect.arrayContaining([
-          { phase: 'bootstrap-api-tail', label: 'container-image sandboxdo reused', ms: 4000 },
           {
             phase: 'bootstrap-api-tail',
-            label: 'container-image vmagentcontainer rebuild-by-wrangler',
+            label: 'container-image sandboxdo reused inputs-unchanged',
+            ms: 4000,
+          },
+          {
+            phase: 'bootstrap-api-tail',
+            label: 'container-image vmagentcontainer rebuild-by-wrangler fingerprint-failed',
             ms: 1000,
           },
         ])
@@ -747,6 +758,18 @@ describe('installation engine', () => {
       for (const { label } of state?.timings?.commands ?? [])
         expect(label).toMatch(/^[a-z0-9][a-z0-9 .-]{0,159}$/);
       expect(events.some((event) => event.phase === 'container-images')).toBe(false);
+    });
+
+    it('leaves the images of a CI deploy to its own workflow step', async () => {
+      const f = fixture();
+      // A CI deploy runs against an installation that already has its keys.
+      for (const name of INSTALLATION_KEY_NAMES) f.workerSecrets.set(name, 'existing');
+      await runInstallerEngine(
+        { ...config, ownerEmail: undefined, profile: 'legacy-ci' },
+        { ...f, environment: privateEnv, emit() {}, save() {} }
+      );
+      expect(lines(f.commands).some(isApiDeploy)).toBe(true);
+      expect(lines(f.commands).some(isReuse)).toBe(false);
     });
 
     it.each([

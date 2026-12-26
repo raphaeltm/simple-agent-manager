@@ -234,12 +234,13 @@ A channel with nothing published says so, for example **No Versioned release yet
 Prebuilt parts come from SAM's latest Daily release and are reused only when the code they were
 built from is unchanged, so an Edge or Versioned update may build a few more parts itself and take
 a little longer. Your service also reuses what its own last builds produced: container images,
-VM agent binaries and the CLI are built again only when something that goes into them changed
+VM agent binaries and the CLI are built again only when something that goes into them changed,
+or, for an image, when its last rollout did not finish
 ([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). An update that
 changes none of them takes minutes instead of rebuilding everything.
 
 New container images replace the running ones in two steps, so a broken image reaches part of
-your containers first. While staging mode is on, agent deploys replace them all in one step,
+your containers first. Deploys requested while staging mode is on replace them all in one step,
 which is faster (`deployEngineApi()` in `scripts/deploy/installer-engine-deploy.ts`).
 
 Services created before channels arrived (around 22 December 2026) have no **Update channel**
@@ -449,6 +450,7 @@ mode it was requested under, including when you resume it. To turn it on, tick t
 | Always required                             | A full 40-character SHA, in the internal repo, supporting the installer                     | The same                                                                                                 |
 | A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
 | Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
+| New container images                        | Replace the running ones in two steps                                                       | Replace them all in one step, your own updates included                                                  |
 | This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
 | Your updates                                | Latest release on your update channel, forward only, with your approval                     | The same                                                                                                 |
 

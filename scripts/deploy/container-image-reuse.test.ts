@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fingerprintInputs, type FingerprintIo } from './container-image-fingerprints';
 import { analyzeDockerfile } from './container-image-inputs';
+import type { ImageRecords } from './container-image-records';
 import {
   applyImageOverrides,
   COMPILED_FILES,
@@ -24,8 +25,6 @@ const REPOSITORY = 'sam-api-staging-vmagentcontainer-staging';
 const REGISTRY_REPOSITORY = `registry.cloudflare.com/${ACCOUNT}/${REPOSITORY}`;
 const DIGEST = `sha256:${'d'.repeat(64)}`;
 const NEW_DIGEST = `sha256:${'e'.repeat(64)}`;
-/** A first build looks for the image, then for one to append to. */
-const FIRST_BUILD_LOOKUPS = 2;
 const target: ContainerTarget = {
   className: 'VmAgentContainer',
   dockerfile: 'Dockerfile.vm-agent-container',
@@ -95,15 +94,30 @@ function fakeNetwork(upstream: Upstream): FingerprintIo & { npmCalls: string[] }
   };
 }
 
+/** Records as the state bucket keeps them (container-image-records.test.ts covers the signing). */
+function fakeRecords() {
+  const digests = new Map<string, string>();
+  return {
+    digests,
+    read: vi.fn(
+      async (repository: string, name: string) => digests.get(`${repository} ${name}`) ?? null
+    ),
+    write: vi.fn(async (repository: string, name: string, digest: string) => {
+      digests.set(`${repository} ${name}`, digest);
+    }),
+  } satisfies ImageRecords & { digests: Map<string, string> };
+}
+
 describe('resolveContainerImage through the real analysis and fingerprints', () => {
   let context: string;
   let upstream: Upstream;
   let registry: RegistryIo & {
-    lookup: ReturnType<typeof vi.fn>;
+    has: ReturnType<typeof vi.fn>;
     buildAndPush: ReturnType<typeof vi.fn>;
     appendFiles: ReturnType<typeof vi.fn>;
   };
-  let published: Map<string, string>;
+  let published: Set<string>;
+  let records: ReturnType<typeof fakeRecords>;
   let appends: number;
   let network: ReturnType<typeof fakeNetwork>;
   let rolloutState: 'completed' | 'failed' | 'unreadable';
@@ -142,23 +156,19 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     network = fakeNetwork(upstream);
     rolloutState = 'completed';
     // A registry that remembers what was pushed, like the account registry does.
-    published = new Map();
+    published = new Set();
+    records = fakeRecords();
     appends = 0;
     registry = {
-      lookup: vi.fn(
-        async (repository: string, tag: string) => published.get(`${repository}:${tag}`) ?? null
-      ),
-      buildAndPush: vi.fn(
-        async (_target: ContainerTarget, repository: string, tag: string, layersTag?: string) => {
-          const digest = published.size ? NEW_DIGEST : DIGEST;
-          published.set(`${repository}:${tag}`, digest);
-          if (layersTag) published.set(`${repository}:${layersTag}`, digest);
-          return digest;
-        }
-      ),
-      appendFiles: vi.fn(async (repository: string, _base: string, tag: string) => {
+      has: vi.fn(async (_repository: string, digest: string) => published.has(digest)),
+      buildAndPush: vi.fn(async () => {
+        const digest = published.size ? NEW_DIGEST : DIGEST;
+        published.add(digest);
+        return digest;
+      }),
+      appendFiles: vi.fn(async () => {
         const digest = `sha256:${String(++appends).repeat(64)}`;
-        published.set(`${repository}:${tag}`, digest);
+        published.add(digest);
         return digest;
       }),
     };
@@ -169,6 +179,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     accountId: ACCOUNT,
     contextDir: context,
     registry,
+    records,
     latestRolloutFailed: async (name) => {
       expect(name).toBe(REPOSITORY);
       if (rolloutState === 'unreadable') throw new Error('Container rollout API HTTP 503');
@@ -197,8 +208,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     expect(registry.buildAndPush).toHaveBeenCalledWith(
       target,
       REGISTRY_REPOSITORY,
-      `inputs-${first.key}`,
-      expect.stringMatching(/^layers-[a-f0-9]{64}$/)
+      `inputs-${first.key}`
     );
 
     const second = await resolveContainerImage(target, deps());
@@ -224,9 +234,45 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
       expect(next).toMatchObject({ outcome: 'built', key: first.key });
       expect(next.reason).toMatch(reason);
       expect(next.reference).toBe(`${REGISTRY_REPOSITORY}@${NEW_DIGEST}`);
-      expect(registry.lookup).toHaveBeenCalledTimes(FIRST_BUILD_LOOKUPS);
+      // The new digest replaces the recorded one, so the next deploy does not go back.
+      rolloutState = 'completed';
+      expect(await resolveContainerImage(target, deps())).toMatchObject({
+        outcome: 'reused',
+        reference: `${REGISTRY_REPOSITORY}@${NEW_DIGEST}`,
+      });
     }
   );
+
+  it('builds an image the registry holds but no deploy recorded', async () => {
+    await resolveContainerImage(target, deps());
+    records.digests.clear();
+    expect(await resolveContainerImage(target, deps())).toMatchObject({
+      outcome: 'built',
+      cause: 'inputs-changed',
+    });
+    expect(registry.appendFiles).not.toHaveBeenCalled();
+  });
+
+  it('builds when a recorded image is gone from the registry', async () => {
+    await resolveContainerImage(target, deps());
+    published.delete(DIGEST);
+    expect((await resolveContainerImage(target, deps())).outcome).toBe('built');
+    expect(registry.appendFiles).not.toHaveBeenCalled();
+  });
+
+  it('builds when the records cannot be read, and deploys an image it could not record', async () => {
+    await resolveContainerImage(target, deps());
+    records.read.mockRejectedValueOnce(new Error('Build cache read failed (HTTP 500)'));
+    records.write.mockRejectedValue(new Error('Build cache write failed (HTTP 500)'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await resolveContainerImage(target, deps())).toMatchObject({
+      outcome: 'built',
+      cause: 'records-unreadable',
+      reference: `${REGISTRY_REPOSITORY}@${NEW_DIGEST}`,
+    });
+    expect(errors).toHaveBeenCalledTimes(2);
+    errors.mockRestore();
+  });
 
   describe('when only compiled binaries changed', () => {
     const agent = 'container-artifacts/vm-agent-linux-amd64';
@@ -316,6 +362,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
       const next = await resolveContainerImage(target, deps());
       expect(next).toMatchObject({
         outcome: 'built',
+        cause: 'append-failed',
         reference: `${REGISTRY_REPOSITORY}@${NEW_DIGEST}`,
       });
       expect(next.reason).toMatch(/append failed \(spawn crane ENOENT\)/);
@@ -376,7 +423,7 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     const decision = await resolveContainerImage(target, deps());
     expect(decision).toMatchObject({ outcome: 'rebuild-by-wrangler', reference: null, key: null });
     expect(decision.reason).toMatch(/^fingerprint failed/);
-    expect(registry.lookup).toHaveBeenCalledTimes(FIRST_BUILD_LOOKUPS);
+    expect(registry.has).not.toHaveBeenCalled();
   });
 
   it('never reuses when a copied input is missing', async () => {
@@ -404,22 +451,22 @@ describe('resolveContainerImage through the real analysis and fingerprints', () 
     const decision = await resolveContainerImage(target, deps());
     expect(decision).toMatchObject({ outcome: 'rebuild-by-wrangler', key: null });
     expect(decision.reason).toMatch(/pip is not fingerprinted/);
-    expect(registry.lookup).not.toHaveBeenCalled();
+    expect(registry.has).not.toHaveBeenCalled();
   });
 
   it('rebuilds through Wrangler when the registry lookup is in doubt', async () => {
-    registry.lookup.mockRejectedValueOnce(
-      new Error('docker manifest inspect exited 1: unauthorized')
-    );
+    await resolveContainerImage(target, deps());
+    registry.has.mockRejectedValueOnce(new Error('docker manifest inspect exited 1: unauthorized'));
     const decision = await resolveContainerImage(target, deps());
     expect(decision.outcome).toBe('rebuild-by-wrangler');
     expect(decision.reason).toMatch(/registry lookup failed/);
-    expect(registry.buildAndPush).not.toHaveBeenCalled();
+    expect(registry.buildAndPush).toHaveBeenCalledTimes(1);
   });
 
-  it('rebuilds through Wrangler when the registry answers with a malformed digest', async () => {
-    registry.lookup.mockResolvedValueOnce('sha256:not-a-digest');
+  it('records nothing for a malformed pushed digest and leaves the image to Wrangler', async () => {
+    registry.buildAndPush.mockResolvedValueOnce('sha256:not-a-digest');
     expect((await resolveContainerImage(target, deps())).outcome).toBe('rebuild-by-wrangler');
+    expect(records.write).not.toHaveBeenCalled();
   });
 
   it('rebuilds through Wrangler when the push fails, but fails the deploy when the build fails', async () => {
@@ -447,17 +494,12 @@ describe('resolveContainerImage for the sandbox image', () => {
         cpSync(join(root, 'apps/api/scripts', name), join(context, 'scripts', name));
       const upstream: Upstream = { aptIndex: {}, urls: {}, npm: {}, pypi: '', failing: new Set() };
       const network = fakeNetwork(upstream);
-      const published = new Map<string, string>();
+      const records = fakeRecords();
       let pushes = 0;
       const registry: RegistryIo = {
-        lookup: async (repository, tag) => published.get(`${repository}:${tag}`) ?? null,
+        has: async () => true,
         appendFiles: () => Promise.reject(new Error('the sandbox image has no compiled files')),
-        buildAndPush: async (_target, repository, tag, layersTag) => {
-          expect(layersTag).toBeUndefined();
-          const digest = pushes++ ? NEW_DIGEST : DIGEST;
-          published.set(`${repository}:${tag}`, digest);
-          return digest;
-        },
+        buildAndPush: async () => (pushes++ ? NEW_DIGEST : DIGEST),
       };
       const sandbox: ContainerTarget = {
         className: 'SandboxDO',
@@ -468,6 +510,7 @@ describe('resolveContainerImage for the sandbox image', () => {
         accountId: ACCOUNT,
         contextDir: context,
         registry,
+        records,
         latestRolloutFailed: async () => false,
         readFile: (path) => readFileSync(path, 'utf8'),
         now: () => 0,
@@ -483,6 +526,8 @@ describe('resolveContainerImage for the sandbox image', () => {
         },
       };
       expect((await resolveContainerImage(sandbox, deps)).outcome).toBe('built');
+      // It has no compiled files, so there is no append base to record.
+      expect(records.write).toHaveBeenCalledTimes(1);
       expect((await resolveContainerImage(sandbox, deps)).outcome).toBe('reused');
       expect(network.npmCalls).toHaveLength(4); // two packages, two runs, one tree each
       upstream.aptIndex['jammy-security'] = '7'.repeat(64);
@@ -612,6 +657,15 @@ describe('latestRolloutFailedIn', () => {
       ).toBe(true);
     expect(latestRolloutFailedIn([{ status: 'progressing', target_version: 4 }])).toBe(false);
   });
+
+  it('sees an application whose image no rollout delivered', () => {
+    const rollout = (status: string) => [{ status, target_version: 4, targetImage: 'image@old' }];
+    expect(latestRolloutFailedIn(rollout('completed'), 'image@new')).toBe(true);
+    expect(latestRolloutFailedIn(rollout('completed'), 'image@old')).toBe(false);
+    // While a rollout runs, the application still names the previous image.
+    expect(latestRolloutFailedIn(rollout('progressing'), 'image@before')).toBe(false);
+    expect(latestRolloutFailedIn(rollout('completed'))).toBe(false);
+  });
 });
 
 describe('summaryMarkdown', () => {
@@ -621,6 +675,7 @@ describe('summaryMarkdown', () => {
         className: 'SandboxDO',
         key: 'k'.repeat(64),
         outcome: 'reused',
+        cause: 'inputs-unchanged',
         reason: 'inputs unchanged',
         reference: `${REGISTRY_REPOSITORY}@${DIGEST}`,
         seconds: 3,
@@ -629,6 +684,7 @@ describe('summaryMarkdown', () => {
         className: 'VmAgentContainer',
         key: null,
         outcome: 'rebuild-by-wrangler',
+        cause: 'fingerprint-failed',
         reason: 'fingerprint failed: a|b',
         reference: null,
         seconds: 1,

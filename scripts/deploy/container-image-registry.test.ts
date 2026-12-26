@@ -56,10 +56,12 @@ describe('dockerRegistry', () => {
   it('appends one root-owned layer with only the files, on the digest-pinned base', async () => {
     tool(
       'crane',
-      `case "$1" in append) while [ "$1" != --new_layer ]; do shift; done; cp "$2" "${work}/layer.tar.gz";; digest) echo "${PUSHED}";; esac`
+      `case "$1" in append) while [ "$1" != --new_layer ]; do shift; done; cp "$2" "${work}/layer.tar.gz"; echo "${REPOSITORY}@${PUSHED}";; *) echo "sha256:${'9'.repeat(64)}";; esac`
     );
     const digest = await registry.appendFiles(REPOSITORY, BASE, 'inputs-new', files);
+    // The digest crane computed, not what the tag names afterwards (the stand-in's other answer).
     expect(digest).toBe(PUSHED);
+    expect(calls().filter((line) => line.startsWith('crane'))).toHaveLength(1);
     expect(calls()[0]).toMatch(
       new RegExp(
         `^crane append --base ${REPOSITORY}@${BASE} --new_layer \\S+ --new_tag ${REPOSITORY}:inputs-new$`
@@ -82,7 +84,8 @@ describe('dockerRegistry', () => {
 
   it.each([
     ['the append fails', 'exit 1'],
-    ['no digest comes back', 'case "$1" in digest) echo unknown;; esac'],
+    ['no digest comes back', 'echo pushed'],
+    ['the digest is of another repository', `echo "registry.cloudflare.com/other@${PUSHED}"`],
   ])('throws when %s, so the caller builds in full', async (_name, body) => {
     tool('crane', body);
     await expect(registry.appendFiles(REPOSITORY, BASE, 'inputs-new', files)).rejects.toThrow();
@@ -90,30 +93,44 @@ describe('dockerRegistry', () => {
 
   const target = { className: 'X', dockerfile: 'Dockerfile.x', repository: 'x' };
 
-  it('names a full build as an append base after pushing it', async () => {
-    expect(await registry.buildAndPush(target, REPOSITORY, 'inputs-a', 'layers-b')).toBe(PUSHED);
+  it('builds, pushes and returns the digest Docker pushed', async () => {
+    expect(await registry.buildAndPush(target, REPOSITORY, 'inputs-a')).toBe(PUSHED);
     expect(calls().map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
       'docker build',
       'docker push',
       'docker image',
-      'docker tag',
-      'docker push',
     ]);
     expect(calls()[0]).not.toContain('--network');
-    expect(calls().at(-1)).toBe(`docker push ${REPOSITORY}:layers-b`);
   });
 
-  it('writes no append base for an image without compiled files', async () => {
-    await registry.buildAndPush(target, REPOSITORY, 'inputs-a');
-    expect(calls().some((line) => line.startsWith('docker tag'))).toBe(false);
+  it.each([
+    ['is there', `echo '{"Descriptor":{"digest":"${PUSHED}"}}'`, true],
+    ['is absent', 'echo "manifest unknown" >&2; exit 1', false],
+  ])('looks an image up by digest when it %s', async (_name, body, expected) => {
+    tool('docker', body);
+    expect(await registry.has(REPOSITORY, PUSHED)).toBe(expected);
+    expect(calls()).toEqual([`docker manifest inspect -v ${REPOSITORY}@${PUSHED}`]);
   });
 
-  it('keeps the pushed image when only the append base could not be written', async () => {
-    tool(
-      'docker',
-      `case "$1 $2" in "image inspect") echo '["${REPOSITORY}@${PUSHED}"]';; "push ${REPOSITORY}:layers-b") exit 1;; esac`
-    );
-    expect(await registry.buildAndPush(target, REPOSITORY, 'inputs-a', 'layers-b')).toBe(PUSHED);
+  it.each([
+    ['refuses', 'echo unauthorized >&2; exit 1'],
+    ['answers with another image', `echo '{"Descriptor":{"digest":"${BASE}"}}'`],
+  ])('throws when the registry %s', async (_name, body) => {
+    tool('docker', body);
+    await expect(registry.has(REPOSITORY, PUSHED)).rejects.toThrow();
+  });
+
+  it('gives each tool only the deploy credentials it needs', async () => {
+    const seen =
+      'env | grep -E "^(CLOUDFLARE_API_TOKEN|PULUMI_CONFIG_PASSPHRASE|R2_SECRET)" | cut -d= -f1';
+    vi.stubEnv('CLOUDFLARE_API_TOKEN', 'x');
+    vi.stubEnv('PULUMI_CONFIG_PASSPHRASE', 'x');
+    vi.stubEnv('R2_SECRET_ACCESS_KEY', 'x');
+    tool('pnpm', `${seen} > "${work}/pnpm-env"; echo '{"password":"registry-password"}'`);
+    tool('docker', `${seen} > "${work}/docker-env"; echo '{"Descriptor":{"digest":"${PUSHED}"}}'`);
+    await registry.has(REPOSITORY, PUSHED);
+    expect(readFileSync(join(work, 'pnpm-env'), 'utf8')).toBe('CLOUDFLARE_API_TOKEN\n');
+    expect(readFileSync(join(work, 'docker-env'), 'utf8')).toBe('');
   });
 
   it("builds on the host network where the installation builder's Docker has no bridge", async () => {

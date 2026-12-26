@@ -437,7 +437,7 @@ export async function runInstallerEngine(
     )
   );
   // Container images are keyed by their build inputs, which include the VM-agent
-  // outputs, so the import waits for them. Any failure leaves Wrangler building.
+  // outputs, so the import waits for them. It returns only the images that match.
   const imageImport = prebuilt.images(vmAgentBuild);
   const cliBuild = background(async () => {
     // The CLI imports nothing outside packages/cli, and its build embeds no commit
@@ -567,10 +567,10 @@ export async function runInstallerEngine(
       databaseId: output('d1DatabaseId'),
     });
   await phase('bootstrap-api-tail', async () => {
-    // Published images, else this account's own. CI runs container-image-reuse.ts as its own step.
+    // Published images where they match, this account's own for the rest. CI runs container-image-reuse.ts as its own step.
     const imported = await imageImport;
     const images =
-      Object.keys(imported).length || c.profile === 'legacy-ci'
+      c.profile === 'legacy-ci'
         ? imported
         : await resolveContainerImages({
             config: c,
@@ -578,6 +578,7 @@ export async function runInstallerEngine(
             root,
             env,
             worker: apiWorker,
+            imported,
             record: recordCommand,
             emit: options.emit,
           });

@@ -1365,9 +1365,9 @@ jobs:
           docker info --format '{{json .RegistryConfig.Mirrors}}'
 
       # Instant container images are keyed by every input that can change them
-      # (scripts/deploy/container-image-inputs.ts). An image already in the account
-      # registry for the same key is deployed by digest: no build, no push, and no
-      # container rollout when it is the running image. A new key builds and pushes,
+      # (scripts/deploy/container-image-inputs.ts). An image that an earlier deploy
+      # pushed and recorded for the same key is deployed by digest: no build, no push,
+      # and no container rollout when it is the running image. A new key builds and pushes,
       # and the rollout gate below waits as before. Any doubt (unrecognised
       # Dockerfile shape, failed fingerprint, registry error) leaves the Dockerfile
       # in place so Wrangler builds it as it always did. Set the
@@ -1387,6 +1387,11 @@ jobs:
           API_WORKER_NAME: ${{ steps.deploy_resources.outputs.api_worker }}
           DEPLOY_ENV: ${{ steps.deploy_resources.outputs.environment }}
           UV_BIN: ${{ runner.temp }}/uv/uv
+          # Signed records of the images earlier deploys pushed (container-image-records.ts).
+          PULUMI_STATE_BUCKET: ${{ steps.deploy_resources.outputs.pulumi_state_bucket }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
           CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS: ${{ vars.CONTAINER_IMAGE_FINGERPRINT_TIMEOUT_MS }}
           CONTAINER_REGISTRY_CREDENTIAL_MINUTES: ${{ vars.CONTAINER_REGISTRY_CREDENTIAL_MINUTES }}
 

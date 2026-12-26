@@ -8,8 +8,8 @@
 // installation's state credential could still write to it:
 // - Build outputs (binaries) are reused only when their manifest carries an HMAC made
 //   with a key derived from THIS installation's private Pulumi passphrase. Entries from
-//   any other writer are a miss, so binaries are shared across retries and resumes of
-//   one installation, never between installations.
+//   any other writer are a miss, so binaries are shared across retries, resumes and
+//   updates of one installation, never between installations.
 // - The source bundle may be shared across installations because the restore never
 //   trusts its manifest: it accepts only a repository whose approved commit hash, and
 //   so its tree, it verifies itself (installer-source-cache.mjs).
@@ -62,10 +62,10 @@ const sha256File = (file) => createHash('sha256').update(readFileSync(file)).dig
 const MAC_CONTEXT = 'sam-installer-build-cache-v1';
 
 /** Per-installation manifest key. Derived in memory only; never written or logged. */
-export function cacheAuthKey(passphrase) {
+export function cacheAuthKey(passphrase, context = MAC_CONTEXT) {
   if (typeof passphrase !== 'string' || passphrase.length < 16)
     throw new Error('Build cache authentication unavailable');
-  return createHmac('sha256', passphrase).update(MAC_CONTEXT).digest();
+  return createHmac('sha256', passphrase).update(context).digest();
 }
 // Manifest location is installation-scoped too: another installation's entry for the
 // same inputs is never found, and neither installation overwrites the other's.

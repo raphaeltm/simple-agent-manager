@@ -36,18 +36,10 @@ export interface CompiledFile {
 export class ImageBuildError extends Error {}
 
 export interface RegistryIo {
-  /** Digest of `<repository>:<tag>`, null when the tag does not exist. Throws on doubt. */
-  lookup(repository: string, tag: string): Promise<string | null>;
-  /**
-   * Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest.
-   * `layersTag` also names the image as a base for `appendFiles`, best effort.
-   */
-  buildAndPush(
-    target: ContainerTarget,
-    repository: string,
-    tag: string,
-    layersTag?: string
-  ): Promise<string>;
+  /** Whether `<repository>@<digest>` exists. Throws on doubt. */
+  has(repository: string, digest: string): Promise<boolean>;
+  /** Build the Dockerfile, push it as `<repository>:<tag>`, return the pushed digest. */
+  buildAndPush(target: ContainerTarget, repository: string, tag: string): Promise<string>;
   /**
    * Put `files` in one new layer on `<repository>@<base>`, push it as `<repository>:<tag>`,
    * return the pushed digest. Runs no Dockerfile and downloads no base layer.
@@ -64,6 +56,15 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const SECRET_NAME = /TOKEN|SECRET|KEY|PASSPHRASE|PASSWORD|NONCE|CREDENTIAL/i;
+
+/** The deploy's environment without its credentials, except the ones `keep` names. */
+function withoutSecrets(keep: string[] = []): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => keep.includes(name) || !SECRET_NAME.test(name))
+  );
+}
+
 interface RunResult {
   code: number;
   stdout: string;
@@ -78,8 +79,10 @@ export function runProcess(
     input?: string;
     env?: NodeJS.ProcessEnv;
     echo?: boolean;
-    /** Run without the deploy's secrets (registry resolvers can execute upstream code). */
+    /** Run with a minimal environment (registry resolvers can execute upstream code). */
     isolated?: boolean;
+    /** Deploy credentials the command needs; it sees no others. */
+    secrets?: string[];
   } = {}
 ): Promise<RunResult> {
   const base = options.isolated
@@ -88,7 +91,7 @@ export function runProcess(
           .filter((name) => process.env[name] !== undefined)
           .map((name) => [name, process.env[name]])
       )
-    : process.env;
+    : withoutSecrets(options.secrets);
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
@@ -179,7 +182,7 @@ export function dockerRegistry(input: {
         '--expiration-minutes',
         String(input.credentialMinutes),
       ],
-      { cwd: input.root }
+      { cwd: input.root, secrets: ['CLOUDFLARE_API_TOKEN'] }
     ).catch(() => {
       // The output may contain the password; never echo it.
       throw new Error('Could not obtain registry credentials');
@@ -200,32 +203,30 @@ export function dockerRegistry(input: {
     return { DOCKER_CONFIG: configDir };
   };
   return {
-    async lookup(repository, tag) {
+    async has(repository, digest) {
       const env = await login(['--pull']);
       const result = await runProcess(
         'docker',
-        ['manifest', 'inspect', '-v', `${repository}:${tag}`],
-        {
-          env,
-        }
+        ['manifest', 'inspect', '-v', `${repository}@${digest}`],
+        { env }
       );
       if (result.code !== 0) {
         if (/no such manifest|manifest unknown|name unknown|not found/i.test(result.stderr))
-          return null;
+          return false;
         throw new Error(
           `docker manifest inspect exited ${result.code}: ${result.stderr.trim().slice(-300)}`
         );
       }
       const descriptor = jsonObject(result.stdout, 'registry manifest').Descriptor;
-      const digest =
-        descriptor && typeof descriptor === 'object'
-          ? (descriptor as Record<string, unknown>).digest
-          : undefined;
-      if (typeof digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(digest))
-        throw new Error('Registry returned no single-image digest');
-      return digest;
+      if (
+        !descriptor ||
+        typeof descriptor !== 'object' ||
+        (descriptor as Record<string, unknown>).digest !== digest
+      )
+        throw new Error('Registry returned another image');
+      return true;
     },
-    async buildAndPush(target, repository, tag, layersTag) {
+    async buildAndPush(target, repository, tag) {
       const image = `${repository}:${tag}`;
       try {
         await runChecked(
@@ -260,16 +261,6 @@ export function dockerRegistry(input: {
             ?.split('@')[1]
         : undefined;
       if (!digest) throw new Error(`No pushed digest for ${image}`);
-      if (layersTag) {
-        // Every blob is in the registry already, so this writes a tag only. Without it the next
-        // deploy that changes a compiled file builds the image in full.
-        const layers = `${repository}:${layersTag}`;
-        await runChecked('docker', ['tag', image, layers])
-          .then(() => runChecked('docker', ['push', layers], { env }))
-          .catch((error: unknown) =>
-            console.error(`Could not tag the append base: ${message(error)}`)
-          );
-      }
       return digest;
     },
     async appendFiles(repository, base, tag, files) {
@@ -296,13 +287,16 @@ export function dockerRegistry(input: {
         ]);
         const env = await login(['--push', '--pull']);
         const image = `${repository}:${tag}`;
-        await runChecked(
+        const pushed = await runChecked(
           'crane',
           ['append', '--base', `${repository}@${base}`, '--new_layer', layer, '--new_tag', image],
           { env }
         );
-        const digest = (await runChecked('crane', ['digest', image], { env })).trim();
-        if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error(`No pushed digest for ${image}`);
+        // crane prints the digest of the image it assembled. Reading the tag back instead would
+        // trust whoever wrote that tag last.
+        const digest = pushed.trim().split('\n').at(-1)?.split(`${repository}@`)[1];
+        if (!digest || !/^sha256:[a-f0-9]{64}$/.test(digest))
+          throw new Error(`No pushed digest for ${image}`);
         return digest;
       } finally {
         rmSync(stage, { recursive: true, force: true });
