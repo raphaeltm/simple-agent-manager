@@ -59,6 +59,13 @@ async function setupMocks(
     if (path === '/api/projects') return fulfill(route, { projects: [], nextCursor: null });
     if (path === '/api/workspaces') return fulfill(route, []);
     if (path === '/api/nodes') return fulfill(route, []);
+    if (path === '/api/machines')
+      return fulfill(route, {
+        machines: [],
+        poolProjects: [],
+        registrationEnabled: true,
+        maxMachines: 5,
+      });
     if (path === `/api/nodes/${node.id}/manual-deletion`) {
       manualDeletionRequests.push(route.request().postDataJSON());
       return fulfill(route, manualDeletion.body, manualDeletion.status);
@@ -179,10 +186,10 @@ for (const viewport of [
         lastHeartbeatAt: new Date().toISOString(),
       });
       await page.goto(`/nodes/${STUCK_NODE.id}`);
-      await expect(page.getByRole('button', { name: 'Delete Node' })).toBeVisible({
+      await expect(page.getByRole('button', { name: 'Remove machine' })).toBeVisible({
         timeout: 10_000,
       });
-      await expect(page.getByRole('button', { name: 'Stop Node' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Delete Node|Stop Node/ })).toHaveCount(0);
       await expect(page.getByText('Your own machine')).toBeVisible();
       await assertNoOverflow(page);
       await assertNodeNameFitsViewport(page);
