@@ -8,9 +8,7 @@ export const DEFAULT_MACHINES_PER_USER = 5;
 export const DEFAULT_MACHINE_JOIN_CODE_MINUTES = 15;
 
 export type MachineSettingName =
-  | 'machines.registrationEnabled'
-  | 'machines.maxPerUser'
-  | 'machines.joinCodeMinutes';
+  'machines.registrationEnabled' | 'machines.maxPerUser' | 'machines.joinCodeMinutes';
 
 export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
   switchDefinition(

@@ -97,7 +97,8 @@ beforeEach(() => {
       ('project-1', 'user-2', 'maintainer', 'active', '', '');`);
   env = {
     DATABASE: withNumberedD1Bindings(createSqliteD1(sqlite)),
-    BASE_DOMAIN: 'example.com' } as unknown as Env;
+    BASE_DOMAIN: 'example.com',
+  } as unknown as Env;
 });
 afterEach(() => sqlite.close());
 
@@ -172,6 +173,13 @@ describe('joining', () => {
     sqlite.exec(`UPDATE machine_enrollments SET expires_at = '2020-01-01T00:00:00.000Z'`);
     expect((await enroll(code, installId)).status).toBe(401);
     expect(count('nodes')).toBe(1);
+  });
+
+  it('refuses a code whose project is gone', async () => {
+    const { code } = (await create(PROJECT_POOL)).body;
+    sqlite.exec('UPDATE machine_enrollments SET pool_project_id = NULL');
+    expect((await enroll(code)).status).toBe(401);
+    expect(count('nodes') + count('capacity_pools')).toBe(0);
   });
 
   it('does not create a pool for a code nobody has used', async () => {

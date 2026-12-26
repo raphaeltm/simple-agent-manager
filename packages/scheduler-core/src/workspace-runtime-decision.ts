@@ -22,7 +22,9 @@ export interface WorkspaceRuntimeDecision {
     | 'zero-config';
 }
 
-export function decideWorkspaceRuntime(input: WorkspaceRuntimeDecisionInput): WorkspaceRuntimeDecision {
+export function decideWorkspaceRuntime(
+  input: WorkspaceRuntimeDecisionInput
+): WorkspaceRuntimeDecision {
   if (!input.containerEnabled) {
     return { runtime: 'vm', reason: 'sandbox-disabled' };
   }

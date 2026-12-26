@@ -95,7 +95,7 @@ async function joinedMachine(pool: object): Promise<string> {
   return nodeId!;
 }
 
-async function selectNode(projectId = 'project-1') {
+async function selectNode(projectId = 'project-1', preferredNodeId?: string) {
   const db = drizzle(env.DATABASE, { schema });
   const selection = await resolveTaskStartCapacityPoolSelection(
     db,
@@ -115,8 +115,14 @@ async function selectNode(projectId = 'project-1') {
     projectId,
     userId: 'user-1',
     currentStep: 'node_selection',
+    agentReadyStartedAt: null,
     stepResults: { nodeId: null, workspaceId: null },
-    config: { vmSize: 'medium', vmLocation: 'nbg1', capacityPoolSelection: selection },
+    config: {
+      vmSize: 'medium',
+      vmLocation: 'nbg1',
+      capacityPoolSelection: selection,
+      preferredNodeId,
+    },
   } as unknown as TaskRunnerState;
   const advanceToStep = vi.fn().mockResolvedValue(undefined);
   const rc = {
@@ -209,6 +215,20 @@ describe('a chat in a pool that holds only a machine', () => {
     expect(error).toMatchObject({ permanent: true });
     expect(error?.message).toContain('did not answer');
     expect(sqlite.prepare('SELECT COUNT(*) AS n FROM nodes').get()).toEqual({ n: 1 });
+  });
+
+  it("cannot be pointed at another person's machine", async () => {
+    const machine = await joinedMachine({ scope: 'user' });
+    const own = await selectNode('project-1', machine);
+    expect(own.error).toBeNull();
+    expect(own.state.stepResults.nodeId).toBe(machine);
+
+    // The other person's machine even sits in the same pool as one of the caller's own.
+    await joinedMachine({ scope: 'user' });
+    sqlite.prepare(`UPDATE nodes SET user_id = 'user-2' WHERE id = ?`).run(machine);
+    const { state, error } = await selectNode('project-1', machine);
+    expect(error).toMatchObject({ permanent: true, message: 'Specified node is not available' });
+    expect(state.stepResults.nodeId).toBeNull();
   });
 
   it("does not use a project's machine for another project", async () => {
