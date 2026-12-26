@@ -242,6 +242,8 @@ describe('adding a machine', () => {
     const user = userEvent.setup();
     renderPage('/nodes?add=machine');
     const name = await screen.findByLabelText('Name');
+    await user.click(screen.getByRole('button', { name: 'Get the command' }));
+    expect(name).toBeInvalid();
     await user.type(name, '   ');
     await user.click(screen.getByRole('button', { name: 'Get the command' }));
     expect(name).toBeInvalid();
