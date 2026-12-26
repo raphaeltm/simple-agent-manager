@@ -60,7 +60,7 @@ const EnrollSchema = v.object({
   installId: v.pipe(v.string(), v.uuid()),
   facts: v.object({
     hostname: v.pipe(v.string(), v.maxLength(255)),
-    os: v.picklist(['linux', 'darwin']),
+    os: v.literal('linux'),
     arch: v.picklist(['amd64', 'arm64']),
     vcpu: positiveInt(1024),
     memoryMb: positiveInt(16 * 1024 * 1024),

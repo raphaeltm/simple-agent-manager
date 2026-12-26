@@ -1,7 +1,6 @@
 /**
- * The script behind the "add a machine" command. POSIX sh, for Linux and macOS: it only fetches
- * the agent binary for this system and hands over. Everything else is in the agent
- * (`vm-agent machine install`), so there is one implementation for every system.
+ * The script behind the "add a machine" command. POSIX sh: it only fetches the agent binary for
+ * this processor and hands over. Everything else is in the agent (`vm-agent machine install`).
  */
 export function buildMachineInstallScript(apiUrl: string, release: string | null): string {
   const releaseQuery = release ? `&release=${release}` : '';
@@ -21,15 +20,9 @@ main() {
   done
   [ -n "$code" ] || fail "a join code is needed: add --code <code>"
   [ "$(id -u)" = 0 ] || fail "run this with sudo: it adds a background service"
-  for tool in curl tar git; do
-    command -v "$tool" >/dev/null 2>&1 || fail "$tool is needed. Install it and run this again."
-  done
-
-  case "$(uname -s)" in
-    Linux) os=linux ;;
-    Darwin) os=darwin ;;
-    *) fail "this system is not supported" ;;
-  esac
+  [ "$(uname -s)" = Linux ] || fail "only Linux machines can be added for now"
+  command -v docker >/dev/null 2>&1 ||
+    fail "Docker is needed. Install it (https://docs.docker.com/engine/install/) and run this again."
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -38,8 +31,8 @@ main() {
 
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  echo "sam: downloading the agent ($os $arch)"
-  curl -fsSL "${apiUrl}/api/agent/download?os=$os&arch=$arch${releaseQuery}" -o "$tmp/vm-agent" ||
+  echo "sam: downloading the agent"
+  curl -fsSL "${apiUrl}/api/agent/download?os=linux&arch=$arch${releaseQuery}" -o "$tmp/vm-agent" ||
     fail "the agent could not be downloaded"
   chmod 0755 "$tmp/vm-agent"
   SAM_JOIN_CODE="$code" "$tmp/vm-agent" machine install --url "${apiUrl}"

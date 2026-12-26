@@ -1,3 +1,5 @@
+//go:build integration
+
 package machine
 
 import (
@@ -12,12 +14,12 @@ import (
 )
 
 // TestContainersOnRealDocker proves what the arguments only claim. It needs root and Docker, and
-// changes the AppArmor profiles of the machine it runs on, so it runs only when asked to:
+// adds an AppArmor profile to the machine it runs on while it runs:
 //
-//	sudo env PATH="$PATH" SAM_TEST_REAL_DOCKER=1 go test ./internal/machine -run RealDocker -v
+//	sudo env PATH="$PATH" go test -tags integration ./internal/machine -run RealDocker -v
 func TestContainersOnRealDocker(t *testing.T) {
-	if os.Getenv("SAM_TEST_REAL_DOCKER") == "" {
-		t.Skip("set SAM_TEST_REAL_DOCKER=1 as root to run workspaces in real containers")
+	if os.Geteuid() != 0 {
+		t.Fatal("run this as root")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()

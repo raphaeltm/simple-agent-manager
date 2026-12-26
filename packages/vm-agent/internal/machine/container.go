@@ -16,7 +16,7 @@ import (
 
 const (
 	// The same image a rented machine uses when a repository brings none. Its user 1000 has sudo.
-	slotImage  = config.DefaultDevcontainerImage
+	slotImage    = config.DefaultDevcontainerImage
 	slotUserID   = 1000
 	slotUserName = "node"
 	// Docker for the containers an agent starts itself: 29.10.2-dind-rootless.
