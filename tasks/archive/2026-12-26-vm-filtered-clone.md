@@ -55,7 +55,7 @@ July; VM workspaces did not.
 - [x] 7. An old git in the devcontainer gets the setting it does read (`SupportOldGitInPartialClone`)
 - [x] 8. The token is never on disk (`authenticatedGitCommand`)
 - [x] 9. Stopping git also stops its helpers (`gitrepo.StopWithHelpers`,
-  `TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind`)
+      `TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind`)
 - [x] 10. A save passes its revisions as arguments (`createSnapshotBundle`, `TestSnapshotBundleNeedsNoStdinForOldGit`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
 
