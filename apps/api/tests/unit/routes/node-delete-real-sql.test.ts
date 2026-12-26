@@ -301,6 +301,32 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
       ]);
     });
 
+    it("drops the pool although someone else's pool has a cloud account", async () => {
+      sqlite.exec(`INSERT INTO capacity_sources (id, scope, owner_user_id)
+        VALUES ('source-2', 'user', 'user-2')`);
+      await remove('m-1');
+      await remove('m-2');
+      expect(left('capacity_pools')).toEqual([]);
+    });
+
+    it('ends the chats that ran on it', async () => {
+      const { deleteNodeResources } = await vi.importActual<
+        typeof import('../../../src/services/nodes')
+      >('../../../src/services/nodes');
+      mocks.deleteNodeResources.mockImplementation(deleteNodeResources as never);
+      const seed = sqlite.prepare(`INSERT INTO workspaces (id, node_id, user_id, name, repository,
+        branch, status, vm_size, vm_location) VALUES (?, ?, 'user-1', ?, 'o/r', 'main', 'running',
+        'medium', 'own-machine')`);
+      seed.run('w-1', 'm-1', 'w-1');
+      seed.run('w-2', 'm-2', 'w-2');
+      await remove('m-1');
+      const status = (id: string) =>
+        (sqlite.prepare('SELECT status FROM workspaces WHERE id = ?').get(id) as { status: string })
+          ?.status ?? 'deleted';
+      expect([status('w-1'), status('w-2')]).toEqual(['deleted', 'running']);
+      expect(left('machine_enrollments')).toEqual(['e-2']);
+    });
+
     it('keeps a pool that has a cloud account', async () => {
       sqlite.exec(`INSERT INTO capacity_sources (id, scope, owner_user_id)
         VALUES ('source-1', 'user', 'user-1')`);

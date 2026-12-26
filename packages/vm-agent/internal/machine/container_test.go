@@ -51,6 +51,10 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	if user := values(slot, "--user"); !slices.Equal(user, []string{"1000:1000"}) {
 		t.Errorf("the workspace runs as %v", user)
 	}
+	// Its agent runs nothing before the block on the cloud's metadata address is in place.
+	if env := values(slot, "--env"); !slices.Contains(env, "SAM_SLOT_AWAIT_METADATA_BLOCK=true") {
+		t.Errorf("the workspace does not wait for its metadata block: %v", env)
+	}
 	// Root in the workspace, together with the looser second container, could take over the machine.
 	if options := values(slot, "--security-opt"); !slices.Equal(options, []string{"no-new-privileges"}) {
 		t.Errorf("the workspace's confinement: %v", options)

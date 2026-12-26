@@ -202,6 +202,15 @@ describe('placing a workspace on a registered machine', () => {
     expect(await place('user')).toBe(false);
   });
 
+  it('refuses a machine whose size was never observed', async () => {
+    seedPool('user');
+    seedMachine('user');
+    sqlite.exec(`UPDATE nodes SET observed_hardware_source = NULL`);
+    expect(await place('user')).toBe(false);
+    sqlite.exec(`UPDATE nodes SET observed_hardware_source = 'observed'`);
+    expect(await place('user')).toBe(true);
+  });
+
   it('refuses a plan that names no pool', async () => {
     seedPool('user');
     seedMachine('user');

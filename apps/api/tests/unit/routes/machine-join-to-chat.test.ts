@@ -39,43 +39,54 @@ vi.mock('../../../src/services/node-tunnel-provisioning', () => ({
 }));
 vi.mock('../../../src/services/jwt', async (original) => ({
   ...(await original<typeof import('../../../src/services/jwt')>()),
-  signCurrentNodeCallbackToken: vi.fn(async () => 'token'),
+  signCurrentNodeCallbackToken: vi.fn(async (id: string) => id),
+  // The stand-in token is the node's id: signatures are not what this file is about.
+  verifyCallbackToken: vi.fn(async (token: string) => ({ workspace: token, scope: 'node' })),
+  shouldRefreshCallbackToken: () => false,
 }));
 
+import { trySelectReusableNodeForProvisioning } from '../../../src/durable-objects/task-runner/node-provisioning-reuse';
 import { handleNodeSelection } from '../../../src/durable-objects/task-runner/node-steps';
 import { machinesRoutes } from '../../../src/routes/machines';
+import { nodeLifecycleRoutes } from '../../../src/routes/node-lifecycle';
 import {
   resolveTaskStartCapacityPoolSelection,
   resolveTaskStartPlacementCredentialAttribution,
   type TaskStartPlacement,
 } from '../../../src/services/placement-resolver';
 import { reserveWorkspacePlacement } from '../../../src/services/workspace-placement';
+import { resolveWorkspaceRuntime } from '../../../src/services/workspace-runtime';
 
 const RELEASE = 'release-1';
 let sqlite: Database.Database;
 let env: Env;
 let answers: boolean;
 
-async function post(path: string, body: unknown) {
+async function post(path: string, body: unknown, token?: string) {
   const app = new Hono<{ Bindings: Env }>();
   app.onError(handleAppError);
   app.route('/api/machines', machinesRoutes);
+  app.route('/api/nodes', nodeLifecycleRoutes);
   const res = await app.request(
-    `/api/machines${path}`,
+    `/api${path}`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify(body),
     },
-    env
+    env,
+    { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as never
   );
-  expect(res.status).toBe(201);
+  expect(res.ok).toBe(true);
   return (await res.json()) as Record<string, string>;
 }
 
-/** Joins a machine and gives it the state its first heartbeat leaves behind. */
+/** Joins a machine and lets it report for the first time, all through the routes it calls. */
 async function joinedMachine(pool: object): Promise<string> {
-  const { code } = await post('', { name: 'Box', pool });
+  const { code } = await post('/machines', { name: 'Box', pool });
   const facts = {
     hostname: 'b',
     os: 'linux',
@@ -84,16 +95,15 @@ async function joinedMachine(pool: object): Promise<string> {
     memoryMb: 16384,
     diskGb: 100,
   };
-  const { nodeId } = await post('/enroll', { code, installId: crypto.randomUUID(), facts });
-  const now = new Date().toISOString();
-  sqlite
-    .prepare(
-      `UPDATE nodes SET status = 'running', health_status = 'healthy', agent_version = ?,
-         agent_ready_at = ?, last_heartbeat_at = ?, last_metrics = ?, node_mode = 'shared'
-       WHERE id = ?`
-    )
-    .run(RELEASE, now, now, '{"cpuLoadAvg1":0,"memoryPercent":10,"diskPercent":10}', nodeId!);
-  return nodeId!;
+  const joined = await post('/machines/enroll', { code, installId: crypto.randomUUID(), facts });
+  const nodeId = joined.nodeId!;
+  await post(`/nodes/${nodeId}/ready`, { agentVersion: RELEASE }, joined.callbackToken);
+  await post(
+    `/nodes/${nodeId}/heartbeat`,
+    { agentVersion: RELEASE, metrics: { cpuLoadAvg1: 0, memoryPercent: 10, diskPercent: 10 } },
+    joined.callbackToken
+  );
+  return nodeId;
 }
 
 /** What every way of starting a run asks first: where may it go, and who pays? */
@@ -124,7 +134,26 @@ function installationPool() {
       'queue', 'complete', '', '')`);
 }
 
-async function selectNode(projectId = 'project-1', preferredNodeId?: string) {
+/** A cloud VM the pool could rent. */
+const RENTED = {
+  id: 'offer-1',
+  provider: 'hetzner',
+  location: 'nbg1',
+  workloadRole: 'workspace',
+  providerInstanceType: 'cx33',
+  providerInstanceVcpuCount: 4,
+  providerInstanceMemoryMb: 8192,
+  providerInstanceDiskGb: 80,
+};
+
+async function selectNode(
+  projectId = 'project-1',
+  preferredNodeId?: string,
+  options: {
+    rented?: boolean;
+    step?: (s: TaskRunnerState, rc: TaskRunnerContext) => Promise<unknown>;
+  } = {}
+) {
   const db = drizzle(env.DATABASE, { schema });
   const selection = await resolveTaskStartCapacityPoolSelection(
     db,
@@ -138,6 +167,7 @@ async function selectNode(projectId = 'project-1', preferredNodeId?: string) {
     } as unknown as TaskStartPlacement,
     { env, ensure: false, failOpen: false }
   );
+  if (options.rented) selection!.candidates = [RENTED as never];
   const state = {
     version: 1,
     taskId: 'task-1',
@@ -161,7 +191,7 @@ async function selectNode(projectId = 'project-1', preferredNodeId?: string) {
     updateD1ExecutionStep: vi.fn().mockResolvedValue(undefined),
     advanceToStep,
   } as unknown as TaskRunnerContext;
-  const error = await handleNodeSelection(state, rc).then(
+  const error = await (options.step ?? handleNodeSelection)(state, rc).then(
     () => null,
     (e: Error & { permanent?: boolean }) => e
   );
@@ -249,6 +279,50 @@ describe('a chat in a pool that holds only a machine', () => {
     expect(sqlite.prepare('SELECT COUNT(*) AS n FROM nodes').get()).toEqual({ n: 1 });
   });
 
+  const health = (id: string) =>
+    (sqlite.prepare('SELECT health_status AS h FROM nodes WHERE id = ?').get(id) as { h: string })
+      .h;
+
+  it('fails at once when the machine it was sent to does not answer', async () => {
+    const machine = await joinedMachine({ scope: 'user' });
+    answers = false;
+    const { error, next } = await selectNode('project-1', machine);
+    expect(next).toBeUndefined();
+    expect(error).toMatchObject({ permanent: true, message: 'Specified node is not reachable' });
+  });
+
+  it('rents a cloud VM, if the pool has any, when the machine does not answer', async () => {
+    const machine = await joinedMachine({ scope: 'user' });
+    expect((await selectNode('project-1', undefined, { rented: true })).next).toBe(
+      'workspace_creation'
+    );
+    answers = false;
+    const { error, next } = await selectNode('project-1', undefined, { rented: true });
+    expect(error).toBeNull();
+    expect(next).toBe('node_provisioning');
+    expect(health(machine)).toBe('unhealthy');
+  });
+
+  it('is not given a silent machine by the last look before a cloud VM is rented', async () => {
+    const machine = await joinedMachine({ scope: 'user' });
+    const found: unknown[] = [];
+    const look = async (s: TaskRunnerState, rc: TaskRunnerContext) =>
+      found.push((await trySelectReusableNodeForProvisioning(s, rc))?.nodeId ?? null);
+    await selectNode('project-1', undefined, { rented: true, step: look });
+    answers = false;
+    await selectNode('project-1', undefined, { rented: true, step: look });
+    expect(found).toEqual([machine, null]);
+  });
+
+  it('blames the machine, not a cloud VM that was looked at too', async () => {
+    const machine = await joinedMachine({ scope: 'user' });
+    const rented = await joinedMachine({ scope: 'user' });
+    sqlite.exec(`
+      UPDATE nodes SET last_heartbeat_at = '2020-01-01T00:00:00.000Z' WHERE id = '${machine}';
+      UPDATE nodes SET node_class = 'managed', vm_location = 'nbg1' WHERE id = '${rented}'`);
+    expect((await selectNode()).error?.message).toContain('did not answer');
+  });
+
   it("cannot be pointed at another person's machine", async () => {
     const machine = await joinedMachine({ scope: 'user' });
     const own = await selectNode('project-1', machine);
@@ -283,6 +357,22 @@ describe('a run on your own machine', () => {
 
   it('still needs one when no machine joined', async () => {
     expect(await resolveStart()).toMatchObject({ errorKind: 'credentials' });
+  });
+});
+
+describe('a chat that names no runtime, where instant containers are on', () => {
+  const runtime = (userId = 'user-1') =>
+    resolveWorkspaceRuntime(
+      drizzle(env.DATABASE, { schema }),
+      { CF_CONTAINER_ENABLED: 'true' },
+      { userId, projectId: 'project-1' }
+    );
+
+  it('uses the machine its person added, and an instant container for anyone else', async () => {
+    expect((await runtime()).runtime).toBe('cf-container');
+    await joinedMachine({ scope: 'user' });
+    expect(await runtime()).toMatchObject({ runtime: 'vm', reason: 'registered-machine' });
+    expect((await runtime('user-2')).runtime).toBe('cf-container');
   });
 });
 

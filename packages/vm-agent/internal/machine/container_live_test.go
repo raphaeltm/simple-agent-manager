@@ -116,7 +116,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		"cannot call its neighbour":      {"curl -s -m 3 http://" + otherIP + ":3000 || echo refused", "refused"},
 		"has no cloud metadata":          {"curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
-		"has none in its containers":     {"docker run --rm alpine wget -T 3 -qO- http://169.254.169.254/ 2>/dev/null || echo unreachable", "unreachable"},
+		"has none in its containers":     {"docker run --rm alpine nc -z -w 3 169.254.169.254 80 && echo reachable || echo unreachable", "unreachable"},
 		"cannot change the machine":      {"docker run --rm --privileged alpine sh -c 'echo x > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || echo refused", "refused"},
 	} {
 		t.Run(name, func(t *testing.T) {

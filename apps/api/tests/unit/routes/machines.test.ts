@@ -48,6 +48,7 @@ vi.mock('../../../src/services/jwt', () => ({
 }));
 
 import { machinesRoutes } from '../../../src/routes/machines';
+import { ensureNodeTunnelForProvisioning } from '../../../src/services/node-tunnel-provisioning';
 
 let sqlite: Database.Database;
 let env: Env;
@@ -173,6 +174,29 @@ describe('joining', () => {
     expect(count('nodes')).toBe(1);
   });
 
+  it('gives the same machine to a retry after its tunnel could not be made', async () => {
+    const { code } = (await create()).body;
+    const installId = crypto.randomUUID();
+    vi.mocked(ensureNodeTunnelForProvisioning).mockRejectedValueOnce(
+      new Error('Cloudflare is away')
+    );
+    expect((await enroll(code, installId)).status).toBe(500);
+    const retry = await enroll(code, installId);
+    expect(retry.status).toBe(201);
+    expect(sqlite.prepare('SELECT id FROM nodes').all()).toEqual([{ id: retry.body.nodeId }]);
+  });
+
+  it("keeps a joined machine's key when old codes are cleaned up", async () => {
+    const joined = await join();
+    const unused = await create();
+    sqlite.exec(`UPDATE machine_enrollments SET expires_at = '2020-01-01T00:00:00.000Z'`);
+    await create();
+    expect(await token(joined.body.machineKey, joined.body.nodeId)).toBe(200);
+    expect(
+      sqlite.prepare('SELECT id FROM machine_enrollments WHERE id = ?').get(unused.body.id)
+    ).toBeUndefined();
+  });
+
   it('leaves one machine when two race with the same code', async () => {
     const { code } = (await create()).body;
     const results = await Promise.all([enroll(code), enroll(code)]);
@@ -218,6 +242,15 @@ describe('limits and permissions', () => {
   it('allows five machines when no admin has set a limit', async () => {
     for (let n = 0; n < 5; n++) expect((await join()).status).toBe(201);
     expect((await create()).body.message).toContain('already have 5 machines,');
+  });
+
+  it('leaves no pool behind for a machine above the limit', async () => {
+    state.settings['machines.maxPerUser'] = 1;
+    const user = (await create()).body.code;
+    const project = (await create(PROJECT_POOL)).body.code;
+    expect((await enroll(user)).status).toBe(201);
+    expect((await enroll(project)).status).toBe(409);
+    expect(sqlite.prepare('SELECT scope FROM capacity_pools').all()).toEqual([{ scope: 'user' }]);
   });
 
   it('holds the limit when two codes race for the last place', async () => {

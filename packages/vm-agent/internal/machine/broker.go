@@ -53,24 +53,8 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	node := b.cp.nodePath()
 	incidents := node + "/diagnostic-incidents/"
 
-	// Workspace token renewal carries two credentials: the workspace's in the header, the node's
-	// in the body. The slot sends its secret as the second.
 	if r.Method == http.MethodPost && path == "/api/workspaces/"+workspaceID+"/callback-token/renew" {
-		var renewal struct {
-			NodeID    string `json:"nodeId"`
-			NodeToken string `json:"nodeToken"`
-		}
-		body, ok := readBody(w, r, maxRenewalBody)
-		if !ok {
-			return
-		}
-		if json.Unmarshal(body, &renewal) != nil || !slot.owns(renewal.NodeToken) {
-			reply(w, http.StatusUnauthorized, map[string]string{"error": "slot secret required"})
-			return
-		}
-		renewal.NodeID, renewal.NodeToken = b.cp.id.NodeID, b.cp.token()
-		body, _ = json.Marshal(renewal)
-		b.forward(w, r, path, r.Header.Get("Authorization"), body)
+		b.renewWorkspaceToken(w, r, slot, path)
 		return
 	}
 
@@ -92,6 +76,26 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, http.StatusForbidden, map[string]string{"error": "not allowed from a workspace"})
 	}
+}
+
+// renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
+// the node's in the body. The slot sends its secret as the second.
+func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string) {
+	var renewal struct {
+		NodeID    string `json:"nodeId"`
+		NodeToken string `json:"nodeToken"`
+	}
+	body, ok := readBody(w, r, maxRenewalBody)
+	if !ok {
+		return
+	}
+	if json.Unmarshal(body, &renewal) != nil || !slot.owns(renewal.NodeToken) {
+		reply(w, http.StatusUnauthorized, map[string]string{"error": "slot secret required"})
+		return
+	}
+	renewal.NodeID, renewal.NodeToken = b.cp.id.NodeID, b.cp.token()
+	body, _ = json.Marshal(renewal)
+	b.forward(w, r, path, r.Header.Get("Authorization"), body)
 }
 
 func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {

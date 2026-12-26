@@ -223,17 +223,27 @@ func uninstall(ctx context.Context, layout Layout) error {
 			return err
 		}
 	}
-	// Without Docker there are no workspaces. With one that does not answer, some could stay behind.
+	removeWorkspaces := func(context.Context) error { return nil } // without Docker there are none
 	if _, err := exec.LookPath("docker"); err == nil {
-		if err := (containerLauncher{layout: layout}).RemoveAll(ctx); err != nil {
-			return fmt.Errorf("the workspaces could not be removed, so nothing was deleted: %w", err)
-		}
+		removeWorkspaces = containerLauncher{layout: layout}.RemoveAll
 	}
-	for _, path := range []string{servicePath, layout.Root, acp.SharedCodexRuntimeRoot} {
+	if err := deleteAll(ctx, removeWorkspaces, servicePath, layout.Root, acp.SharedCodexRuntimeRoot); err != nil {
+		return err
+	}
+	fmt.Println("sam: removed from this machine. Remove it in SAM as well if it is still listed.")
+	return nil
+}
+
+// deleteAll deletes the files only once no workspace is left: with a Docker that does not answer,
+// some could stay behind with nothing here that knows of them.
+func deleteAll(ctx context.Context, removeWorkspaces func(context.Context) error, paths ...string) error {
+	if err := removeWorkspaces(ctx); err != nil {
+		return fmt.Errorf("the workspaces could not be removed, so nothing was deleted: %w", err)
+	}
+	for _, path := range paths {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
 	}
-	fmt.Println("sam: removed from this machine. Remove it in SAM as well if it is still listed.")
 	return nil
 }

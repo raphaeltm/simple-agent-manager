@@ -56,7 +56,7 @@ func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
 		}
 		return nil
 	}
-	s.resumeRememberedSession(files[0])
+	s.resumeRememberedSession(filepath.Base(files[0]))
 
 	if want := []string{"claude-code conversation-1", "claude-code conversation-1"}; !reflect.DeepEqual(asked, want) {
 		t.Fatalf("asked for %v", asked)
@@ -110,7 +110,7 @@ func TestAStoppedChatStaysStoppedAfterTheMachineRestarts(t *testing.T) {
 			}
 			loseMemory(s)
 			starts = 0
-			s.resumeRememberedSession(s.rememberedSessionFile("session"))
+			s.resumeRememberedSession(rememberedSessionName("session"))
 			defer s.stopSessionHost("ws", "session")
 			session, ok := s.agentSessions.Get("ws", "session")
 			if !ok || session.Status != step.want || session.AcpSessionID != "conversation-1" || session.AgentType != "claude-code" {
@@ -129,5 +129,21 @@ func TestChatSettingsStayOffDiskElsewhere(t *testing.T) {
 	s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})
 	if _, err := os.Stat(s.rememberedSessionsDir()); !os.IsNotExist(err) {
 		t.Fatalf("a cloud workspace saved its chat settings: %v", err)
+	}
+}
+
+func TestChatSettingsStayInTheirDirectory(t *testing.T) {
+	s, _ := newRestoreRetryTestServer(t)
+	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "state.db")
+	for id, ok := range map[string]bool{"session": true, "../outside": false, "/etc/outside": false} {
+		if err := s.writeRememberedSession(rememberedSession{SessionID: id}); (err == nil) != ok {
+			t.Errorf("write %q: %v", id, err)
+		}
+		if _, err := s.readRememberedSession(rememberedSessionName(id)); (err == nil) != ok {
+			t.Errorf("read %q: %v", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(s.rememberedSessionsDir(), "../outside.json")); !os.IsNotExist(err) {
+		t.Error("a file was written outside")
 	}
 }

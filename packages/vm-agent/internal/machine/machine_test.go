@@ -119,17 +119,23 @@ type stubLauncher struct {
 	starts  int
 	fail    error
 	hang    bool  // Start waits until it is cancelled
+	late    bool  // like hang, but the container appears after that
 	unknown error // what Address answers when Docker itself is away
-	hits    []seen
+	// removeFails is how often Remove fails before it works.
+	removeFails int
+	hits        []seen
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
-	if l.hang {
+	if l.hang || l.late {
 		l.mu.Lock()
 		l.starts++
 		l.mu.Unlock()
 		<-ctx.Done()
-		return "", ctx.Err()
+		if l.hang {
+			return "", ctx.Err()
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	if l.fail != nil {
 		return "", l.fail
@@ -162,6 +168,10 @@ func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 func (l *stubLauncher) Remove(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.removeFails > 0 {
+		l.removeFails--
+		return errors.New("docker does not answer")
+	}
 	if server := l.servers[id]; server != nil {
 		server.Close()
 		delete(l.servers, id)

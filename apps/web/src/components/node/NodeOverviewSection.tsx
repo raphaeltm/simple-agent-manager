@@ -35,6 +35,10 @@ function formatRelativeTime(iso: string | null): string {
 
 export const NodeOverviewSection: FC<NodeOverviewSectionProps> = ({ node, systemInfo }) => {
   const own = node.nodeClass === 'user-owned';
+  const unnamedProvider = own ? 'Your own machine' : 'Unknown';
+  const providerName = node.cloudProvider
+    ? (PROVIDER_LABELS[node.cloudProvider] ?? node.cloudProvider)
+    : unnamedProvider;
   const locationConfig = VM_LOCATIONS[node.vmLocation];
   const locationLabel = locationConfig
     ? `${locationConfig.name}, ${locationConfig.country}`
@@ -66,11 +70,7 @@ export const NodeOverviewSection: FC<NodeOverviewSectionProps> = ({ node, system
             className="text-fg-primary font-medium"
             style={{ fontSize: 'var(--sam-type-secondary-size)' }}
           >
-            {node.cloudProvider
-              ? (PROVIDER_LABELS[node.cloudProvider] ?? node.cloudProvider)
-              : own
-                ? 'Your own machine'
-                : 'Unknown'}
+            {providerName}
           </div>
         </div>
         <HardwareDetails hardware={node} />

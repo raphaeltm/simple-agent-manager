@@ -1,0 +1,162 @@
+package machine
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/workspace/vm-agent/internal/sysinfo"
+)
+
+func (r *rig) remove(t *testing.T, workspace string) int {
+	return call(r.http, "DELETE", "/workspaces/"+workspace, r.sam.management(t, "NODE1", workspace, "user1"),
+		route(workspace), deletion(workspace)).Code
+}
+
+// Docker fails while a workspace is deleted, and then the machine restarts.
+func TestADeletionThatFailedIsFinishedAfterARestart(t *testing.T) {
+	r := newRig(t, &stubLauncher{removeFails: 1})
+	r.create(t, "WS1")
+	eventually(t, "the workspace runs", func() bool { slot := r.slots.get("WS1"); return slot != nil && slot.HandedOver })
+	if status := r.remove(t, "WS1"); status != http.StatusServiceUnavailable {
+		t.Fatalf("SAM was told %d for a workspace that is still there", status)
+	}
+	next := newSlotManager(r.layout, r.slots.cp, r.launcher)
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	next.settle(context.Background())
+	if address, _ := r.launcher.Address(context.Background(), "WS1"); next.get("WS1") != nil || address != "" || r.launcher.started() != 1 {
+		t.Errorf("a deleted workspace came back: %+v", next.get("WS1"))
+	}
+}
+
+// Docker may finish creating a container after its start was called off.
+func TestDeletingWaitsForTheStartItEnds(t *testing.T) {
+	r := newRig(t, &stubLauncher{late: true})
+	r.create(t, "WS1")
+	eventually(t, "the start is under way", func() bool { return r.launcher.started() == 1 })
+	if status := r.remove(t, "WS1"); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	eventually(t, "nothing is starting", func() bool { return r.slots.startingCount() == 0 })
+	if address, _ := r.launcher.Address(context.Background(), "WS1"); address != "" {
+		t.Error("its container is still there")
+	}
+}
+
+func TestRenewingUpdatesTheMachineWhenNothingIsStarting(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	ctx := context.Background()
+	const token = "/api/machines/NODE1/token"
+	if err := os.WriteFile(r.layout.Binary(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := "#!/bin/sh\necho new\n"
+	r.sam.files = map[string]string{"/api/agent/download": good}
+	r.sam.answers = map[string]any{token: map[string]string{"callbackToken": "fresh", "agentRelease": "new"}}
+	check := func(what string, want error, binary string) {
+		t.Helper()
+		err := renewAndUpdate(ctx, r.layout, r.slots.cp, r.slots)
+		if raw, _ := os.ReadFile(r.layout.Binary()); !errors.Is(err, want) || string(raw) != binary {
+			t.Errorf("%s: %v, agent is %q", what, err, raw)
+		}
+	}
+	_, done := r.slots.beginStart(ctx, "WS1")
+	check("while a workspace starts", nil, "old")
+	if r.slots.cp.token() != "fresh" {
+		t.Error("the new token was not taken")
+	}
+	done()
+	check("with nothing starting", errUpdated, good)
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusGone} {
+		r.sam.setStatus(token, status)
+		check("removed from SAM", errRemoved, good)
+	}
+	r.sam.setStatus(token, http.StatusBadGateway)
+	if err := renewAndUpdate(ctx, r.layout, r.slots.cp, r.slots); err == nil || errors.Is(err, errRemoved) {
+		t.Errorf("an outage was taken for a removal: %v", err)
+	}
+}
+
+// The service must end for its new version, and must not end because SAM forgot the machine.
+func TestTheServiceEndsOnlyForAnUpdate(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	const token = "/api/machines/NODE1/token"
+	r.sam.setStatus(token, http.StatusUnauthorized)
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- stayRegistered(ctx, r.layout, r.slots.cp, r.slots) }()
+	eventually(t, "it asks", func() bool { return len(r.sam.calls(token)) == 1 })
+	cancel()
+	if err := <-ended; err != nil || len(r.sam.calls("/api/nodes/")) != 0 {
+		t.Errorf("a removed machine: %v, %+v", err, r.sam.calls("/api/nodes/"))
+	}
+
+	r.sam.setStatus(token, 0)
+	r.sam.files = map[string]string{"/api/agent/download": "#!/bin/sh\necho new\n"}
+	r.sam.answers = map[string]any{token: map[string]string{"callbackToken": "fresh", "agentRelease": "new"}}
+	if err := stayRegistered(context.Background(), r.layout, r.slots.cp, r.slots); !errors.Is(err, errUpdated) {
+		t.Errorf("an update: %v", err)
+	}
+	r.sam.answers[token] = map[string]string{"callbackToken": "fresh", "agentRelease": sysinfo.Version}
+	ctx, cancel = context.WithCancel(context.Background())
+	go func() { ended <- stayRegistered(ctx, r.layout, r.slots.cp, r.slots) }()
+	eventually(t, "it reports", func() bool { return len(r.sam.calls("/api/nodes/NODE1/heartbeat")) == 1 })
+	cancel()
+	if err := <-ended; err != nil || len(r.sam.calls("/api/nodes/NODE1/ready")) != 1 {
+		t.Errorf("an ordinary machine: %v", err)
+	}
+}
+
+func TestJoiningAgainAfterALostAnswerIsTheSameMachine(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	const path = "/api/machines/enroll"
+	answer := map[string]any{"nodeId": "NODE1", "name": "Box", "machineKey": "key"}
+	r.sam.answers = map[string]any{path: answer}
+	join := func() error { _, err := enroll(context.Background(), r.layout, r.sam.URL, "code"); return err }
+	if err := join(); err == nil {
+		t.Error("accepted a tunnel connector that cannot be checked")
+	}
+	if _, err := r.layout.loadIdentity(); err == nil {
+		t.Error("a refused answer was saved")
+	}
+	answer["cloudflared"] = map[string]string{"sha256": "abc"}
+	if err := join(); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := r.layout.loadIdentity(); err != nil || id.NodeID != "NODE1" || id.ControlPlaneURL != r.sam.URL {
+		t.Errorf("saved %+v, %v", id, err)
+	}
+	installID, _ := os.ReadFile(filepath.Join(r.layout.State(), "install-id"))
+	for _, c := range r.sam.calls(path) {
+		if len(installID) != 36 || !strings.Contains(c.body, `"installId":"`+string(installID)+`"`) {
+			t.Errorf("asked with %s", c.body)
+		}
+	}
+}
+
+func TestUninstallKeepsEverythingWhileWorkspacesRemain(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := deleteAll(ctx, func(context.Context) error { return errors.New("docker is down") }, file); err == nil {
+		t.Error("reported as removed")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("the machine's record of its workspaces is gone")
+	}
+	if err := deleteAll(ctx, func(context.Context) error { return nil }, file); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Error("files stayed")
+	}
+}

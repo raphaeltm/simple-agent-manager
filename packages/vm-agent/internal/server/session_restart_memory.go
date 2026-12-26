@@ -80,7 +80,7 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 	}
 	s.rememberedSessionsMu.Lock()
 	defer s.rememberedSessionsMu.Unlock()
-	remembered, err := readRememberedSession(s.rememberedSessionFile(sessionID))
+	remembered, err := s.readRememberedSession(rememberedSessionName(sessionID))
 	if errors.Is(err, os.ErrNotExist) {
 		return // it never started
 	}
@@ -92,13 +92,18 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 	s.saveRememberedSession(remembered)
 }
 
-func (s *Server) rememberedSessionFile(sessionID string) string {
-	return filepath.Join(s.rememberedSessionsDir(), sessionID+".json")
-}
+func rememberedSessionName(sessionID string) string { return sessionID + ".json" }
 
-func readRememberedSession(file string) (rememberedSession, error) {
+// readRememberedSession and saveRememberedSession go through os.Root: a session id reaches them from
+// a request, and a name that points outside the directory is refused.
+func (s *Server) readRememberedSession(name string) (rememberedSession, error) {
 	var remembered rememberedSession
-	body, err := os.ReadFile(file)
+	dir, err := os.OpenRoot(s.rememberedSessionsDir())
+	if err != nil {
+		return remembered, err
+	}
+	defer dir.Close()
+	body, err := dir.ReadFile(name)
 	if err == nil {
 		err = json.Unmarshal(body, &remembered)
 	}
@@ -107,20 +112,29 @@ func readRememberedSession(file string) (rememberedSession, error) {
 
 // The caller holds rememberedSessionsMu.
 func (s *Server) saveRememberedSession(remembered rememberedSession) {
-	path := s.rememberedSessionFile(remembered.SessionID)
-	body, err := json.Marshal(remembered)
-	if err == nil {
-		err = os.MkdirAll(filepath.Dir(path), 0o700)
-	}
-	if err == nil {
-		err = os.WriteFile(path+".tmp", body, 0o600)
-	}
-	if err == nil {
-		err = os.Rename(path+".tmp", path)
-	}
-	if err != nil {
+	if err := s.writeRememberedSession(remembered); err != nil {
 		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", remembered.SessionID, "error", err)
 	}
+}
+
+func (s *Server) writeRememberedSession(remembered rememberedSession) error {
+	body, err := json.Marshal(remembered)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.rememberedSessionsDir(), 0o700); err != nil {
+		return err
+	}
+	dir, err := os.OpenRoot(s.rememberedSessionsDir())
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	name := rememberedSessionName(remembered.SessionID)
+	if err := dir.WriteFile(name+".tmp", body, 0o600); err != nil {
+		return err
+	}
+	return dir.Rename(name+".tmp", name)
 }
 
 // ResumeRememberedSessions brings every chat of this workspace back after a restart, in the same
@@ -131,14 +145,14 @@ func (s *Server) ResumeRememberedSessions() {
 	}
 	files, _ := filepath.Glob(filepath.Join(s.rememberedSessionsDir(), "*.json"))
 	for _, file := range files {
-		go s.resumeRememberedSession(file)
+		go s.resumeRememberedSession(filepath.Base(file))
 	}
 }
 
-func (s *Server) resumeRememberedSession(file string) {
-	remembered, err := readRememberedSession(file)
+func (s *Server) resumeRememberedSession(name string) {
+	remembered, err := s.readRememberedSession(name)
 	if err != nil {
-		slog.Error("Chat settings unreadable after a restart", "file", filepath.Base(file), "error", err)
+		slog.Error("Chat settings unreadable after a restart", "file", name, "error", err)
 		return
 	}
 	for attempt := 1; ; attempt++ {

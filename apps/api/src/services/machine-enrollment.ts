@@ -381,7 +381,7 @@ async function claimMachine(
   };
 }
 
-function cloudflaredDownload(env: Env, arch: MachineFacts['arch']): EnrolledMachine['cloudflared'] {
+export function cloudflaredDownload(env: Env, arch: MachineFacts['arch']): EnrolledMachine['cloudflared'] {
   const version = env.CLOUDFLARED_VERSION?.trim() || DEFAULT_CLOUDFLARED_VERSION;
   const release = CLOUDFLARED_RELEASES[version];
   if (!release) throw errors.internal('No tunnel connector is pinned');
