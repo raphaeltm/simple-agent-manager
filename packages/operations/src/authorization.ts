@@ -6,9 +6,9 @@ import type { OperationContext } from './types';
 export async function authorizeProjectOperation(
   ctx: OperationContext,
   projectId: string,
-  capability: 'task:write' | null = null
+  capability: 'task:write' | 'secret:read' | 'secret:write' | null = null
 ): Promise<void> {
-  const requiredScope = capability ? 'sam.write' : 'sam.read';
+  const requiredScope = capability && capability !== 'secret:read' ? 'sam.write' : 'sam.read';
   if (!ctx.actor.scopes.has(requiredScope)) {
     throw new OperationError('forbidden', `Missing ${requiredScope} scope`);
   }

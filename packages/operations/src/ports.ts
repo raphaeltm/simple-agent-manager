@@ -181,7 +181,7 @@ export interface OperationAccessPort {
   requireProjectCapability(
     projectId: string,
     userId: string,
-    capability: 'task:write'
+    capability: 'task:write' | 'secret:read' | 'secret:write'
   ): Promise<unknown>;
   requireSessionWriter(
     projectId: string,
@@ -488,7 +488,9 @@ export type InboxAskNoticeOutcome = 'answered' | 'done' | 'expired';
  */
 export interface OperationInboxPort {
   /** Project roles that hold a capability (the role table lives in the worker). */
-  rolesWithCapability(capability: 'task:write' | 'secret:read' | 'secret:write'): readonly string[];
+  rolesWithCapability(
+    capability: 'task:write' | 'secret:read' | 'secret:write' | 'secret:read' | 'secret:write'
+  ): readonly string[];
   /** One marker with the reader's access, or null when it does not exist in that chat. */
   attentionMarker(
     projectId: string,
@@ -631,6 +633,13 @@ export interface OperationPorts {
   inboxTasks: OperationInboxTaskPort;
   projectData: OperationProjectDataPort;
   settings: OperationSettingsPort;
+  projectEnv: {
+    list(
+      projectId: string
+    ): Promise<Array<{ key: string; value: string | null; isSecret: boolean }>>;
+    set(projectId: string, userId: string, key: string, value: string): Promise<unknown>;
+    remove(projectId: string, key: string): Promise<unknown>;
+  };
   access: OperationAccessPort;
   connector: OperationConnectorPort;
   chat: OperationChatPort;

@@ -17,6 +17,8 @@
  * update schemas disagree on nullability), hard deletes, and Operations-only tools.
  */
 
+import { PROJECT_ENV_GUIDANCE } from '@simple-agent-manager/operations';
+
 export interface McpToolGroupMethod {
   /** Existing tool this method runs. */
   readonly tool: string;
@@ -546,6 +548,27 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
         summary: 'request one approved name with a unique requestId',
       },
       cancel: { tool: 'approved_commands_cancel', summary: 'request cancellation of a runId' },
+    },
+  },
+  {
+    name: 'project_env_read',
+    kind: 'read',
+    summary: 'Read project environment variables. ' + PROJECT_ENV_GUIDANCE,
+    methods: {
+      list: {
+        tool: 'list_project_env_vars',
+        summary: 'names, secret flags and only non-secret values',
+      },
+    },
+  },
+  {
+    name: 'project_env_write',
+    kind: 'write',
+    destructive: true,
+    summary: 'Set and remove non-secret project environment variables. ' + PROJECT_ENV_GUIDANCE,
+    methods: {
+      set: { tool: 'set_project_env_var', summary: 'set a non-secret value for the whole project' },
+      remove: { tool: 'remove_project_env_var', summary: 'remove a non-secret project value' },
     },
   },
 ];

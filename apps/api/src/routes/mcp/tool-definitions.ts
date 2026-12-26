@@ -62,6 +62,7 @@ import { OPERATIONS_TOOLS } from './tool-definitions-operations-tools';
 import { ORCHESTRATION_TOOLS } from './tool-definitions-orchestration-tools';
 import { ORCHESTRATOR_LIFECYCLE_TOOLS } from './tool-definitions-orchestrator-tools';
 import { POLICY_TOOLS } from './tool-definitions-policy-tools';
+import { PROJECT_ENV_TOOLS } from './tool-definitions-project-env-tools';
 import { PROFILE_TOOLS } from './tool-definitions-profile-tools';
 import { PROJECT_AWARENESS_TOOLS } from './tool-definitions-project-awareness';
 import { PROJECT_EVENT_CHANNEL_TOOLS } from './tool-definitions-project-event-channel-tools';
@@ -99,6 +100,7 @@ export const MCP_TOOLS = [
   ...INCIDENT_TOOLS,
   ...OPERATIONS_TOOLS,
   ...PROFILE_TOOLS,
+  ...PROJECT_ENV_TOOLS,
   ...SKILL_TOOLS,
   ...KNOWLEDGE_TOOLS,
   ...MISSION_TOOLS,

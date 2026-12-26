@@ -17,16 +17,19 @@ Classes: business-logic-change, cross-component-change, public-surface-change, s
 - No new dependencies, storage schemas, configuration policy or deployment prerequisites.
 
 ## Checklist
-- [ ] Add grouped project environment read and write tools, token-bound scope and capability checks.
-- [ ] Extend existing service with atomic protection for secrets and secret-request provenance, including concurrent writes.
-- [ ] Reuse key/size/count limits; refuse secret creation with actionable guidance.
-- [ ] State effect timing and project-wide scope in descriptions and results.
-- [ ] Real SQLite tests for scope, secret safety, permissions and limits, each guard removed once.
-- [ ] Real MCP entry point and new-session environment vertical slice.
-- [ ] Update public tool references and server instructions.
+- [x] Add grouped project environment read and write tools, token-bound scope and capability checks.
+- [x] Extend existing service with atomic protection for secrets and secret-request provenance, including concurrent writes.
+- [x] Reuse key/size/count limits; refuse secret creation with actionable guidance.
+- [x] State effect timing and project-wide scope in descriptions and results.
+- [x] Real SQLite tests for scope, secret safety, permissions and limits, each guard removed once.
+- [x] Real MCP entry point and new-session environment vertical slice.
+- [x] Update public tool references and server instructions.
 - [ ] Lint, typecheck, tests, build and specialist reviews.
 - [ ] Reserve staging; real chat writes, different-profile new chat sees value; remove resources; release staging; annotated Library MP4.
 - [ ] Ready PR, CI and CodeRabbit request/wait, merge, main CI; no Deploy Production.
 
 ## Acceptance criteria
 Agents can list names and secret flags, see only non-secret values, and set/remove only non-secret project variables. A racing secret write cannot be overwritten or deleted. Token user permissions match REST and no caller input selects a project. Values reach new chats with other profiles. Documentation explains next-start timing, overrides, and secure secret collection. All workflow gates and cleanup pass before merge.
+
+## Local evidence
+21 feature tests pass against SQLite, including real MCP routing and the different-profile runtime-assets consumer. All 13 guard mutations fail the intended tests: project list/delete scope, token project binding, capabilities, secret creation, secret flag/provenance on set/remove, secret response masking, key syntax, value-byte limit and atomic count limit. Controls stay green. No mutations retained.

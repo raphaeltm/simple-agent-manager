@@ -319,6 +319,13 @@ export {
   PROJECT_BRIEF_INTEGER_SETTINGS,
   type ProjectBriefSettingName,
 } from './project-brief-settings-definition';
+export {
+  PROJECT_ENV_GUIDANCE,
+  projectEnvOperations,
+  samProjectEnvList,
+  samProjectEnvRemove,
+  samProjectEnvSet,
+} from './project-env-operations';
 export { projectOverviewGet, type ProjectOverviewInput } from './project-overview';
 export {
   ensurePullRequest,
