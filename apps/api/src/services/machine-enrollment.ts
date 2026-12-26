@@ -47,7 +47,7 @@ const CODE_REFUSED = 'This join code is invalid, expired or already used';
 
 export interface MachineFacts {
   hostname: string;
-  os: 'linux' | 'darwin';
+  os: 'linux';
   arch: 'amd64' | 'arm64';
   vcpu: number;
   memoryMb: number;
@@ -64,8 +64,7 @@ export interface EnrolledMachine {
   controlPlaneUrl: string;
   agentRelease: string | null;
   tunnel: { hostname: string; port: number; connectorToken: string };
-  /** Null on a system SAM has no pinned connector checksum for. */
-  cloudflared: { version: string; url: string; sha256: string } | null;
+  cloudflared: { version: string; url: string; sha256: string };
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -358,10 +357,9 @@ async function claimMachine(
 }
 
 function cloudflaredDownload(facts: MachineFacts): EnrolledMachine['cloudflared'] {
-  if (facts.os !== 'linux') return null;
   const version = DEFAULT_CLOUDFLARED_VERSION;
   const release = CLOUDFLARED_RELEASES[version];
-  if (!release) return null;
+  if (!release) throw errors.internal('No tunnel connector is pinned');
   return {
     version,
     url: `${CLOUDFLARED_DOWNLOAD_BASE_URL}/${version}/cloudflared-linux-${facts.arch}`,
