@@ -8,15 +8,14 @@
  * The response's `Docker-Content-Digest` header contains the immutable digest.
  *
  * Supports:
- * - Public registries (no auth)
- * - Private registries with username/password (Basic auth)
- * - Token-based auth via WWW-Authenticate → token exchange
+ * - Public registries, including anonymous token exchange via WWW-Authenticate
+ *
+ * It holds no registry credentials: a manifest names the registry, so none could be sent safely.
  */
 
 import type { ImageResolver } from '@simple-agent-manager/shared';
 
 import {
-  authAppliesToRegistry,
   configFromOptions,
   fetchBearerToken,
   fetchValidated,
@@ -41,22 +40,7 @@ export {
 // Types
 // =============================================================================
 
-export interface RegistryAuth {
-  username: string;
-  password: string;
-}
-
 export interface ImageResolverOptions {
-  /** Optional auth for private registries */
-  auth?: RegistryAuth;
-  /**
-   * Registry host the `auth` credentials belong to. When set, `auth` is ONLY
-   * sent to a target registry whose host matches this value — credentials
-   * minted for one registry are never forwarded to an unrelated (potentially
-   * user-controlled) registry named in the manifest. When unset, `auth`
-   * applies to every registry (legacy behavior for explicitly-scoped callers).
-   */
-  authRegistryHost?: string;
   /** Custom fetch implementation (for testing) */
   fetchFn?: typeof fetch;
   /** Per-request timeout in ms. Default: 10_000 */
@@ -148,17 +132,6 @@ async function resolveTagToDigest(
     Accept: MANIFEST_ACCEPT,
   };
 
-  // Only use credentials when they were minted for this exact registry host.
-  // Never forward SAM-minted credentials to an unrelated (potentially
-  // user-controlled) registry named in the manifest.
-  const auth = authAppliesToRegistry(registry, runtime.authRegistryHost) ? runtime.auth : undefined;
-
-  // Try Basic auth first if credentials provided
-  if (auth) {
-    const basicCredentials = btoa(`${auth.username}:${auth.password}`);
-    headers['Authorization'] = `Basic ${basicCredentials}`;
-  }
-
   let resp = await fetchValidated(
     url,
     {
@@ -176,7 +149,7 @@ async function resolveTagToDigest(
       const challenge = parseBearerChallenge(wwwAuth);
       if (challenge) {
         const registryBase = new URL(base);
-        const token = await fetchBearerToken(challenge, auth, registryBase, runtime);
+        const token = await fetchBearerToken(challenge, registryBase, runtime);
         headers['Authorization'] = `Bearer ${token}`;
         resp = await fetchValidated(
           url,
@@ -203,7 +176,7 @@ async function resolveTagToDigest(
 
   if (resp.status === 401 || resp.status === 403) {
     throw new ImageResolveError(
-      `Authentication failed for ${registry}/${repository}:${tag}. Check registry credentials.`,
+      `Authentication failed for ${registry}/${repository}:${tag}. SAM can only use images that anyone can pull.`,
       registry,
       repository,
       tag,
@@ -293,7 +266,7 @@ async function resolveViaGet(
 /**
  * Create an ImageResolver function for use with resolveManifest().
  *
- * @param opts - Optional auth and fetch configuration
+ * @param opts - Optional fetch configuration
  * @returns An ImageResolver that queries the OCI registry manifest API
  */
 export function createImageResolver(opts: ImageResolverOptions = {}): ImageResolver {
@@ -302,8 +275,6 @@ export function createImageResolver(opts: ImageResolverOptions = {}): ImageResol
     // eslint-disable-next-line sam/no-unguarded-outbound-fetch -- only called by fetchValidated, which classifies every URL and hop
     ((input, init) => globalThis.fetch(input, init));
   const runtime: ResolverRuntimeOptions = {
-    auth: opts.auth,
-    authRegistryHost: opts.authRegistryHost,
     fetchFn,
     config: configFromOptions(opts),
     budget: { attempts: 0, activeFetches: 0, deadlineAt: null },

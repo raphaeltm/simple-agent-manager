@@ -25,10 +25,5 @@
     }
   ],
   "volumeMounts": [],
-  "signature": "bUfOaLqTQjCCNt9qC888gMWjkfcy0IE3YI8iDrYFGWhKF4Ah1mllIoh31hejZRakZIHqKr8EIhjy/IpVU+BvBg==",
-  "registryCredentials": {
-    "server": "registry.cloudflare.com",
-    "username": "cf-mint-user",
-    "password": "cf-mint-secret"
-  }
+  "signature": "bUfOaLqTQjCCNt9qC888gMWjkfcy0IE3YI8iDrYFGWhKF4Ah1mllIoh31hejZRakZIHqKr8EIhjy/IpVU+BvBg=="
 }

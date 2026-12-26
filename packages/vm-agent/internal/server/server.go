@@ -11,6 +11,7 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/cache"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/container"
 	"github.com/workspace/vm-agent/internal/deploy"
@@ -113,6 +114,7 @@ type Server struct {
 	selfRestartRequested   atomic.Bool // set once an Operations-approved restart is pending
 	callbackTokenMu        sync.RWMutex
 	callbackToken          string
+	devcontainerCache      *cache.Store          // Stored devcontainer images; nil when the cache is off.
 	tokenRenewal           workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
 	callbacksTerminal      atomic.Bool
 	httpClient             *http.Client // shared HTTP client with timeout for control-plane callbacks
@@ -224,7 +226,6 @@ type WorkspaceRuntime struct {
 	GitHubID               string
 	Lightweight            bool   // Skip devcontainer build, use fallback image for faster startup
 	DevcontainerConfigName string // Named devcontainer config (subdirectory under .devcontainer/)
-	DevcontainerCache      DevcontainerCacheCredentials
 	ProvisioningActive     bool
 
 	// ReadyCallbackPending is true when the workspace provisioned successfully but
@@ -235,13 +236,6 @@ type WorkspaceRuntime struct {
 	// ReadyCallbackStatus is the status to report when retrying the callback
 	// ("running" or "recovery").
 	ReadyCallbackStatus string
-}
-
-type DevcontainerCacheCredentials struct {
-	Registry string
-	Username string
-	Password string
-	Ref      string
 }
 
 type EventRecord struct {

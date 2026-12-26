@@ -11,8 +11,8 @@ type Platform struct {
 
 // BuiltService is a single compose service image built on the host docker
 // daemon. LocalRef is the daemon-local image reference (the resolved compose
-// `image:` value) the orchestrator re-tags and pushes into the project
-// namespace.
+// `image:` value) the orchestrator exports and
+// uploads.
 type BuiltService struct {
 	ServiceName string
 	LocalRef    string
@@ -23,9 +23,8 @@ type BuiltService struct {
 }
 
 // BuildArtifact is the result of a host-side `docker compose build`. It is the
-// input to the publish orchestrator, which re-tags and pushes each built
-// service image into the project-scoped registry namespace and records a
-// release.
+// input to the publish orchestrator, which uploads each built service
+// image to object storage and records a release.
 type BuildArtifact struct {
 	// Reference is the release tag the publish targets (e.g. "latest").
 	Reference string

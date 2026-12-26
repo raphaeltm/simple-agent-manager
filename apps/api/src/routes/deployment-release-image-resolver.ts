@@ -11,37 +11,18 @@ import {
   getImageResolverConfig,
   ImageResolveError,
 } from '../services/image-resolver';
-import { mintProjectRegistryCredential } from '../services/registry-credentials';
 
 type ResolveImageResult =
   | { success: true; body: unknown }
   | { success: false; errors: Array<{ path: string; message: string }> };
 
-export async function buildProjectImageResolver(
-  env: Env,
-  projectId: string,
-  userId: string
-): Promise<ImageResolver> {
+/**
+ * Resolves tags with anonymous registry access only. A manifest may name any registry and any
+ * repository, so SAM's own credentials are never used on its behalf.
+ */
+export function buildImageResolver(env: Env): ImageResolver {
   const config = getImageResolverConfig(env);
-  let registryCreds: { username: string; password: string } | undefined;
-  let registryAuthHost: string | undefined;
-
-  try {
-    const creds = await mintProjectRegistryCredential(env, projectId, userId, '', undefined, {
-      permissions: ['pull'],
-    });
-    registryCreds = { username: creds.username, password: creds.password };
-    // Scope the minted credentials to the SAM registry host only. A manifest
-    // may name an arbitrary, user-controlled registry; without this scope the
-    // resolver would forward SAM-minted Basic-auth creds to that host.
-    registryAuthHost = creds.registry;
-  } catch {
-    // Best-effort: public registries work without auth.
-  }
-
   return createImageResolver({
-    auth: registryCreds,
-    authRegistryHost: registryAuthHost,
     timeoutMs: config.requestTimeoutMs,
     totalTimeoutMs: config.totalTimeoutMs,
     maxFetchAttempts: config.maxFetchAttempts,
@@ -80,13 +61,10 @@ export function validateUnresolvedComposeImageCount(
  *
  * Also accepts `image.tag` as an explicit field (digest takes precedence).
  *
- * Uses minted registry credentials for private images pushed through
- * the SAM registry (best-effort; falls back to unauthenticated).
+ * Only images that anyone can read resolve; see buildImageResolver.
  */
 export async function resolveManifestImageTags(
   body: unknown,
-  projectId: string,
-  userId: string,
   env: Env
 ): Promise<ResolveImageResult> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
@@ -140,7 +118,7 @@ export async function resolveManifestImageTags(
     };
   }
 
-  const resolver = await buildProjectImageResolver(env, projectId, userId);
+  const resolver = buildImageResolver(env);
   const resolveErrors: Array<{ path: string; message: string }> = [];
   const resolvedBody = structuredClone(root);
   const resolvedServices = resolvedBody['services'] as Record<string, Record<string, unknown>>;

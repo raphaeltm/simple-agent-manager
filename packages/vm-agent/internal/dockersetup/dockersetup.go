@@ -12,10 +12,13 @@
 // compose version and install the runner the same way. Both helpers are
 // idempotent and non-fatal by contract: callers log-and-continue on failure so
 // that ordinary (non-Model-Runner) deploys still proceed.
+//
+// EnsureBuildx prepares workspace nodes only, under the same contract.
 package dockersetup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -136,6 +139,42 @@ func composeArch() string {
 	default:
 		return ""
 	}
+}
+
+// minBuildxVersion is the oldest plugin Docker Compose accepts. With an older one present, compose
+// builds fail; with none, they use the legacy builder and work.
+const minBuildxVersion = "0.17"
+
+// EnsureBuildx installs the BuildKit builder plugin on a host whose Docker is the distribution's
+// docker.io package, which leaves it out. Without it `docker build` falls back to the legacy
+// builder, which can neither store nor read the devcontainer image cache. No-op if already there.
+func EnsureBuildx(ctx context.Context) error {
+	if hasBuildx(ctx) {
+		slog.Info("dockersetup: buildx plugin already installed")
+		return nil
+	}
+	// Ubuntu's plugin depends on docker.io, so installing it next to another Docker package would
+	// replace that Docker.
+	if err := exec.CommandContext(ctx, "/bin/bash", "-c",
+		`[ "$(dpkg-query -W -f='${db:Status-Status}' docker.io)" = installed ]`).Run(); err != nil {
+		return errors.New("buildx is missing and Docker did not come from the docker.io package")
+	}
+	if err := exec.CommandContext(ctx, "/bin/bash", "-c",
+		`dpkg --compare-versions "$(apt-cache policy docker-buildx | awk '/Candidate:/ {print $2}')" ge `+minBuildxVersion).Run(); err != nil {
+		return errors.New("the distribution offers no docker-buildx package of at least " + minBuildxVersion)
+	}
+	if err := runShell(ctx, "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker-buildx"); err != nil {
+		return fmt.Errorf("docker-buildx apt install failed: %w", err)
+	}
+	if !hasBuildx(ctx) {
+		return errors.New("buildx not detected after install")
+	}
+	slog.Info("dockersetup: buildx plugin installed")
+	return nil
+}
+
+func hasBuildx(ctx context.Context) bool {
+	return exec.CommandContext(ctx, container.DockerCLIPath(), "buildx", "version").Run() == nil
 }
 
 // targetModelPluginVersion returns an optional apt version pin for the

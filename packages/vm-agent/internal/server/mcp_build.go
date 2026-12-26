@@ -91,8 +91,8 @@ type preparedBuildPublish struct {
 }
 
 // handleMcpBuildAndPublish builds the workspace's compose services on the host
-// docker daemon, re-pushes the built images into the project-scoped registry
-// namespace with short-lived control-plane credentials, and records a release.
+// docker daemon, uploads the built images to object storage through short-lived
+// control-plane links, and records a release.
 // The coding agent triggers this server-side; it runs zero docker commands.
 // POST /workspaces/{workspaceId}/mcp/build-and-publish
 func (s *Server) handleMcpBuildAndPublish(w http.ResponseWriter, r *http.Request) {

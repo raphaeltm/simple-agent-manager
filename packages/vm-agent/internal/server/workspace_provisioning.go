@@ -14,7 +14,6 @@ import (
 
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
-	"github.com/workspace/vm-agent/internal/config"
 )
 
 var prepareWorkspaceForRuntime = bootstrap.PrepareWorkspace // returns (recoveryMode bool, error)
@@ -197,6 +196,7 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 		ProjectFiles:           runtimeAssets.Files,
 		Lightweight:            runtime.Lightweight,
 		DevcontainerConfigName: runtime.DevcontainerConfigName,
+		DevcontainerCache:      s.devcontainerCache,
 	}, reporter)
 	if err != nil {
 		return false, err
@@ -283,6 +283,7 @@ func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *Wor
 	state.ProjectFiles = runtimeAssets.Files
 	state.Lightweight = runtime.Lightweight
 	state.DevcontainerConfigName = runtime.DevcontainerConfigName
+	state.DevcontainerCache = s.devcontainerCache
 	state.RepoProvider = runtime.RepoProvider
 	state.CloneURL = runtime.CloneURL
 	state.RepositoryHost = runtime.RepositoryHost
@@ -295,19 +296,6 @@ func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *Wor
 	}
 	s.applyDetectedContainerUser(runtime, cfg.ContainerUser)
 	return nil
-}
-
-func applyDevcontainerCacheCredentials(cfg *config.Config, credentials DevcontainerCacheCredentials) {
-	if cfg == nil || credentials.Ref == "" {
-		return
-	}
-	cfg.DevcontainerCacheEnabled = true
-	if credentials.Registry != "" {
-		cfg.DevcontainerCacheRegistry = credentials.Registry
-	}
-	cfg.DevcontainerCacheUsername = credentials.Username
-	cfg.DevcontainerCachePassword = credentials.Password
-	cfg.DevcontainerCacheRef = credentials.Ref
 }
 
 func (s *Server) hydrateWorkspaceRuntimeForRecovery(

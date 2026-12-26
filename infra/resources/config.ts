@@ -9,6 +9,7 @@ export const DEFAULT_PAGES_PRODUCTION_BRANCH = 'main';
 export const DEFAULT_SESSION_SNAPSHOT_TTL_DAYS = 7;
 export const DEFAULT_TEMP_UPLOAD_TTL_DAYS = 1;
 export const DEFAULT_TTS_TTL_DAYS = 30;
+export const DEFAULT_DEVCONTAINER_CACHE_TTL_DAYS = 30;
 export const DEFAULT_DIAGNOSTIC_INCIDENT_PREFIX = 'diagnostic-incidents';
 export const DEFAULT_DIAGNOSTIC_INCIDENT_TTL_DAYS = 7;
 export const RESERVED_R2_TOP_LEVEL_PREFIXES = new Set([
@@ -16,6 +17,7 @@ export const RESERVED_R2_TOP_LEVEL_PREFIXES = new Set([
   'chat-attachments',
   'cli',
   'compose-image-artifacts',
+  'devcontainer-cache',
   'library',
   'session-snapshots',
   'temp-uploads',
@@ -40,6 +42,7 @@ export interface InfraConfig {
   sessionSnapshotTtlDays: number;
   tempUploadTtlDays: number;
   ttsTtlDays: number;
+  devcontainerCacheTtlDays: number;
   diagnosticIncidentPrefix: string;
   diagnosticIncidentTtlDays: number;
 }
@@ -85,6 +88,11 @@ export function parseInfraConfig(config: ConfigReader, currentStack: string): In
       DEFAULT_TTS_TTL_DAYS,
       'ttsTtlDays'
     ),
+    devcontainerCacheTtlDays: parsePositiveInteger(
+      optionalNonEmptyConfig(config, 'devcontainerCacheTtlDays'),
+      DEFAULT_DEVCONTAINER_CACHE_TTL_DAYS,
+      'devcontainerCacheTtlDays'
+    ),
     diagnosticIncidentPrefix: parseR2Prefix(
       optionalNonEmptyConfig(config, 'diagnosticIncidentPrefix') ??
         DEFAULT_DIAGNOSTIC_INCIDENT_PREFIX,
@@ -121,6 +129,7 @@ export const pagesProductionBranch = infraConfig.pagesProductionBranch;
 export const sessionSnapshotTtlDays = infraConfig.sessionSnapshotTtlDays;
 export const tempUploadTtlDays = infraConfig.tempUploadTtlDays;
 export const ttsTtlDays = infraConfig.ttsTtlDays;
+export const devcontainerCacheTtlDays = infraConfig.devcontainerCacheTtlDays;
 export const diagnosticIncidentPrefix = infraConfig.diagnosticIncidentPrefix;
 export const diagnosticIncidentTtlDays = infraConfig.diagnosticIncidentTtlDays;
 

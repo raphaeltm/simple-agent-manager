@@ -57,7 +57,7 @@ import { verifyPublishCallback } from './_publish-callback-auth';
  *
  * The VM agent's publish orchestrator (internal/publish/controlplane.go:
  * SubmitRelease) calls this endpoint after capturing a `docker compose publish`
- * artifact and re-pushing the built service images into the project namespace.
+ * artifact and uploading the built service images.
  * It records the captured topology + image digests as a deployment release with
  * source = 'compose-publish'.
  *

@@ -96,7 +96,6 @@ func (v *Verifier) Verify(payload *ApplyPayload, expectedEnvID, expectedNodeID s
 	return fmt.Errorf("signature verification failed")
 }
 
-
 // VerifyRouteConfig checks a signed route-only Caddy configuration payload.
 func (v *Verifier) VerifyRouteConfig(payload *RouteConfigPayload, expectedEnvID, expectedNodeID string, currentSeq, currentRoutingRevision int64) error {
 	if time.Now().Unix() > payload.ExpiresAt {
@@ -139,12 +138,7 @@ func (v *Verifier) VerifyRouteConfig(payload *RouteConfigPayload, expectedEnvID,
 
 // buildSignableBytes constructs the canonical byte representation for signing.
 //
-// RegistryCredentials are deliberately NOT covered by the signature: they are
-// short-lived, server-minted pull-only tokens delivered over TLS from the
-// control plane, and the registry/image they authenticate to is already pinned
-// by the signed ComposeHash. Tampering with the credentials in transit can only
-// cause the pull to fail, not change which image is deployed.
-// Image artifacts ARE covered by the signature because they are out-of-band
+// Image artifacts are covered by the signature because they are out-of-band
 // object references that decide which local image gets loaded before Compose.
 func buildSignableBytes(payload *ApplyPayload) ([]byte, error) {
 	composeHash := sha256.Sum256([]byte(payload.ComposeYAML))

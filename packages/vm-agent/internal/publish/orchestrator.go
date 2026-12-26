@@ -5,8 +5,7 @@
 // the archives directly to R2, and submits the captured compose topology plus
 // artifact descriptors as a release.
 //
-// The build node does not receive broad registry credentials in this R2-first
-// path. Every artifact key is chosen by the control plane, and every release
+// The build node never receives registry credentials. Every artifact key is chosen by the control plane, and every release
 // descriptor records byte size and sha256 metadata for deployment-time
 // verification.
 package publish
@@ -15,10 +14,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,30 +27,12 @@ import (
 	"github.com/workspace/vm-agent/internal/transferscratch"
 )
 
-// PushCredentials are the short-lived registry credentials minted by the control
-// plane for a single publish. Values are never logged.
-type PushCredentials struct {
-	Registry  string `json:"registry"`
-	Username  string `json:"username"`
-	Password  string `json:"password"`
-	Namespace string `json:"namespace"` // {accountId}/sam-{projectId}
-	ExpiresAt string `json:"expiresAt"`
-}
-
-// PushCredentialsRequest is the policy context required to mint registry push
-// credentials for a compose-publish release.
-type PushCredentialsRequest struct {
-	Environment    string `json:"environment"`
-	AgentProfileID string `json:"agentProfileId"`
-}
-
-// ServiceRelease records one re-pushed service image for the release submission.
+// ServiceRelease records one uploaded service image for the release submission.
 type ServiceRelease struct {
 	ServiceName         string    `json:"serviceName"`
 	RegistryServiceName string    `json:"registryServiceName,omitempty"`
 	SourceRef           string    `json:"sourceRef"`
 	LocalImageRef       string    `json:"localImageRef,omitempty"`
-	PushedRef           string    `json:"pushedRef,omitempty"`
 	Digest              string    `json:"digest,omitempty"`
 	R2Key               string    `json:"r2Key,omitempty"`
 	SizeBytes           int64     `json:"sizeBytes,omitempty"`
@@ -128,7 +111,7 @@ type ReleaseResult struct {
 	Status    string `json:"status"`
 }
 
-// ControlPlane mints push credentials and submits the captured release.
+// ControlPlane hands out upload links and submits the captured release.
 type ControlPlane interface {
 	InitArtifactUploads(ctx context.Context, projectID string, req ArtifactUploadRequest) (*ArtifactUploadInitResponse, error)
 	CompleteArtifactUploads(ctx context.Context, projectID string, req ArtifactCompleteRequest) error
@@ -417,6 +400,11 @@ func (o *Orchestrator) uploadArchive(ctx context.Context, uploadURL, mediaType, 
 	}
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
+		// The HTTP client quotes the whole upload link, which works for anyone who reads it.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("publish: upload archive: %w", err)
 	}
 	defer resp.Body.Close()
@@ -433,17 +421,6 @@ func readLimited(body io.Reader) string {
 		return "failed to read response body: " + err.Error()
 	}
 	return string(data)
-}
-
-// targetRef is the project-namespace reference for a re-pushed service image.
-// CF registry paths are {registry}/{accountId}/{repository}:{tag}; the namespace
-// already carries {accountId}/sam-{projectId}, so each service appends "-{name}".
-func targetRef(creds *PushCredentials, serviceName, reference string) string {
-	tag := reference
-	if tag == "" || IsDigestReference(tag) {
-		tag = "latest"
-	}
-	return fmt.Sprintf("%s/%s-%s:%s", creds.Registry, creds.Namespace, serviceName, tag)
 }
 
 // serviceSlug derives a stable, registry-safe service name. It prefers the

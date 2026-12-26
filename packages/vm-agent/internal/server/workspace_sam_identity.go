@@ -135,7 +135,6 @@ func (s *Server) workspaceBootstrapConfig(runtime *WorkspaceRuntime, callbackTok
 		cfg.ContainerUser = strings.TrimSpace(s.config.ContainerUser)
 	}
 	cfg.CallbackToken = callbackToken
-	applyDevcontainerCacheCredentials(&cfg, runtime.DevcontainerCache)
 	s.workspaceSAMIdentity(runtime.ID, runtime, nil).applyTo(&cfg)
 	return cfg
 }

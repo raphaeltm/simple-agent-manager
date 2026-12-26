@@ -915,6 +915,8 @@ describe('deployment workflow hardening', () => {
           'AI_PROXY_DEFAULT_MODEL',
           'AI_PROXY_ENABLED',
           'ANTHROPIC_API_KEY_TRIAL',
+          'DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID',
+          'DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN',
           'TRIAL_CLAIM_TOKEN_SECRET',
         ]);
       } finally {

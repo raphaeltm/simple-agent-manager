@@ -138,7 +138,6 @@ const mockRequireProjectAccess = vi.fn();
 const mockRequireProjectCapability = vi.fn();
 const mockSignDeployPayload = vi.fn();
 const mockVerifyCallbackToken = vi.fn();
-const mockMintProjectRegistryCredential = vi.fn();
 const mockLoadResolvedSecrets = vi.fn();
 const mockLoadDeploymentInterpolationEnv = vi.fn();
 const mockD1Run = vi.fn();
@@ -196,10 +195,6 @@ vi.mock('../../../src/services/jwt', () => ({
 
 vi.mock('../../../src/services/deploy-signing', () => ({
   signDeployPayload: (...args: unknown[]) => mockSignDeployPayload(...args),
-}));
-
-vi.mock('../../../src/services/registry-credentials', () => ({
-  mintProjectRegistryCredential: (...args: unknown[]) => mockMintProjectRegistryCredential(...args),
 }));
 
 vi.mock('../../../src/routes/deployment-releases', () => ({
@@ -490,13 +485,6 @@ describe('deployment custom domain attach verify apply flow', () => {
       scope: 'node',
     });
     mockSignDeployPayload.mockResolvedValue('signed-payload');
-    mockMintProjectRegistryCredential.mockResolvedValue({
-      registry: 'registry.cloudflare.com',
-      username: 'cf-mint-user',
-      password: 'cf-mint-secret',
-      namespace: 'account-1/sam-proj-1',
-      expiresAt: '2026-06-24T00:10:00.000Z',
-    });
     mockLoadResolvedSecrets.mockResolvedValue({});
     mockLoadDeploymentInterpolationEnv.mockResolvedValue({ values: {} });
     mockD1Prepare.mockClear();

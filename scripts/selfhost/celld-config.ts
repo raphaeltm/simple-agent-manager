@@ -24,7 +24,7 @@ export const SELFHOST_VAR_OVERRIDES: Readonly<Record<string, string>> = {
   ARTIFACTS_ENABLED: 'true',
   CF_CONTAINER_ENABLED: 'false',
   SANDBOX_ENABLED: 'false',
-  // Managed devcontainer cache uses the Cloudflare container registry API.
+  // A box has no object-store links a node can use directly, so images would pass through SAM.
   DEVCONTAINER_CACHE_ENABLED: 'false',
   // Not forced off here: task titles use the admin's OpenAI-compatible endpoint
   // and truncate without one (task-title.ts); the AI proxy without a gateway stays off until an

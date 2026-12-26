@@ -49,6 +49,7 @@ describe('infra config parsing', () => {
       sessionSnapshotTtlDays: configModule.DEFAULT_SESSION_SNAPSHOT_TTL_DAYS,
       tempUploadTtlDays: configModule.DEFAULT_TEMP_UPLOAD_TTL_DAYS,
       ttsTtlDays: configModule.DEFAULT_TTS_TTL_DAYS,
+      devcontainerCacheTtlDays: configModule.DEFAULT_DEVCONTAINER_CACHE_TTL_DAYS,
       diagnosticIncidentPrefix: configModule.DEFAULT_DIAGNOSTIC_INCIDENT_PREFIX,
       diagnosticIncidentTtlDays: configModule.DEFAULT_DIAGNOSTIC_INCIDENT_TTL_DAYS,
     });
@@ -92,6 +93,7 @@ describe('infra config parsing', () => {
         sessionSnapshotTtlDays: '14',
         tempUploadTtlDays: '2',
         ttsTtlDays: '45',
+        devcontainerCacheTtlDays: '14',
         diagnosticIncidentPrefix: 'private/vm-incidents',
         diagnosticIncidentTtlDays: '3',
       }),
@@ -105,6 +107,7 @@ describe('infra config parsing', () => {
       sessionSnapshotTtlDays: 14,
       tempUploadTtlDays: 2,
       ttsTtlDays: 45,
+      devcontainerCacheTtlDays: 14,
       diagnosticIncidentPrefix: 'private/vm-incidents',
       diagnosticIncidentTtlDays: 3,
     });
@@ -125,6 +128,8 @@ describe('infra config parsing', () => {
     ['tempUploadTtlDays', '1.5', 'must be a positive integer'],
     ['ttsTtlDays', '0', 'must be a positive integer'],
     ['ttsTtlDays', '1.5', 'must be a positive integer'],
+    ['devcontainerCacheTtlDays', '0', 'must be a positive integer'],
+    ['diagnosticIncidentPrefix', 'devcontainer-cache/x', 'reserved application R2 prefix'],
     ['diagnosticIncidentPrefix', '../unsafe', 'must be a safe private R2 prefix'],
     ['diagnosticIncidentPrefix', 'unsafe//prefix', 'must be a safe private R2 prefix'],
     ['diagnosticIncidentPrefix', 'agents', 'must not use a reserved application R2 prefix'],

@@ -50,7 +50,7 @@ These Cloudflare Worker secrets are generated or copied during deployment and ar
 | `CF_ACCOUNT_ID`              | Cloudflare account identifier used by account-scoped Cloudflare APIs                                                                              |
 | `CF_ZONE_ID`                 | Cloudflare zone identifier used for DNS and Origin CA operations                                                                                  |
 
-Installation keys (encryption, JWT, deploy-signing, preview-signing and VAPID keys) are created once, straight into the API Worker's secrets, when an installation is first set up (`scripts/deploy/installation-keys.ts`). No copy exists in Pulumi state, GitHub or anywhere a person can read it, and deploys only check the keys' names. Cloudflare secrets remain Worker secrets because they are deployment trust roots. GitHub App/OAuth, GitHub webhook, Google OAuth, GitLab OAuth, analytics forwarding, R2 attachment-upload credentials, devcontainer cache credentials, and smoke-test auth flags can be supplied as optional Worker secret fallbacks when an installation needs them. Runtime platform values saved through first-run setup or the superadmin platform config UI are stored encrypted in D1 and override environment fallbacks. They never appear in source control. Neither the first-run setup endpoints (`/api/setup/*`) nor the superadmin platform config endpoint (`/api/admin/platform-config`) ever return a secret value: their responses carry only per-field configured/source status, projected by `getPlatformConfigStatus` (`apps/api/src/services/platform-config-status.ts`).
+Installation keys (encryption, JWT, deploy-signing, preview-signing and VAPID keys) are created once, straight into the API Worker's secrets, when an installation is first set up (`scripts/deploy/installation-keys.ts`). No copy exists in Pulumi state, GitHub or anywhere a person can read it, and deploys only check the keys' names. Cloudflare secrets remain Worker secrets because they are deployment trust roots. GitHub App/OAuth, GitHub webhook, Google OAuth, GitLab OAuth, analytics forwarding, R2 attachment-upload credentials, and smoke-test auth flags can be supplied as optional Worker secret fallbacks when an installation needs them. Runtime platform values saved through first-run setup or the superadmin platform config UI are stored encrypted in D1 and override environment fallbacks. They never appear in source control. Neither the first-run setup endpoints (`/api/setup/*`) nor the superadmin platform config endpoint (`/api/admin/platform-config`) ever return a secret value: their responses carry only per-field configured/source status, projected by `getPlatformConfigStatus` (`apps/api/src/services/platform-config-status.ts`).
 
 Production deployment secrets are additionally bounded by a GitHub Environment policy that permits deployments from the selected `main` branch only. This external policy is required because a workflow file on another branch cannot be trusted to enforce its own branch check. Deploy Production never runs on its own: it is dispatched by hand, and it re-resolves the current `main` tip and deploys only that tip, which must have its own successful `main` push CI run unless an audited emergency override reason is given (`validateProductionDispatch()` in `scripts/deploy/validate-production-dispatch.ts`). Routine production updates go through the installation's own installation service instead.
 
@@ -625,6 +625,32 @@ Instant workspaces run in Cloudflare Containers and do not use repository devcon
 Codex sessions trust the repository's `.codex/` folder the same way: the Codex adapter marks the session's working directory as a trusted project, and SAM skips Codex's per-hook review (`bypass_hook_trust` in `buildCodexACPManagedConfigEnv`, `packages/vm-agent/internal/acp/session_host_agent_config.go`). The repository's hooks run at session start and around tool calls, with the credentials of the person running the session, even when another project member or repository contributor wrote them. SAM's sandbox, approval and model settings outrank the repository's Codex settings, and Codex drops provider and base-URL keys from project config.
 
 Escaping a devcontainer reaches only the user's own VM, whether the escape comes from repository configuration, user code or an agent. On that VM it can reach the user's other workspaces on the node and the credentials the node holds for them. Opening a repository in SAM trusts its devcontainer the same way opening it in VS Code Dev Containers or GitHub Codespaces does. That repository's code already runs with the user's credentials inside the workspace.
+
+### Stored devcontainer images
+
+A node keeps built devcontainer images in the installation's R2 bucket through presigned links
+(`apps/api/src/routes/devcontainer-cache-callback.ts`). Nodes hold no registry or storage credential.
+
+- **One object per link.** The Worker derives the object key from the workspace's own row: project,
+  owner, repository, devcontainer configuration and CPU type (`devcontainerCacheKey` in
+  `apps/api/src/services/devcontainer-cache.ts`). A request cannot name a key, so a link reaches one
+  project's image for one person and nothing else. An upload link is signed for one exact size. A link
+  that was already issued keeps working until it expires (`devcontainerCache.urlMinutes`, 15 minutes
+  unless changed), even if the workspace stops or its owner leaves the project in the meantime.
+- **SAM's own VMs only.** The route accepts the callback token of a VM SAM created, for a live workspace on
+  that VM whose owner may still work on the project. It refuses machines people added themselves and
+  Instant containers. A workspace's own token is refused too, because processes inside the devcontainer
+  can read it.
+- **Checked before use.** The VM agent accepts only the files `docker save` writes and checks every blob
+  against its digest and the archive's size before the build sees it (`packages/vm-agent/internal/cache/archive.go`).
+- **Links are never logged.** Transfer errors drop the URL (`transferError` in
+  `packages/vm-agent/internal/cache/client.go`).
+- **Nothing is shared between people.** A digest shows that an image arrived intact, not who built it. Code
+  on the VM itself, which includes a repository's `initializeCommand`, can read the VM's token. With it,
+  that code can read or replace the stored images of the same person's projects that have a live workspace
+  on that VM. A replaced image is what that person's next workspace for that project starts from, on any
+  branch. It cannot reach another person's images. If you open a branch you do not trust, open it in a
+  project of its own on its own machine.
 
 ### Where security review should focus
 

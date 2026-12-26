@@ -15,7 +15,7 @@ import (
 
 // Fixed protocol vocabulary prevents paths, command lines and errors becoming labels.
 var lifecyclePhaseNames = []string{
-	"packages", "docker", "docker-model-runner", "firewall", "tls-permissions",
+	"packages", "docker", "buildx-plugin", "compose-plugin", "docker-model-runner", "firewall", "tls-permissions",
 	"nodejs-install", "devcontainer-cli", "image-prepull", "journald-config",
 	"docker-restart", "metadata-block", "system_wait", "git_token", "runtime_assets",
 	"workspace_prepare", "prepare", "wip_capture", "wip_upload", "home_capture",

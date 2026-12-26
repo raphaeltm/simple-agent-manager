@@ -123,8 +123,9 @@ type ProvisionState struct {
 	RepositoryPath         string
 	ProjectEnvVars         []ProjectRuntimeEnvVar
 	ProjectFiles           []ProjectRuntimeFile
-	Lightweight            bool   // Skip devcontainer build, use fallback image for faster startup
-	DevcontainerConfigName string // Named devcontainer config (subdirectory under .devcontainer/)
+	Lightweight            bool         // Skip devcontainer build, use fallback image for faster startup
+	DevcontainerConfigName string       // Named devcontainer config (subdirectory under .devcontainer/)
+	DevcontainerCache      *cache.Store // Stored devcontainer images; nil builds without them
 }
 
 // Run redeems bootstrap credentials (if configured), prepares the workspace, and signals ready.
@@ -212,9 +213,8 @@ func Run(ctx context.Context, cfg *config.Config, reporter *bootlog.Reporter) er
 	// bootstrapState (from redeemBootstrapToken) does not carry it. Named
 	// devcontainer configs are only supported via the control-plane POST /workspaces
 	// flow (PrepareWorkspace), which threads state.DevcontainerConfigName directly.
-	// The bootstrap-token path does not support caching (no DevcontainerConfigName,
-	// limited token context). Pass empty cacheRef to disable.
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, "", "")
+	// The bootstrap-token path does not use the devcontainer cache.
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, "", nil)
 	if err != nil {
 		reporter.Log("devcontainer_up", "failed", "Devcontainer build failed", err.Error())
 		return err
@@ -363,19 +363,9 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 		}()
 	}
 
-	// Resolve devcontainer cache ref (best-effort, only for non-lightweight workspaces).
-	cacheRef := ""
-	if cfg.DevcontainerCacheEnabled && !state.Lightweight && repoHasDevcontainerConfig {
-		reporter.Log("devcontainer_cache", "started", "Preparing devcontainer cache")
-		var cacheErr error
-		cacheRef, cacheErr = prepareDevcontainerCache(ctx, cfg, bootstrap.GitHubToken, state.DevcontainerConfigName)
-		if cacheErr != nil {
-			reporter.Log("devcontainer_cache", "failed", "Devcontainer cache preparation failed")
-			slog.Warn("Cache registry login failed (caching disabled for this build)", "registry", cfg.DevcontainerCacheRegistry, "error", cacheErr)
-			cacheRef = ""
-		} else {
-			reporter.Log("devcontainer_cache", "completed", "Devcontainer cache prepared")
-		}
+	var cacheBuild *cache.Build
+	if !state.Lightweight && repoHasDevcontainerConfig {
+		cacheBuild = restoreDevcontainerCache(ctx, cfg, state, reporter)
 	}
 
 	var usedFallback bool
@@ -395,7 +385,7 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	} else {
 		reporter.Log("devcontainer_up", "started", "Building devcontainer")
 		var devErr error
-		usedFallback, devErr = ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, state.DevcontainerConfigName, cacheRef)
+		usedFallback, devErr = ensureDevcontainerReady(ctx, cfg, volumeName, credHelperHostPath, state.DevcontainerConfigName, cacheBuild)
 		if devErr != nil {
 			reporter.Log("devcontainer_up", "failed", "Devcontainer build failed", devErr.Error())
 			return false, devErr
@@ -477,34 +467,6 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	reporter.Log("workspace_ready", "completed", "Workspace is ready")
 
 	return recoveryMode, nil
-}
-
-func prepareDevcontainerCache(ctx context.Context, cfg *config.Config, githubToken, devcontainerConfigName string) (string, error) {
-	if cfg.DevcontainerCacheRef != "" {
-		if cfg.DevcontainerCachePassword == "" {
-			return "", fmt.Errorf("cache password is required when DEVCONTAINER_CACHE_REF is set")
-		}
-		if err := cache.DockerLogin(ctx, cfg.DevcontainerCacheRegistry, cfg.DevcontainerCacheUsername, cfg.DevcontainerCachePassword); err != nil {
-			return "", err
-		}
-		return cfg.DevcontainerCacheRef, nil
-	}
-
-	githubToken = strings.TrimSpace(githubToken)
-	if githubToken == "" {
-		return "", nil
-	}
-	owner, repo, ok := cache.ParseGitHubRepo(cfg.Repository)
-	if !ok {
-		slog.Info("Devcontainer caching disabled: not a GitHub repository", "repository", cfg.Repository)
-		return "", nil
-	}
-
-	cacheRef := cache.CacheRef(cfg.DevcontainerCacheRegistry, owner, repo, devcontainerConfigName)
-	if err := cache.DockerLogin(ctx, cfg.DevcontainerCacheRegistry, "x-access-token", githubToken); err != nil {
-		return "", err
-	}
-	return cacheRef, nil
 }
 
 // ensureVolumeReady creates a Docker named volume for the workspace if it doesn't
@@ -960,10 +922,10 @@ func ensureDevcontainerFallback(ctx context.Context, cfg *config.Config, volumeN
 // host/container permission mismatches because the container user owns everything
 // inside the volume.
 //
-// cacheRef is an optional container image reference for cache-from. When non-empty,
-// it is injected into override configs as a cacheFrom source and the built image
-// is pushed to this ref asynchronously after a successful build.
-func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName, cacheRef string) (bool, error) {
+// cacheBuild is the devcontainer cache for this build, or nil. Its image feeds the
+// build, and the built image is stored in the background after a successful build.
+func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName string, cacheBuild *cache.Build) (bool, error) {
+	defer cacheBuild.Release()
 	if _, err := findDevcontainerID(ctx, cfg); err == nil {
 		slog.Info("Devcontainer already running", "labelKey", cfg.ContainerLabelKey, "labelValue", cfg.ContainerLabelValue)
 		ensureContainerUserResolved(ctx, cfg, devcontainerConfigName)
@@ -992,23 +954,6 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 
 	slog.Info("Starting devcontainer for workspace", "workspaceDir", cfg.WorkspaceDir)
 
-	// Best-effort cache pull: try to pull the cached image so Docker can use
-	// its layers during the build. Failures are non-fatal.
-	cacheImagePulled := false
-	if cacheRef != "" {
-		if pullErr := cache.PullCacheImage(ctx, cacheRef); pullErr != nil {
-			slog.Info("No cache image available (building from scratch)", "ref", cacheRef, "reason", pullErr)
-		} else {
-			slog.Info("Cache hit: pulled devcontainer cache image", "ref", cacheRef)
-			cacheImagePulled = true
-		}
-	}
-	// Only inject cacheFrom if we actually pulled the image.
-	effectiveCacheRef := ""
-	if cacheImagePulled {
-		effectiveCacheRef = cacheRef
-	}
-
 	hasConfig := hasDevcontainerConfig(cfg.WorkspaceDir)
 	usedFallback := false
 
@@ -1021,7 +966,7 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 		var overridePath string
 		if volumeName != "" {
 			var mountErr error
-			overridePath, mountErr = writeMountOverrideConfig(ctx, cfg, volumeName, credHelperHostPath, devcontainerConfigName, effectiveCacheRef)
+			overridePath, mountErr = writeMountOverrideConfig(ctx, cfg, volumeName, credHelperHostPath, devcontainerConfigName)
 			if mountErr != nil {
 				slog.Warn("Failed to prepare repo mount override config, falling back to default image", "error", mountErr)
 				fallbackOutput := []byte(fmt.Sprintf("failed to prepare repo devcontainer mount override: %v\n", mountErr))
@@ -1035,21 +980,10 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 		} else if credHelperHostPath != "" {
 			// Repo has config but no volume — use a credential-only override.
 			var credErr error
-			overridePath, credErr = writeCredentialOverrideConfig(credHelperHostPath, effectiveCacheRef)
+			overridePath, credErr = writeCredentialOverrideConfig(credHelperHostPath)
 			if credErr != nil {
 				slog.Warn("Failed to write credential override config", "error", credErr)
 				// Non-fatal: continue without pre-mounted credential helper.
-			}
-			if overridePath != "" {
-				defer os.Remove(overridePath)
-			}
-		} else if effectiveCacheRef != "" {
-			// No volume, no credential helper, but we have a cache ref —
-			// write a cache-only override config.
-			var cacheErr error
-			overridePath, cacheErr = writeCacheOnlyOverrideConfig(effectiveCacheRef)
-			if cacheErr != nil {
-				slog.Warn("Failed to write cache override config", "error", cacheErr)
 			}
 			if overridePath != "" {
 				defer os.Remove(overridePath)
@@ -1062,13 +996,10 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 				slog.Info("Repo has its own devcontainer config, skipping additional-features injection")
 			}
 
-			buildCtx, buildCancel := devcontainerBuildContext(ctx, cfg)
-			cmd := exec.CommandContext(buildCtx, "devcontainer", args...)
-			output, err := cmd.CombinedOutput()
-			buildCancel() // Release timer immediately; fallback uses parent ctx.
+			output, timedOut, err := runRepoDevcontainerUp(ctx, cfg, args, cacheBuild)
 			if err != nil {
 				// Repo config failed — log the error and fall back to default image.
-				slog.Warn("Devcontainer build failed with repo config, falling back to default image", "error", err, "output", strings.TrimSpace(string(output)), "timedOut", buildCtx.Err() == context.DeadlineExceeded)
+				slog.Warn("Devcontainer build failed with repo config, falling back to default image", "error", err, "output", strings.TrimSpace(string(output)), "timedOut", timedOut)
 				var fallbackErr error
 				usedFallback, fallbackErr = fallbackToDefaultDevcontainer(ctx, cfg, volumeName, credHelperHostPath, err, output)
 				if fallbackErr != nil {
@@ -1093,22 +1024,9 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 		clearBuildErrorArtifacts(ctx, cfg, volumeName)
 	}
 
-	// Best-effort async cache push: tag and push the built image in the background.
-	// Only push when the build succeeded with the repo's own config (not fallback).
-	if cacheRef != "" && !usedFallback && hasConfig {
-		labelKey := cfg.ContainerLabelKey
-		labelValue := cfg.ContainerLabelValue
-		cachePushTimeout := cfg.DevcontainerCachePushTimeout
-		if cachePushTimeout <= 0 {
-			cachePushTimeout = config.DefaultDevcontainerCachePushTimeout
-		}
-		go func() {
-			pushCtx, pushCancel := context.WithTimeout(context.Background(), cachePushTimeout)
-			defer pushCancel()
-			if pushErr := cache.PushCacheImage(pushCtx, labelKey, labelValue, cacheRef); pushErr != nil {
-				slog.Warn("Cache image push failed (non-fatal)", "ref", cacheRef, "error", pushErr)
-			}
-		}()
+	// Only an image built from the repo's own config belongs in the cache.
+	if !usedFallback && hasConfig {
+		saveDevcontainerCache(cfg, cacheBuild)
 	}
 
 	ensureContainerUserResolved(ctx, cfg, devcontainerConfigName)
@@ -1749,8 +1667,7 @@ func statContainerPathOwnership(ctx context.Context, containerID, path string) (
 // writeMountOverrideConfig resolves the repo devcontainer configuration via
 // `devcontainer read-configuration` and writes a full override config that
 // includes workspaceMount/workspaceFolder for named-volume workspaces.
-// When cacheFrom is non-empty, it is injected as a cacheFrom source for the build.
-func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName, cacheFrom string) (string, error) {
+func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeName, credHelperHostPath, devcontainerConfigName string) (string, error) {
 	repoDirName := config.DeriveRepoDirName(cfg.Repository)
 	if repoDirName == "" {
 		repoDirName = filepath.Base(cfg.WorkspaceDir)
@@ -1798,11 +1715,6 @@ func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeNam
 		}
 	}
 
-	// Inject cache-from source if available.
-	if cacheFrom != "" {
-		readResult.MergedConfiguration["cacheFrom"] = []string{cacheFrom}
-	}
-
 	configJSON, err := json.MarshalIndent(readResult.MergedConfiguration, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal merged mount override config: %w", err)
@@ -1824,7 +1736,7 @@ func writeMountOverrideConfig(ctx context.Context, cfg *config.Config, volumeNam
 		return "", fmt.Errorf("failed to finalize mount override config: %w", err)
 	}
 
-	slog.Info("Wrote mount override config", "path", tmpFile.Name(), "volume", volumeName, "workspaceFolder", "/workspaces/"+repoDirName, "cacheFrom", cacheFrom)
+	slog.Info("Wrote mount override config", "path", tmpFile.Name(), "volume", volumeName, "workspaceFolder", "/workspaces/"+repoDirName)
 	return tmpFile.Name(), nil
 }
 
@@ -2603,21 +2515,14 @@ func credentialHelperContainerEnv() map[string]string {
 // writeCredentialOverrideConfig writes a minimal devcontainer override config that
 // only adds the credential helper bind mount and containerEnv. This is used when
 // the repo has its own devcontainer config but no volume mount override is needed.
-// When cacheFrom is non-empty, it is included as a cacheFrom source.
-func writeCredentialOverrideConfig(credHelperHostPath, cacheFrom string) (string, error) {
-	if credHelperHostPath == "" && cacheFrom == "" {
+func writeCredentialOverrideConfig(credHelperHostPath string) (string, error) {
+	if credHelperHostPath == "" {
 		return "", nil
 	}
 
-	overrideCfg := map[string]interface{}{}
-
-	if credHelperHostPath != "" {
-		overrideCfg["mounts"] = []string{credentialHelperMountEntry(credHelperHostPath)}
-		overrideCfg["containerEnv"] = credentialHelperContainerEnv()
-	}
-
-	if cacheFrom != "" {
-		overrideCfg["cacheFrom"] = []string{cacheFrom}
+	overrideCfg := map[string]interface{}{
+		"mounts":       []string{credentialHelperMountEntry(credHelperHostPath)},
+		"containerEnv": credentialHelperContainerEnv(),
 	}
 
 	configJSON, err := json.MarshalIndent(overrideCfg, "", "  ")
@@ -2641,39 +2546,7 @@ func writeCredentialOverrideConfig(credHelperHostPath, cacheFrom string) (string
 		return "", fmt.Errorf("failed to finalize credential override config: %w", err)
 	}
 
-	slog.Info("Wrote credential override config", "path", tmpFile.Name(), "cacheFrom", cacheFrom)
-	return tmpFile.Name(), nil
-}
-
-// writeCacheOnlyOverrideConfig writes a minimal devcontainer override config that
-// only includes a cacheFrom source. Used when no volume or credential override is needed.
-func writeCacheOnlyOverrideConfig(cacheFrom string) (string, error) {
-	overrideCfg := map[string]interface{}{
-		"cacheFrom": []string{cacheFrom},
-	}
-
-	configJSON, err := json.MarshalIndent(overrideCfg, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal cache override config: %w", err)
-	}
-	configJSON = append(configJSON, '\n')
-
-	tmpFile, err := os.CreateTemp("", "devcontainer-cache-override-*.json")
-	if err != nil {
-		return "", fmt.Errorf("failed to create cache override config: %w", err)
-	}
-
-	if _, err := tmpFile.Write(configJSON); err != nil {
-		_ = tmpFile.Close()
-		os.Remove(tmpFile.Name())
-		return "", fmt.Errorf("failed to write cache override config: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpFile.Name())
-		return "", fmt.Errorf("failed to finalize cache override config: %w", err)
-	}
-
-	slog.Info("Wrote cache-only override config", "path", tmpFile.Name(), "cacheFrom", cacheFrom)
+	slog.Info("Wrote credential override config", "path", tmpFile.Name())
 	return tmpFile.Name(), nil
 }
 

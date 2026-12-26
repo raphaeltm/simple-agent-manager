@@ -79,7 +79,7 @@ type Config struct {
 	SessionSnapshotOperationTimeout            time.Duration // Overall background/final snapshot deadline (env: SESSION_SNAPSHOT_OPERATION_TIMEOUT, default: 15m)
 	SessionSnapshotProgressReportInterval      time.Duration // Min interval between snapshot progress callbacks (env: SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL, default: 15s)
 	SessionSnapshotProgressReportTimeout       time.Duration // Timeout for each snapshot progress callback (env: SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT, default: 5s)
-	SessionSnapshotUploadResponseHeaderTimeout time.Duration // Wait for response headers after a snapshot artifact PUT body (env: SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT, default: 2m)
+	SessionSnapshotUploadResponseHeaderTimeout time.Duration // Wait for response headers after a snapshot artifact PUT body or a devcontainer image transfer (env: SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT, default: 2m)
 	CookieName                                 string
 	CookieSecure                               bool
 
@@ -170,14 +170,13 @@ type Config struct {
 	// Configurable per constitution principle XI.
 	WorkspaceBuildQueueDepth int // Concurrent build slots (env: WORKSPACE_BUILD_QUEUE_DEPTH, default: 1)
 
-	// Devcontainer cache settings — opportunistic image caching via container registry.
+	// Devcontainer cache settings — built devcontainer images kept in the control plane's R2 bucket.
 	// Configurable per constitution principle XI.
-	DevcontainerCacheEnabled     bool          // Enable devcontainer image caching (env: DEVCONTAINER_CACHE_ENABLED, default: false)
-	DevcontainerCacheRegistry    string        // Container registry for cache images (env: DEVCONTAINER_CACHE_REGISTRY, default: ghcr.io)
-	DevcontainerCacheUsername    string        // Optional registry username (env: DEVCONTAINER_CACHE_USERNAME)
-	DevcontainerCachePassword    string        // Optional registry password/token (env: DEVCONTAINER_CACHE_PASSWORD)
-	DevcontainerCacheRef         string        // Optional full cache image ref (env: DEVCONTAINER_CACHE_REF)
-	DevcontainerCachePushTimeout time.Duration // Timeout for best-effort cache image push (env: DEVCONTAINER_CACHE_PUSH_TIMEOUT, default: 10m)
+	DevcontainerCacheEnabled         bool          // Reuse built devcontainer images (env: DEVCONTAINER_CACHE_ENABLED, default: false)
+	DevcontainerCacheDir             string        // Scratch directory for image archives (env: DEVCONTAINER_CACHE_DIR, default: /var/lib/vm-agent/devcontainer-cache)
+	DevcontainerCacheDownloadTimeout time.Duration // Max time to fetch a stored image before building without it (env: DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT, default: 3m)
+	DevcontainerCachePushTimeout     time.Duration // Max time to export and store an image in the background (env: DEVCONTAINER_CACHE_PUSH_TIMEOUT, default: 10m)
+	DevcontainerCacheMinFreeBytes    int64         // Disk space the cache leaves free (env: DEVCONTAINER_CACHE_MIN_FREE_BYTES, default: 2 GiB)
 
 	// Cloud provider — used for provider-specific optimizations (apt mirrors, etc.)
 	Provider string // Cloud provider name (env: PROVIDER, e.g. "hetzner", "scaleway", "gcp")

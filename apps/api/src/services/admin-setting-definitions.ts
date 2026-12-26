@@ -12,6 +12,7 @@ import type { Env } from '../env';
 import type { AppRouteDnsSettingName } from './admin-settings-app-route-dns-definitions';
 import type { ApprovedCommandSettingName } from './admin-settings-approved-commands-definitions';
 import type { DeploymentNodeExistenceSettingName } from './admin-settings-deployment-node-existence-definitions';
+import type { DevcontainerCacheSettingName } from './admin-settings-devcontainer-cache-definitions';
 import { type GcpCatalogSettingName } from './admin-settings-gcp-catalog-definitions';
 import { type InfomaniakSettingName } from './admin-settings-infomaniak-definitions';
 import { type InstructionBudgetSettingName } from './admin-settings-instructions-definitions';
@@ -85,6 +86,7 @@ export type AdminSettingName =
   | NodeTunnelSettingName
   | MachineSettingName
   | SessionSnapshotSettingName
+  | DevcontainerCacheSettingName
   | AppRouteDnsSettingName
   | DeploymentNodeExistenceSettingName
   | OrchestratorSettingName

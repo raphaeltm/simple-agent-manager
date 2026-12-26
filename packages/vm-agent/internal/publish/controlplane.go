@@ -14,8 +14,6 @@ import (
 // Control-plane routes the publish orchestrator calls. Both are project-scoped
 // and authenticated with the workspace's callback JWT.
 const (
-	// routeMintPushCredentials mints short-lived scoped registry push creds.
-	routeMintPushCredentials           = "/registry-push-credentials"
 	routeComposeImageArtifactsInit     = "/compose-image-artifacts/init"
 	routeComposeImageArtifactsComplete = "/compose-image-artifacts/complete"
 	// routeComposePublishRelease records a release from a captured compose publish.

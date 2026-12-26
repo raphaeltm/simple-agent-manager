@@ -16,7 +16,6 @@ const mockProvisionDeploymentNode = vi.fn();
 const mockResolveDeploymentPlacement = vi.fn();
 const mockCreateMissingManifestVolumes = vi.fn();
 const mockAttachEnvironmentVolumesToLinkedNode = vi.fn();
-const mockMintProjectRegistryCredential = vi.fn();
 const mockCreateImageResolver = vi.fn();
 const mockResolver = vi.fn();
 
@@ -47,10 +46,6 @@ vi.mock('../../../src/services/image-resolver', async () => {
     createImageResolver: (...args: unknown[]) => mockCreateImageResolver(...args),
   };
 });
-
-vi.mock('../../../src/services/registry-credentials', () => ({
-  mintProjectRegistryCredential: (...args: unknown[]) => mockMintProjectRegistryCredential(...args),
-}));
 
 vi.mock('../../../src/services/encryption', () => ({
   decrypt: vi.fn().mockResolvedValue('decrypted-value'),
@@ -251,11 +246,6 @@ describe('POST /:projectId/environments/:envId/releases — Compose submission',
 
     mockResolver.mockResolvedValue(FIXED_DIGEST);
     mockCreateImageResolver.mockReturnValue(mockResolver);
-    mockMintProjectRegistryCredential.mockResolvedValue({
-      username: 'sam-pull-user',
-      password: 'sam-pull-password',
-      registry: 'registry.sam.example',
-    });
     mockProvisionDeploymentNode.mockResolvedValue({
       nodeId: 'node-new-1',
       provisioningPromise: Promise.resolve(),
@@ -498,7 +488,7 @@ describe('POST /:projectId/environments/:envId/releases — Compose submission',
     expect(insertedReleases).toHaveLength(0);
   });
 
-  it('scopes minted registry credentials to the SAM registry host for both YAML and JSON paths', async () => {
+  it('builds a resolver without credentials for both YAML and JSON paths', async () => {
     const app = await createTestApp();
 
     await app.request(
@@ -533,28 +523,9 @@ describe('POST /:projectId/environments/:envId/releases — Compose submission',
       mockEnv
     );
 
-    expect(mockMintProjectRegistryCredential).toHaveBeenCalledWith(
-      expect.anything(),
-      'proj-1',
-      'test-user-id',
-      '',
-      undefined,
-      { permissions: ['pull'] }
-    );
     expect(mockCreateImageResolver).toHaveBeenCalledTimes(2);
-    expect(mockCreateImageResolver).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        auth: { username: 'sam-pull-user', password: 'sam-pull-password' },
-        authRegistryHost: 'registry.sam.example',
-      })
-    );
-    expect(mockCreateImageResolver).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        auth: { username: 'sam-pull-user', password: 'sam-pull-password' },
-        authRegistryHost: 'registry.sam.example',
-      })
-    );
+    for (const [options] of mockCreateImageResolver.mock.calls) {
+      expect(options).not.toHaveProperty('auth');
+    }
   });
 });
