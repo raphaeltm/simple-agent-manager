@@ -203,6 +203,15 @@ func removeContainers(ctx context.Context, workspaceID string) error {
 	return failed
 }
 
+func (containerLauncher) Stop(ctx context.Context, workspaceID string) error {
+	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
+	defer cancel()
+	// The workspace first: it may still be using its containers.
+	return errors.Join(
+		unlessMissing(command(ctx, "docker", "stop", slotContainer(workspaceID))),
+		unlessMissing(command(ctx, "docker", "stop", innerDocker(workspaceID))))
+}
+
 func (containerLauncher) Remove(ctx context.Context, workspaceID string) error {
 	ctx, cancel := context.WithTimeout(ctx, containerRemoveTimeout)
 	defer cancel()

@@ -139,13 +139,16 @@ func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
+			if err == nil || errors.Is(err, errRemoved) { // SAM answered
+				slots.removed.Store(err != nil)
+			}
 			switch {
 			case errors.Is(err, errUpdated):
 				return err
 			case errors.Is(err, errRemoved):
 				// Ask rarely from now on: the files and any unpushed work are the owner's to keep, or
 				// to delete with `machine uninstall`.
-				slog.Error("machine: this machine was removed from SAM")
+				slog.Error("machine: this machine was removed from SAM, stopping its workspaces")
 				pause(ctx, removedInterval)
 				continue
 			case err != nil:

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import Database from 'better-sqlite3';
+import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,6 +46,8 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import { nodesRoutes } from '../../../src/routes/nodes';
 import { deleteOwnedNode } from '../../../src/routes/nodes/delete';
+import { assertReplacementDeletionConfirmed } from '../../../src/services/replacement-deletion-fence';
+import { cleanupWorkspaceForDeletion } from '../../../src/services/workspace-cleanup';
 
 const TERMINATION_PROOF_AT = '2026-09-04T09:00:00.000Z';
 const ORIGINAL_INCARNATION = 'runtime-node-1';
@@ -325,6 +328,58 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
           ?.status ?? 'deleted';
       expect([status('w-1'), status('w-2')]).toEqual(['deleted', 'running']);
       expect(left('machine_enrollments')).toEqual(['e-2']);
+    });
+
+    it('leaves its sleeping chats free to wake elsewhere, or to be archived', async () => {
+      const { deleteNodeResources } = await vi.importActual<
+        typeof import('../../../src/services/nodes')
+      >('../../../src/services/nodes');
+      mocks.deleteNodeResources.mockImplementation(deleteNodeResources as never);
+      sqlite.exec(`
+        INSERT INTO projects
+          (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
+          VALUES ('project-1', 'user-1', 'P', 'p', 'i', 'o/r', 'user-1', '', '');`);
+      for (const [n, nodeId] of [
+        ['1', 'm-1'],
+        ['2', 'm-2'],
+      ]) {
+        sqlite.exec(`
+          INSERT INTO workspaces (id, node_id, user_id, project_id, chat_session_id, name, repository,
+            branch, status, vm_size, vm_location) VALUES ('w-${n}', '${nodeId}', 'user-1', 'project-1',
+            'chat-${n}', 'w', 'o/r', 'main', 'stopping', 'medium', 'own-machine');
+          INSERT INTO tasks (id, project_id, user_id, workspace_id, title, status, created_by)
+            VALUES ('t-${n}', 'project-1', 'user-1', 'w-${n}', 't', 'sleeping', 'user-1');
+          INSERT INTO session_snapshots (id, project_id, workspace_id, node_id, chat_session_id, user_id,
+            runtime, status) VALUES ('s-${n}', 'project-1', 'w-${n}', '${nodeId}', 'chat-${n}',
+            'user-1', 'vm', 'available');`);
+      }
+      const wake = (sourceTaskId: string) =>
+        assertReplacementDeletionConfirmed(env, {
+          sourceTaskId,
+          projectId: 'project-1',
+          userId: 'user-1',
+        });
+      await remove('m-1');
+      await expect(wake('t-1')).resolves.toBeUndefined();
+      // The other machine is still there, so its chat is still fenced.
+      await expect(wake('t-2')).rejects.toThrow('w-2 deletion is unconfirmed');
+
+      // What the real foreign key does; the drizzle-built test tables carry none.
+      sqlite.exec(`UPDATE workspaces SET node_id = NULL WHERE node_id = 'm-1'`);
+      const db = drizzle(env.DATABASE, { schema });
+      const [workspace] = await db
+        .select()
+        .from(schema.workspaces)
+        .where(eq(schema.workspaces.id, 'w-1'));
+      expect(workspace).toMatchObject({ nodeId: null, status: 'deleted', chatSessionId: 'chat-1' });
+      const archived = await cleanupWorkspaceForDeletion({
+        db,
+        env,
+        workspace: workspace!,
+        userId: 'user-1',
+        logContext: {},
+      });
+      expect(archived).toMatchObject({ status: 'confirmed', proof: 'node_runtime_terminated' });
     });
 
     it('keeps a pool that has a cloud account', async () => {

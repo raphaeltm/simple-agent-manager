@@ -104,5 +104,5 @@ the VM agent assumes it may change its host.
 6. From inside a workspace: no node token, no other workspace's files or ports, no cloud metadata.
 7. With the machine off, a chat in a machines-only pool fails at once and says why.
 8. Reboot: the machine and its running chats come back by themselves.
-9. Removing it in SAM deletes tunnel and DNS; `uninstall` leaves no SAM files, users or containers.
+9. Removing it in SAM deletes tunnel and DNS, stops its chats and leaves sleeping ones free to wake elsewhere; `uninstall` leaves no SAM files, users or containers.
 10. Work on the machine shows no cost and does not count against node limits.

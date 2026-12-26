@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,6 +64,9 @@ type slotManager struct {
 	launcher launcher
 	// prepared is closed once this machine had its chance to install the shared agents.
 	prepared chan struct{}
+	// removed is set while SAM no longer knows this machine. Its workspaces then stop, because SAM
+	// may continue their chats elsewhere, and their files stay.
+	removed atomic.Bool
 
 	mu    sync.Mutex
 	slots map[string]*Slot
@@ -394,7 +398,7 @@ func (m *slotManager) keep(ctx context.Context) {
 	}
 }
 
-// settle makes every slot what its record says: running, or gone. Slots outlive the supervisor, so
+// settle makes every slot what its record says: running, or gone, or stopped on a removed machine. Slots outlive the supervisor, so
 // after an update it finds them running; after a reboot it starts them.
 func (m *slotManager) settle(ctx context.Context) {
 	var all sync.WaitGroup
@@ -426,6 +430,10 @@ func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error 
 	}
 	if !slot.HandedOver {
 		return nil // about to be created
+	}
+	if m.removed.Load() {
+		m.setAddress(workspaceID, "")
+		return m.launcher.Stop(ctx, workspaceID)
 	}
 	address, err := m.launcher.Address(ctx, workspaceID)
 	if err != nil {

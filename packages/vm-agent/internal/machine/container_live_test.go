@@ -145,6 +145,17 @@ func TestContainersOnRealDocker(t *testing.T) {
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
+
+	// SAM no longer knows this machine: nothing of the workspace runs, until SAM knows it again.
+	r.slots.removed.Store(true)
+	r.slots.settle(ctx)
+	running, err := output(ctx, "docker", "ps", "--quiet", "--filter", "name="+slotContainer("LIVE1"))
+	if err != nil || running != "" {
+		t.Errorf("still running on a removed machine: %q %v", running, err)
+	}
+	r.slots.removed.Store(false)
+	r.slots.settle(ctx)
+	eventually(t, "the workspace is back once more", func() bool { got, err := in("LIVE1", "cat a"); return err == nil && got == "hi" })
 	if err := r.slots.remove(ctx, "LIVE1"); err != nil {
 		t.Fatal(err)
 	}

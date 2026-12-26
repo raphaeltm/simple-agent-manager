@@ -165,13 +165,22 @@ func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 	return "", l.unknown
 }
 
-func (l *stubLauncher) Remove(_ context.Context, id string) error {
+func (l *stubLauncher) Remove(ctx context.Context, id string) error {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.removeFails > 0 {
+	fails := l.removeFails > 0
+	if fails {
 		l.removeFails--
+	}
+	l.mu.Unlock()
+	if fails {
 		return errors.New("docker does not answer")
 	}
+	return l.Stop(ctx, id)
+}
+
+func (l *stubLauncher) Stop(_ context.Context, id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if server := l.servers[id]; server != nil {
 		server.Close()
 		delete(l.servers, id)
@@ -671,7 +680,8 @@ func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, err
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
-func (l *processLauncher) Remove(_ context.Context, id string) error {
+func (l *processLauncher) Remove(ctx context.Context, id string) error     { return l.Stop(ctx, id) }
+func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if cmd := l.runs[id]; cmd != nil {

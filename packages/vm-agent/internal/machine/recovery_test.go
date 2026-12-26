@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
@@ -111,6 +112,56 @@ func TestTheServiceEndsOnlyForAnUpdate(t *testing.T) {
 	cancel()
 	if err := <-ended; err != nil || len(r.sam.calls("/api/nodes/NODE1/ready")) != 1 {
 		t.Errorf("an ordinary machine: %v", err)
+	}
+}
+
+// SAM may continue the chats of a removed machine elsewhere, so they must not go on here too.
+func TestARemovedMachineStopsItsWorkspacesAndKeepsTheirFiles(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	background := context.Background()
+	slot, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"})
+	if err != nil || r.slots.start(background, slot) != nil || r.slots.change("WS1", handedOver) != nil {
+		t.Fatal("could not start", err)
+	}
+	work := filepath.Join(r.layout.SlotDir("WS1"), "unpushed")
+	if err := os.WriteFile(work, []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const token = "/api/machines/NODE1/token"
+	r.sam.answers = map[string]any{token: map[string]string{"callbackToken": "fresh", "agentRelease": sysinfo.Version}}
+	// hears runs the service until SAM answered with status, then looks after the workspaces once.
+	hears := func(status int) (running bool) {
+		t.Helper()
+		r.sam.setStatus(token, status)
+		asked := len(r.sam.calls(token))
+		ctx, cancel := context.WithCancel(background)
+		ended := make(chan error, 1)
+		go func() { ended <- stayRegistered(ctx, r.layout, r.slots.cp, r.slots) }()
+		eventually(t, "it asks", func() bool { return len(r.sam.calls(token)) > asked })
+		time.Sleep(200 * time.Millisecond) // the answer has to arrive
+		cancel()
+		<-ended
+		r.slots.settle(background)
+		address, _ := r.launcher.Address(background, "WS1")
+		if address != r.slots.address("WS1") {
+			t.Errorf("after %d it runs at %q, and calls go to %q", status, address, r.slots.address("WS1"))
+		}
+		return address != ""
+	}
+	if !hears(http.StatusBadGateway) {
+		t.Error("an outage stopped the workspace")
+	}
+	if hears(http.StatusUnauthorized) {
+		t.Error("the workspace runs on after the machine was removed")
+	}
+	if hears(http.StatusBadGateway) {
+		t.Error("an outage started it again")
+	}
+	if raw, _ := os.ReadFile(work); string(raw) != "work" {
+		t.Error("its files are gone")
+	}
+	if !hears(0) {
+		t.Error("it did not start again once SAM knew the machine")
 	}
 }
 
