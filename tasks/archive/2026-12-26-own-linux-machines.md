@@ -106,3 +106,4 @@ the VM agent assumes it may change its host.
 8. Reboot: the machine and its running chats come back by themselves.
 9. Removing it in SAM deletes tunnel and DNS, stops its chats and leaves sleeping ones free to wake elsewhere; `uninstall` leaves no SAM files, users or containers.
 10. Work on the machine shows no cost and does not count against node limits.
+11. A late or repeated deletion never takes the files of a workspace that was restarted since, or whose backup has expired (`deletion_test.go`).

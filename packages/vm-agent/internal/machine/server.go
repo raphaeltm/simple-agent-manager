@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,6 +46,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /workspaces", s.createWorkspace)
 	mux.HandleFunc("DELETE /workspaces/{workspaceId}", s.deleteWorkspace)
 	mux.HandleFunc("DELETE /workspaces/{workspaceId}/physical-deletion", s.deleteWorkspace)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/restart", s.restartWorkspace)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/rebuild", s.restartWorkspace)
 	mux.HandleFunc("GET /system-info", s.node(s.systemInfo))
 	mux.HandleFunc("GET /containers", s.node(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, map[string]any{"containers": []any{}})
@@ -241,12 +244,23 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An automatic deletion is allowed only while SAM's snapshot of the workspace still exists.
+	var expiry time.Time
 	if req.DeletionMode != "explicit" {
-		expiry, err := time.Parse(time.RFC3339Nano, req.PreservationExpiresAt)
+		var err error
+		expiry, err = time.Parse(time.RFC3339Nano, req.PreservationExpiresAt)
 		if req.DeletionMode != "automatic" || err != nil || !expiry.After(time.Now()) {
 			reply(w, http.StatusConflict, map[string]string{"error": "automatic deletion preservation expired"})
 			return
 		}
+	}
+	if err := s.slots.markDeleting(workspaceID, req.WorkspaceGeneration, expiry); err != nil {
+		slog.Warn("machine: deletion refused", "workspaceId", workspaceID, "generation", req.WorkspaceGeneration, "error", err)
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, errSuperseded) {
+			status = http.StatusConflict
+		}
+		reply(w, status, map[string]string{"error": err.Error()})
+		return
 	}
 	s.slots.cancelStart(workspaceID)
 	unlock := s.slots.lock(workspaceID)

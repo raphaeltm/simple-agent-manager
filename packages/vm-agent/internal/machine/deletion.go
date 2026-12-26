@@ -1,0 +1,75 @@
+package machine
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+)
+
+const (
+	maxRestartBody = 64 << 10
+	// SAM numbers the runs of a workspace with ULIDs, which sort by age.
+	generationLength = 26
+)
+
+var (
+	errSuperseded    = errors.New("the workspace was restarted after this deletion was asked for")
+	errBackupExpired = errors.New("the backup of this workspace expired before it was deleted; SAM must ask again")
+)
+
+// restartWorkspace remembers the run SAM starts before the slot's agent hears of it. SAM has moved
+// the workspace to that run by then, so even a refused restart leaves the two in agreement.
+func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
+	workspaceID := r.PathValue("workspaceId")
+	if s.managed(w, r, workspaceID) == nil {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRestartBody))
+	if err != nil {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "invalid workspace restart request"})
+		return
+	}
+	var req struct {
+		Generation string `json:"evictionGeneration"`
+	}
+	// The slot's agent answers for a body that makes no sense.
+	if json.Unmarshal(body, &req) == nil && len(req.Generation) == generationLength {
+		if err := s.slots.change(workspaceID, func(s *Slot) { s.Generation = max(s.Generation, req.Generation) }); err != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "restart not recorded: " + err.Error()})
+			return
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	s.proxy(w, r, workspaceID)
+}
+
+// markDeleting records SAM's permission to delete one run of a workspace. An automatic deletion is
+// allowed until its backup expires; asking again renews that. A person's decision has no end, and
+// an automatic deletion that comes later does not give it one.
+func (m *slotManager) markDeleting(workspaceID, generation string, until time.Time) error {
+	superseded := false
+	err := m.change(workspaceID, func(s *Slot) {
+		if superseded = generation < s.Generation; superseded {
+			return
+		}
+		if !s.Deleting || !s.DeleteBefore.IsZero() {
+			s.DeleteBefore = until
+		}
+		s.Deleting = true
+	})
+	if superseded {
+		return errSuperseded
+	}
+	return err
+}
+
+// mayDelete is asked before every step that destroys something, however often a deletion is repeated.
+func (m *slotManager) mayDelete(workspaceID string) error {
+	if slot := m.get(workspaceID); slot != nil && !slot.DeleteBefore.IsZero() && !slot.DeleteBefore.After(time.Now()) {
+		return errBackupExpired
+	}
+	return nil
+}

@@ -42,6 +42,11 @@ type Slot struct {
 	Failure string `json:"failure,omitempty"`
 	// Deleting is set before anything is removed, so a crash cannot bring a deleted slot back.
 	Deleting bool `json:"deleting,omitempty"`
+	// DeleteBefore ends an automatic deletion's permission: SAM's backup is gone after it.
+	DeleteBefore time.Time `json:"deleteBefore,omitzero"`
+	// Generation is the newest run of the workspace SAM restarted. A deletion meant for an older one
+	// must not take this one's files.
+	Generation string `json:"generation,omitempty"`
 }
 
 // createRequest is the part of SAM's create call the supervisor needs. The whole call goes to the
@@ -185,6 +190,9 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if existing := m.slots[req.WorkspaceID]; existing != nil {
+		if existing.Deleting {
+			return nil, false, errors.New("this workspace is being deleted")
+		}
 		found := *existing
 		return &found, false, nil
 	}
@@ -328,7 +336,13 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 	if err := m.change(workspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
 		return err
 	}
+	if err := m.mayDelete(workspaceID); err != nil {
+		return err
+	}
 	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
+		return err
+	}
+	if err := m.mayDelete(workspaceID); err != nil {
 		return err
 	}
 	dir := m.layout.SlotDir(workspaceID)
@@ -398,8 +412,8 @@ func (m *slotManager) keep(ctx context.Context) {
 	}
 }
 
-// settle makes every slot what its record says: running, or gone, or stopped on a removed machine. Slots outlive the supervisor, so
-// after an update it finds them running; after a reboot it starts them.
+// settle makes every slot what its record says: running, or gone, or stopped on a removed machine.
+// Slots outlive the supervisor, so after an update it finds them running; after a reboot it starts them.
 func (m *slotManager) settle(ctx context.Context) {
 	var all sync.WaitGroup
 	for _, slot := range m.list() {
