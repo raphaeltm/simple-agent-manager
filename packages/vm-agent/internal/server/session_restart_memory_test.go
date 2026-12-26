@@ -64,6 +64,15 @@ func testChatResumes(t *testing.T, end func(*Server)) {
 		restoreResumedSessionAgent, sessionResumeDelay = original, delay
 		s.stopSessionHost("ws", "session")
 	}()
+	reports := make(chan string, 8)
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report struct{ Activity string }
+		if strings.HasSuffix(r.URL.Path, "/acp-sessions/session/activity") && json.NewDecoder(r.Body).Decode(&report) == nil {
+			reports <- report.Activity
+		}
+	}))
+	defer controlPlane.Close()
+	s.acpConfig.ControlPlaneURL, s.acpConfig.NodeID = controlPlane.URL, "node"
 	var asked []string
 	restoreResumedSessionAgent = func(_ context.Context, _ *acp.SessionHost, agentType, conversation, _ string) error {
 		asked = append(asked, agentType+" "+conversation)
@@ -76,6 +85,15 @@ func testChatResumes(t *testing.T, end func(*Server)) {
 
 	if want := []string{"claude-code conversation-1", "claude-code conversation-1"}; !reflect.DeepEqual(asked, want) {
 		t.Fatalf("asked for %v", asked)
+	}
+	// SAM holds back a chat's messages until it hears that the agent is free again.
+	select {
+	case activity := <-reports:
+		if activity != "idle" || len(reports) != 0 {
+			t.Errorf("reported %q and %d more", activity, len(reports))
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("SAM was not told that the chat is ready")
 	}
 	session, ok := s.agentSessions.Get("ws", "session")
 	if !ok || session.Status != agentsessions.StatusRunning || session.RoutedChatSessionID() != "chat" {

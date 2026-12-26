@@ -277,7 +277,11 @@ func (s *Server) resumeFromMemory(m rememberedSession) error {
 		return fmt.Errorf("the workspace does not accept a session now")
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
-	return restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, "")
+	if err := restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, ""); err != nil {
+		return err
+	}
+	host.ReportCurrentActivity() // whatever it was doing ended with the restart: it waits for a message
+	return nil
 }
 
 // registerFromMemory makes the session known again as it was, without starting anything.
