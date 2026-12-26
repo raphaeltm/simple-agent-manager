@@ -1,0 +1,95 @@
+# Move the devcontainer build cache to R2 and remove unused registry credential paths
+
+Supersedes `tasks/backlog/2026-11-22-remove-dead-registry-push-credentials.md`.
+
+## Problem
+
+Full-profile workspaces build the repository's devcontainer. The registry-backed build cache was meant
+to make that fast on a fresh node, but the restored image never reaches the build. App publishing
+already moved to R2 artifacts, which left registry credential code with no user. Move the cache to R2
+objects reached through short-lived presigned URLs, and delete the registry credential paths.
+
+## Research findings
+
+- `writeMountOverrideConfig()` (`packages/vm-agent/internal/bootstrap/bootstrap.go`) writes a top-level
+  `cacheFrom` key. The devcontainer CLI (0.93.0) reads only `build.cacheFrom` and its `--cache-from`
+  flag, so `docker buildx build` gets no cache source.
+- `PushCacheImage()` (`packages/vm-agent/internal/cache/cache.go`) saves the running container's image.
+  That is the CLI's derived `-uid` image, which has no inline cache metadata. Its parent (same name
+  without `-uid`) has it.
+- Production, last 30 days (`lifecycle_phase_timings`): the first full workspace on a fresh node spends
+  about 430-480 s in `devcontainer_up`; later ones on the same node about 200-250 s.
+- Measured locally on SAM's own devcontainer, Docker 29, 8 vCPU:
+
+  | Case | Time |
+  | --- | --- |
+  | No cache: base image pull + build | 37 s + 130 s |
+  | `docker save` archive unpacked, used as `--cache-from type=local`, containerd image store | 49 s, every step cached |
+  | Same, overlay2 image store | 53 s, every step cached |
+
+  Archive: 1.06 GB (containerd store, compressed layers), 2.84 GB (overlay2, uncompressed layers).
+  `docker save` takes 15-19 s.
+- A fully cached rebuild has the same layer list as the archive, so `RootFS.Layers` tells whether an
+  upload would change anything.
+- Presigned URL machinery exists: `getR2ObjectUrlSigner()` (`apps/api/src/services/r2-s3-client.ts`),
+  `verifyWorkspacePublishCallback()` (`apps/api/src/routes/projects/_callback-auth.ts`).
+- The registry push-credential route has no caller in the VM agent. No stored release refers to a
+  registry that needs SAM's credential.
+
+## Design
+
+- `POST /api/projects/:id/devcontainer-cache/download-url` and `.../upload-url`, callback JWT auth. The
+  object key comes from the workspace row (project, repository, config name) plus the CPU architecture.
+  The request can never name a key. The upload URL is signed for one exact size.
+- The VM agent streams the archive from R2 into a temporary directory, passes it to `devcontainer up`
+  as `--cache-from type=local,...`, and removes it after the build. If the build fails with the cache,
+  it retries once without it.
+- After a build that changed the image, the agent saves and uploads in the background.
+- One object per key, overwritten in place. An R2 lifecycle rule expires objects 30 days after upload.
+
+### Work bounds (rule 81)
+
+- Outer limit: a 4 GiB archive (R2 single PUT allows about 5 GiB; larger images are not cached).
+- At 50 MB/s a 4 GiB transfer takes about 86 s; the download deadline is 3 minutes, after which the
+  workspace builds without a cache. Upload runs in the background with a 10 minute deadline.
+- Temporary disk: one unpacked archive while building, one archive while uploading; both check free space.
+- R2 growth: at most one object of up to 4 GiB per project, repository, config and architecture, for 30 days.
+
+### Rollout
+
+- Older agent, new control plane: no cache field arrives and the agent builds without a cache.
+- New agent, older control plane: the URL route is missing (404) and the agent builds without a cache.
+- `DEVCONTAINER_CACHE_ENABLED=false`, or no presign configuration: the route answers "disabled".
+- The GHCR login fallback is removed: GitHub App tokens cannot push there, so it never filled a cache.
+
+## Implementation checklist
+
+- [ ] API: R2 cache service and callback route; settings for size and URL lifetime
+- [ ] API: stop sending cache credentials in workspace dispatch
+- [ ] API: remove the registry push-credential route, its services, tests and environment variables
+- [ ] API: deploy release payload carries no registry credentials
+- [ ] API: image tag resolver uses anonymous access only
+- [ ] VM agent: R2 cache client (restore, save, fingerprint, disk checks, URL-free errors)
+- [ ] VM agent: `--cache-from` wiring, retry without the cache, remove the override key and GHCR login
+- [ ] VM agent: remove cache credential request fields, deploy registry login, unused publish types
+- [ ] Infrastructure: R2 lifecycle rule for `devcontainer-cache/`
+- [ ] Deploy scripts, env reference, docs, rules and code comments
+- [ ] Remove `.github/workflows/devcontainer-cache-experiments.yml` if nothing needs it
+
+## Acceptance criteria
+
+- [ ] No API response or VM payload carries a registry credential, tested at the real dispatch and deploy
+      callback boundaries with tests that fail on the old code
+- [ ] A URL issued for one project cannot reach another project's cache object (with an owner control)
+- [ ] Public images still deploy; release tag resolution still works for public registries
+- [ ] Cache failure (missing, slow, corrupt, too large, disk full, disabled) never blocks a workspace
+- [ ] An unchanged image is not uploaded again
+- [ ] Staging, real VM: the first full workspace fills the cache, a second on a fresh node uses it, and an
+      app publish and deploy still works
+- [ ] Before/after timings recorded in the PR
+
+## References
+
+- `.claude/rules/34-vm-agent-callback-auth.md`, `54`, `56`, `69`, `81`
+- `tasks/archive/2026-06-23-r2-first-compose-publish-image-transport.md`
+- `tasks/archive/2026-05-11-cloudflare-managed-devcontainer-cache.md`
