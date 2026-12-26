@@ -5,7 +5,9 @@ package machine
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +47,25 @@ func TestAccountsOnARealMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := made.(accountLauncher)
+	// A metadata service that answers here, or a workspace that cannot reach it would prove nothing.
+	if err := command(ctx, "/sbin/ifconfig", "lo0", "alias", "169.254.169.254", "255.255.255.255"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command(context.Background(), "/sbin/ifconfig", "lo0", "-alias", "169.254.169.254") })
+	metadata := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("credentials")) }))
+	metadata.Listener.Close()
+	if metadata.Listener, err = net.Listen("tcp", "169.254.169.254:0"); err != nil {
+		t.Fatal(err)
+	}
+	metadata.Start()
+	t.Cleanup(metadata.Close)
+	if got, err := output(ctx, "/usr/bin/curl", "-s", "-m", "3", metadata.URL); got != "credentials" {
+		t.Fatalf("the metadata service answers %q (%v)", got, err)
+	}
 	t.Cleanup(func() {
+		if t.Failed() {
+			_ = l.RemoveAll(context.Background())
+		}
 		names, err := output(context.Background(), "/usr/bin/dscl", ".", "-list", "/Users")
 		if groups, _ := output(context.Background(), "/usr/bin/dscl", ".", "-list", "/Groups"); err != nil || strings.Contains(names+groups, accountPrefix) {
 			t.Errorf("users are left behind: %v", err)
@@ -145,7 +165,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 		"cannot signal its neighbour":      {"kill -0 $(pgrep -U " + strconv.Itoa(second.UserID) + " | head -1)" + refused, "refused"},
 		"cannot see the owner's home":      {"ls ~" + owner + "/" + refused, "refused"},
 		"cannot add a service of the Mac":  {"touch /Library/LaunchDaemons/x.plist" + refused, "refused"},
-		"has no cloud metadata":            {"curl -s -m 3 http://169.254.169.254/ ; [ $? = 7 ] && echo refused", "refused"},
+		"has no cloud metadata":            {"curl -s -m 3 " + metadata.URL + " || echo closed", "closed"},
 		"can leave files in shared places": {"touch /tmp/sam-left /Users/Shared/sam-left && echo left", "left"},
 	} {
 		t.Run(name, func(t *testing.T) {

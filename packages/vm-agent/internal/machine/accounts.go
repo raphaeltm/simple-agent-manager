@@ -186,9 +186,19 @@ func dscl(ctx context.Context, args ...string) error {
 // createAccount makes the hidden user, or repairs what is left of an earlier attempt.
 func (a accountLauncher) createAccount(ctx context.Context, number int, home string) error {
 	id, user, group := strconv.Itoa(firstUserID+number), "/Users/"+accountName(number), "/Groups/"+accountName(number)
+	// macOS names the user's folder in /var/folders after this id, so a number keeps one folder there
+	// and does not leave another each time its chat wakes (see removeAccount). Only a new user can
+	// get an id of our choice.
+	unique := fmt.Sprintf("53414D00-0000-4000-8000-%012X", number)
+	if has, _ := output(ctx, "/usr/bin/dscl", ".", "-read", user, "GeneratedUID"); !strings.HasSuffix(has, unique) {
+		_ = dscl(ctx, "-delete", user)
+		if err := dscl(ctx, "-create", user, "GeneratedUID", unique); err != nil {
+			return err
+		}
+	}
 	for _, record := range [][]string{
 		{group}, {group, "PrimaryGroupID", id}, {group, "Password", "*"},
-		{user}, {user, "UniqueID", id}, {user, "PrimaryGroupID", id}, {user, "NFSHomeDirectory", home}, {user, "IsHidden", "1"},
+		{user, "UniqueID", id}, {user, "PrimaryGroupID", id}, {user, "NFSHomeDirectory", home}, {user, "IsHidden", "1"},
 		// Nobody signs in as this user, whatever the workspace writes into its home.
 		{user, "Password", "*"}, {user, "UserShell", "/usr/bin/false"},
 	} {
@@ -383,7 +393,9 @@ func (a accountLauncher) removeAccount(ctx context.Context, number int) error {
 			if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != firstUserID+number {
 				continue
 			}
-			if err := os.RemoveAll(path); err != nil {
+			// In a user's folder there, macOS keeps its list of the user's apps in a data vault, which
+			// nobody can read or delete, root and the user included.
+			if err := os.RemoveAll(path); err != nil && !(strings.HasPrefix(path, "/private/var/folders/") && errors.Is(err, os.ErrPermission)) {
 				return err
 			}
 		}
