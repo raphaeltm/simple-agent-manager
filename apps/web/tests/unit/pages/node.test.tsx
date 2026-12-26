@@ -383,7 +383,7 @@ describe('Node page', () => {
     });
 
     it.each([
-      [{ keptChats: 3, keptBytes: 4_509_715_661 }, '3, 4.2 GB on disk'],
+      [{ keptChats: 3, keptBytes: 4_509_715_661 }, '3 · 4.2 GB on disk'],
       [{ keptChats: 1, keptBytes: 0 }, '1'], // not measured yet
       [{ keptChats: 0, keptBytes: 0 }, 'None'],
       [{}, null], // an earlier release of SAM on the machine

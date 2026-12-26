@@ -177,7 +177,7 @@ export const NodeOverviewSection: FC<NodeOverviewSectionProps> = ({ node, system
             >
               {node.lastMetrics.keptChats || 'None'}
               {node.lastMetrics.keptBytes
-                ? `, ${formatFileSize(node.lastMetrics.keptBytes)} on disk`
+                ? ` · ${formatFileSize(node.lastMetrics.keptBytes)} on disk`
                 : null}
             </div>
           </div>

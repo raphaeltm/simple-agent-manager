@@ -279,10 +279,18 @@ for (const viewport of [
       await check(page, 'list');
     });
 
+    const lastMetrics = {
+      cpuLoadAvg1: 2.1,
+      memoryPercent: 34,
+      diskPercent: 61,
+      keptChats: 12,
+      keptBytes: 48 * 1024 ** 3,
+    };
+
     test('light theme', async ({ page }) => {
       await seedTheme(page, 'light');
       await setup(page, {
-        nodes: [ownNode(), ownNode({ id: 'node-off', name: 'Attic', ...offline })],
+        nodes: [ownNode({ lastMetrics }), ownNode({ id: 'node-off', name: 'Attic', ...offline })],
         machines: [
           machine(),
           machine({ id: 'join-off', nodeId: 'node-off', name: 'Attic', ...offline }),
@@ -293,23 +301,19 @@ for (const viewport of [
       await expect(page.getByText('Offline')).toBeVisible();
       await expectTheme(page, 'light');
       await check(page, 'light-list');
+      await page.goto('/nodes/node-own');
+      await expect(page.getByText('12 · 48 GB on disk')).toBeVisible();
+      await check(page, 'light-page');
     });
 
     test('its page: rename or move, then remove', async ({ page }) => {
-      const lastMetrics = {
-        cpuLoadAvg1: 2.1,
-        memoryPercent: 34,
-        diskPercent: 61,
-        keptChats: 12,
-        keptBytes: 48 * 1024 ** 3,
-      };
       const server = await setup(page, {
         nodes: [ownNode({ lastMetrics })],
         machines: [machine()],
       });
       await page.goto('/nodes/node-own');
       await expect(page.getByText('All your chats')).toBeVisible();
-      await expect(page.getByText('12, 48 GB on disk')).toBeVisible();
+      await expect(page.getByText('12 · 48 GB on disk')).toBeVisible();
       await check(page, 'page');
 
       await page.getByRole('button', { name: 'Rename or move' }).click();
@@ -322,7 +326,7 @@ for (const viewport of [
 
       await page.getByRole('button', { name: 'Remove machine' }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog.getByText(/files stay on the machine/)).toBeVisible();
+      await expect(dialog.getByText(/stay on the machine until you uninstall/)).toBeVisible();
       await check(page, 'remove');
       await dialog.getByRole('button', { name: 'Remove machine' }).click();
       await expect(page.getByText(/vm-agent machine uninstall/)).toBeVisible();
