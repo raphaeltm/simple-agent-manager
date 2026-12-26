@@ -132,36 +132,20 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Decide one image. Only a failed build throws; every other doubt rebuilds via Wrangler. */
-export async function resolveContainerImage(
+interface Doubt {
+  cause: Cause;
+  reason: string;
+}
+
+/** `key` names all inputs of the image; `layers` leaves out the compiled files, if it has any. */
+async function imageKeys(
   target: ContainerTarget,
   deps: ResolveDeps
-): Promise<Decision> {
-  const started = deps.now();
-  const decide = (
-    outcome: Outcome,
-    cause: Cause,
-    reason: string,
-    key: string | null,
-    reference: string | null
-  ) => ({
-    className: target.className,
-    key,
-    outcome,
-    cause,
-    reason,
-    reference,
-    seconds: Math.round((deps.now() - started) / 1000),
-  });
-  const rebuild = (cause: Cause, reason: string, key: string | null = null) =>
-    decide('rebuild-by-wrangler', cause, reason, key, null);
-
+): Promise<{ key: string; layers?: string } | Doubt> {
   const dockerfile = deps.readFile(join(deps.contextDir, target.dockerfile));
   const analysis = analyzeDockerfile(dockerfile);
-  if (!analysis.ok) return rebuild('inputs-not-keyable', `inputs not keyable: ${analysis.reason}`);
-  const compiled = COMPILED_FILES[target.dockerfile] ?? [];
-  let key: string;
-  let layers: string | undefined;
+  if (!analysis.ok)
+    return { cause: 'inputs-not-keyable', reason: `inputs not keyable: ${analysis.reason}` };
   try {
     const fingerprints = await deps.fingerprint(dockerfile);
     const keyFor = (copies: string[]) =>
@@ -173,14 +157,80 @@ export async function resolveContainerImage(
         buildFlags: BUILD_FLAGS,
       });
     const { copies } = analysis.inputs;
-    key = keyFor(copies);
-    if (compiled.length)
-      layers = `layers-${keyFor(copies.filter((path) => !compiled.some((file) => file.source === path)))}`;
+    const compiled = new Set(COMPILED_FILES[target.dockerfile]?.map((file) => file.source));
+    return {
+      key: keyFor(copies),
+      ...(compiled.size
+        ? { layers: `layers-${keyFor(copies.filter((path) => !compiled.has(path)))}` }
+        : {}),
+    };
   } catch (error) {
-    return rebuild('fingerprint-failed', `fingerprint failed: ${message(error)}`);
+    return { cause: 'fingerprint-failed', reason: `fingerprint failed: ${message(error)}` };
   }
+}
+
+/** Why nothing recorded may be deployed again, or null. */
+async function rolloutDoubt(target: ContainerTarget, deps: ResolveDeps): Promise<Doubt | null> {
+  try {
+    return (await deps.latestRolloutFailed(target.repository))
+      ? {
+          cause: 'rollout-failed',
+          reason:
+            'latest rollout failed or never started; building a fresh digest to roll out again',
+        }
+      : null;
+  } catch (error) {
+    return {
+      cause: 'rollout-unreadable',
+      reason: `rollout state unreadable (${message(error)}); building a fresh digest`,
+    };
+  }
+}
+
+/** The digest an earlier deploy recorded for these inputs, else one to append to, else why not. */
+async function recordedImage(
+  target: ContainerTarget,
+  repository: string,
+  names: { tag: string; layers?: string },
+  deps: ResolveDeps
+): Promise<{ same: string } | { base: string } | Doubt> {
+  const doubt = await rolloutDoubt(target, deps);
+  if (doubt) return doubt;
+  try {
+    const same = await deps.records.read(repository, names.tag);
+    if (same) return { same };
+    const base = names.layers ? await deps.records.read(repository, names.layers) : null;
+    if (base) return { base };
+  } catch (error) {
+    return { cause: 'records-unreadable', reason: `image records unreadable: ${message(error)}` };
+  }
+  return NOT_RECORDED;
+}
+
+const NOT_RECORDED: Doubt = {
+  cause: 'inputs-changed',
+  reason: 'no recorded image for these inputs',
+};
+
+/** Decide one image. Only a failed build throws; every other doubt rebuilds via Wrangler. */
+export async function resolveContainerImage(
+  target: ContainerTarget,
+  deps: ResolveDeps
+): Promise<Decision> {
+  const started = deps.now();
+  const keys = await imageKeys(target, deps);
+  const decide = (outcome: Outcome, why: Doubt, reference: string | null): Decision => ({
+    className: target.className,
+    key: 'key' in keys ? keys.key : null,
+    outcome,
+    ...why,
+    reference,
+    seconds: Math.round((deps.now() - started) / 1000),
+  });
+  if ('cause' in keys) return decide('rebuild-by-wrangler', keys, null);
+
   const repository = `${REGISTRY}/${deps.accountId}/${target.repository}`;
-  const tag = `inputs-${key}`;
+  const tag = `inputs-${keys.key}`;
   const reference = (digest: string) => {
     const value = `${repository}@${digest}`;
     if (!ACCOUNT_IMAGE_REFERENCE.test(value))
@@ -197,53 +247,43 @@ export async function resolveContainerImage(
         );
   };
 
-  let cause: Cause = 'inputs-changed';
-  let reason = 'no recorded image for these inputs';
-  let recorded: string | null = null;
-  let base: string | null = null;
-  try {
-    if (await deps.latestRolloutFailed(target.repository)) {
-      cause = 'rollout-failed';
-      reason = 'latest rollout failed or never started; building a fresh digest to roll out again';
-    }
-  } catch (error) {
-    cause = 'rollout-unreadable';
-    reason = `rollout state unreadable (${message(error)}); building a fresh digest`;
-  }
-  if (cause === 'inputs-changed') {
+  const found = await recordedImage(target, repository, { tag, layers: keys.layers }, deps);
+  let why = 'cause' in found ? found : NOT_RECORDED;
+  if ('same' in found) {
     try {
-      recorded = await deps.records.read(repository, tag);
-      if (!recorded && layers) base = await deps.records.read(repository, layers);
+      if (await deps.registry.has(repository, found.same))
+        return decide(
+          'reused',
+          { cause: 'inputs-unchanged', reason: 'inputs unchanged' },
+          reference(found.same)
+        );
     } catch (error) {
-      cause = 'records-unreadable';
-      reason = `image records unreadable: ${message(error)}`;
+      const reason = `registry lookup failed: ${message(error)}`;
+      return decide('rebuild-by-wrangler', { cause: 'registry-unreadable', reason }, null);
     }
   }
-  try {
-    if (recorded && (await deps.registry.has(repository, recorded)))
-      return decide('reused', 'inputs-unchanged', 'inputs unchanged', key, reference(recorded));
-  } catch (error) {
-    return rebuild('registry-unreadable', `registry lookup failed: ${message(error)}`, key);
-  }
-  if (base) {
+  if ('base' in found) {
     try {
-      const digest = await deps.registry.appendFiles(repository, base, tag, compiled);
+      const files = COMPILED_FILES[target.dockerfile] ?? [];
+      const digest = await deps.registry.appendFiles(repository, found.base, tag, files);
       const image = reference(digest);
       await remember([tag], digest);
-      return decide('appended', 'binaries-changed', 'only compiled binaries changed', key, image);
+      const reason = 'only compiled binaries changed';
+      return decide('appended', { cause: 'binaries-changed', reason }, image);
     } catch (error) {
-      cause = 'append-failed';
-      reason = `append failed (${message(error)}); building in full`;
+      const reason = `append failed (${message(error)}); building in full`;
+      why = { cause: 'append-failed', reason };
     }
   }
   try {
     const digest = await deps.registry.buildAndPush(target, repository, tag);
     const image = reference(digest);
-    await remember(layers ? [tag, layers] : [tag], digest);
-    return decide('built', cause, reason, key, image);
+    await remember(keys.layers ? [tag, keys.layers] : [tag], digest);
+    return decide('built', why, image);
   } catch (error) {
     if (error instanceof ImageBuildError) throw error;
-    return rebuild('push-failed', `push failed: ${message(error)}`, key);
+    const reason = `push failed: ${message(error)}`;
+    return decide('rebuild-by-wrangler', { cause: 'push-failed', reason }, null);
   }
 }
 

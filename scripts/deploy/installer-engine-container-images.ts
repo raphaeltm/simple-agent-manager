@@ -12,7 +12,7 @@ import {
   type InstallerEngineConfig,
 } from './installer-engine-contract.js';
 
-const OUTCOMES = ['reused', 'appended', 'built', 'rebuild-by-wrangler'];
+const OUTCOMES = new Set(['reused', 'appended', 'built', 'rebuild-by-wrangler']);
 /** Same shape as the label rule of the service that stores timings (builder-validate.ts). */
 const CAUSE = /^[a-z][a-z-]{0,40}$/;
 
@@ -31,7 +31,7 @@ function isDecision(value: unknown): value is ReportedDecision {
     typeof d.className === 'string' &&
     /^[A-Za-z]{1,64}$/.test(d.className) &&
     typeof d.outcome === 'string' &&
-    OUTCOMES.includes(d.outcome) &&
+    OUTCOMES.has(d.outcome) &&
     typeof d.cause === 'string' &&
     CAUSE.test(d.cause) &&
     (d.reference === null || typeof d.reference === 'string') &&
