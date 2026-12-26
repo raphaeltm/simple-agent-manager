@@ -206,3 +206,6 @@ const (
 
 // DeployAppIngressTunnel is the DEPLOY_APP_INGRESS value for app ingress through the tunnel.
 const DeployAppIngressTunnel = "tunnel"
+
+// DefaultGitCredentialHelperPath is the standalone git credential helper in the container image.
+const DefaultGitCredentialHelperPath = "/usr/local/bin/git-credential-sam"

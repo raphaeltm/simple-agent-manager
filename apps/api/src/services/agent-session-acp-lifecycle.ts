@@ -7,6 +7,8 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import type { SamAwareAgentStartInput } from './agent-session-bootstrap';
 import * as projectDataService from './project-data';
+import { failedRestoreNotice } from './session-kept-save-messages';
+import type { FailedRestoreReport } from './session-kept-saves';
 
 export async function runMaybePhased<T>(
   input: SamAwareAgentStartInput,
@@ -38,30 +40,34 @@ export async function createAcpSessionWithLogging(
 }
 
 /** Why a snapshot wake starts the agent fresh instead of resuming its saved session. */
-export type FreshStartReason = 'degraded_restore' | 'transcript_only';
+export type FreshStart =
+  { reason: 'transcript_only' } | { reason: 'degraded_restore'; report: FailedRestoreReport };
+
+/** No notice claims an exact restore (policy 2adacc8f); this one says that no files came back. */
+const TRANSCRIPT_ONLY_NOTICE =
+  "SAM could not restore this conversation's workspace: its last sleep saved no snapshot or Git recovery point. The agent is starting fresh in a new checkout and will read the persisted transcript before continuing. Files and uncommitted work from the previous workspace were not restored.";
 
 /**
- * The chat notice for a fresh start. Neither claims an exact restore (policy 2adacc8f); the
- * transcript-only one also says that no files came back, because none did.
+ * One id per agent session, save and outcome. A retry re-persists the same entry instead of adding
+ * one; the same id with different text is refused. An Instant chat keeps its agent session across
+ * wakes, so the save's generation tells two failed wakes apart.
  */
-const FRESH_START_NOTICES: Record<FreshStartReason, string> = {
-  degraded_restore:
-    'SAM restored this sleeping conversation from a degraded snapshot, so the agent is starting fresh and will read the persisted transcript before continuing.',
-  transcript_only:
-    "SAM could not restore this conversation's workspace: its last sleep saved no snapshot or Git recovery point. The agent is starting fresh in a new checkout and will read the persisted transcript before continuing. Files and uncommitted work from the previous workspace were not restored.",
-};
+function freshStartNoticeId(agentSessionId: string, start: FreshStart): string {
+  const base = `degraded-wake-${agentSessionId}`;
+  if (start.reason === 'transcript_only') return base;
+  return `${base}-${start.report.generation ?? 'none'}-${start.report.kind}`;
+}
 
 /**
- * Tell the chat the agent is starting fresh. The id is stable per agent session, so a retry
- * re-persists the same entry instead of adding one; the same id with different text is refused.
+ * Tell the chat the agent is starting fresh, and which files are missing.
  * The bootstrap calls this directly when the chat has no ACP session to reset, so the notice
  * never depends on ACP bookkeeping succeeding.
  */
 export async function persistFreshStartNotice(
   env: Env,
-  input: SamAwareAgentStartInput,
+  input: Pick<SamAwareAgentStartInput, 'projectId' | 'chatSessionId'>,
   agentSessionId: string,
-  reason: FreshStartReason
+  start: FreshStart
 ): Promise<void> {
   if (!input.chatSessionId) return;
   await projectDataService.persistMessage(
@@ -69,9 +75,9 @@ export async function persistFreshStartNotice(
     input.projectId,
     input.chatSessionId,
     'system',
-    FRESH_START_NOTICES[reason],
+    start.reason === 'transcript_only' ? TRANSCRIPT_ONLY_NOTICE : failedRestoreNotice(start.report),
     null,
-    `degraded-wake-${agentSessionId}`
+    freshStartNoticeId(agentSessionId, start)
   );
 }
 
@@ -79,16 +85,16 @@ export async function prepareAcpSessionForFreshStart(
   env: Env,
   input: SamAwareAgentStartInput,
   agentSessionId: string,
-  reason: FreshStartReason = 'degraded_restore'
+  start: FreshStart
 ): Promise<string> {
   try {
-    await persistFreshStartNotice(env, input, agentSessionId, reason);
+    await persistFreshStartNotice(env, input, agentSessionId, start);
     const session = await runMaybePhased(input, 'prepare_acp_session_fresh_start', () =>
       projectDataService.prepareAcpSessionForFreshStart(env, input.projectId, agentSessionId, {
         actorType: input.actor.type,
         actorId: input.actor.id,
         reason:
-          reason === 'transcript_only'
+          start.reason === 'transcript_only'
             ? `${input.actor.reasonPrefix} prepared fresh start after transcript-only sleep fallback`
             : `${input.actor.reasonPrefix} prepared fresh start after degraded snapshot restore`,
         workspaceId: input.workspaceId,
@@ -96,7 +102,7 @@ export async function prepareAcpSessionForFreshStart(
         metadata: {
           chatSessionId: input.chatSessionId ?? null,
           restoreSnapshotChatSessionId: input.restoreSnapshotChatSessionId ?? null,
-          freshStartReason: reason,
+          freshStartReason: start.reason,
         },
       })
     );
@@ -119,10 +125,9 @@ export async function transitionAcpSessionToRunning(
   agentSessionId: string,
   /**
    * Set after a snapshot restore: a failed ACP session may then be reset and retried, and the
-   * reset re-persists the fresh-start notice for this reason. It must be the reason the start
-   * already used, because that notice's message id is reused and a different text is refused.
+   * reset re-persists the fresh-start notice for it. It must be the one the start already used, because that notice's message id is reused and a different text is refused.
    */
-  snapshotRestoreRepair: FreshStartReason | null
+  snapshotRestoreRepair: FreshStart | null
 ): Promise<void> {
   const transition = () =>
     projectDataService.transitionAcpSession(env, input.projectId, acpSessionId, 'running', {

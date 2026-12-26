@@ -7,6 +7,7 @@ import type {
   CapacityPoolConfigurationState,
   CapacityPoolScope,
   CapacitySourceIdentity,
+  CapacityWorkloadRole,
 } from '@simple-agent-manager/shared';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 
@@ -16,6 +17,7 @@ import {
   legacyPublicationAdoptionSql,
   unfinishedLegacyPublicationSql,
 } from './capacity-pool-legacy-publication';
+import { poolServesSql } from './capacity-pool-precedence';
 import {
   parseCapacityPoolExcludedSources,
   toCapacityPool,
@@ -52,6 +54,25 @@ export async function findDefaultPool(
     .select()
     .from(schema.capacityPools)
     .where(and(...poolScopePredicates(scope), eq(schema.capacityPools.isDefault, true)))
+    .limit(1);
+  return pool ?? null;
+}
+
+/** The scope's default pool, unless it only holds machines this caller cannot use. */
+export async function findServingDefaultPool(
+  db: Db,
+  scope: ScopeIdentity,
+  caller: { userId: string; workloadRole: CapacityWorkloadRole }
+): Promise<schema.CapacityPool | null> {
+  const [before = '', after] = poolServesSql('capacity_pools', caller.workloadRole, '?').split('?');
+  const serves =
+    after === undefined
+      ? sql.raw(before)
+      : sql`${sql.raw(before)}${caller.userId}${sql.raw(after)}`;
+  const [pool] = await db
+    .select()
+    .from(schema.capacityPools)
+    .where(and(...poolScopePredicates(scope), eq(schema.capacityPools.isDefault, true), serves))
     .limit(1);
   return pool ?? null;
 }

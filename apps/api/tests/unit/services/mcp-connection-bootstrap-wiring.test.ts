@@ -110,6 +110,7 @@ beforeEach(() => {
     schema.projects,
     schema.agentSettings,
     schema.sessionSnapshots,
+    schema.sessionSnapshotKeptSaves,
     schema.workspaces,
   ]);
   db = drizzle(createSqliteD1(sqlite), { schema });
@@ -240,9 +241,9 @@ describe('bring-your-own MCP servers reach the vm-agent request', () => {
       'proj-1',
       'chat-1',
       'system',
-      expect.stringContaining('degraded snapshot'),
+      expect.stringContaining('The last sleep saved no files for this conversation'),
       null,
-      expect.stringMatching(/^degraded-wake-/)
+      expect.stringMatching(/^degraded-wake-.+-none-nothing_saved$/)
     );
     expect(projectDataService.prepareAcpSessionForFreshStart).toHaveBeenCalledWith(
       expect.anything(),

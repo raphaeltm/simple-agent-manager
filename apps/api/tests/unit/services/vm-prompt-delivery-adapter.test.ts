@@ -183,6 +183,82 @@ describe('VM prompt delivery adapter', () => {
     });
   });
 
+  describe('the question SAM asks before a sleep', () => {
+    let sqlite: Database.Database;
+    let env: Env;
+
+    beforeEach(() => {
+      sqlite = new Database(':memory:');
+      createSchemaTables(sqlite, [
+        schema.nodes,
+        schema.workspaces,
+        schema.agentSessions,
+        schema.tasks,
+        schema.sessionSnapshots,
+      ]);
+      sqlite.exec(`INSERT INTO nodes (id,user_id,runtime,status,health_status,agent_version)
+        VALUES ('node-1','user-1','vm','running','healthy','v1');
+        INSERT INTO workspaces (id,node_id,project_id,user_id,chat_session_id,status)
+        VALUES ('workspace-1','node-1','project-1','user-1','chat-1','running');
+        INSERT INTO agent_sessions (id,workspace_id,user_id,status)
+        VALUES ('acp-1','workspace-1','user-1','running');
+        INSERT INTO session_snapshots (id,project_id,user_id,chat_session_id,runtime,sleep_status,sleep_question_json)
+        VALUES ('snapshot','project-1','user-1','chat-1','vm','scheduled','{"askedAt":"","open":true,"paths":[]}');`);
+      env = { DATABASE: createSqliteD1(sqlite) } as Env;
+      mocks.nodeAgentRequest.mockResolvedValue(protocolFixture.capabilities);
+      mocks.sendPromptToAgentOnNode.mockResolvedValue({
+        ...protocolFixture.newPrompt,
+        sessionId: 'acp-1',
+        receipt: {
+          ...(protocolFixture.newPrompt.receipt as Record<string, unknown>),
+          deliveryId: 'delivery-1',
+        },
+      });
+    });
+
+    const submit = (sourceKind: 'sleep_question' | 'user_followup') => {
+      const delivery = input(false);
+      delivery.claim.message.sourceKind = sourceKind;
+      return new DefaultVmPromptDeliveryAdapter(env).submit(delivery);
+    };
+    const housekeeping = () =>
+      (mocks.sendPromptToAgentOnNode.mock.calls[0]?.[7] as { housekeeping?: boolean }).housekeeping;
+
+    it('reaches the awake agent, marked as not being work on the task', async () => {
+      await expect(submit('sleep_question')).resolves.toMatchObject({ kind: 'accepted' });
+      expect(housekeeping()).toBe(true);
+    });
+
+    it('does not mark a message from a person', async () => {
+      await expect(submit('user_followup')).resolves.toMatchObject({ kind: 'accepted' });
+      expect(housekeeping()).toBeUndefined();
+    });
+
+    it('is dropped once a person has written, whose message still arrives', async () => {
+      sqlite.exec(
+        "UPDATE session_snapshots SET sleep_question_json = json_set(sleep_question_json, '$.open', json('false'))"
+      );
+      await expect(submit('sleep_question')).resolves.toMatchObject({
+        kind: 'failed',
+        reason: 'terminal_target',
+      });
+      expect(mocks.sendPromptToAgentOnNode).not.toHaveBeenCalled();
+      await expect(submit('user_followup')).resolves.toMatchObject({ kind: 'accepted' });
+    });
+
+    it('never wakes a sleeping VM chat, which a message from a person does', async () => {
+      sqlite.exec(`UPDATE workspaces SET status = 'deleted';
+        UPDATE session_snapshots SET sleep_status = 'sleeping'`);
+      await expect(submit('sleep_question')).resolves.toMatchObject({
+        kind: 'failed',
+        reason: 'terminal_target',
+      });
+      expect(mocks.ensureSessionRecovery).not.toHaveBeenCalled();
+      await submit('user_followup');
+      expect(mocks.ensureSessionRecovery).toHaveBeenCalledOnce();
+    });
+  });
+
   it.each([null, 0])(
     'committed wake authority result %s controls submission independently of transport success',
     async (released) => {

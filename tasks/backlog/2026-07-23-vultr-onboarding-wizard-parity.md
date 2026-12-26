@@ -8,7 +8,7 @@
 
 The DigitalOcean and Vultr cloud providers ship fully usable via **Settings → Cloud Providers** (their single-token credential forms), the unified **`CloudProviderConnectFlow`**, and `CreateWorkspace`. It is intentionally NOT yet offered in the **first-run onboarding wizard** (`choose-path`), because that wizard uses a hardcoded binary `hetzner`-vs-`scaleway` model with `scaleway` as the implicit `else` branch — adding a third option requires converting two binary ternaries to explicit 3-way branches, which is out of scope for the initial provider PR.
 
-The 5 "has-cloud-provider" detection gates (incl. onboarding completion checks) DO already include `vultr` and `digitalocean`, so users with only one of those credentials is correctly treated as having a cloud provider and is not nagged. Only the wizard's provider-*selection* UI omits Vultr and DigitalOcean.
+The 5 "has-cloud-provider" detection gates (incl. onboarding completion checks) DO already include `vultr` and `digitalocean`, so users with only one of those credentials is correctly treated as having a cloud provider and is not nagged. Only the wizard's provider-_selection_ UI omits Vultr and DigitalOcean.
 
 ## Scope (make onboarding offer Vultr and DigitalOcean)
 
@@ -29,6 +29,7 @@ The 5 "has-cloud-provider" detection gates (incl. onboarding completion checks) 
 - [ ] Staging: complete onboarding with bogus Vultr and DigitalOcean keys → clean sanitized error; with no key → correct gating.
 
 ## References
+
 - Parent PR / task: `tasks/archive/2026-07-23-vultr-cloud-provider.md`
 - Rule 42 (no untracked degrading placeholders — this is the tracked follow-up), Rule 26 (project-chat-first — onboarding is secondary).
 

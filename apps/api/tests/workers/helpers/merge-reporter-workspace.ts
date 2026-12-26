@@ -9,9 +9,10 @@ import { seedInstallation, seedNode, seedProject, seedUser } from './seed-d1';
 /**
  * A project with one chat session bound to a real reserved workspace, a current callback token
  * and merging switched on, so chunks can be delivered through the reporter callback route.
+ * `reservedSessionId` names the chat as a trigger or workflow does; omitted, the DO generates a UUID.
  */
 
-export async function startup() {
+export async function startup(reservedSessionId: string | null = null) {
   const prefix = `merge-startup-${crypto.randomUUID()}`;
   const user = `${prefix}-user`;
   const project = `${prefix}-project`;
@@ -25,8 +26,19 @@ export async function startup() {
   // A real, registered VM avoids cloud-provider fixture credentials. Hardware
   // observation and final admission still run through the production SQL.
   await seedNode(node, user, { status: 'running', nodeClass: 'user-owned' });
+  // Every registered machine is in one pool, and only that pool may place on it.
+  const pool = `${prefix}-pool`;
   await env.DATABASE.prepare(
-    `UPDATE nodes SET agent_ready_at = ?, last_heartbeat_at = ?,
+    `INSERT INTO capacity_pools (id, scope, owner_project_id, name, is_default, revision, status,
+       configuration_state, strategy, exhaustion_policy, migration_state, created_at, updated_at)
+     VALUES (?, 'project', ?, 'pool', 1, 1, 'active', 'configured-empty', 'balanced', 'queue', 'complete', ?, ?)`
+  )
+    .bind(pool, project, now, now)
+    .run();
+  await env.DATABASE.prepare(
+    `UPDATE nodes SET agent_ready_at = ?, last_heartbeat_at = ?, health_status = 'healthy',
+       heartbeat_stale_after_seconds = 180, capacity_pool_id = ?, capacity_pool_scope = 'project',
+       capacity_pool_revision = 1, capacity_pool_project_id = ?,
        observed_hardware_source = 'observed',
        observed_provider_instance_vcpu_count = 2,
        observed_provider_instance_memory_mb = 4096,
@@ -34,11 +46,17 @@ export async function startup() {
        last_metrics = '{"cpuLoadAvg1":0,"memoryPercent":10,"diskPercent":10}'
      WHERE id = ?`
   )
-    .bind(now, now, node)
+    .bind(now, now, pool, project, node)
     .run();
   const stub = env.PROJECT_DATA.get(env.PROJECT_DATA.idFromName(project));
   await stub.ensureProjectId(project);
-  const session = await stub.createSession(workspace, 'Reporter startup regression');
+  const session = await stub.createSession(
+    workspace,
+    'Reporter startup regression',
+    null,
+    null,
+    reservedSessionId
+  );
   // This is TaskRunner's actual workspace-creation writer. Never seed or
   // overwrite callback_generation: the test must consume its normal default.
   expect(
@@ -62,6 +80,26 @@ export async function startup() {
         devcontainerConfigName: null,
         agentProfileHint: null,
         authorityNodeClass: 'user-owned',
+        capacityPlacementSnapshot: {
+          capacityPoolId: pool,
+          capacityPoolScope: 'project',
+          capacityPoolRevision: 1,
+          capacityPoolProjectId: project,
+          capacitySourceId: null,
+          capacitySourceGeneration: null,
+          capacitySourceExternalRef: null,
+          capacityPoolCandidateId: null,
+          placementCredentialSource: null,
+          placementCredentialReference: null,
+          placementCredentialVersion: null,
+          workloadRole: 'workspace',
+          providerInstanceType: null,
+          providerInstanceVcpuCount: null,
+          providerInstanceMemoryMb: null,
+          providerInstanceDiskGb: null,
+          placementExplanationJson: null,
+          nodeClass: 'user-owned',
+        },
         createdAt: now,
         resolvedReservation: {
           cpuMillis: 1000,

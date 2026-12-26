@@ -2,7 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,5 +169,56 @@ func TestResolveWorktreeWorkDir(t *testing.T) {
 	}
 	if workDir != "/workspaces/repo-wt-feature" {
 		t.Fatalf("resolveWorktreeWorkDir() = %q, want /workspaces/repo-wt-feature", workDir)
+	}
+}
+
+// A workspace on someone's own machine has a folder of its own and may not write to /workspaces.
+func TestWorktreesOfAnOwnMachineLiveBesideItsRepository(t *testing.T) {
+	s, id, repo, cookie := newFileHandlerTestServer(t)
+	s.config.GitExecTimeout, s.config.GitWorktreeTimeout, s.config.MaxWorktreesPerWorkspace = 10*time.Second, 10*time.Second, 5
+	s.worktreeCache = map[string]cachedWorktreeList{}
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "--allow-empty", "-m", "first")
+	ask := func(handle http.HandlerFunc, method, query, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/?"+query, strings.NewReader(body))
+		r.SetPathValue("workspaceId", id)
+		r.AddCookie(&http.Cookie{Name: "session", Value: cookie})
+		w := httptest.NewRecorder()
+		handle(w, r)
+		return w
+	}
+
+	created := ask(s.handleCreateWorktree, http.MethodPost, "", `{"branch":"feature/a","createBranch":true}`)
+	var worktree WorktreeInfo
+	if err := json.Unmarshal(created.Body.Bytes(), &worktree); err != nil || created.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", created.Code, created.Body)
+	}
+	if want := repo + "-wt-feature-a"; worktree.Path != want {
+		t.Fatalf("worktree at %s, want %s", worktree.Path, want)
+	}
+	if got, err := s.resolveExplicitWorktreeWorkDir(t.Context(), id, "", "", repo, worktree.Path); err != nil || got != worktree.Path {
+		t.Errorf("a chat cannot use it: %q %v", got, err)
+	}
+	for _, outside := range []string{"/etc", filepath.Dir(filepath.Dir(repo)), repo + "/../../x"} {
+		if _, err := s.resolveExplicitWorktreeWorkDir(t.Context(), id, "", "", repo, outside); err == nil {
+			t.Errorf("%s was accepted", outside)
+		}
+	}
+	if removed := ask(s.handleRemoveWorktree, http.MethodDelete, "path="+url.QueryEscape(worktree.Path), ""); removed.Code != http.StatusOK {
+		t.Fatalf("remove: %d %s", removed.Code, removed.Body)
+	}
+	if _, err := os.Stat(worktree.Path); !os.IsNotExist(err) {
+		t.Error("the worktree is still there")
+	}
+}
+
+func TestWorktreesRootStaysSharedOnSAMsOwnServers(t *testing.T) {
+	for workDir, want := range map[string]string{
+		"/workspaces/repo": "/workspaces", "/workspaces": "/workspaces", "": "/workspaces",
+		"/opt/sam/slots/W1/work": "/opt/sam/slots/W1",
+	} {
+		if got := worktreesRoot(workDir); got != want {
+			t.Errorf("worktreesRoot(%q) = %q, want %q", workDir, got, want)
+		}
 	}
 }

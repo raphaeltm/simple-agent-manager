@@ -167,7 +167,14 @@ item. On a desktop the open item sits beside the list.
 The item reads as a conversation with the agent. Its first message is the ask: the kind, the
 agent's state and how long ago it was filed (on a desktop, point at it for the exact date and
 time), the ask, the agent's reason, links to the ideas, files or pull requests it
-mentioned, and **Context** (the messages before the ask and what the agent has done since). The
+mentioned, and **Context** (the messages before the ask and what the agent has done since). Open
+Context and those messages look as they do in the chat: the agent's replies formatted, your own
+messages as your bubbles with the files you sent as cards, and what SAM wrote to the agent as a
+notice or folded under **Show system context** (`InboxContextMessages`,
+`apps/web/src/components/inbox/InboxContextMessages.tsx`). A message too long to show whole is
+cut, with a link to read it in the chat; copying a message or having it read aloud is done in
+the chat. A picture a message names by address stays a link there, so opening Context asks no
+other site for anything (`images="link"`). **Hide context** at the end folds it again. The
 answer controls sit inside that message. Your replies, the agent's responses and a note for each
 edit the agent made to the item follow in time order, and once the agent responds or edits the
 item the controls move to that latest entry, so there is only one set. **Show more of the
@@ -186,6 +193,19 @@ A Library file on the ask, on a response or on an edit is shown in place
 Select one to open the preview; a video plays there. Other links stay small chips. A file that
 was deleted shows as **No longer in the library**, and one your access does not reach as
 **Not available to you**.
+
+In the preview, **‹** and **›** or the left and right arrow keys go through every file of the
+conversation in the order it is on the page: the agent's files, pictures in the text and the files
+you sent. The preview says where you are (**3 of 9**) and stops at the first and last file. The
+item scrolls along underneath, so closing the preview leaves you at the file you got to, outlined
+for a moment (`FileGalleryScope`, `apps/web/src/components/library/FileGalleryScope.tsx`;
+`LibraryPreviewProvider` in the same folder). A comment you have not posted keeps you on its file
+until you post or clear it. Files inside a folded **Context** and in **Files in this item** are not
+part of this order, and a file linked in a sentence opens on its own.
+
+Opening a file also reads the older part of a long conversation, up to ten pages
+(`useInboxGalleryPages`, `apps/web/src/components/inbox/useInboxGalleryPages.ts`). While some of it
+is still unread the count says so (**3 of 9+**); **Show more of the conversation** reads the rest.
 
 A card's name, type and size are read straight away, but the file's contents are not read until
 the card is near the screen, and at most three files are read at a time (`useStillRead`,
@@ -354,9 +374,11 @@ is recreated. An idle or unsupported agent gets the next prompt instead. Attachm
 that exceed the live steering size limit use that next-prompt path.
 
 Your reply shows on the item as you wrote it, with Markdown rendered (bold, lists, links) and the
-line breaks you typed. Files you sent with it show under it as thumbnails and cards, and open
-again in a viewer, as they do [in the chat](/docs/guides/chat-features/#attach-files-to-a-message)
-(`ReplyTurn` in `apps/web/src/components/inbox/InboxConversationTurns.tsx`).
+line breaks you typed. Files you sent with it show under it as thumbnails and cards, as they do
+[in the chat](/docs/guides/chat-features/#attach-files-to-a-message)
+(`ReplyTurn` in `apps/web/src/components/inbox/InboxConversationTurns.tsx`), and open in the same
+preview as the agent's files (`SentFilePreview`,
+`apps/web/src/components/sent-attachments/SentFilePreview.tsx`).
 **Files in this item** and the paperclip count stay the agent's files only.
 
 While your reply is **with the agent**, the open item leaves Needs you and Blocking and appears in

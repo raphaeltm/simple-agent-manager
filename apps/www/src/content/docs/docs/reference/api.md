@@ -408,14 +408,14 @@ sleep, including a repeat after sleep has completed, returns `200` with `status:
 The chat route translates expected outcomes in `registerChatSessionControlRoutes`
 (`apps/api/src/routes/chat-session-controls.ts`):
 
-| Status                    | Condition                                                      | Message                                                                                                        |
-| ------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `409 CONFLICT`            | Another sleep owns the claim                                   | Sleep is already in progress. Wait a moment and try again.                                                     |
-| `409 CONFLICT`            | No resumable agent session                                     | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
-| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed                 | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
-| `409 CONFLICT`            | Hibernate acknowledgement timed out                            | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
-| `409 CONFLICT`            | Final snapshot incomplete                                      | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
-| `422 SNAPSHOT_SIZE_LIMIT` | Manifest reports a file threshold or total size budget refusal | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
+| Status                    | Condition                                                 | Message                                                                                                        |
+| ------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `409 CONFLICT`            | Another sleep owns the claim                              | Sleep is already in progress. Wait a moment and try again.                                                     |
+| `409 CONFLICT`            | No resumable agent session                                | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
+| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed            | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
+| `409 CONFLICT`            | Hibernate acknowledgement timed out                       | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
+| `409 CONFLICT`            | Final snapshot incomplete                                 | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
+| `422 SNAPSHOT_SIZE_LIMIT` | Session state or repository changes exceed the size limit | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
 
 These responses retain the existing required-sleep retries and eventual compute release;
 a refusal does not cancel the required sleep or promise that files were saved. The web chat
@@ -648,7 +648,21 @@ more. It is `null` for someone who can see the item but cannot read its chat. Th
 cursor) also returns `files`: the item's Library files from the ask and the responses, newest
 first, one row per file, each with `link`, `addedAt` and `source`, at most `inbox.itemFilesMax`.
 `?context=true` adds the chat messages around the ask (`getInboxItem`,
-`packages/operations/src/inbox-item-core.ts`).
+`packages/operations/src/inbox-item-core.ts`): `context.before` and `context.since.messages`, each
+`{ id, role, content, createdAt, truncated, origin, toolMetadata, toolMetadataOmitted }`. `origin`
+is `system` for a prompt SAM injected. `toolMetadata` is what the chat stored beside a user-role
+message (yours, a teammate's or one SAM delivered): the files sent with it, who sent it, a SAM
+notice. The app uses it to draw the message as the chat does (`readAskContext`,
+`apps/api/src/services/inbox/ask-context.ts`); agent replies never carry it. On this route it is
+always stated for a user-role message and is `null` when there is none; the app does not draw a
+user-role message that arrives without it (`contextTurns`,
+`apps/web/src/components/inbox/inbox-context-items.ts`). When it is larger than the per-message text limit
+(`connector.transcriptMessageChars`) it is `null` and `toolMetadataOmitted` is `true`
+(`userMessageMetadata`, `packages/project-data/src/do/logical-transcript-model.ts`): the app then
+shows a line linking to the chat instead of the message, because without it a message SAM
+delivered could not be told from your own. Only this route returns either field:
+`sam_inbox_item_get` (`samInboxItemGet`, used by the Connector) leaves them out
+(`getInboxItem`), and an agent's `inbox_read` `get` returns no Context.
 
 A human task (`ask:<id>` of kind `task`) adds its own routes beside these
 (`apps/api/src/routes/inbox-tasks.ts`, operations in `packages/operations/src/inbox-task-core.ts`).
@@ -818,6 +832,16 @@ raise the limit in Infrastructure, then retry. A rejected request does not creat
 a node or schedule provisioning (`apps/api/src/services/nodes.ts:createNodeRecord`,
 `apps/api/src/routes/nodes.ts`, `apps/api/src/middleware/app-error-handler.ts:handleAppError`).
 
+### Machines you add yourself
+
+A Linux machine you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`).
+
+- `POST /api/machines` with `{ "name": "...", "pool": { "scope": "user" } }`, or `{ "scope": "project", "projectId": "..." }` as a project owner or admin, returns `201` with a one-time `code`, its `expiresAt`, and the `command` to run on the machine. If the pool does not exist yet, it is created when the machine joins. Returns `403` when an administrator turned machines off `409` at the machine limit, and `429` when one person asks for codes too fast.
+- `GET /api/machines` lists your machines and your unused codes.
+- `DELETE /api/nodes/:id` removes a machine from SAM, and its pool if that never had a cloud account and is empty now. Its tunnel and DNS record are deleted by the next cleanup sweep. Nothing on the machine is stopped or deleted. `POST /api/nodes/:id/stop` answers `409`: SAM cannot power off your machine.
+
+The command installs a background service and needs Docker on the machine. If the installation stops halfway, run the same command again. To take SAM off the machine, run `sudo /opt/sam/bin/vm-agent machine uninstall`.
+
 ### `GET /api/nodes`
 
 List all nodes for the authenticated user.
@@ -836,7 +860,7 @@ Stop a running node. All workspaces on the node must be stopped first.
 
 ### `DELETE /api/nodes/:id`
 
-Delete a node and clean up DNS records and Hetzner resources.
+Delete a node, its DNS records and its server at the cloud provider. A [machine you added yourself](#machines-you-add-yourself) is only removed from SAM.
 
 ### `POST /api/nodes/:id/manual-deletion`
 

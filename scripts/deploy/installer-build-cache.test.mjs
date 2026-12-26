@@ -55,6 +55,46 @@ test('real R2 transport stores and restores outputs and leaves no credential on 
   });
 });
 
+// The container image key includes file modes, and the builder runs with umask 077: a compiled
+// binary that kept 0700 looked like a new image next to the same bytes restored as 0755.
+test('a built output gets the mode a restored one has, with or without a cache', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'sam-build-cache-mode-'));
+  try {
+    const objects = new Map();
+    const store = {
+      get: async (key, file) => {
+        if (!objects.has(key)) return false;
+        writeFileSync(file, objects.get(key));
+        return true;
+      },
+      put: async (key, file) => objects.set(key, readFileSync(file)),
+    };
+    const files = ['bin/agent', 'bin/agent.json'];
+    const run = async (name, cache) => {
+      const checkout = join(root, name);
+      const result = await cachedOutputs({
+        store: cache,
+        authKey: cacheAuthKey('installation-passphrase-0123456789'),
+        key: cacheKey('vm-agent', { release: 'f'.repeat(40) }),
+        root: checkout,
+        files,
+        work: join(root, 'work'),
+        build: async () => {
+          mkdirSync(join(checkout, 'bin'), { recursive: true });
+          writeFileSync(join(checkout, files[0]), 'binary', { mode: 0o700 });
+          writeFileSync(join(checkout, files[1]), '{}', { mode: 0o600 });
+        },
+      });
+      return [result, ...files.map((file) => statSync(join(checkout, file)).mode & 0o777)];
+    };
+    assert.deepEqual(await run('uncached', undefined), ['built', 0o755, 0o644]);
+    assert.deepEqual(await run('compiled', store), ['stored', 0o755, 0o644]);
+    assert.deepEqual(await run('restored', store), ['hit', 0o755, 0o644]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('the cache only builds without this installation key', async () => {
   const root = mkdtempSync(join(tmpdir(), 'sam-build-cache-key-'));
   try {
