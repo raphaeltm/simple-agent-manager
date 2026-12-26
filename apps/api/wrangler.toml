@@ -5,7 +5,7 @@ compatibility_date = "2026-01-01"
 # Report handled multi-tick stream failures after the microtask checkpoint.
 compatibility_flags = ["nodejs_compat", "unhandled_rejection_after_microtask_checkpoint", "durable_object_io_tasks_prevent_eviction"]
 port = 8787
-# Every isolate keeps the whole bundle source in its 128 MB heap: unminified that is 72 MB.
+# Every isolate keeps the whole bundle source in its 128 MB heap: 72 MB unminified, 35 MB minified.
 # Function and class names survive (wrangler's `keep_names` default), so stacks stay readable.
 # `pnpm quality:worker-bundle` holds the size.
 minify = true

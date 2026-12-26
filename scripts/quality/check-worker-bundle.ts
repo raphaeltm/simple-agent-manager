@@ -4,8 +4,9 @@
  *
  * Every isolate (each request location, cron run and Durable Object) keeps the whole bundle
  * source in its 128 MB heap and parses it before the first request. V8 stores source as one byte
- * per character, but as two for the WHOLE file when a single character is above U+00FF, so one
- * em dash in a regular expression doubles the cost.
+ * per character, but as two for the WHOLE file when a single character is above U+00FF. The
+ * bundle still has some (see the README), so it pays double today: that ceiling is a ratchet
+ * towards 0, and memory changes only when it gets there.
  *
  * Usage: pnpm quality:worker-bundle   (build the workspace packages first)
  *   Bundles apps/api exactly as a deploy does (`wrangler deploy --dry-run`, nothing is uploaded).
@@ -71,7 +72,7 @@ export function findBudgetViolations(
   }
   if (report.wideCharacters > budget.maxWideCharacters) {
     violations.push(
-      `bundle has ${report.wideCharacters} characters above U+00FF, over the ${budget.maxWideCharacters} budget. Write them as \\uXXXX: esbuild escapes strings itself but copies regular expressions as written.`
+      `bundle has ${report.wideCharacters} characters above U+00FF, over the ${budget.maxWideCharacters} budget. Any above 0 stores the whole bundle at two bytes per character, so the count may only fall. Write them as \\uXXXX: esbuild escapes strings itself but copies regular expressions as written.`
     );
   }
   return violations;

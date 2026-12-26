@@ -272,9 +272,12 @@ workspace packages built and takes about 10 seconds.
   first request. The ceiling is about 5% above the size when it was set. Raise it in the PR that needs
   it, and say what was added.
 - `maxWideCharacters`: V8 stores source at one byte per character, but at two bytes for the whole file
-  as soon as one character is above U+00FF. Minification strips comments and esbuild escapes strings,
-  so what is left are regular expressions, which it copies as written. Write such characters as
-  `\uXXXX`. The check prints the surroundings of each one.
+  as soon as one character is above U+00FF. **The bundle still has 26, so it still costs two bytes per
+  character** (about 35 MB per isolate). The ceiling only stops the count from growing; memory falls,
+  by about half of that, when it reaches 0. Minification strips comments and esbuild escapes strings,
+  so what is left are regular expressions, which it copies as written: 4 are ours and 22 are in
+  dependencies (`tokenx`, `@mastra/core`, `isomorphic-git`). Write such characters as `\uXXXX`. The
+  check prints the surroundings of each one.
 
 Measured 2026-12-25 in workerd: heap after start 106 MB unminified, 61 MB minified. It starts advisory
 (`continue-on-error` in Build and Type Check, policy f9ae7f88) until its noise on real PRs is known.
