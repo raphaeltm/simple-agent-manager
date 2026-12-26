@@ -126,15 +126,10 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 		return base, "", skipped, fmt.Errorf("create container index snapshot ref: %w", err)
 	}
 	defer func() { _, _ = s.containerGit(context.Background(), target, nil, "update-ref", "-d", indexRef) }()
-	basis, err := snapshotWIPBundleBasis(ctx, gitCommand, input, worktreeRef, func(ctx context.Context) (string, error) {
+	if err := writeSnapshotBundle(ctx, gitCommand, input, containerBundle, worktreeRef, indexRef, func(ctx context.Context) (string, error) {
 		return snapshotRemoteAdvertisement(ctx, target.workDir, s, target)
-	})
-	if err != nil {
+	}); err != nil {
 		return base, "", skipped, err
-	}
-	revisions := append([]string{worktreeRef, indexRef}, basis...)
-	if err := createSnapshotBundle(ctx, input, containerBundle, revisions); err != nil {
-		return base, "", skipped, fmt.Errorf("create container git bundle: %w", err)
 	}
 	if reportProgress != nil {
 		reportProgress(ctx, "wip-capture")

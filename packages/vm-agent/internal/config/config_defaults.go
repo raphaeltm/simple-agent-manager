@@ -102,7 +102,9 @@ const (
 	DefaultGitTokenRetryDelay                = 500 * time.Millisecond
 
 	// DefaultStandaloneCloneFilter is the git partial-clone filter for workspace
-	// clones, in standalone (container) and VM workspaces alike. Blobless clones
+	// clones. Standalone (container) workspaces always use it; VM workspaces use
+	// it for the Git hosts where it is faster (gitrepo.CloneFilterSpeedsUp).
+	// Blobless clones
 	// skip all history blobs that are not in the checked-out tree, keeping clone
 	// time proportional to the working tree instead of the full pack. That is
 	// critical for standalone clones, which run synchronously inside the control

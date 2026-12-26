@@ -47,6 +47,15 @@ func IsArtifactsHost(host string) bool {
 		strings.HasSuffix(host, ".artifacts.cloudflare.net")
 }
 
+// CloneFilterSpeedsUp reports whether a VM clones faster from host without old file contents. Only
+// hosts where that was measured are listed (PR #3272). Cloudflare Artifacts honours the filter, but
+// took 57-60 s instead of 29-50 s for the same repository. A host that was never measured gets a full
+// clone, which is what it always got.
+func CloneFilterSpeedsUp(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	return host == "github.com" || host == "gitlab.com"
+}
+
 // IsKnownGitHost returns true if host is one SAM vends tokens for.
 func IsKnownGitHost(host string) bool {
 	return IsGitHubCredentialHost(host) || IsArtifactsHost(host)

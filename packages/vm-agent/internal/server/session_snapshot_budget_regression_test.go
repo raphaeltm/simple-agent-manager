@@ -53,7 +53,11 @@ func TestHibernateSessionSnapshotPreservesHomeWhenWIPRejected(t *testing.T) {
 						t.Fatalf("fixture WIP size %d does not discriminate %s with budget %d", size, scenario, totalBudget)
 					}
 				} else {
+					// Nothing is known to be published either, so a save without the Git host is not possible.
 					runGit(t, repo, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing-remote.git"))
+					for _, ref := range strings.Fields(gitOutput(t, repo, "for-each-ref", "--format=%(refname)", "refs/remotes")) {
+						runGit(t, repo, "update-ref", "-d", ref)
+					}
 				}
 
 				home := t.TempDir()

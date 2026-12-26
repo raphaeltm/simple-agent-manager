@@ -8,7 +8,7 @@ is well tested".
 
 Every start and wake of a VM workspace waits for a full `git clone`: about 1.6 GB for this repository,
 of which about 96 MB is needed to start. Instant workspaces have cloned with `--filter=blob:none` since
-July; VM workspaces did not.
+July; VM workspaces did not. The numbers are for GitHub.
 
 ## Research findings
 
@@ -34,7 +34,7 @@ July; VM workspaces did not.
 9. The clone wrote its token to `.git/config` until it finished, which now includes a download. → 8
 10. On a branch with several pushed commits, a save needs their old file versions, so it now also fails
     when the Git host answers `ls-remote` but not downloads. Before, only a host that did not answer
-    `ls-remote` made it fail. Deferred: `tasks/backlog/2026-12-26-saves-need-the-git-host.md`.
+    `ls-remote` made it fail. → 11. What remains: `tasks/backlog/2026-12-26-saves-need-the-git-host.md`.
 11. A clone stopped at its deadline left its download helper running. It recreated `.git` after the
     workspace had been cleared, and the next attempt accepted an empty workspace. → 9
 12. Git before 2.31 in a devcontainer (Debian 11, Ubuntu 20.04) refuses `git bundle create --stdin` with
@@ -45,6 +45,9 @@ July; VM workspaces did not.
     this change. Deferred: `tasks/backlog/2026-12-26-agent-death-during-clone-leaves-no-files.md`.
 15. When the chat's remote branch is deleted during the sleep, uncommitted work is not put back and the
     save is kept. Also on `main`. Deferred: `tasks/backlog/2026-12-26-wake-after-the-branch-was-deleted.md`.
+16. The filter does not help on every host. On one staging VM, the same repository from Cloudflare Artifacts
+    took 57-60 s with the filter and 29-50 s without; from GitHub 16 s instead of 107 s. From GitLab.com a
+    large repository took 3-4 s instead of 20 s. → 12
 
 ## Checklist
 
@@ -63,6 +66,10 @@ July; VM workspaces did not.
 - [x] 9. Stopping git also stops its helpers (`gitrepo.StopWithHelpers`,
       `TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind`)
 - [x] 10. A save passes its revisions as arguments (`createSnapshotBundle`, `TestSnapshotBundleNeedsNoStdinForOldGit`)
+- [x] 11. A save works while the Git host refuses downloads or does not answer (`writeSnapshotBundle`,
+      `TestSaveOnPushedBranchDoesNotNeedTheGitHost`)
+- [x] 12. VMs use the filter only for github.com and gitlab.com (`gitrepo.CloneFilterSpeedsUp`,
+      `TestVMCloneIsFilteredOnlyWhereThatIsFaster`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
 
 ## Acceptance criteria
@@ -71,5 +78,7 @@ July; VM workspaces did not.
       (`TestVMCloneOfPrivateRepositoryIsFilteredOnEveryBranchKind`)
 - [x] A remote without filter support, and the filter switched off, give a full clone
 - [x] Saves move between full and filtered clones in both directions (`TestBasisBundleRestoresIntoPartialClone`)
-- [x] Staging, on a real VM (evidence in PR #3272): start times next to `main`, ordinary Git work, sleep and
-      wake compared by checksum, a chat that slept on the old agent, and an Instant chat
+
+Staging on a real VM is a merge gate of PR #3272 and its evidence is recorded there: start times next to
+`main`, ordinary Git work, sleep and wake compared by checksum, a chat that slept on the old agent, and an
+Instant chat.

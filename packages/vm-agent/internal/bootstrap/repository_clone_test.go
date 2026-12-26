@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -24,11 +25,14 @@ import (
 const filteredCloneToken = "art_v1_canary?expires=1893456000"
 
 // privateGitServer is a real HTTPS git remote that rejects every request
-// without the token. failFetch makes the nth upload-pack fetch fail.
+// without the token. It answers for every host name, through a proxy that only git uses.
+// failFetch makes the nth upload-pack fetch fail.
 type privateGitServer struct {
 	repo      string
 	filter    string
 	host      string
+	provider  string
+	user      string
 	fetches   atomic.Int32
 	failFetch atomic.Int32
 	workspace atomic.Value
@@ -72,9 +76,10 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 	}
 
 	remote := &privateGitServer{filter: config.DefaultStandaloneCloneFilter}
+	remote.answerFor("gitlab.com", "gitlab", "oauth2")
 	backend := &cgi.Handler{Path: gitBinaryPath, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if user, password, ok := r.BasicAuth(); !ok || user != "oauth2" || password != filteredCloneToken {
+		if user, password, ok := r.BasicAuth(); !ok || user != remote.user || password != filteredCloneToken {
 			w.Header().Set("WWW-Authenticate", `Basic realm="private"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -109,9 +114,38 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	remote.repo = server.URL + "/group/repo.git"
-	remote.host = strings.TrimPrefix(server.URL, "https://")
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstream, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		client, buffered, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			_ = upstream.Close()
+			return
+		}
+		_, _ = client.Write([]byte("HTTP/1.1 200 OK\r\n\r\n"))
+		go func() {
+			_, _ = io.Copy(upstream, buffered)
+			_ = upstream.Close()
+		}()
+		_, _ = io.Copy(client, upstream)
+		_ = client.Close()
+	}))
+	t.Cleanup(proxy.Close)
+	for _, name := range []string{"https_proxy", "HTTPS_PROXY"} {
+		t.Setenv(name, proxy.URL)
+	}
+	for _, name := range []string{"no_proxy", "NO_PROXY"} {
+		t.Setenv(name, "")
+	}
 	return remote
+}
+
+func (remote *privateGitServer) answerFor(host, provider, user string) {
+	remote.host, remote.provider, remote.user = host, provider, user
+	remote.repo = "https://" + host + "/group/repo.git"
 }
 
 // clone runs the real VM bootstrap step, with the shipped default filter unless a test changes it.
@@ -123,7 +157,7 @@ func (remote *privateGitServer) clone(t *testing.T, workspace, base, branch stri
 func (remote *privateGitServer) cloneWithin(ctx context.Context, workspace, base, branch string) error {
 	remote.workspace.Store(workspace)
 	return ensureRepositoryReady(ctx, &config.Config{
-		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: "gitlab", RepositoryHost: remote.host,
+		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: remote.provider, RepositoryHost: remote.host,
 		BaseBranch: base, Branch: branch, WorkspaceDir: workspace,
 		StandaloneCloneFilter: remote.filter,
 	}, &bootstrapState{GitHubToken: filteredCloneToken}, "")
@@ -177,6 +211,36 @@ func TestVMCloneOfPrivateRepositoryIsFilteredOnEveryBranchKind(t *testing.T) {
 			stored, err := os.ReadFile(filepath.Join(workspace, ".git", "config"))
 			if err != nil || strings.Contains(string(stored), "canary") {
 				t.Fatalf("clone credentials persisted in .git/config (read error %v)", err)
+			}
+		})
+	}
+}
+
+// Every host here honours the filter. Artifacts is slower with it, and the others were not measured.
+func TestVMCloneIsFilteredOnlyWhereThatIsFaster(t *testing.T) {
+	for _, tc := range []struct {
+		name, host, provider, user string
+		filtered                   bool
+	}{
+		{name: "GitHub", host: "github.com", provider: "github", user: "x-access-token", filtered: true},
+		{name: "GitLab", host: "gitlab.com", provider: "gitlab", user: "oauth2", filtered: true},
+		{name: "Cloudflare Artifacts", host: "account.artifacts.cloudflare.net", provider: "artifacts", user: "x"},
+		{name: "repositories of a self-hosted SAM", host: "api.sam.example", provider: "artifacts", user: "x"},
+		{name: "self-managed GitLab", host: "gitlab.example", provider: "gitlab", user: "oauth2"},
+		{name: "a name that only ends like GitHub", host: "not-github.com", provider: "gitlab", user: "oauth2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := newPrivateGitServer(t, true)
+			remote.answerFor(tc.host, tc.provider, tc.user)
+			workspace := filepath.Join(t.TempDir(), "workspace")
+			if err := remote.clone(t, workspace, "main", "sam/existing"); err != nil {
+				t.Fatal(err)
+			}
+			if got := missingObjects(t, workspace) > 0; got != tc.filtered {
+				t.Fatalf("clone without old file contents = %v, want %v", got, tc.filtered)
+			}
+			if got, err := os.ReadFile(filepath.Join(workspace, "existing.txt")); err != nil || string(got) != "only on the existing branch" {
+				t.Fatalf("checked-out file = %q, %v", got, err)
 			}
 		})
 	}

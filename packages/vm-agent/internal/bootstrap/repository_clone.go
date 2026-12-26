@@ -21,7 +21,7 @@ func cloneWorkspaceRepository(ctx context.Context, cfg *config.Config, repoURL, 
 	// default-branch history out of the WIP bundle
 	// (internal/server/session_snapshot_bundle.go).
 	args := []string{"clone"}
-	if cfg.StandaloneCloneFilter != "" {
+	if parsed, err := url.Parse(repoURL); err == nil && cfg.StandaloneCloneFilter != "" && gitrepo.CloneFilterSpeedsUp(parsed.Host) {
 		args = append(args, "--filter="+cfg.StandaloneCloneFilter)
 	}
 	args = append(args, "--branch", cloneBranch, repoURL, cfg.WorkspaceDir)
