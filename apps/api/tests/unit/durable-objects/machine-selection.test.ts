@@ -1,6 +1,7 @@
 import {
   evaluateWorkspaceReservationCapacity,
   resolveWorkspaceAdmissionPolicy,
+  STALE_TELEMETRY_REASON,
 } from '@simple-agent-manager/scheduler-core';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,6 +135,24 @@ describe('a machine that is full', () => {
     expect(refusal(used)).toBe(
       `No machine in this project's compute pool has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`
     );
+  });
+
+  it('says a machine is off even when it was full, and does not count it beside one that is on', () => {
+    const message = (...hosts: string[][]) =>
+      noAvailableMachineError(
+        {
+          config: {},
+          stepResults: {
+            placementDiagnostics: {
+              hosts: hosts.map((reasons) => ({ location: 'own-machine', reasons })),
+            },
+          },
+        } as never,
+        false
+      ).message;
+    const off = [STALE_TELEMETRY_REASON, 'CPU share budget would be exceeded'];
+    expect(message(off)).toContain('did not answer');
+    expect(message(off, ['memory reservation'])).toContain('enough free memory for');
   });
 
   it('names any other reason as it is', () => {

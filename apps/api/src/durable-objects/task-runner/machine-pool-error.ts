@@ -33,8 +33,10 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   const hosts = (state.stepResults.placementDiagnostics?.hosts ?? []).filter(
     (host) => host.location === MACHINE_LOCATION
   );
-  const reasons = [...new Set(hosts.flatMap((host) => host.reasons ?? []))];
-  const offline = unreachable || (reasons.length === 1 && reasons[0] === STALE_TELEMETRY_REASON);
+  // What a machine that is off has free does not matter: it only counts as off.
+  const reachable = hosts.filter((host) => !host.reasons?.includes(STALE_TELEMETRY_REASON));
+  const reasons = [...new Set(reachable.flatMap((host) => host.reasons ?? []))];
+  const offline = unreachable || (hosts.length > 0 && reachable.length === 0);
   const short = shortResources(reasons);
   let message = `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
   if (offline) {
