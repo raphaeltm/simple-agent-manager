@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
@@ -183,6 +184,24 @@ func (s *Server) writeRememberedSession(remembered rememberedSession) error {
 		return err
 	}
 	return dir.Rename(name+".tmp", name)
+}
+
+// endAgentsUntilNextStart is the clean shutdown of a workspace that goes on after it: the agents end,
+// while everything saved for their chats stays. Stopping the chats would delete their MCP servers.
+func (s *Server) endAgentsUntilNextStart(workspaceID string) {
+	s.cancelSecretExecutionsForOwner(workspaceID, "")
+	var hosts []*acp.SessionHost
+	s.sessionHostMu.Lock()
+	for key, host := range s.sessionHosts {
+		if strings.HasPrefix(key, workspaceID+":") {
+			hosts = append(hosts, host)
+			delete(s.sessionHosts, key)
+		}
+	}
+	s.sessionHostMu.Unlock()
+	for _, host := range hosts {
+		host.Stop()
+	}
 }
 
 // ResumeRememberedSessions brings every chat of this workspace back after a restart, in the same

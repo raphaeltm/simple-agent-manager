@@ -19,8 +19,13 @@ import (
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
-// The agent process ends without warning, as in a power cut, and a new one starts on the same disk.
+// The agent process ends, and a new one starts on the same disk.
 func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
+	t.Run("power cut", func(t *testing.T) { testChatResumes(t, func(*Server) {}) })
+	t.Run("clean shutdown", func(t *testing.T) { testChatResumes(t, (*Server).StopAllWorkspacesAndSessions) })
+}
+
+func testChatResumes(t *testing.T, end func(*Server)) {
 	s, _ := newRestoreRetryTestServer(t)
 	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "state.db")
 	s.config.ResumeSessionsOnStart = true
@@ -45,7 +50,13 @@ func TestChatResumesAfterTheMachineRestarts(t *testing.T) {
 	// The token of its MCP server was renewed since the chat started.
 	mcp[0].Token = "renewed-session-token"
 	s.registerSessionMcpServers("ws", "session", mcp)
+	running, _ := s.agentSessions.Get("ws", "session")
+	if s.getOrCreateSessionHost(key, "ws", "session", running, s.workspaces["ws"], "") == nil {
+		t.Fatal("no session host")
+	}
+	end(s)
 	loseMemory(s)
+	s.workspaces["ws"].Status = "running"
 
 	original, delay := restoreResumedSessionAgent, sessionResumeDelay
 	sessionResumeDelay = 0
