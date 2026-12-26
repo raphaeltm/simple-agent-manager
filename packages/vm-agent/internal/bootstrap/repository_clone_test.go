@@ -29,6 +29,7 @@ type privateGitServer struct {
 	host      string
 	fetches   atomic.Int32
 	failFetch atomic.Int32
+	workspace atomic.Value
 }
 
 func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
@@ -70,6 +71,13 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		// A clone that is interrupted here leaves this file behind.
+		if workspace, ok := remote.workspace.Load().(string); ok {
+			stored, _ := os.ReadFile(filepath.Join(workspace, ".git", "config"))
+			if strings.Contains(string(stored), "canary") {
+				t.Error("clone credentials were on disk while the clone was running")
+			}
+		}
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		if bytes.Contains(body, []byte("command=fetch")) && remote.fetches.Add(1) == remote.failFetch.Load() {
@@ -87,6 +95,7 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 // clone runs the real VM bootstrap step, with the shipped default filter unless a test changes it.
 func (remote *privateGitServer) clone(t *testing.T, workspace, base, branch string) error {
 	t.Helper()
+	remote.workspace.Store(workspace)
 	return ensureRepositoryReady(context.Background(), &config.Config{
 		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: "gitlab", RepositoryHost: remote.host,
 		BaseBranch: base, Branch: branch, WorkspaceDir: workspace,

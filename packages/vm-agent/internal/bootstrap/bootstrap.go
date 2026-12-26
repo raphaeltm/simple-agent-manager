@@ -3212,9 +3212,7 @@ func createCheckoutBranch(ctx context.Context, workspaceDir, cloneBranch, checko
 	remoteRef := "refs/remotes/origin/" + checkoutBranch
 	cmd := exec.CommandContext(ctx, gitBinaryPath, "-C", workspaceDir, "show-ref", "--verify", "--quiet", remoteRef)
 	if err := cmd.Run(); err == nil {
-		cmd = exec.CommandContext(ctx, gitBinaryPath, "-C", workspaceDir, "checkout", "--track", "-b", checkoutBranch, "origin/"+checkoutBranch)
-		// Not `git -c`: that splits at the first "=", which Artifacts tokens contain.
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
+		cmd = authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", workspaceDir, "checkout", "--track", "-b", checkoutBranch, "origin/"+checkoutBranch)
 		output, checkoutErr := cmd.CombinedOutput()
 		if checkoutErr != nil {
 			return fmt.Errorf("failed to check out existing remote branch %q: %w: %s", checkoutBranch, checkoutErr, strings.TrimSpace(string(output)))

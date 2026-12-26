@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
@@ -186,6 +187,68 @@ func TestGitHostFailureDuringWakeLeavesTheSaveRecoverable(t *testing.T) {
 				recovered := filepath.Join(workspace, ".private", "sam-recovered-"+keptSaveFixtureID, "repository")
 				if got, want := trackedAndUntracked(t, recovered), trackedAndUntracked(t, saved); got != want {
 					t.Fatalf("recovered\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
+// Every command that replaces the checkout, with a Git host that refuses and one that never answers.
+// Git killed by the deadline would also leave .git/index.lock behind, which blocks the next agent.
+func TestReplaceSnapshotCheckoutChangesNothingWithoutTheFiles(t *testing.T) {
+	for _, args := range [][]string{
+		{"read-tree", "--reset", "-u"}, {"reset", "--hard"}, {"checkout", "--detach", "--force"}, {"checkout", "--force", "-B", "main"},
+	} {
+		for _, hangs := range []bool{false, true} {
+			name := args[0] + "/host refuses"
+			if hangs {
+				name = args[0] + "/host never answers"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
+				mustWriteSnapshotFile(t, seed, "added.txt", "new on main")
+				mustWriteSnapshotFile(t, seed, "README.md", "changed on main")
+				runGit(t, seed, "add", "added.txt")
+				runGit(t, seed, "commit", "-am", "advance main")
+				runGit(t, seed, "push", "origin", "main")
+				url, _ := serveGitHost(t, remote)
+				checkout := filepath.Join(t.TempDir(), "repo")
+				runGit(t, filepath.Dir(checkout), "clone", "--filter="+config.DefaultStandaloneCloneFilter, "--branch", "main", url, checkout)
+				answer := make(chan struct{})
+				if !hangs {
+					close(answer)
+				}
+				broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					<-answer
+					w.WriteHeader(http.StatusBadGateway)
+				}))
+				t.Cleanup(func() {
+					if hangs {
+						close(answer)
+					}
+					broken.Close()
+				})
+				runGit(t, checkout, "remote", "set-url", "origin", broken.URL+"/repo.git")
+				mustWriteSnapshotFile(t, checkout, "README.md", "own work")
+				state := func() string {
+					return gitOutput(t, checkout, "status", "--porcelain=v1") + gitOutput(t, checkout, "hash-object", "README.md", "added.txt")
+				}
+				before := state()
+				target := strings.TrimSpace(gitOutput(t, checkout, "rev-parse", "HEAD~1"))
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				if _, err := replaceSnapshotCheckout(ctx, standaloneSnapshotGit(checkout), target, args...); err == nil {
+					t.Fatal("replaced the checkout without the files")
+				}
+				if (ctx.Err() != nil) != hangs {
+					t.Fatalf("deadline error = %v, host hangs = %v", ctx.Err(), hangs)
+				}
+				if got := state(); got != before {
+					t.Fatalf("checkout changed: %q, want %q", got, before)
+				}
+				if _, err := os.Stat(filepath.Join(checkout, ".git", "index.lock")); !os.IsNotExist(err) {
+					t.Fatalf("index.lock was left behind: %v", err)
 				}
 			})
 		}
