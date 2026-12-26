@@ -259,7 +259,7 @@ func TestServiceOnARealMac(t *testing.T) {
 		}
 		out, err := inChat(string(script))
 		t.Logf("%s\nan iPhone app: %v", out, err)
-		if err != nil {
+		if err != nil || !strings.Contains(out, "STEP screenshot | exit 0") {
 			t.Fail()
 		}
 	}
@@ -360,7 +360,7 @@ func runAsService(ctx context.Context, t *testing.T, script, dir string, env []s
 		}
 		return "<string>" + out.String() + "</string>"
 	}
-	var files [2]string
+	var files [3]string
 	for i := range files {
 		file, err := os.CreateTemp("/private/var/tmp", "sam-test-")
 		if err != nil {
@@ -372,6 +372,9 @@ func runAsService(ctx context.Context, t *testing.T, script, dir string, env []s
 		}
 		files[i] = file.Name()
 	}
+	if err := os.WriteFile(files[2], []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var environment strings.Builder
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
@@ -379,7 +382,7 @@ func runAsService(ctx context.Context, t *testing.T, script, dir string, env []s
 	}
 	definition := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key>` + escape(label) +
 		`<key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string>` +
-		escape(`/bin/bash -c "$1"; printf '\nexit %s' $?`) + `<string>chat</string>` + escape(script) + `</array>` +
+		escape(`/bin/bash "$0"; printf '\nexit %s' $?`) + escape(files[2]) + `</array>` +
 		`<key>UserName</key>` + escape(accountName(0)) + `<key>GroupName</key>` + escape(accountName(0)) +
 		`<key>WorkingDirectory</key>` + escape(dir) + `<key>EnvironmentVariables</key><dict>` + environment.String() + `</dict>` +
 		`<key>StandardOutPath</key>` + escape(files[0]) + `<key>StandardErrorPath</key>` + escape(files[1]) +

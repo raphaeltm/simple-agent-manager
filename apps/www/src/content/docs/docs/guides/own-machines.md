@@ -102,7 +102,10 @@ container. Agents can:
 - open ports. All chats share the Mac's ports, so when two of them want port 3000, the second has to take
   another one.
 
-They cannot use Docker, and nobody can see a simulator's window. Agents take screenshots of it instead.
+Claude Code, Codex, Gemini CLI and OpenCode work on a Mac. Antigravity, Mistral Vibe and Amp do not yet. With
+OpenCode, a message you send while the agent works waits until it has finished.
+
+Agents cannot use Docker there, and nobody can see a simulator's window. Agents take screenshots of it instead.
 
 ## When a chat sleeps
 

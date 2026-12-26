@@ -281,10 +281,8 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var fileSize int64
-	if _, after, found := strings.Cut(statOutput, "\t"); !found {
-		writeError(w, http.StatusInternalServerError, "failed to determine file size")
-		return
-	} else if _, err := fmt.Sscanf(after, "%d", &fileSize); err != nil {
+	_, size, _ := strings.Cut(statOutput, "\t")
+	if _, err := fmt.Sscanf(size, "%d", &fileSize); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to determine file size")
 		return
 	}

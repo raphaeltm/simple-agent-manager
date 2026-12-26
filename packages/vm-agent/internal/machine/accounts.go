@@ -440,7 +440,15 @@ func (a accountLauncher) Stop(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
-	return a.kill(ctx, number)
+	if err := a.kill(ctx, number); err != nil {
+		return err
+	}
+	// What a chat locked, even root cannot delete, and not all of it stays while the chat sleeps. find
+	// complains about folders of the user's settings, which macOS lets no service open.
+	dir := filepath.Dir(filepath.Dir(a.socket(number)))
+	_ = command(ctx, "/usr/bin/find", "-P", "-x", dir, "-path", filepath.Join(dir, "work"), "-prune", "-o",
+		"-uid", strconv.Itoa(firstUserID+number), "-flags", "+uchg,uappnd", "-exec", "/usr/bin/chflags", "-h", "nouchg,nouappnd", "{}", "+")
+	return nil
 }
 
 func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {

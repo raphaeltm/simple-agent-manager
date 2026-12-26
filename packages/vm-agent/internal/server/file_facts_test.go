@@ -18,14 +18,14 @@ func TestLocalFileFactsSayWhatFindAndStatSay(t *testing.T) {
 	}
 	dir := t.TempDir()
 	at := time.Unix(1_700_000_000, 123_000_000)
-	for name, make := range map[string]func(string) error{
+	for name, create := range map[string]func(string) error{
 		"notes with spaces.txt": func(p string) error { return os.WriteFile(p, []byte("hello"), 0o600) },
 		".hidden":               func(p string) error { return os.WriteFile(p, nil, 0o600) },
 		"folder":                func(p string) error { return os.Mkdir(p, 0o700) },
 		"link":                  func(p string) error { return os.Symlink("folder", p) },
 	} {
 		path := filepath.Join(dir, name)
-		if err := make(path); err != nil {
+		if err := create(path); err != nil {
 			t.Fatal(err)
 		}
 		if name != "link" {

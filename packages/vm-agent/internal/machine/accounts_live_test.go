@@ -78,13 +78,8 @@ func TestAccountsOnARealMac(t *testing.T) {
 		t.Logf("%s: %s", what, time.Since(began).Round(time.Millisecond))
 	}
 	timed("tools", func() error { return l.Tools(ctx) })
-	// Codex comes from SAM, which this test does without. Claude Code comes from npm.
-	timed("agents", func() error {
-		if err := l.Warm(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
-			return err
-		}
-		return nil
-	})
+	// SAM's own build of Codex is for Linux. A Mac gets everything from npm.
+	timed("agents", func() error { return l.Warm(ctx, "http://127.0.0.1:9") })
 
 	r := newRigAt(t, l, layout)
 	listener, err := listenForSlots(layout.BrokerSocket())
