@@ -36,11 +36,16 @@ The old `POST /api/sam/chat` inference path is closed: enabled clients receive `
 - `POST /api/nodes` — Create node (`201`). At the caller's per-person managed workspace-node limit in the selected pool, returns `409 CAPACITY_POOL_NODE_LIMIT` with guidance to delete an idle node or ask the pool owner to raise the limit in Infrastructure; no node is created or provisioning scheduled (`services/nodes.ts:createNodeRecord`, `routes/nodes.ts`).
 - `GET /api/nodes` — List user's nodes
 - `GET /api/nodes/:id` — Get node details
-- `POST /api/nodes/:id/stop` — Stop node
+- `POST /api/nodes/:id/stop` — Stop node. `409` for a machine its owner added (`node_class = 'user-owned'`)
 - `DELETE /api/nodes/:id` — Delete node
 - `GET /api/nodes/:id/events` — List node events (proxied from VM Agent via control plane)
 - `GET /api/nodes/:id/system-info` — Full system info (proxied from VM Agent)
 - `POST /api/nodes/:id/token` — Get node-scoped token for direct VM Agent access
+- `POST /api/machines` — Session auth. `{ name, pool: { scope: 'user' } | { scope: 'project', projectId } }` creates a single-use join code (`201 { id, code, expiresAt, command }`). A project pool needs owner/admin (`secret:write`). `403` when `machines.registrationEnabled` is off, `409` at `machines.maxPerUser`
+- `GET /api/machines` — Session auth. The caller's machines and unused, unexpired join codes
+- `GET /api/machines/install.sh` — Public POSIX script behind `command`
+- `POST /api/machines/enroll` — No session; the join code is the credential. `{ code, installId, facts }` returns the machine's identity (`machineKey`, `callbackToken`, tunnel). The same `installId` may retry until the code expires; it gets a new key. Per-IP rate limit
+- `POST /api/machines/:nodeId/token` — `Authorization: Bearer <machine key>`; returns a fresh node callback token and the required agent release. `401` once the machine is removed. Per-IP rate limit
 
 ## Workspace Management
 

@@ -832,6 +832,16 @@ raise the limit in Infrastructure, then retry. A rejected request does not creat
 a node or schedule provisioning (`apps/api/src/services/nodes.ts:createNodeRecord`,
 `apps/api/src/routes/nodes.ts`, `apps/api/src/middleware/app-error-handler.ts:handleAppError`).
 
+### Machines you add yourself
+
+A Linux machine you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`).
+
+- `POST /api/machines` with `{ "name": "...", "pool": { "scope": "user" } }`, or `{ "scope": "project", "projectId": "..." }` as a project owner or admin, returns `201` with a one-time `code`, its `expiresAt`, and the `command` to run on the machine. Returns `403` when an administrator turned machines off and `409` at the machine limit.
+- `GET /api/machines` lists your machines and your unused codes.
+- `DELETE /api/nodes/:id` removes a machine. `POST /api/nodes/:id/stop` answers `409`: SAM cannot power off your machine.
+
+The command installs a background service and needs Docker on the machine. To take SAM off again, run `sudo /opt/sam/bin/vm-agent machine uninstall`.
+
 ### `GET /api/nodes`
 
 List all nodes for the authenticated user.

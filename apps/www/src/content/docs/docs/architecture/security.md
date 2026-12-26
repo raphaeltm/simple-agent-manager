@@ -428,6 +428,29 @@ Git inside a workspace authenticates through a credential helper that asks the V
 - Instant workspaces run the same check inside their container, keyed to the container's single workspace (`ConfigureStandaloneGitCredentialHelper` in `packages/vm-agent/internal/server/standalone_git.go`).
 - The bearer protects against code that stays inside its devcontainer. Code that reaches the VM host (a privileged container, which nested Docker requires, or a repository `mounts` entry) can read other workspaces' helpers there. That is consistent with the node VM, not the devcontainer, being the isolation boundary; a node runs only one user's workspaces.
 
+### Machines People Add Themselves
+
+A person can add a Linux machine they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`, `packages/vm-agent/internal/machine`). SAM rents and controls the other nodes; this one belongs to its owner, so two directions need protecting: SAM from the machine, and the machine from the work SAM sends it.
+
+**Joining.** A signed-in person creates a join code. It is random (256 bits), valid for 15 minutes by default, and works for one machine. The machine trades it for its identity: a node row with `node_class = 'user-owned'`, its own Cloudflare Tunnel, a node callback token and a machine key. SAM stores only SHA-256 digests of the code and the key. The conditions (unused, unexpired, under the person's machine limit) are part of the writing statement, so two machines racing with one code leave one machine (`claimMachine`).
+
+**Credentials.** The machine key can only fetch a new node callback token (`refreshMachineToken`), because a machine can be off for longer than a callback token lives. Removing the machine in SAM deletes its record, which ends the key; the callback token then fails as well. A user-owned node is refused an Origin CA certificate (`apps/api/src/routes/node-lifecycle.ts`).
+
+**Who can use it.** The pool columns on the node row are its only membership, so a machine is in one pool. Work reaches it only for the person who added it, and in a project's pool only for that project (`buildMachineMembershipSql` in `apps/api/src/services/placement-authority.ts`). Adding to a project's pool needs a project owner or admin.
+
+**On the machine.** One root service holds the credentials. Every workspace gets two containers of its own (`packages/vm-agent/internal/machine/container.go`):
+
+- The workspace runs as an ordinary, unprivileged container under Docker's default confinement, with its own network and its own directory. It is not given the machine's Docker socket, other files, or the node token. Its agent holds a secret that the service accepts only for that workspace's own calls (`broker.go`).
+- Docker for the workspace's own containers runs in the second container without root rights on the machine. That container has no system call filter, because the kernel features that nested containers need are otherwise blocked. On systems that restrict user namespaces (Ubuntu 23.10 and later) SAM adds one AppArmor profile, `sam-inner-docker`, that permits them for this container.
+- The cloud metadata network (`169.254.0.0/16`) is unreachable. The workspace's agent waits until that is so before it runs anything (`awaitMetadataBlock`).
+
+**Limits to know about:**
+
+- A workspace can reach what the machine can reach, including the owner's home or office network, and services on the machine that listen on all addresses.
+- The boundary is Linux containers, not a virtual machine. A kernel flaw could let a workspace out, and it would then be on the owner's own machine. Do not add a machine that holds something no agent of yours may touch.
+- Inside a workspace, `docker run --privileged` cannot change the machine, and memory limits on inner containers have no effect.
+- The repository's own devcontainer is not built. Every workspace uses SAM's default image.
+
 ### Legacy Origin CA Rotation
 
 Deployments created before the per-node CSR model may have running nodes that still hold a broadly distributed wildcard `ORIGIN_CA_KEY`. Rotate that legacy material by draining or deleting old nodes, deploying the per-node certificate model, revoking the old wildcard Origin CA certificate in Cloudflare SSL/TLS → Origin Server, and removing any manually configured `ORIGIN_CA_CERT`/`ORIGIN_CA_KEY` Worker secrets. New nodes do not require those Worker secrets.
@@ -570,7 +593,7 @@ Task agents in one project can message each other (`send_durable_message`, `send
 
 ## Workspace Isolation Model
 
-SAM's isolation boundary is the **node VM**, not the devcontainer. This is deliberate. Security reviews of SAM, whether by people or by automated scanners, should assess findings against this model.
+SAM's isolation boundary is the **node VM**, not the devcontainer. (On [a machine someone added themselves](#machines-people-add-themselves) it is the workspace's containers.) This is deliberate. Security reviews of SAM, whether by people or by automated scanners, should assess findings against this model.
 
 ### Nested containers are a product requirement
 
