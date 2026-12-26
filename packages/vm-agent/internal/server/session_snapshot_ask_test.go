@@ -393,6 +393,26 @@ func TestOldConversationsMakeRoomForThisOne(t *testing.T) {
 	}
 }
 
+// Going back in a Codex thread leaves its first rollout behind and continues in a suffixed one.
+// Both belong to the conversation; a rollout of a thread whose ID only starts the same does not.
+func TestEveryRolloutOfTheCodexThreadIsTheConversation(t *testing.T) {
+	forEachSnapshotRuntime(t, compressedSnapshotConfig(12*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
+		const dir = ".codex/sessions/2026/12/"
+		first, current, other := dir+"rollout-2026-12-25-acp-1.jsonl", dir+"rollout-2026-12-26-acp-1_7.jsonl", dir+"rollout-2026-12-24-acp-12.jsonl"
+		content := incompressible(1, 10*testMiB)
+		writeNestedHomeFile(t, trip.home, first, "first part")
+		writeNestedHomeFile(t, trip.home, current, content)
+		writeNestedHomeFile(t, trip.home, other, incompressible(2, 9*testMiB))
+		manifest := trip.mustSleepCompletely()
+		if got := leftOutPaths(manifest.LeftOut); !slices.Equal(got, []string{"~/" + other}) {
+			t.Fatalf("left out %q, want only the other thread", got)
+		}
+		home := trip.wake()
+		assertStartupPreservedFile(t, filepath.Join(home, first), "first part")
+		assertStartupPreservedFile(t, filepath.Join(home, current), content)
+	})
+}
+
 func TestOldConversationOverThePerFileLimitDoesNotCostTheSleep(t *testing.T) {
 	settings := compressedSnapshotConfig(64*testMiB, 64*testMiB)
 	settings["entryThresholdBytes"] = 8 * testMiB

@@ -113,7 +113,11 @@ func (c snapshotConversation) file(rel string) bool {
 	case "claude-code":
 		return name == c.acpSessionID+".jsonl"
 	case "openai-codex":
-		return strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, "-"+c.acpSessionID+".jsonl")
+		// rollout-<timestamp>-<thread>[_<rollout>].jsonl: going back in a thread starts a new rollout.
+		base, isJSONL := strings.CutSuffix(name, ".jsonl")
+		base, isRollout := strings.CutPrefix(base, "rollout-")
+		_, rest, named := strings.Cut("-"+base, "-"+c.acpSessionID)
+		return isJSONL && isRollout && named && (rest == "" || strings.HasPrefix(rest, "_"))
 	}
 	return false
 }
