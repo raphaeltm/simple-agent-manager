@@ -27,7 +27,6 @@ const PROJECT = {
   activeSessionCount: 0,
   lastActivityAt: '2026-08-07T20:00:00.000Z',
   taskCountsByStatus: {},
-  linkedWorkspaces: 1,
   createdAt: '2026-08-07T19:00:00.000Z',
 } satisfies ProjectSummary;
 
