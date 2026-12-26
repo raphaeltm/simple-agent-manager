@@ -488,9 +488,7 @@ export type InboxAskNoticeOutcome = 'answered' | 'done' | 'expired';
  */
 export interface OperationInboxPort {
   /** Project roles that hold a capability (the role table lives in the worker). */
-  rolesWithCapability(
-    capability: 'task:write' | 'secret:read' | 'secret:write' | 'secret:read' | 'secret:write'
-  ): readonly string[];
+  rolesWithCapability(capability: 'task:write' | 'secret:read' | 'secret:write'): readonly string[];
   /** One marker with the reader's access, or null when it does not exist in that chat. */
   attentionMarker(
     projectId: string,

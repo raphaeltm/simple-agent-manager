@@ -42,8 +42,10 @@ const (
 // 'value' with embedded single-quotes escaped as '"'"'.
 //
 // Both are parsed by parseEnvExportLines which handles both quoting styles.
+const samPlatformEnvFile = "/etc/sam/env"
+
 var samEnvFiles = []string{
-	"/etc/sam/env",         // SAM platform vars (SAM_WORKSPACE_ID, etc.) — single-quoted
+	samPlatformEnvFile,     // SAM platform vars (SAM_WORKSPACE_ID, etc.) — single-quoted
 	"/etc/sam/project-env", // Project-specific vars configured by the user — single-quoted
 }
 
@@ -51,8 +53,12 @@ var samEnvFiles = []string{
 // returns parsed KEY=value pairs. The files contain shell `export KEY="value"`
 // lines written during bootstrap. Missing files are silently skipped.
 func ReadContainerEnvFiles(ctx context.Context, containerID string) []string {
+	return readContainerEnvFiles(ctx, containerID, samEnvFiles)
+}
+
+func readContainerEnvFiles(ctx context.Context, containerID string, paths []string) []string {
 	var result []string
-	for _, path := range samEnvFiles {
+	for _, path := range paths {
 		cmd := exec.CommandContext(ctx, "docker", "exec", containerID, "cat", path)
 		output, err := cmd.Output()
 		if err != nil {

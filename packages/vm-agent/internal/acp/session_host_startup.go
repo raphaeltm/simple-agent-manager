@@ -162,7 +162,13 @@ func (h *SessionHost) applyRuntimeAssets(ctx context.Context, containerID string
 func (h *SessionHost) resolveAgentEnvVars(ctx context.Context, containerID string) []string {
 	var envVars []string
 	if containerID != "" {
-		envVars = ReadContainerEnvFiles(ctx, containerID)
+		if h.config.RuntimeAssetsProvider != nil {
+			// The live overlay owns project/profile/skill values. Reading their
+			// bootstrap snapshot would resurrect deleted keys absent from that overlay.
+			envVars = readContainerEnvFiles(ctx, containerID, []string{samPlatformEnvFile})
+		} else {
+			envVars = ReadContainerEnvFiles(ctx, containerID)
+		}
 	}
 	envVars = mergeSAMEnvFallback(envVars, h.samEnvFallbackSnapshot())
 

@@ -1,9 +1,11 @@
 # Project environment tools
 
 ## Problem
+
 Agents can manage profile variables but cannot store a non-secret setting shared by every chat in a project. Add project-scoped read/write MCP tools with the existing settings permissions.
 
 ## Research and preflight
+
 Classes: business-logic-change, cross-component-change, public-surface-change, security-sensitive-change, docs-sync-change.
 
 - REST `routes/projects/runtime-config.ts` uses secret:read / secret:write. The MCP actor must be the token user, and the project must be the token project.
@@ -17,19 +19,30 @@ Classes: business-logic-change, cross-component-change, public-surface-change, s
 - No new dependencies, storage schemas, configuration policy or deployment prerequisites.
 
 ## Checklist
+
 - [x] Add grouped project environment read and write tools, token-bound scope and capability checks.
 - [x] Extend existing service with atomic protection for secrets and secret-request provenance, including concurrent writes.
 - [x] Reuse key/size/count limits; refuse secret creation with actionable guidance.
 - [x] State effect timing and project-wide scope in descriptions and results.
 - [x] Real SQLite tests for scope, secret safety, permissions and limits, each guard removed once.
-- [x] Real MCP entry point and new-session environment vertical slice.
+- [x] Real MCP entry point through a newly created different-profile session’s resolved runtime assets; Go startup regression inspects an actual child environment.
 - [x] Update public tool references and server instructions.
 - [ ] Lint, typecheck, tests, build and specialist reviews.
 - [ ] Reserve staging; real chat writes, different-profile new chat sees value; remove resources; release staging; annotated Library MP4.
 - [ ] Ready PR, CI and CodeRabbit request/wait, merge, main CI; no Deploy Production.
 
 ## Acceptance criteria
+
 Agents can list names and secret flags, see only non-secret values, and set/remove only non-secret project variables. A racing secret write cannot be overwritten or deleted. Token user permissions match REST and no caller input selects a project. Values reach new chats with other profiles. Documentation explains next-start timing, overrides, and secure secret collection. All workflow gates and cleanup pass before merge.
 
 ## Local evidence
+
 21 feature tests pass against SQLite, including real MCP routing and the different-profile runtime-assets consumer. All 13 guard mutations fail the intended tests: project list/delete scope, token project binding, capabilities, secret creation, secret flag/provenance on set/remove, secret response masking, key syntax, value-byte limit and atomic count limit. Controls stay green. No mutations retained.
+
+## Review correction: removed variables at the next start
+
+The docs review found that VM startup loaded `/etc/sam/project-env` before applying the live overlay. A removed key was absent from the overlay and survived from bootstrap. Startup now reads only platform values from `/etc/sam/env` when a live runtime-assets provider is present. Legacy startup without a provider still reads both files; Instant has no container bootstrap file. `TestProjectEnvRemovalAtNextAgentStartup` drives the real startup assembler, a Docker file boundary and an actual child process; before the fix only the live-overlay removal subtest fails, while the legacy control passes. This adjacent fix is required for the new tool’s next-start contract. The VM-agent content release changes; staging must use a fresh node, and existing busy nodes drain under the established release compatibility policy.
+
+## Post-mortem for the adjacent startup defect
+
+What broke: deleting a bootstrap-time variable did not remove it from fresh agents in the same VM container. Root cause: append-only live overlay replaced present keys but could not remove a key absent from the overlay. Why not caught: previous tests fed only overlay keys and bypassed the bootstrap read. Process fix: the new startup/child-process regression exercises both sources together, with an explicit legacy fallback control. No global instruction change is needed for this narrowly testable invariant.

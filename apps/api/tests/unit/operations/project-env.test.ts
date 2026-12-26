@@ -257,12 +257,14 @@ describe('project environment operations on SQLite', () => {
       sqlite
         .prepare('INSERT INTO agent_profiles (id, project_id, user_id) VALUES (?, ?, ?)')
         .run(profile, projectId, 'owner');
+    }
+    const startSession = (profile: string) =>
       sqlite
         .prepare(
           'INSERT INTO agent_sessions (id,workspace_id,user_id,agent_profile_id) VALUES (?,?,?,?)'
         )
         .run(profile + '-session', token.workspaceId, 'owner', profile);
-    }
+    startSession('profile-a');
     const db = drizzle(env.DATABASE, { schema });
     const prior = await getWorkspaceRuntimeAssets(
       db,
@@ -280,6 +282,7 @@ describe('project environment operations on SQLite', () => {
     );
     expect(saved.saved).toBe(true);
     expect(saved.effect).toContain('next agent start');
+    startSession('profile-b');
     const next = await getWorkspaceRuntimeAssets(
       db,
       { workspaceId: token.workspaceId, agentSessionId: 'profile-b-session' },
