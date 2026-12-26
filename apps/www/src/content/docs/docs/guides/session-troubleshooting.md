@@ -678,6 +678,10 @@ whether the cause is something you can fix first:
   message again.
 - **SAM could not start the replacement runtime: …** SAM itself failed to start the wake. Send your
   message again. If the same error comes back, report it.
+- **Your own machine could not take this chat. …** The machine this chat runs on is off or full, and its
+  pool has nothing else. See [below](#your-own-machine-is-not-available), then send your message again;
+  it is tried at once (`ownMachineWakeFailedAt` in
+  `apps/api/src/services/session-snapshot-recovery-budget.ts`).
 - **SAM spent the wake retry budget for this sleep snapshot.** Several wake attempts failed in a
   row, so SAM paused. The chat doesn't say why they failed. If the session runs on your own cloud
   account, check that its credential still works and that the account hasn't hit a server or quota
