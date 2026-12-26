@@ -114,7 +114,9 @@ export async function createMachineEnrollment(
   const [limit, minutes, owned] = await Promise.all([
     machineLimit(env),
     integerSetting(env, 'machines.joinCodeMinutes', DEFAULT_MACHINE_JOIN_CODE_MINUTES),
-    env.DATABASE.prepare(`SELECT COUNT(*) AS value FROM nodes n WHERE n.user_id = ? AND ${LIVE_MACHINE_SQL}`)
+    env.DATABASE.prepare(
+      `SELECT COUNT(*) AS value FROM nodes n WHERE n.user_id = ? AND ${LIVE_MACHINE_SQL}`
+    )
       .bind(input.userId)
       .first<{ value: number }>(),
   ]);
@@ -159,8 +161,12 @@ export async function listMachines(env: Env, userId: string) {
       id: enrollments.id,
       name: sql<string>`COALESCE(${nodes.name}, ${enrollments.name})`,
       nodeId: nodes.id,
-      poolScope: sql<string | null>`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolScope} ELSE ${nodes.capacityPoolScope} END`,
-      projectId: sql<string | null>`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolProjectId} ELSE ${nodes.capacityPoolProjectId} END`,
+      poolScope: sql<
+        string | null
+      >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolScope} ELSE ${nodes.capacityPoolScope} END`,
+      projectId: sql<
+        string | null
+      >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolProjectId} ELSE ${nodes.capacityPoolProjectId} END`,
       codeExpiresAt: enrollments.expiresAt,
       status: nodes.status,
       healthStatus: nodes.healthStatus,
@@ -267,7 +273,9 @@ async function claimMachine(
     .from(enrollments)
     .where(and(eq(enrollments.codeHash, codeHash), gt(enrollments.expiresAt, now)))
     .limit(1);
-  if (!offer || (offer.nodeId && offer.installId !== input.installId)) {
+  const usedElsewhere = offer?.nodeId && offer.installId !== input.installId;
+  const projectGone = offer?.poolScope === 'project' && !offer.poolProjectId;
+  if (!offer || usedElsewhere || projectGone) {
     throw errors.unauthorized(CODE_REFUSED);
   }
   const pool = await createDefaultPoolIfAbsent(db, {

@@ -48,6 +48,7 @@ the VM agent assumes it may change its host.
 ## Checklist
 
 ### Control plane
+
 - [ ] Migration `0282`: `machine_enrollments` (hashed single-use code, hashed machine key, pool)
 - [ ] Admin settings: registration on/off, machines per user, join code lifetime
 - [ ] `/api/machines`: create code, list, rename or move, `install.sh`, `enroll`, `:nodeId/token`
@@ -60,6 +61,7 @@ the VM agent assumes it may change its host.
 - [ ] Phase 0 follow-ups that enrollment makes reachable (`2026-07-23-byo-phase0-review-followups.md`)
 
 ### Machine service (`vm-agent machine`)
+
 - [ ] `install`, `run`, `uninstall`; one supervisor, one agent process per workspace
 - [ ] The node token and machine key never enter a workspace; the broker allows only its own calls
 - [ ] Container driver is the default: own network per workspace, nothing published beyond loopback,
@@ -69,6 +71,7 @@ the VM agent assumes it may change its host.
 - [ ] Workspaces return after a reboot and after an update
 
 ### Docs and tests
+
 - [ ] Security architecture page (trust boundary, credentials), configuration/admin settings page
 - [ ] Rules and skills that list callback routes, node classes and API routes
 - [ ] Real-SQL tests: single use, expiry, wrong install, limit race, foreign user/project/pool, each

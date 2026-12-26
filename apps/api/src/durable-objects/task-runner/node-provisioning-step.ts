@@ -15,9 +15,7 @@ import {
   CAPACITY_PLACEMENT_SNAPSHOT_SQL_ASSIGNMENTS,
   capacityPlacementSnapshotSqlValues,
 } from '../../services/capacity-placement-snapshot';
-import {
-  capacityPoolNoCandidatesError,
-} from '../../services/placement-resolver';
+import { capacityPoolNoCandidatesError } from '../../services/placement-resolver';
 import {
   assertVmProvisioningLease,
   markVmProvisioningLeaseInflightNode,

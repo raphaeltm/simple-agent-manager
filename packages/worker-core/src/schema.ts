@@ -2150,7 +2150,7 @@ export const machineEnrollments = sqliteTable(
     name: text('name').notNull(),
     /** Whose pool the code is for. After joining, the node's own pool columns count. */
     poolScope: text('pool_scope').notNull(),
-    poolProjectId: text('pool_project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    poolProjectId: text('pool_project_id').references(() => projects.id, { onDelete: 'set null' }),
     /** SHA-256 of the join code. The code is shown once and never stored. */
     codeHash: text('code_hash').notNull().unique(),
     expiresAt: text('expires_at').notNull(),
@@ -2167,6 +2167,7 @@ export const machineEnrollments = sqliteTable(
   },
   (table) => ({
     userIdx: index('idx_machine_enrollments_user').on(table.userId, table.createdAt),
+    poolProjectIdx: index('idx_machine_enrollments_pool_project').on(table.poolProjectId),
   })
 );
 

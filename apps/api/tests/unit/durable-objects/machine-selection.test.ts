@@ -16,9 +16,7 @@ vi.mock('../../../src/durable-objects/task-runner/node-selection', () => ({
         `SELECT id, node_class AS nodeClass FROM nodes WHERE health_status != 'unhealthy' ORDER BY id`
       )
       .get() as { id: string; nodeClass: string } | undefined;
-    return row
-      ? { nodeId: row.id, capacityPlacementSnapshot: { nodeClass: row.nodeClass } }
-      : null;
+    return row ? { nodeId: row.id, capacityPlacementSnapshot: { nodeClass: row.nodeClass } } : null;
   },
   verifyNodeAgentHealthy: async () => true,
 }));

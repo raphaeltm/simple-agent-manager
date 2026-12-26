@@ -12,7 +12,9 @@ CREATE TABLE machine_enrollments (
   -- Whose pool the code is for. The pool itself is created when the machine joins, because an
   -- existing pool outranks lower ones even while it is empty. After that the node's columns count.
   pool_scope TEXT NOT NULL CHECK (pool_scope IN ('user', 'project')),
-  pool_project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  -- Cleared with its project: an unused code then joins nothing, while a machine that already
+  -- joined keeps its key and is simply in no pool.
+  pool_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
   -- SHA-256 of the single-use join code. The code is shown once and never stored.
   code_hash TEXT NOT NULL UNIQUE,
   expires_at TEXT NOT NULL,
@@ -24,7 +26,8 @@ CREATE TABLE machine_enrollments (
   facts_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  CHECK ((pool_scope = 'project') = (pool_project_id IS NOT NULL))
+  CHECK (pool_scope = 'project' OR pool_project_id IS NULL)
 );
 
 CREATE INDEX idx_machine_enrollments_user ON machine_enrollments(user_id, created_at);
+CREATE INDEX idx_machine_enrollments_pool_project ON machine_enrollments(pool_project_id);

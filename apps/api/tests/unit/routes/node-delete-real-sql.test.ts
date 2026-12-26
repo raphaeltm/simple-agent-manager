@@ -285,6 +285,22 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
       ]);
     });
 
+    it("keeps a joined machine's identity when its pool's project is deleted", async () => {
+      sqlite.exec(`
+        INSERT INTO projects
+          (id, user_id, name, normalized_name, installation_id, repository, created_by, created_at, updated_at)
+          VALUES ('project-1', 'user-1', 'P', 'p', 'i', 'o/r', 'user-1', '', '');
+        UPDATE machine_enrollments SET pool_scope = 'project', pool_project_id = 'project-1'
+          WHERE id = 'e-1';
+        DELETE FROM projects;`);
+      expect(
+        sqlite.prepare(`SELECT node_id, pool_project_id FROM machine_enrollments`).all()
+      ).toEqual([
+        { node_id: 'm-1', pool_project_id: null },
+        { node_id: 'm-2', pool_project_id: null },
+      ]);
+    });
+
     it('keeps a pool that has a cloud account', async () => {
       sqlite.exec(`INSERT INTO capacity_sources (id, scope, owner_user_id)
         VALUES ('source-1', 'user', 'user-1')`);
