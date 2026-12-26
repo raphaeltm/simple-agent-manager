@@ -230,7 +230,7 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 		if err := os.MkdirAll(workDir, 0o755); err != nil {
 			return fmt.Errorf("failed to create standalone workspace directory: %w", err)
 		}
-		s.persistWorkspaceMetadata(runtime)
+		s.persistStandaloneWorkspace(runtime)
 		return nil
 	}
 
@@ -241,7 +241,7 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 	if repositoryPresent {
 		gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
 		slog.Info("Standalone repository already present, skipping clone", "workspace", runtime.ID, "workDir", workDir)
-		s.persistWorkspaceMetadata(runtime)
+		s.persistStandaloneWorkspace(runtime)
 		return nil
 	}
 
@@ -258,8 +258,14 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 
 	gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
 	configureStandaloneGitIdentity(ctx, runtime)
-	s.persistWorkspaceMetadata(runtime)
+	s.persistStandaloneWorkspace(runtime)
 	return nil
+}
+
+// persistStandaloneWorkspace writes a copy: requests change the live runtime while this reads it.
+func (s *Server) persistStandaloneWorkspace(runtime *WorkspaceRuntime) {
+	snapshot := s.snapshotWorkspaceRuntime(runtime)
+	s.persistWorkspaceMetadata(&snapshot)
 }
 
 // reprovisionStandaloneWorkspace is a restart or rebuild where the agent itself runs inside the
