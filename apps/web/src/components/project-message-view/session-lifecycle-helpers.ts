@@ -81,34 +81,35 @@ function reconcileAfterStatusPush(
 }
 
 /**
- * Handles `session.updated` pushes for the open chat. A status push is applied at once
+ * Handles status pushes for the open chat. A `session.updated` push is applied at once
  * (`applyPushedSessionUpdate`) and followed by a reconcile read, fenced so a read
- * overtaken by a later push or a stop cannot roll the session back. `invalidateStatus`
- * supersedes in-flight reads without starting one (the stop handler calls it).
+ * overtaken by a later push or a stop cannot roll the session back. `reconcileStop` does
+ * the same read for a stop: the push does not say why the chat stopped, and a stopped
+ * chat has no socket or poll left that would bring its task's error.
  */
 export function useSessionStatusPush(
   projectId: string,
   sessionId: string,
   mergeRecentWindow: MergeRecentWindow,
   setSession: Dispatch<SetStateAction<ChatSessionResponse | null>>
-): { onSessionUpdated: (updates: SessionUpdatedFields) => void; invalidateStatus: () => void } {
+): { onSessionUpdated: (updates: SessionUpdatedFields) => void; reconcileStop: () => void } {
   const generation = useRef(0);
-  const invalidateStatus = useCallback(() => {
-    generation.current += 1;
-  }, []);
+  const reconcile = useCallback(() => {
+    const mine = ++generation.current;
+    reconcileAfterStatusPush(
+      projectId,
+      sessionId,
+      mergeRecentWindow,
+      () => generation.current === mine
+    );
+  }, [projectId, sessionId, mergeRecentWindow]);
   const onSessionUpdated = useCallback(
     (updates: SessionUpdatedFields) => {
       setSession((prev) => applyPushedSessionUpdate(prev, updates));
-      const mine = ++generation.current;
-      if (!updates.status) return;
-      reconcileAfterStatusPush(
-        projectId,
-        sessionId,
-        mergeRecentWindow,
-        () => generation.current === mine
-      );
+      if (updates.status) reconcile();
+      else generation.current += 1;
     },
-    [projectId, sessionId, mergeRecentWindow, setSession]
+    [reconcile, setSession]
   );
-  return { onSessionUpdated, invalidateStatus };
+  return { onSessionUpdated, reconcileStop: reconcile };
 }
