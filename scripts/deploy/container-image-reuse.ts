@@ -19,6 +19,9 @@
  * - no key, or any registry doubt: no override; Wrangler builds the Dockerfile exactly as
  *   it did before this step existed.
  *
+ * An installation in staging mode may also use an image whose outside packages have moved, for up
+ * to a day after its full build (`container-image-staging.ts`). No other deploy does.
+ *
  * Classes that already have an image in `SAM_CONTAINER_IMAGE_OVERRIDES` are left alone. The
  * chosen references go into the generated env section, to `GITHUB_ENV` in CI (so the later
  * tail-consumer re-sync keeps them), and to `CONTAINER_IMAGE_DECISIONS_FILE` for the
@@ -34,6 +37,7 @@ import { fingerprintInputs } from './container-image-fingerprints';
 import {
   analyzeDockerfile,
   composeImageKey,
+  type ImageInputs,
   type InputFingerprints,
 } from './container-image-inputs';
 import { type ImageRecords, imageRecordsFromEnv } from './container-image-records';
@@ -50,6 +54,15 @@ import {
 } from './container-image-registry';
 
 export { BUILD_FLAGS, type ContainerTarget, ImageBuildError, type RegistryIo };
+import {
+  recordBuild,
+  type StagingMatch,
+  stagingMatch,
+  type StagingNames,
+  stagingReason,
+  type StagingRule,
+  stagingRule,
+} from './container-image-staging';
 import { createRolloutApi, type Rollout } from './container-rollout';
 import { ACCOUNT_IMAGE_REFERENCE } from './installer-engine-prebuilt';
 import { containerImageOverrides } from './sync-wrangler-config';
@@ -92,6 +105,8 @@ export type Cause =
   | 'inputs-unchanged'
   | 'binaries-changed'
   | 'inputs-changed'
+  | 'staging-recent-image'
+  | 'staging-recent-base'
   | 'records-unreadable'
   | 'rollout-failed'
   | 'rollout-unreadable'
@@ -109,6 +124,8 @@ export interface Decision {
   reason: string;
   reference: string | null;
   seconds: number;
+  /** Staging mode's exception was used: how long ago the image's full build started. */
+  ageMinutes?: number;
 }
 
 export interface ResolveDeps {
@@ -116,6 +133,8 @@ export interface ResolveDeps {
   contextDir: string;
   registry: RegistryIo;
   records: ImageRecords;
+  /** Only in an installation's staging mode. */
+  staging?: StagingRule;
   fingerprint(dockerfile: string): Promise<InputFingerprints>;
   /**
    * True unless the application's latest container rollout is running or delivered its image
@@ -132,37 +151,43 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-interface Doubt {
-  cause: Cause;
-  reason: string;
-}
+type Doubt = Pick<Decision, 'cause' | 'reason' | 'ageMinutes'>;
 
-/** `key` names all inputs of the image; `layers` leaves out the compiled files, if it has any. */
+/**
+ * `key` names all inputs of the image; `layers` leaves out the compiled files, if it has any.
+ * The `staging` names leave out what the image installs from outside, which staging mode may ignore
+ * for a day.
+ */
 async function imageKeys(
   target: ContainerTarget,
   deps: ResolveDeps
-): Promise<{ key: string; layers?: string } | Doubt> {
+): Promise<{ key: string; layers?: string; staging: StagingNames } | Doubt> {
   const dockerfile = deps.readFile(join(deps.contextDir, target.dockerfile));
   const analysis = analyzeDockerfile(dockerfile);
   if (!analysis.ok)
     return { cause: 'inputs-not-keyable', reason: `inputs not keyable: ${analysis.reason}` };
   try {
     const fingerprints = await deps.fingerprint(dockerfile);
-    const keyFor = (copies: string[]) =>
+    const keyFor = (copies: string[], inputs: ImageInputs = analysis.inputs) =>
       composeImageKey({
         dockerfilePath: target.dockerfile,
         dockerfile,
-        inputs: { ...analysis.inputs, copies },
+        inputs: { ...inputs, copies },
         fingerprints,
         buildFlags: BUILD_FLAGS,
       });
     const { copies } = analysis.inputs;
     const compiled = new Set(COMPILED_FILES[target.dockerfile]?.map((file) => file.source));
+    const uncompiled = copies.filter((path) => !compiled.has(path));
+    // The Dockerfile is part of every key, so the versions it asks for still count.
+    const own: ImageInputs = { ...analysis.inputs, apt: [], urls: [], npm: [], pypi: [] };
     return {
       key: keyFor(copies),
-      ...(compiled.size
-        ? { layers: `layers-${keyFor(copies.filter((path) => !compiled.has(path)))}` }
-        : {}),
+      ...(compiled.size ? { layers: `layers-${keyFor(uncompiled)}` } : {}),
+      staging: {
+        tag: `staging-inputs-${keyFor(copies, own)}`,
+        ...(compiled.size ? { layers: `staging-layers-${keyFor(uncompiled, own)}` } : {}),
+      },
     };
   } catch (error) {
     return { cause: 'fingerprint-failed', reason: `fingerprint failed: ${message(error)}` };
@@ -191,16 +216,23 @@ async function rolloutDoubt(target: ContainerTarget, deps: ResolveDeps): Promise
 async function recordedImage(
   target: ContainerTarget,
   repository: string,
-  names: { tag: string; layers?: string },
+  names: { tag: string; layers?: string; staging: StagingNames },
   deps: ResolveDeps
-): Promise<{ same: string } | { base: string } | Doubt> {
+): Promise<{ same: string } | { base: string; builtAt?: number } | StagingMatch | Doubt> {
   const doubt = await rolloutDoubt(target, deps);
   if (doubt) return doubt;
   try {
     const same = await deps.records.read(repository, names.tag);
     if (same) return { same };
     const base = names.layers ? await deps.records.read(repository, names.layers) : null;
-    if (base) return { base };
+    if (base) {
+      const { layers = '' } = names.staging;
+      const build = await deps.staging?.records.readBuild(repository, layers);
+      return { base, builtAt: build?.digest === base ? build.builtAt : undefined };
+    }
+    const recent =
+      deps.staging && (await stagingMatch(deps.staging, repository, names.staging, deps.now()));
+    if (recent) return recent;
   } catch (error) {
     return { cause: 'records-unreadable', reason: `image records unreadable: ${message(error)}` };
   }
@@ -238,23 +270,27 @@ export async function resolveContainerImage(
     return value;
   };
   // The image is already pushed; an unwritten record only costs the next deploy a build.
+  const unwritten = (error: unknown) =>
+    console.error(`Could not record ${target.className}: ${message(error)}`);
   const remember = async (names: string[], digest: string) => {
-    for (const name of names)
-      await deps.records
-        .write(repository, name, digest)
-        .catch((error: unknown) =>
-          console.error(`Could not record ${target.className}: ${message(error)}`)
-        );
+    for (const name of names) await deps.records.write(repository, name, digest).catch(unwritten);
   };
+  const rememberBuild = (names: string[], digest: string, builtAt?: number) =>
+    recordBuild(deps.staging, repository, names, digest, builtAt).catch(unwritten);
 
-  const found = await recordedImage(target, repository, { tag, layers: keys.layers }, deps);
+  const { layers, staging } = keys;
+  const found = await recordedImage(target, repository, { tag, layers, staging }, deps);
+  // A `StagingMatch`: nothing but staging mode's exception allows it.
+  const recent = 'digest' in found ? found : null;
   let why = 'cause' in found ? found : NOT_RECORDED;
   if ('same' in found) {
     try {
       if (await deps.registry.has(repository, found.same))
         return decide(
           'reused',
-          { cause: 'inputs-unchanged', reason: 'inputs unchanged' },
+          recent
+            ? stagingReason(recent)
+            : { cause: 'inputs-unchanged', reason: 'inputs unchanged' },
           reference(found.same)
         );
     } catch (error) {
@@ -265,17 +301,23 @@ export async function resolveContainerImage(
   if ('base' in found) {
     try {
       const files = COMPILED_FILES[target.dockerfile] ?? [];
-      const digest = await deps.registry.appendFiles(repository, found.base, tag, files);
+      const pushTag = recent ? staging.tag : tag;
+      const digest = await deps.registry.appendFiles(repository, found.base, pushTag, files);
       const image = reference(digest);
-      await remember([tag], digest);
+      // The packages of a recent base are not current, so the image must never match strictly.
+      if (!recent) await remember([tag], digest);
+      await rememberBuild([staging.tag], digest, found.builtAt);
       const reason = 'only compiled binaries changed';
-      return decide('appended', { cause: 'binaries-changed', reason }, image);
+      const strict: Doubt = { cause: 'binaries-changed', reason };
+      return decide('appended', recent ? stagingReason(recent) : strict, image);
     } catch (error) {
       const reason = `append failed (${message(error)}); building in full`;
       why = { cause: 'append-failed', reason };
     }
   }
   try {
+    // Before the build, so an image never looks newer than its packages.
+    const builtAt = deps.now();
     const digest = await deps.registry.buildAndPush(
       target,
       repository,
@@ -283,7 +325,8 @@ export async function resolveContainerImage(
       why.cause === 'rollout-failed' || why.cause === 'rollout-unreadable'
     );
     const image = reference(digest);
-    await remember(keys.layers ? [tag, keys.layers] : [tag], digest);
+    await remember(layers ? [tag, layers] : [tag], digest);
+    await rememberBuild(Object.values(staging), digest, builtAt);
     return decide('built', why, image);
   } catch (error) {
     if (error instanceof ImageBuildError) throw error;
@@ -392,8 +435,11 @@ export async function resolveCheckoutImages(root: string, env: NodeJS.ProcessEnv
     ),
   });
   let records = NO_RECORDS;
+  let staging: StagingRule | undefined;
   try {
-    records = imageRecordsFromEnv(env, join(root, '.wrangler', 'container-image-records'));
+    const signed = imageRecordsFromEnv(env, join(root, '.wrangler', 'container-image-records'));
+    staging = stagingRule(env, signed);
+    records = signed;
   } catch (error) {
     console.error(`No image is reused: ${message(error)}`);
   }
@@ -402,6 +448,7 @@ export async function resolveCheckoutImages(root: string, env: NodeJS.ProcessEnv
     contextDir,
     registry,
     records,
+    staging,
     latestRolloutFailed: async (applicationName) => {
       // A fresh deadline per read: an earlier image's build can take minutes.
       const rollouts = createRolloutApi(accountId, token, AbortSignal.timeout(timeoutMs));
