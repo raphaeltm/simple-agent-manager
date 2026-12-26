@@ -164,6 +164,16 @@ func (s *Server) listWorktrees(ctx context.Context, workspaceID, containerID, us
 	return worktrees, nil
 }
 
+// worktreesRoot is the folder that holds a workspace's extra worktrees. On someone's own machine a
+// workspace has a folder of its own instead of /workspaces, and they go beside its repository.
+func worktreesRoot(primaryWorkDir string) string {
+	const shared = "/workspaces"
+	if dir := filepath.Clean(primaryWorkDir); filepath.IsAbs(dir) && dir != shared && !strings.HasPrefix(dir, shared+"/") {
+		return filepath.Dir(dir)
+	}
+	return shared
+}
+
 func (s *Server) validateWorktreePath(ctx context.Context, workspaceID, containerID, user, primaryWorkDir, requestedPath string) (*WorktreeInfo, error) {
 	requestedPath = strings.TrimSpace(requestedPath)
 	if requestedPath == "" {
@@ -172,7 +182,7 @@ func (s *Server) validateWorktreePath(ctx context.Context, workspaceID, containe
 	if strings.ContainsRune(requestedPath, 0) || strings.Contains(requestedPath, "..") {
 		return nil, fmt.Errorf("invalid worktree path")
 	}
-	if !strings.HasPrefix(requestedPath, "/workspaces/") {
+	if !strings.HasPrefix(requestedPath, worktreesRoot(primaryWorkDir)+"/") {
 		return nil, fmt.Errorf("invalid worktree path")
 	}
 
@@ -287,7 +297,7 @@ func (s *Server) handleCreateWorktree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	repoDirName := filepath.Base(workDir)
-	targetPath := filepath.Join("/workspaces", fmt.Sprintf("%s-wt-%s", repoDirName, sanitizeBranchToDirectoryName(req.Branch)))
+	targetPath := filepath.Join(worktreesRoot(workDir), fmt.Sprintf("%s-wt-%s", repoDirName, sanitizeBranchToDirectoryName(req.Branch)))
 
 	if req.CreateBranch {
 		base := strings.TrimSpace(req.BaseBranch)

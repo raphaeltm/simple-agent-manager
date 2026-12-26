@@ -95,8 +95,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 	if _, err := in("LIVE2", "(node -e 'require(\"http\").createServer((q,s)=>s.end(\"two\")).listen(3000)' >/dev/null 2>&1 &) ; sleep 1; curl -sf http://localhost:3000"); err != nil {
 		t.Fatalf("a dev server inside a workspace: %v", err)
 	}
-	// Codex comes from SAM, which this test does without. Claude Code comes from npm.
-	if err := layout.warmShared(ctx, "http://127.0.0.1:9"); err == nil || strings.Contains(err.Error(), "claude-code:") {
+	// Codex comes from SAM, which this test does without, unless this machine already has it.
+	// Claude Code comes from npm.
+	if err := layout.warmShared(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
 		t.Errorf("shared agents: %v", err)
 	}
 	for name, check := range map[string]struct{ script, want string }{
