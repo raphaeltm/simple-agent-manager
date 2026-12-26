@@ -489,7 +489,6 @@ export interface InputFingerprints {
 
 /** Bumping this invalidates every recorded key. */
 export const IMAGE_KEY_SCHEMA = 'sam-container-image-key-v1';
-const OWN_INPUTS_KEY_SCHEMA = 'sam-container-image-own-inputs-key-v1';
 
 interface ImageKeyInput {
   dockerfilePath: string;
@@ -529,7 +528,7 @@ function ownInputs(schema: string, input: ImageKeyInput) {
  * packages and fetched URLs, so this never proves that an image is current.
  */
 export function composeOwnInputsKey(input: ImageKeyInput): string {
-  return sha256(JSON.stringify(ownInputs(OWN_INPUTS_KEY_SCHEMA, input)));
+  return sha256(JSON.stringify(ownInputs(`${IMAGE_KEY_SCHEMA}/own-inputs`, input)));
 }
 
 /**

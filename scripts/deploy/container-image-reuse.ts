@@ -15,7 +15,7 @@
  * - no key, or any lookup/push doubt: no override; Wrangler builds the Dockerfile
  *   exactly as it did before this step existed.
  *
- * An installation service in staging mode adds one exception, `RecentBuilds`. This step never
+ * An installation service in staging mode adds one exception (`RecentBuilds`). This step never
  * passes it, so here a new outside package version always builds a new image.
  *
  * The chosen references go to `GITHUB_ENV` as `SAM_CONTAINER_IMAGE_OVERRIDES`, so
@@ -74,16 +74,21 @@ export interface RecentBuild {
 }
 
 /**
- * Staging mode's exception: the last image built from the same own inputs (`composeOwnInputsKey`)
- * may be reused although outside packages have moved, while it is younger than `maxAgeMs`. Only a
- * build is recorded, never a reuse, so reusing an image cannot extend its life.
+ * The last image this installation built from each set of own inputs (`composeOwnInputsKey`).
+ * Every build clears the record first and rewrites it after the push, in either mode, so an
+ * older image can never come back once a newer one was built. A reuse is not recorded, so it
+ * cannot extend an image's life.
  */
 export interface RecentBuilds {
-  maxAgeMs: number;
+  /**
+   * Staging mode's exception: reuse the recorded image although outside packages have moved,
+   * while it is younger than this. Undefined outside staging mode, where records are never read.
+   */
+  stagingMaxAgeMs: number | undefined;
   /** Null when there is no trustworthy record. Never throws. */
   read(repository: string, ownKey: string): Promise<RecentBuild | null>;
-  /** Never throws: without a record the next deploy only builds again. */
-  write(repository: string, ownKey: string, build: RecentBuild): Promise<void>;
+  /** Null clears the record. Never throws: without a record the next deploy only builds again. */
+  write(repository: string, ownKey: string, build: RecentBuild | null): Promise<void>;
 }
 
 export interface ResolveDeps {
@@ -100,7 +105,7 @@ export interface ResolveDeps {
   latestRolloutFailed(applicationName: string): Promise<boolean>;
   readFile(path: string): string;
   now(): number;
-  /** Absent everywhere but an installation in staging mode: only the full key counts then. */
+  /** Absent in the Actions deploy: only the full key counts there. */
   recentBuilds?: RecentBuilds;
 }
 
@@ -175,11 +180,11 @@ export async function resolveContainerImage(
     try {
       const existing = await deps.registry.lookup(repository, tag);
       if (existing) return decide('reused', 'inputs unchanged', key, reference(existing));
-      const recent = await deps.recentBuilds?.read(repository, ownKey);
+      const maxAgeMs = deps.recentBuilds?.stagingMaxAgeMs;
+      const recent = maxAgeMs ? await deps.recentBuilds?.read(repository, ownKey) : null;
       const age = recent ? deps.now() - recent.builtAt : NaN;
       // An unknown (NaN) or future build time fails this test, so the image is built.
-      const young = age >= 0 && age < (deps.recentBuilds?.maxAgeMs ?? 0);
-      if (recent && young && recent.tag !== tag) {
+      if (maxAgeMs && recent && recent.tag !== tag && age >= 0 && age < maxAgeMs) {
         const served = await deps.registry.lookup(repository, recent.tag);
         if (served === recent.digest)
           return decide(
@@ -190,12 +195,14 @@ export async function resolveContainerImage(
           );
       }
     } catch (error) {
+      await deps.recentBuilds?.write(repository, ownKey, null); // Wrangler builds a newer image.
       return rebuild(`registry lookup failed: ${message(error)}`, key);
     }
   }
   try {
     // Before the build, so the recorded age is never younger than the packages in the image.
     const builtAt = deps.now();
+    await deps.recentBuilds?.write(repository, ownKey, null);
     const digest = await deps.registry.buildAndPush(target, repository, tag);
     await deps.recentBuilds?.write(repository, ownKey, { tag, digest, builtAt });
     return decide('built', buildReason, key, reference(digest));

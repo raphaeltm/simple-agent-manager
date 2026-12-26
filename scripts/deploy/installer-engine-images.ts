@@ -64,23 +64,23 @@ export function receiptedRegistry(
   };
 }
 
-/** How long staging mode may keep an image whose outside packages have moved on. */
+/** How long staging mode may keep an image whose outside packages have moved on. Also the most. */
 export const DEFAULT_STAGING_IMAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** Staging mode's record of recent builds, kept in this installation's authenticated receipts. */
-function stagingRecentBuilds(
+/** The record of recent builds, kept in this installation's authenticated receipts. */
+function receiptedBuilds(
   receipts: ImageReceipts,
-  maxAgeMs: number,
+  stagingMaxAgeMs: number | undefined,
   note: (line: string) => void
 ): RecentBuilds {
   return {
-    maxAgeMs,
+    stagingMaxAgeMs,
     // Unreadable is unknown: the image is built, which also replaces the record.
     read: (repository, ownKey) => receipts.readBuild(repository, ownKey).catch(() => null),
     write: (repository, ownKey, build) =>
       receipts
         .writeBuild(repository, ownKey, build)
-        .catch(() => note(`${repository}: build time not stored; staging mode cannot reuse it`)),
+        .catch(() => note(`${repository}: build record not updated`)),
   };
 }
 
@@ -153,19 +153,19 @@ export async function reuseContainerImages(input: {
       accountId: c.accountId,
       contextDir,
       registry: receiptedRegistry(registry, input.receipts, note),
-      // The only place the relaxed rule is turned on. Without it the full key decides alone.
-      recentBuilds:
+      recentBuilds: receiptedBuilds(
+        input.receipts,
+        // The only place the relaxed rule is turned on. Without it the full key decides alone.
         c.stagingMode === true
-          ? stagingRecentBuilds(
-              input.receipts,
-              positiveInteger(
-                env,
-                'CONTAINER_IMAGE_STAGING_MAX_AGE_MS',
-                DEFAULT_STAGING_IMAGE_MAX_AGE_MS
-              ),
-              note
+          ? positiveInteger(
+              env,
+              'CONTAINER_IMAGE_STAGING_MAX_AGE_MS',
+              DEFAULT_STAGING_IMAGE_MAX_AGE_MS,
+              DEFAULT_STAGING_IMAGE_MAX_AGE_MS
             )
           : undefined,
+        note
+      ),
       io: fetchIo(timeoutMs, runner.request, run),
       uv: env.UV_BIN || 'uv',
       timeoutMs,

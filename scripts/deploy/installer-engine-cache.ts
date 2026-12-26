@@ -23,11 +23,12 @@ export interface ImageReceipts {
   read(repository: string, tag: string): Promise<string | null>;
   write(repository: string, tag: string, digest: string): Promise<void>;
   /**
-   * The image last built from these own inputs, with its build time (staging mode only, see
-   * RecentBuilds in container-image-reuse.ts). Null when any field is missing or malformed.
+   * The image last built from these own inputs, with its build time (RecentBuilds in
+   * container-image-reuse.ts). Null when a field is malformed; throws when it is unreadable.
    */
   readBuild(repository: string, ownKey: string): Promise<RecentBuild | null>;
-  writeBuild(repository: string, ownKey: string, build: RecentBuild): Promise<void>;
+  /** Null clears it. */
+  writeBuild(repository: string, ownKey: string, build: RecentBuild | null): Promise<void>;
 }
 
 const RECEIPT = '.wrangler/installer-engine/container-image-receipt';

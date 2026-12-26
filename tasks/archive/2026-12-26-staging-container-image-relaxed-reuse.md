@@ -21,7 +21,7 @@ image step takes about 10 minutes. Raphaël approved a bounded exception for sta
 ## Checklist
 
 - [x] Own-inputs key; the strict key is byte-for-byte unchanged
-- [x] Authenticated receipt with strict tag, digest and build time, written only when an image is built
+- [x] Authenticated receipt with strict tag, digest and build time, cleared before every build and written after it, in either mode
 - [x] Relaxed match after a strict miss, staging mode only, under a configurable 24-hour default
 - [x] Decision output names the relaxed rule and the image's age
 - [x] Engine tests, including the staging condition proven by removing it
@@ -36,3 +36,8 @@ image step takes about 10 minutes. Raphaël approved a bounded exception for sta
 - [x] Planted or changed digest, tampered or missing receipt, unknown or future build time, failed
       rollout: rebuilt
 - [x] Receipts written before this change are harmless
+- [x] An older image never comes back once a newer one was built (found in review)
+
+## Left for merge approval
+
+Staging deploy and its video, and CodeRabbit: the PR is a draft by instruction.

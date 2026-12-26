@@ -169,12 +169,49 @@ describe('container image reuse through the installer engine', () => {
       expect(buildReceipts()).toHaveLength(3);
     });
 
-    it('stores no build time outside staging mode, and nothing breaks without one', async () => {
-      // These are exactly the receipts written before staging mode had this rule.
-      await deploy();
-      expect(buildReceipts()).toHaveLength(0);
+    it('builds once when the receipts predate build times', async () => {
+      await deploy(staging);
+      for (const { key } of buildReceipts()) account.objects.delete(key);
       expect(counts(await deployAfter(1))).toEqual(TWO);
       expect(counts(await deployAfter(2))).toEqual(NONE);
+    });
+
+    it('never goes back to an older image after a strict build', async () => {
+      const first = await deploy(staging);
+      const strict = await deployAfter(1, {});
+      expect(counts(strict)).toEqual(TWO);
+      const back = await deployAfter(2);
+      expect(counts(back)).toEqual(NONE);
+      expect(back.images).toEqual(strict.images);
+      expect(back.images.SandboxDO).not.toBe(first.images.SandboxDO);
+      expect(tail(back)[0]).toContain('image built 1 h 0 min ago');
+    });
+
+    it('never goes back to an image whose rollout failed before a strict build', async () => {
+      await deploy();
+      const edited = { sandboxScript: 'console.log("edited");' };
+      const failed = await account.deploy({ ...staging, ...edited, rollout: 'failed' });
+      expect(failed.error).toBeDefined();
+      const strict = await deployAfter(1, edited);
+      const back = await deployAfter(2, { ...staging, ...edited });
+      expect(back.images.SandboxDO).toBe(strict.images.SandboxDO);
+      expect(back.images.SandboxDO).not.toBe(failed.images.SandboxDO);
+    });
+
+    it.each([
+      ['its push failed', { fails: (line: string) => line.startsWith('docker push') }],
+      ['the registry was unreadable', { down: true }],
+    ])('never goes back to an older image after Wrangler built one because %s', async (_, how) => {
+      const first = await deploy(staging);
+      account.registryDown = 'down' in how;
+      // The failed push needs a build, so that deploy is a strict one.
+      const wrangler = await deployAfter(1, 'fails' in how ? how : staging);
+      account.registryDown = false;
+      expect(wrangler.deployed.SandboxDO).toBe('wrangler');
+      const next = await deployAfter(2);
+      expect(tail(next)[0]).toBe('SandboxDO: built (no image for these inputs)');
+      expect(tail(next)[1]).toBe('VmAgentContainer: built (no image for these inputs)');
+      expect(next.images.SandboxDO).not.toBe(first.images.SandboxDO);
     });
 
     it('returns to the strict rule on the next deploy after staging mode is turned off', async () => {
@@ -197,11 +234,49 @@ describe('container image reuse through the installer engine', () => {
       expect(counts(await deployAfter(48))).toEqual(TWO);
     });
 
+    it('counts the age from the start of the build', async () => {
+      // The first image takes an hour to build; the 24 hours began before that.
+      const slow = (moment: string) => {
+        if (moment.startsWith('docker build') && moment.includes('sandboxdo'))
+          vi.setSystemTime(START + HOUR);
+        return false;
+      };
+      await deploy({ ...staging, lost: slow });
+      const second = await deployAfter(24);
+      expect(tail(second)[0]).toBe('SandboxDO: built (no image for these inputs)');
+      expect(tail(second)[1]).toContain('image built 23 h 0 min ago');
+    });
+
+    it('keeps the pushed image when its build record cannot be stored', async () => {
+      let puts = Number.NaN;
+      const failing = (moment: string) => {
+        if (moment.startsWith('after docker push') && moment.includes('sandboxdo')) puts = 0;
+        if (moment.startsWith('docker build')) puts = Number.NaN;
+        // The first two writes after the push are the digest's receipt.
+        if (moment.startsWith('cache put') && ++puts > 2) throw new Error('storage unavailable');
+        return false;
+      };
+      const first = await deploy({ ...staging, lost: failing });
+      expect(counts(first)).toEqual({ builds: 3, pushes: 3, rollouts: 0 });
+      expect(first.deployed.SandboxDO).toMatch(/^sha256:/);
+      expect(tail(first)[0]).toContain('build record not updated');
+      const second = await deployAfter(1);
+      expect(tail(second)[0]).toBe('SandboxDO: built (no image for these inputs)');
+      expect(tail(second)[1]).toContain('VmAgentContainer: reused (staging mode');
+    });
+
     it('takes the maximum age from its setting', async () => {
       const env = { CONTAINER_IMAGE_STAGING_MAX_AGE_MS: String(2 * HOUR) };
       await deploy({ ...staging, env });
       expect(counts(await deployAfter(1, { ...staging, env }))).toEqual(NONE);
       expect(counts(await deployAfter(2, { ...staging, env }))).toEqual(TWO);
+    });
+
+    it('refuses a maximum age above 24 hours, and leaves the builds to Wrangler', async () => {
+      const env = { CONTAINER_IMAGE_STAGING_MAX_AGE_MS: String(25 * HOUR) };
+      await deploy(staging);
+      const second = await deployAfter(1, { ...staging, env });
+      expect(new Set(Object.values(second.deployed))).toEqual(new Set(['wrangler']));
     });
 
     it('builds an image whose own file changed, and reuses the other', async () => {
