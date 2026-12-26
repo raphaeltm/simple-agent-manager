@@ -44,7 +44,6 @@ function project(id: string, name: string, repository: string) {
       activeSessionCount: 1,
       lastActivityAt: null,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     },
   };
 }
