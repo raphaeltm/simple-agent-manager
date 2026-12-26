@@ -123,9 +123,11 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		return nil, provisionErr
 	}
 	nextLifecyclePhase(ctx, "home_restore")
+	filesKept := s.config.IsStandaloneMode() && s.config.WorkspaceFilesKept
+	unpackHere := s.config.IsStandaloneMode() && !filesKept
 	var validateRestoredGitState func() error
 	attachmentsLost := false
-	if s.config.IsStandaloneMode() && restore.Download.Home != "" {
+	if unpackHere && restore.Download.Home != "" {
 		var err error
 		if attachmentsLost, err = onlyAttachedFilesLost(s.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, callbackToken, idleTimeout, homeLimits)); err != nil {
 			_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "home_failed", err.Error(), callbackToken)
@@ -134,21 +136,21 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 	}
 	parts.Home = s.config.IsStandaloneMode()
 	nextLifecyclePhase(ctx, "git_restore")
-	if s.config.IsStandaloneMode() && restore.Download.WIP == "" {
+	if unpackHere && restore.Download.WIP == "" {
 		workDir := standaloneWorkspaceWorkDir(runtime, s.config.WorkspaceDir, s.config.ContainerWorkDir)
 		if err := restoreStandaloneSnapshotGitState(ctx, workDir, gitState); err != nil {
 			_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "git_failed", err.Error(), callbackToken)
 			return nil, err
 		}
 	}
-	if s.config.IsStandaloneMode() && restore.Download.WIP != "" {
+	if unpackHere && restore.Download.WIP != "" {
 		workDir := standaloneWorkspaceWorkDir(runtime, s.config.WorkspaceDir, s.config.ContainerWorkDir)
 		if err := s.downloadAndRestoreWIPWithGitState(ctx, restore.Download.WIP, callbackToken, idleTimeout, workDir, gitState); err != nil {
 			_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "wip_failed", err.Error(), callbackToken)
 			return nil, err
 		}
 	}
-	if s.config.IsStandaloneMode() {
+	if unpackHere {
 		workDir := standaloneWorkspaceWorkDir(runtime, s.config.WorkspaceDir, s.config.ContainerWorkDir)
 		validateRestoredGitState = func() error {
 			return validateStandaloneSnapshotGitState(ctx, workDir, gitState)
@@ -237,13 +239,16 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 			return nil, fmt.Errorf("fresh restored agent has no durable session identity")
 		}
 	}
-	if note := snapshotLeftOutNote(restore.Manifest, attachmentsLost); note != "" {
+	if note := snapshotLeftOutNote(restore.Manifest, attachmentsLost); note != "" && !filesKept {
 		host.SetNextPromptNote(note)
 	}
 	nextLifecyclePhase(ctx, "verify")
 	if err := s.reportRestoredSnapshotIfGitStateMatches(ctx, runtime.ID, chatSessionID, callbackToken, validateRestoredGitState); err != nil {
 		parts.Repository = false
 		return nil, err
+	}
+	if filesKept { // nothing the backup left out is missing
+		return map[string]interface{}{"status": "restored", "degradation": "none"}, nil
 	}
 	return map[string]interface{}{"status": "restored", "degradation": restore.Degradation}, nil
 }
