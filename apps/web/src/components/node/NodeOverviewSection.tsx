@@ -8,6 +8,7 @@ import type { FC } from 'react';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { machineStatus, machineUse } from '../../lib/own-machine';
 import { machinesQueryOptions } from '../../lib/query-options';
+import { formatBytes } from '../chat/resource-timeline/format';
 import { HardwareDetails } from '../hardware/HardwareDetails';
 import { Section } from './Section';
 import { SectionHeader } from './SectionHeader';
@@ -159,6 +160,24 @@ export const NodeOverviewSection: FC<NodeOverviewSectionProps> = ({ node, system
               style={{ fontSize: 'var(--sam-type-secondary-size)' }}
             >
               {systemInfo.uptime.humanFormat}
+            </div>
+          </div>
+        )}
+        {own && node.lastMetrics?.keptChats !== undefined && (
+          <div>
+            <div
+              className="text-fg-muted mb-1"
+              style={{ fontSize: 'var(--sam-type-caption-size)' }}
+            >
+              Sleeping chats
+            </div>
+            <div
+              className="text-fg-primary font-medium"
+              style={{ fontSize: 'var(--sam-type-secondary-size)' }}
+            >
+              {node.lastMetrics.keptChats || 'None'}
+              {Boolean(node.lastMetrics.keptBytes) &&
+                ` (${formatBytes(node.lastMetrics.keptBytes)} on its disk)`}
             </div>
           </div>
         )}

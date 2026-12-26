@@ -4,6 +4,7 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -84,7 +85,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		t.Logf("%s answers after %s", id, time.Since(began).Round(time.Millisecond))
 	}
 	in := func(id, script string) (string, error) {
-		return output(ctx, "docker", "exec", slotContainer(id), "bash", "-c", "cd "+filepath.Join(layout.SlotDir(id), "work")+" && "+script)
+		return output(ctx, "docker", "exec", slotContainer(id), "bash", "-c", "cd "+filepath.Join(slotInside, "work")+" && "+script)
 	}
 	eventually(t, "the workspace's own Docker answers", func() bool { _, err := in("LIVE1", "docker version"); return err == nil })
 
@@ -113,7 +114,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		"reaches a published port":       {"docker run -d --rm -p 8088:80 nginx:alpine >/dev/null && sleep 2 && curl -s -o /dev/null -w '%{http_code}' http://localhost:8088", "200"},
 		"builds and composes":            {"printf 'services:\\n  a:\\n    build:\\n      dockerfile_inline: |\\n        FROM alpine\\n        RUN echo built > /x\\n    command: cat /x\\n' > compose.yml && docker compose run --rm --quiet-pull a 2>/dev/null", "built"},
 		"cannot see the machine's files": {"ls " + layout.State() + " 2>&1 | grep -c 'No such file'", "1"},
-		"cannot see its neighbour":       {"ls " + layout.Slots(), "LIVE1"},
+		"cannot see its neighbour":       {"ls " + layout.Slots() + " 2>&1 | grep -c 'No such file'", "1"},
 		"cannot call its neighbour":      {"curl -s -m 3 http://" + otherIP + ":3000 || echo refused", "refused"},
 		"has no cloud metadata":          {"curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
@@ -145,9 +146,36 @@ func TestContainersOnRealDocker(t *testing.T) {
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
-	if err := r.slots.remove(ctx, "LIVE1"); err != nil {
+	// Asleep, and awake under a new id: the same folder, the same path, and nothing of Docker stays.
+	if err := errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1")); err != nil {
 		t.Fatal(err)
 	}
+	if left, err := output(ctx, "docker", "ps", "--all", "--quiet", "--filter", "name="+slotContainer("LIVE1")); err != nil || left != "" {
+		t.Errorf("a sleeping workspace still has containers: %q %v", left, err)
+	}
+	r.slots.tidy(ctx, keptRules{Days: 7, DiskPercent: 100})
+	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 4096 {
+		t.Errorf("kept: %+v", kept)
+	}
+	woken, _, err := r.slots.allocate(createRequest{WorkspaceID: "LIVE3", ProjectID: "P", Continues: "LIVE1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	if woken, err = r.slots.continueFiles(ctx, woken); err == nil {
+		err = r.slots.start(ctx, woken)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("a sleeping workspace answers after %s", time.Since(began).Round(time.Millisecond))
+	if got, err := in("LIVE3", "cat a && pwd && touch new && echo $WORKSPACE_FILES_KEPT"); err != nil || got != "hi\n/workspaces/work\ntrue" {
+		t.Errorf("the woken workspace: %q %v", got, err)
+	}
+	if err := r.slots.remove(ctx, "LIVE3"); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.tidy(ctx, keptRules{Days: 7, Forget: []string{"LIVE1"}})
 	if _, err := os.Stat(layout.SlotDir("LIVE1")); !os.IsNotExist(err) {
 		t.Error("the workspace's files are still there")
 	}

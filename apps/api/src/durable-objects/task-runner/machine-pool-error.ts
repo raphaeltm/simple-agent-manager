@@ -1,4 +1,4 @@
-import { STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
+import { DISK_PRESSURE_REASON, STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
 
 import { MACHINE_LOCATION } from '../../services/capacity-pool-machines';
 import type { TaskRunnerState } from './types';
@@ -41,6 +41,9 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   let message = `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
   if (offline) {
     message = `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`;
+  } else if (reasons.length > 0 && reasons.every((reason) => reason === DISK_PRESSURE_REASON)) {
+    // The machine has deleted what it keeps for sleeping chats by then (`keeping.go:tidy`).
+    message = `The disk of the machine in ${pool} is nearly full. Delete files you no longer need there, or add another machine to the pool.`;
   } else if (short) {
     message = `No machine in ${pool} has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`;
   } else if (reasons.length > 0) {

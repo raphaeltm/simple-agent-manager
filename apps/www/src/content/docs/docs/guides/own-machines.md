@@ -69,6 +69,27 @@ Agents can:
 They have no administrator rights: `sudo` does not work, because this is your computer and not one
 that is thrown away afterwards. Tools that need installing with `apt` can run in a container instead.
 
+## When a chat sleeps
+
+When you leave a chat alone for a while, by default 15 minutes, it goes to sleep, as on a cloud
+machine. On your own machine its files stay where they are. Write in the chat again and it goes on with
+all of them, also with what a backup leaves out, such as installed packages and build output. Containers
+the agent started, and the data inside them, are not kept.
+
+SAM also keeps a small backup of a sleeping chat. If the machine is off or full when you write, the chat
+goes on from that backup on another machine of its pool.
+
+The files of a sleeping chat are deleted:
+
+- when you archive or delete the chat;
+- after seven days asleep. An admin can
+  [change that](/docs/guides/admin-settings/#peoples-own-machines);
+- when the disk gets 80% full. SAM then deletes download caches of sleeping chats first, and after that the
+  files of the chats that slept longest, until there is room again. Those chats go on from their backup.
+
+SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
+many chats sleep there and how much disk they take.
+
 ## When the machine is off or full
 
 If your pool has only machines, a chat that cannot start says so at once instead of waiting:
@@ -76,8 +97,9 @@ If your pool has only machines, a chat that cannot start says so at once instead
 - **The machine did not answer**, or **no machine is online.** Turn it on, check its connection, and try
   again.
 - **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
-  or add another machine. SAM stops placing new chats on a machine when its disk is 80% full. Stopping
-  a chat frees its processor and memory, but its files stay, so make room on the disk yourself.
+  or add another machine.
+- **The disk is nearly full.** SAM starts no new chats on a machine whose disk is 80% full after it has
+  deleted what it could. Delete files of your own there, or add another machine.
 
 In a pool that also has cloud accounts, SAM rents a cloud machine instead.
 

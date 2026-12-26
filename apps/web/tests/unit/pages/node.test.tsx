@@ -382,6 +382,20 @@ describe('Node page', () => {
       expect(screen.queryByText(/unhealthy|type unknown|compatibility estimate/i)).toBeNull();
     });
 
+    it.each([
+      [{ keptChats: 3, keptBytes: 4_509_715_661 }, '3 (4.2 GB on its disk)'],
+      [{ keptChats: 1, keptBytes: 0 }, '1'], // not measured yet
+      [{ keptChats: 0, keptBytes: 0 }, 'None'],
+      [{}, null], // an earlier release of SAM on the machine
+    ])('says how many chats sleep there: %o', async (lastMetrics, text) => {
+      const node = await mocks.getNode();
+      mocks.getNode.mockResolvedValue({ ...node, lastMetrics });
+      renderNode('/nodes/node-1');
+      expect(await screen.findByText('Offline')).toBeInTheDocument();
+      const label = screen.queryByText('Sleeping chats');
+      expect(label?.nextElementSibling?.textContent ?? null).toBe(text);
+    });
+
     it('can be renamed, which leaves its pool alone', async () => {
       renderNode('/nodes/node-1');
       await waitFor(() =>

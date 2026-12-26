@@ -87,6 +87,16 @@ const FAILURE_RULES: FailureRule[] = [
     patterns: [/^no machine in [^.]*pool (has enough free|can take this run)\b/],
   },
   {
+    code: 'own-machine',
+    label: "Your machine's disk is nearly full",
+    explanation: 'SAM starts no new chats on a machine whose disk is nearly full.',
+    guidance:
+      'Delete files you no longer need on the machine, or add another machine to the pool, then try again.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [/^the disk of the machine in [^.]*pool is nearly full\b/],
+  },
+  {
     code: 'cancelled',
     label: 'Cancelled',
     explanation: 'The task was stopped intentionally by a user or a parent agent.',

@@ -88,7 +88,10 @@ const REFUSED = 'Your machine could not take the chat';
 
 describe('a machine that is full', () => {
   // The reasons come from the scheduler itself, so a change of its wording shows up here.
-  const refusal = (used: { cpuMillis?: number; memoryMb?: number; diskMb?: number }) => {
+  const refusal = (
+    used: { cpuMillis?: number; memoryMb?: number; diskMb?: number },
+    diskPercent = 10
+  ) => {
     const { reasons } = evaluateWorkspaceReservationCapacity(
       {
         id: 'machine',
@@ -98,7 +101,7 @@ describe('a machine that is full', () => {
         observedProviderInstanceMemoryMb: 16_000,
         observedProviderInstanceDiskGb: 100,
         lastHeartbeatAt: new Date().toISOString(),
-        lastMetrics: JSON.stringify({ cpuLoadAvg1: 0, memoryPercent: 5, diskPercent: 10 }),
+        lastMetrics: JSON.stringify({ cpuLoadAvg1: 0, memoryPercent: 5, diskPercent }),
       },
       {
         activeCount: 2,
@@ -139,6 +142,18 @@ describe('a machine that is full', () => {
     expect(refusal(used)).toBe(
       `No machine in this project's compute pool has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`
     );
+  });
+
+  it('says that the disk is nearly full, which stopping a chat does not change', () => {
+    const message = refusal({}, 80);
+    expect(message).toBe(
+      "The disk of the machine in this project's compute pool is nearly full. Delete files you no longer need there, or add another machine to the pool."
+    );
+    expect(classifyFailure(message, 'node_selection')).toMatchObject({
+      code: 'own-machine',
+      label: "Your machine's disk is nearly full",
+    });
+    expect(refusal({ memoryMb: 15_000 }, 80)).toMatch(/enough free .*memory/);
   });
 
   it('says a machine is off even when it was full, and does not count it beside one that is on', () => {
