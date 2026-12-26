@@ -17,7 +17,6 @@ import {
 } from '../../services/capacity-placement-snapshot';
 import {
   capacityPoolNoCandidatesError,
-  hasNoCapacityPoolCandidates,
 } from '../../services/placement-resolver';
 import {
   assertVmProvisioningLease,
@@ -84,7 +83,7 @@ export async function handleNodeProvisioning(
 
   if (
     state.config.capacityPoolSelection &&
-    hasNoCapacityPoolCandidates(state.config.capacityPoolSelection)
+    state.config.capacityPoolSelection.candidates.length === 0
   ) {
     throw capacityPoolNoCandidatesError(state.config.capacityPoolSelection);
   }

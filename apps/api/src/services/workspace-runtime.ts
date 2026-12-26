@@ -4,6 +4,7 @@ import { type drizzle } from 'drizzle-orm/d1';
 
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
+import { hasMachineInEffectivePool } from './capacity-pool-machines';
 import { resolveCredentialSource } from './provider-credentials';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -22,16 +23,22 @@ export async function resolveWorkspaceRuntime(
     return decideWorkspaceRuntime({ containerEnabled: false, explicitRuntime: input.explicitRuntime });
   }
 
-  const credential = await resolveCredentialSource(
-    db,
-    input.userId,
-    input.provider ?? undefined,
-    input.projectId ?? null
-  );
+  const [credential, hasRegisteredMachine] = await Promise.all([
+    resolveCredentialSource(
+      db,
+      input.userId,
+      input.provider ?? undefined,
+      input.projectId ?? null
+    ),
+    input.explicitRuntime
+      ? Promise.resolve(false)
+      : hasMachineInEffectivePool(db, input.userId, input.projectId ?? null),
+  ]);
 
   return decideWorkspaceRuntime({
     containerEnabled: true,
     explicitRuntime: input.explicitRuntime,
     credentialSource: credential?.credentialSource ?? null,
+    hasRegisteredMachine,
   });
 }

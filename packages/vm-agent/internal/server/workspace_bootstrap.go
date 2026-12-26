@@ -40,6 +40,12 @@ func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
 		}
 		if meta != nil {
 			s.workspaces[cfg.WorkspaceID].EvictionGeneration = meta.EvictionGeneration
+			if cfg.ResumeSessionsOnStart {
+				// The workspace's own callback token: cfg.CallbackToken is only the node's.
+				s.workspaces[cfg.WorkspaceID].CallbackToken = firstNonEmpty(meta.CallbackToken, cfg.CallbackToken)
+				s.workspaces[cfg.WorkspaceID].RepoProvider = meta.RepoProvider
+				s.workspaces[cfg.WorkspaceID].CloneURL = meta.CloneURL
+			}
 			s.workspaces[cfg.WorkspaceID].ProjectID = firstNonEmpty(meta.ProjectID, cfg.ProjectID)
 			s.workspaces[cfg.WorkspaceID].ChatSessionID = firstNonEmpty(meta.ChatSessionID, cfg.ChatSessionID)
 			if meta.Evicted {

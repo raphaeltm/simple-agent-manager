@@ -56,7 +56,13 @@ export function buildPlacementAuthoritySqlPredicate(
   input: PlacementAuthoritySqlInput
 ): PlacementAuthoritySqlPredicate {
   const nodeAlias = safeSqlAlias(input.nodeAlias ?? 'n');
-  const nodeClass = input.nodeClass ?? 'managed';
+  const snapshot = input.capacityPlacementSnapshot ?? null;
+  // The snapshot's class is only a claim about which gate applies: `node_class = ?` below
+  // compares it with the row, so a snapshot that names the wrong class matches nothing.
+  const nodeClass =
+    input.nodeClass === 'user-owned' || snapshot?.nodeClass === 'user-owned'
+      ? 'user-owned'
+      : 'managed';
   const projectCapability =
     input.projectCapability ??
     (input.nodeRole === 'deployment' ? 'deployment:deploy' : 'workspace:write');
@@ -98,13 +104,10 @@ export function buildPlacementAuthoritySqlPredicate(
     binds.push(input.projectId);
   }
 
-  const snapshot = input.capacityPlacementSnapshot ?? null;
   if (nodeClass === 'user-owned') {
-    if (snapshot?.capacityPoolId) return impossiblePredicate();
-    return {
-      sql: clauses.join('\n'),
-      binds,
-    };
+    if (!snapshot?.capacityPoolId) return { sql: clauses.join('\n'), binds };
+    const membership = buildMachineMembershipSql(nodeAlias, nodeUserIdSql, input, snapshot);
+    return joinPredicates({ sql: clauses.join('\n'), binds }, membership);
   }
 
   if (!snapshot?.capacityPoolId) {
@@ -436,6 +439,53 @@ function poolScopeSql(
     default:
       return null;
   }
+}
+
+/**
+ * A registered machine is placeable while its own row still names an active pool that is this
+ * run's effective default. The pool columns on the node are the membership; there is no cloud
+ * account, offering or credential to re-check. A project pool serves only its own project.
+ */
+function buildMachineMembershipSql(
+  nodeAlias: string,
+  nodeUserIdSql: string,
+  input: PlacementAuthoritySqlInput,
+  snapshot: CapacityPlacementSnapshot
+): PlacementAuthoritySqlPredicate {
+  const scope = snapshot.capacityPoolScope;
+  if (!scope || !snapshot.capacityPoolId) return impossiblePredicate();
+  if (scope === 'project' && snapshot.capacityPoolProjectId !== input.projectId) {
+    return impossiblePredicate();
+  }
+  const poolScope = poolScopeSql('p', scope, nodeAlias, nodeUserIdSql);
+  if (!poolScope) return impossiblePredicate();
+  const outranked = buildHigherPrecedenceDefaultCapacityPoolExclusionSql(
+    scope,
+    { userId: input.userId, projectId: input.projectId ?? null },
+    { userIdSql: nodeUserIdSql }
+  );
+  return {
+    sql: `AND ${nodeAlias}.status = 'running'
+      AND ${nodeAlias}.capacity_pool_id = ?
+      AND ${nodeAlias}.capacity_pool_scope = ?
+      AND ${nodeAlias}.capacity_pool_project_id IS ?
+      ${outranked ? `AND ${outranked.sql}` : ''}
+      AND EXISTS (
+        SELECT 1 FROM capacity_pools p
+        WHERE p.id = ${nodeAlias}.capacity_pool_id
+          AND p.scope = ${nodeAlias}.capacity_pool_scope
+          AND p.status = 'active'
+          AND p.is_default = 1
+          ${poolScope.sql}
+      )`,
+    binds: [
+      snapshot.capacityPoolId,
+      scope,
+      snapshot.capacityPoolProjectId,
+      ...(outranked?.binds ?? []),
+      ...poolScope.binds,
+    ],
+  };
 }
 
 function joinPredicates(

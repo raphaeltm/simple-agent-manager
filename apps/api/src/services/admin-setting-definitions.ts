@@ -16,6 +16,7 @@ import { type GcpCatalogSettingName } from './admin-settings-gcp-catalog-definit
 import { type InfomaniakSettingName } from './admin-settings-infomaniak-definitions';
 import { type InstructionBudgetSettingName } from './admin-settings-instructions-definitions';
 import type { LibrarySettingName } from './admin-settings-library-definitions';
+import type { MachineSettingName } from './admin-settings-machine-definitions';
 import type { NodeTunnelSettingName } from './admin-settings-node-tunnel-definitions';
 import type { OrchestratorSettingName } from './admin-settings-orchestrator-definitions';
 import { type OutboundSettingName } from './admin-settings-outbound-definitions';
@@ -82,6 +83,7 @@ export type AdminSettingName =
   | AgentEmailSettingName
   | FleetOpsSettingName
   | NodeTunnelSettingName
+  | MachineSettingName
   | SessionSnapshotSettingName
   | AppRouteDnsSettingName
   | DeploymentNodeExistenceSettingName

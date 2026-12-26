@@ -1,0 +1,171 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/acp"
+)
+
+// A workspace on someone's own machine outlives a reboot: its files and the coding agent's own
+// history are still on disk. rememberedSession is the rest of what a chat needs to go on, which the
+// agent otherwise keeps only in memory. The file is readable by the workspace's own user alone,
+// like the state database beside it.
+type rememberedSession struct {
+	WorkspaceID   string
+	SessionID     string
+	AgentType     string
+	ProjectID     string
+	ChatSessionID string
+	Profile       profileOverrides
+	Task          *taskCallbackContext
+	McpServers    []acp.McpServerEntry
+	Interactions  acp.AcpInteractionRuntimeConfig
+}
+
+const (
+	sessionResumeAttempts = 10
+	sessionResumeTimeout  = 3 * time.Minute
+)
+
+// sessionResumeDelay spaces attempts: after a reboot the network can come up later than the agent.
+var sessionResumeDelay = 10 * time.Second
+
+func (s *Server) rememberedSessionsDir() string {
+	return filepath.Join(filepath.Dir(s.config.PersistenceDBPath), "sessions")
+}
+
+// rememberSession is called when a chat starts, once its settings are registered.
+func (s *Server) rememberSession(workspaceID, sessionID, agentType string, interactions acp.AcpInteractionRuntimeConfig) {
+	if !s.config.ResumeSessionsOnStart {
+		return
+	}
+	runtime, ok := s.getWorkspaceRuntime(workspaceID)
+	if !ok {
+		return
+	}
+	session, _ := s.agentSessions.Get(workspaceID, sessionID)
+	key := workspaceID + ":" + sessionID
+	s.sessionHostMu.Lock()
+	remembered := rememberedSession{WorkspaceID: workspaceID, SessionID: sessionID, AgentType: agentType,
+		ProjectID: runtime.ProjectID, ChatSessionID: firstNonEmpty(session.RoutedChatSessionID(), runtime.ChatSessionID),
+		Profile: s.sessionProfileOvr[key], McpServers: s.sessionMcpServers[key], Interactions: interactions}
+	if task, ok := s.sessionTaskCtx[key]; ok {
+		task.FreshWorkspace = false // it has run: a later failure is not a first-start failure
+		remembered.Task = &task
+	}
+	s.sessionHostMu.Unlock()
+
+	path := filepath.Join(s.rememberedSessionsDir(), sessionID+".json")
+	body, err := json.Marshal(remembered)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(path), 0o700)
+	}
+	if err == nil {
+		err = os.WriteFile(path+".tmp", body, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(path+".tmp", path)
+	}
+	if err != nil {
+		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", sessionID, "error", err)
+	}
+}
+
+// ResumeRememberedSessions brings every chat of this workspace back after a restart, in the same
+// conversation. SAM keeps messages for a chat whose agent is not up yet, so they arrive afterwards.
+func (s *Server) ResumeRememberedSessions() {
+	if !s.config.ResumeSessionsOnStart {
+		return
+	}
+	files, _ := filepath.Glob(filepath.Join(s.rememberedSessionsDir(), "*.json"))
+	for _, file := range files {
+		go s.resumeRememberedSession(file)
+	}
+}
+
+func (s *Server) resumeRememberedSession(file string) {
+	var remembered rememberedSession
+	body, err := os.ReadFile(file)
+	if err == nil {
+		err = json.Unmarshal(body, &remembered)
+	}
+	if err != nil {
+		slog.Error("Chat settings unreadable after a restart", "file", filepath.Base(file), "error", err)
+		return
+	}
+	for attempt := 1; ; attempt++ {
+		started := time.Now()
+		if err = s.resumeFromMemory(remembered); err == nil {
+			slog.Info("Chat resumed after a restart", "sessionId", remembered.SessionID, "attempt", attempt, "ms", time.Since(started).Milliseconds())
+			return
+		}
+		slog.Warn("Chat not resumed yet", "sessionId", remembered.SessionID, "attempt", attempt, "error", err)
+		if attempt == sessionResumeAttempts {
+			break
+		}
+		select {
+		case <-s.done:
+			return
+		case <-time.After(sessionResumeDelay):
+		}
+	}
+	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", err)
+}
+
+func (s *Server) resumeFromMemory(m rememberedSession) error {
+	runtime, ok := s.getWorkspaceRuntime(m.WorkspaceID)
+	if !ok {
+		return fmt.Errorf("workspace %s is not on this agent", m.WorkspaceID)
+	}
+	session, exists := s.agentSessions.Get(m.WorkspaceID, m.SessionID)
+	if !exists {
+		tabs, err := s.store.ListTabs(m.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		acpSessionID := ""
+		for _, tab := range tabs {
+			if tab.ID == m.SessionID {
+				acpSessionID = tab.AcpSessionID
+			}
+		}
+		if acpSessionID == "" {
+			return fmt.Errorf("the coding agent never opened this conversation")
+		}
+		if m.ProjectID != "" && m.ChatSessionID != "" && s.getOrCreateReporter(m.WorkspaceID, m.ProjectID, m.ChatSessionID) == nil {
+			return fmt.Errorf("message reporter unavailable")
+		}
+		key := m.WorkspaceID + ":" + m.SessionID
+		s.sessionHostMu.Lock()
+		s.sessionProfileOvr[key] = m.Profile
+		s.sessionMcpServers[key] = m.McpServers
+		if m.Task != nil {
+			if s.sessionTaskCtx == nil {
+				s.sessionTaskCtx = make(map[string]taskCallbackContext)
+			}
+			s.sessionTaskCtx[key] = *m.Task
+		}
+		s.sessionHostMu.Unlock()
+		if _, _, err = s.agentSessions.CreateRouted(m.WorkspaceID, m.SessionID, "", "", m.ProjectID, m.ChatSessionID); err != nil {
+			return err
+		}
+		if err = s.agentSessions.UpdateAcpSessionID(m.WorkspaceID, m.SessionID, acpSessionID, m.AgentType); err != nil {
+			return err
+		}
+		session, _ = s.agentSessions.Get(m.WorkspaceID, m.SessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
+	defer cancel()
+	host := s.getOrCreateSessionHostForRestore(ctx, m.WorkspaceID+":"+m.SessionID, m.WorkspaceID, m.SessionID, session, runtime, sessionHostCreationOptions{})
+	if host == nil {
+		return fmt.Errorf("the workspace does not accept a session now")
+	}
+	host.ConfigureAcpInteractions(m.Interactions)
+	return restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, "")
+}

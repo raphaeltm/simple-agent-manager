@@ -109,6 +109,10 @@ func (h *SessionHost) selectSessionCodexRuntime(agentType, explicit string) (str
 	effective := explicit
 	if effective == "" {
 		effective = codexRuntimeC2
+		if h.config.ProcessLauncher != nil && !codexRuntimeRunsHere() {
+			// A workspace that runs directly on this system, such as a Mac, has no C2 build.
+			effective = codexRuntimeStock
+		}
 	}
 	h.codexC2Selector = explicit
 	h.codexC2EffectiveSelector = effective
