@@ -236,7 +236,8 @@ built from is unchanged, so an Edge or Versioned update may build a few more par
 a little longer. Your service can also reuse what its own last builds produced: container images,
 VM agent binaries and the CLI. It builds one of them again when something that goes into it changed
 or the stored copy or image record cannot be read, and an image also when its last rollout did not
-finish ([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). An update that
+finish ([Container image reuse](/docs/guides/self-hosting/#container-image-reuse)). In staging mode
+it may keep an image for up to a day although packages the image installs have newer versions. An update that
 changes none of them takes minutes instead of rebuilding everything.
 
 New container images replace the running ones in two steps, so a broken image reaches part of
@@ -451,6 +452,7 @@ mode it was requested under, including when you resume it. To turn it on, tick t
 | A database ahead of the code                | A takeover refuses it                                                                       | Accepted (a takeover still needs an administrator)                                                       |
 | Migration safety checks for destructive SQL | Run                                                                                         | Run                                                                                                      |
 | New container images                        | Replace the running ones in two steps                                                       | Replace them all in one step, your own updates included                                                  |
+| Newer packages inside container images      | Picked up by the next deploy                                                                | Picked up up to a day after the image was last built in full, security fixes included                    |
 | This service's own code                     | Updates itself from the deployed commit                                                     | An agent deploy never replaces it; your updates still do                                                 |
 | Your updates                                | Latest release on your update channel, forward only, with your approval                     | The same                                                                                                 |
 
