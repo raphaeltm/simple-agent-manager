@@ -19,8 +19,8 @@ export function hasNoCapacityPoolCandidates(
   return !!selection && selection.candidates.length === 0 && !(selection.machineCount ?? 0);
 }
 
-/** True when the pool holds registered machines only, so there is no cloud VM to fall back to. */
-export function isMachinesOnlySelection(
+/** True when only a registered machine can take this run: the pool has no cloud offering for it. */
+export function needsRegisteredMachine(
   selection: TaskStartCapacityPoolSelection | null | undefined
 ): boolean {
   return !!selection && selection.candidates.length === 0 && (selection.machineCount ?? 0) > 0;

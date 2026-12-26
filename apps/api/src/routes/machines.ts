@@ -21,6 +21,7 @@ import {
   createMachineEnrollment,
   enrollMachine,
   listMachines,
+  MACHINE_POOL_CAPABILITY,
   machineSetting,
   refreshMachineToken,
 } from '../services/machine-enrollment';
@@ -28,15 +29,20 @@ import { buildMachineInstallScript } from '../services/machine-install-script';
 
 export const machinesRoutes = new Hono<{ Bindings: Env }>();
 
-/** Per internet address: these callers have no session. */
 const perMinute =
-  (setting: MachineLimitName, keyPrefix: string): MiddlewareHandler<{ Bindings: Env }> =>
+  (
+    setting: MachineLimitName,
+    keyPrefix: string,
+    useIp: boolean
+  ): MiddlewareHandler<{ Bindings: Env }> =>
   async (c, next) => {
     const limit = await machineSetting(c.env, setting);
-    return rateLimit({ limit, windowSeconds: 60, keyPrefix, useIp: true })(c, next);
+    return rateLimit({ limit, windowSeconds: 60, keyPrefix, useIp })(c, next);
   };
-const enrollRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-enroll');
-const tokenRateLimit = perMinute('machines.keyRequestsPerMinute', 'rl:machine-token');
+const createRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-code', false);
+// Per internet address: these callers have no session.
+const enrollRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-enroll', true);
+const tokenRateLimit = perMinute('machines.keyRequestsPerMinute', 'rl:machine-token', true);
 
 const CreateSchema = v.object({
   name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64)),
@@ -73,17 +79,17 @@ machinesRoutes.post(
   '/',
   requireAuth(),
   requireApproved(),
+  createRateLimit,
   jsonValidator(CreateSchema),
   async (c) => {
     const { user } = getAuth(c);
     const { name, pool } = c.req.valid('json');
     if (pool.scope === 'project') {
-      // Project owners and admins only: the pool decides where every member's work may run.
       await requireProjectCapability(
         drizzle(c.env.DATABASE, { schema }),
         pool.projectId,
         user.id,
-        'secret:write'
+        MACHINE_POOL_CAPABILITY
       );
     }
     const created = await createMachineEnrollment(c.env, { userId: user.id, name, pool });

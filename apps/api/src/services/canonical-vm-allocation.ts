@@ -23,6 +23,7 @@ import {
   capacityPlacementSnapshotForCandidate,
   directPlacementAuditSnapshot,
   hasNoCapacityPoolCandidates,
+  needsRegisteredMachine,
   type PlacementCredentialAttributionInput,
   type PlacementCredentialProjectPolicy,
   type PlacementEntryPoint,
@@ -164,6 +165,14 @@ export async function resolveCanonicalVmAllocationPlan(
   if (capacityPoolSelection && hasNoCapacityPoolCandidates(capacityPoolSelection)) {
     return {
       error: noEligibleCanonicalAllocationMessage(placement, capacityPoolSelection),
+      errorKind: 'placement',
+    };
+  }
+
+  if (needsRegisteredMachine(capacityPoolSelection)) {
+    return {
+      error:
+        'This compute pool has only your own machines, so there is no cloud machine to create. Start a chat to use yours, or connect a cloud account to the pool.',
       errorKind: 'placement',
     };
   }

@@ -68,7 +68,7 @@ export {
 } from './placement-resolver-capacity';
 export {
   hasNoCapacityPoolCandidates,
-  isMachinesOnlySelection,
+  needsRegisteredMachine,
   resolveReusableNodeCapacitySnapshot,
 } from './placement-resolver-capacity-reuse';
 export {

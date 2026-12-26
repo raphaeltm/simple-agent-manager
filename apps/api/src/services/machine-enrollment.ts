@@ -15,7 +15,7 @@ import {
   DEFAULT_CLOUDFLARED_VERSION,
 } from '@simple-agent-manager/cloud-init';
 import { DEFAULT_VM_SIZE } from '@simple-agent-manager/shared';
-import { and, desc, eq, gt, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as v from 'valibot';
 
@@ -24,23 +24,26 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { errors } from '../middleware/error';
+import { type ProjectCapability, requireProjectCapability } from '../middleware/project-auth';
 import type { MachineLimitName } from './admin-settings-machine-definitions';
 import { resolveAdminSetting } from './admin-settings-resolution';
 import {
-  LIVE_MACHINE_SQL,
+  MACHINE_LOCATION,
   type MachinePoolOwner,
   machinePoolScope,
   pruneEmptyMachinePool,
 } from './capacity-pool-machines';
+import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { signCurrentNodeCallbackToken } from './jwt';
 import { ensureNodeTunnelForProvisioning } from './node-tunnel-provisioning';
+import { assertUserAllowedBySignupApproval, isSignupApprovalRequired } from './signup-approval';
 
 const JOIN_CODE_PREFIX = 'samreg_';
 const MACHINE_KEY_PREFIX = 'sammk_';
 const SECRET_BYTES = 32;
-/** Shown where a cloud VM has a data centre. */
-const MACHINE_LOCATION = 'own-machine';
+/** Project owners and admins only: a project pool decides where that project's work may run. */
+export const MACHINE_POOL_CAPABILITY: ProjectCapability = 'secret:write';
 const CODE_REFUSED = 'This join code is invalid, expired or already used';
 
 export interface MachineFacts {
@@ -94,6 +97,15 @@ function limitReached(limit: number) {
   );
 }
 
+async function countMachines(env: Env, userId: string): Promise<number> {
+  const row = await env.DATABASE.prepare(
+    `SELECT COUNT(*) AS value FROM nodes n WHERE n.user_id = ? AND ${liveMachineSql('n')}`
+  )
+    .bind(userId)
+    .first<{ value: number }>();
+  return row?.value ?? 0;
+}
+
 /** Create a single-use join code. The caller has checked that `input.userId` may use the pool. */
 export async function createMachineEnrollment(
   env: Env,
@@ -103,14 +115,10 @@ export async function createMachineEnrollment(
   const [limit, minutes, owned] = await Promise.all([
     machineSetting(env, 'machines.maxPerUser'),
     machineSetting(env, 'machines.joinCodeMinutes'),
-    env.DATABASE.prepare(
-      `SELECT COUNT(*) AS value FROM nodes n WHERE n.user_id = ? AND ${LIVE_MACHINE_SQL}`
-    )
-      .bind(input.userId)
-      .first<{ value: number }>(),
+    countMachines(env, input.userId),
   ]);
   // An early answer for the person. The write that adds the machine enforces the limit.
-  if ((owned?.value ?? 0) >= limit) throw limitReached(limit);
+  if (owned >= limit) throw limitReached(limit);
 
   const id = ulid();
   const code = randomSecret(JOIN_CODE_PREFIX);
@@ -242,6 +250,24 @@ interface ClaimedMachine {
   poolScope: string;
 }
 
+/** Time passes between making a code and using it: the person may have lost access since. */
+async function requireMayStillAdd(
+  env: Env,
+  db: ReturnType<typeof drizzle<typeof schema>>,
+  offer: typeof schema.machineEnrollments.$inferSelect
+): Promise<void> {
+  const [user] = await db
+    .select({ role: schema.users.role, status: schema.users.status })
+    .from(schema.users)
+    .where(eq(schema.users.id, offer.userId))
+    .limit(1);
+  if (!user) throw errors.unauthorized(CODE_REFUSED);
+  assertUserAllowedBySignupApproval(await isSignupApprovalRequired(env), user);
+  if (offer.poolProjectId) {
+    await requireProjectCapability(db, offer.poolProjectId, offer.userId, MACHINE_POOL_CAPABILITY);
+  }
+}
+
 /**
  * Turn a valid code into the machine's node, or find the node this install already got for it.
  * Both writes are one D1 transaction and carry every condition themselves: two machines racing
@@ -266,6 +292,7 @@ async function claimMachine(
   if (!offer || usedElsewhere || projectGone) {
     throw errors.unauthorized(CODE_REFUSED);
   }
+  await requireMayStillAdd(env, db, offer);
   const pool = await createDefaultPoolIfAbsent(db, {
     ...machinePoolScope(offer),
     createdBy: offer.userId,
@@ -287,7 +314,7 @@ async function claimMachine(
          JOIN capacity_pools p ON p.id = ? AND p.scope = e.pool_scope
         WHERE e.code_hash = ? AND e.expires_at > ? AND e.node_id IS NULL
           AND (SELECT COUNT(*) FROM nodes n
-                WHERE n.user_id = e.user_id AND ${LIVE_MACHINE_SQL}) < ?`
+                WHERE n.user_id = e.user_id AND ${liveMachineSql('n')}) < ?`
     ).bind(
       nodeId,
       DEFAULT_VM_SIZE,
@@ -335,7 +362,8 @@ async function claimMachine(
     .limit(1);
   if (claimed && !claimed.nodeId) {
     await pruneEmptyMachinePool(env, pool.id);
-    throw limitReached(limit);
+    if ((await countMachines(env, offer.userId)) >= limit) throw limitReached(limit);
+    throw errors.conflict('The compute pool changed while this machine joined. Try again.');
   }
   if (!claimed?.id || claimed.installId !== input.installId) {
     await pruneEmptyMachinePool(env, pool.id);
@@ -375,8 +403,10 @@ export async function refreshMachineToken(
     .select({ nodeId: nodes.id })
     .from(enrollments)
     .innerJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
+    .innerJoin(schema.users, eq(schema.users.id, nodes.userId))
     .where(
       and(
+        ne(schema.users.status, 'suspended'),
         eq(enrollments.nodeId, nodeId),
         eq(enrollments.machineKeyHash, await sha256Hex(machineKey)),
         eq(nodes.nodeClass, 'user-owned'),

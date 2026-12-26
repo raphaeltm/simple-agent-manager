@@ -16,7 +16,7 @@ import {
   type CapacityAwareNodePlacementRow,
   capacityPoolNoCandidatesError,
   hasNoCapacityPoolCandidates,
-  isMachinesOnlySelection,
+  needsRegisteredMachine,
   resolveReusableNodeCapacitySnapshot,
 } from '../../services/placement-resolver';
 import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-node-authority';
@@ -231,9 +231,9 @@ export async function handleNodeSelection(
     throw Object.assign(new Error('Specified node is not reachable'), { permanent: true });
   }
 
-  // A pool that holds only people's own machines: take one that can run this now, or fail with the
+  // Only a registered machine can take this run: use one that can do so now, or fail with the
   // reason. Nothing is queued, no cloud VM is rented and no other runtime is tried.
-  if (isMachinesOnlySelection(selection)) {
+  if (selection && needsRegisteredMachine(selection)) {
     const { node: machine, silentMachine } = await findUsableRunningNode(state, rc);
     if (machine) {
       adoptReusableNodeSelection(state, machine);
@@ -242,7 +242,10 @@ export async function handleNodeSelection(
       return;
     }
     await persistPlacementDiagnostics(state, rc);
-    throw noAvailableMachineError(state, silentMachine);
+    // With a cloud account in the pool, the missing offering is the thing to fix.
+    throw selection.hasCloudAccount
+      ? capacityPoolNoCandidatesError(selection)
+      : noAvailableMachineError(state, silentMachine);
   }
 
   // Spread deliberately grows the selected pool until its explicit limit. Once

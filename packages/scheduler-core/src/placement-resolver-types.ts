@@ -240,6 +240,8 @@ export interface TaskStartCapacityPoolSelection {
   candidates: TaskStartCapacityCandidate[];
   /** Registered machines that are members of this pool. Absent on older persisted selections. */
   machineCount?: number;
+  /** Whether the pool has a connected cloud account, usable for this run or not. */
+  hasCloudAccount?: boolean;
 }
 
 export interface CapacityAwareNodePlacementRow {
@@ -279,9 +281,15 @@ export interface PlacementCredentialAttribution {
   credentialAttributionSource: CredentialSource;
 }
 
-export interface TaskStartPlacementWithCredential extends PlacementCredentialAttribution {
+export interface TaskStartPlacementWithCredential extends Omit<
+  PlacementCredentialAttribution,
+  'effectiveProvider'
+> {
+  /** Null when the run can only go to a registered machine, which no cloud provider bills. */
+  effectiveProvider: CredentialProvider | null;
   placement: TaskStartPlacement;
-  credential: PlacementCredentialSourceResult;
+  /** Null when the run can only go to a registered machine. */
+  credential: PlacementCredentialSourceResult | null;
   capacityPoolSelection: TaskStartCapacityPoolSelection | null;
   quotaCredentialSource: CredentialSource;
   capacityPlacementSnapshot: CapacityPlacementSnapshot | null;

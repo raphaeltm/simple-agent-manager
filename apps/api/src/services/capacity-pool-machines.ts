@@ -11,7 +11,11 @@ import { type drizzle } from 'drizzle-orm/d1';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { errors } from '../middleware/error';
-import { findDefaultPool } from './default-capacity-pool-summaries';
+import { REMOVED_MACHINE_STATUSES } from './capacity-pool-precedence';
+import { findServingDefaultPool } from './default-capacity-pool-summaries';
+
+/** Where a person's own machine is, as far as placement is concerned: no cloud location matches. */
+export const MACHINE_LOCATION = 'own-machine';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -33,15 +37,9 @@ export function machinePoolScope(row: {
   return { scope: 'project' as const, ownerUserId: null, ownerProjectId: row.poolProjectId };
 }
 
-/** Machines that have been removed from SAM. An offline machine is still a member. */
-const REMOVED_MACHINE_STATUSES = ['deleted', 'destroying'] as const;
-
-/** `n` is a machine that is still in SAM, online or not. */
-export const LIVE_MACHINE_SQL = `n.node_class = 'user-owned' AND n.status NOT IN ('${REMOVED_MACHINE_STATUSES.join("', '")}')`;
-
 /**
- * Drop a pool that existed only for machines and has none left. A default pool outranks the ones
- * below it even while it is empty, so keeping it would leave its owner with nowhere to run. A pool
+ * Drop a pool that existed only for machines and has none left. An empty default pool outranks the
+ * ones below it, so keeping it would leave everyone it covers with nowhere to run. A pool
  * that ever had a cloud account keeps its source and candidate rows and is never touched here.
  */
 export async function pruneEmptyMachinePool(
@@ -72,16 +70,17 @@ export async function countPoolMachines(db: Db, poolId: string, userId: string):
   const [row] = await db
     .select({ value: count() })
     .from(schema.nodes)
-    .where(
-      and(
-        eq(schema.nodes.capacityPoolId, poolId),
-        eq(schema.nodes.userId, userId),
-        eq(schema.nodes.nodeClass, 'user-owned'),
-        eq(schema.nodes.nodeRole, 'workspace'),
-        notInArray(schema.nodes.status, [...REMOVED_MACHINE_STATUSES])
-      )
-    );
+    .where(and(eq(schema.nodes.capacityPoolId, poolId), ...liveMachinesOf(userId)));
   return row?.value ?? 0;
+}
+
+function liveMachinesOf(userId: string) {
+  return [
+    eq(schema.nodes.userId, userId),
+    eq(schema.nodes.nodeClass, 'user-owned'),
+    eq(schema.nodes.nodeRole, 'workspace'),
+    notInArray(schema.nodes.status, [...REMOVED_MACHINE_STATUSES]),
+  ];
 }
 
 /** Whether the pool that decides this user's placement holds a machine they registered. */
@@ -90,9 +89,14 @@ export async function hasMachineInEffectivePool(
   userId: string,
   projectId: string | null
 ): Promise<boolean> {
+  const machines = await db
+    .select({ poolId: schema.nodes.capacityPoolId })
+    .from(schema.nodes)
+    .where(and(...liveMachinesOf(userId)));
+  if (machines.length === 0) return false;
   for (const scope of effectiveDefaultCapacityPoolScopeChain({ userId, projectId })) {
-    const pool = await findDefaultPool(db, scope);
-    if (pool) return (await countPoolMachines(db, pool.id, userId)) > 0;
+    const pool = await findServingDefaultPool(db, scope, { userId, workloadRole: 'workspace' });
+    if (pool) return machines.some((machine) => machine.poolId === pool.id);
   }
   return false;
 }
