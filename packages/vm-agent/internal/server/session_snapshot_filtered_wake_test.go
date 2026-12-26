@@ -89,7 +89,21 @@ func TestGitHostFailureDuringWakeLeavesTheSaveRecoverable(t *testing.T) {
 				workspace := t.TempDir()
 				checkout := filepath.Join(workspace, "repo")
 				clone(checkout)
-				freshStatus := gitOutput(t, checkout, "status", "--porcelain=v1")
+				// Work that is in the checkout before the restore, also in the file main gained meanwhile.
+				ownWork := func() string {
+					return gitOutput(t, checkout, "status", "--porcelain=v1", "--untracked-files=all") + "\n" +
+						gitOutput(t, checkout, "ls-files", "-s") + "\n" +
+						gitOutput(t, checkout, "hash-object", "README.md", "added.txt", "unchanged.txt", "own-staged.txt", "own-untracked.txt")
+				}
+				var ownBefore string
+				if hostFails {
+					for _, name := range []string{"README.md", "added.txt", "own-staged.txt", "own-untracked.txt"} {
+						mustWriteSnapshotFile(t, checkout, name, "own work in "+name)
+					}
+					runGit(t, checkout, "add", "README.md", "own-staged.txt")
+					mustWriteSnapshotFile(t, checkout, "README.md", "own work, changed again after staging")
+					ownBefore = ownWork()
+				}
 				down.Store(hostFails)
 
 				var s *Server
@@ -147,8 +161,8 @@ func TestGitHostFailureDuringWakeLeavesTheSaveRecoverable(t *testing.T) {
 					return
 				}
 				// The fresh agent starts here. Files the failed restore took away would look like its own deletions.
-				if got := gitOutput(t, checkout, "status", "--porcelain=v1"); got != freshStatus {
-					t.Fatalf("the failed restore changed the checkout: %q, want %q", got, freshStatus)
+				if got := ownWork(); got != ownBefore {
+					t.Fatalf("the failed restore changed the checkout:\n%s\nwant\n%s", got, ownBefore)
 				}
 
 				down.Store(false)

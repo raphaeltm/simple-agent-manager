@@ -3,10 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
-
-	"github.com/workspace/vm-agent/internal/config"
 )
 
 type snapshotGitMetadata struct {
@@ -128,13 +125,13 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 		return err
 	}
 	if state.Git == nil {
-		if output, err := replaceSnapshotCheckout(ctx, git, "reset", "--hard", state.BaseCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, state.BaseCommit, "reset", "--hard"); err != nil {
 			return fmt.Errorf("restore snapshot HEAD %s: %w: %s", state.BaseCommit, err, output)
 		}
 		return validateSnapshotGitState(ctx, git, state)
 	}
 	if state.Git.Detached {
-		if output, err := replaceSnapshotCheckout(ctx, git, "checkout", "--detach", "--force", state.BaseCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, state.BaseCommit, "checkout", "--detach", "--force"); err != nil {
 			return fmt.Errorf("restore detached snapshot HEAD %s: %w: %s", state.BaseCommit, err, output)
 		}
 		return validateSnapshotGitState(ctx, git, state)
@@ -142,28 +139,22 @@ func restoreSnapshotGitState(ctx context.Context, git snapshotGitCommand, state 
 	return restoreSnapshotBranchState(ctx, git, state)
 }
 
-// replaceSnapshotCheckout runs a git command that replaces the files in the checkout. In a clone
-// without old file contents the command may have to download them. Git first deletes the files the
-// target does not have, so when that download fails the checkout has lost files, for example those the
-// default branch gained during the sleep. The agent that starts next would take them for its own
-// deletions and could commit them, so the files of the current HEAD, which are here, are put back.
-func replaceSnapshotCheckout(ctx context.Context, git snapshotGitCommand, args ...string) (string, error) {
-	output, err := git(ctx, nil, args...)
-	if err == nil {
-		return output, nil
+// replaceSnapshotCheckout runs a git command that replaces the files in the checkout with those of
+// target, its last argument. In a clone without old file contents the command may have to download
+// them, and git deletes the files the target does not have before it does. If that download failed, the
+// agent that starts next would take the missing files for its own deletions and could commit them.
+// Comparing the two versions first downloads every file that differs, in one request, and changes
+// nothing in the checkout.
+func replaceSnapshotCheckout(ctx context.Context, git snapshotGitCommand, target string, args ...string) (string, error) {
+	if output, err := git(ctx, nil, "diff-tree", "-r", "--no-renames", "--shortstat", "HEAD", target); err != nil {
+		return output, fmt.Errorf("download the files of %s: %w", target, err)
 	}
-	// The failure can be ctx running out while the Git host does not answer.
-	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultSessionSnapshotCheckoutUndoTimeout)
-	defer cancel()
-	if undoOutput, undoErr := git(undoCtx, nil, "reset", "--hard"); undoErr != nil {
-		slog.Warn("Failed to put back the checkout after a failed snapshot restore", "error", undoErr, "output", undoOutput)
-	}
-	return output, err
+	return git(ctx, nil, append(args, target)...)
 }
 
 func restoreSnapshotBranchState(ctx context.Context, git snapshotGitCommand, state snapshotGitState) error {
 	branch := strings.TrimSpace(state.Git.Branch)
-	if output, err := replaceSnapshotCheckout(ctx, git, "checkout", "--force", "-B", branch, state.BaseCommit); err != nil {
+	if output, err := replaceSnapshotCheckout(ctx, git, state.BaseCommit, "checkout", "--force", "-B", branch); err != nil {
 		return fmt.Errorf("restore snapshot branch %q at %s: %w: %s", branch, state.BaseCommit, err, output)
 	}
 	upstream := strings.TrimSpace(state.Git.Upstream)
