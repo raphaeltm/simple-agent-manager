@@ -392,7 +392,7 @@ describe('provider-limit callback reaches the durable scheduled VM wake', () => 
         PROJECT,
         CHAT,
         expect.objectContaining({ taskId: TASK }),
-        { isDeliveryStillAuthorized: expect.any(Function) }
+        { isDeliveryStillAuthorized: expect.any(Function), requestedAt: expect.any(Number) }
       );
       const prompt = sql
         .exec('SELECT content FROM session_inbox WHERE source_kind = ?', 'scheduled_action')
@@ -458,7 +458,7 @@ describe('provider-limit callback reaches the durable scheduled VM wake', () => 
       PROJECT,
       CHAT,
       expect.objectContaining({ taskId: TASK }),
-      { isDeliveryStillAuthorized: expect.any(Function) }
+      { isDeliveryStillAuthorized: expect.any(Function), requestedAt: expect.any(Number) }
     );
   });
 

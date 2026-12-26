@@ -44,6 +44,7 @@ import {
 } from './session-recovery-request';
 import { startRecoveryTask } from './session-recovery-task';
 import { type Db, SourceTaskNotWakeableError } from './session-recovery-task-guard';
+import { ownMachineWakeFailedAt } from './session-snapshot-recovery-budget';
 import {
   claimSessionSnapshotRecovery,
   failSessionSnapshotRecovery,
@@ -354,6 +355,14 @@ export async function ensureSessionRecovery(
       return refuse('provider_limit_blocked');
     }
   }
+  // This message already tried the person's own machine. The snapshot keeps that failure's own
+  // words, so nothing is recorded over them.
+  const { requestedAt } = options;
+  const machineFailedAt =
+    requestedAt === undefined ? null : ownMachineWakeFailedAt(context.snapshot);
+  if (requestedAt !== undefined && machineFailedAt !== null && requestedAt <= machineFailedAt) {
+    return { status: 'unavailable', reason: 'own_machine_unavailable' };
+  }
 
   const deletionSourceTaskId =
     sourceTaskGuard?.taskId ??
@@ -406,6 +415,7 @@ export async function ensureSessionRecovery(
     recoveryAttemptId,
     sourceTaskGuard,
     automaticEvictionRecovery: Boolean(options.evictionFence),
+    startNewBurst: machineFailedAt !== null,
   });
   if (claim.status === 'unavailable') return refuse(claim.reason);
   if (claim.status === 'waking') return claim;

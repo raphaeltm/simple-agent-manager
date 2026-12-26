@@ -3,6 +3,8 @@ import type { Env } from '../env';
 export interface SessionRecoveryOptions {
   /** Revalidate the exact durable delivery after awaited recovery prerequisites. */
   isDeliveryStillAuthorized?: () => Promise<boolean>;
+  /** When the message this wake is for was sent (ms epoch); absent when no message asked for it. */
+  requestedAt?: number;
   excludedNodeId?: string | null;
   evictionFence?: {
     workspaceId: string;

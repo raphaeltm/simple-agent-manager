@@ -1,3 +1,4 @@
+import { classifyFailure } from '@simple-agent-manager/shared';
 import { and, isNotNull, lt, lte, or, sql } from 'drizzle-orm';
 
 import * as schema from '../db/schema';
@@ -119,4 +120,24 @@ export function sessionRecoveryAttemptsAfterClaim(decayCutoff: string) {
     THEN 1
     ELSE ${schema.sessionSnapshots.recoveryAttempts} + 1
   END`;
+}
+
+/**
+ * When the last wake ended because the person's own machine could not take the chat (off, full,
+ * short of memory: `noAvailableMachineError`), or null when it did not end that way.
+ *
+ * That failure is over at once and only the person can clear it, so it does not ration the wakes
+ * that follow. A message gets one try; the next message starts a new burst (`ensureSessionRecovery`).
+ * Before 2026-12-27 the one message retried until the budget was spent, and the chat then refused
+ * the machine its owner had just switched on for the rest of the decay window.
+ */
+export function ownMachineWakeFailedAt(snapshot: {
+  recoveryStatus: string | null;
+  recoveryError: string | null;
+  recoveryFailedAt: string | null;
+}): number | null {
+  if (snapshot.recoveryStatus !== 'failed' || !snapshot.recoveryFailedAt) return null;
+  if (classifyFailure(snapshot.recoveryError).code !== 'own-machine') return null;
+  const failedAt = Date.parse(snapshot.recoveryFailedAt);
+  return Number.isFinite(failedAt) ? failedAt : null;
 }

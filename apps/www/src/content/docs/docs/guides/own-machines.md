@@ -78,8 +78,8 @@ containers the agent started, the data inside them, and files outside the reposi
 folder, such as in `/tmp`.
 
 SAM also keeps a small backup of a sleeping chat. If the machine is off or full when you write, the chat
-goes on from that backup on another machine of its pool. If the pool has no other, it says why, and you
-can try again when the machine is back.
+goes on from that backup on another machine of its pool. If the pool has no other, it stays asleep and
+says why. SAM does not try that message again by itself: when the machine is back, send another one.
 
 The files of a sleeping chat are deleted:
 
