@@ -6,7 +6,7 @@ Found while reviewing and testing PR #3272 (2026-12-26).
 
 Saving a chat's repository asks `origin` what it has published. Since PR #3272 a save no longer fails when
 that goes wrong: `writeSnapshotBundle` (`packages/vm-agent/internal/server/session_snapshot_bundle.go`)
-makes the same bundle from what is on disk. Three gaps remain:
+makes the same bundle from what is on disk. Four gaps remain:
 
 1. In a filtered clone, old file contents that were never downloaded can be missing for that bundle. The
    save then also leaves out every commit that `refs/remotes/origin/*` says was pushed, on any branch, and
@@ -20,6 +20,10 @@ makes the same bundle from what is on disk. Three gaps remain:
    been reproduced there.**
 3. A host that accepts requests and never answers costs a minute each time the bundle is made, and a save
    that does not fit is made up to four times.
+4. The save from disk trusts the cached `origin/HEAD`. If the default branch was force-pushed to a new
+   history and the host dropped the old one, the wake cannot find the commit the save builds on. The Go
+   review reproduced this on both runtimes with a host that failed during that sleep. On `main` before the
+   PR, that save failed.
 
 ## Acceptance criteria
 
