@@ -37,6 +37,9 @@ const (
 	secretExecKind                    = "secret-exec"
 )
 
+// Read the container's persisted environment; replaceable at the I/O boundary in tests.
+var readSecretExecContainerEnvFiles = acp.ReadContainerEnvFiles
+
 var secretExecEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var secretExecJobID = regexp.MustCompile(`^sx-[a-f0-9]{64}$`)
 
@@ -152,7 +155,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	values := make(map[string]string)
 	mode := "placeholder"
 	if containerID != "" {
-		for _, entry := range acp.ReadContainerEnvFiles(r.Context(), containerID) {
+		for _, entry := range readSecretExecContainerEnvFiles(r.Context(), containerID) {
 			key, value, ok := strings.Cut(entry, "=")
 			if ok {
 				values[key] = value

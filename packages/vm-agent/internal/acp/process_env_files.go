@@ -2,8 +2,6 @@ package acp
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,13 +25,13 @@ var samEnvFiles = []string{
 // returns parsed KEY=value pairs. The files contain shell `export KEY="value"`
 // lines written during bootstrap. Missing files are silently skipped.
 func ReadContainerEnvFiles(ctx context.Context, containerID string) []string {
-	return readContainerEnvFiles(ctx, containerID, samEnvFiles)
+	return readContainerEnvFiles(ctx, containerID, samEnvFiles, DefaultDockerExecutable)
 }
 
-func readContainerEnvFiles(ctx context.Context, containerID string, paths []string) []string {
+func readContainerEnvFiles(ctx context.Context, containerID string, paths []string, dockerExecutable string) []string {
 	var result []string
 	for _, path := range paths {
-		cmd := exec.CommandContext(ctx, "docker", "exec", containerID, "cat", path)
+		cmd := exec.CommandContext(ctx, dockerExecutable, "exec", containerID, "cat", path)
 		output, err := cmd.Output()
 		if err != nil {
 			continue
@@ -120,17 +118,20 @@ var envFileDir = "/dev/shm"
 // writeSecretEnvFile writes secret env vars to a temp file suitable for
 // docker exec --env-file. Returns the file path, or an error.
 func writeSecretEnvFile(secrets []string) (string, error) {
-	// Generate a unique filename
-	var idBytes [8]byte
-	if _, err := rand.Read(idBytes[:]); err != nil {
-		return "", fmt.Errorf("failed to generate random id: %w", err)
+	// CreateTemp exclusively creates a new 0600 file, including in shared tmpfs.
+	file, err := os.CreateTemp(envFileDir, "sam-env-")
+	if err != nil {
+		return "", fmt.Errorf("failed to create env file: %w", err)
 	}
-	fileName := fmt.Sprintf("sam-env-%s", hex.EncodeToString(idBytes[:]))
-	filePath := envFileDir + "/" + fileName
-
-	// Write with mode 0600 — owner-only read/write
-	if err := os.WriteFile(filePath, []byte(strings.Join(secrets, "\n")+"\n"), 0600); err != nil {
+	filePath := file.Name()
+	if _, err := file.WriteString(strings.Join(secrets, "\n") + "\n"); err != nil {
+		_ = file.Close()
+		_ = os.Remove(filePath)
 		return "", fmt.Errorf("failed to write env file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(filePath)
+		return "", fmt.Errorf("failed to close env file: %w", err)
 	}
 	return filePath, nil
 }

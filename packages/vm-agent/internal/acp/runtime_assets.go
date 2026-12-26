@@ -178,13 +178,26 @@ func protectManagedSecretEnv(env []string, keys map[string]bool) ([]string, erro
 func (h *SessionHost) resolveAgentEnvVars(ctx context.Context, containerID string) []string {
 	var envVars []string
 	if containerID != "" {
+		dockerExecutable := DefaultDockerExecutable
+		var configured string
+		switch launcher := h.config.ProcessLauncher.(type) {
+		case DockerExecLauncher:
+			configured = launcher.DockerExecutable
+		case *DockerExecLauncher:
+			if launcher != nil {
+				configured = launcher.DockerExecutable
+			}
+		}
+		if filepath.IsAbs(configured) {
+			dockerExecutable = configured
+		}
+		paths := samEnvFiles
 		if h.config.RuntimeAssetsProvider != nil {
 			// The live overlay owns project/profile/skill values. Reading their
 			// bootstrap snapshot would resurrect deleted keys absent from that overlay.
-			envVars = readContainerEnvFiles(ctx, containerID, []string{samPlatformEnvFile})
-		} else {
-			envVars = ReadContainerEnvFiles(ctx, containerID)
+			paths = []string{samPlatformEnvFile}
 		}
+		envVars = readContainerEnvFiles(ctx, containerID, paths, dockerExecutable)
 	}
 	envVars = mergeSAMEnvFallback(envVars, h.samEnvFallbackSnapshot())
 

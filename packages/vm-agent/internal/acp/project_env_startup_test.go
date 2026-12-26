@@ -22,19 +22,21 @@ esac
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(docker), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dockerPath := filepath.Join(dir, "docker")
 	cases := []struct {
-		name           string
-		live           bool
-		current        string
-		retainsRemoved bool
+		name            string
+		live            bool
+		current         string
+		retainsRemoved  bool
+		pointerLauncher bool
 	}{
-		{"legacy-without-provider", false, "old-value", true},
-		{"live-overlay", true, "current-value", false},
+		{"legacy-without-provider", false, "old-value", true, false},
+		{"live-overlay", true, "current-value", false, false},
+		{"live-overlay-pointer-launcher", true, "current-value", false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			env, fetched := projectEnvStartupChild(t, tc.live)
+			env, fetched := projectEnvStartupChild(t, tc.live, dockerPath, tc.pointerLauncher)
 			if !strings.Contains(env, "SAM_WORKSPACE_ID=test-workspace\n") {
 				t.Fatal("platform environment was lost")
 			}
@@ -51,12 +53,16 @@ esac
 	}
 }
 
-func projectEnvStartupChild(t *testing.T, live bool) (string, bool) {
+func projectEnvStartupChild(t *testing.T, live bool, dockerPath string, pointerLauncher bool) (string, bool) {
 	t.Helper()
 	cfg := SessionHostConfig{GatewayConfig: GatewayConfig{
 		SessionID: "test-session", WorkspaceID: "test-workspace", ContainerWorkDir: t.TempDir(),
+		ProcessLauncher:   DockerExecLauncher{DockerExecutable: dockerPath},
 		ContainerResolver: func() (string, error) { return "existing-container", nil },
 	}}
+	if pointerLauncher {
+		cfg.ProcessLauncher = &DockerExecLauncher{DockerExecutable: dockerPath}
+	}
 	fetched := false
 	if live {
 		cfg.RuntimeAssetsProvider = func(context.Context) (RuntimeAssets, error) {

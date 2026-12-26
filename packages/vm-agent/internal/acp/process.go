@@ -88,9 +88,15 @@ type ProcessLauncher interface {
 	Start(ProcessConfig) (*AgentProcess, error)
 }
 
-type DockerExecLauncher struct{}
+type DockerExecLauncher struct {
+	// Empty uses the absolute Docker CLI installed by cloud-init.
+	DockerExecutable string
+}
 
-func (DockerExecLauncher) Start(cfg ProcessConfig) (*AgentProcess, error) {
+func (l DockerExecLauncher) Start(cfg ProcessConfig) (*AgentProcess, error) {
+	if cfg.DockerExecutable == "" {
+		cfg.DockerExecutable = l.DockerExecutable
+	}
 	return startProcessWithMode(cfg, true)
 }
 

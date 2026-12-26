@@ -27,7 +27,7 @@ Classes: business-logic-change, cross-component-change, public-surface-change, s
 - [x] Real SQLite tests for scope, secret safety, permissions and limits, each guard removed once.
 - [x] Real MCP entry point through a newly created different-profile session’s resolved runtime assets; Go startup regression inspects an actual child environment.
 - [x] Update public tool references and server instructions.
-- [ ] Lint, typecheck, tests, build and specialist reviews.
+- [x] Lint, typecheck, tests, build and specialist reviews.
 - [ ] Reserve staging; real chat writes, different-profile new chat sees value; remove resources; release staging; annotated Library MP4.
 - [ ] Ready PR, CI and CodeRabbit request/wait, merge, main CI; no Deploy Production.
 
@@ -46,3 +46,11 @@ The docs review found that VM startup loaded `/etc/sam/project-env` before apply
 ## Post-mortem for the adjacent startup defect
 
 What broke: deleting a bootstrap-time variable did not remove it from fresh agents in the same VM container. Root cause: append-only live overlay replaced present keys but could not remove a key absent from the overlay. Why not caught: previous tests fed only overlay keys and bypassed the bootstrap read. Process fix: the new startup/child-process regression exercises both sources together, with an explicit legacy fallback control. No global instruction change is needed for this narrowly testable invariant.
+
+## Final candidate validation
+
+Root serial suite: 39/39 tasks; API 19,976 passed and 8 skipped tests. Root lint 22/22, typecheck 36/36 and build 18/18 pass. After merging current main, feature/MCP/Gemini/runtime-assets and task-lookup query-plan tests pass 533/533. ACP race suite passes with 84.5% package coverage. All specialist reviews passed or were addressed, including value/pointer Docker launcher controls.
+
+Sonar identified two existing helper patterns newly visible after the required file splits: PATH-based Docker lookup and non-exclusive creation of a secret environment file in shared tmpfs. Docker reads now use the absolute installed executable, with explicit absolute test injection; secret files use exclusive 0600 CreateTemp with cleanup on write/close failure. The server environment-mode test injects the reader boundary instead of altering PATH; the ACP test still exercises a real executable boundary and actual child environment.
+
+Archived after local completion review as required by /do. Staging, video and release gates remain explicitly pending above and block merge.
