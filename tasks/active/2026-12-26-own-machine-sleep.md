@@ -55,6 +55,8 @@ out (installed packages, build output, large files). The machine has the disk; t
 - [ ] API: a switched-off machine's idle chats; sweeps that skip `user-owned` nodes leave no workspace behind
 - [ ] Disk full: sentence for the person (`machine-pool-error.ts`)
 - [ ] Leftovers: old images, Node and Docker client versions after updates; fresh tokens on wake; disk sync on stop and sleep
+- [ ] Update safety (Raphaël asked, 2026-12-26): keep the previous binary; a new version that cannot reach SAM within a few minutes
+  is put back, and not tried again until SAM wants another one (`run.go:update` replaces the binary today with no way back)
 - [ ] Screen: kept chats and their size on the machine page (small), help page text
 - [ ] Tests: vertical slice sleep -> keep -> wake; race of keep with wake; staging with a real machine
 
