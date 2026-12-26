@@ -14,6 +14,7 @@ import {
   CLOUDFLARED_RELEASES,
   DEFAULT_CLOUDFLARED_VERSION,
 } from '@simple-agent-manager/cloud-init';
+import { DEFAULT_VM_SIZE } from '@simple-agent-manager/shared';
 import { and, desc, eq, gt, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import * as v from 'valibot';
@@ -23,10 +24,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { errors } from '../middleware/error';
-import {
-  DEFAULT_MACHINE_JOIN_CODE_MINUTES,
-  DEFAULT_MACHINES_PER_USER,
-} from './admin-settings-machine-definitions';
+import type { MachineLimitName } from './admin-settings-machine-definitions';
 import { resolveAdminSetting } from './admin-settings-resolution';
 import {
   LIVE_MACHINE_SQL,
@@ -62,7 +60,6 @@ export interface EnrolledMachine {
   callbackToken: string;
   machineKey: string;
   controlPlaneUrl: string;
-  agentRelease: string | null;
   tunnel: { hostname: string; port: number; connectorToken: string };
   cloudflared: { version: string; url: string; sha256: string };
 }
@@ -87,17 +84,9 @@ async function requireRegistrationEnabled(env: Env): Promise<void> {
   }
 }
 
-async function integerSetting(
-  env: Env,
-  name: 'machines.maxPerUser' | 'machines.joinCodeMinutes',
-  fallback: number
-): Promise<number> {
-  const value = await resolveAdminSetting(env, name);
-  return typeof value === 'number' ? value : fallback;
+export async function machineSetting(env: Env, name: MachineLimitName): Promise<number> {
+  return Number(await resolveAdminSetting(env, name));
 }
-
-const machineLimit = (env: Env) =>
-  integerSetting(env, 'machines.maxPerUser', DEFAULT_MACHINES_PER_USER);
 
 function limitReached(limit: number) {
   return errors.conflict(
@@ -112,8 +101,8 @@ export async function createMachineEnrollment(
 ): Promise<{ id: string; code: string; expiresAt: string }> {
   await requireRegistrationEnabled(env);
   const [limit, minutes, owned] = await Promise.all([
-    machineLimit(env),
-    integerSetting(env, 'machines.joinCodeMinutes', DEFAULT_MACHINE_JOIN_CODE_MINUTES),
+    machineSetting(env, 'machines.maxPerUser'),
+    machineSetting(env, 'machines.joinCodeMinutes'),
     env.DATABASE.prepare(
       `SELECT COUNT(*) AS value FROM nodes n WHERE n.user_id = ? AND ${LIVE_MACHINE_SQL}`
     )
@@ -236,13 +225,12 @@ export async function enrollMachine(
     callbackToken: await signCurrentNodeCallbackToken(machine.id, env),
     machineKey,
     controlPlaneUrl: `https://api.${env.BASE_DOMAIN}`,
-    agentRelease: env.VM_AGENT_REQUIRED_VERSION?.trim() || null,
     tunnel: {
       hostname: tunnel.hostname,
       port: Number(tunnel.tunnelPort),
       connectorToken: tunnel.connectorToken,
     },
-    cloudflared: cloudflaredDownload(input.facts),
+    cloudflared: cloudflaredDownload(env, input.facts),
   };
 }
 
@@ -282,7 +270,7 @@ async function claimMachine(
     ...machinePoolScope(offer),
     createdBy: offer.userId,
   });
-  const limit = await machineLimit(env);
+  const limit = await machineSetting(env, 'machines.maxPerUser');
   const nodeId = ulid();
   await env.DATABASE.batch([
     env.DATABASE.prepare(
@@ -292,7 +280,7 @@ async function claimMachine(
          capacity_pool_id, capacity_pool_scope, capacity_pool_revision, capacity_pool_project_id,
          observed_provider_instance_vcpu_count, observed_provider_instance_memory_mb,
          observed_provider_instance_disk_gb, observed_hardware_source, created_at, updated_at)
-       SELECT ?, e.user_id, e.name, 'creating', 'stale', 'medium', ?, 'user-owned', 'workspace',
+       SELECT ?, e.user_id, e.name, 'creating', 'stale', ?, ?, 'user-owned', 'workspace',
               'workspace', 'vm', 'cloudflare-tunnel', 'self-hosted', ?,
               p.id, p.scope, p.revision, p.owner_project_id, ?, ?, ?, 'observed', ?, ?
          FROM machine_enrollments e
@@ -302,6 +290,7 @@ async function claimMachine(
                 WHERE n.user_id = e.user_id AND ${LIVE_MACHINE_SQL}) < ?`
     ).bind(
       nodeId,
+      DEFAULT_VM_SIZE,
       MACHINE_LOCATION,
       crypto.randomUUID(),
       input.facts.vcpu,
@@ -364,8 +353,8 @@ async function claimMachine(
   };
 }
 
-function cloudflaredDownload(facts: MachineFacts): EnrolledMachine['cloudflared'] {
-  const version = DEFAULT_CLOUDFLARED_VERSION;
+function cloudflaredDownload(env: Env, facts: MachineFacts): EnrolledMachine['cloudflared'] {
+  const version = env.CLOUDFLARED_VERSION?.trim() || DEFAULT_CLOUDFLARED_VERSION;
   const release = CLOUDFLARED_RELEASES[version];
   if (!release) throw errors.internal('No tunnel connector is pinned');
   return {
