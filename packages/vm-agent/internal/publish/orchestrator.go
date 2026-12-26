@@ -5,8 +5,7 @@
 // the archives directly to R2, and submits the captured compose topology plus
 // artifact descriptors as a release.
 //
-// The build node does not receive broad registry credentials in this R2-first
-// path. Every artifact key is chosen by the control plane, and every release
+// The build node never receives registry credentials. Every artifact key is chosen by the control plane, and every release
 // descriptor records byte size and sha256 metadata for deployment-time
 // verification.
 package publish
@@ -25,23 +24,6 @@ import (
 
 	"github.com/workspace/vm-agent/internal/transferscratch"
 )
-
-// PushCredentials are the short-lived registry credentials minted by the control
-// plane for a single publish. Values are never logged.
-type PushCredentials struct {
-	Registry  string `json:"registry"`
-	Username  string `json:"username"`
-	Password  string `json:"password"`
-	Namespace string `json:"namespace"` // {accountId}/sam-{projectId}
-	ExpiresAt string `json:"expiresAt"`
-}
-
-// PushCredentialsRequest is the policy context required to mint registry push
-// credentials for a compose-publish release.
-type PushCredentialsRequest struct {
-	Environment    string `json:"environment"`
-	AgentProfileID string `json:"agentProfileId"`
-}
 
 // ServiceRelease records one re-pushed service image for the release submission.
 type ServiceRelease struct {
@@ -433,17 +415,6 @@ func readLimited(body io.Reader) string {
 		return "failed to read response body: " + err.Error()
 	}
 	return string(data)
-}
-
-// targetRef is the project-namespace reference for a re-pushed service image.
-// CF registry paths are {registry}/{accountId}/{repository}:{tag}; the namespace
-// already carries {accountId}/sam-{projectId}, so each service appends "-{name}".
-func targetRef(creds *PushCredentials, serviceName, reference string) string {
-	tag := reference
-	if tag == "" || IsDigestReference(tag) {
-		tag = "latest"
-	}
-	return fmt.Sprintf("%s/%s-%s:%s", creds.Registry, creds.Namespace, serviceName, tag)
 }
 
 // serviceSlug derives a stable, registry-safe service name. It prefers the

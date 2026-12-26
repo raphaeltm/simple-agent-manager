@@ -170,14 +170,13 @@ type Config struct {
 	// Configurable per constitution principle XI.
 	WorkspaceBuildQueueDepth int // Concurrent build slots (env: WORKSPACE_BUILD_QUEUE_DEPTH, default: 1)
 
-	// Devcontainer cache settings — opportunistic image caching via container registry.
+	// Devcontainer cache settings — built devcontainer images kept in the control plane's R2 bucket.
 	// Configurable per constitution principle XI.
-	DevcontainerCacheEnabled     bool          // Enable devcontainer image caching (env: DEVCONTAINER_CACHE_ENABLED, default: false)
-	DevcontainerCacheRegistry    string        // Container registry for cache images (env: DEVCONTAINER_CACHE_REGISTRY, default: ghcr.io)
-	DevcontainerCacheUsername    string        // Optional registry username (env: DEVCONTAINER_CACHE_USERNAME)
-	DevcontainerCachePassword    string        // Optional registry password/token (env: DEVCONTAINER_CACHE_PASSWORD)
-	DevcontainerCacheRef         string        // Optional full cache image ref (env: DEVCONTAINER_CACHE_REF)
-	DevcontainerCachePushTimeout time.Duration // Timeout for best-effort cache image push (env: DEVCONTAINER_CACHE_PUSH_TIMEOUT, default: 10m)
+	DevcontainerCacheEnabled         bool          // Reuse built devcontainer images (env: DEVCONTAINER_CACHE_ENABLED, default: false)
+	DevcontainerCacheDir             string        // Scratch directory for image archives (env: DEVCONTAINER_CACHE_DIR, default: /var/lib/vm-agent/devcontainer-cache)
+	DevcontainerCacheDownloadTimeout time.Duration // Max time to fetch a stored image before building without it (env: DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT, default: 3m)
+	DevcontainerCachePushTimeout     time.Duration // Max time to export and store an image in the background (env: DEVCONTAINER_CACHE_PUSH_TIMEOUT, default: 10m)
+	DevcontainerCacheMinFreeBytes    int64         // Disk space the cache leaves free (env: DEVCONTAINER_CACHE_MIN_FREE_BYTES, default: 2 GiB)
 
 	// Cloud provider — used for provider-specific optimizations (apt mirrors, etc.)
 	Provider string // Cloud provider name (env: PROVIDER, e.g. "hetzner", "scaleway", "gcp")

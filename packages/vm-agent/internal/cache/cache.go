@@ -1,181 +1,354 @@
-// Package cache provides opportunistic devcontainer image caching via container registries.
-// All operations are best-effort: failures are logged as warnings and never block workspace creation.
+// Package cache keeps a repository's built devcontainer image in object storage, so a
+// fresh node can build the same devcontainer from cached layers.
+//
+// The control plane hands out short-lived links to one object per project, repository,
+// devcontainer config and CPU type. The bytes go directly between this node and the store.
+// Everything here is best effort: a caller that gets an error builds without the cache.
+//
+// A link is a credential. Nothing in this package logs one or puts one in an error.
 package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
-	"os/exec"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
-// ParseGitHubRepo extracts the owner and repo name from a GitHub repository URL or owner/repo string.
-// Returns ok=false for non-GitHub URLs or unparseable input.
-func ParseGitHubRepo(repoURL string) (owner, repo string, ok bool) {
-	repoURL = strings.TrimSpace(repoURL)
-	if repoURL == "" {
-		return "", "", false
-	}
+const (
+	restoreDirPrefix = "restore-"
+	saveDirPrefix    = "save-"
 
-	// Handle SSH URLs: git@github.com:owner/repo.git
-	if strings.HasPrefix(repoURL, "git@github.com:") {
-		path := strings.TrimPrefix(repoURL, "git@github.com:")
-		path = strings.TrimSuffix(path, ".git")
-		return splitOwnerRepo(path)
-	}
+	// restoreDiskFactor is the free space a restore needs, as a multiple of the archive: the
+	// unpacked archive, plus the layers Docker writes while it imports them.
+	restoreDiskFactor = 3
+)
 
-	// Handle HTTPS URLs: https://github.com/owner/repo.git
-	if strings.Contains(repoURL, "://") {
-		parsed, err := url.Parse(repoURL)
-		if err != nil {
-			return "", "", false
-		}
-		if parsed.Hostname() != "github.com" {
-			return "", "", false
-		}
-		path := strings.Trim(parsed.Path, "/")
-		path = strings.TrimSuffix(path, ".git")
-		return splitOwnerRepo(path)
-	}
-
-	// Handle bare owner/repo format
-	return splitOwnerRepo(repoURL)
+// Options configures a Store.
+type Options struct {
+	ControlPlaneURL string
+	NodeID          string
+	// NodeToken returns the node's current callback token. The workspace's token must not be
+	// used: processes inside the devcontainer can read it, and could replace a shared image.
+	NodeToken func() string
+	// Dir holds unpacked and outgoing archives. The Store owns everything in it.
+	Dir             string
+	DownloadTimeout time.Duration
+	UploadTimeout   time.Duration
+	// MinFreeBytes is left free on the disk after an archive is written.
+	MinFreeBytes int64
+	APITimeout   time.Duration
 }
 
-func splitOwnerRepo(path string) (owner, repo string, ok bool) {
-	parts := strings.SplitN(path, "/", 3)
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", false
-	}
-	return parts[0], parts[1], true
+// Store restores and saves devcontainer images for one node.
+type Store struct {
+	opts     Options
+	api      *http.Client
+	download *http.Client
+	upload   *http.Client
+	sweep    sync.Once
+	// saveSlot admits one save at a time: each one writes an archive to disk.
+	saveSlot chan struct{}
+
+	mu sync.Mutex
+	// known is the stored image last seen per scope, so an unchanged one is not moved again.
+	known map[string]storedImage
+	// notCacheable holds local image IDs that cannot be stored (no cache metadata, too large).
+	notCacheable map[string]bool
 }
 
-// CacheRef constructs a container image reference for caching.
-// For unnamed configs: ghcr.io/<owner>/<repo>:devcontainer-cache
-// For named configs:   ghcr.io/<owner>/<repo>:devcontainer-cache-<configName>
-// The configName is sanitized to the OCI tag character set.
-func CacheRef(registry, owner, repo, configName string) string {
-	tag := "devcontainer-cache"
-	if configName != "" {
-		tag = "devcontainer-cache-" + sanitizeTagComponent(configName)
-	}
-	return fmt.Sprintf("%s/%s/%s:%s", registry, strings.ToLower(owner), strings.ToLower(repo), tag)
+type storedImage struct {
+	etag    string
+	layers  string
+	imageID string
 }
 
-// sanitizeTagComponent replaces characters invalid in OCI image tags with hyphens.
-// OCI tags may contain: [a-zA-Z0-9_.-]
-func sanitizeTagComponent(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
+// Scope names what an image was built from.
+type Scope struct {
+	WorkspaceID string
+	ProjectID   string
+	Repository  string
+	ConfigName  string
 }
 
-// DockerLogin authenticates to a container registry using docker login.
-// Returns an error if the login fails.
-func DockerLogin(ctx context.Context, registry, username, token string) error {
-	if token == "" {
-		return fmt.Errorf("no token provided for registry login")
+func (s Scope) key() string {
+	return strings.Join([]string{s.ProjectID, s.Repository, s.ConfigName}, "\x00")
+}
+
+// NewStore returns nil when the node has no control plane to ask for links. A nil Store
+// restores and saves nothing.
+func NewStore(opts Options) *Store {
+	if opts.ControlPlaneURL == "" || opts.NodeID == "" || opts.NodeToken == nil || opts.Dir == "" {
+		return nil
 	}
-	if username == "" {
-		username = "x-access-token"
+	if opts.DownloadTimeout <= 0 {
+		opts.DownloadTimeout = config.DefaultDevcontainerCacheDownloadTimeout
+	}
+	if opts.UploadTimeout <= 0 {
+		opts.UploadTimeout = config.DefaultDevcontainerCachePushTimeout
+	}
+	return &Store{
+		opts:         opts,
+		api:          config.NewControlPlaneClient(opts.APITimeout),
+		download:     newTransferClient(opts.DownloadTimeout),
+		upload:       newTransferClient(opts.UploadTimeout),
+		saveSlot:     make(chan struct{}, 1),
+		known:        map[string]storedImage{},
+		notCacheable: map[string]bool{},
+	}
+}
+
+// Build is the cache for one devcontainer build. A nil Build has no cache and saves nothing.
+type Build struct {
+	store     *Store
+	scope     Scope
+	dir       string
+	cacheFrom string
+	hit       bool
+}
+
+// Restore fetches the stored image for a scope. It returns nil when the cache is off or cannot
+// be reached, and a Build without a cache source when nothing usable is stored yet.
+func (s *Store) Restore(ctx context.Context, scope Scope) (*Build, error) {
+	if s == nil {
+		return nil, nil
+	}
+	s.sweep.Do(s.removeLeftovers)
+
+	ctx, cancel := context.WithTimeout(ctx, s.opts.DownloadTimeout)
+	defer cancel()
+	enabled, object, err := s.downloadLink(ctx, scope)
+	if err != nil || !enabled {
+		return nil, err
+	}
+	build := &Build{store: s, scope: scope}
+	if object == nil {
+		s.forget(scope)
+		return build, nil
+	}
+	if known, ok := s.lookup(scope); ok && known.etag == object.ETag && imageExists(ctx, known.imageID) {
+		// This node built or restored exactly this image, so Docker already has its layers.
+		build.hit = true
+		slog.Info("Devcontainer cache image is already on this node", "workspaceId", scope.WorkspaceID)
+		return build, nil
+	}
+	if err := s.requireFreeSpace(object.SizeBytes, restoreDiskFactor); err != nil {
+		return nil, err
 	}
 
-	cmd := exec.CommandContext(ctx, "docker", "login", registry,
-		"--username", username,
-		"--password-stdin")
-	cmd.Stdin = strings.NewReader(token)
-
-	output, err := cmd.CombinedOutput()
+	dir, err := os.MkdirTemp(s.opts.Dir, restoreDirPrefix)
 	if err != nil {
-		return fmt.Errorf("docker login failed: %w: %s", err, redactSensitive(strings.TrimSpace(string(output)), token))
+		return nil, fmt.Errorf("create cache directory: %w", err)
 	}
-	return nil
-}
-
-func redactSensitive(message string, values ...string) string {
-	redacted := message
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		redacted = strings.ReplaceAll(redacted, value, "[redacted]")
-	}
-	return redacted
-}
-
-// PullCacheImage pulls a cache image from the registry.
-// Returns an error if the pull fails (caller decides whether this is fatal).
-func PullCacheImage(ctx context.Context, ref string) error {
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, "docker", "pull", ref)
-	output, err := cmd.CombinedOutput()
+	archive, err := s.fetchArchive(ctx, object, dir)
 	if err != nil {
-		return fmt.Errorf("docker pull failed: %w: %s", err, strings.TrimSpace(string(output)))
+		removeTree(dir)
+		if errors.Is(err, errUnusableArchive) {
+			// Whatever is stored cannot be used, so the next save must replace it.
+			s.forget(scope)
+			return build, err
+		}
+		return nil, err
 	}
-	slog.Info("Cache image pulled successfully", "ref", ref, "duration", time.Since(start).Round(time.Second))
-	return nil
+	s.remember(scope, storedImage{etag: object.ETag, layers: archive.layers})
+	build.dir = dir
+	build.hit = true
+	build.cacheFrom = fmt.Sprintf("type=local,src=%s,digest=%s", dir, archive.digest)
+	slog.Info("Devcontainer cache restored", "workspaceId", scope.WorkspaceID,
+		"bytes", object.SizeBytes, "duration", time.Since(start).Round(time.Millisecond))
+	return build, nil
 }
 
-// PushCacheImage finds the image used by the running devcontainer, tags it with the
-// cache reference, and pushes it to the registry. This is designed to be called in
-// a background goroutine after a successful build.
-func PushCacheImage(ctx context.Context, containerLabelKey, containerLabelValue, cacheRef string) error {
-	// Find the running container by label.
-	filter := fmt.Sprintf("label=%s=%s", containerLabelKey, containerLabelValue)
-	psCmd := exec.CommandContext(ctx, "docker", "ps", "-q", "--filter", filter)
-	psOutput, err := psCmd.Output()
+// Hit reports whether this node now holds the stored image's layers.
+func (b *Build) Hit() bool { return b != nil && b.hit }
+
+// CacheFrom is the BuildKit cache source for `devcontainer up --cache-from`, or "".
+func (b *Build) CacheFrom() string {
+	if b == nil {
+		return ""
+	}
+	return b.cacheFrom
+}
+
+// Release deletes the unpacked archive. Docker has imported what it needs once the build ends.
+func (b *Build) Release() {
+	if b == nil || b.dir == "" {
+		return
+	}
+	removeTree(b.dir)
+	b.dir, b.cacheFrom = "", ""
+}
+
+// Reject records that a build failed with the restored image, so the next save replaces it.
+func (b *Build) Reject() {
+	if b == nil {
+		return
+	}
+	b.Release()
+	b.store.forget(b.scope)
+}
+
+// Save stores the image of the devcontainer with the given label, unless the store already has
+// it. It is meant for a background goroutine and bounds itself with the upload timeout.
+func (b *Build) Save(ctx context.Context, labelKey, labelValue string) error {
+	if b == nil {
+		return nil
+	}
+	s := b.store
+	ctx, cancel := context.WithTimeout(ctx, s.opts.UploadTimeout)
+	defer cancel()
+	select {
+	case s.saveSlot <- struct{}{}:
+		defer func() { <-s.saveSlot }()
+	case <-ctx.Done():
+		return fmt.Errorf("another cache save is still running: %w", ctx.Err())
+	}
+
+	image, err := builtImage(ctx, labelKey, labelValue)
 	if err != nil {
-		return fmt.Errorf("failed to find devcontainer: %w", err)
+		return err
 	}
+	if known, ok := s.lookup(b.scope); ok && known.layers == image.layers {
+		known.imageID = image.id
+		s.remember(b.scope, known)
+		slog.Info("Devcontainer cache is up to date", "workspaceId", b.scope.WorkspaceID)
+		return nil
+	}
+	if s.isNotCacheable(image.id) {
+		return nil
+	}
+	if err := s.requireFreeSpace(image.sizeBytes, 1); err != nil {
+		return err
+	}
+	return s.saveImage(ctx, b.scope, image)
+}
 
-	containers := strings.Fields(string(psOutput))
-	if len(containers) == 0 {
-		return fmt.Errorf("no running devcontainer found for label %s=%s", containerLabelKey, containerLabelValue)
-	}
-	if len(containers) > 1 {
-		slog.Warn("Multiple containers found for label; using first match",
-			"label", fmt.Sprintf("%s=%s", containerLabelKey, containerLabelValue),
-			"count", len(containers),
-			"selected", containers[0])
-	}
-	containerID := containers[0]
-
-	// Get the image ID from the container.
-	inspectCmd := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.Image}}", containerID)
-	inspectOutput, err := inspectCmd.Output()
-	if err != nil {
-		return fmt.Errorf("failed to inspect container image: %w", err)
-	}
-	imageID := strings.TrimSpace(string(inspectOutput))
-	if imageID == "" {
-		return fmt.Errorf("container %s has no image ID", containerID)
-	}
-
-	// Tag the image.
-	tagCmd := exec.CommandContext(ctx, "docker", "tag", imageID, cacheRef)
-	if tagOutput, tagErr := tagCmd.CombinedOutput(); tagErr != nil {
-		return fmt.Errorf("docker tag failed: %w: %s", tagErr, strings.TrimSpace(string(tagOutput)))
-	}
-
-	// Push the tagged image.
+func (s *Store) saveImage(ctx context.Context, scope Scope, image localImage) error {
 	start := time.Now()
-	pushCmd := exec.CommandContext(ctx, "docker", "push", cacheRef)
-	pushOutput, err := pushCmd.CombinedOutput()
+	// `docker save` writes its own temporary file next to the output, so give it a directory.
+	dir, err := os.MkdirTemp(s.opts.Dir, saveDirPrefix)
 	if err != nil {
-		return fmt.Errorf("docker push failed: %w: %s", err, strings.TrimSpace(string(pushOutput)))
+		return fmt.Errorf("create cache directory: %w", err)
 	}
+	defer removeTree(dir)
+	path := filepath.Join(dir, "image.tar")
+	if err := exportImage(ctx, image.name, path); err != nil {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open cache archive: %w", err)
+	}
+	defer file.Close()
+	// Read it the way a restore will, so an archive no node can use is never stored.
+	archive, err := inspectArchive(file)
+	if err != nil {
+		s.markNotCacheable(image.id)
+		return err
+	}
+	if !archive.hasInlineCache {
+		s.markNotCacheable(image.id)
+		slog.Info("Devcontainer image has no build cache to store", "workspaceId", scope.WorkspaceID)
+		return nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("read cache archive size: %w", err)
+	}
+	exported := time.Now()
 
-	slog.Info("Cache image pushed successfully", "ref", cacheRef, "duration", time.Since(start).Round(time.Second))
+	enabled, url, err := s.uploadLink(ctx, scope, info.Size())
+	if errors.Is(err, errRefused) {
+		s.markNotCacheable(image.id)
+	}
+	if err != nil || !enabled {
+		return err
+	}
+	etag, err := s.putArchive(ctx, url, file, info.Size())
+	if err != nil {
+		return err
+	}
+	s.remember(scope, storedImage{etag: etag, layers: archive.layers, imageID: image.id})
+	slog.Info("Devcontainer cache saved", "workspaceId", scope.WorkspaceID, "bytes", info.Size(),
+		"exportDuration", exported.Sub(start).Round(time.Millisecond),
+		"uploadDuration", time.Since(exported).Round(time.Millisecond))
 	return nil
 }
+
+func (s *Store) lookup(scope Scope) (storedImage, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	image, ok := s.known[scope.key()]
+	return image, ok
+}
+
+func (s *Store) remember(scope Scope, image storedImage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.known[scope.key()] = image
+}
+
+func (s *Store) forget(scope Scope) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.known, scope.key())
+}
+
+func (s *Store) isNotCacheable(imageID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.notCacheable[imageID]
+}
+
+func (s *Store) markNotCacheable(imageID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notCacheable[imageID] = true
+}
+
+func (s *Store) requireFreeSpace(archiveBytes int64, factor int64) error {
+	if err := os.MkdirAll(s.opts.Dir, 0o700); err != nil {
+		return fmt.Errorf("create cache directory: %w", err)
+	}
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(s.opts.Dir, &stat); err != nil {
+		return fmt.Errorf("read free disk space: %w", err)
+	}
+	free := int64(stat.Bavail) * stat.Bsize
+	if need := archiveBytes*factor + s.opts.MinFreeBytes; free < need {
+		return fmt.Errorf("not enough disk for the devcontainer cache: %d bytes free, %d needed", free, need)
+	}
+	return nil
+}
+
+// removeLeftovers deletes archives a previous agent process left behind.
+func (s *Store) removeLeftovers() {
+	entries, err := os.ReadDir(s.opts.Dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), restoreDirPrefix) || strings.HasPrefix(entry.Name(), saveDirPrefix) {
+			removeTree(filepath.Join(s.opts.Dir, entry.Name()))
+		}
+	}
+}
+
+func removeTree(path string) {
+	if err := os.RemoveAll(path); err != nil {
+		slog.Warn("Failed to delete devcontainer cache files", "path", path, "error", err)
+	}
+}
+
+func architecture() string { return runtime.GOARCH }

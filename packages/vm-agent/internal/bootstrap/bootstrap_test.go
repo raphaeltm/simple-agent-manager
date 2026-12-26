@@ -1445,7 +1445,7 @@ exit 1
 		Repository:   "owner/my-repo",
 	}
 
-	path, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "", "")
+	path, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "")
 	if err != nil {
 		t.Fatalf("writeMountOverrideConfig returned error: %v", err)
 	}
@@ -1499,7 +1499,7 @@ exit 1
 		Repository:   "owner/my-repo",
 	}
 
-	_, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "", "")
+	_, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "")
 	if err == nil {
 		t.Fatal("expected writeMountOverrideConfig to fail when runtime source is missing")
 	}
@@ -2257,7 +2257,7 @@ exit 1
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", "")
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
 	if err != nil {
 		t.Fatalf("ensureDevcontainerReady returned error: %v", err)
 	}
@@ -2351,7 +2351,7 @@ exit 0
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "sam-ws-logfail", "", "", "")
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "sam-ws-logfail", "", "", nil)
 	if err == nil {
 		t.Fatal("expected ensureDevcontainerReady to fail when build logs cannot be persisted")
 	}
@@ -2457,7 +2457,7 @@ func TestEnsureDevcontainerReadyNoFallbackWhenRepoConfigSucceeds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", "")
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
 	if err != nil {
 		t.Fatalf("ensureDevcontainerReady returned error: %v", err)
 	}
@@ -2474,7 +2474,7 @@ func TestEnsureDevcontainerReadyNoConfigUsesLightweightDefault(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", "")
+	usedFallback, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
 	if err != nil {
 		t.Fatalf("ensureDevcontainerReady returned error: %v", err)
 	}
@@ -2500,7 +2500,7 @@ func TestEnsureDevcontainerReadyNoConfigLightweightStartupHonorsBuildTimeout(t *
 	defer cancel()
 
 	startedAt := time.Now()
-	_, err := ensureDevcontainerReady(ctx, cfg, "", "", "", "")
+	_, err := ensureDevcontainerReady(ctx, cfg, "", "", "", nil)
 	if err == nil {
 		t.Fatal("expected no-config lightweight startup to time out")
 	}
@@ -2512,7 +2512,7 @@ func TestEnsureDevcontainerReadyNoConfigLightweightStartupHonorsBuildTimeout(t *
 func TestEnsureDevcontainerReadyExplicitMissingNamedConfigDoesNotFallback(t *testing.T) {
 	cfg := newNoConfigDevcontainerReadyConfig(t, "/workspace/ws-missing-named-config", filepath.Join(t.TempDir(), "default-devcontainer.json"))
 
-	usedFallback, err := ensureDevcontainerReady(context.Background(), cfg, "", "", "python", "")
+	usedFallback, err := ensureDevcontainerReady(context.Background(), cfg, "", "", "python", nil)
 	if err == nil {
 		t.Fatal("expected missing explicit devcontainer config to fail")
 	}
@@ -3196,7 +3196,7 @@ func TestConfigureSystemGitWith(t *testing.T) {
 func TestWriteCredentialOverrideConfig(t *testing.T) {
 	t.Parallel()
 
-	path, err := writeCredentialOverrideConfig("/tmp/git-credential-sam-test", "")
+	path, err := writeCredentialOverrideConfig("/tmp/git-credential-sam-test")
 	if err != nil {
 		t.Fatalf("writeCredentialOverrideConfig failed: %v", err)
 	}
@@ -3241,171 +3241,12 @@ func TestWriteCredentialOverrideConfig(t *testing.T) {
 func TestWriteCredentialOverrideConfigEmpty(t *testing.T) {
 	t.Parallel()
 
-	path, err := writeCredentialOverrideConfig("", "")
+	path, err := writeCredentialOverrideConfig("")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if path != "" {
 		t.Fatalf("expected empty path for empty input, got %q", path)
-	}
-}
-
-func TestWriteMountOverrideConfigWithCacheFrom(t *testing.T) {
-	mockBinDir := t.TempDir()
-	mockDevcontainer := filepath.Join(mockBinDir, "devcontainer")
-	mockScript := `#!/bin/sh
-if [ "$1" = "read-configuration" ]; then
-  cat <<'EOF'
-{
-  "outcome": "success",
-  "mergedConfiguration": {
-    "name": "Repo Config",
-    "image": "mcr.microsoft.com/devcontainers/typescript-node:24-bookworm"
-  }
-}
-EOF
-  exit 0
-fi
-exit 1
-`
-	if err := os.WriteFile(mockDevcontainer, []byte(mockScript), 0o755); err != nil {
-		t.Fatalf("failed to write mock devcontainer: %v", err)
-	}
-	t.Setenv("PATH", mockBinDir+":"+os.Getenv("PATH"))
-
-	cfg := &config.Config{
-		WorkspaceDir: "/workspace/my-repo",
-		Repository:   "owner/my-repo",
-	}
-
-	cacheRef := "ghcr.io/octocat/hello-world:devcontainer-cache"
-	path, err := writeMountOverrideConfig(context.Background(), cfg, "sam-ws-abc123", "", "", cacheRef)
-	if err != nil {
-		t.Fatalf("writeMountOverrideConfig returned error: %v", err)
-	}
-	defer os.Remove(path)
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("failed to read config: %v", err)
-	}
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-
-	cacheFromArr, ok := parsed["cacheFrom"].([]interface{})
-	if !ok || len(cacheFromArr) != 1 {
-		t.Fatalf("expected cacheFrom array with 1 entry, got %v", parsed["cacheFrom"])
-	}
-	if cacheFromArr[0] != cacheRef {
-		t.Fatalf("expected cacheFrom[0] = %q, got %q", cacheRef, cacheFromArr[0])
-	}
-}
-
-func TestWriteCredentialOverrideConfigWithCacheFrom(t *testing.T) {
-	t.Parallel()
-
-	cacheRef := "ghcr.io/octocat/hello-world:devcontainer-cache"
-	path, err := writeCredentialOverrideConfig("", cacheRef)
-	if err != nil {
-		t.Fatalf("writeCredentialOverrideConfig failed: %v", err)
-	}
-	defer os.Remove(path)
-
-	if path == "" {
-		t.Fatal("expected non-empty path when cacheFrom is set")
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read failed: %v", err)
-	}
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-
-	cacheFromArr, ok := parsed["cacheFrom"].([]interface{})
-	if !ok || len(cacheFromArr) != 1 {
-		t.Fatalf("expected cacheFrom array with 1 entry, got %v", parsed["cacheFrom"])
-	}
-	if cacheFromArr[0] != cacheRef {
-		t.Fatalf("expected cacheFrom[0] = %q, got %q", cacheRef, cacheFromArr[0])
-	}
-
-	// Should not have mounts or containerEnv when only cacheFrom is set.
-	if _, ok := parsed["mounts"]; ok {
-		t.Fatal("expected no mounts when credHelperHostPath is empty")
-	}
-}
-
-func TestWriteCredentialOverrideConfigWithBothCredAndCache(t *testing.T) {
-	t.Parallel()
-
-	cacheRef := "ghcr.io/octocat/hello-world:devcontainer-cache"
-	path, err := writeCredentialOverrideConfig("/tmp/git-credential-sam-test", cacheRef)
-	if err != nil {
-		t.Fatalf("writeCredentialOverrideConfig failed: %v", err)
-	}
-	defer os.Remove(path)
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read failed: %v", err)
-	}
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-
-	// Should have both cacheFrom and mounts.
-	cacheFromArr, ok := parsed["cacheFrom"].([]interface{})
-	if !ok || len(cacheFromArr) != 1 || cacheFromArr[0] != cacheRef {
-		t.Fatalf("expected cacheFrom = [%q], got %v", cacheRef, parsed["cacheFrom"])
-	}
-	if _, ok := parsed["mounts"]; !ok {
-		t.Fatal("expected mounts when credHelperHostPath is set")
-	}
-	if _, ok := parsed["containerEnv"]; !ok {
-		t.Fatal("expected containerEnv when credHelperHostPath is set")
-	}
-}
-
-func TestWriteCacheOnlyOverrideConfig(t *testing.T) {
-	t.Parallel()
-
-	cacheRef := "ghcr.io/octocat/hello-world:devcontainer-cache"
-	path, err := writeCacheOnlyOverrideConfig(cacheRef)
-	if err != nil {
-		t.Fatalf("writeCacheOnlyOverrideConfig failed: %v", err)
-	}
-	defer os.Remove(path)
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read failed: %v", err)
-	}
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
-
-	cacheFromArr, ok := parsed["cacheFrom"].([]interface{})
-	if !ok || len(cacheFromArr) != 1 {
-		t.Fatalf("expected cacheFrom array with 1 entry, got %v", parsed["cacheFrom"])
-	}
-	if cacheFromArr[0] != cacheRef {
-		t.Fatalf("expected cacheFrom[0] = %q, got %q", cacheRef, cacheFromArr[0])
-	}
-
-	// Should only have cacheFrom, nothing else.
-	if len(parsed) != 1 {
-		t.Fatalf("expected only cacheFrom key, got keys: %v", parsed)
 	}
 }
 

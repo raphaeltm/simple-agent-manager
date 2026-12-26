@@ -361,33 +361,33 @@ func TestAdditionalFeaturesOverride(t *testing.T) {
 	}
 }
 
-func TestLoadDevcontainerCacheCredentials(t *testing.T) {
+func TestLoadDevcontainerCache(t *testing.T) {
 	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
 	t.Setenv("WORKSPACE_ID", "ws-123")
-	t.Setenv("DEVCONTAINER_CACHE_ENABLED", "true")
-	t.Setenv("DEVCONTAINER_CACHE_REGISTRY", "registry.cloudflare.com")
-	t.Setenv("DEVCONTAINER_CACHE_USERNAME", "cache-user")
-	t.Setenv("DEVCONTAINER_CACHE_PASSWORD", "cache-password")
-	t.Setenv("DEVCONTAINER_CACHE_REF", "registry.cloudflare.com/acct/octo-repo:devcontainer-cache")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
-	if !cfg.DevcontainerCacheEnabled {
-		t.Fatal("DevcontainerCacheEnabled = false, want true")
+	if cfg.DevcontainerCacheEnabled || cfg.DevcontainerCacheDir != "/var/lib/vm-agent/devcontainer-cache" ||
+		cfg.DevcontainerCacheDownloadTimeout != 3*time.Minute || cfg.DevcontainerCachePushTimeout != 10*time.Minute ||
+		cfg.DevcontainerCacheMinFreeBytes != 2<<30 {
+		t.Fatalf("unexpected defaults: %v %q %v %v %d", cfg.DevcontainerCacheEnabled, cfg.DevcontainerCacheDir,
+			cfg.DevcontainerCacheDownloadTimeout, cfg.DevcontainerCachePushTimeout, cfg.DevcontainerCacheMinFreeBytes)
 	}
-	if cfg.DevcontainerCacheRegistry != "registry.cloudflare.com" {
-		t.Fatalf("DevcontainerCacheRegistry = %q", cfg.DevcontainerCacheRegistry)
+
+	t.Setenv("DEVCONTAINER_CACHE_ENABLED", "true")
+	t.Setenv("DEVCONTAINER_CACHE_DIR", "/data/cache")
+	t.Setenv("DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT", "30s")
+	t.Setenv("DEVCONTAINER_CACHE_PUSH_TIMEOUT", "2m")
+	t.Setenv("DEVCONTAINER_CACHE_MIN_FREE_BYTES", "1024")
+	if cfg, err = Load(); err != nil {
+		t.Fatalf("Load returned error: %v", err)
 	}
-	if cfg.DevcontainerCacheUsername != "cache-user" {
-		t.Fatalf("DevcontainerCacheUsername = %q", cfg.DevcontainerCacheUsername)
-	}
-	if cfg.DevcontainerCachePassword != "cache-password" {
-		t.Fatalf("DevcontainerCachePassword = %q", cfg.DevcontainerCachePassword)
-	}
-	if cfg.DevcontainerCacheRef != "registry.cloudflare.com/acct/octo-repo:devcontainer-cache" {
-		t.Fatalf("DevcontainerCacheRef = %q", cfg.DevcontainerCacheRef)
+	if !cfg.DevcontainerCacheEnabled || cfg.DevcontainerCacheDir != "/data/cache" ||
+		cfg.DevcontainerCacheDownloadTimeout != 30*time.Second || cfg.DevcontainerCachePushTimeout != 2*time.Minute ||
+		cfg.DevcontainerCacheMinFreeBytes != 1024 {
+		t.Fatalf("overrides were not applied: dir=%q download=%v", cfg.DevcontainerCacheDir, cfg.DevcontainerCacheDownloadTimeout)
 	}
 }
 
@@ -1017,6 +1017,7 @@ func validConfig() *Config {
 		Port:                                    8080,
 		ControlPlaneURL:                         "https://api.example.com",
 		NodeID:                                  "node-1",
+		DevcontainerCacheDownloadTimeout:        DefaultDevcontainerCacheDownloadTimeout,
 		SessionMaxCount:                         100,
 		WSReadBufferSize:                        1024,
 		WSWriteBufferSize:                       1024,

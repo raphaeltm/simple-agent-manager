@@ -44,12 +44,6 @@ func createWorkspaceRuntimeOptions(body createWorkspaceRequest, devcontainerConf
 		DefaultBranch:          strings.TrimSpace(body.DefaultBranch),
 		ProjectID:              strings.TrimSpace(body.ProjectID),
 		TaskID:                 strings.TrimSpace(body.TaskID),
-		DevcontainerCache: DevcontainerCacheCredentials{
-			Registry: strings.TrimSpace(body.DevcontainerCache.Registry),
-			Username: strings.TrimSpace(body.DevcontainerCache.Username),
-			Password: strings.TrimSpace(body.DevcontainerCache.Password),
-			Ref:      strings.TrimSpace(body.DevcontainerCache.Ref),
-		},
 	}
 }
 

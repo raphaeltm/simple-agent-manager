@@ -11,6 +11,7 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/cache"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/container"
 	"github.com/workspace/vm-agent/internal/deploy"
@@ -298,6 +299,18 @@ func New(cfg *config.Config) (*Server, error) {
 		inFlightJobs:        make(map[string]struct{}),
 		deployEngines:       make(map[string]*deploy.Engine),
 		deployRetiring:      make(map[string]bool),
+	}
+	if cfg.DevcontainerCacheEnabled {
+		s.devcontainerCache = cache.NewStore(cache.Options{
+			ControlPlaneURL: cfg.ControlPlaneURL,
+			NodeID:          cfg.NodeID,
+			NodeToken:       s.getCallbackToken,
+			Dir:             cfg.DevcontainerCacheDir,
+			DownloadTimeout: cfg.DevcontainerCacheDownloadTimeout,
+			UploadTimeout:   cfg.DevcontainerCachePushTimeout,
+			MinFreeBytes:    cfg.DevcontainerCacheMinFreeBytes,
+			APITimeout:      cfg.HTTPCallbackTimeout,
+		})
 	}
 	s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
 	if resourceGuard != nil {

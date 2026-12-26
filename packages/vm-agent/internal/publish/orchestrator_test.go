@@ -330,24 +330,6 @@ func TestServiceSlugFallbacks(t *testing.T) {
 	}
 }
 
-func TestTargetRefDigestReferenceFallsBackToLatest(t *testing.T) {
-	creds := &PushCredentials{Registry: "reg", Namespace: "ns"}
-	got := targetRef(creds, "api", "sha256:deadbeef")
-	want := "reg/ns-api:latest"
-	if got != want {
-		t.Errorf("targetRef digest ref = %q, want %q", got, want)
-	}
-}
-
-func TestTargetRefEmptyReferenceFallsBackToLatest(t *testing.T) {
-	creds := &PushCredentials{Registry: "reg", Namespace: "ns"}
-	got := targetRef(creds, "api", "")
-	want := "reg/ns-api:latest"
-	if got != want {
-		t.Errorf("targetRef empty ref = %q, want %q", got, want)
-	}
-}
-
 func TestIsDigestReference(t *testing.T) {
 	if !IsDigestReference("sha256:abc") {
 		t.Error("sha256: prefix should be a digest reference")

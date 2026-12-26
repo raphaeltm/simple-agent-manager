@@ -206,12 +206,11 @@ func Load() (*Config, error) {
 		WorkspaceBuildQueueDepth: getBoundedPositiveEnvInt("WORKSPACE_BUILD_QUEUE_DEPTH", DefaultWorkspaceBuildQueueDepth, MaxWorkspaceBuildQueueDepth),
 
 		// Devcontainer cache settings — opportunistic image caching.
-		DevcontainerCacheEnabled:     getEnvBool("DEVCONTAINER_CACHE_ENABLED", false),
-		DevcontainerCacheRegistry:    getEnv("DEVCONTAINER_CACHE_REGISTRY", "ghcr.io"),
-		DevcontainerCacheUsername:    getEnv("DEVCONTAINER_CACHE_USERNAME", ""),
-		DevcontainerCachePassword:    getEnv("DEVCONTAINER_CACHE_PASSWORD", ""),
-		DevcontainerCacheRef:         getEnv("DEVCONTAINER_CACHE_REF", ""),
-		DevcontainerCachePushTimeout: getEnvDuration("DEVCONTAINER_CACHE_PUSH_TIMEOUT", DefaultDevcontainerCachePushTimeout),
+		DevcontainerCacheEnabled:         getEnvBool("DEVCONTAINER_CACHE_ENABLED", false),
+		DevcontainerCacheDir:             getEnv("DEVCONTAINER_CACHE_DIR", "/var/lib/vm-agent/devcontainer-cache"),
+		DevcontainerCacheDownloadTimeout: getEnvDuration("DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT", DefaultDevcontainerCacheDownloadTimeout),
+		DevcontainerCachePushTimeout:     getEnvDuration("DEVCONTAINER_CACHE_PUSH_TIMEOUT", DefaultDevcontainerCachePushTimeout),
+		DevcontainerCacheMinFreeBytes:    getEnvInt64("DEVCONTAINER_CACHE_MIN_FREE_BYTES", DefaultDevcontainerCacheMinFreeBytes),
 
 		// Cloud provider (set via cloud-init)
 		Provider: getEnv("PROVIDER", ""),

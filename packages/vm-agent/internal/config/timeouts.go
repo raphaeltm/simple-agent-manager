@@ -57,7 +57,17 @@ const (
 	// lifecycle context. Override via ACP_USAGE_PROBE_TIMEOUT.
 	DefaultACPUsageProbeTimeout = 10 * time.Second
 
-	// DefaultDevcontainerCachePushTimeout bounds best-effort devcontainer cache pushes.
+	// DefaultDevcontainerCacheDownloadTimeout bounds fetching a stored devcontainer image.
+	// The largest one (4 GiB) takes about 86 s at 50 MB/s; past this the workspace builds
+	// without the cache. Override via DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT.
+	DefaultDevcontainerCacheDownloadTimeout = 3 * time.Minute
+
+	// DefaultDevcontainerCacheMinFreeBytes is the disk space the devcontainer cache leaves
+	// free. Override via DEVCONTAINER_CACHE_MIN_FREE_BYTES.
+	DefaultDevcontainerCacheMinFreeBytes = 2 << 30
+
+	// DefaultDevcontainerCachePushTimeout bounds exporting and storing a devcontainer image
+	// in the background.
 	// Override via DEVCONTAINER_CACHE_PUSH_TIMEOUT.
 	DefaultDevcontainerCachePushTimeout = 10 * time.Minute
 

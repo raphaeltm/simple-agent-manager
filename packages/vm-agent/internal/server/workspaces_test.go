@@ -152,10 +152,24 @@ func TestNewServerUsesDefaultWorkspaceBuildQueueDepthAboveMax(t *testing.T) {
 	}
 }
 
+func TestNewServerUsesTheDevcontainerCacheOnlyWhenEnabled(t *testing.T) {
+	if srv := newWorkspaceBuildQueueDepthTestServer(t, "node-no-cache", 1); srv.devcontainerCache != nil {
+		t.Fatal("a node with the cache off must not have a cache store")
+	}
+	srv := newWorkspaceBuildQueueDepthTestServer(t, "node-cache", 1, func(cfg *config.Config) {
+		cfg.DevcontainerCacheEnabled = true
+		cfg.DevcontainerCacheDir = t.TempDir()
+	})
+	if srv.devcontainerCache == nil {
+		t.Fatal("a node with the cache on has no cache store")
+	}
+}
+
 func newWorkspaceBuildQueueDepthTestServer(
 	t *testing.T,
 	nodeID string,
 	workspaceBuildQueueDepth int,
+	changes ...func(*config.Config),
 ) *Server {
 	t.Helper()
 
@@ -192,6 +206,9 @@ func newWorkspaceBuildQueueDepthTestServer(
 		WorkspaceBuildQueueDepth: workspaceBuildQueueDepth,
 	}
 
+	for _, change := range changes {
+		change(cfg)
+	}
 	srv, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New returned error: %v", err)

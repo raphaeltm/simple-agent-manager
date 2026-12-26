@@ -387,6 +387,7 @@ func (c *Config) Validate() error {
 		{"MCP_BUILD_PREPARE_TIMEOUT", c.MCPBuildPrepareTimeout},
 		{"DEPLOY_PREFLIGHT_COMMAND_TIMEOUT", c.DeployPreflightCommandTimeout},
 		{"LOG_STREAM_PING_WRITE_TIMEOUT", c.LogStreamPingWriteTimeout},
+		{"DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT", c.DevcontainerCacheDownloadTimeout},
 		{"DEVCONTAINER_CACHE_PUSH_TIMEOUT", c.DevcontainerCachePushTimeout},
 		{"ACP_CREDENTIAL_SYNC_TIMEOUT", c.ACPCredentialSyncTimeout},
 		{"ACP_RESTART_ATTEMPT_TIMEOUT", c.ACPRestartAttemptTimeout},
