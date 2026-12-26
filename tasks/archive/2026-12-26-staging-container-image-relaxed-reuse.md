@@ -39,6 +39,13 @@ Added after local review:
 - [x] A strict append still works when that record cannot be read
 - [x] Docs: published images follow their release; when an earlier recorded image can return
 
+Added after CodeRabbit:
+
+- [x] A full build first discards the image's earlier dated records, so a failed image cannot return when
+      its replacement was pushed but not recorded
+- [x] The age is measured after the record is read
+- [x] Installer guide: published images follow their release in staging mode too
+
 ## Acceptance criteria
 
 All in `scripts/deploy/installer-engine-staging-images.test.ts`.
@@ -60,6 +67,6 @@ Both are staging only and end 24 hours after the recorded build started.
 - An image whose rollout failed can be reused after a deploy with other own inputs succeeded. The
   strict match already behaves this way.
 
-## Left for merge approval
+## Staging, review and merge
 
-Staging deploy and its video, and CodeRabbit: the PR is a draft by instruction.
+The staging deploys, their video and the review outcomes are in PR #3287.

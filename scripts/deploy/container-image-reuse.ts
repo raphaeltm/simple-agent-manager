@@ -55,6 +55,7 @@ import {
 
 export { BUILD_FLAGS, type ContainerTarget, ImageBuildError, type RegistryIo };
 import {
+  NO_BUILD,
   recordBuild,
   stagingMatch,
   type StagingNames,
@@ -237,7 +238,7 @@ async function recordedImage(
       };
     }
     const recent =
-      deps.staging && (await stagingMatch(deps.staging, repository, names.staging, deps.now()));
+      deps.staging && (await stagingMatch(deps.staging, repository, names.staging, deps.now));
     if (recent) return recent;
   } catch (error) {
     return { cause: 'records-unreadable', reason: `image records unreadable: ${message(error)}` };
@@ -315,6 +316,7 @@ export async function resolveContainerImage(
   }
   try {
     // Staging mode: timed before an uncached build, so no image looks newer than its packages.
+    await rememberBuild(Object.values(staging), NO_BUILD.digest, NO_BUILD.builtAt);
     const builtAt = deps.now();
     const fresh = !!deps.staging || ['rollout-failed', 'rollout-unreadable'].includes(why.cause);
     const digest = await deps.registry.buildAndPush(target, repository, tag, fresh);

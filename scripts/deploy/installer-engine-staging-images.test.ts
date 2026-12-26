@@ -9,16 +9,30 @@ import {
   SANDBOX_SCRIPT,
 } from './installer-engine-staging-images-fixture';
 
-const { bucket } = vi.hoisted(() => ({ bucket: new Map<string, string>() }));
+const { bucket, state } = vi.hoisted(() => ({
+  bucket: new Map<string, string>(),
+  /** What the state bucket does besides storing: called for every record. */
+  state: {
+    read: (_body: string): void => undefined,
+    write: (_body: string): void => undefined,
+  },
+}));
 vi.mock('./installer-build-cache.mjs', async (original) => ({
   ...(await original<object>()),
   r2CacheStore: () => ({
     async get(key: string, file: string) {
       const value = bucket.get(key);
-      if (value !== undefined) writeFileSync(file, value);
+      if (value !== undefined) {
+        state.read(value);
+        writeFileSync(file, value);
+      }
       return value !== undefined;
     },
-    put: async (key: string, file: string) => void bucket.set(key, readFileSync(file, 'utf8')),
+    async put(key: string, file: string) {
+      const body = readFileSync(file, 'utf8');
+      state.write(body);
+      bucket.set(key, body);
+    },
   }),
 }));
 // The staged Codex archive is a stand-in, so it cannot match the pins of the real source.
@@ -50,6 +64,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   bucket.clear();
+  state.read = state.write = () => undefined;
   rmSync(sam.directory, { recursive: true, force: true });
 });
 
@@ -97,6 +112,16 @@ describe('an image whose outside packages moved, in an installation in staging m
     sam.outside = 'second';
     now += age;
     expect(cost(await deploy())).toEqual(expected);
+  });
+
+  it('is built in full when it turns 24 hours old while its record is read', async () => {
+    await deploy();
+    sam.outside = 'second';
+    now += 24 * HOUR - 1;
+    state.read = (body) => {
+      if ('builtAt' in JSON.parse(body)) now += 1;
+    };
+    expect((await deploy()).labels[0]).toBe('sandboxdo built inputs-changed');
   });
 
   it('is built in full 24 hours after its full build, however often it was reused', async () => {
@@ -377,6 +402,21 @@ describe('the other reasons to build in full stay, in staging mode', () => {
     const next = await deploy({ files: { [SANDBOX_SCRIPT]: 'changed' } });
     expect(cost(next)).toEqual({ builds: 1, appends: 0, pushes: 1, rollouts: 1 });
     expect(next.labels[0]).toBe('sandboxdo built rollout-failed');
+    expect(next.images.SandboxDO).not.toBe(failed.images.SandboxDO);
+  });
+
+  it('a rollout that failed, also when the image that replaced it could not be recorded', async () => {
+    const failed = await sam.deploy({ stagingMode: true, rollout: 'failed' });
+    expect(failed.error).toBeDefined();
+    sam.outside = 'second';
+    state.write = (body) => {
+      if ((JSON.parse(body) as { builtAt?: number }).builtAt) throw new Error('bucket unavailable');
+    };
+    expect((await deploy()).labels[0]).toBe('sandboxdo built rollout-failed');
+    state.write = () => undefined;
+    sam.outside = 'third';
+    const next = await deploy();
+    expect(next.labels[0]).toBe('sandboxdo built inputs-changed');
     expect(next.images.SandboxDO).not.toBe(failed.images.SandboxDO);
   });
 

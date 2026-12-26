@@ -78,11 +78,12 @@ export async function stagingMatch(
   rule: StagingRule,
   repository: string,
   names: StagingNames,
-  now: number
+  now: () => number
 ): Promise<StagingMatch | null> {
   const recent = async (name: string) => {
     const build = await rule.records.readBuild(repository, name);
-    const age = build ? now - build.builtAt : Number.NaN;
+    // The clock after the read: a slow read must not carry an image past the limit.
+    const age = build ? now() - build.builtAt : Number.NaN;
     // A build time in the future is as unknown as a missing one.
     return build && age >= 0 && age < rule.maxAgeMs ? { ...build, age } : null;
   };
@@ -104,6 +105,9 @@ export async function stagingMatch(
     }
   );
 }
+
+/** Written before a full build: too old to match, so no earlier image stands in for a lost record. */
+export const NO_BUILD: RecentBuild = { digest: `sha256:${'0'.repeat(64)}`, builtAt: 0 };
 
 /** Does nothing outside staging mode, or for an image whose build time is unknown. */
 export async function recordBuild(
