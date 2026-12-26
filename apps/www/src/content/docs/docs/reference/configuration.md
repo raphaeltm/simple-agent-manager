@@ -207,29 +207,29 @@ Sandbox runtime surfaces and is not required for guided login.
 
 The variables below tune the **Instant** (Cloudflare Container) runtime — how long a session stays awake, how long a wake may take, and how many snapshot restores are attempted before a session is failed. See [Instant Sessions](/docs/guides/instant-sessions/) for what each of these means to a user.
 
-| Variable                                   | Default          | Description                                                                                                                                                                                |
-| ------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `CF_CONTAINER_ENABLED`                     | `true`           | Enables Cloudflare Container instant sessions for matching profiles and zero-config runtime selection. Set `false` to force cloud VM runtime.                                              |
-| `CF_CONTAINER_SLEEP_AFTER`                 | `1h`             | Normal inactivity window before an Instant container sleeps. Sleep remains recoverable through the runtime-neutral session snapshot.                                                       |
-| `CF_CONTAINER_ACTIVE_WORK_MAX_MS`          | `7200000`        | Defensive maximum lifetime for an active-work keepalive lease.                                                                                                                             |
-| `CF_CONTAINER_KEEPALIVE_RENEW_INTERVAL_MS` | `300000`         | Interval used to renew the container activity timeout while prompt work is active.                                                                                                         |
-| `CF_CONTAINER_WAKE_TIMEOUT_MS`             | `120000`         | Maximum time for a sleeping container to launch, restore its snapshot, and accept the triggering request.                                                                                  |
-| `CF_CONTAINER_RECOVERY_MAX_ATTEMPTS`       | `2`              | Maximum snapshot restore attempts before SAM reconciles the runtime, workspace, agent session, and active task to a visible terminal recovery failure.                                     |
-| `INSTANT_STALE_CALLBACK_MARGIN_MS`         | `60000` (60 sec) | Freshness margin used to reject destructive (error/failed) callbacks arriving from a superseded Instant container generation after the runtime row was reconciled by a completed recovery. |
-| `CF_CONTAINER_CREATE_WORKSPACE_TIMEOUT_MS` | `120000`         | Budget for the synchronous instant-session create-workspace request, which includes the repository clone inside the container.                                                             |
-| `CF_CONTAINER_CLONE_FILTER`                | `blob:none`      | Git partial-clone filter forwarded to instant containers as `STANDALONE_CLONE_FILTER`. Set `off` to force full clones.                                                                     |
+| Variable                                   | Default          | Description                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CF_CONTAINER_ENABLED`                     | `true`           | Enables Cloudflare Container instant sessions for matching profiles and zero-config runtime selection. Set `false` to force cloud VM runtime.                                                                                                                                                  |
+| `CF_CONTAINER_SLEEP_AFTER`                 | `1h`             | Normal inactivity window before an Instant container sleeps. Sleep remains recoverable through the runtime-neutral session snapshot.                                                                                                                                                           |
+| `CF_CONTAINER_ACTIVE_WORK_MAX_MS`          | `7200000`        | Defensive maximum lifetime for an active-work keepalive lease.                                                                                                                                                                                                                                 |
+| `CF_CONTAINER_KEEPALIVE_RENEW_INTERVAL_MS` | `300000`         | Interval used to renew the container activity timeout while prompt work is active.                                                                                                                                                                                                             |
+| `CF_CONTAINER_WAKE_TIMEOUT_MS`             | `120000`         | Maximum time for a sleeping container to launch, restore its snapshot, and accept the triggering request.                                                                                                                                                                                      |
+| `CF_CONTAINER_RECOVERY_MAX_ATTEMPTS`       | `2`              | Maximum snapshot restore attempts. If the last one starts the container but cannot restore the files, SAM keeps the save and starts a fresh agent. If it fails in any other way, SAM reconciles the runtime, workspace, agent session, and active task to a visible terminal recovery failure. |
+| `INSTANT_STALE_CALLBACK_MARGIN_MS`         | `60000` (60 sec) | Freshness margin used to reject destructive (error/failed) callbacks arriving from a superseded Instant container generation after the runtime row was reconciled by a completed recovery.                                                                                                     |
+| `CF_CONTAINER_CREATE_WORKSPACE_TIMEOUT_MS` | `120000`         | Budget for the synchronous instant-session create-workspace request, which includes the repository clone inside the container.                                                                                                                                                                 |
+| `CF_CONTAINER_CLONE_FILTER`                | `blob:none`      | Git partial-clone filter forwarded to instant containers as `STANDALONE_CLONE_FILTER`. Set `off` to force full clones.                                                                                                                                                                         |
 
 `CF_CONTAINER_RECOVERY_MAX_ATTEMPTS` has a deployment-safety minimum of `2`; smaller positive values resolve to `2`.
 
 ### Persistent session snapshots and sleep
 
-Sleeping and reclaimed Instant and VM sessions are restored from a snapshot of the agent's home directory and the repository work in progress. An ordinary sleep requires a complete snapshot before SAM tears down VM compute. When snapshots keep failing, a bounded fallback terminates the idle runtime while keeping its transcript and successful backups. If exact recovery cannot be verified, continuation uses a fresh workspace and the transcript ([SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot)). None of these limits are surfaced in the UI, so operators should set expectations deliberately — see [What gets restored](/docs/guides/instant-sessions/#what-gets-restored).
+Sleeping and reclaimed Instant and VM sessions are restored from a snapshot of the agent's session state, the repository work in progress, files attached to the chat, and as much of the home directory as fits. An ordinary sleep requires a complete snapshot before SAM tears down VM compute; optional home files and new repository files that did not fit do not make it incomplete, and SAM asks the agent about the important ones first (admin setting `sessionSnapshots.askAgentMinutes`). The admin setting `sessionSnapshots.uncompressedMaxMb` ([Admin settings](/docs/guides/admin-settings/#sleep-snapshots)) limits how much is read before compression. When snapshots keep failing, a bounded fallback terminates the idle runtime while keeping its transcript and successful backups. If exact recovery cannot be verified, continuation uses a fresh workspace and the transcript ([SAM could not save a complete snapshot](/docs/guides/session-troubleshooting/#sam-could-not-save-a-complete-snapshot)). None of these limits are surfaced in the UI, so operators should set expectations deliberately — see [What gets restored](/docs/guides/instant-sessions/#what-gets-restored).
 
 | Variable                                             | Default                  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SESSION_SNAPSHOT_TTL_DAYS`                          | `7`                      | Snapshot retention. A session sleeping longer than this cannot be fully restored.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`                | `268435456` (256 MiB)    | Max combined size of the home + work-in-progress snapshot. The higher default favors bounded retained R2 state over keeping a VM alive when a typical agent harness has accumulated substantial durable state.                                                                                                                                                                                                                                                                                                                          |
-| `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`             | `268435456` (256 MiB)    | Largest single file the snapshot scanner will include. This matches the total budget so durable agent state databases are not skipped solely because they are larger than the former 50 MiB cap.                                                                                                                                                                                                                                                                                                                                        |
+| `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`                | `268435456` (256 MiB)    | Max combined size of the compressed home archive and the work-in-progress bundle. The higher default favors bounded retained R2 state over keeping a VM alive when a typical agent harness has accumulated substantial durable state.                                                                                                                                                                                                                                                                                                   |
+| `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`             | `268435456` (256 MiB)    | Largest single uncommitted repository file a snapshot includes. For files outside the repository it applies only when set below the total budget; otherwise they are limited by their compressed size. This matches the total budget so durable agent state databases are not skipped solely because they are larger than the former 50 MiB cap.                                                                                                                                                                                        |
 | `SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS`          | `30000` (30 sec)         | No-progress timeout for each snapshot upload or download.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `SESSION_SNAPSHOT_UPLOAD_URL_TTL_SECONDS`            | `900` (15 min)           | Lifetime of direct R2 upload URLs used so large snapshots do not traverse the Worker request-body boundary. Current agents bind exact length and SHA-256; busy legacy VM agents stream through a current same-user VM relay that independently authenticates both nodes and removes callback credentials before R2. When R2 S3 credentials are unavailable, SAM retains the Worker upload path.                                                                                                                                         |
 | `SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS`                | `300000` (5 min)         | Budget for the vm-agent to accept the final checkpoint request. Durable completion is governed by progress reporting rather than this fixed wall clock.                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -408,9 +408,9 @@ Two settings bound the agent tools that manage Library files:
 
 ### Project file library cleanup
 
-| Variable                                    | Default | Description                                                                                                                                          |
-| ------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
+| Variable                                    | Default | Description                                                                                                                                                              |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LIBRARY_PROJECT_DELETE_CLEANUP_BATCH_SIZE` | `1000`  | Maximum project-owned library and chat-attachment objects listed and deleted per R2 page after project deletion. Values above R2's 1,000-object page maximum are capped. |
 
 ### Deployment release and compose artifact retention
 
@@ -445,20 +445,31 @@ then re-derives references from the remaining manifests
 Pulumi updates the existing assets bucket lifecycle resource on upgrades and creates
 the same rules on clean installs (`infra/resources/storage.ts:r2BucketLifecycle`).
 `temp-uploads/` is transient browser-upload staging; `tts/` is a regenerable audio
-cache. Durable `library/` content is deleted only with its project, and reachable
+cache. Durable `library/` content is deleted only with its project, as are the files
+people sent in chats under `chat-attachments/` (`deleteProjectChatAttachments`,
+`apps/api/src/services/chat-attachments.ts`). That deletion is one attempt, made after
+the project's rows are gone (the project delete route,
+`apps/api/src/routes/projects/crud.ts`), and is not retried. If it fails, the API logs
+`project_delete.library_cleanup_failed` or
+`project_delete.chat_attachment_cleanup_failed` with the project ID; a cleanup the
+platform ends early logs neither that nor its `..._cleanup_completed` line. Objects
+left behind can no longer be read through SAM, but they stay in the bucket until an
+operator deletes the `library/<projectId>/` and `chat-attachments/<projectId>/`
+prefixes with an S3-compatible tool. Reachable
 `compose-image-artifacts/` are governed by deployment release retention. Archived
 ProjectData tool payloads stay private and retrievable through Worker/MCP access
 paths while message rows retain their text in the Durable Object, so these durable
 prefixes do not have age-only lifecycle rules.
 
-| Pulumi option               | Default | Object prefix                 | Description                                                        |
-| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------ |
-| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle |
-| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                              |
-| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                       |
-| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                              |
-| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only           |
-| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only     |
+| Pulumi option               | Default | Object prefix                 | Description                                                               |
+| --------------------------- | ------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `sessionSnapshotTtlDays`    | `7`     | `session-snapshots/`          | Worker-owned retention from actual sleep; no age-only R2 lifecycle        |
+| `diagnosticIncidentTtlDays` | `7`     | configured private            | Private diagnostic artifact retention                                     |
+| `tempUploadTtlDays`         | `1`     | `temp-uploads/`               | Abandoned presigned browser upload retention                              |
+| `ttsTtlDays`                | `30`    | `tts/`                        | Regenerable TTS audio-cache retention                                     |
+| n/a                         | n/a     | `project-data/tool-payloads/` | Private ProjectData archive; Worker-owned retention only                  |
+| n/a                         | n/a     | `resource-history/`           | Private workspace resource chunks; Worker-owned retention only            |
+| n/a                         | n/a     | `chat-attachments/`           | Files people sent in chats; kept until the project is deleted, no setting |
 
 All TTL options must be positive integers. Set overrides with `pulumi config set`
 against the target stack before running its deployment workflow.
@@ -561,7 +572,7 @@ VM failures use a durable local SQLite outbox and a private R2 artifact. Generat
 
 The VM Agent process accepts the corresponding `ERROR_REPORT_*` overrides for flush interval, batch size/bytes, outbox size and path, SQLite busy timeout, HTTP timeout, retry bounds, attempts, spool path/bytes, artifact bytes, retention, collector timeout/count/concurrency, document bytes, recursive value depth/items, string bytes, structured event limit, response-read bytes, and persisted-error bytes. Generated deployments pass these validated values through cloud-init into the VM Agent systemd service, so overrides apply to newly provisioned nodes. Defaults are listed in `apps/api/.env.example`; the common defaults are a 32 KiB error batch, 1,000-row outbox, 2 MiB artifact, 20 MiB spool, and 24-hour local retention.
 
-Pulumi options `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer) configure the private prefix and an independent R2 lifecycle rule. They do not require a separate bucket or manually managed Worker variable. The prefix cannot begin with the application-owned namespaces `agents`, `cli`, `compose-image-artifacts`, `library`, `resource-history`, `session-snapshots`, `temp-uploads`, or `tts`, because the lifecycle would otherwise expire unrelated objects.
+Pulumi options `diagnosticIncidentPrefix` (default `diagnostic-incidents`) and `diagnosticIncidentTtlDays` (default `7`, any positive integer) configure the private prefix and an independent R2 lifecycle rule. They do not require a separate bucket or manually managed Worker variable. The prefix cannot begin with the application-owned namespaces `agents`, `chat-attachments`, `cli`, `compose-image-artifacts`, `library`, `resource-history`, `session-snapshots`, `temp-uploads`, or `tts`, because the lifecycle would otherwise expire unrelated objects.
 
 ### Platform Feedback Triage
 
@@ -1784,7 +1795,7 @@ The lint rule `sam/no-unguarded-outbound-fetch` keeps new requests on this path
 
 ## VM transport and TLS
 
-The tunnel environment settings below are provisioning inputs: a VM keeps the transport, connector binary and systemd configuration it received at creation. They do not reconfigure existing VMs.
+The tunnel environment settings below are provisioning inputs: a VM keeps the transport, connector binary and systemd configuration it received at creation. They do not reconfigure existing VMs. A [machine someone added](/docs/architecture/security/#machines-people-add-themselves) always uses a Cloudflare Tunnel, whatever `VM_AGENT_TRANSPORT` says, and the runtime token needs **Cloudflare One Connector: cloudflared → Edit** and **DNS → Edit** for it.
 
 Tunnel API retries and resource cleanup use **Admin → Settings → Operations** instead of deployment variables. These controls apply to subsequent calls and cleanup sweeps without redeploying:
 
@@ -1880,6 +1891,17 @@ Files attached to a project chat message are staged in R2 and delivered with the
 enforces the built-in size and count limits as well, so lowering those takes effect but raising
 them doesn't; the upload-link lifetime isn't checked in the browser. Set them in `wrangler.toml`
 `[vars]`.
+
+The staged upload is temporary (`temp-uploads/`, removed after `tempUploadTtlDays`). Just before a
+message is accepted, SAM also keeps a copy of each of its files under `chat-attachments/<projectId>/`
+(`keepChatAttachments()` in `apps/api/src/services/chat-attachments.ts`) so the sender and the
+project's members can open them again from the chat and the inbox. The copy is best effort: it
+is tried twice, and if both tries fail the message is still sent, the API logs
+`chat_attachments.keep_failed`, and the file's card says it is no longer available. A copy is
+written once and never replaced. Kept copies have no setting of their own: the limits below
+bound what can be sent, the copies do not count against the Library storage limit, and they are
+deleted with the project (one attempt; see
+[R2 object lifecycle retention](#r2-object-lifecycle-retention)).
 
 | Variable                            | Default              | Description                  |
 | ----------------------------------- | -------------------- | ---------------------------- |
@@ -1983,6 +2005,7 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 | `VITE_FILE_STILL_READ_TIMEOUT_MS`            | `20000`            | How long a card waits for a file before it stays on its type icon                                                                                    |
 | `VITE_FILE_STILL_MAX_CONCURRENT_READS`       | `3`                | Library files read at once for cards (pictures, video frames, PDF covers); the rest wait their turn                                                  |
 | `VITE_FILE_STILL_RETRY_DELAY_MS`             | `2000`             | Wait before the one second try at a picture, frame or cover that would not load                                                                      |
+| `VITE_GALLERY_LANDING_MS`                    | `2500`             | How long the inbox outlines the file you had paged to when its preview closes                                                                        |
 | `VITE_FILE_PREVIEW_LOAD_MAX_BYTES`           | `52428800` (50 MB) | Images below this size show click-to-load; above shows download link                                                                                 |
 | `VITE_PASTED_TEXT_ATTACHMENT_THRESHOLD`      | `4000`             | Pasted text at least this long becomes a text-file attachment. The deploy doesn't pass it through, so set it when you build the web app yourself     |
 | `VITE_ATTACHMENT_SNIFF_BYTES`                | `4096`             | Bytes read from an attachment's start to tell text from binary and draw its card's first line                                                        |

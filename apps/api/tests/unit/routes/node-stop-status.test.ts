@@ -188,6 +188,14 @@ describe('POST /api/nodes/:id/stop', () => {
     expect(mocks.stopNodeResources).toHaveBeenCalledWith('node-1', 'user-123', env);
   });
 
+  it('refuses to stop a machine its owner added', async () => {
+    const node = await mocks.requireNodeOwnership();
+    mocks.requireNodeOwnership.mockResolvedValue({ ...node, nodeClass: 'user-owned' });
+    const response = await app.request('/api/nodes/node-1/stop', { method: 'POST' }, env);
+    expect(response.status).toBe(409);
+    expect(mocks.stopNodeResources).not.toHaveBeenCalled();
+  });
+
   it('returns 404 when node is not found', async () => {
     mocks.requireNodeOwnership.mockRejectedValue(
       Object.assign(new Error('Node not found'), {
@@ -326,8 +334,10 @@ describe('DELETE /api/nodes/:id', () => {
         const chain: any = {};
         chain.from = vi.fn((table: any) => {
           // Reservation preflights have their own table; do not consume proof fixtures.
-          result = table?.[Symbol.for('drizzle:Name')] === 'deployment_publish_jobs'
-            ? [] : (selectResults[selectIndex++] ?? []);
+          result =
+            table?.[Symbol.for('drizzle:Name')] === 'deployment_publish_jobs'
+              ? []
+              : (selectResults[selectIndex++] ?? []);
           return chain;
         });
         chain.where = vi.fn(() =>

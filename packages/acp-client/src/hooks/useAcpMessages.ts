@@ -45,6 +45,8 @@ export type {
   ToolCallContentItem,
   ToolCallItem,
   UserMessage,
+  UserMessageAttachment,
+  UserMessageAttachments,
   UserMessageAttribution,
   UserMessageDelivery,
   UserMessageInboxReply,

@@ -241,14 +241,12 @@ describe('node resource deletion services', () => {
     };
   }
 
-  it('stopNodeResources takes a user-owned node OFFLINE (stopped), never deletes it or its VM', async () => {
+  it('stopNodeResources leaves a user-owned node available, because a stopped one could never come back', async () => {
     nodeRows.push(userOwnedNode());
 
     await stopNodeResources('byo-1', 'user-1', ENV);
 
-    // Node marked 'stopped' (offline), NOT 'deleted'; the enrolled machine's record survives.
-    expect(updateCalls.some((u) => u.status === 'stopped')).toBe(true);
-    expect(updateCalls.some((u) => u.status === 'deleted' && 'healthStatus' in u)).toBe(false);
+    expect(updateCalls).toEqual([]);
     // Never touch cloud provider or DNS for the user's own hardware.
     expect(createProviderForUser).not.toHaveBeenCalled();
     expect(deleteDNSRecord).not.toHaveBeenCalled();
@@ -291,7 +289,7 @@ describe('node resource deletion services', () => {
 
     await stopNodeResources('byo-1', 'user-1', ENV);
 
-    expect(updateCalls.some((u) => u.status === 'stopped')).toBe(true);
+    expect(updateCalls).toEqual([]);
     expect(createProviderForUser).not.toHaveBeenCalled();
     expect(providerDeleteVM).not.toHaveBeenCalled();
     expect(deleteDNSRecord).not.toHaveBeenCalled();

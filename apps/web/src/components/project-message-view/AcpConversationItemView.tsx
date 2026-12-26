@@ -1,5 +1,6 @@
 import type {
   ToolCallContentItem,
+  UserMessage,
   UserMessageAttribution,
   UserMessageDelivery,
   UserMessageInboxReply,
@@ -18,6 +19,8 @@ import { Link } from 'react-router';
 import { useGlobalAudio } from '../../contexts/GlobalAudioContext';
 import { getTtsApiUrl } from '../../lib/api';
 import { projectInboxItemPath } from '../../lib/project-routes';
+import { withoutAttachedFilesList } from '../sent-attachments/attached-files-text';
+import { SentAttachments } from '../sent-attachments/SentAttachments';
 import { noticeOf, systemRowNotice } from './sam-notice/notice-items';
 import { NoticeRow } from './sam-notice/NoticeRow';
 import type { DisplayItem } from './tool-call-groups';
@@ -58,6 +61,52 @@ function UserMessageAttributionLine({ attribution }: { attribution: UserMessageA
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * A person's message: their text, then the files they sent with it as cards. The list of
+ * workspace paths the agent's copy ends in is not shown when the cards are.
+ */
+function UserMessageBody({
+  item,
+  projectId,
+  animated,
+  actions,
+  images,
+}: {
+  item: UserMessage;
+  projectId?: string;
+  animated?: boolean;
+  actions: boolean;
+  images: 'inline' | 'link';
+}) {
+  const sent = projectId ? item.attachments : undefined;
+  const text = withoutAttachedFilesList(item.text, sent?.files).trimEnd();
+  return (
+    <>
+      {/* The timestamp is what turns on the bubble's Info + Copy actions. */}
+      {text && (
+        <AcpMessageBubble
+          text={text}
+          role="user"
+          animated={animated}
+          timestamp={actions ? item.timestamp : undefined}
+          bubbleClassName="glass-msg-user"
+          images={images}
+        />
+      )}
+      {sent && projectId && (
+        // Pulled up under the bubble's own bottom margin: the files belong to the message.
+        <div className={`mb-4 flex min-w-0 justify-end ${text ? '-mt-2' : ''}`}>
+          <SentAttachments
+            projectId={projectId}
+            sessionId={sent.sessionId}
+            attachments={sent.files}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -136,7 +185,7 @@ interface AcpConversationItemViewProps {
   item: DisplayItem;
   onFileClick?: (path: string, line?: number | null) => void;
   onLoadToolContent?: (messageId: string) => Promise<ToolCallContentItem[]>;
-  /** When true, agent_message text is animated with per-character fade. */
+  /** When true, agent_message text that arrives is typed out. */
   animateText?: boolean;
   /** When true, user_message text is animated with per-character fade. */
   animateUserMessage?: boolean;
@@ -158,6 +207,17 @@ interface AcpConversationItemViewProps {
    * Without it the bubble falls back to the browser's own speech synthesis.
    */
   serverTextToSpeech: boolean;
+  /**
+   * False leaves out a message's own actions (details, copy, read aloud), for a surface that
+   * shows messages to be read back rather than worked with: an inbox item's Context.
+   */
+  messageActions?: boolean;
+  /**
+   * `link` leaves a picture a message names by address as a link and never requests it, for a
+   * surface that loads nothing from another site just by being read: an inbox item's Context.
+   * Files sent with a message are unaffected: they are read from this installation.
+   */
+  images?: 'inline' | 'link';
 }
 
 const NOTICE_DELIVERY_PROBLEMS: ReadonlySet<UserMessageDelivery['status']> = new Set([
@@ -166,8 +226,8 @@ const NOTICE_DELIVERY_PROBLEMS: ReadonlySet<UserMessageDelivery['status']> = new
 ]);
 
 /** Renders a single ACP ConversationItem using the shared acp-client components.
- *  When `animateText` is true for agent_message items, MessageBubble renders with
- *  per-character fade-in animation via TypewriterText. */
+ *  When `animateText` is true for agent_message items, MessageBubble types out new text
+ *  via TypewriterText. */
 
 function AcpConversationItemViewImpl({
   item,
@@ -180,6 +240,8 @@ function AcpConversationItemViewImpl({
   onToggleGroup,
   groupLive,
   serverTextToSpeech,
+  messageActions = true,
+  images = 'inline',
 }: AcpConversationItemViewProps) {
   // Depend on `startPlayback` (a stable useCallback) rather than the whole
   // GlobalAudio context value — that value is memoized but re-created as
@@ -240,17 +302,16 @@ function AcpConversationItemViewImpl({
       if (item.origin === 'system') {
         return <CollapsedInjectedMessage text={item.text} />;
       }
-      // The timestamp is what turns on the bubble's Info + Copy actions.
       return (
         <>
           {item.inboxReply && <InboxReplyChip inboxReply={item.inboxReply} projectId={projectId} />}
           {item.attribution && <UserMessageAttributionLine attribution={item.attribution} />}
-          <AcpMessageBubble
-            text={item.text}
-            role="user"
+          <UserMessageBody
+            item={item}
+            projectId={projectId}
             animated={animateUserMessage}
-            timestamp={item.timestamp}
-            bubbleClassName="glass-msg-user"
+            actions={messageActions}
+            images={images}
           />
           {item.delivery && <UserMessageDeliveryChip delivery={item.delivery} />}
         </>
@@ -263,13 +324,15 @@ function AcpConversationItemViewImpl({
           role="agent"
           streaming={item.streaming}
           animated={animateText}
-          timestamp={item.timestamp}
+          // The timestamp is what turns on the bubble's actions.
+          timestamp={messageActions ? item.timestamp : undefined}
           ttsApiUrl={serverTextToSpeech ? getTtsUrl() : undefined}
           ttsStorageId={item.id}
           onPlayAudio={handlePlayAudio}
           onFileClick={onFileClick}
           layout="flush"
           bubbleClassName="glass-msg-agent"
+          images={images}
         />
       );
     case 'thinking':

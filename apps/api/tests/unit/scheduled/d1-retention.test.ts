@@ -32,6 +32,7 @@ describe('D1 retention sweeps', () => {
       schema.deploymentReleases,
       schema.deploymentReleaseEvents,
       schema.sessionSnapshots,
+      schema.sessionSnapshotKeptSaves,
       schema.tasks,
       // Read by the snapshot-expiry sweep to leave archived and fenced sessions alone.
       schema.projectDataSessionLocations,

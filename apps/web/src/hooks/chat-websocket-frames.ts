@@ -6,10 +6,22 @@ import type { ChatMessageAppend } from '@simple-agent-manager/shared';
 
 import type { ChatMessageResponse } from '../lib/api';
 import { maybeJsonRecord } from '../lib/runtime-validation';
+import type { SessionUpdatedFields } from './chat-websocket-types';
 
 /** The default activity predicate: every row but the user's own. */
 export function isNonUserMessage(msg: ChatMessageResponse): boolean {
   return msg.role !== 'user';
+}
+
+/** Only sleep/wake arrive here. Stops and failures have separate events. */
+export function parseSessionUpdatedFrame(payload: Record<string, unknown>): SessionUpdatedFields {
+  const { status, topic, workspaceId, agentSessionId } = payload;
+  const updates: SessionUpdatedFields = {};
+  if (status === 'active' || status === 'sleeping') updates.status = status;
+  if (typeof topic === 'string' || topic === null) updates.topic = topic;
+  if (typeof workspaceId === 'string' || workspaceId === null) updates.workspaceId = workspaceId;
+  if (typeof agentSessionId === 'string') updates.agentSessionId = agentSessionId;
+  return updates;
 }
 
 /** A `message.new` payload as a message, or null when it carries no content. */

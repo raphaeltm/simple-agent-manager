@@ -9,7 +9,9 @@ import type {
   MessageCommentDirectiveState,
   MessageCommentThread,
 } from '@simple-agent-manager/shared';
+import { drizzle } from 'drizzle-orm/d1';
 
+import * as schema from '../db/schema';
 import { resolveDurableExecutionConfig } from '../durable-objects/project-data/durable-execution-config';
 import type { Env } from '../env';
 import { type AgentWakeGrant, agentWakeRecord } from '../lib/agent-wake-policy';
@@ -23,6 +25,7 @@ import {
   normalizeCommentQuote,
 } from './message-comments';
 import * as projectDataService from './project-data';
+import { cancelScheduledSessionSleep } from './session-snapshots';
 
 export function buildCommentDirectiveDeliveryId(threadId: string): string {
   return `comment-directive-${threadId}`;
@@ -94,6 +97,9 @@ export async function sendMessageCommentDirective(
     sentBy: input.humanDisplayName,
     wake: input.wake,
   });
+  // A person wrote, as in the chat (`sendChat`): the chat stays awake and an open question about
+  // going to sleep is settled.
+  await cancelScheduledSessionSleep(drizzle(input.env.DATABASE, { schema }), input.sessionId);
   const accepted = await projectDataService.acceptPromptDelivery(input.env, input.projectId, {
     deliveryId,
     targetSessionId: input.sessionId,

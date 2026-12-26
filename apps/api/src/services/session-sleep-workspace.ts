@@ -30,6 +30,7 @@ export async function loadSleepWorkspace(env: Env, workspaceId: string, userId: 
       nodeAutoProvisioned: sql<number>`${sql.raw(taskProvisionedNodeConditionSql('nodes'))}`,
       taskId: schema.tasks.id,
       taskStatus: schema.tasks.status,
+      taskAdmissionState: schema.tasks.admissionState,
       taskCompletedAt: sql<
         string | null
       >`COALESCE(${schema.tasks.completedAt}, ${schema.tasks.updatedAt})`,

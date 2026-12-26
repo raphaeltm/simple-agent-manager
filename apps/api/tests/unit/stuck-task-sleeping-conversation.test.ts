@@ -285,6 +285,7 @@ beforeEach(() => {
     schema.workspaces,
     schema.nodes,
     schema.sessionSnapshots,
+    schema.sessionSnapshotKeptSaves,
     // Read by the snapshot-expiry sweep to leave archived and fenced sessions alone.
     schema.projectDataSessionLocations,
     schema.triggerExecutions,

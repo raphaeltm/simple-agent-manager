@@ -16,7 +16,7 @@ interface MessageBubbleProps {
   text: string;
   role: 'user' | 'agent';
   streaming?: boolean;
-  /** When true, text fades in per character: agent text via TypewriterText, user text via UserMessageFade. */
+  /** When true, agent text is typed out via TypewriterText and user text fades in via UserMessageFade. */
   animated?: boolean;
   /** Unix-millisecond timestamp for metadata display. */
   timestamp?: number;
@@ -40,6 +40,12 @@ interface MessageBubbleProps {
    * agent replies that should read like a document rather than a chat bubble.
    */
   layout?: 'bubble' | 'flush';
+  /**
+   * `link` draws a markdown image as a link the reader may follow and never requests it, for
+   * a surface that must not contact another site just by being read (an inbox item). `inline`
+   * (default) draws the picture, as a chat does.
+   */
+  images?: 'inline' | 'link';
 }
 
 /**
@@ -145,6 +151,18 @@ const SharedLink: Components['a'] = ({ href, children }) => (
     {children}
   </a>
 );
+
+/** A markdown image as a link: its words are the caption, or the address when it has none. */
+const ImageAsLink: NonNullable<Components['img']> = ({ src, alt, title }) => {
+  const address = typeof src === 'string' ? src : '';
+  const words = alt?.trim() || title?.trim() || address;
+  if (!address) return <span>{words}</span>;
+  return (
+    <a href={address} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline">
+      {words}
+    </a>
+  );
+};
 
 const DEFAULT_CODE_OPTIONS: Readonly<{ renderMermaid: boolean }> = { renderMermaid: true };
 
@@ -307,6 +325,7 @@ export const MessageBubble = React.memo(function MessageBubble({
   onFileClick,
   bubbleClassName,
   layout = 'bubble',
+  images = 'inline',
 }: MessageBubbleProps) {
   const isUser = role === 'user';
   const flush = layout === 'flush';
@@ -335,7 +354,12 @@ export const MessageBubble = React.memo(function MessageBubble({
           },
     [renderMermaid]
   );
-  const components = isUser ? userComponents : agentComponents;
+  const drawn = isUser ? userComponents : agentComponents;
+  // Memoized: a new components object remounts every custom renderer under it.
+  const components = useMemo(
+    () => (images === 'link' ? { ...drawn, img: ImageAsLink } : drawn),
+    [drawn, images]
+  );
   // Agent text is still arriving while streaming or animating, so its actions
   // wait for it to settle. A user message is complete once sent (its fade-in is
   // cosmetic), so its actions show at once and stay mounted when the fade ends.
@@ -358,12 +382,18 @@ export const MessageBubble = React.memo(function MessageBubble({
         <div className="prose prose-sm max-w-none overflow-x-auto break-words">
           {animated && isUser ? (
             <UserMessageFade text={text} />
-          ) : animated ? (
-            <TypewriterText text={text} animated={true} markdownComponents={components} />
-          ) : (
+          ) : isUser ? (
             <Markdown remarkPlugins={REMARK_PLUGINS} components={components}>
               {text}
             </Markdown>
+          ) : (
+            // Mounted whether or not it is animating: it remembers what is already on screen, so
+            // a chunk that arrives for a settled reply types only the new text.
+            <TypewriterText
+              text={text}
+              animated={animated ?? false}
+              markdownComponents={components}
+            />
           )}
         </div>
         {streaming && !animated && (

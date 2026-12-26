@@ -8,7 +8,7 @@
  */
 import type { Env } from '../../env';
 import { getOperationsAccessStatus, recordOperationsAudit } from '../../services/operations-access';
-import { type JsonRpcResponse, jsonRpcSuccess, type McpTokenData } from './_helpers';
+import { type JsonRpcResponse, jsonTextResult, type McpTokenData } from './_helpers';
 
 export async function handleOpsGetAccessStatus(
   requestId: string | number | null,
@@ -32,7 +32,5 @@ export async function handleOpsGetAccessStatus(
       },
     });
   }
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(status) }],
-  });
+  return jsonTextResult(requestId, status);
 }

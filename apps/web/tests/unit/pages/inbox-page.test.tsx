@@ -7,7 +7,13 @@
  * stack landing on the next stack, the last item overall landing on the empty state, and a
  * refetch never unmounting the open item.
  */
-import type { InboxConversation, InboxItem } from '@simple-agent-manager/shared';
+import {
+  ATTACHED_FILES_SECTION_END,
+  ATTACHED_FILES_SECTION_START,
+  type InboxConversation,
+  type InboxItem,
+  type InboxItemContext,
+} from '@simple-agent-manager/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
@@ -61,6 +67,8 @@ interface Server {
   calls: Call[];
   /** The `conversation` an item read returns, by ref (the first page; cursors continue it). */
   conversations?: Record<string, InboxConversation>;
+  /** The `context` an item read returns, by ref. */
+  contexts?: Record<string, InboxItemContext>;
   /** Continuation pages by `replyCursor|responseCursor`. */
   conversationPages?: Record<string, InboxConversation>;
   /** Set by `installFetch`: the agent acted on a reply to `ref`. */
@@ -195,7 +203,10 @@ function installFetch(server: Server) {
           });
         return json(200, {
           item: replied.has(ref) ? { ...found, withAgent: true } : found,
-          context: { before: [], since: { messages: [], activityCount: 0, truncated: false } },
+          context: server.contexts?.[ref] ?? {
+            before: [],
+            since: { messages: [], activityCount: 0, truncated: false },
+          },
           conversation: server.conversations?.[ref] ?? null,
         });
       }
@@ -1432,13 +1443,17 @@ describe('InboxPage — the item as a conversation', () => {
   });
 
   it('shows a reply without the file list the chat appends for the agent', async () => {
-    server.items = [item({ ref: 'ask:q', canReply: true })];
+    server.items = [item({ ref: 'ask:q', canReply: true, sessionId: 's-reply' })];
     server.conversations = {
       'ask:q': {
         ...empty,
         replies: [
           {
-            ...reply('m1', 'See the graph.\n\n## Attached Files\n\nThe following files…', 4),
+            ...reply(
+              'm1',
+              `See the graph.${ATTACHED_FILES_SECTION_START}- \`/workspaces/.private/u1/retry-graph.png\` (240000 bytes, image/png)\n${ATTACHED_FILES_SECTION_END}`,
+              4
+            ),
             attachments: [
               {
                 uploadId: 'u1',
@@ -1454,8 +1469,69 @@ describe('InboxPage — the item as a conversation', () => {
     installFetch(server);
     renderInbox();
     await screen.findByText('See the graph.');
-    expect(screen.getByText('retry-graph.png')).toBeTruthy();
+    // The picture is a thumbnail named by its file.
+    expect(screen.getByTestId('sent-attachment').getAttribute('title')).toBe('retry-graph.png');
+    // Read from the item's own chat, where the reply's files are kept.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('sent-attachment').querySelector('img')?.getAttribute('src')
+      ).toContain('/api/projects/p1/sessions/s-reply/attachments/u1')
+    );
     expect(screen.queryByText(/Attached Files/)).toBeNull();
+  });
+
+  it("opens an item's Context as chat messages of that item's own chat", async () => {
+    // The item's project and chat differ from every default here, so a file read from any other
+    // chat would show in the address.
+    server.items = [item({ ref: 'ask:q', projectId: 'p-ctx', sessionId: 's-ctx' })];
+    server.contexts = {
+      'ask:q': {
+        before: [
+          {
+            id: 'm1',
+            role: 'user',
+            content: 'Compare **these**',
+            createdAt: Date.now() - 60_000,
+            truncated: false,
+            toolMetadata: {
+              attachments: [
+                {
+                  uploadId: 'U-PIC',
+                  filename: 'chart.png',
+                  size: 40_000,
+                  contentType: 'image/png',
+                },
+              ],
+            },
+          },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'A long reply that was cut',
+            createdAt: Date.now() - 30_000,
+            truncated: true,
+          },
+        ],
+        since: { messages: [], activityCount: 0, truncated: false },
+      },
+    };
+    installFetch(server);
+    renderInbox(openUrl('ask:q', 'p-ctx'));
+    const pane = within(await screen.findByRole('region', { name: 'Inbox item' }));
+
+    fireEvent.click(await pane.findByRole('button', { name: /^Context\s*2 messages before/ }));
+
+    const body = within(await pane.findByTestId('inbox-context-messages', {}, { timeout: 15_000 }));
+    expect(body.getByText('these').tagName).toBe('STRONG');
+    await waitFor(() =>
+      expect(
+        body.getByTestId('sent-attachment').querySelector('img')?.getAttribute('src')
+      ).toContain('/api/projects/p-ctx/sessions/s-ctx/attachments/U-PIC')
+    );
+    expect(body.getByRole('link', { name: 'Read it in the chat' })).toHaveAttribute(
+      'href',
+      '/projects/p-ctx/chat/s-ctx'
+    );
   });
 
   it('says a reply declines a pending permission, and sends it through the reply route', async () => {

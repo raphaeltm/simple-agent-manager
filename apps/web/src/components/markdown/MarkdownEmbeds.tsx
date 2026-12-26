@@ -99,15 +99,21 @@ export function MarkdownParagraph({
       </p>
     );
   }
+  // A line break between two embeds (each on its own line of a reply) is still only embeds.
   const nothingElse = kids.every(
-    (child) => isEmbed(child) || (child.type === 'text' && !child.value?.trim())
+    (child) =>
+      isEmbed(child) ||
+      (child.type === 'text' && !child.value?.trim()) ||
+      (child.type === 'element' && child.tagName === 'br')
   );
   const grid = nothingElse && embeds >= 2;
   return (
     <EmbedShapeContext.Provider value={grid ? 'grid' : 'natural'}>
       <div
         data-testid="markdown-embeds"
-        className={grid ? `mb-3 grid w-full ${FILE_CARD_WIDTH} grid-cols-2 gap-2` : 'mb-3'}
+        className={
+          grid ? `mb-3 grid w-full ${FILE_CARD_WIDTH} grid-cols-2 gap-2 [&>br]:hidden` : 'mb-3'
+        }
         style={PARAGRAPH_STYLE}
       >
         {children}

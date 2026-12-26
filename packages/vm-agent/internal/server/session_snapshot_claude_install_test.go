@@ -4,9 +4,10 @@ import (
 	"archive/tar"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 func TestSnapshotClaudeInstallDoesNotConsumeStateBudget(t *testing.T) {
@@ -24,30 +25,17 @@ func TestSnapshotClaudeInstallDoesNotConsumeStateBudget(t *testing.T) {
 			for path, body := range state {
 				writeHomeFile(t, home, path, body)
 			}
-			capture := func() (map[string]bool, []snapshotSkippedEntry) {
+			var source snapshotHomeSource = localTestHome(home)
+			if runtime == "container" {
+				t.Setenv("HOME", home)
+				source = containerSnapshotHomeSource{server: &Server{config: &config.Config{Role: config.RoleStandalone}}, target: &containerSnapshotTarget{}}
+			}
+			capture := func() (map[string]bool, savedTestHome) {
 				t.Helper()
 				paths := make(map[string]bool)
-				if runtime == "container" {
-					args := containerHomeInventoryArgs(home)
-					inventory, err := exec.Command(args[0], args[1:]...).Output()
-					if err != nil {
-						t.Fatal(err)
-					}
-					list, skipped, _, err := buildContainerHomeArchiveList(inventory, home, limit, limit)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for _, path := range strings.Split(string(list), "\x00") {
-						paths[path] = true
-					}
-					return paths, skipped
-				}
-				archive, skipped, err := createHomeTar(func() (string, error) { return home, nil }, limit, limit)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer os.Remove(archive)
-				file, err := os.Open(archive)
+				saved := mustSaveTestHome(t, source, plainHomeLimits(limit, limit*4))
+				defer os.Remove(saved.path)
+				file, err := os.Open(saved.path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -69,11 +57,11 @@ func TestSnapshotClaudeInstallDoesNotConsumeStateBudget(t *testing.T) {
 						}
 					}
 				}
-				return paths, skipped
+				return paths, saved
 			}
-			paths, skipped := capture()
-			if len(skipped) != 0 {
-				t.Fatalf("reinstallable executable degraded the snapshot: %#v", skipped)
+			paths, saved := capture()
+			if len(saved.skipped) != 0 || len(saved.leftOut) != 0 {
+				t.Fatalf("reinstallable executable was recorded as lost: %#v", saved)
 			}
 			if paths[".local/share/claude/versions/2.1.281"] {
 				t.Fatal("snapshot retained the reinstallable executable")
@@ -84,9 +72,9 @@ func TestSnapshotClaudeInstallDoesNotConsumeStateBudget(t *testing.T) {
 				}
 			}
 			writeHomeFile(t, home, "large-user-file", strings.Repeat("u", limit*2))
-			_, skipped = capture()
-			if len(skipped) != 1 || skipped[0].Path != "~/large-user-file" {
-				t.Fatalf("omitted user work must still degrade capture: %#v", skipped)
+			_, saved = capture()
+			if len(saved.skipped) != 0 || len(saved.leftOut) != 1 || saved.leftOut[0].Path != "~/large-user-file" {
+				t.Fatalf("a user file that does not fit must be recorded as left out: %#v", saved)
 			}
 		})
 	}

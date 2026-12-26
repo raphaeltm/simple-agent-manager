@@ -5,6 +5,7 @@
  */
 import {
   formatInboxRef,
+  type InboxContextMessage,
   type InboxItem,
   type InboxItemResponse,
   type ParsedInboxRef,
@@ -247,6 +248,14 @@ export async function resolveInboxItem(
   return { item, ref };
 }
 
+/** The port is asked for none; this holds even if an implementation returns some anyway. */
+function withoutRowMetadata(message: InboxContextMessage): InboxContextMessage {
+  const rest = { ...message };
+  delete rest.toolMetadata;
+  delete rest.toolMetadataOmitted;
+  return rest;
+}
+
 export async function getInboxItem(
   ctx: OperationContext,
   input: {
@@ -256,7 +265,14 @@ export async function getInboxItem(
     replyCursor?: string;
     responseCursor?: number;
     updateCursor?: string;
-  }
+  },
+  /**
+   * `contextRowMetadata` reads and returns each context message's stored row metadata
+   * (`InboxContextMessage.toolMetadata`). Only the SAM app asks, to draw the messages as the chat
+   * does. It is apart from `input` on purpose: an operation hands its input here, and a model
+   * reading an item through the Connector must never be able to ask for it.
+   */
+  options: { contextRowMetadata?: boolean } = {}
 ): Promise<InboxItemResponse> {
   const { item, ref } = await resolveInboxItem(ctx, input);
   // A human task's steps, assignee, claim, activity and discussion (slice H1). The transcript
@@ -276,6 +292,7 @@ export async function getInboxItem(
         responseCursor: input.responseCursor,
         updateCursor: input.updateCursor,
         includeContext: input.context === true,
+        rowMetadata: options.contextRowMetadata === true,
       })
     : null;
   // One settings read, shared by reply attribution, the conversation entries and the files.
@@ -307,7 +324,15 @@ export async function getInboxItem(
   // Conversation is top-level only; context keeps its existing before/since contract.
   return {
     item,
-    context: input.context && context ? { before: context.before, since: context.since } : null,
+    context:
+      input.context && context
+        ? options.contextRowMetadata
+          ? { before: context.before, since: context.since }
+          : {
+              before: context.before.map(withoutRowMetadata),
+              since: { ...context.since, messages: context.since.messages.map(withoutRowMetadata) },
+            }
+        : null,
     task,
     conversation: read.conversation,
     ...(read.files ? { files: read.files.files } : {}),
