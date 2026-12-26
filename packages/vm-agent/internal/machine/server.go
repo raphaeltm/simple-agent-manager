@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
@@ -90,7 +88,7 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 		reply(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
 		return
 	}
-	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", slot.tunnelPort())}
+	target := &url.URL{Scheme: "http", Host: s.slots.address(workspaceID)}
 	(&httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
@@ -102,22 +100,6 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 			}
 		},
 		FlushInterval: -1,
-		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode/100 != 2 || r.Method != http.MethodPost {
-				return nil
-			}
-			var err error
-			switch r.PathValue("path") {
-			case "stop":
-				err = s.slots.setStopped(workspaceID, true)
-			case "restart", "rebuild":
-				err = s.slots.setStopped(workspaceID, false)
-			}
-			if err != nil {
-				slog.Error("machine: workspace state not saved", "workspaceId", workspaceID, "error", err)
-			}
-			return nil
-		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Warn("machine: workspace agent did not answer", "workspaceId", workspaceID, "error", err)
 			reply(w, http.StatusBadGateway, map[string]string{"error": "workspace agent unavailable"})
@@ -165,8 +147,7 @@ func (s *server) provision(slot *Slot, req createRequest, body []byte, header ht
 	if s.base.Err() != nil {
 		return // The service is restarting. The next one adopts the slot.
 	}
-	// Free the place now: SAM does not always delete a workspace that never started, and a slot left
-	// behind would count against the owner's limit for good. The reason is in the log and in SAM.
+	// SAM does not always delete a workspace that never started. The reason is in the log and in SAM.
 	if err := s.slots.remove(s.base, slot); err != nil {
 		slog.Error("machine: failed workspace not removed", "workspaceId", slot.WorkspaceID, "error", err)
 	}
@@ -190,7 +171,7 @@ func (s *server) handOver(slot *Slot, body []byte, header http.Header) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/workspaces", slot.tunnelPort()), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+s.slots.address(slot.WorkspaceID)+"/workspaces", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -273,28 +254,15 @@ func (s *server) listWorkspaces(w http.ResponseWriter, _ *http.Request) {
 	reply(w, http.StatusOK, map[string]any{"workspaces": out})
 }
 
-// systemInfo has the shape of the cloud agent's answer, with the parts a machine can know.
+// systemInfo leaves out the containers the owner runs for themselves.
 func (s *server) systemInfo(w http.ResponseWriter, _ *http.Request) {
-	metrics, err := quickMetrics()
+	info, err := collector.Collect()
 	if err != nil {
 		reply(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
-	facts := collectFacts()
-	memory, disk := uint64(facts.MemoryMB)<<20, uint64(facts.DiskGB)<<30
-	memoryUsed := uint64(float64(memory) * metrics.MemoryPercent / 100)
-	diskUsed := uint64(float64(disk) * metrics.DiskPercent / 100)
-	// The whole struct, because the app's machine page reads every section of it.
-	reply(w, http.StatusOK, sysinfo.SystemInfo{
-		CPU: sysinfo.CPUInfo{LoadAvg1: metrics.CPULoadAvg1, LoadAvg5: metrics.CPULoadAvg1,
-			LoadAvg15: metrics.CPULoadAvg1, NumCPU: facts.VCPU},
-		Memory: sysinfo.MemoryInfo{TotalBytes: memory, UsedBytes: memoryUsed,
-			AvailableBytes: memory - memoryUsed, UsedPercent: metrics.MemoryPercent},
-		Disk: sysinfo.DiskInfo{TotalBytes: disk, UsedBytes: diskUsed,
-			AvailableBytes: disk - diskUsed, UsedPercent: metrics.DiskPercent, MountPath: "/"},
-		Docker: sysinfo.DockerInfo{ContainerList: []sysinfo.ContainerInfo{}},
-		Agent:  sysinfo.AgentInfo{Version: sysinfo.Version, BuildDate: sysinfo.BuildDate, GoRuntime: runtime.Version()},
-	})
+	info.Docker = sysinfo.DockerInfo{Version: info.Docker.Version, ContainerList: []sysinfo.ContainerInfo{}}
+	reply(w, http.StatusOK, info)
 }
 
 func retry(ctx context.Context, attempts int, try func() error) error {

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -20,8 +19,6 @@ import (
 	"github.com/workspace/vm-agent/internal/acp"
 )
 
-const defaultImage = "node:22-bookworm"
-
 // Main runs `vm-agent machine <command>` and returns the exit code.
 func Main(args []string) int {
 	if len(args) == 0 {
@@ -31,10 +28,6 @@ func Main(args []string) int {
 	flags := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
 	root := flags.String("root", DefaultRoot, "where SAM keeps its files")
 	controlPlaneURL := flags.String("url", "", "the SAM API address")
-	driver := flags.String("slots", envOr("SAM_SLOTS", "native"), "how workspaces run: native or container")
-	image := flags.String("image", envOr("SAM_SLOT_IMAGE", defaultImage), "base image for container workspaces")
-	maxSlots := flags.Int("max", envInt("SAM_MAX_WORKSPACES", 4), "the most workspaces to run at once")
-	memory := flags.Int("memory-mb", envInt("SAM_WORKSPACE_MEMORY_MB", 0), "memory limit for one workspace (0: none)")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -43,8 +36,7 @@ func Main(args []string) int {
 	var err error
 	switch args[0] {
 	case "install":
-		err = install(ctx, layout, *controlPlaneURL, os.Getenv("SAM_JOIN_CODE"),
-			SlotOptions{Driver: *driver, Image: *image, Max: *maxSlots, MemoryMaxMB: *memory})
+		err = install(ctx, layout, *controlPlaneURL, os.Getenv("SAM_JOIN_CODE"))
 	case "run":
 		if err = run(layout); errors.Is(err, errUpdated) {
 			return 0
@@ -63,41 +55,9 @@ func Main(args []string) int {
 	return 0
 }
 
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
-}
-
-func envInt(name string, fallback int) int {
-	if value, err := strconv.Atoi(os.Getenv(name)); err == nil {
-		return value
-	}
-	return fallback
-}
-
-type facts struct {
-	Hostname string `json:"hostname"`
-	OS       string `json:"os"`
-	Arch     string `json:"arch"`
-	VCPU     int    `json:"vcpu"`
-	MemoryMB int    `json:"memoryMb"`
-	DiskGB   int    `json:"diskGb"`
-}
-
-func collectFacts() facts {
-	host, _ := os.Hostname()
-	memory, _ := totalMemoryMB()
-	var disk syscall.Statfs_t
-	_ = syscall.Statfs("/", &disk)
-	return facts{Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, VCPU: runtime.NumCPU(),
-		MemoryMB: memory, DiskGB: int(disk.Blocks * uint64(disk.Bsize) >> 30)}
-}
-
 // install registers this machine and starts its service. Everything that can fail on this machine
 // is checked before the single-use code is spent.
-func install(ctx context.Context, layout Layout, controlPlaneURL, code string, options SlotOptions) error {
+func install(ctx context.Context, layout Layout, controlPlaneURL, code string) error {
 	parsed, err := url.Parse(controlPlaneURL)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Hostname() != "127.0.0.1") {
 		return errors.New("--url must be the https address of your SAM API")
@@ -108,13 +68,13 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string, o
 	if os.Geteuid() != 0 {
 		return errors.New("run this with sudo: it adds a background service")
 	}
-	if options.Max < 1 {
-		return errors.New("--max must be at least 1")
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("this version of SAM cannot use a %s machine", runtime.GOOS)
 	}
 	if existing, err := layout.loadIdentity(); err == nil {
 		return fmt.Errorf("this machine is already registered as %q; run `%s machine uninstall` first", existing.Name, layout.Binary())
 	}
-	if _, err := newLauncher(layout, options); err != nil {
+	if _, err := newContainerLauncher(ctx, layout); err != nil {
 		return err
 	}
 	if err := layout.create(); err != nil {
@@ -128,7 +88,14 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string, o
 		return fmt.Errorf("install Node.js: %w", err)
 	}
 	step("Node.js ready")
-
+	if err := layout.prepareDocker(ctx); err != nil {
+		return fmt.Errorf("fetch the workspace images: %w", err)
+	}
+	step("workspace images ready")
+	machineFacts, err := collectFacts()
+	if err != nil {
+		return err
+	}
 	installID, err := installationID(layout)
 	if err != nil {
 		return err
@@ -137,22 +104,25 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string, o
 	cp := newControlPlane(layout, id)
 	// The same install id makes a repeated call after a lost answer return the same machine.
 	err = retry(ctx, 3, func() error {
-		return cp.post(ctx, "/api/machines/enroll", "", map[string]any{"code": code, "installId": installID, "facts": collectFacts()}, id)
+		return cp.post(ctx, "/api/machines/enroll", "", map[string]any{"code": code, "installId": installID, "facts": machineFacts}, id)
 	})
 	if err != nil {
 		return fmt.Errorf("SAM did not accept this machine: %w", err)
 	}
-	id.InstallID, id.Slots = installID, options
+	id.InstallID = installID
 	if err := writeJSONFile(layout.Identity(), id); err != nil {
 		return err
 	}
 	step("registered as " + id.Name)
 
-	if err := ensureCloudflared(ctx, layout, id); err != nil {
+	if id.Cloudflared.SHA256 == "" {
+		return errors.New("SAM sent no checksum for cloudflared")
+	}
+	if err := download(ctx, id.Cloudflared.URL, id.Cloudflared.SHA256, layout.Cloudflared(), 0o755); err != nil {
 		return err
 	}
 	step("tunnel connector ready")
-	if err := os.WriteFile(servicePath(), []byte(serviceDefinition(layout)), 0o644); err != nil {
+	if err := os.WriteFile(servicePath, []byte(serviceDefinition(layout)), 0o644); err != nil {
 		return err
 	}
 	if err := startService(ctx); err != nil {
@@ -205,32 +175,6 @@ func installationID(layout Layout) (string, error) {
 	return id, writePrivate(path, []byte(id))
 }
 
-// cloudflaredPath prefers the build SAM pinned; without one (macOS) the machine's own is used.
-func cloudflaredPath(layout Layout) string {
-	if _, err := os.Stat(layout.Cloudflared()); err == nil {
-		return layout.Cloudflared()
-	}
-	for _, path := range []string{"/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"} {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
-	}
-	return "cloudflared"
-}
-
-func ensureCloudflared(ctx context.Context, layout Layout, id *Identity) error {
-	if id.Cloudflared == nil {
-		if _, err := exec.LookPath(cloudflaredPath(layout)); err != nil {
-			return errors.New("cloudflared is needed on this system: run `brew install cloudflared` and try again")
-		}
-		return nil
-	}
-	if id.Cloudflared.SHA256 == "" {
-		return errors.New("SAM sent no checksum for cloudflared")
-	}
-	return download(ctx, id.Cloudflared.URL, id.Cloudflared.SHA256, layout.Cloudflared(), 0o755)
-}
-
 // nobody runs the connector without privileges: it needs only the network and its token.
 func nobody() *syscall.SysProcAttr {
 	account, err := user.Lookup("nobody")
@@ -245,36 +189,28 @@ func nobody() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 }
 
-// uninstall stops everything SAM runs here and deletes what it put on the machine.
+// uninstall stops everything SAM runs here and deletes what it put on the machine. It also cleans up
+// after an install that did not finish.
 func uninstall(ctx context.Context, layout Layout) error {
-	id, err := layout.loadIdentity()
-	if err != nil {
-		return err
+	if os.Geteuid() != 0 {
+		return errors.New("run this with sudo: it removes a background service")
 	}
-	_ = stopService(ctx)
-	l, err := newLauncher(layout, id.Slots)
-	if err != nil {
-		return err
-	}
-	files, _ := filepath.Glob(filepath.Join(layout.State(), "slots", "*.json"))
-	for _, file := range files {
-		var slot Slot
-		if err := readJSON(file, &slot); err != nil {
-			return err
-		}
-		if err := l.Stop(ctx, slot.WorkspaceID, slot.Index); err != nil {
+	if _, err := os.Stat(servicePath); err == nil {
+		if err := stopService(ctx); err != nil {
 			return err
 		}
 	}
-	for index := range maxSlotUsers {
-		if _, err := user.Lookup(slotUser(index)); err == nil {
-			if err := deleteSlotUser(ctx, slotUser(index)); err != nil {
-				return err
-			}
-		}
-	}
-	if err := errors.Join(os.Remove(servicePath()), removeTree(layout.Root), removeTree(acp.SharedCodexRuntimeRoot)); err != nil {
+	l, err := newContainerLauncher(ctx, layout)
+	if err != nil {
 		return err
+	}
+	if err := l.RemoveAll(ctx); err != nil {
+		return err
+	}
+	for _, path := range []string{servicePath, layout.Root, acp.SharedCodexRuntimeRoot} {
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
 	}
 	fmt.Println("sam: removed from this machine. Remove it in SAM as well if it is still listed.")
 	return nil

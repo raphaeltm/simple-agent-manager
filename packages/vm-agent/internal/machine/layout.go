@@ -9,12 +9,11 @@ import (
 	"regexp"
 )
 
-// DefaultRoot holds everything SAM puts on the machine. /opt exists on Linux and macOS and has
-// no spaces in it, which matters to build tools.
+// DefaultRoot holds everything SAM puts on the machine.
 const DefaultRoot = "/opt/sam"
 
-// Layout is where things live under the root. Only State is private to the supervisor; Bin, Node
-// and Agents are shared read-only with every slot.
+// Layout is where things live under the root. State is private to the supervisor. The programs are
+// shared read-only with every slot.
 type Layout struct{ Root string }
 
 func (l Layout) Binary() string           { return filepath.Join(l.Root, "bin", "vm-agent") }
@@ -28,13 +27,22 @@ func (l Layout) SlotDir(id string) string { return filepath.Join(l.Slots(), id) 
 func (l Layout) SlotFile(id string) string {
 	return filepath.Join(l.State(), "slots", id+".json")
 }
+
+// Run holds the broker's socket. Every slot mounts it, read-only.
+func (l Layout) Run() string          { return filepath.Join(l.Root, "run") }
+func (l Layout) BrokerSocket() string { return filepath.Join(l.Run(), "broker.sock") }
+
+// Docker holds the Docker client that slots use for their own containers.
+func (l Layout) Docker() string { return filepath.Join(l.Root, "docker") }
+
 func (l Layout) SlotEnv(id string) string { return filepath.Join(l.State(), "slots", id+".env") }
 
 func (l Layout) create() error {
 	for dir, mode := range map[string]os.FileMode{
-		l.Root: 0o755, filepath.Join(l.Root, "bin"): 0o755, l.Agents(): 0o755, l.Node(): 0o755,
-		// Traversable, not listable: a slot can reach its own directory and nothing else.
-		l.Slots(): 0o711,
+		l.Root: 0o755, filepath.Join(l.Root, "bin"): 0o755, l.Agents(): 0o755, l.Node(): 0o755, l.Run(): 0o755, l.Docker(): 0o755,
+		// Closed to this machine's users: a workspace may be root in its own container, and could
+		// leave a program there that makes whoever runs it root.
+		l.Slots(): 0o700,
 		l.State(): 0o700, filepath.Join(l.State(), "slots"): 0o700,
 	} {
 		if err := os.MkdirAll(dir, mode); err != nil {
@@ -47,20 +55,19 @@ func (l Layout) create() error {
 	return nil
 }
 
-// Identity is what enrollment returned, plus the settings the owner chose at install.
+// Identity is what enrollment returned.
 type Identity struct {
-	InstallID            string      `json:"installId"`
-	NodeID               string      `json:"nodeId"`
-	UserID               string      `json:"userId"`
-	Name                 string      `json:"name"`
-	RuntimeIncarnationID string      `json:"runtimeIncarnationId"`
-	CallbackToken        string      `json:"callbackToken"`
-	MachineKey           string      `json:"machineKey"`
-	ControlPlaneURL      string      `json:"controlPlaneUrl"`
-	AgentRelease         string      `json:"agentRelease"`
-	Tunnel               Tunnel      `json:"tunnel"`
-	Cloudflared          *Connector  `json:"cloudflared"`
-	Slots                SlotOptions `json:"slots"`
+	InstallID            string    `json:"installId"`
+	NodeID               string    `json:"nodeId"`
+	UserID               string    `json:"userId"`
+	Name                 string    `json:"name"`
+	RuntimeIncarnationID string    `json:"runtimeIncarnationId"`
+	CallbackToken        string    `json:"callbackToken"`
+	MachineKey           string    `json:"machineKey"`
+	ControlPlaneURL      string    `json:"controlPlaneUrl"`
+	AgentRelease         string    `json:"agentRelease"`
+	Tunnel               Tunnel    `json:"tunnel"`
+	Cloudflared          Connector `json:"cloudflared"`
 }
 
 type Tunnel struct {
@@ -73,18 +80,6 @@ type Connector struct {
 	Version string `json:"version"`
 	URL     string `json:"url"`
 	SHA256  string `json:"sha256"`
-}
-
-// SlotOptions are the machine owner's choices about how workspaces run.
-type SlotOptions struct {
-	// Driver is "native" (no containers) or "container".
-	Driver string `json:"driver"`
-	// Image is the container driver's base image.
-	Image string `json:"image,omitempty"`
-	// MemoryMaxMB caps one slot. Zero means no cap.
-	MemoryMaxMB int `json:"memoryMaxMb,omitempty"`
-	// Max is how many slots this machine will run at once, whatever the control plane asks.
-	Max int `json:"max"`
 }
 
 func (l Layout) loadIdentity() (*Identity, error) {

@@ -92,21 +92,21 @@ func (f *fakeSAM) management(t *testing.T, node, workspace, user string) string 
 	return signed
 }
 
-// stubLauncher stands in for a slot's agent process with a listener on the slot's port.
+// stubLauncher stands in for a slot's agent process with a listener of its own.
 type stubLauncher struct {
 	mu      sync.Mutex
-	servers map[string]*http.Server
+	servers map[string]*httptest.Server
+	starts  int
 	fail    error
+	unknown error // what Address answers when Docker itself is away
 	hits    []seen
 }
 
-func (l *stubLauncher) Prepare(context.Context, launchSpec) error { return nil }
-func (l *stubLauncher) Start(_ context.Context, spec launchSpec) error {
+func (l *stubLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
 	if l.fail != nil {
-		return l.fail
+		return "", l.fail
 	}
-	slot := Slot{Index: spec.Index}
-	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", slot.tunnelPort()), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path != "/health" {
 			l.mu.Lock()
@@ -114,21 +114,39 @@ func (l *stubLauncher) Start(_ context.Context, spec launchSpec) error {
 			l.mu.Unlock()
 		}
 		reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
-	})}
+	}))
 	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.starts++
 	l.servers[spec.WorkspaceID] = server
-	l.mu.Unlock()
-	go func() { _ = server.ListenAndServe() }()
-	return nil
+	return server.Listener.Addr().String(), nil
 }
-func (l *stubLauncher) Stop(_ context.Context, id string, _ int) error {
+
+func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if server := l.servers[id]; server != nil && l.unknown == nil {
+		return server.Listener.Addr().String(), nil
+	}
+	return "", l.unknown
+}
+
+func (l *stubLauncher) Remove(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if server := l.servers[id]; server != nil {
-		_ = server.Close()
+		server.Close()
 		delete(l.servers, id)
 	}
 	return nil
+}
+
+func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
+
+func (l *stubLauncher) started() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.starts
 }
 
 type rig struct {
@@ -142,16 +160,20 @@ type rig struct {
 }
 
 func newRig(t *testing.T, l launcher) *rig {
-	sam := newFakeSAM(t)
 	layout := Layout{Root: t.TempDir()}
 	if err := layout.create(); err != nil {
 		t.Fatal(err)
 	}
+	return newRigAt(t, l, layout)
+}
+
+func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
+	sam := newFakeSAM(t)
 	id := &Identity{NodeID: "NODE1", UserID: "user1", RuntimeIncarnationID: "inc1", CallbackToken: testNodeToken,
-		MachineKey: "key", ControlPlaneURL: sam.URL, Slots: SlotOptions{Max: 2}}
+		MachineKey: "key", ControlPlaneURL: sam.URL}
 	stub, _ := l.(*stubLauncher)
 	if stub != nil {
-		stub.servers = map[string]*http.Server{}
+		stub.servers = map[string]*httptest.Server{}
 	}
 	slots := newSlotManager(layout, id, l)
 	cp := newControlPlane(layout, id)
@@ -162,7 +184,7 @@ func newRig(t *testing.T, l launcher) *rig {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
 		for _, slot := range slots.list() {
-			_ = l.Stop(context.Background(), slot.WorkspaceID, slot.Index)
+			_ = l.Remove(context.Background(), slot.WorkspaceID)
 		}
 		cancel()
 	})
@@ -305,40 +327,10 @@ func TestMachinePageGetsEverySection(t *testing.T) {
 	}
 }
 
-func TestOwnerLimitAndFailureReport(t *testing.T) {
-	r := newRig(t, &stubLauncher{})
-	r.create(t, "WS1")
-	r.create(t, "WS2")
-	if w := r.create(t, "WS3"); w.Code != http.StatusConflict {
-		t.Fatalf("a third workspace on a machine for two: %d", w.Code)
-	}
-	// SAM gives a sleeping workspace's place away long before it deletes the workspace.
-	act := func(workspace, action string) {
-		t.Helper()
-		eventually(t, workspace+" answers "+action, func() bool {
-			return call(r.http, "POST", "/workspaces/"+workspace+"/"+action, "", nil, nil).Code == http.StatusOK
-		})
-	}
-	act("WS1", "git/status") // any other call leaves it counted
-	if w := r.create(t, "WS3"); w.Code != http.StatusConflict {
-		t.Fatalf("a third workspace beside two running ones: %d", w.Code)
-	}
-	act("WS1", "stop")
-	if w := r.create(t, "WS3"); w.Code != http.StatusAccepted {
-		t.Fatalf("a new workspace beside a sleeping one: %d %s", w.Code, w.Body)
-	}
-	act("WS1", "restart")
-	if w := r.create(t, "WS4"); w.Code != http.StatusConflict {
-		t.Fatalf("a woken workspace does not count: %d", w.Code)
-	}
-
+func TestAWorkspaceThatCannotStartIsReportedAndRemoved(t *testing.T) {
 	broken := newRig(t, &stubLauncher{fail: fmt.Errorf("no space left")})
 	broken.create(t, "WS9")
-	broken.create(t, "WS8")
-	eventually(t, "workspaces that never started give their places back", func() bool { return len(broken.slots.list()) == 0 })
-	if w := broken.create(t, "WS7"); w.Code != http.StatusAccepted {
-		t.Fatalf("a new workspace after two failed ones: %d %s", w.Code, w.Body)
-	}
+	eventually(t, "the workspace that never started is gone", func() bool { return len(broken.slots.list()) == 0 })
 	eventually(t, "the failure is reported to SAM", func() bool {
 		calls := broken.sam.calls("/api/workspaces/WS9/provisioning-failed")
 		return len(calls) == 1 && calls[0].auth == "Bearer cb-WS9" && strings.Contains(calls[0].body, "no space left")
@@ -393,27 +385,62 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 
 func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
-	r.create(t, "WS1")
-	r.create(t, "WS2")
-	eventually(t, "both slots run", func() bool {
-		return r.slots.healthy(context.Background(), &Slot{Index: 0}) && r.slots.healthy(context.Background(), &Slot{Index: 1})
-	})
-	before := r.slots.get("WS1").Secret
-	// The machine loses power while WS2 is being deleted.
-	gone := r.slots.get("WS2")
+	ctx := context.Background()
+	for _, id := range []string{"RUNS", "ENDED", "DELETING"} {
+		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id})
+		if err != nil || r.slots.start(ctx, slot) != nil {
+			t.Fatal("could not start", id, err)
+		}
+	}
+	before := r.slots.get("ENDED").Secret
+	// The machine loses power while one is being deleted, and one container ends.
+	gone := r.slots.get("DELETING")
 	gone.Deleting = true
-	_ = writeJSONFile(r.layout.SlotFile("WS2"), gone)
-	_ = r.launcher.Stop(context.Background(), "WS1", 0)
-	_ = r.launcher.Stop(context.Background(), "WS2", 1)
+	_ = writeJSONFile(r.layout.SlotFile("DELETING"), gone)
+	_ = r.launcher.Remove(ctx, "ENDED")
 
 	next := newSlotManager(r.layout, r.id, r.launcher)
-	if err := next.adopt(context.Background()); err != nil {
+	if err := next.adopt(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "WS1 runs again and WS2 is gone", func() bool {
-		one := next.get("WS1")
-		return one != nil && one.Secret == before && next.healthy(context.Background(), one) && next.get("WS2") == nil
-	})
+	r.launcher.unknown = fmt.Errorf("docker does not answer")
+	next.settle(ctx)
+	if n := r.launcher.started(); n != 3 {
+		t.Fatalf("slots were started without knowing whether they run: %d starts", n)
+	}
+	r.launcher.unknown = nil
+	next.settle(ctx)
+	if n := r.launcher.started(); n != 4 {
+		t.Fatalf("%d starts: only the ended slot needs another", n)
+	}
+	for _, id := range []string{"RUNS", "ENDED"} {
+		if !healthy(ctx, next.address(id)) {
+			t.Errorf("%s does not answer after the restart", id)
+		}
+	}
+	if next.get("ENDED").Secret != before {
+		t.Error("a restarted slot lost its secret")
+	}
+	if _, err := os.Stat(r.layout.SlotDir("DELETING")); next.get("DELETING") != nil || !os.IsNotExist(err) {
+		t.Error("an interrupted deletion was not finished")
+	}
+}
+
+func TestASlotBeingCreatedIsLeftAlone(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"}); err != nil {
+		t.Fatal(err)
+	}
+	unlock := r.slots.lock("WS1")
+	r.slots.settle(context.Background())
+	if n := r.launcher.started(); n != 0 {
+		t.Fatal("a second start raced with the first")
+	}
+	unlock()
+	r.slots.settle(context.Background())
+	if n := r.launcher.started(); n != 1 {
+		t.Fatalf("%d starts", n)
+	}
 }
 
 func TestWorkspaceIDsCannotLeaveTheSlotsDirectory(t *testing.T) {
@@ -433,20 +460,21 @@ type processLauncher struct {
 	runs map[string]*exec.Cmd
 }
 
-func (l *processLauncher) Prepare(context.Context, launchSpec) error { return nil }
-func (l *processLauncher) Start(_ context.Context, spec launchSpec) error {
-	cmd := exec.Command(spec.Binary, spec.Args...)
+func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
+	cmd := exec.Command(spec.Binary)
 	log, err := os.Create(filepath.Join(filepath.Dir(spec.Dir), "agent.log"))
 	if err != nil {
-		return err
+		return "", err
 	}
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = spec.Env, spec.Dir, log, log
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runs[spec.WorkspaceID] = cmd
-	return cmd.Start()
+	return fmt.Sprintf("127.0.0.1:%d", slotIngressPort), cmd.Start()
 }
-func (l *processLauncher) Stop(_ context.Context, id string, _ int) error {
+func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
+func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
+func (l *processLauncher) Remove(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if cmd := l.runs[id]; cmd != nil {
@@ -466,9 +494,12 @@ func TestSlotRunsTheRealAgent(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", r.layout.Binary(), "../..").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	// The broker's port is fixed, as on a real machine.
-	brokerServer := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", brokerPort), Handler: r.broker}
-	go func() { _ = brokerServer.ListenAndServe() }()
+	listener, err := listenForSlots(r.layout.BrokerSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokerServer := &http.Server{Handler: r.broker}
+	go func() { _ = brokerServer.Serve(listener) }()
 	t.Cleanup(func() { _ = brokerServer.Close() })
 	t.Cleanup(func() {
 		if t.Failed() {

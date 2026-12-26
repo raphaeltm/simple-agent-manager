@@ -30,10 +30,8 @@ const (
 // Node.js publishes these in SHASUMS256.txt. The coding agents need Node 22 or later, and what a
 // machine already has varies, so SAM brings its own and leaves the machine's alone.
 var nodeSHA256 = map[string]string{
-	"darwin-arm64": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
-	"darwin-x64":   "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
-	"linux-arm64":  "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
-	"linux-x64":    "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+	"linux-arm64": "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+	"linux-x64":   "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
 }
 
 // sharedAgents are installed ahead of time, so a workspace starts its agent instead of an install.
@@ -163,7 +161,8 @@ func unpack(archive, to string) error {
 // warm installs the shared coding agents. It runs in the background after the machine is already
 // online: a workspace that comes first installs its own.
 func (l Layout) warm(ctx context.Context) error {
-	if err := warmPlatform(ctx, l); err != nil {
+	// After an update, for images the new version changed.
+	if err := l.prepareDocker(ctx); err != nil {
 		slog.Warn("machine: first workspaces will start slower", "error", err)
 	}
 	id, err := l.loadIdentity()

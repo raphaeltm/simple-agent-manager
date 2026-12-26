@@ -39,7 +39,7 @@ func run(layout Layout) error {
 	if err := layout.create(); err != nil {
 		return err
 	}
-	l, err := newLauncher(layout, id.Slots)
+	l, err := newContainerLauncher(ctx, layout)
 	if err != nil {
 		return err
 	}
@@ -53,26 +53,25 @@ func run(layout Layout) error {
 	defer jwt.Close()
 
 	failed := make(chan error, 3)
-	serve := func(port int, handler http.Handler) error {
-		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			return err
-		}
+	serve := func(listener net.Listener, handler http.Handler) {
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 		context.AfterFunc(ctx, func() { _ = server.Close() })
 		go func() { failed <- server.Serve(listener) }()
-		return nil
 	}
-	// The broker first: slots that are already running may be calling it.
-	if err := serve(brokerPort, &broker{cp: cp, slots: slots}); err != nil {
+	if err := slots.adopt(); err != nil {
 		return err
 	}
-	if err := slots.adopt(ctx); err != nil {
+	brokerListener, err := listenForSlots(layout.BrokerSocket())
+	if err != nil {
 		return err
 	}
-	if err := serve(id.Tunnel.Port, (&server{id: id, cp: cp, slots: slots, jwt: jwt, base: ctx}).routes()); err != nil {
+	serve(brokerListener, &broker{cp: cp, slots: slots})
+	tunnelListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", id.Tunnel.Port))
+	if err != nil {
 		return err
 	}
+	serve(tunnelListener, (&server{id: id, cp: cp, slots: slots, jwt: jwt, base: ctx}).routes())
+	go slots.keep(ctx)
 	go keepTunnel(ctx, layout, id)
 	go warmInBackground(ctx, layout)
 	go func() { failed <- stayRegistered(ctx, layout, cp, slots) }()
@@ -83,6 +82,19 @@ func run(layout Layout) error {
 	case err := <-failed:
 		return err
 	}
+}
+
+// listenForSlots opens the broker's socket. Every user on this machine may connect: the broker
+// answers only to a slot's secret.
+func listenForSlots(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	return listener, os.Chmod(path, 0o666)
 }
 
 // warmInBackground uses a separate process, because an install needs its own PATH and HOME.
@@ -100,7 +112,7 @@ func keepTunnel(ctx context.Context, layout Layout, id *Identity) {
 	delay := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		cmd := exec.CommandContext(ctx, cloudflaredPath(layout), "tunnel", "--no-autoupdate", "run")
+		cmd := exec.CommandContext(ctx, layout.Cloudflared(), "tunnel", "--no-autoupdate", "run")
 		// In the environment, not the arguments: every user on the machine can list arguments.
 		cmd.Env = []string{"TUNNEL_TOKEN=" + id.Tunnel.ConnectorToken, "HOME=/nonexistent", "PATH=/usr/bin:/bin"}
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -179,7 +191,7 @@ func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots 
 func heartbeat(ctx context.Context, cp *controlPlane, slots *slotManager, node string) error {
 	body := map[string]any{"nodeId": cp.id.NodeID, "agentVersion": sysinfo.Version,
 		"activeWorkspaces": len(slots.list()), "creatingWorkspaces": 0}
-	if metrics, err := quickMetrics(); err == nil {
+	if metrics, err := collector.CollectQuick(); err == nil {
 		body["metrics"] = map[string]float64{"cpuLoadAvg1": metrics.CPULoadAvg1,
 			"memoryPercent": metrics.MemoryPercent, "diskPercent": metrics.DiskPercent}
 	}
