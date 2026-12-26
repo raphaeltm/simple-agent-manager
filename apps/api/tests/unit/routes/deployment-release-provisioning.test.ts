@@ -92,11 +92,6 @@ vi.mock('../../../src/services/image-resolver', () => ({
   ImageResolveError: class extends Error {},
 }));
 
-// Mock registry credentials (no-op)
-vi.mock('../../../src/services/registry-credentials', () => ({
-  mintProjectRegistryCredential: vi.fn().mockRejectedValue(new Error('no registry')),
-}));
-
 // Mock encryption
 vi.mock('../../../src/services/encryption', () => ({
   decrypt: vi.fn().mockResolvedValue('decrypted-value'),

@@ -7,7 +7,6 @@
  *
  * Mocks at system boundaries:
  *   - Registry HTTP (via createImageResolver's fetchFn)
- *   - mintProjectRegistryCredential (best-effort auth)
  *
  * Asserts:
  *   - Tag-based `image.tag` field → digest-pinned `image.digest`
@@ -33,11 +32,6 @@ vi.mock('../../../src/services/image-resolver', async () => {
     ImageResolveError: actual.ImageResolveError,
   };
 });
-
-// Mock registry credentials — always fails (public registry path)
-vi.mock('../../../src/services/registry-credentials', () => ({
-  mintProjectRegistryCredential: vi.fn().mockRejectedValue(new Error('no creds configured')),
-}));
 
 // =============================================================================
 // Helpers
@@ -79,10 +73,7 @@ function makeManifestBody(overrides?: {
   };
 }
 
-/**
- * Minimal Env stub — only used for mintProjectRegistryCredential
- * which is mocked to fail anyway.
- */
+/** Minimal Env stub. */
 function makeEnv(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     DATABASE: {},
@@ -149,7 +140,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { fetchFn, restore } = stubGlobalFetch();
 
     try {
-      const result = await resolveManifestImageTags(body, 'proj-1', 'user-1', makeEnv() as never);
+      const result = await resolveManifestImageTags(body, makeEnv() as never);
       expect(result.success).toBe(true);
       if (!result.success) throw new Error('Expected success');
 
@@ -173,7 +164,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { restore } = stubGlobalFetch();
 
     try {
-      const result = await resolveManifestImageTags(body, 'proj-1', 'user-1', makeEnv() as never);
+      const result = await resolveManifestImageTags(body, makeEnv() as never);
       expect(result.success).toBe(true);
       if (!result.success) throw new Error('Expected success');
 
@@ -190,7 +181,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { fetchFn, restore } = stubGlobalFetch();
 
     try {
-      const result = await resolveManifestImageTags(body, 'proj-1', 'user-1', makeEnv() as never);
+      const result = await resolveManifestImageTags(body, makeEnv() as never);
       expect(result.success).toBe(true);
       if (!result.success) throw new Error('Expected success');
 
@@ -232,8 +223,6 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     try {
       const result = await resolveManifestImageTags(
         body,
-        'proj-1',
-        'user-1',
         makeEnv({ DEPLOYMENT_IMAGE_RESOLVE_MAX_SERVICES: '1' }) as never
       );
       expect(result.success).toBe(true);
@@ -274,8 +263,6 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     try {
       const result = await resolveManifestImageTags(
         body,
-        'proj-1',
-        'user-1',
         makeEnv({ DEPLOYMENT_IMAGE_RESOLVE_MAX_SERVICES: '2' }) as never
       );
       expect(result.success).toBe(false);
@@ -297,7 +284,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { fetchFn, restore } = stubGlobalFetch();
 
     try {
-      const result = await resolveManifestImageTags(body, 'proj-1', 'user-1', makeEnv() as never);
+      const result = await resolveManifestImageTags(body, makeEnv() as never);
       expect(result.success).toBe(false);
       if (result.success) throw new Error('Expected failure');
       expect(result.errors).toEqual([
@@ -321,7 +308,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { fetchFn, restore } = stubGlobalFetch();
 
     try {
-      const result = await resolveManifestImageTags(body, 'proj-1', 'user-1', makeEnv() as never);
+      const result = await resolveManifestImageTags(body, makeEnv() as never);
       expect(result.success).toBe(false);
       if (result.success) throw new Error('Expected failure');
       expect(result.errors).toEqual([
@@ -336,12 +323,36 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     }
   });
 
+  // SAM holds Cloudflare credentials, but a manifest names the registry and the repository, so
+  // resolving a tag must never use them.
+  it('resolves tags without any SAM credential, whatever registry the manifest names', async () => {
+    const { fetchFn, restore } = stubGlobalFetch();
+    try {
+      for (const registry of ['registry.cloudflare.com', 'ghcr.io']) {
+        const result = await resolveManifestImageTags(
+          makeManifestBody({ imageTag: 'v1.0.0', registry, repository: 'account-1/app' }),
+          makeEnv({ CF_ACCOUNT_ID: 'account-1', CF_API_TOKEN: 'cf-token' }) as never
+        );
+        expect(result.success).toBe(true);
+      }
+      expect(fetchFn.mock.calls.map(([url]) => new URL(url).host)).toEqual([
+        'registry.cloudflare.com',
+        'ghcr.io',
+      ]);
+      for (const [, init] of fetchFn.mock.calls) {
+        expect(new Headers(init?.headers).get('authorization')).toBeNull();
+      }
+    } finally {
+      restore();
+    }
+  });
+
   it('returns structured error when registry returns 404', async () => {
     const body = makeManifestBody({ imageTag: 'v999.0.0' });
     const { restore } = stubGlobalFetchError(404);
 
     try {
-      const result = await resolveManifestImageTags(body, 'proj-1', 'user-1', makeEnv() as never);
+      const result = await resolveManifestImageTags(body, makeEnv() as never);
       expect(result.success).toBe(false);
       if (result.success) throw new Error('Expected failure');
 
@@ -354,12 +365,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
   });
 
   it('passes through non-object bodies without error (let validateManifest handle)', async () => {
-    const result = await resolveManifestImageTags(
-      'not-an-object',
-      'proj-1',
-      'user-1',
-      makeEnv() as never
-    );
+    const result = await resolveManifestImageTags('not-an-object', makeEnv() as never);
     expect(result.success).toBe(true);
     if (!result.success) throw new Error('Expected success');
     expect(result.body).toBe('not-an-object');
@@ -373,12 +379,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { restore } = stubGlobalFetch();
 
     try {
-      const resolveResult = await resolveManifestImageTags(
-        body,
-        'proj-1',
-        'user-1',
-        makeEnv() as never
-      );
+      const resolveResult = await resolveManifestImageTags(body, makeEnv() as never);
       expect(resolveResult.success).toBe(true);
       if (!resolveResult.success) throw new Error('Expected success');
 
@@ -395,12 +396,7 @@ describe('resolveManifestImageTags (release-path vertical slice)', () => {
     const { restore } = stubGlobalFetch();
 
     try {
-      const resolveResult = await resolveManifestImageTags(
-        body,
-        'proj-1',
-        'user-1',
-        makeEnv() as never
-      );
+      const resolveResult = await resolveManifestImageTags(body, makeEnv() as never);
       expect(resolveResult.success).toBe(true);
       if (!resolveResult.success) throw new Error('Expected success');
 

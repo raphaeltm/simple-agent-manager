@@ -227,11 +227,6 @@ set_worker_secret "CF_ACCOUNT_ID" "${CF_ACCOUNT_ID:-}" "$ENVIRONMENT" "true" || 
 set_worker_secret "BOOTSTRAP_OWNER_EMAIL" "${BOOTSTRAP_OWNER_EMAIL:-}" "$ENVIRONMENT" "false"
 set_worker_secret "CF_AIG_TOKEN" "${CF_AIG_TOKEN:-}" "$ENVIRONMENT" "false"
 
-# Optional: use a narrower Cloudflare token/account for managed Containers Registry
-# devcontainer cache credentials. Falls back to CF_API_TOKEN/CF_ACCOUNT_ID when unset.
-set_worker_secret "DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN" "${DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN:-}" "$ENVIRONMENT" "false"
-set_worker_secret "DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID" "${DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID:-}" "$ENVIRONMENT" "false"
-
 # Configure GitHub secrets (optional compatibility path).
 # Fresh forks can deploy with Cloudflare credentials only, then configure GitHub
 # through /setup or the superadmin platform config UI. Existing deployments keep

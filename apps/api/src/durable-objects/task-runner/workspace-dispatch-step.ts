@@ -4,7 +4,6 @@
  * dispatch deadline. Split out of `workspace-steps.ts` (rule 18).
  */
 import { log } from '../../lib/logger';
-import type { DevcontainerCacheCredentials } from '../../services/devcontainer-cache';
 import { SessionRecoveryAuthorityRevokedError } from '../../services/session-recovery-authority';
 import { computeBackoffMs, getRecoverySourceTaskGuard, isTransientError } from './helpers';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
@@ -46,7 +45,6 @@ async function createWorkspaceOnVmAgent(
   const checkoutBranch = state.config.outputBranch || state.config.branch;
   const baseBranch =
     checkoutBranch === state.config.branch ? state.config.defaultBranch : state.config.branch;
-  const devcontainerCache = await getDevcontainerCacheForWorkspace(state, rc, workspaceId);
   const sourceTaskGuard = getRecoverySourceTaskGuard(state);
   await rc.assertRecoveryAuthority(state);
   const response = await createWorkspaceOnNode(
@@ -69,7 +67,6 @@ async function createWorkspaceOnVmAgent(
       githubId: state.config.githubId,
       lightweight: state.config.workspaceProfile === 'lightweight',
       devcontainerConfigName: state.config.devcontainerConfigName ?? undefined,
-      devcontainerCache,
       projectId: state.projectId,
       taskId: state.taskId,
     },
@@ -195,31 +192,5 @@ export async function handleWorkspaceDispatch(
       backoffMs: nextDelayMs,
       error: errorMessage,
     });
-  }
-}
-
-async function getDevcontainerCacheForWorkspace(
-  state: TaskRunnerState,
-  rc: TaskRunnerContext,
-  workspaceId: string
-): Promise<DevcontainerCacheCredentials | null> {
-  if (state.config.workspaceProfile === 'lightweight') {
-    return null;
-  }
-
-  try {
-    const { getDevcontainerCacheCredentials } = await import('../../services/devcontainer-cache');
-    return await getDevcontainerCacheCredentials(
-      rc.env,
-      state.config.repository,
-      state.config.devcontainerConfigName
-    );
-  } catch (err) {
-    log.warn('task_runner_do.devcontainer_cache_credentials_failed', {
-      taskId: state.taskId,
-      workspaceId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return null;
   }
 }

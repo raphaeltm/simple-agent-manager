@@ -56,15 +56,6 @@ vi.mock('../../../src/services/deploy-signing', () => ({
   signDeployPayload: vi.fn(async () => 'signed-payload'),
   signRouteConfigPayload: vi.fn(async () => 'signed-route-config'),
 }));
-vi.mock('../../../src/services/registry-credentials', () => ({
-  mintProjectRegistryCredential: vi.fn(async () => ({
-    registry: 'registry.example.test',
-    username: 'u',
-    password: 'p',
-    namespace: 'n',
-    expiresAt: '2026-12-01T00:00:00.000Z',
-  })),
-}));
 vi.mock('../../../src/routes/deployment-releases', () => ({
   getEncryptionKey: () => 'test-encryption-key',
   loadResolvedSecrets: vi.fn(async () => ({})),

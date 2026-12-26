@@ -61,7 +61,6 @@ import { getAcpInteractionConfig } from '../../../src/services/acp-interaction-c
 import { buildAcpInteractionRuntimeConfig } from '../../../src/services/acp-interaction-runtime-config';
 import { adminSettingCacheMs, readAdminSettings } from '../../../src/services/admin-settings';
 import { resolveCredentialLimitConfig } from '../../../src/services/credential-limit-events/config';
-import { getCacheConfig as getDevcontainerCacheConfig } from '../../../src/services/devcontainer-cache';
 import { resolveDiagnosisCompletedStepDelayMs } from '../../../src/services/diagnosis-runner-policy';
 import { resolveDiagnosticIncidentConfig } from '../../../src/services/diagnostic-incident-config';
 import { githubTriggerRecoveryConfig } from '../../../src/services/github-trigger-recovery-config';
@@ -395,20 +394,6 @@ export const READ_PATHS: readonly ReadPath[] = [
     label: 'getVmAdmissionConfig',
     sources: [`${API}/services/vm-admission-control-types.ts`],
     read: (env) => getVmAdmissionConfig(asEnv(env)),
-  },
-  {
-    // The cache config only exists once the cache is on and has an account to mint against.
-    label: 'devcontainer cache config',
-    sources: [`${API}/services/devcontainer-cache.ts`],
-    read: (env) =>
-      getDevcontainerCacheConfig(
-        asEnv({
-          ...env,
-          DEVCONTAINER_CACHE_ENABLED: 'true',
-          CF_ACCOUNT_ID: 'account',
-          CF_API_TOKEN: 'token',
-        })
-      ),
   },
   {
     label: 'resolveCleanupConfig',

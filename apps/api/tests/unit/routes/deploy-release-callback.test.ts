@@ -13,7 +13,6 @@ const mockVerifyCallbackToken = vi.fn().mockResolvedValue({
   type: 'callback',
   scope: 'node',
 });
-const mockMintProjectRegistryCredential = vi.fn();
 const mockLoadResolvedSecrets = vi.fn().mockResolvedValue({});
 const mockLoadDeploymentInterpolationEnv = vi.fn().mockResolvedValue({ values: {} });
 const mockBuildVolumeMountDescriptors = vi.fn().mockResolvedValue([]);
@@ -76,10 +75,6 @@ vi.mock('../../../src/services/jwt', () => ({
 vi.mock('../../../src/services/deploy-signing', () => ({
   signDeployPayload: (...args: unknown[]) => mockSignDeployPayload(...args),
   signRouteConfigPayload: (...args: unknown[]) => mockSignRouteConfigPayload(...args),
-}));
-
-vi.mock('../../../src/services/registry-credentials', () => ({
-  mintProjectRegistryCredential: (...args: unknown[]) => mockMintProjectRegistryCredential(...args),
 }));
 
 // Mock secret resolution so the callback exercises the real
@@ -319,7 +314,6 @@ describe('deploy release callback route', () => {
     mockVerifyCallbackToken.mockClear();
     mockSignDeployPayload.mockClear();
     mockSignRouteConfigPayload.mockClear();
-    mockMintProjectRegistryCredential.mockReset();
     mockLoadResolvedSecrets.mockReset();
     mockLoadResolvedSecrets.mockResolvedValue({});
     mockLoadDeploymentInterpolationEnv.mockReset();
@@ -336,14 +330,6 @@ describe('deploy release callback route', () => {
       workspace: 'node-deploy-1',
       type: 'callback',
       scope: 'node',
-    });
-    // Default: registry credential minting succeeds
-    mockMintProjectRegistryCredential.mockResolvedValue({
-      registry: 'registry.cloudflare.com',
-      username: 'cf-mint-user',
-      password: 'cf-mint-secret',
-      namespace: 'acct123/sam-proj-1',
-      expiresAt: '2026-06-13T12:00:00.000Z',
     });
     vi.unstubAllGlobals();
   });
@@ -891,53 +877,38 @@ describe('deploy release callback route', () => {
     expect(mockLimit).not.toHaveBeenCalled();
   });
 
-  it('includes registryCredentials in response when minting succeeds', async () => {
+  // Every image a node pulls by name must be public. The Worker's own Cloudflare token could buy
+  // registry credentials here (the stub hands them out), so the test fails if any route tries.
+  it('serves a public-image release without registry credentials, and never asks for any', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
     stubHappyPathDb();
-    stubDnsFetch();
-
-    const response = await requestDeployRelease();
-
-    const body = await response.json();
-    expect(response.status, JSON.stringify(body)).toBe(200);
-
-    // Verify registryCredentials are included with correct JSON field names
-    // (must match Go RegistryCredentials struct: server, username, password)
-    expect(body.registryCredentials).toEqual({
-      server: 'registry.cloudflare.com',
-      username: 'cf-mint-user',
-      password: 'cf-mint-secret',
+    const dnsFetch = stubDnsFetch();
+    const requestedPaths: string[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      requestedPaths.push(url.pathname);
+      if (url.pathname.includes('/containers/registries/')) {
+        return Promise.resolve(
+          Response.json({
+            success: true,
+            result: { username: 'registry-user', password: 'registry-secret' },
+          })
+        );
+      }
+      return dnsFetch(input, init);
     });
 
-    // Verify the mint was called with pull-only permissions and correct project context
-    expect(mockMintProjectRegistryCredential).toHaveBeenCalledWith(
-      expect.anything(), // env
-      'proj-1', // projectId
-      'user-1', // userId
-      '', // taskId (empty for deploy callback)
-      'env-1', // environment
-      { permissions: ['pull'] }
-    );
-  });
-
-  it('returns registryCredentials: null when minting fails (public images still work)', async () => {
-    mockMintProjectRegistryCredential.mockRejectedValueOnce(
-      new Error('CF_ACCOUNT_ID and CF_API_TOKEN must be configured')
-    );
-
-    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
-    stubHappyPathDb();
-    stubDnsFetch();
-
     const response = await requestDeployRelease();
+    const text = await response.text();
 
-    const body = await response.json();
-    expect(response.status, JSON.stringify(body)).toBe(200);
-
-    // Payload is still served — registryCredentials is null (graceful fallback)
-    expect(body.registryCredentials).toBeNull();
+    expect(response.status, text).toBe(200);
+    const body = JSON.parse(text) as Record<string, unknown>;
     expect(body.signature).toBe('signed-payload');
-    expect(body.composeYaml).toBeDefined();
+    expect(body.composeYaml).toContain('docker.io/example/web@sha256:');
+    expect(body).not.toHaveProperty('registryCredentials');
+    expect(text).not.toContain('registry-secret');
+    expect(requestedPaths.length).toBeGreaterThan(0);
+    expect(requestedPaths.filter((path) => path.includes('/registries/'))).toEqual([]);
   });
 
   it('serves artifact-backed compose-publish releases without registry credentials', async () => {
@@ -979,8 +950,7 @@ describe('deploy release callback route', () => {
     const body = await response.json();
 
     expect(response.status, JSON.stringify(body)).toBe(200);
-    expect(body.registryCredentials).toBeNull();
-    expect(mockMintProjectRegistryCredential).not.toHaveBeenCalled();
+    expect(body).not.toHaveProperty('registryCredentials');
     expect(body.composeYaml).toContain('image: sam-env-1-web:rel-1');
     expect(body.composeYaml).toContain('pull_policy: never');
     expect(body.artifacts).toHaveLength(1);
@@ -1276,65 +1246,5 @@ describe('deployment-env callback route', () => {
     console.error = origError;
 
     expect(JSON.stringify(logEntries)).not.toContain('super-secret-value');
-  });
-});
-
-/**
- * Go↔TS contract test: JSON field shape alignment.
- *
- * The deploy-release callback response must produce JSON field names that
- * match the Go ApplyPayload and RegistryCredentials struct tags exactly.
- * If either side renames a field, this test catches the mismatch.
- */
-describe('deploy-release: Go↔TS contract (registryCredentials JSON shape)', () => {
-  it('response registryCredentials field names match Go struct json tags', () => {
-    // Go struct RegistryCredentials (types.go):
-    //   Server   string `json:"server"`
-    //   Username string `json:"username"`
-    //   Password string `json:"password"`
-    //
-    // The TS callback builds: { server, username, password }
-    // This test asserts the exact keys are present and no extra keys exist.
-    const tsPayload = {
-      server: 'registry.cloudflare.com',
-      username: 'cf-user',
-      password: 'cf-secret',
-    };
-
-    const goExpectedFields = ['server', 'username', 'password'] as const;
-    const tsFields = Object.keys(tsPayload).sort((a, b) => a.localeCompare(b));
-    const goFields = [...goExpectedFields].sort((a, b) => a.localeCompare(b));
-
-    expect(tsFields).toEqual(goFields);
-  });
-
-  it('response top-level field names match Go ApplyPayload struct json tags', () => {
-    // Go struct ApplyPayload (types.go) json tags:
-    //   environmentId, nodeId, seq, expiresAt, composeYaml, routes, signature, registryCredentials
-    const goExpectedTopLevel = [
-      'environmentId',
-      'nodeId',
-      'seq',
-      'expiresAt',
-      'composeYaml',
-      'routes',
-      'signature',
-      'registryCredentials',
-    ].sort((a, b) => a.localeCompare(b));
-
-    // The TS callback response returns these exact fields
-    const tsResponseShape = {
-      environmentId: 'env-1',
-      nodeId: 'node-1',
-      seq: 1,
-      expiresAt: 1234567890,
-      composeYaml: 'services:',
-      routes: [],
-      signature: 'sig',
-      registryCredentials: null,
-    };
-
-    const tsFields = Object.keys(tsResponseShape).sort((a, b) => a.localeCompare(b));
-    expect(tsFields).toEqual(goExpectedTopLevel);
   });
 });

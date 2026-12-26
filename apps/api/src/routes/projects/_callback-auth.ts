@@ -113,7 +113,7 @@ async function assertWorkspacePublishCallbackCurrent(
 
 /**
  * Shared auth preamble for VM-agent workspace-scoped publish callbacks
- * (compose-publish release ingestion, registry push-credential minting).
+ * (compose image artifacts and compose-publish release ingestion).
  *
  * Verifies the callback JWT (NOT a BetterAuth session cookie), rejects
  * non-workspace token scopes, resolves the workspace's owning project + user,
@@ -122,7 +122,7 @@ async function assertWorkspacePublishCallbackCurrent(
  * the global `app.onError`) on any failure.
  *
  * `logPrefix` namespaces the structured rejection events per route
- * (e.g. 'compose_publish_release', 'registry_push_cred').
+ * (e.g. 'compose_publish_release', 'compose_image_artifact_init').
  *
  * Kept in its own module (not `_helpers.ts`) so these lightweight callback
  * routes do not drag the GitHub OAuth/installation machinery into their module

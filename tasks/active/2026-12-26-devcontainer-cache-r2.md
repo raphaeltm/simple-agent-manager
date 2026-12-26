@@ -21,14 +21,15 @@ objects reached through short-lived presigned URLs, and delete the registry cred
   about 430-480 s in `devcontainer_up`; later ones on the same node about 200-250 s.
 - Measured locally on SAM's own devcontainer, Docker 29, 8 vCPU:
 
-  | Case | Time |
-  | --- | --- |
-  | No cache: base image pull + build | 37 s + 130 s |
+  | Case                                                                                      | Time                    |
+  | ----------------------------------------------------------------------------------------- | ----------------------- |
+  | No cache: base image pull + build                                                         | 37 s + 130 s            |
   | `docker save` archive unpacked, used as `--cache-from type=local`, containerd image store | 49 s, every step cached |
-  | Same, overlay2 image store | 53 s, every step cached |
+  | Same, overlay2 image store                                                                | 53 s, every step cached |
 
   Archive: 1.06 GB (containerd store, compressed layers), 2.84 GB (overlay2, uncompressed layers).
   `docker save` takes 15-19 s.
+
 - A fully cached rebuild has the same layer list as the archive, so `RootFS.Layers` tells whether an
   upload would change anything.
 - Presigned URL machinery exists: `getR2ObjectUrlSigner()` (`apps/api/src/services/r2-s3-client.ts`),
@@ -38,9 +39,12 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 
 ## Design
 
-- `POST /api/projects/:id/devcontainer-cache/download-url` and `.../upload-url`, callback JWT auth. The
-  object key comes from the workspace row (project, repository, config name) plus the CPU architecture.
-  The request can never name a key. The upload URL is signed for one exact size.
+- `POST /api/nodes/:id/workspaces/:workspaceId/devcontainer-cache/{download-url,upload-url}`
+  (`apps/api/src/routes/devcontainer-cache-callback.ts`), authenticated with the node's callback
+  token. The workspace's own token is not accepted: processes inside the devcontainer can read it.
+  A person's own machine is not served. The object key comes from the workspace row (project,
+  repository, config name) plus the CPU architecture. The request can never name a key. The upload
+  URL is signed for one exact size.
 - The VM agent streams the archive from R2 into a temporary directory, passes it to `devcontainer up`
   as `--cache-from type=local,...`, and removes it after the build. If the build fails with the cache,
   it retries once without it.
@@ -57,24 +61,25 @@ objects reached through short-lived presigned URLs, and delete the registry cred
 
 ### Rollout
 
-- Older agent, new control plane: no cache field arrives and the agent builds without a cache.
+- Older agent, new control plane: no cache field arrives, its GHCR login fails as before, and the agent
+  builds without a cache.
 - New agent, older control plane: the URL route is missing (404) and the agent builds without a cache.
 - `DEVCONTAINER_CACHE_ENABLED=false`, or no presign configuration: the route answers "disabled".
 - The GHCR login fallback is removed: GitHub App tokens cannot push there, so it never filled a cache.
 
 ## Implementation checklist
 
-- [ ] API: R2 cache service and callback route; settings for size and URL lifetime
-- [ ] API: stop sending cache credentials in workspace dispatch
-- [ ] API: remove the registry push-credential route, its services, tests and environment variables
-- [ ] API: deploy release payload carries no registry credentials
-- [ ] API: image tag resolver uses anonymous access only
+- [x] API: R2 cache service and callback route; settings for size and URL lifetime
+- [x] API: stop sending cache credentials in workspace dispatch
+- [x] API: remove the registry push-credential route, its services, tests and environment variables
+- [x] API: deploy release payload carries no registry credentials
+- [x] API: image tag resolver uses anonymous access only
 - [ ] VM agent: R2 cache client (restore, save, fingerprint, disk checks, URL-free errors)
 - [ ] VM agent: `--cache-from` wiring, retry without the cache, remove the override key and GHCR login
 - [ ] VM agent: remove cache credential request fields, deploy registry login, unused publish types
-- [ ] Infrastructure: R2 lifecycle rule for `devcontainer-cache/`
+- [x] Infrastructure: R2 lifecycle rule for `devcontainer-cache/`
 - [ ] Deploy scripts, env reference, docs, rules and code comments
-- [ ] Remove `.github/workflows/devcontainer-cache-experiments.yml` if nothing needs it
+- [x] Remove `.github/workflows/devcontainer-cache-experiments.yml` if nothing needs it
 
 ## Acceptance criteria
 

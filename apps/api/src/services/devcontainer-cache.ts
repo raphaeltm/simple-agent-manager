@@ -1,229 +1,155 @@
+/**
+ * The devcontainer build cache: one `docker save` archive per project, repository, devcontainer
+ * config and CPU architecture, stored in R2.
+ *
+ * The VM agent (`packages/vm-agent/internal/cache`) moves the bytes itself through short-lived
+ * presigned URLs, so they never pass through the Worker. It never names an object: the key comes
+ * from the workspace's own row.
+ */
+import type { ObjectUrlSigner } from '@simple-agent-manager/app-deployment';
+
 import type { Env } from '../env';
+import { log } from '../lib/logger';
+import { errors } from '../middleware/error';
 import {
-  type CloudflareRegistryMintConfig,
-  DEFAULT_CLOUDFLARE_REGISTRY_HOST,
-  mintCloudflareRegistryCredentials,
-} from './cf-registry';
-import { getTimeoutMs } from './fetch-timeout';
+  DEFAULT_DEVCONTAINER_CACHE_MAX_ARCHIVE_MB,
+  DEFAULT_DEVCONTAINER_CACHE_URL_MINUTES,
+  type DevcontainerCacheSettingName,
+} from './admin-settings-devcontainer-cache-definitions';
+import { resolveAdminSetting } from './admin-settings-resolution';
+import { resolveR2ObjectUrlSigner } from './r2-s3-client';
 
-const DEFAULT_CREDENTIAL_EXPIRATION_MINUTES = 120;
+/** `infra/resources/storage.ts` expires objects under this prefix. */
+export const DEVCONTAINER_CACHE_R2_PREFIX = 'devcontainer-cache/';
 
-export interface DevcontainerCacheCredentials {
-  registry: string;
-  username: string;
-  password: string;
-  ref: string;
+export const DEVCONTAINER_CACHE_ARCHITECTURES = ['amd64', 'arm64'] as const;
+export type DevcontainerCacheArchitecture = (typeof DEVCONTAINER_CACHE_ARCHITECTURES)[number];
+
+const BYTES_PER_MB = 1024 * 1024;
+
+/** What a cached image belongs to. Every field comes from the database, never from the caller. */
+export interface DevcontainerCacheScope {
+  projectId: string;
+  repository: string;
+  devcontainerConfigName: string | null;
 }
 
-interface CacheConfig {
-  accountId: string;
-  apiToken: string;
-  registryHost: string;
-  repositoryPrefix: string;
-  expirationMinutes: number;
-  timeoutMs: number;
-}
+export type DevcontainerCacheDownload =
+  | { enabled: false }
+  | {
+      enabled: true;
+      /** Null when nothing is stored yet, or what is stored is larger than the current limit. */
+      download: { url: string; etag: string; sizeBytes: number } | null;
+    };
+
+export type DevcontainerCacheUpload = { enabled: false } | { enabled: true; uploadUrl: string };
 
 export function isDevcontainerCacheEnabled(env: Pick<Env, 'DEVCONTAINER_CACHE_ENABLED'>): boolean {
   return env.DEVCONTAINER_CACHE_ENABLED === 'true';
 }
 
-function parsePositiveInteger(value: string | undefined, fallback: number): number {
-  if (!value) {
+/**
+ * The one object a scope may use. Repository and config name are hashed as a JSON pair, so no two
+ * scopes share a key and no value can add a path segment.
+ */
+export async function devcontainerCacheKey(
+  scope: DevcontainerCacheScope,
+  architecture: DevcontainerCacheArchitecture
+): Promise<string> {
+  const identity = JSON.stringify([scope.repository, scope.devcontainerConfigName ?? '']);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+  const hash = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
+  return `${DEVCONTAINER_CACHE_R2_PREFIX}${scope.projectId}/${hash}/${architecture}.tar`;
+}
+
+/** Null when the cache is off, or when nothing can sign a URL that goes straight to the store. */
+function cacheUrlSigner(env: Env): ObjectUrlSigner | null {
+  if (!isDevcontainerCacheEnabled(env)) return null;
+  const signer = resolveR2ObjectUrlSigner(env);
+  // A self-hosted box's own upload route would carry gigabytes through SAM.
+  return signer?.kind === 'presign' ? signer : null;
+}
+
+async function setting(
+  env: Env,
+  name: DevcontainerCacheSettingName,
+  fallback: number
+): Promise<number> {
+  try {
+    const value = await resolveAdminSetting(env, name);
+    return typeof value === 'number' ? value : fallback;
+  } catch (error) {
+    // The cache only saves time: an unreadable setting must not fail the request.
+    log.warn('devcontainer_cache.setting_unavailable', {
+      name,
+      error: error instanceof Error ? error.message : String(error),
+    });
     return fallback;
   }
-  const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function getCacheConfig(env: Env): CacheConfig | null {
-  if (!isDevcontainerCacheEnabled(env)) {
-    return null;
-  }
-
-  const accountId = (env.DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID || '').trim();
-  const apiToken = (env.DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN || env.CF_API_TOKEN || '').trim();
-  if (!accountId || !apiToken) {
-    return null;
-  }
-
-  return {
-    accountId,
-    apiToken,
-    registryHost: (env.DEVCONTAINER_CACHE_REGISTRY_HOST || DEFAULT_CLOUDFLARE_REGISTRY_HOST).trim(),
-    repositoryPrefix: (env.DEVCONTAINER_CACHE_REPOSITORY_PREFIX || '').trim(),
-    expirationMinutes: parsePositiveInteger(
-      env.DEVCONTAINER_CACHE_CREDENTIAL_EXPIRATION_MINUTES,
-      DEFAULT_CREDENTIAL_EXPIRATION_MINUTES
-    ),
-    timeoutMs: getTimeoutMs(env.CF_API_TIMEOUT_MS),
-  };
+async function maxArchiveBytes(env: Env, signer: ObjectUrlSigner): Promise<number> {
+  const configured =
+    (await setting(
+      env,
+      'devcontainerCache.maxArchiveMb',
+      DEFAULT_DEVCONTAINER_CACHE_MAX_ARCHIVE_MB
+    )) * BYTES_PER_MB;
+  return Math.min(configured, signer.maxPutBytes ?? configured);
 }
 
-function parseGitHubRepo(repository: string): { owner: string; repo: string } | null {
-  const value = repository.trim();
-  if (!value) {
-    return null;
-  }
-  if (value.startsWith('git@github.com:')) {
-    return splitOwnerRepo(stripGitSuffix(value.slice('git@github.com:'.length)));
-  }
-  if (value.includes('://')) {
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      return null;
-    }
-    if (url.hostname !== 'github.com') {
-      return null;
-    }
-    return splitOwnerRepo(stripGitSuffix(trimSlashes(decodeURIComponent(url.pathname))));
-  }
-  return splitOwnerRepo(value);
-}
-
-function splitOwnerRepo(path: string): { owner: string; repo: string } | null {
-  const [owner, repo] = path.split('/');
-  if (!owner || !repo) {
-    return null;
-  }
-  return { owner, repo };
-}
-
-function sanitizeRepositoryComponent(value: string): string {
-  return trimHyphens(replaceInvalidRepositoryChars(value.toLowerCase()));
-}
-
-function sanitizeRepositoryPrefix(value: string): string {
-  return trimLeadingHyphens(replaceInvalidRepositoryChars(value.toLowerCase()));
-}
-
-function stripGitSuffix(value: string): string {
-  return value.endsWith('.git') ? value.slice(0, -4) : value;
-}
-
-function trimSlashes(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && value.charCodeAt(start) === 47) {
-    start += 1;
-  }
-  while (end > start && value.charCodeAt(end - 1) === 47) {
-    end -= 1;
-  }
-  return value.slice(start, end);
-}
-
-function trimHyphens(value: string): string {
-  return trimTrailingHyphens(trimLeadingHyphens(value));
-}
-
-function trimLeadingHyphens(value: string): string {
-  let start = 0;
-  while (start < value.length && value.charCodeAt(start) === 45) {
-    start += 1;
-  }
-  return value.slice(start);
-}
-
-function trimTrailingHyphens(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 45) {
-    end -= 1;
-  }
-  return value.slice(0, end);
-}
-
-function replaceInvalidRepositoryChars(value: string): string {
-  let result = '';
-  let lastWasHyphen = false;
-  for (const char of value) {
-    if (isRepositoryChar(char)) {
-      result += char;
-      lastWasHyphen = false;
-    } else if (!lastWasHyphen) {
-      result += '-';
-      lastWasHyphen = true;
-    }
-  }
-  return result;
-}
-
-function isRepositoryChar(char: string): boolean {
-  const code = char.charCodeAt(0);
+async function urlLifetimeSeconds(env: Env): Promise<number> {
   return (
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 46 ||
-    code === 95 ||
-    code === 45
+    (await setting(env, 'devcontainerCache.urlMinutes', DEFAULT_DEVCONTAINER_CACHE_URL_MINUTES)) *
+    60
   );
 }
 
-function cacheTag(devcontainerConfigName?: string | null): string {
-  const configName = (devcontainerConfigName || '').trim();
-  if (!configName) {
-    return 'devcontainer-cache';
+export async function createDevcontainerCacheDownload(
+  env: Env,
+  scope: DevcontainerCacheScope,
+  architecture: DevcontainerCacheArchitecture
+): Promise<DevcontainerCacheDownload> {
+  const signer = cacheUrlSigner(env);
+  if (!signer) return { enabled: false };
+
+  const key = await devcontainerCacheKey(scope, architecture);
+  const stored = await env.R2.head(key);
+  if (!stored || stored.size > (await maxArchiveBytes(env, signer))) {
+    return { enabled: true, download: null };
   }
-  return `devcontainer-cache-${sanitizeRepositoryComponent(configName)}`;
-}
-
-export function buildCloudflareDevcontainerCacheRef(
-  registryHost: string,
-  accountId: string,
-  repositoryPrefix: string,
-  repository: string,
-  devcontainerConfigName?: string | null
-): string | null {
-  const parsed = parseGitHubRepo(repository);
-  if (!parsed) {
-    return null;
-  }
-
-  const prefix = sanitizeRepositoryPrefix(repositoryPrefix);
-  const owner = sanitizeRepositoryComponent(parsed.owner);
-  const repo = sanitizeRepositoryComponent(parsed.repo);
-  const repositoryName = `${prefix}${owner}-${repo}`;
-  if (!repositoryName || !owner || !repo) {
-    return null;
-  }
-
-  return `${registryHost}/${accountId}/${repositoryName}:${cacheTag(devcontainerConfigName)}`;
-}
-
-function toMintConfig(config: CacheConfig): CloudflareRegistryMintConfig {
   return {
-    accountId: config.accountId,
-    apiToken: config.apiToken,
-    registryHost: config.registryHost,
-    expirationMinutes: config.expirationMinutes,
-    permissions: ['pull', 'push'],
-    timeoutMs: config.timeoutMs,
+    enabled: true,
+    download: {
+      url: await signer.getUrl(key, { expiresIn: await urlLifetimeSeconds(env) }),
+      etag: stored.httpEtag,
+      sizeBytes: stored.size,
+    },
   };
 }
 
-export async function getDevcontainerCacheCredentials(
+export async function createDevcontainerCacheUpload(
   env: Env,
-  repository: string,
-  devcontainerConfigName?: string | null
-): Promise<DevcontainerCacheCredentials | null> {
-  const config = getCacheConfig(env);
-  if (!config) {
-    return null;
-  }
+  scope: DevcontainerCacheScope,
+  architecture: DevcontainerCacheArchitecture,
+  sizeBytes: number
+): Promise<DevcontainerCacheUpload> {
+  const signer = cacheUrlSigner(env);
+  if (!signer) return { enabled: false };
 
-  const ref = buildCloudflareDevcontainerCacheRef(
-    config.registryHost,
-    config.accountId,
-    config.repositoryPrefix,
-    repository,
-    devcontainerConfigName
-  );
-  if (!ref) {
-    return null;
+  const maxBytes = await maxArchiveBytes(env, signer);
+  if (sizeBytes > maxBytes) {
+    throw errors.badRequest(
+      `Devcontainer cache of ${sizeBytes} bytes is larger than the limit of ${maxBytes} bytes`
+    );
   }
-
-  const credentials = await mintCloudflareRegistryCredentials(toMintConfig(config));
-  return { ...credentials, ref };
+  return {
+    enabled: true,
+    uploadUrl: await signer.putUrl(await devcontainerCacheKey(scope, architecture), {
+      expiresIn: await urlLifetimeSeconds(env),
+      contentLength: sizeBytes,
+    }),
+  };
 }

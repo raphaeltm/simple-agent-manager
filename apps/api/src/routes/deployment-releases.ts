@@ -22,7 +22,7 @@ import { listDeploymentReleaseEvents } from '../services/deployment-release-even
 import { buildDeploymentRouteTargets } from '../services/deployment-routing';
 import { decrypt } from '../services/encryption';
 import {
-  buildProjectImageResolver,
+  buildImageResolver,
   resolveManifestImageTags,
   validateUnresolvedComposeImageCount,
 } from './deployment-release-image-resolver';
@@ -182,7 +182,7 @@ deploymentReleaseRoutes.post(
         );
       }
 
-      const resolver = await buildProjectImageResolver(c.env, projectId, userId);
+      const resolver = buildImageResolver(c.env);
       const resolved = await resolveManifest(parsed.manifest, resolver);
       if (!resolved.success) {
         return c.json(
@@ -204,7 +204,7 @@ deploymentReleaseRoutes.post(
         throw errors.badRequest('Invalid JSON in request body');
       }
 
-      const resolveResult = await resolveManifestImageTags(body, projectId, userId, c.env);
+      const resolveResult = await resolveManifestImageTags(body, c.env);
       if (!resolveResult.success) {
         return c.json(
           {
@@ -263,7 +263,7 @@ function isYamlContentType(contentType: string): boolean {
   );
 }
 
-export { buildProjectImageResolver, resolveManifestImageTags };
+export { resolveManifestImageTags };
 
 /**
  * GET /api/projects/:projectId/environments/:envId/releases

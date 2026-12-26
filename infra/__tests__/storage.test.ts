@@ -41,6 +41,17 @@ describe('R2 Bucket Resource', () => {
       accountId: 'test-account-id-00000000000000000000',
       rules: [
         {
+          id: storageModule.DEVCONTAINER_CACHE_LIFECYCLE_RULE_ID,
+          conditions: { prefix: 'devcontainer-cache/' },
+          enabled: true,
+          deleteObjectsTransition: {
+            condition: {
+              maxAge: configModule.DEFAULT_DEVCONTAINER_CACHE_TTL_DAYS * 24 * 60 * 60,
+              type: 'Age',
+            },
+          },
+        },
+        {
           id: storageModule.DIAGNOSTIC_INCIDENT_LIFECYCLE_RULE_ID,
           conditions: { prefix: storageModule.DIAGNOSTIC_INCIDENT_R2_PREFIX },
           enabled: true,
