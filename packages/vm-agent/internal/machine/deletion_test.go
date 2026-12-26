@@ -2,7 +2,6 @@ package machine
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -92,34 +91,10 @@ func TestADelayedDeletionSparesARestartedWorkspace(t *testing.T) {
 	}
 }
 
-func TestAnAutomaticDeletionEndsWithItsBackup(t *testing.T) {
+func TestAnUnfinishedDeletionIsRepeated(t *testing.T) {
 	r := newRig(t, &stubLauncher{removeFails: 1})
 	file := r.withFiles(t)
-	if status := r.delete(t, automatic(time.Now().Add(time.Second))); status != http.StatusServiceUnavailable {
-		t.Fatalf("SAM was told %d for a workspace that is still there", status)
-	}
-	time.Sleep(1100 * time.Millisecond)
-	// Docker works again, but by now the files here are the only copy.
-	next := newSlotManager(r.layout, r.slots.cp, r.launcher)
-	if err := next.adopt(); err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range []*slotManager{r.slots, next} {
-		m.settle(context.Background())
-		if address, _ := r.launcher.Address(context.Background(), "WS1"); !there(file) || address == "" {
-			t.Fatal("the last copy was deleted")
-		}
-	}
-	// SAM has a new backup and asks again.
-	if status := r.delete(t, automatic(time.Now().Add(time.Hour))); status != 200 || there(file) || r.slots.get("WS1") != nil {
-		t.Fatalf("a renewed deletion did not finish: %d", status)
-	}
-}
-
-func TestAnAutomaticDeletionIsRepeatedWhileItsBackupLasts(t *testing.T) {
-	r := newRig(t, &stubLauncher{removeFails: 1})
-	file := r.withFiles(t)
-	if status := r.delete(t, automatic(time.Now().Add(time.Hour))); status != http.StatusServiceUnavailable {
+	if status := r.delete(t, nil); status != http.StatusServiceUnavailable {
 		t.Fatalf("first attempt: %d", status)
 	}
 	if w := r.create(t, "WS1"); w.Code != http.StatusConflict {
@@ -129,43 +104,6 @@ func TestAnAutomaticDeletionIsRepeatedWhileItsBackupLasts(t *testing.T) {
 	if there(file) || r.slots.get("WS1") != nil {
 		t.Fatal("the deletion was not repeated")
 	}
-}
-
-// slowLauncher works on until its context ends, like a Docker that hangs.
-type slowLauncher struct{ stubLauncher }
-
-func (l *slowLauncher) Remove(ctx context.Context, _ string) error {
-	select {
-	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
-	}
-	return nil // Docker finished at the very last moment; the files are next
-}
-
-func TestADeletionUnderWayEndsWithItsBackup(t *testing.T) {
-	slow := &slowLauncher{}
-	r := newRig(t, slow)
-	slow.servers = map[string]*httptest.Server{}
-	if _, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"}); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(r.layout.SlotDir("WS1"), "unsaved.txt")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600)); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.slots.markDeleting("WS1", "", time.Now().Add(300*time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	started := time.Now()
-	if err := r.slots.remove(context.Background(), "WS1"); !errors.Is(err, errBackupExpired) || !there(file) {
-		t.Fatalf("the last copy went after its backup: %v", err)
-	}
-	if took := time.Since(started); took > 3*time.Second {
-		t.Errorf("Docker went on for %s after the permission had ended", took)
-	}
-	r.slots.mu.Lock() // the clean-up of this test would wait for the slow Docker
-	clear(r.slots.slots)
-	r.slots.mu.Unlock()
 }
 
 // The tunnel can deliver a create call after the deletion that overtook it.
@@ -182,18 +120,17 @@ func TestALateCreateDoesNotBringADeletedWorkspaceBack(t *testing.T) {
 	}
 }
 
-func TestAPersonsDeletionDoesNotExpire(t *testing.T) {
+func TestAPersonsDeletionIsFinal(t *testing.T) {
 	r := newRig(t, &stubLauncher{removeFails: 3})
 	file := r.withFiles(t)
-	// First automatic, then the person deletes the chat, then the automatic call arrives once more.
-	for _, how := range []map[string]string{automatic(time.Now().Add(time.Second)), nil, automatic(time.Now().Add(time.Second))} {
+	// First the chat falls asleep, then the person deletes it, then the first call arrives once more.
+	for _, how := range []map[string]string{automatic(time.Now().Add(time.Hour)), nil, automatic(time.Now().Add(time.Hour))} {
 		if status := r.delete(t, how); status != http.StatusServiceUnavailable {
 			t.Fatalf("%v: %d", how, status)
 		}
 	}
-	time.Sleep(1100 * time.Millisecond)
 	r.slots.settle(context.Background())
-	if there(file) || r.slots.get("WS1") != nil {
+	if there(file) || r.slots.get("WS1") != nil || r.slots.sleeping("WS1") != nil {
 		t.Fatal("a person's deletion was not finished")
 	}
 }
@@ -248,7 +185,7 @@ func TestADeletionThatOvertakesACreateLeavesNothingRunning(t *testing.T) {
 	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
 		t.Fatalf("create: %d", w.Code)
 	}
-	if err := r.slots.markDeleting("WS1", "", time.Time{}); err != nil {
+	if err := r.slots.markDeleting("WS1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.slots.remove(context.Background(), "WS1"); err != nil {
@@ -266,7 +203,7 @@ func TestAnUnfinishedDeletionThatOvertakesACreateStartsNothing(t *testing.T) {
 	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
 		t.Fatalf("create: %d", w.Code)
 	}
-	if err := r.slots.markDeleting("WS1", "", time.Time{}); err != nil {
+	if err := r.slots.markDeleting("WS1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.slots.remove(context.Background(), "WS1"); err == nil {
@@ -282,7 +219,7 @@ func TestAnUnfinishedDeletionThatOvertakesACreateStartsNothing(t *testing.T) {
 // Marking and refusing are one step, so no create can come between them.
 func TestMarkingADeletionRefusesCreates(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
-	if err := r.slots.markDeleting("WS1", "", time.Time{}); err != nil {
+	if err := r.slots.markDeleting("WS1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if w := r.create(t, "WS1"); w.Code != http.StatusConflict {

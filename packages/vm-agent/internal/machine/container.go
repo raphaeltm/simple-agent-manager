@@ -31,6 +31,9 @@ const (
 	appArmorProfilePath = "/etc/apparmor.d/" + appArmorProfile
 	warmContainer       = "sam-agents"
 
+	// Where a slot sees its own directory. Snapshots expect attached files in it (snapshotAttachmentsDir).
+	slotInside = "/workspaces"
+
 	// More than a large build with a browser needs. A workspace that starts processes without end
 	// fails by itself, not together with the owner's computer.
 	slotProcessLimit = "8192"
@@ -100,6 +103,8 @@ func loadInnerProfile(ctx context.Context) (string, error) {
 func slotContainer(workspaceID string) string { return "sam-ws-" + strings.ToLower(workspaceID) }
 func innerDocker(workspaceID string) string   { return slotContainer(workspaceID) + "-docker" }
 
+func (containerLauncher) Inside(string) string { return slotInside }
+
 func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
@@ -147,10 +152,10 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		"--oom-score-adj", "500",
 		"--log-driver", "local",
 		"--env-file", spec.EnvFile, "--env", "SAM_SLOT_AWAIT_METADATA_BLOCK=true", "--env", "USER=" + slotUserName,
-		"--volume", spec.Dir + ":" + spec.Dir,
+		"--volume", spec.Dir + ":" + slotInside,
 		"--volume", c.layout.Run() + ":" + c.layout.Run() + ":ro",
 		"--volume", filepath.Join(c.layout.Docker(), "cli-plugins") + ":" + dockerPlugins + ":ro",
-		"--workdir", spec.Dir}
+		"--workdir", slotInside}
 	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
 	}
@@ -167,18 +172,18 @@ func (c containerLauncher) innerArgs(spec launchSpec) []string {
 		// What rootless Docker needs to give its containers their own user ids, and nothing else.
 		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--pids-limit", slotProcessLimit,
 		"--device", "/dev/net/tun", "--device", "/dev/fuse",
-		"--volume", spec.Dir + ":" + spec.Dir,
+		"--volume", spec.Dir + ":" + slotInside,
 		"--mount", "type=volume,source=" + innerDocker(spec.WorkspaceID) +
 			",target=/home/rootless/.local/share/docker,volume-label=" + machineLabel,
 		"--env", "DOCKER_TLS_CERTDIR="}
 	if c.innerProfile != "" {
 		args = append(args, "--security-opt", "apparmor="+c.innerProfile)
 	}
-	return append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(spec.Dir))
+	return append(args, innerDockerImage, "dockerd", "--host="+innerDockerHost(slotInside))
 }
 
-func innerDockerHost(slotDir string) string {
-	return "unix://" + filepath.Join(slotDir, "run", "docker.sock")
+func innerDockerHost(inside string) string {
+	return "unix://" + filepath.Join(inside, "run", "docker.sock")
 }
 
 func (containerLauncher) Address(ctx context.Context, workspaceID string) (string, error) {

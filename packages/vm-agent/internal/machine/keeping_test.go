@@ -1,0 +1,289 @@
+package machine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// asleep creates a workspace with files and puts its chat to sleep.
+func (r *rig) asleep(t *testing.T, workspace string) {
+	t.Helper()
+	if w := r.create(t, workspace); w.Code != http.StatusAccepted {
+		t.Fatalf("create %s: %d", workspace, w.Code)
+	}
+	r.runs(t, workspace)
+	r.put(t, workspace, "home/.claude/memory", "work/node_modules/big", "home/.cache/pip/wheel", "state/state.db")
+	r.sleep(t, workspace)
+}
+
+func (r *rig) runs(t *testing.T, workspace string) {
+	t.Helper()
+	eventually(t, workspace+" runs", func() bool { slot := r.slots.get(workspace); return slot != nil && slot.HandedOver })
+	eventually(t, "nothing is starting", func() bool { return r.slots.startingCount() == 0 })
+}
+
+func (r *rig) put(t *testing.T, workspace string, files ...string) {
+	t.Helper()
+	for _, file := range files {
+		path := filepath.Join(r.layout.SlotDir(workspace), file)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(workspace), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (r *rig) sleep(t *testing.T, workspace string) {
+	t.Helper()
+	body := deletion(workspace)
+	body["deletionMode"], body["preservationExpiresAt"] = "automatic", time.Now().Add(time.Hour).Format(time.RFC3339Nano)
+	w := call(r.http, "DELETE", "/workspaces/"+workspace+"/physical-deletion", r.sam.management(t, "NODE1", workspace, "user1"), route(workspace), body)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"physicalDeleted":true`) {
+		t.Fatalf("sleep: %d %s", w.Code, w.Body)
+	}
+}
+
+// wake creates the chat's next workspace the way SAM does.
+func (r *rig) wake(t *testing.T, workspace, last, project string) {
+	t.Helper()
+	w := call(r.http, "POST", "/workspaces", r.sam.management(t, "NODE1", workspace, "user1"), route(workspace),
+		map[string]any{"workspaceId": workspace, "projectId": project, "callbackToken": "cb", "continuesWorkspaceId": last})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("wake: %d %s", w.Code, w.Body)
+	}
+}
+
+func (r *rig) has(workspace, file string) bool {
+	return there(filepath.Join(r.layout.SlotDir(workspace), file))
+}
+
+func (r *rig) toldOfFiles(workspace string) bool {
+	env, _ := os.ReadFile(r.layout.SlotEnv(workspace))
+	return strings.Contains(string(env), "WORKSPACE_FILES_KEPT=true\n")
+}
+
+func TestASleepingChatGoesOnWithItsFiles(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.asleep(t, "WS1")
+	if address, _ := r.launcher.Address(context.Background(), "WS1"); address != "" || r.slots.get("WS1") != nil || len(r.slots.list()) != 0 {
+		t.Fatal("a sleeping workspace still runs or counts")
+	}
+	if !r.has("WS1", "work/node_modules/big") || r.has("WS1", "state") || there(r.layout.SlotEnv("WS1")) {
+		t.Fatal("the files, and only those, must stay")
+	}
+	if record, _ := os.ReadFile(r.layout.SlotFile("WS1")); strings.Contains(string(record), "cb-WS1") {
+		t.Error("a credential of the old workspace is still on the disk")
+	}
+	r.sleep(t, "WS1") // SAM did not get the answer
+	if w := r.create(t, "WS1"); w.Code != http.StatusConflict || !r.has("WS1", "work/node_modules/big") {
+		t.Errorf("a late create for the sleeping workspace: %d", w.Code)
+	}
+	// The service starts again in between.
+	next := newRigAt(t, &stubLauncher{}, r.layout)
+	if err := next.slots.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	next.slots.settle(context.Background())
+	if next.launcher.started() != 0 || len(next.slots.kept()) != 1 {
+		t.Fatalf("after a restart: %d starts, %+v", next.launcher.started(), next.slots.kept())
+	}
+	next.wake(t, "WS2", "WS1", "proj-WS1")
+	next.runs(t, "WS2")
+	if !next.has("WS2", "work/node_modules/big") || !next.has("WS2", "home/.claude/memory") || next.has("WS1", "") || !next.toldOfFiles("WS2") {
+		t.Error("the chat goes on without its files")
+	}
+	eventually(t, "the old record is gone", func() bool { return !there(r.layout.SlotFile("WS1")) })
+	// And once more, under its new name.
+	next.sleep(t, "WS2")
+	next.wake(t, "WS3", "WS2", "proj-WS1")
+	next.runs(t, "WS3")
+	if !next.has("WS3", "work/node_modules/big") {
+		t.Error("the files did not survive the second sleep")
+	}
+}
+
+func TestFilesGoOnlyToTheirOwnChat(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.asleep(t, "WS1")
+	for name, last := range map[string][2]string{
+		"OTHERPROJECT": {"WS1", "another"}, "UNKNOWN": {"WS9", "proj-WS1"}, "ESCAPES": {"../WS1", "proj-WS1"},
+		"ITSELF": {"ITSELF", "proj-WS1"}, "NONE": {"", "proj-WS1"},
+	} {
+		r.wake(t, name, last[0], last[1])
+		r.runs(t, name)
+		if r.toldOfFiles(name) || r.has(name, "work/node_modules/big") || !r.has("WS1", "work/node_modules/big") {
+			t.Errorf("%s got the files of WS1", name)
+		}
+	}
+}
+
+func TestAFailedWakeGivesTheFilesBack(t *testing.T) {
+	for how, breaks := range map[string]func(*testing.T, *rig){
+		"it cannot start": func(t *testing.T, r *rig) {
+			r.launcher.fail = errors.New("no")
+			r.wake(t, "WS2", "WS1", "proj-WS1")
+			eventually(t, "it is given up", func() bool { return r.slots.get("WS2") == nil })
+		},
+		"the person stops it": func(t *testing.T, r *rig) {
+			r.launcher.hang = true
+			r.wake(t, "WS2", "WS1", "proj-WS1")
+			eventually(t, "the start is under way", func() bool { return r.launcher.started() == 2 })
+			r.remove(t, "WS2")
+		},
+		"the service restarts": func(t *testing.T, r *rig) {
+			slot, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "proj-WS1", Continues: "WS1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.slots.continueFiles(slot); err != nil || !r.has("WS2", "work/node_modules/big") {
+				t.Fatal("the files did not move", err)
+			}
+			r.slots = newSlotManager(r.layout, r.slots.cp, r.launcher)
+			if err := r.slots.adopt(); err != nil {
+				t.Fatal(err)
+			}
+			r.slots.tidy(context.Background(), keptRules{Days: 7, Forget: []string{"WS1"}}) // not while they are lent
+			r.slots.settle(context.Background())
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			r := newRig(t, &stubLauncher{})
+			r.asleep(t, "WS1")
+			breaks(t, r)
+			if !r.has("WS1", "work/node_modules/big") || r.has("WS1", "state") || r.has("WS2", "") || r.slots.sleeping("WS1") == nil {
+				t.Fatal("the files are lost")
+			}
+			r.launcher.fail, r.launcher.hang = nil, false
+			if how == "the service restarts" {
+				return
+			}
+			r.wake(t, "WS3", "WS1", "proj-WS1")
+			r.runs(t, "WS3")
+			if !r.has("WS3", "work/node_modules/big") {
+				t.Error("the next wake does not get them")
+			}
+		})
+	}
+}
+
+func TestKeptFilesGoWhenSAMSaysSo(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	for _, id := range []string{"OLD", "ARCHIVED", "STAYS"} {
+		r.asleep(t, id)
+	}
+	r.create(t, "RUNS")
+	r.runs(t, "RUNS")
+	if err := r.slots.change("OLD", func(s *Slot) { s.KeptAt = s.KeptAt.AddDate(0, 0, -8) }); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	r.slots.diskPercent = func() (float64, error) { return 99, nil }
+	r.slots.tidy(ctx, keptRules{Forget: []string{"ARCHIVED"}, DiskPercent: 80}) // an older SAM names no days
+	if len(r.slots.kept()) != 3 {
+		t.Fatal("files went without SAM's rules")
+	}
+	r.slots.diskPercent = func() (float64, error) { return 10, nil }
+	r.slots.tidy(ctx, keptRules{Forget: []string{"ARCHIVED", "RUNS"}, Days: 7, DiskPercent: 80})
+	kept := r.slots.kept()
+	if len(kept) != 1 || kept[0].WorkspaceID != "STAYS" || kept[0].Bytes < 1 || r.has("OLD", "") || r.has("ARCHIVED", "") || !r.has("STAYS", "home/.cache/pip/wheel") {
+		t.Errorf("left: %+v", kept)
+	}
+	if !r.has("RUNS", "work") {
+		t.Error("a running workspace lost its files")
+	}
+	// The whole path: the machine reports what it keeps, and acts on the answer.
+	const token = "/api/machines/NODE1/token"
+	r.sam.answers = map[string]any{token: map[string]any{"callbackToken": "fresh", "kept": map[string]any{"forget": []string{"STAYS"}, "days": 7, "diskPercent": 80}}}
+	if err := renewAndUpdate(ctx, r.layout, r.slots.cp, r.slots); err != nil {
+		t.Fatal(err)
+	}
+	var asked struct{ Kept []keptFiles }
+	if err := json.Unmarshal([]byte(r.sam.calls(token)[0].body), &asked); err != nil || len(asked.Kept) != 1 || asked.Kept[0] != kept[0] {
+		t.Errorf("SAM heard %+v, %v", asked, err)
+	}
+	eventually(t, "the last kept files go", func() bool { return len(r.slots.kept()) == 0 && !r.has("STAYS", "") })
+}
+
+func TestAFullDiskTakesCachesFirstThenTheLongestAsleep(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	owners := filepath.Join(t.TempDir(), "photos")
+	if err := os.MkdirAll(owners, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"A", "B", "C"} {
+		r.asleep(t, id)
+		if err := r.slots.change(id, func(s *Slot) { s.KeptAt = s.KeptAt.Add(time.Duration(i-10) * time.Hour) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// B put a link where its cache belongs.
+	link := filepath.Join(r.layout.SlotDir("B"), "home", ".npm")
+	if err := errors.Join(os.Symlink(owners, link), os.MkdirAll(filepath.Join(owners, "_cacache"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	var steps []string
+	full := func(until int) {
+		steps = nil
+		r.slots.diskPercent = func() (float64, error) {
+			state := ""
+			for _, id := range []string{"A", "B", "C"} {
+				if r.has(id, "home/.cache") {
+					state += id + "+"
+				} else if r.has(id, "") {
+					state += id
+				}
+			}
+			steps = append(steps, state)
+			if len(steps) > until {
+				return 79.9, nil
+			}
+			return 80, nil
+		}
+		r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	}
+	full(1)
+	if want := []string{"A+B+C+", "AB+C+"}; !slices.Equal(steps, want) {
+		t.Errorf("a little too full: %v, want %v", steps, want)
+	}
+	full(5)
+	if !r.has("C", "work/node_modules/big") || r.has("A", "") || r.has("B", "") || r.has("C", "home/.cache") {
+		t.Errorf("much too full: %v", steps)
+	}
+	if !there(filepath.Join(owners, "_cacache")) {
+		t.Error("a link led the clean-up out of the workspace")
+	}
+	r.slots.diskPercent = func() (float64, error) { return 0, errors.New("unknown") }
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	if len(r.slots.kept()) != 1 {
+		t.Error("files went although nobody knows how full the disk is")
+	}
+}
+
+func TestDeletingASleepingChatDeletesItsFiles(t *testing.T) {
+	r := newRig(t, &stubLauncher{removeFails: 0})
+	r.asleep(t, "WS1")
+	if status := r.remove(t, "WS1"); status != http.StatusOK || r.has("WS1", "") || r.slots.sleeping("WS1") != nil {
+		t.Errorf("delete: %d", status)
+	}
+}
+
+func TestSlotsSeeTheSamePathAfterEveryWake(t *testing.T) {
+	layout := Layout{Root: "/opt/sam"}
+	m := newSlotManager(layout, newControlPlane(layout, &Identity{}), containerLauncher{layout: layout})
+	first, second := m.environment(&Slot{WorkspaceID: "WS1", ProjectID: "p"}), m.environment(&Slot{WorkspaceID: "WS2", ProjectID: "p"})
+	for i, entry := range first {
+		if strings.Contains(entry, layout.SlotDir("WS1")) || (entry != second[i] && !strings.Contains(entry, "WS1")) {
+			t.Errorf("%s changes with the workspace", entry)
+		}
+	}
+	if !slices.Contains(first, "WORKSPACE_DIR=/workspaces/work") || !slices.Contains(first, "HOME=/workspaces/home") {
+		t.Error("the slot does not work in its fixed folder")
+	}
+}

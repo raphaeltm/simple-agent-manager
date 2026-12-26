@@ -156,6 +156,8 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 	return server.Listener.Addr().String(), nil
 }
 
+func (l *stubLauncher) Inside(dir string) string { return dir }
+
 func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -663,6 +665,8 @@ type processLauncher struct {
 	mu   sync.Mutex
 	runs map[string]*exec.Cmd
 }
+
+func (l *processLauncher) Inside(dir string) string { return dir }
 
 func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
 	cmd := exec.Command(spec.Binary)

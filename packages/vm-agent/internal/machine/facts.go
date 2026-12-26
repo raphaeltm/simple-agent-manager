@@ -18,6 +18,14 @@ type facts struct {
 	DiskGB   int    `json:"diskGb"`
 }
 
+func diskPercent() (float64, error) {
+	metrics, err := collector.CollectQuick()
+	if err != nil {
+		return 0, err
+	}
+	return metrics.DiskPercent, nil
+}
+
 func collectFacts() (facts, error) {
 	info, err := collector.Collect()
 	if err != nil {

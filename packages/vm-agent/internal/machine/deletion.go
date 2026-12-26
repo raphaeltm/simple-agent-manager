@@ -2,12 +2,10 @@ package machine
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"time"
 )
 
 const (
@@ -16,10 +14,7 @@ const (
 	generationLength = 26
 )
 
-var (
-	errSuperseded    = errors.New("the workspace was restarted after this deletion was asked for")
-	errBackupExpired = errors.New("the backup of this workspace expired before it was deleted; SAM must ask again")
-)
+var errSuperseded = errors.New("the workspace was restarted after this deletion was asked for")
 
 // restartWorkspace remembers the run SAM starts before the slot's agent hears of it. SAM has moved
 // the workspace to that run by then, so even a refused restart leaves the two in agreement.
@@ -47,11 +42,11 @@ func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
 	s.proxy(w, r, workspaceID)
 }
 
-// markDeleting records SAM's permission to delete one run of a workspace. An automatic deletion is
-// allowed until its backup expires; asking again renews that. A person's decision has no end, and
-// an automatic deletion that comes later does not give it one. In the same step it refuses creates
-// from now on: one that is still on its way finds either its record marked, or this refusal.
-func (m *slotManager) markDeleting(workspaceID, generation string, until time.Time) error {
+// markDeleting records that SAM ended one run of a workspace, and whether its files stay. A person's
+// decision to delete them is final: a chat that is put to sleep later does not bring them back. In
+// the same step it refuses creates from now on: one that is still on its way finds either its record
+// marked, or this refusal.
+func (m *slotManager) markDeleting(workspaceID, generation string, keepFiles bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	slot := m.slots[workspaceID]
@@ -59,20 +54,10 @@ func (m *slotManager) markDeleting(workspaceID, generation string, until time.Ti
 		return errSuperseded
 	}
 	m.deleted[workspaceID] = true
-	if slot == nil {
+	if slot == nil || (keepFiles && slot.asleep()) {
 		return nil
 	}
-	if !slot.Deleting || !slot.DeleteBefore.IsZero() {
-		slot.DeleteBefore = until
-	}
+	slot.KeepFiles = keepFiles && (slot.KeepFiles || !slot.Deleting)
 	slot.Deleting = true
 	return writeJSONFile(m.layout.SlotFile(workspaceID), slot)
-}
-
-// permitted ends a deletion, first or repeated, when its permission does.
-func (m *slotManager) permitted(ctx context.Context, workspaceID string) (context.Context, context.CancelFunc) {
-	if slot := m.get(workspaceID); slot != nil && !slot.DeleteBefore.IsZero() {
-		return context.WithDeadlineCause(ctx, slot.DeleteBefore, errBackupExpired)
-	}
-	return context.WithCancel(ctx)
 }

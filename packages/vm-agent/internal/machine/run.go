@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,10 @@ var errRemoved = errors.New("this machine is no longer registered")
 func run(layout Layout) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	failed := make(chan error, 4)
+	if err := layout.beginTrial(ctx, trialPeriod, func(err error) { failed <- err }); err != nil {
+		return err
+	}
 	id, err := layout.loadIdentity()
 	if err != nil {
 		return err
@@ -58,7 +63,6 @@ func run(layout Layout) error {
 	}
 	defer jwt.Close()
 
-	failed := make(chan error, 3)
 	serve := func(listener net.Listener, handler http.Handler, readTimeout time.Duration) {
 		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout}
 		context.AfterFunc(ctx, func() { _ = server.Close() })
@@ -136,6 +140,7 @@ func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.Sy
 func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
 	ready := false
 	var renewed time.Time
+	var passed sync.Once
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
@@ -166,6 +171,8 @@ func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots 
 		if err := heartbeat(ctx, cp, slots); err != nil {
 			slog.Warn("machine: heartbeat failed", "error", err)
 			renewed = time.Time{} // most likely an expired token
+		} else {
+			passed.Do(layout.passTrial)
 		}
 		if ready {
 			pause(ctx, heartbeatInterval)
@@ -186,7 +193,7 @@ func pause(ctx context.Context, wait time.Duration) {
 // renewAndUpdate gets a fresh token and installs what SAM wants here. It returns errUpdated when the
 // service must start again for that, and errRemoved when the owner removed this machine.
 func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
-	want, err := cp.renew(ctx)
+	want, err := cp.renew(ctx, slots.kept())
 	var status *statusError
 	if errors.As(err, &status) && (status.status == http.StatusUnauthorized || status.status == http.StatusGone) {
 		return errRemoved
@@ -194,6 +201,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	if err != nil {
 		return err
 	}
+	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart.
 	if slots.startingCount() > 0 {
 		return nil
@@ -221,7 +229,7 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 		slog.Info("machine: tunnel connector updated", "to", want.Cloudflared.Version)
 		updated = true
 	}
-	if want.AgentRelease == "" || want.AgentRelease == sysinfo.Version {
+	if want.AgentRelease == "" || want.AgentRelease == sysinfo.Version || layout.failedLately(want.AgentRelease) {
 		return updated, nil
 	}
 	// A file that does not run here must never replace the one that does.
@@ -237,7 +245,7 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if version != want.AgentRelease {
 		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
 	}
-	if err := os.Rename(next, layout.Binary()); err != nil {
+	if err := layout.replaceBinary(next, want.AgentRelease); err != nil {
 		return updated, err
 	}
 	slog.Info("machine: updated", "from", sysinfo.Version, "to", want.AgentRelease)
