@@ -49,34 +49,35 @@ the VM agent assumes it may change its host.
 
 ### Control plane
 
-- [ ] Migration `0282`: `machine_enrollments` (hashed single-use code, hashed machine key, pool)
-- [ ] Admin settings: registration on/off, machines per user, join code lifetime
-- [ ] `/api/machines`: create code, list, rename or move, `install.sh`, `enroll`, `:nodeId/token`
-- [ ] Per-user limit enforced inside the claiming write, so two joins cannot both pass
-- [ ] Tunnel fence accepts user-owned nodes; removing a machine releases tunnel and DNS
-- [ ] "Stop" on a user-owned node is refused with a clear message instead of ending its callbacks
-- [ ] Authority SQL: a machine is placeable only through its current pool, project and owner
-- [ ] Selection and runtime decision know machines; clear error for a machines-only pool
-- [ ] A machine is asked whether it answers before work is placed on it, in every pool shape
-- [ ] Phase 0 follow-ups that enrollment makes reachable (`2026-07-23-byo-phase0-review-followups.md`)
+- [x] Migration `0282`: `machine_enrollments` (hashed single-use code, hashed machine key, pool)
+- [x] Admin settings: registration on/off, machines per user, join code lifetime
+- [x] `/api/machines`: create code, list, `install.sh`, `enroll`, `:nodeId/token`
+      (rename and move belong to the step 2 screen, which is their only user)
+- [x] Per-user limit enforced inside the claiming write, so two joins cannot both pass
+- [x] Tunnel fence accepts user-owned nodes; removing a machine releases tunnel and DNS
+- [x] "Stop" on a user-owned node is refused with a clear message instead of ending its callbacks
+- [x] Authority SQL: a machine is placeable only through its current pool, project and owner
+- [x] Selection and runtime decision know machines; clear error for a machines-only pool
+- [x] A machine is asked whether it answers before work is placed on it, in every pool shape
+- [x] Phase 0 follow-ups that enrollment makes reachable (`2026-07-23-byo-phase0-review-followups.md`)
 
 ### Machine service (`vm-agent machine`)
 
-- [ ] `install`, `run`, `uninstall`; one supervisor, one agent process per workspace
-- [ ] The node token and machine key never enter a workspace; the broker allows only its own calls
-- [ ] Container driver is the default: own network per workspace, nothing published beyond loopback,
+- [x] `install`, `run`, `uninstall`; one supervisor, one agent process per workspace
+- [x] The node token and machine key never enter a workspace; the broker allows only its own calls
+- [x] Container driver is the default: own network per workspace, nothing published beyond loopback,
       cloud metadata unreachable, host files not mounted
-- [ ] Containers can be used inside a workspace without giving it root on the machine
-- [ ] Downloads are verified; the machine updates itself to the required release
-- [ ] Workspaces return after a reboot and after an update
+- [x] Containers can be used inside a workspace without giving it root on the machine
+- [x] Downloads are verified; the machine updates itself to the required release
+- [x] Workspaces return after a reboot and after an update
 
 ### Docs and tests
 
-- [ ] Security architecture page (trust boundary, credentials), configuration/admin settings page
-- [ ] Rules and skills that list callback routes, node classes and API routes
-- [ ] Real-SQL tests: single use, expiry, wrong install, limit race, foreign user/project/pool, each
+- [x] Security architecture page (trust boundary, credentials), configuration/admin settings page
+- [x] Rules and skills that list callback routes, node classes and API routes
+- [x] Real-SQL tests: single use, expiry, wrong install, limit race, foreign user/project/pool, each
       with an owner control; one vertical test from enrollment to a placed workspace
-- [ ] Go tests with `-race`: slot lifecycle, broker allow-list, container arguments, update, uninstall
+- [x] Go tests with `-race`: slot lifecycle, broker allow-list, container arguments, update, uninstall
 
 ## Acceptance criteria
 
