@@ -3,6 +3,7 @@ import {
   resolveWorkspaceAdmissionPolicy,
   STALE_TELEMETRY_REASON,
 } from '@simple-agent-manager/scheduler-core';
+import { classifyFailure } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -82,6 +83,9 @@ describe('a machine that was just switched off', () => {
   });
 });
 
+const OFF = 'Your machine is not available';
+const REFUSED = 'Your machine could not take the chat';
+
 describe('a machine that is full', () => {
   // The reasons come from the scheduler itself, so a change of its wording shows up here.
   const refusal = (used: { cpuMillis?: number; memoryMb?: number; diskMb?: number }) => {
@@ -154,6 +158,35 @@ describe('a machine that is full', () => {
     expect(message(off)).toContain('did not answer');
     expect(message(off, ['memory reservation'])).toContain('enough free memory for');
   });
+
+  it.each(['user', 'project', 'installation', undefined] as const)(
+    'is told to the person as a problem with their machine, whatever the pool (%s)',
+    (scope) => {
+      const failure = (unreachable: boolean, ...reasons: string[]) =>
+        classifyFailure(
+          noAvailableMachineError(
+            {
+              config: scope ? { capacityPoolSelection: { scope } } : {},
+              stepResults: reasons.length
+                ? { placementDiagnostics: { hosts: [{ location: 'own-machine', reasons }] } }
+                : {},
+            } as never,
+            unreachable
+          ).message,
+          'node_selection'
+        );
+      expect(failure(false)).toMatchObject({ code: 'own-machine', label: OFF });
+      expect(failure(true)).toMatchObject({ code: 'own-machine', label: OFF });
+      expect(failure(false, 'memory reservation')).toMatchObject({
+        code: 'own-machine',
+        label: REFUSED,
+      });
+      expect(failure(false, 'timed out while cancelled')).toMatchObject({
+        code: 'own-machine',
+        label: REFUSED,
+      });
+    }
+  );
 
   it('names any other reason as it is', () => {
     const hosts = [{ location: 'own-machine', reasons: ['CPU share budget', 'something else'] }];
