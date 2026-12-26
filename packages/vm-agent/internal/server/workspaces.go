@@ -22,6 +22,9 @@ type sendPromptRequest struct {
 	DeliveryID      string `json:"deliveryId,omitempty"`
 	Prompt          string `json:"prompt"`
 	MessageID       string `json:"messageId"`
+	// Housekeeping marks SAM's own question about the session (apps/api, sleep_question). However its
+	// turn ends, it says nothing about the task.
+	Housekeeping bool `json:"housekeeping,omitempty"`
 }
 
 func validExecutionProtocolID(value string, maxLength int) bool {

@@ -14,6 +14,7 @@ import { commitContainerWakeFromSleep } from '../services/container-wake-commit'
 import { loadInstantRestoreWorkspace } from '../services/instant-restore-workspace';
 import {
   instantFailedRestoreStart,
+  instantRecoveryPointStart,
   instantTranscriptFallbackStart,
 } from '../services/instant-transcript-fallback';
 import { signCallbackToken, signNodeCallbackToken, signNodeManagementToken } from '../services/jwt';
@@ -1119,7 +1120,9 @@ export class VmAgentContainer extends Container<Env> {
         } catch {
           // An explicit restored status is required before D1 can become running.
         }
-        if (restored?.status !== 'restored') {
+        if (restored?.status === 'degraded')
+          freshStart = await instantRecoveryPointStart(this.env, freshStartInput, restored);
+        if (restored?.status !== 'restored' && !freshStart) {
           const lastAttempt = restoring.attempts >= this.getRuntimeSettings().recoveryMaxAttempts;
           if (restored?.status !== 'degraded' || !lastAttempt)
             return this.degradeRecovery(restoring, 'restore_status', target);
@@ -1518,6 +1521,9 @@ export class VmAgentContainer extends Container<Env> {
         if (!(await verifySessionSnapshotArtifactsForSleep(this.env, snapshot))) {
           throw new Error('Container snapshot artifacts failed durable R2 verification');
         }
+        // `aborted` keeps the container awake and open to requests, so the question can arrive.
+        const { askInstantAgentBeforeSleep } = await import('../services/session-sleep-question');
+        if (await askInstantAgentBeforeSleep(this.env, { claimId, snapshot })) return 'aborted';
         if (
           !(await beginSessionSnapshotStopping(
             db,

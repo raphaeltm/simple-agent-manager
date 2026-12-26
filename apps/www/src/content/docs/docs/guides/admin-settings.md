@@ -511,6 +511,12 @@ before compression, which is also the most a wake writes back to disk. The defau
 ([What gets restored](/docs/guides/instant-sessions/#what-gets-restored)). A change applies from the
 next sleep.
 
+When a new repository file, a file in `~/keep` or an attached file does not fit, SAM asks the agent
+once what to keep before an automatic sleep. `sessionSnapshots.askAgentMinutes` sets how long it
+waits for an agent that does not respond. The default is 5; admins can set a whole number from 0 to
+60, and 0 never asks. The machine keeps running while SAM waits, and an agent that responds uses a
+turn.
+
 ## Archiving ended chats
 
 Each project keeps its chats in one store with a hard size limit. A scheduled sweep moves ended

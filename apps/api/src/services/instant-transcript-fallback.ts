@@ -1,6 +1,6 @@
 /**
- * Fresh Instant continuations: after a bounded snapshot failure that saved nothing, and after a
- * restore that failed on its last attempt. Backups stay retained in both cases.
+ * Fresh Instant continuations: after a bounded snapshot failure, with the repository it saved or
+ * with nothing, and after a restore that failed on its last attempt. Backups stay retained.
  */
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
@@ -12,7 +12,7 @@ import { persistFreshStartNotice } from './agent-session-acp-lifecycle';
 import { failedRestoreAgentInstructions } from './session-kept-save-messages';
 import { keepSaveAfterFailedRestore, parseRestoredParts } from './session-kept-saves';
 import type { SessionRuntimeContract } from './session-runtime-contract';
-import { sleptFallbackRecord } from './session-sleep-episode';
+import { type SessionSleepFallbackRecord, sleptFallbackRecord } from './session-sleep-episode';
 import {
   SESSION_RECOVERY_INITIAL_PROMPT,
   sessionRecoveryInitialPrompt,
@@ -83,10 +83,11 @@ export async function instantFailedRestoreStart(
   return body;
 }
 
-export async function instantTranscriptFallbackStart(
+/** The bounded sleep fallback this exact runtime is waking from, or null. */
+async function loadSleepFallback(
   env: Env,
   input: InstantFreshStartInput
-): Promise<Record<string, unknown> | null> {
+): Promise<SessionSleepFallbackRecord | null> {
   const snapshot = await drizzle(env.DATABASE, { schema })
     .select()
     .from(schema.sessionSnapshots)
@@ -105,15 +106,42 @@ export async function instantTranscriptFallbackStart(
     .get();
   const record = snapshot ? sleptFallbackRecord(snapshot) : null;
   if (
-    !record ||
-    record.recoveryPoint ||
     !snapshot?.sleepingAt ||
     !Number.isFinite(Date.parse(snapshot.expiresAt)) ||
     Date.parse(snapshot.expiresAt) <= Date.now()
   )
     return null;
+  return record;
+}
+
+function sleepFallbackStart(input: InstantFreshStartInput, record: SessionSleepFallbackRecord) {
   return freshStartBody(input, {
     deliveryId: 'sleep-fallback',
     initialPrompt: sessionRecoveryInitialPrompt(record),
   });
+}
+
+/** Before a restore: the start for a fallback that saved nothing, so there is nothing to restore. */
+export async function instantTranscriptFallbackStart(
+  env: Env,
+  input: InstantFreshStartInput
+): Promise<Record<string, unknown> | null> {
+  const record = await loadSleepFallback(env, input);
+  return record && !record.recoveryPoint ? sleepFallbackStart(input, record) : null;
+}
+
+/**
+ * After a restore: the start for a fallback that saved the repository. Such a save has no agent
+ * session to resume (`session-snapshot-restore-response.ts`), so the VM agent answers `degraded`
+ * even though every saved file is back. Null when files are missing, which is a failed restore.
+ */
+export async function instantRecoveryPointStart(
+  env: Env,
+  input: InstantFreshStartInput,
+  restoreResponse: unknown
+): Promise<Record<string, unknown> | null> {
+  const parts = parseRestoredParts(restoreResponse);
+  if (!parts?.home || !parts.repository) return null;
+  const record = await loadSleepFallback(env, input);
+  return record?.recoveryPoint ? sleepFallbackStart(input, record) : null;
 }

@@ -35,8 +35,10 @@ function lastErrorClause(record: SessionSleepFallbackRecord): string {
   return record.lastError ? ` Last error: ${record.lastError}` : '';
 }
 
+/** The time comes from the machine's manifest and ends up in a prompt, so only a real time is shown. */
 function capturedClause(capturedAt: string | null): string {
-  return capturedAt ? ` (saved ${capturedAt})` : '';
+  const time = Date.parse(capturedAt ?? '');
+  return Number.isFinite(time) ? ` (saved ${new Date(time).toISOString()})` : '';
 }
 
 function gitLocation(record: SessionSleepFallbackRecord): string {

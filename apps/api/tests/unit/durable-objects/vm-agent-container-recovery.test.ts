@@ -5,6 +5,7 @@ const recoveryMocks = vi.hoisted(() => ({
   loadLiveAuthority: vi.fn(),
   persistLiveResumed: vi.fn(),
   transcriptStart: vi.fn(),
+  recoveryPointStart: vi.fn(),
   failedRestoreStart: vi.fn(),
   persistRecovering: vi.fn(),
   persistRecovered: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('../../../src/durable-objects/vm-agent-container-recovery-failure', () =
 
 vi.mock('../../../src/services/instant-transcript-fallback', () => ({
   instantTranscriptFallbackStart: recoveryMocks.transcriptStart,
+  instantRecoveryPointStart: recoveryMocks.recoveryPointStart,
   instantFailedRestoreStart: recoveryMocks.failedRestoreStart,
 }));
 
@@ -275,6 +277,7 @@ function callProxyHttp(fake: unknown, request: Request): Promise<Response> {
 beforeEach(() => {
   vi.clearAllMocks();
   recoveryMocks.transcriptStart.mockResolvedValue(null);
+  recoveryMocks.recoveryPointStart.mockResolvedValue(null);
   recoveryMocks.loadContext.mockResolvedValue(runtimeContext);
   recoveryMocks.loadLiveAuthority.mockResolvedValue({
     status: 'stopped',

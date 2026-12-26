@@ -82,7 +82,7 @@ type snapshotManifest struct {
 	// contain because restore cannot recreate them. They do not degrade the snapshot.
 	Omitted      []snapshotOmittedEntry `json:"omitted,omitempty"`
 	OmittedCount int                    `json:"omittedCount,omitempty"`
-	// LeftOut lists optional files outside the repository that were not saved, largest first.
+	// LeftOut lists files that were not saved, important ones first, then largest first.
 	// They do not degrade the snapshot. The list is bounded; LeftOutCount is the full number.
 	LeftOut      []snapshotLeftOutEntry      `json:"leftOut,omitempty"`
 	LeftOutCount int                         `json:"leftOutCount,omitempty"`
@@ -308,10 +308,9 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	if snapshotTarget != nil {
 		workDir = snapshotTarget.workDir
 	}
-	capture := snapshotArtifactCapture{server: s, target: snapshotTarget, workDir: workDir, token: callbackToken, prepare: prepare, threshold: entryThreshold, budget: totalBudget, idleTimeout: idleTimeout, progress: progress, manifest: &manifest, homeLimits: snapshotCaptureHomeLimits(prepare, entryThreshold, totalBudget)}
-	capture.captureHomeState(ctx)
-	wipCaptureFailed := capture.captureWIP(ctx)
-	homeCaptureFailed := capture.finishHome(ctx)
+	capture := snapshotArtifactCapture{server: s, target: snapshotTarget, workDir: workDir, token: callbackToken, prepare: prepare, threshold: entryThreshold, budget: totalBudget, idleTimeout: idleTimeout, progress: progress, manifest: &manifest, homeLimits: snapshotCaptureHomeLimits(prepare, entryThreshold, totalBudget),
+		conversation: snapshotConversation{agentType: manifest.AgentType, acpSessionID: manifest.AcpSessionID}}
+	homeCaptureFailed, wipCaptureFailed := capture.capture(ctx)
 	applySnapshotOmittedEntries(&manifest)
 	if homeCaptureFailed && wipCaptureFailed {
 		manifest.Degradation = "transcript-only"

@@ -13,7 +13,9 @@ import type { Env } from '../../src/env';
 import { parseWithSchema } from '../../src/lib/runtime-validation';
 import { workspacesRoutes } from '../../src/routes/workspaces';
 import { SessionSnapshotManifestSchema } from '../../src/routes/workspaces/session-snapshot-manifest';
+import { importantLeftOutFiles } from '../../src/services/session-sleep-question';
 import {
+  sanitizeSessionSnapshotManifest,
   scrubStoredManifestJson,
   scrubStoredSessionSnapshotManifests,
   SESSION_SNAPSHOT_MANIFEST_SCRUB_DONE_KV_KEY,
@@ -113,17 +115,55 @@ async function postTimings(body: Record<string, unknown>) {
 }
 
 describe('VM agent contract fixture (tests/fixtures/session-snapshot-agent-contract-v1.json)', () => {
-  it.each(['completeManifestWithOmittedEntries', 'completeManifestWithCompressedHome'] as const)(
-    '%s parses through the real schema unchanged',
-    (name) => {
-      const parsed = parseWithSchema(
+  it.each([
+    'completeManifestWithOmittedEntries',
+    'completeManifestWithCompressedHome',
+    'completeManifestWithImportantFiles',
+  ] as const)('%s parses through the real schema unchanged', (name) => {
+    const parsed = parseWithSchema(
+      SessionSnapshotManifestSchema,
+      contract[name],
+      'contract manifest'
+    );
+    expect(parsed).toEqual(contract[name]);
+  });
+
+  it('names only the files the agent marked important, after they are stored', () => {
+    const manifest = parseWithSchema(
+      SessionSnapshotManifestSchema,
+      contract.completeManifestWithImportantFiles,
+      'contract manifest'
+    );
+    expect(
+      importantLeftOutFiles(JSON.stringify(sanitizeSessionSnapshotManifest(manifest)), 'chat-1')
+    ).toEqual([{ path: '/workspaces/repo/model.bin', sizeBytes: 314572800 }]);
+  });
+
+  it('stores no signed URL that a download was named after', () => {
+    // `wget` without -O names the file after the last part of the URL, query included.
+    const path = `/workspaces/repo/model.bin?X-Amz-Credential=AKIDEXAMPLE&X-Amz-Signature=${'a'.repeat(64)}`;
+    const stored = sanitizeSessionSnapshotManifest({
+      ...parseWithSchema(
         SessionSnapshotManifestSchema,
-        contract[name],
+        contract.completeManifestWithImportantFiles,
         'contract manifest'
-      );
-      expect(parsed).toEqual(contract[name]);
+      ),
+      skipped: [{ path, reason: 'entry exceeds size threshold' }],
+      omitted: [{ path, kind: 'socket' }],
+      leftOut: [{ path, reason: 'did not fit in the save', important: true }],
+    });
+    expect(JSON.stringify(stored)).not.toMatch(/AKIDEXAMPLE|aaaa/);
+    for (const entries of [stored.skipped, stored.omitted, stored.leftOut]) {
+      expect(entries?.[0]?.path).toMatch(/^\/workspaces\/repo\/model\.bin/);
     }
-  );
+  });
+
+  it('answers no files, and says so in the log, when the stored manifest cannot be read', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(importantLeftOutFiles('{not json', 'chat-1')).toEqual([]);
+    expect(warn.mock.calls.flat().map(String).join()).toContain('chat-1');
+    warn.mockRestore();
+  });
 
   it('refuses a HOME compression SAM never offered, which no agent could restore', () => {
     const manifest = structuredClone(contract.completeManifestWithCompressedHome);

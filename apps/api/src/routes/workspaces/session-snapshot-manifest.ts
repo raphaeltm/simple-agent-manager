@@ -87,7 +87,7 @@ export const SessionSnapshotManifestSchema = v.object({
     )
   ),
   omittedCount: v.optional(ByteCount),
-  // Optional files that were not saved. They do not degrade the snapshot.
+  // Files that were not saved. They do not degrade the snapshot.
   leftOut: v.optional(
     v.pipe(
       v.array(
@@ -96,6 +96,7 @@ export const SessionSnapshotManifestSchema = v.object({
           reason: v.pipe(v.string(), v.maxLength(SESSION_SNAPSHOT_LEFT_OUT_REASON_MAX_CHARS)),
           sizeBytes: v.optional(ByteCount),
           files: v.optional(ByteCount),
+          important: v.optional(v.boolean()),
         })
       ),
       v.maxLength(SESSION_SNAPSHOT_OMITTED_ENTRIES_MAX)

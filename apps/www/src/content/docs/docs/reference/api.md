@@ -408,14 +408,14 @@ sleep, including a repeat after sleep has completed, returns `200` with `status:
 The chat route translates expected outcomes in `registerChatSessionControlRoutes`
 (`apps/api/src/routes/chat-session-controls.ts`):
 
-| Status                    | Condition                                                      | Message                                                                                                        |
-| ------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `409 CONFLICT`            | Another sleep owns the claim                                   | Sleep is already in progress. Wait a moment and try again.                                                     |
-| `409 CONFLICT`            | No resumable agent session                                     | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
-| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed                 | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
-| `409 CONFLICT`            | Hibernate acknowledgement timed out                            | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
-| `409 CONFLICT`            | Final snapshot incomplete                                      | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
-| `422 SNAPSHOT_SIZE_LIMIT` | Manifest reports a file threshold or total size budget refusal | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
+| Status                    | Condition                                                 | Message                                                                                                        |
+| ------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `409 CONFLICT`            | Another sleep owns the claim                              | Sleep is already in progress. Wait a moment and try again.                                                     |
+| `409 CONFLICT`            | No resumable agent session                                | This workspace has no agent session to save. Start an agent before trying to sleep.                            |
+| `409 CONFLICT`            | Snapshot acceptance or progress window elapsed            | The workspace snapshot is still being saved. Wait a moment and try again.                                      |
+| `409 CONFLICT`            | Hibernate acknowledgement timed out                       | The workspace took too long to acknowledge sleep. It may still be saving; wait a moment and try again.         |
+| `409 CONFLICT`            | Final snapshot incomplete                                 | Sleep could not save a complete snapshot. The required sleep will retry automatically; try again shortly.      |
+| `422 SNAPSHOT_SIZE_LIMIT` | Session state or repository changes exceed the size limit | Sleep could not save all files because the snapshot size limit was exceeded. Reduce large files and try again. |
 
 These responses retain the existing required-sleep retries and eventual compute release;
 a refusal does not cancel the required sleep or promise that files were saved. The web chat
