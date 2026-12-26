@@ -7,7 +7,6 @@ import { inboxOperations } from './inbox-operations';
 import { insightsOperations } from './insights-operations';
 import { operationalOperations } from './operational-operations';
 import { platformOperations } from './platform-operations';
-import { projectEnvOperations } from './project-env-operations';
 import { scheduleOperations } from './schedule-operations';
 import { teamOperations } from './team-operations';
 import type { Operation } from './types';
@@ -16,7 +15,6 @@ import { usageOperations } from './usage-operations';
 /** One catalog shared by adapters. Names remain stable across surfaces. */
 export const operations = [
   ...platformOperations,
-  ...projectEnvOperations,
   ...connectorOperations,
   ...inboxOperations,
   ...operationalOperations,
