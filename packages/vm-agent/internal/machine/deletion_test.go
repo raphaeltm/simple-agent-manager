@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -149,8 +150,12 @@ func TestADeletionUnderWayEndsWithItsBackup(t *testing.T) {
 	if err := r.slots.markDeleting("WS1", "", time.Now().Add(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now()
 	if err := r.slots.remove(context.Background(), "WS1"); !errors.Is(err, errBackupExpired) || !there(file) {
 		t.Fatalf("the last copy went after its backup: %v", err)
+	}
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("Docker went on for %s after the permission had ended", took)
 	}
 	r.slots.mu.Lock() // the clean-up of this test would wait for the slow Docker
 	clear(r.slots.slots)
@@ -185,4 +190,63 @@ func TestAPersonsDeletionDoesNotExpire(t *testing.T) {
 	if there(file) || r.slots.get("WS1") != nil {
 		t.Fatal("a person's deletion was not finished")
 	}
+}
+
+// gatedLauncher holds the first removal until the test lets it go on.
+type gatedLauncher struct {
+	stubLauncher
+	first            sync.Once
+	entered, release chan struct{}
+}
+
+func (l *gatedLauncher) Remove(ctx context.Context, id string) error {
+	l.first.Do(func() { close(l.entered); <-l.release })
+	return l.stubLauncher.Remove(ctx, id)
+}
+
+func TestACreateDuringADeletionStartsNothing(t *testing.T) {
+	l := &gatedLauncher{entered: make(chan struct{}), release: make(chan struct{})}
+	r := newRig(t, l)
+	l.servers = map[string]*httptest.Server{}
+	status := make(chan int)
+	go func() { status <- r.remove(t, "WS1") }()
+	<-l.entered
+	if w := r.create(t, "WS1"); w.Code != http.StatusConflict {
+		t.Errorf("a create that arrived during the deletion was accepted: %d", w.Code)
+	}
+	close(l.release)
+	if code := <-status; code != http.StatusOK {
+		t.Fatalf("delete: %d", code)
+	}
+	r.startsOnly(t, &l.stubLauncher, "WS2")
+}
+
+// startsOnly creates another workspace, so that "nothing started" is not just "nothing works".
+func (r *rig) startsOnly(t *testing.T, l *stubLauncher, workspace string) {
+	t.Helper()
+	if w := r.create(t, workspace); w.Code != http.StatusAccepted {
+		t.Fatalf("another workspace was refused: %d", w.Code)
+	}
+	eventually(t, "the other workspace runs", func() bool { slot := r.slots.get(workspace); return slot != nil && slot.HandedOver })
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.starts != 1 || len(l.servers) != 1 {
+		t.Errorf("the deleted workspace runs without a record: %d starts, %d running", l.starts, len(l.servers))
+	}
+}
+
+// The create was accepted first, but the whole deletion ran before it got the workspace's lock.
+func TestADeletionThatOvertakesACreateLeavesNothingRunning(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	unlock := r.slots.lock("WS1") // the create waits behind this, as behind a deletion that is faster
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d", w.Code)
+	}
+	r.slots.noteDeleted("WS1")
+	if err := r.slots.remove(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	eventually(t, "the create ends", func() bool { return r.slots.startingCount() == 0 })
+	r.startsOnly(t, r.launcher, "WS2")
 }

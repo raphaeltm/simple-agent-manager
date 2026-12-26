@@ -149,6 +149,11 @@ func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 // to SAM itself; the supervisor reports only a failure that kept the agent from taking over.
 func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header http.Header) {
 	defer s.slots.lock(slot.WorkspaceID)()
+	// The whole deletion may have run before this got the lock. Without its record a slot would run
+	// with nobody knowing it.
+	if current := s.slots.get(slot.WorkspaceID); current == nil || current.Deleting {
+		return
+	}
 	started := time.Now()
 	select {
 	case <-s.slots.prepared:
@@ -262,12 +267,11 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		reply(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	// Before the removal: a create call that arrives while it runs is just as late as one after it.
+	s.slots.noteDeleted(workspaceID)
 	s.slots.cancelStart(workspaceID)
 	unlock := s.slots.lock(workspaceID)
 	err := s.slots.remove(context.WithoutCancel(r.Context()), workspaceID)
-	if err == nil {
-		s.slots.noteDeleted(workspaceID)
-	}
 	unlock()
 	if err != nil {
 		slog.Error("machine: workspace not deleted yet", "workspaceId", workspaceID, "error", err)
