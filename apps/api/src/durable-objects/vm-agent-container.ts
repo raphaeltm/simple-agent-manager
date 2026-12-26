@@ -6,10 +6,17 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { maybeJsonRecord } from '../lib/runtime-validation';
-import { getCfContainerCreateWorkspaceTimeoutMs } from '../services/cf-container-timeouts';
+import {
+  DEFAULT_CF_CONTAINER_SLEEP_AFTER,
+  getCfContainerCreateWorkspaceTimeoutMs,
+} from '../services/cf-container-timeouts';
 import { commitContainerWakeFromSleep } from '../services/container-wake-commit';
 import { loadInstantRestoreWorkspace } from '../services/instant-restore-workspace';
-import { instantTranscriptFallbackStart } from '../services/instant-transcript-fallback';
+import {
+  instantFailedRestoreStart,
+  instantRecoveryPointStart,
+  instantTranscriptFallbackStart,
+} from '../services/instant-transcript-fallback';
 import { signCallbackToken, signNodeCallbackToken, signNodeManagementToken } from '../services/jwt';
 import {
   findSessionRecoverySourceTaskGuardRefusal,
@@ -78,7 +85,7 @@ import {
   verifyStartupSleepMutationFence,
 } from './vm-agent-container-startup-sleep';
 
-export const DEFAULT_CF_CONTAINER_SLEEP_AFTER = '1h';
+export { DEFAULT_CF_CONTAINER_SLEEP_AFTER };
 export const DEFAULT_CF_CONTAINER_PORT_READY_TIMEOUT_MS = 30_000;
 export const DEFAULT_CF_CONTAINER_ACTIVE_WORK_MAX_MS = 2 * 60 * 60 * 1000;
 export const DEFAULT_CF_CONTAINER_KEEPALIVE_RENEW_INTERVAL_MS = 5 * 60 * 1000;
@@ -1067,7 +1074,7 @@ export class VmAgentContainer extends Container<Env> {
       if (!createResponse.ok) {
         return this.degradeRecovery(restoring, 'restore_http', target, createResponse.status);
       }
-      const freshStart = await instantTranscriptFallbackStart(this.env, {
+      const freshStartInput = {
         workspaceId: config.workspaceId,
         nodeId: config.nodeId,
         projectId: config.projectId,
@@ -1077,34 +1084,9 @@ export class VmAgentContainer extends Container<Env> {
         startedAt: recovery.startedAt,
         contract: context.runtimeContract,
         mcpServers: restoreMcp.mcpServers,
-      });
-      if (freshStart) {
-        const started = await this.withLifecycleLock(async () => {
-          const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
-          if (lifecycle === 'stopping' || lifecycle === 'stopped') return null;
-          await this.assertSourceTaskGuard(sourceTaskGuard);
-          return this.containerFetch(
-            new Request(
-              `http://localhost:${config.vmAgentPort}/workspaces/${config.workspaceId}/agent-sessions/${context.agentSessionId}/start`,
-              {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${token}`,
-                  'Content-Type': 'application/json',
-                  'X-SAM-Node-Id': config.nodeId,
-                  'X-SAM-Workspace-Id': config.workspaceId,
-                },
-                body: JSON.stringify(freshStart),
-                signal: AbortSignal.timeout(this.getRuntimeSettings().portReadyTimeoutMs),
-              }
-            ),
-            config.vmAgentPort
-          );
-        });
-        if (!started) return stoppedRecoveryResult();
-        if (!started.ok)
-          return this.degradeRecovery(restoring, 'restore_http', target, started.status);
-      } else {
+      };
+      let freshStart = await instantTranscriptFallbackStart(this.env, freshStartInput);
+      if (!freshStart) {
         const restoreUrl = new URL(
           `http://localhost:${config.vmAgentPort}/workspaces/${config.workspaceId}/agent-sessions/${context.agentSessionId}/restore`
         );
@@ -1132,17 +1114,48 @@ export class VmAgentContainer extends Container<Env> {
         if (!restoreResponse.ok) {
           return this.degradeRecovery(restoring, 'restore_http', target, restoreResponse.status);
         }
-        let restoreStatus = '';
+        let restored: Record<string, unknown> | null = null;
         try {
-          const parsedRaw = JSON.parse(restoreBody) as unknown;
-          const parsed = maybeJsonRecord(parsedRaw);
-          restoreStatus = parsed && typeof parsed.status === 'string' ? parsed.status : '';
+          restored = maybeJsonRecord(JSON.parse(restoreBody)) ?? null;
         } catch {
           // An explicit restored status is required before D1 can become running.
         }
-        if (restoreStatus !== 'restored') {
-          return this.degradeRecovery(restoring, 'restore_status', target);
+        if (restored?.status === 'degraded')
+          freshStart = await instantRecoveryPointStart(this.env, freshStartInput, restored);
+        if (restored?.status !== 'restored' && !freshStart) {
+          const lastAttempt = restoring.attempts >= this.getRuntimeSettings().recoveryMaxAttempts;
+          if (restored?.status !== 'degraded' || !lastAttempt)
+            return this.degradeRecovery(restoring, 'restore_status', target);
+          await this.assertSourceTaskGuard(sourceTaskGuard);
+          freshStart = await instantFailedRestoreStart(this.env, freshStartInput, restored);
         }
+      }
+      if (freshStart) {
+        const started = await this.withLifecycleLock(async () => {
+          const lifecycle = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+          if (lifecycle === 'stopping' || lifecycle === 'stopped') return null;
+          await this.assertSourceTaskGuard(sourceTaskGuard);
+          return this.containerFetch(
+            new Request(
+              `http://localhost:${config.vmAgentPort}/workspaces/${config.workspaceId}/agent-sessions/${context.agentSessionId}/start`,
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': 'application/json',
+                  'X-SAM-Node-Id': config.nodeId,
+                  'X-SAM-Workspace-Id': config.workspaceId,
+                },
+                body: JSON.stringify(freshStart),
+                signal: AbortSignal.timeout(this.getRuntimeSettings().portReadyTimeoutMs),
+              }
+            ),
+            config.vmAgentPort
+          );
+        });
+        if (!started) return stoppedRecoveryResult();
+        if (!started.ok)
+          return this.degradeRecovery(restoring, 'restore_http', target, started.status);
       }
 
       await this.assertSourceTaskGuard(sourceTaskGuard);
@@ -1508,6 +1521,9 @@ export class VmAgentContainer extends Container<Env> {
         if (!(await verifySessionSnapshotArtifactsForSleep(this.env, snapshot))) {
           throw new Error('Container snapshot artifacts failed durable R2 verification');
         }
+        // `aborted` keeps the container awake and open to requests, so the question can arrive.
+        const { askInstantAgentBeforeSleep } = await import('../services/session-sleep-question');
+        if (await askInstantAgentBeforeSleep(this.env, { claimId, snapshot })) return 'aborted';
         if (
           !(await beginSessionSnapshotStopping(
             db,

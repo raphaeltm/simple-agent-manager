@@ -244,6 +244,41 @@ for (const theme of ['dark', 'light'] as const) {
       await capture(page, `nodes-usage-deleting-${theme}`);
     });
 
+    test("a person's own machine shows its name and offers no Stop", async ({ page }) => {
+      const own = (id: string, name: string) =>
+        makeNode({
+          id,
+          name,
+          nodeClass: 'user-owned',
+          cloudProvider: null,
+          vmLocation: 'own-machine',
+          providerInstanceType: null,
+          providerInstanceVcpuCount: null,
+          providerInstanceMemoryMb: null,
+          providerInstanceDiskGb: null,
+          providerInstancePriceDisplay: null,
+          observedProviderInstanceVcpuCount: 8,
+          observedProviderInstanceMemoryMb: 16384,
+          observedProviderInstanceDiskGb: 512,
+        });
+      const longName = 'Büro-Rechner_unter_dem_Schreibtisch_neben_dem_Drucker_'.repeat(2);
+      await setupApiMocks(page, {
+        nodes: [own('node-own', 'Attic server'), own('node-long', longName), NORMAL_NODES[0]],
+        sessions: [makeSession({ nodeId: 'node-own' })],
+      });
+      await page.goto('/nodes');
+      await expect(page.getByRole('heading', { name: 'Attic server' })).toBeVisible();
+      await expect(page.getByText('Your own machine')).toHaveCount(2);
+      // Only the rented machine beside them is kept warm.
+      await expect(page.getByText(/keeps an idle machine warm/)).toHaveCount(1);
+      await checkLayout(page);
+      await capture(page, `nodes-usage-own-machine-${theme}`);
+
+      await page.getByRole('button', { name: 'Actions for Attic server' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Stop' })).toHaveCount(0);
+    });
+
     test('long text wraps correctly', async ({ page }) => {
       test.skip(theme === 'light', 'layout check runs once; light covers colours');
       await setupApiMocks(page, { nodes: LONG_NODES, sessions: LONG_SESSIONS });

@@ -103,8 +103,29 @@ export interface SessionSnapshotManifest {
   omitted?: Array<{ path: string; kind: string }>;
   /** Total omitted entries; `omitted` is bounded. */
   omittedCount?: number;
+  /**
+   * Files that were not saved because they did not fit or could not be read: never the
+   * conversation, commits or changes to committed files, and it does not degrade the snapshot.
+   * `important` marks new repository files, `~/keep` and attached files that did not fit; SAM asks
+   * the agent about them (`session-sleep-question.ts`). Older agents omit this.
+   */
+  leftOut?: Array<{
+    path: string;
+    reason: string;
+    sizeBytes?: number;
+    files?: number;
+    important?: boolean;
+  }>;
+  /** Total left-out entries; `leftOut` is bounded. */
+  leftOutCount?: number;
   artifacts: {
-    home?: { sizeBytes: number; sha256?: string };
+    /** `compression` and `uncompressedBytes` are set only for a compressed archive. */
+    home?: {
+      sizeBytes: number;
+      sha256?: string;
+      compression?: string;
+      uncompressedBytes?: number;
+    };
     wip?: { sizeBytes: number; sha256?: string };
   };
   createdAt: string;

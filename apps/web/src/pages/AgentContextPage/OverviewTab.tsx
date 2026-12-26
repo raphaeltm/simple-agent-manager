@@ -9,7 +9,7 @@ import {
   GLASS_CARD_MUTED,
   Panel,
   SectionHeader,
-} from './index';
+} from './shared';
 
 function Metric({ label, value, icon }: { label: string; value: string; icon: ReactNode }) {
   return (

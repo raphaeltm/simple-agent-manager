@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { updateAdminSettings } from '../../../src/services/admin-settings';
 import { runNodeTunnelCleanupSweep } from '../../../src/services/node-tunnel-cleanup';
 import { resolveManagedNodeTransport } from '../../../src/services/node-tunnel-config';
+import { ensureNodeTunnelForProvisioning } from '../../../src/services/node-tunnel-provisioning';
 import { createNodeRecord, provisionNode } from '../../../src/services/nodes';
 import { deleteNodeResourcesStrict } from '../../../src/services/strict-node-deletion';
 import {
@@ -88,6 +89,30 @@ describe('managed node tunnel provisioning', () => {
     // The connector token is a secret: never persisted, never logged.
     expect(allStoredText()).not.toContain(tunnel!.token);
     expect(logged.join('\n')).not.toContain(tunnel!.token);
+  });
+
+  it("builds the tunnel of a person's own machine, and none once it is removed", async () => {
+    const own = async (status: string) => {
+      const { id } = await freshNode();
+      sqlite
+        .prepare(
+          `UPDATE nodes SET node_class = 'user-owned', runtime_termination_confirmed_at = NULL,
+             runtime_incarnation_id = ?, status = ? WHERE id = ?`
+        )
+        .run(`incarnation-${status}`, status, id);
+      return { nodeId: id, userId: USER, runtimeIncarnationId: `incarnation-${status}` };
+    };
+    const machine = await own('creating');
+    const tunnel = await ensureNodeTunnelForProvisioning(env, machine);
+    expect(tunnel.hostname).toBe(`${machine.nodeId.toLowerCase()}.vm.example.test`);
+    expect(tunnel.connectorToken).toBe(cf.liveTunnels()[0]?.token);
+    expect(journal(machine.nodeId)).toMatchObject([{ status: 'active' }]);
+
+    const removed = await own('deleted');
+    await expect(ensureNodeTunnelForProvisioning(env, removed)).rejects.toThrow(
+      'Node incarnation changed'
+    );
+    expect(journal(removed.nodeId)).toEqual([]);
   });
 
   it('honours VM_AGENT_TUNNEL_PORT and rejects an invalid port before any mutation', async () => {

@@ -300,7 +300,7 @@ func (s *Server) requestWorkspaceCallbackTokenRenewal(
 	candidate workspaceTokenRenewalCandidate,
 	nodeToken string,
 ) (outcome workspaceTokenRenewalOutcome, renewed string, detail string) {
-	endpoint := strings.TrimRight(s.config.ControlPlaneURL, "/") +
+	endpoint := s.nodeControlPlaneURL() +
 		"/api/workspaces/" + neturl.PathEscape(candidate.workspaceID) + "/callback-token/renew"
 	body, err := json.Marshal(map[string]string{"nodeId": s.config.NodeID, "nodeToken": nodeToken})
 	if err != nil {

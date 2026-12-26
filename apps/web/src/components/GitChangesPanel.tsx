@@ -1,9 +1,8 @@
-import { Spinner } from '@simple-agent-manager/ui';
-import { ChevronDown, RefreshCw, X } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { type CSSProperties, type FC, useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 
 import { getGitStatus, type GitFileStatus, type GitStatusData } from '../lib/api';
+import { FileListPanel, FileListStatus } from './WorkspaceFilePanels';
 
 interface GitChangesPanelProps {
   workspaceUrl: string;
@@ -84,118 +83,34 @@ export const GitChangesPanel: FC<GitChangesPanelProps> = ({
     fetchStatus();
   }, [fetchStatus]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
   const toggleSection = (section: 'staged' | 'unstaged' | 'untracked') => {
     setExpandedSections((prev) => ({ ...prev, [section]: !prev[section] }));
   };
 
   const totalChanges = data ? data.staged.length + data.unstaged.length + data.untracked.length : 0;
 
-  const overlayStyle: CSSProperties = {
-    position: 'fixed',
-    inset: 0,
-    zIndex: 'var(--sam-z-panel)' as unknown as number,
-    backgroundColor: 'var(--sam-color-bg-canvas)',
-    display: 'flex',
-    flexDirection: 'column',
-  };
-
-  const headerStyle: CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    padding: isMobile ? '0 8px' : '0 16px',
-    height: isMobile ? 44 : 40,
-    backgroundColor: 'var(--sam-color-bg-surface)',
-    borderBottom: '1px solid var(--sam-color-border-default)',
-    gap: isMobile ? 8 : 12,
-    flexShrink: 0,
-  };
-
-  return createPortal(
-    <div style={overlayStyle}>
-      {/* Header */}
-      <header style={headerStyle}>
-        <button onClick={onClose} aria-label="Close git changes" style={iconButtonStyle(isMobile)}>
-          <svg
-            style={{ height: isMobile ? 18 : 16, width: isMobile ? 18 : 16 }}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M15 19l-7-7 7-7"
-            />
-          </svg>
-        </button>
-
-        <span
-          style={{
-            fontWeight: 600,
-            fontSize: 'var(--sam-type-secondary-size)',
-            color: 'var(--sam-color-fg-primary)',
-            flex: 1,
-          }}
-        >
+  return (
+    <FileListPanel
+      isMobile={isMobile}
+      onClose={onClose}
+      closeLabel="Close git changes"
+      title={
+        <>
           Git Changes
           {data && !loading && (
             <span style={{ color: 'var(--sam-color-fg-muted)', fontWeight: 400, marginLeft: 6 }}>
               ({totalChanges})
             </span>
           )}
-        </span>
-
-        <button
-          onClick={fetchStatus}
-          disabled={loading}
-          aria-label="Refresh git status"
-          style={{
-            ...iconButtonStyle(isMobile),
-            opacity: loading ? 0.5 : 1,
-          }}
-        >
-          <RefreshCw
-            size={isMobile ? 16 : 14}
-            style={loading ? { animation: 'spin 1s linear infinite' } : undefined}
-          />
-        </button>
-
-        <button onClick={onClose} aria-label="Close" style={iconButtonStyle(isMobile)}>
-          <X size={isMobile ? 18 : 16} />
-        </button>
-      </header>
-
+        </>
+      }
+      refreshLabel="Refresh git status"
+      loading={loading}
+      onRefresh={fetchStatus}
+    >
       {/* Content */}
-      <div style={{ flex: 1, overflow: 'auto', padding: isMobile ? '8px 0' : '8px 0' }}>
-        {loading && !data && (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
-            <Spinner size="md" />
-          </div>
-        )}
-
-        {error && (
-          <div
-            style={{
-              margin: 16,
-              padding: 12,
-              backgroundColor: 'var(--sam-color-danger-tint)',
-              borderRadius: 8,
-              color: 'var(--sam-color-danger-fg)',
-              fontSize: 'var(--sam-type-caption-size)',
-            }}
-          >
-            {error}
-          </div>
-        )}
+      <div style={{ flex: 1, overflow: 'auto', padding: '8px 0' }}>
+        <FileListStatus loading={loading && !data} error={error} />
 
         {data && !loading && totalChanges === 0 && (
           <div
@@ -209,50 +124,29 @@ export const GitChangesPanel: FC<GitChangesPanelProps> = ({
               fontSize: 'var(--sam-type-secondary-size)',
             }}
           >
-            <span style={{ fontSize: 'var(--sam-type-page-title-size)', marginBottom: 8 }}>Clean</span>
+            <span style={{ fontSize: 'var(--sam-type-page-title-size)', marginBottom: 8 }}>
+              Clean
+            </span>
             <span>No changes detected</span>
           </div>
         )}
 
-        {data && data.staged.length > 0 && (
-          <FileSection
-            title="Staged"
-            count={data.staged.length}
-            expanded={expandedSections.staged}
-            onToggle={() => toggleSection('staged')}
-            files={data.staged}
-            onSelectFile={(path) => onSelectFile(path, true)}
-            isMobile={isMobile}
-          />
-        )}
-
-        {data && data.unstaged.length > 0 && (
-          <FileSection
-            title="Unstaged"
-            count={data.unstaged.length}
-            expanded={expandedSections.unstaged}
-            onToggle={() => toggleSection('unstaged')}
-            files={data.unstaged}
-            onSelectFile={(path) => onSelectFile(path, false)}
-            isMobile={isMobile}
-          />
-        )}
-
-        {data && data.untracked.length > 0 && (
-          <FileSection
-            title="Untracked"
-            count={data.untracked.length}
-            expanded={expandedSections.untracked}
-            onToggle={() => toggleSection('untracked')}
-            files={data.untracked}
-            onSelectFile={(path) => onSelectFile(path, false)}
-            isMobile={isMobile}
-          />
-        )}
+        {data &&
+          (['staged', 'unstaged', 'untracked'] as const).map((section) =>
+            data[section].length > 0 ? (
+              <FileSection
+                key={section}
+                title={section.charAt(0).toUpperCase() + section.slice(1)}
+                expanded={expandedSections[section]}
+                onToggle={() => toggleSection(section)}
+                files={data[section]}
+                onSelectFile={(path) => onSelectFile(path, section === 'staged')}
+                isMobile={isMobile}
+              />
+            ) : null
+          )}
       </div>
-
-    </div>,
-    document.body,
+    </FileListPanel>
   );
 };
 
@@ -260,7 +154,6 @@ export const GitChangesPanel: FC<GitChangesPanelProps> = ({
 
 interface FileSectionProps {
   title: string;
-  count: number;
   expanded: boolean;
   onToggle: () => void;
   files: GitFileStatus[];
@@ -270,7 +163,6 @@ interface FileSectionProps {
 
 const FileSection: FC<FileSectionProps> = ({
   title,
-  count,
   expanded,
   onToggle,
   files,
@@ -331,7 +223,7 @@ const FileSection: FC<FileSectionProps> = ({
             fontWeight: 600,
           }}
         >
-          {count}
+          {files.length}
         </span>
       </div>
 
@@ -430,21 +322,3 @@ const FileRow: FC<FileRowProps> = ({ file, onClick, isMobile }) => {
     </div>
   );
 };
-
-// ---------- Shared styles ----------
-
-function iconButtonStyle(isMobile: boolean): CSSProperties {
-  return {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--sam-color-fg-muted)',
-    padding: isMobile ? 8 : 4,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: isMobile ? 44 : 32,
-    minHeight: isMobile ? 44 : 32,
-    flexShrink: 0,
-  };
-}

@@ -35,7 +35,9 @@ vi.mock('../../../src/middleware/auth', async () => {
 
 const { adminQuotaRoutes } = await import('../../../src/routes/admin-quotas');
 
-describe('admin quota routes', () => {
+const { adminUsageRoutes } = await import('../../../src/routes/admin-usage');
+
+describe('admin quota and usage routes', () => {
   let sqlite: Database.Database;
   let app: Hono<{ Bindings: Env }>;
 
@@ -52,6 +54,7 @@ describe('admin quota routes', () => {
     app = new Hono<{ Bindings: Env }>();
     app.onError(handleAppError);
     app.route('/api/admin/quotas', adminQuotaRoutes);
+    app.route('/api/admin/usage', adminUsageRoutes);
   });
 
   afterEach(() => {
@@ -61,6 +64,27 @@ describe('admin quota routes', () => {
   function bindings(): Env {
     return { DATABASE: createSqliteD1(sqlite) } as Env;
   }
+
+  it.each(['compute', 'nodes'])(
+    'serves summary and user detail through /usage/%s',
+    async (alias) => {
+      const now = new Date().toISOString();
+      sqlite
+        .prepare(
+          `INSERT INTO nodes (id, user_id, name, status, created_at, updated_at)
+       VALUES ('node-1', 'user-1', 'build', 'running', ?, ?)`
+        )
+        .run(now, now);
+      const url = `/api/admin/usage/${alias}`;
+      const summary = await app.request(url, {}, bindings());
+      expect(summary.status).toBe(200);
+      expect(await summary.json()).toMatchObject({ users: [{ userId: 'user-1', activeNodes: 1 }] });
+      const detail = await app.request(`${url}/user-1`, {}, bindings());
+      expect(detail.status).toBe(200);
+      expect(await detail.json()).toMatchObject({ nodes: [{ nodeId: 'node-1' }] });
+      expect((await app.request(`${url}/missing`, {}, bindings())).status).toBe(404);
+    }
+  );
 
   describe('PUT /default', () => {
     it('accepts a valid non-negative number', async () => {

@@ -1,0 +1,261 @@
+package machine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/sysinfo"
+)
+
+const (
+	heartbeatInterval  = 30 * time.Second
+	readyRetryInterval = 2 * time.Second
+	renewInterval      = 2 * time.Minute
+	tunnelRetryMax     = 30 * time.Second
+	removedInterval    = 15 * time.Minute
+)
+
+// errUpdated ends the supervisor so that the service manager starts the new binary. Slots go on.
+var errUpdated = errors.New("agent updated")
+
+var errRemoved = errors.New("this machine is no longer registered")
+
+func run(layout Layout) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	id, err := layout.loadIdentity()
+	if err != nil {
+		return err
+	}
+	if err := layout.create(); err != nil {
+		return err
+	}
+	l, err := newContainerLauncher(ctx, layout)
+	if err != nil {
+		return err
+	}
+	cp := newControlPlane(layout, id)
+	slots := newSlotManager(layout, cp, l)
+	origin := strings.TrimRight(id.ControlPlaneURL, "/")
+	unprivileged, err := nobody()
+	if err != nil {
+		return err
+	}
+	jwt, err := auth.NewJWTValidator(origin+"/.well-known/jwks.json", id.NodeID, origin, "workspace-terminal")
+	if err != nil {
+		return err
+	}
+	defer jwt.Close()
+
+	failed := make(chan error, 3)
+	serve := func(listener net.Listener, handler http.Handler, readTimeout time.Duration) {
+		server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout}
+		context.AfterFunc(ctx, func() { _ = server.Close() })
+		go func() { failed <- server.Serve(listener) }()
+	}
+	if err := slots.adopt(); err != nil {
+		return err
+	}
+	brokerListener, err := listenForSlots(layout.BrokerSocket())
+	if err != nil {
+		return err
+	}
+	serve(brokerListener, &broker{cp: cp, slots: slots}, time.Minute)
+	tunnelListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", id.Tunnel.Port))
+	if err != nil {
+		return err
+	}
+	serve(tunnelListener, (&server{id: id, cp: cp, slots: slots, jwt: jwt, base: ctx}).routes(), 0) // it carries browser sockets and uploads
+	go layout.prepare(ctx, id.ControlPlaneURL, func() { go slots.keep(ctx) }, func() { close(slots.prepared) })
+	go keepTunnel(ctx, layout, id, unprivileged)
+	go func() { failed <- stayRegistered(ctx, layout, cp, slots) }()
+
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-failed:
+		return err
+	}
+}
+
+// listenForSlots opens the broker's socket for the user that every slot runs as. Which slot is
+// calling, the broker knows by its secret.
+func listenForSlots(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, err
+	}
+	if os.Geteuid() != 0 { // a test: slots are this same user
+		return listener, nil
+	}
+	return listener, os.Chown(path, slotUserID, slotUserID)
+}
+
+// keepTunnel runs the connector and starts it again whenever it ends. cloudflared reconnects by
+// itself after a network change or sleep.
+func keepTunnel(ctx context.Context, layout Layout, id *Identity, as *syscall.SysProcAttr) {
+	delay := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		cmd := exec.CommandContext(ctx, layout.Cloudflared(), "tunnel", "--no-autoupdate", "run")
+		// In the environment, not the arguments: every user on the machine can list arguments.
+		cmd.Env = []string{"TUNNEL_TOKEN=" + id.Tunnel.ConnectorToken, "HOME=/nonexistent", "PATH=/usr/bin:/bin"}
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.SysProcAttr = as
+		err := cmd.Run()
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > time.Minute {
+			delay = time.Second
+		}
+		slog.Warn("machine: tunnel ended, starting it again", "error", err, "in", delay)
+		pause(ctx, delay)
+		delay = min(2*delay, tunnelRetryMax)
+	}
+}
+
+// stayRegistered reports to SAM until the machine is removed or needs its new version.
+func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
+	ready := false
+	var renewed time.Time
+	for ctx.Err() == nil {
+		if time.Since(renewed) > renewInterval {
+			err := renewAndUpdate(ctx, layout, cp, slots)
+			if err == nil || errors.Is(err, errRemoved) || errors.Is(err, errUpdated) { // SAM answered
+				slots.heard(errors.Is(err, errRemoved))
+			}
+			switch {
+			case errors.Is(err, errUpdated):
+				return err
+			case errors.Is(err, errRemoved):
+				// Ask rarely from now on: the files and any unpushed work are the owner's to keep, or
+				// to delete with `machine uninstall`.
+				slog.Error("machine: this machine was removed from SAM, stopping its workspaces")
+				pause(ctx, removedInterval)
+				continue
+			case err != nil:
+				slog.Warn("machine: SAM could not be reached", "error", err)
+			default:
+				renewed = time.Now()
+			}
+		}
+		if !ready {
+			err := cp.post(ctx, cp.nodePath()+"/ready", cp.token(), map[string]string{"agentVersion": sysinfo.Version}, nil)
+			if ready = err == nil; !ready {
+				slog.Warn("machine: ready not accepted", "error", err)
+			}
+		}
+		if err := heartbeat(ctx, cp, slots); err != nil {
+			slog.Warn("machine: heartbeat failed", "error", err)
+			renewed = time.Time{} // most likely an expired token
+		}
+		if ready {
+			pause(ctx, heartbeatInterval)
+		} else {
+			pause(ctx, readyRetryInterval)
+		}
+	}
+	return nil
+}
+
+func pause(ctx context.Context, wait time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(wait):
+	}
+}
+
+// renewAndUpdate gets a fresh token and installs what SAM wants here. It returns errUpdated when the
+// service must start again for that, and errRemoved when the owner removed this machine.
+func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
+	want, err := cp.renew(ctx)
+	var status *statusError
+	if errors.As(err, &status) && (status.status == http.StatusUnauthorized || status.status == http.StatusGone) {
+		return errRemoved
+	}
+	if err != nil {
+		return err
+	}
+	// Not while a workspace is being created: that would not survive the restart.
+	if slots.startingCount() > 0 {
+		return nil
+	}
+	updated, err := update(ctx, layout, cp, want)
+	if err != nil { // the version that runs now goes on
+		slog.Error("machine: update failed", "error", err)
+	}
+	if updated {
+		return errUpdated
+	}
+	return nil
+}
+
+// update puts the versions SAM wants in place, and reports whether the service must restart for it.
+func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (bool, error) {
+	updated := false
+	if want.Cloudflared.SHA256 != "" && want.Cloudflared.SHA256 != cp.id.Cloudflared.SHA256 {
+		if err := download(ctx, want.Cloudflared.URL, want.Cloudflared.SHA256, layout.Cloudflared(), 0o755); err != nil {
+			return false, fmt.Errorf("tunnel connector %s: %w", want.Cloudflared.Version, err)
+		}
+		if err := cp.adoptConnector(want.Cloudflared); err != nil {
+			return false, err
+		}
+		slog.Info("machine: tunnel connector updated", "to", want.Cloudflared.Version)
+		updated = true
+	}
+	if want.AgentRelease == "" || want.AgentRelease == sysinfo.Version {
+		return updated, nil
+	}
+	// A file that does not run here must never replace the one that does.
+	next := layout.Binary() + ".next"
+	defer os.Remove(next)
+	if err := download(ctx, agentDownloadURL(cp.id.ControlPlaneURL, want.AgentRelease), "", next, 0o755); err != nil {
+		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+	}
+	version, err := output(ctx, next, "machine", "version")
+	if err != nil {
+		return updated, fmt.Errorf("agent %s does not run here: %w", want.AgentRelease, err)
+	}
+	if version != want.AgentRelease {
+		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
+	}
+	if err := os.Rename(next, layout.Binary()); err != nil {
+		return updated, err
+	}
+	slog.Info("machine: updated", "from", sysinfo.Version, "to", want.AgentRelease)
+	return true, nil
+}
+
+func heartbeat(ctx context.Context, cp *controlPlane, slots *slotManager) error {
+	body := map[string]any{"nodeId": cp.id.NodeID, "agentVersion": sysinfo.Version,
+		"activeWorkspaces": len(slots.list()), "creatingWorkspaces": slots.startingCount()}
+	if metrics, err := collector.CollectQuick(); err == nil {
+		body["metrics"] = map[string]float64{"cpuLoadAvg1": metrics.CPULoadAvg1,
+			"memoryPercent": metrics.MemoryPercent, "diskPercent": metrics.DiskPercent}
+	}
+	var answer struct {
+		RefreshedToken string `json:"refreshedToken"`
+	}
+	if err := cp.post(ctx, cp.nodePath()+"/heartbeat", cp.token(), body, &answer); err != nil {
+		return err
+	}
+	return cp.adoptToken(answer.RefreshedToken)
+}

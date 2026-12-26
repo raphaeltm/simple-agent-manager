@@ -30,9 +30,11 @@ import {
   lookupDeliveryReceipt,
   runSideEffectGuard,
 } from './vm-prompt-delivery-runtime-queries';
+import { mayWakeChat, refuseOutdatedSleepQuestion } from './vm-prompt-delivery-sleep-question';
 import {
   type ResolveTargetOptions,
   resolveVmPromptDeliveryTarget,
+  SESSION_NOT_AWAKE_REASON,
   type TargetResolution,
   type VmPromptDeliverySourceTaskGuard,
   type VmPromptDeliveryTarget,
@@ -92,15 +94,29 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
   > {
     const rejection = await this.prepareInboxReply(input);
     if (rejection) return rejection;
+    const outdated = await refuseOutdatedSleepQuestion(this.env, input.claim.message);
+    if (outdated) return outdated;
     const resolution: TargetResolution = input.resolvedTarget
       ? { kind: 'ready', target: input.resolvedTarget }
-      : await this.resolveTarget(input.projectId, input.claim.message.targetSessionId, input);
+      : await this.resolveTarget(input.projectId, input.claim.message.targetSessionId, input, {
+          allowWake: mayWakeChat(input.claim.message.sourceKind),
+        });
     if (resolution.kind === 'guarded') return resolution.result;
     if (resolution.kind === 'failed') {
       return {
         kind: 'failed',
         reason: resolution.reason,
         error: resolution.error,
+        runtimeIdentity: null,
+        capabilities: null,
+      };
+    }
+    if (resolution.kind === 'retry' && resolution.reason === SESSION_NOT_AWAKE_REASON) {
+      // Only `mayWakeChat` leads here. Waiting would hold up every later message to this chat.
+      return {
+        kind: 'failed',
+        reason: 'terminal_target',
+        error: 'The chat went to sleep before this message reached its agent',
         runtimeIdentity: null,
         capabilities: null,
       };
@@ -193,6 +209,7 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
                 deliveryId: input.claim.message.id,
               }
             : {}),
+          ...(input.claim.message.sourceKind === 'sleep_question' ? { housekeeping: true } : {}),
           ...(input.sourceTaskGuard ? { sourceTaskGuard: input.sourceTaskGuard } : {}),
           beforeExternalMutation: async () => {
             const denied = await runSideEffectGuard(input);

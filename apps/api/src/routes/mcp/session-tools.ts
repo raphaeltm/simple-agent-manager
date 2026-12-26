@@ -17,8 +17,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
   resolveSessionId,
   sanitizeUserInput,
 } from './_helpers';
@@ -41,47 +41,10 @@ export async function handleListSessions(
     taskId: null,
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ sessions, total }, null, 2) }],
-  });
+  return prettyJsonTextResult(requestId, { sessions, total });
 }
 
-// Roles whose consecutive tokens should be concatenated into a single logical message.
-// The frontend equivalent is `chatMessagesToConversationItems()` in
-// `apps/web/src/components/project-message-view/types.ts` (consecutive assistant
-// and thinking tokens merge; tool rows merge by `toolCallId`), followed by
-// `groupToolCallItems()` in
-// `apps/web/src/components/project-message-view/tool-call-groups.ts`, which folds
-// a run of tool/thinking items into one collapsed activity row. The old
-// `groupMessages()` helper this used to cite was dead code and has been removed.
-const GROUPABLE_ROLES = new Set(['assistant', 'tool', 'thinking']);
-
-export interface TokenRow {
-  id: string;
-  role: string;
-  content: string;
-  createdAt: number;
-}
-
-/**
- * Groups consecutive same-role streaming tokens into logical messages.
- * Each row in chat_messages is an individual streaming chunk ("token").
- * This function concatenates consecutive tokens with the same groupable role
- * (assistant, tool, thinking) into a single message, using the first token's
- * id and createdAt. Non-groupable roles (user, system, plan) pass through as-is.
- */
-export function groupTokensIntoMessages(tokens: TokenRow[]): TokenRow[] {
-  const grouped: TokenRow[] = [];
-  for (const token of tokens) {
-    const last = grouped[grouped.length - 1];
-    if (last && last.role === token.role && GROUPABLE_ROLES.has(token.role)) {
-      last.content += token.content;
-    } else {
-      grouped.push({ ...token });
-    }
-  }
-  return grouped;
-}
+export { groupTokensIntoMessages, type TokenRow } from '@simple-agent-manager/operations';
 
 export async function handleGetSessionMessages(
   requestId: string | number | null,
@@ -131,9 +94,7 @@ export async function handleGetResourceHistory(
     chunkId: detailChunkId,
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-  });
+  return prettyJsonTextResult(requestId, result);
 }
 
 export async function handleSearchMessages(
@@ -229,9 +190,7 @@ export async function handleGetArchivedToolPayloads(
     return jsonRpcError(requestId, INVALID_PARAMS, 'Session not found in this project');
   }
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(read.result, null, 2) }],
-  });
+  return prettyJsonTextResult(requestId, read.result);
 }
 
 export async function handleUpdateSessionTopic(
@@ -285,20 +244,5 @@ export async function handleUpdateSessionTopic(
     );
   }
 
-  return jsonRpcSuccess(requestId, {
-    content: [
-      {
-        type: 'text',
-        text: JSON.stringify(
-          {
-            updated: true,
-            sessionId,
-            topic,
-          },
-          null,
-          2
-        ),
-      },
-    ],
-  });
+  return prettyJsonTextResult(requestId, { updated: true, sessionId, topic });
 }

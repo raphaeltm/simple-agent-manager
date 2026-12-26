@@ -6,6 +6,9 @@ const FOCUSABLE_SELECTOR = [
   'textarea:not([disabled])',
   'input:not([disabled])',
   'select:not([disabled])',
+  // A player's own controls are tab stops; left out, Tab wraps past it (`useModalInteraction`).
+  'audio[controls]',
+  'video[controls]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
@@ -37,7 +40,18 @@ export function useDialogFocusTrap(
 
   useEffect(() => {
     if (!enabled) return;
+    // Tab was pressed inside a player that is the last control: the browser moves on to the
+    // player's next button, or out of the panel after its last one.
+    let leavingPlayer = false;
+    const handleFocusIn = (event: FocusEvent) => {
+      const panel = panelRef.current;
+      if (!leavingPlayer || !panel || (isActive && !isActive())) return;
+      leavingPlayer = false;
+      if (event.target instanceof Node && !panel.contains(event.target))
+        focusableElements(panel)[0]?.focus();
+    };
     const handleKey = (event: KeyboardEvent) => {
+      leavingPlayer = false;
       if (isActive && !isActive()) return;
       if (event.key === 'Escape') {
         onClose();
@@ -70,19 +84,29 @@ export function useDialogFocusTrap(
         return;
       }
 
-      if (event.shiftKey && active === first) {
+      if (event.shiftKey && (active === first || active === panel)) {
         event.preventDefault();
         last.focus();
         return;
       }
 
       if (!event.shiftKey && active === last) {
+        // While focus is on one of a player's own buttons the active element is the player, so
+        // wrapping here would skip them.
+        if (active instanceof HTMLMediaElement) {
+          leavingPlayer = true;
+          return;
+        }
         event.preventDefault();
         first.focus();
       }
     };
 
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    document.addEventListener('focusin', handleFocusIn);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('focusin', handleFocusIn);
+    };
   }, [enabled, isActive, onClose, panelRef]);
 }
