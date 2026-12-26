@@ -148,6 +148,8 @@ function postAnthropic(path: string, body: Record<string, unknown>, env: Partial
   );
 }
 
+const OPENAI_ENV = { AI_PROXY_ALLOWED_MODELS: 'gpt-4.1' };
+
 function streamFromText(text: string): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(controller) {
@@ -205,6 +207,44 @@ beforeEach(() => {
 });
 
 describe('OpenAI-compatible AI proxy token accounting', () => {
+  it.each([
+    [
+      'OpenAI chat',
+      () => postChat({ model: 'gpt-4.1', messages: [{ role: 'user', content: 'hi' }] }, OPENAI_ENV),
+    ],
+    ['OpenAI Responses', () => postResponses({ model: 'gpt-4.1', input: 'hi' })],
+    [
+      'Workers AI',
+      () => postChat({ model: '@cf/test/model', messages: [{ role: 'user', content: 'hi' }] }),
+    ],
+  ])('returns a sanitized %s error with its retry headers and no usage', async (_name, post) => {
+    allowProxyRequest();
+    mockFetch.mockResolvedValueOnce(
+      new Response('upstream detail that must stay server-side', {
+        status: 429,
+        headers: {
+          'Content-Type': 'text/plain',
+          'retry-after': '17',
+          'x-ratelimit-remaining-requests': '0',
+          'x-upstream-internal': 'hidden',
+        },
+      })
+    );
+
+    const res = await post();
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({
+      error: { message: 'AI inference failed (429). Please try again.', type: 'server_error' },
+    });
+    expect(res.headers.get('content-type')).toBe('application/json');
+    expect(res.headers.get('retry-after')).toBe('17');
+    expect(res.headers.get('x-ratelimit-remaining-requests')).toBe('0');
+    expect(res.headers.has('x-upstream-internal')).toBe(false);
+    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(mockIncrementTokenUsage).not.toHaveBeenCalled();
+  });
+
   it('rejects oversized chat completion bodies before usage gate or upstream fetch', async () => {
     allowProxyRequest();
 

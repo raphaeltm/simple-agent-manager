@@ -157,6 +157,8 @@ export function CommentComposer({
           value={body}
           placeholder={placeholder}
           aria-label={placeholder}
+          // Words still being recorded are unsent text too (`useHoldForUnsentText`).
+          data-dictating={voiceBusy ? '' : undefined}
           {...mentions.fieldProps}
           onChange={(event) => {
             setBody(event.target.value);

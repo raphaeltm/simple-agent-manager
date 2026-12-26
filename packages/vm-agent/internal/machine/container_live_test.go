@@ -1,0 +1,174 @@
+//go:build integration
+
+package machine
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestContainersOnRealDocker proves what the arguments only claim. It needs root and Docker, and
+// adds an AppArmor profile to the machine it runs on while it runs:
+//
+//	sudo env PATH="$PATH" go test -tags integration ./internal/machine -run RealDocker -v
+func TestContainersOnRealDocker(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Fatal("run this as root")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	root, err := os.MkdirTemp("/opt", "sam-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	layout := Layout{Root: root}
+	if err := layout.create(); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", layout.Binary(), "../..")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := layout.prepareDocker(ctx); err != nil {
+		t.Fatal(err)
+	}
+	l, err := newContainerLauncher(ctx, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, kind := range [][]string{{"ps", "--all"}, {"volume", "ls"}, {"network", "ls"}} {
+			left, err := output(context.Background(), "docker", append(kind, "--quiet", "--filter", "label="+machineLabel)...)
+			if err != nil || left != "" {
+				t.Errorf("left behind in docker %s: %q %v", kind[0], left, err)
+			}
+		}
+	})
+	r := newRigAt(t, l, layout)
+	listener, err := listenForSlots(layout.BrokerSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokered := make(chan string, 100)
+	go func() {
+		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			select {
+			case brokered <- req.URL.Path:
+			default:
+			}
+			r.broker.ServeHTTP(w, req)
+		}))
+	}()
+
+	for _, id := range []string{"LIVE1", "LIVE2"} {
+		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id, ProjectID: "P"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		if err := r.slots.start(ctx, slot); err != nil {
+			logs, _ := output(ctx, "docker", "logs", slotContainer(id))
+			t.Fatalf("%v\n%s", err, logs)
+		}
+		if err := r.slots.change(id, handedOver); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("%s answers after %s", id, time.Since(began).Round(time.Millisecond))
+	}
+	in := func(id, script string) (string, error) {
+		return output(ctx, "docker", "exec", slotContainer(id), "bash", "-c", "cd "+filepath.Join(layout.SlotDir(id), "work")+" && "+script)
+	}
+	eventually(t, "the workspace's own Docker answers", func() bool { _, err := in("LIVE1", "docker version"); return err == nil })
+
+	otherIP, err := output(ctx, "docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", slotContainer("LIVE2"))
+	if err != nil || otherIP == "" {
+		t.Fatal(otherIP, err)
+	}
+	if _, err := in("LIVE2", "(node -e 'require(\"http\").createServer((q,s)=>s.end(\"two\")).listen(3000)' >/dev/null 2>&1 &) ; sleep 1; curl -sf http://localhost:3000"); err != nil {
+		t.Fatalf("a dev server inside a workspace: %v", err)
+	}
+	// Codex comes from SAM, which this test does without, unless this machine already has it.
+	// Claude Code comes from npm.
+	if err := layout.warmShared(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
+		t.Errorf("shared agents: %v", err)
+	}
+	for name, check := range map[string]struct{ script, want string }{
+		"has the shared agent at once":   {"claude --version >/dev/null && dirname $(command -v claude)", filepath.Join(layout.Agents(), "bin")},
+		"cannot change the shared agent": {"touch " + filepath.Join(layout.Agents(), "x") + " 2>/dev/null || echo refused", "refused"},
+		"is an ordinary user":            {"id -u", "1000"},
+		"cannot become root":             {"sudo -n id -u 2>/dev/null || echo refused", "refused"},
+		"cannot forge network packets":   {"python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)' 2>/dev/null || echo refused", "refused"},
+		"writes files":                   {"echo hi > a && cat a", "hi"},
+		"reaches the internet":           {"curl -s -o /dev/null -w '%{http_code}' https://www.google.com/generate_204", "204"},
+		"runs a container":               {"docker run --rm alpine echo inside", "inside"},
+		"shares its files with one":      {"echo shared > s && docker run --rm -v $PWD:/w alpine cat /w/s", "shared"},
+		"reaches a published port":       {"docker run -d --rm -p 8088:80 nginx:alpine >/dev/null && sleep 2 && curl -s -o /dev/null -w '%{http_code}' http://localhost:8088", "200"},
+		"builds and composes":            {"printf 'services:\\n  a:\\n    build:\\n      dockerfile_inline: |\\n        FROM alpine\\n        RUN echo built > /x\\n    command: cat /x\\n' > compose.yml && docker compose run --rm --quiet-pull a 2>/dev/null", "built"},
+		"cannot see the machine's files": {"ls " + layout.State() + " 2>&1 | grep -c 'No such file'", "1"},
+		"cannot see its neighbour":       {"ls " + layout.Slots(), "LIVE1"},
+		"cannot call its neighbour":      {"curl -s -m 3 http://" + otherIP + ":3000 || echo refused", "refused"},
+		"has no cloud metadata":          {"curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
+		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
+		"has none in its containers":     {"docker run --rm alpine nc -z -w 3 169.254.169.254 80 && echo reachable || echo unreachable", "unreachable"},
+		"cannot change the machine":      {"docker run --rm --privileged alpine sh -c 'echo x > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || echo refused", "refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := in("LIVE1", check.script)
+			if lines := strings.Split(got, "\n"); err != nil || lines[len(lines)-1] != check.want {
+				t.Errorf("got %q (%v), want %q", got, err, check.want)
+			}
+		})
+	}
+	select {
+	case path := <-brokered:
+		if !strings.HasPrefix(path, "/slots/LIVE") {
+			t.Errorf("the broker got %s", path)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error("the agent never reached the broker")
+	}
+
+	// A reboot, or Docker's own update, ends the containers. Files and inner images stay.
+	if err := command(ctx, "docker", "kill", slotContainer("LIVE1"), innerDocker("LIVE1")); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.settle(ctx)
+	eventually(t, "the workspace is back with its files and images", func() bool {
+		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
+		return err == nil && got == "hi\n1\nclosed"
+	})
+	if err := r.slots.remove(ctx, "LIVE1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(layout.SlotDir("LIVE1")); !os.IsNotExist(err) {
+		t.Error("the workspace's files are still there")
+	}
+	if _, err := in("LIVE2", "curl -sf http://localhost:3000"); err != nil {
+		t.Errorf("deleting one workspace disturbed another: %v", err)
+	}
+
+	// SAM no longer knows this machine: nothing of a workspace runs, until SAM knows it again.
+	if _, err := in("LIVE2", "echo hi > kept"); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.removed.Store(true)
+	r.slots.settle(ctx)
+	running, err := output(ctx, "docker", "ps", "--quiet", "--filter", "name="+slotContainer("LIVE2"))
+	if err != nil || running != "" {
+		t.Errorf("still running on a removed machine: %q %v", running, err)
+	}
+	r.slots.removed.Store(false)
+	r.slots.settle(ctx)
+	eventually(t, "the workspace is back once more", func() bool { got, err := in("LIVE2", "cat kept"); return err == nil && got == "hi" })
+	if err := l.RemoveAll(ctx); err != nil {
+		t.Error(err)
+	}
+}

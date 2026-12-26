@@ -1,3 +1,4 @@
+import { ATTACHED_FILES_SECTION_START } from '@simple-agent-manager/shared';
 import { log } from '@simple-agent-manager/worker-core';
 
 import { countIngestRole, type MessageIngestMetrics, refuseMerge } from './message-ingest-metrics';
@@ -19,6 +20,17 @@ import { canonicalToolRowId, persistCanonicalTool } from './tool-call-merge';
 import { boundToolMetadataForStorage } from './tool-metadata-storage';
 import { assertTranscriptWriteAllowed } from './transcript-write-fence';
 import type { Env } from './types';
+
+/**
+ * What the person wrote, when `content` is the agent's copy of a message sent with files.
+ * The agent is sent a first message followed by the generated list of its files
+ * (`buildVisibleInitialPrompt` in the API), while the row written at submit holds the
+ * message alone, so the two copies of one message never compare equal as they are.
+ */
+function withoutGeneratedFileList(content: string): string | null {
+  const at = content.lastIndexOf(ATTACHED_FILES_SECTION_START);
+  return at > 0 ? content.slice(0, at) : null;
+}
 
 export function persistMessageBatch(
   sql: SqlStorage,
@@ -185,6 +197,13 @@ export function persistMessageBatch(
     // persistMessageBatch (VM agent batch path) because the WebSocket handler
     // persists synchronously on receipt, while the batch arrives after the VM
     // agent processes the prompt, extracts messages, and flushes (~2-5s later).
+    //
+    //
+    // The agent's copy of a first message sent with files also ends with the generated
+    // file list, which the stored row does not have. It is the same message when the text
+    // before that list is a stored message that has files. A stored message without files
+    // never absorbs it: dropping a message that is not a copy loses what a person wrote,
+    // while keeping a copy only shows it twice.
     if (msg.role === 'user' && origin !== 'system') {
       if (seenUserContent.has(msg.content)) {
         stream?.consume(msg.messageId, msg.sequence);
@@ -193,10 +212,15 @@ export function persistMessageBatch(
       }
       const contentDup = sql
         .exec(
-          'SELECT id FROM chat_messages WHERE session_id = ? AND role = ? AND content = ? LIMIT 1',
+          // The second arm matches only a stored message whose metadata lists attachments;
+          // malformed metadata counts as none.
+          `SELECT id FROM chat_messages WHERE session_id = ? AND role = ?
+             AND (content = ? OR (content = ? AND CASE WHEN json_valid(tool_metadata)
+               THEN json_type(tool_metadata, '$.attachments') = 'array' ELSE 0 END)) LIMIT 1`,
           sessionId,
           msg.role,
-          msg.content
+          msg.content,
+          withoutGeneratedFileList(msg.content) ?? msg.content
         )
         .toArray()[0];
       if (contentDup) {
@@ -276,19 +300,7 @@ export function persistMessageBatch(
       if (metrics && tool.inserted) countIngestRole(metrics.inserted, 'tool');
       else if (metrics) metrics.toolUpdatedRows++;
     } else if (stream) {
-      canonicalId = stream.stage(
-        {
-          id: msg.messageId,
-          role: msg.role,
-          content: msg.content,
-          toolMetadata: storedToolMetadata ? JSON.parse(storedToolMetadata) : null,
-          createdAt,
-          sequence,
-          origin,
-        },
-        msg.sequence,
-        storedToolMetadata
-      );
+      canonicalId = stream.stage(input, msg.sequence, storedToolMetadata);
       stream.consume(msg.messageId, msg.sequence);
     } else
       sql.exec(

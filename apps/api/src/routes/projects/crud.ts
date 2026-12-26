@@ -12,6 +12,7 @@ import { parsePositiveInt } from '../../lib/route-helpers';
 import { getUserId } from '../../middleware/auth';
 import { requireProjectCapability } from '../../middleware/project-auth';
 import { resolveArtifactsBackendForCleanup } from '../../services/artifacts/backend';
+import { deleteProjectChatAttachments } from '../../services/chat-attachments';
 import {
   buildProjectLibraryDeleteStatements,
   buildProjectLibraryR2Prefix,
@@ -252,6 +253,14 @@ crudRoutes.delete('/:id', async (c) => {
       .where(eq(schema.workspaces.projectId, projectId))
   );
 
+  // Saves kept after a failed restore lose their project, so the snapshot purge deletes them.
+  statements.push(
+    db
+      .update(schema.sessionSnapshotKeptSaves)
+      .set({ projectId: null })
+      .where(eq(schema.sessionSnapshotKeptSaves.projectId, projectId))
+  );
+
   // Delete the project itself
   statements.push(
     db
@@ -311,7 +320,28 @@ crudRoutes.delete('/:id', async (c) => {
       });
     });
 
-  const r2Cleanup = Promise.all([libraryCleanup, resourceHistoryCleanup]);
+  // Files people sent in this project's chats, kept under chat-attachments/{projectId}/.
+  const chatAttachmentCleanup = deleteProjectChatAttachments(
+    c.env.R2,
+    projectId,
+    getProjectDeleteCleanupBatchSize(c.env)
+  )
+    .then((stats) => {
+      log.info('project_delete.chat_attachment_cleanup_completed', {
+        projectId,
+        prefix: stats.prefix,
+        listedObjects: stats.listedObjects,
+        deletedObjects: stats.deletedObjects,
+      });
+    })
+    .catch((err) => {
+      log.warn('project_delete.chat_attachment_cleanup_failed', {
+        projectId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+
+  const r2Cleanup = Promise.all([libraryCleanup, resourceHistoryCleanup, chatAttachmentCleanup]);
 
   try {
     c.executionCtx.waitUntil(r2Cleanup);

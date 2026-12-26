@@ -76,13 +76,14 @@ now.
 Select a file to preview it over the page. **Open in Library** in a preview opened from elsewhere
 (a chat, the Inbox, an idea) takes you to the file here.
 
-| File type                       | Preview                                                                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Images and video                | Shown in place                                                                                                                                         |
-| PDF                             | Shown in the page's PDF viewer                                                                                                                         |
-| Markdown                        | Rendered, including [Mermaid diagrams](/docs/guides/chat-features/#diagrams), with a **Source** view                                                   |
-| HTML (for example, a prototype) | Runs as an interactive page in an isolated preview that cannot reach the network, with a **Source** view; see [Security](/docs/architecture/security/) |
-| Anything else                   | No preview: **Download** it to open it                                                                                                                 |
+| File type                                         | Preview                                                                                                                                                |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Images and video                                  | Shown in place                                                                                                                                         |
+| Audio (MP3, M4A, AAC, WAV, OGG, Opus, WebA, FLAC) | Plays in the browser's audio player                                                                                                                    |
+| PDF                                               | Shown in the page's PDF viewer                                                                                                                         |
+| Markdown                                          | Rendered, including [Mermaid diagrams](/docs/guides/chat-features/#diagrams), with a **Source** view                                                   |
+| HTML (for example, a prototype)                   | Runs as an interactive page in an isolated preview that cannot reach the network, with a **Source** view; see [Security](/docs/architecture/security/) |
+| Anything else                                     | No preview: **Download** it to open it                                                                                                                 |
 
 From the preview you can also **Download** the file, open **Comments** (select words in a
 Markdown file to comment on that passage; see [Collaboration](/docs/guides/collaboration/)), and,

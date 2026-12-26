@@ -33,16 +33,108 @@ describe('useStreamingReveal', () => {
 
   it('reveals characters over time', () => {
     const { result } = renderHook(() =>
-      useStreamingReveal('Hello', true, { charDelayMs: 10 })
+      useStreamingReveal('Hello world', true, { charDelayMs: 10 })
     );
 
+    // Text appears in steps of at least 50ms, not on every frame: each step parses the whole
+    // reply again. The pace is what counts: by 60ms at 10ms/char, 6 characters are there.
     act(() => { raf.advanceTime(25); });
-    // After 25ms at 10ms/char, should have revealed ~2 chars
-    expect(result.current.revealedText.length).toBeGreaterThanOrEqual(2);
+    expect(result.current.revealedText).toBe('');
+    act(() => { raf.advanceTime(35); });
+    expect(result.current.revealedText).toBe('Hello ');
 
     act(() => { raf.advanceTime(100); });
-    expect(result.current.revealedText).toBe('Hello');
+    expect(result.current.revealedText).toBe('Hello world');
     expect(result.current.isRevealing).toBe(false);
+  });
+
+  it('shows a large batch within about a second, however long it is', () => {
+    const batch = (length: number) => 'x'.repeat(length);
+    const { result, rerender } = renderHook(({ text }) => useStreamingReveal(text, true), {
+      initialProps: { text: batch(50) },
+    });
+    act(() => { raf.advanceTime(500); });
+
+    for (const length of [650, 5_650]) {
+      const shown = result.current.revealedText.length;
+      rerender({ text: batch(length) });
+      act(() => { raf.advanceTime(500); });
+      // Half way through the second, half of it: still typed, not dumped.
+      expect(result.current.revealedText.length).toBe(shown + (length - shown) / 2);
+      act(() => { raf.advanceTime(550); });
+      expect(result.current.revealedText.length).toBe(length);
+    }
+  });
+
+  it('keeps typing when batches arrive faster than its steps', () => {
+    const { result, rerender } = renderHook(({ text }) => useStreamingReveal(text, true), {
+      initialProps: { text: 'x'.repeat(200) },
+    });
+    for (let length = 210; length <= 500; length += 10) {
+      act(() => { raf.advanceTime(20); });
+      rerender({ text: 'x'.repeat(length) });
+    }
+    // 600ms in 20ms slices, each shorter than a step and each restarting the loop.
+    expect(result.current.revealedText.length).toBeGreaterThan(100);
+  });
+
+  it('makes progress at a pace slower than one character per step', () => {
+    const { result } = renderHook(() => useStreamingReveal('abc', true, { charDelayMs: 120 }));
+    for (let frame = 0; frame < 30; frame++) {
+      act(() => { raf.advanceTime(16); });
+    }
+    expect(result.current.revealedText).toBe('abc');
+  });
+
+  it('rests longer between steps when the reply is slow to render', () => {
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders++;
+      // Every render of this reply blocks the main thread for 40ms.
+      raf.currentTime += 40;
+      return useStreamingReveal('x'.repeat(600), true);
+    });
+    const before = renders;
+    for (let frame = 0; frame < 75 && result.current.isRevealing; frame++) {
+      act(() => { raf.advanceTime(16); });
+    }
+    expect(result.current.revealedText.length).toBe(600);
+    // 50ms steps would render it 12 times or more.
+    expect(renders - before).toBeLessThanOrEqual(8);
+    expect(renders - before).toBeGreaterThan(2);
+  });
+
+  it('does not type out a long reply that is mounted again', () => {
+    const long = 'x'.repeat(5_000);
+    const { result, rerender } = renderHook(({ text }) => useStreamingReveal(text, true), {
+      initialProps: { text: long },
+    });
+    expect(result.current.revealedText).toBe(long);
+
+    // New text is still typed.
+    rerender({ text: `${long}yyyy` });
+    expect(result.current.revealedText).toBe(long);
+    act(() => { raf.advanceTime(100); });
+    expect(result.current.revealedText).toBe(`${long}yyyy`);
+  });
+
+  it('keeps all text on screen when typing is switched off half way and on again', () => {
+    // What a repeated `prompting` report does when it arrives while a batch is being typed.
+    const first = 'x'.repeat(900);
+    const { result, rerender } = renderHook(
+      ({ text, animated }) => useStreamingReveal(text, animated),
+      { initialProps: { text: first, animated: true } }
+    );
+    act(() => { raf.advanceTime(500); });
+    expect(result.current.revealedText.length).toBe(450);
+
+    rerender({ text: first, animated: false });
+    expect(result.current.revealedText).toBe(first);
+
+    rerender({ text: `${first}yyyy`, animated: true });
+    expect(result.current.revealedText).toBe(first);
+    act(() => { raf.advanceTime(100); });
+    expect(result.current.revealedText).toBe(`${first}yyyy`);
   });
 
   it('stops rAF loop after full reveal', () => {

@@ -1,7 +1,3 @@
-import {
-  ResourceRequirementsValidationError,
-  serializeResourceRequirementsInput,
-} from '@simple-agent-manager/scheduler-core';
 import type { UpdateProjectRequest } from '@simple-agent-manager/shared';
 import {
   AGENT_CATALOG,
@@ -28,12 +24,23 @@ import { errors } from '../../middleware/error';
 import { requireProjectCapability } from '../../middleware/project-auth';
 import { jsonValidator, UpdateProjectSchema } from '../../schemas';
 import { getExternalInstallationId } from '../../services/github-installation-ids';
+import { serializeResourceRequirements } from '../../services/resource-requirements';
 import {
   assertRepositoryAccess,
   normalizeProjectName,
   requireGitHubUserAccessToken,
   requireOwnedInstallation,
 } from './_helpers';
+
+const PROJECT_LIMITS = [
+  ...SCALING_PARAMS,
+  {
+    key: 'workspaceIdleTimeoutMs',
+    min: MIN_WORKSPACE_IDLE_TIMEOUT_MS,
+    max: MAX_WORKSPACE_IDLE_TIMEOUT_MS,
+  },
+  { key: 'nodeIdleTimeoutMs', min: MIN_NODE_IDLE_TIMEOUT_MS, max: MAX_NODE_IDLE_TIMEOUT_MS },
+];
 
 export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>): void {
   crudRoutes.patch('/:id', jsonValidator(UpdateProjectSchema), async (c) => {
@@ -44,28 +51,8 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
 
     const existing = await requireProjectCapability(db, projectId, userId, 'project:update');
 
-    const allFieldKeys: (keyof UpdateProjectRequest)[] = [
-      'name',
-      'description',
-      'defaultBranch',
-      'defaultVmSize',
-      'resourceRequirementsJson',
-      'defaultAgentType',
-      'defaultWorkspaceProfile',
-      'defaultDevcontainerConfigName',
-      'agentDefaults',
-      'workspaceIdleTimeoutMs',
-      'nodeIdleTimeoutMs',
-      'taskExecutionTimeoutMs',
-      'maxConcurrentTasks',
-      'maxDispatchDepth',
-      'maxSubTasksPerTask',
-      'warmNodeTimeoutMs',
-      'nodeCpuThresholdPercent',
-      'nodeMemoryThresholdPercent',
-      'maxTriggers',
-    ];
-    if (allFieldKeys.every((k) => body[k] === undefined)) {
+    // UpdateProjectSchema strips unknown keys before the handler runs.
+    if (Object.values(body).every((value) => value === undefined)) {
       throw errors.badRequest('At least one field is required');
     }
 
@@ -81,34 +68,22 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
     }
 
     const validVmSizes = ['small', 'medium', 'large'];
-    if (
-      body.defaultVmSize !== undefined &&
-      body.defaultVmSize !== null &&
-      !validVmSizes.includes(body.defaultVmSize)
-    ) {
+    if (body.defaultVmSize != null && !validVmSizes.includes(body.defaultVmSize)) {
       throw errors.badRequest('defaultVmSize must be small, medium, or large');
     }
 
-    if (
-      body.defaultAgentType !== undefined &&
-      body.defaultAgentType !== null &&
-      !isValidAgentType(body.defaultAgentType)
-    ) {
+    if (body.defaultAgentType != null && !isValidAgentType(body.defaultAgentType)) {
       throw errors.badRequest('defaultAgentType must be a valid agent type');
     }
 
     if (
-      body.defaultWorkspaceProfile !== undefined &&
-      body.defaultWorkspaceProfile !== null &&
+      body.defaultWorkspaceProfile != null &&
       !VALID_WORKSPACE_PROFILES.includes(body.defaultWorkspaceProfile)
     ) {
       throw errors.badRequest('defaultWorkspaceProfile must be full or lightweight');
     }
 
-    if (
-      body.defaultDevcontainerConfigName !== undefined &&
-      body.defaultDevcontainerConfigName !== null
-    ) {
+    if (body.defaultDevcontainerConfigName != null) {
       if (
         !DEVCONTAINER_CONFIG_NAME_REGEX.test(body.defaultDevcontainerConfigName) ||
         body.defaultDevcontainerConfigName.length > DEVCONTAINER_CONFIG_NAME_MAX_LENGTH
@@ -121,7 +96,7 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
 
     // Validate agentDefaults: each key must be a valid agent type; each entry's permissionMode must be valid.
     // A null value for the whole map clears all project-level agent defaults.
-    if (body.agentDefaults !== undefined && body.agentDefaults !== null) {
+    if (body.agentDefaults != null) {
       const validAgentTypes: Set<string> = new Set(AGENT_CATALOG.map((a) => a.id));
       for (const [agentType, entry] of Object.entries(body.agentDefaults)) {
         if (!validAgentTypes.has(agentType)) {
@@ -131,70 +106,33 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
           throw errors.badRequest(`agentDefaults['${agentType}'] must be an object`);
         }
         if (
-          entry.permissionMode !== undefined &&
-          entry.permissionMode !== null &&
+          entry.permissionMode != null &&
           !VALID_PERMISSION_MODES.includes(entry.permissionMode)
         ) {
           throw errors.badRequest(
             `agentDefaults['${agentType}'].permissionMode must be one of: ${VALID_PERMISSION_MODES.join(', ')}`
           );
         }
-        if (entry.model !== undefined && entry.model !== null && typeof entry.model !== 'string') {
+        if (entry.model != null && typeof entry.model !== 'string') {
           throw errors.badRequest(`agentDefaults['${agentType}'].model must be a string or null`);
         }
       }
     }
 
-    // Validate per-project scaling parameters
-    for (const param of SCALING_PARAMS) {
-      const value = body[param.key as keyof UpdateProjectRequest] as number | null | undefined;
-      if (value !== undefined && value !== null) {
-        if (!Number.isFinite(value) || value < param.min || value > param.max) {
-          throw errors.badRequest(`${param.key} must be between ${param.min} and ${param.max}`);
-        }
-      }
-    }
-
-    if (body.workspaceIdleTimeoutMs !== undefined && body.workspaceIdleTimeoutMs !== null) {
+    for (const { key, min, max } of PROJECT_LIMITS) {
+      const value = body[key as keyof UpdateProjectRequest];
       if (
-        !Number.isFinite(body.workspaceIdleTimeoutMs) ||
-        body.workspaceIdleTimeoutMs < MIN_WORKSPACE_IDLE_TIMEOUT_MS ||
-        body.workspaceIdleTimeoutMs > MAX_WORKSPACE_IDLE_TIMEOUT_MS
+        value != null &&
+        (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
       ) {
-        throw errors.badRequest(
-          `workspaceIdleTimeoutMs must be between ${MIN_WORKSPACE_IDLE_TIMEOUT_MS} and ${MAX_WORKSPACE_IDLE_TIMEOUT_MS}`
-        );
+        throw errors.badRequest(`${key} must be between ${min} and ${max}`);
       }
     }
 
-    if (body.nodeIdleTimeoutMs !== undefined && body.nodeIdleTimeoutMs !== null) {
-      if (
-        !Number.isFinite(body.nodeIdleTimeoutMs) ||
-        body.nodeIdleTimeoutMs < MIN_NODE_IDLE_TIMEOUT_MS ||
-        body.nodeIdleTimeoutMs > MAX_NODE_IDLE_TIMEOUT_MS
-      ) {
-        throw errors.badRequest(
-          `nodeIdleTimeoutMs must be between ${MIN_NODE_IDLE_TIMEOUT_MS} and ${MAX_NODE_IDLE_TIMEOUT_MS}`
-        );
-      }
-    }
-
-    let resourceRequirementsJsonColumn: string | null | undefined;
-    try {
-      if (body.resourceRequirementsJson === undefined) {
-        resourceRequirementsJsonColumn = undefined;
-      } else {
-        resourceRequirementsJsonColumn = serializeResourceRequirementsInput(
-          body.resourceRequirementsJson,
-          'resourceRequirementsJson'
-        );
-      }
-    } catch (err) {
-      if (err instanceof ResourceRequirementsValidationError) {
-        throw errors.badRequest(err.message);
-      }
-      throw err;
-    }
+    const resourceRequirementsJson =
+      body.resourceRequirementsJson === undefined
+        ? existing.resourceRequirementsJson
+        : serializeResourceRequirements(body);
 
     // Only verify GitHub repository access for GitHub-backed projects.
     // Artifacts projects carry a sentinel installationId but must not be routed
@@ -228,17 +166,15 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
       throw errors.conflict('Project name must be unique per user');
     }
 
-    // Serialize agentDefaults for storage.
-    // undefined = leave existing column value unchanged
-    // null = clear (store null in DB)
-    // object = JSON.stringify
-    let agentDefaultsColumn: string | null | undefined;
-    if (body.agentDefaults === undefined) {
-      agentDefaultsColumn = undefined;
-    } else if (body.agentDefaults === null) {
-      agentDefaultsColumn = null;
-    } else {
-      agentDefaultsColumn = JSON.stringify(body.agentDefaults);
+    // Only omission inherits the stored value. Explicit null clears an override.
+    function setting<K extends keyof typeof body & keyof typeof existing>(key: K) {
+      const value = body[key];
+      return value === undefined ? existing[key] : value;
+    }
+
+    let agentDefaults = existing.agentDefaults;
+    if (body.agentDefaults !== undefined) {
+      agentDefaults = body.agentDefaults === null ? null : JSON.stringify(body.agentDefaults);
     }
 
     await db
@@ -249,64 +185,22 @@ export function registerProjectUpdateRoute(crudRoutes: Hono<{ Bindings: Env }>):
         description:
           body.description === undefined ? existing.description : body.description?.trim() || null,
         defaultBranch: nextDefaultBranch,
-        defaultVmSize:
-          body.defaultVmSize === undefined ? existing.defaultVmSize : (body.defaultVmSize ?? null),
-        resourceRequirementsJson:
-          resourceRequirementsJsonColumn === undefined
-            ? existing.resourceRequirementsJson
-            : resourceRequirementsJsonColumn,
-        defaultAgentType:
-          body.defaultAgentType === undefined
-            ? existing.defaultAgentType
-            : (body.defaultAgentType ?? null),
-        defaultWorkspaceProfile:
-          body.defaultWorkspaceProfile === undefined
-            ? existing.defaultWorkspaceProfile
-            : (body.defaultWorkspaceProfile ?? null),
-        defaultDevcontainerConfigName:
-          body.defaultDevcontainerConfigName === undefined
-            ? existing.defaultDevcontainerConfigName
-            : (body.defaultDevcontainerConfigName ?? null),
-        agentDefaults:
-          agentDefaultsColumn === undefined ? existing.agentDefaults : agentDefaultsColumn,
-        workspaceIdleTimeoutMs:
-          body.workspaceIdleTimeoutMs === undefined
-            ? existing.workspaceIdleTimeoutMs
-            : (body.workspaceIdleTimeoutMs ?? null),
-        nodeIdleTimeoutMs:
-          body.nodeIdleTimeoutMs === undefined
-            ? existing.nodeIdleTimeoutMs
-            : (body.nodeIdleTimeoutMs ?? null),
-        taskExecutionTimeoutMs:
-          body.taskExecutionTimeoutMs === undefined
-            ? existing.taskExecutionTimeoutMs
-            : (body.taskExecutionTimeoutMs ?? null),
-        maxConcurrentTasks:
-          body.maxConcurrentTasks === undefined
-            ? existing.maxConcurrentTasks
-            : (body.maxConcurrentTasks ?? null),
-        maxDispatchDepth:
-          body.maxDispatchDepth === undefined
-            ? existing.maxDispatchDepth
-            : (body.maxDispatchDepth ?? null),
-        maxSubTasksPerTask:
-          body.maxSubTasksPerTask === undefined
-            ? existing.maxSubTasksPerTask
-            : (body.maxSubTasksPerTask ?? null),
-        warmNodeTimeoutMs:
-          body.warmNodeTimeoutMs === undefined
-            ? existing.warmNodeTimeoutMs
-            : (body.warmNodeTimeoutMs ?? null),
-        nodeCpuThresholdPercent:
-          body.nodeCpuThresholdPercent === undefined
-            ? existing.nodeCpuThresholdPercent
-            : (body.nodeCpuThresholdPercent ?? null),
-        nodeMemoryThresholdPercent:
-          body.nodeMemoryThresholdPercent === undefined
-            ? existing.nodeMemoryThresholdPercent
-            : (body.nodeMemoryThresholdPercent ?? null),
-        maxTriggers:
-          body.maxTriggers === undefined ? existing.maxTriggers : (body.maxTriggers ?? null),
+        defaultVmSize: setting('defaultVmSize'),
+        resourceRequirementsJson,
+        defaultAgentType: setting('defaultAgentType'),
+        defaultWorkspaceProfile: setting('defaultWorkspaceProfile'),
+        defaultDevcontainerConfigName: setting('defaultDevcontainerConfigName'),
+        agentDefaults,
+        workspaceIdleTimeoutMs: setting('workspaceIdleTimeoutMs'),
+        nodeIdleTimeoutMs: setting('nodeIdleTimeoutMs'),
+        taskExecutionTimeoutMs: setting('taskExecutionTimeoutMs'),
+        maxConcurrentTasks: setting('maxConcurrentTasks'),
+        maxDispatchDepth: setting('maxDispatchDepth'),
+        maxSubTasksPerTask: setting('maxSubTasksPerTask'),
+        warmNodeTimeoutMs: setting('warmNodeTimeoutMs'),
+        nodeCpuThresholdPercent: setting('nodeCpuThresholdPercent'),
+        nodeMemoryThresholdPercent: setting('nodeMemoryThresholdPercent'),
+        maxTriggers: setting('maxTriggers'),
         updatedAt: new Date().toISOString(),
       })
       .where(eq(schema.projects.id, projectId));

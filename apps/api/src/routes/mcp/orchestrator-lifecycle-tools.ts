@@ -13,7 +13,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
   sanitizeUserInput,
 } from './_helpers';
@@ -28,9 +28,7 @@ export async function handleGetOrchestratorStatus(
   env: Env,
 ): Promise<JsonRpcResponse> {
   const status = await orchestratorService.getOrchestratorStatus(env, tokenData.projectId);
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(status) }],
-  });
+  return jsonTextResult(requestId, status);
 }
 
 // ─── get_scheduling_queue ────────────────────────────────────────────────────
@@ -42,9 +40,7 @@ export async function handleGetSchedulingQueue(
   env: Env,
 ): Promise<JsonRpcResponse> {
   const queue = await orchestratorService.getSchedulingQueue(env, tokenData.projectId);
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ queue }) }],
-  });
+  return jsonTextResult(requestId, { queue });
 }
 
 // ─── pause_mission ───────────────────────────────────────────────────────────
@@ -61,9 +57,7 @@ export async function handlePauseMission(
   const ok = await orchestratorService.pauseMission(env, tokenData.projectId, missionId);
   if (!ok) return jsonRpcError(requestId, INVALID_PARAMS, 'Mission not found or not active');
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ success: true, missionId, status: 'paused' }) }],
-  });
+  return jsonTextResult(requestId, { success: true, missionId, status: 'paused' });
 }
 
 // ─── resume_mission ──────────────────────────────────────────────────────────
@@ -80,9 +74,7 @@ export async function handleResumeMission(
   const ok = await orchestratorService.resumeMission(env, tokenData.projectId, missionId);
   if (!ok) return jsonRpcError(requestId, INVALID_PARAMS, 'Mission not found or not paused');
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ success: true, missionId, status: 'active' }) }],
-  });
+  return jsonTextResult(requestId, { success: true, missionId, status: 'active' });
 }
 
 // ─── cancel_mission ──────────────────────────────────────────────────────────
@@ -99,9 +91,7 @@ export async function handleCancelMission(
   const ok = await orchestratorService.cancelMission(env, tokenData.projectId, missionId);
   if (!ok) return jsonRpcError(requestId, INVALID_PARAMS, 'Mission not found');
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ success: true, missionId, status: 'cancellation_requested' }) }],
-  });
+  return jsonTextResult(requestId, { success: true, missionId, status: 'cancellation_requested' });
 }
 
 // ─── override_task_state ─────────────────────────────────────────────────────
@@ -171,7 +161,5 @@ export async function handleOverrideTaskState(
   );
   if (!ok) return jsonRpcError(requestId, INVALID_PARAMS, 'Task not found', { httpStatus: 404 });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ success: true, taskId, newState }) }],
-  });
+  return jsonTextResult(requestId, { success: true, taskId, newState });
 }

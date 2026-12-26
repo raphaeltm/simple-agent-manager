@@ -81,7 +81,7 @@ func (s *Server) reportSnapshotFailure(ctx context.Context, workspaceID, chatSes
 }
 
 func (s *Server) fetchSnapshotRestore(ctx context.Context, workspaceID, chatSessionID, token string) (*snapshotRestoreResponse, error) {
-	path := "/session-snapshot/restore?chatSessionId=" + url.QueryEscape(chatSessionID)
+	path := "/session-snapshot/restore?chatSessionId=" + url.QueryEscape(chatSessionID) + "&homeCompression=" + snapshotCompressionZstd
 	var out snapshotRestoreResponse
 	err := s.doSnapshotJSON(ctx, http.MethodGet, workspaceID, path, token, nil, &out)
 	return &out, err

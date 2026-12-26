@@ -7,6 +7,7 @@ import { AppError } from '../../../src/middleware/error';
 
 const mocks = vi.hoisted(() => ({
   cleanupWorkspaceForDeletion: vi.fn(),
+  deleteKeptSavesForChat: vi.fn(),
   recordActivityEvent: vi.fn(),
   requireProjectCapability: vi.fn(),
 }));
@@ -29,6 +30,10 @@ vi.mock('../../../src/services/project-data', () => ({
 }));
 vi.mock('../../../src/services/workspace-cleanup', () => ({
   cleanupWorkspaceForDeletion: (...args: unknown[]) => mocks.cleanupWorkspaceForDeletion(...args),
+}));
+
+vi.mock('../../../src/services/session-kept-saves', () => ({
+  deleteKeptSavesForChat: (...args: unknown[]) => mocks.deleteKeptSavesForChat(...args),
 }));
 
 import { crudRoutes } from '../../../src/routes/tasks/crud';
@@ -108,18 +113,26 @@ describe('POST /api/projects/:projectId/tasks/:taskId/close workspace cleanup', 
     await expect(response.json()).resolves.toMatchObject({ status: 'completed' });
 
     expect(mocks.cleanupWorkspaceForDeletion).toHaveBeenCalledTimes(1);
-    expect(mocks.cleanupWorkspaceForDeletion).toHaveBeenCalledWith(expect.objectContaining({
-      db,
-      workspace,
-      userId: 'user-close-1',
-      logContext: expect.objectContaining({
-        taskId: 'task-close-1',
-        projectId: 'project-close-1',
-        closePath: 'conversation',
-      }),
-    }));
+    expect(mocks.cleanupWorkspaceForDeletion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        db,
+        workspace,
+        userId: 'user-close-1',
+        logContext: expect.objectContaining({
+          taskId: 'task-close-1',
+          projectId: 'project-close-1',
+          closePath: 'conversation',
+        }),
+      })
+    );
     expect(db.update).toHaveBeenCalled();
-    expect(waitUntil).toHaveBeenCalledTimes(2);
+    expect(waitUntil).toHaveBeenCalledTimes(3);
+    // Saves kept after a failed restore belong to the chat that was closed.
+    expect(mocks.deleteKeptSavesForChat).toHaveBeenCalledWith(expect.anything(), {
+      chatSessionId: 'session-close-1',
+      projectId: 'project-close-1',
+      userId: 'user-close-1',
+    });
   });
 
   it('does not clean up a workspace when the task belongs to a different project route', async () => {
@@ -137,9 +150,12 @@ describe('POST /api/projects/:projectId/tasks/:taskId/close workspace cleanup', 
     vi.mocked(drizzle).mockReturnValue(db as never);
 
     const response = await createApp().fetch(
-      new Request('https://api.test/api/projects/project-route/tasks/task-close-cross-project/close', {
-        method: 'POST',
-      }),
+      new Request(
+        'https://api.test/api/projects/project-route/tasks/task-close-cross-project/close',
+        {
+          method: 'POST',
+        }
+      ),
       { DATABASE: {} } as Env,
       { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext
     );
