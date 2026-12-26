@@ -193,6 +193,36 @@ describe('MCP update_trigger and delete_trigger handlers', () => {
     expect(payload.cronHumanReadable).toEqual(expect.any(String));
   });
 
+  it.each([
+    ['agentProfileId', 'agent_profile_id', 'agent_profiles'],
+    ['skillId', 'skill_id', 'skills'],
+  ])("rejects another project's %s and accepts its own", async (field, column, table) => {
+    insertTrigger('trigger-1');
+    const insert = sqlite.prepare(`INSERT INTO ${table} (id, project_id) VALUES (?, ?)`);
+    insert.run('own', tokenData.projectId);
+    insert.run('foreign', 'project-2');
+    const update = (value: unknown) =>
+      handleUpdateTrigger(
+        'req-1',
+        { triggerId: 'trigger-1', name: 'Renamed', [field]: value },
+        tokenData,
+        env
+      );
+    const stored = () =>
+      sqlite.prepare(`SELECT name, ${column} AS id FROM triggers WHERE id = 'trigger-1'`).get();
+
+    for (const id of ['foreign', 'missing']) {
+      expect((await update(id)).error?.message).toBe(`${field} not found in this project`);
+    }
+    expect((await update(7)).error?.message).toBe(`${field} must be a string or null`);
+    expect(stored()).toEqual({ name: 'Trigger trigger-1', id: null });
+
+    parseContent(await update(' own '));
+    expect(stored()).toEqual({ name: 'Renamed', id: 'own' });
+    parseContent(await update(null));
+    expect(stored()).toEqual({ name: 'Renamed', id: null });
+  });
+
   it('updates modern resource requirements while preserving explicit false', async () => {
     insertTrigger('trigger-resources');
 

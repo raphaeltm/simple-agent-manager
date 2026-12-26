@@ -2923,6 +2923,44 @@ export const sessionSnapshots = sqliteTable(
   })
 );
 
+/**
+ * Saves kept after a wake could not restore their files (`apps/api/src/services/session-kept-saves.ts`,
+ * migration 0281). Each row protects one replaced generation's R2 objects until `expiresAt`.
+ */
+export const sessionSnapshotKeptSaves = sqliteTable(
+  'session_snapshot_kept_saves',
+  {
+    id: text('id').primaryKey(),
+    chatSessionId: text('chat_session_id').notNull(),
+    snapshotGeneration: text('snapshot_generation').notNull(),
+    /** NULL once the project or user is deleted; the purge then deletes the objects. */
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+    homeR2Key: text('home_r2_key'),
+    wipR2Key: text('wip_r2_key'),
+    manifestR2Key: text('manifest_r2_key').notNull(),
+    homeSha256: text('home_sha256'),
+    wipSha256: text('wip_sha256'),
+    totalBytes: integer('total_bytes'),
+    baseCommit: text('base_commit'),
+    gitBranch: text('git_branch'),
+    /** What the failed wake reported as restored; NULL when the VM agent did not say. */
+    homeRestored: integer('home_restored', { mode: 'boolean' }),
+    repositoryRestored: integer('repository_restored', { mode: 'boolean' }),
+    createdAt: text('created_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+  },
+  (table) => ({
+    generationUnique: uniqueIndex('idx_session_snapshot_kept_saves_generation').on(
+      table.chatSessionId,
+      table.snapshotGeneration
+    ),
+    expiresAtIdx: index('idx_session_snapshot_kept_saves_expires_at').on(table.expiresAt),
+    projectIdIdx: index('idx_session_snapshot_kept_saves_project_id').on(table.projectId),
+    userIdIdx: index('idx_session_snapshot_kept_saves_user_id').on(table.userId),
+  })
+);
+
 // =============================================================================
 // Agent Settings (per-user, per-agent configuration)
 // =============================================================================
@@ -3565,6 +3603,7 @@ export type AgentSession = typeof agentSessions.$inferSelect;
 export type NewAgentSession = typeof agentSessions.$inferInsert;
 export type CredentialLimitWindow = typeof credentialLimitWindows.$inferSelect;
 export type NewCredentialLimitWindow = typeof credentialLimitWindows.$inferInsert;
+export type SessionSnapshotKeptSave = typeof sessionSnapshotKeptSaves.$inferSelect;
 export type SessionSnapshot = typeof sessionSnapshots.$inferSelect;
 export type NewSessionSnapshot = typeof sessionSnapshots.$inferInsert;
 export type UIStandard = typeof uiStandards.$inferSelect;

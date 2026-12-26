@@ -16,7 +16,7 @@ import {
 } from './node-workspace-retirement-guard';
 import { recordDeploymentEnvironmentLifecycleEventBestEffort } from './project-lifecycle-events';
 import { deleteNodeResourcesStrict, type StrictNodeRuntimeIdentity } from './strict-node-deletion';
-import { WORKSPACE_DELETION_DIAGNOSTIC_PREFIX } from './workspace-deletion';
+import { WORKSPACE_DELETION_DIAGNOSTIC_PREFIX } from './workspace-deletion-diagnostics';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
 
 function managedNodeStopDiagnostic(env: Env): string {

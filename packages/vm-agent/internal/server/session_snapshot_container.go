@@ -264,7 +264,8 @@ func snapshotArchiveSubsetNames(names []string, logicalName string) []string {
 }
 
 // writeSnapshotArchiveSubset writes one root's entries as a plain tar with root-relative names.
-func writeSnapshotArchiveSubset(dst io.Writer, sourcePath, logicalName string) error {
+// Directory entries named in skipDirectories are left out; the files inside them are kept.
+func writeSnapshotArchiveSubset(dst io.Writer, sourcePath, logicalName string, skipDirectories map[string]bool) error {
 	reader, closeArchive, err := openSnapshotHomeArchive(sourcePath)
 	if err != nil {
 		return err
@@ -284,6 +285,9 @@ func writeSnapshotArchiveSubset(dst io.Writer, sourcePath, logicalName string) e
 			return err
 		}
 		if rootName != logicalName || relativeName == "." {
+			continue
+		}
+		if header.Typeflag == tar.TypeDir && skipDirectories[relativeName] {
 			continue
 		}
 		copyHeader := *header
@@ -311,6 +315,7 @@ func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *con
 	if snapshotTargetTraversesSymlink(names, symlinks) {
 		return fmt.Errorf("snapshot target traverses an existing symlink")
 	}
+	foreign := s.foreignSnapshotDirectories(ctx, target, destination, names)
 	cmd, err := s.workspaceExecCommand(ctx, target.containerID, target.user, target.workDir,
 		"tar", "--no-same-owner", "--no-same-permissions", "-C", destination, "-xf", "-")
 	if err != nil {
@@ -326,7 +331,7 @@ func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *con
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	writeErr := writeSnapshotArchiveSubset(stdin, archivePath, logicalName)
+	writeErr := writeSnapshotArchiveSubset(stdin, archivePath, logicalName, foreign)
 	_ = stdin.Close()
 	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("extract restored container snapshot state: %w: %s", err, strings.TrimSpace(stderr.String()))
