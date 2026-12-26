@@ -118,19 +118,27 @@ func TestAStoppedChatStaysStoppedAfterTheMachineRestarts(t *testing.T) {
 	starts := 0
 	restoreResumedSessionAgent = func(context.Context, *acp.SessionHost, string, string, string) error { starts++; return nil }
 	stop, suspend := (*Server).handleStopAgentSession, (*Server).handleSuspendAgentSession
+	stopWorkspace := func(s *Server, w http.ResponseWriter, r *http.Request) {
+		r.Body = http.NoBody
+		s.handleStopWorkspace(w, r)
+	}
 	for name, step := range map[string]struct {
 		handle func(*Server, http.ResponseWriter, *http.Request)
 		resume bool
 		want   agentsessions.Status
 	}{
-		"stopped":   {stop, false, agentsessions.StatusStopped},
-		"suspended": {suspend, false, agentsessions.StatusSuspended},
-		"resumed":   {suspend, true, agentsessions.StatusRunning},
+		"stopped":                {stop, false, agentsessions.StatusStopped},
+		"stopped with workspace": {stopWorkspace, false, agentsessions.StatusStopped},
+		"suspended":              {suspend, false, agentsessions.StatusSuspended},
+		"resumed":                {suspend, true, agentsessions.StatusRunning},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := newRestoreRetryTestServer(t)
 			s.config.PersistenceDBPath, s.config.ResumeSessionsOnStart = filepath.Join(t.TempDir(), "state.db"), true
 			if err := s.store.InsertTab(persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat", AcpSessionID: "conversation-1"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.agentSessions.UpdateAcpSessionID("ws", "session", "conversation-1", "claude-code"); err != nil {
 				t.Fatal(err)
 			}
 			s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})

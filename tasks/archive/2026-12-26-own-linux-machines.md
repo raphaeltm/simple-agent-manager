@@ -107,4 +107,4 @@ the VM agent assumes it may change its host.
 9. Removing it in SAM deletes tunnel and DNS, stops its chats and leaves sleeping ones free to wake elsewhere; `uninstall` leaves no SAM files, users or containers.
 10. Work on the machine shows no cost and does not count against node limits.
 11. A late or repeated deletion never takes the files of a workspace that was restarted since, or whose backup has expired (`deletion_test.go`).
-12. A stopped workspace can always be restarted on its own machine, also after a reboot or a restart the machine missed (`TestAWorkspaceOnAnOwnMachineCanAlwaysBeRestarted`). A machine that was removed while it was off does not start its chats again.
+12. A stopped workspace can always be restarted on its own machine, also after a reboot or a restart the machine missed (`TestAWorkspaceOnAnOwnMachineCanAlwaysBeRestarted`), keeps its unpushed work and its conversations (`TestSlotRunsTheRealAgent`, `TestAStoppedChatStaysStoppedAfterTheMachineRestarts`). A machine that was removed while it was off does not start its chats again.

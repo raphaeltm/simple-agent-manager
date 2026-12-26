@@ -735,7 +735,34 @@ func TestSlotRunsTheRealAgent(t *testing.T) {
 	if w := call(r.http, "GET", "/workspaces/WS1/agent-sessions", "", route("WS1"), nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("sessions without a token: %d", w.Code)
 	}
-	if w := call(r.http, "DELETE", "/workspaces/WS1", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), deletion("WS1")); w.Code != 200 {
+	// Its owner stops it, the machine reboots, and its owner starts it again.
+	file := filepath.Join(r.layout.SlotDir("WS1"), "work", "unpushed.txt")
+	if err := os.WriteFile(file, []byte("work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	control := func(action string, body any) *httptest.ResponseRecorder {
+		return call(r.http, "POST", "/workspaces/WS1/"+action, r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), body)
+	}
+	if w := control("stop", map[string]string{"expectedEvictionGeneration": ""}); w.Code != 200 {
+		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	if err := r.slots.launcher.Stop(t.Context(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.settle(t.Context())
+	ready := len(r.sam.calls("/api/workspaces/WS1/ready"))
+	eventually(t, "the restart is accepted", func() bool {
+		return control("restart", map[string]string{"evictionGeneration": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "expectedEvictionGeneration": ""}).Code == http.StatusAccepted
+	})
+	eventually(t, "the restarted workspace reports ready", func() bool {
+		return len(r.sam.calls("/api/workspaces/WS1/ready")) > ready
+	})
+	if body, err := os.ReadFile(file); err != nil || string(body) != "work" {
+		t.Errorf("unpushed work after a restart: %q %v", body, err)
+	}
+	last := deletion("WS1")
+	last["workspaceGeneration"] = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	if w := call(r.http, "DELETE", "/workspaces/WS1", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), last); w.Code != 200 {
 		t.Errorf("delete: %d %s", w.Code, w.Body)
 	}
 }

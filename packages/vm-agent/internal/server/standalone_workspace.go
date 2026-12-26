@@ -262,6 +262,29 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 	return nil
 }
 
+// reprovisionStandaloneWorkspace is a restart or rebuild where the agent itself runs inside the
+// workspace: there is no devcontainer to build, and the files that are there stay as they are.
+func (s *Server) reprovisionStandaloneWorkspace(ctx context.Context, runtime *WorkspaceRuntime) error {
+	if s.config.BootstrapTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.config.BootstrapTimeout)
+		defer cancel()
+	}
+	if err := s.prepareStandaloneWorkspaceRuntime(ctx, runtime); err != nil {
+		return err
+	}
+	callbackToken := s.runtimeCallbackToken(runtime)
+	if callbackToken == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.config.WorkspaceReadyCallbackTimeout)
+	defer cancel()
+	if err := s.notifyWorkspaceReady(ctx, runtime.ID, callbackToken, "running"); err != nil {
+		return &bootstrap.CallbackError{Err: err, Status: "running"} // sent again with the heartbeat
+	}
+	return nil
+}
+
 // configureStandaloneGitIdentity lets the agent commit as the person whose workspace this is. It
 // writes the user's own Git settings, which a restored home folder may replace afterwards. Without
 // it Git refuses to commit, which the agent can still solve itself, so a failure does not stop the

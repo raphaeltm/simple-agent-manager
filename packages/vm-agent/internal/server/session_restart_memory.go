@@ -32,6 +32,9 @@ type rememberedSession struct {
 	Worktree string
 	// Status is what the chat was last asked to be. Only a running one starts again by itself.
 	Status agentsessions.Status
+	// Conversation is the coding agent's own id for it. Stopping a workspace clears its tabs, which
+	// hold the id otherwise.
+	Conversation string `json:",omitempty"`
 }
 
 const (
@@ -70,7 +73,7 @@ func (s *Server) sessionToRememberLocked(session agentsessions.Session, runtime 
 	key := runtime.ID + ":" + session.ID
 	remembered := rememberedSession{WorkspaceID: runtime.ID, SessionID: session.ID,
 		ProjectID: runtime.ProjectID, ChatSessionID: firstNonEmpty(session.RoutedChatSessionID(), runtime.ChatSessionID),
-		Profile: s.sessionProfileOvr[key], Status: session.Status}
+		Profile: s.sessionProfileOvr[key], Status: session.Status, Conversation: session.AcpSessionID}
 	if task, ok := s.sessionTaskCtx[key]; ok {
 		task.FreshWorkspace = false // it has run: a later failure is not a first-start failure
 		remembered.Task = &task
@@ -113,6 +116,7 @@ func (m conversationMemory) UpdateTabAcpSessionID(sessionID, acpSessionID string
 		remembered = m.chat
 	}
 	remembered.AgentType, remembered.Status, remembered.Worktree = session.AgentType, session.Status, m.chat.Worktree
+	remembered.Conversation = acpSessionID
 	m.server.saveRememberedSession(remembered)
 	return nil
 }
@@ -291,9 +295,9 @@ func (s *Server) registerFromMemory(m rememberedSession) (agentsessions.Session,
 	if err != nil {
 		return none, err
 	}
-	acpSessionID := ""
+	acpSessionID := m.Conversation
 	for _, tab := range tabs {
-		if tab.ID == m.SessionID {
+		if tab.ID == m.SessionID && tab.AcpSessionID != "" {
 			acpSessionID = tab.AcpSessionID
 		}
 	}
