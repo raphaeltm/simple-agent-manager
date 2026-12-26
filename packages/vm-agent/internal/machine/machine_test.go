@@ -293,6 +293,14 @@ func TestWorkspaceLifecycle(t *testing.T) {
 	if w := call(r.http, "GET", "/workspaces/WS1/git/status", "", nil, nil); w.Code != 200 || !strings.Contains(w.Body.String(), "WS1") {
 		t.Fatalf("proxy: %d %s", w.Code, w.Body)
 	}
+	for _, socket := range []string{"/agent/ws", "/boot-log/ws"} {
+		if w := call(r.http, "GET", socket, "", route("WS1"), nil); w.Code != 200 || !strings.Contains(w.Body.String(), "WS1") {
+			t.Fatalf("%s: %d %s", socket, w.Code, w.Body)
+		}
+		if w := call(r.http, "GET", socket, "", route("WS2"), nil); w.Code != http.StatusNotFound {
+			t.Fatalf("%s for a workspace that is not here: %d", socket, w.Code)
+		}
+	}
 	env, _ := os.ReadFile(r.layout.SlotEnv("WS1"))
 	if len(env) == 0 || bytes.Contains(env, []byte(testNodeToken)) || bytes.Contains(env, []byte("MACHINE_KEY")) {
 		t.Fatal("the node token must never reach a slot")

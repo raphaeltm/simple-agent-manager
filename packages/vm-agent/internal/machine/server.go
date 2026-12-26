@@ -55,10 +55,12 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("/workspaces/{workspaceId}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		s.proxy(w, r, r.PathValue("workspaceId"))
 	})
-	// The browser's agent socket names its workspace in the header the API sets, not in the path.
-	mux.HandleFunc("/agent/ws", func(w http.ResponseWriter, r *http.Request) {
-		s.proxy(w, r, strings.TrimSpace(r.Header.Get("X-SAM-Workspace-Id")))
-	})
+	// These browser sockets name their workspace in the header the API sets, not in the path.
+	for _, socket := range []string{"/agent/ws", "/boot-log/ws"} {
+		mux.HandleFunc(socket, func(w http.ResponseWriter, r *http.Request) {
+			s.proxy(w, r, strings.TrimSpace(r.Header.Get("X-SAM-Workspace-Id")))
+		})
+	}
 	return mux
 }
 
