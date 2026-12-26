@@ -17,6 +17,10 @@ import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { getSessionSnapshotConfig } from './session-snapshot-artifacts';
+import {
+  requireReadableHomeCompression,
+  sessionSnapshotCompressionConfig,
+} from './session-snapshot-compression';
 
 type RestoreArtifact = 'home' | 'wip' | 'manifest';
 
@@ -44,16 +48,20 @@ function restoreManifest(snapshot: schema.SessionSnapshot): unknown {
   return withoutAgentSession;
 }
 
-export function sessionSnapshotRestoreResponse(
+export async function sessionSnapshotRestoreResponse(
   env: Env,
   workspaceId: string,
   chatSessionId: string,
-  snapshot: schema.SessionSnapshot
+  snapshot: schema.SessionSnapshot,
+  /** The HOME compression the calling agent can read; undefined for an older agent. */
+  agentReadsHomeCompression: string | undefined
 ) {
   const fallback = sleptFallbackRecord(snapshot);
   if (fallback && !fallback.recoveryPoint) {
     return { available: false, reason: TRANSCRIPT_ONLY_SLEEP_FALLBACK_REASON };
   }
+  const manifest = restoreManifest(snapshot);
+  if (snapshot.homeR2Key) requireReadableHomeCompression(manifest, agentReadsHomeCompression);
   const artifactPath = (artifact: RestoreArtifact) =>
     `/api/workspaces/${workspaceId}/session-snapshot/artifacts/${artifact}?chatSessionId=${encodeURIComponent(chatSessionId)}`;
   return {
@@ -61,8 +69,8 @@ export function sessionSnapshotRestoreResponse(
     status: snapshot.status,
     degradation: snapshot.degradation,
     baseCommit: snapshot.baseCommit,
-    manifest: restoreManifest(snapshot),
-    config: getSessionSnapshotConfig(env),
+    manifest,
+    config: { ...getSessionSnapshotConfig(env), ...(await sessionSnapshotCompressionConfig(env)) },
     download: {
       home: snapshot.homeR2Key ? artifactPath('home') : null,
       wip: snapshot.wipR2Key ? artifactPath('wip') : null,

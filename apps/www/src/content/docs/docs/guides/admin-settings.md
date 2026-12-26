@@ -206,7 +206,7 @@ before you try again.
 | Email         | `agentEmail.*` (below)                                                                                                                                                                                                                                                | see below                                         | Limits for agent email (preview)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | —                                                                                 |
 | Security      | `security.twoFactorStepUpMaxAgeSeconds`, `security.twoFactorMaxFailedAttempts`, `security.twoFactorLockoutSeconds`                                                                                                                                                    | 600 (60–86,400), 10 (3–100), 900 (60–86,400)      | How long a second-factor check counts as fresh for changes that ask again; wrong codes in a row (across one account's sessions) before verification locks; how long it stays locked. See [Two-factor authentication](/docs/guides/two-factor-authentication/)                                                                                                                                                                                                                                                                                                                                                       | —                                                                                 |
 
-**Operations** also holds the [lifecycle latency budgets](#lifecycle-latency-monitoring), limits for [workflows](#workflows), [linked work](#linked-work), pull
+**Operations** also holds the [lifecycle latency budgets](#lifecycle-latency-monitoring), the [sleep snapshot](#sleep-snapshots) limit, limits for [workflows](#workflows), [linked work](#linked-work), pull
 request tracking, the GitHub trigger queue, the Account Map, [workload identity](/docs/guides/workload-identity/)
 tokens, the [SAM assistant](/docs/reference/configuration/#private-sam-assistant-runtime-controls),
 the [Google Cloud machine catalog](#google-cloud-machine-catalog),
@@ -488,6 +488,16 @@ that part as a percent of the lifetime. The default is 10 (no new workspaces aft
 admins can set a whole number from 0 to 99, and 0 turns the cutoff off. SAM starts the new work on
 another VM, creating one if it needs to. Restarting a stopped workspace on its own VM is still
 allowed. VMs you added yourself, and VMs no task created, have no lifetime limit and no cutoff.
+
+## Sleep snapshots
+
+When a chat sleeps, SAM compresses the files outside the repository before saving them. The saved
+copy is limited by `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` (256 MiB for everything together).
+`sessionSnapshots.uncompressedMaxMb` limits how many megabytes of those files one save can hold
+before compression, which is also the most a wake writes back to disk. The default is 2,048; admins can set a whole number from
+256 to 16,384. Optional files past the limit are left out, and the agent is told
+([What gets restored](/docs/guides/instant-sessions/#what-gets-restored)). A change applies from the
+next sleep.
 
 ## Archiving ended chats
 

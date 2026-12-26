@@ -21,6 +21,7 @@ import { ORCHESTRATOR_SETTINGS } from './admin-settings-orchestrator-definitions
 import { OUTBOUND_SETTINGS } from './admin-settings-outbound-definitions';
 import { OVERVIEW_BRIEF_SETTINGS } from './admin-settings-overview-brief-definitions';
 import { PROJECT_EVENT_SETTINGS } from './admin-settings-project-event-definitions';
+import { SESSION_SNAPSHOT_SETTINGS } from './admin-settings-session-snapshot-definitions';
 import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
 import { AI_PROXY_SETTINGS } from './ai-proxy-settings';
 import { REPOSITORY_SETTINGS } from './artifacts/settings';
@@ -54,6 +55,7 @@ const definitions = [
   ...CORE_SETTINGS,
   ...CREDENTIAL_SETUP_SETTINGS,
   ...NODE_TUNNEL_SETTINGS,
+  ...SESSION_SNAPSHOT_SETTINGS,
   ...APP_ROUTE_DNS_SETTINGS,
   ...DEPLOYMENT_NODE_EXISTENCE_SETTINGS,
   ...FEATURE_SETTINGS,

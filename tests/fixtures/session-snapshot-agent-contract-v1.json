@@ -11,16 +11,64 @@
     "degradation": "none",
     "skipped": [],
     "omitted": [
-      { "path": "~/.config/pulse/ce960fee8a1f471facc0c2387d33d865-runtime", "kind": "symlink" },
-      { "path": "~/agent.sock", "kind": "socket" },
-      { "path": "~/agent.fifo", "kind": "fifo" }
+      {
+        "path": "~/.config/pulse/ce960fee8a1f471facc0c2387d33d865-runtime",
+        "kind": "symlink"
+      },
+      {
+        "path": "~/agent.sock",
+        "kind": "socket"
+      },
+      {
+        "path": "~/agent.fifo",
+        "kind": "fifo"
+      }
     ],
     "omittedCount": 3,
     "artifacts": {
-      "home": { "sizeBytes": 4, "sha256": "4ea140588150773ce3aace786aeef7f4049ce100fa649c94fbbddb960f1da942" },
-      "wip": { "sizeBytes": 3, "sha256": "32e4caaf6344aea2380a7f150312f351897e2dc23de446b4e9c418298d1cbc97" }
+      "home": {
+        "sizeBytes": 4,
+        "sha256": "4ea140588150773ce3aace786aeef7f4049ce100fa649c94fbbddb960f1da942"
+      },
+      "wip": {
+        "sizeBytes": 3,
+        "sha256": "32e4caaf6344aea2380a7f150312f351897e2dc23de446b4e9c418298d1cbc97"
+      }
     },
     "createdAt": "2026-12-10T00:00:00Z"
+  },
+  "completeManifestWithCompressedHome": {
+    "version": 1,
+    "chatSessionId": "chat-1",
+    "workspaceId": "ws-1",
+    "agentSessionId": "agent-session-1",
+    "acpSessionId": "acp-session-1",
+    "agentType": "claude-code",
+    "status": "available",
+    "degradation": "none",
+    "skipped": [],
+    "leftOut": [
+      {
+        "path": "~/sdk/go1.26.12",
+        "reason": "did not fit in the save",
+        "sizeBytes": 279275520,
+        "files": 15432
+      },
+      {
+        "path": "~/locked.txt",
+        "reason": "could not be read"
+      }
+    ],
+    "leftOutCount": 2,
+    "artifacts": {
+      "home": {
+        "sizeBytes": 4,
+        "sha256": "4ea140588150773ce3aace786aeef7f4049ce100fa649c94fbbddb960f1da942",
+        "compression": "zstd",
+        "uncompressedBytes": 473135469
+      }
+    },
+    "createdAt": "2026-12-25T00:00:00Z"
   },
   "degradedCheckpointTrace": {
     "chatSessionId": "chat-1",
@@ -29,9 +77,18 @@
     "operation": "checkpoint",
     "outcome": "degraded",
     "phases": [
-      { "phase": "prepare", "durationMs": 800 },
-      { "phase": "home_capture", "durationMs": 500 },
-      { "phase": "home_upload", "durationMs": 120000 }
+      {
+        "phase": "prepare",
+        "durationMs": 800
+      },
+      {
+        "phase": "home_capture",
+        "durationMs": 500
+      },
+      {
+        "phase": "home_upload",
+        "durationMs": 120000
+      }
     ]
   }
 }

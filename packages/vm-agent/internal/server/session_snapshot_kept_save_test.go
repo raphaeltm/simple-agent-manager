@@ -68,17 +68,24 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var home bytes.Buffer
-			tw := tar.NewWriter(&home)
-			writeTarFile(t, tw, ".claude/session.jsonl", "transcript")
-			if err := tw.Close(); err != nil {
+			// One save has a plain home archive, as before compression, and one a compressed archive
+			// of several frames.
+			home := t.TempDir()
+			writeNestedHomeFile(t, home, ".claude/session.jsonl", "transcript")
+			writeNestedHomeFile(t, home, "keep/notes", "kept")
+			limits := zstdHomeLimits(testMiB, testMiB)
+			if name == "container" {
+				limits.compression = ""
+			}
+			archive, err := os.ReadFile(mustSaveTestHome(t, localTestHome(home), limits).path)
+			if err != nil {
 				t.Fatal(err)
 			}
 			// Split in two, as a save larger than one part is.
 			uploadKeptSaveFiles(t, name == "container", checkout, map[string][]byte{
 				"changes.bundle.0000": body[:len(body)/2],
 				"changes.bundle.0001": body[len(body)/2:],
-				"home.tar.0000":       home.Bytes(),
+				"home.tar.0000":       archive,
 				"unpack.sh":           script,
 			})
 
@@ -100,13 +107,50 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 					t.Fatalf("recovered git %v = %q, want %q", args, got, want)
 				}
 			}
-			if got, err := os.ReadFile(filepath.Join(filepath.Dir(recovered), "home", ".claude", "session.jsonl")); err != nil || string(got) != "transcript" {
-				t.Fatalf("recovered home = %q, %v", got, err)
+			for file, want := range map[string]string{".claude/session.jsonl": "transcript", "keep/notes": "kept"} {
+				if got, err := os.ReadFile(filepath.Join(filepath.Dir(recovered), "home", file)); err != nil || string(got) != want {
+					t.Fatalf("recovered home %s = %q, %v", file, got, err)
+				}
 			}
 			if got, err := os.ReadFile(filepath.Join(checkout, "README.md")); err != nil || string(got) != "newer work" {
 				t.Fatalf("the checkout was changed: %q, %v", got, err)
 			}
 		})
+	}
+}
+
+// A failed unpack removes what it wrote, read-only folders included. Otherwise the next run would
+// call the partial result usable.
+func TestKeptSaveUnpackScriptRemovesAFailedResult(t *testing.T) {
+	home := t.TempDir()
+	writeNestedHomeFile(t, home, "readonly/file", "saved")
+	if err := os.Chmod(filepath.Join(home, "readonly"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, "readonly"), 0o755) })
+	archive, err := os.ReadFile(mustSaveTestHome(t, localTestHome(home), zstdHomeLimits(testMiB, testMiB)).path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join("testdata", "kept-save-unpack-v1.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := t.TempDir()
+	for name, body := range map[string][]byte{"home.tar.0000": archive, "changes.bundle.0000": []byte("not a "), "changes.bundle.0001": []byte("bundle"), "unpack.sh": script} {
+		mustWriteSnapshotFile(t, parts, "sam-kept-"+keptSaveFixtureID+"-"+name, string(body))
+	}
+	checkout := t.TempDir()
+	runGit(t, checkout, "init")
+	cmd := exec.Command("sh", filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-unpack.sh"))
+	cmd.Dir = checkout
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "Home folder files:") {
+		t.Fatalf("the script must fail after it unpacked the home files: %v\n%s", err, out)
+	}
+	assertAbsent(t, filepath.Join(parts, "sam-recovered-"+keptSaveFixtureID))
+	if _, err := os.Stat(filepath.Join(parts, "sam-kept-"+keptSaveFixtureID+"-home.tar.0000")); err != nil {
+		t.Fatalf("a failed unpack must keep the downloaded parts: %v", err)
 	}
 }
 
@@ -286,12 +330,8 @@ func TestContainerHomeRestoreIntoFolderOwnedByAnotherUser(t *testing.T) {
 	useDockerThatRunsHere(t)
 	s := &Server{config: &config.Config{}}
 	target := &containerSnapshotTarget{containerID: "0123456789ab"}
-	subset, names, err := writeSnapshotArchiveSubset(archive, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(subset)
-	if err := s.extractContainerSnapshotSubset(context.Background(), target, "/dev", archive, "", subset, names); err != nil {
+	names := []string{"shm", "shm/" + name, "shm/" + name + "/session.jsonl"}
+	if err := s.extractContainerSnapshotSubset(context.Background(), target, "/dev", archive, "", names); err != nil {
 		t.Fatalf("restore into a folder owned by another user: %v", err)
 	}
 	if got, err := os.ReadFile(filepath.Join(restored, "session.jsonl")); err != nil || string(got) != "transcript" {

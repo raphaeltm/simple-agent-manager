@@ -23,6 +23,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import contract from '../../../../tests/fixtures/session-snapshot-agent-contract-v1.json';
 import * as observabilitySchema from '../../src/db/observability-schema';
 import * as schema from '../../src/db/schema';
 import type { Env } from '../../src/env';
@@ -127,6 +128,7 @@ vi.mock('../../src/services/task-runner', () => ({
 
 vi.mock('../../src/services/vm-agent-container', () => ({
   destroyVmAgentContainer: (...args: unknown[]) => mocks.destroyVmAgentContainer(...args),
+  markVmAgentContainerActiveWorkEndedBestEffort: vi.fn(async () => undefined),
   markVmAgentContainerActiveWorkStarted: (...args: unknown[]) =>
     mocks.markVmAgentContainerActiveWorkStarted(...args),
   sleepVmAgentContainer: (...args: unknown[]) => mocks.sleepVmAgentContainer(...args),
@@ -253,7 +255,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
    * The wake's restore request, as the vm-agent on the replacement workspace sends it,
    * through the real route and the real snapshot row.
    */
-  async function restoreResponse(id = 'a') {
+  async function restoreResponse(id = 'a', query = '') {
     const workspaceId = `ws-wake-${id}`;
     sqlite
       .prepare(
@@ -274,7 +276,7 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       scope: 'workspace',
     });
     const res = await createRouteTestApp('/api/workspaces', sessionSnapshotRoutes).request(
-      `/api/workspaces/${workspaceId}/session-snapshot/restore?chatSessionId=chat-${id}`,
+      `/api/workspaces/${workspaceId}/session-snapshot/restore?chatSessionId=chat-${id}${query}`,
       { headers: { Authorization: 'Bearer callback-token' } },
       env
     );
@@ -1069,6 +1071,80 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       const restore = await restoreResponse();
 
       expect(restore.manifest).toMatchObject({ acpSessionId: 'acp-1', agentType: 'claude-code' });
+    });
+  });
+
+  describe('a compressed save that left optional files out', () => {
+    it('releases the machine and is handed back to a wake, through the real callbacks', async () => {
+      seedSession({ id: 'a' });
+      const app = createRouteTestApp('/api/workspaces', sessionSnapshotRoutes);
+      const fixture = contract.completeManifestWithCompressedHome;
+      vi.mocked(env.R2.put).mockImplementation(async (key, value) => {
+        r2Objects.set(key, { size: String(value).length, sha256: null });
+        return null;
+      });
+      let completed: Response | undefined;
+      mocks.hibernateAgentSessionOnNode.mockImplementation(async () => {
+        const prefix = 'session-snapshots/chat-a/gen-compressed';
+        r2Objects.set(`${prefix}/home.tar`, { size: 4, sha256: fixture.artifacts.home.sha256 });
+        r2Objects.set(`${prefix}/wip.bundle`, { size: 9, sha256: WIP_SHA256 });
+        sqlite
+          .prepare(
+            `UPDATE session_snapshots SET capture_generation = 'gen-compressed' WHERE chat_session_id = 'chat-a'`
+          )
+          .run();
+        mocks.verifyCallbackToken.mockResolvedValue({
+          workspace: 'ws-a',
+          type: 'callback',
+          scope: 'workspace',
+        });
+        completed = await app.request(
+          '/api/workspaces/ws-a/session-snapshot/complete',
+          {
+            method: 'POST',
+            headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chatSessionId: 'chat-a',
+              agentSessionId: 'agent-a',
+              generation: 'gen-compressed',
+              runtime: 'vm',
+              status: 'available',
+              degradation: 'none',
+              baseCommit: BASE_COMMIT,
+              manifest: {
+                ...fixture,
+                chatSessionId: 'chat-a',
+                workspaceId: 'ws-a',
+                agentSessionId: 'agent-a',
+                acpSessionId: 'acp-1',
+                baseCommit: BASE_COMMIT,
+                artifacts: { ...fixture.artifacts, wip: { sizeBytes: 9, sha256: WIP_SHA256 } },
+              },
+            }),
+          },
+          env
+        );
+        return { status: 'pending', accepted: true };
+      });
+
+      await sweepAt(tick(0));
+
+      expect(completed?.status).toBe(200);
+      expect(row()).toMatchObject({
+        status: 'available',
+        degradation: 'none',
+        sleep_status: 'sleeping',
+        sleep_fallback_json: null,
+      });
+      expect(mocks.stopWorkspaceOnNode).toHaveBeenCalledTimes(1);
+
+      const restore = await restoreResponse('a', '&homeCompression=zstd');
+      expect(restore.manifest).toMatchObject({
+        leftOut: fixture.leftOut,
+        leftOutCount: 2,
+        artifacts: { home: { compression: 'zstd', uncompressedBytes: 473135469 } },
+      });
+      expect(restore.download.home).toEqual(expect.any(String));
     });
   });
 

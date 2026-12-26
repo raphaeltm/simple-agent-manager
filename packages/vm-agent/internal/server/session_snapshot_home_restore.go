@@ -3,6 +3,7 @@ package server
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,12 +15,8 @@ import (
 
 // HOME archive restore, split out of session_snapshot.go (.claude/rules/18-file-size-limits.md).
 
-func (s *Server) downloadAndExtractTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration) error {
-	return s.downloadAndExtractSessionStateTar(ctx, downloadPath, token, idleTimeout, defaultSnapshotEntryThresholdBytes, defaultSnapshotTotalBudgetBytes)
-}
-
-func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration, entryThreshold, totalBudget int64) error {
-	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", totalBudget)
+func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, downloadPath, token string, idleTimeout time.Duration, limits snapshotHomeLimits) error {
+	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", limits.archiveBytes)
 	if err != nil {
 		return err
 	}
@@ -28,7 +25,7 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 	// first filesystem mutation. The validator rejects absolute/traversing and
 	// duplicate paths, links, special entries, file/child conflicts, excluded
 	// credential paths, and entries outside the configured size budgets.
-	if _, err := validateSnapshotHomeTar(path, entryThreshold, totalBudget); err != nil {
+	if _, err := validateSnapshotHomeTar(path, limits.fileBytes, limits.contentBytes); err != nil {
 		return err
 	}
 	home, err := os.UserHomeDir()
@@ -40,22 +37,24 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 	if err != nil {
 		return err
 	}
-	destinations := map[string]string{"": home}
+	destinations := map[string]string{"": home, snapshotRootAttachments: snapshotAttachmentsDir}
 	for _, candidate := range candidates {
 		if candidate.path != "" {
 			destinations[candidate.logicalName] = candidate.path
 		}
 	}
-	file, err := os.Open(path)
+	tr, closeArchive, err := openSnapshotHomeArchive(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	tr := tar.NewReader(file)
+	defer closeArchive()
+	var attachmentsErr error
+	var folders restoredFolders
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			folders.applyModes()
+			return attachmentsErr
 		}
 		if err != nil {
 			return err
@@ -72,38 +71,89 @@ func (s *Server) downloadAndExtractSessionStateTar(ctx context.Context, download
 		if !exists {
 			return fmt.Errorf("restored runtime does not define %s state destination", logicalName)
 		}
-		if relativeName == "." {
+		if relativeName == "." || (attachmentsErr != nil && logicalName == snapshotRootAttachments) {
 			continue
 		}
-		if err := ensureSafeLocalSnapshotDestination(destination); err != nil {
-			return err
-		}
-		target := filepath.Join(destination, filepath.FromSlash(relativeName))
-		if err := rejectSymlinkPath(destination, target); err != nil {
-			return err
-		}
-		if header.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, header.FileInfo().Mode().Perm()); err != nil { // NOSONAR gosecurity:S6096 -- the full archive and this root-confined, non-symlink target are validated above
+		if err := folders.restoreEntry(destination, relativeName, header, tr); err != nil {
+			if logicalName != snapshotRootAttachments {
 				return err
 			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
-			return err
-		}
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, header.FileInfo().Mode().Perm()) // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(f, tr)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
+			attachmentsErr = attachedFilesNotRestored(destination, err)
 		}
 	}
+}
+
+// errAttachedFilesNotRestored means everything but the chat's attached files was restored. They are
+// optional, so the wake goes on, and the agent is told (snapshotLeftOutNote).
+var errAttachedFilesNotRestored = errors.New("attached files were not restored")
+
+func attachedFilesNotRestored(destination string, err error) error {
+	slog.Warn("Restoring attached files failed; continuing without them", "destination", destination, "error", err)
+	return fmt.Errorf("%w: %w", errAttachedFilesNotRestored, err)
+}
+
+// onlyAttachedFilesLost separates that case from a failure that must stop the wake.
+func onlyAttachedFilesLost(err error) (bool, error) {
+	if errors.Is(err, errAttachedFilesNotRestored) {
+		return true, nil
+	}
+	return false, err
+}
+
+// restoredFolders remembers the saved modes of folders. A read-only folder, such as those in a Go
+// module cache, gets its mode only once its files are in it.
+type restoredFolders struct {
+	paths []string
+	modes []os.FileMode
+}
+
+func (f *restoredFolders) applyModes() {
+	for index := len(f.paths) - 1; index >= 0; index-- { // Children after their parents in the archive.
+		if err := os.Chmod(f.paths[index], f.modes[index]); err != nil {
+			slog.Warn("Restoring a folder's permissions failed", "path", f.paths[index], "error", err)
+		}
+	}
+}
+
+func (f *restoredFolders) restoreEntry(destination, relativeName string, header *tar.Header, body io.Reader) error {
+	if err := ensureSafeLocalSnapshotDestination(destination); err != nil {
+		return err
+	}
+	target := filepath.Join(destination, filepath.FromSlash(relativeName))
+	if err := rejectSymlinkPath(destination, target); err != nil {
+		return err
+	}
+	mode := header.FileInfo().Mode().Perm()
+	if header.FileInfo().IsDir() {
+		if err := os.MkdirAll(target, mode|0o700); err != nil { // NOSONAR gosecurity:S6096 -- the full archive and this root-confined, non-symlink target are validated above
+			return err
+		}
+		if mode&0o700 != 0o700 {
+			// It may already exist, read-only. One owned by another user keeps its mode.
+			if err := os.Chmod(target, mode|0o700); os.IsPermission(err) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			f.paths, f.modes = append(f.paths, target), append(f.modes, mode)
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
+		return err
+	}
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) // NOSONAR gosecurity:S6096 -- target passed archive validation, root confinement, and symlink rejection above
+	if os.IsPermission(err) {
+		// The new machine's image already has this file, read-only. Replace it, as tar does.
+		if removeErr := os.Remove(target); removeErr == nil {
+			file, err = os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) // NOSONAR gosecurity:S6096 -- same validated target
+		}
+	}
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(file, body)
+	return errors.Join(copyErr, file.Close())
 }
 
 func ensureSafeLocalSnapshotDestination(destination string) error {

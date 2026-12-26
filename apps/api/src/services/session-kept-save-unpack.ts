@@ -23,6 +23,30 @@ function joinPart(part: UnpackPart, target: string): string {
   return `(cd "$here" && cat ${part.parts.map(quote).join(' ')}) > "$out/${target}"\n${check}`;
 }
 
+/**
+ * VM agents compress the home archive when the control plane offers it. The archive is a row of
+ * zstd frames (`session_snapshot_home_writer.go`). `zstd` reads them all, but Node's decoder stops
+ * after the first, so the script feeds it one at a time. SAM's agents need Node; few images have zstd.
+ */
+const DECOMPRESS_HOME = `if [ "$(od -An -tx1 -N4 "$out/home.tar" | tr -d ' \\n')" = 28b52ffd ]; then
+  mv "$out/home.tar" "$out/home.tar.zst"
+  if command -v zstd >/dev/null 2>&1; then
+    zstd -dcq "$out/home.tar.zst" > "$out/home.tar" || fail 'the home folder files could not be decompressed'
+  else
+    node -e '
+      const fs = require("fs"), zlib = require("zlib"), input = fs.readFileSync(process.argv[1]);
+      for (let at = 0; at < input.length; ) {
+        const frame = zlib.zstdDecompressSync(input.subarray(at), { info: true });
+        if (!frame.engine.bytesWritten) throw new Error("no progress");
+        fs.appendFileSync(process.argv[2], frame.buffer);
+        at += frame.engine.bytesWritten;
+      }' "$out/home.tar.zst" "$out/home.tar" 2>/dev/null ||
+      fail 'the home folder files are compressed; install zstd, then run this script again'
+  fi
+  rm "$out/home.tar.zst"
+fi
+`;
+
 export function buildUnpackScript(input: {
   saveId: string;
   baseCommit: string | null;
@@ -35,7 +59,7 @@ export function buildUnpackScript(input: {
   const files = [...(input.home?.parts ?? []), ...(input.wip?.parts ?? [])];
   const home = input.home
     ? `
-${joinPart(input.home, 'home.tar')}mkdir "$out/home"
+${joinPart(input.home, 'home.tar')}${DECOMPRESS_HOME}mkdir "$out/home"
 tar --no-same-owner --no-same-permissions -C "$out/home" -xf "$out/home.tar"
 rm "$out/home.tar"
 echo "Home folder files: $out/home"
@@ -83,7 +107,7 @@ if [ -e "$out" ]; then
 fi
 (cd "$here" && chmod 600 ${files.map(quote).join(' ')}) || fail 'parts are missing; call ${RECOVER_SAVED_FILES_TOOL} again'
 mkdir "$out"
-trap 'code=$?; [ "$code" = 0 ] || { rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
+trap 'code=$?; [ "$code" = 0 ] || { chmod -R u+rwX "$out" 2>/dev/null || true; rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
 ${home}${wip}
 drop_parts
 `;

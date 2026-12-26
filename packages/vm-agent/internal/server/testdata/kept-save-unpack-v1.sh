@@ -15,9 +15,26 @@ if [ -e "$out" ]; then
 fi
 (cd "$here" && chmod 600 'sam-kept-KEPTSAVEFIXTURE-home.tar.0000' 'sam-kept-KEPTSAVEFIXTURE-changes.bundle.0000' 'sam-kept-KEPTSAVEFIXTURE-changes.bundle.0001') || fail 'parts are missing; call recover_saved_files again'
 mkdir "$out"
-trap 'code=$?; [ "$code" = 0 ] || { rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
+trap 'code=$?; [ "$code" = 0 ] || { chmod -R u+rwX "$out" 2>/dev/null || true; rm -rf "$out"; git worktree prune 2>/dev/null || true; }' EXIT
 
 (cd "$here" && cat 'sam-kept-KEPTSAVEFIXTURE-home.tar.0000') > "$out/home.tar"
+if [ "$(od -An -tx1 -N4 "$out/home.tar" | tr -d ' \n')" = 28b52ffd ]; then
+  mv "$out/home.tar" "$out/home.tar.zst"
+  if command -v zstd >/dev/null 2>&1; then
+    zstd -dcq "$out/home.tar.zst" > "$out/home.tar" || fail 'the home folder files could not be decompressed'
+  else
+    node -e '
+      const fs = require("fs"), zlib = require("zlib"), input = fs.readFileSync(process.argv[1]);
+      for (let at = 0; at < input.length; ) {
+        const frame = zlib.zstdDecompressSync(input.subarray(at), { info: true });
+        if (!frame.engine.bytesWritten) throw new Error("no progress");
+        fs.appendFileSync(process.argv[2], frame.buffer);
+        at += frame.engine.bytesWritten;
+      }' "$out/home.tar.zst" "$out/home.tar" 2>/dev/null ||
+      fail 'the home folder files are compressed; install zstd, then run this script again'
+  fi
+  rm "$out/home.tar.zst"
+fi
 mkdir "$out/home"
 tar --no-same-owner --no-same-permissions -C "$out/home" -xf "$out/home.tar"
 rm "$out/home.tar"

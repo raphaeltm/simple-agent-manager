@@ -106,7 +106,7 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 	}
 	idleTimeout := choosePositiveDurationMs(restore.Config.TransferIdleTimeoutMs, defaultSnapshotTransferIdleTimeout)
 	totalBudget := choosePositiveInt64(restore.Config.TotalBudgetBytes, defaultSnapshotTotalBudgetBytes)
-	entryThreshold := choosePositiveInt64(restore.Config.EntryThresholdBytes, defaultSnapshotEntryThresholdBytes)
+	homeLimits := snapshotRestoreHomeLimits(restore, totalBudget)
 	// A freshly launched VM has no devcontainer to restore into. Provision the
 	// repository and container first; credential-bearing HOME paths are excluded
 	// from snapshots, so fresh control-plane credential injection remains
@@ -124,8 +124,10 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 	}
 	nextLifecyclePhase(ctx, "home_restore")
 	var validateRestoredGitState func() error
+	attachmentsLost := false
 	if s.config.IsStandaloneMode() && restore.Download.Home != "" {
-		if err := s.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, callbackToken, idleTimeout, entryThreshold, totalBudget); err != nil {
+		var err error
+		if attachmentsLost, err = onlyAttachedFilesLost(s.downloadAndExtractSessionStateTar(ctx, restore.Download.Home, callbackToken, idleTimeout, homeLimits)); err != nil {
 			_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "home_failed", err.Error(), callbackToken)
 			return nil, err
 		}
@@ -163,7 +165,8 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		}
 		nextLifecyclePhase(ctx, "home_restore")
 		if restore.Download.Home != "" {
-			if err := s.downloadAndExtractContainerHome(ctx, target, restore.Download.Home, callbackToken, idleTimeout, entryThreshold, totalBudget); err != nil {
+			var err error
+			if attachmentsLost, err = onlyAttachedFilesLost(s.downloadAndExtractContainerHome(ctx, target, restore.Download.Home, callbackToken, idleTimeout, homeLimits)); err != nil {
 				_ = s.reportSnapshotRestoreResult(ctx, runtime.ID, chatSessionID, "home_failed", err.Error(), callbackToken)
 				return nil, err
 			}
@@ -233,6 +236,9 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		if !exists || strings.TrimSpace(started.AcpSessionID) == "" || started.AgentType != savedAgentType {
 			return nil, fmt.Errorf("fresh restored agent has no durable session identity")
 		}
+	}
+	if note := snapshotLeftOutNote(restore.Manifest, attachmentsLost); note != "" {
+		host.SetNextPromptNote(note)
 	}
 	nextLifecyclePhase(ctx, "verify")
 	if err := s.reportRestoredSnapshotIfGitStateMatches(ctx, runtime.ID, chatSessionID, callbackToken, validateRestoredGitState); err != nil {
