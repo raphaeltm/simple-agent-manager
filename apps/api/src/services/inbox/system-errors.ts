@@ -281,10 +281,11 @@ export async function runInboxSystemErrorSweep(
   // A task that left `failed` (retried in place, reset, or recovered) closes its item. Driven
   // from the items that still hold a task's key, each checked against its task by primary key, so
   // the cost is about two rows per held key (rule 47): 1,000 keys read 2,000 rows, 10,000 read
-  // 20,000. Archived items keep their key while the task stays failed, so the count only grows
-  // slowly (production held 8 task keys after five weeks). Driving it from the recently changed
-  // tasks instead read the whole task table, twice: the `tasks(updated_at)` indexes cover only
-  // active and failed tasks, and a full one would cost a write on every task update.
+  // 20,000. An item keeps its key while its task stays failed, and for good if the task is deleted,
+  // so the count only grows, slowly (production held 8 task keys after five weeks). Driving it from
+  // the recently changed tasks instead read the whole task table, twice: the partial
+  // `tasks(updated_at)` indexes leave out completed tasks, and a full one would cost a write on
+  // every task update.
   // The two key bounds are the prefix `error:task:` as an index range (`;` follows `:`), and 12
   // is the first character after it.
   // A task that recovers while this sweep is down for longer than the lookback window keeps its
