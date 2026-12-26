@@ -2,15 +2,20 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
+	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
@@ -145,5 +150,76 @@ func TestChatSettingsStayInTheirDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.rememberedSessionsDir(), "../outside.json")); !os.IsNotExist(err) {
 		t.Error("a file was written outside")
+	}
+}
+
+// A chat started from the workspace page reaches the agent over its WebSocket, never through /start,
+// and may work in a worktree. It has to come back in that worktree, or not at all.
+func TestAChatStartedFromTheBrowserResumesInItsWorktree(t *testing.T) {
+	bin, repo := t.TempDir(), filepath.Join(t.TempDir(), "work")
+	installACPAdapterFixtureShims(t, bin)
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "--allow-empty", "-m", "first")
+	worktree := repo + "-wt-feature"
+	runGit(t, repo, "worktree", "add", worktree, "-b", "feature")
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := map[string]any{}
+		if strings.HasSuffix(r.URL.Path, "/agent-key") {
+			answer = map[string]any{"apiKey": "test-only", "credentialKind": "api-key", "credentialSource": "user", "credentialReference": "cc_credentials:provider-1", "credentialGeneration": 1, "credentialProvider": "anthropic", "providerMode": "direct"}
+		}
+		if strings.HasSuffix(r.URL.Path, "/runtime-assets") {
+			answer = map[string]any{"workspaceId": "ws", "envVars": []any{}, "files": []any{}}
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	}))
+	defer control.Close()
+
+	s, _ := newRestoreRetryTestServer(t)
+	s.config.Role, s.config.WorkspaceDir, s.config.ControlPlaneURL = config.RoleStandalone, repo, control.URL
+	s.config.GitExecTimeout, s.worktreeCache = 10*time.Second, map[string]cachedWorktreeList{}
+	s.config.PersistenceDBPath, s.config.ResumeSessionsOnStart = filepath.Join(t.TempDir(), "state.db"), true
+	s.acpConfig = acp.GatewayConfig{ControlPlaneURL: control.URL, CallbackToken: "test-token", NodeID: "node-1", ContainerWorkDir: repo,
+		ProcessLauncher: providerLimitFixtureLauncher{json.RawMessage(`success`)}, SettingsResolved: true}
+	runtime := s.workspaces["ws"]
+	runtime.WorkspaceDir, runtime.ContainerWorkDir = repo, repo
+	if err := s.store.InsertTab(persistence.Tab{ID: "session", WorkspaceID: "ws", Type: "chat"}); err != nil {
+		t.Fatal(err)
+	}
+	session, _ := s.agentSessions.Get("ws", "session")
+	host := s.getOrCreateSessionHost("ws:session", "ws", "session", session, runtime, worktree)
+	host.SelectAgent(t.Context(), "claude-code")
+	if host.Status() != acp.HostReady || host.ContainerWorkDir() != worktree {
+		t.Fatalf("fixture agent: %s in %s", host.Status(), host.ContainerWorkDir())
+	}
+	host.Stop()
+	loseMemory(s)
+
+	original := restoreResumedSessionAgent
+	defer func() {
+		restoreResumedSessionAgent = original
+		s.stopSessionHost("ws", "session")
+	}()
+	resumed := ""
+	restoreResumedSessionAgent = func(_ context.Context, host *acp.SessionHost, agentType, conversation, _ string) error {
+		resumed = agentType + " " + conversation + " " + host.ContainerWorkDir()
+		return nil
+	}
+	remembered, err := s.readRememberedSession(rememberedSessionName("session"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.resumeFromMemory(remembered); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
+		t.Errorf("resumed %q: %v", resumed, err)
+	}
+
+	s.stopSessionHost("ws", "session")
+	loseMemory(s)
+	s.worktreeCache, resumed = map[string]cachedWorktreeList{}, ""
+	runGit(t, repo, "worktree", "remove", worktree)
+	if err := s.resumeFromMemory(remembered); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
+		t.Errorf("a chat without its worktree was opened elsewhere: %q %v", resumed, err)
 	}
 }

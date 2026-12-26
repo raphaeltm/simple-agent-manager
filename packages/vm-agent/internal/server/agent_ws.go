@@ -271,6 +271,7 @@ func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, 
 	runtimeAssetsProvider := s.configureSessionHostRuntime(&cfg, workspaceID, sessionID, runtime, options.requestedWorktree, options)
 
 	s.configureSessionHostOverrides(&cfg, hostKey, workspaceID, sessionID, prefetchedMcpServers)
+	s.rememberConversations(&cfg, session, runtime)
 
 	hostCfg := acp.SessionHostConfig{
 		GatewayConfig:         cfg,

@@ -27,6 +27,8 @@ type rememberedSession struct {
 	Profile       profileOverrides
 	Task          *taskCallbackContext
 	Interactions  acp.AcpInteractionRuntimeConfig
+	// Worktree is set for a chat that works outside the workspace's main checkout.
+	Worktree string
 	// Status is what the chat was last asked to be. Only a running one starts again by itself.
 	Status agentsessions.Status
 }
@@ -43,7 +45,7 @@ func (s *Server) rememberedSessionsDir() string {
 	return filepath.Join(filepath.Dir(s.config.PersistenceDBPath), "sessions")
 }
 
-// rememberSession is called when a chat starts, once its settings are registered.
+// rememberSession is called when SAM starts a chat, once its settings are registered.
 func (s *Server) rememberSession(workspaceID, sessionID, agentType string, interactions acp.AcpInteractionRuntimeConfig) {
 	if !s.config.ResumeSessionsOnStart {
 		return
@@ -53,19 +55,65 @@ func (s *Server) rememberSession(workspaceID, sessionID, agentType string, inter
 		return
 	}
 	session, _ := s.agentSessions.Get(workspaceID, sessionID)
-	key := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
-	remembered := rememberedSession{WorkspaceID: workspaceID, SessionID: sessionID, AgentType: agentType,
+	remembered := s.sessionToRememberLocked(session, runtime)
+	s.sessionHostMu.Unlock()
+	remembered.AgentType, remembered.Interactions = agentType, interactions
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	s.saveRememberedSession(remembered)
+}
+
+// The caller holds sessionHostMu.
+func (s *Server) sessionToRememberLocked(session agentsessions.Session, runtime *WorkspaceRuntime) rememberedSession {
+	key := runtime.ID + ":" + session.ID
+	remembered := rememberedSession{WorkspaceID: runtime.ID, SessionID: session.ID,
 		ProjectID: runtime.ProjectID, ChatSessionID: firstNonEmpty(session.RoutedChatSessionID(), runtime.ChatSessionID),
-		Profile: s.sessionProfileOvr[key], Interactions: interactions, Status: session.Status}
+		Profile: s.sessionProfileOvr[key], Status: session.Status}
 	if task, ok := s.sessionTaskCtx[key]; ok {
 		task.FreshWorkspace = false // it has run: a later failure is not a first-start failure
 		remembered.Task = &task
 	}
-	s.sessionHostMu.Unlock()
-	s.rememberedSessionsMu.Lock()
-	defer s.rememberedSessionsMu.Unlock()
-	s.saveRememberedSession(remembered)
+	return remembered
+}
+
+// conversationMemory is told by the agent's host that a conversation was opened, however the chat
+// was started: by SAM, from the browser, or resumed in another worktree. The host holds its own lock
+// then, so everything that needs sessionHostMu is gathered beforehand.
+type conversationMemory struct {
+	server *Server
+	chat   rememberedSession
+}
+
+func (s *Server) rememberConversations(cfg *acp.GatewayConfig, session agentsessions.Session, runtime *WorkspaceRuntime) {
+	if s.config == nil || !s.config.ResumeSessionsOnStart || runtime == nil {
+		return
+	}
+	chat := s.sessionToRememberLocked(session, runtime)
+	chat.Interactions = s.sessionManualInteractionConfig[runtime.ID+":"+session.ID]
+	if runtime.ContainerWorkDir != "" && cfg.ContainerWorkDir != runtime.ContainerWorkDir {
+		chat.Worktree = cfg.ContainerWorkDir
+	}
+	cfg.TabStore = conversationMemory{server: s, chat: chat}
+}
+
+func (m conversationMemory) UpdateTabAcpSessionID(sessionID, acpSessionID string) error {
+	if err := m.server.store.UpdateTabAcpSessionID(sessionID, acpSessionID); err != nil {
+		return err
+	}
+	session, ok := m.server.agentSessions.Get(m.chat.WorkspaceID, sessionID)
+	if !ok {
+		return nil
+	}
+	m.server.rememberedSessionsMu.Lock()
+	defer m.server.rememberedSessionsMu.Unlock()
+	remembered, err := m.server.readRememberedSession(rememberedSessionName(sessionID))
+	if err != nil {
+		remembered = m.chat
+	}
+	remembered.AgentType, remembered.Status, remembered.Worktree = session.AgentType, session.Status, m.chat.Worktree
+	m.server.saveRememberedSession(remembered)
+	return nil
 }
 
 // rememberSessionStatus is called when a chat was stopped, suspended or resumed, so that a restart
@@ -196,7 +244,16 @@ func (s *Server) resumeFromMemory(m rememberedSession) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
 	defer cancel()
-	host := s.getOrCreateSessionHostForRestore(ctx, m.WorkspaceID+":"+m.SessionID, m.WorkspaceID, m.SessionID, session, runtime, sessionHostCreationOptions{})
+	if m.Worktree != "" { // never open the conversation against the main checkout instead
+		containerID, mainWorkDir, user, err := s.resolveContainerForWorkspaceContext(ctx, m.WorkspaceID)
+		if err == nil {
+			_, err = s.resolveExplicitWorktreeWorkDir(ctx, m.WorkspaceID, containerID, user, mainWorkDir, m.Worktree)
+		}
+		if err != nil {
+			return fmt.Errorf("the chat's worktree is unavailable: %w", err)
+		}
+	}
+	host := s.getOrCreateSessionHostForRestore(ctx, m.WorkspaceID+":"+m.SessionID, m.WorkspaceID, m.SessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: m.Worktree})
 	if host == nil {
 		return fmt.Errorf("the workspace does not accept a session now")
 	}
