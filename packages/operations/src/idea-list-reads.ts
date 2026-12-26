@@ -178,9 +178,11 @@ export async function readSessionTasks(
   if (ids.length === 0) return byId;
   // One statement for any number of ids: the list travels as one JSON bind, so it never meets
   // the bound-parameter ceiling and never splits into sequential round trips (rule 60).
+  // Unary `+`: the project is still checked on every row, but it cannot pick the index. SQLite
+  // otherwise reads every task of the project.
   const result = await ctx.env.DATABASE.prepare(
     `SELECT id, status, error_message, output_pr_url, agent_profile_hint FROM tasks
-      WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))`
+      WHERE +project_id = ? AND id IN (SELECT value FROM json_each(?))`
   )
     .bind(projectId, JSON.stringify(ids))
     .all<SessionTaskRow>();

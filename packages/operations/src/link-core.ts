@@ -118,9 +118,11 @@ async function contextData(deps: OperationDeps, projectId: string, kind: LinkKin
     );
     groups.push(group);
   };
+  // Unary `+`: the project is still checked on every row, but it cannot pick the index. SQLite
+  // otherwise reads every task of the project to return a few ideas.
   add(
     'ideas',
-    'SELECT id,title,status FROM tasks WHERE project_id=? AND id IN',
+    'SELECT id,title,status FROM tasks WHERE +project_id=? AND id IN',
     ideaIds,
     `AND ${ideaTaskPredicateSql('tasks')}`
   );
