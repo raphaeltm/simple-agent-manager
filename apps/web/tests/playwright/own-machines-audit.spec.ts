@@ -5,7 +5,13 @@
  */
 import { expect, type Page, type Route, test } from '@playwright/test';
 
-import { assertNoClippedOverflow, assertNoOverflow, screenshot } from './audit-helpers';
+import {
+  assertNoClippedOverflow,
+  assertNoOverflow,
+  expectTheme,
+  screenshot,
+  seedTheme,
+} from './audit-helpers';
 import { makeNode, makeSession, NOW, setupApiMocks } from './nodes-usage-fixtures';
 
 const LONG_NAME = 'the-old-workstation-under-the-desk-in-the-back-office-of-floor-3';
@@ -245,6 +251,22 @@ for (const viewport of [
       await expect(page.getByText('Offline')).toBeVisible();
       await expect(page.getByText('Online', { exact: true })).toBeVisible();
       await check(page, 'list');
+    });
+
+    test('light theme', async ({ page }) => {
+      await seedTheme(page, 'light');
+      await setup(page, {
+        nodes: [ownNode(), ownNode({ id: 'node-off', name: 'Attic', ...offline })],
+        machines: [
+          machine(),
+          machine({ id: 'join-off', nodeId: 'node-off', name: 'Attic', ...offline }),
+        ],
+      });
+      await page.goto('/nodes?add=machine');
+      await expect(page.getByRole('button', { name: 'Get the command' })).toBeVisible();
+      await expect(page.getByText('Offline')).toBeVisible();
+      await expectTheme(page, 'light');
+      await check(page, 'light-list');
     });
 
     test('its page: rename or move, then remove', async ({ page }) => {
