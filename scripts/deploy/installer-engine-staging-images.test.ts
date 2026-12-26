@@ -415,8 +415,12 @@ describe('the other reasons to build in full stay, in staging mode', () => {
     expect((await deploy()).labels[0]).toBe('sandboxdo built rollout-failed');
     state.write = () => undefined;
     sam.outside = 'third';
-    const next = await deploy();
-    expect(next.labels[0]).toBe('sandboxdo built inputs-changed');
+    // New binaries: neither the failed image nor its layers may be used.
+    const next = await deploy({ binaries: 'v2' });
+    expect(next.labels.slice(0, 2)).toEqual([
+      'sandboxdo built inputs-changed',
+      'vmagentcontainer built inputs-changed',
+    ]);
     expect(next.images.SandboxDO).not.toBe(failed.images.SandboxDO);
   });
 

@@ -276,7 +276,7 @@ export async function resolveContainerImage(
       throw new Error(`Unexpected image reference ${value}`);
     return value;
   };
-  // Already pushed. An unwritten record costs a build, or leaves staging mode its last record.
+  // Never fatal: an unwritten record costs a build, or leaves staging mode the record before it.
   const unwritten = (error: unknown) =>
     console.error(`Could not record ${target.className}: ${message(error)}`);
   const remember = async (names: string[], digest: string) => {
