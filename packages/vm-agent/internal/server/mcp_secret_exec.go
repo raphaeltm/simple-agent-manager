@@ -37,6 +37,8 @@ const (
 	secretExecKind                    = "secret-exec"
 )
 
+const secretExecStorageUnavailableMessage = "Job persistence unavailable"
+
 // Read the container's persisted environment; replaceable at the I/O boundary in tests.
 var readSecretExecContainerEnvFiles = acp.ReadContainerEnvFiles
 
@@ -124,7 +126,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if s.store == nil {
-		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
+		writeSecretExecError(w, 503, secretExecCodeStorage, secretExecStorageUnavailableMessage)
 		return
 	}
 	var req secretExecRequest
@@ -224,7 +226,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 	existing, err := s.store.GetJob(req.JobID)
 	if err != nil {
 		s.secretExecMu.Unlock()
-		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
+		writeSecretExecError(w, 503, secretExecCodeStorage, secretExecStorageUnavailableMessage)
 		return
 	}
 	if existing != nil {
@@ -261,7 +263,7 @@ func (s *Server) handleMcpSecretExecStart(w http.ResponseWriter, r *http.Request
 		cancel()
 		releaseActivity()
 		s.secretExecMu.Unlock()
-		writeSecretExecError(w, 503, secretExecCodeStorage, "Job persistence unavailable")
+		writeSecretExecError(w, 503, secretExecCodeStorage, secretExecStorageUnavailableMessage)
 		return
 	}
 	state := &secretExecState{Snapshot: snapshot, Fingerprint: req.Fingerprint, SessionID: req.SessionID, WorkspaceID: workspaceID, Cancel: cancel, Done: make(chan struct{}), ReleaseActivity: releaseActivity}
