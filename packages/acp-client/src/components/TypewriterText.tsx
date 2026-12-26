@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import type { Components } from 'react-markdown';
 import Markdown from 'react-markdown';
 
@@ -32,11 +32,20 @@ export const TypewriterText = memo(function TypewriterText({
 }: TypewriterTextProps) {
   const { revealedText, isRevealing } = useStreamingReveal(text, animated, { charDelayMs });
 
-  return (
-    <>
+  // A chunk that arrives changes `text` before any of it is shown. Keeping the element skips
+  // parsing the whole reply again for the same output.
+  const markdown = useMemo(
+    () => (
       <Markdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
         {revealedText}
       </Markdown>
+    ),
+    [revealedText, markdownComponents]
+  );
+
+  return (
+    <>
+      {markdown}
       {isRevealing && <span className="streaming-cursor" aria-hidden="true" />}
     </>
   );

@@ -14,8 +14,9 @@ const CATCH_UP_MS = 1000;
 
 /**
  * Every step parses the whole reply as markdown again, which takes longer in a longer reply and
- * on a slower device. The next step waits this many times as long as the last one took, so typing
- * leaves most of the main thread free; it then shows more characters per step, not fewer overall.
+ * on a slower device. The next step starts this many times as long after the last one as that one
+ * took, up to `CATCH_UP_MS`, so typing leaves most of the main thread free unless a single step
+ * takes a large part of a second. It then shows more characters per step, not fewer overall.
  */
 const REST_PER_STEP = 4;
 const MIN_STEP_MS = 50;

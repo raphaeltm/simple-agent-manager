@@ -666,6 +666,8 @@ describe('MessageBubble after typing a reply', () => {
     expect(container.innerHTML).toBe(opened.container.innerHTML);
     expect(container.querySelector('table')).not.toBeNull();
     expect(container.querySelectorAll('pre')).toHaveLength(2);
+    // No wrapper around the blocks: the first and last block styles depend on it.
+    expect(container.querySelector('.prose')?.firstElementChild?.tagName).toBe('P');
     vi.restoreAllMocks();
   });
 });

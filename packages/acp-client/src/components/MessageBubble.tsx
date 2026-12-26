@@ -16,7 +16,7 @@ interface MessageBubbleProps {
   text: string;
   role: 'user' | 'agent';
   streaming?: boolean;
-  /** When true, text fades in per character: agent text via TypewriterText, user text via UserMessageFade. */
+  /** When true, agent text is typed out via TypewriterText and user text fades in via UserMessageFade. */
   animated?: boolean;
   /** Unix-millisecond timestamp for metadata display. */
   timestamp?: number;

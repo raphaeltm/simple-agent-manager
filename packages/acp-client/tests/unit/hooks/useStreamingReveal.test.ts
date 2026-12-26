@@ -118,6 +118,25 @@ describe('useStreamingReveal', () => {
     expect(result.current.revealedText).toBe(`${long}yyyy`);
   });
 
+  it('keeps all text on screen when typing is switched off half way and on again', () => {
+    // What a repeated `prompting` report does when it arrives while a batch is being typed.
+    const first = 'x'.repeat(900);
+    const { result, rerender } = renderHook(
+      ({ text, animated }) => useStreamingReveal(text, animated),
+      { initialProps: { text: first, animated: true } }
+    );
+    act(() => { raf.advanceTime(500); });
+    expect(result.current.revealedText.length).toBe(450);
+
+    rerender({ text: first, animated: false });
+    expect(result.current.revealedText).toBe(first);
+
+    rerender({ text: `${first}yyyy`, animated: true });
+    expect(result.current.revealedText).toBe(first);
+    act(() => { raf.advanceTime(100); });
+    expect(result.current.revealedText).toBe(`${first}yyyy`);
+  });
+
   it('stops rAF loop after full reveal', () => {
     renderHook(() =>
       useStreamingReveal('Hi', true, { charDelayMs: 10 })
