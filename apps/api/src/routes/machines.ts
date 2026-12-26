@@ -6,7 +6,7 @@
  * Auth is per route on purpose: a wildcard would put session auth in front of the machine routes.
  */
 import { drizzle } from 'drizzle-orm/d1';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import * as v from 'valibot';
 
 import * as schema from '../db/schema';
@@ -16,30 +16,27 @@ import { getAuth, requireApproved, requireAuth } from '../middleware/auth';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { rateLimit } from '../middleware/rate-limit';
 import { jsonValidator } from '../schemas';
+import type { MachineLimitName } from '../services/admin-settings-machine-definitions';
 import {
   createMachineEnrollment,
   enrollMachine,
   listMachines,
+  machineSetting,
   refreshMachineToken,
 } from '../services/machine-enrollment';
 import { buildMachineInstallScript } from '../services/machine-install-script';
 
 export const machinesRoutes = new Hono<{ Bindings: Env }>();
 
-/** Joining is rare; this only slows down guessing. */
-const enrollRateLimit = rateLimit({
-  limit: 20,
-  windowSeconds: 60,
-  keyPrefix: 'rl:machine-enroll',
-  useIp: true,
-});
-/** Every machine behind one address asks every two minutes, so this one is much wider. */
-const tokenRateLimit = rateLimit({
-  limit: 300,
-  windowSeconds: 60,
-  keyPrefix: 'rl:machine-token',
-  useIp: true,
-});
+/** Per internet address: these callers have no session. */
+const perMinute =
+  (setting: MachineLimitName, keyPrefix: string): MiddlewareHandler<{ Bindings: Env }> =>
+  async (c, next) => {
+    const limit = await machineSetting(c.env, setting);
+    return rateLimit({ limit, windowSeconds: 60, keyPrefix, useIp: true })(c, next);
+  };
+const enrollRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-enroll');
+const tokenRateLimit = perMinute('machines.keyRequestsPerMinute', 'rl:machine-token');
 
 const CreateSchema = v.object({
   name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64)),

@@ -6,9 +6,15 @@ import {
 
 export const DEFAULT_MACHINES_PER_USER = 5;
 export const DEFAULT_MACHINE_JOIN_CODE_MINUTES = 15;
+export const DEFAULT_MACHINE_JOIN_ATTEMPTS_PER_MINUTE = 20;
+export const DEFAULT_MACHINE_KEY_REQUESTS_PER_MINUTE = 300;
 
-export type MachineSettingName =
-  'machines.registrationEnabled' | 'machines.maxPerUser' | 'machines.joinCodeMinutes';
+export type MachineLimitName =
+  | 'machines.maxPerUser'
+  | 'machines.joinCodeMinutes'
+  | 'machines.joinAttemptsPerMinute'
+  | 'machines.keyRequestsPerMinute';
+export type MachineSettingName = 'machines.registrationEnabled' | MachineLimitName;
 
 export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
   switchDefinition(
@@ -31,5 +37,19 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'Operations',
     'Minutes the one-time code for adding a machine stays valid.',
     { min: 1, max: 1440 }
+  ),
+  integerDefinition(
+    'machines.joinAttemptsPerMinute',
+    DEFAULT_MACHINE_JOIN_ATTEMPTS_PER_MINUTE,
+    'Operations',
+    'Attempts to use a join code allowed per minute from one internet address. Joining is rare, so a low number only slows down guessing.',
+    { min: 1, max: 10_000 }
+  ),
+  integerDefinition(
+    'machines.keyRequestsPerMinute',
+    DEFAULT_MACHINE_KEY_REQUESTS_PER_MINUTE,
+    'Operations',
+    'Access renewals allowed per minute from one internet address. Every machine asks about every two minutes, so raise this when very many share one address.',
+    { min: 1, max: 100_000 }
   ),
 ];

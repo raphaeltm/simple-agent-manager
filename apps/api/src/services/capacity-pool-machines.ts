@@ -33,8 +33,11 @@ export function machinePoolScope(row: {
   return { scope: 'project' as const, ownerUserId: null, ownerProjectId: row.poolProjectId };
 }
 
+/** Machines that have been removed from SAM. An offline machine is still a member. */
+const REMOVED_MACHINE_STATUSES = ['deleted', 'destroying'] as const;
+
 /** `n` is a machine that is still in SAM, online or not. */
-export const LIVE_MACHINE_SQL = `n.node_class = 'user-owned' AND n.status NOT IN ('deleted', 'destroying')`;
+export const LIVE_MACHINE_SQL = `n.node_class = 'user-owned' AND n.status NOT IN ('${REMOVED_MACHINE_STATUSES.join("', '")}')`;
 
 /**
  * Drop a pool that existed only for machines and has none left. A default pool outranks the ones
@@ -59,9 +62,6 @@ export async function pruneEmptyMachinePool(
     .bind(poolId)
     .run();
 }
-
-/** Machines that have been removed from SAM. An offline machine is still a member. */
-const REMOVED_MACHINE_STATUSES = ['deleted', 'destroying'] as const;
 
 /**
  * Count this user's registered machines in a pool, online or not. Placement uses it to tell a
