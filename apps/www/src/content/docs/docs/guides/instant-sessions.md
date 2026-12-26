@@ -16,7 +16,7 @@ For the VM path, see [Creating Workspaces](/docs/guides/creating-workspaces/).
 
 ## Am I on an Instant session?
 
-You're on Instant when the **agent profile** (or skill) you picked has its runtime set to **Instant container**. That's the rule for work you start in SAM or with the CLI — it is an opt-in setting, not something SAM infers from your account. Work an AI app starts through the [SAM Connector](/docs/guides/sam-connector/) with an **Auto** profile, or none, is the exception: it runs on Instant when neither you nor the project has a cloud credential connected.
+You're on Instant when the **agent profile** (or skill) you picked has its runtime set to **Instant container**. That's the rule for work you start in SAM or with the CLI — it is an opt-in setting, not something SAM infers from your account. Work an AI app starts through the [SAM Connector](/docs/guides/sam-connector/) with an **Auto** profile, or none, is the exception: it runs on Instant when neither you nor the project has a cloud credential connected and no machine of yours is in the pool.
 
 Set it under a project's **Profiles** page: create or edit a profile and choose **Instant container** as the runtime. Any chat you start with that profile selected runs Instant. Everything else you start in SAM or with the CLI runs as a task on a cloud VM. (One exception: if the deployment has containers switched off entirely, an Instant profile can't override that — see [For self-hosters](#for-self-hosters).)
 

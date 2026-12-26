@@ -50,6 +50,7 @@ import {
 } from '@simple-agent-manager/shared';
 import { sql } from 'drizzle-orm';
 import {
+  type AnySQLiteColumn,
   index,
   integer,
   primaryKey,
@@ -2132,6 +2133,41 @@ export const operationsActionApprovals = sqliteTable(
       table.createdAt
     ),
     createdIdx: index('idx_operations_action_approvals_created').on(table.createdAt),
+  })
+);
+
+/**
+ * A person's own machine joining a compute pool. One row per single-use join code; once used it is
+ * the machine's credential record. The machine itself is a `nodes` row of class `user-owned`.
+ */
+export const machineEnrollments = sqliteTable(
+  'machine_enrollments',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** Whose pool the code is for. After joining, the node's own pool columns count. */
+    poolScope: text('pool_scope').notNull(),
+    poolProjectId: text('pool_project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** SHA-256 of the join code. The code is shown once and never stored. */
+    codeHash: text('code_hash').notNull().unique(),
+    expiresAt: text('expires_at').notNull(),
+    /** The install that used the code. Only it may retry with the same code. */
+    installId: text('install_id'),
+    nodeId: text('node_id')
+      .unique()
+      .references((): AnySQLiteColumn => nodes.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the machine's lasting key, which only buys fresh node callback tokens. */
+    machineKeyHash: text('machine_key_hash'),
+    factsJson: text('facts_json'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => ({
+    userIdx: index('idx_machine_enrollments_user').on(table.userId, table.createdAt),
+    poolProjectIdx: index('idx_machine_enrollments_pool_project').on(table.poolProjectId),
   })
 );
 

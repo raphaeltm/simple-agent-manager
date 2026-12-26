@@ -284,6 +284,13 @@ func (h *SessionHost) reportActivity(activity string) {
 	go h.sendActivityReport(request)
 }
 
+// ReportCurrentActivity tells SAM what this host is doing now. Opening a saved conversation reports
+// "recovering" and nothing more, because the caller usually sends a prompt next. A caller that sends
+// none must close that state itself, or SAM shows the chat as working and holds back its messages.
+func (h *SessionHost) ReportCurrentActivity() {
+	h.reportActivity(h.activityForHarnessWork())
+}
+
 func (h *SessionHost) reportCoalescedHarnessActivity() {
 	request, ok := h.prepareActivityReport(h.activityForHarnessWork())
 	if !ok {

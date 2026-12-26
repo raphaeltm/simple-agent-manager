@@ -1,0 +1,122 @@
+/**
+ * People's own machines in a compute pool.
+ *
+ * People (session auth): create a join code, list machines. Removing one is `DELETE /api/nodes/:id`.
+ * Machines (no session): `/install.sh`, `/enroll` (join code), `/:nodeId/token` (machine key).
+ * Auth is per route on purpose: a wildcard would put session auth in front of the machine routes.
+ */
+import { drizzle } from 'drizzle-orm/d1';
+import { Hono, type MiddlewareHandler } from 'hono';
+import * as v from 'valibot';
+
+import * as schema from '../db/schema';
+import type { Env } from '../env';
+import { extractBearerToken } from '../lib/auth-helpers';
+import { getAuth, requireApproved, requireAuth } from '../middleware/auth';
+import { requireProjectCapability } from '../middleware/project-auth';
+import { rateLimit } from '../middleware/rate-limit';
+import { jsonValidator } from '../schemas';
+import type { MachineLimitName } from '../services/admin-settings-machine-definitions';
+import {
+  createMachineEnrollment,
+  enrollMachine,
+  listMachines,
+  MACHINE_POOL_CAPABILITY,
+  machineSetting,
+  refreshMachineToken,
+} from '../services/machine-enrollment';
+import { buildMachineInstallScript } from '../services/machine-install-script';
+
+export const machinesRoutes = new Hono<{ Bindings: Env }>();
+
+const perMinute =
+  (
+    setting: MachineLimitName,
+    keyPrefix: string,
+    useIp: boolean
+  ): MiddlewareHandler<{ Bindings: Env }> =>
+  async (c, next) => {
+    const limit = await machineSetting(c.env, setting);
+    return rateLimit({ limit, windowSeconds: 60, keyPrefix, useIp })(c, next);
+  };
+const createRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-code', false);
+// Per internet address: these callers have no session.
+const enrollRateLimit = perMinute('machines.joinAttemptsPerMinute', 'rl:machine-enroll', true);
+const tokenRateLimit = perMinute('machines.keyRequestsPerMinute', 'rl:machine-token', true);
+
+const CreateSchema = v.object({
+  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64)),
+  pool: v.variant('scope', [
+    v.object({ scope: v.literal('user') }),
+    v.object({
+      scope: v.literal('project'),
+      projectId: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
+    }),
+  ]),
+});
+
+const positiveInt = (max: number) =>
+  v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max));
+
+const EnrollSchema = v.object({
+  code: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
+  installId: v.pipe(v.string(), v.uuid()),
+  facts: v.object({
+    hostname: v.pipe(v.string(), v.maxLength(255)),
+    os: v.literal('linux'),
+    arch: v.picklist(['amd64', 'arm64']),
+    vcpu: positiveInt(1024),
+    memoryMb: positiveInt(16 * 1024 * 1024),
+    diskGb: positiveInt(1024 * 1024),
+  }),
+});
+
+machinesRoutes.get('/', requireAuth(), requireApproved(), async (c) =>
+  c.json({ machines: await listMachines(c.env, getAuth(c).user.id) })
+);
+
+machinesRoutes.post(
+  '/',
+  requireAuth(),
+  requireApproved(),
+  createRateLimit,
+  jsonValidator(CreateSchema),
+  async (c) => {
+    const { user } = getAuth(c);
+    const { name, pool } = c.req.valid('json');
+    if (pool.scope === 'project') {
+      await requireProjectCapability(
+        drizzle(c.env.DATABASE, { schema }),
+        pool.projectId,
+        user.id,
+        MACHINE_POOL_CAPABILITY
+      );
+    }
+    const created = await createMachineEnrollment(c.env, { userId: user.id, name, pool });
+    const script = `https://api.${c.env.BASE_DOMAIN}/api/machines/install.sh`;
+    return c.json(
+      { ...created, command: `curl -fsSL ${script} | sudo sh -s -- --code ${created.code}` },
+      201,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+);
+
+machinesRoutes.get('/install.sh', (c) => {
+  const release = c.env.VM_AGENT_REQUIRED_VERSION?.trim() || null;
+  return c.body(buildMachineInstallScript(`https://api.${c.env.BASE_DOMAIN}`, release), 200, {
+    'Content-Type': 'text/x-shellscript; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+});
+
+machinesRoutes.post('/enroll', enrollRateLimit, jsonValidator(EnrollSchema), async (c) =>
+  c.json(await enrollMachine(c.env, c.req.valid('json')), 201, { 'Cache-Control': 'no-store' })
+);
+
+machinesRoutes.post('/:nodeId/token', tokenRateLimit, async (c) => {
+  const key = extractBearerToken(c.req.header('Authorization'));
+  return c.json(await refreshMachineToken(c.env, c.req.param('nodeId'), key), 200, {
+    'Cache-Control': 'no-store',
+  });
+});
