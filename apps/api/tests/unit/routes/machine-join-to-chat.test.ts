@@ -24,6 +24,7 @@ import {
 vi.mock('../../../src/middleware/auth', () => ({
   requireAuth: () => (_c: unknown, next: () => Promise<void>) => next(),
   requireApproved: () => (_c: unknown, next: () => Promise<void>) => next(),
+  rejectAgentSignInSession: () => (_c: unknown, next: () => Promise<void>) => next(),
   getAuth: () => ({ user: { id: 'user-1' } }),
   getUserId: () => 'user-1',
 }));

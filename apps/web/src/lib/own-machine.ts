@@ -52,8 +52,8 @@ export function samePool(a: MachinePool | null, b: MachinePool | null): boolean 
 /** Which chats the machine takes: "All your chats", "Your chats in Website". */
 export function machineUse(machine: Pick<Machine, 'poolScope' | 'projectName'>): string {
   if (machine.poolScope === 'user') return 'All your chats';
-  if (machine.poolScope === 'project') return `Your chats in ${machine.projectName ?? 'a project'}`;
-  return 'No chats: its compute pool is gone';
+  // Without a name the project is gone, or the person is no longer in it.
+  return machine.projectName ? `Your chats in ${machine.projectName}` : 'No chats at the moment';
 }
 
 /** Machines that count towards the limit: the ones that have joined and are not on their way out. */

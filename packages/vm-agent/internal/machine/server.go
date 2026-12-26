@@ -267,8 +267,6 @@ func (s *server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		reply(w, status, map[string]string{"error": err.Error()})
 		return
 	}
-	// Before the removal: a create call that arrives while it runs is just as late as one after it.
-	s.slots.noteDeleted(workspaceID)
 	s.slots.cancelStart(workspaceID)
 	unlock := s.slots.lock(workspaceID)
 	err := s.slots.remove(context.WithoutCancel(r.Context()), workspaceID)

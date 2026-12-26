@@ -14,14 +14,17 @@ import {
 } from '../../helpers/sqlite-d1';
 
 const state = vi.hoisted(() => ({
-  user: { id: 'user-1', role: 'user' },
+  user: { id: 'user-1', role: 'user', status: 'active' },
+  agentSignIn: false,
   settings: {} as Record<string, unknown>,
 }));
-vi.mock('../../../src/middleware/auth', () => ({
-  requireAuth: () => (_c: unknown, next: () => Promise<void>) => next(),
-  requireApproved: () => (_c: unknown, next: () => Promise<void>) => next(),
-  getAuth: () => ({ user: state.user }),
-  getUserId: () => state.user.id,
+// Only signing in is replaced; what a signed-in person may do is decided by the real checks.
+vi.mock('../../../src/middleware/auth', async (original) => ({
+  ...(await original<typeof import('../../../src/middleware/auth')>()),
+  requireAuth: () => (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+    c.set('auth', { user: state.user, session: { id: 's', agentSignIn: state.agentSignIn } });
+    return next();
+  },
 }));
 vi.mock('../../../src/middleware/rate-limit', () => ({
   rateLimit: () => (_c: unknown, next: () => Promise<void>) => next(),
@@ -76,7 +79,7 @@ const join = async (pool?: object) => enroll((await create(pool)).body.code);
 const token = (key: string, nodeId: string) =>
   post(`/${nodeId}/token`, {}, { Authorization: `Bearer ${key}` }).then((r) => r.status);
 const as = (id: string) => {
-  state.user = { id, role: 'user' };
+  state.user = { id, role: 'user', status: 'active' };
 };
 const count = (table: string) =>
   (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
@@ -87,6 +90,7 @@ beforeEach(() => {
   createDeclaredIndexes(sqlite, [schema.machineEnrollments]);
   as('user-1');
   state.settings = {};
+  state.agentSignIn = false;
   sqlite.exec(`
     INSERT INTO users (id, email, name, role, status, created_at, updated_at) VALUES
       ('user-1', 'a@example.com', 'A', 'user', 'active', 0, 0),
@@ -352,10 +356,55 @@ describe('a registered machine', () => {
     expect((await request('')).body.machines).toEqual([]);
   });
 
+  it('is not listed as healthy after an hour of silence, whatever was stored', async () => {
+    await join();
+    const heard = (ago: number) =>
+      sqlite
+        .prepare(
+          `UPDATE nodes SET status = 'running', health_status = 'healthy', heartbeat_stale_after_seconds = 180, last_heartbeat_at = ?`
+        )
+        .run(new Date(Date.now() - ago).toISOString());
+    heard(3_600_000);
+    expect((await request('')).body.machines).toMatchObject([{ healthStatus: 'unhealthy' }]);
+    heard(10_000);
+    expect((await request('')).body.machines).toMatchObject([{ healthStatus: 'healthy' }]);
+  });
+
+  it('names no project once the person has left it', async () => {
+    await join(PROJECT_POOL);
+    expect((await request('')).body.machines).toMatchObject([{ projectName: 'P' }]);
+    sqlite.exec(`UPDATE project_members SET status = 'removed' WHERE user_id = 'user-1'`);
+    expect((await request('')).body.machines).toMatchObject([
+      { poolScope: 'project', projectId: null, projectName: null },
+    ]);
+  });
+
   it('stays listed when its stored facts cannot be read', async () => {
     await join();
     sqlite.exec(`UPDATE machine_enrollments SET facts_json = '{broken'`);
     expect((await request('')).body.machines).toMatchObject([{ name: 'My box', os: null }]);
+  });
+});
+
+describe('who may use these routes', () => {
+  it('needs an approved account for each of them', async () => {
+    const { nodeId } = (await join()).body;
+    env = { ...env, REQUIRE_APPROVAL: 'true' } as Env;
+    state.user = { id: 'user-1', role: 'user', status: 'pending' };
+    expect((await create()).status).toBe(403);
+    expect((await request('')).status).toBe(403);
+    const init = { method: 'PATCH', headers: { 'Content-Type': 'application/json' } };
+    const renamed = await request(`/${nodeId}`, { ...init, body: JSON.stringify({ name: 'x' }) });
+    expect(renamed.status).toBe(403);
+    as('user-1');
+    expect((await create()).status).toBe(201);
+  });
+
+  it('gives no code to an agent that is signed in for an hour, because a machine stays', async () => {
+    state.agentSignIn = true;
+    expect((await create()).status).toBe(403);
+    expect(count('machine_enrollments')).toBe(0);
+    expect((await request('')).status).toBe(200);
   });
 });
 
@@ -376,7 +425,8 @@ describe('changing a machine', () => {
     expect(pools()).toEqual([{ scope: 'project', project: 'project-1' }]);
     expect(node()).toMatchObject({
       name: 'Attic',
-      capacity_pool_id: (sqlite.prepare('SELECT id FROM capacity_pools').get() as { id: string }).id,
+      capacity_pool_id: (sqlite.prepare('SELECT id FROM capacity_pools').get() as { id: string })
+        .id,
       capacity_pool_scope: 'project',
       capacity_pool_project_id: 'project-1',
     });
@@ -387,6 +437,15 @@ describe('changing a machine', () => {
     expect((await patch(nodeId, { pool: { scope: 'user' } })).status).toBe(200);
     expect(pools()).toEqual([{ scope: 'user', project: null }]);
     expect(node()).toMatchObject({ capacity_pool_scope: 'user', capacity_pool_project_id: null });
+  });
+
+  it('leaves no empty pool when the join command is run again after a move', async () => {
+    const { code } = (await create(PROJECT_POOL)).body;
+    const installId = crypto.randomUUID();
+    const { nodeId } = (await enroll(code, installId)).body;
+    await patch(nodeId, { pool: { scope: 'user' } });
+    expect((await enroll(code, installId)).body.nodeId).toBe(nodeId);
+    expect(pools()).toEqual([{ scope: 'user', project: null }]);
   });
 
   it('keeps the old pool while another machine or a cloud account is in it', async () => {
@@ -425,6 +484,25 @@ describe('changing a machine', () => {
     expect((await patch(nodeId, { name: 'x' })).status).toBe(404);
     sqlite.exec(`UPDATE nodes SET node_class = 'user-owned'`);
     expect((await patch(nodeId, { name: 'x' })).status).toBe(200);
+  });
+
+  it('refuses its owner a project where they may not add machines', async () => {
+    const { nodeId } = (await join()).body;
+    sqlite.exec(`UPDATE project_members SET role = 'viewer' WHERE user_id = 'user-1'`);
+    expect((await patch(nodeId, { pool: PROJECT_POOL })).status).toBe(403);
+    expect(pools()).toEqual([{ scope: 'user', project: null }]);
+  });
+
+  it('stays where it is when the new pool disappears before the move is written', async () => {
+    const { nodeId } = (await join()).body;
+    const before = node();
+    const { batch } = env.DATABASE;
+    env.DATABASE.batch = ((statements: D1PreparedStatement[]) => {
+      sqlite.exec(`DELETE FROM capacity_pools WHERE scope = 'project'`);
+      return batch.call(env.DATABASE, statements);
+    }) as typeof batch;
+    expect((await patch(nodeId, { pool: PROJECT_POOL })).status).toBe(409);
+    expect(node()).toEqual(before);
   });
 
   it('refuses an empty change', async () => {

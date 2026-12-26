@@ -14,7 +14,12 @@ import * as v from 'valibot';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { extractBearerToken } from '../lib/auth-helpers';
-import { getAuth, requireApproved, requireAuth } from '../middleware/auth';
+import {
+  getAuth,
+  rejectAgentSignInSession,
+  requireApproved,
+  requireAuth,
+} from '../middleware/auth';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { rateLimit } from '../middleware/rate-limit';
 import { jsonValidator } from '../schemas';
@@ -92,6 +97,8 @@ machinesRoutes.post(
   '/',
   requireAuth(),
   requireApproved(),
+  // A machine keeps its own key, and gets every later chat of this person.
+  rejectAgentSignInSession(),
   createRateLimit,
   jsonValidator(CreateSchema),
   async (c) => {
