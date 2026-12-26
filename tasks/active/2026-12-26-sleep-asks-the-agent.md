@@ -7,7 +7,7 @@ Idea `01MAQ134AW01VY9C4PK344Z2RD`, second part. The first part is #3283
 ## Problem
 
 After #3283 a sleep still fails, and after 3 attempts or 15 minutes falls back to transcript and
-Git, when something *important* is too big:
+Git, when something _important_ is too big:
 
 - a big new file in the repository (a downloaded model, a data dump, a build result);
 - old conversations and logs of the harness, which counted as required state;
@@ -38,20 +38,20 @@ Agent (one capture mode, no protocol flag; an older agent behaves as before, an 
 plane ignores the new field):
 
 - [x] 1. A new repository file over the per-file limit is left out and reported as
-  `manifest.leftOut` with `important: true`. The save stays complete.
+      `manifest.leftOut` with `important: true`. The save stays complete.
 - [x] 2. A bundle over the budget leaves out the biggest files Git has never committed, at most 4
-  builds. Commits and changes to committed files are never left out.
+      builds. Commits and changes to committed files are never left out.
 - [x] 3. When a harness file is named after the current session, only that conversation and small
-  harness files are required; other harness files of 8 MiB or more are optional.
+      harness files are required; other harness files of 8 MiB or more are optional.
 - [x] 4. If the conversation and the repository cannot both be saved, the repository is saved.
 - [x] 5. `~/keep` and attached files that did not fit are `important` and listed first.
 
 Control plane:
 
 - [x] 6. A complete save of an unattended (`normal`) sleep that left out something important which
-  the agent was not asked about before: release the claim, record the question
-  (`session_snapshots.sleep_question_json`), queue one prompt. The next attempt sleeps whatever it
-  finds. A person's message or a finished sleep closes the question.
+      the agent was not asked about before: release the claim, record the question
+      (`session_snapshots.sleep_question_json`), queue one prompt. The next attempt sleeps whatever it
+      finds. A person's message or a finished sleep closes the question.
 - [x] 7. Delivery source `sleep_question`, which never wakes a chat.
 - [x] 8. Setting `sessionSnapshots.askAgentMinutes` (default 5, 0 = never ask).
 - [x] 9. An Instant fallback keeps its recovery point, and the wake uses the restored repository.
