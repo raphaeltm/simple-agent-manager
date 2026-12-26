@@ -1,0 +1,96 @@
+---
+title: Your Own Machines
+description: Run your chats on a Linux computer you already have. How to add it, what agents can do there, and how to rename, move or remove it.
+---
+
+A Linux computer you already have, at home, at the office or rented, can run your SAM chats. You add
+it with one command. It needs no cloud account, and no opened ports: the machine connects to SAM, not
+the other way round.
+
+For now this is for Linux. A Mac cannot join yet.
+
+## What you need
+
+- A Linux computer with an Intel, AMD or ARM processor (64-bit) that uses `systemd`, as Ubuntu, Debian
+  and Fedora do.
+- [Docker](https://docs.docker.com/engine/install/), installed and running.
+- A user who may use `sudo`, only for adding the machine.
+- Room for a chat. A chat asks for 2 processor cores, 4 GB of memory and 15 GB of disk unless you
+  [choose something else](/docs/guides/compute-pools/#resource-requirements-how-much-machine-work-asks-for).
+
+Whoever runs your SAM installation can run anything on a machine that joins it. Read
+[what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves)
+before you add one that holds something private.
+
+## Add a machine
+
+1. Open **Nodes** and choose **Add a machine**.
+2. Give it a name, and choose which chats may use it: all your chats, or only your chats in one
+   project. You can choose a project when you are its owner or an admin.
+3. Choose **Get the command**, copy it, and run it in a terminal on the machine.
+
+The page changes by itself when the machine has joined, and again when it is online. The first time
+can take a few minutes, because the machine downloads what the chats need.
+
+The command works once and for a short time, 15 minutes by default. Keep it to yourself: whoever runs
+it adds their machine to your account. If the installation stops halfway, for example because Docker
+is missing, fix the cause and run the same command again.
+
+You can have five machines at a time. An admin can
+[change that, or turn adding machines off](/docs/guides/admin-settings/#peoples-own-machines).
+
+### If you have used cloud machines until now
+
+A machine for **all your chats** goes into your own [compute pool](/docs/guides/compute-pools/). If you
+had no pool of your own, your new chats now run only on your machines, and no longer on the
+installation's cloud machines. The form says so before you add the machine. To use both, add a cloud
+account to the same pool.
+
+A project with its own compute pool keeps using that pool.
+
+## What runs on it
+
+Only your own chats, also when the machine is in a project's pool and others work in that project.
+Your chats and tasks start there by themselves when the machine has room.
+
+Each chat gets its own container with SAM's default image. Your repository's devcontainer is not used.
+Agents can:
+
+- work with files, run commands and open ports, as on a cloud machine;
+- run containers of their own, with `docker` and `docker compose`.
+
+They have no administrator rights: `sudo` does not work, because this is your computer and not one
+that is thrown away afterwards. Tools that need installing with `apt` can run in a container instead.
+
+## When the machine is off or full
+
+If your pool has only machines, a chat that cannot start says so at once instead of waiting:
+
+- **The machine did not answer.** Turn it on, check its connection, and try again.
+- **There is not enough free processor, memory or disk space.** Stop a chat that is open on the machine,
+  or add another machine. SAM stops placing new chats on a machine when its disk is 80% full.
+
+In a pool that also has cloud accounts, SAM rents a cloud machine instead.
+
+After a restart the machine comes back online by itself. If its power is cut, a file that was written
+in the last half minute may be empty. Commit and push work that you cannot lose.
+
+## Rename or move a machine
+
+Open the machine in **Nodes** and choose **Rename or move**. Moving it to other chats changes where new
+chats start. Chats that are open on it keep running. A stopped chat of a project that the machine no
+longer serves cannot be started again there.
+
+## Remove a machine
+
+Open the machine in **Nodes** and choose **Remove machine**. Chats that are open on it stop, and SAM
+starts no new ones there.
+
+SAM cannot delete anything on a machine it no longer reaches. To delete SAM and the files its chats left,
+run this on the machine:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine uninstall
+```
+
+You can also do these things [through the API](/docs/reference/api/#machines-you-add-yourself).

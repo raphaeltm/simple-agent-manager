@@ -189,7 +189,8 @@ back to another pool.
 ### Your own machines
 
 A Linux machine you already have can join your own pool, or a project's pool if you are an owner or
-admin of the project. For now you add one [through the API](/docs/reference/api/#machines-you-add-yourself).
+admin of the project. [Your Own Machines](/docs/guides/own-machines/) shows how to add one, and how to
+rename, move or remove it.
 
 - **Only your own work runs on your machine**, also in a project's pool.
 - **A pool that has only machines decides only for the people who have one in it.** Their work needs
@@ -199,6 +200,7 @@ admin of the project. For now you add one [through the API](/docs/reference/api/
   rents one as usual.
 - Joining creates the pool if there is none. Removing the last machine from a pool that never had a
   cloud account removes the pool again.
+- The pool's page lists the machines you have in it, and has a link to add one.
 
 Workspaces on your machine use SAM's default image instead of your repository's devcontainer. Agents
 can run containers but have no `sudo`. See

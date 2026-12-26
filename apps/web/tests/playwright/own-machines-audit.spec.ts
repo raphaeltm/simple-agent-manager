@@ -310,6 +310,12 @@ for (const viewport of [
           },
         })
       );
+      for (const list of ['credentials', 'configurations', 'attachments']) {
+        await page.route(`**/api/cc/${list}`, (route) => route.fulfill({ json: { [list]: [] } }));
+      }
+      await page.route('**/api/credentials/resolution-status**', (route) =>
+        route.fulfill({ json: { consumers: [] } })
+      );
       await page.goto('/settings/infrastructure');
       const section = page.getByRole('region', { name: 'Your own machines' });
       await expect(section.getByRole('link', { name: /Office workstation/ })).toBeVisible();
