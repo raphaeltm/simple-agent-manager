@@ -8,7 +8,10 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { noAvailableMachineError } from '../../../src/durable-objects/task-runner/machine-pool-error';
-import { findUsableRunningNode } from '../../../src/durable-objects/task-runner/machine-selection';
+import {
+  findMachineWithFiles,
+  findUsableRunningNode,
+} from '../../../src/durable-objects/task-runner/machine-selection';
 import { createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
 
 let sqlite: Database.Database;
@@ -72,6 +75,15 @@ describe('a machine that was just switched off', () => {
     const found = await findUsableRunningNode(state, context());
     expect(found).toEqual({ node: null, silentMachine: true });
     expect(noAvailableMachineError(state, found.silentMachine).message).toContain('did not answer');
+  });
+
+  it('does not send a chat that slept on it to another node in its place', async () => {
+    const slept = { ...(state as object), config: { sleptIn: { nodeId: 'a' } } } as never;
+    answering = new Set(['a', 'b']);
+    expect((await findMachineWithFiles(slept, context()))?.nodeId).toBe('a');
+    // Which other node is best depends on the pool, and is not decided here.
+    answering = new Set(['b']);
+    expect(await findMachineWithFiles(slept, context())).toBeNull();
   });
 
   it('gives way to a rented node in the same pool, which is not asked', async () => {
