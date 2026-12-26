@@ -45,8 +45,9 @@ July; VM workspaces did not. The numbers are for GitHub.
     this change. Deferred: `tasks/backlog/2026-12-26-agent-death-during-clone-leaves-no-files.md`.
 15. When the chat's remote branch is deleted during the sleep, uncommitted work is not put back and the
     save is kept. Also on `main`. Deferred: `tasks/backlog/2026-12-26-wake-after-the-branch-was-deleted.md`.
-16. The filter does not help on every host. On one staging VM, the same repository from Cloudflare Artifacts
-    took 57-60 s with the filter and 29-50 s without; from GitHub 16 s instead of 107 s. From GitLab.com a
+16. The filter does not help on every host. On one staging VM, a copy of this repository on Cloudflare
+    Artifacts (230 MB) took 57-60 s with the filter and 29-50 s without; this repository from GitHub
+    (1.6 GB) took 16 s instead of 107 s. From GitLab.com a
     large repository took 3-4 s instead of 20 s. → 12
 17. Git before 2.17 in a devcontainer cannot read a filtered clone, and only a warning is logged. Deferred:
     `tasks/backlog/2026-12-26-git-before-2-17-cannot-read-a-filtered-clone.md`.

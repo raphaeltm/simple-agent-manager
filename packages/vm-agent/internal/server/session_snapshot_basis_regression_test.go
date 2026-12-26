@@ -211,28 +211,27 @@ func assertSnapshotRestoresAfterRefDeletion(t *testing.T, runtime, repo, remote,
 }
 
 // Git normally ignores unsupported --filter requests and downloads all objects.
-// A capability refusal must occur before that expensive fetch can begin.
-func TestWIPBundleRejectsUnfilteredDefaultHistoryRefresh(t *testing.T) {
+// The save must not begin that expensive fetch: it is made from what is on disk.
+func TestWIPBundleNeverRefreshesDefaultHistoryUnfiltered(t *testing.T) {
 	for _, runtime := range []string{"standalone", "container"} {
 		t.Run(runtime, func(t *testing.T) {
 			repo, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
 			runGit(t, remote, "symbolic-ref", "HEAD", "refs/heads/main")
 			runGit(t, remote, "config", "uploadpack.allowFilter", "false")
 			blob := advanceSnapshotRemoteWithBlob(t, remote)
-			writeLocalTaskWork(t, repo, "sam/unfiltered-refusal")
-			_, path, err := captureBasisRegressionBundle(t, runtime, repo)
-			if path != "" {
-				defer os.Remove(path)
+			wantHead := writeLocalTaskWork(t, repo, "sam/unfiltered-refusal")
+			state, path, err := captureBasisRegressionBundle(t, runtime, repo)
+			if err != nil {
+				t.Fatalf("the work was not saved: %v", err)
 			}
-			if err == nil || !strings.Contains(err.Error(), "commit-only fetch support") {
-				t.Fatalf("capture error = %v, want explicit filter-support refusal", err)
-			}
-			if path != "" {
-				t.Fatalf("rejected capture returned an artifact: %s", path)
-			}
+			defer os.Remove(path)
 			if _, err := runStandaloneGitCommand(context.Background(), repo, []string{"GIT_NO_LAZY_FETCH=1"}, "cat-file", "-e", blob); err == nil {
 				t.Fatal("unsupported filter downloaded remote-only blob")
 			}
+			restored := filepath.Join(t.TempDir(), "restored")
+			runGit(t, filepath.Dir(restored), "clone", remote, restored)
+			restoreBasisRegressionBundle(t, runtime, restored, path, state)
+			assertRestoredLocalTaskWork(t, restored, wantHead, "sam/unfiltered-refusal")
 		})
 	}
 }
