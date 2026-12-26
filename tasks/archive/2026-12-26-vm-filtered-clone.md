@@ -41,6 +41,10 @@ July; VM workspaces did not.
     "Refusing to create empty bundle", so uncommitted work could not be saved there. Also on `main`. → 10
 13. Git before about 2.29 still cannot save once the remote default branch moved. Also on `main`.
     Deferred: `tasks/backlog/2026-12-26-old-git-cannot-save-after-main-moved.md`.
+14. When the agent dies during a clone, the next bootstrap accepts a checkout without files. Older than
+    this change. Deferred: `tasks/backlog/2026-12-26-agent-death-during-clone-leaves-no-files.md`.
+15. When the chat's remote branch is deleted during the sleep, uncommitted work is not put back and the
+    save is kept. Also on `main`. Deferred: `tasks/backlog/2026-12-26-wake-after-the-branch-was-deleted.md`.
 
 ## Checklist
 
@@ -67,5 +71,5 @@ July; VM workspaces did not.
       (`TestVMCloneOfPrivateRepositoryIsFilteredOnEveryBranchKind`)
 - [x] A remote without filter support, and the filter switched off, give a full clone
 - [x] Saves move between full and filtered clones in both directions (`TestBasisBundleRestoresIntoPartialClone`)
-- [ ] Staging, on a real VM (evidence in PR #3272): start times next to `main`, ordinary Git work, sleep and
+- [x] Staging, on a real VM (evidence in PR #3272): start times next to `main`, ordinary Git work, sleep and
       wake compared by checksum, a chat that slept on the old agent, and an Instant chat

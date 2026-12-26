@@ -54,11 +54,15 @@ func TestGitHostFailureDuringWakeLeavesTheSaveRecoverable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, runtime := range []string{"standalone", "container"} {
+	for _, runtime := range []string{"standalone", "container", "standalone/no branch", "container/no branch"} {
+		runtime, detached := strings.CutSuffix(runtime, "/no branch")
 		for _, hostFails := range []bool{true, false} {
 			name := runtime + "/host stays up"
 			if hostFails {
 				name = runtime + "/host goes down"
+			}
+			if detached {
+				name += "/no branch"
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Setenv("HOME", t.TempDir())
@@ -76,6 +80,9 @@ func TestGitHostFailureDuringWakeLeavesTheSaveRecoverable(t *testing.T) {
 				runGit(t, saved, "config", "user.name", "Snapshot fixture")
 				runGit(t, saved, "config", "user.email", "snapshot@localhost")
 				writeLocalTaskWork(t, saved, "sam/filtered-wake")
+				if detached {
+					runGit(t, saved, "checkout", "--detach")
+				}
 				state, bundle, err := captureBasisRegressionBundle(t, runtime, saved)
 				if err != nil {
 					t.Fatal(err)
