@@ -81,6 +81,7 @@ function emptyNote(node: NodeResponse): string {
     case 'error':
       return 'Nothing running.';
     default:
+      if (node.nodeClass === 'user-owned') return 'Nothing running.';
       return 'Nothing running. SAM keeps an idle machine warm for a while so the next session starts fast.';
   }
 }
