@@ -40,7 +40,6 @@ export async function setupTriggerAudit(
       activeSessionCount: 0,
       lastActivityAt: null,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     },
   };
 

@@ -1,5 +1,5 @@
 import type { WorkspaceRuntimeAssetsResponse } from '@simple-agent-manager/shared';
-import { and, desc, eq, gt, isNull, or, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or, type SQL, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -143,7 +143,9 @@ async function resolveTaskRuntimeIds(
     .where(
       and(
         eq(schema.tasks.workspaceId, workspace.id),
-        eq(schema.tasks.projectId, workspace.projectId),
+        // Unary `+`: still an ownership check, but not an index candidate. SQLite otherwise
+        // walks every task of the project instead of the few this workspace served.
+        sql`+${schema.tasks.projectId} = ${workspace.projectId}`,
         eq(schema.tasks.userId, workspace.userId)
       )
     )

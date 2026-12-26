@@ -158,10 +158,11 @@ export async function verifyAIProxyAuth(
       agentProviderMode: schema.agentSessions.agentProviderMode,
       agentCredentialGeneration: schema.agentSessions.agentCredentialGeneration,
       // The run account of the task this workspace serves, with the same predicate as
-      // `resolveTaskRuntimeIds`, in this query: the proxy runs on every model call.
+      // `resolveTaskRuntimeIds` (unary `+` included: it keeps SQLite from reading every task of
+      // the project), in this query: the proxy runs on every model call.
       runConfigurationId: sql<
         string | null
-      >`(SELECT ${schema.tasks.agentConfigurationId} FROM ${schema.tasks} WHERE ${schema.tasks.workspaceId} = ${workspaceId} AND ${schema.tasks.projectId} = ${workspace.projectId} AND ${schema.tasks.userId} = ${workspace.userId} ORDER BY ${schema.tasks.createdAt} DESC, ${schema.tasks.id} DESC LIMIT 1)`,
+      >`(SELECT ${schema.tasks.agentConfigurationId} FROM ${schema.tasks} WHERE ${schema.tasks.workspaceId} = ${workspaceId} AND +${schema.tasks.projectId} = ${workspace.projectId} AND ${schema.tasks.userId} = ${workspace.userId} ORDER BY ${schema.tasks.createdAt} DESC, ${schema.tasks.id} DESC LIMIT 1)`,
     })
     .from(schema.agentSessions)
     .where(and(...agentSessionConditions))

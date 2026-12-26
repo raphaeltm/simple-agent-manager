@@ -36,7 +36,6 @@ function makeProjectSummary(overrides: Partial<ProjectSummary> = {}): ProjectSum
     lastActivityAt: '2026-08-01T00:00:00.000Z',
     createdAt: '2026-07-01T00:00:00.000Z',
     taskCountsByStatus: { in_progress: 1 },
-    linkedWorkspaces: 0,
     ...overrides,
   };
 }
@@ -98,15 +97,14 @@ describe('useProjectList', () => {
 
     // Same array reference and same object reference — proves the hook does
     // a plain assignment, not a copy/cast, so ProjectSummary-only fields
-    // (activeWorkspaceCount, taskCountsByStatus, linkedWorkspaces) survive
-    // untouched all the way to the caller.
+    // (activeWorkspaceCount, taskCountsByStatus) survive untouched all the
+    // way to the caller.
     expect(result.current.projects).toHaveLength(1);
     expect(result.current.projects[0]).toBe(summary);
     expect(result.current.projects[0]).toMatchObject({
       id: 'proj-1',
       activeWorkspaceCount: 2,
       taskCountsByStatus: { in_progress: 1 },
-      linkedWorkspaces: 0,
     });
     expect(result.current.error).toBeNull();
   });
