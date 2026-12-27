@@ -210,13 +210,14 @@ describe('tools/list catalogue', () => {
     ).toMatchObject({ readOnlyHint: false, destructiveHint: true, openWorldHint: true });
   });
 
-  it('cuts the ordinary catalogue to at most 91 tools', async () => {
+  it('cuts the ordinary catalogue to at most 93 tools', async () => {
     const tools = await listed('task');
     // 87: inbox slice D added inbox_read and inbox_write (spec section 5).
     // 90: update_library_file, delete_library_file and delete_library_files (2026-12-23). Library
     // tools stay ungrouped because clients recognise library tool names (tool-groups.ts).
     // 91: recover_saved_files (2026-12-25). It writes into the workspace, and no group does that.
-    expect(tools.length).toBeLessThanOrEqual(91);
+    // 93: project_env_read/project_env_write share non-secret project settings (2026-12-26).
+    expect(tools.length).toBeLessThanOrEqual(93);
     expect(tools.length).toBeGreaterThan(70);
   });
 
