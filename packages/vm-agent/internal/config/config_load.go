@@ -126,7 +126,7 @@ func Load() (*Config, error) {
 		SessionSnapshotProgressReportInterval:      getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", DefaultSessionSnapshotProgressReportInterval),
 		SessionSnapshotProgressReportTimeout:       getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", DefaultSessionSnapshotProgressReportTimeout),
 		SessionSnapshotUploadResponseHeaderTimeout: getEnvDuration("SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT", DefaultSessionSnapshotUploadResponseHeaderTimeout),
-		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"),
+		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"), // the Worker scopes vm_session* by name (apps/api/src/lib/workspace-session-cookies.ts)
 		CookieSecure:                               getEnvBool("COOKIE_SECURE", true),
 
 		HeartbeatInterval:     getEnvDuration("HEARTBEAT_INTERVAL", DefaultNodeHeartbeatInterval),

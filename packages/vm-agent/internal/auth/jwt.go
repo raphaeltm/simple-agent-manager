@@ -45,8 +45,8 @@ type Claims struct {
 	// SessionNotAfter (unix seconds) is set on workspace connection tokens minted by a control-plane session
 	// that has a hard lifetime (agent sign-in through workload identity). A VM agent session
 	// created from such a token must end by then, so the browser session it backs cannot outlive
-	// the control-plane session. Absent (zero) on every other token: the session keeps the
-	// configured SESSION_TTL.
+	// the control-plane session. Absent (zero) on every other token: the session still ends at
+	// the earlier of the token's own expiry and the configured SESSION_TTL (sessionExpiry).
 	SessionNotAfter int64 `json:"sessionNotAfter,omitempty"`
 }
 

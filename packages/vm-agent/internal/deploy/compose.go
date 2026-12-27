@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 )
 
@@ -202,7 +202,7 @@ func (e *Engine) runCompose(ctx context.Context, composeFile string, interpolati
 	cmdArgs = append(cmdArgs, args...)
 
 	cmd := exec.CommandContext(ctx, parts[0], cmdArgs...)
-	cmd.Env = mergeEnv(os.Environ(), interpolationEnv)
+	cmd.Env = mergeEnv(childenv.Environ(), interpolationEnv)
 	redactor := newEnvRedactor(interpolationEnv)
 	// Compose streams pull/extract progress to stderr. Treat every write as proof
 	// of life so a slow-but-progressing pull is not mistaken for a hung apply.
@@ -458,7 +458,7 @@ func (e *Engine) inspectServicesWithRaw(ctx context.Context, seq int64, interpol
 	cmdArgs := append(parts[1:], "--project-name", e.cfg.ComposeProjectName, "-f", composeFile, "ps", "--format", "json")
 
 	cmd := exec.CommandContext(ctx, parts[0], cmdArgs...)
-	cmd.Env = mergeEnv(os.Environ(), interpolationEnv)
+	cmd.Env = mergeEnv(childenv.Environ(), interpolationEnv)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -27,18 +27,35 @@ export async function holdTaskForProviderLimit(
     (state.currentStep !== 'agent_session' || state.stepResults.agentStarted)
   )
     return false;
+  const now = Date.now();
+  const recentCutoff = now - PROVIDER_LIMIT_POLICY.recentRejectionMs;
+  // One round trip for the task row and the three negative-path markers. Each EXISTS is
+  // the same bounded predicate the separate reads used; on the common path (no wait, no
+  // rejection anywhere) all four ran anyway, so merging them changes no decision.
+  // The LEFT JOIN keeps a result row when the task row is absent, as the separate reads did.
   const row = await rc.env.DATABASE.prepare(
-    'SELECT provider_limit_wait_json, agent_profile_hint, skill_id, agent_configuration_id FROM tasks WHERE id = ?'
+    `SELECT t.provider_limit_wait_json, t.agent_profile_hint, t.skill_id, t.agent_configuration_id,
+      EXISTS(SELECT 1 FROM credential_limit_windows
+        WHERE project_id = ? AND status = 'rejected' AND (resets_at > ? OR (resets_at IS NULL AND observed_at >= ?))) AS project_rejected,
+      EXISTS(SELECT 1 FROM credential_limit_windows
+        WHERE status = 'rejected' AND (resets_at > ? OR (resets_at IS NULL AND observed_at >= ?))) AS global_rejected,
+      EXISTS(SELECT 1 FROM tasks
+        WHERE admission_state IN ('provider_limit_waiting','provider_limit_blocked')
+        AND status IN ('queued','delegated','in_progress','sleeping')
+        AND json_extract(CASE WHEN json_valid(provider_limit_wait_json) THEN provider_limit_wait_json ELSE '{}' END,'$.origin') = 'callback') AS callback_intent
+    FROM (SELECT 1) AS anchor LEFT JOIN tasks t ON t.id = ?`
   )
-    .bind(state.taskId)
+    .bind(state.projectId, now, recentCutoff, now, recentCutoff, state.taskId)
     .first<{
       provider_limit_wait_json: string | null;
       agent_profile_hint: string | null;
       skill_id: string | null;
       agent_configuration_id: string | null;
+      project_rejected: number;
+      global_rejected: number;
+      callback_intent: number;
     }>();
   const previous = parseProviderLimitWait(row?.provider_limit_wait_json);
-  const now = Date.now();
   const ownerResumed =
     previous?.phase === 'released' &&
     previous.scheduleKey.startsWith(`provider-limit:${state.taskId}:resume:`);
@@ -56,34 +73,11 @@ export async function holdTaskForProviderLimit(
     await rc.ctx.storage.deleteAlarm();
     return true;
   }
-  if (!previous) {
-    // Cheap indexed/project-bounded negative path avoids resolving/decrypting
-    // credentials for normal dispatches without recent provider rejection.
-    const rejected = await rc.env.DATABASE.prepare(
-      `SELECT 1 FROM credential_limit_windows
-      WHERE project_id = ? AND status = 'rejected' AND (resets_at > ? OR (resets_at IS NULL AND observed_at >= ?)) LIMIT 1`
-    )
-      .bind(state.projectId, now, now - PROVIDER_LIMIT_POLICY.recentRejectionMs)
-      .first();
-    // Shared credentials can reject in another project, so also check the
-    // bounded global rejection marker before bypassing exact selection.
-    const elsewhere =
-      rejected ??
-      (await rc.env.DATABASE.prepare(
-        `SELECT 1 FROM credential_limit_windows
-      WHERE status = 'rejected' AND (resets_at > ? OR (resets_at IS NULL AND observed_at >= ?)) LIMIT 1`
-      )
-        .bind(now, now - PROVIDER_LIMIT_POLICY.recentRejectionMs)
-        .first());
-    const intent =
-      elsewhere ??
-      (await rc.env.DATABASE.prepare(
-        `SELECT 1 FROM tasks
-      WHERE admission_state IN ('provider_limit_waiting','provider_limit_blocked')
-      AND status IN ('queued','delegated','in_progress','sleeping')
-      AND json_extract(CASE WHEN json_valid(provider_limit_wait_json) THEN provider_limit_wait_json ELSE '{}' END,'$.origin') = 'callback' LIMIT 1`
-      ).first());
-    if (!intent) return false;
+  // Cheap indexed/project-bounded negative path avoids resolving/decrypting
+  // credentials for normal dispatches without recent provider rejection. Shared
+  // credentials can reject in another project, hence the global marker too.
+  if (!previous && !row?.project_rejected && !row?.global_rejected && !row?.callback_intent) {
+    return false;
   }
 
   // Same credential context as the agent-key callback, so admission checks the limit

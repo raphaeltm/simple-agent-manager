@@ -87,6 +87,22 @@ export async function transitionToInProgress(
     state.projectId,
     state.config.recoveryAttemptId ?? null
   );
+  // The status event rides in the same transaction and is written only when this UPDATE is
+  // the one that committed the handoff: it requires the exact `started_at` the UPDATE
+  // stamped, so a lost compare-and-set records no event, as before.
+  const { ulid } = await import('../../lib/ulid');
+  const statusEvent = rc.env.DATABASE.prepare(
+    `INSERT INTO task_status_events (id, task_id, from_status, to_status, actor_type, actor_id, reason, created_at)
+     SELECT ?, ?, 'delegated', 'in_progress', 'system', NULL, ?, ?
+     WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND started_at = ?)`
+  ).bind(
+    ulid(),
+    state.taskId,
+    `Agent session ${state.stepResults.agentSessionId} created. Task execution started.`,
+    now,
+    state.taskId,
+    now
+  );
   // A wake's commit also records the restore on the retired source's receipt, in the same
   // transaction: a source is released only by a committed wake whose restore brought back the
   // snapshot's files, and the record cannot be lost before the release
@@ -107,8 +123,9 @@ export async function transitionToInProgress(
             now,
             { taskId: state.taskId, startedAt: now }
           ),
+          statusEvent,
         ])
-      : [await transition.run()];
+      : await rc.env.DATABASE.batch([transition, statusEvent]);
 
   if (!result?.meta.changes || result.meta.changes === 0) {
     const authoritative = await rc.env.DATABASE.prepare(`SELECT status FROM tasks WHERE id = ?`)
@@ -178,20 +195,6 @@ export async function transitionToInProgress(
       attemptId: state.config.recoveryAttemptId,
     })
   );
-
-  // Record status event
-  const { ulid } = await import('../../lib/ulid');
-  await rc.env.DATABASE.prepare(
-    `INSERT INTO task_status_events (id, task_id, from_status, to_status, actor_type, actor_id, reason, created_at)
-     VALUES (?, ?, 'delegated', 'in_progress', 'system', NULL, ?, ?)`
-  )
-    .bind(
-      ulid(),
-      state.taskId,
-      `Agent session ${state.stepResults.agentSessionId} created. Task execution started.`,
-      now
-    )
-    .run();
 
   rc.ctx.waitUntil(
     recordTaskLifecycleEventBestEffort(rc.env, {

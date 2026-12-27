@@ -25,20 +25,18 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "machine" {
 		os.Exit(machine.Main(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == machine.SlotInitCommand {
+		os.Exit(machine.RunSlotInit())
+	}
 	slog.Info("Starting VM Agent...")
 	if err := machine.ConnectSlot(); err != nil {
 		slog.Error("Failed to connect to this machine", "error", err)
 		os.Exit(1)
 	}
 
-	// Load configuration
-	cfg, err := config.Load()
+	cfg, err := loadAgentConfig()
 	if err != nil {
-		slog.Error("Failed to load configuration", "error", err)
-		os.Exit(1)
-	}
-	if err := cfg.Validate(); err != nil {
-		slog.Error("Configuration validation failed", "error", err)
+		slog.Error("Failed to start", "error", err)
 		os.Exit(1)
 	}
 

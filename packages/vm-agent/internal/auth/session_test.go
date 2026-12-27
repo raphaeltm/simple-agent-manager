@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func newTestSessionManager() *SessionManager {
@@ -14,7 +16,6 @@ func newTestSessionManager() *SessionManager {
 		TTL:             1 * time.Hour,
 		CleanupInterval: 1 * time.Hour, // long interval so cleanup doesn't interfere
 		MaxSessions:     100,
-		CookieDomain:    ".example.com",
 	})
 }
 
@@ -273,5 +274,31 @@ func TestGetSession_RefusesSessionPastSessionNotAfter(t *testing.T) {
 	}
 	if sm.GetSession(session.ID) != nil {
 		t.Fatal("a session past its sessionNotAfter must not be returned")
+	}
+}
+
+func TestSessionExpiry_FollowsTheToken(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ttl := 24 * time.Hour
+	at := func(d time.Duration) *jwt.NumericDate { return jwt.NewNumericDate(now.Add(d)) }
+
+	cases := []struct {
+		name   string
+		claims *Claims
+		want   time.Time
+	}{
+		{"token expiry before ttl caps the session", &Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: at(time.Hour)}}, now.Add(time.Hour)},
+		{"token expiry after ttl leaves the ttl ceiling", &Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: at(48 * time.Hour)}}, now.Add(ttl)},
+		{"token without expiry falls back to the ttl", &Claims{}, now.Add(ttl)},
+		{"nil claims fall back to the ttl", nil, now.Add(ttl)},
+		{"sessionNotAfter earlier than token expiry wins", &Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: at(time.Hour)}, SessionNotAfter: now.Add(30 * time.Minute).Unix()}, now.Add(30 * time.Minute)},
+		{"token expiry earlier than sessionNotAfter wins", &Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: at(time.Hour)}, SessionNotAfter: now.Add(2 * time.Hour).Unix()}, now.Add(time.Hour)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sessionExpiry(now, ttl, tc.claims); !got.Equal(tc.want) {
+				t.Fatalf("sessionExpiry = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
