@@ -142,6 +142,21 @@ describe('saved identity', () => {
     expect(removePersistedQueryCache.mock.calls).toEqual([['user:user-1'], ['user:user-1']]);
   });
 
+  it('remembers who the latest answer names, also when it came during a deletion', async () => {
+    storeHint(recentHint());
+    const app = await openApp('/dashboard');
+    let finish: (deleted: boolean) => void = () => undefined;
+    removePersistedQueryCache.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    app.rememberIdentity({ id: 'user-2', name: 'Grace' });
+    await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledTimes(1));
+    // Refused before the first user's copy is gone.
+    app.rememberIdentity(null);
+    finish(true);
+    await vi.waitFor(() => expect(localStorage.getItem(HINT_KEY)).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(localStorage.getItem(HINT_KEY)).toBeNull();
+  });
+
   it('remembers nobody when the user signs out before the deletion is done', async () => {
     let finish: (deleted: boolean) => void = () => undefined;
     storeHint(recentHint());

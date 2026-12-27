@@ -123,17 +123,21 @@ export function forgetIdentity(): void {
   }
 }
 
+/** Who to remember once a deletion is done. The latest answer decides, also if it came meanwhile. */
+let successor: IdentityHint | null = null;
+
 /**
  * Delete a user's saved copy, and only then remember the user who took their place. Until it is
  * deleted the hint keeps the old id, too old to be used, so a deletion that failed or was
  * interrupted is repeated when the server next answers ({@link rememberIdentity}).
  */
 async function discardIdentity(id: string, next: IdentityHint | null = null): Promise<void> {
+  successor = next;
   storeHint({ id, name: null, resolvedAt: 0 });
   const deleted = await deleteSavedCopy(id);
   // Changed meanwhile: signed out, or the same user came back.
   if (!deleted || storedHint()?.resolvedAt !== 0) return;
-  if (next) storeHint(next);
+  if (successor) storeHint(successor);
   else forgetIdentity();
 }
 
