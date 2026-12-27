@@ -36,6 +36,7 @@ import { answerAttention } from './routes/chat-attention';
 import { interruptChat } from './routes/chat-cancel';
 import { stopChat } from './routes/chat-stop';
 import { rethrowScheduleError } from './routes/project-schedules';
+import { buildProjectRuntimeConfigResponse } from './routes/projects/project-runtime-response';
 import { snapshotInteractions } from './services/acp-interaction-store';
 import { resolveAdminSetting, resolveAdminSettingDetailsMany } from './services/admin-settings';
 import { listAgentActivityTasks } from './services/agent-activity';
@@ -65,6 +66,10 @@ import { resolveProfileAccountBindings } from './services/profile-account-bindin
 import * as projectData from './services/project-data';
 import { describeRootSearchCoverage } from './services/project-data-search-coverage';
 import { startOrchestration } from './services/project-orchestrator';
+import {
+  removeNonSecretProjectRuntimeEnvVar,
+  upsertProjectRuntimeEnvVar,
+} from './services/project-runtime-env';
 import { authorizeSendChat, sendChat, validateSendChatContent } from './services/send-chat';
 import { requireSessionWriter } from './services/session-access';
 import {
@@ -157,6 +162,28 @@ export function createOperationPorts(env: Env): OperationPorts {
     },
     inbox: createInboxPort(env),
     inboxTasks: createInboxTaskPort(env),
+    projectEnv: {
+      list: async (projectId) => {
+        const config = await buildProjectRuntimeConfigResponse(db(), { id: projectId });
+        return config.envVars.map((item) => ({
+          key: item.key,
+          value: item.value,
+          isSecret: item.isSecret,
+        }));
+      },
+      set: (projectId, actorUserId, envKey, value) =>
+        upsertProjectRuntimeEnvVar(db(), env, {
+          projectId,
+          actorUserId,
+          envKey,
+          value,
+          isSecret: false,
+          expiresAt: null,
+          secretRequestId: null,
+          nonSecretOnly: true,
+        }),
+      remove: (projectId, key) => removeNonSecretProjectRuntimeEnvVar(db(), projectId, key),
+    },
     access: {
       requireProjectAccess: (projectId, userId) => requireProjectAccess(db(), projectId, userId),
       requireProjectCapability: (projectId, userId, capability) =>
