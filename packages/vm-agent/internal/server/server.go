@@ -107,6 +107,8 @@ type Server struct {
 	logReader              *logreader.Reader
 	bootLogBroadcasters    *BootLogBroadcasterManager
 	containerDiscovery     *container.Discovery
+	gitHubCLIMu            sync.Mutex
+	gitHubCLIInstalls      map[string]*gitHubCLIInstall // background GitHub CLI installs by workspace (github_cli_install.go)
 	portScannerMu          sync.RWMutex
 	portScanners           map[string]*ports.Scanner
 	portDiscoveries        map[string]*container.Discovery // per-workspace container discovery

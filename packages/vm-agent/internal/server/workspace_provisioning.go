@@ -202,6 +202,8 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 		return false, err
 	}
 	s.applyDetectedContainerUser(runtime, cfg.ContainerUser)
+	// Off the critical path: the workspace reports ready and the agent starts while gh installs.
+	s.startGitHubCLIInstall(runtime.ID, cfg)
 	return recoveryMode, nil
 }
 
@@ -295,6 +297,8 @@ func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *Wor
 		return err
 	}
 	s.applyDetectedContainerUser(runtime, cfg.ContainerUser)
+	// A recovered container may be a new one without gh.
+	s.startGitHubCLIInstall(runtime.ID, cfg)
 	return nil
 }
 

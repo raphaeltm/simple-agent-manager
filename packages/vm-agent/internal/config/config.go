@@ -102,6 +102,7 @@ type Config struct {
 
 	// ACP settings - configurable per constitution principle XI
 	CodexRuntimeInstallTimeout        time.Duration // CODEX_RUNTIME_INSTALL_TIMEOUT, default 5m
+	GitHubCLIInstallTimeout           time.Duration // GH_CLI_INSTALL_TIMEOUT, default 5m: one background GitHub CLI install attempt
 	CodexRuntimeInstallKillGrace      time.Duration // CODEX_RUNTIME_INSTALL_KILL_GRACE, default 5s
 	ACPInitTimeoutMs                  int           // Fallback timeout for all ACP init phases (default: 30000ms)
 	ACPInitializeTimeoutMs            int           // Per-phase timeout for Initialize RPC; 0 = use ACPInitTimeoutMs (default: 0)

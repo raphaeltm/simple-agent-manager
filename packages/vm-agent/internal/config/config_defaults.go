@@ -35,6 +35,10 @@ const (
 	DefaultCodexRuntimeInstallTimeout   = 5 * time.Minute
 	DefaultCodexRuntimeInstallKillGrace = 5 * time.Second
 
+	// DefaultGitHubCLIInstallTimeout bounds one background GitHub CLI install. Override via
+	// GH_CLI_INSTALL_TIMEOUT.
+	DefaultGitHubCLIInstallTimeout = 5 * time.Minute
+
 	// DefaultACPRecoveryWatchdogTimeout bounds crash recovery after an ACP
 	// disconnect. Override via DEFAULT_RECOVERY_WATCHDOG_TIMEOUT.
 	DefaultACPRecoveryWatchdogTimeout = 2 * time.Minute

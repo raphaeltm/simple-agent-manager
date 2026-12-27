@@ -146,6 +146,52 @@ describe('lifecycle phase timings storage', () => {
     }
   });
 
+  it('stores the background GitHub CLI install outcome as its own operation', async () => {
+    const user = 'user-lpt-gh';
+    await seedUser(user);
+    await seedInstallation('inst-lpt-gh', user);
+    await seedProject('proj-lpt-gh', user, 'inst-lpt-gh');
+    await seedNode('node-lpt-gh', user);
+    await seedWorkspace('ws-lpt-gh', 'node-lpt-gh', user, {
+      projectId: 'proj-lpt-gh',
+      status: 'running',
+      chatSessionId: 'chat-lpt-gh',
+    });
+
+    // The shape the VM agent sends (reportGitHubCLIInstall in github_cli_install.go).
+    const failed = await postWorkspaceTimings('ws-lpt-gh', {
+      operation: 'github_cli',
+      outcome: 'error',
+      phases: [{ phase: 'gh_cli', durationMs: 7300 }],
+    });
+    expect(failed.status, await failed.clone().text()).toBe(200);
+    const installed = await postWorkspaceTimings('ws-lpt-gh', {
+      operation: 'github_cli',
+      outcome: 'success',
+      phases: [{ phase: 'gh_cli', durationMs: 5900 }],
+    });
+    expect(installed.status).toBe(200);
+
+    const stored = await rows('workspace_id = ?', 'ws-lpt-gh');
+    expect(stored.map((row) => [row.operation, row.phase, row.outcome, row.duration_ms])).toEqual([
+      ['github_cli', 'gh_cli', 'error', 7300],
+      ['github_cli', 'gh_cli', 'success', 5900],
+    ]);
+    expect(stored[0]).toMatchObject({
+      project_id: 'proj-lpt-gh',
+      node_id: 'node-lpt-gh',
+      chat_session_id: 'chat-lpt-gh',
+    });
+
+    // Control: an unknown operation is still refused and stores nothing.
+    const refused = await postWorkspaceTimings('ws-lpt-gh', {
+      operation: 'github_cli_typo',
+      phases: [{ phase: 'gh_cli', durationMs: 1 }],
+    });
+    expect(refused.status).toBe(400);
+    expect(await rows('workspace_id = ?', 'ws-lpt-gh')).toHaveLength(2);
+  });
+
   it('never attributes a foreign project task or a profile the task owner cannot use', async () => {
     const owner = 'user-lpt-attack-owner';
     const other = 'user-lpt-attack-other';

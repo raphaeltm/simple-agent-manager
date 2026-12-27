@@ -234,15 +234,8 @@ func Run(ctx context.Context, cfg *config.Config, reporter *bootlog.Reporter) er
 		slog.Debug("Could not find devcontainer for apt config injection (non-fatal)", "error", findErr)
 	}
 
-	// Ensure gh CLI is available (install if missing from custom devcontainers).
-	// Non-fatal: workspace still works without gh, just can't create PRs.
-	reporter.Log("gh_cli", "started", "Checking GitHub CLI availability")
-	if err := ensureGitHubCLI(ctx, cfg); err != nil {
-		reporter.Log("gh_cli", "failed", "GitHub CLI install failed (non-fatal)", err.Error())
-		slog.Warn("GitHub CLI install failed (non-fatal)", "error", err)
-	} else {
-		reporter.Log("gh_cli", "completed", "GitHub CLI available")
-	}
+	// The GitHub CLI is installed after setup, in the background (EnsureGitHubCLI, started by
+	// the server's startGitHubCLIInstall), so it never delays the agent starting.
 
 	if err := ensureContainerGitCanUseClone(ctx, cfg, state); err != nil {
 		reporter.Log("git_clone", "failed", "Repository clone failed", err.Error())
@@ -418,14 +411,8 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 		slog.Debug("Could not find devcontainer for apt config injection (non-fatal)", "error", findErr)
 	}
 
-	// Ensure gh CLI is available (install if missing from custom devcontainers).
-	reporter.Log("gh_cli", "started", "Checking GitHub CLI availability")
-	if err := ensureGitHubCLI(ctx, cfg); err != nil {
-		reporter.Log("gh_cli", "failed", "GitHub CLI install failed (non-fatal)", err.Error())
-		slog.Warn("GitHub CLI install failed (non-fatal)", "error", err)
-	} else {
-		reporter.Log("gh_cli", "completed", "GitHub CLI available")
-	}
+	// The GitHub CLI is installed after setup, in the background (EnsureGitHubCLI, started by
+	// the server's startGitHubCLIInstall), so it never delays the agent starting.
 
 	if err := ensureContainerGitCanUseClone(ctx, cfg, bootstrap); err != nil {
 		reporter.Log("git_clone", "failed", "Repository clone failed", err.Error())
@@ -1051,7 +1038,9 @@ func devcontainerBuildContext(parent context.Context, cfg *config.Config) (conte
 // This makes apt operations resilient to transient network failures regardless of cloud provider.
 // Non-fatal: if injection fails, apt will use default settings (no retries).
 func injectAptRetryConfig(ctx context.Context, containerID string) {
-	retryScript := `mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries`
+	// DPkg::Lock::Timeout makes apt wait for another apt's lock instead of failing at once:
+	// the GitHub CLI install runs in the background while the agent may already use apt.
+	retryScript := `mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "120";\n' > /etc/apt/apt.conf.d/80-retries`
 	cmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", retryScript)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1953,67 +1942,6 @@ func waitForCommand(ctx context.Context, name string) error {
 			}
 		}
 	}
-}
-
-// ensureGitHubCLI checks whether the gh CLI is available inside the devcontainer.
-// If it isn't (common for repos with custom devcontainer configs that don't include
-// the github-cli feature), it installs gh via the official install script.
-// This is non-fatal — if installation fails the workspace still works, just without gh.
-func ensureGitHubCLI(ctx context.Context, cfg *config.Config) error {
-	if cfg.Repository == "" {
-		return nil
-	}
-	if !gitrepo.IsGitHubRepo(cfg.Repository) {
-		return nil
-	}
-
-	containerID, err := findDevcontainerID(ctx, cfg)
-	if err != nil {
-		return fmt.Errorf("failed to locate devcontainer for gh CLI check: %w", err)
-	}
-
-	// Check if gh is already available
-	checkCmd := exec.CommandContext(ctx, "docker", "exec", containerID, "which", "gh")
-	if err := checkCmd.Run(); err == nil {
-		slog.Info("gh CLI already available in devcontainer", "containerID", containerID)
-		return nil
-	}
-
-	slog.Info("gh CLI not found in devcontainer, installing", "containerID", containerID)
-
-	// Install gh using the official method: add the apt repo and install.
-	// This works on Debian/Ubuntu-based images (the vast majority of devcontainers).
-	// For Alpine or other distros, we fall back to a direct binary download.
-	installScript := `set -e
-cleanup_github_cli_apt() {
-  rm -f /etc/apt/sources.list.d/github-cli.list /etc/apt/keyrings/githubcli-archive-keyring.gpg
-}
-trap 'status=$?; if [ "$status" -ne 0 ]; then cleanup_github_cli_apt; fi; exit "$status"' EXIT
-# Try apt-based install first (Debian/Ubuntu)
-if command -v apt-get >/dev/null 2>&1; then
-  cleanup_github_cli_apt
-  (type -p wget >/dev/null || (apt-get update && apt-get install -y wget)) && \
-  mkdir -p -m 755 /etc/apt/keyrings && \
-  wget -qO- https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null && \
-  chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && \
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null && \
-  apt-get update && apt-get install -y gh
-# Try apk (Alpine)
-elif command -v apk >/dev/null 2>&1; then
-  apk add --no-cache github-cli
-else
-  echo "Unsupported package manager, skipping gh CLI install" >&2
-  exit 0
-fi
-`
-	installCmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", installScript)
-	output, err := installCmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to install gh CLI in devcontainer: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-
-	slog.Info("gh CLI installed in devcontainer", "containerID", containerID)
-	return nil
 }
 
 // containerRepositoryGit runs git in the workspace repository with the container's own git.
