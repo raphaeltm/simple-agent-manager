@@ -104,9 +104,8 @@ export function rawToSessionEvent(raw: RawSessionEvent): SessionEvent | null {
         },
       };
     case 'session.stopped':
-      return { type: 'session.stopped', payload: { sessionId: String(p.sessionId ?? '') } };
     case 'session.failed':
-      return { type: 'session.failed', payload: { sessionId: String(p.sessionId ?? '') } };
+      return { type: raw.type, payload: { sessionId: String(p.sessionId ?? '') } };
     case 'session.updated':
       return { type: 'session.updated', payload: sessionUpdatedPayload(p) };
     case 'session.agent_completed':
@@ -162,125 +161,95 @@ export function applySessionEvent(
   sessions: ChatSessionListItem[],
   event: SessionEvent
 ): ChatSessionListItem[] {
+  return reduceSessionEvent(sessions, event);
+}
+
+function reduceSessionEvent(
+  sessions: ChatSessionListItem[],
+  event: SessionEvent,
+  onChange?: (
+    row: ChatSessionListItem,
+    previous?: ChatSessionListItem,
+    patch?: Partial<ChatSessionListItem>
+  ) => void
+): ChatSessionListItem[] {
+  // Activity may be synthesized or late. Only persisted messages change recency.
+  if (event.type === 'session.activity') return sessions;
+  if (event.type === 'session.created') {
+    const p = event.payload;
+    if (sessions.some((s) => s.id === p.id)) return sessions;
+    const newSession: ChatSessionListItem = {
+      id: p.id,
+      workspaceId: p.workspaceId ?? null,
+      taskId: p.taskId ?? null,
+      createdByUserId: p.createdByUserId ?? null,
+      topic: p.topic ?? null,
+      status: p.status,
+      messageCount: p.messageCount,
+      startedAt: p.createdAt,
+      endedAt: null,
+      createdAt: p.createdAt,
+    };
+    // Creation defaults are not live patches and never override a server snapshot.
+    onChange?.(newSession);
+    return [newSession, ...sessions];
+  }
+
+  const index = sessions.findIndex((s) => s.id === event.payload.sessionId);
+  const previous = sessions[index];
+  if (!previous) return sessions;
+  const patch = sessionPatch(previous, event);
+  if (!patch) return sessions;
+  const changed = { ...previous, ...patch };
+  const next = sessions.slice();
+  next[index] = changed;
+  onChange?.(changed, previous, patch);
+  return next;
+}
+
+/** The patch keys also identify which fields survive an older server snapshot. */
+function sessionPatch(
+  previous: ChatSessionListItem,
+  event: Exclude<SessionEvent, { type: 'session.created' | 'session.activity' }>
+): Partial<ChatSessionListItem> | null {
   switch (event.type) {
-    case 'session.created': {
-      const p = event.payload;
-      if (sessions.some((s) => s.id === p.id)) return sessions;
-      const newSession: ChatSessionListItem = {
-        id: p.id,
-        workspaceId: p.workspaceId ?? null,
-        taskId: p.taskId ?? null,
-        createdByUserId: p.createdByUserId ?? null,
-        topic: p.topic ?? null,
-        status: p.status,
-        messageCount: p.messageCount,
-        startedAt: p.createdAt,
-        endedAt: null,
-        createdAt: p.createdAt,
+    case 'session.stopped':
+    case 'session.failed':
+      return {
+        status: event.type === 'session.failed' ? 'failed' : 'stopped',
+        isTerminated: true,
+        endedAt: previous.endedAt ?? Date.now(),
       };
-      return [newSession, ...sessions];
-    }
-
-    case 'session.stopped': {
-      const { sessionId } = event.payload;
-      return patchSession(sessions, sessionId, (s) => ({
-        ...s,
-        status: 'stopped',
-        isTerminated: true,
-        endedAt: s.endedAt ?? Date.now(),
-      }));
-    }
-
-    case 'session.failed': {
-      const { sessionId } = event.payload;
-      return patchSession(sessions, sessionId, (s) => ({
-        ...s,
-        status: 'failed',
-        isTerminated: true,
-        endedAt: s.endedAt ?? Date.now(),
-      }));
-    }
-
     case 'session.updated': {
-      const { sessionId, ...fields } = event.payload;
-      return patchSession(sessions, sessionId, (s) => ({
-        ...s,
-        ...(fields.topic !== undefined ? { topic: fields.topic } : {}),
-        ...(fields.taskId !== undefined ? { taskId: fields.taskId } : {}),
-        ...(fields.workspaceId !== undefined ? { workspaceId: fields.workspaceId } : {}),
-        // ProjectData broadcasts `status: 'sleeping'` on sleep and `'active'` on
-        // wake. Dropping it left the sidebar (and anything gating on a list
-        // item's status) up to SESSION_RECONCILE_INTERVAL_MS behind the server.
-        ...(fields.status !== undefined ? { status: fields.status } : {}),
-      }));
+      const { topic, taskId, workspaceId, status } = event.payload;
+      const patch: Partial<ChatSessionListItem> = {};
+      if (topic !== undefined) patch.topic = topic;
+      if (taskId !== undefined) patch.taskId = taskId;
+      if (workspaceId !== undefined) patch.workspaceId = workspaceId;
+      if (status !== undefined) patch.status = status;
+      return patch;
     }
-
-    case 'session.agent_completed': {
-      const { sessionId, agentCompletedAt } = event.payload;
-      return patchSession(sessions, sessionId, (s) => ({
-        ...s,
-        agentCompletedAt,
-        isIdle: true,
-      }));
-    }
-
-    case 'session.activity': {
-      // This event reports lifecycle state, not a persisted transcript message.
-      // Even promptStartedAt can be synthesized or delivered after the message,
-      // so only message data or a refreshed summary may change message recency.
-      return sessions;
-    }
-
+    case 'session.agent_completed':
+      return { agentCompletedAt: event.payload.agentCompletedAt, isIdle: true };
     case 'attention.created': {
-      const { sessionId, ...attention } = event.payload;
-      return patchSession(sessions, sessionId, (s) => ({ ...s, attention }));
+      const { markerId, kind, createdAt, expiresAt, reason, options } = event.payload;
+      return { attention: { markerId, kind, createdAt, expiresAt, reason, options } };
     }
-
     case 'attention.resolved': {
-      const { sessionId, markerId } = event.payload;
-      return patchSession(sessions, sessionId, (s) => {
-        if (markerId && s.attention?.markerId !== markerId) return s;
-        return { ...s, attention: null };
-      });
+      const { markerId } = event.payload;
+      if (markerId && previous.attention?.markerId !== markerId) return null;
+      return { attention: null };
     }
-
     default:
-      return sessions;
+      return null;
   }
 }
 
-/**
- * Apply multiple events in sequence, producing one new array.
- */
 export function applySessionEvents(
   sessions: ChatSessionListItem[],
   events: SessionEvent[]
 ): ChatSessionListItem[] {
-  let result = sessions;
-  for (const event of events) {
-    result = applySessionEvent(result, event);
-  }
-  return result;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function patchSession(
-  sessions: ChatSessionListItem[],
-  sessionId: string,
-  updater: (s: ChatSessionListItem) => ChatSessionListItem
-): ChatSessionListItem[] {
-  const idx = sessions.findIndex((s) => s.id === sessionId);
-  if (idx === -1) return sessions;
-  const existing = sessions[idx];
-  if (!existing) return sessions;
-  const updated = updater(existing);
-  if (updated === existing) return sessions;
-  const next = sessions.slice();
-  next[idx] = updated;
-  return next;
+  return events.reduce((current, event) => applySessionEvent(current, event), sessions);
 }
 
 // ---------------------------------------------------------------------------
@@ -298,26 +267,6 @@ export interface SessionListSnapshot {
   revision: number;
 }
 
-/** Fields the existing reducer actually applies; creation defaults are not live patches. */
-function eventFields(event: SessionEvent): string[] {
-  switch (event.type) {
-    case 'session.updated':
-      return Object.entries(event.payload)
-        .filter(([key, value]) => key !== 'sessionId' && value !== undefined)
-        .map(([key]) => key);
-    case 'session.stopped':
-    case 'session.failed':
-      return ['status', 'isTerminated', 'endedAt'];
-    case 'session.agent_completed':
-      return ['agentCompletedAt', 'isIdle'];
-    case 'attention.created':
-    case 'attention.resolved':
-      return ['attention'];
-    default:
-      return [];
-  }
-}
-
 export function useSessionReducer() {
   const [sessions, setSessions] = useState<ChatSessionListItem[]>([]);
   const sessionsRef = useRef(sessions);
@@ -330,17 +279,13 @@ export function useSessionReducer() {
   const applyTrackedEvents = useCallback(
     (current: ChatSessionListItem[], events: SessionEvent[]) => {
       for (const event of events) {
-        const id = event.type === 'session.created' ? event.payload.id : event.payload.sessionId;
-        const previous = current.find((session) => session.id === id);
-        const next = applySessionEvent(current, event);
-        const changed = next.find((session) => session.id === id);
-        if (changed && changed !== previous) {
-          const fields = new Map(previous ? fieldRevisions.current.get(previous) : undefined);
+        current = reduceSessionEvent(current, event, (changed, previous, patch) => {
           const stamp = ++revision.current;
-          for (const field of eventFields(event)) fields.set(field, stamp);
+          if (!previous || !patch) return;
+          const fields = new Map(fieldRevisions.current.get(previous));
+          for (const field of Object.keys(patch)) fields.set(field, stamp);
           fieldRevisions.current.set(changed, fields);
-        }
-        current = next;
+        });
       }
       return current;
     },

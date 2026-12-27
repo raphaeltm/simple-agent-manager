@@ -25,6 +25,8 @@ func standaloneWorkspaceCommandPath(command string) (string, error) {
 		return "/usr/bin/find", nil
 	case "git":
 		return "/usr/bin/git", nil
+	case "id":
+		return "/usr/bin/id", nil
 	case "mkdir":
 		return "/usr/bin/mkdir", nil
 	case "printenv":

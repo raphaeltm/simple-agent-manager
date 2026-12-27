@@ -11,6 +11,7 @@ import { getUserId, requireApproved, requireAuth } from '../middleware/auth';
 import { errors } from '../middleware/error';
 import { requireProjectCapability } from '../middleware/project-auth';
 import { rateLimitCredentialUpdate } from '../middleware/rate-limit';
+import { requireDeploymentEnvironment } from '../services/deployment-environment';
 import {
   buildDeploymentEnvironmentConfigResponse,
   deleteDeploymentEnvironmentConfigVar,
@@ -21,29 +22,6 @@ import { getRuntimeLimits } from '../services/limits';
 import { byteLength, PROJECT_ENV_KEY_PATTERN } from './projects/_helpers';
 
 const deploymentEnvironmentConfigRoutes = new Hono<{ Bindings: Env }>();
-
-async function requireOwnedEnvironment(
-  db: ReturnType<typeof drizzle<typeof schema>>,
-  envId: string,
-  projectId: string
-): Promise<schema.DeploymentEnvironmentRow> {
-  const rows = await db
-    .select()
-    .from(schema.deploymentEnvironments)
-    .where(
-      and(
-        eq(schema.deploymentEnvironments.id, envId),
-        eq(schema.deploymentEnvironments.projectId, projectId)
-      )
-    )
-    .limit(1);
-
-  const environment = rows[0];
-  if (!environment) {
-    throw errors.notFound('Deployment environment');
-  }
-  return environment;
-}
 
 function parseConfigRequest(body: unknown): UpsertDeploymentEnvironmentConfigVarRequest {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
@@ -68,7 +46,7 @@ deploymentEnvironmentConfigRoutes.get(
     const db = drizzle(c.env.DATABASE, { schema });
 
     await requireProjectCapability(db, projectId, userId, 'secret:read');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     return c.json(await buildDeploymentEnvironmentConfigResponse(db, envId));
   }
@@ -88,7 +66,7 @@ deploymentEnvironmentConfigRoutes.post(
     const limits = getRuntimeLimits(c.env);
 
     await requireProjectCapability(db, projectId, userId, 'secret:write');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
 
     const envKey = body.key.trim();
     if (!envKey || !PROJECT_ENV_KEY_PATTERN.test(envKey)) {
@@ -165,7 +143,7 @@ deploymentEnvironmentConfigRoutes.delete(
     }
 
     await requireProjectCapability(db, projectId, userId, 'secret:write');
-    await requireOwnedEnvironment(db, envId, projectId);
+    await requireDeploymentEnvironment(db, projectId, envId);
     await deleteDeploymentEnvironmentConfigVar(db, envId, envKey);
 
     return c.json(await buildDeploymentEnvironmentConfigResponse(db, envId));

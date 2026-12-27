@@ -52,7 +52,6 @@ import {
   customEndpointResponses,
   forwardToAnthropic,
   forwardToOpenAI,
-  forwardToOpenAIResponses,
   forwardToWorkersAI,
 } from './ai-proxy-upstream';
 
@@ -198,6 +197,7 @@ aiProxyRoutes.post('/chat/completions', async (c) => {
         throw new Error('Internal error: missing OpenAI upstream auth for openai provider');
       }
       response = await forwardToOpenAI(
+        'chat/completions',
         c.env,
         body,
         modelId,
@@ -345,7 +345,8 @@ aiProxyRoutes.post('/responses', async (c) => {
   });
 
   try {
-    const response = await forwardToOpenAIResponses(
+    const response = await forwardToOpenAI(
+      'responses',
       c.env,
       body,
       modelId,

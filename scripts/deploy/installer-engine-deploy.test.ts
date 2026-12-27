@@ -120,6 +120,17 @@ describe('installation service API publication rollout gate', () => {
     await deployment;
     expect(settled).toBe(true);
   });
+  it.each([
+    [true, ['--containers-rollout', 'immediate']],
+    [undefined, []],
+  ] as const)('replaces containers in one step only in staging mode (%s)', async (mode, flags) => {
+    const f = fixture(true);
+    const config = { ...f.config, ...(mode ? { stagingMode: mode } : {}) };
+    await deployEngineApi(config, f.runner, f.root, f.env);
+    const args = vi.mocked(f.runner.run).mock.calls[0][0].args;
+    expect(args).toContain('--message');
+    expect(args.slice(args.indexOf('--message') + 2)).toEqual([...flags]);
+  });
   it('fails publication on rollout timeout', async () => {
     vi.useFakeTimers();
     const f = fixture();

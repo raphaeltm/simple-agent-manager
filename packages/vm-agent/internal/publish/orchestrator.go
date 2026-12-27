@@ -446,19 +446,6 @@ func targetRef(creds *PushCredentials, serviceName, reference string) string {
 	return fmt.Sprintf("%s/%s-%s:%s", creds.Registry, creds.Namespace, serviceName, tag)
 }
 
-// pinnedRef rewrites a tagged ref to a digest-pinned ref for the release record.
-func pinnedRef(taggedRef, digest string) string {
-	if digest == "" {
-		return taggedRef
-	}
-	if idx := strings.LastIndex(taggedRef, ":"); idx != -1 {
-		if slash := strings.LastIndex(taggedRef, "/"); slash < idx {
-			return taggedRef[:idx] + "@" + digest
-		}
-	}
-	return taggedRef + "@" + digest
-}
-
 // serviceSlug derives a stable, registry-safe service name. It prefers the
 // compose service name, then a positional fallback.
 func serviceSlug(svc BuiltService, index int) string {

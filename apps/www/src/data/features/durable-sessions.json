@@ -22,7 +22,7 @@
   "details": [
     {
       "headline": "Close the tab. The session waits.",
-      "body": "SAM normally restores the agent’s home directory and repository work from a verified snapshot for up to seven days. After repeated snapshot failures, SAM releases idle compute and keeps the transcript and available backups. SAM shows a notice that unpublished files and saved agent state may be lost. Continuation uses a verified Git recovery point when one exists, or starts fresh from the transcript.",
+      "body": "SAM normally restores the agent’s session, its repository work and its saved files from a verified snapshot for up to seven days. After repeated snapshot failures, SAM releases idle compute and keeps the transcript and available backups. SAM shows a notice that unpublished files and saved agent state may be lost. Continuation uses a verified Git recovery point when one exists, or starts fresh from the transcript.",
       "screenshot": {
         "src": "/images/features/sam-session-sleeping.webp",
         "alt": "A finished chat session in the Sleeping state, with the full transcript still visible and a composer that reads Send a message to wake the agent",

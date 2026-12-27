@@ -1,6 +1,7 @@
-import { expect, test, type WebSocketRoute } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
-import { assertNoOverflow, setupProjectChatMocks } from './audit-helpers';
+import { assertNoOverflow } from './audit-helpers';
+import { setupLiveChat } from './live-chat-fixture';
 
 const projectId = 'append-audit-project';
 const sessionId = 'append-audit-session';
@@ -12,7 +13,6 @@ const suffix =
 test('canonical appends stream once, retain their anchor, and survive reload', async ({
   page,
 }, info) => {
-  let socket: WebSocketRoute | undefined;
   const message = {
     id: 'canonical-message',
     sessionId,
@@ -22,39 +22,10 @@ test('canonical appends stream once, retain their anchor, and survive reload', a
     createdAt: 100,
     sequence: 1,
   };
-  await page.routeWebSocket(/\/api\/projects\/[^/]+\/sessions\/ws/, (ws) => {
-    if (new URL(ws.url()).searchParams.get('sessionId') === sessionId) socket = ws;
-    ws.onMessage((raw) => {
-      if (JSON.parse(String(raw)).type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-    });
-  });
-  await setupProjectChatMocks(page, {
+  const socket = await setupLiveChat(page, {
     projectId,
-    project: {
-      id: projectId,
-      name: 'Stream audit',
-      repository: 'example/audit',
-      repoProvider: 'github',
-    },
-    session: {
-      id: sessionId,
-      workspaceId: null,
-      taskId: null,
-      topic: 'Canonical streaming',
-      status: 'active',
-      messageCount: 1,
-      startedAt: Date.now() - 1000,
-      lastMessageAt: Date.now(),
-      createdAt: 100,
-      updatedAt: 100,
-      endedAt: null,
-      cleanupAt: null,
-      isIdle: false,
-      agentCompletedAt: null,
-      agentSessionId: null,
-      viewerAccess: 'owner',
-      agentType: 'openai-codex',
-    },
+    sessionId,
+    topic: 'Canonical streaming',
     messages: [message],
   });
   await page.goto(`/projects/${projectId}/chat/${sessionId}`);
@@ -62,8 +33,8 @@ test('canonical appends stream once, retain their anchor, and survive reload', a
   const anchor = page.locator('[data-comment-anchor]');
   const anchorId = await anchor.getAttribute('data-comment-anchor');
   expect(anchorId).toBeTruthy();
-  await expect.poll(() => socket !== undefined).toBe(true);
-  expect(new URL(socket!.url()).searchParams.get('messageAppend')).toBe('message-append-v1');
+  await expect.poll(() => socket() !== undefined).toBe(true);
+  expect(new URL(socket()!.url()).searchParams.get('messageAppend')).toBe('message-append-v1');
   const frame = JSON.stringify({
     type: 'message.append',
     payload: {
@@ -74,8 +45,8 @@ test('canonical appends stream once, retain their anchor, and survive reload', a
       revision: first.length + suffix.length,
     },
   });
-  socket!.send(frame);
-  socket!.send(frame);
+  socket()!.send(frame);
+  socket()!.send(frame);
   await expect(page.getByText('bold text', { exact: true })).toHaveCount(1);
   await expect(page.getByText('bold text', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: longUrl, exact: true })).toBeVisible();

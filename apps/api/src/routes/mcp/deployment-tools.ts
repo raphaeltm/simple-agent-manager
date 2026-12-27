@@ -36,8 +36,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
   sanitizeUserInput,
 } from './_helpers';
 
@@ -77,12 +77,6 @@ type DeploymentRouteDiscoveryWithCustomDomains = Omit<DeploymentRouteDiscovery, 
 const DEFAULT_MCP_DEPLOYMENT_LOG_LIMIT = 200;
 const DEFAULT_MCP_DEPLOYMENT_LOG_MAX_LIMIT = 1000;
 const DEFAULT_MCP_DEPLOYMENT_COMPOSE_PREVIEW_MAX_BYTES = 128_000;
-
-function jsonTextResult(requestId: string | number | null, payload: unknown): JsonRpcResponse {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
-  });
-}
 
 function getDeploymentLogLimits(env: Env): { defaultLimit: number; maxLimit: number } {
   const maxLimit = parsePositiveInt(
@@ -223,7 +217,7 @@ function trimmedString(value: unknown): string | null {
 }
 
 function requireEnvironmentName(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>
 ): { value: string } | { response: JsonRpcResponse } {
   const environment = trimmedString(toolArgs.environment);
@@ -240,7 +234,7 @@ function requireEnvironmentName(
 }
 
 async function resolveAccessibleEnvironment(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   db: DeploymentDb,
   tokenData: McpTokenData,
   toolArgs: Record<string, unknown>
@@ -309,7 +303,7 @@ function summarizeEnvironment(
 }
 
 export async function handleListDeploymentEnvironments(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   _toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -336,11 +330,11 @@ export async function handleListDeploymentEnvironments(
     )
     .map((row) => summarizeEnvironment(row, taskAgentProfileId));
 
-  return jsonTextResult(requestId, { environments });
+  return prettyJsonTextResult(requestId, { environments });
 }
 
 export async function handleCreateDeploymentEnvironment(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -362,7 +356,7 @@ export async function handleCreateDeploymentEnvironment(
     return jsonRpcError(requestId, INVALID_PARAMS, result.error);
   }
 
-  return jsonTextResult(requestId, {
+  return prettyJsonTextResult(requestId, {
     environment: await buildDeploymentEnvironmentResponse(db, env, result.environment),
     creatorProfileId: result.creatorProfileId,
   });
@@ -410,7 +404,7 @@ function appendStringParam(params: URLSearchParams, key: string, value: unknown)
 }
 
 function buildLogQuery(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   env: Env
 ): { query: string; limit: number } | { response: JsonRpcResponse } {
@@ -438,7 +432,7 @@ function buildLogQuery(
 }
 
 export async function handleReadDeploymentLogs(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -449,7 +443,7 @@ export async function handleReadDeploymentLogs(
 
   const node = await resolveDeploymentNode(db, resolved.environment, tokenData.userId);
   if (node.kind !== 'ready') {
-    return jsonTextResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
       logs: {
         entries: [],
@@ -466,14 +460,14 @@ export async function handleReadDeploymentLogs(
 
   try {
     const logs = await getNodeLogsFromNode(node.nodeId, env, tokenData.userId, query.query);
-    return jsonTextResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
       nodeId: node.nodeId,
       limit: query.limit,
       logs,
     });
   } catch {
-    return jsonTextResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
       logs: {
         entries: [],
@@ -487,7 +481,7 @@ export async function handleReadDeploymentLogs(
 }
 
 export async function handlePreviewDeploymentRoutes(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -516,7 +510,7 @@ export async function handlePreviewDeploymentRoutes(
       routeTargetOptions(env, resolved.environment.id)
     );
 
-    return jsonTextResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
       routes,
       instructions:
@@ -529,7 +523,7 @@ export async function handlePreviewDeploymentRoutes(
 }
 
 export async function handleListDeploymentRoutes(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -555,7 +549,7 @@ export async function handleListDeploymentRoutes(
   const release = releases[0];
   if (!release) {
     const routes = emptyRouteDiscovery(env, resolved.environment.id);
-    return jsonTextResult(requestId, {
+    return prettyJsonTextResult(requestId, {
       environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
       latestRelease: null,
       routes: await withCustomDomains(db, resolved.environment.id, routes),
@@ -572,7 +566,7 @@ export async function handleListDeploymentRoutes(
     unavailableReason: 'release_manifest_unreadable',
   };
 
-  return jsonTextResult(requestId, {
+  return prettyJsonTextResult(requestId, {
     environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
     latestRelease: {
       id: release.id,
@@ -586,7 +580,7 @@ export async function handleListDeploymentRoutes(
 }
 
 export async function handleListDeploymentEnvironmentConfig(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -596,14 +590,14 @@ export async function handleListDeploymentEnvironmentConfig(
   if ('response' in resolved) return resolved.response;
 
   const config = await buildDeploymentEnvironmentConfigResponse(db, resolved.environment.id);
-  return jsonTextResult(requestId, {
+  return prettyJsonTextResult(requestId, {
     environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
     config,
   });
 }
 
 export async function handleSetDeploymentEnvironmentConfig(
-  requestId: string | number | null,
+  requestId: JsonRpcResponse['id'],
   toolArgs: Record<string, unknown>,
   tokenData: McpTokenData,
   env: Env
@@ -684,7 +678,7 @@ export async function handleSetDeploymentEnvironmentConfig(
   });
 
   const config = await buildDeploymentEnvironmentConfigResponse(db, resolved.environment.id);
-  return jsonTextResult(requestId, {
+  return prettyJsonTextResult(requestId, {
     environment: summarizeEnvironment(resolved.environment, resolved.taskAgentProfileId),
     config,
   });

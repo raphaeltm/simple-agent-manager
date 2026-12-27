@@ -42,6 +42,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
+import { shellQuote } from '../../lib/shell-quote';
 import {
   OWN_AGENT_ACCOUNT_PROJECT_CAPABILITY,
   requireProjectCapability,
@@ -55,7 +56,7 @@ import {
   type SetupSessionStatus,
 } from '../../services/credential-setup-config';
 import { deferAlarmWhenDisabled } from '../../services/operational-kill-switch';
-import { getSandboxInstance, shellQuote } from '../../services/sandbox';
+import { getSandboxInstance } from '../../services/sandbox';
 import { CredentialValidator } from '../../services/validation';
 import { runSetupSessionCleanup } from './cleanup';
 import {

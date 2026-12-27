@@ -1,8 +1,7 @@
 import { Spinner } from '@simple-agent-manager/ui';
-import { FileText, X } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { Highlight, themes } from 'prism-react-renderer';
 import {
-  type CSSProperties,
   type FC,
   type HTMLAttributes,
   memo,
@@ -11,12 +10,13 @@ import {
   useEffect,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { getGitDiff, getGitFile } from '../lib/api';
+import { isMarkdownFile } from './chat/chat-file-panel-utils';
 import { DiffRenderer, parseDiffAddedLines } from './shared-file-viewer';
+import { FileDetailPanel, iconButtonStyle } from './WorkspaceFilePanels';
 
 interface GitDiffViewProps {
   workspaceUrl: string;
@@ -33,11 +33,6 @@ interface GitDiffViewProps {
 
 type ViewMode = 'diff' | 'full';
 type MarkdownViewMode = 'rendered' | 'source';
-
-function isMarkdownFile(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  return lower.endsWith('.md') || lower.endsWith('.mdx');
-}
 
 export const GitDiffView: FC<GitDiffViewProps> = ({
   workspaceUrl,
@@ -113,83 +108,18 @@ export const GitDiffView: FC<GitDiffViewProps> = ({
     }
   }, [viewMode, fetchFullFile]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
   // Parse diff to get set of added line numbers (for full-file view highlighting)
   const addedLines = parseDiffAddedLines(diff);
 
-  return createPortal(
-    <div className="fixed inset-0 z-panel bg-canvas flex flex-col">
-      {/* Header */}
-      <header
-        className="flex items-center bg-surface border-b border-border-default shrink-0"
-        style={{
-          padding: isMobile ? '0 8px' : '0 16px',
-          height: isMobile ? 44 : 40,
-          gap: isMobile ? 6 : 12,
-        }}
-      >
-        <button onClick={onBack} aria-label="Back to file list" style={iconBtnStyle(isMobile)}>
-          <svg
-            style={{ height: isMobile ? 18 : 16, width: isMobile ? 18 : 16 }}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M15 19l-7-7 7-7"
-            />
-          </svg>
-        </button>
-
-        <span
-          style={{
-            fontFamily: 'monospace',
-            fontSize: isMobile ? '0.75rem' : '0.8125rem',
-            color: 'var(--sam-color-fg-primary)',
-            flex: 1,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            minWidth: 0,
-          }}
-        >
-          {filePath}
-        </span>
-
-        {/* Diff / Full toggle */}
-        <div
-          style={{
-            display: 'flex',
-            borderRadius: 6,
-            overflow: 'hidden',
-            border: '1px solid var(--sam-color-border-default)',
-            flexShrink: 0,
-          }}
-        >
-          <ToggleButton
-            label="Diff"
-            active={viewMode === 'diff'}
-            onClick={() => setViewMode('diff')}
-          />
-          <ToggleButton
-            label="Full"
-            active={viewMode === 'full'}
-            onClick={() => setViewMode('full')}
-          />
-        </div>
-
-        {/* Rendered / Source toggle for markdown files in full mode */}
-        {markdownFile && viewMode === 'full' && (
+  return (
+    <FileDetailPanel
+      isMobile={isMobile}
+      onBack={onBack}
+      onClose={onClose}
+      title={filePath}
+      actions={
+        <>
+          {/* Diff / Full toggle */}
           <div
             style={{
               display: 'flex',
@@ -200,34 +130,54 @@ export const GitDiffView: FC<GitDiffViewProps> = ({
             }}
           >
             <ToggleButton
-              label="Rendered"
-              active={markdownMode === 'rendered'}
-              onClick={() => setMarkdownMode('rendered')}
+              label="Diff"
+              active={viewMode === 'diff'}
+              onClick={() => setViewMode('diff')}
             />
             <ToggleButton
-              label="Source"
-              active={markdownMode === 'source'}
-              onClick={() => setMarkdownMode('source')}
+              label="Full"
+              active={viewMode === 'full'}
+              onClick={() => setViewMode('full')}
             />
           </div>
-        )}
 
-        {onViewInFileBrowser && (
-          <button
-            onClick={() => onViewInFileBrowser(filePath)}
-            aria-label="View in file browser"
-            title="View in file browser"
-            style={iconBtnStyle(isMobile)}
-          >
-            <FileText size={isMobile ? 18 : 16} />
-          </button>
-        )}
+          {/* Rendered / Source toggle for markdown files in full mode */}
+          {markdownFile && viewMode === 'full' && (
+            <div
+              style={{
+                display: 'flex',
+                borderRadius: 6,
+                overflow: 'hidden',
+                border: '1px solid var(--sam-color-border-default)',
+                flexShrink: 0,
+              }}
+            >
+              <ToggleButton
+                label="Rendered"
+                active={markdownMode === 'rendered'}
+                onClick={() => setMarkdownMode('rendered')}
+              />
+              <ToggleButton
+                label="Source"
+                active={markdownMode === 'source'}
+                onClick={() => setMarkdownMode('source')}
+              />
+            </div>
+          )}
 
-        <button onClick={onClose} aria-label="Close" style={iconBtnStyle(isMobile)}>
-          <X size={isMobile ? 18 : 16} />
-        </button>
-      </header>
-
+          {onViewInFileBrowser && (
+            <button
+              onClick={() => onViewInFileBrowser(filePath)}
+              aria-label="View in file browser"
+              title="View in file browser"
+              style={iconButtonStyle(isMobile)}
+            >
+              <FileText size={isMobile ? 18 : 16} />
+            </button>
+          )}
+        </>
+      }
+    >
       {/* Content */}
       <div className="flex-1 overflow-auto">
         {loading && diff === '' && (
@@ -284,8 +234,7 @@ export const GitDiffView: FC<GitDiffViewProps> = ({
             diff !== '' && <DiffRenderer diff={diff} />
           ))}
       </div>
-    </div>,
-    document.body
+    </FileDetailPanel>
   );
 };
 
@@ -529,21 +478,3 @@ const RenderedMarkdownImpl: FC<{ content: string }> = ({ content }) => {
 };
 
 const RenderedMarkdown = memo(RenderedMarkdownImpl);
-
-// ---------- Helpers ----------
-
-function iconBtnStyle(isMobile: boolean): CSSProperties {
-  return {
-    background: 'none',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--sam-color-fg-muted)',
-    padding: isMobile ? 8 : 4,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: isMobile ? 44 : 32,
-    minHeight: isMobile ? 44 : 32,
-    flexShrink: 0,
-  };
-}

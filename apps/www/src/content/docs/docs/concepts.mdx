@@ -13,16 +13,16 @@ Every workspace has one or more agent chat sessions and its own lifecycle: `pend
 
 A **VM workspace** additionally gives the agent a full Linux toolchain, Docker, and your `.devcontainer`; and automatic port detection for dev servers (see below). An **Instant** workspace trades all of that for a start measured in seconds.
 
-Workspace compute is **ephemeral**. Persistent sessions preserve the home directory and uncommitted repository state while sleeping. If snapshots keep failing, SAM releases idle compute while keeping the conversation and available backups; unpublished files and saved agent state may be lost. Either way the snapshot expires after seven days, so push anything you need to keep longer.
+Workspace compute is **ephemeral**. Persistent sessions keep the conversation and uncommitted repository work while sleeping, then the folder `~/keep`, attached files and the rest of the home directory as far as they fit. If snapshots keep failing, SAM releases idle compute while keeping the conversation and available backups; unpublished files and saved agent state may be lost. Either way the snapshot expires after seven days, so push anything you need to keep longer.
 
 ### Runtimes: Instant vs VM
 
 A workspace runs in one of two places:
 
-| Runtime     | Where it runs                       | Trade-off                                                                      |
-| ----------- | ----------------------------------- | ------------------------------------------------------------------------------ |
-| **Instant** | A container on Cloudflare's network | Starts in seconds, no cloud account needed — but no devcontainer and no Docker |
-| **VM**      | A cloud VM on your provider account | Your full environment, at the cost of a minute or two of provisioning          |
+| Runtime     | Where it runs                                                                                             | Trade-off                                                                      |
+| ----------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| **Instant** | A container on Cloudflare's network                                                                       | Starts in seconds, no cloud account needed — but no devcontainer and no Docker |
+| **VM**      | A cloud VM on your provider account, or [your own machine](/docs/guides/compute-pools/#your-own-machines) | Your full environment, at the cost of a minute or two of provisioning          |
 
 Which one you get is an [agent profile](#agent-profiles) setting: a profile whose runtime is **Instant container** starts chats on Instant; everything else you start in SAM or with the CLI runs on a VM, as a **Task** or a **Chat** depending on the profile (see [Chat or Task](/docs/guides/chat-features/#chat-or-task)). Work started through the [SAM Connector](/docs/guides/sam-connector/) or the [SAM assistant](/docs/guides/sam-assistant/) with an **Auto** profile, or none, can run on Instant instead; see [Workspaces](/docs/guides/creating-workspaces/#two-kinds-of-workspace-instant-and-vm). A Task runs on its own until its agent reports the work complete (SAM tells it to push its branch first); a Chat stays open for back-and-forth. SAM itself doesn't commit, push, or open pull requests, and agents open one only when asked (see [Where the work lands](/docs/guides/idea-execution/#where-the-work-lands)). Instant needs no cloud provider credential, so it's how you work before connecting a cloud account.
 
@@ -51,7 +51,7 @@ In Instant workspaces the SAM workspace agent shares the workspace's network and
 
 ## Nodes
 
-A **node** is a cloud VM that hosts one or more workspaces. You normally never think about nodes — SAM assigns your workspace to a healthy node or provisions a new one for you, from the machine types your [compute pool](#compute-pools) permits. To see them, select **Infrastructure** in the main navigation, which opens the **Nodes** page; each machine lists the sessions running on it and what they are using, with links to its workspaces under **Advanced**.
+A **node** is a machine that hosts one or more workspaces: a cloud VM, or a machine you added yourself. You normally never think about nodes — SAM assigns your workspace to a healthy node or provisions a new one for you, from the machine types your [compute pool](#compute-pools) permits. To see them, select **Infrastructure** in the main navigation, which opens the **Nodes** page; each machine lists the sessions running on it and what they are using, with links to its workspaces under **Advanced**.
 
 Several workspaces can share one node when the node's CPU, memory, and disk reservations all still fit and nothing on it asked for exclusive use. Work can also ask for a node to itself; see [Compute Pools](/docs/guides/compute-pools/#resource-requirements-how-much-machine-work-asks-for).
 

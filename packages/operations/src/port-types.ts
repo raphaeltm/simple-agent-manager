@@ -123,7 +123,7 @@ export interface MessageSearchCoverage {
 /** Mirrors `ProjectDataRootSearchCoverage` (src/services/project-data-search-coverage.ts). */
 export type ProjectDataRootSearchCoverage = MessageSearchCoverage;
 
-/** Mirrors `LogicalTranscriptRequest` (src/durable-objects/project-data/logical-transcript.ts). */
+/** Mirrors `LogicalTranscriptRequest` (packages/project-data/src/do/logical-transcript.ts). */
 export interface LogicalTranscriptRequest {
   /** Exclusive bound: the page holds messages older than this position. */
   before: MessageCursor | null;
@@ -143,7 +143,7 @@ export interface LogicalTranscriptRequest {
   includeToolTitles: boolean;
 }
 
-/** Mirrors `LogicalTranscriptResult` (src/durable-objects/project-data/logical-transcript.ts). */
+/** Mirrors `LogicalTranscriptResult` (packages/project-data/src/do/logical-transcript.ts). */
 export interface LogicalTranscriptResult {
   /** Newest first. */
   entries: LogicalEntry[];
@@ -273,7 +273,7 @@ export type ProjectDataArchiveLocationState = 'root' | 'migrating' | 'archive_sh
 /** Mirrors `ProjectDataArchiveOwnerKind` (src/project-data-archive/contract.ts). */
 export type ProjectDataArchiveOwnerKind = 'root' | 'archive_shard';
 
-/** Mirrors `IdeaWorkLinkCaps` (src/durable-objects/project-data/idea-work.ts). */
+/** Mirrors `IdeaWorkLinkCaps` (packages/project-data/src/do/idea-work.ts). */
 export interface IdeaWorkLinkCaps {
   /** Most links returned for one idea, per kind of thing linked. */
   perTargetCap: number;
@@ -281,7 +281,7 @@ export interface IdeaWorkLinkCaps {
   maxTargets: number;
 }
 
-/** Mirrors `IdeaWorkSnapshot` (src/durable-objects/project-data/idea-work.ts). */
+/** Mirrors `IdeaWorkSnapshot` (packages/project-data/src/do/idea-work.ts). */
 export interface IdeaWorkSnapshot {
   ideaId: string;
   sessions: IdeaWorkSessionRow[];
@@ -296,7 +296,7 @@ export interface IdeaWorkSnapshot {
   truncated: { sessions: boolean; files: boolean; pullRequests: boolean };
 }
 
-/** Mirrors `IdeaWorkSessionRow` (src/durable-objects/project-data/idea-work.ts). */
+/** Mirrors `IdeaWorkSessionRow` (packages/project-data/src/do/idea-work.ts). */
 export interface IdeaWorkSessionRow {
   sessionId: string;
   topic: string | null;
@@ -314,14 +314,14 @@ export interface IdeaWorkSessionRow {
   linkedAt: number;
 }
 
-/** Mirrors `IdeaNeedsInputRow` (src/durable-objects/project-data/idea-work.ts). */
+/** Mirrors `IdeaNeedsInputRow` (packages/project-data/src/do/idea-work.ts). */
 export interface IdeaNeedsInputRow {
   sessionId: string;
   question: string | null;
   askedAt: number;
 }
 
-/** Mirrors `LinkWrite` (src/durable-objects/project-data/links.ts). */
+/** Mirrors `LinkWrite` (packages/project-data/src/do/links.ts). */
 export interface LinkWrite extends Pick<
   ResourceLink,
   'sourceKind' | 'sourceId' | 'targetKind' | 'targetId' | 'relation' | 'origin' | 'context'
@@ -330,7 +330,7 @@ export interface LinkWrite extends Pick<
   actorId?: string | null;
 }
 
-/** Mirrors `LinkLimits` (src/durable-objects/project-data/links.ts). */
+/** Mirrors `LinkLimits` (packages/project-data/src/do/links.ts). */
 export interface LinkLimits {
   touchIntervalMs: number;
   weakPerTarget: number;
@@ -339,13 +339,13 @@ export interface LinkLimits {
   storageHighWaterBytes: number;
 }
 
-/** Mirrors `LinkRemove` (src/durable-objects/project-data/links.ts). */
+/** Mirrors `LinkRemove` (packages/project-data/src/do/links.ts). */
 export type LinkRemove = Pick<
   LinkWrite,
   'sourceKind' | 'sourceId' | 'targetKind' | 'targetId' | 'relation'
 >;
 
-/** Mirrors `ResourceLink` (src/durable-objects/project-data/links.ts). */
+/** Mirrors `ResourceLink` (packages/project-data/src/do/links.ts). */
 export interface ResourceLink {
   sourceKind: LinkKind;
   sourceId: string;
@@ -493,7 +493,7 @@ export interface ConnectorSettings {
   maxStartsPerUserPerDay: number;
 }
 
-/** Mirrors `ScheduleCreator` (src/durable-objects/project-data/project-event-schedules-authority.ts). */
+/** Mirrors `ScheduleCreator` (packages/project-data/src/do/project-event-schedules-authority.ts). */
 export type ScheduleCreator = 'person' | 'agent' | 'system';
 
 /**

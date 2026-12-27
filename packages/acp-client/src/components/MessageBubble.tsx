@@ -16,7 +16,7 @@ interface MessageBubbleProps {
   text: string;
   role: 'user' | 'agent';
   streaming?: boolean;
-  /** When true, text fades in per character: agent text via TypewriterText, user text via UserMessageFade. */
+  /** When true, agent text is typed out via TypewriterText and user text fades in via UserMessageFade. */
   animated?: boolean;
   /** Unix-millisecond timestamp for metadata display. */
   timestamp?: number;
@@ -382,12 +382,18 @@ export const MessageBubble = React.memo(function MessageBubble({
         <div className="prose prose-sm max-w-none overflow-x-auto break-words">
           {animated && isUser ? (
             <UserMessageFade text={text} />
-          ) : animated ? (
-            <TypewriterText text={text} animated={true} markdownComponents={components} />
-          ) : (
+          ) : isUser ? (
             <Markdown remarkPlugins={REMARK_PLUGINS} components={components}>
               {text}
             </Markdown>
+          ) : (
+            // Mounted whether or not it is animating: it remembers what is already on screen, so
+            // a chunk that arrives for a settled reply types only the new text.
+            <TypewriterText
+              text={text}
+              animated={animated ?? false}
+              markdownComponents={components}
+            />
           )}
         </div>
         {streaming && !animated && (

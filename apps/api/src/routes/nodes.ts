@@ -2,6 +2,7 @@ import {
   DEFAULT_VM_LOCATION,
   DEFAULT_VM_SIZE,
   describeValidLocations,
+  isUserOwnedNodeClass,
   isValidLocationForProvider,
 } from '@simple-agent-manager/shared';
 import { and, desc, eq, ne } from 'drizzle-orm';
@@ -237,6 +238,11 @@ nodesRoutes.post('/:id/stop', async (c) => {
 
   if (!node) {
     throw errors.notFound('Node');
+  }
+  if (isUserOwnedNodeClass(node.nodeClass)) {
+    throw errors.conflict(
+      'SAM cannot stop your own machine. Turn it off yourself, or remove it from SAM.'
+    );
   }
 
   const workspaceRows = await db

@@ -180,6 +180,7 @@ func (s *Server) handleStartAgentSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.refreshSessionSAMEnv(host, hostKey, workspaceID, session, runtime)
+	s.rememberSession(workspaceID, sessionID, body.AgentType, body.AcpInteractions)
 	s.appendNodeEvent(workspaceID, "info", "agent_session.starting", "Starting agent with initial prompt", map[string]interface{}{
 		"sessionId": sessionID,
 		"agentType": body.AgentType,

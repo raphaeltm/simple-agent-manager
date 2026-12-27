@@ -35,6 +35,7 @@ import {
   rearmPreservationBlockedSleep,
   retireDeadWorkspaceSleepIntent,
 } from '../services/session-sleep-fallback-state';
+import { SleepQuestionAskedError } from '../services/session-sleep-question';
 import { isPersonRequiredSleepEpisode } from '../services/session-sleep-requirement';
 import { sessionSleepRuntimeChanged } from '../services/session-sleep-runtime-identity';
 import {
@@ -119,7 +120,7 @@ async function sleepClaimedSession(
   candidate: SweepCandidate & { workspaceId: string },
   claimId: string,
   now: Date
-): Promise<{ status: 'slept' | 'failed'; exhausted: boolean }> {
+): Promise<{ status: 'slept' | 'failed' | 'deferred'; exhausted: boolean }> {
   try {
     await sleepWorkspaceSession(env, {
       workspaceId: candidate.workspaceId,
@@ -129,6 +130,7 @@ async function sleepClaimedSession(
     });
     return { status: 'slept', exhausted: false };
   } catch (error) {
+    if (error instanceof SleepQuestionAskedError) return { status: 'deferred', exhausted: false };
     const failures = (candidate.sleepEpisodeFailures ?? 0) + 1;
     // Whether this failure ends the full-snapshot phase of the bounded episode; the
     // next sweep then falls back to runtime cleanup (`session-sleep-episode.ts`).
@@ -480,6 +482,8 @@ export async function runSessionSleepSweep(
     const result = await operation;
     if (result.status === 'slept') {
       stats.slept++;
+    } else if (result.status === 'deferred') {
+      stats.deferred++;
     } else {
       stats.failed++;
       if (result.exhausted) stats.exhausted++;

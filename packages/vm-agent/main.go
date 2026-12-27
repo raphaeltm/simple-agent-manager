@@ -15,13 +15,21 @@ import (
 	"github.com/workspace/vm-agent/internal/deploy"
 	"github.com/workspace/vm-agent/internal/errorreport"
 	"github.com/workspace/vm-agent/internal/logging"
+	"github.com/workspace/vm-agent/internal/machine"
 	"github.com/workspace/vm-agent/internal/provision"
 	"github.com/workspace/vm-agent/internal/server"
 )
 
 func main() {
 	logging.Setup()
+	if len(os.Args) > 1 && os.Args[1] == "machine" {
+		os.Exit(machine.Main(os.Args[2:]))
+	}
 	slog.Info("Starting VM Agent...")
+	if err := machine.ConnectSlot(); err != nil {
+		slog.Error("Failed to connect to this machine", "error", err)
+		os.Exit(1)
+	}
 
 	// Load configuration
 	cfg, err := config.Load()
@@ -65,7 +73,7 @@ func runStandaloneMode(cfg *config.Config) {
 	// vm-agent endpoint. Without this, the agent's `git` commands prompt for a username
 	// and fail in the non-interactive container. Non-fatal — the agent can still
 	// run without git access.
-	server.ConfigureStandaloneGitCredentialHelper(cfg.WorkspaceID, cfg.GitCredentialTimeout)
+	server.ConfigureStandaloneGitCredentialHelper(cfg.GitCredentialHelperPath, cfg.WorkspaceID, cfg.GitCredentialTimeout)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -78,6 +86,7 @@ func runStandaloneMode(cfg *config.Config) {
 	}()
 
 	srv.SendNodeReady()
+	srv.ResumeRememberedSessions()
 
 	select {
 	case err := <-errCh:

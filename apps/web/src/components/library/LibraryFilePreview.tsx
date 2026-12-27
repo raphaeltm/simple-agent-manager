@@ -5,17 +5,16 @@
  * skipped when the library page has already seeded it from a row — so the chat's Related panel
  * and a direct `?preview=` link open the file without waiting for the library index sweep.
  */
-import { IconButton, paneClassName, Spinner } from '@simple-agent-manager/ui';
+import { Spinner } from '@simple-agent-manager/ui';
 import { useQuery } from '@tanstack/react-query';
-import { X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { downloadLibraryFile, getLibraryFilePreviewUrl } from '../../lib/api/library';
 import { libraryFileQueryOptions } from '../../lib/query-options';
-import { useDialogFocusTrap } from '../chat/useDialogFocusTrap';
+import type { GalleryPaging } from '../shared-file-viewer/GalleryNav';
 import { FilePreviewModal } from './FilePreviewModal';
-import { isTopmostPreview, PreviewFrame, type PreviewPresentation } from './PreviewFrame';
+import type { PreviewPresentation } from './PreviewFrame';
+import { PreviewShell } from './PreviewShell';
 
 export interface LibraryFilePreviewProps {
   projectId: string;
@@ -28,65 +27,9 @@ export interface LibraryFilePreviewProps {
   presentation?: PreviewPresentation;
   /** Offered as "Open in Library" when the preview was opened from elsewhere. */
   onOpenInLibrary?: () => void;
+  /** Set when the file is one of several to page through. */
+  paging?: GalleryPaging;
   onClose: () => void;
-}
-
-/** The viewer's frame before the file can be shown: still loading, or not found. */
-function PreviewPlaceholder({
-  title,
-  error,
-  presentation,
-  onClose,
-}: Readonly<{
-  title: string;
-  error: boolean;
-  presentation: PreviewPresentation;
-  onClose: () => void;
-}>) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  const isTopmost = useCallback(() => isTopmostPreview(dialogRef.current), []);
-  useDialogFocusTrap(dialogRef, onClose, true, isTopmost);
-
-  // Hand focus back to the opener on unmount. React runs this cleanup before the real viewer's
-  // mount effect, so the viewer records the opener — not this frame — as where focus returns.
-  // `useState` captures the opener during the first render, before the trap moves focus.
-  const [opener] = useState(() => document.activeElement as HTMLElement | null);
-  useEffect(() => () => opener?.focus(), [opener]);
-
-  return (
-    <PreviewFrame
-      presentation={presentation}
-      dialogRef={dialogRef}
-      onClose={onClose}
-      aria-label={title}
-      data-testid="library-file-preview-placeholder"
-    >
-      <header
-        className={`${paneClassName('slab')} flex shrink-0 items-center gap-1 py-1 pl-3.5 pr-1 md:pl-4`}
-      >
-        <h3 className="m-0 min-w-0 flex-1 truncate py-1 text-sm font-semibold text-fg-primary md:text-[15px]">
-          {title}
-        </h3>
-        <IconButton
-          label="Close preview"
-          icon={<X size={18} aria-hidden="true" />}
-          onClick={onClose}
-        />
-      </header>
-      <section
-        className={`${paneClassName('quiet')} flex min-h-0 flex-1 items-center justify-center p-8 text-center`}
-      >
-        {error ? (
-          <p role="alert" className="m-0 max-w-sm text-sm text-fg-muted">
-            This file couldn&apos;t be opened. It may have been deleted.
-          </p>
-        ) : (
-          <Spinner size="lg" />
-        )}
-      </section>
-    </PreviewFrame>
-  );
 }
 
 export function LibraryFilePreview({
@@ -96,6 +39,7 @@ export function LibraryFilePreview({
   commentThreadId = null,
   presentation = 'screen',
   onOpenInLibrary,
+  paging,
   onClose,
 }: LibraryFilePreviewProps) {
   const queryScope = useQueryScope();
@@ -106,12 +50,24 @@ export function LibraryFilePreview({
 
   if (!metadata.data) {
     return (
-      <PreviewPlaceholder
+      <PreviewShell
         title={filename ?? 'Opening file'}
-        error={metadata.isError}
         presentation={presentation}
+        paging={paging}
         onClose={onClose}
-      />
+        testId="library-file-preview-placeholder"
+        loaded={false}
+      >
+        <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
+          {metadata.isError ? (
+            <p role="alert" className="m-0 max-w-sm text-sm text-fg-muted">
+              This file couldn&apos;t be opened. It may have been deleted.
+            </p>
+          ) : (
+            <Spinner size="lg" />
+          )}
+        </div>
+      </PreviewShell>
     );
   }
 
@@ -125,6 +81,7 @@ export function LibraryFilePreview({
       initialCommentThreadId={commentThreadId}
       presentation={presentation}
       onOpenInLibrary={onOpenInLibrary}
+      paging={paging}
     />
   );
 }

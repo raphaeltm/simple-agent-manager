@@ -663,6 +663,8 @@ describe('POST /sessions/:sessionId/attention/:markerId/resolve', () => {
     const response = await postAnswer();
 
     expect(response.status).toBe(200);
+    // As a person: this also closes SAM's question about going to sleep.
+    expect(mocks.cancelScheduledSessionSleep.mock.calls).toEqual([[expect.anything(), 'chat-1']]);
     expect(projectDataService.prepareAttentionAnswer).toHaveBeenCalledWith(
       expect.anything(),
       'proj-1',

@@ -30,6 +30,7 @@ import {
   resolveWorkersAiChatTarget,
 } from '../services/llm-chat-target';
 import { aiGatewayOnlyHeaders, resolveAiGatewayId } from '../services/platform-capabilities';
+import { credentialErrorHeaders, openaiError } from './ai-proxy-passthrough-errors';
 
 const anthropicContentBlockSchema = v.variant('type', [
   v.object({ type: v.literal('text'), text: v.string() }),
@@ -49,32 +50,32 @@ const anthropicResponseSchema = v.object({
   }),
 });
 
-// =============================================================================
-// Upstream URL Builders
-// =============================================================================
-
-/** Build upstream URL for OpenAI chat completions via AI Gateway. */
-function buildOpenAIUrl(env: Env): string {
-  const gatewayId = resolveAiGatewayId(env);
-  if (gatewayId) {
-    return `https://gateway.ai.cloudflare.com/v1/${env.CF_ACCOUNT_ID}/${gatewayId}/openai/v1/chat/completions`;
-  }
-  // Fallback: direct OpenAI API (no gateway monitoring)
-  return `${AI_PROVIDER_BASE_URLS.openai}/chat/completions`;
+async function inferenceError(response: Response, event: string, omitBody = false) {
+  const errorText = await response.text();
+  log.error(event, {
+    status: response.status,
+    body: omitBody ? '[external endpoint body omitted]' : errorText.slice(0, 500),
+  });
+  return openaiError(
+    `AI inference failed (${response.status}). Please try again.`,
+    'server_error',
+    response.status,
+    credentialErrorHeaders(response.headers)
+  );
 }
 
-/** Build upstream URL for OpenAI Responses API via AI Gateway. */
-function buildOpenAIResponsesUrl(env: Env): string {
-  const gatewayId = resolveAiGatewayId(env);
-  if (gatewayId) {
-    return `https://gateway.ai.cloudflare.com/v1/${env.CF_ACCOUNT_ID}/${gatewayId}/openai/v1/responses`;
+function passThrough(response: Response, stream: unknown, provider: 'openai' | 'workers-ai') {
+  const headers = new Headers();
+  const contentType = response.headers.get('content-type');
+  if (contentType) headers.set('Content-Type', contentType);
+  if (provider === 'openai') copyCredentialLimitHeaders(response.headers, headers);
+  if (stream) {
+    headers.set('Cache-Control', 'no-cache');
+    headers.set('Connection', 'keep-alive');
+    headers.set('X-Accel-Buffering', 'no');
   }
-  return `${AI_PROVIDER_BASE_URLS.openai}/responses`;
+  return new Response(response.body, { status: response.status, headers });
 }
-
-// =============================================================================
-// Forwarding Functions
-// =============================================================================
 
 /** Forward request to Workers AI (transparent OpenAI-format pass-through). */
 export async function forwardToWorkersAI(
@@ -111,41 +112,14 @@ export async function forwardToWorkersAI(
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    log.error('ai_proxy.workers_ai_error', {
-      status: response.status,
-      body:
-        target.kind === 'openai-compatible'
-          ? '[external endpoint body omitted]'
-          : errorText.slice(0, 500),
-    });
-    const errorHeaders = new Headers({ 'Content-Type': 'application/json' });
-    copyCredentialLimitHeaders(response.headers, errorHeaders);
-    return new Response(
-      JSON.stringify({
-        error: {
-          message: `AI inference failed (${response.status}). Please try again.`,
-          type: 'server_error',
-        },
-      }),
-      { status: response.status, headers: errorHeaders }
+    return inferenceError(
+      response,
+      'ai_proxy.workers_ai_error',
+      target.kind === 'openai-compatible'
     );
   }
 
-  // Pass through transparently
-  const responseHeaders = new Headers();
-  const contentType = response.headers.get('content-type');
-  if (contentType) responseHeaders.set('Content-Type', contentType);
-  if (body.stream) {
-    responseHeaders.set('Cache-Control', 'no-cache');
-    responseHeaders.set('Connection', 'keep-alive');
-    responseHeaders.set('X-Accel-Buffering', 'no');
-  }
-
-  const forwarded = new Response(response.body, {
-    status: response.status,
-    headers: responseHeaders,
-  });
+  const forwarded = passThrough(response, body.stream, 'workers-ai');
   if (target.kind === 'openai-compatible') customEndpointResponses.add(forwarded);
   return forwarded;
 }
@@ -174,24 +148,7 @@ export async function forwardToAnthropic(
     body: JSON.stringify(anthropicRequest),
   });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    log.error('ai_proxy.anthropic_error', {
-      status: response.status,
-      body: errorText.slice(0, 500),
-    });
-    const errorHeaders = new Headers({ 'Content-Type': 'application/json' });
-    copyCredentialLimitHeaders(response.headers, errorHeaders);
-    return new Response(
-      JSON.stringify({
-        error: {
-          message: `AI inference failed (${response.status}). Please try again.`,
-          type: 'server_error',
-        },
-      }),
-      { status: response.status, headers: errorHeaders }
-    );
-  }
+  if (!response.ok) return inferenceError(response, 'ai_proxy.anthropic_error');
 
   // Non-streaming: translate response
   if (!body.stream) {
@@ -234,6 +191,7 @@ export async function forwardToAnthropic(
 
 /** Forward request to OpenAI via AI Gateway (OpenAI-native format, no translation needed). */
 export async function forwardToOpenAI(
+  endpoint: 'chat/completions' | 'responses',
   env: Env,
   body: Record<string, unknown>,
   modelId: string,
@@ -241,7 +199,11 @@ export async function forwardToOpenAI(
   openaiApiKey: string,
   upstreamFetch: AiUpstreamFetch = globalUpstreamFetch
 ): Promise<Response> {
-  const gatewayUrl = buildOpenAIUrl(env);
+  const gatewayId = resolveAiGatewayId(env);
+  const baseUrl = gatewayId
+    ? `https://gateway.ai.cloudflare.com/v1/${env.CF_ACCOUNT_ID}/${gatewayId}/openai/v1`
+    : AI_PROVIDER_BASE_URLS.openai;
+  const gatewayUrl = `${baseUrl}/${endpoint}`;
   const gatewayBody = { ...body, model: modelId };
 
   // Use cf-aig-authorization for Unified Billing when available, otherwise standard Bearer
@@ -264,95 +226,10 @@ export async function forwardToOpenAI(
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    log.error('ai_proxy.openai_error', {
-      status: response.status,
-      body: errorText.slice(0, 500),
-    });
-    const errorHeaders = new Headers({ 'Content-Type': 'application/json' });
-    copyCredentialLimitHeaders(response.headers, errorHeaders);
-    return new Response(
-      JSON.stringify({
-        error: {
-          message: `AI inference failed (${response.status}). Please try again.`,
-          type: 'server_error',
-        },
-      }),
-      { status: response.status, headers: errorHeaders }
+    return inferenceError(
+      response,
+      endpoint === 'responses' ? 'ai_proxy.openai_responses_error' : 'ai_proxy.openai_error'
     );
   }
-
-  // OpenAI returns OpenAI-compatible format — pass through transparently
-  const responseHeaders = new Headers();
-  const contentType = response.headers.get('content-type');
-  if (contentType) responseHeaders.set('Content-Type', contentType);
-  copyCredentialLimitHeaders(response.headers, responseHeaders);
-  if (body.stream) {
-    responseHeaders.set('Cache-Control', 'no-cache');
-    responseHeaders.set('Connection', 'keep-alive');
-    responseHeaders.set('X-Accel-Buffering', 'no');
-  }
-
-  return new Response(response.body, { status: response.status, headers: responseHeaders });
-}
-
-/** Forward request to OpenAI Responses API via AI Gateway. */
-export async function forwardToOpenAIResponses(
-  env: Env,
-  body: Record<string, unknown>,
-  modelId: string,
-  aigMetadata: string,
-  openaiApiKey: string,
-  upstreamFetch: AiUpstreamFetch = globalUpstreamFetch
-): Promise<Response> {
-  const gatewayUrl = buildOpenAIResponsesUrl(env);
-  const gatewayBody = { ...body, model: modelId };
-  const cfToken = resolveUnifiedBillingToken(env);
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...aiGatewayOnlyHeaders(env, { 'cf-aig-metadata': aigMetadata }),
-  };
-  if (cfToken) {
-    headers['cf-aig-authorization'] = `Bearer ${cfToken}`;
-  } else {
-    headers['Authorization'] = `Bearer ${openaiApiKey}`;
-  }
-
-  const response = await upstreamFetch(gatewayUrl, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(gatewayBody),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    log.error('ai_proxy.openai_responses_error', {
-      status: response.status,
-      body: errorText.slice(0, 500),
-    });
-    const errorHeaders = new Headers({ 'Content-Type': 'application/json' });
-    copyCredentialLimitHeaders(response.headers, errorHeaders);
-    return new Response(
-      JSON.stringify({
-        error: {
-          message: `AI inference failed (${response.status}). Please try again.`,
-          type: 'server_error',
-        },
-      }),
-      { status: response.status, headers: errorHeaders }
-    );
-  }
-
-  const responseHeaders = new Headers();
-  const contentType = response.headers.get('content-type');
-  if (contentType) responseHeaders.set('Content-Type', contentType);
-  copyCredentialLimitHeaders(response.headers, responseHeaders);
-  if (body.stream) {
-    responseHeaders.set('Cache-Control', 'no-cache');
-    responseHeaders.set('Connection', 'keep-alive');
-    responseHeaders.set('X-Accel-Buffering', 'no');
-  }
-
-  return new Response(response.body, { status: response.status, headers: responseHeaders });
+  return passThrough(response, body.stream, 'openai');
 }

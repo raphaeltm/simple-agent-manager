@@ -689,6 +689,28 @@ export interface ListTasksResponse {
   nextCursor?: string | null;
 }
 
+/** `?fields=summary` rows: what a task tree or badge needs, without prompts, results or placement. */
+export type TaskSummary = Pick<
+  Task,
+  | 'id'
+  | 'title'
+  | 'parentTaskId'
+  | 'status'
+  | 'terminalReason'
+  | 'errorMessage'
+  | 'executionStep'
+  | 'blocked'
+  | 'triggeredBy'
+  | 'connectorClientName'
+  | 'dispatchDepth'
+  | 'taskMode'
+>;
+
+export interface ListTaskSummariesResponse {
+  tasks: TaskSummary[];
+  nextCursor?: string | null;
+}
+
 export interface ListTaskEventsResponse {
   events: TaskStatusEvent[];
 }

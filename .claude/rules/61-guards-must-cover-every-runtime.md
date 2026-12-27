@@ -18,6 +18,10 @@ the two workspace runtimes:
 | Agent        | full vm-agent + `internal/bootstrap`                                 | standalone vm-agent (`internal/server/standalone_workspace.go`) |
 | Entry points | `routes/tasks/submit.ts`, `startTaskRunnerDO`, `session-recovery.ts` | `routes/chat-start.ts`, `routes/mcp/dispatch-instant.ts`        |
 
+A machine a person added (`node_class = 'user-owned'`) is a third combination: `runtime: 'vm'` and the
+`TaskRunner` DO, but the standalone vm-agent in each workspace, behind the service in
+`packages/vm-agent/internal/machine`. A guard in `internal/bootstrap` does not reach it.
+
 It applies equally to any future substrate split (a third runtime, a "lite"
 provisioning path, a replay/recovery path that re-does provisioning).
 

@@ -4,11 +4,11 @@ import {
   parseMessageAppendFrame,
   parseMessageNewFrame,
   parseMessagesBatchFrame,
+  parseSessionUpdatedFrame,
   snapshotFence,
 } from './chat-websocket-frames';
 import type {
   ChatConnectionState,
-  SessionUpdatedFields,
   UseChatWebSocketOptions,
   UseChatWebSocketReturn,
 } from './chat-websocket-types';
@@ -40,30 +40,11 @@ import { fetchHistoryUntil } from '../lib/message-paging';
 import { parsePlanContent } from '../lib/plan-content';
 import { parsePromptDeliveryUpdate } from '../lib/prompt-delivery-update';
 
-/**
- * The statuses the DO pushes in `session.updated` (`applySessionSleep`, `wakeSession`).
- * Stopped and failed arrive as their own events, which also clear the agent's activity.
- */
-const PUSHED_SESSION_STATUSES: readonly string[] = ['active', 'sleeping'];
-
-export function useChatWebSocket({
-  projectId,
-  sessionId,
-  enabled,
-  onMessage,
-  isActivityMessage = isNonUserMessage,
-  onMessageAppend,
-  onSessionStopped,
-  onSubscribed,
-  onCatchUp,
-  onAgentCompleted,
-  onAgentActivity,
-  onDeliveryUpdate,
-  onSessionUpdated,
-  onWakeProgress,
-  onCommentEvent,
-  onSessionAccessChanged,
-}: UseChatWebSocketOptions): UseChatWebSocketReturn {
+export function useChatWebSocket(options: UseChatWebSocketOptions): UseChatWebSocketReturn {
+  const { projectId, sessionId, enabled } = options;
+  // The socket lives across renders. Each frame should use the current handlers.
+  const handlers = useRef(options);
+  handlers.current = options;
   const refreshComments = useCommentSubscriptionRefresh(projectId, sessionId);
   const refreshCommentsRef = useRef(refreshComments);
   refreshCommentsRef.current = refreshComments;
@@ -80,38 +61,10 @@ export function useChatWebSocket({
   const appendRecoveryPageRef = useRef<ChatMessageResponse[] | null>(null);
   const catchUpFlightRef = useRef<Promise<void> | null>(null);
   const stateGenerationRef = useRef<Record<string, number>>({});
-  const isActivityMessageRef = useRef(isActivityMessage);
-  isActivityMessageRef.current = isActivityMessage;
   const markLive = (...fields: string[]) => {
     for (const field of fields)
       stateGenerationRef.current[field] = (stateGenerationRef.current[field] ?? 0) + 1;
   };
-
-  // Keep callbacks stable via refs
-  const onMessageRef = useRef(onMessage);
-  const onMessageAppendRef = useRef(onMessageAppend);
-  const onSessionStoppedRef = useRef(onSessionStopped);
-  const onSubscribedRef = useRef(onSubscribed);
-  const onCatchUpRef = useRef(onCatchUp);
-  const onAgentCompletedRef = useRef(onAgentCompleted);
-  const onAgentActivityRef = useRef(onAgentActivity);
-  const onDeliveryUpdateRef = useRef(onDeliveryUpdate);
-  const onSessionUpdatedRef = useRef(onSessionUpdated);
-  const onWakeProgressRef = useRef(onWakeProgress);
-  const onCommentEventRef = useRef(onCommentEvent);
-  const onSessionAccessChangedRef = useRef(onSessionAccessChanged);
-  onMessageRef.current = onMessage;
-  onMessageAppendRef.current = onMessageAppend;
-  onSessionStoppedRef.current = onSessionStopped;
-  onSubscribedRef.current = onSubscribed;
-  onCatchUpRef.current = onCatchUp;
-  onAgentCompletedRef.current = onAgentCompleted;
-  onAgentActivityRef.current = onAgentActivity;
-  onDeliveryUpdateRef.current = onDeliveryUpdate;
-  onSessionUpdatedRef.current = onSessionUpdated;
-  onWakeProgressRef.current = onWakeProgress;
-  onCommentEventRef.current = onCommentEvent;
-  onSessionAccessChangedRef.current = onSessionAccessChanged;
 
   const getReconnectDelay = useCallback((attempt: number) => {
     return Math.min(BASE_RECONNECT_DELAY * Math.pow(2, attempt), MAX_RECONNECT_DELAY);
@@ -151,7 +104,7 @@ export function useChatWebSocket({
     const wsUrl =
       API_URL.replace(/^http/, 'ws') +
       `/api/projects/${projectId}/sessions/ws?sessionId=${encodeURIComponent(sessionId)}&toolReplace=${CHAT_TOOL_REPLACE_CAPABILITY}` +
-      (onMessageAppendRef.current ? `&messageAppend=${CHAT_MESSAGE_APPEND_CAPABILITY}` : '');
+      (handlers.current.onMessageAppend ? `&messageAppend=${CHAT_MESSAGE_APPEND_CAPABILITY}` : '');
 
     try {
       const ws = new WebSocket(wsUrl);
@@ -179,13 +132,20 @@ export function useChatWebSocket({
         } else {
           // Join the consumer's initial read/tail repair before taking a fresh state snapshot.
           // Both callbacks merge through the canonical transcript rather than replacing it.
-          const subscribed = onSubscribedRef.current?.();
+          const subscribed = handlers.current.onSubscribed?.();
           void Promise.resolve(subscribed)
             .catch(() => undefined)
             .then(() => {
               if (mountedRef.current && wsRef.current === ws) return catchUpMessages();
             });
         }
+      };
+
+      const deliverMessage = (msg: ChatMessageResponse) => {
+        const isActivity = handlers.current.isActivityMessage ?? isNonUserMessage;
+        if (isActivity(msg)) markLive('activity');
+        if (msg.role === 'plan' && parsePlanContent(msg.content)) markLive('plan');
+        handlers.current.onMessage(msg);
       };
 
       ws.onmessage = (event) => {
@@ -207,7 +167,7 @@ export function useChatWebSocket({
             if (payload.sessionId !== sessionId) return;
             const append = parseMessageAppendFrame(payload, sessionId);
             if (!append) return;
-            const applied = onMessageAppendRef.current?.(append);
+            const applied = handlers.current.onMessageAppend?.(append);
             if (applied) markLive('activity');
             if (!applied) {
               pendingAppendsRef.current.push(append);
@@ -222,53 +182,29 @@ export function useChatWebSocket({
           } else if (data.type === 'message.new') {
             if (payload.sessionId !== sessionId) return;
             const newMsg = parseMessageNewFrame(payload);
-            if (!newMsg) return;
-            if (isActivityMessageRef.current(newMsg)) markLive('activity');
-            if (newMsg.role === 'plan' && parsePlanContent(newMsg.content)) markLive('plan');
-            onMessageRef.current(newMsg);
+            if (newMsg) deliverMessage(newMsg);
           } else if (data.type === 'messages.batch') {
             if (payload.sessionId !== sessionId) return;
-            for (const msg of parseMessagesBatchFrame(payload, sessionId)) {
-              if (isActivityMessageRef.current(msg)) markLive('activity');
-              if (msg.role === 'plan' && parsePlanContent(msg.content)) markLive('plan');
-              onMessageRef.current(msg);
-            }
+            for (const msg of parseMessagesBatchFrame(payload, sessionId)) deliverMessage(msg);
           } else if (data.type === 'session.stopped' || data.type === 'session.failed') {
             const p = payload;
             if (p.sessionId !== sessionId) return;
             markLive('status', 'activity');
-            onSessionStoppedRef.current();
+            handlers.current.onSessionStopped();
           } else if (data.type === 'session.agent_completed') {
             const p = payload;
             if (p.sessionId !== sessionId) return;
             markLive('agentCompletedAt', 'isIdle', 'activity');
-            onAgentCompletedRef.current?.(p.agentCompletedAt ?? Date.now());
+            handlers.current.onAgentCompleted?.(p.agentCompletedAt ?? Date.now());
           } else if (data.type === 'session.updated') {
             const p = payload;
             if (p.sessionId !== sessionId) return;
-            const updates: SessionUpdatedFields = {};
-            // The DO pushes the sleep/wake transition here (`applySessionSleep`,
-            // `wakeSession`). A connected active tab does not poll, so dropping it
-            // left an open tab showing an active composer after the server slept the
-            // session, and the next message went out as a prompt, not a wake.
-            if (typeof p.status === 'string' && PUSHED_SESSION_STATUSES.includes(p.status)) {
-              updates.status = p.status;
-            }
-            if (typeof p.topic === 'string' || p.topic === null) {
-              updates.topic = p.topic;
-            }
-            if (typeof p.workspaceId === 'string' || p.workspaceId === null) {
-              updates.workspaceId = p.workspaceId;
-            }
-            // Pushed when the DO registers the ACP session (createAcpSession), so a
-            // page opened before the agent started still learns its session id.
-            if (typeof p.agentSessionId === 'string') {
-              updates.agentSessionId = p.agentSessionId;
-            }
-            if (Object.keys(updates).length > 0) {
-              markLive(...Object.keys(updates));
+            const updates = parseSessionUpdatedFrame(p);
+            const fields = Object.keys(updates);
+            if (fields.length > 0) {
+              markLive(...fields);
               if (updates.status === 'active') markLive('agentCompletedAt', 'isIdle');
-              onSessionUpdatedRef.current?.(updates);
+              handlers.current.onSessionUpdated?.(updates);
             }
           } else if (data.type === 'session.activity') {
             const p = payload;
@@ -281,7 +217,7 @@ export function useChatWebSocket({
             ) {
               markLive('activity');
               if (typeof p.steeringSupported === 'boolean') markLive('steering');
-              onAgentActivityRef.current?.(
+              handlers.current.onAgentActivity?.(
                 p.activity,
                 p.promptStartedAt ?? null,
                 typeof p.steeringSupported === 'boolean' ? p.steeringSupported : undefined
@@ -289,7 +225,7 @@ export function useChatWebSocket({
             }
           } else if (data.type === 'mailbox.delivery_updated') {
             const update = parsePromptDeliveryUpdate(payload);
-            if (update) onDeliveryUpdateRef.current?.(update);
+            if (update) handlers.current.onDeliveryUpdate?.(update);
           } else if (data.type === 'session.wake_progress') {
             const p = payload;
             if (p.sessionId !== sessionId) return;
@@ -299,7 +235,7 @@ export function useChatWebSocket({
               p.recoveryStatus === 'failed'
             ) {
               markLive('wake');
-              onWakeProgressRef.current?.({
+              handlers.current.onWakeProgress?.({
                 recoveryStatus: p.recoveryStatus,
                 // An unknown/absent step is normal early in a wake — the runner has
                 // been claimed but has not written its first execution step yet.
@@ -311,7 +247,7 @@ export function useChatWebSocket({
             const p = payload;
             if (p.sessionId !== sessionId) return;
             markLive('access', 'viewerAccess');
-            onSessionAccessChangedRef.current?.();
+            handlers.current.onSessionAccessChanged?.();
           } else if (data.type === 'comment.thread.changed') {
             const p = payload;
             if (p.sessionId !== sessionId || !p.thread) return;
@@ -321,7 +257,7 @@ export function useChatWebSocket({
                 : p.reason === 'thread_created'
                   ? 'comment.thread.created'
                   : 'comment.thread.updated';
-            onCommentEventRef.current?.({
+            handlers.current.onCommentEvent?.({
               type,
               payload: {
                 projectId,
@@ -334,7 +270,7 @@ export function useChatWebSocket({
             data.type === 'comment.thread.updated' ||
             data.type === 'comment.reply.created'
           ) {
-            onCommentEventRef.current?.({
+            handlers.current.onCommentEvent?.({
               type: data.type,
               payload,
             } as MessageCommentRealtimeEvent);
@@ -384,7 +320,7 @@ export function useChatWebSocket({
           limit: DEFAULT_CHAT_SESSION_MESSAGE_LIMIT,
         });
         if (!mountedRef.current || wsRef.current !== socket) return;
-        await onCatchUpRef.current(
+        await handlers.current.onCatchUp(
           data.messages,
           data.session,
           data.state,
@@ -401,7 +337,7 @@ export function useChatWebSocket({
         };
         for (const append of pending) {
           if (!mountedRef.current || wsRef.current !== socket) return;
-          if (onMessageAppendRef.current?.(append)) {
+          if (handlers.current.onMessageAppend?.(append)) {
             acknowledge(append);
             continue;
           }
@@ -415,7 +351,7 @@ export function useChatWebSocket({
           });
           if (!mountedRef.current || wsRef.current !== socket) return;
           const recovered = mergeMessages(start, older.messages, 'prepend');
-          await onCatchUpRef.current(
+          await handlers.current.onCatchUp(
             recovered,
             data.session,
             data.state,
@@ -423,7 +359,7 @@ export function useChatWebSocket({
             isSnapshotCurrent
           );
           if (!mountedRef.current || wsRef.current !== socket) return;
-          if (!onMessageAppendRef.current?.(append)) {
+          if (!handlers.current.onMessageAppend?.(append)) {
             // Keep only the oldest page as the next pass's cursor; the cache
             // already holds the recovered rows. Progress survives reconnects.
             appendRecoveryPageRef.current = recovered.slice(0, DEFAULT_CHAT_SESSION_MESSAGE_LIMIT);

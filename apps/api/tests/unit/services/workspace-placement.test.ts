@@ -12,7 +12,10 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
-import type { TaskRunnerContext, TaskRunnerState } from '../../../src/durable-objects/task-runner/types';
+import type {
+  TaskRunnerContext,
+  TaskRunnerState,
+} from '../../../src/durable-objects/task-runner/types';
 import { tryClaimWarmNode } from '../../../src/durable-objects/task-runner/warm-node-claim';
 import type { Env } from '../../../src/env';
 import { nodeLifecycleRoutes } from '../../../src/routes/node-lifecycle';
@@ -929,7 +932,9 @@ describe('reserveWorkspacePlacement', () => {
         type: 'callback',
         callbackGeneration: 'generation-1',
       });
-      const refreshToken = vi.spyOn(jwtService, 'shouldRefreshCallbackToken').mockReturnValue(false);
+      const refreshToken = vi
+        .spyOn(jwtService, 'shouldRefreshCallbackToken')
+        .mockReturnValue(false);
       const updateHeartbeats = vi
         .spyOn(projectDataService, 'updateNodeHeartbeats')
         .mockResolvedValue(0);
@@ -975,7 +980,10 @@ describe('reserveWorkspacePlacement', () => {
         await expect(
           reserveWorkspacePlacement(
             database,
-            { ...reserveInput(capacitySnapshot()), resolvedReservation: reservation({ memoryMb: 2048 }) },
+            {
+              ...reserveInput(capacitySnapshot()),
+              resolvedReservation: reservation({ memoryMb: 2048 }),
+            },
             admissionPolicy()
           )
         ).resolves.toBe(reported);
@@ -1145,44 +1153,22 @@ describe('reserveWorkspacePlacement', () => {
     ).resolves.toBe(false);
   });
 
-  it('admits a user-owned direct node only through verified observed capacity and project access', async () => {
+  it('refuses a user-owned node that is in no pool', async () => {
+    // Every registered machine is in one pool; machine-pool-placement.test.ts has the admitted cases.
     const database = createDb();
     seedUserOwnedNode();
-
     await expect(
       reserveWorkspacePlacement(
         database,
         {
           ...reserveInput(capacitySnapshot()),
-          capacityPlacementSnapshot: null,
-          authorityNodeClass: 'user-owned',
-        },
-        admissionPolicy()
-      )
-    ).resolves.toBe(true);
-
-    sqlite?.prepare(`DELETE FROM workspaces WHERE id = 'workspace-1'`).run();
-    sqlite
-      ?.prepare(
-        `UPDATE nodes
-         SET observed_hardware_source = NULL
-         WHERE id = 'node-1'`
-      )
-      .run();
-
-    await expect(
-      reserveWorkspacePlacement(
-        database,
-        {
-          ...reserveInput(capacitySnapshot()),
-          id: 'workspace-byo-unverified',
           capacityPlacementSnapshot: null,
           authorityNodeClass: 'user-owned',
         },
         admissionPolicy()
       )
     ).resolves.toBe(false);
-    expect(countWorkspace('workspace-byo-unverified')).toBe(0);
+    expect(countWorkspace('workspace-1')).toBe(0);
   });
 });
 
@@ -1973,53 +1959,85 @@ describe('auto-provisioned node owner hold', () => {
     });
   }
 
-  it.each(['owner', 'contender'])('revalidates warm discovery at the claim boundary (%s)', async (requester) => {
-    const database = createDb();
-    seedNode({ capacity_pool_id: null, capacity_pool_scope: null, capacity_pool_revision: null,
-      capacity_source_id: null, capacity_pool_candidate_id: null, capacity_pool_project_id: null,
-      warm_since: new Date().toISOString() });
-    sqlite?.exec('DELETE FROM capacity_pools');
-    sqlite?.prepare('INSERT INTO tasks(id, user_id, project_id, status) VALUES (?, ?, ?, ?)')
-      .run(requester, 'user-1', 'project-1', 'queued');
-    let authorityReads = 0;
-    const prepare = database.prepare.bind(database);
-    vi.spyOn(database, 'prepare').mockImplementation((query) => {
-      const statement = prepare(query);
-      if (!query.includes('SELECT n.id FROM nodes n')) return statement;
-      const bind = statement.bind.bind(statement);
-      statement.bind = (...values) => {
-        const bound = bind(...values);
-        const all = bound.all.bind(bound);
-        Object.defineProperty(bound, 'all', { value: async () => {
-          const result = await all();
-          if (++authorityReads === 1) {
-            if (requester === 'owner') sqlite?.exec("DELETE FROM tasks WHERE id = 'owner'");
-            seedOwner(); // Owner claim arrives AFTER discovery, BEFORE the final warm claim.
-          }
-          return result;
-        }});
-        return bound;
-      };
-      return statement;
-    });
-    const tryClaim = vi.fn(async () => {
-      await database.prepare('UPDATE tasks SET claimed_warm_node_id = ? WHERE id = ?').bind('node-1', requester).run();
-      return { claimed: true };
-    });
-    const state = { taskId: requester, userId: 'user-1', projectId: 'project-1', stepResults: {},
-      config: { vmSize: 'large', vmLocation: 'fsn1', resolvedReservation: reservation(), projectScaling: {} }
-    } as unknown as TaskRunnerState;
-    const rc = { env: { DATABASE: database, NODE_LIFECYCLE: { idFromName: (id: string) => id, get: () => ({ tryClaim }) } },
-      ctx: { storage: { put: async () => undefined } }, assertRecoveryAuthority: async () => undefined
-    } as unknown as TaskRunnerContext;
-    const result = await tryClaimWarmNode(state, rc);
-    expect(authorityReads).toBe(2);
-    expect(tryClaim).toHaveBeenCalledTimes(requester === 'owner' ? 1 : 0);
-    if (requester === 'owner') expect(result?.nodeId).toBe('node-1');
-    else expect(result).toBeNull();
-    expect(sqlite?.prepare('SELECT claimed_warm_node_id AS nodeId FROM tasks WHERE id = ?').get(requester))
-      .toEqual({ nodeId: requester === 'owner' ? 'node-1' : null });
-  });
+  it.each(['owner', 'contender'])(
+    'revalidates warm discovery at the claim boundary (%s)',
+    async (requester) => {
+      const database = createDb();
+      seedNode({
+        capacity_pool_id: null,
+        capacity_pool_scope: null,
+        capacity_pool_revision: null,
+        capacity_source_id: null,
+        capacity_pool_candidate_id: null,
+        capacity_pool_project_id: null,
+        warm_since: new Date().toISOString(),
+      });
+      sqlite?.exec('DELETE FROM capacity_pools');
+      sqlite
+        ?.prepare('INSERT INTO tasks(id, user_id, project_id, status) VALUES (?, ?, ?, ?)')
+        .run(requester, 'user-1', 'project-1', 'queued');
+      let authorityReads = 0;
+      const prepare = database.prepare.bind(database);
+      vi.spyOn(database, 'prepare').mockImplementation((query) => {
+        const statement = prepare(query);
+        if (!query.includes('SELECT n.id FROM nodes n')) return statement;
+        const bind = statement.bind.bind(statement);
+        statement.bind = (...values) => {
+          const bound = bind(...values);
+          const all = bound.all.bind(bound);
+          Object.defineProperty(bound, 'all', {
+            value: async () => {
+              const result = await all();
+              if (++authorityReads === 1) {
+                if (requester === 'owner') sqlite?.exec("DELETE FROM tasks WHERE id = 'owner'");
+                seedOwner(); // Owner claim arrives AFTER discovery, BEFORE the final warm claim.
+              }
+              return result;
+            },
+          });
+          return bound;
+        };
+        return statement;
+      });
+      const tryClaim = vi.fn(async () => {
+        await database
+          .prepare('UPDATE tasks SET claimed_warm_node_id = ? WHERE id = ?')
+          .bind('node-1', requester)
+          .run();
+        return { claimed: true };
+      });
+      const state = {
+        taskId: requester,
+        userId: 'user-1',
+        projectId: 'project-1',
+        stepResults: {},
+        config: {
+          vmSize: 'large',
+          vmLocation: 'fsn1',
+          resolvedReservation: reservation(),
+          projectScaling: {},
+        },
+      } as unknown as TaskRunnerState;
+      const rc = {
+        env: {
+          DATABASE: database,
+          NODE_LIFECYCLE: { idFromName: (id: string) => id, get: () => ({ tryClaim }) },
+        },
+        ctx: { storage: { put: async () => undefined } },
+        assertRecoveryAuthority: async () => undefined,
+      } as unknown as TaskRunnerContext;
+      const result = await tryClaimWarmNode(state, rc);
+      expect(authorityReads).toBe(2);
+      expect(tryClaim).toHaveBeenCalledTimes(requester === 'owner' ? 1 : 0);
+      if (requester === 'owner') expect(result?.nodeId).toBe('node-1');
+      else expect(result).toBeNull();
+      expect(
+        sqlite
+          ?.prepare('SELECT claimed_warm_node_id AS nodeId FROM tasks WHERE id = ?')
+          .get(requester)
+      ).toEqual({ nodeId: requester === 'owner' ? 'node-1' : null });
+    }
+  );
 
   it.each(['queued', 'delegated', 'in_progress'])(
     'holds an unplaced %s owner node in selection and atomic admission',
@@ -2096,11 +2114,7 @@ describe('auto-provisioned node owner hold', () => {
       seedOwner();
       const admit = () =>
         path === 'insert'
-          ? reserveWorkspacePlacement(
-              database,
-              reserveInput(capacitySnapshot()),
-              admissionPolicy()
-            )
+          ? reserveWorkspacePlacement(database, reserveInput(capacitySnapshot()), admissionPolicy())
           : path === 'attach'
             ? attachPrecreatedWorkspacePlacement(
                 database,

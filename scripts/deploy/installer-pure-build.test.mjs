@@ -157,7 +157,7 @@ test('workspace artifact build scripts and their lifecycle/nested scripts stay p
 test('selected Go make targets contain no validation, including prerequisites', () => {
   for (const [directory, targets] of [
     ['packages/cli', ['build-all', 'version']],
-    ['packages/vm-agent', ['prepare-container', 'build-all']],
+    ['packages/vm-agent', ['prepare-container', 'build-linux-amd64', 'build-linux-arm64']],
   ]) {
     const commands = execFileSync(
       'make',
@@ -166,6 +166,19 @@ test('selected Go make targets contain no validation, including prerequisites', 
     );
     assertPure(commands.replace(/\$\(GO\)/g, 'go'), directory);
   }
+});
+
+test('CLI builds carry nothing but their source, because deploys cache them by it', () => {
+  const recipe = execFileSync('make', ['-n', '-C', resolve(root, 'packages/cli'), 'build-all'], {
+    encoding: 'utf8',
+  });
+  const builds = recipe
+    .split('\n')
+    .filter((line) => line.includes(' build ') && line.includes('./cmd/sam'));
+  assert.equal(builds.length, 1);
+  // The commit (-buildvcs), the checkout path (-trimpath) and the host's libc (cgo).
+  assert.match(builds[0], /CGO_ENABLED=0 .* build -trimpath -buildvcs=false /);
+  assert.doesNotMatch(builds[0], /ldflags/);
 });
 
 test('guard catches forbidden runners in shell commands and engine command arrays', () => {

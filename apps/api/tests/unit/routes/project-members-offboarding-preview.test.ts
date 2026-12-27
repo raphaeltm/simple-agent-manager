@@ -5,6 +5,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { projectMembersRoutes } from '../../../src/routes/projects/members';
+import {
+  makeMember,
+  makeNode,
+  makeProject,
+  makeTask,
+  makeTrigger,
+  offboardingSelect,
+} from './project-members-offboarding-fixtures';
 
 const mocks = vi.hoisted(() => ({
   currentUserId: 'owner-user',
@@ -29,177 +37,6 @@ vi.mock('../../../src/middleware/project-auth', async (importOriginal) => {
 
 type QueryResult = unknown[];
 
-function makeProject(overrides: Partial<schema.Project> = {}): schema.Project {
-  return {
-    id: 'proj-1',
-    userId: 'owner-user',
-    name: 'Shared Project',
-    normalizedName: 'shared-project',
-    description: null,
-    installationId: 'inst-1',
-    repository: 'acme/repo',
-    defaultBranch: 'main',
-    repoProvider: 'github',
-    artifactsRepoId: null,
-    githubRepoId: 42,
-    githubRepoNodeId: 'R_repo',
-    defaultVmSize: null,
-    defaultAgentType: 'claude-code',
-    defaultWorkspaceProfile: null,
-    defaultDevcontainerConfigName: null,
-    defaultProvider: 'hetzner',
-    defaultLocation: null,
-    agentDefaults: null,
-    workspaceIdleTimeoutMs: null,
-    nodeIdleTimeoutMs: null,
-    taskExecutionTimeoutMs: null,
-    maxConcurrentTasks: null,
-    maxDispatchDepth: null,
-    maxSubTasksPerTask: null,
-    warmNodeTimeoutMs: null,
-    nodeCpuThresholdPercent: null,
-    nodeMemoryThresholdPercent: null,
-    status: 'active',
-    lastActivityAt: null,
-    activeSessionCount: 0,
-    createdBy: 'owner-user',
-    createdAt: '2026-07-05T00:00:00.000Z',
-    updatedAt: '2026-07-05T00:00:00.000Z',
-    ...overrides,
-  };
-}
-
-function makeMember(
-  userId: string,
-  role: schema.ProjectMember['role'] = 'admin'
-): schema.ProjectMember {
-  return {
-    projectId: 'proj-1',
-    userId,
-    role,
-    status: 'active',
-    invitedBy: role === 'owner' ? null : 'owner-user',
-    removedAt: null,
-    createdAt: '2026-07-05T00:00:00.000Z',
-    updatedAt: '2026-07-05T00:00:00.000Z',
-  };
-}
-
-function makeTrigger(overrides: Partial<schema.TriggerRow> = {}): schema.TriggerRow {
-  return {
-    id: 'trigger-personal',
-    projectId: 'proj-1',
-    userId: 'departing-user',
-    name: 'Nightly maintenance',
-    description: null,
-    status: 'active',
-    sourceType: 'cron',
-    cronExpression: '0 2 * * *',
-    cronTimezone: 'UTC',
-    skipIfRunning: true,
-    promptTemplate: 'Check the repo',
-    agentProfileId: null,
-    skillId: null,
-    taskMode: 'task',
-    vmSizeOverride: null,
-    maxConcurrent: 1,
-    lastTriggeredAt: null,
-    triggerCount: 0,
-    nextFireAt: '2026-07-06T02:00:00.000Z',
-    credentialBlockedReason: null,
-    credentialBlockedAt: null,
-    credentialBlockedBy: null,
-    createdAt: '2026-07-05T00:00:00.000Z',
-    updatedAt: '2026-07-05T00:00:00.000Z',
-    ...overrides,
-  };
-}
-
-function makeTask(overrides: Partial<schema.Task> = {}): schema.Task {
-  return {
-    id: 'task-running',
-    projectId: 'proj-1',
-    userId: 'departing-user',
-    parentTaskId: null,
-    workspaceId: null,
-    title: 'Investigate prod issue',
-    description: null,
-    status: 'running',
-    executionStep: null,
-    priority: 0,
-    agentProfileHint: null,
-    skillId: null,
-    skillHint: null,
-    startedAt: '2026-07-05T00:00:00.000Z',
-    completedAt: null,
-    errorMessage: null,
-    outputSummary: null,
-    outputBranch: null,
-    outputPrUrl: null,
-    completionEvidence: null,
-    finalizedAt: null,
-    taskMode: 'task',
-    dispatchDepth: 0,
-    autoProvisionedNodeId: null,
-    triggeredBy: 'user',
-    triggerId: null,
-    triggerExecutionId: null,
-    agentCredentialSource: 'user',
-    credentialAttributionUserId: 'departing-user',
-    credentialAttributionProjectId: null,
-    credentialAttributionSource: 'user',
-    credentialBlockedReason: null,
-    credentialBlockedAt: null,
-    missionId: null,
-    schedulerState: null,
-    requestedVmSize: null,
-    requestedVmSizeSource: null,
-    provisionedVmSize: null,
-    resourceRequirementsJson: null,
-    resourceRequirementsSource: null,
-    resolvedReservationJson: null,
-    placementExplanationJson: null,
-    createdBy: 'departing-user',
-    createdAt: '2026-07-05T00:00:00.000Z',
-    updatedAt: '2026-07-05T00:00:00.000Z',
-    ...overrides,
-  };
-}
-
-function makeNode(overrides: Partial<schema.Node> = {}): schema.Node {
-  return {
-    id: 'node-live',
-    userId: 'departing-user',
-    name: 'workspace-node',
-    status: 'active',
-    vmSize: 'medium',
-    vmLocation: 'nbg1',
-    cloudProvider: 'hetzner',
-    providerInstanceId: 'hcloud-1',
-    ipAddress: '203.0.113.10',
-    backendDnsRecordId: null,
-    lastHeartbeatAt: '2026-07-05T00:00:00.000Z',
-    agentReadyAt: '2026-07-05T00:00:00.000Z',
-    healthStatus: 'healthy',
-    heartbeatStaleAfterSeconds: 180,
-    lastMetrics: null,
-    warmSince: null,
-    credentialSource: 'user',
-    credentialAttributionUserId: 'departing-user',
-    credentialAttributionProjectId: null,
-    credentialAttributionSource: 'user',
-    offboardingStatus: null,
-    offboardingBlockedReason: null,
-    offboardingBlockedAt: null,
-    nodeRole: 'workspace',
-    nodeMode: 'shared',
-    errorMessage: null,
-    createdAt: '2026-07-05T00:00:00.000Z',
-    updatedAt: '2026-07-05T00:00:00.000Z',
-    ...overrides,
-  };
-}
-
 describe('project member offboarding preview', () => {
   let app: Hono<{ Bindings: Env }>;
   let selectResults: QueryResult[];
@@ -215,7 +52,11 @@ describe('project member offboarding preview', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.currentUserId = 'owner-user';
-    mocks.requireProjectCapability.mockResolvedValue(makeProject());
+    mocks.requireProjectCapability.mockResolvedValue({
+      ...makeProject(),
+      defaultProvider: 'hetzner',
+      defaultLocation: null,
+    });
     selectResults = [];
     // Active members available as a trigger execution principal. Overridden by
     // the case that asserts reattach is withheld when none remain.
@@ -226,40 +67,11 @@ describe('project member offboarding preview', () => {
     insertedRows = [];
     updatedRows = [];
 
-    const makeSelectBuilder = () => {
-      const chain: Record<string, unknown> = {};
-      chain.from = vi.fn(() => chain);
-      chain.innerJoin = vi.fn(() => chain);
-      chain.leftJoin = vi.fn(() => chain);
-      chain.where = vi.fn(() => chain);
-      chain.limit = vi.fn(() => Promise.resolve(selectResults.shift() ?? []));
-      chain.orderBy = vi.fn(() => Promise.resolve(selectResults.shift() ?? []));
-      chain.then = (
-        resolve: (value: QueryResult) => unknown,
-        reject: (reason?: unknown) => unknown
-      ) => Promise.resolve(selectResults.shift() ?? []).then(resolve, reject);
-      return chain;
-    };
-
     const mockDb = {
-      // `enumerateOffboardingResources` now also loads the active members who
-      // could serve as a trigger execution principal. That lookup is answered
-      // out-of-band, keyed on its distinctive {userId, role, status} projection,
-      // so it does not shift the positional sequences these cases were written
-      // against. The predicate itself is proven against real project_members
-      // rows in tests/unit/services/offboarding-trigger-execution-principal.test.ts.
-      select: vi.fn((projection?: Record<string, unknown>) => {
-        const keys = projection ? Object.keys(projection).sort().join(',') : '';
-        if (keys === 'role,status,userId') {
-          const chain: Record<string, unknown> = {};
-          chain.from = vi.fn(() => chain);
-          chain.where = vi.fn(() => chain);
-          chain.then = (resolve: (value: QueryResult) => unknown) =>
-            Promise.resolve(executionPrincipalMembers).then(resolve);
-          return chain;
-        }
-        return makeSelectBuilder();
-      }),
+      select: offboardingSelect(
+        () => selectResults.shift() ?? [],
+        () => executionPrincipalMembers
+      ),
       update: vi.fn((table: unknown) => ({
         set: vi.fn((values: Record<string, unknown>) => {
           updatedRows.push({ table, values });
@@ -327,7 +139,14 @@ describe('project member offboarding preview', () => {
         },
       ],
       [makeTrigger()],
-      [makeTask()],
+      [
+        makeTask({
+          id: 'task-running',
+          title: 'Investigate prod issue',
+          status: 'running',
+          startedAt: '2026-07-05T00:00:00.000Z',
+        }),
+      ],
       [{ workspaceId: 'workspace-1', workspaceName: 'Main workspace', node }],
       [],
       [

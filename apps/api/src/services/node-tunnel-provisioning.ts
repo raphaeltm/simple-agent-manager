@@ -70,8 +70,9 @@ export interface EnsureNodeTunnelInput {
   onPhase?: (phase: NodeTunnelProvisioningPhase) => void;
 }
 
-/** Fence for every node-row write: the exact live managed VM incarnation. */
-const NODE_LIVE_FENCE_SQL = `id = ? AND user_id = ? AND runtime = 'vm' AND node_class = 'managed'
+/** Fence for every node-row write: the exact live VM or registered-machine incarnation. */
+const NODE_LIVE_FENCE_SQL = `id = ? AND user_id = ? AND runtime = 'vm'
+  AND node_class IN ('managed', 'user-owned')
   AND runtime_incarnation_id = ? AND runtime_termination_confirmed_at IS NULL
   AND status NOT IN ('deleted', 'stopped', 'destroying')`;
 

@@ -50,6 +50,12 @@ describe('node resource model', () => {
     ).toMatchObject({ title: 'Instant container', location: 'Cloudflare' });
   });
 
+  it('calls a registered machine by the name its owner gave it', () => {
+    expect(
+      machineSpec({ ...baseNode, name: 'studio-mac', nodeClass: 'user-owned' as never })
+    ).toMatchObject({ title: 'studio-mac', location: 'Your own machine' });
+  });
+
   it('sums sessions per bucket start and keeps a bucket only one session reported', () => {
     const total = sumSeries([
       { start: [0, 60_000], cpuMillis: [100, 200], memoryBytes: [10, null] },

@@ -8,7 +8,6 @@ import { DEFAULT_PROJECT_EVENT_LIMITS } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
 import { canonicalJson } from '../lib/canonical-json';
-import { log } from '../lib/logger';
 import { buildGitHubProjectEventDisplay } from './github-project-event-display';
 import { findProjectsForGitHubRepository } from './github-project-repositories';
 import { type GitHubWebhookEvent, parseWebhookPayload } from './github-trigger-filter';
@@ -448,27 +447,4 @@ function timestampValue(value: unknown): number | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
-}
-
-export async function handleGitHubProjectEventAdmission(
-  env: Env,
-  input: AdmitGitHubWebhookProjectEventsInput
-): Promise<void> {
-  try {
-    const result = await admitGitHubWebhookProjectEvents(env, input);
-    if (result.admittedEvents.length > 0) {
-      log.info('github.webhook.project_events_admitted', {
-        deliveryId: result.deliveryId,
-        eventType: result.eventType,
-        admittedEvents: result.admittedEvents.length,
-        outcomes: result.admittedEvents.map((event) => event.outcome),
-      });
-    }
-  } catch (err) {
-    log.error('github.webhook.project_event_admission_error', {
-      deliveryId: input.deliveryId,
-      eventType: input.eventType,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
 }

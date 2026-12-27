@@ -8,63 +8,22 @@
  * See: specs/018-project-first-architecture/research.md (Decision 3)
  */
 import type {
-  AckProjectEventDeliveryInput,
-  AdmitProjectEventInput,
   AgentMailboxMessage,
-  CancelProjectEventSubscriptionInput,
-  CatchUpProjectEventChannelInput,
   CheckpointEpisode,
   CheckpointEpisodeTransitionInput,
   CommentAuthor,
   CommentReply,
   CommentStatus,
   CreateCheckpointEpisodeInput,
-  CreateProjectEventDeliveryBatchInput,
-  CreateProjectEventSubscriptionInput,
   DeliveryState,
-  ExpireProjectEventSubscriptionsInput,
-  FollowProjectEventChannelInput,
-  FollowProjectEventChannelResult,
-  GetProjectEventInput,
-  GetProjectEventRecentStatusInput,
-  GetProjectEventSubscriptionInput,
   InboxItemCommentThread,
   LibraryFileCommentMutationResponse,
-  ListProjectEventChannelsInput,
-  ListProjectEventChannelSubscribersInput,
-  ListProjectEventDeliveryAttemptsInput,
-  ListProjectEventDeliveryBatchesInput,
-  ListProjectEventSubscriptionEventsInput,
-  ListProjectEventSubscriptionsInput,
   MessageClass,
   MessageCommentListResponse,
   MessageCommentMutationResponse,
   MessageCommentReplyMutationResponse,
   MessageCommentThread,
   MessageCursor,
-  ProjectEventAdmissionResult,
-  ProjectEventChannelHistory,
-  ProjectEventChannelHistoryInput,
-  ProjectEventChannelList,
-  ProjectEventChannelSubscriberList,
-  ProjectEventDeliveryAckResult,
-  ProjectEventDeliveryAttemptListResult,
-  ProjectEventDeliveryAttemptMutationResult,
-  ProjectEventDeliveryBatchListResult,
-  ProjectEventDeliveryBatchMutationResult,
-  ProjectEventExpireSubscriptionsResult,
-  ProjectEventRecentStatus,
-  ProjectEventRetentionResult,
-  ProjectEventSubscriptionEvent,
-  ProjectEventSubscriptionEventListResult,
-  ProjectEventSubscriptionListResult,
-  ProjectEventSubscriptionMutationResult,
-  PublishProjectEventChannelInput,
-  PublishProjectEventChannelResult,
-  RecordProjectEventDeliveryAttemptInput,
-  RunProjectEventRetentionInput,
-  SendAgentChannelMessageInput,
-  SendAgentChannelMessageResult,
   SessionActivityTerminalReason,
   SessionUndeliveredPrompt,
 } from '@simple-agent-manager/shared';
@@ -176,7 +135,6 @@ import {
   type ProjectDataArchiveOwnerRef,
 } from '../archive/contract';
 import { projectDataPorts } from '../do/ports';
-import type { ValidateProjectEventWakeRecoveryAuthorityInput } from '../do/project-events-wake-delivery';
 import type { AcceptedPromptDelivery, AcceptPromptDeliveryInput } from '../do/prompt-delivery';
 import type { CancelUnissuedSessionPromptsResult } from '../do/prompt-delivery-cancellation';
 import { BROWSER_SOCKET_ACTOR_HEADER } from '../do/session-sockets';
@@ -448,107 +406,6 @@ async function callProjectDataOwnerWithRetry<T>(
     forgetEnsured: () => forgetEnsuredOwner(env, ownerName),
     normalizeError: (err) => normalizeProjectDataRpcError(projectId, operation, err),
     call,
-  });
-}
-
-type ProjectDataEventInput<T extends { projectId: string }> = Omit<T, 'projectId'>;
-
-function withProjectId<T extends { projectId: string }>(
-  projectId: string,
-  input: ProjectDataEventInput<T>
-): T {
-  return { ...input, projectId } as T;
-}
-
-type ProjectDataEventRpc = {
-  publishProjectEventChannel(
-    input: PublishProjectEventChannelInput
-  ): Promise<PublishProjectEventChannelResult>;
-  sendAgentChannelMessage(
-    input: SendAgentChannelMessageInput
-  ): Promise<SendAgentChannelMessageResult>;
-  listProjectEventChannelSubscribers(
-    input: ListProjectEventChannelSubscribersInput
-  ): Promise<ProjectEventChannelSubscriberList>;
-  listProjectEventChannels(input: ListProjectEventChannelsInput): Promise<ProjectEventChannelList>;
-  getProjectEventChannelHistory(
-    input: ProjectEventChannelHistoryInput
-  ): Promise<ProjectEventChannelHistory>;
-  followProjectEventChannel(
-    input: FollowProjectEventChannelInput
-  ): Promise<FollowProjectEventChannelResult>;
-  catchUpProjectEventChannel(
-    input: CatchUpProjectEventChannelInput
-  ): Promise<FollowProjectEventChannelResult>;
-  admitProjectEvent(input: AdmitProjectEventInput): Promise<ProjectEventAdmissionResult>;
-  createProjectEventSubscription(
-    input: CreateProjectEventSubscriptionInput
-  ): Promise<ProjectEventSubscriptionMutationResult>;
-  listProjectEventSubscriptions(
-    input: ListProjectEventSubscriptionsInput
-  ): Promise<ProjectEventSubscriptionListResult>;
-  getProjectEventSubscription(
-    input: GetProjectEventSubscriptionInput
-  ): Promise<ProjectEventSubscriptionMutationResult['subscription'] | null>;
-  cancelProjectEventSubscription(
-    input: CancelProjectEventSubscriptionInput
-  ): Promise<ProjectEventSubscriptionMutationResult>;
-  expireProjectEventSubscriptions(
-    input: ExpireProjectEventSubscriptionsInput
-  ): Promise<ProjectEventExpireSubscriptionsResult>;
-  createProjectEventDeliveryBatch(
-    input: CreateProjectEventDeliveryBatchInput
-  ): Promise<ProjectEventDeliveryBatchMutationResult>;
-  listProjectEventSubscriptionEvents(
-    input: ListProjectEventSubscriptionEventsInput
-  ): Promise<ProjectEventSubscriptionEventListResult | null>;
-  getProjectEvent(input: GetProjectEventInput): Promise<ProjectEventSubscriptionEvent | null>;
-  ackProjectEventDelivery(
-    input: AckProjectEventDeliveryInput
-  ): Promise<ProjectEventDeliveryAckResult | null>;
-  listProjectEventDeliveryBatches(
-    input: ListProjectEventDeliveryBatchesInput
-  ): Promise<ProjectEventDeliveryBatchListResult>;
-  recordProjectEventDeliveryAttempt(
-    input: RecordProjectEventDeliveryAttemptInput
-  ): Promise<ProjectEventDeliveryAttemptMutationResult>;
-  listProjectEventDeliveryAttempts(
-    input: ListProjectEventDeliveryAttemptsInput
-  ): Promise<ProjectEventDeliveryAttemptListResult>;
-  getProjectEventRecentStatus(
-    input: GetProjectEventRecentStatusInput
-  ): Promise<ProjectEventRecentStatus>;
-  validateProjectEventWakeRecoveryAuthority(
-    input: ValidateProjectEventWakeRecoveryAuthorityInput
-  ): Promise<boolean> | boolean;
-  runProjectEventRetention(
-    input: RunProjectEventRetentionInput
-  ): Promise<ProjectEventRetentionResult>;
-};
-
-function projectEventRpc(stub: DurableObjectStub<ProjectData>): ProjectDataEventRpc {
-  return stub as unknown as ProjectDataEventRpc;
-}
-
-type ProjectDataEventOperation = keyof ProjectDataEventRpc;
-type ProjectDataEventOperationInput<T extends ProjectDataEventOperation> = Parameters<
-  ProjectDataEventRpc[T]
->[0];
-type ProjectDataEventOperationResult<T extends ProjectDataEventOperation> = Awaited<
-  ReturnType<ProjectDataEventRpc[T]>
->;
-
-function callProjectDataEvent<T extends ProjectDataEventOperation>(
-  env: Env,
-  projectId: string,
-  operation: T,
-  input: ProjectDataEventInput<ProjectDataEventOperationInput<T>>
-): Promise<ProjectDataEventOperationResult<T>> {
-  return callProjectDataNoRetry(env, projectId, operation, (stub) => {
-    const method = projectEventRpc(stub)[operation] as (
-      input: ProjectDataEventOperationInput<T>
-    ) => Promise<ProjectDataEventOperationResult<T>>;
-    return method(withProjectId(projectId, input));
   });
 }
 
@@ -2192,190 +2049,93 @@ export async function revokeSessionAccessForDepartedMember(
 // ProjectData Event Subscription Core
 // =========================================================================
 
-export function publishProjectEventChannel(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<PublishProjectEventChannelInput>
-) {
-  return callProjectDataEvent(env, projectId, 'publishProjectEventChannel', input);
+// Derive event inputs and results from the DO. The project is supplied by the
+// caller's route, never by a field in the event payload.
+type EventOperation =
+  | 'publishProjectEventChannel'
+  | 'sendAgentChannelMessage'
+  | 'listProjectEventChannelSubscribers'
+  | 'listProjectEventChannels'
+  | 'getProjectEventChannelHistory'
+  | 'followProjectEventChannel'
+  | 'catchUpProjectEventChannel'
+  | 'admitProjectEvent'
+  | 'createProjectEventSubscription'
+  | 'listProjectEventSubscriptions'
+  | 'getProjectEventSubscription'
+  | 'cancelProjectEventSubscription'
+  | 'expireProjectEventSubscriptions'
+  | 'createProjectEventDeliveryBatch'
+  | 'listProjectEventSubscriptionEvents'
+  | 'getProjectEvent'
+  | 'ackProjectEventDelivery'
+  | 'listProjectEventDeliveryBatches'
+  | 'recordProjectEventDeliveryAttempt'
+  | 'listProjectEventDeliveryAttempts'
+  | 'getProjectEventRecentStatus'
+  | 'validateProjectEventWakeRecoveryAuthority'
+  | 'runProjectEventRetention';
+type EventInput<K extends EventOperation> = Parameters<ProjectData[K]>[0];
+type EventPayload<K extends EventOperation> = Omit<EventInput<K>, 'projectId'>;
+type EventResult<K extends EventOperation> = Awaited<ReturnType<ProjectData[K]>>;
+
+function projectEvent<K extends EventOperation>(operation: K) {
+  return (env: Env, projectId: string, input: EventPayload<K>) =>
+    callProjectDataNoRetry(env, projectId, operation, (stub) => {
+      // Dynamic lookup loses the correlation between the method and its payload.
+      type Method = (value: EventInput<K>) => Promise<EventResult<K>>;
+      const method = (stub as unknown as Record<K, Method>)[operation];
+      return method({ ...input, projectId } as EventInput<K>);
+    });
 }
 
+function optionalProjectEvent<K extends EventOperation>(operation: K, defaults: EventPayload<K>) {
+  const call = projectEvent(operation);
+  return (env: Env, projectId: string, input = defaults) => call(env, projectId, input);
+}
+
+export const publishProjectEventChannel = projectEvent('publishProjectEventChannel');
 /** Preview: send an ordinary agent message over its SAM-managed pair channel. */
-export function sendAgentChannelMessage(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<SendAgentChannelMessageInput>
-) {
-  return callProjectDataEvent(env, projectId, 'sendAgentChannelMessage', input);
-}
-
-export function listProjectEventChannelSubscribers(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ListProjectEventChannelSubscribersInput>
-) {
-  return callProjectDataEvent(env, projectId, 'listProjectEventChannelSubscribers', input);
-}
-
-export function listProjectEventChannels(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ListProjectEventChannelsInput> = {}
-) {
-  return callProjectDataEvent(env, projectId, 'listProjectEventChannels', input);
-}
-
-export function getProjectEventChannelHistory(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ProjectEventChannelHistoryInput>
-) {
-  return callProjectDataEvent(env, projectId, 'getProjectEventChannelHistory', input);
-}
-
-export function followProjectEventChannel(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<FollowProjectEventChannelInput>
-) {
-  return callProjectDataEvent(env, projectId, 'followProjectEventChannel', input);
-}
-
-export function catchUpProjectEventChannel(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<CatchUpProjectEventChannelInput>
-) {
-  return callProjectDataEvent(env, projectId, 'catchUpProjectEventChannel', input);
-}
-
-export async function admitProjectEvent(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<AdmitProjectEventInput>
-): Promise<ProjectEventAdmissionResult> {
-  return callProjectDataEvent(env, projectId, 'admitProjectEvent', input);
-}
-
-export async function createProjectEventSubscription(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<CreateProjectEventSubscriptionInput>
-): Promise<ProjectEventSubscriptionMutationResult> {
-  return callProjectDataEvent(env, projectId, 'createProjectEventSubscription', input);
-}
-
-export async function listProjectEventSubscriptions(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ListProjectEventSubscriptionsInput> = {}
-): Promise<ProjectEventSubscriptionListResult> {
-  return callProjectDataEvent(env, projectId, 'listProjectEventSubscriptions', input);
-}
-
-export async function getProjectEventSubscription(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<GetProjectEventSubscriptionInput>
-): Promise<ProjectEventSubscriptionMutationResult['subscription'] | null> {
-  return callProjectDataEvent(env, projectId, 'getProjectEventSubscription', input);
-}
-
-export async function cancelProjectEventSubscription(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<CancelProjectEventSubscriptionInput>
-): Promise<ProjectEventSubscriptionMutationResult> {
-  return callProjectDataEvent(env, projectId, 'cancelProjectEventSubscription', input);
-}
-
-export async function expireProjectEventSubscriptions(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ExpireProjectEventSubscriptionsInput> = {}
-): Promise<ProjectEventExpireSubscriptionsResult> {
-  return callProjectDataEvent(env, projectId, 'expireProjectEventSubscriptions', input);
-}
-
-export async function createProjectEventDeliveryBatch(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<CreateProjectEventDeliveryBatchInput>
-): Promise<ProjectEventDeliveryBatchMutationResult> {
-  return callProjectDataEvent(env, projectId, 'createProjectEventDeliveryBatch', input);
-}
-
-export async function listProjectEventSubscriptionEvents(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ListProjectEventSubscriptionEventsInput>
-): Promise<ProjectEventSubscriptionEventListResult | null> {
-  return callProjectDataEvent(env, projectId, 'listProjectEventSubscriptionEvents', input);
-}
-
-export async function getProjectEvent(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<GetProjectEventInput>
-): Promise<ProjectEventSubscriptionEvent | null> {
-  return callProjectDataEvent(env, projectId, 'getProjectEvent', input);
-}
-
-export async function ackProjectEventDelivery(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<AckProjectEventDeliveryInput>
-): Promise<ProjectEventDeliveryAckResult | null> {
-  return callProjectDataEvent(env, projectId, 'ackProjectEventDelivery', input);
-}
-
-export async function listProjectEventDeliveryBatches(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ListProjectEventDeliveryBatchesInput> = {}
-): Promise<ProjectEventDeliveryBatchListResult> {
-  return callProjectDataEvent(env, projectId, 'listProjectEventDeliveryBatches', input);
-}
-
-export async function recordProjectEventDeliveryAttempt(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<RecordProjectEventDeliveryAttemptInput>
-): Promise<ProjectEventDeliveryAttemptMutationResult> {
-  return callProjectDataEvent(env, projectId, 'recordProjectEventDeliveryAttempt', input);
-}
-
-export async function listProjectEventDeliveryAttempts(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ListProjectEventDeliveryAttemptsInput> = {}
-): Promise<ProjectEventDeliveryAttemptListResult> {
-  return callProjectDataEvent(env, projectId, 'listProjectEventDeliveryAttempts', input);
-}
-
-export async function getProjectEventRecentStatus(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<GetProjectEventRecentStatusInput> = {}
-): Promise<ProjectEventRecentStatus> {
-  return callProjectDataEvent(env, projectId, 'getProjectEventRecentStatus', input);
-}
-
-export async function validateProjectEventWakeRecoveryAuthority(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<ValidateProjectEventWakeRecoveryAuthorityInput>
-): Promise<boolean> {
-  return callProjectDataEvent(env, projectId, 'validateProjectEventWakeRecoveryAuthority', input);
-}
-
-export async function runProjectEventRetention(
-  env: Env,
-  projectId: string,
-  input: ProjectDataEventInput<RunProjectEventRetentionInput> = {}
-): Promise<ProjectEventRetentionResult> {
-  return callProjectDataEvent(env, projectId, 'runProjectEventRetention', input);
-}
+export const sendAgentChannelMessage = projectEvent('sendAgentChannelMessage');
+export const listProjectEventChannelSubscribers = projectEvent(
+  'listProjectEventChannelSubscribers'
+);
+export const listProjectEventChannels = optionalProjectEvent('listProjectEventChannels', {});
+export const getProjectEventChannelHistory = projectEvent('getProjectEventChannelHistory');
+export const followProjectEventChannel = projectEvent('followProjectEventChannel');
+export const catchUpProjectEventChannel = projectEvent('catchUpProjectEventChannel');
+export const admitProjectEvent = projectEvent('admitProjectEvent');
+export const createProjectEventSubscription = projectEvent('createProjectEventSubscription');
+export const listProjectEventSubscriptions = optionalProjectEvent(
+  'listProjectEventSubscriptions',
+  {}
+);
+export const getProjectEventSubscription = projectEvent('getProjectEventSubscription');
+export const cancelProjectEventSubscription = projectEvent('cancelProjectEventSubscription');
+export const expireProjectEventSubscriptions = optionalProjectEvent(
+  'expireProjectEventSubscriptions',
+  {}
+);
+export const createProjectEventDeliveryBatch = projectEvent('createProjectEventDeliveryBatch');
+export const listProjectEventSubscriptionEvents = projectEvent(
+  'listProjectEventSubscriptionEvents'
+);
+export const getProjectEvent = projectEvent('getProjectEvent');
+export const ackProjectEventDelivery = projectEvent('ackProjectEventDelivery');
+export const listProjectEventDeliveryBatches = optionalProjectEvent(
+  'listProjectEventDeliveryBatches',
+  {}
+);
+export const recordProjectEventDeliveryAttempt = projectEvent('recordProjectEventDeliveryAttempt');
+export const listProjectEventDeliveryAttempts = optionalProjectEvent(
+  'listProjectEventDeliveryAttempts',
+  {}
+);
+export const getProjectEventRecentStatus = optionalProjectEvent('getProjectEventRecentStatus', {});
+export const validateProjectEventWakeRecoveryAuthority = projectEvent(
+  'validateProjectEventWakeRecoveryAuthority'
+);
+export const runProjectEventRetention = optionalProjectEvent('runProjectEventRetention', {});
 
 // --- Inbox item comments (inbox slice H1) ------------------------------------
 // Scoped to the asks id. Callers must have already proven the item belongs to `projectId` and

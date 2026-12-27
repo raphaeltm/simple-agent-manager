@@ -10,6 +10,7 @@ import { type FC, useId, useRef, useState } from 'react';
 import { useQueryScope } from '../../hooks/useQueryScope';
 import { isVisualStill, stillKindOf } from '../file-card/file-still';
 import { FILE_CARD_WIDTH, FileStillTile, FileSummaryRow } from '../file-card/FileCard';
+import { GALLERY_LANDING, useFileGalleryItem } from './file-gallery';
 import { libraryCardFile, libraryFileFactsQuery, refusalStatus } from './library-card-file';
 import { LibraryFileLink } from './LibraryFileLink';
 
@@ -94,8 +95,13 @@ export function LibraryFileCard({
   const query = useQuery(libraryFileFactsQuery(queryScope, projectId, fileId));
   const given = label?.trim() || null;
   const meta = query.data;
+  const filename = meta?.filename ?? given ?? undefined;
   // A refusal counts even over facts read earlier: a file deleted since must not stay a live card.
   const refused = refusalStatus(query.error);
+  const gallery = useFileGalleryItem<HTMLAnchorElement>(
+    { projectId, fileId, filename },
+    refused === null
+  );
   const row = shape === 'grid' ? 'col-span-2' : '';
   const card = `${CARD} ${compact ? 'max-w-none' : ''} ${row}`;
   if (refused !== null)
@@ -118,8 +124,10 @@ export function LibraryFileCard({
   const link = {
     projectId,
     fileId,
-    filename: meta?.filename ?? given ?? undefined,
+    filename,
     onClick: onOpen,
+    ref: gallery.ref,
+    galleryItemId: gallery.galleryItemId,
   };
   const still = stillKindOf(file);
   const version = meta?.updatedAt ?? '';
@@ -134,7 +142,7 @@ export function LibraryFileCard({
         aria-describedby={still === 'video' ? lengthId : undefined}
         title={title}
         data-testid={`${testId}-tile`}
-        className={`${shape === 'grid' ? 'block w-full' : 'inline-block max-w-full'} rounded-xl align-top no-underline ${FOCUS}`}
+        className={`${shape === 'grid' ? 'block w-full' : 'inline-block max-w-full'} rounded-xl align-top no-underline ${FOCUS} ${GALLERY_LANDING}`}
       >
         <FileStillTile
           file={file}
@@ -166,7 +174,7 @@ export function LibraryFileCard({
       // conversation: the facts line and the caption describe it.
       aria-describedby={caption ? `${factsId} ${captionId}` : factsId}
       data-testid={`${testId}-card`}
-      className={`${card} ${FOCUS}`}
+      className={`${card} ${FOCUS} ${GALLERY_LANDING}`}
     >
       <FileSummaryRow
         file={file}

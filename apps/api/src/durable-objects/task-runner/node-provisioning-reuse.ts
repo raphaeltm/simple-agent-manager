@@ -1,6 +1,6 @@
 import { log } from '../../lib/logger';
+import { findUsableRunningNode } from './machine-selection';
 import {
-  findNodeWithCapacity,
   releaseClaimedWarmNode,
   type ReusableNodeSelection,
   tryClaimWarmNode,
@@ -22,7 +22,7 @@ export async function trySelectReusableNodeForProvisioning(
     });
   }
 
-  const existingNode = await findNodeWithCapacity(state, rc);
+  const { node: existingNode } = await findUsableRunningNode(state, rc);
   if (existingNode) {
     if (await verifyNodeAgentHealthy(existingNode.nodeId, rc)) return existingNode;
     log.warn('task_runner_do.node_provisioning.existing_node_unhealthy', {

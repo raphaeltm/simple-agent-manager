@@ -73,6 +73,25 @@ describe('buildAccountsModel', () => {
     expect(claude.accounts[1]?.pinnedProjectIds).toEqual(['p-client']);
   });
 
+  it('keeps the first limit summary for an account', () => {
+    const first: AccountsSnapshot['limits'][number] = {
+      credentialReference: 'cc_credentials:cred-work',
+      credentialId: 'cred-work',
+      credentialName: null,
+      credentialSource: 'user',
+      provider: 'anthropic',
+      providerMode: 'oauth',
+      agentType: 'claude-code',
+      level: 'ok',
+      observedAt: 1,
+      windows: [],
+    };
+    const model = buildAccountsModel(
+      snapshot(WORK, { limits: [first, { ...first, observedAt: 2 }] })
+    );
+    expect(agentGroup(model, 'claude-code').defaultAccount?.usage).toBe(first);
+  });
+
   it('resolves every project: pins win, the rest follow the default', () => {
     const model = buildAccountsModel(snapshot(mergeRows(WORK, CLIENT)));
     const claude = agentGroup(model, 'claude-code');

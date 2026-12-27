@@ -6,6 +6,7 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { errors } from '../../middleware/error';
 import { sanitizeSnapshotDiagnosticText } from '../../services/secret-redaction';
+import { sessionSnapshotCompressionConfig } from '../../services/session-snapshot-compression';
 import {
   generateSessionSnapshotDirectUploadUrl,
   sessionSnapshotDirectUploadAvailable,
@@ -97,7 +98,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/prepare', async (c) => {
     snapshotId: prepared.snapshotId,
     generation: prepared.generation,
     expiresAt: prepared.expiresAt,
-    config: prepared.config,
+    config: { ...prepared.config, ...(await sessionSnapshotCompressionConfig(c.env)) },
     upload: uploadTargets.upload,
     directUpload: uploadTargets.directUpload,
   });
@@ -262,7 +263,15 @@ sessionSnapshotRoutes.get('/:id/session-snapshot/restore', async (c) => {
   if (!snapshot) {
     return c.json({ available: false, reason: 'snapshot_missing_or_unavailable' });
   }
-  return c.json(sessionSnapshotRestoreResponse(c.env, workspaceId, chatSessionId, snapshot));
+  return c.json(
+    await sessionSnapshotRestoreResponse(
+      c.env,
+      workspaceId,
+      chatSessionId,
+      snapshot,
+      c.req.query('homeCompression')
+    )
+  );
 });
 
 sessionSnapshotRoutes.get('/:id/session-snapshot/artifacts/:artifact', async (c) => {
