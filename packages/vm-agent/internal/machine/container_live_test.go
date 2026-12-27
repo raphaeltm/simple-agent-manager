@@ -140,24 +140,25 @@ func TestContainersOnRealDocker(t *testing.T) {
 		t.Error("the agent never reached the broker")
 	}
 
-	// The broker passes on an SAM MCP token renewal only for a slot whose record says its start kept
-	// the secret from the chat. A slot that still runs from an earlier agent (Docker's --init as
-	// process 1) has no such record, which is what the second renewal stands for.
-	renew := func() int {
-		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get("LIVE1").Secret, "mcpToken": "mcp-LIVE1"}
-		return call(r.broker, "POST", "/slots/LIVE1/api/workspaces/LIVE1/mcp-token/renew", "workspace-token", nil, body).Code
+	// The broker passes on an SAM MCP token renewal only for a slot whose secret has been kept from
+	// the chat since the slot was created. A slot from an earlier agent (Docker's --init as process
+	// 1, the secret in the chat's environment) has no such record, which clearing it stands for; its
+	// restart below does not change that, and only the new slot that continues it renews.
+	renew := func(id string) int {
+		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get(id).Secret, "mcpToken": "mcp-" + id}
+		return call(r.broker, "POST", "/slots/"+id+"/api/workspaces/"+id+"/mcp-token/renew", "workspace-token", nil, body).Code
 	}
 	if !r.slots.get("LIVE1").SecretShielded {
-		t.Error("a container start did not record that it kept the slot secret from the chat")
+		t.Error("a container slot is not recorded as keeping its secret from the chat")
 	}
-	if got := renew(); got != http.StatusOK {
+	if got := renew("LIVE1"); got != http.StatusOK {
 		t.Errorf("renewal for a container slot: %d", got)
 	}
 	if err := r.slots.change("LIVE1", func(s *Slot) { s.SecretShielded = false }); err != nil {
 		t.Fatal(err)
 	}
-	if got := renew(); got != http.StatusForbidden {
-		t.Errorf("renewal for a slot from before the shield: %d", got)
+	if got := renew("LIVE1"); got != http.StatusForbidden {
+		t.Errorf("renewal for a slot from an earlier agent: %d", got)
 	}
 
 	// A reboot, or Docker's own update, ends the containers. Files and inner images stay.
@@ -169,8 +170,8 @@ func TestContainersOnRealDocker(t *testing.T) {
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
-	if got := renew(); !r.slots.get("LIVE1").SecretShielded || got != http.StatusOK {
-		t.Errorf("after its restart the slot renews again: shielded %v, %d", r.slots.get("LIVE1").SecretShielded, got)
+	if got := renew("LIVE1"); got != http.StatusForbidden {
+		t.Errorf("a restart made the earlier slot's secret renew: %d", got)
 	}
 	// Asleep, and awake under a new id: the same folder, the same path, and nothing of Docker stays.
 	if err := errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1")); err != nil {
@@ -197,6 +198,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 	t.Logf("a sleeping workspace answers after %s", time.Since(began).Round(time.Millisecond))
 	if got, err := in("LIVE3", "cat a && pwd && touch new && echo $WORKSPACE_FILES_KEPT"); err != nil || got != "hi\n/workspaces/work\ntrue" {
 		t.Errorf("the woken workspace: %q %v", got, err)
+	}
+	if got := renew("LIVE3"); got != http.StatusOK {
+		t.Errorf("renewal for the new slot that continues the earlier one: %d", got)
 	}
 	if err := r.slots.remove(ctx, "LIVE3"); err != nil {
 		t.Fatal(err)

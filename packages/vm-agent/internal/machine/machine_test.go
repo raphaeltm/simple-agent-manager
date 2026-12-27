@@ -470,12 +470,16 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 	if got := do(renew, "workspace-token", map[string]string{"nodeId": "NODE1", "nodeToken": two.Secret}); got != 401 {
 		t.Errorf("renewal with another slot's secret: %d", got)
 	}
-	if got := do(renew, "workspace-token", map[string]string{"nodeId": "NODE1", "nodeToken": one.Secret}); got != 200 {
+	// A slot cannot pass the MCP renewal marker on to another call either.
+	if got := call(r.broker, "POST", renew, "workspace-token", nil, map[string]any{"nodeId": "NODE1", "nodeToken": one.Secret, "slotSecretShielded": true}).Code; got != 200 {
 		t.Errorf("renewal: %d", got)
 	}
 	calls := r.sam.calls("/api/workspaces/WS1/")
 	if len(calls) != 1 || calls[0].auth != "Bearer workspace-token" || !strings.Contains(calls[0].body, testNodeToken) {
 		t.Errorf("renewal forwarded as %+v", calls)
+	}
+	if strings.Contains(calls[0].body, "slotSecretShielded") {
+		t.Errorf("the MCP renewal marker reached a callback token renewal: %s", calls[0].body)
 	}
 }
 
@@ -509,13 +513,17 @@ func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
 	if len(calls) != 1 || calls[0].path != "/api/workspaces/WS1/mcp-token/renew" || calls[0].auth != "Bearer workspace-token" {
 		t.Fatalf("renewal forwarded as %+v", calls)
 	}
-	var sent map[string]string
+	var sent map[string]any
 	if err := json.Unmarshal([]byte(calls[0].body), &sent); err != nil {
 		t.Fatal(err)
 	}
 	if sent["mcpToken"] != "mcp-WS1" || sent["nodeId"] != "NODE1" || sent["nodeToken"] != testNodeToken {
-		t.Errorf("SAM got a body with nodeId %q, mcpToken kept %v, node token in place %v",
+		t.Errorf("SAM got a body with nodeId %v, mcpToken kept %v, node token in place %v",
 			sent["nodeId"], sent["mcpToken"] == "mcp-WS1", sent["nodeToken"] == testNodeToken)
+	}
+	// SAM renews an own machine's token only with this marker, which only this broker sets.
+	if sent["slotSecretShielded"] != true {
+		t.Errorf("SAM got no shielded marker: %v", sent["slotSecretShielded"])
 	}
 	if strings.Contains(calls[0].body, one.Secret) {
 		t.Error("the slot secret reached SAM")
@@ -553,23 +561,46 @@ func TestBrokerRefusesAnMcpTokenRenewalForASlotWhoseSecretIsNotShielded(t *testi
 	}
 }
 
-// Every successful start records whether it shielded the slot secret, in memory and on disk, and a
-// later start without that protection clears it.
-func TestASlotRecordsWhetherItsLastStartShieldedTheSecret(t *testing.T) {
+// A slot counts as shielded only if its secret has been kept from the chat since the slot was
+// created. A record from an earlier agent, whose chat could read the secret, stays unshielded even
+// when a shielding launcher starts it again: the secret is the same one.
+func TestASlotIsShieldedOnlyIfEveryStartSinceItsCreationWas(t *testing.T) {
 	stub := &stubLauncher{}
 	r := newRig(t, stub)
-	slot, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1"})
-	if r.slots.get("WS1").SecretShielded {
-		t.Fatal("a slot that never started is shielded")
+	setShields := func(on bool) {
+		stub.mu.Lock()
+		stub.shields = on
+		stub.mu.Unlock()
 	}
-	stub.mu.Lock()
-	stub.shields = true
-	stub.mu.Unlock()
-	if err := r.slots.start(context.Background(), slot); err != nil {
+	ctx := context.Background()
+
+	// An earlier agent's record: created and started without the protection, then handed over.
+	old, _, _ := r.slots.allocate(createRequest{WorkspaceID: "OLD1"})
+	if err := r.slots.start(ctx, old); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.slots.change("OLD1", handedOver); err != nil {
+		t.Fatal(err)
+	}
+	setShields(true)
+	if err := r.slots.start(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if r.slots.get("OLD1").SecretShielded {
+		t.Fatal("a shielded restart vouched for a secret the chat could already read")
+	}
+	body := map[string]string{"nodeId": "NODE1", "nodeToken": old.Secret, "mcpToken": "mcp-OLD1"}
+	if got := call(r.broker, "POST", "/slots/OLD1/api/workspaces/OLD1/mcp-token/renew", "workspace-token", nil, body).Code; got != http.StatusForbidden {
+		t.Errorf("renewal for the restarted earlier slot: %d", got)
+	}
+
+	// Created by a shielding launcher: shielded before and after its start, and on disk.
+	slot, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1"})
 	if !r.slots.get("WS1").SecretShielded {
-		t.Fatal("a shielded start was not recorded")
+		t.Fatal("a slot created by a shielding launcher is not shielded")
+	}
+	if err := r.slots.start(ctx, slot); err != nil {
+		t.Fatal(err)
 	}
 	reloaded := newSlotManager(r.layout, r.slots.cp, r.launcher)
 	if err := reloaded.adopt(); err != nil {
@@ -578,14 +609,24 @@ func TestASlotRecordsWhetherItsLastStartShieldedTheSecret(t *testing.T) {
 	if got := reloaded.get("WS1"); got == nil || !got.SecretShielded {
 		t.Fatalf("the record on disk lost it: %+v", got)
 	}
-	stub.mu.Lock()
-	stub.shields = false
-	stub.mu.Unlock()
-	if err := r.slots.start(context.Background(), slot); err != nil {
+	if got := reloaded.get("OLD1"); got == nil || got.SecretShielded {
+		t.Fatalf("the earlier record gained it on disk: %+v", got)
+	}
+
+	// One start without the protection ends it for good.
+	setShields(false)
+	if err := r.slots.start(ctx, slot); err != nil {
 		t.Fatal(err)
 	}
 	if r.slots.get("WS1").SecretShielded {
-		t.Fatal("an unshielded start kept the earlier record")
+		t.Fatal("an unshielded start kept the record")
+	}
+	setShields(true)
+	if err := r.slots.start(ctx, slot); err != nil {
+		t.Fatal(err)
+	}
+	if r.slots.get("WS1").SecretShielded {
+		t.Fatal("a later shielded start restored it")
 	}
 }
 

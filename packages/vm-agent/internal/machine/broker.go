@@ -84,12 +84,17 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
 // the node's in the body. The slot sends its secret as the second, and it stays here. The
 // workspace's MCP token renewal also names the token to renew, which passes through unchanged, and
-// only for a slot started with its secret shielded (Slot.SecretShielded).
+// only for a slot whose secret has been shielded since it was created (Slot.SecretShielded), with
+// a marker that tells SAM this broker checked that.
 func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string) {
 	var renewal struct {
 		NodeID    string `json:"nodeId"`
 		NodeToken string `json:"nodeToken"`
 		McpToken  string `json:"mcpToken,omitempty"`
+		// SlotSecretShielded tells SAM that this broker checked the slot's protection. SAM renews an
+		// own machine's MCP token only with it, so a broker from before that check gets no renewal.
+		// The slot's own value is dropped: only the broker sets it.
+		SlotSecretShielded bool `json:"slotSecretShielded,omitempty"`
 	}
 	body, ok := readBody(w, r, maxRenewalBody)
 	if !ok {
@@ -102,7 +107,8 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 	// A renewed MCP token outlives its hard lifetime, so it needs a slot whose secret the chat's own
 	// processes cannot read. Otherwise the answer is SAM's own "renewal unavailable": the agent then
 	// stops asking about that token and the session keeps it until its hard lifetime.
-	if path == pathpkg.Join("/api/workspaces", slot.WorkspaceID, "mcp-token/renew") && !slot.SecretShielded {
+	mcpRenewal := path == pathpkg.Join("/api/workspaces", slot.WorkspaceID, "mcp-token/renew")
+	if mcpRenewal && !slot.SecretShielded {
 		reply(w, http.StatusForbidden, map[string]string{
 			"error":   mcpTokenRenewalUnavailable,
 			"message": "SAM MCP tokens are not renewed for this workspace on this machine",
@@ -110,6 +116,7 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 		return
 	}
 	renewal.NodeID, renewal.NodeToken = b.cp.id.NodeID, b.cp.token()
+	renewal.SlotSecretShielded = mcpRenewal
 	body, _ = json.Marshal(renewal)
 	b.forward(w, r, path, r.Header.Get("Authorization"), body)
 }

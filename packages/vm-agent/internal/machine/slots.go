@@ -61,9 +61,11 @@ type Slot struct {
 	// Generation is the newest run of the workspace SAM restarted. A deletion meant for an older one
 	// must not take this one's files.
 	Generation string `json:"generation,omitempty"`
-	// SecretShielded is set by every start that succeeded with a launcher that keeps the slot secret
-	// from the chat's processes (launcher.ShieldsSecret). A slot that still runs from an earlier
-	// start, for example from before an update, does not have it until it starts again.
+	// SecretShielded says the slot secret has been kept from the chat's processes since the slot was
+	// created: allocate sets it when the launcher shields the secret (launcher.ShieldsSecret), and any
+	// start without that protection clears it for good. It is never set later, because the secret
+	// lives as long as the slot, and an earlier agent passed it to the chat; a record written before
+	// this field existed therefore stays without it until a new slot replaces it.
 	SecretShielded bool `json:"secretShielded,omitempty"`
 }
 
@@ -246,7 +248,8 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 		return nil, false, err
 	}
 	slot = &Slot{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, Repository: req.Repository,
-		Branch: req.Branch, CallbackToken: req.CallbackToken, Continues: req.Continues, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC()}
+		Branch: req.Branch, CallbackToken: req.CallbackToken, Continues: req.Continues, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC(),
+		SecretShielded: m.launcher.ShieldsSecret()}
 	if err := writeJSONFile(m.layout.SlotFile(slot.WorkspaceID), slot); err != nil {
 		return nil, false, err
 	}
@@ -338,13 +341,14 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	}
 	spec := launchSpec{WorkspaceID: slot.WorkspaceID, Binary: m.layout.Binary(),
 		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir}
+	// Before the start: a start without the protection exposes the secret even if it then fails.
+	if !m.launcher.ShieldsSecret() {
+		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = false }); err != nil {
+			return err
+		}
+	}
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {
-		return err
-	}
-	// Only now: Start replaces what an earlier start left running, which may not have been shielded.
-	shielded := m.launcher.ShieldsSecret()
-	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = shielded }); err != nil {
 		return err
 	}
 	m.setAddress(slot.WorkspaceID, address)
