@@ -103,3 +103,40 @@ folders). That showed:
 - the Mac stays awake and comes back after a restart; the service is replaced by an update with a chat open
 
 `internal/server/timeout_diagnostics_test.go` does not compile for macOS. That is older than this work.
+
+## Staging (2026-12-27, about 01:20 to 03:00 UTC)
+
+With a rented M2 Mac and a Linux computer, both added with the command from the screen, in a project's
+own compute pool:
+
+- The Mac was online 23 s after the command, the Linux computer after 84 s.
+- Claude Code wrote, built and tested an iPhone app in about 4.5 minutes and showed the simulator's
+  screenshot in the chat. The file browser showed the source.
+- Sleep took about 10 s and left no process (also `accounts_live_test.go`, "no process of a sleeping chat"). Wake took about 20 s, with files, commit, build output and
+  the simulator.
+- An agent update with the chat open: the chat went on.
+- With the kept files aged past seven days the chat woke from its backup in 32 s, pushed, and slept again.
+- With the Mac off, a Claude chat and an OpenCode chat each went on on the Linux computer from the backup.
+  The Mac deleted its outdated copies when it was back.
+- OpenCode refuses its old session after such a move. It starts afresh, reads the conversation and says so.
+
+What these runs showed, all fixed here with a test:
+
+- The first chat of a project vanished from the page after sending (stale list).
+- The load average of a Mac counts waiting threads. It was 74 with idle processors, so a second chat was
+  refused. The Mac now reports the sum of processor use.
+- Docker was asked for on a Mac, and the installer printed the failure.
+- An open page stayed on "This session has ended" when a wake went on with a fresh agent.
+- Every user of a Mac can read the whole command line of every program. SAM's Git helper gave `curl` the
+  chat's secret there, so another chat could have fetched its Git sign-in. It goes through a pipe now. Found
+  by recording all command lines during real chats; nothing else of SAM's showed a secret. The environment of
+  a program is hidden from other users.
+- A home folder that is open to every user, as older accounts have, is open to chats too. The install
+  command names it and how to close it.
+
+Codex built and pushed a Swift program on the Mac. Gemini CLI started there and reached Google, which
+refused: the test account has no credit left (402). Antigravity is refused with the message above.
+
+Left for others, older than this work: `tasks/backlog/2026-12-27-quiet-notice-after-normal-turn.md`,
+`tasks/backlog/2026-12-26-starter-prompts-show-repository-address.md`,
+`tasks/backlog/2026-12-27-node-deletion-leaves-open-chat-active.md`.

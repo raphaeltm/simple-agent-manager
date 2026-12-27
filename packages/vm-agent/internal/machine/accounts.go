@@ -56,6 +56,20 @@ var sharedFolders = []string{"/private/tmp", "/private/var/tmp", "/Users/Shared"
 // `machine uninstall`, which the owner runs, deletes them all.
 type accountLauncher struct{ layout Layout }
 
+// openHomes are the home folders that every user of this Mac can look into, chats included. macOS closes
+// new ones, but those of older accounts are often open.
+func openHomes(users string) []string {
+	entries, _ := os.ReadDir(users)
+	var open []string
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err == nil && entry.IsDir() && entry.Name() != "Shared" && info.Mode().Perm()&0o005 != 0 {
+			open = append(open, filepath.Join(users, entry.Name()))
+		}
+	}
+	return open
+}
+
 func (l Layout) Chats() string { return filepath.Join(l.Root, "chats") }
 
 // number is the folder that says that a chat has this number. The chat cannot reach it.
@@ -193,8 +207,8 @@ func (a accountLauncher) shareTools(ctx context.Context, number int) {
 	}
 }
 
-// Warm runs the agents' own install scripts as a user that can write nowhere else, and then takes
-// what they wrote away from it, so that no workspace can change them.
+// Warm runs the agents' own install scripts as a user that owns nothing else, and then takes what
+// they wrote away from it, so that no workspace can change them.
 func (a accountLauncher) Warm(ctx context.Context, controlPlaneURL string) error {
 	ctx, cancel := context.WithTimeout(ctx, warmTimeout)
 	defer cancel()
@@ -229,7 +243,7 @@ func (a accountLauncher) Warm(ctx context.Context, controlPlaneURL string) error
 	}
 	ending, cancelEnding := context.WithTimeout(context.WithoutCancel(ctx), containerRemoveTimeout)
 	defer cancelEnding()
-	return errors.Join(err, a.kill(ending, installerNumber), give(ending, "root:wheel", a.layout.Agents()))
+	return errors.Join(err, a.clearAccount(ending, installerNumber), give(ending, "root:wheel", a.layout.Agents()))
 }
 
 // give hands folders over with all that is in them, but no file that has a second name. macOS lets

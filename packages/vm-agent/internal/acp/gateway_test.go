@@ -435,6 +435,19 @@ func TestCodexInstalledCheckRequiresExactAdapterAndCLI(t *testing.T) {
 	}
 }
 
+func TestAgentsThatCannotRunOnAMacAreRefusedThere(t *testing.T) {
+	for agent, runs := range map[string]bool{"claude-code": true, "openai-codex": true, "google-gemini": true, "opencode": true,
+		"google-antigravity": false, "mistral-vibe": false, "amp": false} {
+		command := getAgentCommandInfo(agent, "api-key").command
+		if err := installableOn("darwin", command); (err == nil) != runs {
+			t.Errorf("%s (%s) on a Mac: %v", agent, command, err)
+		}
+		if err := installableOn("linux", command); err != nil {
+			t.Errorf("%s on Linux: %v", agent, err)
+		}
+	}
+}
+
 func TestAgentInstallScriptCleansBrokenGitHubCLIRepoBeforeNpmBootstrap(t *testing.T) {
 	t.Parallel()
 

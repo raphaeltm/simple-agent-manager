@@ -33,6 +33,9 @@ before you add one that holds something private.
   the simulators you want. For other work `xcode-select --install` is enough.
 - **Install tools your projects need**, such as XcodeGen or CocoaPods, with
   [Homebrew](https://brew.sh). Agents can use what is there, and cannot add to it.
+- **Close the home folders of the people who use it.** On a new Mac they are closed to other users. That of
+  an older account can be open, and then chats can look into it too. The command that adds the Mac names
+  such a folder and says how to close it.
 - **Leave it on mains power.** SAM keeps such a Mac awake, but not one that runs on its battery or whose
   lid is closed.
 - **Turn on starting up after a power failure** in System Settings, under Energy. If FileVault is on, a
@@ -97,7 +100,8 @@ Tools that need installing with `apt` can run in a container instead.
 Each chat gets a hidden user account of its own, because apps for Apple's devices cannot be built in a
 container. Agents can:
 
-- work with files and run commands, but cannot open your files or those of another chat;
+- work with files and run commands, but cannot open those of another chat, or yours in a
+  [closed home folder](#prepare-a-mac);
 - use Xcode, Swift, the simulators and what you installed with Homebrew;
 - open ports. All chats share the Mac's ports, so when two of them want port 3000, the second has to take
   another one.
@@ -168,9 +172,9 @@ longer serves cannot be started again there, and a sleeping one goes on from its
 
 ## Remove a machine
 
-Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it stop, and SAM
-starts no new ones there. Chats that sleep there can only go on from their backup, without what a backup
-leaves out.
+Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it stop
+and cannot go on, so let their agents push first. SAM starts no new ones there. Chats that sleep there can
+only go on from their backup, without what a backup leaves out.
 
 SAM cannot delete anything on a machine it no longer reaches. The files its chats left stay there.
 To delete SAM and those files, run this on the machine:

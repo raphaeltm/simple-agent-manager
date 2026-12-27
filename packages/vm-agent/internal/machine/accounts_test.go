@@ -82,6 +82,22 @@ func TestAMacChatKeepsItsFolderUserAndPortsWhenItWakes(t *testing.T) {
 	}
 }
 
+func TestHomeFoldersOpenToEveryoneAreFound(t *testing.T) {
+	users := t.TempDir()
+	for name, mode := range map[string]os.FileMode{"closed": 0o750, "listed": 0o754, "entered": 0o711, "older": 0o755, "Shared": 0o777} {
+		if err := errors.Join(os.Mkdir(filepath.Join(users, name), 0o700), os.Chmod(filepath.Join(users, name), mode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.WriteFile(filepath.Join(users, ".localized"), nil, 0o644), os.Symlink(users, filepath.Join(users, "link"))); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(users, "entered"), filepath.Join(users, "listed"), filepath.Join(users, "older")}
+	if got := openHomes(users); !slices.Equal(got, want) {
+		t.Errorf("found %v, want %v", got, want)
+	}
+}
+
 func TestSleepingFilesOfAMacAreCounted(t *testing.T) {
 	r := newMacRig(t)
 	r.asleep(t, "WS1")

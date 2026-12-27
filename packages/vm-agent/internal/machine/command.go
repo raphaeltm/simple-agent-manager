@@ -99,6 +99,11 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 	if err := finishInstall(ctx, layout, l, id, step); err != nil {
 		return fmt.Errorf("%w\nThis machine is registered but not in use yet. Run the same command again to go on, or `%s machine uninstall` to give up", err, layout.Binary())
 	}
+	if runtime.GOOS == "darwin" {
+		for _, home := range openHomes("/Users") {
+			fmt.Printf("sam: every user of this Mac can look into %[1]s, and so can your chats. To close it, run: sudo chmod o-rwx '%[1]s'\n", home)
+		}
+	}
 	fmt.Printf("sam: %s is in your pool. It shows as online in SAM within a few seconds.\n", id.Name)
 	return nil
 }
