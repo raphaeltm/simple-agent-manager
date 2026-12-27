@@ -8,9 +8,14 @@
  * whether this Worker's own token may create tunnels before choosing:
  *
  * - granted: tunnel, as configured by default;
- * - refused: this node uses the deprecated public-IP transport, which is what every installation
- *   that set nothing ran before tunnels became the default. The fallback is recorded for the
- *   owner (a warning in the admin error log naming the permission), never silent;
+ * - refused, and this installation has never run a rented VM on a tunnel: this node uses the
+ *   deprecated public-IP transport, which is what every installation that set nothing ran before
+ *   tunnels became the default. The fallback is recorded for the owner (a warning in the admin
+ *   error log naming the permission), never silent;
+ * - refused, and this installation has run a rented VM on a tunnel (or that cannot be read): the
+ *   attempt fails with an error naming the permission, as an explicit `cloudflare-tunnel` would.
+ *   An installation that relied on tunnels is never moved to public addresses behind its back,
+ *   whether or not it ever set the variable by hand;
  * - inconclusive (timeout, 5xx, rate limit, unexpected answer): the attempt fails with that error.
  *   An unknown answer neither grants tunnels nor downgrades a VM to a public address.
  *
@@ -19,6 +24,14 @@
  * use, so no deploy-time snapshot can go stale. They diverge when the token lacks Zone → DNS →
  * Edit (the probe passes, but public-IP mode needs that permission too, so nothing is lost) and
  * when the tunnel quota is exhausted (the probe passes and creation fails with its own error).
+ *
+ * Fallback condition: "this installation has not relied on tunnels for rented VMs". Signal: no
+ * managed VM node row, in any status including deleted, records `transport = 'cloudflare-tunnel'`
+ * (`hasRunManagedVmTunnels`). Own machines are excluded: they always run tunnels, so counting
+ * them would take the fallback from an installation whose VMs never did. They diverge for an
+ * installation that tried VM tunnels once and went back by deleting the setting rather than
+ * setting `vm-public-dns`: it now fails loudly, and the error says how to choose public IPs.
+ * Rows deleted outright never had a provider instance, so they never ran a tunnel either.
  *
  * An explicit setting always wins and is never second-guessed: `cloudflare-tunnel` fails with an
  * error naming the permission rather than falling back, `vm-public-dns` keeps public-IP
@@ -35,6 +48,27 @@ import {
   resolveManagedNodeTransport,
 } from './node-tunnel-config';
 import { persistError } from './observability';
+
+/**
+ * Whether any rented VM of this installation has been recorded on a tunnel. A failed or
+ * unreadable lookup answers true, so the caller fails closed instead of falling back.
+ */
+export async function hasRunManagedVmTunnels(env: Env, nodeId: string): Promise<boolean> {
+  try {
+    const row = await env.DATABASE.prepare(
+      `SELECT 1 AS found FROM nodes
+        WHERE transport = 'cloudflare-tunnel' AND node_class = 'managed' AND runtime = 'vm'
+        LIMIT 1`
+    ).first<{ found: unknown }>();
+    return row !== null;
+  } catch (error) {
+    log.error('node_provisioning.tunnel_history_lookup_failed', {
+      nodeId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return true;
+  }
+}
 
 export interface NewManagedNode extends ManagedNodeTransportInput {
   id: string;
@@ -72,11 +106,6 @@ export async function resolveNewManagedNodeTransport(
     throw probe.error;
   }
 
-  const message =
-    `New VM ${node.id} uses the deprecated public-IP transport because the installation's ` +
-    `Cloudflare API token cannot create tunnels. Add ${TUNNEL_TOKEN_PERMISSION} to that token; ` +
-    'new VMs get tunnels from then on, with no redeploy. A GitHub Actions deployment can instead ' +
-    'set VM_AGENT_TRANSPORT=vm-public-dns to choose public-IP transport explicitly.';
   const fields = {
     nodeId: node.id,
     nodeRole: node.nodeRole ?? 'workspace',
@@ -84,6 +113,21 @@ export async function resolveNewManagedNodeTransport(
     status: probe.error.status ?? null,
     codes: probe.error.codes.join(','),
   };
+  // Read only on a refusal, so the ordinary path costs nothing extra.
+  if (await hasRunManagedVmTunnels(env, node.id)) {
+    log.warn('node_provisioning.tunnel_permission_missing_after_tunnels', fields);
+    throw new Error(
+      `VM ${node.id} not created: this installation has run VMs on Cloudflare Tunnel, and its ` +
+        `token can no longer create tunnels (HTTP ${fields.status ?? '?'}, codes ${fields.codes}). ` +
+        `Add ${TUNNEL_TOKEN_PERMISSION}, or set VM_AGENT_TRANSPORT=vm-public-dns explicitly.`
+    );
+  }
+
+  const message =
+    `New VM ${node.id} uses the deprecated public-IP transport because the installation's ` +
+    `Cloudflare API token cannot create tunnels. Add ${TUNNEL_TOKEN_PERMISSION} to that token; ` +
+    'new VMs get tunnels from then on, with no redeploy. A GitHub Actions deployment can instead ' +
+    'set VM_AGENT_TRANSPORT=vm-public-dns to choose public-IP transport explicitly.';
   log.warn('node_provisioning.tunnel_permission_missing', fields);
   await persistError(
     env.OBSERVABILITY_DATABASE,
