@@ -29,10 +29,8 @@ Background and details: SAM idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
   (`apps/api/Dockerfile.vm-agent-container`, `USER node`).
 - `POST /api/nodes/:id/origin-ca-certificate` had no runtime gate; Instant nodes never terminate
   TLS and never call it (rule 51: gate server-side).
-- Deferred, tracked in the idea: heartbeat IP/DNS reconcile for Instant nodes (Instant nodes do
-  record an IP and backend DNS record today).
-- Deferred, tracked in the idea: slot container start-up on a person's own machine (how the slot
-  credential is delivered to the slot); see the idea for options.
+- Instant nodes have no use for an address or backend DNS name: they are reached through their
+  Durable Object. Own-machine slots started through Docker's `--init`.
 
 ## Implementation Checklist
 
@@ -58,8 +56,7 @@ Background and details: SAM idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
       with unit and real-D1 Workers tests and a VM control
 - [x] Specialist review (security-auditor, go-specialist, cloudflare-specialist, test-engineer,
       task-completion-validator): all findings addressed or recorded below
-- [x] Follow-up recorded in the idea: rotate the callback generation when an Instant chat sleeps
-      (changes the sleep/wake round trip, so it goes in its own PR with round-trip tests)
+- [x] Follow-up work is tracked in the SAM idea
 - [ ] Staging: an Instant chat's agent-started process does not see the credential; chat starts,
       answers, sleeps and wakes; heartbeat, message reporting and snapshot still work
 

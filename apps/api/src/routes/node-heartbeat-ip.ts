@@ -139,11 +139,16 @@ async function reconcileHeartbeatDns(
 
 export async function applyHeartbeatIp(params: HeartbeatIpParams): Promise<void> {
   const { c, node, nodeId, updatePayload } = params;
-  // An Instant (cf-container) node is reached only through its Durable Object, never by address,
-  // so it has no IP to record and no backend DNS name. Gate on the stored runtime server-side
-  // (rule 51): the connecting address of its heartbeat says nothing about where it runs.
-  if (node.runtime === 'cf-container') {
-    log.debug('heartbeat.ip_backfill_skipped_instant_node', { nodeId, action: 'skipped' });
+  // Only a VM node is reached by address. An Instant (cf-container) node is reached through its
+  // Durable Object, so it has no IP to record and no backend DNS name. Gate on the stored runtime
+  // server-side and fail closed for any other runtime (rule 51), as the Origin CA route does: the
+  // connecting address of a non-VM heartbeat says nothing about where the node runs.
+  if (node.runtime !== 'vm') {
+    log.debug('heartbeat.ip_backfill_skipped_non_vm_node', {
+      nodeId,
+      runtime: node.runtime,
+      action: 'skipped',
+    });
     return;
   }
   // Also heal an old awaiting-IP error when the address was backfilled on a prior heartbeat.
