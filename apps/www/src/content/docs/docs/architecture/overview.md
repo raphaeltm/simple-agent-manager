@@ -59,7 +59,7 @@ graph TD
 
     Browser -- "HTTPS" --> CF
     Browser -- "WSS" --> CF
-    CF -- "HTTP/WSS<br/>(proxied via DNS)" --> VM
+    CF -- "HTTPS/WSS<br/>(Cloudflare Tunnel by default)" --> VM
 ```
 
 ## Request Routing
@@ -70,13 +70,13 @@ Every request to `*.domain` passes through the same Cloudflare Worker. The `Host
 | ------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------- |
 | `app.{domain}`                              | Cloudflare Pages        | Worker proxies to `{project}.pages.dev`                                          |
 | `api.{domain}`                              | Worker API routes       | Direct handling by Hono router                                                   |
-| `ws-{id}.{domain}`                          | VM Agent on port 8443   | Worker proxies via `{nodeId}.vm.{domain}` backend hostname                       |
+| `ws-{id}.{domain}`                          | VM Agent                | Worker proxies via `{nodeId}.vm.{domain}` backend hostname (a tunnel by default) |
 | `ws-{id}--{port}.{domain}`                  | Workspace port proxy    | Worker proxies to dev server running on `{port}`                                 |
 | `r{N}-{service}-{port}-{env}.apps.{domain}` | Deployment public route | DNS-only A record points at the deployment node; node-local Caddy terminates TLS |
 | `*.{domain}` (other)                        | 404                     | No matching route                                                                |
 
 :::note[Why backend hostnames?]
-Cloudflare Workers can't fetch IP addresses directly (Error 1003). Node backend DNS records (`{nodeId}.vm.{domain}` → VM IP) are created so the Worker can proxy through hostnames, with `*.vm.{domain}` excluded from the Worker route. Instant (cf-container) nodes get none: they are reached through their Durable Object.
+Cloudflare Workers can't fetch IP addresses directly (Error 1003), so each VM node has a backend hostname, `{nodeId}.vm.{domain}`. By default it is a proxied CNAME to the node's Cloudflare Tunnel; on the deprecated public-IP transport it is a record pointing at the VM's IP. The Worker proxies through these hostnames, with `*.vm.{domain}` excluded from the Worker route. Instant (cf-container) nodes get none: they are reached through their Durable Object.
 :::
 
 Deployment public routes do not pass through the Worker proxy. The API derives a

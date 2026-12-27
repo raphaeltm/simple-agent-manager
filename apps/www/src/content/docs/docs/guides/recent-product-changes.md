@@ -5,6 +5,23 @@ description: User-facing SAM changes from the latest development cycles, with pr
 
 This page summarizes recent changes that affect how people use SAM. Use it as a quick orientation when returning to the product after a week away, then follow the linked guides for the full workflow.
 
+## Next release (after v2026.12.27)
+
+### For self-hosters & admins
+
+**Before updating,** check one Cloudflare token permission (below); there are no new secrets,
+settings or database migrations.
+
+- **New VMs use Cloudflare Tunnel by default.** A newly created VM now reaches the control plane
+  through an outbound Cloudflare Tunnel instead of a public IP address, unless
+  `VM_AGENT_TRANSPORT` is set. The installation's Cloudflare API token needs **Account → Cloudflare One
+  Connector: cloudflared → Edit**. Without it, new VMs keep the public-IP transport and **Admin →
+  Errors** shows a warning naming the permission. Running VMs keep their transport. Installer-created
+  tokens already have it. GitHub Actions deployments can stay on public IPs on purpose with
+  `VM_AGENT_TRANSPORT=vm-public-dns`; that transport is deprecated and will be removed in a later
+  release.
+  → [VM transport and TLS](/docs/reference/configuration/#vm-transport-and-tls)
+
 ## This cycle: 15 – 22 December 2026
 
 ### For everyone
@@ -81,16 +98,8 @@ The Claude changes below arrive in the first release after v2026.12.21.2.
 ### For self-hosters & admins
 
 **Updating needs no action this cycle** beyond approving the update across the history restart
-below and checking one Cloudflare token permission: no new secrets, settings or database migrations.
+below: no new secrets, settings or database migrations.
 
-- **New VMs use Cloudflare Tunnel by default.** A newly created VM now reaches the control plane
-  through an outbound Cloudflare Tunnel instead of a public IP address, unless you set
-  `VM_AGENT_TRANSPORT`. The installation's Cloudflare API token needs **Account → Cloudflare One
-  Connector: cloudflared → Edit**. Without it, new VMs keep the public-IP transport and **Admin →
-  Errors** shows a warning naming the permission. Running VMs keep their transport. To stay on
-  public IPs on purpose, set `VM_AGENT_TRANSPORT=vm-public-dns`; that transport is deprecated and
-  will be removed in a later release.
-  → [VM transport and TLS](/docs/reference/configuration/#vm-transport-and-tls)
 - **Choose an update channel.** Under **Settings → Update channel** in your installation service,
   pick **Edge** (the newest `main` commit whose checks passed), **Daily** (unchanged, and still the
   default) or **Versioned** (numbered versions such as `v1.2.0`). Every update still moves forward
