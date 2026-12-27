@@ -61,8 +61,15 @@ const (
 type samMcpTokenRenewal struct {
 	running sync.Mutex // one pass at a time (TryLock from the heartbeat)
 	mu      sync.Mutex
-	state   map[string]samMcpTokenRenewalState // keyed by workspaceID + ":" + sessionID
-	now     func() time.Time                   // test clock; nil means time.Now
+	state   map[string]samMcpTokenRenewalState      // keyed by workspaceID + ":" + sessionID
+	now     func() time.Time                        // test clock; nil means time.Now
+	hostFor func(key string) samMcpTokenRenewalHost // test seam; nil means s.sessionHosts
+}
+
+// samMcpTokenRenewalHost is what the pass needs from a session's live SessionHost.
+type samMcpTokenRenewalHost interface {
+	RestartIdleAgentProcessForCredentialRenewal() acp.IdleCredentialRestartOutcome
+	SecretExecutionContext() (containerID, user, workDir string, active bool)
 }
 
 // samMcpTokenRenewalState describes the session's installed SAM MCP token. When that
@@ -237,7 +244,11 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 	switch answer.outcome {
 	case samMcpTokenRenewalNotDue:
 		state.failures = 0
-		state.expiresAt = answer.expiresAt
+		if !state.restartPending {
+			// Until the restart, the running agent still holds the previous token, whose
+			// lifetime is the one that matters.
+			state.expiresAt = answer.expiresAt
+		}
 		state.nextAttempt = now.Add(s.samMcpTokenNextCheck(answer.nextCheck))
 	case samMcpTokenRenewed:
 		previous := candidate.token()
@@ -281,9 +292,7 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 // restartIdleAgentForRenewedToken restarts the session's agent process if it is idle,
 // and records the hard stop once if the previous token's lifetime passed first.
 func (s *Server) restartIdleAgentForRenewedToken(candidate samMcpTokenRenewalCandidate, state *samMcpTokenRenewalState, now time.Time) {
-	s.sessionHostMu.Lock()
-	host := s.sessionHosts[candidate.key()]
-	s.sessionHostMu.Unlock()
+	host := s.samMcpTokenRenewalHost(candidate.key())
 	if host == nil {
 		state.restartPending = false // no live host: its next start reads the new token
 		return
@@ -299,11 +308,22 @@ func (s *Server) restartIdleAgentForRenewedToken(candidate samMcpTokenRenewalCan
 	}
 }
 
+func (s *Server) samMcpTokenRenewalHost(key string) samMcpTokenRenewalHost {
+	if lookup := s.mcpTokenRenewal.hostFor; lookup != nil {
+		return lookup(key)
+	}
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts[key]
+	s.sessionHostMu.Unlock()
+	if host == nil {
+		return nil // not a typed nil inside the interface
+	}
+	return host
+}
+
 // sessionAgentRunning reports whether the session's live host has an agent process.
 func (s *Server) sessionAgentRunning(candidate samMcpTokenRenewalCandidate) bool {
-	s.sessionHostMu.Lock()
-	host := s.sessionHosts[candidate.key()]
-	s.sessionHostMu.Unlock()
+	host := s.samMcpTokenRenewalHost(candidate.key())
 	if host == nil {
 		return false
 	}
@@ -426,10 +446,15 @@ func parseSamMcpTokenRenewalResponse(status int, statusText string, payload []by
 	case parsed.Error == renewalNodeCallbackUnauthorized || parsed.Error == renewalNodeCallbackForbidden:
 		// The node token refreshes through the heartbeat; it says nothing about this token.
 		answer.outcome = samMcpTokenRenewalTransientFailure
+	case status == http.StatusUnauthorized:
+		// The workspace callback token was not accepted (for example it lapsed before the
+		// callback-token pass renewed it). That says nothing about the MCP token: retry.
+		answer.outcome = samMcpTokenRenewalTransientFailure
 	case status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500:
 		answer.outcome = samMcpTokenRenewalTransientFailure
 	case status >= 400:
-		// 401/403/404/410: a credential or the token was refused, or the workspace is gone.
+		// 403/404/410: the token does not belong here, has passed its lifetime or was
+		// retired, or the workspace is gone. Presenting it again cannot succeed.
 		answer.outcome = samMcpTokenRenewalRefused
 	default:
 		answer.outcome = samMcpTokenRenewalTransientFailure
