@@ -498,8 +498,14 @@ export type {
   MachineJoinCode,
   MachinePool,
   MachinesResponse,
+  MachineTool,
+  MachineToolUpdate,
+  MachineToolUpdateStatus,
+  RequestMachineToolUpdate,
+  UpdatableMachineTool,
   UpdateMachineRequest,
 } from './machine';
+export { UPDATABLE_MACHINE_TOOLS } from './machine';
 
 // Notification
 export type {

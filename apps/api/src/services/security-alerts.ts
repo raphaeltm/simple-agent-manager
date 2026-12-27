@@ -47,7 +47,8 @@ export type SecurityAlert =
     }
   | { kind: 'setup-completed'; changes: PlatformIntegrationChange[] }
   | { kind: 'account-linked'; userId: string; providerId: string }
-  | { kind: 'two-factor-changed'; userId: string; change: TwoFactorChange };
+  | { kind: 'two-factor-changed'; userId: string; change: TwoFactorChange }
+  | { kind: 'machine-tool-update'; userId: string; nodeId: string; machine: string; tool: string };
 
 /** A change to an account's second factors, told to the account owner. */
 export type TwoFactorChange =
@@ -146,7 +147,11 @@ export async function deliverSecurityAlert(
     if (!email) return;
     // Account alerts go to the account's owner; installation alerts to the superadmins.
     const accountUserId =
-      alert.kind === 'account-linked' || alert.kind === 'two-factor-changed' ? alert.userId : null;
+      alert.kind === 'account-linked' ||
+      alert.kind === 'two-factor-changed' ||
+      alert.kind === 'machine-tool-update'
+        ? alert.userId
+        : null;
     const accountOwner = accountUserId
       ? await env.DATABASE.prepare('SELECT email FROM users WHERE id = ?')
           .bind(accountUserId)
@@ -225,6 +230,23 @@ export async function buildSecurityAlertEmail(
         '',
         'If you did not make this change, someone may be signed in to your account: sign in,',
         'review your passkeys and authenticator app, and revoke unused tokens in Settings > Access.',
+      ].join('\n'),
+    };
+  }
+
+  if (alert.kind === 'machine-tool-update') {
+    const machine = sanitizeLabel(alert.machine);
+    return {
+      subject: `SAM security alert: an update of ${alert.tool} was started on your machine`,
+      text: [
+        `An update of ${alert.tool} on your machine "${machine}" was confirmed with your second factor,`,
+        `on SAM at ${appUrl}.`,
+        '',
+        `When: ${when}`,
+        `See how it went: ${appUrl}/nodes/${encodeURIComponent(alert.nodeId)}`,
+        '',
+        'If this was not you, someone is signed in to your account and has your second factor: change',
+        `your second factors at ${appUrl}/settings/security, and revoke unused tokens in Settings > Access.`,
       ].join('\n'),
     };
   }

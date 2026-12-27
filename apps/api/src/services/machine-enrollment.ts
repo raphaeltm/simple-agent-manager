@@ -357,16 +357,14 @@ export function cloudflaredDownload(
   };
 }
 
-/** A fresh callback token for a machine that was offline longer than a callback token lives. */
-export async function refreshMachineToken(
+/**
+ * The machine that holds this key. Refuses it once its owner is suspended or removed the machine.
+ */
+export async function requireMachine(
   env: Env,
   nodeId: string,
   machineKey: string
-): Promise<{
-  callbackToken: string;
-  agentRelease: string | null;
-  cloudflared: EnrolledMachine['cloudflared'] | null;
-}> {
+): Promise<{ nodeId: string; facts: string | null }> {
   const { machineEnrollments: enrollments, nodes } = schema;
   const [match] = await drizzle(env.DATABASE, { schema })
     .select({ nodeId: nodes.id, facts: enrollments.factsJson })
@@ -385,6 +383,20 @@ export async function refreshMachineToken(
     )
     .limit(1);
   if (!match) throw errors.unauthorized('This machine is no longer registered');
+  return match;
+}
+
+/** A fresh callback token for a machine that was offline longer than a callback token lives. */
+export async function refreshMachineToken(
+  env: Env,
+  nodeId: string,
+  machineKey: string
+): Promise<{
+  callbackToken: string;
+  agentRelease: string | null;
+  cloudflared: EnrolledMachine['cloudflared'] | null;
+}> {
+  const match = await requireMachine(env, nodeId, machineKey);
   const facts = readStoredFacts(match.facts);
   return {
     callbackToken: await signCurrentNodeCallbackToken(nodeId, env),

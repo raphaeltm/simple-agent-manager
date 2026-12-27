@@ -201,7 +201,11 @@ func TestAnUpdateOutlivesTheService(t *testing.T) {
 	if r.slots.startsHeld() == nil {
 		t.Error("chats may start in the middle of it")
 	}
-	// SAM wants a new version of the service meanwhile.
+	// SAM wants a new version of the service meanwhile, and it would run.
+	if err := os.WriteFile(r.layout.Binary(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.sam.files = map[string]string{"/api/agent/download": "#!/bin/sh\necho new\n"}
 	r.sam.answers = map[string]any{tokenPath: map[string]string{"callbackToken": "fresh", "agentRelease": "new"}}
 	r.renew(t)
 	if err := updateTool(t.Context(), r.layout, host.tools(), "docker"); err != nil {

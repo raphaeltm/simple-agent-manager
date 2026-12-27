@@ -10,6 +10,8 @@ export const DEFAULT_MACHINE_JOIN_ATTEMPTS_PER_MINUTE = 20;
 export const DEFAULT_MACHINE_KEY_REQUESTS_PER_MINUTE = 300;
 export const DEFAULT_MACHINE_KEEP_FILES_DAYS = 7;
 export const DEFAULT_MACHINE_UPDATE_WAIT_MINUTES = 5;
+export const DEFAULT_MACHINE_TOOL_UPDATE_PROOF_SECONDS = 120;
+export const DEFAULT_MACHINE_TOOL_UPDATE_REQUEST_MINUTES = 10;
 
 export type MachineLimitName =
   | 'machines.maxPerUser'
@@ -17,8 +19,11 @@ export type MachineLimitName =
   | 'machines.joinAttemptsPerMinute'
   | 'machines.keyRequestsPerMinute'
   | 'machines.keepFilesDays'
-  | 'machines.updateWaitMinutes';
-export type MachineSettingName = 'machines.registrationEnabled' | MachineLimitName;
+  | 'machines.updateWaitMinutes'
+  | 'machines.toolUpdateProofSeconds'
+  | 'machines.toolUpdateRequestMinutes';
+export type MachineSettingName =
+  'machines.registrationEnabled' | 'machines.toolUpdatesEnabled' | MachineLimitName;
 
 export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
   switchDefinition(
@@ -70,5 +75,26 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     "Minutes a chat waits for a person's own machine that is still updating itself after an update of SAM, when its pool has no other machine that can take it. A machine asks for its update about every two minutes and then downloads it. 0 refuses the chat at once.",
     // Below the 20 minutes after which a queued run counts as stuck (`DEFAULT_TASK_STUCK_QUEUED_TIMEOUT_MS`).
     { min: 0, max: 15 }
+  ),
+  switchDefinition(
+    'machines.toolUpdatesEnabled',
+    true,
+    'Operations',
+    "Lets people update Docker on a machine they added from its page. Each update needs two-factor authentication, and the machine only does updates that are built into SAM's own program there. Turning it off also takes back updates that no machine has collected yet.",
+    {}
+  ),
+  integerDefinition(
+    'machines.toolUpdateProofSeconds',
+    DEFAULT_MACHINE_TOOL_UPDATE_PROOF_SECONDS,
+    'Operations',
+    'Seconds within which a person must have used their second factor to start an update of a tool on their own machine. Each use starts one update.',
+    { min: 30, max: 600 }
+  ),
+  integerDefinition(
+    'machines.toolUpdateRequestMinutes',
+    DEFAULT_MACHINE_TOOL_UPDATE_REQUEST_MINUTES,
+    'Operations',
+    'Minutes a confirmed update of a tool waits for the machine to collect it. After that it never runs. A machine that is on asks about every two minutes.',
+    { min: 3, max: 60 }
   ),
 ];

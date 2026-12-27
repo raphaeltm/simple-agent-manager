@@ -28,6 +28,8 @@ export type SessionSecondFactorMethod = SecondFactorMethod | 'credential';
 
 export const SECOND_FACTOR_REQUIRED = 'SECOND_FACTOR_REQUIRED';
 export const SECOND_FACTOR_STEP_UP_REQUIRED = 'SECOND_FACTOR_STEP_UP_REQUIRED';
+/** The action needs a second factor, and this account has none. */
+export const SECOND_FACTOR_SETUP_REQUIRED = 'SECOND_FACTOR_SETUP_REQUIRED';
 
 /** Session fields for a session SAM creates from an already-verified credential. */
 export function credentialSessionFields(now = new Date()): Record<string, unknown> {
