@@ -381,3 +381,131 @@ func waitForInstallsDone(t *testing.T, s *Server, workspaceID string) {
 	}
 	t.Fatal("the GitHub CLI install never finished")
 }
+
+// Deletion (workspace_deletion.go), eviction (eviction.go) and agent shutdown
+// (server_lifecycle.go) all stop the workspace's hosts through stopSessionHostsForWorkspaceWith,
+// which must also cancel its install.
+func TestDeletingOrEvictingWorkspaceCancelsGitHubCLIInstall(t *testing.T) {
+	cases := []struct {
+		name string
+		stop func(s *Server, workspaceID string)
+	}{
+		{"deletion and shutdown", (*Server).stopSessionHostsForWorkspace},
+		{"eviction", (*Server).stopSessionHostsForWorkspaceEviction},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			held := holdGitHubCLIInstall(t)
+			s := &Server{config: &config.Config{}, workspaceEvents: map[string][]EventRecord{}}
+			s.startGitHubCLIInstall("ws-1", config.Config{Repository: "https://github.com/acme/widgets"})
+			s.startGitHubCLIInstall("ws-2", config.Config{Repository: "https://github.com/acme/widgets"})
+			held.waitStarted(t)
+			held.waitStarted(t)
+
+			tc.stop(s, "ws-1")
+			waitForInstallsDone(t, s, "ws-1")
+			// Control: another workspace's install keeps running.
+			s.gitHubCLIMu.Lock()
+			_, otherRunning := s.gitHubCLIInstalls["ws-2"]
+			s.gitHubCLIMu.Unlock()
+			if !otherRunning {
+				t.Fatal("stopping ws-1 ended ws-2's install")
+			}
+			close(held.release)
+			waitForInstallsDone(t, s, "ws-2")
+			_, ctxErrs, _ := held.snapshot()
+			cancelled := 0
+			for _, err := range ctxErrs {
+				if errors.Is(err, context.Canceled) {
+					cancelled++
+				}
+			}
+			if len(ctxErrs) != 2 || cancelled != 1 {
+				t.Fatalf("install contexts = %v, want exactly ws-1's cancelled", ctxErrs)
+			}
+		})
+	}
+}
+
+// A third setup arriving while the second still waits for the first must not start before
+// the first has ended, even though it cancels the second.
+func TestThirdGitHubCLIInstallWaitsForTheFirst(t *testing.T) {
+	held := holdGitHubCLIInstall(t)
+	held.keepsRunning = true
+	s := &Server{config: &config.Config{}, workspaceEvents: map[string][]EventRecord{}}
+	cfg := config.Config{Repository: "https://github.com/acme/widgets"}
+	s.startGitHubCLIInstall("ws-1", cfg)
+	held.waitStarted(t)
+	s.startGitHubCLIInstall("ws-1", cfg) // waits for the first
+	s.startGitHubCLIInstall("ws-1", cfg) // cancels the second, which has not started
+	time.Sleep(100 * time.Millisecond)   // room for the third to start too early
+	if calls, _, _ := held.snapshot(); calls != 1 {
+		t.Fatalf("%d installs started while the first was still running, want 1", calls)
+	}
+	close(held.release)
+	held.waitStarted(t)
+	waitForInstallsDone(t, s, "ws-1")
+	calls, ctxErrs, overlap := held.snapshot()
+	if overlap {
+		t.Fatal("two installs ran at once")
+	}
+	if calls != 2 || len(ctxErrs) != 2 || ctxErrs[1] != nil {
+		t.Fatalf("calls=%d contexts=%v, want the first and the third, the third live", calls, ctxErrs)
+	}
+}
+
+// When setup finishes but the ready callback fails, the caller still runs the workspace
+// (startWorkspaceProvision marks it running and retries the callback), so gh is still needed.
+func TestGitHubCLIInstallStartsWhenOnlyTheReadyCallbackFailed(t *testing.T) {
+	cases := []struct {
+		name string
+		run  func(ctx context.Context, s *Server, runtime *WorkspaceRuntime) error
+	}{
+		{"provision", func(ctx context.Context, s *Server, runtime *WorkspaceRuntime) error {
+			_, err := s.provisionWorkspaceRuntime(ctx, runtime)
+			return err
+		}},
+		{"container recovery", func(ctx context.Context, s *Server, runtime *WorkspaceRuntime) error {
+			return s.recoverWorkspaceRuntimeLocked(ctx, runtime)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, setupErr := range []error{
+				&bootstrap.CallbackError{Err: errors.New("ready callback: 503"), Status: "running"},
+				errors.New("devcontainer up failed"), // control: a failed setup installs nothing
+			} {
+				held := holdGitHubCLIInstall(t)
+				original := prepareWorkspaceForRuntime
+				prepareWorkspaceForRuntime = func(context.Context, *config.Config, bootstrap.ProvisionState, *bootlog.Reporter) (bool, error) {
+					return false, setupErr
+				}
+				cp := newGitHubCLIControlPlane(t)
+				s, _, finish := newRestartGenerationTestServer(t, "running")
+				s.config.ControlPlaneURL = cp.URL
+				s.config.CallbackToken = "callback-token"
+				s.config.ContainerMode = true
+				finish(nil)
+				runtime, _ := s.getWorkspaceRuntime("ws-restart")
+
+				if err := tc.run(context.Background(), s, runtime); !errors.Is(err, setupErr) {
+					t.Fatalf("setup error = %v, want %v", err, setupErr)
+				}
+				prepareWorkspaceForRuntime = original
+				var callbackErr *bootstrap.CallbackError
+				if errors.As(setupErr, &callbackErr) {
+					held.waitStarted(t)
+					close(held.release)
+					if payload := cp.waitTiming(t); payload["outcome"] != "success" {
+						t.Fatalf("outcome = %v, want success", payload["outcome"])
+					}
+				} else {
+					time.Sleep(100 * time.Millisecond)
+					if calls, _, _ := held.snapshot(); calls != 0 {
+						t.Fatalf("a failed setup started %d installs, want 0", calls)
+					}
+				}
+			}
+		})
+	}
+}

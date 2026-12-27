@@ -182,6 +182,13 @@ describe('lifecycle phase timings storage', () => {
       node_id: 'node-lpt-gh',
       chat_session_id: 'chat-lpt-gh',
     });
+    // Timings only: an install is not a snapshot, so no snapshot trace is written.
+    const traces = await env.DATABASE.prepare(
+      'SELECT COUNT(*) AS n FROM session_snapshot_traces WHERE workspace_id = ?'
+    )
+      .bind('ws-lpt-gh')
+      .first<{ n: number }>();
+    expect(traces?.n).toBe(0);
 
     // Control: an unknown operation is still refused and stores nothing.
     const refused = await postWorkspaceTimings('ws-lpt-gh', {
@@ -190,6 +197,19 @@ describe('lifecycle phase timings storage', () => {
     });
     expect(refused.status).toBe(400);
     expect(await rows('workspace_id = ?', 'ws-lpt-gh')).toHaveLength(2);
+
+    // Liveness control for the trace absence: a sleep summary on the same workspace does trace.
+    const slept = await postWorkspaceTimings('ws-lpt-gh', {
+      operation: 'sleep',
+      phases: [{ phase: 'home_capture', durationMs: 40 }],
+    });
+    expect(slept.status).toBe(200);
+    const tracesAfterSleep = await env.DATABASE.prepare(
+      'SELECT COUNT(*) AS n FROM session_snapshot_traces WHERE workspace_id = ?'
+    )
+      .bind('ws-lpt-gh')
+      .first<{ n: number }>();
+    expect(tracesAfterSleep?.n).toBe(1);
   });
 
   it('never attributes a foreign project task or a profile the task owner cannot use', async () => {

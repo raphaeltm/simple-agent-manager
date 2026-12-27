@@ -1034,14 +1034,16 @@ func devcontainerBuildContext(parent context.Context, cfg *config.Config) (conte
 	return context.WithCancel(parent)
 }
 
+// aptRetryConfigScript writes the container's apt retry and lock settings. DPkg::Lock::Timeout
+// makes apt wait for another apt's lock instead of failing at once: the GitHub CLI install runs
+// in the background while the agent, or the user, may already use apt.
+const aptRetryConfigScript = `mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "120";\n' > /etc/apt/apt.conf.d/80-retries`
+
 // injectAptRetryConfig injects apt retry and timeout configuration into a running container.
 // This makes apt operations resilient to transient network failures regardless of cloud provider.
 // Non-fatal: if injection fails, apt will use default settings (no retries).
 func injectAptRetryConfig(ctx context.Context, containerID string) {
-	// DPkg::Lock::Timeout makes apt wait for another apt's lock instead of failing at once:
-	// the GitHub CLI install runs in the background while the agent may already use apt.
-	retryScript := `mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "120";\n' > /etc/apt/apt.conf.d/80-retries`
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", retryScript)
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", aptRetryConfigScript)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		slog.Warn("Failed to inject apt retry config into container (non-fatal)", "error", err, "output", strings.TrimSpace(string(output)))

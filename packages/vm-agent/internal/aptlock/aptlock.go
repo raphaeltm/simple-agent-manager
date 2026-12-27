@@ -11,6 +11,17 @@ package aptlock
 // flock (some minimal images), with an unwritable lock file, or after the wait, the script
 // continues unlocked, exactly as before the lock existed. The probe runs in a subshell
 // because a failed `exec` redirection would exit a non-interactive sh.
+//
+// A flock that rejects -w (some BusyBox builds) also fails open, unlocked. Only the agent's
+// apt branch and the gh install take the lock, and on Alpine the agent install never uses apt.
 const Prelude = `{ mkdir -p /var/lock 2>/dev/null || true; }; ` +
-	`if command -v flock >/dev/null 2>&1 && ( : >>/var/lock/sam-apt.lock ) 2>/dev/null; then ` +
-	`exec 9>>/var/lock/sam-apt.lock; flock -w 300 9 || true; fi; `
+	`if command -v flock >/dev/null 2>&1 && ( : >>` + LockPath + ` ) 2>/dev/null; then ` +
+	`exec 9>>` + LockPath + `; flock -w ` + LockWaitSeconds + ` 9 || true; fi; `
+
+// LockPath is the lock file every participant must agree on, inside the container.
+const LockPath = "/var/lock/sam-apt.lock"
+
+// LockWaitSeconds is the longest a script waits for the lock before continuing unlocked. It
+// matches the default GitHub CLI install attempt (config.DefaultGitHubCLIInstallTimeout):
+// waiting longer than an attempt may run would only outlive the attempt that waits.
+const LockWaitSeconds = "300"

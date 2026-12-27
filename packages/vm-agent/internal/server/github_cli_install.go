@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -31,7 +32,9 @@ type gitHubCLIInstall struct {
 // that provisioned it (a restore runs under an HTTP request context, provisioning under the
 // bootstrap timeout). Its context therefore derives from context.Background(), is cancelled
 // by cancelGitHubCLIInstall (stop, delete, eviction) or server shutdown, and bounds the
-// attempt with GitHubCLIInstallTimeout. A newer setup of the same workspace cancels the
+// attempt with GitHubCLIInstallTimeout. That timeout bounds how long SAM waits and when the
+// attempt is recorded as failed; a package manager already running inside the container is
+// not killed and may still finish. A newer setup of the same workspace cancels the
 // older install and waits for it to end, so two never run at once.
 func (s *Server) startGitHubCLIInstall(workspaceID string, cfg config.Config) {
 	timeout := config.DefaultGitHubCLIInstallTimeout
@@ -57,13 +60,6 @@ func (s *Server) startGitHubCLIInstall(workspaceID string, cfg config.Config) {
 		defer cancel()
 		defer s.forgetGitHubCLIInstall(workspaceID, install)
 
-		if previous != nil {
-			select {
-			case <-previous.done:
-			case <-ctx.Done():
-				return
-			}
-		}
 		go func() {
 			select {
 			case <-s.done:
@@ -71,6 +67,16 @@ func (s *Server) startGitHubCLIInstall(workspaceID string, cfg config.Config) {
 			case <-ctx.Done():
 			}
 		}()
+		// Wait for the previous install even when this one is cancelled first: done must
+		// close only after every older install has ended, or a third setup, or a start
+		// after a cancel, could run alongside the oldest one. A cancelled install ends
+		// quickly, because cancelling kills its docker exec client.
+		if previous != nil {
+			<-previous.done
+		}
+		if ctx.Err() != nil {
+			return
+		}
 
 		attemptCtx, cancelAttempt := context.WithTimeout(ctx, timeout)
 		defer cancelAttempt()
@@ -92,10 +98,13 @@ func (s *Server) startGitHubCLIInstall(workspaceID string, cfg config.Config) {
 			s.reportGitHubCLIInstall(workspaceID, "error", duration)
 			return
 		}
-		if outcome == bootstrap.GitHubCLISkipped {
+		if outcome != bootstrap.GitHubCLIInstalled {
+			// Skipped (not a GitHub repository) or already present: nothing was installed,
+			// so nothing is recorded and the install-time statistics stay install times.
+			slog.Debug("GitHub CLI install not needed", "workspace", workspaceID, "outcome", string(outcome))
 			return
 		}
-		slog.Info("GitHub CLI available", "workspace", workspaceID, "outcome", string(outcome), "durationMs", duration.Milliseconds())
+		slog.Info("GitHub CLI installed", "workspace", workspaceID, "durationMs", duration.Milliseconds())
 		s.reportGitHubCLIInstall(workspaceID, "success", duration)
 	}()
 }
@@ -140,4 +149,11 @@ func (s *Server) reportGitHubCLIInstall(workspaceID, outcome string, duration ti
 		// Do not log response bodies: telemetry cannot become an error-data channel.
 		slog.Debug("GitHub CLI install timing delivery failed", "workspace", workspaceID)
 	}
+}
+
+// isProvisionedCallbackError reports whether setup finished and only the control-plane callback
+// failed (bootstrap.CallbackError). Such a workspace runs, so it gets gh like any other.
+func isProvisionedCallbackError(err error) bool {
+	var cbErr *bootstrap.CallbackError
+	return errors.As(err, &cbErr)
 }
