@@ -1,10 +1,6 @@
 /** Canonical trigger creation shared by authenticated REST and project-scoped MCP. */
 import { cronToNextFire, validateCronExpression } from '@simple-agent-manager/cron';
 import {
-  ResourceRequirementsValidationError,
-  serializeResourceRequirementsInput,
-} from '@simple-agent-manager/scheduler-core';
-import {
   DEFAULT_CRON_MIN_INTERVAL_MINUTES,
   DEFAULT_CRON_TEMPLATE_MAX_LENGTH,
   DEFAULT_GITHUB_TRIGGER_QUEUE_MAX_PENDING,
@@ -29,6 +25,7 @@ import { generateAddressKey } from './agent-email/address';
 import { requireAgentEmailOn, resolveAllowedSenders } from './agent-email/trigger-config';
 import { validateGitHubTriggerQueueConfig } from './github-trigger-config';
 import type { McpTokenData } from './mcp-token';
+import { serializeResourceRequirements } from './resource-requirements';
 import { clearTriggerPageCaches } from './trigger-cache';
 import { resolveMaxTriggersPerProject } from './trigger-limits';
 import { prepareWebhookClaim } from './webhook-credential-claim';
@@ -40,26 +37,6 @@ import {
 import { webhookConfigValues } from './webhook-trigger-config-rows';
 import { createWebhookTokenMaterial } from './webhook-trigger-store';
 type Database = ReturnType<typeof drizzle<typeof schema>>;
-function triggerResourceRequirementsJson(body: {
-  resourceRequirements?: unknown;
-  resourceRequirementsJson?: string | null;
-}): string | null {
-  try {
-    if (body.resourceRequirements !== undefined) {
-      return serializeResourceRequirementsInput(body.resourceRequirements);
-    }
-    return serializeResourceRequirementsInput(
-      body.resourceRequirementsJson,
-      'resourceRequirementsJson'
-    );
-  } catch (err) {
-    if (err instanceof ResourceRequirementsValidationError) {
-      throw errors.badRequest(err.message);
-    }
-    throw err;
-  }
-}
-
 export async function validateReferences(
   db: Database,
   projectId: string,
@@ -273,7 +250,7 @@ export async function createTrigger(
     skillId: body.skillId ?? null,
     taskMode: body.taskMode ?? 'task',
     vmSizeOverride: body.vmSizeOverride ?? null,
-    resourceRequirementsJson: triggerResourceRequirementsJson(body),
+    resourceRequirementsJson: serializeResourceRequirements(body),
     maxConcurrent,
     nextFireAt,
     createdAt: now,

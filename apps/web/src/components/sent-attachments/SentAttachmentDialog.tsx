@@ -24,18 +24,30 @@ import type { SentFile } from './sent-file';
 const DOWNLOAD_LINK =
   'sam-raised inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[var(--sam-radius-control)] px-3 text-[13px] font-medium text-fg-primary no-underline hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
 
-function DownloadLink({ file, compact = false }: { file: SentFile; compact?: boolean }) {
+// The Library viewer's header controls (`IconButton`), as the link a download has to be.
+const DOWNLOAD_ICON =
+  'inline-grid h-11 w-11 shrink-0 place-items-center rounded-[var(--sam-radius-control)] text-fg-muted no-underline hover:bg-[var(--sam-glass-v2-raised)] hover:text-fg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
+
+/** `compact` drops the word on a phone; `icon` never shows it. */
+type DownloadLook = 'full' | 'compact' | 'icon';
+
+function DownloadLink({ file, look = 'full' }: { file: SentFile; look?: DownloadLook }) {
   if (!file.downloadUrl) return null;
   return (
     <a
       href={file.downloadUrl}
       download={file.attachment.filename}
       aria-label={`Download ${file.attachment.filename}`}
+      title={look === 'icon' ? `Download ${file.attachment.filename}` : undefined}
       data-testid="sent-attachment-download"
-      className={`${DOWNLOAD_LINK} ${compact ? 'shrink-0' : ''}`}
+      className={
+        look === 'icon' ? DOWNLOAD_ICON : `${DOWNLOAD_LINK} ${look === 'compact' ? 'shrink-0' : ''}`
+      }
     >
-      <Download size={15} aria-hidden="true" />
-      <span className={compact ? 'hidden sm:inline' : ''}>Download</span>
+      <Download size={look === 'icon' ? 18 : 15} aria-hidden="true" />
+      {look !== 'icon' && (
+        <span className={look === 'compact' ? 'hidden sm:inline' : ''}>Download</span>
+      )}
     </a>
   );
 }
@@ -65,7 +77,21 @@ function bodyOffersDownload(file: SentFile, check: ReturnType<typeof useSentChec
   return file.viewer === null || check.data === 'download' || checkFailed(check);
 }
 
-function SentBody({ file }: { file: SentFile }) {
+/** The download in a viewer's header, unless the body offers it or the file is gone. */
+export function SentHeaderDownload({ file, look }: { file: SentFile; look: DownloadLook }) {
+  const check = useSentCheck(file);
+  // A file that is gone has nothing to download: the link would open an error page.
+  if (check.data === 'gone' || bodyOffersDownload(file, check)) return null;
+  return <DownloadLink file={file} look={look} />;
+}
+
+/** A sent file's type and size, for the line under its name. */
+export function sentMeta(file: SentFile): string {
+  return `${fileInfo(file.card).typeLabel} · ${formatFileSize(file.attachment.size)}`;
+}
+
+/** The file itself, or why it cannot be shown. */
+export function SentBody({ file }: { file: SentFile }) {
   const { attachment, url, downloadUrl, viewer } = file;
   const info = fileInfo(file.card);
   const check = useSentCheck(file);
@@ -183,43 +209,15 @@ export function SentAttachmentDialog({
   const file = files[index];
   if (!file) return null;
   return (
-    <SentViewer
-      file={file}
+    <AttachmentViewerFrame
+      title={file.attachment.filename}
+      meta={sentMeta(file)}
       index={index}
       count={files.length}
       onNavigate={onNavigate}
       onClose={onClose}
-    />
-  );
-}
-
-function SentViewer({
-  file,
-  index,
-  count,
-  onNavigate,
-  onClose,
-}: {
-  file: SentFile;
-  index: number;
-  count: number;
-  onNavigate: (index: number) => void;
-  onClose: () => void;
-}) {
-  const info = fileInfo(file.card);
-  const check = useSentCheck(file);
-  // A file that is gone has nothing to download: the link would open an error page.
-  const noHeaderDownload = check.data === 'gone' || bodyOffersDownload(file, check);
-  return (
-    <AttachmentViewerFrame
-      title={file.attachment.filename}
-      meta={`${info.typeLabel} · ${formatFileSize(file.attachment.size)}`}
-      index={index}
-      count={count}
-      onNavigate={onNavigate}
-      onClose={onClose}
       testId="sent-attachment-viewer"
-      actions={noHeaderDownload ? null : <DownloadLink file={file} compact />}
+      actions={<SentHeaderDownload file={file} look="compact" />}
     >
       {/* Remounts per file, so zoom, playback and a failed load never carry over. */}
       <SentBody key={file.attachment.uploadId} file={file} />

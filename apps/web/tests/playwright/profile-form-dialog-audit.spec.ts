@@ -220,7 +220,7 @@ async function openDialog(
   await setupApiMocks(page);
   await page.goto('/projects/proj-test-1/profiles');
   await page.waitForSelector('text=Production Implementer');
-  await page.click(opts.trigger);
+  await page.getByRole('button', { name: opts.trigger, exact: true }).click();
   await page.waitForSelector(`text=${opts.waitFor}`);
   await screenshotDialog(page, opts.screenshotBase);
   await assertNoOverflow(page);
@@ -229,7 +229,7 @@ async function openDialog(
 test.describe('Profile Form Dialog', () => {
   test('create mode — click New Profile to open empty form', async ({ page }) => {
     await openDialog(page, {
-      trigger: 'button:has-text("New Profile")',
+      trigger: 'New Profile',
       waitFor: 'Create Agent Profile',
       screenshotBase: 'profile-form-create',
     });
@@ -237,7 +237,7 @@ test.describe('Profile Form Dialog', () => {
 
   test('edit mode — fully loaded profile with custom GitHub CLI policy', async ({ page }) => {
     await openDialog(page, {
-      trigger: 'button[aria-label="Edit Production Implementer"]',
+      trigger: 'Production Implementer',
       waitFor: 'Edit Profile',
       screenshotBase: 'profile-form-edit-custom',
     });
@@ -245,7 +245,7 @@ test.describe('Profile Form Dialog', () => {
 
   test('edit mode — profile with inherited GitHub policy', async ({ page }) => {
     await openDialog(page, {
-      trigger: 'button[aria-label="Edit Inherit Profile"]',
+      trigger: 'Inherit Profile',
       waitFor: 'Edit Profile',
       screenshotBase: 'profile-form-edit-inherit',
     });

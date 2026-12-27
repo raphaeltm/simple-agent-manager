@@ -410,7 +410,9 @@ describe('legacy VM retirement: real SQL, snapshot verifier and strict provider 
     expect(workspace()).toEqual({ status: 'evicted', runtime_deletion_proof: null });
   });
   it('repairs missing sleep confirmation on retry only from exact termination proof', async () => {
-    sqlite.exec('UPDATE session_snapshots SET sleeping_at=NULL');
+    sqlite.exec(
+      `UPDATE session_snapshots SET sleeping_at=NULL, sleep_question_json='{"askedAt":"2001-01-01","open":true,"paths":["model.bin"]}'`
+    );
     await repairRetiredVmSleepSnapshots(env, 'node', 'owner');
     expect(sqlite.prepare('SELECT sleeping_at FROM session_snapshots').get()).toEqual({
       sleeping_at: null,
@@ -426,6 +428,10 @@ describe('legacy VM retirement: real SQL, snapshot verifier and strict provider 
     expect(sqlite.prepare('SELECT sleeping_at FROM session_snapshots').get()).toEqual({
       sleeping_at: '2001-01-01',
     });
+    const { sleep_question_json: question } = sqlite
+      .prepare('SELECT sleep_question_json FROM session_snapshots')
+      .get() as { sleep_question_json: string };
+    expect(JSON.parse(question)).toMatchObject({ open: false, paths: ['model.bin'] });
   });
   it('drains bounded post-termination repairs across retries before terminal node closure', async () => {
     source('second');

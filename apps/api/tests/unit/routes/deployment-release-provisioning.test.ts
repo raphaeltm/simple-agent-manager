@@ -214,7 +214,7 @@ function createMockDb() {
               return {
                 limit: vi.fn().mockImplementation(() => {
                   // Route based on call order within a single request:
-                  // Call 1: requireOwnedEnvironment (envRows)
+                  // Call 1: requireDeploymentEnvironment (envRows)
                   // Call 2: check env nodeId (envRows nodeId)
                   // Heuristic: if fields include nodeId, it's the nodeId check
                   if (fields && 'nodeId' in fields) {

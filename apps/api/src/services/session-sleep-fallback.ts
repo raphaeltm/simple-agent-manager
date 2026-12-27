@@ -405,8 +405,7 @@ export async function runSessionSleepFallback(
       episodeStartedAt: episode?.sleepEpisodeStartedAt ?? null,
       failedAttempts: episode?.sleepEpisodeFailures ?? 0,
       lastError: sanitizeSessionLifecycleMessage(env, input.lastError || null),
-      recoveryPoint:
-        workspace.nodeRuntime === 'vm' && assessment.ok ? assessment.recoveryPoint : null,
+      recoveryPoint: assessment.ok ? assessment.recoveryPoint : null,
     };
     const recordJson = serializeSessionSleepFallbackRecord(record);
     const point = record.recoveryPoint;

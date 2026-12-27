@@ -6,6 +6,8 @@ export interface WorkspaceRuntimeDecisionInput {
   containerEnabled: boolean;
   explicitRuntime?: AgentProfileRuntime | null;
   credentialSource?: CredentialSource | null;
+  /** The effective pool holds a machine this user registered. */
+  hasRegisteredMachine?: boolean;
 }
 
 export interface WorkspaceRuntimeDecision {
@@ -14,12 +16,15 @@ export interface WorkspaceRuntimeDecision {
     | 'sandbox-disabled'
     | 'explicit-vm'
     | 'explicit-cf-container'
+    | 'registered-machine'
     | 'user-cloud-credential'
     | 'project-cloud-credential'
     | 'zero-config';
 }
 
-export function decideWorkspaceRuntime(input: WorkspaceRuntimeDecisionInput): WorkspaceRuntimeDecision {
+export function decideWorkspaceRuntime(
+  input: WorkspaceRuntimeDecisionInput
+): WorkspaceRuntimeDecision {
   if (!input.containerEnabled) {
     return { runtime: 'vm', reason: 'sandbox-disabled' };
   }
@@ -29,6 +34,10 @@ export function decideWorkspaceRuntime(input: WorkspaceRuntimeDecisionInput): Wo
   }
   if (input.explicitRuntime === 'cf-container') {
     return { runtime: 'cf-container', reason: 'explicit-cf-container' };
+  }
+
+  if (input.hasRegisteredMachine) {
+    return { runtime: 'vm', reason: 'registered-machine' };
   }
 
   if (input.credentialSource === 'user') {

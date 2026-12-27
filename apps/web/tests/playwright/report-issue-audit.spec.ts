@@ -1,5 +1,16 @@
 import { expect, type Page, type Route, test } from '@playwright/test';
 
+import {
+  makeSession,
+  makeTask,
+  makeWorkspace,
+  MOCK_NODE,
+  MOCK_PROJECT as SESSION_PROJECT,
+  MOCK_USER,
+  NOW,
+  respondJson,
+} from './fixtures/session-audit';
+
 // ---------------------------------------------------------------------------
 // Visual + interaction audit for the "Report an Issue" feature:
 //   - ReportIssueDialog.tsx
@@ -9,125 +20,10 @@ import { expect, type Page, type Route, test } from '@playwright/test';
 // to App.tsx solely for this audit session. Revert both before finishing.
 // ---------------------------------------------------------------------------
 
-const NOW = Date.now();
-
-const MOCK_USER = {
-  user: {
-    id: 'user-1',
-    email: 'test@example.com',
-    name: 'Test User',
-    image: null,
-    role: 'user',
-    status: 'active',
-    emailVerified: true,
-    createdAt: '2026-01-01T00:00:00Z',
-    updatedAt: '2026-01-01T00:00:00Z',
-  },
-  session: {
-    id: 'session-1',
-    userId: 'user-1',
-    expiresAt: new Date(NOW + 86400000).toISOString(),
-    token: 'mock-token',
-    createdAt: '2026-01-01T00:00:00Z',
-    updatedAt: '2026-01-01T00:00:00Z',
-  },
-};
-
-const MOCK_PROJECT = {
-  id: 'proj-1',
-  name: 'Report Issue Test Project',
-  repository: 'testuser/test-repo',
-  defaultBranch: 'main',
-  userId: 'user-1',
-  githubInstallationId: 'inst-1',
-  defaultVmSize: null,
-  defaultAgentType: null,
-  workspaceIdleTimeoutMs: null,
-  nodeIdleTimeoutMs: null,
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
-};
-
-const MOCK_WORKSPACE = {
-  id: 'ws-1',
-  nodeId: 'node-1',
-  projectId: 'proj-1',
-  name: 'ws-test-1',
-  displayName: 'Test Workspace',
-  repository: 'testuser/test-repo',
-  branch: 'main',
-  status: 'running',
-  vmSize: 'medium',
-  vmLocation: 'fsn1',
-  workspaceProfile: 'full',
-  vmIp: '10.0.0.1',
-  url: 'https://ws-ws-1.workspaces.example.com',
-  lastActivityAt: new Date(NOW - 30000).toISOString(),
-  errorMessage: null,
-  createdAt: new Date(NOW - 600000).toISOString(),
-  updatedAt: new Date(NOW - 30000).toISOString(),
-};
-
-const MOCK_NODE = {
-  id: 'node-1',
-  name: 'node-test-1',
-  status: 'running',
-  healthStatus: 'healthy',
-  cloudProvider: 'hetzner',
-  vmSize: 'medium',
-  vmLocation: 'fsn1',
-  ipAddress: '10.0.0.1',
-  lastHeartbeatAt: new Date(NOW - 10000).toISOString(),
-  errorMessage: null,
-  createdAt: new Date(NOW - 600000).toISOString(),
-  updatedAt: new Date(NOW - 10000).toISOString(),
-};
-
-const MOCK_SESSION = {
-  id: 'chat-session-1',
-  workspaceId: 'ws-1',
-  taskId: 'task-1',
-  topic: 'Implement feature X',
-  status: 'active',
-  messageCount: 5,
-  startedAt: NOW - 300000,
-  endedAt: null,
-  createdAt: NOW - 600000,
-  lastMessageAt: NOW - 30000,
-  isIdle: false,
-  isTerminated: false,
-  agentSessionId: 'acp-session-1',
-  viewerAccess: 'owner',
-  agentType: 'claude-code',
-  task: {
-    id: 'task-1',
-    status: 'in_progress',
-    executionStep: 'agent_session',
-    errorMessage: null,
-    outputBranch: 'sam/feature-x',
-    outputPrUrl: null,
-    outputSummary: null,
-    finalizedAt: null,
-    taskMode: 'task',
-    agentProfileHint: 'default',
-  },
-};
-
-const MOCK_TASK = {
-  id: 'task-1',
-  projectId: 'proj-1',
-  title: 'Implement feature X',
-  description: 'Implement feature X',
-  status: 'in_progress',
-  priority: 0,
-  parentTaskId: null,
-  blocked: false,
-  triggeredBy: 'user',
-  dispatchDepth: 0,
-  taskMode: 'task',
-  createdAt: new Date(NOW - 600000).toISOString(),
-  updatedAt: new Date(NOW - 30000).toISOString(),
-};
+const MOCK_PROJECT = { ...SESSION_PROJECT, id: 'proj-1', name: 'Report Issue Test Project' };
+const MOCK_WORKSPACE = makeWorkspace({ projectId: MOCK_PROJECT.id });
+const MOCK_SESSION = makeSession();
+const MOCK_TASK = makeTask({ projectId: MOCK_PROJECT.id });
 
 interface ReportMockOpts {
   configEnabled?: boolean;
@@ -136,6 +32,10 @@ interface ReportMockOpts {
 }
 
 async function setupApiMocks(page: Page, opts: ReportMockOpts = {}) {
+  await page.addInitScript(
+    (id) => localStorage.setItem(`sam-onboarding-wizard-dismissed-${id}`, 'true'),
+    MOCK_USER.user.id
+  );
   const configEnabled = opts.configEnabled ?? true;
   const submitResult = opts.submitResult ?? 'success';
   const submitDelayMs = opts.submitDelayMs ?? 0;
@@ -173,7 +73,7 @@ async function setupApiMocks(page: Page, opts: ReportMockOpts = {}) {
     if (path === '/api/report-issue') {
       if (submitDelayMs > 0) await new Promise((r) => setTimeout(r, submitDelayMs));
       if (submitResult === 'error') {
-        return respond(500, { error: 'Internal error while creating report' });
+        return respond(500, { error: 'INTERNAL_ERROR', message: 'Internal error while creating report' });
       }
       const body = route.request().postDataJSON() as { consentToAttachRefs?: boolean; refs?: Record<string, string> };
       const attachedRefKeys = body.consentToAttachRefs && body.refs ? Object.keys(body.refs) : [];
@@ -217,10 +117,6 @@ async function setupApiMocks(page: Page, opts: ReportMockOpts = {}) {
     if (path === '/api/projects') return respond(200, { projects: [MOCK_PROJECT], nextCursor: null });
     return respond(200, {});
   });
-}
-
-function respondJson(route: Route, body: unknown, status = 200) {
-  return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
 async function screenshot(page: Page, name: string) {
@@ -289,7 +185,7 @@ test.describe('Report Issue — Mobile (375x667)', () => {
     await assertNoOverflow(page);
 
     await page.getByRole('button', { name: 'Submit report' }).click();
-    await expect(page.getByText('Report submitted')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Report submitted' })).toBeVisible();
     await expect(page.getByText('01K8REPORTISSUE0000000000')).toBeVisible();
     await screenshot(page, 'report-issue-success-mobile');
     await assertNoOverflow(page);
@@ -332,23 +228,19 @@ test.describe('Report Issue — Mobile (375x667)', () => {
     await setupApiMocks(page);
     await openReportDialogFromSessionHeader(page);
 
-    // Title input starts focused (autofocus). Shift+Tab from the first
-    // focusable element must wrap to the last focusable element (Submit),
-    // proving the modal traps focus instead of escaping to the page body.
-    await expect(page.getByPlaceholder('Brief summary of the issue')).toBeFocused();
+    // Submit joins the tab order only after both required fields are filled.
+    const title = page.getByPlaceholder('Brief summary of the issue');
+    await expect(title).toBeFocused();
+    await page.getByPlaceholder(/What happened/).fill('The workspace did not open.');
+    await title.fill('Workspace unavailable');
     await page.keyboard.press('Shift+Tab');
     const submitBtn = page.getByRole('button', { name: 'Submit report' });
     await expect(submitBtn).toBeFocused();
   });
 
-  test('empty state: no available refs (ErrorBoundary path with no errorId)', async ({ page }) => {
+  test('session reports offer consent to share technical references', async ({ page }) => {
     await setupApiMocks(page);
-    await page.goto('/projects/proj-1/chat/chat-session-1');
-    // Directly assert dialog with no refs prop renders no consent section —
-    // covered via unit tests; here just confirm the SessionHeader path with refs
-    // omits the panel when all ref values are falsy is visually clean.
-    await expandHeader(page);
-    await page.getByRole('button', { name: 'Report' }).click();
+    await openReportDialogFromSessionHeader(page);
     await expect(page.getByRole('checkbox')).toBeVisible(); // sessionId/taskId/nodeId are present here
     await screenshot(page, 'report-issue-refs-panel-mobile');
   });
@@ -380,7 +272,7 @@ test.describe('Report Issue — Desktop (1280x800)', () => {
     await page.getByPlaceholder(/What happened/).fill('Bug description');
     await page.getByRole('checkbox').check();
     await page.getByRole('button', { name: 'Submit report' }).click();
-    await expect(page.getByText('Report submitted')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Report submitted' })).toBeVisible();
     await screenshot(page, 'report-issue-success-desktop');
     await assertNoOverflow(page);
   });

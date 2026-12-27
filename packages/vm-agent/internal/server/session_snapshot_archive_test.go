@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -97,10 +98,8 @@ func TestSessionStateTarRoundTripCapturesProjectLocalCodexHome(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("XDG_DATA_HOME", filepath.Join(sourceHome, ".local", "share"))
 
-	tarPath, skipped, err := createSessionStateTar(func() (string, error) { return sourceHome, nil }, 1<<20, 1<<30, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	saved := mustSaveTestHome(t, localSnapshotHomeSource{homeDir: func() (string, error) { return sourceHome, nil }}, plainHomeLimits(1<<20, 1<<30))
+	tarPath, skipped := saved.path, saved.skipped
 	defer os.Remove(tarPath)
 	if len(skipped) != 0 {
 		t.Fatalf("skipped = %#v, want none", skipped)
@@ -145,7 +144,7 @@ func TestSessionStateTarRoundTripCapturesProjectLocalCodexHome(t *testing.T) {
 	t.Setenv("CODEX_HOME", restoredCodexHome)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(restoredHome, ".local", "share"))
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
-	if err := s.downloadAndExtractSessionStateTar(context.Background(), server.URL, "token", time.Second, 1<<20, 1<<30); err != nil {
+	if err := s.downloadAndExtractSessionStateTar(context.Background(), server.URL, "token", time.Second, plainHomeLimits(1<<20, 1<<30)); err != nil {
 		t.Fatal(err)
 	}
 	assertFileContent(t, filepath.Join(restoredHome, "notes.txt"), "home-state")
@@ -214,40 +213,13 @@ func TestExternalSnapshotRootCredentialExclusions(t *testing.T) {
 	}
 }
 
-func TestSessionStateTarReportsProgressAndHonorsCancellation(t *testing.T) {
-	sourceHome := t.TempDir()
-	writeHomeFile(t, sourceHome, "state.txt", strings.Repeat("x", 4096))
-	var reports int
-	tarPath, skipped, err := createSessionStateTarWithContext(
-		context.Background(),
-		func() (string, error) { return sourceHome, nil },
-		1<<20,
-		1<<20,
-		false,
-		func(context.Context, string) { reports++ },
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(tarPath)
-	if len(skipped) != 0 {
-		t.Fatalf("skipped = %#v, want none", skipped)
-	}
-	if reports == 0 {
-		t.Fatal("progress callback was not invoked")
-	}
-
+func TestSnapshotHomeCaptureHonorsCancellation(t *testing.T) {
+	home := t.TempDir()
+	writeHomeFile(t, home, ".codex/state.txt", "state")
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := createSessionStateTarWithContext(
-		cancelled,
-		func() (string, error) { return sourceHome, nil },
-		1<<20,
-		1<<20,
-		false,
-		nil,
-	); err != context.Canceled {
-		t.Fatalf("cancelled archive err = %v, want context.Canceled", err)
+	if _, err := saveTestHome(cancelled, localTestHome(home), plainHomeLimits(1<<20, 1<<20)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled capture err = %v, want context.Canceled", err)
 	}
 }
 
@@ -418,10 +390,7 @@ func TestSnapshotHomeTarRoundTripExcludesCredentials(t *testing.T) {
 	writeHomeFile(t, srcHome, ".codex/sessions/s.jsonl", "CODEX_TRANSCRIPT")
 	writeHomeFile(t, srcHome, ".config/other-tool/config.yml", "KEEP_ME")
 
-	tarPath, _, err := createHomeTar(func() (string, error) { return srcHome, nil }, 1<<20, 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tarPath := mustSaveTestHome(t, localTestHome(srcHome), plainHomeLimits(1<<20, 1<<30)).path
 	defer os.Remove(tarPath)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -440,7 +409,7 @@ func TestSnapshotHomeTarRoundTripExcludesCredentials(t *testing.T) {
 	restoreHome := t.TempDir()
 	t.Setenv("HOME", restoreHome)
 	s := &Server{config: &config.Config{ControlPlaneURL: server.URL}}
-	if err := s.downloadAndExtractTar(context.Background(), server.URL, "token", time.Second); err != nil {
+	if err := s.downloadAndExtractSessionStateTar(context.Background(), server.URL, "token", time.Second, plainHomeLimits(1<<20, 1<<30)); err != nil {
 		t.Fatal(err)
 	}
 

@@ -1,5 +1,6 @@
 import type { Env } from '../env';
 import { ensureSessionRecovery, type SessionRecoveryResult } from './session-recovery';
+import { CLOSED_SLEEP_QUESTION_SQL } from './session-sleep-question-record';
 import { preservationReceiptStatement } from './workspace-preservation-receipt';
 
 export interface WorkspaceEvictionRecoveryIdentity {
@@ -39,6 +40,7 @@ export function evictedWorkspaceSnapshotSleepStatement(
             eviction_recovery_generation = ?,
             sleep_status = 'sleeping', sleep_after = NULL, sleep_error = NULL,
             sleep_claim_id = NULL, sleep_claimed_at = NULL, updated_at = ?,
+            sleep_question_json = ${CLOSED_SLEEP_QUESTION_SQL},
             -- A final capture taken from the stopped source with no other writer
             -- (VM-reported quiesced) proves the source's last state was preserved,
             -- exactly like a verified full sleep. A live pre-stop capture never does.

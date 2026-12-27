@@ -43,7 +43,6 @@ function makeProject(overrides: Record<string, unknown> = {}) {
       activeSessionCount: 0,
       lastActivityAt: null,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     },
     ...overrides,
   };

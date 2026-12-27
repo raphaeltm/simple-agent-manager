@@ -19,9 +19,7 @@ vi.mock('@simple-agent-manager/acp-client', async (importOriginal) => {
 });
 
 const { ChatInput } = await import('../../../src/pages/project-chat/ChatInput');
-const { EMPTY_RESOURCE_STATE } = await import('../../../src/components/resource-requirements');
-const { EMPTY_CHAT_AGENT_OVERRIDES } =
-  await import('../../../src/components/project-chat/profile-picker/agent-overrides');
+const { useTestComposer } = await import('./chat-input-fixture');
 
 const profile = {
   id: 'opus',
@@ -42,6 +40,7 @@ function Harness({
   receipt?: string;
 }) {
   const [value, setValue] = useState(initial);
+  const composer = useTestComposer(profile);
   return (
     <ChatInput
       value={value}
@@ -51,40 +50,7 @@ function Harness({
       error={null}
       receipt={receipt ? <p data-testid="receipt">{receipt}</p> : undefined}
       placeholder="Start a task…"
-      transcribeApiUrl="/t"
-      projectId="p1"
-      agents={[{ id: 'claude-code', name: 'Claude Code' } as never]}
-      agentProfiles={[profile]}
-      selectedProfileId="opus"
-      onProfileChange={vi.fn()}
-      profilePicker={{
-        picker: { status: 'ready', state: undefined } as never,
-        state: undefined,
-        setHidden: vi.fn(),
-        updating: false,
-        updateError: null,
-        refresh: vi.fn(),
-      }}
-      profileUsages={null}
-      profileSheet={{ open: false, anchor: null }}
-      onOpenProfileSheet={vi.fn()}
-      onCloseProfileSheet={vi.fn()}
-      skills={[]}
-      selectedSkillId={null}
-      onSkillChange={vi.fn()}
-      onUpdateProfile={vi.fn()}
-      taskResourceReqs={{ ...EMPTY_RESOURCE_STATE }}
-      onTaskResourceReqsChange={vi.fn()}
-      taskResourceErrors={{}}
-      onTaskResourceErrorsClear={vi.fn()}
-      agentOverrides={EMPTY_CHAT_AGENT_OVERRIDES}
-      onAgentOverridesChange={vi.fn()}
-      profileWizard={{ open: false } as never}
-      onOpenProfileWizard={vi.fn()}
-      onCloseProfileWizard={vi.fn()}
-      onUpdateProfileWizard={vi.fn()}
-      onCreateProfileFromWizard={vi.fn()}
-      suggestProfileName={() => 'x'}
+      composer={composer}
       collapseToolbarWhenIdle={collapse}
       focusOnMount={false}
     />
@@ -92,6 +58,7 @@ function Harness({
 }
 
 function Controlled({ value, submitting }: { value: string; submitting: boolean }) {
+  const composer = useTestComposer(profile);
   return (
     <ChatInput
       value={value}
@@ -100,40 +67,7 @@ function Controlled({ value, submitting }: { value: string; submitting: boolean 
       submitting={submitting}
       error={null}
       placeholder="Start a task…"
-      transcribeApiUrl="/t"
-      projectId="p1"
-      agents={[{ id: 'claude-code', name: 'Claude Code' } as never]}
-      agentProfiles={[profile]}
-      selectedProfileId="opus"
-      onProfileChange={vi.fn()}
-      profilePicker={{
-        picker: { status: 'ready', state: undefined } as never,
-        state: undefined,
-        setHidden: vi.fn(),
-        updating: false,
-        updateError: null,
-        refresh: vi.fn(),
-      }}
-      profileUsages={null}
-      profileSheet={{ open: false, anchor: null }}
-      onOpenProfileSheet={vi.fn()}
-      onCloseProfileSheet={vi.fn()}
-      skills={[]}
-      selectedSkillId={null}
-      onSkillChange={vi.fn()}
-      onUpdateProfile={vi.fn()}
-      taskResourceReqs={{ ...EMPTY_RESOURCE_STATE }}
-      onTaskResourceReqsChange={vi.fn()}
-      taskResourceErrors={{}}
-      onTaskResourceErrorsClear={vi.fn()}
-      agentOverrides={EMPTY_CHAT_AGENT_OVERRIDES}
-      onAgentOverridesChange={vi.fn()}
-      profileWizard={{ open: false } as never}
-      onOpenProfileWizard={vi.fn()}
-      onCloseProfileWizard={vi.fn()}
-      onUpdateProfileWizard={vi.fn()}
-      onCreateProfileFromWizard={vi.fn()}
-      suggestProfileName={() => 'x'}
+      composer={composer}
       collapseToolbarWhenIdle
       focusOnMount={false}
     />

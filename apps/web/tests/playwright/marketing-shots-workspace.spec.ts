@@ -66,7 +66,6 @@ const PROJECT = {
     activeSessionCount: 3,
     lastActivityAt: iso(-2 * 60_000),
     taskCountsByStatus: { in_progress: 2, completed: 41 },
-    linkedWorkspaces: 2,
   },
 };
 
@@ -183,7 +182,6 @@ const PROJECT_SUMMARIES = [
     lastActivityAt: iso(-2 * 60_000),
     createdAt: '2026-01-05T00:00:00Z',
     taskCountsByStatus: { in_progress: 2, queued: 1, completed: 41 },
-    linkedWorkspaces: 2,
   },
   {
     id: SECOND_PROJECT_ID,
@@ -198,7 +196,6 @@ const PROJECT_SUMMARIES = [
     lastActivityAt: iso(-60_000),
     createdAt: '2026-02-11T00:00:00Z',
     taskCountsByStatus: { in_progress: 1, queued: 1, completed: 17 },
-    linkedWorkspaces: 1,
   },
   {
     id: 'proj-ledger-service',
@@ -213,7 +210,6 @@ const PROJECT_SUMMARIES = [
     lastActivityAt: iso(-5 * 3_600_000),
     createdAt: '2026-03-02T00:00:00Z',
     taskCountsByStatus: { completed: 9 },
-    linkedWorkspaces: 1,
   },
   {
     id: 'proj-notification-gateway',
@@ -228,7 +224,6 @@ const PROJECT_SUMMARIES = [
     lastActivityAt: iso(-2 * 86_400_000),
     createdAt: '2026-04-18T00:00:00Z',
     taskCountsByStatus: { completed: 4 },
-    linkedWorkspaces: 0,
   },
 ];
 

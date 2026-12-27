@@ -29,6 +29,7 @@ export const DEFAULT_D1_MIGRATION_CHURNING_TABLES = [
   'DATABASE.project_files',
   'DATABASE.pull_request_checks',
   'DATABASE.registry_credential_rate_limits',
+  'DATABASE.session_snapshot_kept_saves',
   'DATABASE.session_snapshot_traces',
   'DATABASE.session_snapshots',
   'DATABASE.sessions',

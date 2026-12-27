@@ -357,6 +357,7 @@ describe('chat sleep designed outcomes through the combined app', () => {
     'entry exceeds size threshold',
     'staged entry exceeds size threshold',
     'snapshot budget exhausted',
+    'snapshot WIP artifact exceeds remaining budget: 300000000 > 268435456',
   ])('reports a size refusal from the real captured manifest (%s)', async (reason) => {
     const capture = mocks.hibernateAgentSessionOnNode.getMockImplementation()!;
     mocks.hibernateAgentSessionOnNode.mockImplementation(async (...args) => {

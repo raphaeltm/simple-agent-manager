@@ -18,8 +18,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
   sanitizeUserInput,
 } from './_helpers';
 import { runWorkspaceOperation } from './workspace-operation-adapter';
@@ -148,15 +148,13 @@ export async function handleAddKnowledge(
       env, tokenData.projectId, entityId, observation, confidence, sourceType, sessionId,
     );
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        added: true,
-        entityId,
-        entityName,
-        observationId: obs.id,
-        confidence,
-        sourceType,
-      }, null, 2) }],
+    return prettyJsonTextResult(requestId, {
+      added: true,
+      entityId,
+      entityName,
+      observationId: obs.id,
+      confidence,
+      sourceType,
     });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to add knowledge: ${(err as Error).message}`);
@@ -189,12 +187,10 @@ export async function handleUpdateKnowledge(
     const result = await projectDataService.updateKnowledgeObservation(
       env, tokenData.projectId, observationId, newContent, confidence,
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        updated: true,
-        newObservationId: result.id,
-        supersedes: observationId,
-      }, null, 2) }],
+    return prettyJsonTextResult(requestId, {
+      updated: true,
+      newObservationId: result.id,
+      supersedes: observationId,
     });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to update knowledge: ${(err as Error).message}`);
@@ -214,9 +210,7 @@ export async function handleRemoveKnowledge(
 
   try {
     await projectDataService.removeKnowledgeObservation(env, tokenData.projectId, observationId);
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({ removed: true, observationId }, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, { removed: true, observationId });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to remove knowledge: ${(err as Error).message}`);
   }
@@ -251,12 +245,10 @@ export async function handleGetKnowledge(
     );
     const relations = await projectDataService.getKnowledgeRelated(env, tokenData.projectId, entity.id, null);
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        entity,
-        observations,
-        relations,
-      }, null, 2) }],
+    return prettyJsonTextResult(requestId, {
+      entity,
+      observations,
+      relations,
     });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to get knowledge: ${(err as Error).message}`);
@@ -299,11 +291,9 @@ export async function handleGetProjectKnowledge(
       env, tokenData.projectId, entityType, limit, 0,
     );
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        entities: result.entities,
-        total: result.total,
-      }, null, 2) }],
+    return prettyJsonTextResult(requestId, {
+      entities: result.entities,
+      total: result.total,
     });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to get project knowledge: ${(err as Error).message}`);
@@ -331,9 +321,7 @@ export async function handleGetRelevantKnowledge(
       env, tokenData.projectId, context, limit,
     );
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({ observations: results, count: results.length }, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, { observations: results, count: results.length });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to get relevant knowledge: ${(err as Error).message}`);
   }
@@ -370,14 +358,12 @@ export async function handleRelateKnowledge(
     const result = await projectDataService.createKnowledgeRelation(
       env, tokenData.projectId, source.id, target.id, relationType, description,
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        created: true,
-        relationId: result.id,
-        sourceEntityId: source.id,
-        targetEntityId: target.id,
-        relationType,
-      }, null, 2) }],
+    return prettyJsonTextResult(requestId, {
+      created: true,
+      relationId: result.id,
+      sourceEntityId: source.id,
+      targetEntityId: target.id,
+      relationType,
     });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to relate knowledge: ${(err as Error).message}`);
@@ -411,9 +397,7 @@ export async function handleGetRelated(
       env, tokenData.projectId, entity.id, relationType,
     );
 
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({ entityId: entity.id, relations }, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, { entityId: entity.id, relations });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to get related knowledge: ${(err as Error).message}`);
   }
@@ -432,9 +416,7 @@ export async function handleConfirmKnowledge(
 
   try {
     await projectDataService.confirmKnowledgeObservation(env, tokenData.projectId, observationId);
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({ confirmed: true, observationId }, null, 2) }],
-    });
+    return prettyJsonTextResult(requestId, { confirmed: true, observationId });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to confirm knowledge: ${(err as Error).message}`);
   }
@@ -464,12 +446,10 @@ export async function handleFlagContradiction(
     const result = await projectDataService.flagKnowledgeContradiction(
       env, tokenData.projectId, existingObservationId, newObservation, sessionId,
     );
-    return jsonRpcSuccess(requestId, {
-      content: [{ type: 'text', text: JSON.stringify({
-        flagged: true,
-        newObservationId: result.newObservationId,
-        contradictionRelationId: result.relationId,
-      }, null, 2) }],
+    return prettyJsonTextResult(requestId, {
+      flagged: true,
+      newObservationId: result.newObservationId,
+      contradictionRelationId: result.relationId,
     });
   } catch (err) {
     return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to flag contradiction: ${(err as Error).message}`);

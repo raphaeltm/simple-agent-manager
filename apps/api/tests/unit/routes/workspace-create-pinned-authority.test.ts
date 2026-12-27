@@ -54,14 +54,14 @@ async function pinnedHost() {
       : c.json({ error: error.message }, 500)
   );
   registerWorkspaceCreateRoute(app);
-  const create = async (name: string) => {
+  const create = async (name: string, nodeId: string | undefined = 'host') => {
     const pending: Promise<unknown>[] = [];
     const response = await app.request(
       '/',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, projectId: 'project-1', nodeId: 'host' }),
+        body: JSON.stringify({ name, projectId: 'project-1', nodeId: nodeId || undefined }),
       },
       f.env,
       {
@@ -104,5 +104,56 @@ describe('pinned workspace creation on a node whose allocation authority changed
       message: 'Node allocation plan is no longer current. Choose another node or omit nodeId.',
     });
     expect(workspacesNamed('pinned-excluded')).toBe(0);
+  });
+});
+
+describe('workspace creation pinned to your own machine', () => {
+  /** Turns the host into a machine in one project's pool. */
+  async function machineIn(projectId: string) {
+    const host = await pinnedHost();
+    const now = new Date().toISOString();
+    host.f.sqlite
+      .prepare(
+        `INSERT INTO capacity_pools (id, scope, owner_project_id, name, is_default, revision, status,
+           configuration_state, strategy, exhaustion_policy, migration_state, created_at, updated_at)
+         VALUES ('machine-pool', 'project', ?, 'P', 1, 1, 'active', 'configured-empty', 'balanced',
+           'queue', 'complete', ?, ?)`
+      )
+      .run(projectId, now, now);
+    host.f.sqlite
+      .prepare(
+        `UPDATE nodes SET node_class = 'user-owned', credential_source = 'self-hosted',
+           capacity_pool_id = 'machine-pool', capacity_pool_scope = 'project',
+           capacity_pool_project_id = ?, capacity_source_id = NULL, capacity_pool_candidate_id = NULL
+         WHERE id = 'host'`
+      )
+      .run(projectId);
+    return host;
+  }
+
+  it('places when the machine is in the pool of the project', async () => {
+    const { create } = await machineIn('project-1');
+    const placed = await create('own-machine');
+    expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+    expect(placed.body.nodeId).toBe('host');
+  });
+
+  it('does not count toward the limit on rented machines', async () => {
+    const rented = await pinnedHost();
+    Object.assign(rented.f.env, { MAX_NODES_PER_USER: '1' });
+    const refused = await rented.create('second-rented', '');
+    expect(refused.body.message).toBe('Maximum 1 nodes allowed');
+
+    const own = await machineIn('project-2');
+    Object.assign(own.f.env, { MAX_NODES_PER_USER: '1' });
+    const allowed = await own.create('first-rented', '');
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(201);
+    expect(allowed.body.nodeId).not.toBe('host');
+  });
+
+  it("refuses a machine in another project's pool", async () => {
+    const { create, workspacesNamed } = await machineIn('project-2');
+    expect((await create('foreign')).status).toBe(409);
+    expect(workspacesNamed('foreign')).toBe(0);
   });
 });

@@ -201,6 +201,7 @@ describe('workspaces session snapshot callback routes', () => {
     await expect(res.json()).resolves.toMatchObject({
       snapshotId: 'snapshot-1',
       generation: 'generation-1',
+      config: { homeCompression: 'zstd', uncompressedMaxBytes: 2048 * 1024 * 1024 },
       upload: {
         home: 'https://relay.example.test/legacy-home',
         wip: 'https://relay.example.test/legacy-wip',
@@ -968,6 +969,47 @@ describe('workspaces session snapshot callback routes', () => {
           detached: false,
         },
       },
+    });
+  });
+
+  describe('compressed HOME archives', () => {
+    const restoreWith = async (home: Record<string, unknown>, query: string) => {
+      mocks.getRestorableSessionSnapshot.mockResolvedValue({
+        status: 'available',
+        degradation: 'none',
+        baseCommit: BASE_COMMIT,
+        snapshotGeneration: 'generation-1',
+        homeR2Key: 'test-snapshots/chat-1/generation-1/home.tar',
+        wipR2Key: null,
+        manifestR2Key: 'test-snapshots/chat-1/generation-1/manifest.json',
+        manifestJson: JSON.stringify({ version: 1, status: 'available', artifacts: { home } }),
+      });
+      return app.request(
+        `/api/workspaces/WS_1/session-snapshot/restore?chatSessionId=chat-1${query}`,
+        { headers: { Authorization: 'Bearer callback-token' } },
+        runtimeBindings
+      );
+    };
+    const compressed = { sizeBytes: 4, sha256: HOME_SHA256, compression: 'zstd' };
+    const plain = { sizeBytes: 4, sha256: HOME_SHA256 };
+
+    it.each([
+      ['a compressed save to an agent that reads it', compressed, '&homeCompression=zstd'],
+      ['a plain save to a current agent', plain, '&homeCompression=zstd'],
+      ['a plain save to an older agent', plain, ''],
+    ])('restores %s', async (_case, home, query) => {
+      const res = await restoreWith(home, query);
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toMatchObject({
+        available: true,
+        manifest: { artifacts: { home } },
+        config: { homeCompression: 'zstd', uncompressedMaxBytes: 2048 * 1024 * 1024 },
+      });
+    });
+
+    it('fails, instead of losing the files, when an older agent asks for a compressed save', async () => {
+      const res = await restoreWith(compressed, '');
+      expect(res.status).toBe(503);
     });
   });
 

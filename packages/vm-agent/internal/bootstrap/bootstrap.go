@@ -2924,6 +2924,12 @@ func resolveGitIdentity(state *bootstrapState) (name string, email string, ok bo
 	return "workspace-user", email, true
 }
 
+// GitIdentity is the author that commits of a person's workspace carry, for a workspace that has no
+// devcontainer. ok is false when nothing is known about them.
+func GitIdentity(userName, userEmail, githubID string) (name, email string, ok bool) {
+	return resolveGitIdentity(&bootstrapState{GitUserName: userName, GitUserEmail: userEmail, GitHubID: githubID})
+}
+
 func ensureGitIdentity(ctx context.Context, cfg *config.Config, state *bootstrapState) error {
 	gitUserName, gitUserEmail, ok := resolveGitIdentity(state)
 	if !ok {

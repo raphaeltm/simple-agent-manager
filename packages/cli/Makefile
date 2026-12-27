@@ -14,13 +14,15 @@ build:
 	@mkdir -p bin
 	$(GO) build -o bin/$(BINARY_NAME) ./cmd/sam
 
+# Same source, same bytes: deploys cache these by packages/cli content (installer-engine.ts), so
+# the binary must not carry the commit (-buildvcs), the checkout path (-trimpath) or the host's libc.
 build-all:
 	@mkdir -p bin
 	@for platform in $(PLATFORMS); do \
 		GOOS=$$(echo $$platform | cut -d/ -f1); \
 		GOARCH=$$(echo $$platform | cut -d/ -f2); \
 		echo "Building: bin/$(BINARY_NAME)-$$GOOS-$$GOARCH"; \
-		GOOS=$$GOOS GOARCH=$$GOARCH $(GO) build -o bin/$(BINARY_NAME)-$$GOOS-$$GOARCH ./cmd/sam || exit 1; \
+		CGO_ENABLED=0 GOOS=$$GOOS GOARCH=$$GOARCH $(GO) build -trimpath -buildvcs=false -o bin/$(BINARY_NAME)-$$GOOS-$$GOARCH ./cmd/sam || exit 1; \
 		echo "Built: bin/$(BINARY_NAME)-$$GOOS-$$GOARCH"; \
 	done
 

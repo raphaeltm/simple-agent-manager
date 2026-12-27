@@ -49,6 +49,11 @@ func (s *Server) setCallbackToken(token string) {
 	}
 }
 
+// nodeControlPlaneURL is the base address for calls that present the node's own callback token.
+func (s *Server) nodeControlPlaneURL() string {
+	return strings.TrimRight(firstNonEmpty(s.config.NodeControlPlaneURL, s.config.ControlPlaneURL), "/")
+}
+
 func (s *Server) startNodeHealthReporter() {
 	if s.config.ControlPlaneURL == "" || s.config.NodeID == "" || s.config.CallbackToken == "" {
 		return
@@ -88,7 +93,7 @@ func (s *Server) sendNodeReady() {
 		return
 	}
 
-	url := strings.TrimRight(s.config.ControlPlaneURL, "/") + "/api/nodes/" + s.config.NodeID + "/ready"
+	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/ready"
 	body, err := json.Marshal(map[string]interface{}{"agentVersion": sysinfo.Version, "provisionTimings": provisioningTimingSummary(s.eventStore)})
 	if err != nil {
 		slog.Error("Node ready callback payload marshal failed", "error", err)
@@ -162,7 +167,7 @@ func (s *Server) sendNodeHeartbeat() {
 		return
 	}
 
-	url := strings.TrimRight(s.config.ControlPlaneURL, "/") + "/api/nodes/" + s.config.NodeID + "/heartbeat"
+	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/heartbeat"
 
 	payload := map[string]interface{}{
 		"activeWorkspaces":   s.activeWorkspaceCount(),

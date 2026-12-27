@@ -47,7 +47,7 @@ export function buildWorkspaceAdmissionSql(
     projectId: input.projectId,
     nodeRole: 'workspace',
     workloadRole: 'workspace',
-    nodeClass: input.authorityNodeClass ?? 'managed',
+    nodeClass: input.authorityNodeClass,
     capacityPlacementSnapshot: input.capacityPlacementSnapshot ?? null,
     requireProjectMembership: true,
     authorityMode: 'existing-node',

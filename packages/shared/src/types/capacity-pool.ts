@@ -173,6 +173,11 @@ export interface CapacityPoolFallback {
 
 export interface CapacityPlacementSnapshot {
   placementPlanVersion?: number;
+  /**
+   * Set when the snapshot places onto a registered machine (`nodes.node_class = 'user-owned'`).
+   * Such a snapshot names the pool only: no cloud account, offering or credential applies.
+   */
+  nodeClass?: 'user-owned';
   capacityPoolId: string | null;
   capacityPoolScope: CapacityPoolScope | null;
   capacityPoolRevision: number | null;

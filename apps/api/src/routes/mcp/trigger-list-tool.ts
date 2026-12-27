@@ -14,8 +14,8 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
   type McpTokenData,
+  prettyJsonTextResult,
 } from './_helpers';
 
 const VALID_TRIGGER_STATUSES = new Set<TriggerStatus>(TRIGGER_STATUSES);
@@ -85,7 +85,5 @@ export async function handleListTriggers(
     };
   });
 
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify({ triggers }, null, 2) }],
-  });
+  return prettyJsonTextResult(requestId, { triggers });
 }

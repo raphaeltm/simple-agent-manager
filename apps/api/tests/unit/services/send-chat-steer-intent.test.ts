@@ -82,6 +82,12 @@ describe('composer delivery intent', () => {
     );
   });
 
+  // The only option is for the agent's own work; with it, a question would outlive the message.
+  it('cancels an idle sleep as a person, which also closes a question about going to sleep', async () => {
+    await sendChat(env, 'owner', 'project', 'chat', { content: 'later' });
+    expect(mocks.cancel.mock.calls).toEqual([[{}, 'chat']]);
+  });
+
   it('refuses a steer carrying attachments before any side effect', async () => {
     await expect(
       sendChat(env, 'owner', 'project', 'chat', {

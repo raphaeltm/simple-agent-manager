@@ -608,6 +608,32 @@ describe('Cloudflare response boundary', () => {
       }).applications(['name'])
     ).toEqual([{ id: 'app', name: 'name', version: 1 }]);
   });
+  it('keeps the image of a configuration and nothing else of it', async () => {
+    const configuration = { image: 'repo@sha256:1', env: { SECRET: 'do-not-log' } };
+    expect(
+      await api({
+        success: true,
+        result: [{ id: 'app', name: 'name', version: 1, configuration }],
+      }).applications(['name'])
+    ).toEqual([{ id: 'app', name: 'name', version: 1, image: 'repo@sha256:1' }]);
+    const steps = [{ status: 'completed', step_size: { percentage: 100 } }];
+    expect(
+      await api({
+        success: true,
+        result: [
+          {
+            id: 'r',
+            status: 'completed',
+            target_version: 2,
+            target_configuration: configuration,
+            steps,
+          },
+        ],
+      }).rollouts('app')
+    ).toEqual([
+      { id: 'r', status: 'completed', target_version: 2, targetImage: 'repo@sha256:1', steps },
+    ]);
+  });
   // 2026-12-09: an installer service's builder application has "version": null. Validating every
   // record in the account failed every GitHub Actions deploy to it with "Unreadable container
   // API version", although none of them deploys that application.

@@ -242,7 +242,7 @@ func TestStoppedSourceHelperRoundTripsHomeAndGitState(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := s.downloadAndExtractContainerHome(ctx, target, "/download/home", "token", time.Minute, 1<<28, 1<<28); err != nil {
+	if err := s.downloadAndExtractContainerHome(ctx, target, "/download/home", "token", time.Minute, plainHomeLimits(1<<28, 1<<28)); err != nil {
 		t.Fatalf("restore HOME: %v", err)
 	}
 	if err := s.downloadAndRestoreContainerWIPWithGitState(ctx, target, "/download/wip", "token", time.Minute, 1<<28, gitState); err != nil {

@@ -16,6 +16,7 @@ export {
 } from './reverse-tunnel';
 export { CLOUD_INIT_TEMPLATE } from './template';
 export {
+  CLOUDFLARED_DOWNLOAD_BASE_URL,
   CLOUDFLARED_RELEASES,
   DEFAULT_CLOUDFLARE_TUNNEL_PORT,
   DEFAULT_CLOUDFLARED_VERSION,

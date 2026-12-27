@@ -512,7 +512,6 @@ export async function setupAutomationMocks(page: Page, options: AutomationMockOp
       activeSessionCount: 0,
       lastActivityAt: null,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     },
   };
   const triggers = options.empty

@@ -14,6 +14,7 @@ import {
   seedTheme,
 } from './audit-helpers';
 import { docsShot } from './docs-shot';
+import { setupSessionToolAudit } from './fixtures/session-tool-audit';
 
 const PROJECT_ID = 'proj-receipt-1';
 const SESSION_ID = 'cs-receipt-1';
@@ -400,43 +401,20 @@ const MESSAGES = {
 
 async function setupMocks(page: Page, options: MockOptions = {}) {
   const session = makeChatSession();
-  const state = { activity: 'idle', activityAt: NOW, statusError: null, currentPlan: null };
   const receipt = options.receipt ?? makeReceipt();
   if (options.theme) await seedTheme(page, options.theme);
 
-  await page.addInitScript(
-    ({ userId }) => {
-      window.localStorage.setItem(`sam-onboarding-wizard-dismissed-${userId}`, 'true');
-      window.localStorage.setItem('sam-session-tool-strip-mode', 'labels');
-    },
-    { userId: MOCK_USER.user.id }
-  );
+  await setupSessionToolAudit(page, {
+    user: MOCK_USER,
+    project: MOCK_PROJECT,
+    session,
+    messages: MESSAGES,
+    now: NOW,
+    workspaceName: 'run-receipt',
+  });
 
-  await page.route('**/api/**', async (route: Route) => {
-    const url = route.request().url();
-    const { pathname } = new URL(url);
-
-    if (pathname.endsWith('/ws') || url.includes('websocket')) {
-      await route.abort();
-      return;
-    }
-    if (pathname === '/api/auth/session' || pathname === '/api/auth/get-session') {
-      await route.fulfill({ json: MOCK_USER });
-      return;
-    }
-    if (pathname === '/api/projects') {
-      await route.fulfill({ json: { projects: [MOCK_PROJECT], nextCursor: null } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}`) {
-      await route.fulfill({ json: MOCK_PROJECT });
-      return;
-    }
-    if (pathname === '/api/report-issue/config') {
-      await route.fulfill({ json: { enabled: true } });
-      return;
-    }
-
+  await page.route(`**/api/projects/${PROJECT_ID}/**`, async (route: Route) => {
+    const { pathname } = new URL(route.request().url());
     // The endpoints under test.
     if (pathname === `/api/projects/${PROJECT_ID}/tasks/${TASK_ID}/receipt`) {
       if (options.receiptStatus) {
@@ -474,88 +452,7 @@ async function setupMocks(page: Page, options: MockOptions = {}) {
       return;
     }
 
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}/messages`) {
-      await route.fulfill({ json: MESSAGES });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}/state`) {
-      await route.fulfill({ json: state });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions/${SESSION_ID}`) {
-      await route.fulfill({
-        json: { session, messages: MESSAGES.messages, hasMore: false, state },
-      });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/sessions`) {
-      await route.fulfill({ json: { sessions: [session], total: 1 } });
-      return;
-    }
-    if (pathname === `/api/workspaces/${WORKSPACE_ID}`) {
-      await route.fulfill({
-        json: {
-          id: WORKSPACE_ID,
-          nodeId: null,
-          projectId: PROJECT_ID,
-          name: 'run-receipt',
-          repository: 'testuser/test-repo',
-          branch: 'sam/add-retry-budget',
-          status: 'running',
-          vmSize: 'medium',
-          vmLocation: 'nbg1',
-          workspaceProfile: 'lightweight',
-          vmIp: '203.0.113.42',
-          lastActivityAt: new Date(NOW - 60_000).toISOString(),
-          errorMessage: null,
-          createdAt: new Date(NOW - 3_600_000).toISOString(),
-          updatedAt: new Date(NOW - 60_000).toISOString(),
-          chatSessionId: SESSION_ID,
-        },
-      });
-      return;
-    }
-
-    // Array-shaped endpoints the chat shell reads. Without these the catch-all `{}` below
-    // reaches an `Array.prototype` call and the whole page crashes.
-    if (
-      pathname === '/api/nodes' ||
-      pathname === '/api/credentials' ||
-      pathname === '/api/notifications' ||
-      pathname === '/api/github/installations'
-    ) {
-      await route.fulfill({ json: [] });
-      return;
-    }
-    if (pathname === '/api/credentials/agent') {
-      await route.fulfill({ json: { credentials: [] } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/credential-attribution-health`) {
-      await route.fulfill({ json: { healthy: true } });
-      return;
-    }
-    if (pathname === '/api/notifications/preferences') {
-      await route.fulfill({ json: { email: false, push: false } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/agent-profiles`) {
-      await route.fulfill({ json: { items: [] } });
-      return;
-    }
-    if (pathname === `/api/projects/${PROJECT_ID}/tasks`) {
-      await route.fulfill({ json: { tasks: [], nextCursor: null } });
-      return;
-    }
-    if (pathname === '/api/chats') {
-      await route.fulfill({ json: { sessions: [], total: 0 } });
-      return;
-    }
-    if (pathname === '/api/agents') {
-      await route.fulfill({ json: { agents: [] } });
-      return;
-    }
-    await route.fulfill({ json: {} });
+    return route.fallback();
   });
 }
 

@@ -19,7 +19,7 @@ import ComparisonTable from '../../components/ComparisonTable.astro';
       { label: 'Users, projects, tasks, settings', cells: ['Cloudflare D1', 'Point-in-time restore for 30 days through the D1 restore workflow.'] },
       { label: 'Chat messages, tool calls, activity', cells: ['Durable Objects (SQLite), one per project', 'Large tool output is archived to R2.'] },
       { label: 'Credentials', cells: ['Cloudflare D1', 'Encrypted with AES-256-GCM, unique IV per credential.'] },
-      { label: 'Workspace snapshots', cells: ['Cloudflare R2', 'Home directory and uncommitted work, so a session can sleep and wake.'] },
+      { label: 'Workspace snapshots', cells: ['Cloudflare R2', 'Agent session, home directory files and uncommitted work, so a session can sleep and wake.'] },
       { label: 'Files, logs, diagnostics', cells: ['Cloudflare R2', 'Project library files, node logs and debug packages.'] },
       { label: 'Source code being worked on', cells: ['The workspace machine', 'Pushed to GitHub or GitLab when the agent pushes.'] },
       { label: 'Prompts and code context', cells: ['Your model provider', 'Sent directly by the agent, or through the installation AI proxy if you opt in.'] },

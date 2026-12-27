@@ -101,7 +101,6 @@ const PRIVATE_PROJECT = {
   lastActivityAt: '2026-08-07T20:00:00.000Z',
   createdAt: '2026-08-07T19:00:00.000Z',
   taskCountsByStatus: {},
-  linkedWorkspaces: 1,
 } satisfies ProjectSummary;
 
 const cacheRenderLog: string[] = [];

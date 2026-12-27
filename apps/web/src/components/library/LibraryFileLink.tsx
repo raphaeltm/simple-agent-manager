@@ -4,7 +4,7 @@
  * a middle click or "copy link" still reach the Library page. Outside the provider it is just
  * that link.
  */
-import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from 'react';
+import type { AnchorHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react';
 import { Link } from 'react-router';
 
 import { projectLibraryFilePath } from '../../lib/project-routes';
@@ -15,6 +15,7 @@ export interface LibraryFileLinkProps
     Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'children'>,
     LibraryPreviewRequest {
   children: ReactNode;
+  ref?: Ref<HTMLAnchorElement>;
 }
 
 function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -26,6 +27,7 @@ export function LibraryFileLink({
   fileId,
   filename,
   commentThreadId,
+  galleryItemId,
   children,
   onClick,
   ...anchorProps
@@ -40,7 +42,7 @@ export function LibraryFileLink({
         onClick?.(event);
         if (event.defaultPrevented || !openLibraryFile || !isPlainClick(event)) return;
         event.preventDefault();
-        openLibraryFile({ projectId, fileId, filename, commentThreadId });
+        openLibraryFile({ projectId, fileId, filename, commentThreadId, galleryItemId });
       }}
     >
       {children}

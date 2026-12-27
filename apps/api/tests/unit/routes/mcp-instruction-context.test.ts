@@ -151,6 +151,26 @@ describe('MCP instruction context handlers', () => {
     }
   );
 
+  it.each([
+    ['workspace-1', true],
+    [undefined, false],
+  ])('explains sleep to a session in workspace %s: %s', async (workspaceId, told) => {
+    mocks.selectRows = [[task], [project]];
+    const env = Object.assign(makeEnv(), {
+      SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(100 * 1024 * 1024),
+      SESSION_SNAPSHOT_TTL_DAYS: '3',
+    });
+    const payload = parseInstructionPayload(
+      await handleGetInstructions('req', { ...baseToken, workspaceId }, env)
+    );
+    const text = (payload.instructions as string[]).join(' ');
+    expect(text).toContain('update_task_status');
+    // The folder the agent saves first, and this installation's own limits, not the defaults.
+    expect(text.includes('~/keep')).toBe(told);
+    expect(text.includes('about 100 MB after compression')).toBe(told);
+    expect(text.includes('kept for 3 days')).toBe(told);
+  });
+
   it('returns task-backed instructions with knowledge and policy directives', async () => {
     mocks.selectRows = [[task], [project]];
 

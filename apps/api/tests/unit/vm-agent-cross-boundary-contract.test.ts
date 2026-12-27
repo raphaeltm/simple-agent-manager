@@ -582,7 +582,12 @@ describe('Contract 4: Send Prompt to Agent (API Worker → VM Agent)', () => {
         env,
         'user-123',
         'msg-prepersisted-002',
-        { requestTimeoutMs: 1_234, protocolVersion: 1, deliveryId: 'delivery-002' }
+        {
+          requestTimeoutMs: 1_234,
+          protocolVersion: 1,
+          deliveryId: 'delivery-002',
+          housekeeping: true,
+        }
       );
 
       expect(JSON.parse(capture.body!)).toEqual({
@@ -590,6 +595,8 @@ describe('Contract 4: Send Prompt to Agent (API Worker → VM Agent)', () => {
         messageId: 'msg-prepersisted-002',
         protocolVersion: 1,
         deliveryId: 'delivery-002',
+        // `sendPromptRequest.Housekeeping` in packages/vm-agent/internal/server/workspaces.go
+        housekeeping: true,
       });
     });
   });

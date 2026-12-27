@@ -246,7 +246,7 @@ func captureBasisRegressionBundle(t *testing.T, runtime, repo string) (snapshotG
 		_, path, _, err = createWIPBundleWithGitState(context.Background(), repo, 1<<20, &state)
 	} else {
 		server := &Server{config: &config.Config{Role: config.RoleStandalone}}
-		_, path, _, err = server.createContainerWIPBundleWithGitState(context.Background(), &containerSnapshotTarget{workDir: repo}, 1<<20, 1<<30, nil, &state)
+		_, path, _, err = server.createContainerWIPBundleWithGitState(context.Background(), &containerSnapshotTarget{workDir: repo}, 1<<20, &snapshotWIPFit{maxBytes: 1 << 30}, nil, &state)
 	}
 	return state, path, err
 }

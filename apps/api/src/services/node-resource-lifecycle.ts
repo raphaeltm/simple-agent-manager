@@ -16,7 +16,7 @@ import {
 } from './node-workspace-retirement-guard';
 import { recordDeploymentEnvironmentLifecycleEventBestEffort } from './project-lifecycle-events';
 import { deleteNodeResourcesStrict, type StrictNodeRuntimeIdentity } from './strict-node-deletion';
-import { WORKSPACE_DELETION_DIAGNOSTIC_PREFIX } from './workspace-deletion';
+import { WORKSPACE_DELETION_DIAGNOSTIC_PREFIX } from './workspace-deletion-diagnostics';
 import { finalizeWorkspaceLifecycleClosure } from './workspace-lifecycle-finalizer';
 
 function managedNodeStopDiagnostic(env: Env): string {
@@ -94,28 +94,11 @@ export async function stopNodeResources(
     throw new Error('Managed node changed before teardown could be claimed');
   }
 
-  // User-owned (BYO) machines are the user's hardware, never SAM-provisioned infrastructure. "Stop"
-  // means take the node offline, NOT destroy it: never delete a cloud VM (there is none), never
-  // delete the tunnel CNAME, and keep the node record so the enrolled machine can reconnect. This
-  // centralized guard also protects the markIdle failure-fallback that reaches stopNodeResources.
-  // See architecture-critique #2.
+  // A person's own machine is never stopped by SAM. There is nothing to power off, and a `stopped`
+  // row refuses the machine's own heartbeats, so it could never come back. Whatever led here (an
+  // empty node, a cleanup fallback) leaves the machine available; removing it is a separate action.
   if (isUserOwnedNodeClass(node.nodeClass)) {
-    await db
-      .update(schema.workspaces)
-      .set({ status: 'deleted', updatedAt: now })
-      .where(and(eq(schema.workspaces.nodeId, nodeId), eq(schema.workspaces.userId, userId)));
-    await finalizeWorkspaceLifecycleClosure(env, {
-      nodeId,
-      userId,
-      agentSessionStatus: 'stopped',
-      nowIso: now,
-      reason: 'stop_node_resources_user_owned_offline',
-    });
-    await db
-      .update(schema.nodes)
-      .set({ status: 'stopped', healthStatus: 'unhealthy', updatedAt: now })
-      .where(and(eq(schema.nodes.id, nodeId), eq(schema.nodes.userId, userId)));
-    log.info('node_stop.user_owned_offline', { nodeId, action: 'marked_offline' });
+    log.info('node_stop.user_owned_ignored', { nodeId, action: 'left_available' });
     return;
   }
 

@@ -110,7 +110,7 @@ func installACPAdapterFixtureShims(t *testing.T, bin string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func runProviderWireThroughProductionHost(t *testing.T, name string, wire json.RawMessage, now time.Time, mode string) map[string]any {
+func runProviderWireThroughProductionHost(t *testing.T, name string, wire json.RawMessage, now time.Time, mode string, send ...func(*Server)) map[string]any {
 	t.Helper()
 	bin := t.TempDir()
 	store, err := persistence.Open(filepath.Join(bin, "fixture.db"))
@@ -167,12 +167,16 @@ func runProviderWireThroughProductionHost(t *testing.T, name string, wire json.R
 	if host.Status() != acp.HostReady {
 		t.Fatalf("fixture agent did not initialize: %s", host.Status())
 	}
-	params := json.RawMessage(`{"sessionId":"fixture-provider-session","prompt":[{"type":"text","text":"test-only limit path"}]}`)
-	accepted, ok := host.AcceptPrompt(ctx, json.RawMessage(`1`), params, "fixture-viewer", true, "", nil)
-	if !ok {
-		t.Fatal("fixture prompt was not accepted")
+	if len(send) > 0 {
+		send[0](s)
+	} else {
+		params := json.RawMessage(`{"sessionId":"fixture-provider-session","prompt":[{"type":"text","text":"test-only limit path"}]}`)
+		accepted, ok := host.AcceptPrompt(ctx, json.RawMessage(`1`), params, "fixture-viewer", true, "", nil)
+		if !ok {
+			t.Fatal("fixture prompt was not accepted")
+		}
+		go accepted.Run()
 	}
-	go accepted.Run()
 	select {
 	case body := <-received:
 		return body

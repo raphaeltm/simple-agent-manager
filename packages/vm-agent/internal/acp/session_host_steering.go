@@ -243,6 +243,8 @@ func (h *SessionHost) Steer(text, messageID string, claim func(promptEpoch int64
 			return result
 		}
 	}
+	// From here the turn also works on this message, so its outcome counts again.
+	target.attempt.housekeeping.Store(false)
 
 	block := acpsdk.ContentBlock{Text: &acpsdk.ContentBlockText{Type: "text", Text: text}}
 	// Bounded by the host lifecycle, never by the HTTP request: a disconnected

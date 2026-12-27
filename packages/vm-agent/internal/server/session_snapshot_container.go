@@ -4,11 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -28,95 +31,13 @@ func (s *Server) resolveContainerSnapshotArchiveRoots(ctx context.Context, targe
 			envValues[key] = strings.TrimSpace(string(output))
 		}
 	}
-	candidates, err := externalSnapshotRootCandidates(home, func(key string) string { return envValues[key] })
-	if err != nil {
-		return nil, err
-	}
-	var externalRoots []snapshotArchiveRoot
-	for _, candidate := range candidates {
-		if candidate.path == "" || pathWithinRoot(home, candidate.path) {
-			continue
-		}
-		kind, statErr := s.runSnapshotWorkspaceCommand(ctx, target, nil, "stat", "-c", "%F", "--", candidate.path)
-		if statErr != nil {
-			// An unused harness commonly has no state root. Only roots present in the
-			// runtime are included; the active harness root necessarily exists after
-			// it has produced a resumable session.
-			continue
-		}
-		if strings.TrimSpace(string(kind)) != "directory" {
-			return nil, fmt.Errorf("container %s snapshot state root is not a directory", candidate.logicalName)
-		}
-		externalRoots = append(externalRoots, candidate)
-	}
-	return append(externalRoots, snapshotArchiveRoot{path: home}), nil
-}
-
-func (s *Server) createContainerHomeTar(ctx context.Context, target *containerSnapshotTarget, entryThreshold, totalBudget int64, reportProgress func(context.Context, string)) (string, []snapshotSkippedEntry, error) {
-	roots, err := s.resolveContainerSnapshotArchiveRoots(ctx, target)
-	if err != nil {
-		return "", nil, err
-	}
-	containerPath := "/tmp/sam-session-home-" + randomEventID() + ".tar"
-	defer s.removeContainerSnapshotPath(target, containerPath)
-	var skipped []snapshotSkippedEntry
-	var selectedBytes int64
-	for index, root := range roots {
-		if reportProgress != nil {
-			reportProgress(ctx, "home-walk")
-		}
-		inventory, inventoryErr := s.runSnapshotWorkspaceCommandBounded(ctx, target, defaultSnapshotInventoryMaxBytes, nil, containerSnapshotInventoryArgs(root.path, root.logicalName)...)
-		if inventoryErr != nil {
-			return "", skipped, fmt.Errorf("inventory container snapshot root %q: %w", root.logicalName, inventoryErr)
-		}
-		fileList, rootSkipped, rootBytes, listErr := buildContainerSnapshotArchiveList(inventory, root.path, root.logicalName, entryThreshold, totalBudget-selectedBytes)
-		skipped = append(skipped, rootSkipped...)
-		if listErr != nil {
-			return "", skipped, listErr
-		}
-		selectedBytes += rootBytes
-		if reportProgress != nil {
-			reportProgress(ctx, "home-walk")
-		}
-		mode := "-rf"
-		if index == 0 {
-			mode = "-cf"
-		}
-		args := containerSnapshotTarArgs(root, mode, containerPath)
-		cmd, commandErr := s.workspaceExecCommand(ctx, target.containerID, target.user, target.workDir, args...)
-		if commandErr != nil {
-			return "", skipped, commandErr
-		}
-		cmd.Stdin = bytes.NewReader(fileList)
-		stderr := newTailBuffer(snapshotCommandStderrBytes)
-		cmd.Stderr = stderr
-		if reportProgress != nil {
-			reportProgress(ctx, "home-copy")
-		}
-		if commandErr := cmd.Run(); commandErr != nil {
-			return "", skipped, fmt.Errorf("archive container snapshot root %q: %w: %s", root.logicalName, commandErr, strings.TrimSpace(stderr.String()))
-		}
-		if reportProgress != nil {
-			reportProgress(ctx, "home-copy")
-		}
-	}
-	path, err := s.copyContainerSnapshotArtifact(ctx, target, containerPath, "sam-session-home-*.tar", totalBudget)
-	if err != nil {
-		return "", skipped, err
-	}
-	if _, err := validateSnapshotHomeTar(path, entryThreshold, totalBudget); err != nil {
-		_ = os.Remove(path)
-		return "", skipped, fmt.Errorf("validate generated container HOME archive: %w", err)
-	}
-	return path, skipped, nil
-}
-
-func containerSnapshotTarArgs(root snapshotArchiveRoot, mode, containerPath string) []string {
-	args := []string{"tar", "--hard-dereference", "--null", "--verbatim-files-from", "--no-recursion", "-C", root.path}
-	if root.logicalName != "" {
-		args = append(args, "--transform", "s,^,"+snapshotExternalRootsPrefix+"/"+root.logicalName+"/,")
-	}
-	return append(args, mode, containerPath, "-T", "-")
+	return resolveSnapshotArchiveRoots(home, func(key string) string { return envValues[key] },
+		func(paths []string) (string, error) { return s.probeContainerSnapshotPaths(ctx, target, home, paths) },
+		func(path string) (exists, isDir bool, err error) {
+			// The active harness's folder necessarily exists after it has produced a resumable session.
+			kind, statErr := s.runSnapshotWorkspaceCommand(ctx, target, nil, "stat", "-c", "%F", "--", path)
+			return statErr == nil, strings.TrimSpace(string(kind)) == "directory", nil
+		})
 }
 
 func (s *Server) writeHostSnapshotArtifactToContainer(ctx context.Context, target *containerSnapshotTarget, hostPath, containerPath string) error {
@@ -173,12 +94,11 @@ func (s *Server) downloadSnapshotArtifactToTemp(ctx context.Context, downloadPat
 }
 
 func validateSnapshotHomeTar(path string, entryThreshold, totalBudget int64) ([]string, error) {
-	file, err := os.Open(path)
+	reader, closeArchive, err := openSnapshotHomeArchive(path)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	reader := tar.NewReader(file)
+	defer closeArchive()
 	var names []string
 	var total int64
 	seen := make(map[string]byte)
@@ -241,7 +161,7 @@ func snapshotArchiveLocation(name string) (logicalName, relativeName string, ext
 		return "", "", false, fmt.Errorf("snapshot HOME archive contains invalid reserved namespace entry %q", name)
 	}
 	logicalName = parts[1]
-	if logicalName != snapshotRootCodex && logicalName != snapshotRootClaude && logicalName != snapshotRootOpenCode {
+	if !slices.Contains(snapshotExternalRootNames, logicalName) {
 		return "", "", false, fmt.Errorf("snapshot HOME archive contains unknown external root %q", logicalName)
 	}
 	relativeName = "."
@@ -266,13 +186,13 @@ func snapshotTargetTraversesSymlink(names []string, symlinks []byte) bool {
 	return false
 }
 
-func (s *Server) downloadAndExtractContainerHome(ctx context.Context, target *containerSnapshotTarget, downloadPath, token string, idleTimeout time.Duration, entryThreshold, totalBudget int64) error {
-	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", totalBudget)
+func (s *Server) downloadAndExtractContainerHome(ctx context.Context, target *containerSnapshotTarget, downloadPath, token string, idleTimeout time.Duration, limits snapshotHomeLimits) error {
+	path, err := s.downloadSnapshotArtifactToTemp(ctx, downloadPath, token, idleTimeout, "sam-session-restore-home-*.tar", limits.archiveBytes)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(path)
-	names, err := validateSnapshotHomeTar(path, entryThreshold, totalBudget)
+	names, err := validateSnapshotHomeTar(path, limits.fileBytes, limits.contentBytes)
 	if err != nil {
 		return err
 	}
@@ -280,31 +200,26 @@ func (s *Server) downloadAndExtractContainerHome(ctx context.Context, target *co
 	if err != nil {
 		return err
 	}
-	for _, logicalName := range []string{"", snapshotRootCodex, snapshotRootClaude, snapshotRootOpenCode} {
+	var attachmentsErr error
+	for _, logicalName := range append([]string{""}, snapshotExternalRootNames...) {
+		subset := snapshotArchiveSubsetNames(names, logicalName)
+		if len(subset) == 0 {
+			continue
+		}
 		destination, exists := destinations[logicalName]
 		if !exists {
-			for _, name := range names {
-				rootName, _, external, _ := snapshotArchiveLocation(name)
-				if external && rootName == logicalName {
-					return fmt.Errorf("restored runtime does not define %s state destination", logicalName)
-				}
-			}
+			return fmt.Errorf("restored runtime does not define %s state destination", logicalName)
+		}
+		err := s.extractContainerSnapshotSubset(ctx, target, destination, path, logicalName, subset)
+		if err != nil && logicalName == snapshotRootAttachments && ctx.Err() == nil {
+			attachmentsErr = attachedFilesNotRestored(destination, err)
 			continue
 		}
-		subsetPath, subsetNames, subsetErr := writeSnapshotArchiveSubset(path, logicalName)
-		if subsetErr != nil {
-			return subsetErr
-		}
-		if subsetPath == "" {
-			continue
-		}
-		extractErr := s.extractContainerSnapshotSubset(ctx, target, destination, subsetPath, subsetNames)
-		_ = os.Remove(subsetPath) // NOSONAR gosecurity:S6096 -- subsetPath is generated exclusively by os.CreateTemp, never from an archive entry
-		if extractErr != nil {
-			return extractErr
+		if err != nil {
+			return err
 		}
 	}
-	return nil
+	return attachmentsErr
 }
 
 func (s *Server) resolveContainerSnapshotRestoreDestinations(ctx context.Context, target *containerSnapshotTarget) (map[string]string, error) {
@@ -327,7 +242,7 @@ func (s *Server) resolveContainerSnapshotRestoreDestinations(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	destinations := map[string]string{"": home}
+	destinations := map[string]string{"": home, snapshotRootAttachments: snapshotAttachmentsDir}
 	for _, candidate := range candidates {
 		if candidate.path != "" {
 			destinations[candidate.logicalName] = candidate.path
@@ -336,75 +251,61 @@ func (s *Server) resolveContainerSnapshotRestoreDestinations(ctx context.Context
 	return destinations, nil
 }
 
-func writeSnapshotArchiveSubset(sourcePath, logicalName string) (string, []string, error) {
-	source, err := os.Open(sourcePath)
-	if err != nil {
-		return "", nil, err
+// snapshotArchiveSubsetNames returns the paths of one root, relative to it.
+func snapshotArchiveSubsetNames(names []string, logicalName string) []string {
+	var subset []string
+	for _, name := range names {
+		// validateSnapshotHomeTar already rejected names this cannot place.
+		rootName, relativeName, _, err := snapshotArchiveLocation(name)
+		if err == nil && rootName == logicalName && relativeName != "." {
+			subset = append(subset, relativeName)
+		}
 	}
-	defer source.Close()
-	tmp, err := os.CreateTemp("", "sam-session-restore-subset-*.tar")
+	return subset
+}
+
+// writeSnapshotArchiveSubset writes one root's entries as a plain tar with root-relative names.
+// Directory entries named in skipDirectories are left out; the files inside them are kept.
+func writeSnapshotArchiveSubset(dst io.Writer, sourcePath, logicalName string, skipDirectories map[string]bool) error {
+	reader, closeArchive, err := openSnapshotHomeArchive(sourcePath)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
-	tmpPath := tmp.Name()
-	writer := tar.NewWriter(tmp)
-	reader := tar.NewReader(source)
-	var names []string
+	defer closeArchive()
+	writer := tar.NewWriter(dst)
 	for {
-		header, nextErr := reader.Next()
-		if nextErr == io.EOF {
-			break
+		header, err := reader.Next()
+		if err == io.EOF {
+			return writer.Close()
 		}
-		if nextErr != nil {
-			err = nextErr
-			break
+		if err != nil {
+			return err
 		}
-		name := filepath.ToSlash(filepath.Clean(header.Name))
-		rootName, relativeName, external, locationErr := snapshotArchiveLocation(name)
-		if locationErr != nil {
-			err = locationErr
-			break
+		rootName, relativeName, _, err := snapshotArchiveLocation(filepath.ToSlash(filepath.Clean(header.Name)))
+		if err != nil {
+			return err
 		}
-		if logicalName == "" {
-			if external {
-				continue
-			}
-			relativeName = name
-		} else if !external || rootName != logicalName {
+		if rootName != logicalName || relativeName == "." {
 			continue
 		}
-		if relativeName == "." {
+		if header.Typeflag == tar.TypeDir && skipDirectories[relativeName] {
 			continue
 		}
 		copyHeader := *header
 		copyHeader.Name = relativeName
 		copyHeader.Linkname = ""
-		if headerErr := writer.WriteHeader(&copyHeader); headerErr != nil {
-			err = headerErr
-			break
+		if err := writer.WriteHeader(&copyHeader); err != nil {
+			return err
 		}
 		if header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA {
-			if _, copyErr := io.Copy(writer, reader); copyErr != nil {
-				err = copyErr
-				break
+			if _, err := io.Copy(writer, reader); err != nil {
+				return err
 			}
 		}
-		names = append(names, relativeName)
 	}
-	if closeErr := writer.Close(); err == nil {
-		err = closeErr
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil || len(names) == 0 {
-		_ = os.Remove(tmpPath) // NOSONAR gosecurity:S6096 -- tmpPath is generated exclusively by os.CreateTemp, never from an archive entry
-		return "", names, err
-	}
-	return tmpPath, names, nil
 }
 
-func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *containerSnapshotTarget, destination, subsetPath string, names []string) error {
+func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *containerSnapshotTarget, destination, archivePath, logicalName string, names []string) error {
 	if err := s.ensureSafeContainerSnapshotDestination(ctx, target, destination); err != nil {
 		return err
 	}
@@ -415,23 +316,32 @@ func (s *Server) extractContainerSnapshotSubset(ctx context.Context, target *con
 	if snapshotTargetTraversesSymlink(names, symlinks) {
 		return fmt.Errorf("snapshot target traverses an existing symlink")
 	}
-	file, err := os.Open(subsetPath) // NOSONAR gosecurity:S6096 -- subsetPath is generated exclusively by os.CreateTemp after full archive validation
-	if err != nil {
-		return err
-	}
-	defer file.Close()
+	foreign := s.foreignSnapshotDirectories(ctx, target, destination, names)
 	cmd, err := s.workspaceExecCommand(ctx, target.containerID, target.user, target.workDir,
 		"tar", "--no-same-owner", "--no-same-permissions", "-C", destination, "-xf", "-")
 	if err != nil {
 		return err
 	}
-	cmd.Stdin = file
+	// Stream the entries instead of staging a second, uncompressed copy on disk.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
 	stderr := newTailBuffer(snapshotCommandStderrBytes)
 	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("extract restored container snapshot state: %w: %s", err, strings.TrimSpace(stderr.String()))
+	if err := cmd.Start(); err != nil {
+		return err
 	}
-	return nil
+	writeErr := writeSnapshotArchiveSubset(stdin, archivePath, logicalName, foreign)
+	_ = stdin.Close()
+	if err := cmd.Wait(); err != nil {
+		err = fmt.Errorf("extract restored container snapshot state: %w: %s", err, strings.TrimSpace(stderr.String()))
+		if errors.Is(writeErr, syscall.EPIPE) {
+			return err // tar stopped first, so its own error is the cause.
+		}
+		return errors.Join(err, writeErr)
+	}
+	return writeErr
 }
 
 func (s *Server) ensureSafeContainerSnapshotDestination(ctx context.Context, target *containerSnapshotTarget, destination string) error {

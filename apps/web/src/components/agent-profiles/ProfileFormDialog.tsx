@@ -3,7 +3,6 @@ import type {
   AgentProfile,
   AgentProfileRuntime,
   CreateAgentProfileRequest,
-  GitHubCliPolicy,
   UpdateAgentProfileRequest,
 } from '@simple-agent-manager/shared';
 import {
@@ -50,9 +49,40 @@ interface ProfileFormDialogProps {
   projectId: string;
 }
 
-// ---------------------------------------------------------------------------
-// Main component
-// ---------------------------------------------------------------------------
+/** Opening an Instant profile and choosing Instant apply the same VM resets. */
+function runtimeFields(runtime: string) {
+  if (runtime !== 'cf-container') return { runtime };
+  return {
+    runtime,
+    vmSizeOverride: '',
+    resourceReqs: { ...EMPTY_RESOURCE_STATE },
+    workspaceProfile: 'lightweight',
+    devcontainerConfigName: '',
+    taskMode: 'conversation',
+  };
+}
+
+function profileDraft(profile?: AgentProfile | null) {
+  return {
+    name: profile?.name ?? '',
+    description: profile?.description ?? '',
+    agentType: profile?.agentType ?? DEFAULT_AGENT_TYPE,
+    model: profile?.model ?? '',
+    effort: profile?.effort ?? DEFAULT_AGENT_EFFORT,
+    permissionMode: profile?.permissionMode ?? '',
+    systemPromptAppend: profile?.systemPromptAppend ?? '',
+    maxTurns: profile?.maxTurns?.toString() ?? '',
+    timeoutMinutes: profile?.timeoutMinutes?.toString() ?? '',
+    vmSizeOverride: profile?.vmSizeOverride ?? '',
+    resourceReqs: deserializeResourceRequirements(profile?.resourceRequirementsJson),
+    workspaceProfile: profile?.workspaceProfile ?? '',
+    devcontainerConfigName: profile?.devcontainerConfigName ?? '',
+    taskMode: profile?.taskMode ?? '',
+    githubCliPolicy: profile?.githubCliPolicy ?? DEFAULT_GITHUB_CLI_POLICY,
+    agentModels: profile?.agentModels ?? null,
+    ...runtimeFields(profile?.runtime ?? ''),
+  };
+}
 
 export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
   isOpen,
@@ -63,44 +93,33 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
 }) => {
   const isEdit = !!profile;
 
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [agentType, setAgentType] = useState<string>(DEFAULT_AGENT_TYPE);
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState<AgentEffort>(DEFAULT_AGENT_EFFORT);
-  const [permissionMode, setPermissionMode] = useState('');
-  const [systemPromptAppend, setSystemPromptAppend] = useState('');
-  const [maxTurns, setMaxTurns] = useState('');
-  const [timeoutMinutes, setTimeoutMinutes] = useState('');
-  const [runtime, setRuntime] = useState('');
-  const [vmSizeOverride, setVmSizeOverride] = useState('');
-  const [resourceReqs, setResourceReqs] = useState<ResourceRequirementsFormState>({
-    ...EMPTY_RESOURCE_STATE,
-  });
-  const [workspaceProfile, setWorkspaceProfile] = useState('');
-  const [devcontainerConfigName, setDevcontainerConfigName] = useState('');
-  const [taskMode, setTaskMode] = useState('');
-  const [githubCliPolicy, setGithubCliPolicy] =
-    useState<GitHubCliPolicy>(DEFAULT_GITHUB_CLI_POLICY);
-  const [agentModels, setAgentModels] = useState<string[] | null>(null);
+  const [draft, setDraft] = useState(() => profileDraft());
+  const update = (patch: Partial<typeof draft>) =>
+    setDraft((current) => ({ ...current, ...patch }));
+  const {
+    name,
+    description,
+    agentType,
+    model,
+    effort,
+    permissionMode,
+    systemPromptAppend,
+    maxTurns,
+    timeoutMinutes,
+    runtime,
+    vmSizeOverride,
+    resourceReqs,
+    workspaceProfile,
+    devcontainerConfigName,
+    taskMode,
+    githubCliPolicy,
+    agentModels,
+  } = draft;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  /**
-   * Populate the form once per (open, profile id) — deliberately NOT keyed on the
-   * `profile` object.
-   *
-   * `agentProfiles` is a TanStack cache entry shared by five surfaces, so the same
-   * row arrives as a new object whenever it is refetched or written back by a
-   * mutation elsewhere. Keying this effect on identity meant a background refresh
-   * re-ran every `setX(profile.…)` below and silently reverted whatever the user had
-   * typed. An edit form must load its row when it opens and then leave the user's
-   * in-progress edits alone.
-   *
-   * `profile` is read through a ref so the populate effect does not take a
-   * dependency on its identity. The sync effect is declared first, so it has already
-   * committed the latest row by the time the populate effect runs.
-   */
+  // Read the latest row only on open or ID change. Cache refreshes replace
+  // the profile object and must leave edits in progress alone.
   const profileRef = useRef(profile);
   useEffect(() => {
     profileRef.current = profile;
@@ -108,53 +127,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
   const profileId = profile?.id ?? null;
 
   useEffect(() => {
-    const profile = profileRef.current;
-    if (isOpen && profile) {
-      const profileRuntime = profile.runtime ?? '';
-      setName(profile.name);
-      setDescription(profile.description ?? '');
-      setAgentType(profile.agentType);
-      setModel(profile.model ?? '');
-      setEffort(profile.effort ?? DEFAULT_AGENT_EFFORT);
-      setPermissionMode(profile.permissionMode ?? '');
-      setSystemPromptAppend(profile.systemPromptAppend ?? '');
-      setMaxTurns(profile.maxTurns != null ? String(profile.maxTurns) : '');
-      setTimeoutMinutes(profile.timeoutMinutes != null ? String(profile.timeoutMinutes) : '');
-      setRuntime(profileRuntime);
-      setVmSizeOverride(profileRuntime === 'cf-container' ? '' : (profile.vmSizeOverride ?? ''));
-      setResourceReqs(
-        profileRuntime === 'cf-container'
-          ? { ...EMPTY_RESOURCE_STATE }
-          : deserializeResourceRequirements(profile.resourceRequirementsJson)
-      );
-      setWorkspaceProfile(
-        profileRuntime === 'cf-container' ? 'lightweight' : (profile.workspaceProfile ?? '')
-      );
-      setDevcontainerConfigName(
-        profileRuntime === 'cf-container' ? '' : (profile.devcontainerConfigName ?? '')
-      );
-      setTaskMode(profileRuntime === 'cf-container' ? 'conversation' : (profile.taskMode ?? ''));
-      setGithubCliPolicy(profile.githubCliPolicy ?? DEFAULT_GITHUB_CLI_POLICY);
-      setAgentModels(profile.agentModels ?? null);
-    } else if (isOpen) {
-      setName('');
-      setDescription('');
-      setAgentType(DEFAULT_AGENT_TYPE);
-      setModel('');
-      setEffort(DEFAULT_AGENT_EFFORT);
-      setPermissionMode('');
-      setSystemPromptAppend('');
-      setMaxTurns('');
-      setTimeoutMinutes('');
-      setRuntime('');
-      setVmSizeOverride('');
-      setResourceReqs({ ...EMPTY_RESOURCE_STATE });
-      setWorkspaceProfile('');
-      setDevcontainerConfigName('');
-      setTaskMode('');
-      setGithubCliPolicy(DEFAULT_GITHUB_CLI_POLICY);
-      setAgentModels(null);
-    }
+    if (isOpen) setDraft(profileDraft(profileRef.current));
     setError(null);
   }, [isOpen, profileId]);
 
@@ -211,19 +184,8 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
     }
   };
 
-  const handleRuntimeChange = (value: string) => {
-    setRuntime(value);
-    if (value === 'cf-container') {
-      setVmSizeOverride('');
-      setResourceReqs({ ...EMPTY_RESOURCE_STATE });
-      setWorkspaceProfile('lightweight');
-      setDevcontainerConfigName('');
-      setTaskMode('conversation');
-    }
-  };
-
   const handleResourceReqsChange = (next: ResourceRequirementsFormState) => {
-    setResourceReqs(next);
+    update({ resourceReqs: next });
     setResourceErrors({});
   };
 
@@ -256,7 +218,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             </span>
             <Input
               value={name}
-              onChange={(e) => setName(e.currentTarget.value)}
+              onChange={(e) => update({ name: e.currentTarget.value })}
               placeholder="e.g. Fast Implementer"
               disabled={saving}
             />
@@ -267,7 +229,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             <Textarea
               id="profile-description"
               value={description}
-              onChange={(e) => setDescription(e.currentTarget.value)}
+              onChange={(e) => update({ description: e.currentTarget.value })}
               placeholder="What this profile is for. Shown on new-chat cards."
               disabled={saving}
               rows={3}
@@ -286,13 +248,16 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             <SelectField
               label="Agent Type"
               value={agentType}
-              onChange={(v) => {
-                setAgentType(v);
-                setModel('');
-                setEffort((current) =>
-                  isAgentEffortSupported(v, current) ? current : DEFAULT_AGENT_EFFORT
-                );
-              }}
+              onChange={(type) =>
+                setDraft((current) => ({
+                  ...current,
+                  agentType: type,
+                  model: '',
+                  effort: isAgentEffortSupported(type, current.effort)
+                    ? current.effort
+                    : DEFAULT_AGENT_EFFORT,
+                }))
+              }
               options={AGENT_CATALOG.map((a) => ({ value: a.id, label: a.name }))}
               disabled={saving}
             />
@@ -305,7 +270,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
                 id="profile-model"
                 agentType={agentType}
                 value={model}
-                onChange={setModel}
+                onChange={(model) => update({ model })}
                 disabled={saving}
                 placeholder="Select or type a model..."
               />
@@ -314,7 +279,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             <SelectField
               label="Effort"
               value={effort}
-              onChange={(v) => setEffort(v as AgentEffort)}
+              onChange={(v) => update({ effort: v as AgentEffort })}
               options={effortOptions}
               disabled={saving}
             />
@@ -322,7 +287,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             <SelectField
               label="Permission Mode"
               value={permissionMode}
-              onChange={setPermissionMode}
+              onChange={(permissionMode) => update({ permissionMode })}
               options={PERMISSION_MODES}
               disabled={saving}
             />
@@ -332,7 +297,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
               <Input
                 type="number"
                 value={timeoutMinutes}
-                onChange={(e) => setTimeoutMinutes(e.currentTarget.value)}
+                onChange={(e) => update({ timeoutMinutes: e.currentTarget.value })}
                 placeholder="Default"
                 disabled={saving}
               />
@@ -346,7 +311,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
         <Section title="Platform Policy" summary={policySummary(githubCliPolicy)}>
           <GitHubCliPolicyFields
             policy={githubCliPolicy}
-            onChange={setGithubCliPolicy}
+            onChange={(githubCliPolicy) => update({ githubCliPolicy })}
             disabled={saving}
           />
         </Section>
@@ -357,7 +322,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             <Input
               type="number"
               value={maxTurns}
-              onChange={(e) => setMaxTurns(e.currentTarget.value)}
+              onChange={(e) => update({ maxTurns: e.currentTarget.value })}
               placeholder="Default"
               disabled={saving}
             />
@@ -367,7 +332,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             <span className="text-sm text-fg-muted">System Prompt (append)</span>
             <textarea
               value={systemPromptAppend}
-              onChange={(e) => setSystemPromptAppend(e.target.value)}
+              onChange={(e) => update({ systemPromptAppend: e.target.value })}
               placeholder="Additional instructions appended to the system prompt..."
               rows={3}
               disabled={saving}
@@ -382,18 +347,20 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
         >
           <ProfileInfrastructureFields
             runtime={runtime}
-            onRuntimeChange={handleRuntimeChange}
+            onRuntimeChange={(value) => update(runtimeFields(value))}
             vmSizeOverride={vmSizeOverride}
-            onClearLegacyVmSize={() => setVmSizeOverride('')}
+            onClearLegacyVmSize={() => update({ vmSizeOverride: '' })}
             resourceReqs={resourceReqs}
             onResourceReqsChange={handleResourceReqsChange}
             resourceErrors={resourceErrors}
             workspaceProfile={workspaceProfile}
-            onWorkspaceProfileChange={setWorkspaceProfile}
+            onWorkspaceProfileChange={(workspaceProfile) => update({ workspaceProfile })}
             devcontainerConfigName={devcontainerConfigName}
-            onDevcontainerConfigNameChange={setDevcontainerConfigName}
+            onDevcontainerConfigNameChange={(devcontainerConfigName) =>
+              update({ devcontainerConfigName })
+            }
             taskMode={taskMode}
-            onTaskModeChange={setTaskMode}
+            onTaskModeChange={(taskMode) => update({ taskMode })}
             disabled={saving}
           />
         </Section>
@@ -410,7 +377,7 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
             projectId={projectId}
             ownerLabel="profile"
             value={agentModels}
-            onChange={setAgentModels}
+            onChange={(agentModels) => update({ agentModels })}
             disabled={saving}
           />
         </Section>

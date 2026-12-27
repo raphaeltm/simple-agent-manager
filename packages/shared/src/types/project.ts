@@ -83,7 +83,6 @@ export interface ProjectSummary {
   lastActivityAt: string | null;
   createdAt: string;
   taskCountsByStatus: Partial<Record<TaskStatus, number>>;
-  linkedWorkspaces: number;
 }
 
 export interface ProjectDetail extends Project {
