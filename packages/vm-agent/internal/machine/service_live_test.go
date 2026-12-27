@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -281,6 +282,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	if got, err := inChat("for d in " + strings.Join(append(slices.Clone(sharedFolders[:4]), "/private/var/db/mds", "/private/var/db/PanicReporter", open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
 		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; mkdir -p $d/sam-locked/in && echo secret | tee $d/sam-locked/x > $d/sam-locked/in/x && chflags -R uchg $d/sam-locked; echo secret > $d/sam-left.txt; done 2>&1" +
 		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
+		"; for d in ~/Library/ContainerManager ~/Library/Containers/* ~/Library/Containers/*/Data ~/Library/Group\\ Containers/*; do echo secret > \"$d/x\"; done 2>/dev/null" +
 		"; mkdir -p ~/Library/Keychains; k=$HOME/Library/Keychains/left.keychain; security create-keychain -p x $k && security add-generic-password -a a -s secret -w secret $k" +
 		"; echo '* * * * * true' | crontab - 2>/dev/null && echo has cron; crontab -l 2>/dev/null; true"); got != "" || err != nil {
 		t.Errorf("leaving things everywhere: %q %v", got, err)
@@ -307,6 +309,7 @@ func TestServiceOnARealMac(t *testing.T) {
 		return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, `"keptChats":1`) && !strings.Contains(calls[len(calls)-1].body, `"keptBytes":0`)
 	})
 	// The disk is too full, and stays so: caches go first, and then the chat.
+	asleep := time.Now()
 	answer(newVersion, keptRules{Days: 7, DiskPercent: 0.01})
 	crash()
 	within(t, time.Minute, "the chat is gone", func() bool { return !exists(layout.SlotDir("LIVE2")) })
@@ -317,10 +320,18 @@ func TestServiceOnARealMac(t *testing.T) {
 	// Its user has nothing left that the next chat with that number could read, on the whole Mac.
 	// find also ends with an error, because macOS keeps it out of some folders. macOS itself has
 	// statistics and a lock of every user, and moves the content of /tmp to dirs_cleaner when it starts.
+	// The containers of Apple's developer tools are closed to the chat and to the service. See vacate.
+	// Spotlight may start as the user at any time, and macOS then makes a new, empty keychain.
 	left, _ := exec.CommandContext(ctx, "/usr/bin/find", "-x", "/System/Volumes/Data", "-uid", strconv.Itoa(firstUserID), "!", "-type", "d").Output()
 	for path := range strings.Lines(string(left)) {
-		rest, _ := strings.CutPrefix(path, "/System/Volumes/Data/private/var/")
-		if !slices.ContainsFunc([]string{"folders/", "protected/sfanalytics/", "db/mds/messages/", "dirs_cleaner/"}, func(of string) bool { return strings.HasPrefix(rest, of) }) {
+		rest, _ := strings.CutPrefix(path, "/System/Volumes/Data")
+		library := filepath.Join(layout.Chats(), "0", "home", "Library")
+		if info, err := os.Lstat(strings.TrimSpace(path)); err == nil && strings.HasPrefix(rest, library+"/Keychains/") &&
+			time.Unix(info.Sys().(*syscall.Stat_t).Birthtimespec.Unix()).After(asleep) {
+			continue
+		}
+		if !slices.ContainsFunc([]string{"/private/var/folders/", "/private/var/protected/sfanalytics/", "/private/var/db/mds/messages/", "/private/var/dirs_cleaner/",
+			library + "/ContainerManager/", library + "/Containers/", library + "/Group Containers/"}, func(of string) bool { return strings.HasPrefix(rest, of) }) {
 			t.Errorf("left of the user: %s", path)
 		}
 	}
