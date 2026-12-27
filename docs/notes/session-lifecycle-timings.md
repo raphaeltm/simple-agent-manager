@@ -18,6 +18,8 @@ Each new or woken TaskRunner also writes one `runner_placement` / `d1_round_trip
 median of a few trivial D1 round trips timed from inside the object, in the background
 (`recordTaskRunnerPlacementProbe` in `durable-objects/task-runner/placement-probe.ts`). Its log line
 `task_runner.placement_probe` carries the object colo, caller colo, location hint and D1 region.
+No row is written when `taskRunner.placementProbeSamples` is 0, when the settings cannot be read,
+or when the probe itself fails (logged as `task_runner.placement_probe_failed`).
 Shared reads: `phaseDurationStats` and `listPhaseTimings` in
 `packages/operations/src/insights-phase-timings.ts`.
 

@@ -4,7 +4,7 @@
  * A Durable Object is created near whoever first calls it, and a location hint applies only at
  * that moment. TaskRunner is one object per task and almost every step of a start talks to the
  * D1 primary (the runner uses the raw binding, so every query goes to the primary), so a runner
- * created an ocean away from the primary pays that distance on each of ~70 serial database round
+ * created an ocean away from the primary pays that distance on each of ~60 serial database round
  * trips. `auto` therefore creates new runners in the D1 primary's region.
  *
  * - Condition: "this object is far from the database it waits on".
@@ -20,6 +20,7 @@ import type { Env } from '../env';
 import { resolveD1BindingIdentity } from '../lib/d1-session';
 import { log } from '../lib/logger';
 import { currentRequestColo } from '../lib/request-colo';
+import { joinSharedFlight, SharedFlightAbandonedError } from '../lib/shared-flight';
 import { resolveAdminSettingDetailsMany } from './admin-settings-resolution';
 import {
   DURABLE_OBJECT_LOCATION_HINTS,
@@ -64,7 +65,11 @@ interface CachedRegion {
 
 /** Per isolate, keyed on the stable binding (never a per-request session facade). */
 const primaryRegions = new WeakMap<D1Database, CachedRegion>();
-const inFlight = new WeakMap<D1Database, Promise<CachedRegion>>();
+interface RegionFlight {
+  promise: Promise<CachedRegion>;
+  deadlineAt: number;
+}
+const inFlight = new WeakMap<D1Database, RegionFlight>();
 
 /** Test seam. */
 export function __resetTaskRunnerPlacementCacheForTest(binding: D1Database): void {
@@ -83,22 +88,32 @@ async function probePrimaryRegion(binding: D1Database): Promise<CachedRegion> {
 
 /**
  * The hint for the D1 primary's region. One query per isolate per TTL; concurrent callers share
- * it. A failed lookup is not cached (the next start tries again) and yields no hint.
+ * it, each joining under its own timer and `timeoutMs` deadline (on celld a flight whose
+ * starter's client went away never settles: lib/shared-flight.ts). A failed, slow or abandoned
+ * lookup is not cached (the next start tries again) and yields no hint, so a start is never
+ * delayed past the deadline.
  */
 export async function resolveD1PrimaryLocationHint(
   database: D1Database,
-  cacheMs: number
+  cacheMs: number,
+  timeoutMs: number
 ): Promise<DurableObjectLocationHint | null> {
   const binding = resolveD1BindingIdentity(database);
   const cached = primaryRegions.get(binding);
   if (cached && Date.now() - cached.at < cacheMs) return cached.hint;
-  let pending = inFlight.get(binding);
-  if (!pending) {
-    pending = probePrimaryRegion(binding).finally(() => inFlight.delete(binding));
-    inFlight.set(binding, pending);
+  let flight = inFlight.get(binding);
+  if (!flight) {
+    const started: RegionFlight = {
+      promise: probePrimaryRegion(binding).finally(() => {
+        if (inFlight.get(binding) === started) inFlight.delete(binding);
+      }),
+      deadlineAt: Date.now() + timeoutMs,
+    };
+    flight = started;
+    inFlight.set(binding, flight);
   }
   try {
-    const fresh = await pending;
+    const fresh = await joinSharedFlight(flight.promise, flight.deadlineAt, Date.now(), 0);
     primaryRegions.set(binding, fresh);
     if (!fresh.hint) {
       log.warn('task_runner_placement.primary_region_unmapped', {
@@ -108,8 +123,11 @@ export async function resolveD1PrimaryLocationHint(
     }
     return fresh.hint;
   } catch (error) {
+    // A flight nobody can rely on any more: the next start starts its own.
+    if (inFlight.get(binding) === flight) inFlight.delete(binding);
     log.warn('task_runner_placement.primary_region_lookup_failed', {
       error: error instanceof Error ? error.message : String(error),
+      timedOut: error instanceof SharedFlightAbandonedError,
       action: 'no_location_hint',
     });
     return null;
@@ -165,6 +183,10 @@ export async function resolveTaskRunnerPlacement(env: Env): Promise<TaskRunnerPl
     const hint = locationHintForD1Region(settings.mode);
     return { ...base, locationHint: hint, hintSource: hint ? 'setting' : 'none' };
   }
-  const hint = await resolveD1PrimaryLocationHint(env.DATABASE, settings.cacheMinutes * 60_000);
+  const hint = await resolveD1PrimaryLocationHint(
+    env.DATABASE,
+    settings.cacheMinutes * 60_000,
+    settings.probeTimeoutMs
+  );
   return { ...base, locationHint: hint, hintSource: hint ? 'd1-primary' : 'none' };
 }

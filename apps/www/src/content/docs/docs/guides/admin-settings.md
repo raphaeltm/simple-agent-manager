@@ -417,14 +417,15 @@ to the D1 primary, so a runner far from the primary pays that distance on every 
 **Operations** settings choose where new runners are created and measure the result
 (`resolveTaskRunnerPlacement()` in `apps/api/src/services/task-runner-placement.ts`,
 `recordTaskRunnerPlacementProbe()` in `apps/api/src/durable-objects/task-runner/placement-probe.ts`).
-A setting applies only to runners created after the change: a wake reuses its task's runner.
+`taskRunner.locationHint` applies only to runners created after the change, because a wake
+reuses its task's runner. The measurement settings apply to every later start and wake.
 
 | Setting                                | Default | Range                              | What it controls                                                                                                                                                                                                                       |
 | -------------------------------------- | ------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `taskRunner.locationHint`              | auto    | auto, none, or a Cloudflare region | `auto` creates runners in the region D1 reports for its primary. `none` lets Cloudflare place them near the caller. A region (`wnam`, `enam`, `weur`, …) pins them there. If the primary's region cannot be read, `auto` gives no hint |
 | `taskRunner.primaryRegionCacheMinutes` | 60      | 1–1440                             | Minutes one Worker isolate keeps the primary's region before asking D1 again. A failed lookup is not kept                                                                                                                              |
 | `taskRunner.placementProbeSamples`     | 3       | 0–10                               | Trivial database round trips each new or woken runner times in the background. The median is stored as lifecycle timing `runner_placement` / `d1_round_trip`. 0 turns the probe off                                                    |
-| `taskRunner.placementProbeTimeoutMs`   | 2,000   | 100–30,000                         | Milliseconds the probe waits to learn which Cloudflare location the runner runs in                                                                                                                                                     |
+| `taskRunner.placementProbeTimeoutMs`   | 2,000   | 100–30,000                         | Milliseconds a start waits for the primary's region before giving no hint, and the measurement waits to learn which Cloudflare location the runner runs in                                                                             |
 
 ## People's own machines
 

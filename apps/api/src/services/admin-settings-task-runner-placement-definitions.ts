@@ -57,14 +57,14 @@ export const TASK_RUNNER_PLACEMENT_SETTINGS: readonly AdminSettingDefinition[] =
     'taskRunner.placementProbeSamples',
     TASK_RUNNER_PLACEMENT_DEFAULTS.placementProbeSamples,
     'Operations',
-    'Trivial database queries a task runner times when it starts, to record where it runs and what one database round trip costs. Runs in the background. 0 turns the measurement off.',
+    'Trivial database queries a task runner times when it starts or wakes, to record where it runs and what one database round trip costs. Runs in the background. 0 turns the measurement off.',
     { min: 0, max: 10 }
   ),
   integerDefinition(
     'taskRunner.placementProbeTimeoutMs',
     TASK_RUNNER_PLACEMENT_DEFAULTS.placementProbeTimeoutMs,
     'Operations',
-    'Milliseconds the start measurement waits to learn which Cloudflare location the task runner runs in.',
+    'Milliseconds a start waits for the main database region lookup before giving no location hint, and the start measurement waits to learn which Cloudflare location the task runner runs in.',
     { min: 100, max: 30_000 }
   ),
 ];

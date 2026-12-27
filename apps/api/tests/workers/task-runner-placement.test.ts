@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TaskRunner } from '../../src/durable-objects/task-runner';
 import type { Env } from '../../src/env';
+import { runWithRequestColo } from '../../src/lib/request-colo';
 import { invalidateAdminSettings, updateAdminSettings } from '../../src/services/admin-settings';
 import { startTaskRunnerDO } from '../../src/services/task-runner-do';
 import { seedInstallation, seedProject, seedTask, seedUser } from './helpers/seed-d1';
@@ -200,5 +201,83 @@ describe('TaskRunner placement near the D1 primary', () => {
     expect(options).toEqual([{ locationHint: 'enam' }]);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(await placementRows('task-placement-noprobe')).toEqual([]);
+  });
+
+  it('logs what it measured: the object colo, each sample, and the caller-supplied facts', async () => {
+    await setPlacementSettings([{ name: 'taskRunner.placementProbeSamples', value: 4 }]);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    // The caller's colo comes from the Worker request the start runs under.
+    const request = new Request('https://api.example.test/', { cf: { colo: 'LHR' } } as RequestInit);
+    await runWithRequestColo(request, () => startWith('task-placement-log', 'ENAM'));
+    expect(await waitForPlacementRow('task-placement-log')).toHaveLength(1);
+    const probe = lines
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === 'task_runner.placement_probe' || entry?.message === 'task_runner.placement_probe');
+    expect(probe).toMatchObject({
+      taskId: 'task-placement-log',
+      operation: 'start',
+      objectColo: 'IAD',
+      callerColo: 'LHR',
+      locationHint: 'enam',
+      hintSource: 'd1-primary',
+    });
+    expect(probe?.roundTripsMs).toHaveLength(4);
+  });
+
+  it('still records the round trip when the colo cannot be read', async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      throw new Error('network connection lost');
+    });
+    await startWith('task-placement-nocolo', 'ENAM');
+    expect(await waitForPlacementRow('task-placement-nocolo')).toHaveLength(1);
+  });
+
+  it('starts with no hint and no measurement when the settings cannot be read', async () => {
+    // A primary that reports its region, so a fallback to `auto` would show as a hint.
+    const real = d1WithPrimaryRegion(bindings.DATABASE, 'ENAM');
+    const failingSettings = {
+      ...real,
+      prepare: (query: string) => {
+        if (/platform_settings|admin_settings_revision/.test(query)) {
+          throw new Error('D1_ERROR: settings unavailable');
+        }
+        return real.prepare(query);
+      },
+      batch: real.batch.bind(real),
+      exec: real.exec.bind(real),
+      dump: real.dump.bind(real),
+      withSession: real.withSession.bind(real),
+    } as unknown as D1Database;
+    await seedTask('task-placement-nosettings', PROJECT, USER, {
+      status: 'delegated',
+      executionStep: 'node_selection',
+    });
+    invalidateAdminSettings({ ...bindings, DATABASE: failingSettings } as Env);
+    const { recording, options } = recordingTaskRunner(bindings.TASK_RUNNER);
+    await startTaskRunnerDO(
+      { ...bindings, DATABASE: failingSettings, TASK_RUNNER: recording } as Env,
+      startInput('task-placement-nosettings')
+    );
+    const stub = bindings.TASK_RUNNER.get(
+      bindings.TASK_RUNNER.idFromName('task-placement-nosettings')
+    ) as DurableObjectStub<TaskRunner>;
+    // Liveness: the start committed.
+    const state = await runInDurableObject(stub, async (instance) => {
+      await instance.ctx.storage.deleteAlarm();
+      return instance.ctx.storage.get('state');
+    });
+    expect(state).toBeTruthy();
+    expect(options).toEqual([undefined]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await placementRows('task-placement-nosettings')).toEqual([]);
   });
 });

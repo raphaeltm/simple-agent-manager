@@ -28,4 +28,5 @@ export const PROJECT_LIFECYCLE_PHASE_OPERATIONS = [
   'wake',
   'runner_start',
   'runner_wake',
+  'runner_placement',
 ] as const satisfies readonly LifecyclePhaseOperation[];

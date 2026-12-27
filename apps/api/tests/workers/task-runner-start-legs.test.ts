@@ -69,6 +69,8 @@ describe('TaskRunner warm fresh start legs', () => {
   it('waits mostly on D1, which is what placing the runner near the D1 primary shortens', async () => {
     const f = await warmFreshStart();
     const { phases } = await runWarmStart(f);
+    // A new phase must be pinned here too, or its legs would go unchecked.
+    expect([...phases.keys()].sort()).toEqual(Object.keys(LEG_WAVES).sort());
     let d1Waves = 0;
     let otherWaves = 0;
     for (const [step, pinned] of Object.entries(LEG_WAVES)) {

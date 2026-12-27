@@ -16,7 +16,7 @@
  * State machine: apps/api/src/durable-objects/task-runner/state-machine.ts
  */
 import { env, runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type {
   StartTaskInput,
@@ -769,6 +769,45 @@ describe('stable TaskRunner reactivation', () => {
       });
       await instance.ctx.storage.deleteAlarm();
     });
+  });
+
+  it('measures its placement again when a wake reactivates the runner', async () => {
+    const input = await stableWake('tr-stable-placement');
+    const trace = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('fl=1\ncolo=IAD\n'));
+    const stub = getStub(input.taskId);
+    await runInDurableObject(stub, async (instance) => {
+      await instance.start(buildStartInput(input.taskId));
+      const old = (await instance.ctx.storage.get<TaskRunnerState>('state'))!;
+      old.completed = true;
+      old.currentStep = 'running';
+      await instance.ctx.storage.put('state', old);
+      await instance.ctx.storage.deleteAlarm();
+      await instance.reactivate({
+        ...input,
+        placement: {
+          callerColo: null,
+          locationHint: 'enam',
+          hintSource: 'd1-primary',
+          probeSamples: 2,
+          probeTimeoutMs: 100,
+        },
+      });
+      await instance.ctx.storage.deleteAlarm();
+    });
+    // The start carried no placement (no probe); only the wake writes a row.
+    let rows: { phase: string }[] = [];
+    for (let i = 0; i < 50 && rows.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      ({ results: rows } = await env.DATABASE.prepare(
+        `SELECT phase FROM lifecycle_phase_timings WHERE task_id = ? AND operation = 'runner_placement'`
+      )
+        .bind(input.taskId)
+        .all<{ phase: string }>());
+    }
+    expect(rows).toEqual([{ phase: 'd1_round_trip' }]);
+    trace.mockRestore();
   });
 
   it('rejects an old wake RPC and alarm after a new claim without failing the stable task', async () => {
