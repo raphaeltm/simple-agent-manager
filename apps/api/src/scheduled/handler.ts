@@ -271,6 +271,7 @@ export async function scheduled(
     deploymentServersSilent: deploymentServerSilence?.scanned,
     deploymentServersSilentLeftOver: deploymentServerSilence?.leftOver,
     deploymentServerSilenceRaised: deploymentServerSilence?.raised,
+    deploymentServerSilenceRaiseDeferred: deploymentServerSilence?.raiseDeferred,
     deploymentServerSilenceClosed: deploymentServerSilence?.closed,
     sleepLifecycleRepairSelected: sessionSleepLifecycleRepair?.selected,
     sleepLifecycleRepairRepaired: sessionSleepLifecycleRepair?.repaired,
