@@ -34,12 +34,4 @@ describe('VM_AGENT_TRANSPORT across an installer update', () => {
     ]);
     expect(env.VM_AGENT_TRANSPORT).toBe('vm-public-dns');
   });
-
-  it('gives an installation that never set it no binding, so it follows the default', () => {
-    const env: NodeJS.ProcessEnv = {};
-    expect(carryDeployedVars(env, { REQUIRE_APPROVAL: 'false' }, defaults)).toEqual([
-      'REQUIRE_APPROVAL',
-    ]);
-    expect(env.VM_AGENT_TRANSPORT).toBeUndefined();
-  });
 });

@@ -51,7 +51,16 @@ export async function resolveNewManagedNodeTransport(
   if (transport !== 'cloudflare-tunnel' || !isDefaultManagedNodeTransport(env)) return transport;
 
   const probe = await probeTunnelWritePermission(env, { signal });
-  if (probe.verdict === 'granted') return transport;
+  if (probe.verdict === 'granted') {
+    // The decision is logged every time, so a deployment can show it runs the default (rule 70).
+    log.info('node_provisioning.tunnel_default_granted', {
+      nodeId: node.id,
+      nodeRole: node.nodeRole ?? 'workspace',
+      status: probe.status,
+      codes: probe.codes.join(','),
+    });
+    return transport;
+  }
   if (probe.verdict === 'inconclusive') {
     log.warn('node_provisioning.tunnel_permission_inconclusive', {
       nodeId: node.id,
@@ -62,8 +71,9 @@ export async function resolveNewManagedNodeTransport(
 
   const message =
     `New VM ${node.id} uses the deprecated public-IP transport because the installation's ` +
-    `Cloudflare API token cannot create tunnels. Add ${TUNNEL_TOKEN_PERMISSION} to that token, ` +
-    'or set VM_AGENT_TRANSPORT=vm-public-dns to choose public-IP transport explicitly.';
+    `Cloudflare API token cannot create tunnels. Add ${TUNNEL_TOKEN_PERMISSION} to that token; ` +
+    'new VMs get tunnels from then on, with no redeploy. A GitHub Actions deployment can instead ' +
+    'set VM_AGENT_TRANSPORT=vm-public-dns to choose public-IP transport explicitly.';
   const fields = {
     nodeId: node.id,
     nodeRole: node.nodeRole ?? 'workspace',

@@ -26,6 +26,8 @@ export interface FakeDnsRecord {
 
 export type FakeFault =
   | { kind: 'status'; status: number; code?: number }
+  /** A non-Cloudflare answer (edge block page, HTML error): this status, no API envelope. */
+  | { kind: 'raw'; status: number; body: string }
   | { kind: 'network' }
   | { kind: 'lost-after-commit' }
   | { kind: 'commit-later' }
@@ -128,6 +130,12 @@ export class FakeCloudflare {
     if (fault?.kind === 'network') throw new TypeError('fetch failed');
     if (fault?.kind === 'status') {
       return fail(fault.status, fault.code ?? 10000, `injected ${op} failure`);
+    }
+    if (fault?.kind === 'raw') {
+      return new Response(fault.body, {
+        status: fault.status,
+        headers: { 'Content-Type': 'text/html' },
+      });
     }
     if (fault?.kind === 'commit-later') {
       this.delayed.push(() => {

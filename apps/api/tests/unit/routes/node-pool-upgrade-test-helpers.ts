@@ -5,9 +5,7 @@
  * credential, persistence, resource accounting or admission helper is mocked.
  * Schema-derived SQLite proves predicates; shipped migration/FK tests remain separate.
  */
-import {
-  resolveWorkspaceAdmissionPolicy,
-} from '@simple-agent-manager/scheduler-core';
+import { resolveWorkspaceAdmissionPolicy } from '@simple-agent-manager/scheduler-core';
 import type { CapacityPlacementSnapshot } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
@@ -104,6 +102,8 @@ export function fixture(scope: Scope = 'user', existingDatabase?: Database.Datab
   const env = {
     DATABASE: createSqliteD1(sqlite),
     BASE_DOMAIN: 'sammy.party',
+    // These tests cover the public-IP path; an unset setting now means Cloudflare Tunnel.
+    VM_AGENT_TRANSPORT: 'vm-public-dns',
     COMPUTE_QUOTA_ENFORCEMENT_ENABLED: 'false',
     VM_AGENT_REQUIRED_VERSION: '0123456789abcdef0123456789abcdef01234567',
     TASK_RUNNER: {

@@ -49,30 +49,38 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
 
 ## Implementation checklist
 
-- [ ] `resolveManagedNodeTransport`: unset → tunnel intent; add `isDefaultManagedNodeTransport`
-- [ ] `probeTunnelWritePermission` in `cloudflare-tunnel-api.ts`; permission hint on 401/403 errors
-- [ ] `resolveNewManagedNodeTransport` (new module) used by `provisionNode`
-- [ ] Recorded default + probe test updated to `cloudflare-tunnel`
-- [ ] Fake Cloudflare: probe path
-- [ ] Tests: resolver with nothing set (workspace, deployment, Instant, own machine, explicit
+- [x] `resolveManagedNodeTransport`: unset → tunnel intent; add `isDefaultManagedNodeTransport`
+- [x] `probeTunnelWritePermission` in `cloudflare-tunnel-api.ts`; permission hint on 401/403 errors
+- [x] `resolveNewManagedNodeTransport` (new module) used by `provisionNode`
+- [x] Recorded default + probe test updated to `cloudflare-tunnel`
+- [x] Fake Cloudflare: probe path
+- [x] Tests: resolver with nothing set (workspace, deployment, Instant, own machine, explicit
       vm-public-dns, reverse-tunnel, typo); probe classification incl. degraded; provisionNode
       with nothing set for granted / refused / degraded; explicit tunnel + refused fails naming
       the permission
-- [ ] Update existing tests that assumed unset = direct
-- [ ] Docs: configuration.md, self-hosting.mdx, installer.mdx, security.md, `.env.example`,
+- [x] Update existing tests that assumed unset = direct
+- [x] Docs: configuration.md, self-hosting.mdx, installer.mdx, security.md, `.env.example`,
       `env.ts` comment, recent-product-changes; deprecation notice for direct mode
-- [ ] Guard-deletion checks recorded for the PR
+- [x] Guard-deletion checks recorded for the PR
 
 ## Acceptance criteria
 
 - [ ] With nothing set, a new managed VM (workspace or deployment) gets a tunnel when the token can
       create one (test + staging)
-- [ ] With nothing set and a token lacking the permission, VMs are still created in direct mode
+- [x] With nothing set and a token lacking the permission, VMs are still created in direct mode
       and the owner sees a warning naming the permission (test)
-- [ ] A degraded probe never downgrades and never counts as permission (test)
-- [ ] Explicit `vm-public-dns` keeps direct mode; `reverse-tunnel` unchanged; unknown value fails closed
+- [x] A degraded probe never downgrades and never counts as permission (test)
+- [x] Explicit `vm-public-dns` keeps direct mode; `reverse-tunnel` unchanged; unknown value fails closed
 - [ ] Deployed staging API Worker has no `VM_AGENT_TRANSPORT` binding and a new VM comes up on a tunnel
-- [ ] Docs describe tunnels as default, the permission as required, the opt-out and the deprecation
+- [x] Docs describe tunnels as default, the permission as required, the opt-out and the deprecation
+
+## Notes
+
+- PR #3318. Guard-deletion evidence and override listing are in the PR body.
+- Staging GitHub Environment still holds `VM_AGENT_TRANSPORT=cloudflare-tunnel` (2026-11-17); it
+  equals the default and staging deploys through its installation service, so it is inert.
+- The limited staging `CF_TOKEN` cannot read Worker settings (401), so the deployed-binding check
+  needs another read path during the staging turn.
 
 ## References
 

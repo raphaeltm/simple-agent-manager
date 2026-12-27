@@ -100,8 +100,10 @@ export async function resolveNodeTunnelProvisioningBudgetMs(env: Env): Promise<n
 
 /**
  * Tunnel-setup share of a durable provisioning attempt's deadline: zero unless the attempt
- * will provision with tunnel transport, decided exactly as `provisionNode` decides it (a
- * resumed incarnation keeps its recorded transport; a new one reads the installation setting).
+ * will provision with tunnel transport, decided from configuration alone (a resumed incarnation
+ * keeps its recorded transport; a new one reads the installation setting). An unset setting whose
+ * permission probe is later refused gets the extra budget but no tunnel; a little unused
+ * deadline is the only cost (`resolveNewManagedNodeTransport`).
  */
 export async function durableAttemptTunnelBudgetMs(
   env: Env,

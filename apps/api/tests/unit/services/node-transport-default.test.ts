@@ -6,19 +6,24 @@
 // Register shared boundary mocks before importing production services.
 import './node-tunnel-fixture';
 
+import { ProviderError } from '@simple-agent-manager/providers';
+import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 
+import * as observabilitySchema from '../../../src/db/observability-schema';
 import {
   CloudflareTunnelApiError,
   probeTunnelWritePermission,
   TUNNEL_TOKEN_PERMISSION,
 } from '../../../src/services/cloudflare-tunnel-api';
+import { resolveNewManagedNodeTransport } from '../../../src/services/node-transport-default';
 import {
   isDefaultManagedNodeTransport,
   resolveManagedNodeTransport,
 } from '../../../src/services/node-tunnel-config';
 import { provisionNode } from '../../../src/services/nodes';
 import { persistError } from '../../../src/services/observability';
+import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 import {
   cf,
   env,
@@ -26,10 +31,12 @@ import {
   journal,
   logged,
   mocks,
+  provider as fixtureProvider,
   readNode,
   setEnv,
   sqlite,
   tunnelEnv,
+  USER,
 } from './node-tunnel-fixture';
 
 const MANAGED_VM = { runtime: 'vm', nodeClass: 'managed' } as const;
@@ -90,14 +97,18 @@ describe('the configured transport with nothing set', () => {
 
 describe('probeTunnelWritePermission', () => {
   it('reads 404 for the reserved tunnel as granted, without creating or listing anything', async () => {
-    await expect(probeTunnelWritePermission(env)).resolves.toEqual({ verdict: 'granted' });
+    await expect(probeTunnelWritePermission(env)).resolves.toEqual({
+      verdict: 'granted',
+      status: 404,
+      codes: [1003],
+    });
     expect(cf.calls.map((call) => call.op)).toEqual(['tunnel.permission_probe']);
   });
 
   it.each([401, 403])('reads HTTP %i as refused', async (status) => {
     cf.inject('tunnel.permission_probe', { kind: 'status', status, code: 10000 });
     const probe = await probeTunnelWritePermission(env);
-    expect(probe.verdict).toBe('refused');
+    expect(probe).toMatchObject({ verdict: 'refused', error: { status, codes: [10000] } });
     expect(cf.callCount('tunnel.permission_probe')).toBe(1);
   });
 
@@ -116,6 +127,28 @@ describe('probeTunnelWritePermission', () => {
     await expect(probeTunnelWritePermission(env)).resolves.toMatchObject({
       verdict: 'inconclusive',
     });
+  });
+
+  it.each([
+    [
+      'a 403 block page with no Cloudflare error code',
+      { kind: 'raw', status: 403, body: '<html>blocked</html>' } as const,
+    ],
+    ['a 401 with no Cloudflare error code', { kind: 'raw', status: 401, body: '' } as const],
+    [
+      'a 404 with no Cloudflare error code',
+      { kind: 'raw', status: 404, body: 'Not Found' } as const,
+    ],
+    [
+      'a routing 404 (code 7003), which never reached the tunnel',
+      { kind: 'status', status: 404, code: 7003 } as const,
+    ],
+  ])('reads %s as inconclusive', async (_label, fault) => {
+    cf.inject('tunnel.permission_probe', fault);
+    await expect(probeTunnelWritePermission(env)).resolves.toMatchObject({
+      verdict: 'inconclusive',
+    });
+    expect(cf.callCount('tunnel.permission_probe')).toBe(1);
   });
 
   it('names the permission in every 401/403 tunnel API error', () => {
@@ -144,6 +177,10 @@ describe('provisionNode with nothing set', () => {
     expect(cf.callCount('tunnel.permission_probe')).toBe(1);
     expect(mocks.createARecord).not.toHaveBeenCalled();
     expect(permissionWarnings()).toEqual([]);
+    // The decision is logged, with Cloudflare's answer, so a deployment can show it ran.
+    expect(
+      logged.some((line) => line.includes('tunnel_default_granted') && line.includes('1003'))
+    ).toBe(true);
   });
 
   it('gives a deployment VM a tunnel for its agent channel and keeps its public IP for app routes', async () => {
@@ -194,6 +231,12 @@ describe('provisionNode with nothing set', () => {
     ['a Cloudflare outage', { kind: 'status', status: 503, code: 10001 } as const, 3],
     ['a network failure', { kind: 'network' } as const, 3],
     ['an unexpected answer', { kind: 'status', status: 400, code: 7003 } as const, 1],
+    [
+      'a refusal that did not come from Cloudflare',
+      { kind: 'raw', status: 403, body: '<html>blocked</html>' } as const,
+      1,
+    ],
+    ['a routing 404', { kind: 'status', status: 404, code: 7003 } as const, 1],
   ])('fails the attempt on %s instead of guessing either way', async (_label, fault, times) => {
     setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
     cf.inject('tunnel.permission_probe', fault, times);
@@ -229,5 +272,134 @@ describe('provisionNode with nothing set', () => {
     await provisionNode(node.id, env);
     expect(readNode(node.id)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
     expect(cf.calls).toEqual([]);
+  });
+});
+
+const UNSET = () => tunnelEnv({ VM_AGENT_TRANSPORT: undefined });
+const DENY = { kind: 'status', status: 403, code: 10000 } as const;
+
+function durableFor(id: string) {
+  const incarnation = readNode(id)?.incarnation;
+  if (!incarnation) throw new Error(`node ${id} has no incarnation`);
+  return {
+    createdAt: Date.now(),
+    initialIncarnationId: incarnation,
+    incarnationId: crypto.randomUUID(),
+  };
+}
+
+describe('a resumed incarnation keeps the transport it was first given', () => {
+  it.each([
+    ['granted, then revoked', false, 'cloudflare-tunnel'],
+    ['refused, then granted', true, 'vm-public-dns'],
+  ])('is not re-probed when the permission was %s', async (_label, denyFirst, transport) => {
+    setEnv(UNSET());
+    const node = await freshNode();
+    const durableAllocation = durableFor(node.id);
+    if (denyFirst) cf.inject('tunnel.permission_probe', DENY);
+    mocks.createVM.mockRejectedValueOnce(new ProviderError('hetzner', undefined, 'socket hang up'));
+    await expect(provisionNode(node.id, env, undefined, { durableAllocation })).rejects.toThrow();
+    if (!denyFirst) cf.inject('tunnel.permission_probe', DENY);
+    mocks.createProvider.mockResolvedValue({
+      ...fixtureProvider,
+      provider: { ...fixtureProvider.provider, listVMs: vi.fn().mockResolvedValue([]) },
+    });
+    await expect(provisionNode(node.id, env, undefined, { durableAllocation })).rejects.toThrow(
+      /second create is forbidden/
+    );
+    expect(cf.callCount('tunnel.permission_probe')).toBe(1);
+    expect(readNode(node.id)?.transport).toBe(transport);
+  });
+});
+
+describe('resolveNewManagedNodeTransport gates', () => {
+  it.each([
+    { runtime: 'cf-container', nodeClass: 'managed' },
+    { runtime: 'vm', nodeClass: 'user-owned' },
+  ] as const)('never probes for %o', async (kind) => {
+    setEnv(UNSET());
+    cf.inject('tunnel.permission_probe', { kind: 'network' }, 3);
+    await expect(
+      resolveNewManagedNodeTransport(env, { id: 'n', userId: USER, ...kind })
+    ).resolves.toBeNull();
+    expect(cf.calls).toEqual([]);
+  });
+
+  it('persists a readable warn row in the observability database', async () => {
+    const observability = new Database(':memory:');
+    createAllSchemaTables(observability, observabilitySchema);
+    setEnv(Object.assign(UNSET(), { OBSERVABILITY_DATABASE: createSqliteD1(observability) }));
+    const actual = await vi.importActual<typeof import('../../../src/services/observability')>(
+      '../../../src/services/observability'
+    );
+    persisted.mockImplementationOnce(actual.persistError);
+    cf.inject('tunnel.permission_probe', DENY);
+    const node = await freshNode();
+    await provisionNode(node.id, env);
+    const rows = observability
+      .prepare('SELECT level, node_id, user_id, context FROM platform_errors')
+      .all() as Array<{ level: string; node_id: string; user_id: string; context: string }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ level: 'warn', node_id: node.id, user_id: USER });
+    expect(JSON.parse(rows[0]?.context ?? '{}')).toMatchObject({ status: 403, codes: '10000' });
+  });
+
+  it('stops at a cancellation during the probe, before any provider work', async () => {
+    setEnv(UNSET());
+    const node = await freshNode();
+    const controller = new AbortController();
+    const reason = new Error('caller deadline');
+    cf.inject('tunnel.permission_probe', { kind: 'hook', run: () => controller.abort(reason) });
+    await expect(
+      provisionNode(node.id, env, undefined, { signal: controller.signal })
+    ).rejects.toBe(reason);
+    expect(mocks.createProvider).not.toHaveBeenCalled();
+    expect(cf.callCount('tunnel.create')).toBe(0);
+    expect(logged.some((line) => line.includes('tunnel_default_granted'))).toBe(false);
+  });
+
+  it('retries a single transient failure, then lets the real answer decide', async () => {
+    cf.inject('tunnel.permission_probe', { kind: 'status', status: 503, code: 10001 });
+    await expect(probeTunnelWritePermission(env)).resolves.toMatchObject({ verdict: 'granted' });
+    expect(cf.callCount('tunnel.permission_probe')).toBe(2);
+  });
+
+  it('falls back to public IP for a refused deployment VM too, and says so', async () => {
+    setEnv(UNSET());
+    cf.inject('tunnel.permission_probe', DENY);
+    const node = await freshNode({ nodeRole: 'deployment' });
+    await provisionNode(node.id, env, undefined, undefined, { environmentId: 'env-1' });
+    expect(readNode(node.id)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
+    expect(mocks.createARecord).toHaveBeenCalledTimes(1);
+    expect(permissionWarnings()[0]?.[1].context).toMatchObject({ nodeRole: 'deployment' });
+  });
+
+  it('treats a blank setting as unset: it probes and may fall back', async () => {
+    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: '  ' }));
+    cf.inject('tunnel.permission_probe', DENY);
+    const node = await freshNode();
+    await provisionNode(node.id, env);
+    expect(readNode(node.id)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
+  });
+
+  it('does not fall back late: probe granted but tunnel creation refused fails with no VM', async () => {
+    setEnv(UNSET());
+    cf.inject('tunnel.create', DENY);
+    const node = await freshNode();
+    await provisionNode(node.id, env);
+    expect(readNode(node.id)?.status).toBe('error');
+    expect(nodeError(node.id)).toContain(TUNNEL_TOKEN_PERMISSION);
+    expect(mocks.createVM).not.toHaveBeenCalled();
+    expect(mocks.createARecord).not.toHaveBeenCalled();
+    expect(permissionWarnings()).toEqual([]);
+  });
+
+  it('sends the probe with the Worker token', async () => {
+    const spy = vi.fn(cf.fetch);
+    globalThis.fetch = spy as typeof fetch;
+    await probeTunnelWritePermission(env);
+    expect(spy.mock.calls[0]?.[1]?.headers).toMatchObject({
+      Authorization: `Bearer ${env.CF_API_TOKEN}`,
+    });
   });
 });
