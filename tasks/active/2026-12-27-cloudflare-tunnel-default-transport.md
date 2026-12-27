@@ -41,9 +41,17 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
 
 - Unset now resolves to the tunnel intent for managed VMs.
 - When the transport came from the default, `provisionNode` probes the Worker's own token before
-  choosing: granted (404 for a reserved nonexistent tunnel id) → tunnel; refused (401/403) →
-  direct mode for this node, recorded as a warn log and a `platform_errors` warning that names the
-  permission; anything else → the attempt fails, nothing cached, no downgrade.
+  choosing: granted (a 404 with a Cloudflare error code other than 7003, for a reserved
+  nonexistent tunnel id) → tunnel; refused (a 401/403 with a Cloudflare error code) → direct mode
+  for this node, recorded as a warn log and a `platform_errors` warning that names the permission;
+  anything else (including a 7003 routing 404 or a 401/403/404 without Cloudflare's error
+  envelope) → the attempt fails, nothing cached, no downgrade. That failure is permanent for the
+  task today; retrying it is deferred to
+  `tasks/backlog/2026-12-27-transient-tunnel-api-errors-fail-tasks.md`.
+- Accepted trade-off: with the recorded default at `cloudflare-tunnel`, the installer drops a
+  deployed explicit `cloudflare-tunnel` binding on its next update, so that installation gains the
+  refused-probe fallback. The read-path probe in `tests/unit/config` resolves the absent var through
+  the sync resolver and cannot see the runtime permission check that only an unset value gets.
 - An explicit `cloudflare-tunnel` never falls back. A 401/403 from the tunnel API names the
   permission in its error.
 
@@ -52,7 +60,8 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
 - [x] `resolveManagedNodeTransport`: unset → tunnel intent; add `isDefaultManagedNodeTransport`
 - [x] `probeTunnelWritePermission` in `cloudflare-tunnel-api.ts`; permission hint on 401/403 errors
 - [x] `resolveNewManagedNodeTransport` (new module) used by `provisionNode`
-- [x] Recorded default + probe test updated to `cloudflare-tunnel`
+- [x] Recorded default updated to `cloudflare-tunnel` (the existing read-path probe resolves the
+      absent var through the real resolver and needed no change)
 - [x] Fake Cloudflare: probe path
 - [x] Tests: resolver with nothing set (workspace, deployment, Instant, own machine, explicit
       vm-public-dns, reverse-tunnel, typo); probe classification incl. degraded; provisionNode
