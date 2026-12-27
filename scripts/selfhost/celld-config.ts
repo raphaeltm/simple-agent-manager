@@ -287,6 +287,7 @@ const RULES: Readonly<Record<string, Rule>> = {
     kind: 'drop',
     reason: 'Cloudflare source-map upload setting; celld does not upload a Worker to Cloudflare',
   },
+  minify: { kind: 'drop', reason: "celld's own esbuild bundles apps/api" },
   limits: { kind: 'drop', reason: 'no celld equivalent (CELLD_HANDLER_BUDGET_S is node-wide)' },
   alias: { kind: 'drop', reason: "celld's own esbuild bundles apps/api without the shim" },
   vars: {

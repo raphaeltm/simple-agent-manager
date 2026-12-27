@@ -283,6 +283,8 @@ jobs:
               - 'scripts/quality/deploy*.test.ts'
               - 'scripts/quality/claude-workflow.test.ts'
               - 'scripts/quality/sync-wrangler-config.test.ts'
+              # The API Worker bundle ceilings and the test that holds them.
+              - 'scripts/quality/*worker-bundle*'
               - 'scripts/quality/fixtures/github-environment-variables-*.json'
               - 'scripts/quality/fixtures/worker-var-binding-audit-*.json'
               - 'scripts/quality/do-migration-compatibility.test.ts'
@@ -309,6 +311,8 @@ jobs:
               - 'tests/smoke/**'
               - 'scripts/quality/check-runtime-tunables*'
               - 'scripts/quality/runtime-tunables-baseline.json'
+              # Build and Type Check runs the API Worker bundle check.
+              - 'scripts/quality/*worker-bundle*'
               - 'apps/api/**'
               - 'apps/web/**'
               - 'infra/**'
@@ -601,6 +605,11 @@ jobs:
 
       - name: Build packages
         run: pnpm build
+
+      # Advisory while its noise is measured (scripts/quality/README.md, "API Worker bundle").
+      - name: API Worker bundle budget
+        continue-on-error: true
+        run: pnpm quality:worker-bundle
 
       - name: Type check
         run: pnpm typecheck
