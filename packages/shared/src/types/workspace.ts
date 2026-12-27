@@ -143,6 +143,9 @@ export interface NodeMetrics {
   cpuLoadAvg1?: number;
   memoryPercent?: number;
   diskPercent?: number;
+  /** A person's own machine: how many sleeping chats left their files on it, and their size. */
+  keptChats?: number;
+  keptBytes?: number;
   /** Live per-workspace memory; refreshed by each heartbeat, no history kept. */
   workspaceMemory?: NodeWorkspaceMemoryMetric[];
 }
@@ -305,6 +308,7 @@ export interface WorkspaceResponse {
   hardware?: Pick<
     NodeResponse,
     | 'cloudProvider'
+    | 'nodeClass'
     | 'vmSize'
     | 'providerInstanceType'
     | 'providerInstanceVcpuCount'

@@ -93,6 +93,8 @@ async function scenario(
               deleteChanges = result.meta.changes;
               return result;
             },
+            // An owner's own machine is deleted with RETURNING, which drizzle reads through raw().
+            raw: () => bound.raw(),
           };
         },
       } as D1PreparedStatement;

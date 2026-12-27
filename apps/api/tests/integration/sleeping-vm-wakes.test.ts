@@ -180,7 +180,7 @@ describe('a slept VM task is woken through the durable prompt queue', () => {
           chatSessionId: CHAT,
           requiredProjectMemberId: USER,
         },
-        { isDeliveryStillAuthorized: expect.any(Function) }
+        { isDeliveryStillAuthorized: expect.any(Function), requestedAt: expect.any(Number) }
       );
       // A wake in progress keeps the message queued for retry rather than failing it.
       expect(inbox('scheduled_action')).toEqual([
@@ -402,7 +402,7 @@ describe('a slept VM task is woken through the durable prompt queue', () => {
           chatSessionId: CHAT,
           projectEventWake: { batchId: expect.any(String), subscriptionId: subscription.id },
         },
-        { isDeliveryStillAuthorized: expect.any(Function) }
+        { isDeliveryStillAuthorized: expect.any(Function), requestedAt: expect.any(Number) }
       );
       expect(inbox('project_event_wake')).toEqual([
         { target: CHAT, sourceTask: TASK, state: 'retry_wait' },

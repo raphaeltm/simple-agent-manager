@@ -88,6 +88,12 @@ const SESSION_RECOVERY_REFUSALS: Record<string, SessionRecoveryRefusalClassifica
     action: 'report',
     description: 'SAM spent the wake retry budget for this sleep snapshot.',
   },
+  // The next message may wake the chat again; this one is not retried behind the person's back.
+  own_machine_unavailable: {
+    action: 'report',
+    description:
+      'Your own machine could not take this chat. Check that it is on and has room, then send your message again.',
+  },
   session_archived: {
     action: 'report',
     description: 'This conversation has been archived and cannot be woken.',

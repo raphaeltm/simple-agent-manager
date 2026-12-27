@@ -109,6 +109,9 @@ func TestTheServiceEndsOnlyForAnUpdate(t *testing.T) {
 	ctx, cancel = context.WithCancel(context.Background())
 	go func() { ended <- stayRegistered(ctx, r.layout, r.slots.cp, r.slots) }()
 	eventually(t, "it reports", func() bool { return len(r.sam.calls("/api/nodes/NODE1/heartbeat")) == 1 })
+	if body := r.sam.calls("/api/nodes/NODE1/heartbeat")[0].body; !strings.Contains(body, `"keptBytes":0,"keptChats":0`) {
+		t.Errorf("its page cannot say how many chats sleep on it: %s", body)
+	}
 	cancel()
 	if err := <-ended; err != nil || len(r.sam.calls("/api/nodes/NODE1/ready")) != 1 {
 		t.Errorf("an ordinary machine: %v", err)
