@@ -689,7 +689,7 @@ trigger are configured, files them as incidents for that project's agents to inv
   than `lifecycleLatency.regressionPercent` of its p95 over the previous 7 days. Every run logs a
   `lifecycle_latency.daily_summary` line with those numbers for every watched state.
 - **Phase timings are stored.** The phase durations the VM agent reports for provisioning,
-  workspace setup, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
+  workspace setup, the background GitHub CLI install, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
   `lifecycle_phase_timings` (migration `0250_lifecycle_phase_timings.sql`) by
   `recordLifecycleTimings` and `recordRunnerPhase`, one row per phase, as well as being logged.
   The daily check purges them with the same `lifecycleLatency.retentionDays`.
@@ -1175,27 +1175,76 @@ restarting an old agent alone neither updates its binary nor replaces an expired
 See [VM Agent Reference](/docs/reference/vm-agent/#repairing-node-callbacks). The shared
 executor is `apps/api/src/services/operations-actions/repair-node-callbacks.ts:repairNodeCallbacks`.
 
+**Restart VM agent** goes ahead only when the server confirms that its saved callback credential
+would let the restarted agent report: it is present, valid for this node and generation, and
+valid for at least `operations.restartCredentialMinValidMinutes` more minutes. Otherwise the
+action is recorded as unsupported with a reason and a next step, usually **Repair node
+callbacks** first. Servers SAM cannot reach, and agent builds that cannot make the check, are
+refused too. See [VM Agent Reference](/docs/reference/vm-agent/#restarting-the-agent-safely).
+
+### Silent deployment servers
+
+A deployment server that stops checking in keeps serving its app, so SAM reports it and does
+nothing else: it never stops, restarts, redeploys or deletes a deployment server or its app
+because it went quiet, and it does not change the stored health that placement reads. The
+operational cron step `deployment_server_silence`
+(`apps/api/src/scheduled/deployment-server-silence.ts:runDeploymentServerSilenceSweep`) does
+this every five minutes:
+
+- It records each silent episode once in `node_health_events`, as soon as a running deployment
+  server is past its own stale bound (5 minutes), and says whether the server never reported or
+  stopped reporting.
+- After `operations.deploymentSilenceRaiseAfterMinutes` of silence (at least three stale bounds),
+  and only when an earlier sweep already saw the episode, it raises it once: a warning in the
+  platform error log, which the hourly triage turns into an incident, and an inbox item for the
+  server's owner in each project the server hosts (the project's owner instead, when the server's
+  owner can no longer be asked). The warning records how many owners were told. The item says the
+  app may still be serving, that SAM did nothing to it, and what to check. A short blip, such as a
+  control-plane deploy, raises nothing.
+- If the owner's item or the operator's warning could not be written, SAM tries that part
+  again while the server stays silent, up to `operations.deploymentSilenceDeliveryRetries`
+  times, spaced by the silence wait and using raise slots left free in that sweep. Parts that
+  landed are not repeated. After the last failed try the sweep logs
+  `deployment_server_silence.delivery_abandoned`.
+- Raises per tick are capped; a server raised less than `operations.deploymentSilenceFlapHours`
+  ago is not raised again, and is looked at after every other silent server. If the step fails,
+  the cron's completion log lists it under `failedSweeps`. The item closes by itself when the server checks in again, stops
+  running, or no longer hosts the project's environment.
+
+The deployment page shows health measured from the last heartbeat, so a silent server shows as
+silent there too. `ops_find_anomalies` (`stale_node_heartbeat`) tells a server that never reported
+apart from one that stopped.
+
+| Setting                                         | Default | Range    | What it controls                                                                                                   |
+| ----------------------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `operations.deploymentSilenceRaiseAfterMinutes` | 30      | 15–1,440 | Minutes of silence before SAM tells an operator and the owner (never less than three of the server's stale bounds) |
+| `operations.deploymentSilenceFlapHours`         | 6       | 1–168    | Hours after one raise before the same server is raised again                                                       |
+| `operations.deploymentSilenceScanCap`           | 25      | 1–200    | Silent servers one sweep looks at, longest silent first; the sweep logs how many it left                           |
+| `operations.deploymentSilenceRaisesPerTick`     | 2       | 1–20     | Silences raised per sweep; items closed per sweep are capped at four times this                                    |
+| `operations.deploymentSilenceDeliveryRetries`   | 3       | 0–10     | Retries of an owner item or warning that did not land; retries share the per-sweep raise cap. 0 turns them off     |
+
 ### Telemetry and approval settings
 
-| Setting                                         | Default   | Range           | What it controls                                                                                                                                                     |
-| ----------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                                                                                                               |
-| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again                                                                                           |
-| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                                                                                                                 |
-| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                                                                                                            |
-| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init                                                                                                 |
-| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                                                                                                                  |
-| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture                                                                                                  |
-| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep, checkpoint and wake traces kept per chat                                                                                                                      |
-| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                                                                                                            |
-| `operations.snapshotManifestScrubBatchSize`     | 25        | 1–500           | Stored snapshot manifests rewritten per hourly run to remove signed URLs left by older VM agents (D1 and the R2 copy); the job stops scanning after a run finds none |
-| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable                                                                                           |
-| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                         |
-| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                        |
-| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                        |
-| `operations.memoryPredictionShadowEnabled`      | On        | On or off       | Whether SAM records a memory prediction for each task it dispatches to a VM                                                                                          |
-| `operations.memoryPredictionRetentionDays`      | 180       | 1–365           | Days shadow memory predictions are kept                                                                                                                              |
-| `operations.memoryPredictionTimeoutMs`          | 5,000     | 100–30,000      | Longest a memory prediction may run after a dispatch; after that it is abandoned                                                                                     |
+| Setting                                         | Default   | Range           | What it controls                                                                                                                                                                                                                                           |
+| ----------------------------------------------- | --------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations.nodeDecisionLogRetentionDays`       | 14        | 1–365           | Days node keep/kill decisions are kept                                                                                                                                                                                                                     |
+| `operations.nodeDecisionDedupeWindowMs`         | 1,800,000 | 1 minute–1 day  | How long before the same repeated cleanup-sweep decision is recorded again                                                                                                                                                                                 |
+| `operations.nodeLogCaptureRetentionDays`        | 7         | 1–90            | Days black box log captures are kept                                                                                                                                                                                                                       |
+| `operations.nodeLogCaptureTimeoutMs`            | 5,000     | 500–30,000      | Longest a capture may add before node teardown goes ahead                                                                                                                                                                                                  |
+| `operations.nodeLogCaptureLinesPerSource`       | 300       | 10–1,000        | Log lines captured from each of the VM agent, systemd and cloud-init                                                                                                                                                                                       |
+| `operations.nodeLogCaptureMaxBytes`             | 1,000,000 | 10 KB–10 MB     | Largest uncompressed capture stored                                                                                                                                                                                                                        |
+| `operations.nodeLogCaptureHeartbeatFreshnessMs` | 600,000   | 1 minute–1 day  | How recent a node's heartbeat must be for teardown to try a capture                                                                                                                                                                                        |
+| `operations.snapshotTracesPerSession`           | 10        | 1–100           | Sleep, checkpoint and wake traces kept per chat                                                                                                                                                                                                            |
+| `operations.snapshotTraceRetentionDays`         | 30        | 1–365           | Days step traces are kept                                                                                                                                                                                                                                  |
+| `operations.snapshotManifestScrubBatchSize`     | 25        | 1–500           | Stored snapshot manifests rewritten per hourly run to remove signed URLs left by older VM agents (D1 and the R2 copy); the job stops scanning after a run finds none                                                                                       |
+| `operations.actionApprovalTtlMs`                | 3,600,000 | 1 minute–7 days | How long a request waits for a decision, and an approval then stays usable                                                                                                                                                                                 |
+| `operations.restartCredentialMinValidMinutes`   | 60        | 5–720           | Minutes a server's saved callback credential must still be valid for **Restart VM agent** to go ahead. A healthy server renews at half its 24-hour lifetime, so about 12 hours remain; the default is reached only after about 11 hours of failed renewals |
+| `operations.actionApprovalRetentionDays`        | 90        | 1–365           | Days decided, expired and executed approval records are kept                                                                                                                                                                                               |
+| `operations.debugAgentTraceRetentionDays`       | 180       | 1–365           | Days full debugging-agent run traces are kept                                                                                                                                                                                                              |
+| `operations.debugAgentTraceWriteTimeoutMs`      | 5,000     | 500–30,000      | Longest saving a debugging-agent trace may add to a diagnosis                                                                                                                                                                                              |
+| `operations.memoryPredictionShadowEnabled`      | On        | On or off       | Whether SAM records a memory prediction for each task it dispatches to a VM                                                                                                                                                                                |
+| `operations.memoryPredictionRetentionDays`      | 180       | 1–365           | Days shadow memory predictions are kept                                                                                                                                                                                                                    |
+| `operations.memoryPredictionTimeoutMs`          | 5,000     | 100–30,000      | Longest a memory prediction may run after a dispatch; after that it is abandoned                                                                                                                                                                           |
 
 ### Shadow memory predictions
 

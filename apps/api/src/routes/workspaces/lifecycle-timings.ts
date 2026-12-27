@@ -102,6 +102,7 @@ lifecycleTimingsRoutes.post(
     const operation = body.operation;
     if (
       operation !== 'workspace' &&
+      operation !== 'github_cli' &&
       operation !== 'sleep' &&
       operation !== 'checkpoint' &&
       operation !== 'wake'
@@ -123,7 +124,7 @@ lifecycleTimingsRoutes.post(
       // that produced an incomplete snapshot did not.
       outcome === 'success' ? 'success' : 'error'
     );
-    if (operation !== 'workspace') {
+    if (operation !== 'workspace' && operation !== 'github_cli') {
       await recordSnapshotTraceForCallback(c.env, workspace, {
         operation,
         outcome,

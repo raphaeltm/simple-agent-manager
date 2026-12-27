@@ -25,7 +25,10 @@ Shared reads: `phaseDurationStats` and `listPhaseTimings` in
 
 - `session_lifecycle.timings`: VM node provisioning (`operation=provision`), workspace
   setup, the snapshot capture a sleep waits on (`sleep`), an idle or operator checkpoint
-  (`checkpoint`; agents before 2026-12-10 reported these as `sleep`), or snapshot restore (`wake`). `phases` contains
+  (`checkpoint`; agents before 2026-12-10 reported these as `sleep`), snapshot restore (`wake`),
+  or the background GitHub CLI install that runs after the agent can start (`github_cli`, one
+  `gh_cli` phase, outcome `success` or `error`; reported by `reportGitHubCLIInstall` in
+  `packages/vm-agent/internal/server/github_cli_install.go`, nothing when gh was not needed). `phases` contains
   only fixed names and integer milliseconds. Workspace identity comes from the
   authenticated callback route; provisioning is attached to the node-ready callback.
   The wire phase `sam_env` is logged as `platform_environment` so credential
@@ -50,7 +53,8 @@ Old agents can omit summaries, and old control planes may reject the new callbac
 without changing operation success. Node `/ready` accepts optional `provisionTimings`.
 
 Workspace `workspace_prepare` includes its bootstrap spans (`git_clone`,
-`devcontainer_up`, credentials/setup hooks); these are nested durations and must not
+`devcontainer_up`, credentials/setup hooks; agents before 2026-12-27 also included `gh_cli`
+here, synchronously); these are nested durations and must not
 be summed with their parent. Bootstrap spans also include synchronous boot-log
 delivery, so they measure wall-clock work rather than isolated command execution.
 Restore `workspace` includes fresh provisioning; `home_restore` and `git_restore` include download and extraction/application.

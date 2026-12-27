@@ -1,3 +1,4 @@
+import { deriveNodeHealth } from '@simple-agent-manager/worker-core';
 import * as schema from '@simple-agent-manager/worker-core/schema';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
@@ -142,6 +143,7 @@ export async function buildDeploymentEnvironmentResponse(
           nodeRole: schema.nodes.nodeRole,
           ipAddress: schema.nodes.ipAddress,
           lastHeartbeatAt: schema.nodes.lastHeartbeatAt,
+          heartbeatStaleAfterSeconds: schema.nodes.heartbeatStaleAfterSeconds,
           errorMessage: schema.nodes.errorMessage,
           createdAt: schema.nodes.createdAt,
           updatedAt: schema.nodes.updatedAt,
@@ -177,6 +179,27 @@ export async function buildDeploymentEnvironmentResponse(
       : null,
     routeHostnames,
     ...(customDomainHostnames ? { customDomainHostnames } : {}),
-    node: node ?? null,
+    node: node ? withLiveHealth(node, Date.now()) : null,
+  };
+}
+
+/**
+ * The page shows health measured from the last heartbeat now, not the stored `health_status`:
+ * for a deployment server that value changes only when it heartbeats or someone opens its node
+ * page, so a silent server could show as healthy. Display only; nothing is written.
+ */
+function withLiveHealth<
+  T extends {
+    status: string;
+    healthStatus: string | null;
+    lastHeartbeatAt: string | null;
+    createdAt: string;
+    heartbeatStaleAfterSeconds: number;
+  },
+>(node: T, now: number): Omit<T, 'heartbeatStaleAfterSeconds'> {
+  const { heartbeatStaleAfterSeconds, ...rest } = node;
+  return {
+    ...rest,
+    healthStatus: deriveNodeHealth({ ...node, heartbeatStaleAfterSeconds }, now),
   };
 }

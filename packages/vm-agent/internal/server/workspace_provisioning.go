@@ -199,9 +199,16 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 		DevcontainerCache:      s.devcontainerCache,
 	}, reporter)
 	if err != nil {
+		// A failed ready callback leaves a provisioned workspace that the caller marks running
+		// and reports again (startWorkspaceProvision), so it still needs gh.
+		if isProvisionedCallbackError(err) {
+			s.startGitHubCLIInstall(runtime.ID, cfg)
+		}
 		return false, err
 	}
 	s.applyDetectedContainerUser(runtime, cfg.ContainerUser)
+	// Off the critical path: the workspace reports ready and the agent starts while gh installs.
+	s.startGitHubCLIInstall(runtime.ID, cfg)
 	return recoveryMode, nil
 }
 
@@ -292,9 +299,14 @@ func (s *Server) recoverWorkspaceRuntimeLocked(ctx context.Context, runtime *Wor
 
 	_, err := prepareWorkspaceForRuntime(recoveryCtx, &cfg, state, nil)
 	if err != nil {
+		if isProvisionedCallbackError(err) {
+			s.startGitHubCLIInstall(runtime.ID, cfg)
+		}
 		return err
 	}
 	s.applyDetectedContainerUser(runtime, cfg.ContainerUser)
+	// A recovered container may be a new one without gh.
+	s.startGitHubCLIInstall(runtime.ID, cfg)
 	return nil
 }
 

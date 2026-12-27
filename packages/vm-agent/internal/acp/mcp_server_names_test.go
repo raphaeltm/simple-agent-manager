@@ -232,7 +232,7 @@ func TestBuildAcpMcpServers_UsesEntryNames(t *testing.T) {
 		{URL: "https://api.example.com/mcp", Token: "sam-token", Name: SamMcpServerName},
 		{URL: "https://mcp.zapier.com/x", Token: "zap-token", Name: "zapier"},
 		{URL: "https://presigned.example/mcp", Token: "", Name: "composio"},
-	}, "claude-code")
+	})
 
 	if len(servers) != 3 {
 		t.Fatalf("expected 3 servers, got %d", len(servers))
@@ -254,28 +254,6 @@ func TestBuildAcpMcpServers_UsesEntryNames(t *testing.T) {
 	}
 	if len(servers[1].Http.Headers) != 1 || servers[1].Http.Headers[0].Value != "Bearer zap-token" {
 		t.Errorf("expected bearer header on zapier, got %v", servers[1].Http.Headers)
-	}
-}
-
-func TestBuildAcpMcpServers_AmpUsesEntryNames(t *testing.T) {
-	t.Parallel()
-
-	servers := buildAcpMcpServers([]McpServerEntry{
-		{URL: "https://api.example.com/mcp", Token: "sam-token", Name: SamMcpServerName},
-		{URL: "https://mcp.zapier.com/x", Token: "zap-token", Name: "zapier"},
-	}, "amp")
-
-	if servers[1].Stdio == nil {
-		t.Fatal("amp server should use the stdio bridge")
-	}
-	if servers[1].Stdio.Name != "zapier" {
-		t.Errorf("amp server name = %q, want zapier", servers[1].Stdio.Name)
-	}
-	// The token must reach the bridge via env, never argv (/proc visibility).
-	for _, arg := range servers[1].Stdio.Args {
-		if strings.Contains(arg, "zap-token") {
-			t.Errorf("token leaked into amp argv: %v", servers[1].Stdio.Args)
-		}
 	}
 }
 

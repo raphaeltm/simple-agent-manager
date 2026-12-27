@@ -78,6 +78,7 @@ func (s *Server) stopSessionHostsForWorkspaceEviction(workspaceID string) {
 
 func (s *Server) stopSessionHostsForWorkspaceWith(workspaceID string, stop func(*acp.SessionHost)) {
 	s.cancelSecretExecutionsForOwner(workspaceID, "")
+	s.cancelGitHubCLIInstall(workspaceID) // deletion, eviction and shutdown
 	prefix := workspaceID + ":"
 
 	var hosts []*acp.SessionHost

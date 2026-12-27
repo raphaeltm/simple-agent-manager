@@ -1,10 +1,11 @@
 import type { NodeResponse } from '@simple-agent-manager/shared';
+import { deriveNodeHealth } from '@simple-agent-manager/worker-core';
 import { eq, inArray } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
-import { deriveNodeHealth, recordNodeHealthEvent } from '../../services/node-health';
+import { recordNodeHealthEvent } from '../../services/node-health';
 
 type DeploymentEnvironmentNodeSummary = NonNullable<NodeResponse['deploymentEnvironments']>[number];
 

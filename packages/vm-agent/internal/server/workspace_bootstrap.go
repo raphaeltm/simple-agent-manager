@@ -14,6 +14,9 @@ import (
 	"github.com/workspace/vm-agent/internal/persistence"
 )
 
+// runBootstrap is the legacy boot-time workspace setup; tests replace it.
+var runBootstrap = bootstrap.Run
+
 // initializeBootWorkspace runs before HTTP serving and restores the durable
 // eviction fence even for the legacy workspace prepopulated from node config.
 func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
@@ -110,9 +113,10 @@ func (s *Server) BootstrapWorkspace(ctx context.Context, cfg *config.Config, rep
 			return nil
 		}
 	}
-	if err := bootstrap.Run(ctx, cfg, reporter); err != nil {
+	if err := runBootstrap(ctx, cfg, reporter); err != nil {
 		return err
 	}
 	s.UpdateAfterBootstrap(cfg)
+	s.startGitHubCLIInstall(cfg.WorkspaceID, *cfg)
 	return nil
 }

@@ -84,7 +84,7 @@ func TestNormalizeMcpServersRejectsUnsafeHeaders(t *testing.T) {
 		name   string
 		header acp.McpHeader
 	}{
-		{"header name mcp-remote cannot parse", acp.McpHeader{Name: "x:api-key", Value: secret}},
+		{"header name with a colon", acp.McpHeader{Name: "x:api-key", Value: secret}},
 		{"header value with a line break", acp.McpHeader{Name: "x-api-key", Value: secret + "\n[mcp_servers.x]"}},
 		{"empty header value", acp.McpHeader{Name: "x-api-key", Value: ""}},
 	}

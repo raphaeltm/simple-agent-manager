@@ -5,10 +5,10 @@
  * reads the same here as on its page. Lists disclose their total (`.claude/rules/65`).
  */
 import { neutralizeUntrustedText } from '@simple-agent-manager/operations';
+import { deriveNodeHealth } from '@simple-agent-manager/worker-core';
 
 import type { Env } from '../../env';
 import { maybeJsonRecord } from '../../lib/runtime-validation';
-import { deriveNodeHealth } from '../node-health';
 import { getStatus as getNodeLifecycleStatus } from '../node-lifecycle';
 import { listNodeLogCaptures } from '../node-log-capture-read';
 import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from '../workspace-reservation-usage';

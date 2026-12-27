@@ -50,18 +50,26 @@ interface LogEntry {
   [key: string]: unknown;
 }
 
-
 const REDACTED = '[REDACTED]';
 const REDACTED_MESSAGE = '[REDACTED_ERROR_MESSAGE]';
 const SENSITIVE_KEY_RE =
   /(?:^|[_-])(authorization|cookie|token|secret|password|passwd|credential|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|session|set[_-]?cookie)(?:$|[_-])/i;
 const SENSITIVE_VALUE_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*|\bsam_[A-Za-z0-9_]*\b/gi;
+// A compact JWS (three base64url segments, header starting `eyJ`), wherever it sits in a value:
+// a request path, a URL, an error message. Kept separate from `redactCredentialTokens`, whose
+// shapes are shared with the VM agent's canary fixture.
+// A match may only start at an `eyJ` that is not inside a longer base64url run. With `\b` it could
+// start after every `-`, so a long `eyJ-eyJ-…` value (a logged URL path) cost quadratic time.
+const JWT_VALUE_RE =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 
 function sanitizeString(value: string, redactWholeValue: boolean): string {
   if (redactWholeValue) return REDACTED;
   // Credential tokens first: `sam_[A-Za-z0-9_]*` stops at a `-`, so on its own it would leave the
   // tail of a base64url `sam_pat_…` token in the log line.
-  return redactCredentialTokens(value, REDACTED).replace(SENSITIVE_VALUE_RE, REDACTED);
+  return redactCredentialTokens(value, REDACTED)
+    .replace(JWT_VALUE_RE, REDACTED)
+    .replace(SENSITIVE_VALUE_RE, REDACTED);
 }
 
 function sanitizeLogValue(value: unknown, key?: string): unknown {
@@ -139,10 +147,14 @@ export const log: Logger = {
 /** Create a logger that prefixes all event names with `module.` */
 export function createModuleLogger(module: string): Logger {
   return {
-    debug: (event: string, details?: Record<string, unknown>) => emit('debug', `${module}.${event}`, details),
-    info: (event: string, details?: Record<string, unknown>) => emit('info', `${module}.${event}`, details),
-    warn: (event: string, details?: Record<string, unknown>) => emit('warn', `${module}.${event}`, details),
-    error: (event: string, details?: Record<string, unknown>) => emit('error', `${module}.${event}`, details),
+    debug: (event: string, details?: Record<string, unknown>) =>
+      emit('debug', `${module}.${event}`, details),
+    info: (event: string, details?: Record<string, unknown>) =>
+      emit('info', `${module}.${event}`, details),
+    warn: (event: string, details?: Record<string, unknown>) =>
+      emit('warn', `${module}.${event}`, details),
+    error: (event: string, details?: Record<string, unknown>) =>
+      emit('error', `${module}.${event}`, details),
   };
 }
 

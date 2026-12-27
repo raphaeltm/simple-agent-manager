@@ -59,6 +59,7 @@ func (s *Server) handleStopWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.cancelSecretExecutionsForOwner(workspaceID, "")
+	s.cancelGitHubCLIInstall(workspaceID)
 
 	sessions := s.agentSessions.List(workspaceID)
 	for _, session := range sessions {

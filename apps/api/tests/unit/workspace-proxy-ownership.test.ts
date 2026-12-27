@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mockGetSession = vi.fn();
 const mockVerifyWorkspaceConnectionToken = vi.fn();
 const mockSignWorkspaceConnectionToken = vi.fn();
+// The token forwarded to the node is re-signed without the session claim.
+const mockSignWorkspaceConnectionTokenForNode = vi.fn(async () => 'node-connection-token');
 let workspaceResult: { nodeId: string; status: string } | null = null;
 let terminalSessionResult: {
   sessionId: string;
@@ -28,6 +30,7 @@ vi.mock('../../src/auth', () => ({
 vi.mock('../../src/services/jwt', () => ({
   verifyWorkspaceConnectionToken: mockVerifyWorkspaceConnectionToken,
   signWorkspaceConnectionToken: mockSignWorkspaceConnectionToken,
+  signWorkspaceConnectionTokenForNode: mockSignWorkspaceConnectionTokenForNode,
 }));
 
 vi.mock(
@@ -177,7 +180,13 @@ describe('workspace subdomain proxy ownership', () => {
     expect(firstFetchCall).toBeDefined();
     const proxiedUrl = new URL(String(firstFetchCall?.[0]));
     expect(proxiedUrl.hostname).toBe('node-owner.vm.workspaces.example.com');
-    expect(proxiedUrl.searchParams.get('token')).toBe('valid-workspace-connection-token');
+    // The browser's token (which carries the session claim) never reaches the node;
+    // the node receives a token re-signed from the verified claims.
+    expect(proxiedUrl.searchParams.getAll('token')).toEqual(['node-connection-token']);
+    expect(mockSignWorkspaceConnectionTokenForNode).toHaveBeenCalledWith(
+      expect.objectContaining({ workspace: OWNER_WORKSPACE_ID, subject: 'user-owner' }),
+      env
+    );
   });
 
   it('rejects a captured workspace connection token after the minting session row is gone', async () => {
