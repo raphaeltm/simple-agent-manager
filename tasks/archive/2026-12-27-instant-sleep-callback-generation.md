@@ -93,8 +93,33 @@ validate it against the merged code, archive it, and give every leftover a track
 
 ## Acceptance criteria
 
-- [ ] After an Instant sleep commits, a credential issued before it is refused on node and workspace routes
-- [ ] A sleep that does not commit leaves existing credentials working
-- [ ] VM and own-machine rows are never rotated
-- [ ] Wake restores a working chat twice in a row (staging)
-- [ ] Staging: generation changed while asleep (D1, identifiers only), wake works twice, VM chat unaffected
+- [x] After an Instant sleep commits, a credential issued before it is refused on node and workspace
+      routes (real RS256 tokens through `verifyCallbackToken` on a real SQL engine; the verifier is
+      unchanged, so this rests on those tests)
+- [x] A sleep that does not commit leaves existing credentials working (real-SQL and integration tests)
+- [x] VM and own-machine rows are never rotated (tests; VM control on staging)
+- [x] Wake restores a working chat twice in a row (staging)
+- [x] Staging: generation changed while asleep (D1, identifiers only), wake works twice, VM chat unaffected
+
+## Live staging proof (staging, build 773105132, 2026-12-27)
+
+Smoke: 12 passed, 1 skipped. Generations are shown as a sha256 prefix only.
+
+| Step                                              | Node generation | Workspace generation |
+| ------------------------------------------------- | --------------- | -------------------- |
+| Instant chat first reply (wrote `proof-1.txt`)    | NULL            | NULL                 |
+| Asleep, automatic idle sleep (committed 16:52:09) | d442b0c6        | d442b0c6             |
+| Wake 1 (`proof-1.txt` back, wrote `proof-2.txt`)  | 3c07f55d        | 3c07f55d             |
+| Asleep, Sleep session button (committed 16:58:13) | 0eb0735d        | 0eb0735d             |
+| Wake 2 (both files back)                          | fe752540        | fe752540             |
+| VM control chat, first reply                      | NULL            | c34133c1             |
+| VM control chat, after sleep (17:00:22)           | NULL            | c34133c1 (unchanged) |
+
+Each reply sent before a sleep was in the history after the wake, and the inbox tool worked after
+each wake. Worker 4xx across every sleep window: two 401s, both 0.5 s after the first (automatic)
+sleep committed, both from the retired container's shutdown sequence: the `SessionHost stopped`
+info line to the node errors route and a stop-time idle report on the ACP activity route (the
+session was already idle and is marked sleeping). No snapshot or message write was refused; the
+button sleep and both wakes had none. One info-level lifecycle line per automatic Instant sleep is
+therefore no longer recorded. The rows-written-without-a-grant path (13c331e13) is covered by tests
+only. Test resources were deleted and staging released.

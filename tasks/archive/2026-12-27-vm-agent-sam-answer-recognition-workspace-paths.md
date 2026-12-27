@@ -31,7 +31,7 @@ diverge whenever an intermediary answers with a 4xx (rule 74).
   `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 410 `GONE`. The messages
   route answers 409 with `SESSION_MESSAGE_LIMIT_EXCEEDED`
   (`apps/api/src/routes/workspaces/runtime-message-helpers.ts`).
-- The renewal route answers a refused *node* credential with
+- The renewal route answers a refused _node_ credential with
   `NODE_CALLBACK_UNAUTHORIZED`/`NODE_CALLBACK_FORBIDDEN`; those were already
   retried and stay retried.
 - `callbackresponse.IsSAMRejection` is the shared recognition from #3303/#3305.
