@@ -909,7 +909,7 @@ An unsent message in the composer stays with its chat when you switch to another
 
 ### Reopening a chat in the installed app
 
-When SAM is installed on your device, reopening it on a chat you opened in the last 24 hours shows the copy saved on the device before SAM has checked that you are still signed in. Until that check answers, you can read and scroll the chat, but every button and the message box are off, pictures and diagrams are missing, and SAM sends nothing except the check itself. Links still work. If SAM can't be reached, a notice says so and the chat stays readable.
+When SAM is installed on your device, reopening it on a chat you opened in the last 24 hours shows the copy saved on the device before SAM has checked that you are still signed in. Until that check answers, you can read and scroll the chat, but the message box and every button that sends or changes something are off, pictures and diagrams are missing, and SAM sends nothing except the check itself. Links still work. If SAM can't be reached, a notice says so and the chat stays readable.
 
 If the check finds that you were signed out, that your access was withdrawn, that your second sign-in step is still open, or that somebody else is signed in, the saved copy is deleted and the usual page appears. Until then, and for as long as the device is offline (up to 24 hours after the last successful check), anyone who can open the installed app on that device can read the chats saved on it. To remove them, sign out while the device is online. Browser tabs don't do this: they show a chat only after the check.
 

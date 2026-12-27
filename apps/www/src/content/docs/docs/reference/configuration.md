@@ -2120,8 +2120,8 @@ In a browser tab the cache is only read after the sign-in check completes. The i
 first when it opens on a project chat: it keeps the id and name of the last user the server confirmed
 (in `localStorage`, usable for `VITE_IDENTITY_HINT_MAX_AGE_MS` by the device's clock) and shows that
 user's saved chat while the check runs. Until the server confirms the same user, the app sends nothing
-but the check, writes nothing to the cache and keeps every control disabled except links; pictures and
-diagrams wait too. The saved copy is deleted if the server names nobody or somebody else, refuses the
+but the check, writes nothing to the cache and disables the message box and every button that sends or changes
+something; pictures and diagrams wait too. The saved copy is deleted if the server names nobody or somebody else, refuses the
 check, no longer approves the user, or still wants their second factor. For this the installed app
 also saves a short copy of the project: its id, name, repository, provider, default branch, default
 workspace profile, default dev container and whether other people use it.
