@@ -109,7 +109,7 @@ describe('draft pull requests run only the quick checks', () => {
     [
       'CI-routing-only',
       ['ci-workflow'],
-      ['changes', 'pr-evidence', 'secret-scan', 'code-quality', 'durable-object-workers'],
+      ['changes', 'pr-evidence', 'secret-scan', 'code-quality', 'vm-agent-test', 'vm-agent-reproducible-build', 'durable-object-workers'],
     ],
   ])('a ready %s PR starts exactly its jobs', (_, filters, expected) => {
     const results = simulate({ eventName: 'pull_request', filters });
@@ -271,6 +271,27 @@ describe('gate verdicts through the simulated job graph', () => {
     expect(gateVerdict(pr(['ci-workflow']))).toBe('pass');
   });
 
+  it('requires reproducibility independently of VM tests, including workflow-only PRs', () => {
+    for (const filters of [['vm-agent'], ['ci-workflow']]) {
+      const scenario = pr(filters);
+      const results = simulate(scenario);
+      expect(results.get('vm-agent-test')).toBe('success');
+      expect(results.get('vm-agent-reproducible-build')).toBe('success');
+      expect(gateVerdict(scenario)).toBe('pass');
+      expect(gateVerdict(scenario, ['vm-agent-test'])).toBe('fail');
+      expect(gateVerdict(scenario, ['vm-agent-reproducible-build'])).toBe('fail');
+    }
+  });
+
+  it('detects an extracted build omitted from the aggregate dependencies', () => {
+    const source = workflowSource('ci.yml');
+    const broken = source.replace('      - vm-agent-reproducible-build\n', '');
+    expect(broken).not.toBe(source);
+    // The failed build becomes invisible to the real gate shell when its need is removed.
+    expect(gateVerdict(pr(['vm-agent']), ['vm-agent-reproducible-build'], loadWorkflow(broken))).toBe('pass');
+    expect(gateVerdict(pr(['vm-agent']), ['vm-agent-reproducible-build'])).toBe('fail');
+  });
+
   it('does not start on draft PRs', () => {
     expect(gateVerdict({ eventName: 'pull_request', draft: true, filters: ALL_FILTERS })).toBe(
       null
@@ -314,6 +335,7 @@ describe('gate step verdicts', () => {
 
   it.each(['failure', 'cancelled'])('fails when a job result is %s', (result) => {
     expect(verdict(run, needs({ test: result }))).not.toBe(0);
+    expect(verdict(run, needs({ 'vm-agent-reproducible-build': result }))).not.toBe(0);
     expect(verdict(run, needs({ 'durable-object-worker-shards': result }))).not.toBe(0);
   });
 
