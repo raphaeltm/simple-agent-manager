@@ -64,7 +64,7 @@ func (capture *archiveFixtureCapture) serveHTTP(w http.ResponseWriter, req *http
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&payload); err != nil {
 		capture.t.Error(err)
-		w.WriteHeader(400)
+		writeSAMRefusal(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	if len(payload.Messages) > 50 {

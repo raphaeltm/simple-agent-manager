@@ -265,6 +265,37 @@ the ordinary request-attempt budget; existing queue count, spool and retention
 limits still bound storage. Genuine SAM identity rejection remains terminal.
 Response bodies are excluded from failure diagnostics.
 
+Workspace callback-token renewal, the sam-mcp token exchange and workspace
+message delivery read refusals through the same recognition
+(`internal/callbackresponse/rejection.go:ReadAnswer`). It accepts SAM's JSON
+error contract for 400 (`BAD_REQUEST`), 401, 403, 404, 409 and 410; for 409 on
+message delivery the code is `SESSION_MESSAGE_LIMIT_EXCEEDED`. A body longer
+than the read limit is never treated as SAM's. Only a recognised refusal takes
+its scoped stop:
+
+- **Renewal** latches the workspace's credential as rejected
+  (`internal/server/workspace_callback_token_renewal.go:classifyWorkspaceTokenRenewal`).
+  Any other answer is retried on the renewal back-off (1, 2, 4, 8, 16 minutes,
+  then every `WORKSPACE_CALLBACK_TOKEN_RENEWAL_RETRY_MAX`), which stays far inside the
+  half of the token lifetime left when renewal starts.
+- **sam-mcp exchange** stops for that session and keeps its current token
+  (`internal/server/workspace_mcp_token_rotation.go:classifySamMcpTokenRotation`).
+  Any other answer is treated like a server error and retried within the
+  bounded rotation attempts.
+- **Message delivery** holds rows on a refused credential (401), stops the
+  session on 403/404/410, marks the message limit on 409 and drops only rows SAM
+  rejected with 400 (`internal/messagereport/sender.go:handleBatchResponse`).
+  Any other answer leaves the rows queued and retried with capped back-off
+  inside the outbox size limit, also when rows are being sent one at a time
+  after SAM refused their batch (`internal/messagereport/sender_rows.go`).
+  During a chat session switch the old session's rows get one bounded attempt;
+  if SAM gives no verdict they are kept in quarantine for export, as for any
+  failed handoff (`internal/messagereport/session_switch.go`). Whether a
+  refusal is SAM's is decided on up to 16 KiB of the answer;
+  `MSG_RESPONSE_MAX_BYTES` only limits what is kept for diagnostics.
+
+Bodies of unrecognised answers are not logged.
+
 ## Repairing node callbacks
 
 The management-authenticated `GET /system-info` response includes optional

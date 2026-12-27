@@ -123,8 +123,16 @@ async function workspaceRow(
     .first();
 }
 
+/**
+ * Reads a refusal and pins the shape the VM agent needs to recognise it as SAM's own
+ * (`callbackresponse.ReadAnswer` in packages/vm-agent): JSON Content-Type and a non-empty
+ * `message` next to the `error` code. The agent retries an answer without them, so a route
+ * that stopped sending either would turn a real refusal into an endless retry.
+ */
 async function errorCode(response: Response): Promise<string> {
-  const body = (await response.json()) as { error?: string };
+  expect(response.headers.get('Content-Type') ?? '').toMatch(/^application\/json\b/);
+  const body = (await response.json()) as { error?: string; message?: unknown };
+  expect(typeof body.message === 'string' && body.message.trim().length > 0).toBe(true);
   return body.error ?? '';
 }
 
@@ -272,9 +280,11 @@ describe('POST /api/workspaces/:id/callback-token/renew', () => {
 
     const missingBody = await renew(WS_ACTIVE, aged, '');
     expect(missingBody.status).toBe(400);
+    expect(await errorCode(missingBody)).toBe('BAD_REQUEST');
 
     const emptyNodeToken = await renew(WS_ACTIVE, aged, { nodeId: NODE_ID, nodeToken: '' });
     expect(emptyNodeToken.status).toBe(400);
+    expect(await errorCode(emptyNodeToken)).toBe('BAD_REQUEST');
   });
 
   it('rejects an expired node token with the node-credential code', async () => {
@@ -323,6 +333,7 @@ describe('POST /api/workspaces/:id/callback-token/renew', () => {
     });
 
     expect(response.status).toBe(403);
+    expect(await errorCode(response)).toBe('FORBIDDEN');
   });
 
   it('refuses a token minted for another workspace', async () => {
@@ -356,6 +367,7 @@ describe('POST /api/workspaces/:id/callback-token/renew', () => {
     const aged = await signAgedCallbackToken(WS_MISSING, 'workspace', 13 * HOUR);
     const response = await renew(WS_MISSING, aged, { nodeId: NODE_ID, nodeToken });
     expect(response.status).toBe(410);
+    expect(await errorCode(response)).toBe('GONE');
   });
 
   it('serves concurrent renewals of the same token independently', async () => {
