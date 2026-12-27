@@ -22,6 +22,7 @@ import type { NodeTunnelSettingName } from './admin-settings-node-tunnel-definit
 import type { OrchestratorSettingName } from './admin-settings-orchestrator-definitions';
 import { type OutboundSettingName } from './admin-settings-outbound-definitions';
 import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
+import type { TaskRunnerPlacementSettingName } from './admin-settings-task-runner-placement-definitions';
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
@@ -90,6 +91,7 @@ export type AdminSettingName =
   | AppRouteDnsSettingName
   | DeploymentNodeExistenceSettingName
   | OrchestratorSettingName
+  | TaskRunnerPlacementSettingName
   | GcpCatalogSettingName
   | InfomaniakSettingName
   | InstructionBudgetSettingName

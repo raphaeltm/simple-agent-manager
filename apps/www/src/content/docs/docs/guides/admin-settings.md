@@ -409,6 +409,24 @@ started is never cut or repeated: if it outlives the attempt, the next attempt (
 | ---------------------------------------------- | ------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `operations.nodeProvisioningAttemptDeadlineMs` | 60,000  | 5,000–180,000 | Milliseconds one attempt may run before it is cut and resumed. A Google Cloud create takes 9–12 seconds and a Hetzner create 1–2. 5,000 restores the old behaviour |
 
+## Task runner placement
+
+A chat start runs in a task runner object, which Cloudflare creates near the request that first
+reaches it and never moves. The runner makes about 60 serial database round trips per start, all
+to the D1 primary, so a runner far from the primary pays that distance on every one. These
+**Operations** settings choose where new runners are created and measure the result
+(`resolveTaskRunnerPlacement()` in `apps/api/src/services/task-runner-placement.ts`,
+`recordTaskRunnerPlacementProbe()` in `apps/api/src/durable-objects/task-runner/placement-probe.ts`).
+`taskRunner.locationHint` applies only to runners created after the change, because a wake
+reuses its task's runner. The measurement settings apply to every later start and wake.
+
+| Setting                                | Default | Range                              | What it controls                                                                                                                                                                                                                       |
+| -------------------------------------- | ------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `taskRunner.locationHint`              | auto    | auto, none, or a Cloudflare region | `auto` creates runners in the region D1 reports for its primary. `none` lets Cloudflare place them near the caller. A region (`wnam`, `enam`, `weur`, …) pins them there. If the primary's region cannot be read, `auto` gives no hint |
+| `taskRunner.primaryRegionCacheMinutes` | 60      | 1–1440                             | Minutes one Worker isolate keeps the primary's region before asking D1 again. A failed lookup is not kept                                                                                                                              |
+| `taskRunner.placementProbeSamples`     | 3       | 0–10                               | Trivial database round trips each new or woken runner times in the background. The median is stored as lifecycle timing `runner_placement` / `d1_round_trip`. 0 turns the probe off                                                    |
+| `taskRunner.placementProbeTimeoutMs`   | 2,000   | 100–30,000                         | Milliseconds a start waits for the primary's region before giving no hint, and the measurement waits to learn which Cloudflare location the runner runs in                                                                             |
+
 ## People's own machines
 
 These **Operations** settings control whether people can add a Linux machine or a Mac they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
