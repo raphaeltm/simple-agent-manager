@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/diagredact"
 	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/secretexec"
@@ -69,7 +69,7 @@ func (s *Server) execInSession(ctx context.Context, workspaceID string, target s
 		cmd.Dir = target.Cwd
 		inherited := s.secretExecBaseEnv
 		if inherited == nil {
-			inherited = os.Environ()
+			inherited = childenv.Environ()
 		}
 		cmd.Env = standaloneWorkspaceExecEnv(workspaceID, inherited, nil)
 	} else {

@@ -268,3 +268,43 @@ func TestDockerEventSubscriberCloseCancelsReconnectDelay(t *testing.T) {
 		t.Fatal("close waited for reconnect timer")
 	}
 }
+
+// The event stream runs the host's docker CLI; it must not hand the agent's control-plane
+// credential to it. Entered through Start with the production command factory.
+func TestDockerEventStreamDoesNotPassControlPlaneCredentials(t *testing.T) {
+	dir := t.TempDir()
+	dump := filepath.Join(dir, "env")
+	cli := filepath.Join(dir, "docker")
+	script := "#!/bin/sh\nenv > '" + dump + ".tmp' && mv '" + dump + ".tmp' '" + dump + "'\nexec sleep 30\n"
+	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAM_DOCKER_CLI_PATH", cli)
+	t.Setenv("CALLBACK_TOKEN", "fake-node-credential-for-child-env-tests")
+	t.Setenv("SAM_CHILD_ENV_LIVENESS", "present")
+
+	sub := NewDockerEventSubscriber(DockerEventSubscriberConfig{ReconnectInterval: time.Second})
+	if err := sub.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	var data []byte
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		if data, err = os.ReadFile(dump); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the docker events command never ran")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	env := string(data)
+	if !strings.Contains(env, "SAM_CHILD_ENV_LIVENESS=present") {
+		t.Fatal("docker events did not get the agent's ordinary environment")
+	}
+	if strings.Contains(env, "CALLBACK_TOKEN=") {
+		t.Fatal("docker events inherited the agent's control-plane credential")
+	}
+}

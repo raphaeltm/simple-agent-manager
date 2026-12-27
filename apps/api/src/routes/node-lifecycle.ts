@@ -266,6 +266,7 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
   const nodeRow = await gateDb
     .select({
       nodeClass: schema.nodes.nodeClass,
+      runtime: schema.nodes.runtime,
       status: schema.nodes.status,
       transport: schema.nodes.transport,
     })
@@ -275,12 +276,24 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
   if (!nodeRow || nodeStatusTerminatesCallbacks(nodeRow.status)) {
     rejectTerminalNodeCallback(nodeId, nodeRow?.status, 'origin_ca_certificate');
   }
+  // Only VM nodes terminate TLS. An Instant (cf-container) node's Durable Object proxies plain
+  // HTTP (standalone mode skips TLS setup), so it never needs the wildcard cert. Refuse it here
+  // rather than trusting the agent not to ask (rule 51). Allow-list 'vm' so a future runtime
+  // fails closed.
+  if (nodeRow.runtime !== 'vm') {
+    log.warn('node_origin_ca_certificate.denied_container_runtime', {
+      nodeId,
+      runtime: nodeRow.runtime,
+      action: 'rejected',
+    });
+    throw errors.forbidden('Origin CA issuance is not available for Instant nodes');
+  }
   if (
     isUserOwnedNodeClass(nodeRow.nodeClass) ||
     nodeRow.transport === 'cloudflare-tunnel' ||
     nodeRow.transport === 'reverse-tunnel'
   ) {
-    log.error('node_origin_ca_certificate.denied_user_owned', {
+    log.warn('node_origin_ca_certificate.denied_user_owned', {
       nodeId,
       nodeClass: nodeRow.nodeClass,
       transport: nodeRow.transport,
