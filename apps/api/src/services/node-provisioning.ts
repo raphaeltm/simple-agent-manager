@@ -367,10 +367,11 @@ export async function provisionNode(
       // transport failure has no HTTP status and cannot prove absence. Keep
       // this at the create boundary: later failures and multi-step providers
       // can occur after allocation even when no VM identity reached the caller.
-      providerCreateRejected = isProviderCreateRejectedBeforeVmIdentity(
-        providerResult.providerName,
-        err
-      );
+      // A recovery GET may fail authentication after an earlier create succeeded.
+      // Its rejection cannot establish absence of that earlier allocation.
+      providerCreateRejected =
+        !recoverExisting &&
+        isProviderCreateRejectedBeforeVmIdentity(providerResult.providerName, err);
       if (providerCreateRejected) {
         const proof = await recordRejectedAllocationAbsence(
           db,
