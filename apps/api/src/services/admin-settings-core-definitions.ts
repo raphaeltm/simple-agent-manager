@@ -14,6 +14,7 @@ import {
   DEFAULT_CLEANUP_REFUSAL_WARN_AFTER_MS,
   DEFAULT_GITHUB_TRIGGER_QUEUE_MAX_PENDING_LIMIT,
   DEFAULT_GITHUB_TRIGGER_QUEUE_TTL_SECONDS_LIMIT,
+  DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS,
   DEFAULT_NODE_CLEANUP_BLOCKED_RETIREMENT_MS,
   DEFAULT_NODE_LIFETIME_ADMISSION_CUTOFF_PERCENT,
   DEFAULT_NODE_LIFETIME_FORCE_SLEEP_AFTER_MS,
@@ -121,6 +122,13 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'Operations',
     'Leeway in milliseconds after a node reaches its absolute lifetime before any session whose agent turn is still running is stopped and force-slept.',
     { min: 1, max: 86400000 }
+  ),
+  integerDefinition(
+    'operations.mcpTokenExchangeReplayWindowSeconds',
+    DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS,
+    'Operations',
+    "Seconds a replaced SAM MCP token keeps naming its replacement after a workspace restart or rebuild. A VM agent that repeats the exchange within this window, because the first answer was lost, receives the same replacement instead of a refusal. The replaced token authorizes no tool call during the window.",
+    { min: 60, max: 3600 }
   ),
   integerDefinition(
     'operations.sessionStaleTurnNoWorkMinutes',

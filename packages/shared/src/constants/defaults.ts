@@ -291,6 +291,11 @@ export const DEFAULT_MCP_TOKEN_TTL_SECONDS = 8 * 60 * 60; // 8 hours (inactivity
  * Override via MCP_TOKEN_MAX_LIFETIME_SECONDS env var. */
 export const DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS = 24 * 60 * 60; // 24 hours
 
+/** Default seconds a replaced MCP token's record keeps naming its replacement, so an
+ * exchange repeated after a lost answer gets the same replacement back. Admin setting
+ * `operations.mcpTokenExchangeReplayWindowSeconds`; KV enforces a 60-second minimum. */
+export const DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS = 10 * 60;
+
 // =============================================================================
 // Report Issue
 // =============================================================================

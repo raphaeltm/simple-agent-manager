@@ -39,6 +39,7 @@ describe('MCP Token Sliding Window', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   describe('getMcpTokenMaxLifetime', () => {
@@ -208,6 +209,75 @@ describe('MCP Token Sliding Window', () => {
       const result = await validateMcpToken(kv, 'empty-date');
       expect(result).toBeNull();
       expect(mockKV.delete).toHaveBeenCalledWith('mcp:empty-date');
+    });
+  });
+
+  describe('refusal logging', () => {
+    function refusals(info: ReturnType<typeof vi.spyOn>) {
+      return info.mock.calls.filter(([event]) => event === 'mcp_token.refused');
+    }
+
+    it('logs a max-lifetime expiry with the token age, and never the token', async () => {
+      const { log } = await import('../../../src/lib/logger');
+      const { readMcpToken } = await import('../../../src/services/mcp-token');
+      const info = vi.spyOn(log, 'info');
+      mockKV.get.mockResolvedValue(
+        makeTokenData({ createdAt: '2026-05-11T11:00:00Z', agentSessionId: 'agent-1' })
+      );
+
+      expect(await readMcpToken(kv, 'expired-token-value')).toBeNull();
+      const [[, details]] = refusals(info);
+      expect(details).toMatchObject({
+        reason: 'max_lifetime',
+        workspaceId: 'ws-1',
+        agentSessionId: 'agent-1',
+        ageSeconds: 25 * 3600,
+        tokenFingerprint: expect.stringMatching(/^[0-9a-f]{12}$/),
+      });
+      expect(JSON.stringify(info.mock.calls)).not.toContain('expired-token-value');
+    });
+
+    it('logs a missing token', async () => {
+      const { log } = await import('../../../src/lib/logger');
+      const { readMcpToken } = await import('../../../src/services/mcp-token');
+      const info = vi.spyOn(log, 'info');
+      mockKV.get.mockResolvedValue(null);
+
+      expect(await readMcpToken(kv, 'unknown-token')).toBeNull();
+      expect(refusals(info)[0]?.[1]).toMatchObject({ reason: 'missing', workspaceId: null });
+    });
+
+    it('logs a superseded token and does not delete its marker', async () => {
+      const { log } = await import('../../../src/lib/logger');
+      const { readMcpToken } = await import('../../../src/services/mcp-token');
+      const info = vi.spyOn(log, 'info');
+      mockKV.get.mockResolvedValue(
+        makeTokenData({
+          supersededBy: {
+            successorToken: 'successor-token-value',
+            successorCallbackGeneration: 'gen-b',
+            supersededAt: '2026-05-12T11:59:00Z',
+          },
+        })
+      );
+
+      expect(await readMcpToken(kv, 'old-token')).toBeNull();
+      expect(refusals(info)[0]?.[1]).toMatchObject({
+        reason: 'superseded',
+        supersededAt: '2026-05-12T11:59:00Z',
+      });
+      expect(mockKV.delete).not.toHaveBeenCalled();
+      expect(JSON.stringify(info.mock.calls)).not.toContain('successor-token-value');
+    });
+
+    it('logs nothing for an active token (control)', async () => {
+      const { log } = await import('../../../src/lib/logger');
+      const { readMcpToken } = await import('../../../src/services/mcp-token');
+      const info = vi.spyOn(log, 'info');
+      mockKV.get.mockResolvedValue(makeTokenData());
+
+      expect(await readMcpToken(kv, 'live-token')).not.toBeNull();
+      expect(refusals(info)).toHaveLength(0);
     });
   });
 });
