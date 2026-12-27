@@ -124,6 +124,9 @@ full when you write, the chat goes on from that backup on another machine of its
 other, it stays asleep and says why. SAM does not try that message again by itself: when the machine is
 back, send another one.
 
+On another machine an agent sometimes cannot take up its own session again, for example OpenCode after a
+move from a Mac to Linux. The chat then says so, and the agent reads the conversation before it goes on.
+
 The files of a sleeping chat are deleted:
 
 - when you archive or delete the chat;
