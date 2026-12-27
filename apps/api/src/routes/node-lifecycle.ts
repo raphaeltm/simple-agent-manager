@@ -257,10 +257,9 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
   const nodeId = c.req.param('id');
   await verifyNodeCallbackAuth(c, nodeId);
 
-  // Server-side ownership gate: NEVER issue an Origin CA certificate for a SAM hostname to a
-  // user-owned (BYO) machine — a BYO owner holds a valid callback token for their own node and
-  // could otherwise `curl` this endpoint. Managed nodes get a certificate naming only their own
-  // backend hostname (`buildOriginCaHostnames`).
+  // Server-side ownership gate: NEVER hand a platform-wide `*.{BASE_DOMAIN}` wildcard Origin CA
+  // cert to a user-owned (BYO) machine — a BYO owner holds a valid callback token for their own
+  // node and could otherwise `curl` this endpoint to extract the platform wildcard cert+key.
   // Tunnel-transport nodes never need Origin CA at all (cloudflared terminates TLS at the edge).
   // This gate is independent of what the agent chooses to send. See security-critique #2, rule 28.
   const gateDb = drizzle(c.env.DATABASE, { schema });
@@ -292,8 +291,7 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
 
   const csr = await c.req.text();
   try {
-    // The certificate names this node's own hostname only (`buildOriginCaHostnames`).
-    const result = await issueNodeOriginCertificate(c.env, nodeId, csr);
+    const result = await issueNodeOriginCertificate(c.env, csr);
     log.info('node_origin_ca_certificate.issued', {
       nodeId,
       certificateId: result.certificateId,

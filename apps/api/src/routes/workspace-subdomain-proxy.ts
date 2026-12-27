@@ -41,7 +41,8 @@ import {
   SAM_PROXIED_REQUEST_HEADER,
 } from '../services/vm-agent-container';
 import { assertWorkspaceConnectionTokenSessionLive } from '../services/workspace-connection-token-liveness';
-import { refuseNodeRedirect, setNodeConnectionToken } from './workspace-node-token';
+import { refuseNodeRedirect } from './workspace-node-redirect';
+import { setNodeConnectionToken } from './workspace-node-token';
 import { resolveWorkspacePortAccess } from './workspace-port-access';
 import {
   isExpectedWorkspacePortsUpstreamUnavailable,

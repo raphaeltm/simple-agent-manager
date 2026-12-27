@@ -396,7 +396,7 @@ New nodes use per-node Origin CA key material rather than a platform-shared priv
 3. The API Worker verifies the callback token is node-scoped and matches `:id`, then signs the CSR through Cloudflare Origin CA using `CF_API_TOKEN` (`apps/api/src/routes/node-lifecycle.ts`, `apps/api/src/services/origin-ca-certificates.ts`).
 4. The VM stores the returned certificate at `/etc/sam/tls/origin-ca.pem` and starts the VM agent with `TLS_CERT_PATH` and `TLS_KEY_PATH`.
 
-Each certificate names one hostname: the node's own backend hostname, `{nodeId}.vm.BASE_DOMAIN` (`buildOriginCaHostnames` in `apps/api/src/services/origin-ca-certificates.ts`). That is the only name the API Worker uses to reach a node (`getNodeBackendHostname` in `apps/api/src/services/dns-core.ts`); browser-facing `ws-*` names end at Cloudflare's edge and reach the node only as `X-Forwarded-Host`. A node keeps the certificate it was issued at first boot, so nodes created before this narrowing hold a certificate with broader names until they are replaced. The private key is no longer shared across nodes or embedded in static cloud-init user-data. Each node receives a distinct private key and short-lived certificate, with `ORIGIN_CA_CERT_VALIDITY_DAYS` defaulting to 7 days.
+The certificate hostnames remain wildcard-scoped (`*.BASE_DOMAIN`, `*.vm.BASE_DOMAIN`, and `BASE_DOMAIN`) so existing `ws-*` and `{node}.vm` routing continues to work. The private key is no longer shared across nodes or embedded in static cloud-init user-data. Each node receives a distinct private key and short-lived certificate, with `ORIGIN_CA_CERT_VALIDITY_DAYS` defaulting to 7 days.
 
 ### Preview credential isolation
 

@@ -316,7 +316,6 @@ describe('node callback auth — scope enforcement', () => {
     await expect(res.text()).resolves.toBe(
       '-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n'
     );
-    // The route names the node from the path it verified, so the certificate covers only it.
-    expect(mockIssueNodeOriginCertificate).toHaveBeenCalledWith(env, 'node-test', csr);
+    expect(mockIssueNodeOriginCertificate).toHaveBeenCalledWith(env, csr);
   });
 });
