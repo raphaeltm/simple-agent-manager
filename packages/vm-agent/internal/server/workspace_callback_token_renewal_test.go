@@ -60,6 +60,7 @@ type renewalControlPlane struct {
 	mu               sync.Mutex
 	requests         []renewalRequest
 	respond          func(req renewalRequest) (int, string)
+	rawRespond       func(w http.ResponseWriter) // when set, answers renewals as is
 	accepted         map[string]bool
 	messages         []string // bearer token of each accepted message batch
 	rejectedMessages map[string]int
@@ -90,7 +91,7 @@ func (cp *renewalControlPlane) serve(w http.ResponseWriter, r *http.Request) {
 		req := renewalRequest{workspaceID: workspaceID, workspaceToken: token, nodeID: body.NodeID, nodeToken: body.NodeToken}
 		cp.mu.Lock()
 		cp.requests = append(cp.requests, req)
-		hold, inFlight, respond := cp.hold, cp.inFlight, cp.respond
+		hold, inFlight, respond, rawRespond := cp.hold, cp.inFlight, cp.respond, cp.rawRespond
 		cp.mu.Unlock()
 		if hold != nil {
 			cp.holdOnce.Do(func() { close(inFlight) })
@@ -98,6 +99,10 @@ func (cp *renewalControlPlane) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.NodeID != renewalTestNode || body.NodeToken != cp.nodeToken {
 			writeRenewalJSON(w, http.StatusUnauthorized, `{"error":"NODE_CALLBACK_UNAUTHORIZED","message":"Invalid or expired node callback token"}`)
+			return
+		}
+		if rawRespond != nil {
+			rawRespond(w)
 			return
 		}
 		status, payload := respond(req)
@@ -139,6 +144,7 @@ func (cp *renewalControlPlane) renewWith(token string) {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	cp.accepted[token] = true
+	cp.rawRespond = nil
 	cp.respond = func(req renewalRequest) (int, string) {
 		if req.workspaceID != workspaceID {
 			return http.StatusOK, `{"renewed":false}`
@@ -151,6 +157,7 @@ func (cp *renewalControlPlane) respondWith(status int, body string) {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	cp.respond = func(renewalRequest) (int, string) { return status, body }
+	cp.rawRespond = nil
 }
 
 // heldOnToken reports whether the messages endpoint has rejected token at least
@@ -362,7 +369,7 @@ func TestWorkspaceTokenRenewal_NotDueWaitsRetryMax(t *testing.T) {
 func TestWorkspaceTokenRenewal_ExpiredTokenIsOfferedOnceSoTheControlPlaneDecides(t *testing.T) {
 	h := newRenewalHarness(t, renewalEpoch)
 	h.addWorkspace(renewalTestWorkspace, workspaceTestToken(t, renewalTestWorkspace, renewalEpoch, 24*time.Hour))
-	h.cp.respondWith(http.StatusUnauthorized, `{"error":"UNAUTHORIZED"}`)
+	h.cp.respondWith(http.StatusUnauthorized, `{"error":"UNAUTHORIZED","message":"Invalid or expired callback token"}`)
 
 	h.pass(30 * time.Hour) // the agent believes the token expired 6h ago
 	h.pass(time.Hour)

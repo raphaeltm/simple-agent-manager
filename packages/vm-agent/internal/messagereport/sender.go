@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"math/big"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/callbackresponse"
 )
 
 type apiMessage struct {
@@ -127,8 +128,9 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 		if r.terminalPersistenceStopped() {
 			return nil
 		}
-		statusCode, responseBody, err := r.doPost(url, token, body)
-		handled, handleErr := r.handleBatchResponse(batch, url, token, wsID, statusCode, responseBody, err)
+		answer, err := r.doPost(url, token, body)
+		statusCode := answer.status
+		handled, handleErr := r.handleBatchResponse(batch, url, token, wsID, answer, err)
 		if handled {
 			return handleErr
 		}
@@ -148,20 +150,29 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 	}
 }
 
-func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID string, statusCode int, responseBody string, postErr error) (bool, error) {
+// handleBatchResponse settles a batch from one answer. Every verdict that
+// stops presenting a token, drops rows or stops delivery (401, 403, 404, 409
+// session limit, 410, 400) needs SAM's own refusal (answer.samRefusal). Any
+// other answer, such as an edge challenge page or an empty 401, is retried and
+// the rows stay queued.
+func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID string, answer controlPlaneAnswer, postErr error) (bool, error) {
 	if errors.Is(postErr, errNodeCallbacksPaused) {
 		return true, postErr
 	}
-	if closed, ok := sessionClosure(statusCode, responseBody, postErr); ok {
+	if closed, ok := sessionClosure(answer, postErr); ok {
 		return true, r.quarantineUndeliverableSession(batch, wsID, closed.reason)
 	}
-	if postErr == nil && statusCode >= 200 && statusCode < 300 {
+	if postErr == nil && answer.status >= 200 && answer.status < 300 {
 		return true, nil
 	}
+	if !answer.samRefusal {
+		return false, nil
+	}
+	statusCode, responseBody := answer.status, answer.body
 	if statusCode == http.StatusUnauthorized {
 		return true, r.credentialRejected(token, responseBody)
 	}
-	if statusCode == http.StatusConflict && isSessionMessageLimitError(responseBody) {
+	if statusCode == http.StatusConflict {
 		r.markMessageLimitReached(batch, responseBody)
 		return true, nil
 	}
@@ -183,13 +194,13 @@ func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID strin
 
 // sessionClosure recognizes a response saying the batch's chat session will
 // never accept messages from this workspace: 204 when the workspace or session
-// stopped accepting writes, or a session mismatch when the workspace is now
-// linked to another session.
-func sessionClosure(statusCode int, responseBody string, postErr error) (sessionClosedError, bool) {
+// stopped accepting writes, or SAM's session-mismatch refusal when the
+// workspace is now linked to another session.
+func sessionClosure(answer controlPlaneAnswer, postErr error) (sessionClosedError, bool) {
 	switch {
-	case postErr == nil && statusCode == http.StatusNoContent:
+	case postErr == nil && answer.status == http.StatusNoContent:
 		return sessionClosedError{reason: "workspace or session no longer accepts messages"}, true
-	case statusCode == http.StatusBadRequest && isSessionMismatchError(responseBody):
+	case answer.samRefusal && answer.status == http.StatusBadRequest && isSessionMismatchError(answer.body):
 		return sessionClosedError{reason: "workspace is linked to another session"}, true
 	}
 	return sessionClosedError{}, false
@@ -270,10 +281,6 @@ func isPayloadSizeError(responseBody string) bool {
 		strings.Contains(body, "byte limit")
 }
 
-func isSessionMessageLimitError(responseBody string) bool {
-	return strings.Contains(responseBody, "SESSION_MESSAGE_LIMIT_EXCEEDED")
-}
-
 func isSessionMismatchError(responseBody string) bool {
 	return strings.Contains(responseBody, "Session mismatch")
 }
@@ -316,117 +323,6 @@ func (e terminalPersistenceError) Error() string {
 	return fmt.Sprintf("terminal persistence error status=%d body=%s", e.statusCode, e.responseBody)
 }
 
-// sendRowsIndividually settles a rejected batch row by row. A row the control
-// plane refuses is dropped on its own; a verdict about the whole session or
-// workspace settles every row at once.
-func (r *Reporter) sendRowsIndividually(url, token, wsID string, batch []outboxRow) error {
-	ctx, cancel := r.contextUntilStop()
-	defer cancel()
-
-	for _, row := range batch {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("shutdown while sending rows individually: %w", err)
-		}
-
-		err := r.sendRow(ctx, url, token, row)
-		switch verdict := err.(type) {
-		case nil:
-		case rowRejectedError:
-			r.discardRejectedRow(row, verdict)
-		case sessionClosedError:
-			return r.quarantineUndeliverableSession(batch, wsID, verdict.reason)
-		case sessionMessageLimitError:
-			r.markMessageLimitReached(batch, verdict.responseBody)
-			return nil
-		case credentialRejectedError:
-			// Rows already sent are resent with the next token; the control plane
-			// dedupes them by message id.
-			return r.credentialRejected(token, verdict.responseBody)
-		case terminalPersistenceError:
-			r.markTerminalPersistenceFailure(batch, verdict.statusCode, verdict.responseBody)
-			return nil
-		default:
-			return err
-		}
-	}
-	return nil
-}
-
-// sendRow sends one row on its own and, if the control plane still rejects it
-// as too large, sends its omitted form instead.
-func (r *Reporter) sendRow(ctx context.Context, url, token string, row outboxRow) error {
-	candidates := []apiMessage{
-		rowToAPIMessage(row),
-		omittedForTransport(row.message()).toAPIMessage(row.id),
-	}
-	var tooLarge rowRejectedError
-	for i, candidate := range candidates {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("shutdown while sending a row: %w", err)
-		}
-
-		statusCode, responseBody, postErr, err := r.postFallbackCandidate(ctx, url, token, candidate)
-		if err != nil {
-			return err
-		}
-		tryNext, resultErr := fallbackCandidateResult(row, i, statusCode, responseBody, postErr)
-		if !tryNext {
-			return resultErr
-		}
-		tooLarge = rowRejectedError{statusCode: statusCode, responseBody: responseBody}
-	}
-	// Even the omitted form is too large for the control plane: nothing smaller exists.
-	return tooLarge
-}
-
-func (r *Reporter) postFallbackCandidate(ctx context.Context, url, token string, candidate apiMessage) (int, string, error, error) {
-	body, err := buildBatchPayload([]apiMessage{candidate})
-	if err != nil {
-		return 0, "", nil, fmt.Errorf("marshal fallback payload: %w", err)
-	}
-	statusCode, responseBody, postErr := r.doPostWithContext(ctx, url, token, body)
-	return statusCode, responseBody, postErr, nil
-}
-
-func fallbackCandidateResult(row outboxRow, candidateIndex int, statusCode int, responseBody string, postErr error) (tryNext bool, err error) {
-	if errors.Is(postErr, errNodeCallbacksPaused) {
-		return false, postErr
-	}
-	if closed, ok := sessionClosure(statusCode, responseBody, postErr); ok {
-		return false, closed
-	}
-	if postErr == nil && statusCode >= 200 && statusCode < 300 {
-		logFallbackSuccess(row, candidateIndex)
-		return false, nil
-	}
-	if statusCode == http.StatusBadRequest && isPayloadSizeError(responseBody) {
-		return true, nil
-	}
-	if statusCode == http.StatusConflict && isSessionMessageLimitError(responseBody) {
-		return false, sessionMessageLimitError{responseBody: responseBody}
-	}
-	if statusCode == http.StatusUnauthorized {
-		return false, credentialRejectedError{responseBody: responseBody}
-	}
-	if isTerminalBatchResponse(statusCode) {
-		return false, terminalPersistenceError{statusCode: statusCode, responseBody: responseBody}
-	}
-	if statusCode == http.StatusBadRequest {
-		return false, rowRejectedError{statusCode: statusCode, responseBody: responseBody}
-	}
-	return false, fmt.Errorf("transient error sending a row status=%d err=%v body=%s", statusCode, postErr, responseBody)
-}
-
-func logFallbackSuccess(row outboxRow, candidateIndex int) {
-	if candidateIndex == 0 {
-		return
-	}
-	slog.Warn("messagereport: control plane limits are below the reporter's; delivered omitted marker",
-		"messageId", row.messageID,
-		"role", row.role,
-	)
-}
-
 func (r *Reporter) contextUntilStop() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(r.deliveryContext())
 	if r.stopCtx == nil {
@@ -445,17 +341,26 @@ func (r *Reporter) deliveryContext() context.Context {
 	return context.Background()
 }
 
-func (r *Reporter) doPost(url, token string, body []byte) (int, string, error) {
+// controlPlaneAnswer is one /messages answer: its status, its body (bounded by
+// ResponseMaxBytes and trimmed), and whether SAM itself refused the request
+// (callbackresponse.ReadAnswer).
+type controlPlaneAnswer struct {
+	status     int
+	body       string
+	samRefusal bool
+}
+
+func (r *Reporter) doPost(url, token string, body []byte) (controlPlaneAnswer, error) {
 	return r.doPostWithContext(r.deliveryContext(), url, token, body)
 }
 
-func (r *Reporter) doPostWithContext(ctx context.Context, url, token string, body []byte) (int, string, error) {
+func (r *Reporter) doPostWithContext(ctx context.Context, url, token string, body []byte) (controlPlaneAnswer, error) {
 	if r.nodeDeliveryPaused() {
-		return 0, "", errNodeCallbacksPaused
+		return controlPlaneAnswer{}, errNodeCallbacksPaused
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return 0, "", err
+		return controlPlaneAnswer{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -465,28 +370,27 @@ func (r *Reporter) doPostWithContext(ctx context.Context, url, token string, bod
 
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return 0, "", err
+		return controlPlaneAnswer{}, err
 	}
 	defer resp.Body.Close()
-	responseBody := r.readBoundedHTTPBody(resp.Body)
-	return resp.StatusCode, responseBody, nil
+	return r.readAnswer(resp), nil
 }
 
-func (r *Reporter) readBoundedHTTPBody(body httpBodyReader) string {
-	if body == nil {
-		return ""
-	}
+// readAnswer reads at most ResponseMaxBytes of the body. A body longer than
+// that is never taken as SAM's refusal, so a SAM-shaped prefix of a longer
+// page cannot drop rows.
+func (r *Reporter) readAnswer(resp *http.Response) controlPlaneAnswer {
 	limit := DefaultResponseMaxBytes
 	if r != nil && r.cfg.ResponseMaxBytes > 0 {
 		limit = r.cfg.ResponseMaxBytes
 	}
-	data, err := io.ReadAll(io.LimitReader(body, int64(limit)))
+	answer, err := callbackresponse.ReadAnswer(resp, limit)
 	if err != nil {
-		return fmt.Sprintf("<read error: %v>", err)
+		return controlPlaneAnswer{status: resp.StatusCode, body: fmt.Sprintf("<read error: %v>", err)}
 	}
-	return strings.TrimSpace(string(data))
-}
-
-type httpBodyReader interface {
-	Read([]byte) (int, error)
+	return controlPlaneAnswer{
+		status:     resp.StatusCode,
+		body:       strings.TrimSpace(string(answer.Body)),
+		samRefusal: answer.SAMRefusal,
+	}
 }

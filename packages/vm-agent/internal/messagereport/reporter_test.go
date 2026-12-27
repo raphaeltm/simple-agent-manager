@@ -97,14 +97,11 @@ func recordJoinedIDs(mu *sync.Mutex, requestIDs *[]string, ids []string) {
 }
 
 func writePayloadTooLarge(w http.ResponseWriter) {
-	w.WriteHeader(http.StatusBadRequest)
-	_, _ = w.Write([]byte(`{"error":"BAD_REQUEST","message":"Payload exceeds 262144 byte limit"}`))
+	writeSAMRefusal(w, http.StatusBadRequest, "Payload exceeds 262144 byte limit")
 }
 
 func writeSessionLimit(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusConflict)
-	_, _ = w.Write([]byte(`{"error":"SESSION_MESSAGE_LIMIT_EXCEEDED","message":"Session message limit reached"}`))
+	writeSAMRefusal(w, http.StatusConflict, "Session message limit reached")
 }
 
 func writePersisted(w http.ResponseWriter) {
@@ -401,7 +398,7 @@ func TestFlush_TransientError_Retries(t *testing.T) {
 
 func TestFlush_PermanentError_Discards(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(400) // permanent error
+		writeSAMRefusal(w, http.StatusBadRequest, "Invalid message") // permanent error
 	}))
 	defer ts.Close()
 
@@ -438,8 +435,7 @@ func TestFlush_TerminalStatusesDisableFutureMessages(t *testing.T) {
 			var attempts int32
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				atomic.AddInt32(&attempts, 1)
-				w.WriteHeader(status)
-				_, _ = w.Write([]byte(`{"error":"terminal","message":"callback resource is gone"}`))
+				writeSAMRefusal(w, status, "callback resource is gone")
 			}))
 			defer ts.Close()
 
@@ -889,8 +885,7 @@ func TestFlush_Size400RetriesSingleMessagesBeforeDelete(t *testing.T) {
 		requestSizes = append(requestSizes, len(payload.Messages))
 		mu.Unlock()
 		if len(payload.Messages) > 1 {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":"BAD_REQUEST","message":"Payload exceeds 262144 byte limit"}`))
+			writePayloadTooLarge(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -995,8 +990,7 @@ func TestFlush_SizeFallbackPermanentErrorDiscardsBatch(t *testing.T) {
 			return
 		}
 		if ids[0] == "m1" {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"error":"FORBIDDEN"}`))
+			writeSAMRefusal(w, http.StatusForbidden, "Insufficient token scope")
 			return
 		}
 
@@ -1114,8 +1108,7 @@ func TestFlush_IndividualThreshold400PersistsOmittedMarker(t *testing.T) {
 		}
 		msg := payload.Messages[0]
 		if msg.Content != omittedMessageMarker {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":"BAD_REQUEST","message":"Individual message content exceeds 102400 byte limit"}`))
+			writeSAMRefusal(w, http.StatusBadRequest, "Individual message content exceeds 102400 byte limit")
 			return
 		}
 		mu.Lock()

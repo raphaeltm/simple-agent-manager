@@ -50,8 +50,7 @@ func (cp *tokenGatedControlPlane) serve(w http.ResponseWriter, r *http.Request) 
 	valid := cp.valid[token]
 	cp.mu.Unlock()
 	if !valid {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"UNAUTHORIZED","message":"Invalid or expired callback token"}`))
+		writeSAMRefusal(w, http.StatusUnauthorized, "Invalid or expired callback token")
 		return
 	}
 

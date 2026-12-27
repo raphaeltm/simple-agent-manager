@@ -27,7 +27,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	neturl "net/url"
@@ -36,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/callbackresponse"
 	"github.com/workspace/vm-agent/internal/messagereport"
 )
 
@@ -321,19 +321,27 @@ func (s *Server) requestWorkspaceCallbackTokenRenewal(
 		return renewalTransientFailure, "", "request failed: " + err.Error()
 	}
 	defer resp.Body.Close()
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, renewalResponseMaxBytes))
+	answer, readErr := callbackresponse.ReadAnswer(resp, renewalResponseMaxBytes)
+	if readErr != nil {
+		return renewalTransientFailure, "", "status " + resp.Status + ": read response: " + readErr.Error()
+	}
 
 	var parsed struct {
 		Renewed bool   `json:"renewed"`
 		Token   string `json:"token"`
 		Error   string `json:"error"`
 	}
-	parseErr := json.Unmarshal(payload, &parsed)
+	parseErr := json.Unmarshal(answer.Body, &parsed)
+	nodeCredentialRefused := isRenewalNodeCredentialRefusal(resp.StatusCode, parsed.Error)
 	detail = "status " + resp.Status
-	if parsed.Error != "" {
+	switch {
+	case answer.SAMRefusal || nodeCredentialRefused:
 		detail += " " + parsed.Error
+	case resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests:
+		// Never log the body: an intermediary's page may reflect request data.
+		detail += " (answer not recognised as SAM's)"
 	}
-	outcome = classifyWorkspaceTokenRenewal(resp.StatusCode, parsed.Renewed, parsed.Token, parsed.Error, parseErr)
+	outcome = classifyWorkspaceTokenRenewal(resp.StatusCode, parsed.Renewed, parsed.Token, nodeCredentialRefused, answer.SAMRefusal, parseErr)
 	renewed = strings.TrimSpace(parsed.Token)
 	if outcome == renewalSucceeded && callbackTokenNamesOtherWorkspace(renewed, candidate.workspaceID) {
 		return renewalTransientFailure, "", detail + " (renewed token is not this workspace's token)"
@@ -341,7 +349,25 @@ func (s *Server) requestWorkspaceCallbackTokenRenewal(
 	return outcome, renewed, detail
 }
 
-func classifyWorkspaceTokenRenewal(status int, renewed bool, token, errorCode string, parseErr error) workspaceTokenRenewalOutcome {
+// isRenewalNodeCredentialRefusal reports the renewal route's own refusal of the
+// node credential (NODE_CALLBACK_UNAUTHORIZED/FORBIDDEN). That is not a verdict
+// on the workspace token, so renewal retries it like a transient failure.
+func isRenewalNodeCredentialRefusal(status int, errorCode string) bool {
+	return (status == http.StatusUnauthorized && errorCode == renewalNodeCallbackUnauthorized) ||
+		(status == http.StatusForbidden && errorCode == renewalNodeCallbackForbidden)
+}
+
+// classifyWorkspaceTokenRenewal maps one renewal answer to an outcome. samRefusal
+// is callbackresponse.ReadAnswer's verdict that SAM itself refused the request;
+// a 4xx without it came from something in front of SAM and is retried.
+func classifyWorkspaceTokenRenewal(
+	status int,
+	renewed bool,
+	token string,
+	nodeCredentialRefused bool,
+	samRefusal bool,
+	parseErr error,
+) workspaceTokenRenewalOutcome {
 	switch {
 	case status == http.StatusOK && parseErr == nil && renewed && strings.TrimSpace(token) != "":
 		return renewalSucceeded
@@ -349,16 +375,18 @@ func classifyWorkspaceTokenRenewal(status int, renewed bool, token, errorCode st
 		return renewalNotDue
 	case status == http.StatusOK:
 		return renewalTransientFailure // malformed success body
-	case errorCode == renewalNodeCallbackUnauthorized || errorCode == renewalNodeCallbackForbidden:
+	case nodeCredentialRefused:
 		return renewalTransientFailure // the node token, not the workspace token, was refused
 	case status == http.StatusTooManyRequests || status >= 500:
 		return renewalTransientFailure
-	case status >= 400:
-		// 400/401/403/404/410: the workspace token was refused, the workspace is
-		// gone or no longer bound to this node, or the request can never succeed.
-		// Stop presenting this token (rule 54.13); a new token resets the latch.
+	case status >= 400 && samRefusal:
+		// SAM refused: the workspace token was refused, the workspace is gone or
+		// no longer bound to this node, or the request can never succeed. Stop
+		// presenting this token (rule 54.13); a new token resets the latch.
 		return renewalRejected
 	default:
+		// Includes a 4xx that is not SAM's answer (an edge challenge page, an
+		// unrelated JSON error, an empty 401): retry with back-off.
 		return renewalTransientFailure
 	}
 }
