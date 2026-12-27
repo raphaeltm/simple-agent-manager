@@ -1547,6 +1547,32 @@ describe('TaskRunner node selection VM size minimum behavior', () => {
       expect(state.stepResults.rankedStartupBacklog).toEqual({ nodeId: 'node-one', backlog: 1 });
     });
 
+    it('does not count lightweight starts as queued builds', async () => {
+      const selection = capacityPoolSelection('user', { strategy: 'pack' });
+      const state = busyBuildState({ selection });
+      const rc = createContext({
+        existingNodes: [
+          busyBuildNode('node-light', selection),
+          busyBuildNode('node-full', selection),
+        ],
+        // Three lightweight setups starting skip the build slot (provisionBuildsDevcontainer),
+        // so node-light has no queue; node-full has one full build waiting.
+        workspaceReservations: [
+          ...reservationsOn('node-light', 3, state).map((row) => ({
+            ...row,
+            workspaceProfile: 'lightweight' as const,
+          })),
+          ...reservationsOn('node-full', 1, state),
+        ],
+        healthByNode: healthyAgents('node-light', 'node-full'),
+      });
+
+      await handleNodeSelection(state, rc);
+
+      expect(state.stepResults.nodeId).toBe('node-light');
+      expect(state.stepResults.rankedStartupBacklog).toEqual({ nodeId: 'node-light', backlog: 0 });
+    });
+
     it('prefers an idle node over one with a single active build and no waiters', async () => {
       const selection = capacityPoolSelection('user', { strategy: 'pack' });
       const state = busyBuildState({ selection });

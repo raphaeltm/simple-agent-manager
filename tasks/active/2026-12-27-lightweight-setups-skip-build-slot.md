@@ -11,7 +11,7 @@ setups; 41 waited > 30 s (23 behind a full build); 11 waited > 3 min; p90 65 s; 
 
 ## Condition, signal, divergence (rule 74)
 
-- **Condition:** this provisioning attempt will run `devcontainer up` / build an image.
+- **Condition:** this provisioning attempt will build a devcontainer image. (A lightweight setup still runs `devcontainer up`, but on the ready-made default image with no features, so it builds nothing.)
 - **Signal:** `!standalone && !runtime.Lightweight` (`provisionBuildsDevcontainer`).
   `bootstrap.PrepareWorkspace` forces the fallback image whenever `Lightweight` is set, so a
   lightweight setup never builds; standalone mode never builds either.
@@ -22,14 +22,14 @@ setups; 41 waited > 30 s (23 behind a full build); 11 waited > 3 min; p90 65 s; 
 
 ## Paths (rule 61)
 
-| Path | Slot before | Slot after |
-| --- | --- | --- |
-| Create (`handleAsyncWorkspaceCreate` → `startWorkspaceProvision`) | yes | full only |
-| Restart / rebuild (`workspace_controls.go` → `startWorkspaceProvision`, profile from persisted metadata) | yes | full only |
-| Snapshot restore/wake (`session_snapshot_restore.go` → `provisionWorkspaceRuntimeWithLifecycleLockHeld`) | no | no (unchanged); the wake's fresh create is the create path |
-| Container recovery (`recoverWorkspaceRuntimeLocked`) | no | no (unchanged) |
-| Standalone create (`handleStandaloneWorkspaceCreate`) | no | no (unchanged) |
-| Standalone restart/rebuild | yes | no (builds nothing) |
+| Path                                                                                                     | Slot before | Slot after                                                 |
+| -------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------- |
+| Create (`handleAsyncWorkspaceCreate` → `startWorkspaceProvision`)                                        | yes         | full only                                                  |
+| Restart / rebuild (`workspace_controls.go` → `startWorkspaceProvision`, profile from persisted metadata) | yes         | full only                                                  |
+| Snapshot restore/wake (`session_snapshot_restore.go` → `provisionWorkspaceRuntimeWithLifecycleLockHeld`) | no          | no (unchanged); the wake's fresh create is the create path |
+| Container recovery (`recoverWorkspaceRuntimeLocked`)                                                     | no          | no (unchanged)                                             |
+| Standalone create (`handleStandaloneWorkspaceCreate`)                                                    | no          | no (unchanged)                                             |
+| Standalone restart/rebuild                                                                               | yes         | no (builds nothing)                                        |
 
 ## Control plane
 
@@ -56,6 +56,8 @@ admission (declared reservations: about 2 small workspaces on a 2 vCPU / 4 GB no
 - [x] Go tests through the real create handler: lightweight not blocked, second full waits, lightweight does not consume, build-started fires; discrimination recorded
 - [x] API tests: unit SQL test + workers placement-loop tests; discrimination recorded
 - [x] Docs: vm-agent reference, durable-objects architecture, admin settings, configuration, env-reference, .env.example, code comments
+- [x] Review fix (go-specialist CRITICAL): per-workspace default devcontainer config path, so concurrent setups never read each other's config (`defaultDevcontainerConfigPathFor`, race test proven red without it)
+- [x] Review fix (cloudflare LOW): `/ready` re-dispatch sends `lightweight` from `workspaces.workspace_profile` (route test proven red without it)
 - [ ] Full quality suite
 - [ ] Concurrency measurement on the smallest node size (serial vs concurrent lightweight clones; concurrent full build)
 - [ ] Staging: delete nodes (rule 27), deploy, provision, measure lightweight queue wait from D1
