@@ -11,7 +11,7 @@
  * These tests push the frames the server sends through the real socket hook into the real view.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -200,14 +200,18 @@ function holdSend() {
   return () => act(async () => finish());
 }
 
-describe('ProjectMessageView: a repeated message between two replies', () => {
+describe('ProjectMessageView: a repeated message between two replies', { timeout: 20_000 }, () => {
   beforeEach(() => {
+    // New replies type out over several frames; under a loaded CI runner that takes longer than
+    // the default one-second wait.
+    configure({ asyncUtilTimeout: 5_000 });
     FakeWebSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeWebSocket);
     mocks.sendFollowUpPrompt.mockReset();
   });
 
   afterEach(() => {
+    configure({ asyncUtilTimeout: 1_000 });
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });

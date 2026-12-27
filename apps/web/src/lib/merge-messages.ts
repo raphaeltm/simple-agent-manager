@@ -110,6 +110,10 @@ function isOptimistic(msg: ChatMessageResponse): boolean {
 const retiredOptimisticIds = new Set<string>();
 /** The stored message id the server returned for an optimistic row's send. */
 const storedIdByOptimisticId = new Map<string, string>();
+/** The values of `storedIdByOptimisticId`: stored rows that confirm one known optimistic row. */
+const linkedStoredIds = new Set<string>();
+/** Confirmed rows that already replaced an optimistic row; they never replace a second one. */
+const spentConfirmedIds = new Set<string>();
 
 /**
  * Records the transcript row the server stored for an optimistic row. Any later merge that
@@ -117,18 +121,46 @@ const storedIdByOptimisticId = new Map<string, string>();
  * a repeated message from its own confirmation.
  */
 export function recordOptimisticMessageStored(optimisticId: string, storedId: string): void {
-  if (!retiredOptimisticIds.has(optimisticId)) storedIdByOptimisticId.set(optimisticId, storedId);
+  if (retiredOptimisticIds.has(optimisticId)) return;
+  storedIdByOptimisticId.set(optimisticId, storedId);
+  linkedStoredIds.add(storedId);
 }
 
 /** Clears the optimistic-row bookkeeping. Tests call it between cases that reuse ids. */
 export function forgetOptimisticMessages(): void {
   retiredOptimisticIds.clear();
   storedIdByOptimisticId.clear();
+  linkedStoredIds.clear();
+  spentConfirmedIds.clear();
 }
 
-function retireOptimistic(id: string): void {
+/** Marks an optimistic row replaced, and the confirmed row that replaced it, when known, used. */
+function retireOptimistic(id: string, confirmedId?: string): void {
   retiredOptimisticIds.add(id);
-  storedIdByOptimisticId.delete(id);
+  const storedId = storedIdByOptimisticId.get(id);
+  if (storedId !== undefined) {
+    storedIdByOptimisticId.delete(id);
+    linkedStoredIds.delete(storedId);
+  }
+  const spentId = confirmedId ?? storedId;
+  if (spentId !== undefined) spentConfirmedIds.add(spentId);
+}
+
+/**
+ * Whether matching by text may pair these rows. Once the server has named an optimistic row's
+ * stored row, only that row confirms it, and that row confirms nothing else: an earlier message
+ * with the same text loading late must not hide the new one.
+ */
+function claimableOptimistic(msg: ChatMessageResponse): boolean {
+  return msg.role === 'user' && isOptimistic(msg) && !storedIdByOptimisticId.has(msg.id);
+}
+function claimingConfirmed(msg: ChatMessageResponse): boolean {
+  return (
+    msg.role === 'user' &&
+    !isOptimistic(msg) &&
+    !linkedStoredIds.has(msg.id) &&
+    !spentConfirmedIds.has(msg.id)
+  );
 }
 
 /** Removes optimistic rows already replaced, or whose stored row is in the same merge. */
@@ -252,13 +284,15 @@ function mergeReplace(
   // so a repeated message stays until its own row arrives.
   const unseenConfirmed = idsByContent();
   for (const msg of incoming) {
-    if (msg.role === 'user' && !isOptimistic(msg) && !previousById.has(msg.id)) {
+    if (claimingConfirmed(msg) && !previousById.has(msg.id)) {
       unseenConfirmed.add(msg.content, msg.id);
     }
   }
   for (const msg of [...prev].sort(compareMessages)) {
-    if (!isOptimistic(msg)) continue;
-    if (msg.role === 'user' && unseenConfirmed.take(msg.content)) retireOptimistic(msg.id);
+    // A row already replaced is dropped below; it must not use up a claim meant for a newer one.
+    if (!isOptimistic(msg) || retiredOptimisticIds.has(msg.id)) continue;
+    const confirmedId = claimableOptimistic(msg) ? unseenConfirmed.take(msg.content) : undefined;
+    if (confirmedId) retireOptimistic(msg.id, confirmedId);
     else map.set(msg.id, msg);
   }
   dropReplacedOptimistic(map);
@@ -283,7 +317,7 @@ function mergeAppend(
   dropReplacedOptimistic(map);
   const optimistic = idsByContent();
   for (const msg of map.values()) {
-    if (msg.role === 'user' && isOptimistic(msg)) optimistic.add(msg.content, msg.id);
+    if (claimableOptimistic(msg)) optimistic.add(msg.content, msg.id);
   }
 
   // Add incoming, skipping duplicates and reconciling optimistic messages
@@ -300,11 +334,10 @@ function mergeAppend(
     // into one bubble. The agent's echo of an accepted prompt, the double delivery this once
     // guarded against, is dropped by the server (`persistMessageBatch` content dedup) and never
     // broadcast.
-    const optimisticId =
-      msg.role === 'user' && !isOptimistic(msg) ? optimistic.take(msg.content) : undefined;
+    const optimisticId = claimingConfirmed(msg) ? optimistic.take(msg.content) : undefined;
     if (optimisticId) {
       map.delete(optimisticId);
-      retireOptimistic(optimisticId);
+      retireOptimistic(optimisticId, msg.id);
     }
 
     map.set(msg.id, msg);

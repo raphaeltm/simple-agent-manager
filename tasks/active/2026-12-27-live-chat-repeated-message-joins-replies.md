@@ -42,6 +42,11 @@ The fix keys on the message, not its text:
 - `mergeReplace` claims an optimistic row only with a confirmed row of the same text that was
   not loaded before, one for one. Its old rule (any row with the same text) hid a repeated
   message until its own row arrived.
+- Once the server has named an optimistic row's stored row, only that row confirms it, and
+  that row confirms nothing else. A confirmed row that already replaced one optimistic row
+  never replaces a second (`claimableOptimistic`, `claimingConfirmed`, `spentConfirmedIds`).
+- The resume path (`resumeAndSend`) hands the server's reply to `onDelivered`, so a message
+  sent to an idle chat records its stored id too.
 
 ## Checklist
 
@@ -57,6 +62,12 @@ The fix keys on the message, not its text:
       a repeated message (red on the first fix commit)
 - [x] Merge tests for each caller shape, one-for-one claiming, two sends with the same text,
       and each guard proven discriminating by mutation
+- [x] UI review: the resume path records the stored id; a named send is not claimed by text;
+      a replaced row cannot use up a newer send's claim; the component test waits up to 5 s
+      for typed replies (`use-connection-recovery-delivered.test.ts`, merge tests, mutations)
+- [x] Playwright audit at 375x667 and 1280x800: repeated message between two socket replies,
+      live and after reload, red on main's merge
+      (`tests/playwright/project-chat-repeated-message-audit.spec.ts`)
 - [x] Split `useSessionLifecycle.ts` under 500 lines (`useSessionWorkspacePorts.ts`)
 - [x] Web tests, typecheck, lint
 - [ ] Staging: a repeated prompt with two quick replies shows two bubbles live and after reload
@@ -72,6 +83,7 @@ The fix keys on the message, not its text:
 ## Found, not fixed
 
 - A send answered without a stored id (the direct path to a live agent, when durable delivery
-  is off), racing a read that must reset the window, can leave the optimistic row beside its
-  stored row until reload. Tracked in
+  is off), racing a read that resets the window, can leave the optimistic row beside its
+  stored row. The duplicate is in the persisted cache, so it lasts until a fresh read rather
+  than until a reload. Tracked in
   `tasks/backlog/2026-12-27-optimistic-row-without-stored-id.md`.

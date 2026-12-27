@@ -379,7 +379,8 @@ export function useSessionLifecycle(
         session?.agentSessionId
       ) {
         recovery.resumeAndSend(trimmed, {
-          onDelivered: () => {
+          onDelivered: (sent) => {
+            confirmOptimisticSend(optimisticMessage.id, sent, appendMessages);
             draft.delivered(trimmed);
           },
           onFailed: () => {

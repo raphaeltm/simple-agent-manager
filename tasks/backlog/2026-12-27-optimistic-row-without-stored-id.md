@@ -3,21 +3,30 @@
 ## Problem
 
 PR #3299 ties the sending page's optimistic row to its stored row by the id the prompt route
-returns (`messageId` from durable delivery, `send-chat.ts`), and retires it on the first
-confirmation by text. Two send paths get no id: the direct forward to a live agent
-(`forwardPromptToLiveAgent`, used when durable delivery is off) and `resumeAndSend`
-(`useConnectionRecovery.ts`). If a read that resets the window (`resetRequired`, in
-`useSessionTranscript.ts` and `useWorkspaceChatSocket.ts`) brings the stored row while the
-optimistic row was added during that read, neither link applies, and the message shows twice
-until reload.
+returns (`messageId` from durable delivery, `send-chat.ts`), on both the direct send and the
+resume path (`resumeAndSend` in `useConnectionRecovery.ts` hands the reply to `onDelivered`).
+It also retires an optimistic row when a confirmed row it has not seen before arrives with
+the same text.
+
+One send path gets no id: the direct forward to a live agent (`forwardPromptToLiveAgent`, used
+when durable delivery is off). On that path, if the stored row is already in the cache when
+the optimistic row is merged in (a read that resets the window, `resetRequired` in
+`useSessionTranscript.ts` and `useWorkspaceChatSocket.ts`, or the gap drain in
+`mergeRecentWindow`, finishing while the send was in flight), neither link applies. The message
+then shows twice. The duplicate is in the persisted cache, so a reload does not clear it; only a
+fresh read of the page (or cache eviction) does.
+
+A failed send also leaves its optimistic bubble. That is intended: it is the text the person
+typed, and the composer keeps it for a retry.
 
 ## Context
 
 Found in review of PR #3299 (task `tasks/archive/2026-12-27-live-chat-repeated-message-joins-replies.md`).
-Narrow: it needs a reset-required read racing a send on a path without a stored id.
+Narrow: it needs durable delivery off and a resetting read racing a send.
 
 ## Acceptance Criteria
 
-- [ ] Every send path that adds an optimistic row learns the stored row's id, or the reset
-      merge claims the optimistic row with a confirmed row that the read newly brought
-- [ ] A test drives a reset-required read racing a send and asserts one bubble
+- [ ] The non-durable send path returns the stored row's id, or the merge claims the optimistic
+      row with a confirmed row already in the cache when nothing else could confirm it
+- [ ] A test drives a resetting read racing a send on that path and asserts one bubble, live
+      and after a reload
