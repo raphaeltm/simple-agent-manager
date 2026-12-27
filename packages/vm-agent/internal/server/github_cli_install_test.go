@@ -111,7 +111,11 @@ func newGitHubCLIControlPlane(t *testing.T) *gitHubCLIControlPlane {
 			raw, _ := io.ReadAll(r.Body)
 			var payload map[string]interface{}
 			_ = json.Unmarshal(raw, &payload)
-			if payload["operation"] == gitHubCLILifecycleOperation {
+			// The literal, not the Go constant: the API accepts only "github_cli".
+			if payload["operation"] == "github_cli" {
+				payload["_method"] = r.Method
+				payload["_path"] = r.URL.Path
+				payload["_authorization"] = r.Header.Get("Authorization")
 				cp.timings <- payload
 			}
 			_, _ = w.Write([]byte(`{"accepted":true}`))
@@ -216,6 +220,9 @@ func TestWorkspaceIsReadyWhileGitHubCLIInstalls(t *testing.T) {
 	phases, _ := payload["phases"].([]interface{})
 	if len(phases) != 1 || phases[0].(map[string]interface{})["phase"] != "gh_cli" {
 		t.Fatalf("phases = %v, want one gh_cli timing", payload["phases"])
+	}
+	if payload["_method"] != http.MethodPost || payload["_path"] != "/api/workspaces/ws-restart/lifecycle-timings" || payload["_authorization"] != "Bearer callback-token" {
+		t.Fatalf("timing request = %v %v (%v), want POST to the workspace's lifecycle-timings with its callback token", payload["_method"], payload["_path"], payload["_authorization"])
 	}
 	if hasNodeEvent(s, "ws-restart", "workspace.gh_cli_failed") {
 		t.Fatal("a successful install recorded a failure")
@@ -477,6 +484,7 @@ func TestGitHubCLIInstallStartsWhenOnlyTheReadyCallbackFailed(t *testing.T) {
 			} {
 				held := holdGitHubCLIInstall(t)
 				original := prepareWorkspaceForRuntime
+				t.Cleanup(func() { prepareWorkspaceForRuntime = original })
 				prepareWorkspaceForRuntime = func(context.Context, *config.Config, bootstrap.ProvisionState, *bootlog.Reporter) (bool, error) {
 					return false, setupErr
 				}
@@ -539,8 +547,14 @@ func TestGitHubCLIInstallTimeoutIsRecordedAsFailed(t *testing.T) {
 // A container that already has gh stores no timing, so install-time statistics stay install
 // times. The install check itself still ran.
 func TestGitHubCLIAlreadyPresentRecordsNoTiming(t *testing.T) {
+	for _, outcome := range []bootstrap.GitHubCLIOutcome{bootstrap.GitHubCLIPresent, bootstrap.GitHubCLISkipped} {
+		t.Run(string(outcome), func(t *testing.T) { assertGitHubCLIOutcomeRecordsNoTiming(t, outcome) })
+	}
+}
+
+func assertGitHubCLIOutcomeRecordsNoTiming(t *testing.T, outcome bootstrap.GitHubCLIOutcome) {
 	held := holdGitHubCLIInstall(t)
-	held.outcome = bootstrap.GitHubCLIPresent
+	held.outcome = outcome
 	close(held.release)
 	cp := newGitHubCLIControlPlane(t)
 	s, _, finish := newRestartGenerationTestServer(t, "running")
@@ -610,4 +624,5 @@ func TestRestartCancelsTheRunningGitHubCLIInstallBeforeProvisioning(t *testing.T
 	close(releasePrepare)
 	close(held.release)
 	waitForWorkspaceStatus(t, s, "ws-restart", "running")
+	waitForInstallsDone(t, s, "ws-restart")
 }

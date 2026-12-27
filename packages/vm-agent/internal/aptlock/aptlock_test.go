@@ -25,6 +25,10 @@ func TestPreludeSerializesScripts(t *testing.T) {
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, nil, 0o600)
+		_ = first.Wait()
+	})
 	waitForFile(t, holding)
 
 	next := exec.Command("/bin/sh", "-c", preludeAt(dir)+"touch "+second)
@@ -36,9 +40,6 @@ func TestPreludeSerializesScripts(t *testing.T) {
 		t.Fatal("the second script ran while the first held the lock")
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Wait(); err != nil {
 		t.Fatal(err)
 	}
 	if err := next.Wait(); err != nil {

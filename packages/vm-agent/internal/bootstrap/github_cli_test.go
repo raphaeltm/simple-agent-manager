@@ -17,7 +17,7 @@ import (
 
 // fakeDockerForGitHubCLI puts a docker on PATH that reports one devcontainer, answers
 // `which gh` with whichGhStatus, records every exec into log, and exits the install script
-// with installStatus.
+// with installStatus. installStatus hangInstall makes the install run until it is killed.
 func fakeDockerForGitHubCLI(t *testing.T, whichGhStatus, installStatus int) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -29,7 +29,7 @@ case "$1" in
 esac
 case "$*" in
   *"which gh"*) exit ` + itoa(whichGhStatus) + ` ;;
-  *"cli.github.com"*) echo "install output"; exit ` + itoa(installStatus) + ` ;;
+  *"cli.github.com"*) ` + installBody(installStatus) + ` ;;
 esac
 exit 0
 `
@@ -42,6 +42,16 @@ exit 0
 }
 
 func itoa(v int) string { return strconv.Itoa(v) }
+
+const hangInstall = -1
+
+func installBody(status int) string {
+	if status == hangInstall {
+		// exec, so no child keeps the output pipe open after the process is killed.
+		return "exec sleep 30"
+	}
+	return `echo "install output"; exit ` + itoa(status)
+}
 
 func runShell(t *testing.T, script, bin string) ([]byte, error) {
 	t.Helper()
@@ -138,7 +148,15 @@ func TestGitHubCLIInstallScriptSkipsAptWhenGhIsAlreadyThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(t.TempDir(), "apt-ran")
-	if err := os.WriteFile(filepath.Join(bin, "apt-get"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+	// Every tool the install branch calls is faked, so a regression touches nothing on the
+	// host and fails on the marker, not on a permission error.
+	for _, tool := range []string{"apt-get", "rm", "wget", "tee", "chmod", "dpkg"} {
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The lock prelude creates its directory with mkdir, so mkdir cannot be the marker.
+	if err := os.WriteFile(filepath.Join(bin, "mkdir"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := runShell(t, script, bin); err != nil {
@@ -158,8 +176,12 @@ func TestEnsureGitHubCLIBoundsTheInstallByTheAttemptDeadline(t *testing.T) {
 	if _, err := EnsureGitHubCLI(ctx, gitHubCLITestConfig()); err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`exec timeout -k 10 "\$1" sh -c "\$2".* sh (59|60) set -e`).MatchString(readDockerLog(t, log)) {
+	match := regexp.MustCompile(`exec timeout -k 10 "\$1" sh -c "\$2".* sh ([0-9]+) set -e`).FindStringSubmatch(readDockerLog(t, log))
+	if match == nil {
 		t.Fatalf("install was not bounded by the attempt deadline: %s", readDockerLog(t, log))
+	}
+	if seconds, _ := strconv.Atoi(match[1]); seconds < 30 || seconds > 60 {
+		t.Fatalf("install bounded by %d seconds, want the ~60 the attempt has left", seconds)
 	}
 }
 
@@ -199,4 +221,32 @@ func TestBoundedInContainerScriptStopsAStuckInstall(t *testing.T) {
 			t.Fatal("script did not run without timeout")
 		}
 	})
+}
+
+// Cancelling the attempt kills the real install's docker exec: EnsureGitHubCLI returns
+// promptly with an error instead of waiting for the install to end.
+func TestEnsureGitHubCLICancelStopsTheRunningInstall(t *testing.T) {
+	log := fakeDockerForGitHubCLI(t, 1, hangInstall)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := EnsureGitHubCLI(ctx, gitHubCLITestConfig())
+		done <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(readDockerLog(t, log), "cli.github.com") {
+		if time.Now().After(deadline) {
+			t.Fatal("the install never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a cancelled install was reported as finished")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelling did not stop the running install")
+	}
 }
