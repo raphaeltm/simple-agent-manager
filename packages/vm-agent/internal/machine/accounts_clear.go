@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,11 +24,9 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 		return err
 	}
 	id := strconv.Itoa(firstUserID + number)
-	// What is in a folder that someone else opened to everybody. find holds on to the folder it is in,
-	// so nobody can send it elsewhere. It says so where macOS does not let it in, and others can disturb
-	// it: neither may keep the chat here.
-	nested := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id, "!", "-type", "d", "-delete"})
-	_ = command(ctx, "/usr/bin/find", nested...)
+	if err := clearShared(ctx, id); err != nil {
+		return err
+	}
 	patterns := []string{"/private/var/folders/*/*"}
 	for _, folder := range sharedFolders {
 		patterns = append(patterns, folder+"/*", folder+"/.*")
@@ -53,6 +52,34 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 		}
 	}
 	return nil
+}
+
+// clearShared deletes what the user left in folders that someone else opened to everybody. find holds on
+// to the folder it is in, so nobody can send it elsewhere. It also unlocks what it is to delete, but a
+// locked folder only after it tried what is inside, so that takes a second time. A folder with files of
+// others in it stays. find complains where macOS does not let it in, so what counts is what it still sees.
+func clearShared(ctx context.Context, id string) error {
+	find := func(what ...string) (string, error) {
+		args := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id}, what)
+		found, err := exec.CommandContext(ctx, "/usr/bin/find", args...).Output()
+		var ended *exec.ExitError
+		if errors.As(err, &ended) && ctx.Err() == nil {
+			err = nil
+		}
+		return string(found), err
+	}
+	left := ""
+	for range 2 {
+		_, err := find("-delete")
+		if err == nil {
+			left, err = find("!", "-type", "d")
+		}
+		if err != nil || left == "" {
+			return err
+		}
+	}
+	first, _, _ := strings.Cut(left, "\n")
+	return fmt.Errorf("files of the workspace are still there, such as %s", first)
 }
 
 // RemoveAll also deletes the users, which macOS allows only a person's own terminal.
@@ -113,13 +140,13 @@ func vacate(ctx context.Context, folder string) error {
 	return nil
 }
 
-// onlyGuardedLeft returns why deleting failed, unless all that is left are folders of the user's home
-// and what is in its Library.
+// onlyGuardedLeft returns why deleting failed, unless all that is left are folders of the user's home.
+// In its Library, macOS does not even let a service look into some.
 func onlyGuardedLeft(folder string, failed error) error {
 	home := filepath.Join(folder, "home")
 	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		switch {
-		case entry != nil && entry.IsDir() && path == filepath.Join(home, "Library"):
+		case errors.Is(err, os.ErrPermission) && strings.HasPrefix(path, filepath.Join(home, "Library")+string(filepath.Separator)):
 			return fs.SkipDir
 		case err != nil:
 			return err

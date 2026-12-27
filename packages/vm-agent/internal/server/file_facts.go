@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,7 +15,7 @@ import (
 // change time and name, separated by tabs. A container also gives a line for the directory itself.
 func (s *Server) listDirectory(ctx context.Context, containerID, user, workDir, path string) (string, error) {
 	if s.isStandaloneWorkspaceExec() && runtime.GOOS == "darwin" {
-		return localDirectoryList(fromWorkDir(workDir, path))
+		return localDirectoryList(ctx, fromWorkDir(workDir, path))
 	}
 	output, _, err := s.execInContainer(ctx, containerID, user, workDir,
 		"find", path, "-maxdepth", "1", "-not", "-name", ".", "-printf", `%y\t%s\t%T@\t%f\n`)
@@ -39,21 +41,31 @@ func fromWorkDir(workDir, path string) string {
 	return filepath.Join(workDir, path)
 }
 
-func localDirectoryList(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
+func localDirectoryList(ctx context.Context, dir string) (string, error) {
+	folder, err := os.Open(dir)
 	if err != nil {
 		return "", err
 	}
+	defer folder.Close()
 	var out strings.Builder
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil {
-			continue // deleted since
+	for ctx.Err() == nil { // a folder can be so large that the caller gives up
+		entries, err := folder.ReadDir(256)
+		if errors.Is(err, io.EOF) {
+			return out.String(), nil
 		}
-		at := info.ModTime()
-		fmt.Fprintf(&out, "%s\t%d\t%d.%09d\t%s\n", snapshotFindTypeForMode(info.Mode()), info.Size(), at.Unix(), at.Nanosecond(), entry.Name())
+		if err != nil {
+			return "", err
+		}
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil {
+				continue // deleted since
+			}
+			at := info.ModTime()
+			fmt.Fprintf(&out, "%s\t%d\t%d.%09d\t%s\n", snapshotFindTypeForMode(info.Mode()), info.Size(), at.Unix(), at.Nanosecond(), entry.Name())
+		}
 	}
-	return out.String(), nil
+	return "", ctx.Err()
 }
 
 func localFileFacts(path string) (string, error) {

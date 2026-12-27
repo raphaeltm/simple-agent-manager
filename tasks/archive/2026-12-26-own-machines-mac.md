@@ -54,7 +54,7 @@ the service for people's own machines ran only on Linux.
 - [x] A Mac with Apple silicon joins with the same command as a Linux machine (`machines.test.ts`,
       `machine-install-script.test.ts`)
 - [x] A chat keeps its folder, user and ports when it wakes (`accounts_test.go`)
-- [x] A chat cannot read the owner's files, another chat's files or SAM's key (`accounts_live_test.go`)
+- [x] A chat cannot read the owner's files in a home folder that is closed to other users, another chat's files or SAM's key (`accounts_live_test.go`)
 - [x] No process of a sleeping chat is left; nothing of a deleted chat is left (`service_live_test.go`)
 - [x] A chat on staging builds and tests an iPhone app on a Mac
 
@@ -130,7 +130,7 @@ What these runs showed, all fixed here with a test:
 - Every user of a Mac can read the whole command line of every program. SAM's Git helper gave `curl` the
   chat's secret there, so another chat could have fetched its Git sign-in. It goes through a pipe now. Found
   by recording all command lines during real chats; nothing else of SAM's showed a secret. The environment of
-  a program is hidden from other users.
+  a program is hidden from other users. The join code went the same way, on Linux too.
 - A home folder that is open to every user, as older accounts have, is open to chats too. The install
   command names it and how to close it.
 
@@ -145,5 +145,4 @@ refused: the test account has no credit left (402). Antigravity is refused with 
 
 Left for others, older than this work: `tasks/backlog/2026-12-27-quiet-notice-after-normal-turn.md`,
 `tasks/backlog/2026-12-26-starter-prompts-show-repository-address.md`,
-`tasks/backlog/2026-12-27-node-deletion-leaves-open-chat-active.md`,
-`tasks/backlog/2026-12-27-join-code-on-the-command-line.md`.
+`tasks/backlog/2026-12-27-node-deletion-leaves-open-chat-active.md`.

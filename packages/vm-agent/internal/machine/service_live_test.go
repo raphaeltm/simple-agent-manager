@@ -272,7 +272,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	// It leaves something everywhere it can, and locks it. macOS lets no service add cron jobs, or delete
 	// the folders of a user's settings and pictures.
 	if got, err := inChat("for d in " + strings.Join(append(sharedFolders, open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
-		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; echo secret > $d/sam-left.txt; done 2>&1" +
+		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; mkdir -p $d/sam-locked/in && echo secret > $d/sam-locked/in/x && chflags -R uchg $d/sam-locked; echo secret > $d/sam-left.txt; done 2>&1" +
 		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
 		"; mkdir -p ~/Library/Keychains; k=$HOME/Library/Keychains/left.keychain; security create-keychain -p x $k && security add-generic-password -a a -s secret -w secret $k" +
 		"; echo '* * * * * true' | crontab - 2>/dev/null && echo has cron; crontab -l 2>/dev/null; true"); got != "" || err != nil {
@@ -299,7 +299,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	// The disk is too full, and stays so: caches go first, and then the chat.
 	answer(newVersion, keptRules{Days: 7, DiskPercent: 0.01})
 	crash()
-	within(t, time.Minute, "the chat is gone", func() bool { return !exists(layout.SlotDir("LIVE2")) && !exists(layout.number("0")) })
+	within(t, time.Minute, "the chat is gone", func() bool { return !exists(layout.SlotDir("LIVE2")) })
 	logs, _ := os.ReadFile(layout.machineLog())
 	if caches, chat := strings.Index(string(logs), "caches of a sleeping chat deleted"), strings.Index(string(logs), "kept files deleted"); caches < 0 || chat < caches {
 		t.Errorf("caches were deleted at %d, the chat at %d", caches, chat)

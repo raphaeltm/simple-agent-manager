@@ -115,8 +115,13 @@ machinesRoutes.post(
     await requireMayUsePool(c.env, user.id, pool);
     const created = await createMachineEnrollment(c.env, { userId: user.id, name, pool });
     const script = `https://api.${c.env.BASE_DOMAIN}/api/machines/install.sh`;
+    // The code is on no command line, which other users of that computer could read: echo is part of
+    // the shell. It is made of letters, digits, "_" and "-".
     return c.json(
-      { ...created, command: `curl -fsSL ${script} | sudo sh -s -- --code ${created.code}` },
+      {
+        ...created,
+        command: `{ echo SAM_JOIN_CODE=${created.code}; curl -fsSL ${script}; } | sudo sh`,
+      },
       201,
       { 'Cache-Control': 'no-store' }
     );

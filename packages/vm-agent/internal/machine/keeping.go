@@ -152,7 +152,7 @@ func (m *slotManager) continueFiles(ctx context.Context, slot *Slot) (*Slot, err
 	if old == nil || old.ProjectID != slot.ProjectID || !exists(m.layout.SlotDir(old.WorkspaceID)) {
 		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
-	if err := os.Rename(m.layout.SlotDir(old.WorkspaceID), m.layout.SlotDir(slot.WorkspaceID)); err != nil {
+	if err := m.layout.moveSlotDir(old.WorkspaceID, slot.WorkspaceID); err != nil {
 		slog.Error("machine: kept files not usable, the backup is used", "workspaceId", slot.WorkspaceID, "error", err)
 		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
@@ -199,7 +199,7 @@ func (m *slotManager) giveBack(slot *Slot) error {
 	if err := stripSlot(from); err != nil {
 		return err
 	}
-	if err := os.Rename(from, to); err != nil {
+	if err := m.layout.moveSlotDir(slot.WorkspaceID, slot.Continues); err != nil {
 		return err
 	}
 	// The chat worked on them until now.

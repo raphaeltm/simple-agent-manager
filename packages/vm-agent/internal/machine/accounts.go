@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -71,9 +72,6 @@ func openHomes(users string) []string {
 }
 
 func (l Layout) Chats() string { return filepath.Join(l.Root, "chats") }
-
-// number is the folder that says that a chat has this number. The chat cannot reach it.
-func (l Layout) number(number string) string { return filepath.Join(l.State(), "numbers", number) }
 
 func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	if err := command(ctx, "/usr/bin/xcode-select", "--print-path"); err != nil {
@@ -134,30 +132,44 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	}, nil
 }
 
-// claim gives a new chat the lowest number that is free.
+// numbering keeps the links in place while someone looks for a free number.
+var numbering sync.Mutex
+
+// claim gives a new chat the lowest number that is free. A chat has its number for as long as there is a
+// link to its folder, and the link goes last (deleteSlotDir). So a stop halfway keeps no number.
 func (a accountLauncher) claim(slotDir string) (int, error) {
-	if err := os.MkdirAll(a.layout.number(""), 0o700); err != nil {
+	numbering.Lock()
+	defer numbering.Unlock()
+	entries, err := os.ReadDir(a.layout.Slots())
+	if err != nil {
 		return 0, err
 	}
-	for number := range accountLimit {
-		if foreign(number) {
-			continue
-		}
-		name := strconv.Itoa(number)
-		err := os.Mkdir(a.layout.number(name), 0o700)
-		if errors.Is(err, os.ErrExist) {
-			continue
+	taken := map[int]bool{}
+	for _, entry := range entries {
+		number, err := a.number(a.layout.SlotDir(entry.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // deleted since
 		}
 		if err != nil {
 			return 0, err
 		}
-		folder := filepath.Join(a.layout.Chats(), name)
-		if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
-			return 0, errors.Join(err, os.Remove(a.layout.number(name)))
+		taken[number] = true
+	}
+	for number := range accountLimit {
+		if taken[number] || foreign(number) {
+			continue
 		}
-		return number, nil
+		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
+		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
 	}
 	return 0, errors.New("this Mac has no room for another workspace")
+}
+
+// moveSlotDir gives the files of one slot to another.
+func (l Layout) moveSlotDir(from, to string) error {
+	numbering.Lock()
+	defer numbering.Unlock()
+	return os.Rename(l.SlotDir(from), l.SlotDir(to))
 }
 
 // foreign says whether somebody else on this Mac has the number's id, such as an account of a company.

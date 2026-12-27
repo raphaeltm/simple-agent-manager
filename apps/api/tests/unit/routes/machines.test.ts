@@ -127,7 +127,7 @@ describe('joining', () => {
     const created = await create();
     expect(created.status).toBe(201);
     expect(created.body.command).toBe(
-      `curl -fsSL https://api.example.com/api/machines/install.sh | sudo sh -s -- --code ${created.body.code}`
+      `{ echo SAM_JOIN_CODE=${created.body.code}; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh`
     );
     const joined = await enroll(created.body.code);
     expect(joined.status).toBe(201);

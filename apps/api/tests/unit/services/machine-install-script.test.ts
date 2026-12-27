@@ -15,7 +15,7 @@ function run(
   system: string,
   processor: string,
   programs: string[] = [],
-  { appleSilicon = false, release = 'rel-1' as string | null } = {}
+  { appleSilicon = false, release = 'rel-1' as string | null, code = 'SAM_JOIN_CODE=samreg_x' } = {}
 ) {
   const bin = mkdtempSync(join(tmpdir(), 'machine-install-'));
   dirs.push(bin);
@@ -32,8 +32,8 @@ function run(
   );
   for (const name of ['mktemp', 'chmod', 'rm', 'cat']) program(name, `exec /bin/${name} "$@"`);
   for (const name of programs) program(name, 'exit 0');
-  const result = spawnSync('/bin/sh', ['-s', '--', '--code', 'samreg_x'], {
-    input: buildMachineInstallScript('https://api.example.com', release),
+  const result = spawnSync('/bin/sh', [], {
+    input: `${code}\n${buildMachineInstallScript('https://api.example.com', release)}`,
     env: { PATH: bin },
     encoding: 'utf8',
   });
@@ -64,6 +64,13 @@ describe('the add-a-machine script', () => {
     const { status, output } = run(system, processor);
     expect(status).toBe(1);
     expect(output).toContain(reason);
+    expect(output).not.toContain('download ');
+  });
+
+  it('refuses without a join code', () => {
+    const { status, output } = run('Linux', 'x86_64', ['docker'], { code: '' });
+    expect(status).toBe(1);
+    expect(output).toContain('a join code is needed');
     expect(output).not.toContain('download ');
   });
 

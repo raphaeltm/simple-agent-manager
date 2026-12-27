@@ -291,13 +291,14 @@ export function publishVmAgentArtifacts(options: PublishVmAgentOptions): void {
   const target: R2Target = { ...rest, bucketName: r2BucketName };
   // Same order as publish-vm-agent-artifacts.sh: every release key, then the legacy keys.
   const plan = [
-    ...VM_AGENT_TARGETS.map((target) => ({ target, kind: 'release' as const })),
-    ...VM_AGENT_LEGACY_TARGETS.map((target) => ({ target, kind: 'legacy' as const })),
+    ...VM_AGENT_TARGETS.map((platform) => ({ platform, kind: 'release' as const })),
+    ...VM_AGENT_LEGACY_TARGETS.map((platform) => ({ platform, kind: 'legacy' as const })),
   ];
-  for (const { target, kind } of plan) {
-    const source = join(binDir, `vm-agent-${target}`);
+  for (const { platform, kind } of plan) {
+    const source = join(binDir, `vm-agent-${platform}`);
     const builtSha = sha256Hex(readFileSync(source));
-    const key = kind === 'release' ? vmAgentReleaseKey(release, target) : vmAgentLegacyKey(target);
+    const key =
+      kind === 'release' ? vmAgentReleaseKey(release, platform) : vmAgentLegacyKey(platform);
     const action = decideVmAgentPublish(kind, key, existingObjectSha256(target, key), builtSha);
     if (action !== 'upload') {
       log(`vm-agent ${key}: ${action === 'reuse' ? 'identical, reused' : 'kept (legacy key)'}`);

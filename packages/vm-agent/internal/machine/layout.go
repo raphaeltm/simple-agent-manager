@@ -48,7 +48,7 @@ func (l Layout) SlotEnv(id string) string { return filepath.Join(l.State(), "slo
 func (l Layout) SlotLog(id string) string { return filepath.Join(l.State(), "slots", id+".log") }
 
 // deleteSlotDir deletes a slot's directory and proves that it is gone. On a Mac it is a link: see
-// accountLauncher.
+// accountLauncher. Without the link another chat may have the folder, so the link goes last.
 func (l Layout) deleteSlotDir(ctx context.Context, id string) error {
 	dir := l.SlotDir(id)
 	folder, notLink := os.Readlink(dir)
@@ -62,11 +62,6 @@ func (l Layout) deleteSlotDir(ctx context.Context, id string) error {
 	}
 	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("the workspace directory is still there")
-	}
-	if notLink == nil { // only now may another chat have the number
-		if err := os.Remove(l.number(filepath.Base(folder))); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
 	}
 	return nil
 }

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,17 +54,25 @@ func TestLocalFileFactsSayWhatFindAndStatSay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := localDirectoryList(dir)
+	local, err := localDirectoryList(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want, got := parseFileListOutput(string(output)), parseFileListOutput(local)
 	want = slices.DeleteFunc(want, func(e FileEntry) bool { return e.Name == filepath.Base(dir) })
+	for _, list := range [][]FileEntry{want, got} { // each in the order of the disk
+		slices.SortFunc(list, func(a, b FileEntry) int { return strings.Compare(a.Name, b.Name) })
+	}
 	if len(got) != 4 || !slices.Equal(got, want) {
 		t.Errorf("list = %+v, want %+v", got, want)
 	}
-	if _, err := localDirectoryList(filepath.Join(dir, "gone")); err == nil {
+	if _, err := localDirectoryList(t.Context(), filepath.Join(dir, "gone")); err == nil {
 		t.Error("a missing folder has a list")
+	}
+	late, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := localDirectoryList(late, dir); !errors.Is(err, context.Canceled) {
+		t.Errorf("after the caller gave up: %v", err)
 	}
 }
 

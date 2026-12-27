@@ -452,8 +452,9 @@ func TestTheMacRefusalComesBeforeTheInstaller(t *testing.T) {
 	previous := hostOS
 	hostOS = "darwin"
 	t.Cleanup(func() { hostOS = previous })
+	t.Setenv("PATH", t.TempDir()) // this computer may have the agent
 	ran := filepath.Join(t.TempDir(), "ran")
-	err := installAgentBinaryLocal(context.Background(), agentCommandInfo{command: "vibe-acp", installCmd: "touch " + ran})
+	err := installAgentBinaryLocal(context.Background(), agentCommandInfo{command: "vibe-acp", installCmd: ": > " + ran})
 	if err == nil || !strings.Contains(err.Error(), "cannot run on a Mac yet") {
 		t.Errorf("the chat is told %v", err)
 	}

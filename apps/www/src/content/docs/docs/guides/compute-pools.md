@@ -205,8 +205,9 @@ rename, move or remove it.
 - The pool's page lists the machines you have in it, and has a link to add one. In a pool that has only
   machines there is nothing else to set, so it shows no editor.
 
-Workspaces on your machine use SAM's default image instead of your repository's devcontainer. Agents
-can run containers but have no `sudo`. See
+Workspaces on your machine do not use your repository's devcontainer, and agents have no `sudo`. On Linux
+they use SAM's default image and can run containers. On a Mac each one is a hidden user account, with
+Xcode and without Docker. See
 [what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
 ## What is inside a pool

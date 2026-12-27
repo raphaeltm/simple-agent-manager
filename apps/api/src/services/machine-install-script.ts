@@ -5,20 +5,14 @@
 export function buildMachineInstallScript(apiUrl: string, release: string | null): string {
   const releaseQuery = release ? `&release=${release}` : '';
   return `#!/bin/sh
-# Adds this machine to SAM. Usage: curl -fsSL ${apiUrl}/api/machines/install.sh | sudo sh -s -- --code <code>
+# Adds this machine to SAM. Usage: { echo SAM_JOIN_CODE=<code>; curl -fsSL ${apiUrl}/api/machines/install.sh; } | sudo sh
 set -eu
 
 fail() { echo "sam: $*" >&2; exit 1; }
 
 main() {
   code="\${SAM_JOIN_CODE:-}"
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --code) [ $# -ge 2 ] || fail "--code needs a value"; code="$2"; shift 2 ;;
-      *) fail "unknown option: $1" ;;
-    esac
-  done
-  [ -n "$code" ] || fail "a join code is needed: add --code <code>"
+  [ -n "$code" ] || fail "a join code is needed: copy the whole command from SAM"
   [ "$(id -u)" = 0 ] || fail "run this with sudo: it adds a background service"
   case "$(uname -m)" in
     x86_64|amd64) arch=amd64 ;;
@@ -50,6 +44,6 @@ ${release ? '' : '      fail "this SAM installation has no agent for Macs. Deplo
 }
 
 # Called last, so a half-downloaded script does nothing.
-main "$@"
+main
 `;
 }

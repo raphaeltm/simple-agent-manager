@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,17 +132,31 @@ func TestWhatMacOSGuardsStopsNoCleanUp(t *testing.T) {
 	}
 }
 
-func TestOnlyALibraryMayStayOfAChat(t *testing.T) {
+func TestOnlyEmptyFoldersOfTheHomeMayStayOfAChat(t *testing.T) {
 	refused := errors.New("refused")
-	for file, stays := range map[string]bool{"home/Library/Preferences/x": true, "home/Library/x": true,
-		"home/x": false, "home/Pictures/x": false, "work/x": false, "x": false, "home/Library.old/x": false, "home/x/Library/x": false} {
+	for _, file := range []string{"home/Library/Preferences/x", "home/Library/x", "home/x", "home/Pictures/x", "work/x", "x"} {
 		folder := t.TempDir()
 		path := filepath.Join(folder, file)
 		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, nil, 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		if err := onlyGuardedLeft(folder, refused); (err == nil) != stays || (!stays && !errors.Is(err, refused)) {
+		if err := onlyGuardedLeft(folder, refused); !errors.Is(err, refused) {
 			t.Errorf("%s: %v", file, err)
+		}
+	}
+	// macOS closes some folders to a service.
+	for folder, stays := range map[string]bool{"home/Library/Preferences": true, "home/Pictures": false} {
+		if os.Geteuid() == 0 {
+			break // nothing is closed to root here
+		}
+		chat := t.TempDir()
+		closed := filepath.Join(chat, folder)
+		if err := errors.Join(os.MkdirAll(closed, 0o700), os.Chmod(closed, 0)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+		if err := onlyGuardedLeft(chat, refused); (err == nil) != stays {
+			t.Errorf("a closed %s: %v", folder, err)
 		}
 	}
 	empty := t.TempDir()
@@ -288,5 +303,86 @@ func TestAFolderSwappedForSomethingElseIsNotGivenAway(t *testing.T) {
 	}
 	if os.Getuid() != 0 && giveFolder(dir, os.Getuid()+1) == nil {
 		t.Error("a folder was not given to its user")
+	}
+}
+
+// A crash can come between any two steps of a deletion, so the link alone says which numbers are taken.
+func TestAChatHasItsNumberForAsLongAsItsLink(t *testing.T) {
+	layout := Layout{Root: t.TempDir()}
+	a := accountLauncher{layout: layout}
+	if err := errors.Join(os.MkdirAll(layout.Slots(), 0o755), os.MkdirAll(layout.Chats(), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(id string) int {
+		t.Helper()
+		number, err := a.claim(layout.SlotDir(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return number
+	}
+	first, second := claim("A"), claim("B")
+	if first == second {
+		t.Fatalf("two chats have number %d", first)
+	}
+	// The files are gone, the link not yet.
+	if err := os.RemoveAll(filepath.Join(layout.Chats(), strconv.Itoa(first))); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim("C"); got == first || got == second {
+		t.Errorf("a new chat got number %d of another", got)
+	}
+	if err := os.Remove(layout.SlotDir("A")); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim("D"); got != first {
+		t.Errorf("a new chat got number %d, although %d is free", got, first)
+	}
+	// A link that says nothing could be anybody's.
+	if err := os.Symlink("elsewhere", layout.SlotDir("E")); err != nil {
+		t.Fatal(err)
+	}
+	if number, err := a.claim(layout.SlotDir("F")); err == nil {
+		t.Errorf("a new chat got number %d beside a broken link", number)
+	}
+}
+
+func TestNumbersStayApartWhileChatsMove(t *testing.T) {
+	layout := Layout{Root: t.TempDir()}
+	a := accountLauncher{layout: layout}
+	if err := errors.Join(os.MkdirAll(layout.Slots(), 0o755), os.MkdirAll(layout.Chats(), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	var all sync.WaitGroup
+	for i := range 30 {
+		all.Go(func() {
+			id := "CHAT" + strconv.Itoa(i)
+			if _, err := a.claim(layout.SlotDir(id)); err != nil {
+				t.Error(err)
+			}
+			for n := range 20 { // as when a chat wakes in a new workspace
+				next := "CHAT" + strconv.Itoa(i) + "-" + strconv.Itoa(n)
+				if err := layout.moveSlotDir(id, next); err != nil {
+					t.Error(err)
+				}
+				id = next
+			}
+		})
+	}
+	all.Wait()
+	entries, err := os.ReadDir(layout.Slots())
+	if err != nil || len(entries) != 30 {
+		t.Fatalf("%d chats (%v)", len(entries), err)
+	}
+	taken := map[int]string{}
+	for _, entry := range entries {
+		number, err := a.number(layout.SlotDir(entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other := taken[number]; other != "" {
+			t.Errorf("%s and %s both have number %d", other, entry.Name(), number)
+		}
+		taken[number] = entry.Name()
 	}
 }
