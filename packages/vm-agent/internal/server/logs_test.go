@@ -10,9 +10,9 @@ import (
 
 func TestParseLogFilter(t *testing.T) {
 	tests := []struct {
-		name   string
-		query  string
-		want   logreader.LogFilter
+		name  string
+		query string
+		want  logreader.LogFilter
 	}{
 		{
 			name:  "defaults",

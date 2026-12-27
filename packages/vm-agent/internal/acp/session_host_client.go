@@ -53,11 +53,11 @@ func (c *sessionHostClient) SessionUpdate(_ context.Context, params acpsdk.Sessi
 	if c.host.replaySuppressed.Load() {
 		return nil
 	}
-
 	if c.host.applyACPToolCallLifecycle(params) {
 		c.host.nudgeHarnessActivityReport()
 	}
 	c.host.captureSessionUsageUpdate(params, c.usageAttribution, c.hasUsageAttribution)
+	c.host.agentActivity.note(params)
 
 	data, err := json.Marshal(map[string]interface{}{
 		"jsonrpc": "2.0",

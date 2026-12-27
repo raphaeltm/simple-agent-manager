@@ -488,6 +488,46 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 	}
 }
 
+// The MCP token renewal carries the same two credentials plus the token it renews. The token must
+// reach SAM unchanged, with the machine's node credential in place of the slot secret.
+func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	one, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1", ProjectID: "P1"})
+	two, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "P2"})
+	do := func(path, secret string) int {
+		body := map[string]string{"nodeId": "NODE1", "nodeToken": secret, "mcpToken": "mcp-WS1"}
+		return call(r.broker, "POST", path, "workspace-token", nil, body).Code
+	}
+	// Another workspace's path is not a renewal here: it needs the slot secret, then the allow-list.
+	if got := do("/slots/WS1/api/workspaces/WS2/mcp-token/renew", one.Secret); got != 401 {
+		t.Errorf("another workspace's renewal: %d", got)
+	}
+	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS2/mcp-token/renew", one.Secret, nil, map[string]string{}).Code; got != 403 {
+		t.Errorf("another workspace's renewal with the slot secret: %d", got)
+	}
+	if got := do("/slots/WS1/api/workspaces/WS1/mcp-token/renew", two.Secret); got != 401 {
+		t.Errorf("renewal with another slot's secret: %d", got)
+	}
+	if got := do("/slots/WS1/api/workspaces/WS1/mcp-token/renew", one.Secret); got != 200 {
+		t.Errorf("renewal: %d", got)
+	}
+	calls := r.sam.calls("/api/workspaces/")
+	if len(calls) != 1 || calls[0].path != "/api/workspaces/WS1/mcp-token/renew" || calls[0].auth != "Bearer workspace-token" {
+		t.Fatalf("renewal forwarded as %+v", calls)
+	}
+	var sent map[string]string
+	if err := json.Unmarshal([]byte(calls[0].body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent["mcpToken"] != "mcp-WS1" || sent["nodeId"] != "NODE1" || sent["nodeToken"] != testNodeToken {
+		t.Errorf("SAM got a body with nodeId %q, mcpToken kept %v, node token in place %v",
+			sent["nodeId"], sent["mcpToken"] == "mcp-WS1", sent["nodeToken"] == testNodeToken)
+	}
+	if strings.Contains(calls[0].body, one.Secret) {
+		t.Error("the slot secret reached SAM")
+	}
+}
+
 func handedOver(s *Slot) { s.HandedOver = true }
 
 // SAM's create call is gone with the old service, so such a workspace can never become ready.

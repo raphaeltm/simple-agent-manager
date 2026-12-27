@@ -225,6 +225,10 @@ export function createMemoryKv(): KVNamespace {
     delete: async (key: string) => {
       values.delete(key);
     },
+    list: async ({ prefix = '' }: { prefix?: string } = {}) => ({
+      keys: [...values.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })),
+      list_complete: true,
+    }),
   } as unknown as KVNamespace;
 }
 

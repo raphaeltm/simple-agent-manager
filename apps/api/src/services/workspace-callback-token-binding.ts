@@ -30,6 +30,7 @@ import {
 export interface WorkspaceCallbackTokenBinding extends WorkspaceCallbackIdentitySnapshot {
   nodeUserId: string | null;
   nodeRuntime: string | null;
+  nodeClass: string | null;
 }
 
 export async function loadWorkspaceCallbackTokenBinding(
@@ -46,7 +47,8 @@ export async function loadWorkspaceCallbackTokenBinding(
             n.status AS nodeStatus,
             w.callback_generation AS callbackGeneration,
             n.user_id AS nodeUserId,
-            n.runtime AS nodeRuntime
+            n.runtime AS nodeRuntime,
+            n.node_class AS nodeClass
        FROM workspaces w
        LEFT JOIN nodes n ON n.id = w.node_id
       WHERE w.id = ?
