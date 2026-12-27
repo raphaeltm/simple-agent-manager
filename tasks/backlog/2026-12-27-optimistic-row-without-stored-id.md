@@ -17,19 +17,17 @@ the optimistic row is merged in (a read that resets the window, `resetRequired` 
 then shows twice. The duplicate is in the persisted cache, so a reload does not clear it; only a
 fresh read of the page (or cache eviction) does.
 
-The project chat drops a failed send's optimistic row (the composer keeps the text). The
-workspace page's chat keeps it, because that composer clears on failure; a retry of the same
-text there can leave the failed row beside the retry's stored row.
+Both chats drop a failed send's optimistic row and keep the text in the composer, so a retry
+shows once.
 
 ## Context
 
-Found in review of PR #3299 (task `tasks/archive/2026-12-27-live-chat-repeated-message-joins-replies.md`).
+Found in review of PR #3299 (also raised by the Codex review, `discussion_r5064588636`) (task `tasks/archive/2026-12-27-live-chat-repeated-message-joins-replies.md`).
 Narrow: it needs durable delivery off and a resetting read racing a send.
 
 ## Acceptance Criteria
 
 - [ ] The non-durable send path returns the stored row's id, or the merge claims the optimistic
       row with a confirmed row already in the cache when nothing else could confirm it
-- [ ] The workspace page's chat keeps a failed send's text for a retry and drops its row
 - [ ] A test drives a resetting read racing a send on that path and asserts one bubble, live
       and after a reload

@@ -47,8 +47,8 @@ The fix keys on the message, not its text:
   never replaces a second (`claimableOptimistic`, `claimingConfirmed`, `spentConfirmedIds`).
 - The resume path (`resumeAndSend`) hands the server's reply to `onDelivered`, so a message
   sent to an idle chat records its stored id too, and so does the workspace page's chat.
-- A failed send's optimistic row is dropped (`discardOptimisticSend`); the composer keeps the
-  text. Otherwise a retry's stored row, linked to the retry, left the failed row on screen.
+- A failed send's optimistic row is dropped (`discardOptimisticSend`), in the project chat and
+  the workspace page's chat; the composer keeps the text. Otherwise a retry's stored row, linked to the retry, left the failed row on screen.
 
 ## Checklist
 

@@ -168,4 +168,29 @@ describe('WorkspaceChatView: a sent message the server named', () => {
     await act(async () => socket.deliver(frame(row('m3', PROMPT, 3))));
     await waitFor(() => expect(promptBubbles()).toHaveLength(3));
   });
+
+  it('keeps a failed send in the composer, not as a bubble, so a retry shows once', async () => {
+    mocks.sendFollowUpPrompt.mockRejectedValueOnce(new Error('network down'));
+    renderView();
+    await waitFor(() => expect(promptBubbles()).toHaveLength(1));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
+    const socket = FakeWebSocket.instances.at(-1)!;
+    act(() => socket.open());
+
+    const [box] = await screen.findAllByPlaceholderText('Send a message...');
+    fireEvent.change(box!, { target: { value: PROMPT } });
+    const [send] = screen.getAllByTitle('Send message (Ctrl+Enter)');
+    fireEvent.click(send!);
+    expect(await screen.findByText('Could not send the message: network down')).toBeInTheDocument();
+    expect(promptBubbles()).toHaveLength(1);
+    expect((box as HTMLTextAreaElement).value).toBe(PROMPT);
+
+    // The retry succeeds; its stored row replaces its own optimistic row.
+    fireEvent.click(send!);
+    await waitFor(() => expect(mocks.sendFollowUpPrompt).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(promptBubbles()).toHaveLength(2));
+    await act(async () => socket.deliver(frame(row('m3', PROMPT, 3))));
+    await waitFor(() => expect(promptBubbles()).toHaveLength(2));
+    expect(screen.queryByText('Could not send the message: network down')).toBeNull();
+  });
 });
