@@ -19,7 +19,11 @@ vi.mock('../../../src/services/node-agent', async () => ({
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { __resetAdminSettingsCacheForTest } from '../../../src/services/admin-settings-resolution';
-import { NodeAgentHttpError } from '../../../src/services/node-agent';
+import {
+  getNodeAgentBackgroundRequestTimeoutMs,
+  getNodeAgentRequestTimeoutMs,
+  NodeAgentHttpError,
+} from '../../../src/services/node-agent';
 import type { OperationsAccessContext } from '../../../src/services/operations-access';
 import { executeAction } from '../../../src/services/operations-actions/executors';
 import { resolveActionTarget } from '../../../src/services/operations-actions/targets';
@@ -208,7 +212,7 @@ describe('restart_vm_agent refuses when the restart could silence the server', (
       status: 'unsupported',
       detail: { reason: 'restart_check_unsupported' },
     });
-    expect(result.message).toMatch(/runbook for silent nodes|replace the server/);
+    expect(result.message).toMatch(/repair_node_callbacks.*replace the server/);
     expect(restartCalls()).toHaveLength(0);
   });
 
@@ -270,6 +274,34 @@ describe('restart_vm_agent refuses when the restart could silence the server', (
     const result = await run('node-1');
     expect(result.status).toBe('failed');
     expect(JSON.stringify(result)).not.toContain(CREDENTIAL_PROBE);
+  });
+
+  it('reports an unreadable reply or a dropped connection as failed, without quoting it', async () => {
+    agentAnswers({
+      systemInfo: CAPABLE,
+      restart: () => {
+        throw new SyntaxError(`Unexpected token in JSON: ${CREDENTIAL_PROBE}`);
+      },
+    });
+    const result = await run('node-1');
+    expect(result).toMatchObject({ status: 'failed' });
+    expect(result.message).toMatch(/may or may not restart/);
+    expect(JSON.stringify(result)).not.toContain(CREDENTIAL_PROBE);
+  });
+
+  it('waits for the server as long as an operator-facing request does, not the short background timeout', async () => {
+    agentAnswers({ systemInfo: CAPABLE });
+    await run('node-1');
+    const timeouts = transport.nodeAgentRequest.mock.calls.map(
+      ([, , , options]) => options.requestTimeoutMs
+    );
+    expect(timeouts).toEqual([
+      getNodeAgentRequestTimeoutMs(env),
+      getNodeAgentRequestTimeoutMs(env),
+    ]);
+    expect(getNodeAgentRequestTimeoutMs(env)).toBeGreaterThan(
+      getNodeAgentBackgroundRequestTimeoutMs(env)
+    );
   });
 
   it('an agent that passed the check but has no restart endpoint (404) is unsupported (rule 54)', async () => {

@@ -315,20 +315,26 @@ generation, or is about to expire, the new agent cannot report and the server go
 ```
 
 `callbackGeneration` is the generation SAM holds for the node (`null` for VM nodes, which do not
-rotate it); it must be present. The agent reads and validates the saved file while holding the
-lock that heartbeat renewal and callback repair take before they write it, so a renewal or repair
-can only happen before the check or after the restart is claimed, and either way the file stays
-valid (`internal/server/self_restart.go:handleRestartAgent`,
-`internal/server/restart_credential_check.go:savedCredentialRefusalLocked`). It answers `409` with
-a `reason` of `saved_credential_unavailable`, `saved_credential_invalid`,
-`saved_credential_generation_mismatch` or `saved_credential_expiring` and does not restart; a
-missing or malformed body is `400`. The response never contains the credential.
+rotate it); it must be present, and `minValidSeconds` is at most a week. The agent reads the saved
+file under the lock that heartbeat renewal and callback repair take before they write it, then
+validates it without that lock, because validation can fetch SAM's signing keys
+(`restart_credential_check.go:savedCredentialRefusal`). It claims the restart only after taking
+the lock again and finding the same credential in the file, still valid for `minValidSeconds`
+from that moment (`restartClaimRefusalLocked`). After the claim, renewal and repair only replace
+the file with a newer credential of the same generation, so the file stays valid
+(`internal/server/self_restart.go:handleRestartAgent`). It answers `409` with a `reason` of
+`saved_credential_unavailable`, `saved_credential_invalid`,
+`saved_credential_generation_mismatch` or `saved_credential_expiring` and does not restart; `503`
+when the credential was replaced between the check and the claim (ask again); a missing or
+malformed body is `400`. The response never contains the credential.
 
 **Restart VM agent** in Operations first reads `/system-info` and refuses, without asking the
 agent to restart, when the server does not answer or its agent does not advertise
 `restartCheck`. This also refuses older builds whose credential would have been fine, because SAM
-cannot tell them apart from unsafe ones. Each refusal names its reason and the next step (usually
-**Repair node callbacks**, which saves a fresh credential without a restart); there is no override
+cannot tell them apart from unsafe ones. It waits for the server as long as other operator
+requests do (`NODE_AGENT_REQUEST_TIMEOUT_MS`), not the shorter background timeout. Each refusal
+names its reason and the next step (usually **Repair node callbacks**, which saves a fresh
+credential without a restart); there is no override
 (`apps/api/src/services/operations-actions/restart-vm-agent.ts:restartVmAgent`).
 
 ### Durable workspace credential encryption

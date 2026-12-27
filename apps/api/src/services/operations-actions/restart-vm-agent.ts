@@ -22,14 +22,11 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
+import { log, serializeError } from '../../lib/logger';
 import { maybeJsonRecord } from '../../lib/runtime-validation';
-import { errors } from '../../middleware/error';
+import { AppError, errors } from '../../middleware/error';
 import { resolveFleetOpsSettings } from '../fleet-ops/settings';
-import {
-  getNodeAgentBackgroundRequestTimeoutMs,
-  NodeAgentHttpError,
-  nodeAgentRequest,
-} from '../node-agent';
+import { getNodeAgentRequestTimeoutMs, NodeAgentHttpError, nodeAgentRequest } from '../node-agent';
 import type { OperationsAccessContext } from '../operations-access';
 import type { ActionExecutionResult } from './executors';
 import type { NodeTarget } from './targets';
@@ -62,7 +59,7 @@ function refusalMessage(reason: RestartRefusalReason, minValidMinutes: number): 
     case 'agent_unreachable':
       return 'SAM did not restart the agent because it could not get an answer from it to check that the server would report again afterwards. Restarting it blind could leave the server silent. Check that the server is up and reachable, then ask again.';
     case 'restart_check_unsupported':
-      return 'SAM did not restart the agent: this server runs an agent build that cannot check its saved credential before a restart, so a restart could leave the server unable to report. Leave it running if it is reporting. If it has stopped reporting, follow the operator runbook for silent nodes, or replace the server.';
+      return 'SAM did not restart the agent: this server runs an agent build that cannot check its saved credential before a restart, so a restart could leave the server unable to report. Leave it running if it is reporting. If it has stopped reporting, request repair_node_callbacks, which saves a fresh credential without restarting anything; if this build cannot take that either, replace the server.';
     case 'saved_credential_unavailable':
       return `${lead}, because it has no saved credential it could load. ${REPAIR_FIRST}`;
     case 'saved_credential_invalid':
@@ -118,7 +115,9 @@ export async function restartVmAgent(
     return { status: 'unsupported', message: `Node is ${node.status}, not running` };
   }
   const { restartCredentialMinValidMinutes: minValidMinutes } = await resolveFleetOpsSettings(env);
-  const requestTimeoutMs = getNodeAgentBackgroundRequestTimeoutMs(env);
+  // An operator is waiting on this answer, so it uses the interactive timeout: the short
+  // background one would refuse a healthy but slow server as unreachable.
+  const requestTimeoutMs = getNodeAgentRequestTimeoutMs(env);
 
   // Signed for the gated operator, as the Operations node reach-in tools are; the agent checks
   // the token's node binding (node-scoped, no workspace claim).
@@ -129,7 +128,11 @@ export async function restartVmAgent(
       userId: grant.userId,
       requestTimeoutMs,
     });
-  } catch {
+  } catch (error) {
+    log.warn('operations.restart_vm_agent.system_info_failed', {
+      nodeId: node.id,
+      ...serializeError(error),
+    });
     return refuse('agent_unreachable', minValidMinutes);
   }
   if (!advertisesRestartCheck(systemInfo)) {
@@ -176,7 +179,21 @@ export async function restartVmAgent(
       detail: { alreadyRequested },
     };
   } catch (error) {
-    if (!(error instanceof NodeAgentHttpError)) throw error;
+    // Our own identity re-check: the caller records it as a conflict.
+    if (error instanceof AppError) throw error;
+    if (!(error instanceof NodeAgentHttpError)) {
+      // A transport failure or an unreadable reply. Fixed text: nothing the node sent is
+      // quoted into the approval record.
+      log.warn('operations.restart_vm_agent.request_failed', {
+        nodeId: node.id,
+        ...serializeError(error),
+      });
+      return {
+        status: 'failed',
+        message:
+          'SAM could not get a clear answer to the restart request; the agent may or may not restart. Check its next heartbeat before asking again.',
+      };
+    }
     if (error.statusCode === 409) {
       const reason = agentRefusalReason(error);
       if (reason) return refuse(reason, minValidMinutes);

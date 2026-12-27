@@ -1179,11 +1179,13 @@ this every five minutes:
 - After `operations.deploymentSilenceRaiseAfterMinutes` of silence (at least three stale bounds),
   and only when an earlier sweep already saw the episode, it raises it once: a warning in the
   platform error log, which the hourly triage turns into an incident, and an inbox item for the
-  server's owner in each project the server hosts. The item says the app may still be serving,
-  that SAM did nothing to it, and what to check. A short blip, such as a control-plane deploy,
-  raises nothing.
+  server's owner in each project the server hosts (the project's owner instead, when the server's
+  owner can no longer be asked). The warning records how many owners were told. The item says the
+  app may still be serving, that SAM did nothing to it, and what to check. A short blip, such as a
+  control-plane deploy, raises nothing.
 - Raises per tick are capped; a server raised less than `operations.deploymentSilenceFlapHours`
-  ago is not raised again. The item closes by itself when the server checks in again, stops
+  ago is not raised again, and is looked at after every other silent server. If the step fails,
+  the cron's completion log lists it under `failedSweeps`. The item closes by itself when the server checks in again, stops
   running, or no longer hosts the project's environment.
 
 The deployment page shows health measured from the last heartbeat, so a silent server shows as

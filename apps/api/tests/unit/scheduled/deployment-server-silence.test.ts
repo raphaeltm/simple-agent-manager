@@ -372,14 +372,103 @@ describe('a deployment server that stops reporting', () => {
     expect(warnings()).toHaveLength(0);
   });
 
-  it('keeps closing items when the raise half fails', async () => {
+  it('keeps closing items when the raise half fails, then reports the step as failed', async () => {
     server('srv-1');
     environment('env-1', 'srv-1');
     await tick(10);
     await tick(30);
     heartbeat('srv-1', 40);
     sqlite.exec('DROP TABLE node_health_events');
-    expect(await tick(41)).toMatchObject({ closed: 1 });
+    // The cron's step isolation must see a failure, not a tick that found nothing.
+    await expect(tick(41)).rejects.toThrow(/node_health_events/);
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(0);
+  });
+
+  it('claims nothing when reading what a raise needs fails, so the next tick raises it', async () => {
+    server('srv-retry');
+    environment('env-retry', 'srv-retry');
+    await tick(10);
+    sqlite.exec('ALTER TABLE deployment_environments RENAME TO hidden_environments');
+    await expect(tick(30)).rejects.toThrow();
+    expect(events('srv-retry').map((e) => e.event)).toEqual(['silent']);
+    sqlite.exec('ALTER TABLE hidden_environments RENAME TO deployment_environments');
+
+    expect(await tick(35)).toMatchObject({ raised: 1 });
+    expect(warnings()).toHaveLength(1);
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(1);
+  });
+
+  it('asks the project’s owner when the server’s owner can no longer be asked', async () => {
+    // 'other' owns the server but is not a member of the project, so the inbox refuses them.
+    server('srv-orphan', { user_id: 'other' });
+    environment('env-orphan', 'srv-orphan');
+    await tick(10);
+    expect(await tick(30)).toMatchObject({ raised: 1 });
+
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(1);
+    const context = JSON.parse(
+      String(
+        (obs.prepare('SELECT context FROM platform_errors').get() as { context: string }).context
+      )
+    );
+    expect(context).toMatchObject({ ownerItemsFiled: 1, ownerItemsNotFiled: 0 });
+  });
+
+  it('still raises the operator warning, saying so, when no owner can be asked', async () => {
+    server('srv-nobody', { user_id: 'other' });
+    environment('env-nobody', 'srv-nobody');
+    sqlite.prepare(`UPDATE project_members SET status = 'removed' WHERE project_id = ?`).run(P1);
+    await tick(10);
+    expect(await tick(30)).toMatchObject({ raised: 1 });
+
+    expect(serverItems()).toHaveLength(0);
+    const context = JSON.parse(
+      String(
+        (obs.prepare('SELECT context FROM platform_errors').get() as { context: string }).context
+      )
+    );
+    expect(context).toMatchObject({ ownerItemsFiled: 0, ownerItemsNotFiled: 1 });
+  });
+
+  it('keeps an item for a server hosting many environments within the inbox link limit', async () => {
+    server('srv-many');
+    for (let i = 0; i < 25; i++) environment(`env-many-${i}`, 'srv-many');
+    await tick(10);
+    expect(await tick(30)).toMatchObject({ raised: 1 });
+
+    const items = (await listInbox(ctx('owner'), { projectId: P1 })).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]!.links).toHaveLength(20);
+    expect(items[0]!.title).toContain('and 23 more');
+  });
+
+  it('scans a flap-held server last, so it cannot keep another silent server out', async () => {
+    const settings = { ...SETTINGS, deploymentSilenceScanCap: 1 };
+    server('srv-flapping');
+    environment('env-flapping', 'srv-flapping');
+    await tick(10, settings);
+    expect(await tick(30, settings)).toMatchObject({ raised: 1 });
+    heartbeat('srv-flapping', 50);
+    await tick(51, settings);
+
+    // Goes quiet later than the flapping server's new episode began.
+    server('srv-quiet', { last_heartbeat_at: iso(T0 + 55 * MIN) });
+    environment('env-quiet', 'srv-quiet');
+    expect(await tick(70, settings)).toMatchObject({ scanned: 1, leftOver: 1 });
+    expect(events('srv-quiet').map((e) => e.event)).toEqual(['silent']);
+    expect(await tick(90, settings)).toMatchObject({ raised: 1 });
+    expect(events('srv-quiet').map((e) => e.event)).toEqual(['silent', 'raised']);
+  });
+
+  it('runs on the admin settings’ defaults when the cron passes none', async () => {
+    server('srv-defaults');
+    environment('env-defaults', 'srv-defaults');
+    const at = (minutes: number) =>
+      runDeploymentServerSilenceSweep(env, new Date(T0 + minutes * MIN));
+    expect(await at(10)).toMatchObject({ recorded: 1, raised: 0 });
+    // The default wait is 30 minutes of silence.
+    expect(await at(29)).toMatchObject({ raised: 0 });
+    expect(await at(31)).toMatchObject({ raised: 1 });
   });
 });
 
