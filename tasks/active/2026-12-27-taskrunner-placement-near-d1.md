@@ -79,14 +79,14 @@ The cost is distance. Measured on staging2 (`sammy2.party`, D1 primary ENAM), ca
 (the SAM workspace running the test calls the API through Cloudflare CDG), test user
 `staging2-test-user`, project `test-project`, Claude Code agent, warm node reuse.
 
-| | `locationHint=none` (before) | `locationHint=auto` (after) |
-| --- | --- | --- |
-| Caller colo | CDG | CDG |
-| TaskRunner object colo | CDG, CDG, LHR | ATL, MIA, ATL, ATL, EWR, EWR |
-| Location hint / source | none | `enam` / `d1-primary` |
-| D1 primary region / serving colo | ENAM / ORD | ENAM / ORD |
-| D1 SQL time per trivial query | 0.2-0.3 ms | 0.2-0.3 ms |
-| Trivial D1 round trip, probe medians | 93-142 ms (median ~113) | 28-100 ms (median ~38) |
+|                                      | `locationHint=none` (before) | `locationHint=auto` (after)  |
+| ------------------------------------ | ---------------------------- | ---------------------------- |
+| Caller colo                          | CDG                          | CDG                          |
+| TaskRunner object colo               | CDG, CDG, LHR                | ATL, MIA, ATL, ATL, EWR, EWR |
+| Location hint / source               | none                         | `enam` / `d1-primary`        |
+| D1 primary region / serving colo     | ENAM / ORD                   | ENAM / ORD                   |
+| D1 SQL time per trivial query        | 0.2-0.3 ms                   | 0.2-0.3 ms                   |
+| Trivial D1 round trip, probe medians | 93-142 ms (median ~113)      | 28-100 ms (median ~38)       |
 
 So one D1 round trip from a runner placed near a European caller costs ~110 ms of network
 (Paris to Chicago and back), and the SQL itself is 0.2 ms. The remaining ~40 ms after the move is
@@ -94,14 +94,14 @@ ATL/EWR/MIA to ORD plus the D1 front end.
 
 `runner_start` phase medians, same installation and build, success only (ms):
 
-| Phase | Before (n=5, 15:34-15:41Z) | After (n=6, 15:43-15:52Z) | Change |
-| --- | --- | --- | --- |
-| node_selection | 2279 | 1242 | -45% |
-| workspace_creation | 2244 | 863 | -62% |
-| workspace_dispatch | 1692 | 1128 | -33% |
-| agent_session | 3889 | 2647 | -32% |
-| Four-phase total | 10104 | 5880 | -42% |
-| workspace_ready (VM-bound, unchanged) | 27114 | 27057 | 0% |
+| Phase                                 | Before (n=5, 15:34-15:41Z) | After (n=6, 15:43-15:52Z) | Change |
+| ------------------------------------- | -------------------------- | ------------------------- | ------ |
+| node_selection                        | 2279                       | 1242                      | -45%   |
+| workspace_creation                    | 2244                       | 863                       | -62%   |
+| workspace_dispatch                    | 1692                       | 1128                      | -33%   |
+| agent_session                         | 3889                       | 2647                      | -32%   |
+| Four-phase total                      | 10104                      | 5880                      | -42%   |
+| workspace_ready (VM-bound, unchanged) | 27114                      | 27057                     | 0%     |
 
 What may have got worse (estimated, not measured): each leg the runner crosses that is not D1
 is likely about 100 ms longer for a European caller, judging by the D1 distance. A start has 8
@@ -113,14 +113,14 @@ agents on staging2 run in GCP; their location was not changed.
 
 ### Per-leg serial waves on a warm fresh start
 
-| Phase | D1 | ProjectData | VM agent | GitHub | Waves |
-| --- | --- | --- | --- | --- | --- |
-| node_selection | 11 | 0 | 0 | 0 | 11 |
-| workspace_creation | 18 | 3 | 0 | 4 | 25 |
-| workspace_dispatch | 9 | 0 | 1 | 0 | 10 |
-| workspace_ready | 3 | 0 | 0 | 0 | 3 |
-| agent_session | 17 | 5 | 2 | 0 | 24 |
-| Total | 58 | 8 | 3 | 4 | 73 |
+| Phase              | D1  | ProjectData | VM agent | GitHub | Waves |
+| ------------------ | --- | ----------- | -------- | ------ | ----- |
+| node_selection     | 11  | 0           | 0        | 0      | 11    |
+| workspace_creation | 18  | 3           | 0        | 4      | 25    |
+| workspace_dispatch | 9   | 0           | 1        | 0      | 10    |
+| workspace_ready    | 3   | 0           | 0        | 0      | 3     |
+| agent_session      | 17  | 5           | 2        | 0      | 24    |
+| Total              | 58  | 8           | 3        | 4      | 73    |
 
 Worker-to-TaskRunner: one `start` RPC per start; the callback RPCs (`advanceWorkspaceReady`,
 `notifyWorkspaceBuildStarted`) are not on the runner's serial path.
