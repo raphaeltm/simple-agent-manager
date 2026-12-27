@@ -70,7 +70,7 @@ export async function findUsableRunningNode(
 
 /**
  * Looks again shortly, for as long as a machine may take to update itself. False when that time
- * is over. The time counts once per run, however often the search starts again.
+ * is over. The time counts once per run or wake, however often the search starts again.
  */
 export async function waitForMachineUpdate(
   state: TaskRunnerState,

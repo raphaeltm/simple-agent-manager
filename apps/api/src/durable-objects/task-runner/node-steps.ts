@@ -22,7 +22,11 @@ import {
 import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-node-authority';
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
-import { isMachineUpdating, noAvailableMachineError } from './machine-pool-error';
+import {
+  isMachineComingBack,
+  isMachineUpdating,
+  noAvailableMachineError,
+} from './machine-pool-error';
 import {
   findMachineWithFiles,
   findUsableRunningNode,
@@ -248,9 +252,11 @@ export async function handleNodeSelection(
       return;
     }
     await persistPlacementDiagnostics(state, rc);
-    if (isMachineUpdating(state) && (await waitForMachineUpdate(state, rc))) return;
+    if (isMachineComingBack(state, silentMachine) && (await waitForMachineUpdate(state, rc))) {
+      return;
+    }
     // With a cloud account in the pool, the missing offering is the thing to fix.
-    throw selection.hasCloudAccount
+    throw selection.hasCloudAccount && !isMachineUpdating(state)
       ? capacityPoolNoCandidatesError(selection)
       : noAvailableMachineError(state, silentMachine);
   }

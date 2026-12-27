@@ -68,6 +68,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     DEFAULT_MACHINE_UPDATE_WAIT_MINUTES,
     'Operations',
     "Minutes a chat waits for a person's own machine that is still updating itself after an update of SAM, when its pool has no other machine that can take it. A machine asks for its update about every two minutes and then downloads it. 0 refuses the chat at once.",
-    { min: 0, max: 60 }
+    // Below the 20 minutes after which a queued run counts as stuck (`DEFAULT_TASK_STUCK_QUEUED_TIMEOUT_MS`).
+    { min: 0, max: 15 }
   ),
 ];

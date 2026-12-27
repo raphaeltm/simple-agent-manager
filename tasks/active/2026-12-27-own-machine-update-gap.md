@@ -29,11 +29,22 @@ In a pool that has only a person's own machines, a chat or a wake is refused at 
 - [x] No CPU ceiling for a person's own machine, in the evaluator and in the reservation SQL
 - [x] Docs: own machines, compute pools, admin settings, configuration, Durable Objects
 
+## Found in review
+
+- [x] A wake starts its own wait: `reactivate` clears the start of the last one
+- [x] The new version can report before the tunnel is up: a run that waits keeps looking
+- [x] A machine that serves another project neither starts a wait nor explains a failure
+- [x] What an earlier look found does not explain a later one that finds no node
+
+A run pinned to one machine through the API still fails at once on an old version (`api.md` says so). No
+screen does that.
+
 ## Bounds
 
 A machine asks every 2 minutes, downloads about 40 MB (half a minute at 10 Mbit/s) and restarts, so 5 minutes
 covers the slow case. The run looks again every 5 seconds: at most 60 looks, once per run
-(`machineUpdateWaitStartedAt` is never reset).
+or wake (`machineUpdateWaitStartedAt`, reset in `reactivate`). The setting stops at 15 minutes, because the
+stuck-task sweep fails a queued run after 20.
 
 ## Acceptance criteria
 
