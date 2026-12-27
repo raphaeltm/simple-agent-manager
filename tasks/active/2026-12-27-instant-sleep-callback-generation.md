@@ -1,0 +1,72 @@
+# Rotate Instant callback generations when a sleep commits
+
+Task: `01MAVV8TK8V0CPJ5QWZQHB9A0N` (coordinator `01MAT689Y04HJPDHQ1PPS3RB9H`). Branch
+`sam/retire-instant-chats-node-hb9a0n`.
+
+## Problem
+
+An Instant (cf-container) chat's node and workspace rows get a new `callback_generation` only at
+wake (`persistRuntimeRecovering`, `durable-objects/vm-agent-container-recovery.ts`). A committed
+sleep leaves the generation unchanged. This change rotates both rows' generation in the same D1
+transaction that commits the sleep, so credentials minted for the runtime that just slept stop
+verifying at once. Detail lives in idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
+
+Also closes out PR #3304 (task file `tasks/active/2026-12-27-agent-process-env-hardening.md`):
+validate it against the merged code, archive it, and give every leftover a tracked home.
+
+## Research findings
+
+1. **Sleep writers** (rule 44). Rows reach `sleeping` through:
+   - `persistRuntimeSleeping` (container idle sleep, `vm-agent-container.ts` `markRuntimeSleeping`),
+     followed by `finalizeSessionSnapshotSleeping`, then `stop()`.
+   - `completeSleepTeardown` (`services/session-sleep-teardown.ts`): scheduled, fallback and
+     startup sleeps. Stops the container first, then a D1 batch, then `finalizeSessionSnapshotSleeping`.
+   - `scheduled/session-sleep-lifecycle-repair.ts`: `markSessionSnapshotSleeping`, then the row batch.
+   - `persistRuntimeSleepingAfterRevokedWake`: compensation after a wake lost authority; the
+     snapshot is already sleeping, no grant runs. The aborted wake minted tokens, so it rotates too.
+   - `restoreWakeableSleepingInstant` (`services/instant-sleeping-deletion-guard.ts`): returns a
+     workspace from a failed deletion's `stopping` to `sleeping`. No runtime ran since the sleep that
+     rotated, so it does not rotate.
+   - `finishAlreadySleeping`: rows for a snapshot an earlier grant already committed (and rotated).
+2. **One commit point.** All grant paths go through `markSessionSnapshotSleepingWithConfig`
+   (`services/session-snapshot-sleep-lifecycle.ts`), which writes `sleeping_at`. Rotation joins that
+   statement's batch, guarded on the grant having applied (`sleeping_at` equals this grant's
+   timestamp), so a sleep that ends `retry` or `aborted` before the grant rotates nothing.
+3. **Verification.** `verifyCallbackToken` → `assertCallbackCredentialGenerationCurrent`
+   (`services/callback-token-generation.ts`) compares for exact equality; a NULL row matches only a
+   token without a `cgen` claim. Once rotated, a first-launch (claimless) token is refused. Every sink
+   verifies through `verifyCallbackToken` (`tests/unit/services/callback-credential-generation.test.ts`).
+   Node routes: `verifyNodeCallbackAuth` (`services/node-callback-auth.ts`); `sleeping` is not a
+   terminal node status, so before this change a node token kept working through a sleep. MCP:
+   `validateActiveWorkspaceMcpToken` compares `callbackGeneration` with the workspace row.
+4. **Wake.** `loadRuntimeRecoveryContext` + `persistRuntimeRecovering` rotate again and mint new
+   credentials. Live resume (`vm-agent-container-agent-resume.ts`) excludes snapshots with
+   `sleeping_at` or a sleep claim, so it never reuses a slept generation.
+5. **Runtimes** (rule 61, rule 34). Gate on `nodes.runtime = 'cf-container'` in SQL. VM and
+   own-machine rows are not rotated. An unknown runtime is not rotated either: a VM node token has no
+   re-delivery path, so rotating it strands the host agent.
+6. **Round trips** (rule 60): two statements added to an existing batch; zero new round trips.
+
+## Implementation checklist
+
+- [ ] `services/instant-sleep-credential-retirement.ts`: shared statements/fragment
+- [ ] Join into `markSessionSnapshotSleepingWithConfig` batch (both receipt and non-receipt paths)
+- [ ] Rotate in `persistRuntimeSleepingAfterRevokedWake`
+- [ ] Record when a grant applied for a cf-container snapshot but rotated nothing (structured log)
+- [ ] Update comments: `callback-token-generation.ts`, `vm-agent-container-recovery.ts` (sleep writers), rule 34 text
+- [ ] Tests (real SQL, `createSqliteD1`): node + workspace pre-sleep token refused after sleep through
+      `verifyCallbackToken` / node route; claimless first-launch token refused; post-wake token
+      accepted; aborted/retry sleep leaves old token accepted; VM and own-machine rows untouched;
+      unknown runtime untouched; sleep→wake→sleep→wake twice; MCP token refused after sleep
+- [ ] Each guard deleted once; name the reddened test in the PR
+- [ ] Docs: public docs mention of Instant sleep credentials, if any
+- [ ] PR #3304 task file: run task-completion-validator against merged d769b9665, archive it
+- [ ] #3304 leftovers: confirm from PR body + idea updates; give each a home (idea or backlog file)
+
+## Acceptance criteria
+
+- [ ] After an Instant sleep commits, a credential issued before it is refused on node and workspace routes
+- [ ] A sleep that does not commit leaves existing credentials working
+- [ ] VM and own-machine rows are never rotated
+- [ ] Wake restores a working chat twice in a row (staging)
+- [ ] Staging: generation changed while asleep (D1, identifiers only), wake works twice, VM chat unaffected
