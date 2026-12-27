@@ -136,13 +136,15 @@ export async function resolveD1PrimaryLocationHint(
 
 async function readPlacementSettings(env: Env): Promise<PlacementSettings> {
   try {
-    const [mode, cacheMinutes, probeSamples, probeTimeoutMs] =
-      await resolveAdminSettingDetailsMany(env, [
+    const [mode, cacheMinutes, probeSamples, probeTimeoutMs] = await resolveAdminSettingDetailsMany(
+      env,
+      [
         'taskRunner.locationHint',
         'taskRunner.primaryRegionCacheMinutes',
         'taskRunner.placementProbeSamples',
         'taskRunner.placementProbeTimeoutMs',
-      ]);
+      ]
+    );
     return {
       mode: String(mode?.value ?? TASK_RUNNER_PLACEMENT_DEFAULTS.locationHint),
       cacheMinutes: Number(

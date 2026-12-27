@@ -773,9 +773,7 @@ describe('stable TaskRunner reactivation', () => {
 
   it('measures its placement again when a wake reactivates the runner', async () => {
     const input = await stableWake('tr-stable-placement');
-    const trace = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('fl=1\ncolo=IAD\n'));
+    const trace = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('fl=1\ncolo=IAD\n'));
     const stub = getStub(input.taskId);
     await runInDurableObject(stub, async (instance) => {
       await instance.start(buildStartInput(input.taskId));

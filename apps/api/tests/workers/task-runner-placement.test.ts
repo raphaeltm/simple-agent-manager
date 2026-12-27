@@ -210,7 +210,9 @@ describe('TaskRunner placement near the D1 primary', () => {
       lines.push(String(line));
     });
     // The caller's colo comes from the Worker request the start runs under.
-    const request = new Request('https://api.example.test/', { cf: { colo: 'LHR' } } as RequestInit);
+    const request = new Request('https://api.example.test/', {
+      cf: { colo: 'LHR' },
+    } as RequestInit);
     await runWithRequestColo(request, () => startWith('task-placement-log', 'ENAM'));
     expect(await waitForPlacementRow('task-placement-log')).toHaveLength(1);
     const probe = lines
@@ -221,7 +223,11 @@ describe('TaskRunner placement near the D1 primary', () => {
           return null;
         }
       })
-      .find((entry) => entry?.event === 'task_runner.placement_probe' || entry?.message === 'task_runner.placement_probe');
+      .find(
+        (entry) =>
+          entry?.event === 'task_runner.placement_probe' ||
+          entry?.message === 'task_runner.placement_probe'
+      );
     expect(probe).toMatchObject({
       taskId: 'task-placement-log',
       operation: 'start',

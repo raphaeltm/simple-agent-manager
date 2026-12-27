@@ -21,7 +21,8 @@ type Leg = 'd1' | 'project_data' | 'other_do' | 'vm_agent' | 'github' | 'other_f
 
 function legOf(trip: RoundTrip): Leg {
   if (trip.kind === 'd1' || trip.kind === 'd1_batch') return 'd1';
-  if (trip.kind === 'do') return trip.detail.startsWith('PROJECT_DATA.') ? 'project_data' : 'other_do';
+  if (trip.kind === 'do')
+    return trip.detail.startsWith('PROJECT_DATA.') ? 'project_data' : 'other_do';
   if (trip.detail.startsWith('vm ')) return 'vm_agent';
   if (trip.detail.startsWith('github ')) return 'github';
   return 'other_fetch';

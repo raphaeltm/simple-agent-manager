@@ -102,7 +102,11 @@ describe('resolveD1PrimaryLocationHint', () => {
     let fail = true;
     const run = vi.fn(async () => {
       if (fail) throw new Error('D1_ERROR: network connection lost');
-      return { success: true, results: [], meta: { served_by_region: 'WNAM', served_by_primary: true } };
+      return {
+        success: true,
+        results: [],
+        meta: { served_by_region: 'WNAM', served_by_primary: true },
+      };
     });
     const binding = tracked({ prepare: vi.fn(() => ({ run })) } as unknown as D1Database);
     expect(await resolveD1PrimaryLocationHint(binding, HOUR, TIMEOUT)).toBeNull();
@@ -148,7 +152,11 @@ describe('resolveD1PrimaryLocationHint', () => {
       let fail = false;
       const run = vi.fn(async () => {
         if (fail) throw new Error('D1_ERROR: network connection lost');
-        return { success: true, results: [], meta: { served_by_region: 'WNAM', served_by_primary: true } };
+        return {
+          success: true,
+          results: [],
+          meta: { served_by_region: 'WNAM', served_by_primary: true },
+        };
       });
       const binding = tracked({ prepare: vi.fn(() => ({ run })) } as unknown as D1Database);
       expect(await resolveD1PrimaryLocationHint(binding, HOUR, TIMEOUT)).toBe('wnam');
