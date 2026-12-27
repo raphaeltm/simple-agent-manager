@@ -26,7 +26,7 @@ describe('useTokenRefresh', () => {
 
     expect(fetchToken).toHaveBeenCalledTimes(1);
     expect(result.current.token).toBe('tok-123');
-    expect(result.current.error).toBe(null);
+    expect(result.current.error).toBeNull();
   });
 
   it('should not fetch when disabled', async () => {
@@ -41,7 +41,7 @@ describe('useTokenRefresh', () => {
       await Promise.resolve();
     });
 
-    expect(result.current.token).toBe(null);
+    expect(result.current.token).toBeNull();
     expect(result.current.loading).toBe(false);
     expect(fetchToken).not.toHaveBeenCalled();
   });
@@ -56,7 +56,7 @@ describe('useTokenRefresh', () => {
     });
 
     expect(result.current.error).toBe('Network error');
-    expect(result.current.token).toBe(null);
+    expect(result.current.token).toBeNull();
   });
 
   it('should schedule refresh before expiry', async () => {
@@ -210,7 +210,7 @@ describe('useTokenRefresh', () => {
       });
       expect(fetchToken).toHaveBeenCalledTimes(2);
       expect(result.current.token).toBe('tok-retry');
-      expect(result.current.error).toBe(null);
+      expect(result.current.error).toBeNull();
     });
 
     it('doubles the retry delay up to its cap, and a success resets it', async () => {
@@ -297,8 +297,8 @@ describe('useTokenRefresh', () => {
       });
 
       expect(fetchToken).toHaveBeenCalledTimes(1);
-      expect(result.current.error).toBe(null);
-      expect(result.current.token).toBe(null);
+      expect(result.current.error).toBeNull();
+      expect(result.current.token).toBeNull();
     });
 
     it('fetches again when re-enabled after a disable left a request in flight', async () => {
@@ -338,7 +338,7 @@ describe('useTokenRefresh', () => {
       });
       expect(fetchToken).toHaveBeenCalledTimes(2);
       expect(result.current.token).toBe('tok-again');
-      expect(result.current.error).toBe(null);
+      expect(result.current.error).toBeNull();
     });
 
     it('stops retrying once the user signs out', async () => {
@@ -361,7 +361,7 @@ describe('useTokenRefresh', () => {
         await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
       });
       expect(fetchToken).toHaveBeenCalledTimes(1);
-      expect(result.current.token).toBe(null);
+      expect(result.current.token).toBeNull();
     });
   });
 
