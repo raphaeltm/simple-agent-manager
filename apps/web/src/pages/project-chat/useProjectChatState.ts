@@ -311,7 +311,9 @@ export function useProjectChatState() {
     }
     newChatIntentRef.current = false;
     navigate(`/projects/${projectId}/chat/${start.sessionId}`, { replace: true });
-    void loadSessions().catch(() => undefined);
+    // The index does not have this chat yet: its answer would take the chat off the page again,
+    // and in a project without other chats the page would go back to "What do you want to build?".
+    void loadSessions({ fresh: true }).catch(() => undefined);
   };
 
   const handleNewChat = useCallback(() => {

@@ -391,7 +391,7 @@ Output binaries:
 - `vm-agent-linux-amd64` — production (x86)
 - `vm-agent-linux-arm64` — production (ARM)
 - `vm-agent-darwin-amd64` — local testing (Intel Mac)
-- `vm-agent-darwin-arm64` — local testing (Apple Silicon)
+- `vm-agent-darwin-arm64` — [people's own Macs](/docs/guides/own-machines/) (Apple silicon)
 
 ### Runtime-assets startup retries
 

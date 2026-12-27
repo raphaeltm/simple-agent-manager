@@ -158,7 +158,7 @@ export function useSessionLifecycle(
     showScrollButton,
     setShowScrollButton,
   } = useSessionPanels();
-  const sessionState = session ? deriveSessionState(session) : 'terminated';
+  const sessionState = session ? deriveSessionState(session, wake.isWaking) : 'terminated';
   const transcribeApiUrl = getTranscribeApiUrl();
 
   // ── DO WebSocket (sole message source) ──
@@ -215,12 +215,13 @@ export function useSessionLifecycle(
     ),
     onSessionStopped: useCallback(() => {
       reconcileStop();
+      if (wake.isWaking) return; // Not final mid-wake: the read says how it goes on.
       setSession((prev) => (prev ? { ...prev, status: 'stopped' } : prev));
       setAgentActivity('idle');
       setPromptStartedAt(null);
       // Stop any pending verify timer so it can't re-arm and flash the bar back on.
       stopVerifyDecayTimer();
-    }, [reconcileStop, stopVerifyDecayTimer]),
+    }, [reconcileStop, stopVerifyDecayTimer, wake.isWaking]),
     onSessionAccessChanged,
     onCatchUp: useSessionCatchUp(setSession, mergeRecentWindow, hydrateState),
     // What the agent's runtime did with a steer, on its transcript row.
@@ -354,6 +355,7 @@ export function useSessionLifecycle(
     projectId,
     sessionId,
     session,
+    isWaking: wake.isWaking,
     connectionState,
     mergeRecentWindow,
     sleepingWakePendingRef,

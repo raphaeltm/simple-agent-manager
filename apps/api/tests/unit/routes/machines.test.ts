@@ -127,7 +127,7 @@ describe('joining', () => {
     const created = await create();
     expect(created.status).toBe(201);
     expect(created.body.command).toBe(
-      `curl -fsSL https://api.example.com/api/machines/install.sh | sudo sh -s -- --code ${created.body.code}`
+      `{ echo SAM_JOIN_CODE=${created.body.code}; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh`
     );
     const joined = await enroll(created.body.code);
     expect(joined.status).toBe(201);
@@ -331,6 +331,24 @@ describe('a registered machine', () => {
     expect(body.cloudflared.url).toMatch(/cloudflared-linux-arm64$/);
     sqlite.exec(`UPDATE machine_enrollments SET facts_json = 'broken'`);
     expect(await ask()).toMatchObject({ status: 200, body: { cloudflared: null } });
+  });
+
+  it('of a Mac gets the connector for Macs, when it joins and later', async () => {
+    const enrollAs = async (over: object) =>
+      post('/enroll', {
+        code: (await create()).body.code,
+        installId: crypto.randomUUID(),
+        facts: { ...facts, os: 'darwin', arch: 'arm64', ...over },
+      });
+    const { nodeId, machineKey, cloudflared } = (await enrollAs({})).body;
+    expect(cloudflared.url).toMatch(/\/cloudflared-darwin-arm64\.tgz$/);
+    const later = await post(`/${nodeId}/token`, {}, { Authorization: `Bearer ${machineKey}` });
+    expect(later.body.cloudflared).toEqual(cloudflared);
+    expect((await request('')).body.machines).toContainEqual(
+      expect.objectContaining({ nodeId, os: 'darwin', arch: 'arm64' })
+    );
+    // An Intel Mac has no agent to run.
+    expect((await enrollAs({ arch: 'amd64' })).status).toBe(400);
   });
 
   it('hears which files of sleeping chats are still wanted', async () => {

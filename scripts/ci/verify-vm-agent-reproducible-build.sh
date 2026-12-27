@@ -57,19 +57,21 @@ run_build() {
 
 go_version_number=$(go env GOVERSION | sed 's/^go//')
 (cd "${src[deploy]}" && run_build deploy GO_VERSION="$go_version_number" \
-  make build-linux-amd64 build-linux-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
+  make build-linux-amd64 build-linux-arm64 build-darwin-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
   VERSION="$version" BUILD_DATE="$build_date")
 (cd "${src[installer]}" && run_build installer CGO_ENABLED=1 GOFLAGS=-tags=sam_ambient_probe \
   make build-all VERSION="$version" BUILD_DATE="$build_date")
 (cd "${src[no-cc]}" && run_build no-cc CC=/nonexistent/sam-no-c-compiler CXX=/nonexistent/sam-no-cxx-compiler GOAMD64=v3 \
-  make build-linux-amd64 build-linux-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
+  make build-linux-amd64 build-linux-arm64 build-darwin-arm64 prepare-builder CONTAINER_ARTIFACT_DIR=bin \
   VERSION="$version" BUILD_DATE="$build_date")
 
 status=0
 check_binary() {
   local label=$1 bin=$2 headers settings
   # Captured first: `cmd | grep -q` under pipefail can report the producer's SIGPIPE.
-  headers=$(readelf -lW "$bin")
+  # A Mac binary is not ELF, and always links the system library.
+  headers=""
+  [[ $bin == *darwin* ]] || headers=$(readelf -lW "$bin")
   settings=$(go version -m "$bin")
   if grep -q 'INTERP' <<<"$headers"; then
     echo "::error::$label has an ELF interpreter (dynamically linked)" >&2
@@ -100,7 +102,8 @@ compare() {
 
 compare vm-agent-linux-amd64 deploy installer no-cc
 compare vm-agent-linux-arm64 deploy installer no-cc
+compare vm-agent-darwin-arm64 deploy installer no-cc
 compare sam-builder-linux-amd64 deploy no-cc
 
-[ "$status" -eq 0 ] && echo "VM-agent linux/amd64, linux/arm64 and sam-builder builds are static and byte-identical across environments"
+[ "$status" -eq 0 ] && echo "VM-agent linux/amd64, linux/arm64, darwin/arm64 and sam-builder builds are cgo-free and byte-identical across environments"
 exit "$status"

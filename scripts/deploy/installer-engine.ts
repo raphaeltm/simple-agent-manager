@@ -414,7 +414,7 @@ export async function runInstallerEngine(
           `VERSION=${env.VM_AGENT_RELEASE}`,
           `BUILD_DATE=${env.VM_AGENT_BUILD_DATE}`,
         ];
-        // The two architectures publish-vm-agent-artifacts.sh uploads. prepare-container
+        // The targets publish-vm-agent-artifacts.sh uploads. prepare-container
         // reuses the linux/amd64 one instead of compiling it a second time.
         if (!c.skipAgent)
           await execute('make', [
@@ -422,6 +422,7 @@ export async function runInstallerEngine(
             'packages/vm-agent',
             'build-linux-amd64',
             'build-linux-arm64',
+            'build-darwin-arm64',
             ...version,
           ]);
         await execute('make', [

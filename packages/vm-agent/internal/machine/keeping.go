@@ -17,7 +17,9 @@ import (
 const keptReportLimit = 500
 
 // keptCaches are folders in a workspace's home that programs fill again by themselves.
-var keptCaches = []string{".cache", ".npm/_cacache", ".gradle/caches", ".cargo/registry", "go/pkg/mod"}
+// On a Mac they include what Xcode built and its simulators.
+var keptCaches = []string{".cache", ".npm/_cacache", ".gradle/caches", ".cargo/registry", "go/pkg/mod",
+	"Library/Caches", "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator", ".cocoapods/repos"}
 
 // injectedSignIns are files in a workspace's home that SAM writes for the agent at each start, with
 // what it signs in with. The backup leaves the same ones out (homeExcludeFiles in the server package).
@@ -150,7 +152,7 @@ func (m *slotManager) continueFiles(ctx context.Context, slot *Slot) (*Slot, err
 	if old == nil || old.ProjectID != slot.ProjectID || !exists(m.layout.SlotDir(old.WorkspaceID)) {
 		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
-	if err := os.Rename(m.layout.SlotDir(old.WorkspaceID), m.layout.SlotDir(slot.WorkspaceID)); err != nil {
+	if err := m.layout.moveSlotDir(old.WorkspaceID, slot.WorkspaceID); err != nil {
 		slog.Error("machine: kept files not usable, the backup is used", "workspaceId", slot.WorkspaceID, "error", err)
 		return slot, m.change(slot.WorkspaceID, func(s *Slot) { s.Continues = "" })
 	}
@@ -197,7 +199,7 @@ func (m *slotManager) giveBack(slot *Slot) error {
 	if err := stripSlot(from); err != nil {
 		return err
 	}
-	if err := os.Rename(from, to); err != nil {
+	if err := m.layout.moveSlotDir(slot.WorkspaceID, slot.Continues); err != nil {
 		return err
 	}
 	// The chat worked on them until now.
@@ -289,7 +291,8 @@ func (m *slotManager) dropCaches(ctx context.Context, slot *Slot) {
 		}
 		defer root.Close()
 		for _, cache := range keptCaches {
-			if err := root.RemoveAll(filepath.Join("home", cache)); err != nil {
+			// Without the few files that macOS guards: see vacate.
+			if err := root.RemoveAll(filepath.Join("home", cache)); err != nil && !errors.Is(err, os.ErrPermission) {
 				return err
 			}
 		}
@@ -305,11 +308,21 @@ func (m *slotManager) measure(ctx context.Context, slot *Slot) {
 // count adds up the disk space of kept files, for the machine's page in SAM.
 func (m *slotManager) count(ctx context.Context, slot *Slot) error {
 	var bytes int64
-	err := filepath.WalkDir(m.layout.SlotDir(slot.WorkspaceID), func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil || ctx.Err() != nil {
-			return errors.Join(err, ctx.Err())
+	dir, err := filepath.EvalSymlinks(m.layout.SlotDir(slot.WorkspaceID))
+	if err != nil {
+		return err
+	}
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		info, err := entry.Info()
+		var info fs.FileInfo
+		if err == nil {
+			info, err = entry.Info()
+		}
+		if path != dir && errors.Is(err, os.ErrPermission) {
+			return nil // a folder that macOS guards: see vacate
+		}
 		if err != nil {
 			return err
 		}
