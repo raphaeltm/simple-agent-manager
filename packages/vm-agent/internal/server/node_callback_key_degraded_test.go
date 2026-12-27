@@ -137,3 +137,26 @@ func TestNodeKeyLossKnownInterimStateKeepsManagementAndReportingAvailable(t *tes
 		})
 	}
 }
+
+func TestNodeKeyFailureKnownInterimStateFencesMissingBootMetadata(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	// A non-regular key path makes first-start pinning unavailable before a
+	// workspace metadata row exists. Never run bootstrap in this state.
+	if err := os.Mkdir(dbPath+".callback-key", 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := newWorkspaceBuildQueueDepthTestServer(t, "node-1", 1, func(c *config.Config) {
+		c.CallbackToken = "original-fixture"
+		c.CallbackTokenFile = filepath.Join(dir, "callback-token")
+		c.PersistenceDBPath = dbPath
+		c.WorkspaceID = "no-row"
+	})
+	runtime, _ := s.getWorkspaceRuntime("no-row")
+	if runtime == nil || !runtime.MetadataUnavailable || runtime.CallbackToken != "" {
+		t.Fatal("missing boot row bypassed the degraded credential fence")
+	}
+	if err := s.BootstrapWorkspace(context.Background(), s.config, nil); err != nil {
+		t.Fatal("known degraded bootstrap would exit the process")
+	}
+}

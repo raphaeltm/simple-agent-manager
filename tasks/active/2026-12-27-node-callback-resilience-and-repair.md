@@ -43,7 +43,7 @@ Real-loop challenge regression failed on original code; genuine SAM403 control p
 
 ## Phase split
 
-This PR changes response recognition and retry policy only. The remaining repair, Operations UI, legacy runbook and live evidence stay tracked here for PR 2; this overall task is not archived with PR 1. Staging and merge gates remain pending. Initial task-file push to main was refused by branch protection, so its commit is included here rather than bypassing protection.
+PR1 changes response recognition and retry policy only. The remaining repair, Operations UI, legacy runbook and live evidence stay tracked here for PR 2; this overall task is not archived with PR 1. Staging and merge gates remain pending. Initial task-file push to main was refused by branch protection, so its commit is included here rather than bypassing protection.
 
 ## PR2 implementation notes
 
