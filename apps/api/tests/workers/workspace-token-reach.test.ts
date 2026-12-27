@@ -12,7 +12,7 @@
  * Token values are never printed: assertions compare them, or read claim names only.
  */
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
-import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
+import { createLocalJWKSet, decodeJwt, decodeProtectedHeader, jwtVerify } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
@@ -23,6 +23,7 @@ import {
   signWorkspaceConnectionToken,
 } from '../../src/services/jwt';
 import { verifyWorkspaceConnectionToken } from '../../src/services/jwt-verify';
+import { buildNodeCloudInit } from '../../src/services/node-provisioning-cloud-init';
 import { seedNode, seedSignedInUser, seedUser, seedWorkspace } from './helpers/seed-d1';
 
 const testEnv = (): Env => ({ ...env }) as Env;
@@ -96,6 +97,23 @@ describe('request logs never hold a token carried in the path', () => {
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.some((line) => line.includes(token))).toBe(false);
     expect(lines.some((line) => line.includes(signature))).toBe(false);
+  });
+
+  // These path values are not JWT-shaped, so only the path redaction can keep them out.
+  it.each([
+    ['/api/bootstrap/', ''],
+    ['/api/projects/invite-links/', '/request'],
+  ])('redacts the value after %s on the request line', async (prefix, tail) => {
+    const value = `fixture-${crypto.randomUUID()}`;
+
+    await call(
+      new Request(`https://api.${env.BASE_DOMAIN}${prefix}${value}${tail}`, { method: 'POST' })
+    );
+
+    const requestLines = lines.filter((line) => line.includes('"http.request"'));
+    expect(requestLines).toHaveLength(1);
+    expect(JSON.parse(requestLines[0] ?? '{}').path).toBe(`${prefix}[REDACTED]${tail}`);
+    expect(lines.some((line) => line.includes(value))).toBe(false);
   });
 
   it('still logs ordinary request paths unchanged', async () => {
@@ -180,6 +198,7 @@ describe('browser requests a VM agent receives', () => {
     expect(nodeClaims.aud).toEqual(browserClaims.aud);
     expect(nodeClaims.iss).toBe(browserClaims.iss);
     expect(nodeClaims.exp).toBe(browserClaims.exp);
+    expect(browserClaims.sessionNotAfter).toBe(Math.floor(notAfter.getTime() / 1000));
     expect(nodeClaims.sessionNotAfter).toBe(browserClaims.sessionNotAfter);
     // Signed so the node's own checks pass: the Worker's key, issuer, audience and workspace.
     const verified = await verifyWorkspaceConnectionToken(nodeToken, testEnv());
@@ -194,7 +213,10 @@ describe('browser requests a VM agent receives', () => {
     expect(cookie).not.toContain('sam_port_access');
   });
 
-  it('signs the node token so it verifies against the published JWKS, as the VM agent does', async () => {
+  // Deployed agents are not updated in place, so the token must pass their unchanged
+  // `ValidateWorkspaceToken` (`packages/vm-agent/internal/auth/jwt.go`). The expected values come
+  // from the boot config a node really gets, not from the browser token or the signer.
+  it('signs a node token that a deployed VM agent accepts with its boot configuration', async () => {
     const userId = `tok-jwks-${suffix().toLowerCase()}`;
     const { workspaceId, host } = await seedVmWorkspace(userId);
     const { sessionToken } = await signedInSession(userId);
@@ -203,16 +225,44 @@ describe('browser requests a VM agent receives', () => {
     });
     await call(new Request(`https://${host}/agent/ws?token=${token}`));
     const nodeToken = forwarded().url.searchParams.get('token') ?? '';
-
+    expect(nodeToken).not.toBe(token);
     vi.unstubAllGlobals();
-    const jwks = await call(new Request(`https://api.${env.BASE_DOMAIN}/.well-known/jwks.json`));
-    // createLocalJWKSet picks the key by the token's `kid`, as keyfunc does in the VM agent.
-    const { payload } = await jwtVerify(nodeToken, createLocalJWKSet(await jwks.json()), {
+
+    const bootConfig = await buildNodeCloudInit({
+      env: testEnv(),
+      node: { id: 'node-boot-config', userId },
+      runtimeIncarnationId: null,
+      callbackToken: 'fixture-callback',
+      providerName: 'hetzner',
+    });
+    const setting = (name: string) =>
+      new RegExp(`Environment=${name}=(\\S+)`).exec(bootConfig)?.[1];
+    const issuer = setting('CONTROL_PLANE_URL');
+    const jwksUrl = setting('JWKS_ENDPOINT') ?? '';
+    // Unset on the node, so the agent uses CONTROL_PLANE_URL as issuer and this default
+    // audience (`packages/vm-agent/internal/config/config_load.go`).
+    expect(setting('JWT_ISSUER')).toBeUndefined();
+    expect(setting('JWT_AUDIENCE')).toBeUndefined();
+    expect(issuer).toBeDefined();
+
+    const jwks = (await (await call(new Request(jwksUrl))).json()) as {
+      keys: Array<{ kid: string }>;
+    };
+    const { kid } = decodeProtectedHeader(nodeToken);
+    expect(jwks.keys.map((key) => key.kid)).toContain(kid);
+
+    const { payload } = await jwtVerify(nodeToken, createLocalJWKSet(jwks), {
       algorithms: ['RS256'],
       audience: 'workspace-terminal',
-      issuer: decodeJwt(token).iss,
+      issuer,
+      requiredClaims: ['exp', 'sub', 'workspace'],
     });
     expect(payload.workspace).toBe(workspaceId);
+    expect(payload.sub).toBe(userId);
+    // The agent refuses a `node` claim that is not its own id, and this token names no node.
+    expect(payload.node).toBeUndefined();
+    // An uncapped browser session stays uncapped: the agent reads this claim as an int64.
+    expect(payload.sessionNotAfter).toBeUndefined();
     expect(payload.sessionToken).toBeUndefined();
   });
 

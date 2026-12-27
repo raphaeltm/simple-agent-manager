@@ -511,6 +511,27 @@ describe.skipIf(skipWithoutDocker)('the box Caddy routes (live)', () => {
       expect(nodeSeen[0]?.url).toBe(`/deployment/app-ingress/${APP_HOST}/socket`);
       expect(nodeSeen[0]?.headers['x-sam-node-authorization']).toBe('Bearer worker-decided');
     });
+
+    // Caddy's rewrite keeps the client's query when the new URI has none, so the Worker always
+    // sends the `?` (`services/node-websocket-gateway.ts`).
+    it("does not restore the client's query when the Worker decides an empty one", async () => {
+      decide = () => ({
+        status: 200,
+        headers: {
+          'X-SAM-Upstream': `127.0.0.1:${ports.node}`,
+          'X-SAM-Upstream-Uri': '/agent/ws?',
+          'X-SAM-Upstream-Authorization': '',
+          'X-SAM-Upstream-Cookie': '',
+          'X-SAM-Node-Id': 'NODE-REAL',
+          'X-SAM-Workspace-Id': 'WS-REAL',
+        },
+      });
+      const reply = await send(WS_HOST, '/agent/ws?token=client-value', {}, true);
+      expect(reply.status).toBe(101);
+      expect(nodeSeen).toHaveLength(1);
+      expect(new URL(nodeSeen[0]?.url ?? '', 'http://node').pathname).toBe('/agent/ws');
+      expect(nodeSeen[0]?.url).not.toContain('client-value');
+    });
   });
 
   describe('Set-Cookie on port-preview sockets', () => {

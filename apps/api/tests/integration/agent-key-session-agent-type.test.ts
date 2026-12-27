@@ -4,8 +4,8 @@
  * encrypted user keys, one per agent type, and the workspace's agent-session rows.
  *
  * Every refusal is paired with the owner path through the same fixture, and each refusal also
- * asserts that no task row was written and no session attribution moved, so a refusal cannot
- * pass by the route being broken outright.
+ * asserts that no credential table was queried, no task row was written and no session
+ * attribution moved. The owner path shows those queries are visible to this recorder.
  */
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
@@ -33,6 +33,15 @@ const CODEX_KEY = ['fixture', 'codex', 'key'].join('-');
 
 let sqlite: Database.Database;
 let env: Env;
+/** Every statement the route prepared on the D1 binding during the last request. */
+let prepared: string[] = [];
+
+/** The prepared statements that read a table holding stored credentials. */
+function credentialQueries() {
+  return prepared.filter((sql) =>
+    /\b(credentials|platform_credentials|cc_credentials|cc_attachments)\b/i.test(sql)
+  );
+}
 
 async function seedKey(id: string, agentType: string, provider: string, value: string) {
   const { ciphertext, iv } = await encrypt(value, ENCRYPTION_KEY);
@@ -63,8 +72,14 @@ function seedSession(
 beforeEach(async () => {
   sqlite = new Database(':memory:');
   createAllSchemaTables(sqlite, schema);
+  const database = createSqliteD1(sqlite);
+  const prepare = database.prepare.bind(database);
+  database.prepare = (sql: string) => {
+    prepared.push(sql);
+    return prepare(sql);
+  };
   env = {
-    DATABASE: createSqliteD1(sqlite),
+    DATABASE: database,
     ENCRYPTION_KEY,
     BASE_DOMAIN: 'fixture.example',
     // Direct keys only: this suite is about which key leaves, not the model proxy.
@@ -95,6 +110,7 @@ async function agentKey(body: Record<string, unknown>) {
       : c.json({ error: 'fixture_error', message: String(err) }, 500)
   );
   app.route('/api/workspaces', runtimeRoutes);
+  prepared = [];
   const response = await app.request(
     '/api/workspaces/w1/agent-key',
     {
@@ -131,6 +147,7 @@ function expectRefusedWithoutEffects(result: { status: number; text: string }, s
   expect(result.text).not.toContain(CODEX_KEY);
   for (const id of sessions) expect(attribution(id)).toEqual({ ref: null, gen: 0 });
   expect(taskCredentialSource()).toBeNull();
+  expect(credentialQueries()).toEqual([]);
 }
 
 describe('agent-key returns the key for the session agent type only', () => {
@@ -140,6 +157,7 @@ describe('agent-key returns the key for the session agent type only', () => {
     expect(result.status).toBe(200);
     expect(JSON.parse(result.text).apiKey).toBe(CLAUDE_KEY);
     expect(attribution('s-claude').gen).toBe(1);
+    expect(credentialQueries().length).toBeGreaterThan(0);
   });
 
   it('refuses a different agent type for the same session, before any credential is used', async () => {
@@ -182,10 +200,42 @@ describe('agent-key returns the key for the session agent type only', () => {
     });
   });
 
-  it("refuses a session id that is another workspace's", async () => {
-    seedSession('s-other', 'openai-codex', 'running', 'w2');
-    const result = await agentKey({ agentType: 'openai-codex', agentSessionId: 's-other' });
-    expectRefusedWithoutEffects(result, ['s-other']);
+  // A live codex session exists, so dropping the id and falling back to the workspace-wide
+  // comparison would admit the request.
+  it('refuses a session id that does not exist', async () => {
+    seedSession('s-codex', 'openai-codex');
+    const result = await agentKey({ agentType: 'openai-codex', agentSessionId: 's-missing' });
+    expectRefusedWithoutEffects(result, ['s-codex']);
+  });
+
+  // Project workspaces and workspaces with no project take different lookups before the
+  // credential read, so both shapes are run.
+  describe.each([
+    { shape: 'a project workspace', unlink: false },
+    { shape: 'a workspace with no project', unlink: true },
+  ])('session ids outside $shape and user', ({ unlink }) => {
+    beforeEach(() => {
+      if (unlink) sqlite.exec("UPDATE workspaces SET project_id = NULL WHERE id = 'w1'");
+      seedSession('s-codex', 'openai-codex');
+    });
+
+    it('owner path: its own session gets the key', async () => {
+      const result = await agentKey({ agentType: 'openai-codex', agentSessionId: 's-codex' });
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.text).apiKey).toBe(CODEX_KEY);
+    });
+
+    it("refuses a session id that is another workspace's", async () => {
+      seedSession('s-other', 'openai-codex', 'running', 'w2');
+      const result = await agentKey({ agentType: 'openai-codex', agentSessionId: 's-other' });
+      expectRefusedWithoutEffects(result, ['s-codex', 's-other']);
+    });
+
+    it("refuses a session id that is another user's in this workspace", async () => {
+      seedSession('s-codex-u2', 'openai-codex', 'running', 'w1', 'u2');
+      const result = await agentKey({ agentType: 'openai-codex', agentSessionId: 's-codex-u2' });
+      expectRefusedWithoutEffects(result, ['s-codex', 's-codex-u2']);
+    });
   });
 
   it('allows any type for a session with no recorded agent type (the browser picks it)', async () => {
