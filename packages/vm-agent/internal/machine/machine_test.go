@@ -126,7 +126,9 @@ type stubLauncher struct {
 	unknown error // what Address answers when Docker itself is away
 	// removeFails is how often Remove fails before it works.
 	removeFails int
-	hits        []seen
+	// shields is what ShieldsSecret answers.
+	shields bool
+	hits    []seen
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -202,6 +204,11 @@ func (l *stubLauncher) Stop(_ context.Context, id string) error {
 }
 
 func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
+func (l *stubLauncher) ShieldsSecret() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.shields
+}
 
 func (l *stubLauncher) started() int {
 	l.mu.Lock()
@@ -475,9 +482,12 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 // The MCP token renewal carries the same two credentials plus the token it renews. The token must
 // reach SAM unchanged, with the machine's node credential in place of the slot secret.
 func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
-	r := newRig(t, &stubLauncher{})
+	r := newRig(t, &stubLauncher{shields: true})
 	one, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1", ProjectID: "P1"})
 	two, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "P2"})
+	if err := r.slots.start(context.Background(), one); err != nil {
+		t.Fatal(err)
+	}
 	do := func(path, secret string) int {
 		body := map[string]string{"nodeId": "NODE1", "nodeToken": secret, "mcpToken": "mcp-WS1"}
 		return call(r.broker, "POST", path, "workspace-token", nil, body).Code
@@ -509,6 +519,73 @@ func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
 	}
 	if strings.Contains(calls[0].body, one.Secret) {
 		t.Error("the slot secret reached SAM")
+	}
+}
+
+// A slot whose secret the chat's own processes may read (an older start, or a Mac) must not let
+// its MCP token outlive the hard lifetime: the broker answers with SAM's designed "renewal
+// unavailable", so the agent stops asking. The workspace callback token renews as before.
+func TestBrokerRefusesAnMcpTokenRenewalForASlotWhoseSecretIsNotShielded(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	one, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1", ProjectID: "P1"})
+	if err := r.slots.start(context.Background(), one); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]string{"nodeId": "NODE1", "nodeToken": one.Secret, "mcpToken": "mcp-WS1"}
+	w := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/mcp-token/renew", "workspace-token", nil, body)
+	var answer map[string]string
+	_ = json.Unmarshal(w.Body.Bytes(), &answer)
+	if w.Code != http.StatusForbidden || answer["error"] != "MCP_TOKEN_RENEWAL_UNAVAILABLE" {
+		t.Fatalf("renewal for an unshielded slot: %d %s", w.Code, w.Body)
+	}
+	if calls := r.sam.calls("/api/workspaces/WS1/mcp-token/renew"); len(calls) != 0 {
+		t.Fatalf("the renewal reached SAM: %+v", calls)
+	}
+	// Without the slot secret it stays a credential error, as for a shielded slot.
+	body["nodeToken"] = "not-the-secret"
+	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/mcp-token/renew", "workspace-token", nil, body).Code; got != 401 {
+		t.Errorf("renewal without the slot secret: %d", got)
+	}
+	// Control: the same slot still renews its workspace callback token.
+	renewal := map[string]string{"nodeId": "NODE1", "nodeToken": one.Secret}
+	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/callback-token/renew", "workspace-token", nil, renewal).Code; got != 200 {
+		t.Errorf("callback token renewal: %d", got)
+	}
+}
+
+// Every successful start records whether it shielded the slot secret, in memory and on disk, and a
+// later start without that protection clears it.
+func TestASlotRecordsWhetherItsLastStartShieldedTheSecret(t *testing.T) {
+	stub := &stubLauncher{}
+	r := newRig(t, stub)
+	slot, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1"})
+	if r.slots.get("WS1").SecretShielded {
+		t.Fatal("a slot that never started is shielded")
+	}
+	stub.mu.Lock()
+	stub.shields = true
+	stub.mu.Unlock()
+	if err := r.slots.start(context.Background(), slot); err != nil {
+		t.Fatal(err)
+	}
+	if !r.slots.get("WS1").SecretShielded {
+		t.Fatal("a shielded start was not recorded")
+	}
+	reloaded := newSlotManager(r.layout, r.slots.cp, r.launcher)
+	if err := reloaded.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.get("WS1"); got == nil || !got.SecretShielded {
+		t.Fatalf("the record on disk lost it: %+v", got)
+	}
+	stub.mu.Lock()
+	stub.shields = false
+	stub.mu.Unlock()
+	if err := r.slots.start(context.Background(), slot); err != nil {
+		t.Fatal(err)
+	}
+	if r.slots.get("WS1").SecretShielded {
+		t.Fatal("an unshielded start kept the earlier record")
 	}
 }
 
@@ -747,6 +824,7 @@ func (l *processLauncher) Dial(ctx context.Context, address string) (net.Conn, e
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
+func (l *processLauncher) ShieldsSecret() bool                             { return false }
 func (l *processLauncher) Remove(ctx context.Context, id string) error     { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

@@ -346,6 +346,11 @@ func (accountLauncher) as(number int, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// ShieldsSecret: on macOS another process of the chat's account can read the agent's start-up
+// environment, which holds the slot secret. Tracked by
+// tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md.
+func (accountLauncher) ShieldsSecret() bool { return false }
+
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()

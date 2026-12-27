@@ -13,6 +13,8 @@ import (
 const (
 	maxBrokerBody  = 4 << 20
 	maxRenewalBody = 64 << 10
+	// mcpTokenRenewalUnavailable is SAM's designed answer for a runtime that does not renew.
+	mcpTokenRenewalUnavailable = "MCP_TOKEN_RENEWAL_UNAVAILABLE"
 )
 
 // broker answers the node-level calls of a slot's agent. The agent was written to hold the node
@@ -80,9 +82,9 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
-// the node's in the body. The slot sends its secret as the second. The workspace's MCP token renewal
-// also names the token to renew, which passes through unchanged; the control plane answers it for
-// an own machine with its designed "renewal unavailable" status, and the slot secret stays here.
+// the node's in the body. The slot sends its secret as the second, and it stays here. The
+// workspace's MCP token renewal also names the token to renew, which passes through unchanged, and
+// only for a slot started with its secret shielded (Slot.SecretShielded).
 func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string) {
 	var renewal struct {
 		NodeID    string `json:"nodeId"`
@@ -95,6 +97,16 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 	}
 	if json.Unmarshal(body, &renewal) != nil || !slot.owns(renewal.NodeToken) {
 		reply(w, http.StatusUnauthorized, map[string]string{"error": "slot secret required"})
+		return
+	}
+	// A renewed MCP token outlives its hard lifetime, so it needs a slot whose secret the chat's own
+	// processes cannot read. Otherwise the answer is SAM's own "renewal unavailable": the agent then
+	// stops asking about that token and the session keeps it until its hard lifetime.
+	if path == pathpkg.Join("/api/workspaces", slot.WorkspaceID, "mcp-token/renew") && !slot.SecretShielded {
+		reply(w, http.StatusForbidden, map[string]string{
+			"error":   mcpTokenRenewalUnavailable,
+			"message": "SAM MCP tokens are not renewed for this workspace on this machine",
+		})
 		return
 	}
 	renewal.NodeID, renewal.NodeToken = b.cp.id.NodeID, b.cp.token()

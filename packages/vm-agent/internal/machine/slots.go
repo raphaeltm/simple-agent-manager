@@ -61,6 +61,10 @@ type Slot struct {
 	// Generation is the newest run of the workspace SAM restarted. A deletion meant for an older one
 	// must not take this one's files.
 	Generation string `json:"generation,omitempty"`
+	// SecretShielded is set by every start that succeeded with a launcher that keeps the slot secret
+	// from the chat's processes (launcher.ShieldsSecret). A slot that still runs from an earlier
+	// start, for example from before an update, does not have it until it starts again.
+	SecretShielded bool `json:"secretShielded,omitempty"`
 }
 
 // createRequest is the part of SAM's create call the supervisor needs. The whole call goes to the
@@ -336,6 +340,11 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir}
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {
+		return err
+	}
+	// Only now: Start replaces what an earlier start left running, which may not have been shielded.
+	shielded := m.launcher.ShieldsSecret()
+	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = shielded }); err != nil {
 		return err
 	}
 	m.setAddress(slot.WorkspaceID, address)
