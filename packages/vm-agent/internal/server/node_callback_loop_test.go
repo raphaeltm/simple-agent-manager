@@ -10,13 +10,15 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
+type nodeHeartbeatResponseCase struct {
+	name, contentType, body string
+	terminal                bool
+}
+
 // Exercise the ticker that actually owns heartbeat delivery, not a direct call
 // to the classifier. Both responses use 403: only SAM's rejection may stop it.
 func TestNodeHeartbeatLoopDistinguishesChallengeFromSAM(t *testing.T) {
-	for _, tc := range []struct {
-		name, contentType, body string
-		terminal                bool
-	}{
+	for _, tc := range []nodeHeartbeatResponseCase{
 		{"cloudflare challenge", "text/html", `<html><title>Just a moment...</title></html>`, false},
 		{"SAM rejection", "application/json; charset=UTF-8", `{"error":"FORBIDDEN","message":"Insufficient token scope"}`, true},
 		{"unrelated JSON", "application/json", `{"error":"denied","message":"edge rejection"}`, false},
@@ -25,43 +27,48 @@ func TestNodeHeartbeatLoopDistinguishesChallengeFromSAM(t *testing.T) {
 		{"malformed JSON", "application/json", `{"error":"FORBIDDEN","message":`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var requests atomic.Int32
-			recovered := make(chan struct{}, 1)
-			cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if requests.Add(1) == 1 {
-					w.Header().Set("Content-Type", tc.contentType)
-					w.WriteHeader(http.StatusForbidden)
-					_, _ = w.Write([]byte(tc.body))
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"status":"running","healthStatus":"healthy"}`))
-				select {
-				case recovered <- struct{}{}:
-				default:
-				}
-			}))
-			defer cp.Close()
-			s := &Server{config: &config.Config{ControlPlaneURL: cp.URL, NodeID: "node-1", CallbackToken: "fixture", HeartbeatInterval: 5 * time.Millisecond}, callbackToken: "fixture", errorReporter: newTestErrorReporter(), done: make(chan struct{})}
-			defer close(s.done)
-			s.startNodeHealthReporter()
-			if tc.terminal {
-				waitFor(t, s.controlPlaneCallbacksStopped, "SAM rejection must latch")
-				time.Sleep(40 * time.Millisecond)
-				if got := requests.Load(); got != 1 {
-					t.Fatalf("revoked identity retried: %d requests", got)
-				}
-			} else {
-				select {
-				case <-recovered:
-				case <-time.After(time.Second):
-					t.Fatal("heartbeat loop never recovered after non-SAM 403")
-				}
-				if s.controlPlaneCallbacksStopped() {
-					t.Fatal("intermediary response disowned the node")
-				}
-			}
+			runNodeHeartbeatResponseCase(t, tc)
 		})
+	}
+}
+
+func runNodeHeartbeatResponseCase(t *testing.T, tc nodeHeartbeatResponseCase) {
+	t.Helper()
+	var requests atomic.Int32
+	recovered := make(chan struct{}, 1)
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Type", tc.contentType)
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(tc.body))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"running","healthStatus":"healthy"}`))
+		select {
+		case recovered <- struct{}{}:
+		default:
+		}
+	}))
+	defer cp.Close()
+	s := &Server{config: &config.Config{ControlPlaneURL: cp.URL, NodeID: "node-1", CallbackToken: "fixture", HeartbeatInterval: 5 * time.Millisecond}, callbackToken: "fixture", errorReporter: newTestErrorReporter(), done: make(chan struct{})}
+	defer close(s.done)
+	s.startNodeHealthReporter()
+	if tc.terminal {
+		waitFor(t, s.controlPlaneCallbacksStopped, "SAM rejection must latch")
+		time.Sleep(40 * time.Millisecond)
+		if got := requests.Load(); got != 1 {
+			t.Fatalf("revoked identity retried: %d requests", got)
+		}
+	} else {
+		select {
+		case <-recovered:
+		case <-time.After(time.Second):
+			t.Fatal("heartbeat loop never recovered after non-SAM 403")
+		}
+		if s.controlPlaneCallbacksStopped() {
+			t.Fatal("intermediary response disowned the node")
+		}
 	}
 }
 
@@ -77,15 +84,7 @@ func TestNodeReadyRetriesChallengeWithinBudget(t *testing.T) {
 			cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				n := requests.Add(1)
 				if n == 1 {
-					if terminal {
-						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(403)
-						_, _ = w.Write([]byte(samRejectionBody(403)))
-					} else {
-						w.Header().Set("Content-Type", "text/html")
-						w.WriteHeader(403)
-						_, _ = w.Write([]byte("<html>Just a moment</html>"))
-					}
+					writeReadyRejectionFixture(w, terminal)
 					return
 				}
 				w.WriteHeader(204)
@@ -133,7 +132,17 @@ func TestNodeHeartbeatLoopBacksOffAndCapsDelay(t *testing.T) {
 			t.Fatal("heartbeat retries stopped instead of remaining bounded")
 		}
 	}
-	if got := nextNodeCallbackDelay(20*time.Millisecond, 20*time.Millisecond); got != 20*time.Millisecond {
+	if nextNodeCallbackDelay(20*time.Millisecond, 20*time.Millisecond) != 20*time.Millisecond {
 		t.Fatal("backoff exceeded cap")
 	}
+}
+
+func writeReadyRejectionFixture(w http.ResponseWriter, terminal bool) {
+	contentType, body := "text/html", "<html>Just a moment</html>"
+	if terminal {
+		contentType, body = "application/json", samRejectionBody(403)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(403)
+	_, _ = w.Write([]byte(body))
 }
