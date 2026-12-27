@@ -50,6 +50,19 @@ async function cachedPaths(page: Page): Promise<string[]> {
   });
 }
 
+async function readSaved(page: Page, entry: string): Promise<string> {
+  return page.evaluate(async (path) => (await (await caches.match(path))?.text()) ?? 'none', entry);
+}
+
+/** Open the app again and wait until the worker has dealt with that answer too. */
+async function openAgain(context: BrowserContext, path: string): Promise<Page> {
+  const page = await open(context, path);
+  const before = await readSaved(page, '/__sam/confirmed-at');
+  await page.reload({ waitUntil: 'commit' });
+  await expect.poll(() => readSaved(page, '/__sam/confirmed-at')).not.toBe(before);
+  return page;
+}
+
 /** Which release the worker would show without the server. */
 async function expectSaved(page: Page, release: string): Promise<void> {
   await expect
@@ -141,6 +154,8 @@ test('a tab one release behind keeps working', async ({ context }) => {
   server.site = makeRelease('r2');
   const newTab = await open(context, '/dashboard');
   await expectSaved(newTab, 'r2');
+  // Opening the new release more often does not make it its own predecessor.
+  await openAgain(context, '/dashboard');
 
   // The host answers r1's script with index.html now, so it has to come from the device.
   await oldTab.evaluate('openRoute("chat")');
@@ -163,6 +178,113 @@ test('a script the host no longer has does not reload into the same old page', a
   await page.waitForTimeout(1_000);
   server.answerPages();
   await expectScreen(page, 'inbox r2');
+});
+
+test('dropping the saved page keeps the files other tabs still need', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+  const other = await open(context, '/dashboard');
+  const page = await open(context, '/dashboard');
+  await expectScreen(other, 'home r1');
+  await expectScreen(page, 'home r1');
+
+  server.site = makeRelease('r2');
+  await page.evaluate('void openRoute("inbox")');
+  await expectScreen(page, 'inbox r2');
+  await expectSaved(page, 'r2');
+  await openAgain(context, '/dashboard');
+
+  await other.evaluate('openRoute("chat")');
+  await expectScreen(other, 'chat r1');
+});
+
+test('a host that fails for a moment does not cost the saved page', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+  const page = await open(context, '/dashboard');
+  await expectScreen(page, 'home r1');
+
+  const inbox = assetPath('inbox', 'r1');
+  const load = () => page.evaluate((path) => fetch(path).then((answer) => answer.status), inbox);
+  server.statuses.set(inbox, 503);
+  expect(await load()).toBe(503);
+  await page.waitForTimeout(500);
+  expect(await readSaved(page, '/__sam/page')).toContain(assetPath('entry', 'r1'));
+
+  server.statuses.set(inbox, 404);
+  expect(await load()).toBe(404);
+  await expect.poll(() => readSaved(page, '/__sam/page')).toBe('none');
+});
+
+test('a saved page the server has not confirmed for long waits for the server', async ({
+  context,
+}) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+  const page = await open(context, '/dashboard');
+  await expectScreen(page, 'home r1');
+  await page.waitForTimeout(500);
+  const confirmedDaysAgo = (days: number) =>
+    page.evaluate(
+      async (at) => {
+        const shell = (await caches.keys()).find((name) => name.startsWith('sam-shell')) ?? '';
+        await (await caches.open(shell)).put('/__sam/confirmed-at', new Response(String(at)));
+      },
+      Date.now() - days * 86_400_000
+    );
+
+  // This device cannot store the new release, however often it is opened.
+  server.site = makeRelease('r2');
+  server.broken.add(assetPath('chat', 'r2'));
+  server.holdPages = true;
+  await confirmedDaysAgo(6);
+  await expectScreen(await open(context, '/dashboard'), 'home r1');
+
+  await confirmedDaysAgo(8);
+  const late = await context.newPage();
+  // Another address: Chrome holds back a second request for one that is still being answered.
+  const opened = late.goto(`${origin}/late`);
+  await expect.poll(() => server.heldPages).toBe(2);
+  await page.waitForTimeout(1_000);
+  server.answerPages();
+  await opened;
+  await expectScreen(late, 'home r2');
+
+  // Without a connection the old release is still better than nothing.
+  server.offline = true;
+  await expectScreen(await open(context, '/chat'), 'chat r1');
+});
+
+test('a new worker is ready without waiting for a release to download', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+
+  const site = new Map(makeRelease('r2'));
+  site.set('/sw.js', `${String(site.get('/sw.js'))}\n// fixed`);
+  server.site = site;
+  server.stalled.add(assetPath('chat', 'r2'));
+  const page = await open(context, '/dashboard');
+  await expectScreen(page, 'home r2');
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const found = new Promise((resolve) => {
+      if (registration.installing) resolve(undefined);
+      registration.addEventListener('updatefound', resolve);
+    });
+    await registration.update();
+    // The page registers the worker on load, so the update may already be over.
+    await Promise.race([found, new Promise((resolve) => setTimeout(resolve, 500))]);
+  });
+  expect(server.requests.filter((path) => path === '/sw.js').length).toBeGreaterThan(1);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const registration = await navigator.serviceWorker.ready;
+        // It takes over from `waiting` once the old worker has finished its own downloads.
+        return registration.installing === null && registration.waiting?.state;
+      })
+    )
+    .toBe('installed');
 });
 
 test('a release that did not finish downloading is not used', async ({ context }) => {
@@ -243,6 +365,7 @@ test('files of releases nothing uses are deleted', async ({ context }) => {
   await expect.poll(releases).toEqual(['r2', 'r3']);
   // One page per release, not one per address visited.
   expect((await cachedPaths(page)).filter((path) => !/\.\w+$/.test(path)).sort()).toEqual([
+    '/__sam/confirmed-at',
     '/__sam/page',
     '/__sam/previous-page',
   ]);
@@ -253,7 +376,14 @@ test('sign-in and API pages only ever come from the server', async ({ context })
   await useRelease(context, 'r1');
 
   server.offline = true;
-  for (const path of ['/oauth/consent?code=1', '/device?user_code=1', '/setup', '/api/auth/x']) {
+  for (const path of [
+    '/oauth/consent?code=1',
+    '/device?user_code=1',
+    '/setup',
+    '/api/auth/x',
+    '/cdn-cgi/trace',
+    '/.well-known/openid-configuration',
+  ]) {
     const page = await context.newPage();
     await expect(page.goto(`${origin}${path}`), path).rejects.toThrow(/net::ERR_/);
     await page.close();
@@ -266,6 +396,8 @@ test('a server error page is shown but never saved', async ({ context }) => {
   await startWith(makeRelease('r1'));
   await useRelease(context, 'r1');
 
+  // An error answer can carry the app's own page, so the status has to decide.
+  server.site = makeRelease('r2');
   server.pageStatus = 500;
   const page = await context.newPage();
   await page.goto(`${origin}/chat`);
@@ -274,6 +406,18 @@ test('a server error page is shown but never saved', async ({ context }) => {
 
   server.offline = true;
   await expectScreen(await open(context, '/chat'), 'chat r1');
+});
+
+test('a redirected page is never saved', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  server.redirectRoot = true;
+  // The first visit is not controlled yet, so only the install could save a page.
+  const page = await open(context, '/dashboard');
+  await expectScreen(page, 'home r1');
+  await expect.poll(() => cachedPaths(page)).toContain('/offline.html');
+  await page.waitForTimeout(500);
+  expect(server.requests).toContain('/home');
+  expect(await readSaved(page, '/__sam/page')).toBe('none');
 });
 
 test('files on the device are not asked for again', async ({ context }) => {
@@ -308,6 +452,8 @@ test('the real build lists its files and starts offline on a route never opened'
   const chat = Object.keys(listed).find((file) => file.startsWith('/assets/project-chat-')) ?? '';
   expect(listed[chat]?.length).toBeGreaterThan(10);
   expect(files).toEqual(expect.arrayContaining(Object.values(listed).flat()));
+  // The worker recognizes a file in the next release by its name without this hash.
+  expect(Object.keys(listed).filter((file) => !/-[\w-]{8}\.\w+$/.test(file))).toEqual([]);
 
   await startWith(site);
   const page = await open(context, '/');
