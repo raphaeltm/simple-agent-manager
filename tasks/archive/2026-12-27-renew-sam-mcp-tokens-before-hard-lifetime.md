@@ -48,8 +48,8 @@ cleanup also ended only the token it recorded, not a token that replaced it.
 - [x] Only SAM's JSON error envelope is a refusal; any other 4xx body is retried
 - [x] Tests: real-SQL route (Instant and own machine refused vs VM allowed, min age, two-hop and exchange+renew revocation, revoke race, suspended user, membership, stopped workspace, stale generation, foreign node, quota rollover, migration 0283 cascade), Go idle restart (fence, harness work, unsupported), renewal pass from a real heartbeat, no real-time waits
 - [x] Docs: security.md, admin-settings.md, vm-agent.md, api-reference and env-reference skills
-- [ ] Staging: fresh rented VM with the lead shortened by setting, agent keeps calling tools after re-issue
-- [ ] Staging: Instant workspace refused with the designed status; Instant chat keeps SAM tools after sleep and wake
+- [x] Staging: fresh rented VM with the lead shortened by setting, agent keeps calling tools after re-issue (3 renewals and idle restarts, then get_instructions OK; video in PR #3319)
+- [x] Staging: Instant workspace refused with the designed status; Instant chat keeps SAM tools after sleep and wake (one INFO-level 403 per container start, tools OK after wake)
 
 ## Acceptance criteria
 
