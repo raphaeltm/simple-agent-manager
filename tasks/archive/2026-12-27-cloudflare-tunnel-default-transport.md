@@ -88,8 +88,10 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
 
 ## Acceptance criteria
 
-- [ ] With nothing set, a new managed VM (workspace or deployment) gets a tunnel when the token can
-      create one (test + staging)
+- [x] With nothing set, a new managed VM (workspace or deployment) gets a tunnel when the token can
+      create one (test + staging: staging2 workspace VM on cloudflare-tunnel)
+- [x] A token that passes the probe but is refused at tunnel creation fails with no VM, the
+      permission named (same text as an explicit setting) and an Admin -> Errors row (test)
 - [x] With nothing set and a token lacking the permission, VMs are still created in direct mode
       and the owner sees a warning naming the permission, while the installation has never created
       a tunnel (test)
