@@ -158,8 +158,9 @@ If a trusted workload may be compromised, end its sessions as well as turning th
    not tied to the session row and keep working until then:
    - a workspace connection token (1 hour by default) presented straight to a node, and the node's own
      session cookie made from it, which a current node ends when that token expires. A node
-     running an older VM agent keeps that cookie for its full `SESSION_TTL` (24 hours by default),
-     on that workspace's own hostname only, until the node is replaced;
+     running an older VM agent may keep that cookie until the session's hard expiry, or, on agents
+     without that cap, for its full `SESSION_TTL` (24 hours by default), until the node is
+     replaced. The browser sends it only to that workspace's hostname;
    - a port-access link (15 minutes by default), a node management token (1 hour by default) and
      a local-forward token (5 minutes by default);
    - any port connection that is already open.

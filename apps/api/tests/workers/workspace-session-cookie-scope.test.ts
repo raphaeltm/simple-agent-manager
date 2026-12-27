@@ -180,26 +180,77 @@ describe('workspace host: agent session cookies are host-only', () => {
     expect(response.headers.getSetCookie()).toEqual(['theme=dark; Path=/']);
   });
 
+  // gorilla's upgrader writes only the headers passed to Upgrade() (agent_ws.go,
+  // bootlog_ws.go pass nil), so a real agent's 101 carries no Set-Cookie at all.
+  function echoingUpgrade(headers: Headers = new Headers()): Upstream {
+    return (request) => {
+      expect(request.headers.get('upgrade')).toBe('websocket');
+      const pair = new WebSocketPair();
+      pair[1].accept();
+      pair[1].addEventListener('message', (event) => pair[1].send(event.data));
+      pair[1].addEventListener('close', () => pair[1].close());
+      return new Response(null, { status: 101, headers, webSocket: pair[0] });
+    };
+  }
+
+  async function expectEcho(response: Response, context: ExecutionContext) {
+    const client = response.webSocket!;
+    expect(client).toBeTruthy();
+    client.accept();
+    try {
+      const echoed = new Promise<string | ArrayBuffer>((resolve) => {
+        client.addEventListener('message', (event) => resolve(event.data), { once: true });
+      });
+      client.send('ping');
+      expect(await echoed).toBe('ping');
+    } finally {
+      client.close(1000);
+      await waitOnExecutionContext(context);
+    }
+  }
+
   it.each(['vm', 'cf-container'] as const)(
-    '%s: a WebSocket upgrade keeps its socket and gets host-only cookies',
+    '%s: a WebSocket upgrade from a browser holding domain-wide cookies keeps its socket and clears them',
     async (runtime) => {
       const { workspaceId, nodeId, token } = await seedRunningWorkspace(runtime);
       const scoped = `vm_session_${workspaceId}`;
+      const { response, seen, context } = await callProxy(
+        runtime,
+        nodeId,
+        `https://ws-${workspaceId.toLowerCase()}.${base}/agent/ws?token=${token}`,
+        echoingUpgrade(),
+        {
+          headers: {
+            Upgrade: 'websocket',
+            Connection: 'Upgrade',
+            Cookie: `${scoped}=old; vm_session=old`,
+          },
+        }
+      );
+
+      expect(response.status).toBe(101);
+      expect(seen[0]!.headers.get('cookie')).toBe(`${scoped}=old; vm_session=old`);
+      const setCookies = response.headers.getSetCookie();
+      expect(setCookies).toHaveLength(2);
+      expectDomainClear(setCookies, scoped);
+      expectDomainClear(setCookies, 'vm_session');
+      await expectEcho(response, context);
+    }
+  );
+
+  it.each(['vm', 'cf-container'] as const)(
+    '%s: a WebSocket upgrade that does carry session cookies gets them host-only',
+    async (runtime) => {
+      const { workspaceId, nodeId, token } = await seedRunningWorkspace(runtime);
+      const scoped = `vm_session_${workspaceId}`;
+      const headers = new Headers();
+      headers.append('set-cookie', legacyCookie(scoped));
+      headers.append('set-cookie', legacyCookie('vm_session'));
       const { response, context } = await callProxy(
         runtime,
         nodeId,
         `https://ws-${workspaceId.toLowerCase()}.${base}/agent/ws?token=${token}`,
-        (request) => {
-          expect(request.headers.get('upgrade')).toBe('websocket');
-          const pair = new WebSocketPair();
-          pair[1].accept();
-          pair[1].addEventListener('message', (event) => pair[1].send(event.data));
-          pair[1].addEventListener('close', () => pair[1].close());
-          const headers = new Headers();
-          headers.append('set-cookie', legacyCookie(scoped));
-          headers.append('set-cookie', legacyCookie('vm_session'));
-          return new Response(null, { status: 101, headers, webSocket: pair[0] });
-        },
+        echoingUpgrade(headers),
         { headers: { Upgrade: 'websocket', Connection: 'Upgrade' } }
       );
 
@@ -208,19 +259,7 @@ describe('workspace host: agent session cookies are host-only', () => {
       expectHostOnly(setCookies.find((c) => c.startsWith(`${scoped}=agent`)));
       expectHostOnly(setCookies.find((c) => c.startsWith('vm_session=agent')));
       expectDomainClear(setCookies, scoped);
-      const client = response.webSocket!;
-      expect(client).toBeTruthy();
-      client.accept();
-      try {
-        const echoed = new Promise<string | ArrayBuffer>((resolve) => {
-          client.addEventListener('message', (event) => resolve(event.data), { once: true });
-        });
-        client.send('ping');
-        expect(await echoed).toBe('ping');
-      } finally {
-        client.close(1000);
-        await waitOnExecutionContext(context);
-      }
+      await expectEcho(response, context);
     }
   );
 

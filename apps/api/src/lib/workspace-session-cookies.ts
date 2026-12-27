@@ -12,7 +12,11 @@
 const COOKIE_PREFIX = /^__(?:Secure|Host)-/;
 const EXPIRED = 'Thu, 01 Jan 1970 00:00:00 GMT';
 
-/** True for the VM agent's session cookie names, with or without a `__Secure-`/`__Host-` prefix. */
+/**
+ * True for the VM agent's session cookie names, with or without a `__Secure-`/`__Host-` prefix.
+ * Matches the agent's default `COOKIE_NAME` (`vm_session`, see
+ * `packages/vm-agent/internal/config/config_load.go`); no deployment overrides it.
+ */
 export function isVmSessionCookieName(name: string): boolean {
   const bare = name.trim().replace(COOKIE_PREFIX, '');
   return bare === 'vm_session' || bare.startsWith('vm_session_');

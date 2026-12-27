@@ -153,8 +153,9 @@ func TestWorkspaceSessionCookiesAreHostOnly(t *testing.T) {
 
 func TestWorkspaceSessionEndsWithItsTokenAndAFreshTokenReproves(t *testing.T) {
 	handler, key := newSessionCookieTestServer(t, 24*time.Hour)
-	// JWT expiry has one-second resolution; two seconds keeps the window clear of rounding.
-	tokenExpiry := time.Now().Add(2 * time.Second).Truncate(time.Second)
+	// JWT expiry has one-second resolution; four seconds leaves the pre-expiry requests room on a
+	// loaded -race runner.
+	tokenExpiry := time.Now().Add(4 * time.Second).Truncate(time.Second)
 
 	rec := serve(handler, browserRequest(signBrowserWorkspaceToken(t, key, tokenExpiry), nil))
 	if rec.Code != http.StatusOK {

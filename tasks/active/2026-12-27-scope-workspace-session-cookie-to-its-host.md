@@ -41,6 +41,10 @@ the one `ws-<id>` hostname that set them and end when the token that created the
 - [x] Worker: rewrite `vm_session*` Set-Cookie to host-only and expire domain-wide copies on workspace hosts (VM + Instant, 200 + 101)
 - [x] Worker tests through the real entry point, incl. 101, redirect, non-session cookie control, port-host control
 - [x] Docs: `architecture/security.md`, `guides/agent-sign-in.md`
+- [x] Web: `useTokenRefresh` retries a failed refresh with capped backoff and refreshes on tab visible / back online when due, so a long-open tab keeps a live token now that the session ends with it
+- [x] Self-host gateway: drop agent `Set-Cookie` on the node WebSocket route (`node-ws.caddy`), like the port route
+- [x] Cookie rewrite edge cases unit-tested; 101 test uses a real agent's cookie-less upgrade
+- [x] Follow-up idea filed for removing the agent cookie and refusing non-Worker browser routes: `01MAV3T037WVE5P7S82341Z6M1`
 - [ ] Specialist review
 - [ ] Staging: fresh server on this build, browser checks, token expiry crossed, annotated video
 - [ ] Merge and main CI
