@@ -410,7 +410,7 @@ started is never cut or repeated: if it outlives the attempt, the next attempt (
 
 ## People's own machines
 
-These **Operations** settings control whether people can add a Linux machine they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
+These **Operations** settings control whether people can add a Linux machine or a Mac they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
 | Setting                          | Default | Range     | What it controls                                                                                                                                       |
 | -------------------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1117,15 +1117,16 @@ period.
 
 With the setting at `read_ask` or `read_auto_safe`, Operations agents can ask to act:
 
-| Action               | Acts on      | `read_ask`     | `read_auto_safe` |
-| -------------------- | ------------ | -------------- | ---------------- |
-| `retry_snapshot`     | chat session | needs approval | runs at once     |
-| `rerun_node_cleanup` | node         | needs approval | runs at once     |
-| `sleep_session`      | chat session | needs approval | needs approval   |
-| `delete_workspace`   | workspace    | needs approval | needs approval   |
-| `delete_node`        | node         | needs approval | needs approval   |
-| `restart_vm_agent`   | node         | needs approval | needs approval   |
-| `cancel_stuck_task`  | task         | needs approval | needs approval   |
+| Action                  | Acts on      | `read_ask`     | `read_auto_safe` |
+| ----------------------- | ------------ | -------------- | ---------------- |
+| `retry_snapshot`        | chat session | needs approval | runs at once     |
+| `rerun_node_cleanup`    | node         | needs approval | runs at once     |
+| `sleep_session`         | chat session | needs approval | needs approval   |
+| `delete_workspace`      | workspace    | needs approval | needs approval   |
+| `delete_node`           | node         | needs approval | needs approval   |
+| `restart_vm_agent`      | node         | needs approval | needs approval   |
+| `repair_node_callbacks` | node         | needs approval | needs approval   |
+| `cancel_stuck_task`     | task         | needs approval | needs approval   |
 
 1. The agent calls `ops_request_action` with the action, the target ID, a reason and a short
    evidence summary. SAM saves an approval record and, when approval is needed, sends the task's
@@ -1145,6 +1146,15 @@ runs through the same code as the matching button in the app (for example, delet
 the same provider teardown as **Delete Node**). The result is saved on the record and shown on
 **Admin → Approvals**. Requests and approvals expire after `operations.actionApprovalTtlMs`; ask
 again once one has expired.
+
+**Repair node callbacks** delivers a fresh credential over the independent authenticated
+management channel without restarting workloads. It supports a running managed VM with
+an updated agent and a configured private callback file, including an unhealthy deployment
+server. The action preserves the same runtime's callback generation and waits for a new
+heartbeat to prove health. Older agents return unsupported and require an operator upgrade;
+restarting an old agent alone neither updates its binary nor replaces an expired credential.
+See [VM Agent Reference](/docs/reference/vm-agent/#repairing-node-callbacks). The shared
+executor is `apps/api/src/services/operations-actions/repair-node-callbacks.ts:repairNodeCallbacks`.
 
 ### Telemetry and approval settings
 
@@ -1297,8 +1307,8 @@ Nodes created before this change still boot from the flavor's local disk and kee
 | ----------------------------------------------------- | ------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operations.provisioningAttemptsPerProviderTier`      | 8       | 1–50          | Most offerings one task tries from one provider source under `fallback-chain` before moving to the pool's next-ranked provider                                      |
 | `operations.workspacePlacementMaxRejections`          | 3       | 1–20          | Consecutive times the node a task selected may refuse its final workspace reservation per episode; an owned provisioned node gets one fallback before final failure |
-| `operations.workspacePlacementBacklogConflictRetries` | 3       | 1–20          | Times a task may pick again because its chosen node gained a queued workspace setup before the reservation, counted until one succeeds                              |
-| `operations.workspaceBuildQueueTimeoutMinutes`        | 60      | 5–1440        | Minutes a workspace may wait for its node's single build slot before it times out                                                                                   |
+| `operations.workspacePlacementBacklogConflictRetries` | 3       | 1–20          | Times a full-profile task may pick again because its chosen node gained a queued workspace setup before the reservation, counted until one succeeds                 |
+| `operations.workspaceBuildQueueTimeoutMinutes`        | 60      | 5–1440        | Minutes a full-profile workspace may wait for its node's build slot before it times out; lightweight setups skip the slot                                           |
 
 See [Provider order](/docs/guides/compute-pools/#provider-order). Each attempt is a create request
 to the provider, so this bounds the work one task does before it reaches the next provider.
@@ -1311,9 +1321,11 @@ refusal budget, plus ordinary provisioning and queue time. Empty rejected nodes 
 retention; occupied nodes stay active. The final failure names the refusal reasons, also recorded
 in placement diagnostics. Success or a genuinely new wake resets the episode.
 
-A node busy setting up another workspace does not refuse a reservation; the new workspace waits in
-that node's setup queue. When a task chose a node over another one with a longer queue and that
-node's queue grows before the reservation, the task picks again. That does not count toward
+A node busy setting up another workspace does not refuse a reservation; a new full-profile
+workspace waits in that node's setup queue. A lightweight workspace builds no container image, so
+it skips the queue, is not counted in it and carries no queue check. When a full-profile task
+chose a node over another one with a longer queue and that node's queue grows before the
+reservation, the task picks again. That does not count toward
 `operations.workspacePlacementMaxRejections`, never fails the task, and never starts a new machine.
 After `operations.workspacePlacementBacklogConflictRetries` such conflicts, the next reservation
 skips this check; every capacity check still applies. The conflicts are counted until a reservation

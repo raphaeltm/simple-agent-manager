@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/workspace/vm-agent/internal/bootlog"
 	"github.com/workspace/vm-agent/internal/bootstrap"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/persistence"
 )
 
 // runBootstrap is the legacy boot-time workspace setup; tests replace it.
@@ -37,7 +39,21 @@ func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
 			TaskID:              strings.TrimSpace(cfg.TaskID),
 			Lightweight:         cfg.IsStandaloneMode(),
 		}
+		if s.store.CallbackEncryptionUnavailable() {
+			runtime := s.workspaces[cfg.WorkspaceID]
+			runtime.CallbackToken = ""
+			runtime.MetadataUnavailable = true
+			runtime.Status = "error"
+			return nil
+		}
 		meta, err := s.store.GetWorkspaceMetadata(cfg.WorkspaceID)
+		if errors.Is(err, persistence.ErrCallbackEncryptionUnavailable) {
+			runtime := s.workspaces[cfg.WorkspaceID]
+			runtime.CallbackToken = ""
+			runtime.MetadataUnavailable = true
+			runtime.Status = "error"
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("read initial workspace eviction state: %w", err)
 		}
@@ -82,6 +98,10 @@ func (s *Server) BootstrapWorkspace(ctx context.Context, cfg *config.Config, rep
 		runtime, ok := s.getWorkspaceRuntime(cfg.WorkspaceID)
 		if !ok {
 			slog.Info("Skipping bootstrap for removed workspace", "workspace", cfg.WorkspaceID)
+			return nil
+		}
+		if s.store != nil && s.store.CallbackEncryptionUnavailable() {
+			slog.Error("Skipping boot workspace bootstrap while its credential key is unavailable; node management remains active")
 			return nil
 		}
 		snapshot, err := s.refreshWorkspaceEvictionState(runtime)

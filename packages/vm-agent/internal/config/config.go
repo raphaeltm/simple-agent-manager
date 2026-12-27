@@ -29,7 +29,7 @@ type Config struct {
 	// WorkspaceFilesKept is set when this workspace took over the files of the chat's last one. They
 	// are newer and more complete than the backup, so a wake must not unpack that over them.
 	WorkspaceFilesKept bool
-	JWKSEndpoint          string
+	JWKSEndpoint       string
 	// GitCredentialHelperPath is where standalone mode installs its git credential helper.
 	// Several slots share one machine, so each has its own.
 	GitCredentialHelperPath string
@@ -48,6 +48,9 @@ type Config struct {
 	NodeID                              string
 	WorkspaceID                         string
 	CallbackToken                       string
+	CallbackTokenFile                   string
+	NodeCallbackRepairBodyBytes         int
+	NodeCallbackRepairMinInterval       time.Duration
 	BootstrapToken                      string
 	Repository                          string
 	Branch                              string
@@ -88,7 +91,10 @@ type Config struct {
 	CookieSecure                               bool
 
 	// Node health reporter interval
-	HeartbeatInterval time.Duration
+	HeartbeatInterval     time.Duration
+	NodeCallbackRetryMax  time.Duration
+	NodeReadyRetryInitial time.Duration
+	NodeReadyMaxAttempts  int
 
 	// HTTP server timeouts
 	HTTPReadTimeout     time.Duration
@@ -172,6 +178,7 @@ type Config struct {
 	DevcontainerBuildTimeout time.Duration // Max time for a single devcontainer up call (env: DEVCONTAINER_BUILD_TIMEOUT, default: 15m)
 
 	// WorkspaceBuildQueueDepth limits concurrent devcontainer builds on this VM.
+	// Lightweight setups build no image and do not take a slot.
 	// Configurable per constitution principle XI.
 	WorkspaceBuildQueueDepth int // Concurrent build slots (env: WORKSPACE_BUILD_QUEUE_DEPTH, default: 1)
 

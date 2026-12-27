@@ -402,7 +402,8 @@ export const SessionMessageView: FC<ProjectMessageViewProps> = ({
         <SessionStatusBanners lc={lc} projectId={projectId} />
         {/* Retained work only matters once the live runtime is gone; active and sleeping
             sessions keep their workspace path, so the control stays out of their way. */}
-        {(lc.session?.status === 'stopped' || lc.session?.status === 'failed') && (
+        {(lc.session?.status === 'stopped' ||
+          (lc.session?.status === 'failed' && !lc.isWaking)) && (
           <RetainedSnapshotExport
             key={sessionId}
             projectId={projectId}

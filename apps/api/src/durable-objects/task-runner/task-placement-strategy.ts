@@ -36,7 +36,8 @@ export interface RankableReusableHost {
  * already cleared the capacity gate, so this only ranks; it never admits.
  *
  * Startup backlog (`signals.startupBacklog`) comes before the pool strategy. A node builds one
- * workspace at a time, so a start placed behind five queued builds waits for all five: on
+ * devcontainer at a time (lightweight setups skip the slot and are not counted), so a full start
+ * placed behind five queued builds waits for all five: on
  * 2026-11-08 that was 17 minutes for a 3-minute setup, while `pack` had ranked that node first
  * because the queued reservations made it look fullest. Preferring the shorter queue among
  * hosts that already fit distributes a burst across existing nodes without adding build

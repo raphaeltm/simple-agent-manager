@@ -4,22 +4,17 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"github.com/google/uuid"
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
 	"github.com/workspace/vm-agent/internal/auth"
-	"github.com/workspace/vm-agent/internal/cache"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/container"
 	"github.com/workspace/vm-agent/internal/deploy"
 	"github.com/workspace/vm-agent/internal/errorreport"
 	"github.com/workspace/vm-agent/internal/eventstore"
 	"github.com/workspace/vm-agent/internal/logreader"
-	"github.com/workspace/vm-agent/internal/messagereport"
-	"github.com/workspace/vm-agent/internal/persistence"
 	"github.com/workspace/vm-agent/internal/ports"
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 	"github.com/workspace/vm-agent/internal/resourcemon"
@@ -53,29 +48,7 @@ func New(cfg *config.Config) (*Server, error) {
 		CookieDomain:    cookieDomain,
 	})
 
-	// ACP still needs its execution directory, user and container resolver.
-	var containerResolver func() (string, error)
-	containerWorkDir := "/workspace"
-	containerUser := ""
-	if cfg.IsStandaloneMode() {
-		if cfg.WorkspaceDir != "" {
-			containerWorkDir = cfg.WorkspaceDir
-		}
-	} else if cfg.ContainerMode {
-		containerWorkDir = cfg.ContainerWorkDir
-		containerUser = cfg.ContainerUser
-	}
-	// Container discovery is shared by port proxy and agent sessions.
-	var containerDiscoveryInstance *container.Discovery
-	if cfg.ContainerMode && !cfg.IsStandaloneMode() {
-		containerDiscoveryInstance = container.NewDiscovery(container.Config{
-			LabelKey:    cfg.ContainerLabelKey,
-			LabelValue:  cfg.ContainerLabelValue,
-			CacheTTL:    cfg.ContainerCacheTTL,
-			BridgeIPTTL: cfg.PortProxyCacheTTL,
-		})
-		containerResolver = containerDiscoveryInstance.GetContainerID
-	}
+	containerContext := newServerContainerContext(cfg)
 
 	// Create error reporter for sending VM agent errors to CF observability.
 	errorReporter := errorreport.New(firstNonEmpty(cfg.NodeControlPlaneURL, cfg.ControlPlaneURL), cfg.NodeID, cfg.CallbackToken, errorreport.Config{
@@ -127,9 +100,9 @@ func New(cfg *config.Config) (*Server, error) {
 		RuntimeIdentity:                  executionRuntimeID,
 		WorkspaceID:                      defaultWorkspaceScope(cfg.WorkspaceID, cfg.NodeID),
 		CallbackToken:                    cfg.CallbackToken,
-		ContainerResolver:                containerResolver,
-		ContainerUser:                    containerUser,
-		ContainerWorkDir:                 containerWorkDir,
+		ContainerResolver:                containerContext.resolver,
+		ContainerUser:                    containerContext.user,
+		ContainerWorkDir:                 containerContext.workDir,
 		ProcessLauncher:                  processLauncher,
 		CodexRuntimeInstallTimeout:       cfg.CodexRuntimeInstallTimeout,
 		CodexRuntimeInstallKillGrace:     cfg.CodexRuntimeInstallKillGrace,
@@ -162,61 +135,11 @@ func New(cfg *config.Config) (*Server, error) {
 		HTTPClient:                       config.NewControlPlaneClient(cfg.HTTPCallbackTimeout),
 	}
 
-	// Open persistence store for cross-device session state.
-	// Ensure the parent directory exists.
-	if err := os.MkdirAll(filepath.Dir(cfg.PersistenceDBPath), 0o700); err != nil {
-		return nil, fmt.Errorf("create persistence directory: %w", err)
-	}
-	store, err := persistence.Open(cfg.PersistenceDBPath)
+	store, err := openServerPersistence(cfg, errorReporter)
 	if err != nil {
-		return nil, fmt.Errorf("open persistence store: %w", err)
+		return nil, err
 	}
-	if err := os.Chmod(cfg.PersistenceDBPath, 0o600); err != nil {
-		return nil, fmt.Errorf("restrict persistence store permissions: %w", err)
-	}
-	if cfg.CallbackToken != "" {
-		if err := store.SetCallbackTokenEncryptionSecret(cfg.CallbackToken); err != nil {
-			return nil, fmt.Errorf("configure persistence token encryption: %w", err)
-		}
-	}
-	if err := store.MarkActiveJobsInterrupted(); err != nil {
-		return nil, fmt.Errorf("mark interrupted vm jobs: %w", err)
-	}
-
-	// Per-workspace message reporters for chat message persistence.
-	// Each workspace gets its own reporter instance with isolated outbox DB,
-	// preventing cross-workspace message contamination on multi-workspace nodes.
-	messageReporters := make(map[string]*messagereport.Reporter)
-	if wsID, ok := bootMessageReporterWorkspaceID(cfg); ok {
-		dbPath := messageReporterDBPath(cfg.PersistenceDBPath, wsID)
-		msgDB, dbErr := openSQLiteDB(dbPath)
-		if dbErr != nil {
-			slog.Warn("Failed to open message reporter DB; chat persistence disabled", "error", dbErr)
-		} else {
-			msgReporterCfg := messagereport.LoadConfigFromEnv()
-			msgReporterCfg.ProjectID = cfg.ProjectID
-			msgReporterCfg.SessionID = cfg.ChatSessionID
-			msgReporterCfg.WorkspaceID = wsID
-			msgReporterCfg.Endpoint = cfg.ControlPlaneURL
-			r, rErr := messagereport.New(msgDB, msgReporterCfg)
-			if rErr != nil {
-				slog.Warn("Failed to create message reporter; chat persistence disabled", "error", rErr)
-				msgDB.Close()
-			} else {
-				messageReporters[wsID] = r
-				// Set on acpConfig for the boot-time workspace (single-workspace path).
-				acpGatewayConfig.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: cfg.ChatSessionID}
-				slog.Info("Message reporter enabled", "workspaceId", wsID, "projectId", cfg.ProjectID, "sessionId", cfg.ChatSessionID)
-			}
-		}
-	} else if cfg.ProjectID != "" && cfg.ChatSessionID != "" {
-		slog.Warn("Message reporter disabled until workspace context is available",
-			"projectId", cfg.ProjectID,
-			"sessionId", cfg.ChatSessionID,
-			"nodeId", cfg.NodeID,
-			"reason", "missing_workspace_id",
-		)
-	}
+	messageReporters := newBootMessageReporters(cfg, &acpGatewayConfig)
 
 	// Wire task completion callback for task-driven workspaces.
 	// When TaskID is set, the VM agent pushes uncommitted changes and POSTs
@@ -288,10 +211,11 @@ func New(cfg *config.Config) (*Server, error) {
 		worktreeCache:       make(map[string]cachedWorktreeList),
 		logReader:           logreader.NewReaderWithTimeout(cfg.LogReaderTimeout),
 		bootLogBroadcasters: NewBootLogBroadcasterManager(),
-		containerDiscovery:  containerDiscoveryInstance,
+		containerDiscovery:  containerContext.discovery,
 		portScanners:        make(map[string]*ports.Scanner),
 		portDiscoveries:     make(map[string]*container.Discovery),
 		callbackToken:       cfg.CallbackToken,
+		callbackResumeC:     make(chan struct{}, 1),
 		httpClient:          config.NewControlPlaneClient(cfg.HTTPCallbackTimeout),
 		done:                make(chan struct{}),
 		publishJobs:         make(map[string]publishJobState),
@@ -300,22 +224,7 @@ func New(cfg *config.Config) (*Server, error) {
 		deployEngines:       make(map[string]*deploy.Engine),
 		deployRetiring:      make(map[string]bool),
 	}
-	if cfg.DevcontainerCacheEnabled {
-		s.devcontainerCache = cache.NewStore(cache.Options{
-			ControlPlaneURL:       firstNonEmpty(cfg.NodeControlPlaneURL, cfg.ControlPlaneURL),
-			NodeID:                cfg.NodeID,
-			NodeToken:             s.getCallbackToken,
-			Dir:                   cfg.DevcontainerCacheDir,
-			DownloadTimeout:       cfg.DevcontainerCacheDownloadTimeout,
-			UploadTimeout:         cfg.DevcontainerCachePushTimeout,
-			MinFreeBytes:          cfg.DevcontainerCacheMinFreeBytes,
-			APITimeout:            cfg.HTTPCallbackTimeout,
-			ResponseHeaderTimeout: cfg.SessionSnapshotUploadResponseHeaderTimeout,
-		})
-		if s.devcontainerCache == nil {
-			slog.Warn("Devcontainer cache is on but this node has no control plane or cache directory to use")
-		}
-	}
+	s.configureDevcontainerCache()
 	s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
 	if resourceGuard != nil {
 		evictionController, evictionErr := s.newResourceEvictionController()

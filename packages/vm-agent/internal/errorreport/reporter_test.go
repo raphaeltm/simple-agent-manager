@@ -672,8 +672,7 @@ func TestStructuredReportTerminalStatusesLatchReporter(t *testing.T) {
 				mu.Lock()
 				requests++
 				mu.Unlock()
-				w.WriteHeader(status)
-				_, _ = w.Write([]byte("terminal callback resource"))
+				writeSAMNodeRejection(w, status)
 			}))
 			defer server.Close()
 
@@ -724,8 +723,7 @@ func TestArtifactTerminalStatusLatchesReporter(t *testing.T) {
 			mu.Lock()
 			registrations++
 			mu.Unlock()
-			w.WriteHeader(http.StatusGone)
-			_, _ = w.Write([]byte("terminal artifact callback resource"))
+			writeSAMNodeRejection(w, http.StatusGone)
 		case request.Method == http.MethodPut:
 			mu.Lock()
 			uploads++
@@ -938,15 +936,14 @@ func TestConfigurableResponseErrorAndCollectorBounds(t *testing.T) {
 	reporter := New(server.URL, "node-1", "token", cfg)
 	defer reporter.Shutdown()
 
-	status, body, err := reporter.doRequest(
+	status, body, _, err := reporter.doRequest(
 		context.Background(),
 		http.MethodGet,
 		server.URL,
 		"token",
 		"application/json",
 		nil,
-		-1,
-		"",
+		requestBodyMetadata{length: -1},
 	)
 	if err != nil || status != http.StatusOK || body != "response" {
 		t.Fatalf("status=%d body=%q error=%v", status, body, err)

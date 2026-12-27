@@ -119,6 +119,11 @@ type Server struct {
 	devcontainerCache      *cache.Store          // Stored devcontainer images; nil when the cache is off.
 	tokenRenewal           workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
 	callbacksTerminal      atomic.Bool
+	nodeCallbackMu         sync.Mutex // serializes identity transitions, never held over HTTP
+	callbackResumeC        chan struct{}
+	nodeRepairLastAt       time.Time
+	nodeRepairNow          func() time.Time
+	callbackRevision       uint64       // protected by nodeCallbackMu, also fences identical token redelivery
 	httpClient             *http.Client // shared HTTP client with timeout for control-plane callbacks
 	done                   chan struct{}
 	stopOnce               sync.Once

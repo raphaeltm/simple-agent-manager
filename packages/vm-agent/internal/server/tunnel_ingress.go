@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 
 	"github.com/workspace/vm-agent/internal/config"
@@ -87,7 +88,7 @@ func (s *Server) serveListeners() error {
 	}
 	var tunnelListener net.Listener
 	if s.tunnelServer != nil {
-		tunnelListener, err = net.Listen("tcp", s.tunnelServer.Addr)
+		tunnelListener, err = listenForTunnel(s.config.Tunnel, s.tunnelServer.Addr)
 		if err != nil {
 			_ = mainListener.Close()
 			return fmt.Errorf("listen on tunnel address %s: %w", s.tunnelServer.Addr, err)
@@ -122,6 +123,17 @@ func (s *Server) serveListeners() error {
 	return err
 }
 
+func listenForTunnel(cfg config.TunnelConfig, address string) (net.Listener, error) {
+	if cfg.Socket == "" {
+		return net.Listen("tcp", address)
+	}
+	// One that an earlier run left would be in the way.
+	if err := os.Remove(cfg.Socket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return net.Listen("unix", cfg.Socket)
+}
+
 // shutdownListeners gracefully stops both listeners concurrently: each stops
 // accepting at once and drains within the same deadline, so a slow request on
 // one listener cannot keep the other accepting or consume its drain window.
@@ -148,5 +160,5 @@ func (s *Server) isOwnListenerPort(port int) bool {
 	if s.config.Port > 0 && port == s.config.Port {
 		return true
 	}
-	return s.config.Tunnel.Enabled && port == s.config.Tunnel.Port
+	return s.config.Tunnel.Enabled && s.config.Tunnel.Socket == "" && port == s.config.Tunnel.Port
 }

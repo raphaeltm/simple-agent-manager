@@ -1,13 +1,11 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
@@ -41,8 +39,8 @@ func (s *Server) setCallbackToken(token string) {
 	// Propagate to all per-workspace message reporters.
 	s.setTokenAllReporters()
 
-	// Update ACP gateway config.
-	s.acpConfig.CallbackToken = token
+	// SessionHosts obtain their own workspace credential at construction.
+	// A node token must not be copied into their runtime configuration.
 
 	for _, engine := range s.deploymentEnginesSnapshot() {
 		engine.SetCallbackToken(token)
@@ -52,79 +50,6 @@ func (s *Server) setCallbackToken(token string) {
 // nodeControlPlaneURL is the base address for calls that present the node's own callback token.
 func (s *Server) nodeControlPlaneURL() string {
 	return strings.TrimRight(firstNonEmpty(s.config.NodeControlPlaneURL, s.config.ControlPlaneURL), "/")
-}
-
-func (s *Server) startNodeHealthReporter() {
-	if s.config.ControlPlaneURL == "" || s.config.NodeID == "" || s.config.CallbackToken == "" {
-		return
-	}
-
-	// Only start heartbeats here — NOT the ready callback.
-	// The ready callback must be sent AFTER provisioning completes
-	// (called explicitly from main.go via SendNodeReady).
-	// Otherwise the control plane dispatches workspace creation
-	// before Docker/Node.js are installed.
-	go func() {
-		ticker := time.NewTicker(s.config.HeartbeatInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-s.done:
-				return
-			case <-ticker.C:
-				if s.controlPlaneCallbacksStopped() {
-					return
-				}
-				s.sendNodeHeartbeat()
-			}
-		}
-	}()
-}
-
-// SendNodeReady sends the one-time node-ready callback to the control plane.
-// Call this AFTER system provisioning completes — not during server start.
-func (s *Server) SendNodeReady() {
-	s.sendNodeReady()
-}
-
-func (s *Server) sendNodeReady() {
-	if s.controlPlaneCallbacksStopped() {
-		return
-	}
-
-	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/ready"
-	body, err := json.Marshal(map[string]interface{}{"agentVersion": sysinfo.Version, "provisionTimings": provisioningTimingSummary(s.eventStore)})
-	if err != nil {
-		slog.Error("Node ready callback payload marshal failed", "error", err)
-		return
-	}
-
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		slog.Error("Node ready callback request create failed", "error", err)
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+s.getCallbackToken())
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.controlPlaneHTTPClient(0).Do(req)
-	if err != nil {
-		slog.Error("Node ready callback failed", "error", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 300 {
-		body := readAcpHeartbeatErrorBody(resp.Body)
-		if isTerminalControlPlaneCallbackStatus(resp.StatusCode) {
-			s.markControlPlaneCallbacksTerminal(nodeReadyCallback, resp.StatusCode, body)
-			return
-		}
-		slog.Warn("Node ready callback returned non-success status",
-			"statusCode", resp.StatusCode,
-			"responseBody", body)
-	}
 }
 
 type deploymentEnvironmentResponse struct {
@@ -162,9 +87,9 @@ type heartbeatResponse struct {
 	Deployment        deploymentHeartbeatResponse `json:"deployment,omitempty"`
 }
 
-func (s *Server) sendNodeHeartbeat() {
+func (s *Server) sendNodeHeartbeat() bool {
 	if s.controlPlaneCallbacksStopped() {
-		return
+		return false
 	}
 
 	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/heartbeat"
@@ -176,208 +101,52 @@ func (s *Server) sendNodeHeartbeat() {
 		"agentVersion":       sysinfo.Version,
 	}
 
-	// In deployment mode, include observed deployment state + disk telemetry per environment.
 	if s.config.Role == config.RoleDeployment {
-		engines := s.deploymentEnginesSnapshot()
-		environments := make([]map[string]interface{}, 0, len(engines))
-		for environmentID, engine := range engines {
-			observed := engine.GetObserved()
-			deployPayload := map[string]interface{}{
-				"environmentId": environmentID,
-				"appliedSeq":    observed.AppliedSeq,
-				"status":        string(observed.Status),
-				"errorMessage":  observed.ErrorMessage,
-				"services":      observed.Services,
-			}
-			if observed.RoutingRevision > 0 {
-				deployPayload["routingRevision"] = observed.RoutingRevision
-			}
-			if observed.RoutingStatus != "" {
-				deployPayload["routingStatus"] = observed.RoutingStatus
-			}
-			if observed.RoutingError != "" {
-				deployPayload["routingError"] = observed.RoutingError
-			}
-			if observed.DeployStatus != nil {
-				deployPayload["deployStatus"] = observed.DeployStatus
-			}
-			if observed.DiskTelemetry != nil {
-				deployPayload["diskTelemetry"] = observed.DiskTelemetry
-			}
-			environments = append(environments, deployPayload)
-		}
-		payload["deployment"] = map[string]interface{}{"environments": environments}
+		payload["deployment"] = s.deploymentHeartbeatPayload()
 	}
 
-	// Enrich heartbeat with lightweight system metrics. Workspace container
-	// memory is optional, bounded, and omitted when discovery or Docker stats
-	// cannot complete within its configured timeout.
-	if s.sysInfoCollector != nil {
-		if quick, err := s.sysInfoCollector.CollectQuick(); err == nil {
-			metrics := map[string]interface{}{
-				"cpuLoadAvg1":   quick.CPULoadAvg1,
-				"memoryPercent": quick.MemoryPercent,
-				"diskPercent":   quick.DiskPercent,
-			}
-			if workspaceMemory := s.collectWorkspaceMemoryMetrics(); len(workspaceMemory) > 0 {
-				metrics["workspaceMemory"] = workspaceMemory
-			}
-			payload["metrics"] = metrics
-		} else {
-			slog.Warn("Heartbeat metrics collection failed", "error", err)
-		}
-	}
+	s.enrichNodeHeartbeatMetrics(payload)
 
 	body, err := json.Marshal(payload)
 	if err != nil {
 		slog.Error("Node heartbeat payload marshal failed", "error", err)
-		return
+		return false
 	}
 
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		slog.Error("Node heartbeat request create failed", "error", err)
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+s.getCallbackToken())
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.controlPlaneHTTPClient(0).Do(req)
+	token, revision := s.nodeCallbackIdentity()
+	resp, err := s.postNodeIdentityCallback(url, body, token)
 	if err != nil {
 		slog.Error("Node heartbeat failed", "error", err)
-		return
+		return false
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 300 {
-		body := readAcpHeartbeatErrorBody(resp.Body)
-		if isTerminalControlPlaneCallbackStatus(resp.StatusCode) {
-			s.markControlPlaneCallbacksTerminal(nodeHeartbeatCallback, resp.StatusCode, body)
-			return
-		}
-		slog.Warn("Node heartbeat returned non-success status",
-			"statusCode", resp.StatusCode,
-			"responseBody", body)
-		return
+	if s.nodeIdentityCallbackFailed(nodeHeartbeatCallback, resp, token, revision) {
+		return false
 	}
 
 	// Parse response to check for a refreshed callback token.
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if readErr != nil {
 		slog.Warn("Failed to read heartbeat response body", "error", readErr)
-		return
+		return false
 	}
 
 	var hbResp heartbeatResponse
 	if err := json.Unmarshal(respBody, &hbResp); err != nil {
 		slog.Warn("Failed to parse heartbeat response", "error", err)
-		return
+		return false
 	}
 
 	if hbResp.RefreshedToken != "" {
-		s.setCallbackToken(hbResp.RefreshedToken)
-		slog.Info("Callback token refreshed via heartbeat response")
+		if err := s.refreshNodeCallbackToken(token, revision, hbResp.RefreshedToken); err != nil {
+			slog.Warn("Could not persist refreshed node callback credential")
+			return false
+		}
 	}
 
-	// Deployment mode: handle pending release signal and key refresh
 	if s.config.Role == config.RoleDeployment {
-		deployPubKey := hbResp.DeployPubKey
-		if hbResp.Deployment.DeployPubKey != "" {
-			deployPubKey = hbResp.Deployment.DeployPubKey
-		}
-		if hbResp.Deployment.Environments != nil {
-			for _, env := range *hbResp.Deployment.Environments {
-				environmentID := strings.TrimSpace(env.EnvironmentID)
-				if environmentID == "" {
-					continue
-				}
-				s.ensureDeployEngine(environmentID)
-			}
-		}
-
-		retireEnvironmentIDs := make(map[string]bool, len(hbResp.Deployment.RetireEnvironments))
-		for _, env := range hbResp.Deployment.RetireEnvironments {
-			environmentID := strings.TrimSpace(env.EnvironmentID)
-			if environmentID == "" {
-				continue
-			}
-			retireEnvironmentIDs[environmentID] = true
-		}
-		if len(retireEnvironmentIDs) > 0 {
-			s.retireDeployEngines(retireEnvironmentIDs)
-		}
-
-		// Refresh signing public key if provided
-		if deployPubKey != "" {
-			for environmentID, engine := range s.deploymentEnginesSnapshot() {
-				if err := engine.SetVerifierKey(deployPubKey); err != nil {
-					slog.Error("deploy: failed to refresh signing public key", "environmentId", environmentID, "error", err)
-				} else {
-					slog.Info("deploy: signing public key refreshed from heartbeat", "environmentId", environmentID)
-				}
-			}
-		}
-
-		// `deployment.pendingReleases` is authoritative and complete when present.
-		// The legacy top-level `pendingReleaseSeq` is a FALLBACK for a control
-		// plane old enough not to send the structured list at all — it must never
-		// be merged alongside it. Appending it unconditionally is what turned a
-		// single pending release into two apply goroutines from one heartbeat
-		// tick, and it is also mis-attributed: the seq gets filed under this
-		// node's own cloud-init ENVIRONMENT_ID, so on a node hosting more than one
-		// environment a release for environment B was also applied against
-		// environment A's engine. claimJob cannot dedupe that — the job ids differ.
-		pendingReleases := hbResp.Deployment.PendingReleases
-		if pendingReleases == nil && hbResp.PendingReleaseSeq > 0 && s.config.EnvironmentID != "" {
-			pendingReleases = []deploymentPendingReleaseResponse{{
-				EnvironmentID: s.config.EnvironmentID,
-				Seq:           hbResp.PendingReleaseSeq,
-			}}
-		}
-
-		for _, pending := range pendingReleases {
-			environmentID := strings.TrimSpace(pending.EnvironmentID)
-			if environmentID == "" {
-				continue
-			}
-			engine := s.ensureDeployEngine(environmentID)
-			if engine == nil {
-				continue
-			}
-			observed := engine.GetObserved()
-			if pending.Seq <= observed.AppliedSeq {
-				continue
-			}
-			slog.Info("deploy: pending release detected",
-				"environmentId", environmentID,
-				"pendingSeq", pending.Seq,
-				"appliedSeq", observed.AppliedSeq)
-			go func(environmentID string, seq int64, engine *deploy.Engine) {
-				s.runDetachedDeploymentApply(environmentID, seq, engine)
-			}(environmentID, pending.Seq, engine)
-		}
-
-		for _, pending := range hbResp.Deployment.PendingRouteConfigs {
-			environmentID := strings.TrimSpace(pending.EnvironmentID)
-			if environmentID == "" {
-				continue
-			}
-			engine := s.ensureDeployEngine(environmentID)
-			if engine == nil {
-				continue
-			}
-			observed := engine.GetObserved()
-			if pending.Revision <= observed.RoutingRevision {
-				continue
-			}
-			slog.Info("deploy: pending route config detected",
-				"environmentId", environmentID,
-				"pendingRevision", pending.Revision,
-				"observedRevision", observed.RoutingRevision)
-			go func(environmentID string, revision int64, engine *deploy.Engine) {
-				s.runDetachedDeploymentRouteApply(environmentID, revision, engine)
-			}(environmentID, pending.Revision, engine)
-		}
+		s.handleDeploymentHeartbeatResponse(hbResp)
 	}
 
 	// Heartbeat succeeded — connectivity to the control plane is confirmed.
@@ -395,6 +164,7 @@ func (s *Server) sendNodeHeartbeat() {
 		defer s.readyRetryMu.Unlock()
 		s.retryPendingReadyCallbacks()
 	}()
+	return true
 }
 
 func (s *Server) runDetachedDeploymentApply(environmentID string, seq int64, engine *deploy.Engine) {
@@ -517,88 +287,4 @@ func (s *Server) runDetachedDeploymentRouteApply(environmentID string, revision 
 		return
 	}
 	s.persistVMJobComplete(jobID, vmJobStatusSucceeded, "succeeded", "", map[string]any{"revision": revision})
-}
-
-// retryPendingReadyCallbacks checks for workspaces whose ready callback was not
-// delivered and retries them. Called after a successful heartbeat proves that
-// outbound connectivity to the control plane has been restored.
-func (s *Server) retryPendingReadyCallbacks() {
-	pending := s.pendingReadyCallbacks()
-	if len(pending) == 0 {
-		return
-	}
-
-	for _, p := range pending {
-		status := p.Status
-		if status == "" {
-			status = "running"
-		}
-
-		body, err := json.Marshal(map[string]string{"status": status})
-		if err != nil {
-			slog.Error("Failed to marshal workspace-ready retry payload",
-				"workspace", p.WorkspaceID, "error", err)
-			continue
-		}
-
-		endpoint := strings.TrimRight(s.config.ControlPlaneURL, "/") +
-			"/api/workspaces/" + p.WorkspaceID + "/ready"
-
-		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			slog.Error("Failed to create workspace-ready retry request",
-				"workspace", p.WorkspaceID, "error", err)
-			continue
-		}
-		req.Header.Set("Authorization", "Bearer "+p.CallbackToken)
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := s.controlPlaneHTTPClient(s.config.WorkspaceReadyCallbackTimeout).Do(req)
-		if err != nil {
-			slog.Warn("Workspace-ready retry failed (will try again on next heartbeat)",
-				"workspace", p.WorkspaceID, "error", err)
-			continue
-		}
-		responseBody := readAcpHeartbeatErrorBody(resp.Body)
-		resp.Body.Close()
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			s.clearReadyCallbackPending(p.WorkspaceID)
-			slog.Info("Workspace-ready callback delivered on heartbeat retry",
-				"workspace", p.WorkspaceID, "status", status)
-		} else if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			// Permanent failure (e.g., workspace was already stopped/deleted)
-			// — stop retrying.
-			s.clearReadyCallbackPending(p.WorkspaceID)
-			slog.Warn("Workspace-ready retry got permanent error, giving up",
-				"workspace", p.WorkspaceID, "statusCode", resp.StatusCode, "responseBody", responseBody)
-		} else {
-			slog.Warn("Workspace-ready retry got transient error (will try again)",
-				"workspace", p.WorkspaceID, "statusCode", resp.StatusCode, "responseBody", responseBody)
-		}
-	}
-}
-
-func (s *Server) activeWorkspaceCount() int {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	count := 0
-	for _, runtime := range s.workspaces {
-		if runtime.Status == "running" || runtime.Status == "recovery" {
-			count++
-		}
-	}
-	return count
-}
-
-func (s *Server) creatingWorkspaceCount() int {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	count := 0
-	for _, runtime := range s.workspaces {
-		if runtime.Status == "creating" {
-			count++
-		}
-	}
-	return count
 }

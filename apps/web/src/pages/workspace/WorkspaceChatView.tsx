@@ -18,6 +18,10 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { AcpConversationItemView } from '../../components/project-message-view/AcpConversationItemView';
 import { FollowUpInput } from '../../components/project-message-view/FollowUpInput';
+import {
+  confirmOptimisticSend,
+  discardOptimisticSend,
+} from '../../components/project-message-view/send-follow-up-helpers';
 import type { DisplayItem } from '../../components/project-message-view/tool-call-groups';
 import {
   countDisplayRows,
@@ -238,10 +242,11 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
       }
 
       // Optimistic user message
+      const optimisticId = `optimistic-${crypto.randomUUID()}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: `optimistic-${crypto.randomUUID()}`,
+          id: optimisticId,
           sessionId,
           role: 'user',
           content: trimmed,
@@ -252,14 +257,23 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
 
       // Deliver through the REST API, which persists the attributed transcript row; the
       // project socket is read-only.
+      const remerge = (incoming: ChatMessageResponse[]) =>
+        setMessages((prev) => mergeMessages(prev, incoming, 'append'));
       try {
-        await sendFollowUpPrompt(projectId, sessionId, trimmed);
-      } catch {
-        // Reset to idle so the input isn't stuck in "Agent is working..." forever.
+        const sent = await sendFollowUpPrompt(projectId, sessionId, trimmed);
+        // The stored row the server names replaces the optimistic row exactly.
+        confirmOptimisticSend(optimisticId, sent, remerge);
+        setFollowUp('');
+        setError(null);
+      } catch (err) {
+        // Not sent: drop the optimistic row and keep the text in the composer for a retry,
+        // as the project chat does. Reset to idle so the input isn't stuck "working".
+        discardOptimisticSend(optimisticId, remerge);
         setAgentActivity('idle');
+        setError(
+          `Could not send the message: ${err instanceof Error ? err.message : 'unknown error'}`
+        );
       }
-
-      setFollowUp('');
     } finally {
       setSendingFollowUp(false);
     }

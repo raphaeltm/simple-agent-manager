@@ -17,9 +17,13 @@ change the chat page or the task routes, so `main` has the same behaviour.
 - The list request `GET /api/projects/:id/sessions?limit=100&scope=all&include=live` that follows
   the submit does not contain the chat that was just created.
 
+PR #3293 made the page ask for a fresh list after sending, after a failed start and when a chat sleeps
+at once. The list then has the new chat, and the symptom is gone. The first point below is still open:
+the page itself would still fall back if the list lacked an open chat for another reason.
+
 ## Acceptance Criteria
 
 - [ ] An open chat stays open when the chat list is empty or does not contain it yet
-- [ ] A new chat appears in the list within a few seconds, without a reload
+- [x] A new chat appears in the list within a few seconds, without a reload
 - [ ] A test submits the first chat of a project with a list answer that lacks it, and checks that
       the conversation stays on screen

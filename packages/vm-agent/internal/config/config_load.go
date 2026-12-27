@@ -97,6 +97,9 @@ func Load() (*Config, error) {
 		NodeID:                              getEnv("NODE_ID", getEnv("WORKSPACE_ID", "")),
 		WorkspaceID:                         getEnv("WORKSPACE_ID", ""),
 		CallbackToken:                       callbackToken,
+		CallbackTokenFile:                   strings.TrimSpace(os.Getenv("CALLBACK_TOKEN_FILE")),
+		NodeCallbackRepairMinInterval:       positiveDurationOr(getEnvDuration("NODE_CALLBACK_REPAIR_MIN_INTERVAL", DefaultNodeCallbackRepairMinInterval), DefaultNodeCallbackRepairMinInterval),
+		NodeCallbackRepairBodyBytes:         getBoundedPositiveEnvInt("NODE_CALLBACK_REPAIR_BODY_BYTES", DefaultNodeCallbackRepairBodyBytes, MaxNodeCallbackRepairBodyBytes),
 		BootstrapToken:                      getEnv("BOOTSTRAP_TOKEN", ""),
 		Repository:                          repository,
 		Branch:                              getEnv("BRANCH", "main"),
@@ -126,7 +129,10 @@ func Load() (*Config, error) {
 		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"),
 		CookieSecure:                               getEnvBool("COOKIE_SECURE", true),
 
-		HeartbeatInterval: getEnvDuration("HEARTBEAT_INTERVAL", 60*time.Second),
+		HeartbeatInterval:     getEnvDuration("HEARTBEAT_INTERVAL", DefaultNodeHeartbeatInterval),
+		NodeCallbackRetryMax:  positiveDurationOr(getEnvDuration("NODE_CALLBACK_RETRY_MAX", DefaultNodeCallbackRetryMax), DefaultNodeCallbackRetryMax),
+		NodeReadyRetryInitial: positiveDurationOr(getEnvDuration("NODE_READY_RETRY_INITIAL", DefaultNodeReadyRetryInitial), DefaultNodeReadyRetryInitial),
+		NodeReadyMaxAttempts:  getBoundedPositiveEnvInt("NODE_READY_MAX_ATTEMPTS", DefaultNodeReadyMaxAttempts, MaxNodeReadyMaxAttempts),
 
 		// HTTP server timeouts - configurable per constitution
 		HTTPReadTimeout:     getEnvDuration("HTTP_READ_TIMEOUT", 15*time.Second),

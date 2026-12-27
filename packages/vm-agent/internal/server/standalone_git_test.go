@@ -57,8 +57,32 @@ func TestRenderStandaloneGitCredentialHelperScriptUsesConfiguredTimeout(t *testi
 	if !strings.Contains(script, "--max-time 1.75") {
 		t.Fatalf("configured timeout missing from helper script: %q", script)
 	}
-	if !strings.Contains(script, "Authorization: Bearer ${exchange_token}") || !strings.Contains(script, testStandaloneGitCredentialExchangeToken) {
-		t.Fatalf("dedicated exchange authorization missing from helper script: %q", script)
+}
+
+// Every user of a Mac can read the command line of every program there, and each chat is a user.
+func TestStandaloneGitCredentialHelperKeepsItsSecretOffTheCommandLine(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	seen := filepath.Join(bin, "seen")
+	curl := "#!/bin/sh\necho \"$@\" >" + seen + ".args\ncat >" + seen + ".stdin\necho username=answered\n"
+	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := runStandaloneCredScriptWithEnv(t, "get", "protocol=https\nhost=github.com\n\n",
+		map[string]string{"SAM_WORKSPACE_ID": "ws-1", "PATH": bin + ":" + os.Getenv("PATH")})
+	if out != "username=answered" {
+		t.Fatalf("the helper answered %q", out)
+	}
+	args, argsErr := os.ReadFile(seen + ".args")
+	stdin, stdinErr := os.ReadFile(seen + ".stdin")
+	if argsErr != nil || stdinErr != nil {
+		t.Fatal(argsErr, stdinErr)
+	}
+	if !strings.Contains(string(args), "/git-credential?") || strings.Contains(string(args), testStandaloneGitCredentialExchangeToken) {
+		t.Errorf("curl was called with %q", args)
+	}
+	if want := `header = "Authorization: Bearer ` + testStandaloneGitCredentialExchangeToken + "\"\n"; string(stdin) != want {
+		t.Errorf("curl read %q, want %q", stdin, want)
 	}
 }
 

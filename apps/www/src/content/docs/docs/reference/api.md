@@ -834,14 +834,14 @@ a node or schedule provisioning (`apps/api/src/services/nodes.ts:createNodeRecor
 
 ### Machines you add yourself
 
-A Linux machine you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`). The app does the same under **Infrastructure**: see [Your Own Machines](/docs/guides/own-machines/).
+A Linux machine or a Mac you already have can join one of your compute pools (`apps/api/src/routes/machines.ts`). The app does the same under **Infrastructure**: see [Your Own Machines](/docs/guides/own-machines/).
 
 - `POST /api/machines` with `{ "name": "...", "pool": { "scope": "user" } }`, or `{ "scope": "project", "projectId": "..." }` as a project owner or admin, returns `201` with a one-time `code`, its `expiresAt`, and the `command` to run on the machine. If the pool does not exist yet, it is created when the machine joins. Returns `403` when an administrator turned machines off, `409` at the machine limit, and `429` when one person asks for codes too fast. An agent sign-in session gets `403`: the machine would stay joined after the session ends.
 - `GET /api/machines` returns `{ machines, poolProjects, registrationEnabled, maxMachines }`: your machines and your unused codes, the projects whose pool you may add to, and what the administrator allows. An entry's `nodeId` is the machine, and `null` until the code is used.
 - `PATCH /api/machines/:nodeId` with `{ "name": "..." }`, `{ "pool": { ... } }` or both renames a machine or moves it to another pool. Moving needs the same rights as adding. Open chats keep running, and new ones follow the new pool. Returns `404` for a machine that is not yours, and `409` when the machine or its pool changed at the same moment.
 - `DELETE /api/nodes/:id` removes a machine from SAM, and its pool if that never had a cloud account and is empty now. Its tunnel and DNS record are deleted by the next cleanup sweep. The machine stops the chats on it the next time it reaches SAM, about a minute later if it is online. Their files stay. `POST /api/nodes/:id/stop` answers `409`: SAM cannot power off your machine.
 
-The command installs a background service and needs Docker on the machine. If the installation stops halfway, run the same command again. To take SAM off the machine, run `sudo /opt/sam/bin/vm-agent machine uninstall`.
+The command installs a background service. It needs Docker on a Linux machine, and Xcode or Apple's command line tools on a Mac with Apple silicon. If the installation stops halfway, run the same command again. To take SAM off the machine, run `sudo /opt/sam/bin/vm-agent machine uninstall`.
 
 ### `GET /api/nodes`
 

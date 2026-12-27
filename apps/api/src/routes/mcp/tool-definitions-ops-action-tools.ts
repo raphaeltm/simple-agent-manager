@@ -12,7 +12,7 @@ const actionEnum = {
   type: 'string',
   enum: [...OPERATIONS_ACTIONS],
   description:
-    'retry_snapshot and sleep_session take a chat session ID; delete_workspace a workspace ID; delete_node, rerun_node_cleanup and restart_vm_agent a node ID; cancel_stuck_task a task ID.',
+    'retry_snapshot and sleep_session take a chat session ID; delete_workspace a workspace ID; delete_node, rerun_node_cleanup, restart_vm_agent and repair_node_callbacks a node ID; cancel_stuck_task a task ID.',
 };
 
 export const OPS_ACTION_TOOLS = [
