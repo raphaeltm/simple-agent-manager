@@ -657,7 +657,7 @@ describe('runner budget (jobs a ready PR starts)', () => {
   });
 
   // Realistic multi-area PRs, with their limits. The four-area shape of baseline run
-  // 43734352275 is above 26: 23 before, 27 now. The seventh Workers shard
+  // 43734352275 is above 26: 23 before, 28 now, including the independent VM build. The seventh Workers shard
   // is what brings an API PR to about 10 min, since the Workers shards run alongside the
   // 8.4 min Test api shards.
   it.each([
@@ -676,7 +676,7 @@ describe('runner budget (jobs a ready PR starts)', () => {
       ['packages/shared/src/index.ts', 'packages/vm-agent/main.go'],
       26,
     ],
-    // 27: packages/vm-agent/go.mod also starts Validate Deploy Scripts, whose
+    // 28: packages/vm-agent/go.mod also starts Validate Deploy Scripts, whose
     // vm-agent-artifacts.test.ts pins the Go build image to the go directive (a real Go
     // modules PR already did through go.sum).
     [
@@ -691,6 +691,7 @@ describe('runner budget (jobs a ready PR starts)', () => {
   // 32: the Self-host Email job (landing plan F12) runs only on self-host email paths.
   // 33: the Self-host Live job (landing plan D9) runs only on self-host paths.
   // 34: the Self-host DNS job (multi-box step 1) runs only on box DNS paths.
+  // 35: the independent VM Agent Reproducible Build adds one runner for VM inputs.
   it('a PR that matches every filter starts at most 35 jobs (including the independent VM Agent Reproducible Build)', () => {
     expect(
       jobCount(simulate({ eventName: 'pull_request', filters: allFilters() }))
@@ -709,12 +710,18 @@ describe('runner budget (jobs a ready PR starts)', () => {
       const filters = filtersFor([path]);
       for (const job of vmJobs) {
         expect(simulate({ eventName: 'pull_request', filters }).get(job), path).toBe('success');
-        expect(simulate({ eventName: 'pull_request', draft: true, filters }).get(job), path).toBe('skipped');
+        expect(simulate({ eventName: 'pull_request', draft: true, filters }).get(job), path).toBe(
+          'skipped'
+        );
       }
     }
     for (const job of vmJobs) {
       expect(simulate({ eventName: 'push', filters: [] }).get(job)).toBe('success');
-      expect(simulate({ eventName: 'pull_request', filters: filtersFor(['apps/web/src/App.tsx']) }).get(job)).toBe('skipped');
+      expect(
+        simulate({ eventName: 'pull_request', filters: filtersFor(['apps/web/src/App.tsx']) }).get(
+          job
+        )
+      ).toBe('skipped');
     }
   });
 
