@@ -48,6 +48,9 @@ type Config struct {
 	NodeID                              string
 	WorkspaceID                         string
 	CallbackToken                       string
+	CallbackTokenFile                   string
+	NodeCallbackRepairBodyBytes         int
+	NodeCallbackRepairMinInterval       time.Duration
 	BootstrapToken                      string
 	Repository                          string
 	Branch                              string

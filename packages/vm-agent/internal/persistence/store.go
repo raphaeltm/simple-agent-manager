@@ -3,14 +3,9 @@
 package persistence
 
 import (
-	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"fmt"
-	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -62,9 +57,10 @@ type Tab struct {
 
 // Store provides persistent session state backed by SQLite.
 type Store struct {
-	db              *sql.DB
-	mu              sync.RWMutex
-	callbackTokenAE cipher.AEAD
+	db                            *sql.DB
+	mu                            sync.RWMutex
+	callbackTokenAE               cipher.AEAD
+	callbackEncryptionUnavailable bool
 }
 
 // Open creates or opens a SQLite database at the given path.
@@ -91,28 +87,6 @@ func Open(dbPath string) (*Store, error) {
 	}
 
 	return store, nil
-}
-
-// SetCallbackTokenEncryptionSecret enables transparent encryption for persisted
-// workspace callback tokens. Existing legacy plaintext values can still be read,
-// but future writes store ciphertext.
-func (s *Store) SetCallbackTokenEncryptionSecret(secret string) error {
-	if secret == "" {
-		return fmt.Errorf("callback token encryption secret is required")
-	}
-	key := sha256.Sum256([]byte(secret))
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return fmt.Errorf("create callback token cipher: %w", err)
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return fmt.Errorf("create callback token AEAD: %w", err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.callbackTokenAE = aead
-	return nil
 }
 
 // Close closes the database.
@@ -168,6 +142,7 @@ func (s *Store) migrate() error {
 			_, err := db.Exec(`ALTER TABLE workspace_metadata ADD COLUMN internal_git_url TEXT NOT NULL DEFAULT ''`)
 			return err
 		},
+		migrateCallbackKeyIdentity,
 	}
 
 	for i := version; i < len(migrations); i++ {
@@ -307,6 +282,11 @@ func (s *Store) UpsertWorkspaceMetadata(meta WorkspaceMetadata) error {
 		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 
+	// Known interim recovery limit: idea 01MAV1136B9PJ78QZBENK857EP.
+	// Preserve unreadable ciphertext even when a caller supplies an empty token.
+	if s.callbackEncryptionUnavailable {
+		return ErrCallbackEncryptionUnavailable
+	}
 	callbackToken, err := s.encryptCallbackTokenLocked(meta.CallbackToken)
 	if err != nil {
 		return err
@@ -381,48 +361,6 @@ func (s *Store) GetWorkspaceMetadata(workspaceID string) (*WorkspaceMetadata, er
 	return &m, nil
 }
 
-const encryptedCallbackTokenPrefix = "enc:v1:"
-
-func (s *Store) encryptCallbackTokenLocked(token string) (string, error) {
-	if token == "" {
-		return "", nil
-	}
-	if s.callbackTokenAE == nil {
-		return "", fmt.Errorf("callback token encryption is not configured")
-	}
-	nonce := make([]byte, s.callbackTokenAE.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("generate callback token nonce: %w", err)
-	}
-	sealed := s.callbackTokenAE.Seal(nonce, nonce, []byte(token), nil)
-	return encryptedCallbackTokenPrefix + base64.RawURLEncoding.EncodeToString(sealed), nil
-}
-
-func (s *Store) decryptCallbackTokenLocked(token string) (string, error) {
-	if token == "" {
-		return "", nil
-	}
-	if len(token) < len(encryptedCallbackTokenPrefix) || token[:len(encryptedCallbackTokenPrefix)] != encryptedCallbackTokenPrefix {
-		return token, nil
-	}
-	if s.callbackTokenAE == nil {
-		return "", fmt.Errorf("callback token encryption is not configured")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(token[len(encryptedCallbackTokenPrefix):])
-	if err != nil {
-		return "", fmt.Errorf("decode callback token ciphertext: %w", err)
-	}
-	nonceSize := s.callbackTokenAE.NonceSize()
-	if len(raw) < nonceSize {
-		return "", fmt.Errorf("callback token ciphertext is too short")
-	}
-	plaintext, err := s.callbackTokenAE.Open(nil, raw[:nonceSize], raw[nonceSize:], nil)
-	if err != nil {
-		return "", fmt.Errorf("decrypt callback token: %w", err)
-	}
-	return string(plaintext), nil
-}
-
 // DeleteWorkspaceMetadata removes persisted metadata for a workspace.
 func (s *Store) DeleteWorkspaceMetadata(workspaceID string) error {
 	s.mu.Lock()
@@ -435,147 +373,6 @@ func (s *Store) DeleteWorkspaceMetadata(workspaceID string) error {
 	return nil
 }
 
-// InsertTab adds a new tab to the store.
-func (s *Store) InsertTab(tab Tab) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if tab.CreatedAt == "" {
-		tab.CreatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-
-	_, err := s.db.Exec(
-		"INSERT OR REPLACE INTO tabs (id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		tab.ID, tab.WorkspaceID, tab.Type, tab.Label, tab.AgentID, tab.SortOrder, tab.CreatedAt, tab.AcpSessionID, tab.LastPrompt,
-	)
-	if err != nil {
-		return fmt.Errorf("insert tab: %w", err)
-	}
-	return nil
-}
-
-// DeleteTab removes a tab from the store.
-func (s *Store) DeleteTab(tabID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.db.Exec("DELETE FROM tabs WHERE id = ?", tabID)
-	if err != nil {
-		return fmt.Errorf("delete tab: %w", err)
-	}
-	return nil
-}
-
-// ListTabs returns all tabs for a workspace, ordered by sort_order then created_at.
-func (s *Store) ListTabs(workspaceID string) ([]Tab, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	rows, err := s.db.Query(
-		"SELECT id, workspace_id, type, label, agent_id, sort_order, created_at, acp_session_id, last_prompt FROM tabs WHERE workspace_id = ? AND type = 'chat' ORDER BY sort_order ASC, created_at ASC",
-		workspaceID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list tabs: %w", err)
-	}
-	defer rows.Close()
-
-	var tabs []Tab
-	for rows.Next() {
-		var t Tab
-		if err := rows.Scan(&t.ID, &t.WorkspaceID, &t.Type, &t.Label, &t.AgentID, &t.SortOrder, &t.CreatedAt, &t.AcpSessionID, &t.LastPrompt); err != nil {
-			return nil, fmt.Errorf("scan tab: %w", err)
-		}
-		tabs = append(tabs, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate tabs: %w", err)
-	}
-
-	if tabs == nil {
-		tabs = []Tab{}
-	}
-	return tabs, nil
-}
-
-// DeleteWorkspaceTabs removes all tabs for a workspace.
-func (s *Store) DeleteWorkspaceTabs(workspaceID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.db.Exec("DELETE FROM tabs WHERE workspace_id = ?", workspaceID)
-	if err != nil {
-		return fmt.Errorf("delete workspace tabs: %w", err)
-	}
-	return nil
-}
-
-// UpdateTabLabel updates the label of a tab.
-func (s *Store) UpdateTabLabel(tabID, label string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.db.Exec("UPDATE tabs SET label = ? WHERE id = ?", label, tabID)
-	if err != nil {
-		return fmt.Errorf("update tab label: %w", err)
-	}
-	return nil
-}
-
-// UpdateTabOrder updates the sort order of a tab.
-func (s *Store) UpdateTabOrder(tabID string, sortOrder int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.db.Exec("UPDATE tabs SET sort_order = ? WHERE id = ?", sortOrder, tabID)
-	if err != nil {
-		return fmt.Errorf("update tab order: %w", err)
-	}
-	return nil
-}
-
-// UpdateTabLastPrompt updates the last user message for a tab.
-// Called during HandlePrompt to capture the prompt text for session discoverability.
-func (s *Store) UpdateTabLastPrompt(tabID, lastPrompt string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.db.Exec("UPDATE tabs SET last_prompt = ? WHERE id = ?", lastPrompt, tabID)
-	if err != nil {
-		return fmt.Errorf("update tab last prompt: %w", err)
-	}
-	return nil
-}
-
-// UpdateTabAcpSessionID updates the ACP session ID for a tab.
-// Called after a successful NewSession or LoadSession to persist the ACP session ID
-// for reconnection with LoadSession.
-func (s *Store) UpdateTabAcpSessionID(tabID, acpSessionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.db.Exec("UPDATE tabs SET acp_session_id = ? WHERE id = ?", acpSessionID, tabID)
-	if err != nil {
-		return fmt.Errorf("update tab acp session id: %w", err)
-	}
-	return nil
-}
-
-// TabCount returns the number of tabs for a workspace.
-func (s *Store) TabCount(workspaceID string) (int, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	var count int
-	err := s.db.QueryRow("SELECT COUNT(*) FROM tabs WHERE workspace_id = ? AND type = 'chat'", workspaceID).Scan(&count)
-	if err != nil {
-		return 0, fmt.Errorf("count tabs: %w", err)
-	}
-	return count, nil
-}
-
-// migrateV6 adds lightweight column to workspace_metadata for persisting
-// the workspace profile (lightweight vs full) across agent restarts.
 func migrateV6(db *sql.DB) error {
 	_, err := db.Exec(`ALTER TABLE workspace_metadata ADD COLUMN lightweight INTEGER NOT NULL DEFAULT 0`)
 	return err

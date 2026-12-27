@@ -29,9 +29,13 @@ func (s *Server) startNodeHealthReporter() {
 			select {
 			case <-s.done:
 				return
+			case <-s.callbackResumeC:
+				delay = interval
+				timer.Reset(0)
 			case <-timer.C:
 				if s.controlPlaneCallbacksStopped() {
-					return
+					timer.Reset(max(interval, s.nodeCallbackRetryMax()))
+					continue
 				}
 				if s.sendNodeHeartbeat() {
 					delay = interval
@@ -106,14 +110,15 @@ func (s *Server) sendNodeReady() bool {
 		return false
 	}
 
-	resp, err := s.postNodeIdentityCallback(url, body, s.getCallbackToken())
+	token, revision := s.nodeCallbackIdentity()
+	resp, err := s.postNodeIdentityCallback(url, body, token)
 	if err != nil {
 		slog.Error("Node ready callback failed", "error", err)
 		return false
 	}
 	defer resp.Body.Close()
 
-	if s.nodeIdentityCallbackFailed(nodeReadyCallback, resp) {
+	if s.nodeIdentityCallbackFailed(nodeReadyCallback, resp, token, revision) {
 		return false
 	}
 	return true

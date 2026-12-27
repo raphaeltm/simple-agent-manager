@@ -258,6 +258,73 @@ leaves heartbeats running (`SendNodeReady` in the same file). Challenge pages do
 not prove SAM revoked a node. Genuine SAM identity rejections still stop delivery;
 project, workspace and task rejections keep their narrower scope.
 
+## Repairing node callbacks
+
+Operations can request **Repair node callbacks** (`repair_node_callbacks`) beside
+**Restart VM agent**. A superadmin approves it through the existing approval card
+or **Admin → Approvals**. The action accepts running managed VMs, including
+unhealthy workspace and deployment servers; it does not mark them healthy. Only a
+subsequent accepted heartbeat establishes recovery
+(`operations-actions/repair-node-callbacks.ts:repairNodeCallbacks` in the API).
+
+The control plane delivers a fresh node callback JWT in the body of
+`POST /admin/repair-callbacks`, authenticated by its separate node-scoped
+management JWT. The agent validates the management credential against SAM's JWKS,
+then validates the replacement's issuer, audience, type, scope, node identity,
+lifetime and the runtime's existing callback generation. An expired or rejected
+old callback credential does not prevent management authentication. This is
+renewal for the same host, so **the callback generation does not rotate**
+(`internal/server/node_callback_repair.go:handleRepairCallbacks`,
+`internal/auth/node_callback.go:ValidateNodeCallbackToken`).
+
+The agent atomically replaces its configured `CALLBACK_TOKEN_FILE` at mode `0600`
+before acknowledging repair, resumes node delivery and wakes the heartbeat loop.
+Workspace and session revocations remain in force; the node pause preserves the
+reporters' bounded queues. It does not restart the agent, sessions, containers or
+applications. A delayed response from before repair cannot reject or overwrite
+the repaired identity, including when a credential is redelivered unchanged
+(`nodeCallbackIdentity`, `markControlPlaneCallbacksTerminalIfCurrent`,
+`refreshNodeCallbackToken`). Regular heartbeat renewal also persists replacement
+node credentials before adopting them.
+
+### Durable workspace credential encryption
+
+Managed agents using a callback file pin their existing boot-derived workspace
+credential encryption key in `<PERSISTENCE_DB_PATH>.callback-key` (normally
+`/var/lib/vm-agent/state.db.callback-key`). This is a private host file at mode
+`0600`, under the persistence directory (created with mode `0700` on fresh nodes). It contains key bytes,
+not another bearer token. Existing encrypted workspace credentials remain
+unchanged when the node callback file rotates. The key is pinned from the boot
+credential before callbacks start, then lives as long as that host's database;
+callback renewal does not rotate it
+(`internal/persistence/callback_token_key.go:PinCallbackTokenEncryptionSecret`,
+`internal/server/server_constructor.go:New`).
+
+Back up the database and this key together in private operator storage. If an
+established key is unavailable or mismatched, management, node heartbeats and
+error reporting remain available. A durable node incident explains recovery.
+Unreadable workspace ciphertext stays intact and affected workspace operations
+are refused. Restore the paired key, or recover the exact key from the original
+first-boot callback credential and verify the database fingerprint. If neither
+is available, recreate the affected workspaces or replace the node. Fresh
+workspace credential delivery cannot persist in this interim state (tracked in
+idea `01MAV1136B9PJ78QZBENK857EP`). The debug package exports event and metrics
+databases, not this key or the session database (`internal/server/debug_package.go`).
+Standalone agents and own-machine supervisors/slots do not use this key-file
+path or persist refreshed node callback credentials: their coding processes
+share the server's user identity.
+
+### Older agents
+
+The new route exists only after the agent binary is updated. Worker deployment
+or a service restart does not replace binaries already installed on managed
+servers. Operations reports an old agent's `404` as unsupported. An operator must
+upgrade such a server in place before using repair; it must retain deployment
+role, private configuration, persistence and application data. Repair also
+requires a configured callback credential file. Reachable transport and usable
+JWKS remain prerequisites; this action cannot repair an expired origin TLS
+certificate or an unreachable host.
+
 ## Configuration
 
 The agent reads the following environment variables. Cloud-init supplies node identity and callback configuration; monitoring values use these defaults unless overridden in the agent service environment:
@@ -271,6 +338,8 @@ The agent reads the following environment variables. Cloud-init supplies node id
 | `NODE_CALLBACK_RETRY_MAX`                        | `5m`                                          | Maximum heartbeat backoff after transient failures; never shorter than the normal cadence.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `NODE_READY_RETRY_INITIAL`                       | `5s`                                          | Initial delay between node-ready delivery attempts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `NODE_READY_MAX_ATTEMPTS`                        | `3`                                           | Node-ready attempt budget, capped at 10.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `NODE_CALLBACK_REPAIR_BODY_BYTES`                | `16384`                                       | Maximum repair body size, capped at 1 MiB.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `NODE_CALLBACK_REPAIR_MIN_INTERVAL`              | `10s`                                         | Per-node minimum time between successful management repairs.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `LOG_LEVEL`                                      | `info`                                        | Log level: `debug`, `info`, `warn`, `error`                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `LOG_FORMAT`                                     | `json`                                        | Output format: `json` or `text`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `ACP_PROMPT_RETRY_MAX_RETRIES`                   | `2`                                           | Max transient provider prompt retries after the initial attempt                                                                                                                                                                                                                                                                                                                                                                                                                                                    |

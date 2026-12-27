@@ -17,13 +17,16 @@ import (
 // Uses double-checked locking to avoid holding messageReportersMu during
 // disk I/O (SQLite open + migration).
 func (s *Server) getOrCreateReporter(workspaceID, projectID, chatSessionID string) *messagereport.Reporter {
+	// State transitions and membership use nodeCallbackMu → messageReportersMu.
+	s.nodeCallbackMu.Lock()
 	// Fast path: reporter already exists (read-only check).
 	s.messageReportersMu.RLock()
 	if r, ok := s.messageReporters[workspaceID]; ok {
 		s.messageReportersMu.RUnlock()
+		defer s.nodeCallbackMu.Unlock()
 		if s.controlPlaneCallbacksStopped() {
-			r.MarkTerminal(terminalControlPlaneCallbackReason)
-			return nil
+			r.PauseNodeCallbacks()
+			return r
 		}
 		// The boot-time reporter is created before the workspace callback token
 		// is available, and standalone mode never runs bootstrap's
@@ -36,10 +39,7 @@ func (s *Server) getOrCreateReporter(workspaceID, projectID, chatSessionID strin
 		return r
 	}
 	s.messageReportersMu.RUnlock()
-
-	if s.controlPlaneCallbacksStopped() {
-		return nil
-	}
+	s.nodeCallbackMu.Unlock()
 
 	// Message persistence uses workspace-scoped endpoints. A node-scoped
 	// fallback token is intentionally not accepted here because the API rejects
@@ -77,30 +77,30 @@ func (s *Server) getOrCreateReporter(workspaceID, projectID, chatSessionID strin
 		reporter.SetToken(token)
 	}
 
-	if s.controlPlaneCallbacksStopped() {
-		reporter.MarkTerminal(terminalControlPlaneCallbackReason)
-		reporter.Shutdown()
-		return nil
-	}
-
 	// Re-acquire lock and check again — a concurrent call may have won the race.
+	var duplicate *messagereport.Reporter
+	defer func() {
+		if duplicate != nil {
+			duplicate.Shutdown()
+		}
+	}()
+	s.nodeCallbackMu.Lock()
+	defer s.nodeCallbackMu.Unlock()
 	s.messageReportersMu.Lock()
 	defer s.messageReportersMu.Unlock()
 
 	if existing, ok := s.messageReporters[workspaceID]; ok {
 		// Concurrent creation won — discard our duplicate.
-		reporter.Shutdown()
+		duplicate = reporter
 		if s.controlPlaneCallbacksStopped() {
-			existing.MarkTerminal(terminalControlPlaneCallbackReason)
-			return nil
+			existing.PauseNodeCallbacks()
+			return existing
 		}
 		return existing
 	}
 
 	if s.controlPlaneCallbacksStopped() {
-		reporter.MarkTerminal(terminalControlPlaneCallbackReason)
-		reporter.Shutdown()
-		return nil
+		reporter.PauseNodeCallbacks()
 	}
 
 	s.messageReporters[workspaceID] = reporter

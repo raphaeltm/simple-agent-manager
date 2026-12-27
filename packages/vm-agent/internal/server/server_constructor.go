@@ -175,8 +175,18 @@ func New(cfg *config.Config) (*Server, error) {
 		return nil, fmt.Errorf("restrict persistence store permissions: %w", err)
 	}
 	if cfg.CallbackToken != "" {
-		if err := store.SetCallbackTokenEncryptionSecret(cfg.CallbackToken); err != nil {
-			return nil, fmt.Errorf("configure persistence token encryption: %w", err)
+		var keyErr error
+		if cfg.CallbackTokenFile != "" && !cfg.IsStandaloneMode() {
+			keyErr = store.PinCallbackTokenEncryptionSecret(cfg.CallbackToken, cfg.PersistenceDBPath+".callback-key")
+		} else {
+			keyErr = store.SetCallbackTokenEncryptionSecret(cfg.CallbackToken)
+		}
+		if keyErr != nil {
+			// Keep independently authenticated management and node callbacks alive.
+			// Ciphertext stays untouched; scoped reissue is tracked in idea 01MAV1136B9PJ78QZBENK857EP.
+			store.MarkCallbackEncryptionUnavailable()
+			slog.Error("Workspace credential persistence is degraded; restore the paired key or replace the node")
+			errorReporter.Report(errorreport.ErrorEntry{Source: "persistence.callback_key_unavailable", Level: "error", Message: "Stored workspace credentials are unavailable. Restore the paired key from backup, or recover the exact key from the original first-boot callback credential and verify its saved fingerprint. If neither is available, recreate the affected workspaces or replace the node. Node management and reporting remain available."})
 		}
 	}
 	if err := store.MarkActiveJobsInterrupted(); err != nil {
@@ -292,6 +302,7 @@ func New(cfg *config.Config) (*Server, error) {
 		portScanners:        make(map[string]*ports.Scanner),
 		portDiscoveries:     make(map[string]*container.Discovery),
 		callbackToken:       cfg.CallbackToken,
+		callbackResumeC:     make(chan struct{}, 1),
 		httpClient:          config.NewControlPlaneClient(cfg.HTTPCallbackTimeout),
 		done:                make(chan struct{}),
 		publishJobs:         make(map[string]publishJobState),

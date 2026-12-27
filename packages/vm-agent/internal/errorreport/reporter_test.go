@@ -938,7 +938,7 @@ func TestConfigurableResponseErrorAndCollectorBounds(t *testing.T) {
 	reporter := New(server.URL, "node-1", "token", cfg)
 	defer reporter.Shutdown()
 
-	status, body, err := reporter.doRequest(
+	status, body, _, err := reporter.doRequest(
 		context.Background(),
 		http.MethodGet,
 		server.URL,

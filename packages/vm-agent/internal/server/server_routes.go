@@ -66,6 +66,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 
 	register("GET /debug-package", s.handleDebugPackage)
 	register("POST /admin/restart-agent", s.handleRestartAgent)
+	register("POST /admin/repair-callbacks", s.handleRepairCallbacks)
 	register("GET /events", s.handleListNodeEvents)
 	register("GET /events/export", s.handleExportEvents)
 	register("GET /metrics/export", s.handleExportMetrics)

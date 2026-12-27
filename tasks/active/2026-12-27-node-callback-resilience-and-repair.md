@@ -38,7 +38,41 @@ A non-SAM 403 cannot disown a node; genuine SAM rejection still stops all node c
 Rules 27, 34, 54 item13, 62, 72, 74; idea 01M8NWFD5J5RMWNJT79PR42N93.
 
 ## PR 1 evidence
+
 Real-loop challenge regression failed on original code; genuine SAM403 control passed. Focused classification/ready/scope/config tests pass, including Go specialist repeated run (10 times). Security reviewer passed; Go reviewer low misleading ready-exhaustion diagnostic and trailing blank line fixed. Full Go and pnpm suites in progress. Mutation overlays verify each half independently without modifying production sources.
 
 ## Phase split
+
 This PR changes response recognition and retry policy only. The remaining repair, Operations UI, legacy runbook and live evidence stay tracked here for PR 2; this overall task is not archived with PR 1. Staging and merge gates remain pending. Initial task-file push to main was refused by branch protection, so its commit is included here rather than bypassing protection.
+
+## PR2 implementation notes
+
+- Node-management bearer route validates replacement callback claims and the locally bound generation. Per-node successful repairs are serialized and rate-limited; genuine workspace/session revocations remain separate from node suspension.
+- Regular heartbeat refresh now persists the private credential file. A local revision fences both old rejections and old refreshes, even if an identical credential was redelivered.
+- Node and ACP loops pause without exiting; separate message/error reporter suspension preserves bounded queues. The action does not restart workloads.
+- Existing encrypted workspace callbacks were keyed by the boot credential. Pin that exact derived key before replacing the callback file; migration 23 stores a key fingerprint so loss/mismatch fails visibly. Instant and own-machine paths are excluded. Debug package uses an explicit events/metrics allowlist and omits the new key and session DB.
+- Verified with the actual August persistence source compiled at 8fb41939e: old encrypted write → new constructor and migrations → authenticated repair → reload file → new constructor → workspace credential still decrypts. Unit tests cover missing/unreadable/invalid/mismatched private key; default CI also exercises the legacy format API.
+- Token-flow reviewers were asked to challenge the key design. Map author agrees no additional process exposure but proposes degraded startup/reissue on key loss instead of a hard startup failure; coordinator requires PR2 held until that tradeoff is resolved. No unapproved discard/regeneration is implemented.
+- PR1 overall task stays active; two-PR workflow intentionally keeps remaining acceptance criteria open.
+
+PR2 review corrections: reporter attachment and repair now share one node transition
+lock; stale HTTP rejection/refresh results are fenced by local revision even on
+identical redelivery. Durable heartbeat refresh validates signed identity/lifetime
+and generation before writing. Workspace terminal wake signals remain authoritative.
+The Operations executor positively requires managed VM class and rechecks the
+canonical runtime incarnation as well as provider/generation before delivery.
+Focused API approvals/executor tests: 66 passed. Controlled attachment/repair
+queued-delivery tests, runtime persistence boundaries and degraded startup passed.
+Mutation overlays proved failures when bootstrap availability, ciphertext-write
+protection, durable refresh validation, reporter serialization or stable startup
+key use are removed. Source files were not mutated by those proof runs.
+
+Parent selected minimal degraded startup following both token-flow peer reviews:
+missing/mismatched private key does not abort node management/reporting; ciphertext
+stays untouched and affected workspace operations are refused. A durable node
+incident explains paired-key restoration or replacement. Fresh workspace-token
+reissue cannot persist in this interim state; idea 01MAV1136B9PJ78QZBENK857EP tracks
+quarantine/rekey/delivery design separately, referenced beside the write refusal.
+Standalone runtimes never create the pinned key or persist renewed node tokens.
+PR3304 isolation diff reviewed; preserve its child-env clearing/non-dumpable process
+contract when rebasing whichever lands first. Production recovery remains unrun.

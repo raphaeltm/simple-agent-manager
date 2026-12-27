@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
@@ -53,6 +54,7 @@ type Reporter struct {
 	// the same workspace/session token cannot succeed, so later messages are
 	// dropped instead of creating permanent-failure storms.
 	terminalPersistenceFailure bool
+	nodeCallbacksPaused        atomic.Bool
 	terminalPersistenceReason  string
 	terminalWakeC              chan struct{}
 	// credentialWait pauses delivery while the control plane rejects the
@@ -378,7 +380,7 @@ func (r *Reporter) flush() {
 			if errors.Is(err, errQuarantineCapacity) {
 				return
 			}
-			if errors.Is(err, errAwaitingCredential) {
+			if errors.Is(err, errAwaitingCredential) || errors.Is(err, errNodeCallbacksPaused) {
 				// Held until a new token arrives; not a delivery attempt.
 				return
 			}

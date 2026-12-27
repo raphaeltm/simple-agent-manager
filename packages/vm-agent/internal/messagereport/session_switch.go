@@ -80,7 +80,7 @@ func (r *Reporter) switchSessionLocked(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.SessionDrainTimeout)
 	defer cancel()
 	var terminalDrainError error
-	for r.quarantineBlockedSession != oldID && r.authToken != "" && r.credentialWait.rejectedToken != r.authToken && !r.terminalPersistenceFailure && !r.messageLimitReached {
+	for r.quarantineBlockedSession != oldID && r.authToken != "" && r.credentialWait.rejectedToken != r.authToken && !r.terminalPersistenceFailure && !r.nodeCallbacksPaused.Load() && !r.messageLimitReached {
 		batch, err := r.readBatch()
 		if err != nil {
 			return err

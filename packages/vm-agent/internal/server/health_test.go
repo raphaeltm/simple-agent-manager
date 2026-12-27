@@ -38,8 +38,11 @@ func newTestErrorReporter() *errorreport.Reporter {
 }
 
 func TestCallbackTokenRefresh(t *testing.T) {
+	fx := newDiagnosticAuthFixture(t)
+	defer fx.stop()
+	original := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(time.Hour))
+	refreshedToken := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(2*time.Hour))
 	heartbeatCount := 0
-	refreshedToken := "new-refreshed-token-abc123"
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		heartbeatCount++
@@ -68,13 +71,14 @@ func TestCallbackTokenRefresh(t *testing.T) {
 
 	cfg := &config.Config{
 		ControlPlaneURL:   ts.URL,
-		NodeID:            "test-node-001",
-		CallbackToken:     "original-token",
+		NodeID:            diagnosticAuthNodeID,
+		CallbackToken:     original,
 		HeartbeatInterval: time.Minute,
 	}
 
 	s := &Server{
 		config:        cfg,
+		jwtValidator:  fx.server.jwtValidator,
 		callbackToken: cfg.CallbackToken,
 		workspaces: map[string]*WorkspaceRuntime{
 			"ws-token-scoped": {ID: "ws-token-scoped", CallbackToken: "workspace-token"},
@@ -83,23 +87,23 @@ func TestCallbackTokenRefresh(t *testing.T) {
 		done:          make(chan struct{}),
 	}
 
-	if got := s.getCallbackToken(); got != "original-token" {
-		t.Fatalf("expected initial token 'original-token', got %q", got)
+	if got := s.getCallbackToken(); got != original {
+		t.Fatal("callback credential did not match the expected identity")
 	}
 
 	s.sendNodeHeartbeat()
 
 	if got := s.getCallbackToken(); got != refreshedToken {
-		t.Fatalf("expected refreshed token %q, got %q", refreshedToken, got)
+		t.Fatal("callback credential did not match the expected identity")
 	}
 	if got := s.workspaces["ws-token-scoped"].CallbackToken; got != "workspace-token" {
-		t.Fatalf("expected workspace token to remain scoped, got %q", got)
+		t.Fatal("callback credential did not match the expected identity")
 	}
 
 	s.sendNodeHeartbeat()
 
 	if got := s.getCallbackToken(); got != refreshedToken {
-		t.Fatalf("expected token to remain %q, got %q", refreshedToken, got)
+		t.Fatal("callback credential did not match the expected identity")
 	}
 
 	if heartbeatCount != 2 {
@@ -376,6 +380,10 @@ func TestRunDetachedDeploymentApplyCancelsAfterIdleProgress(t *testing.T) {
 }
 
 func TestCallbackTokenRefreshUsesNewTokenForSubsequentRequests(t *testing.T) {
+	fx := newDiagnosticAuthFixture(t)
+	defer fx.stop()
+	original := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(time.Hour))
+	refreshedToken := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(2*time.Hour))
 	receivedTokens := make([]string, 0)
 	var mu sync.Mutex
 
@@ -393,7 +401,7 @@ func TestCallbackTokenRefreshUsesNewTokenForSubsequentRequests(t *testing.T) {
 		}
 
 		if count == 1 {
-			resp.RefreshedToken = "refreshed-v2"
+			resp.RefreshedToken = refreshedToken
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -403,13 +411,14 @@ func TestCallbackTokenRefreshUsesNewTokenForSubsequentRequests(t *testing.T) {
 
 	cfg := &config.Config{
 		ControlPlaneURL:   ts.URL,
-		NodeID:            "test-node-002",
-		CallbackToken:     "original-v1",
+		NodeID:            diagnosticAuthNodeID,
+		CallbackToken:     original,
 		HeartbeatInterval: time.Minute,
 	}
 
 	s := &Server{
 		config:        cfg,
+		jwtValidator:  fx.server.jwtValidator,
 		callbackToken: cfg.CallbackToken,
 		workspaces:    make(map[string]*WorkspaceRuntime),
 		errorReporter: newTestErrorReporter(),
@@ -425,11 +434,11 @@ func TestCallbackTokenRefreshUsesNewTokenForSubsequentRequests(t *testing.T) {
 	if len(receivedTokens) != 2 {
 		t.Fatalf("expected 2 heartbeats, got %d", len(receivedTokens))
 	}
-	if receivedTokens[0] != "Bearer original-v1" {
-		t.Errorf("first heartbeat should use original token, got %q", receivedTokens[0])
+	if receivedTokens[0] != "Bearer "+original {
+		t.Fatal("callback credential did not match the expected identity")
 	}
-	if receivedTokens[1] != "Bearer refreshed-v2" {
-		t.Errorf("second heartbeat should use refreshed token, got %q", receivedTokens[1])
+	if receivedTokens[1] != "Bearer "+refreshedToken {
+		t.Fatal("callback credential did not match the expected identity")
 	}
 }
 
