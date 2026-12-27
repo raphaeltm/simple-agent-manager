@@ -120,9 +120,6 @@ func TestContainersOnRealDocker(t *testing.T) {
 		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"has none in its containers":     {"docker run --rm alpine nc -z -w 3 169.254.169.254 80 && echo reachable || echo unreachable", "unreachable"},
 		"cannot change the machine":      {"docker run --rm --privileged alpine sh -c 'echo x > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || echo refused", "refused"},
-		// This shell is skipped: docker exec gives it the container's environment, which a chat never
-		// gets. The probe process proves the scan reads the environment of processes it may read.
-		"cannot read the slot secret": {"(env -i SAM_PROBE=1 sleep 20 &); sleep 0.2; for p in /proc/[0-9]*; do case ${p#/proc/} in $$) continue;; esac; tr '\\0' '\\n' < $p/environ 2>/dev/null; done > envs; echo $(grep -c '^CALLBACK_TOKEN=' envs) $(grep -c '^SAM_PROBE=1' envs)", "0 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := in("LIVE1", check.script)
@@ -130,6 +127,23 @@ func TestContainersOnRealDocker(t *testing.T) {
 				t.Errorf("got %q (%v), want %q", got, err, check.want)
 			}
 		})
+	}
+	// No process the chat could read, and no file in the workspace, holds the slot secret's value.
+	// The probe gets the value on its input, so it is in no environment or argument list while the
+	// scan runs; the scan skips its own shell, which docker exec gave the container's environment,
+	// as a chat never gets it. A process started with a known variable proves the scan reads.
+	probe := exec.CommandContext(ctx, "docker", "exec", "-i", slotContainer("LIVE1"), "bash", "-c", `read -r secret
+(env -i SAM_PROBE=1 sleep 30 >/dev/null 2>&1 &)
+for i in $(seq 100); do grep -qsx SAM_PROBE=1 --null-data /proc/[0-9]*/environ && break; sleep 0.1; done
+for p in /proc/[0-9]*; do
+  case ${p#/proc/} in $$) continue;; esac
+  tr '\0' '\n' 2>/dev/null <$p/environ; tr '\0' '\n' 2>/dev/null <$p/cmdline
+done > /tmp/scan
+echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/scan) $(grep -rlsF -- "$secret" `+slotInside+` | wc -l)"`)
+	probe.Stdin = strings.NewReader(r.slots.get("LIVE1").Secret + "\n")
+	// Only counts come back, never the value.
+	if got, err := probe.Output(); err != nil || strings.TrimSpace(string(got)) != "64 0 1 0" {
+		t.Errorf("secret length, processes with it, the probe, files with it: %q %v (want 64 0 1 0)", got, err)
 	}
 	select {
 	case path := <-brokered:

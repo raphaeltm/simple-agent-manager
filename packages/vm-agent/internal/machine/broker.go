@@ -57,7 +57,7 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	workspace := "/api/workspaces/" + workspaceID
 	if r.Method == http.MethodPost && (path == workspace+"/callback-token/renew" || path == workspace+"/mcp-token/renew") {
-		b.renewWorkspaceToken(w, r, slot, path)
+		b.renewWorkspaceToken(w, r, slot, path, path == workspace+"/mcp-token/renew")
 		return
 	}
 
@@ -86,7 +86,7 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // workspace's MCP token renewal also names the token to renew, which passes through unchanged, and
 // only for a slot whose secret has been shielded since it was created (Slot.SecretShielded), with
 // a marker that tells SAM this broker checked that.
-func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string) {
+func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string, mcpRenewal bool) {
 	var renewal struct {
 		NodeID    string `json:"nodeId"`
 		NodeToken string `json:"nodeToken"`
@@ -107,7 +107,6 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 	// A renewed MCP token outlives its hard lifetime, so it needs a slot whose secret the chat's own
 	// processes cannot read. Otherwise the answer is SAM's own "renewal unavailable": the agent then
 	// stops asking about that token and the session keeps it until its hard lifetime.
-	mcpRenewal := path == pathpkg.Join("/api/workspaces", slot.WorkspaceID, "mcp-token/renew")
 	if mcpRenewal && !slot.SecretShielded {
 		reply(w, http.StatusForbidden, map[string]string{
 			"error":   mcpTokenRenewalUnavailable,
