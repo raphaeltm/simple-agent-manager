@@ -2,6 +2,7 @@ import * as v from 'valibot';
 
 import type { Env } from '../env';
 import { readResponseJson } from '../lib/runtime-validation';
+import { getNodeBackendHostname } from './dns-core';
 import { requestOriginCertificate } from './origin-ca-retry';
 
 const CLOUDFLARE_ORIGIN_CA_CERTIFICATES_URL = 'https://api.cloudflare.com/client/v4/certificates';
@@ -45,6 +46,7 @@ export interface IssueNodeOriginCertificateResult {
 
 export async function issueNodeOriginCertificate(
   env: Env,
+  nodeId: string,
   csr: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<IssueNodeOriginCertificateResult> {
@@ -57,7 +59,7 @@ export async function issueNodeOriginCertificate(
     throw new Error('CF_API_TOKEN is required to issue node Origin CA certificates');
   }
 
-  const hostnames = buildOriginCaHostnames(env.BASE_DOMAIN);
+  const hostnames = buildOriginCaHostnames(nodeId, env.BASE_DOMAIN);
   const requestedValidity = resolveOriginCaValidityDays(env.ORIGIN_CA_CERT_VALIDITY_DAYS);
   return requestOriginCertificate(
     env,
@@ -110,12 +112,23 @@ export async function issueNodeOriginCertificate(
   );
 }
 
-export function buildOriginCaHostnames(baseDomain: string): string[] {
+/**
+ * The one name a direct-mode node is reached by: `<nodeid>.vm.<BASE_DOMAIN>`
+ * (`getNodeBackendHostname`). The Worker fetches every node URL at that name
+ * (`getNodeBackendBaseUrl`, and the `ws-*` proxy, which sends the browser's `ws-*` name only
+ * in `X-Forwarded-Host`), and Cloudflare's edge connects to the node under it. Workspace and
+ * port hostnames end at the Worker, and app routes are served by Caddy with their own ACME
+ * certificates, so the node's certificate names nothing else.
+ */
+export function buildOriginCaHostnames(nodeId: string, baseDomain: string): string[] {
   const domain = baseDomain.trim().toLowerCase();
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
     throw new Error('BASE_DOMAIN must be a valid DNS name for Origin CA hostnames');
   }
-  return [`*.${domain}`, `*.vm.${domain}`, domain];
+  if (!/^[A-Za-z0-9-]{1,63}$/.test(nodeId)) {
+    throw new Error('Node ID must be a single DNS label for Origin CA hostnames');
+  }
+  return [getNodeBackendHostname(nodeId, domain)];
 }
 
 export function resolveOriginCaValidityDays(value: string | undefined): number {

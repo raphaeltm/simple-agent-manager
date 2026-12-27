@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
+import { getNodeBackendBaseUrl } from '../../../src/services/node-agent-readiness';
 import {
   buildOriginCaHostnames,
   issueNodeOriginCertificate,
   resolveOriginCaValidityDays,
 } from '../../../src/services/origin-ca-certificates';
+
+const NODE_ID = '01MAV2EBN7Q5353FGM7F1G23YH';
+const NODE_HOSTNAME = '01mav2ebn7q5353fgm7f1g23yh.vm.example.com';
 
 const CSR = [
   '-----BEGIN CERTIFICATE REQUEST-----',
@@ -27,12 +31,21 @@ function env(overrides?: Partial<Env>): Env {
 }
 
 describe('origin CA certificate issuance', () => {
-  it('builds wildcard hostnames from BASE_DOMAIN', () => {
-    expect(buildOriginCaHostnames('Example.COM')).toEqual([
-      '*.example.com',
-      '*.vm.example.com',
-      'example.com',
+  it("names only the node's own hostname, the one the Worker and the edge connect to", () => {
+    expect(buildOriginCaHostnames(NODE_ID, 'Example.COM')).toEqual([NODE_HOSTNAME]);
+    // The name must be the one every Worker-to-node fetch uses.
+    expect(buildOriginCaHostnames(NODE_ID, 'example.com')).toEqual([
+      new URL(getNodeBackendBaseUrl(NODE_ID, env({ BASE_DOMAIN: 'example.com' }))).hostname,
     ]);
+    const names = buildOriginCaHostnames(NODE_ID, 'example.com');
+    expect(names.some((name) => name.includes('*'))).toBe(false);
+    expect(names).not.toContain('example.com');
+  });
+
+  it('refuses a node ID that is not a single DNS label', () => {
+    expect(() => buildOriginCaHostnames('a.b', 'example.com')).toThrow('single DNS label');
+    expect(() => buildOriginCaHostnames('*', 'example.com')).toThrow('single DNS label');
+    expect(() => buildOriginCaHostnames('', 'example.com')).toThrow('single DNS label');
   });
 
   it('uses 7-day validity by default and accepts Cloudflare-supported overrides', () => {
@@ -58,6 +71,7 @@ describe('origin CA certificate issuance', () => {
 
     const result = await issueNodeOriginCertificate(
       env({ ORIGIN_CA_CERT_VALIDITY_DAYS: '30' }),
+      NODE_ID,
       `${CSR}\n`,
       fetchMock
     );
@@ -66,7 +80,7 @@ describe('origin CA certificate issuance', () => {
       certificate: '-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n',
       certificateId: 'cert-123',
       expiresOn: '2026-07-02T00:00:00Z',
-      hostnames: ['*.example.com', '*.vm.example.com', 'example.com'],
+      hostnames: [NODE_HOSTNAME],
       requestedValidity: 30,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -79,7 +93,7 @@ describe('origin CA certificate issuance', () => {
     });
     expect(JSON.parse(String(init.body))).toEqual({
       csr: CSR,
-      hostnames: ['*.example.com', '*.vm.example.com', 'example.com'],
+      hostnames: [NODE_HOSTNAME],
       request_type: 'origin-rsa',
       requested_validity: 30,
     });
@@ -88,9 +102,9 @@ describe('origin CA certificate issuance', () => {
   it('rejects malformed CSR input before calling Cloudflare', async () => {
     const fetchMock = vi.fn();
 
-    await expect(issueNodeOriginCertificate(env(), 'not a csr', fetchMock)).rejects.toThrow(
-      'Invalid Origin CA CSR PEM'
-    );
+    await expect(
+      issueNodeOriginCertificate(env(), NODE_ID, 'not a csr', fetchMock)
+    ).rejects.toThrow('Invalid Origin CA CSR PEM');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -105,7 +119,7 @@ describe('origin CA certificate issuance', () => {
       )
     );
 
-    await expect(issueNodeOriginCertificate(env(), CSR, fetchMock)).rejects.toThrow(
+    await expect(issueNodeOriginCertificate(env(), NODE_ID, CSR, fetchMock)).rejects.toThrow(
       'hostnames are invalid'
     );
   });
@@ -119,7 +133,7 @@ describe('origin CA certificate issuance', () => {
         })
     );
 
-    await expect(issueNodeOriginCertificate(env(), CSR, fetchMock)).rejects.toThrow(
+    await expect(issueNodeOriginCertificate(env(), NODE_ID, CSR, fetchMock)).rejects.toThrow(
       'Cloudflare Origin CA returned non-JSON response (502)'
     );
   });
@@ -136,7 +150,7 @@ describe('origin CA certificate issuance', () => {
         new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } })
       );
 
-    await expect(issueNodeOriginCertificate(env(), CSR, fetchMock)).rejects.toThrow(
+    await expect(issueNodeOriginCertificate(env(), NODE_ID, CSR, fetchMock)).rejects.toThrow(
       'Cloudflare Origin CA returned non-JSON response (200)'
     );
   });
@@ -151,7 +165,7 @@ describe('origin CA certificate issuance', () => {
         new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
       );
 
-    await expect(issueNodeOriginCertificate(env(), CSR, fetchMock)).rejects.toThrow(
+    await expect(issueNodeOriginCertificate(env(), NODE_ID, CSR, fetchMock)).rejects.toThrow(
       'Cloudflare Origin CA certificate issuance failed (200)'
     );
   });
@@ -166,7 +180,9 @@ describe('bounded Origin CA recovery', () => {
         .fn()
         .mockResolvedValueOnce(new Response('upstream failure', { status }))
         .mockResolvedValueOnce(Response.json({ success: true, result: { certificate: 'signed' } }));
-      await expect(issueNodeOriginCertificate(env(), CSR, fetchMock)).resolves.toMatchObject({
+      await expect(
+        issueNodeOriginCertificate(env(), NODE_ID, CSR, fetchMock)
+      ).resolves.toMatchObject({
         certificate: 'signed\n',
       });
       expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -175,7 +191,7 @@ describe('bounded Origin CA recovery', () => {
   );
   it.each([400, 401, 403])('never retries permanent HTTP %s', async (status) => {
     const fetchMock = vi.fn().mockImplementation(() => new Response('denied', { status }));
-    await expect(issueNodeOriginCertificate(env(), CSR, fetchMock)).rejects.toThrow();
+    await expect(issueNodeOriginCertificate(env(), NODE_ID, CSR, fetchMock)).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it('caps exponential backoff and attempts', async () => {
@@ -189,6 +205,7 @@ describe('bounded Origin CA recovery', () => {
         ORIGIN_CA_RETRY_BASE_DELAY_MS: '100',
         ORIGIN_CA_RETRY_MAX_DELAY_MS: '150',
       }),
+      NODE_ID,
       CSR,
       fetchMock
     ).catch((e) => e);
@@ -212,6 +229,7 @@ describe('bounded Origin CA recovery', () => {
     );
     const outcome = issueNodeOriginCertificate(
       env({ ORIGIN_CA_REQUEST_TIMEOUT_MS: '100', ORIGIN_CA_RETRY_MAX_ATTEMPTS: '2' }),
+      NODE_ID,
       CSR,
       fetchMock
     ).catch((e) => e);
