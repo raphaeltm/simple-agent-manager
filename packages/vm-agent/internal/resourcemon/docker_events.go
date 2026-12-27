@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/container"
 )
@@ -94,7 +94,7 @@ func defaultDockerEventCommand(ctx context.Context) *exec.Cmd {
 		"--filter", "event=die",
 		"--format", "{{json .}}",
 	)
-	cmd.Env = append(os.Environ(), dockerCommandSafePath)
+	cmd.Env = append(childenv.Environ(), dockerCommandSafePath)
 	return cmd
 }
 

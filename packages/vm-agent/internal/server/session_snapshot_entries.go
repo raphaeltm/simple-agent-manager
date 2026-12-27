@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 )
 
@@ -43,9 +43,8 @@ func standaloneSnapshotGitWithInput(workDir string) snapshotGitInputCommand {
 		cmd := exec.CommandContext(ctx, standaloneGitBinaryPath, args...)
 		cmd.Dir = workDir
 		cmd.WaitDelay = config.DefaultSessionSnapshotProgressReportTimeout
-		if len(env) > 0 {
-			cmd.Env = append(os.Environ(), env...)
-		}
+		// Always set: git runs repository hooks and configured helpers.
+		cmd.Env = append(childenv.Environ(), env...)
 		return runSnapshotGitWithInput(cmd, input, args)
 	}
 }

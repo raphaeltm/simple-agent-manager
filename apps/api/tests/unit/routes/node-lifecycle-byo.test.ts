@@ -75,6 +75,7 @@ function createMockDb() {
               selection
                 ? {
                     nodeClass: (state.node as NodeRow)?.nodeClass,
+                    runtime: (state.node as NodeRow)?.runtime,
                     status: (state.node as NodeRow)?.status,
                     transport: (state.node as NodeRow)?.transport,
                   }
@@ -249,6 +250,20 @@ describe('node-lifecycle BYO gates', () => {
       state.node = makeNode({ nodeClass: 'managed', transport: 'cloudflare-tunnel' });
       const res = await appRequest('/api/nodes/node-1/origin-ca-certificate', VALID_CSR, true);
       expect(res.status).toBe(403);
+    });
+
+    it('denies issuance for an Instant (cf-container) node, which never terminates TLS', async () => {
+      state.node = makeNode({ runtime: 'cf-container', nodeClass: 'managed', transport: null });
+      const res = await appRequest('/api/nodes/node-1/origin-ca-certificate', VALID_CSR, true);
+      expect(res.status).toBe(403);
+      expect(await res.text()).not.toContain('MANAGED-CERT');
+    });
+
+    it('still issues a cert for a managed VM node with no stored transport', async () => {
+      state.node = makeNode({ runtime: 'vm', nodeClass: 'managed', transport: null });
+      const res = await appRequest('/api/nodes/node-1/origin-ca-certificate', VALID_CSR, true);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('MANAGED-CERT');
     });
 
     it('still issues a cert for a managed public-DNS node', async () => {

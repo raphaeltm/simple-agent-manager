@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/childenv"
 )
 
 const secretInterpolationPlaceholder = "__SAM_CONFIGURED_SECRET_PLACEHOLDER__"
@@ -756,7 +757,7 @@ func missingVariableWarnings(stderr string) []string {
 func mergeEnvForCommand(overrides map[string]string) []string {
 	env := make([]string, 0, len(overrides)+len(overrides))
 	seen := make(map[string]bool, len(overrides))
-	for _, item := range os.Environ() {
+	for _, item := range childenv.Environ() {
 		key, _, ok := strings.Cut(item, "=")
 		if ok {
 			if value, exists := overrides[key]; exists {

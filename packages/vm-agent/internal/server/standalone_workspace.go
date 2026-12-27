@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/workspace/vm-agent/internal/bootstrap"
+	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
 
@@ -27,9 +28,8 @@ var runStandaloneGitCommand = func(ctx context.Context, workDir string, extraEnv
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	// Always set: a nil Env would inherit the full process environment.
+	cmd.Env = append(childenv.Environ(), extraEnv...)
 	gitrepo.StopWithHelpers(cmd)
 	output, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(output)), err
