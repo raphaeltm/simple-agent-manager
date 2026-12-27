@@ -738,7 +738,7 @@ export class VmAgentContainer extends Container<Env> {
         return;
       }
       if (config) {
-        await persistRuntimeSleepingAfterRevokedWake(this.env, config).catch(() => undefined);
+        await persistRuntimeSleepingAfterRevokedWake(this.env, config);
       }
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
       await this.ctx.storage.put('lifecycleStatus', 'sleeping' satisfies LifecycleStatus);
@@ -1497,7 +1497,10 @@ export class VmAgentContainer extends Container<Env> {
     }
     const snapshotGeneration = snapshot.snapshotGeneration;
     const claimId = crypto.randomUUID();
-    let pointOfNoReturn = snapshot.sleepStatus === 'sleeping' && Boolean(snapshot.sleepingAt);
+    // A wake that never committed left these markers; no grant runs, so the row write retires.
+    const sleepAlreadyCommitted =
+      snapshot.sleepStatus === 'sleeping' && Boolean(snapshot.sleepingAt);
+    let pointOfNoReturn = sleepAlreadyCommitted;
     if (!pointOfNoReturn) {
       // Another owner (normally the scheduled VM-neutral sleep transaction) is
       // already preparing/stopping this runtime. It will call sleepForUser()
@@ -1541,8 +1544,10 @@ export class VmAgentContainer extends Container<Env> {
       // Each write is idempotent. Once `stopping` is durable, any interruption
       // rolls forward from the scheduled sweeper; the request gate stays closed.
       await projectDataService.sleepSession(this.env, config.projectId, config.chatSessionId);
-      await persistRuntimeSleeping(this.env, config);
-      if (!(snapshot.sleepStatus === 'sleeping' && snapshot.sleepingAt)) {
+      await persistRuntimeSleeping(this.env, config, {
+        retireCredentials: sleepAlreadyCommitted,
+      });
+      if (!sleepAlreadyCommitted) {
         if (
           !(await finalizeSessionSnapshotSleeping(
             db,
