@@ -14,8 +14,8 @@ success:
   handling near line 89) treats any 4xx except 408/429 as permanent.
 - Error reporter: `internal/errorreport` `permanentCallbackFailureStatus`
   includes 400 on status alone.
-- Message delivery accepts any 2xx as delivered and any 204 as "session closed"
-  without checking SAM's response shape (`internal/messagereport/sender.go`
+- Message delivery accepts any 2xx other than 204 as delivered, and any 204 as
+  "session closed", without checking SAM's response shape (`internal/messagereport/sender.go`
   `handleBatchResponse`, `sessionClosure`).
 - A chat session switch quarantines the old session's undelivered rows after one
   attempt whenever SAM gives no verdict, a 5xx included
@@ -25,8 +25,11 @@ success:
 - Since #3312, an answer that is never SAM's for one particular batch (for
   example an edge rule that always blocks that content) is retried with
   back-off indefinitely. The outbox reads the oldest rows first, so later
-  messages wait behind it until the outbox is full. Nothing reports that stall
-  the way `OnAuthRenewalWaitExceeded` reports a long 401 wait.
+  messages wait behind it until the outbox is full; after that, new messages
+  are refused at enqueue and are in neither the outbox nor the quarantine
+  export. Nothing reports that stall the way `OnAuthRenewalWaitExceeded`
+  reports a long 401 wait, and nothing isolates the blocked batch so later
+  messages can pass it.
 
 ## Context
 
@@ -43,5 +46,7 @@ Found while reviewing #3312 (task `01MAVMBPXN0ET6E38K7NKYQ4KY`).
 - [ ] A batch that stays unanswered by SAM past a configurable time is reported
       once (error report naming the status and that the answer was not SAM's),
       so a stalled outbox is visible without reading logs
+- [ ] Decide how a batch that is never answered by SAM is isolated so later
+      messages are delivered (head-of-line), without dropping it
 - [ ] Paired tests through the real loops (intermediary answer retries, SAM
       refusal stops), each guard proven discriminating

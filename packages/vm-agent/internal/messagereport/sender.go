@@ -130,9 +130,20 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 		}
 		answer, err := r.doPost(url, token, body)
 		statusCode := answer.status
-		handled, handleErr := r.handleBatchResponse(batch, url, token, wsID, answer, err)
+		handled, stillQueued, handleErr := r.handleBatchResponse(batch, url, token, wsID, answer, err)
 		if handled {
 			return handleErr
+		}
+		if stillQueued != nil {
+			// The per-row fallback settled some rows; retry only the rest. Rows
+			// SAM rejected are gone from the outbox and must not be resent.
+			if len(stillQueued) == 0 {
+				return nil
+			}
+			batch = stillQueued
+			if body, err = buildBatchBody(batch); err != nil {
+				return fmt.Errorf("marshal payload: %w", err)
+			}
 		}
 
 		if r.terminalPersistenceStopped() {
@@ -152,53 +163,56 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 	}
 }
 
-// handleBatchResponse settles a batch from one answer. Every verdict that
+// handleBatchResponse settles a batch from one answer. When it is not handled
+// and stillQueued is non-nil, the per-row fallback settled part of the batch
+// and only stillQueued is left to retry. Every verdict that
 // stops presenting a token, drops rows or stops delivery (401, 403, 404, 409
 // session limit, 410, 400) needs SAM's own refusal (answer.samRefusal). Any
 // other answer, such as an edge challenge page or an empty 401, is retried and
 // the rows stay queued.
-func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID string, answer controlPlaneAnswer, postErr error) (bool, error) {
+func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID string, answer controlPlaneAnswer, postErr error) (handled bool, stillQueued []outboxRow, err error) {
 	if errors.Is(postErr, errNodeCallbacksPaused) {
-		return true, postErr
+		return true, nil, postErr
 	}
 	if closed, ok := sessionClosure(answer, postErr); ok {
-		return true, r.quarantineUndeliverableSession(batch, wsID, closed.reason)
+		return true, nil, r.quarantineUndeliverableSession(batch, wsID, closed.reason)
 	}
 	if postErr == nil && answer.status >= 200 && answer.status < 300 {
-		return true, nil
+		return true, nil, nil
 	}
 	if !answer.samRefusal {
-		return false, nil
+		return false, nil, nil
 	}
 	statusCode, responseBody := answer.status, answer.body
 	if statusCode == http.StatusUnauthorized {
-		return true, r.credentialRejected(token, responseBody)
+		return true, nil, r.credentialRejected(token, responseBody)
 	}
 	if statusCode == http.StatusConflict {
 		r.markMessageLimitReached(batch, responseBody)
-		return true, nil
+		return true, nil, nil
 	}
 	// A rejected batch may hold one oversized or invalid row. Sending each row
 	// on its own loses only that row, never its batch-mates.
-	if statusCode == http.StatusBadRequest && (len(batch) > 1 || isPayloadSizeError(responseBody)) {
+	if statusCode == http.StatusBadRequest && (len(batch) > 1 || answer.payloadTooLarge) {
 		err := r.sendRowsIndividually(url, token, wsID, batch)
 		var transient rowTransientError
 		if errors.As(err, &transient) {
-			// A row got no verdict from SAM. Back off and resend the batch, as for
-			// any transient batch answer; SAM dedupes rows it already took by id.
-			return false, nil
+			// A row got no verdict from SAM. Back off and resend the rows still
+			// queued, as for any transient batch answer; SAM dedupes rows it
+			// already took by id.
+			return false, transient.stillQueued, nil
 		}
-		return true, err
+		return true, nil, err
 	}
 	if isTerminalBatchResponse(statusCode) {
 		r.markTerminalPersistenceFailure(batch, statusCode, responseBody)
-		return true, nil
+		return true, nil, nil
 	}
 	if statusCode == http.StatusBadRequest {
 		r.discardRejectedRow(batch[0], rowRejectedError{statusCode: statusCode, responseBody: responseBody})
-		return true, nil
+		return true, nil, nil
 	}
-	return false, nil
+	return false, nil, nil
 }
 
 // sessionClosure recognizes a response saying the batch's chat session will
@@ -209,7 +223,7 @@ func sessionClosure(answer controlPlaneAnswer, postErr error) (sessionClosedErro
 	switch {
 	case postErr == nil && answer.status == http.StatusNoContent:
 		return sessionClosedError{reason: "workspace or session no longer accepts messages"}, true
-	case answer.samRefusal && answer.status == http.StatusBadRequest && isSessionMismatchError(answer.body):
+	case answer.samRefusal && answer.status == http.StatusBadRequest && answer.sessionMismatch:
 		return sessionClosedError{reason: "workspace is linked to another session"}, true
 	}
 	return sessionClosedError{}, false
@@ -353,10 +367,15 @@ func (r *Reporter) deliveryContext() context.Context {
 // controlPlaneAnswer is one /messages answer: its status, its body (bounded by
 // ResponseMaxBytes and trimmed), and whether SAM itself refused the request
 // (callbackresponse.ReadAnswer).
+// controlPlaneAnswer is one answer from the control plane. body is cut to
+// ResponseMaxBytes for diagnostics; sessionMismatch and payloadTooLarge are read
+// from the whole bounded answer, so the diagnostics limit cannot change routing.
 type controlPlaneAnswer struct {
-	status     int
-	body       string
-	samRefusal bool
+	status          int
+	body            string
+	samRefusal      bool
+	sessionMismatch bool
+	payloadTooLarge bool
 }
 
 func (r *Reporter) doPost(url, token string, body []byte) (controlPlaneAnswer, error) {
@@ -404,13 +423,16 @@ func (r *Reporter) readAnswer(resp *http.Response) controlPlaneAnswer {
 	if err != nil {
 		return controlPlaneAnswer{status: resp.StatusCode, body: fmt.Sprintf("<read error: %v>", err)}
 	}
+	full := string(answer.Body)
 	body := answer.Body
 	if len(body) > limit {
 		body = body[:limit]
 	}
 	return controlPlaneAnswer{
-		status:     resp.StatusCode,
-		body:       strings.TrimSpace(string(body)),
-		samRefusal: answer.SAMRefusal,
+		status:          resp.StatusCode,
+		body:            strings.TrimSpace(string(body)),
+		samRefusal:      answer.SAMRefusal,
+		sessionMismatch: isSessionMismatchError(full),
+		payloadTooLarge: isPayloadSizeError(full),
 	}
 }

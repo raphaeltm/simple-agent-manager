@@ -19,6 +19,8 @@ type rowFallbackControlPlane struct {
 	mu           sync.Mutex
 	intermediary func(w http.ResponseWriter)
 	blocked      map[string]bool
+	rejected     map[string]bool // single rows SAM refuses with its 400
+	seen         map[string]int  // requests that carried each message ID
 	requests     atomic.Int32
 	persisted    []string
 }
@@ -28,8 +30,18 @@ func (cp *rowFallbackControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	cp.requests.Add(1)
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
+	if cp.seen == nil {
+		cp.seen = map[string]int{}
+	}
+	for _, id := range ids {
+		cp.seen[id]++
+	}
 	if len(ids) > 1 {
 		writeSAMRefusal(w, http.StatusBadRequest, "Invalid message batch")
+		return
+	}
+	if cp.rejected[ids[0]] {
+		writeSAMRefusal(w, http.StatusBadRequest, "Invalid message")
 		return
 	}
 	if cp.intermediary != nil && cp.blocked[ids[0]] {
@@ -198,5 +210,75 @@ func TestDelivery_SmallDiagnosticsLimitStillRecognisesSAM(t *testing.T) {
 	}
 	if got := cp.requests.Load(); got != 1 {
 		t.Fatalf("requests = %d, want one: SAM refused", got)
+	}
+}
+
+// A row SAM rejected during the per-row fallback is deleted. When a later row
+// then gets an answer that is not SAM's, the retry must carry only the rows
+// still queued, never the rejected one again.
+func TestDelivery_RowFallbackRetryDoesNotResendRejectedRow(t *testing.T) {
+	cp := &rowFallbackControlPlane{
+		intermediary: (intermediaryAnswer{"HTML 403", http.StatusForbidden, "text/html", "<html>blocked</html>"}).write,
+		blocked:      map[string]bool{"m2": true},
+		rejected:     map[string]bool{"m1": true},
+	}
+	r, quarantined := newRowFallbackReporter(t, cp)
+	enqueueAssistant(t, r, "m1", "m2")
+
+	r.flush()
+	cp.mu.Lock()
+	m1, m2 := cp.seen["m1"], cp.seen["m2"]
+	cp.mu.Unlock()
+	if m1 != 2 {
+		t.Fatalf("m1 was sent in %d requests, want 2 (the batch and its own row): a rejected row was resent", m1)
+	}
+	if m2 < 3 {
+		t.Fatalf("m2 was sent in %d requests, want retries with back-off", m2)
+	}
+	if quarantined() != 0 {
+		t.Fatal("rows were quarantined on an answer that is not SAM's")
+	}
+
+	cp.clearIntermediary()
+	r.flush()
+	if got := cp.persistedIDs(); got != "m2" {
+		t.Fatalf("persisted = %q, want only m2", got)
+	}
+	var left int
+	if err := r.db.QueryRow("SELECT COUNT(*) FROM message_outbox").Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("outbox rows = %d after delivery, want 0", left)
+	}
+}
+
+// The diagnostics limit must not change how SAM's 400 is routed: a session
+// mismatch still closes the session (rows kept in quarantine), it does not
+// drop the row as an ordinary rejection.
+func TestDelivery_SmallDiagnosticsLimitKeepsSessionMismatchRouting(t *testing.T) {
+	cp := &answerThenPersist{
+		answer: func(w http.ResponseWriter) {
+			writeSAMRefusal(w, http.StatusBadRequest, "Session mismatch: workspace linked to session sess-other")
+		},
+		answered: 1 << 30,
+	}
+	cp.t = t
+	server := httptest.NewServer(cp)
+	t.Cleanup(server.Close)
+	db := openTestDB(t)
+	cfg := testConfig(server.URL, "ws-1")
+	cfg.BatchMaxWait = time.Hour
+	cfg.ResponseMaxBytes = 8
+	r, err := New(db, cfg)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	t.Cleanup(r.Shutdown)
+	r.SetToken("test-token")
+	enqueueAssistant(t, r, "m1")
+	r.flush()
+	if got := quarantinedCount(t, db); got != 1 {
+		t.Fatalf("quarantined rows = %d, want the row kept: SAM's session mismatch was routed as a rejection", got)
 	}
 }

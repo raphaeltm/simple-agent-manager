@@ -15,7 +15,10 @@ func (r *Reporter) sendRowsIndividually(url, token, wsID string, batch []outboxR
 	ctx, cancel := r.contextUntilStop()
 	defer cancel()
 
-	for _, row := range batch {
+	// kept holds the rows that are still queued: delivered rows stay in the
+	// outbox until the whole batch settles, rejected rows are deleted.
+	kept := make([]outboxRow, 0, len(batch))
+	for i, row := range batch {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("shutdown while sending rows individually: %w", err)
 		}
@@ -23,8 +26,12 @@ func (r *Reporter) sendRowsIndividually(url, token, wsID string, batch []outboxR
 		err := r.sendRow(ctx, url, token, row)
 		switch verdict := err.(type) {
 		case nil:
+			kept = append(kept, row)
 		case rowRejectedError:
 			r.discardRejectedRow(row, verdict)
+		case rowTransientError:
+			verdict.stillQueued = append(kept, batch[i:]...)
+			return verdict
 		case sessionClosedError:
 			return r.quarantineUndeliverableSession(batch, wsID, verdict.reason)
 		case sessionMessageLimitError:
@@ -100,7 +107,7 @@ func fallbackCandidateResult(row outboxRow, candidateIndex int, answer controlPl
 		// request data.
 		return false, rowTransientError{statusCode: statusCode, postErr: postErr}
 	}
-	if statusCode == http.StatusBadRequest && isPayloadSizeError(responseBody) {
+	if statusCode == http.StatusBadRequest && answer.payloadTooLarge {
 		return true, nil
 	}
 	if statusCode == http.StatusConflict {
@@ -124,6 +131,9 @@ func fallbackCandidateResult(row outboxRow, candidateIndex int, answer controlPl
 type rowTransientError struct {
 	statusCode int
 	postErr    error
+	// stillQueued is set by sendRowsIndividually: the batch's rows that are
+	// still in the outbox, in order, so a retry never resends a rejected row.
+	stillQueued []outboxRow
 }
 
 func (e rowTransientError) Error() string {
