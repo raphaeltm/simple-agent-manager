@@ -89,7 +89,7 @@ type samMcpTokenRenewalState struct {
 	failures    int
 	// refused: the control plane refused this token; never present it again.
 	refused bool
-	// unavailable: renewal is unavailable on this runtime (Instant).
+	// unavailable: renewal is unavailable on this runtime (Instant or an own machine).
 	unavailable bool
 	// expiresAt: the hard lifetime of the token the running agent may still be using.
 	expiresAt time.Time

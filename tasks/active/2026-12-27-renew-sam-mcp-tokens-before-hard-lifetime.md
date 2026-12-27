@@ -37,13 +37,16 @@ cleanup also ended only the token it recorded, not a token that replaced it.
 - [x] `renewWorkspaceMcpToken` service + `POST /api/workspaces/:id/mcp-token/renew` route
 - [x] Instant refused with designed status `MCP_TOKEN_RENEWAL_UNAVAILABLE` from the stored node runtime; idea linked in code
 - [x] Successor carries the verified generation (rule 34); identity re-check after minting (rule 49)
-- [x] Replay of a lost answer returns the same successor (`renewedTo`)
-- [x] Successor links (`recordMcpTokenSuccessor`) so task-end revocation reaches exchanged and renewed successors
+- [x] Replay of a lost answer returns the same successor (separate `mcp-renewed:` key; the old record is never rewritten, and is re-read after linking)
+- [x] Chain index (`mcp-root:` + `mcp-chain:<root>:`) so revoking any token of a chain reaches every exchanged or renewed successor, however many hops
 - [x] VM agent pass after each heartbeat (`workspace_mcp_token_renewal.go`), backoff, refusal latch, Instant latch
-- [x] Idle-only agent restart with an admission fence (`RestartIdleAgentProcessForCredentialRenewal`)
-- [x] Hard stops recorded once via the node error reporter: `renewed_never_idle`, `renewal_unavailable_lifetime_passed`
-- [x] Own-machine broker forwards `mcp-token/renew` with the node credential swap
-- [x] Tests: real-SQL route (incl. Instant refused vs VM allowed, quota, concurrency), Go idle restart, renewal pass, broker
+- [x] Idle-only agent restart with an admission fence held until the exit is handled; waits for harness background work (`MCP_TOKEN_RENEWAL_SETTLING_WINDOW`); never restarts sessions that cannot reload or use an auth file
+- [x] Hard stops recorded once via the node error reporter: `renewed_never_idle`, `renewed_restart_unsupported`, `renewal_unavailable_lifetime_passed`, `renewal_refused_lifetime_passed`, `renewal_failed_lifetime_passed`
+- [x] Own machines refused with the same designed status from the stored node class (idea 01MAW0S18AH1DVTBHE8R17RNNT); the request goes to the node control plane URL (the broker on an own machine)
+- [x] Minimum age (`operations.mcpTokenRenewalMinAgeSeconds`, default 5 min) so a long lead cannot restart a session every minute
+- [x] Renewal applies the same user/membership verdict as tool calls (`readMcpTokenWorkspaceAuthority`)
+- [x] Only SAM's JSON error envelope is a refusal; any other 4xx body is retried
+- [x] Tests: real-SQL route (Instant and own machine refused vs VM allowed, min age, two-hop and exchange+renew revocation, revoke race, suspended user, membership, stopped workspace, stale generation, foreign node, quota rollover, migration 0283 cascade), Go idle restart (fence, harness work, unsupported), renewal pass from a real heartbeat, no real-time waits
 - [x] Docs: security.md, admin-settings.md, vm-agent.md, api-reference and env-reference skills
 - [ ] Staging: fresh rented VM with the lead shortened by setting, agent keeps calling tools after re-issue
 - [ ] Staging: Instant workspace refused with the designed status; Instant chat keeps SAM tools after sleep and wake
