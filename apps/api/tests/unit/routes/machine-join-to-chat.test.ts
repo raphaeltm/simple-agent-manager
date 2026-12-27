@@ -451,6 +451,11 @@ describe('a chat in a pool that holds only a machine', () => {
         .run(JSON.stringify({ ...METRICS, diskPercent: 90 }), full);
       const { alarm, stored } = await selectNode();
       expect(alarm).toEqual(expect.any(Number));
+      // It restarts: only the full one is left to see.
+      sqlite.prepare(`UPDATE nodes SET health_status = 'unhealthy' WHERE id != ?`).run(full);
+      const restarting = await selectNode('project-1', undefined, { again: stored });
+      expect(restarting).toMatchObject({ error: null, alarm: expect.any(Number) });
+      sqlite.exec(`UPDATE nodes SET health_status = 'healthy'`);
       minutesLater(5.1);
       const { error } = await selectNode('project-1', undefined, { again: stored });
       expect(error?.message).toContain('still updating itself');

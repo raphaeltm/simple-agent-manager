@@ -30,23 +30,6 @@ function machineHosts(state: TaskRunnerState) {
   );
 }
 
-/** What a machine that is off has free does not matter: it only counts as off. */
-const reachableHosts = (state: TaskRunnerState) =>
-  machineHosts(state).filter((host) => !host.reasons?.includes(STALE_TELEMETRY_REASON));
-
-/**
- * Whether it is worth looking again shortly: a machine that is on still updates itself, or this
- * run waits for that already and the machine is away for a moment, as it is when it restarts
- * with its new version and its tunnel is not up yet.
- */
-export function isMachineComingBack(state: TaskRunnerState, unreachable: boolean): boolean {
-  return (
-    isMachineUpdating(state) ||
-    (state.machineUpdateWaitStartedAt !== undefined &&
-      (unreachable || reachableHosts(state).length === 0))
-  );
-}
-
 /** Whether a machine that is on only has to update itself, which it does within minutes. */
 export function isMachineUpdating(state: TaskRunnerState): boolean {
   return machineHosts(state).some((host) => host.reasons?.includes(INCOMPATIBLE_AGENT_REASON));
@@ -61,7 +44,8 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   const pool = scope ? POOL_LABELS[scope] : 'this pool';
   // The person's cloud VMs from other pools were looked at too, and say nothing about the machine.
   const hosts = machineHosts(state);
-  const reachable = reachableHosts(state);
+  // What a machine that is off has free does not matter: it only counts as off.
+  const reachable = hosts.filter((host) => !host.reasons?.includes(STALE_TELEMETRY_REASON));
   const reasons = [...new Set(reachable.flatMap((host) => host.reasons ?? []))];
   const offline = unreachable || (hosts.length > 0 && reachable.length === 0);
   const short = shortResources(reasons);

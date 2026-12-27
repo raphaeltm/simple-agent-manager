@@ -59,16 +59,20 @@ function candidateSignals(input: ReusableNodeCandidateInput): PlacementHostSigna
   });
 }
 
+/** What rules out a person's own machine before its version and its size count. */
+function machineExclusion(input: ReusableNodeCandidateInput): string | null {
+  // A machine that serves other chats says nothing about this pool, whatever its state.
+  if (!input.selection || !input.authoritative) return OUTSIDE_POOL_REASON;
+  // A machine that is off does not update itself, so its old version says nothing: it is off.
+  const on = parseWorkspaceAdmissionMetrics(input.node, input.policy)?.fresh;
+  return !input.agentCompatible && !on ? STALE_TELEMETRY_REASON : null;
+}
+
 function reusableNodeExclusion(input: ReusableNodeCandidateInput): string | null {
   if (input.pastLifetimeAdmissionCutoff) return LIFETIME_ADMISSION_CUTOFF_REASON;
-  const isMachine = input.node.nodeClass === 'user-owned';
-  // A person's machine that serves other chats says nothing about this pool, whatever its state.
-  if (isMachine && !(input.selection && input.authoritative)) return OUTSIDE_POOL_REASON;
-  if (!input.agentCompatible) {
-    // A machine that is off does not update itself, so its old version says nothing: it is off.
-    const off = isMachine && !parseWorkspaceAdmissionMetrics(input.node, input.policy)?.fresh;
-    return off ? STALE_TELEMETRY_REASON : INCOMPATIBLE_AGENT_REASON;
-  }
+  const machine = input.node.nodeClass === 'user-owned' ? machineExclusion(input) : null;
+  if (machine) return machine;
+  if (!input.agentCompatible) return INCOMPATIBLE_AGENT_REASON;
   const capacity = resolveTrustedWorkspaceNodeCapacity(input.node);
   if (
     capacity.vcpuCount !== null &&
