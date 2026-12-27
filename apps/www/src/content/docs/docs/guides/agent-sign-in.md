@@ -51,8 +51,8 @@ session:
   BetterAuth account endpoint other than reading its session and signing out (so it cannot link
   a social account or list the account's other sessions).
 - **Capped:** workspace connection, port-access, node management and local-forward tokens it mints expire at
-  the session's hard expiry at the latest, and so does a node's own session cookie made from such
-  a workspace connection token.
+  the session's hard expiry at the latest. A node's own session cookie made from such a workspace
+  connection token ends when that token expires.
 - **Allowed:** everything else the target account can do, including starting chats, tasks and
   workspaces (which run under their own task and workspace lifetimes), storing credentials,
   editing profiles, skills and runtime settings, and deploying apps.
@@ -157,9 +157,12 @@ If a trusted workload may be compromised, end its sessions as well as turning th
    token an agent session mints expires at the session's hard expiry at the latest, but these are
    not tied to the session row and keep working until then:
    - a workspace connection token (1 hour by default) presented straight to a node, and the node's own
-     session cookie made from it, which a current node ends at the session's hard expiry. A node
-     running a VM agent older than this release keeps that cookie for its full `SESSION_TTL`
-     (24 hours by default) until the node is replaced;
+     session cookie made from it, which a current node ends when that token expires. A node
+     running an older VM agent may keep that cookie until the session's hard expiry, or, on agents
+     without that cap, for its full `SESSION_TTL` (24 hours by default), until the node is
+     replaced. A current agent's cookie is host-only, so the browser sends it only to that
+     workspace's hostname. A cookie an older agent set for the whole base domain stays in the
+     browser until its next response from a workspace host clears it;
    - a port-access link (15 minutes by default), a node management token (1 hour by default) and
      a local-forward token (5 minutes by default);
    - any port connection that is already open.

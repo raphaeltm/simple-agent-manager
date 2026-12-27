@@ -97,6 +97,9 @@ func Load() (*Config, error) {
 		NodeID:                              getEnv("NODE_ID", getEnv("WORKSPACE_ID", "")),
 		WorkspaceID:                         getEnv("WORKSPACE_ID", ""),
 		CallbackToken:                       callbackToken,
+		CallbackTokenFile:                   strings.TrimSpace(os.Getenv("CALLBACK_TOKEN_FILE")),
+		NodeCallbackRepairMinInterval:       positiveDurationOr(getEnvDuration("NODE_CALLBACK_REPAIR_MIN_INTERVAL", DefaultNodeCallbackRepairMinInterval), DefaultNodeCallbackRepairMinInterval),
+		NodeCallbackRepairBodyBytes:         getBoundedPositiveEnvInt("NODE_CALLBACK_REPAIR_BODY_BYTES", DefaultNodeCallbackRepairBodyBytes, MaxNodeCallbackRepairBodyBytes),
 		BootstrapToken:                      getEnv("BOOTSTRAP_TOKEN", ""),
 		Repository:                          repository,
 		Branch:                              getEnv("BRANCH", "main"),
@@ -123,7 +126,7 @@ func Load() (*Config, error) {
 		SessionSnapshotProgressReportInterval:      getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_INTERVAL", DefaultSessionSnapshotProgressReportInterval),
 		SessionSnapshotProgressReportTimeout:       getEnvDuration("SESSION_SNAPSHOT_PROGRESS_REPORT_TIMEOUT", DefaultSessionSnapshotProgressReportTimeout),
 		SessionSnapshotUploadResponseHeaderTimeout: getEnvDuration("SESSION_SNAPSHOT_UPLOAD_RESPONSE_HEADER_TIMEOUT", DefaultSessionSnapshotUploadResponseHeaderTimeout),
-		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"),
+		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"), // the Worker scopes vm_session* by name (apps/api/src/lib/workspace-session-cookies.ts)
 		CookieSecure:                               getEnvBool("COOKIE_SECURE", true),
 
 		HeartbeatInterval:     getEnvDuration("HEARTBEAT_INTERVAL", DefaultNodeHeartbeatInterval),

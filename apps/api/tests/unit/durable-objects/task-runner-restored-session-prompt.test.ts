@@ -56,7 +56,7 @@ vi.mock('drizzle-orm/d1', () => ({
     select: () => ({
       from: () => ({ where: () => ({ get: async () => null, limit: async () => [] }) }),
     }),
-    insert: () => ({ values: async () => undefined }),
+    insert: () => ({ values: () => ({ onConflictDoUpdate: async () => undefined }) }),
     update: () => ({ set: () => ({ where: async () => undefined }) }),
   }),
 }));

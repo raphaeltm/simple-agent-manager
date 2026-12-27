@@ -18,13 +18,13 @@ func (s *Server) postNodeIdentityCallback(url string, body []byte, token string)
 
 // Both identity callbacks use the same authority check. Never include a raw
 // rejection body in diagnostics: an intermediary may reflect sensitive data.
-func (s *Server) nodeIdentityCallbackFailed(callback nodeIdentityCallback, resp *http.Response) bool {
+func (s *Server) nodeIdentityCallbackFailed(callback nodeIdentityCallback, resp *http.Response, token string, revision uint64) bool {
 	if resp.StatusCode < 300 {
 		return false
 	}
 	body := readAcpHeartbeatErrorBody(resp.Body)
 	if isSAMNodeRejection(resp, body) {
-		s.markControlPlaneCallbacksTerminal(callback, resp.StatusCode)
+		s.markControlPlaneCallbacksTerminalIfCurrent(callback, resp.StatusCode, token, revision)
 	} else {
 		slog.Warn("Node identity callback returned non-success status", "operation", callback.name, "statusCode", resp.StatusCode, "responseClass", "unrecognized_or_transient")
 	}

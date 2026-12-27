@@ -89,9 +89,10 @@ export async function signWorkspaceConnectionToken(
   const token = await new SignJWT({
     workspace: workspaceId,
     ...(options.sessionToken ? { sessionToken: options.sessionToken } : {}),
-    // The VM agent turns this token into its own session cookie (SESSION_TTL, 24 h by default)
-    // and caps that session here (packages/vm-agent/internal/auth/session.go sessionExpiry), so a
-    // capped control-plane session's workspace connection access ends with it even off the Worker path.
+    // The VM agent turns this token into its own session cookie. The session ends at the
+    // earliest of SESSION_TTL, this token's exp, and sessionNotAfter
+    // (packages/vm-agent/internal/auth/session.go sessionExpiry), so a capped control-plane
+    // session's workspace connection access ends with it even off the Worker path.
     ...(options.notAfter ? { sessionNotAfter: Math.floor(options.notAfter.getTime() / 1000) } : {}),
   })
     .setProtectedHeader({ alg: 'RS256', kid: currentJwtKeyId(env) })

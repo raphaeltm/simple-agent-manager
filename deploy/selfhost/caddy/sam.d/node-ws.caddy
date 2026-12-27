@@ -99,6 +99,10 @@ handle @sam_node_ws {
 			# Defence in depth: the gateway's own headers never reach a node.
 			header_up -X-SAM-Gateway-Secret
 			header_up -X-SAM-Gateway-Original-Host
+			# A successful upgrade carries no cookies, but a refused one (an older agent's
+			# 4xx) can carry a domain-wide session cookie. Browser sessions come from HTTP
+			# responses, which pass through the Worker's host-only cookie policy.
+			header_down -Set-Cookie
 		}
 	}
 }

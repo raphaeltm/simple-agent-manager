@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
@@ -169,7 +169,7 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 // is interrupted. Not `git -c`: that splits at the first "=", which Artifacts tokens contain.
 func authenticatedGitCommand(ctx context.Context, repoURL, cloneURL string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, gitBinaryPath, args...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
+	cmd.Env = append(childenv.Environ(), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url."+cloneURL+".insteadOf", "GIT_CONFIG_VALUE_0="+repoURL)
 	gitrepo.StopWithHelpers(cmd)
 	return cmd
 }

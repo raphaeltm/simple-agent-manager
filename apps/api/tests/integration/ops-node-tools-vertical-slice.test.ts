@@ -306,6 +306,36 @@ describe('ops node tools — MCP → gate → node proxy', () => {
     expect(audit[0]?.detail).not.toContain('snapshot upload failed');
   });
 
+  it.each([
+    undefined,
+    { issuedAt: 1798350000, expiresAt: 1798436400, persistedIssuedAt: 1798350000 },
+  ])(
+    'reads old and current system-info without inventing credential timestamps: %j',
+    async (callbackCredential) => {
+      boundary.fetch.mockImplementation(async (url: string, init: RequestInit) => {
+        const response = await fakeNode(url, init);
+        if (!response.ok) return response;
+        return Response.json({
+          ...(await response.json()),
+          ...(callbackCredential ? { callbackCredential } : {}),
+        });
+      });
+      const response = await callMcpTool(app, env, 'tok-admin', 'ops_node_system_info', {
+        nodeId: NODE,
+      });
+      const body = JSON.parse(response.result?.content[0]?.text ?? '{}');
+      expect(body.status).toBe('ok');
+      expect(nodeCalls).toHaveLength(1);
+      if (callbackCredential) {
+        expect(body.systemInfo.text).toContain('1798350000');
+        expect(body.systemInfo.text).toContain('persistedIssuedAt');
+      } else {
+        expect(body.systemInfo.text).not.toContain('callbackCredential');
+        expect(body.systemInfo.text).toContain('cores');
+      }
+    }
+  );
+
   it('a forged token for another node is refused by the fake node (the contract is enforced)', async () => {
     boundary.fetch.mockImplementation((url: string, init: RequestInit) =>
       fakeNode(url, init, 'SOME-OTHER-NODE')

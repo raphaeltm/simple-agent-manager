@@ -32,6 +32,7 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, struct {
 		*sysinfo.SystemInfo
-		PublishExecution publish.ExecutionSnapshot `json:"publishExecution"`
-	}{info, publish.ExecutionCounters()})
+		PublishExecution   publish.ExecutionSnapshot      `json:"publishExecution"`
+		CallbackCredential nodeCallbackCredentialMetadata `json:"callbackCredential"`
+	}{info, publish.ExecutionCounters(), s.nodeCallbackCredentialMetadata()})
 }

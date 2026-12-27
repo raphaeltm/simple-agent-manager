@@ -203,6 +203,12 @@ export interface NodeResponse {
 
 /** Full system info from on-demand VM Agent endpoint */
 export interface NodeSystemInfo {
+  /** Management-only Unix-second timestamps; absent on older agents, never default to zero. */
+  callbackCredential?: {
+    issuedAt?: number;
+    expiresAt?: number;
+    persistedIssuedAt?: number;
+  };
   /** Uncached process-local publish command attempts; absent on older agents. */
   publishExecution?: {
     processIncarnation: string;

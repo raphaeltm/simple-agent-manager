@@ -3,10 +3,11 @@ package server
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/childenv"
 )
 
 // dockerBinaryPath is the docker CLI the workspace exec path runs. Tests replace it.
@@ -82,7 +83,7 @@ func (s *Server) workspaceExecCommandWithEnv(ctx context.Context, containerID, u
 		if workDir != "" {
 			cmd.Dir = workDir
 		}
-		cmd.Env = standaloneWorkspaceExecEnv(s.config.WorkspaceID, os.Environ(), extraEnv)
+		cmd.Env = standaloneWorkspaceExecEnv(s.config.WorkspaceID, childenv.Environ(), extraEnv)
 		return cmd, nil
 	}
 
@@ -106,7 +107,9 @@ func (s *Server) workspaceExecCommandWithEnv(ctx context.Context, containerID, u
 // caller-supplied scope. Tokens are fetched by the existing local helper.
 func standaloneWorkspaceExecEnv(workspaceID string, inherited, extra []string) []string {
 	env := make([]string, 0, len(inherited)+len(extra)+1)
-	for _, entries := range [][]string{inherited, extra} {
+	// The inherited environment never carries the agent's control-plane credentials,
+	// whoever supplied it. Caller-supplied extra entries are the caller's choice.
+	for _, entries := range [][]string{childenv.Filter(inherited), extra} {
 		for _, entry := range entries {
 			key, _, _ := strings.Cut(entry, "=")
 			if key != "SAM_WORKSPACE_ID" && key != "GH_TOKEN" && key != "GITHUB_TOKEN" {

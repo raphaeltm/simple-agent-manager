@@ -109,12 +109,15 @@ vi.mock('drizzle-orm/d1', () => ({
       }),
     }),
     insert: () => ({
-      values: async (row: Record<string, unknown>) => {
-        insertedAgentSessions.push(row);
-        if (typeof row.id === 'string') {
-          dbAgentSessionIds.add(row.id);
-        }
-      },
+      // Models `INSERT ... ON CONFLICT (id) DO UPDATE`: a row whose id already exists is
+      // updated in place rather than inserted a second time.
+      values: (row: Record<string, unknown>) => ({
+        onConflictDoUpdate: async () => {
+          const exists = typeof row.id === 'string' && dbAgentSessionIds.has(row.id);
+          if (!exists) insertedAgentSessions.push(row);
+          if (typeof row.id === 'string') dbAgentSessionIds.add(row.id);
+        },
+      }),
     }),
     update: () => ({
       set: () => ({

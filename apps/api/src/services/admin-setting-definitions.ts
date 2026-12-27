@@ -133,6 +133,7 @@ export type AdminSettingName =
   | 'operations.nodeProviderDeletionConfirmMaxMs'
   | 'operations.nodeProvisioningAttemptDeadlineMs'
   | 'operations.nodeLifetimeForceSleepAfterMs'
+  | 'operations.mcpTokenExchangeReplayWindowSeconds'
   | 'operations.sessionStaleTurnNoWorkMinutes'
   | 'operations.projectDataArchiveMinStorageUsagePercent'
   | 'operations.projectDataArchiveStorageTelemetryMaxAgeHours'

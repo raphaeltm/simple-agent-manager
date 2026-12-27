@@ -219,11 +219,11 @@ const (
 		spool_path, manifest_json, preview_json, checksum, size_bytes, attempts
 		FROM error_report_outbox`
 	reportCandidatesSelect = outboxSelect + `
-		WHERE report_ack = 0 AND attempts < ? AND next_attempt_at <= ?
+		WHERE report_ack = 0 AND next_attempt_at <= ?
 		ORDER BY id ASC LIMIT ?`
 	deliverableArtifactsSelect = outboxSelect + `
 		WHERE report_ack = 1 AND artifact_required = 1 AND artifact_ack = 0
-			AND artifact_state IN ('ready', 'failed') AND attempts < ? AND next_attempt_at <= ?
+			AND artifact_state IN ('ready', 'failed') AND next_attempt_at <= ?
 		ORDER BY id ASC LIMIT ?`
 	pendingSnapshotsSelect = outboxSelect + `
 		WHERE artifact_required = 1 AND artifact_state = 'pending'
@@ -232,7 +232,7 @@ const (
 
 func (r *Reporter) readReportCandidates() ([]outboxRow, error) {
 	rows, err := r.db.Query(reportCandidatesSelect,
-		r.config.MaxAttempts, time.Now().UTC().Format(time.RFC3339Nano), r.config.MaxBatchSize,
+		time.Now().UTC().Format(time.RFC3339Nano), r.config.MaxBatchSize,
 	)
 	if err != nil {
 		return nil, err
@@ -243,7 +243,7 @@ func (r *Reporter) readReportCandidates() ([]outboxRow, error) {
 
 func (r *Reporter) readDeliverableArtifacts() ([]outboxRow, error) {
 	rows, err := r.db.Query(deliverableArtifactsSelect,
-		r.config.MaxAttempts, time.Now().UTC().Format(time.RFC3339Nano), r.config.MaxBatchSize,
+		time.Now().UTC().Format(time.RFC3339Nano), r.config.MaxBatchSize,
 	)
 	if err != nil {
 		return nil, err
@@ -271,11 +271,9 @@ func (r *Reporter) nextFlushDelay() time.Duration {
 	var deadline sql.NullString
 	err := r.db.QueryRow(
 		`SELECT MIN(next_attempt_at) FROM error_report_outbox
-		 WHERE attempts < ? AND
-		   (report_ack = 0 OR
+		 WHERE (report_ack = 0 OR
 		    (report_ack = 1 AND artifact_required = 1 AND artifact_ack = 0
 		     AND artifact_state IN ('ready', 'failed')))`,
-		r.config.MaxAttempts,
 	).Scan(&deadline)
 	if err != nil || !deadline.Valid {
 		return r.config.FlushInterval
@@ -334,16 +332,24 @@ func (r *Reporter) updateRows(rows []outboxRow, query string) error {
 }
 
 func (r *Reporter) markAttempt(rows []outboxRow, reportErr error, permanent bool) error {
+	return r.recordAttempt(rows, reportErr, permanent, false)
+}
+
+func (r *Reporter) recordAttempt(rows []outboxRow, reportErr error, permanent, keepPending bool) error {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
 		attempts := row.attempts + 1
+		if keepPending {
+			attempts = min(attempts, 64)
+		}
+		exhausted := !keepPending && attempts >= r.config.MaxAttempts
 		delay := retryDelay(r.config.RetryInitial, r.config.RetryMax, attempts)
 		reportAck := 0
 		artifactAck := 0
-		if permanent || attempts >= r.config.MaxAttempts {
+		if permanent || exhausted {
 			reportAck = 1
 			artifactAck = 1
 		}
@@ -352,7 +358,7 @@ func (r *Reporter) markAttempt(rows []outboxRow, reportErr error, permanent bool
 			artifact_state = CASE WHEN ? = 1 AND artifact_required = 1 THEN 'failed' ELSE artifact_state END
 			WHERE id = ?`, attempts, boundedError(reportErr, r.config.StoredErrorBytes),
 			time.Now().UTC().Add(delay).Format(time.RFC3339Nano), reportAck, artifactAck,
-			boolInt(permanent || attempts >= r.config.MaxAttempts), row.id)
+			boolInt(permanent || exhausted), row.id)
 		if err != nil {
 			_ = tx.Rollback()
 			return err

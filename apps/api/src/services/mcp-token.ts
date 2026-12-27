@@ -18,8 +18,13 @@ import {
   DEFAULT_MCP_TOKEN_TTL_SECONDS,
 } from '@simple-agent-manager/shared';
 
+import { log } from '../lib/logger';
+
 /** KV key prefix for MCP tokens */
 const MCP_TOKEN_PREFIX = 'mcp:';
+
+/** Cloudflare KV's minimum `expirationTtl`. */
+const KV_MIN_EXPIRATION_TTL_SECONDS = 60;
 
 /** Env vars relevant to MCP token lifecycle */
 export interface McpTokenEnv {
@@ -56,6 +61,20 @@ export interface McpTokenData {
   createdAt: string;
   /** ISO timestamp of last sliding window refresh (set on first refresh) */
   lastRefreshedAt?: string;
+  /**
+   * Set when an exchange (`mcp-token-rotation.ts`) replaced this token. The record then
+   * authorizes nothing: it is kept only for the replay window so that an exchange repeated
+   * after a lost answer returns the same replacement.
+   */
+  supersededBy?: McpTokenSupersession;
+}
+
+/** The replacement an exchange issued for a token, kept on the replaced token's record. */
+export interface McpTokenSupersession {
+  successorToken: string;
+  /** Credential generation the replacement was issued for (the one the exchange verified). */
+  successorCallbackGeneration: string | null;
+  supersededAt: string;
 }
 
 /** Get MCP token TTL from env or use default (per constitution principle XI) */
@@ -120,7 +139,7 @@ export async function storeMcpToken(
  *
  * Fail-closed: if createdAt is malformed or missing, the token is revoked.
  *
- * @returns Token data if valid, null if invalid/expired/max-lifetime-exceeded
+ * @returns Token data if valid, null if invalid/expired/max-lifetime-exceeded/superseded
  */
 export async function validateMcpToken(
   kv: KVNamespace,
@@ -144,17 +163,33 @@ export interface McpTokenRead {
 }
 
 /**
- * Reads an MCP token and applies the expiry checks of {@link validateMcpToken}, but leaves
- * the sliding-window refresh to the caller.
+ * What the store holds for a presented token. Only `active` authorizes anything; the other
+ * states say why not, so refusals can be recorded and the exchange can replay a replacement.
  */
-export async function readMcpToken(
+export type McpTokenInspection =
+  | { state: 'missing' }
+  | { state: 'invalid_created_at'; data: McpTokenData }
+  | { state: 'max_lifetime'; data: McpTokenData; ageSeconds: number }
+  | { state: 'superseded'; data: McpTokenData; supersession: McpTokenSupersession }
+  | { state: 'active'; read: McpTokenRead };
+
+/**
+ * Reads a presented token and classifies it. Malformed and over-age records are deleted
+ * (best effort), exactly as before; a superseded record is left for its replay window.
+ * Logs nothing: {@link readMcpToken} records refusals for authorization callers.
+ */
+export async function inspectMcpToken(
   kv: KVNamespace,
   token: string,
   env?: McpTokenEnv
-): Promise<McpTokenRead | null> {
+): Promise<McpTokenInspection> {
   const key = `${MCP_TOKEN_PREFIX}${token}`;
   const data = await kv.get<McpTokenData>(key, { type: 'json' });
-  if (!data) return null;
+  if (!data) return { state: 'missing' };
+
+  if (data.supersededBy) {
+    return { state: 'superseded', data, supersession: data.supersededBy };
+  }
 
   const now = Date.now();
   const ttl = getMcpTokenTTL(env);
@@ -165,7 +200,7 @@ export async function readMcpToken(
   const createdAtMs = Date.parse(data.createdAt);
   if (isNaN(createdAtMs)) {
     void kv.delete(key).catch(() => {});
-    return null;
+    return { state: 'invalid_created_at', data };
   }
 
   // Hard max lifetime cap: reject tokens older than maxLifetime regardless of activity.
@@ -173,7 +208,7 @@ export async function readMcpToken(
   const ageSeconds = (now - createdAtMs) / 1000;
   if (ageSeconds > maxLifetime) {
     void kv.delete(key).catch(() => {});
-    return null;
+    return { state: 'max_lifetime', data, ageSeconds };
   }
 
   // Sliding window: refresh KV TTL if >50% of TTL has elapsed since last refresh.
@@ -190,12 +225,87 @@ export async function readMcpToken(
     const updatedData: McpTokenData = { ...data, lastRefreshedAt: new Date(now).toISOString() };
     // Cap the remaining TTL so it doesn't extend past max lifetime
     const remainingMaxLifetime = maxLifetime - ageSeconds;
-    const effectiveTtl = Math.min(ttl, Math.max(1, Math.floor(remainingMaxLifetime)));
+    const effectiveTtl = Math.min(ttl, Math.floor(remainingMaxLifetime));
+    // KV refuses an expirationTtl under 60 seconds. A token that close to its hard lifetime
+    // keeps its current expiry instead of failing the caller's read.
+    if (effectiveTtl < KV_MIN_EXPIRATION_TTL_SECONDS) return data;
     await kv.put(key, JSON.stringify(updatedData), { expirationTtl: effectiveTtl });
     return updatedData;
   };
 
-  return { data, refreshIfDue };
+  return { state: 'active', read: { data, refreshIfDue } };
+}
+
+/**
+ * Short, non-reversible label for a token, so refusals of one token can be grouped in logs
+ * without recording the token. Never log the token itself.
+ */
+export async function mcpTokenFingerprint(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest).slice(0, 6), (b) =>
+    b.toString(16).padStart(2, '0')
+  ).join('');
+}
+
+/**
+ * Records why a presented token authorizes nothing. Before this, a token that reached its
+ * hard lifetime was deleted silently and the caller's 401 left no trace, so a session that
+ * lost its tools could not be told apart from one that never called them.
+ */
+async function logMcpTokenRefusal(
+  token: string,
+  inspection: Exclude<McpTokenInspection, { state: 'active' }>
+): Promise<void> {
+  const data = inspection.state === 'missing' ? null : inspection.data;
+  log.info('mcp_token.refused', {
+    reason: inspection.state,
+    tokenFingerprint: await mcpTokenFingerprint(token),
+    workspaceId: data?.workspaceId || null,
+    projectId: data?.projectId ?? null,
+    taskId: data?.taskId || null,
+    agentSessionId: data?.agentSessionId ?? null,
+    callbackGeneration: data?.callbackGeneration ?? null,
+    ageSeconds: inspection.state === 'max_lifetime' ? Math.floor(inspection.ageSeconds) : null,
+    supersededAt: inspection.state === 'superseded' ? inspection.supersession.supersededAt : null,
+    action: 'rejected',
+  });
+}
+
+/**
+ * Reads an MCP token and applies the expiry checks of {@link validateMcpToken}, but leaves
+ * the sliding-window refresh to the caller. A token that is missing, over its hard
+ * lifetime, malformed or superseded authorizes nothing, and the refusal is logged.
+ */
+export async function readMcpToken(
+  kv: KVNamespace,
+  token: string,
+  env?: McpTokenEnv
+): Promise<McpTokenRead | null> {
+  const inspection = await inspectMcpToken(kv, token, env);
+  if (inspection.state === 'active') return inspection.read;
+  // Logging must never turn a refusal into a 500.
+  await logMcpTokenRefusal(token, inspection).catch(() => {});
+  return null;
+}
+
+/**
+ * Replace a token's record with a superseded marker naming its replacement. One write to
+ * the same key, so there is never a moment when neither the token nor its marker exists.
+ * The marker authorizes no tool call ({@link inspectMcpToken}); it lives for the replay
+ * window and then expires.
+ */
+export async function markMcpTokenSuperseded(
+  kv: KVNamespace,
+  token: string,
+  data: McpTokenData,
+  supersession: McpTokenSupersession,
+  windowSeconds: number
+): Promise<void> {
+  const marker: McpTokenData = { ...data, lastRefreshedAt: undefined, supersededBy: supersession };
+  await kv.put(`${MCP_TOKEN_PREFIX}${token}`, JSON.stringify(marker), {
+    // KV rejects an expirationTtl below 60 seconds.
+    expirationTtl: Math.max(KV_MIN_EXPIRATION_TTL_SECONDS, Math.floor(windowSeconds)),
+  });
 }
 
 /**

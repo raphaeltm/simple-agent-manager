@@ -39,8 +39,8 @@ func (s *Server) setCallbackToken(token string) {
 	// Propagate to all per-workspace message reporters.
 	s.setTokenAllReporters()
 
-	// Update ACP gateway config.
-	s.acpConfig.CallbackToken = token
+	// SessionHosts obtain their own workspace credential at construction.
+	// A node token must not be copied into their runtime configuration.
 
 	for _, engine := range s.deploymentEnginesSnapshot() {
 		engine.SetCallbackToken(token)
@@ -113,14 +113,15 @@ func (s *Server) sendNodeHeartbeat() bool {
 		return false
 	}
 
-	resp, err := s.postNodeIdentityCallback(url, body, s.getCallbackToken())
+	token, revision := s.nodeCallbackIdentity()
+	resp, err := s.postNodeIdentityCallback(url, body, token)
 	if err != nil {
 		slog.Error("Node heartbeat failed", "error", err)
 		return false
 	}
 	defer resp.Body.Close()
 
-	if s.nodeIdentityCallbackFailed(nodeHeartbeatCallback, resp) {
+	if s.nodeIdentityCallbackFailed(nodeHeartbeatCallback, resp, token, revision) {
 		return false
 	}
 
@@ -138,8 +139,10 @@ func (s *Server) sendNodeHeartbeat() bool {
 	}
 
 	if hbResp.RefreshedToken != "" {
-		s.setCallbackToken(hbResp.RefreshedToken)
-		slog.Info("Callback token refreshed via heartbeat response")
+		if err := s.refreshNodeCallbackToken(token, revision, hbResp.RefreshedToken); err != nil {
+			slog.Warn("Could not persist refreshed node callback credential")
+			return false
+		}
 	}
 
 	if s.config.Role == config.RoleDeployment {

@@ -5,6 +5,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -65,6 +66,9 @@ func marshaledBatchSize(batch []outboxRow) (int, error) {
 
 // sendBatch POSTs the batch to the control plane with exponential backoff.
 func (r *Reporter) sendBatch(batch []outboxRow) error {
+	if r.nodeDeliveryPaused() {
+		return errNodeCallbacksPaused
+	}
 	token, wsID, messageLimitReached, terminalPersistenceFailure := r.senderState()
 	r.mu.Lock()
 	blockedSession, blockedReason := r.quarantineBlockedSession, r.quarantineBlockedReason
@@ -117,6 +121,9 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 		if err := r.deliveryContext().Err(); err != nil {
 			return err
 		}
+		if r.nodeDeliveryPaused() {
+			return errNodeCallbacksPaused
+		}
 		if r.terminalPersistenceStopped() {
 			return nil
 		}
@@ -142,6 +149,9 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 }
 
 func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID string, statusCode int, responseBody string, postErr error) (bool, error) {
+	if errors.Is(postErr, errNodeCallbacksPaused) {
+		return true, postErr
+	}
 	if closed, ok := sessionClosure(statusCode, responseBody, postErr); ok {
 		return true, r.quarantineUndeliverableSession(batch, wsID, closed.reason)
 	}
@@ -379,6 +389,9 @@ func (r *Reporter) postFallbackCandidate(ctx context.Context, url, token string,
 }
 
 func fallbackCandidateResult(row outboxRow, candidateIndex int, statusCode int, responseBody string, postErr error) (tryNext bool, err error) {
+	if errors.Is(postErr, errNodeCallbacksPaused) {
+		return false, postErr
+	}
 	if closed, ok := sessionClosure(statusCode, responseBody, postErr); ok {
 		return false, closed
 	}
@@ -437,6 +450,9 @@ func (r *Reporter) doPost(url, token string, body []byte) (int, string, error) {
 }
 
 func (r *Reporter) doPostWithContext(ctx context.Context, url, token string, body []byte) (int, string, error) {
+	if r.nodeDeliveryPaused() {
+		return 0, "", errNodeCallbacksPaused
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", err

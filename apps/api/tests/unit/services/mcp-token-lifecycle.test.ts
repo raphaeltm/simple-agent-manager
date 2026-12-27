@@ -172,6 +172,53 @@ describe('validateActiveWorkspaceMcpToken', () => {
     expect(await tokenStillStored()).toBe(false);
   });
 
+  describe('retired credential generation', () => {
+    async function storeForGeneration(generation: string): Promise<void> {
+      await storeMcpToken(env.KV, TOKEN, { ...TOKEN_DATA, callbackGeneration: generation });
+    }
+
+    function setWorkspaceGeneration(generation: string): void {
+      sqlite
+        .prepare(`UPDATE workspaces SET callback_generation = ? WHERE id = 'ws-1'`)
+        .run(generation);
+    }
+
+    it('accepts the token while the workspace runs its generation (control)', async () => {
+      seed({ status: 'running' });
+      setWorkspaceGeneration('gen-a');
+      await storeForGeneration('gen-a');
+      await expect(validateActiveWorkspaceMcpToken(env, TOKEN)).resolves.toMatchObject(TOKEN_DATA);
+    });
+
+    it('refuses, but keeps, a token issued to a runtime the workspace has replaced', async () => {
+      seed({ status: 'running' });
+      setWorkspaceGeneration('gen-b');
+      await storeForGeneration('gen-a');
+      expect(await validateActiveWorkspaceMcpToken(env, TOKEN)).toBeNull();
+      // Kept for its VM agent's exchange (`mcp-token-rotation.ts`), and still refused next time.
+      expect(await tokenStillStored()).toBe(true);
+      expect(await validateActiveWorkspaceMcpToken(env, TOKEN)).toBeNull();
+    });
+
+    it('still deletes a retired token whose member was removed, so re-adding them cannot revive it', async () => {
+      seed({ status: 'running' });
+      setWorkspaceGeneration('gen-b');
+      await storeForGeneration('gen-a');
+      setMembership({ status: 'removed' });
+      expect(await validateActiveWorkspaceMcpToken(env, TOKEN)).toBeNull();
+      expect(await tokenStillStored()).toBe(false);
+    });
+
+    it('still deletes a retired token whose user account is gone', async () => {
+      sqlite.prepare(`DELETE FROM users WHERE id = 'user-1'`).run();
+      seed({ status: 'running' });
+      setWorkspaceGeneration('gen-b');
+      await storeForGeneration('gen-a');
+      expect(await validateActiveWorkspaceMcpToken(env, TOKEN)).toBeNull();
+      expect(await tokenStillStored()).toBe(false);
+    });
+  });
+
   it('rejects, but keeps, the token while the user is suspended, and accepts it again after unsuspend', async () => {
     seed({ status: 'running' });
     expect(await validateActiveWorkspaceMcpToken(env, TOKEN)).not.toBeNull();
