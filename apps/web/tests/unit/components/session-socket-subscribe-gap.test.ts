@@ -223,8 +223,11 @@ describe('rows persisted between the last read and the socket subscription', () 
         });
       fresh.state.currentPlan = [{ content: 'Recovered plan', status: 'pending' }] as never;
       const held = deferred<typeof fresh>();
+      // A read that starts after the stop knows of it. The held one started before.
+      const later =
+        event === 'stop' ? { ...fresh, session: { ...fresh.session, status: 'stopped' } } : fresh;
       mocks.getChatSession
-        .mockResolvedValue(fresh)
+        .mockResolvedValue(later)
         .mockResolvedValueOnce(initial)
         .mockReturnValueOnce(held.promise);
       mocks.listChatMessages.mockResolvedValue(messagesPage([]));
@@ -289,13 +292,14 @@ describe('rows persisted between the last read and the socket subscription', () 
         );
       if (['output', 'batch', 'plan', 'invalid-plan'].includes(event))
         await waitFor(() => expect(result.current.agentActivity).toBe('responding'));
+      // The read after the stop lands first, so it cannot repair what the held one breaks.
+      if (event === 'stop')
+        await waitFor(() => expect(result.current.session?.topic).toBe('Recovered topic'));
       await act(async () => {
         held.resolve(fresh);
         await held.promise;
       });
-      await waitFor(() =>
-        expect(result.current.session?.topic).toBe(event === 'stop' ? 'T' : 'Recovered topic')
-      );
+      await waitFor(() => expect(result.current.session?.topic).toBe('Recovered topic'));
       expect(result.current.session?.status).toBe(event === 'stop' ? 'stopped' : 'active');
       if (event.startsWith('wake-')) expect(result.current.isWaking).toBe(false);
       expect(result.current.agentActivity).toBe(
