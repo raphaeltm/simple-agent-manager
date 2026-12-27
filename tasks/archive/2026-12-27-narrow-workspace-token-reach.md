@@ -45,11 +45,11 @@ SAM tasks `01MAV2E6ANCXZQVJ17CKXMRWG6` (implementation) and `01MAVETJ6G028DPZGDJ
 - [x] `setNodeConnectionToken` (`routes/workspace-node-token.ts`) re-signs the forwarded token with the node-read claims, same `exp`
 - [x] `stripControlPlaneCookies` drops BetterAuth and port-access cookies on non-port workspace requests
 - [x] Docs: `apps/www/src/content/docs/docs/architecture/security.md` (forwarded token and credentials, log redaction)
-- [ ] Staging: model-proxy chat (logged path redacted, agent key for the chat's own agent, mismatch refused), browser workspace (WebSocket and forwarded port)
+- [ ] Staging: logged credential paths redacted, agent key for the chat's own agent, mismatch refused, browser workspace through the Worker (result recorded in PR #3308, Staging Verification Evidence and Staging video)
 
 ## Acceptance criteria
 
 - [x] The logger receives the model-proxy path with the credential segment replaced (`tests/workers/workspace-token-reach.test.ts`)
 - [x] Agent-key refuses a positive agent-type mismatch before any credential use, and old-build calls still pass (`tests/integration/agent-key-session-agent-type.test.ts`)
 - [x] The node receives a token without the session claim, with unchanged `exp` and `sessionNotAfter`, and no control-plane cookie (`tests/workers/workspace-token-reach.test.ts`)
-- [ ] Items 1, 2 and 5 verified on staging with an annotated recording
+- [ ] Items 1, 2 and 5 verified on staging with an annotated recording (PR #3308; the recording must name the final head, so this file was archived before it was made)
