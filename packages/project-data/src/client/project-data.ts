@@ -565,7 +565,8 @@ export async function stopSession(
   let stopped: boolean;
   try {
     stopped = options?.explanation
-      ? // Repeating it changes nothing: the message has a fixed id, and a chat ends once.
+      ? // Repeating it is safe: the message has a fixed id, and a chat ends once. If only the
+        // answer of the first try was lost, the repeat reports `false` and no event is recorded.
         await callProjectDataWithRetry(env, projectId, 'stopSession', stop, 'idempotent_read')
       : await stop(await getStub(env, projectId));
   } catch (error) {

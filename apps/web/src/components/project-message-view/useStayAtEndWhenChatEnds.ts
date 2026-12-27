@@ -27,7 +27,7 @@ export function useStayAtEndWhenChatEnds(
   const leftEndAt = useRef<number | null>(null);
   const readerLeftEnd = useRef(false);
   const wasEnded = useRef(ended);
-  /** The chat ended in front of this reader, who has not moved the list since. */
+  /** The chat ended in front of this reader, who has not used the list since. */
   const watching = useRef(false);
   const scroll = useRef(scrollToEnd);
   useEffect(() => {
@@ -40,27 +40,26 @@ export function useStayAtEndWhenChatEnds(
     if (endsNow || !ended) watching.current = endsNow;
     const log = logRef.current;
     if (!watching.current || !log) return;
-    const left = leftEndAt.current;
-    if (left !== null) {
-      if (readerLeftEnd.current) return;
-      const onItsWay = endsNow && Date.now() - left <= STILL_AT_END_MS;
-      if (!onItsWay && !reasonIsNewest) return;
-    }
-
     const observer = new ResizeObserver(() => scroll.current());
-    observer.observe(log);
-    // The rows can still change their height after the list was scrolled.
-    const rows = log.querySelector('[data-testid="virtuoso-item-list"]');
-    if (rows) observer.observe(rows);
-    const stop = () => observer.disconnect();
+    // Any input counts from the moment the chat ends, also while its reason is still missing.
     const readerTakesOver = () => {
       watching.current = false;
-      stop();
+      observer.disconnect();
     };
     for (const type of READER_INPUT) log.addEventListener(type, readerTakesOver, { passive: true });
-    const timer = setTimeout(stop, SETTLE_MS);
+
+    const left = leftEndAt.current;
+    const onItsWay = endsNow && left !== null && Date.now() - left <= STILL_AT_END_MS;
+    const follow = left === null || (!readerLeftEnd.current && (onItsWay || reasonIsNewest));
+    if (follow) {
+      observer.observe(log);
+      // The rows can still change their height after the list was scrolled.
+      const rows = log.querySelector('[data-testid="virtuoso-item-list"]');
+      if (rows) observer.observe(rows);
+    }
+    const timer = setTimeout(() => observer.disconnect(), SETTLE_MS);
     return () => {
-      stop();
+      observer.disconnect();
       clearTimeout(timer);
       for (const type of READER_INPUT) log.removeEventListener(type, readerTakesOver);
     };

@@ -888,8 +888,14 @@ export async function storeWorkspaceResourceChunk(
                 ELSE MAX(${schema.workspaceResourceSummaries.memoryWorkingSetPeakBytes}, ${values.memoryWorkingSetPeakBytes})
               END`,
           memoryWorkingSetSampleCount: sql`${schema.workspaceResourceSummaries.memoryWorkingSetSampleCount} + ${values.memoryWorkingSetSampleCount}`,
-          ioReadBytes: sql`COALESCE(${schema.workspaceResourceSummaries.ioReadBytes}, 0) + ${values.ioReadBytes ?? 0}`,
-          ioWriteBytes: sql`COALESCE(${schema.workspaceResourceSummaries.ioWriteBytes}, 0) + ${values.ioWriteBytes ?? 0}`,
+          ioReadBytes:
+            values.ioReadBytes == null
+              ? schema.workspaceResourceSummaries.ioReadBytes
+              : sql`COALESCE(${schema.workspaceResourceSummaries.ioReadBytes}, 0) + ${values.ioReadBytes}`,
+          ioWriteBytes:
+            values.ioWriteBytes == null
+              ? schema.workspaceResourceSummaries.ioWriteBytes
+              : sql`COALESCE(${schema.workspaceResourceSummaries.ioWriteBytes}, 0) + ${values.ioWriteBytes}`,
           oomCount: sql`${schema.workspaceResourceSummaries.oomCount} + ${values.oomCount}`,
           toolSpanCount: sql`${schema.workspaceResourceSummaries.toolSpanCount} + ${body.toolSpanCount ?? 0}`,
           completenessJson,

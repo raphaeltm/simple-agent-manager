@@ -455,25 +455,30 @@ for (const viewport of [
       await assertReasonInView(page, row);
     });
 
-    test('a late reason does not move a reader who went on to something else', async ({ page }) => {
-      const { row, end } = await openChatThatWillEnd(page, TALL);
-      const scroller = await awayFromEnd(page);
-      await page.waitForTimeout(2_500);
-      const explain = await end(undefined, { reasonLater: true });
-      await page.waitForTimeout(500);
-      await scroller.evaluate((el) => {
-        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
-        el.scrollBy(0, -100);
+    for (const [what, by] of [
+      ['scrolled up', -100],
+      ['read on below', 100],
+    ] as const) {
+      test(`a late reason does not move a reader who ${what} after the end`, async ({ page }) => {
+        const { row, end } = await openChatThatWillEnd(page, TALL);
+        const scroller = await awayFromEnd(page);
+        await page.waitForTimeout(2_500);
+        const explain = await end(undefined, { reasonLater: true });
+        await page.waitForTimeout(500);
+        await scroller.evaluate((el, deltaY) => {
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+          el.scrollBy(0, deltaY);
+        }, by);
+        await page.waitForTimeout(500);
+        const before = await scroller.evaluate((el) => el.scrollTop);
+        const read = page.waitForResponse(/\/sessions\/session-1(\?|$)/);
+        explain();
+        await read;
+        await page.waitForTimeout(1_000);
+        expect(Math.abs((await scroller.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(2);
+        await expect(row.filter({ visible: true })).not.toBeInViewport();
       });
-      await page.waitForTimeout(500);
-      const before = await scroller.evaluate((el) => el.scrollTop);
-      const read = page.waitForResponse(/\/sessions\/session-1(\?|$)/);
-      explain();
-      await read;
-      await page.waitForTimeout(1_000);
-      expect(Math.abs((await scroller.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(2);
-      await expect(row.filter({ visible: true })).not.toBeInViewport();
-    });
+    }
 
     for (const input of ['wheel', 'keyboard', 'scrollbar'] as const) {
       for (const wait of [2_500, 100]) {
@@ -521,6 +526,8 @@ for (const viewport of [
           el.scrollBy(0, -300);
           return el.scrollTop;
         }, type);
+        // The list itself stays at its end on a resize, until it knows that it was scrolled away.
+        await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible();
         // The room for the conversation changes again, as when a pane of the ended chat appears.
         await page.setViewportSize({ width: viewport.width, height: viewport.height - 40 });
         await page.waitForTimeout(1_000);
