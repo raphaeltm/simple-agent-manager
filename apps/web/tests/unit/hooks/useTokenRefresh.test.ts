@@ -341,6 +341,71 @@ describe('useTokenRefresh', () => {
       expect(result.current.error).toBeNull();
     });
 
+    it('keeps loading while a re-enabled fetch is pending, even when the stale one settles first', async () => {
+      let resolveFirst: (value: { token: string; expiresAt: string }) => void = () => {};
+      let resolveSecond: (value: { token: string; expiresAt: string }) => void = () => {};
+      const fetchToken = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveSecond = resolve;
+            })
+        );
+      const expiresAt = () => new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+      const { result, rerender } = renderHook(
+        ({ enabled }) => useTokenRefresh({ fetchToken, enabled }),
+        { initialProps: { enabled: true } }
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      rerender({ enabled: false });
+      rerender({ enabled: true });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(2);
+      expect(result.current.loading).toBe(true);
+
+      // The stale first request settles while the second is still pending.
+      await act(async () => {
+        resolveFirst({ token: 'tok-stale', expiresAt: expiresAt() });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.loading).toBe(true);
+      expect(result.current.token).toBeNull();
+
+      await act(async () => {
+        resolveSecond({ token: 'tok-current', expiresAt: expiresAt() });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.loading).toBe(false);
+      expect(result.current.token).toBe('tok-current');
+    });
+
+    it('clears loading when the user signs out mid-fetch', async () => {
+      const fetchToken = vi.fn(() => new Promise<never>(() => {}));
+      const { result } = renderHook(() => useTokenRefresh({ fetchToken, enabled: true }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.loading).toBe(true);
+
+      act(() => {
+        cleanupAuthSecrets();
+      });
+      expect(result.current.loading).toBe(false);
+      expect(result.current.token).toBeNull();
+    });
+
     it('stops retrying once the user signs out', async () => {
       const fetchToken = vi.fn().mockRejectedValue(new Error('Network error'));
 
@@ -430,6 +495,40 @@ describe('useTokenRefresh', () => {
 
       expect(fetchToken).toHaveBeenCalledTimes(2);
       expect(result.current.token).toBe('tok-2');
+    });
+
+    it('a hidden tab does not retry a failed fetch until it is shown again', async () => {
+      const fetchToken = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValue({
+          token: 'tok-shown',
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        });
+
+      const { result } = renderHook(() =>
+        useTokenRefresh({ fetchToken, enabled: true, retryDelayMs: 1_000 })
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(1);
+
+      setVisibility('hidden');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(1);
+      expect(result.current.error).toBe('Network error');
+
+      setVisibility('visible');
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(2);
+      expect(result.current.token).toBe('tok-shown');
+      expect(result.current.error).toBeNull();
     });
 
     it('refreshes at once on coming back online while a retry is pending', async () => {

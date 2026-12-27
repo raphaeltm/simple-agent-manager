@@ -160,7 +160,9 @@ If a trusted workload may be compromised, end its sessions as well as turning th
      session cookie made from it, which a current node ends when that token expires. A node
      running an older VM agent may keep that cookie until the session's hard expiry, or, on agents
      without that cap, for its full `SESSION_TTL` (24 hours by default), until the node is
-     replaced. The browser sends it only to that workspace's hostname;
+     replaced. A current agent's cookie is host-only, so the browser sends it only to that
+     workspace's hostname. A cookie an older agent set for the whole base domain stays in the
+     browser until its next response from a workspace host clears it;
    - a port-access link (15 minutes by default), a node management token (1 hour by default) and
      a local-forward token (5 minutes by default);
    - any port connection that is already open.

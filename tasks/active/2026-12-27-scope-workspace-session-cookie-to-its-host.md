@@ -45,6 +45,7 @@ the one `ws-<id>` hostname that set them and end when the token that created the
 - [x] Self-host gateway: drop agent `Set-Cookie` on the node WebSocket route (`node-ws.caddy`), like the port route
 - [x] Cookie rewrite edge cases unit-tested; 101 test uses a real agent's cookie-less upgrade
 - [x] Follow-up idea filed for removing the agent cookie and refusing non-Worker browser routes: `01MAV3T037WVE5P7S82341Z6M1`
+- [x] CodeRabbit review (6519846973) addressed: cookie scoping applied once at the proxy boundary so the Worker's own 401/404/503 and refused redirects also clear domain-wide copies; `refuseNodeRedirect` moved to `routes/workspace-node-redirect.ts` (rule 18); stale fetch no longer clears `loading`, sign-out clears it; hidden tabs do not retry (per-user token quota); agent-sign-in wording qualified for older agents
 - [ ] Specialist review
 - [ ] Staging: fresh server on this build, browser checks, token expiry crossed, annotated video
 - [ ] Merge and main CI

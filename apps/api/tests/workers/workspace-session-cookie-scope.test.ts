@@ -290,6 +290,116 @@ describe('workspace host: agent session cookies are host-only', () => {
   );
 });
 
+describe("workspace host: the Worker's own answers also clear domain-wide session cookies", () => {
+  const legacyRequestCookies = (workspaceId: string) => ({
+    Cookie: `vm_session_${workspaceId}=old; vm_session=old; theme=dark`,
+  });
+
+  function expectOnlyClears(response: Response, workspaceId: string) {
+    const setCookies = response.headers.getSetCookie();
+    expect(setCookies).toHaveLength(2);
+    expectDomainClear(setCookies, `vm_session_${workspaceId}`);
+    expectDomainClear(setCookies, 'vm_session');
+  }
+
+  it('an invalid connection token answers 401 with the clears', async () => {
+    const { workspaceId, nodeId } = await seedRunningWorkspace('vm');
+    const { response, seen, context } = await callProxy(
+      'vm',
+      nodeId,
+      `https://ws-${workspaceId.toLowerCase()}.${base}/workspaces/${workspaceId}/agent-sessions?token=not-a-token`,
+      () => new Response('unreachable', { status: 200 }),
+      { headers: legacyRequestCookies(workspaceId) }
+    );
+    await waitOnExecutionContext(context);
+    expect(response.status).toBe(401);
+    expect(seen).toHaveLength(0);
+    expectOnlyClears(response, workspaceId);
+  });
+
+  it('a workspace the caller does not own answers 404 with the clears', async () => {
+    const { workspaceId, nodeId } = await seedRunningWorkspace('vm');
+    const otherUser = `cookie-other-${workspaceId.slice(-4)}`;
+    await seedUser(otherUser);
+    const sessionToken = sessionTokenOf(await seedSignedInUser(otherUser));
+    const { token } = await signWorkspaceConnectionToken(otherUser, workspaceId, env, {
+      sessionToken,
+    });
+    const { response, seen, context } = await callProxy(
+      'vm',
+      nodeId,
+      `https://ws-${workspaceId.toLowerCase()}.${base}/workspaces/${workspaceId}/agent-sessions?token=${token}`,
+      () => new Response('unreachable', { status: 200 }),
+      { headers: legacyRequestCookies(workspaceId) }
+    );
+    await waitOnExecutionContext(context);
+    expect(response.status).toBe(404);
+    expect(seen).toHaveLength(0);
+    expectOnlyClears(response, workspaceId);
+  });
+
+  it('a workspace that is not running answers 503 with the clears', async () => {
+    const { workspaceId, nodeId, token } = await seedRunningWorkspace('vm');
+    await env.DATABASE.prepare("UPDATE workspaces SET status = 'stopped' WHERE id = ?")
+      .bind(workspaceId)
+      .run();
+    const { response, seen, context } = await callProxy(
+      'vm',
+      nodeId,
+      `https://ws-${workspaceId.toLowerCase()}.${base}/workspaces/${workspaceId}/files/list?token=${token}`,
+      () => new Response('unreachable', { status: 200 }),
+      { headers: legacyRequestCookies(workspaceId) }
+    );
+    await waitOnExecutionContext(context);
+    expect(response.status).toBe(503);
+    expect(seen).toHaveLength(0);
+    expectOnlyClears(response, workspaceId);
+  });
+
+  it.each(['vm', 'cf-container'] as const)(
+    '%s: a refused agent redirect answers 502 with the clears and never the agent cookie',
+    async (runtime) => {
+      const { workspaceId, nodeId, token } = await seedRunningWorkspace(runtime);
+      const { response, context } = await callProxy(
+        runtime,
+        nodeId,
+        `https://ws-${workspaceId.toLowerCase()}.${base}/workspaces/${workspaceId}/files/list?token=${token}`,
+        () =>
+          new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://ws-${workspaceId.toLowerCase()}.${base}/elsewhere`,
+              'set-cookie': legacyCookie(`vm_session_${workspaceId}`),
+            },
+          }),
+        { headers: legacyRequestCookies(workspaceId) }
+      );
+      await waitOnExecutionContext(context);
+      expect(response.status).toBe(502);
+      expectOnlyClears(response, workspaceId);
+      expect(response.headers.getSetCookie().join('\n')).not.toContain('agent-session-value');
+    }
+  );
+
+  it('control: a port host answering early adds no Set-Cookie', async () => {
+    const { workspaceId, nodeId } = await seedRunningWorkspace('vm');
+    await env.DATABASE.prepare("UPDATE workspaces SET status = 'stopped' WHERE id = ?")
+      .bind(workspaceId)
+      .run();
+    const { response, seen, context } = await callProxy(
+      'vm',
+      nodeId,
+      `https://ws-${workspaceId.toLowerCase()}--3000.${base}/page`,
+      () => new Response('unreachable', { status: 200 }),
+      { headers: legacyRequestCookies(workspaceId) }
+    );
+    await waitOnExecutionContext(context);
+    expect(seen).toHaveLength(0);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+});
+
 describe('port host: cookie policy unchanged', () => {
   it.each(['vm', 'cf-container'] as const)(
     '%s: app Set-Cookie headers are still dropped and session cookies are not forwarded to the app',

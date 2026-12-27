@@ -1,6 +1,5 @@
 /**
- * Cookie handling for responses the workspace proxy returns from a VM agent or Instant
- * container (`routes/workspace-subdomain-proxy.ts`).
+ * Cookie handling for responses on workspace subdomains (`routes/workspace-subdomain-proxy.ts`).
  *
  * The agent's browser session cookies (`vm_session`, `vm_session_<workspaceId>`) belong
  * to the one workspace host that set them. Agents built before this change set them with
@@ -46,7 +45,8 @@ function domainClear(name: string, baseDomain: string): string | null {
 }
 
 /**
- * Scope the agent's session cookies on a workspace-host response (not a port host).
+ * Scope the agent's session cookies on a workspace-host response (not a port host). The proxy
+ * applies it once to every response a workspace host returns, proxied or the Worker's own.
  *
  * - Every session `Set-Cookie` from the agent becomes host-only and SameSite=Strict.
  * - For each session cookie name the agent set or the browser sent, a clear for the
@@ -94,21 +94,10 @@ export function scopeWorkspaceSessionCookies(
 }
 
 /**
- * Final cookie policy for every proxied workspace response.
- *
  * Port hosts serve the user's own app: every `Set-Cookie` is dropped so an app cannot
- * overwrite `sam_port_access` or plant agent session cookies. Workspace hosts keep the
- * agent's cookies, scoped by `scopeWorkspaceSessionCookies`.
+ * overwrite `sam_port_access` or plant agent session cookies.
  */
-export function applyWorkspaceResponseCookiePolicy(
-  response: Response,
-  targetPort: number | null,
-  requestHeaders: Headers,
-  baseDomain: string
-): Response {
-  if (targetPort === null) {
-    return scopeWorkspaceSessionCookies(response, requestHeaders, baseDomain);
-  }
+export function dropPortHostSetCookies(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.delete('set-cookie');
   return new Response(response.body, {

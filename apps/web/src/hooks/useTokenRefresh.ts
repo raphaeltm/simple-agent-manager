@@ -127,7 +127,11 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
     refreshDueAtRef.current = Date.now();
     refreshTimerRef.current = setTimeout(
       () => {
-        if (mountedRef.current) {
+        // A hidden tab does not retry. The refresh stays due, so the visibility handler
+        // fetches as soon as the tab is shown. Token issuance is rate limited per user
+        // across all workspaces, and background tabs must not spend that quota while
+        // issuance keeps failing.
+        if (mountedRef.current && document.visibilityState !== 'hidden') {
           void doFetchRef.current?.();
         }
       },
@@ -163,12 +167,13 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
       consecutiveFailuresRef.current += 1;
       scheduleRetry();
     } finally {
-      // A newer generation may already have its own fetch in flight; leave its guard alone.
+      // A newer generation may already have its own fetch in flight; leave its guard and
+      // its loading state alone.
       if (generationRef.current === generationAtStart) {
         fetchingRef.current = false;
-      }
-      if (mountedRef.current) {
-        setLoading(false);
+        if (mountedRef.current) {
+          setLoading(false);
+        }
       }
     }
   }, [scheduleRefresh, scheduleRetry, token]);
@@ -228,6 +233,7 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
       clearRefreshTimer();
       setToken(null);
       setError(null);
+      setLoading(false);
       fetchingRef.current = false;
       generationRef.current += 1;
       refreshDueAtRef.current = null;
