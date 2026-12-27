@@ -98,7 +98,7 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
       nothing and fails naming the permission and the opt-out (test)
 - [x] A degraded probe never downgrades and never counts as permission (test)
 - [x] Explicit `vm-public-dns` keeps direct mode; `reverse-tunnel` unchanged; unknown value fails closed
-- [ ] Deployed staging API Worker has no `VM_AGENT_TRANSPORT` binding and a new VM comes up on a tunnel
+- [x] Deployed staging API Worker has no `VM_AGENT_TRANSPORT` binding and a new VM comes up on a tunnel (staging2 at 17d91e8: Worker log `tunnel_default_granted status=404 codes=1054`; node on cloudflare-tunnel, healthy heartbeat, chat replied; cleaned up)
 - [x] Docs describe tunnels as default, the permission as required, the opt-out and the deprecation
 
 ## Notes
