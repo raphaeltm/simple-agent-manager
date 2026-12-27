@@ -9,8 +9,10 @@ import { type ComponentType, lazy, type LazyExoticComponent } from 'react';
  * import 404s and — with no recovery — that navigation is permanently broken for the
  * rest of the session.
  *
- * The service worker cannot rescue this: `staleWhileRevalidate` in `src/sw.ts` only
- * caches `status === 200`, so a missing chunk is returned as the origin's 404 verbatim.
+ * The service worker cannot rescue a chunk this device never downloaded: the host no longer has
+ * it, and answers with index.html. It does forget its saved copy of the page when that happens
+ * (`forgetPageNaming` in `src/sw.ts`), so the reload below gets the current release even on a
+ * slow connection.
  *
  * Recovery ladder:
  *   1. retry the import once (cross-engine insurance — see the caveat below)
