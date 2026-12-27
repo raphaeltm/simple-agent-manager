@@ -38,7 +38,7 @@ func TestSessionHost_IdleCredentialRestart_ResumesWithRenewedToken(t *testing.T)
 	firstProcess, _ := recorder.at(0)
 
 	host.SetMcpServers([]McpServerEntry{{URL: "https://api.example.test/mcp", Token: "mcp-renewed", Name: SamMcpServerName}})
-	if got := host.RestartIdleAgentProcessForCredentialRenewal(); got != IdleCredentialRestartRestarted {
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartRestarted {
 		t.Fatalf("outcome = %v, want Restarted", got)
 	}
 	if firstProcess.stopCount.Load() == 0 {
@@ -86,10 +86,10 @@ func TestSessionHost_IdleCredentialRestart_NeverInterruptsATurn(t *testing.T) {
 	if !ok {
 		t.Fatal("setup: prompt not admitted")
 	}
-	if got := host.RestartIdleAgentProcessForCredentialRenewal(); got != IdleCredentialRestartBusy {
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartBusy {
 		t.Fatalf("outcome during a turn = %v, want Busy", got)
 	}
-	time.Sleep(200 * time.Millisecond)
+	// Busy is decided synchronously and starts nothing, so no wait is needed here.
 	host.mu.RLock()
 	intentional := host.intentionalProcessStop != nil
 	host.mu.RUnlock()
@@ -99,7 +99,7 @@ func TestSessionHost_IdleCredentialRestart_NeverInterruptsATurn(t *testing.T) {
 	}
 
 	host.releasePrompt(attempt)
-	if got := host.RestartIdleAgentProcessForCredentialRenewal(); got != IdleCredentialRestartRestarted {
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartRestarted {
 		t.Fatalf("outcome after the turn = %v, want Restarted", got)
 	}
 	waitFor(t, 8*time.Second, func() bool { return recorder.count() >= 2 })
@@ -110,10 +110,9 @@ func TestSessionHost_IdleCredentialRestart_NoProcess(t *testing.T) {
 	host, _, _, recorder := newCredentialRotationTestHost(t, "mcp-first", time.Minute)
 	defer host.Stop()
 	before := host.Status()
-	if got := host.RestartIdleAgentProcessForCredentialRenewal(); got != IdleCredentialRestartNoProcess {
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartNoProcess {
 		t.Fatalf("outcome = %v, want NoProcess", got)
 	}
-	time.Sleep(1500 * time.Millisecond)
 	host.mu.RLock()
 	intentional := host.intentionalProcessStop != nil
 	host.mu.RUnlock()
@@ -142,7 +141,7 @@ func TestSessionHost_IdleCredentialRestart_ClosesAdmissionWhileStopping(t *testi
 
 	gate.Store(true)
 	done := make(chan IdleCredentialRestartOutcome, 1)
-	go func() { done <- host.RestartIdleAgentProcessForCredentialRenewal() }()
+	go func() { done <- host.RestartIdleAgentProcessForCredentialRenewal(time.Minute) }()
 	select {
 	case <-gated.stopping:
 	case <-time.After(5 * time.Second):
@@ -151,15 +150,84 @@ func TestSessionHost_IdleCredentialRestart_ClosesAdmissionWhileStopping(t *testi
 	if _, ok := host.beginPrompt(func() {}, nil); ok {
 		t.Fatal("a prompt was admitted onto the process being stopped")
 	}
-	if got := host.RestartIdleAgentProcessForCredentialRenewal(); got != IdleCredentialRestartBusy {
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartBusy {
 		t.Fatalf("a second restart during the first = %v, want Busy", got)
 	}
 	close(gated.release)
 	if got := <-done; got != IdleCredentialRestartRestarted {
 		t.Fatalf("outcome = %v, want Restarted", got)
 	}
+	// Stop has returned, but the monitor has not handled the exit yet (it waits before
+	// detaching the process): the stopped process is still attached and the host still
+	// reads ready, so admission must stay closed until the exit is handled.
+	if _, ok := host.beginPrompt(func() {}, nil); ok {
+		t.Fatal("a prompt was admitted onto the stopped process before its exit was handled")
+	}
 	waitFor(t, 8*time.Second, func() bool { return recorder.count() >= 2 && host.Status() == HostReady })
 	if _, ok := host.beginPrompt(func() {}, nil); !ok {
 		t.Fatal("prompt admission stayed closed after the restart")
+	}
+}
+
+func setHarnessWork(host *SessionHost, state harnessWorkState, progressAt time.Time) {
+	host.harnessWorkMu.Lock()
+	host.harnessWork = harnessWorkStatus{State: state, Count: 1, Source: claudeHarnessWorkSource, ProgressAt: progressAt}
+	host.harnessWorkMu.Unlock()
+}
+
+// Background work the harness owns outlives the turn: the restart waits for it, and for
+// the settling window after it, then goes ahead.
+func TestSessionHost_IdleCredentialRestart_WaitsForHarnessBackgroundWork(t *testing.T) {
+	host, _, acpServer, recorder := newCredentialRotationTestHost(t, "mcp-first", time.Minute)
+	defer host.Stop()
+	startAgentThroughDoomedRequest(t, host, true)
+	<-acpServer.loadSessionIDs
+	firstProcess, _ := recorder.at(0)
+
+	setHarnessWork(host, harnessWorkActive, time.Now())
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(5 * time.Minute); got != IdleCredentialRestartBusy {
+		t.Fatalf("outcome with background work running = %v, want Busy", got)
+	}
+	setHarnessWork(host, harnessWorkSettling, time.Now().Add(-time.Minute))
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(5 * time.Minute); got != IdleCredentialRestartBusy {
+		t.Fatalf("outcome one minute after the work settled = %v, want Busy", got)
+	}
+	if firstProcess.stopCount.Load() != 0 {
+		t.Fatal("the process was stopped while background work was live")
+	}
+	setHarnessWork(host, harnessWorkSettling, time.Now().Add(-10*time.Minute))
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(5 * time.Minute); got != IdleCredentialRestartRestarted {
+		t.Fatalf("outcome after the settling window = %v, want Restarted", got)
+	}
+	waitFor(t, 8*time.Second, func() bool { return recorder.count() >= 2 })
+}
+
+// A session that cannot resume its conversation, or whose credential is a file the
+// restart would rewrite, is never restarted for a renewal.
+func TestSessionHost_IdleCredentialRestart_UnsupportedSessionsAreNotTouched(t *testing.T) {
+	cases := map[string]func(h *SessionHost){
+		"no LoadSession": func(h *SessionHost) { h.agentSupportsLoadSession = false },
+		"auth file":      func(h *SessionHost) { h.credInjectionMode = "auth-file" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			host, _, acpServer, recorder := newCredentialRotationTestHost(t, "mcp-first", time.Minute)
+			defer host.Stop()
+			startAgentThroughDoomedRequest(t, host, true)
+			<-acpServer.loadSessionIDs
+			firstProcess, _ := recorder.at(0)
+			host.mu.Lock()
+			mutate(host)
+			host.mu.Unlock()
+			if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartUnsupported {
+				t.Fatalf("outcome = %v, want Unsupported", got)
+			}
+			if firstProcess.stopCount.Load() != 0 || recorder.count() != 1 {
+				t.Fatalf("stops=%d processes=%d: an unsupported session was restarted", firstProcess.stopCount.Load(), recorder.count())
+			}
+			if _, ok := host.beginPrompt(func() {}, nil); !ok {
+				t.Fatal("prompt admission was closed")
+			}
+		})
 	}
 }

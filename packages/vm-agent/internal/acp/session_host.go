@@ -320,9 +320,10 @@ type SessionHost struct {
 	guardedCancelAttempt *promptAttempt // promptMu: owns any pending guarded stop
 	guardedCancelProcess agentProcess   // promptMu: fence survives detach until this process exits
 	guardedCancelPending bool           // promptMu: a matched process stop still owns admission
-	// credentialRestartPending: promptMu; an idle restart for a renewed SAM MCP token is
-	// stopping the process (RestartIdleAgentProcessForCredentialRenewal); reject new prompts.
-	credentialRestartPending bool
+	// credentialRestartProcess: promptMu; an idle restart for a renewed SAM MCP token
+	// stopped this process (RestartIdleAgentProcessForCredentialRenewal). New prompts are
+	// rejected until handleProcessExit has handled its exit.
+	credentialRestartProcess agentProcess
 	evictionEpoch            uint64         // promptMu: identifies the current admission fence
 	evictionReplayPending    int            // promptMu: detached exit replay still owns admission
 	evictionPending          bool           // promptMu: durable eviction owns this runtime; reject new work

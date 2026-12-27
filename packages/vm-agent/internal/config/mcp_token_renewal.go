@@ -16,4 +16,7 @@ const (
 	// DefaultMcpTokenRenewalMaxRetryDelay caps the wait after transient failures, and
 	// the wait after an answer whose next-check hint is missing or out of range.
 	DefaultMcpTokenRenewalMaxRetryDelay = time.Hour
+	// DefaultMcpTokenRenewalSettlingWindow is how long after harness background work
+	// settles the idle restart still waits, since a completion turn may follow.
+	DefaultMcpTokenRenewalSettlingWindow = 5 * time.Minute
 )

@@ -274,9 +274,10 @@ type Config struct {
 	McpTokenRotationRetryDelay  time.Duration
 	McpTokenRotationBudget      time.Duration
 	// SAM MCP token renewal before the hard lifetime (mcp_token_renewal.go).
-	McpTokenRenewalTimeout       time.Duration
-	McpTokenRenewalRetryDelay    time.Duration
-	McpTokenRenewalMaxRetryDelay time.Duration
+	McpTokenRenewalTimeout        time.Duration
+	McpTokenRenewalRetryDelay     time.Duration
+	McpTokenRenewalMaxRetryDelay  time.Duration
+	McpTokenRenewalSettlingWindow time.Duration
 
 	// Error reporting settings - configurable per constitution principle XI
 	ErrorReportFlushInterval  time.Duration // Background flush interval (default: 30s)

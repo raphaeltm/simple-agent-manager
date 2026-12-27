@@ -64,6 +64,9 @@ type processExitObservation struct {
 // resume, or a terminal verdict. It runs immediately, or later as a replay when an
 // eviction that owned the exit was rolled back.
 func (h *SessionHost) handleProcessExit(process agentProcess, agentType string, cred *agentCredential, settings *agentSettingsPayload, exit processExitObservation) {
+	// An idle credential restart fenced admission on this exit; reopen it once the exit
+	// has been handled, whatever was decided (restart, error or stop).
+	defer h.releaseCredentialRestartFence(process)
 	stderrOutput, uptime, exitInfo := exit.stderr, exit.uptime, exit.exitInfo
 	intentionalStop := exit.intentionalStop
 	isRapidExit := uptime < 5*time.Second

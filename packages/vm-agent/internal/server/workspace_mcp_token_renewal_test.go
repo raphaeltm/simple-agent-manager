@@ -38,6 +38,8 @@ type mcpRenewalControlPlane struct {
 	answers  []func() (int, string)
 	requests []mcpRenewalRequest
 	reports  []string
+	// heartbeats counts node heartbeats answered.
+	heartbeats int
 }
 
 func newMcpRenewalControlPlane(t *testing.T) *mcpRenewalControlPlane {
@@ -60,6 +62,10 @@ func newMcpRenewalControlPlane(t *testing.T) *mcpRenewalControlPlane {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, out)
+		case "/api/nodes/" + renewalTestNode + "/heartbeat":
+			cp.heartbeats++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{}`)
 		case "/api/nodes/" + renewalTestNode + "/errors":
 			cp.reports = append(cp.reports, string(payload))
 			w.WriteHeader(http.StatusNoContent)
@@ -116,7 +122,7 @@ type fakeRenewalHost struct {
 	restarts int
 }
 
-func (h *fakeRenewalHost) RestartIdleAgentProcessForCredentialRenewal() acp.IdleCredentialRestartOutcome {
+func (h *fakeRenewalHost) RestartIdleAgentProcessForCredentialRenewal(time.Duration) acp.IdleCredentialRestartOutcome {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.restarts++
@@ -204,8 +210,13 @@ func (h *mcpRenewalHarness) pass(advance time.Duration) {
 	h.s.renewDueSamMcpTokensOnce()
 }
 
-// settleReports waits long enough for a report already queued to have been sent.
-func (h *mcpRenewalHarness) settleReports() { time.Sleep(300 * time.Millisecond) }
+// state is the pass's bookkeeping for the session. A hard stop is sent only when its
+// reported flag flips, so "not reported" is read here instead of waiting for absence.
+func (h *mcpRenewalHarness) state() samMcpTokenRenewalState {
+	h.s.mcpTokenRenewal.mu.Lock()
+	defer h.s.mcpTokenRenewal.mu.Unlock()
+	return h.s.mcpTokenRenewal.state[mcpRenewalWorkspace+":"+mcpRenewalSession]
+}
 
 // A due token is renewed with the node's and workspace's credentials, installed in the
 // session's MCP list (other servers untouched), and the idle agent is restarted onto it.
@@ -242,8 +253,7 @@ func TestSamMcpTokenRenewal_RenewsInstallsAndRestartsTheIdleAgent(t *testing.T) 
 	if h.cp.requestCount() != 2 || h.cp.requests[1].body["mcpToken"] != "mcp-b" {
 		t.Fatalf("the next check did not present the renewed token (requests %d)", h.cp.requestCount())
 	}
-	h.settleReports()
-	if h.cp.reportsWith("renewed_never_idle") != 0 {
+	if h.state().reported {
 		t.Fatal("a hard stop was recorded for an agent that restarted in time")
 	}
 }
@@ -261,16 +271,14 @@ func TestSamMcpTokenRenewal_WaitsForIdleAndRecordsANeverIdleSessionOnce(t *testi
 		t.Fatalf("token %q restarts %d after the renewal", h.installedToken(), h.host.restartCount())
 	}
 	h.pass(time.Hour)
-	h.settleReports()
-	if h.host.restartCount() != 2 || h.cp.reportsWith("renewed_never_idle") != 0 {
-		t.Fatalf("before the stop: restarts %d, reports %d", h.host.restartCount(), h.cp.reportsWith("renewed_never_idle"))
+	if h.host.restartCount() != 2 || h.state().reported {
+		t.Fatalf("before the stop: restarts %d, reported %v", h.host.restartCount(), h.state().reported)
 	}
 	h.pass(time.Hour)
 	waitFor(t, func() bool { return h.cp.reportsWith("renewed_never_idle") == 1 }, "never-idle hard stop recorded")
 	h.pass(time.Minute)
-	h.settleReports()
-	if got := h.cp.reportsWith("renewed_never_idle"); got != 1 {
-		t.Fatalf("hard stop recorded %d times, want once", got)
+	if !h.state().reported || h.state().token != "mcp-b" {
+		t.Fatal("the hard stop is no longer marked recorded for this token")
 	}
 	if h.cp.reportsWith(samMcpTokenRenewalReportSource) != 1 {
 		t.Fatal("the report does not carry its source")
@@ -305,15 +313,16 @@ func TestSamMcpTokenRenewal_UnavailableLatchesAndRecordsALifetimePassedWhileRunn
 
 			h.pass(0)
 			h.pass(time.Hour)
-			h.settleReports()
-			if h.cp.requestCount() != 1 || h.cp.reportsWith("renewal_unavailable_lifetime_passed") != 0 {
-				t.Fatalf("requests %d reports %d before the lifetime", h.cp.requestCount(), h.cp.reportsWith("renewal_unavailable_lifetime_passed"))
+			if h.cp.requestCount() != 1 || h.state().reported {
+				t.Fatalf("requests %d reported %v before the lifetime", h.cp.requestCount(), h.state().reported)
 			}
 			h.pass(time.Hour)
 			h.pass(time.Hour)
-			h.settleReports()
-			if got := h.cp.reportsWith("renewal_unavailable_lifetime_passed"); got != tc.want {
-				t.Fatalf("lifetime-passed reports = %d, want %d", got, tc.want)
+			if h.state().reported != (tc.want == 1) {
+				t.Fatalf("reported = %v, want %v", h.state().reported, tc.want == 1)
+			}
+			if tc.want == 1 {
+				waitFor(t, func() bool { return h.cp.reportsWith("renewal_unavailable_lifetime_passed") == 1 }, "lifetime-passed report sent")
 			}
 			if h.cp.requestCount() != 1 || h.installedToken() != "mcp-a" || h.host.restartCount() != 0 {
 				t.Fatalf("requests %d token %q restarts %d: unavailable must leave the session alone",
@@ -388,6 +397,10 @@ func TestParseSamMcpTokenRenewalResponse(t *testing.T) {
 		{"foreign token", 403, `{"error":"FORBIDDEN"}`, samMcpTokenRenewalRefused},
 		{"past lifetime", 404, `{"error":"NOT_FOUND"}`, samMcpTokenRenewalRefused},
 		{"workspace gone", 410, `{"error":"GONE"}`, samMcpTokenRenewalRefused},
+		{"edge challenge page", 403, `<html>challenge</html>`, samMcpTokenRenewalTransientFailure},
+		{"intermediary 404 page", 404, `<html>not found</html>`, samMcpTokenRenewalTransientFailure},
+		{"empty 403", 403, ``, samMcpTokenRenewalTransientFailure},
+		{"JSON without a SAM code", 403, `{"message":"blocked"}`, samMcpTokenRenewalTransientFailure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answer := parseSamMcpTokenRenewalResponse(tc.status, http.StatusText(tc.status), []byte(tc.body))
@@ -401,5 +414,98 @@ func TestParseSamMcpTokenRenewalResponse(t *testing.T) {
 				t.Fatal("unavailable answer lost its expiry")
 			}
 		})
+	}
+}
+
+// A session whose agent is never restarted for a renewal keeps the renewed token for its
+// next start; if the agent is still running past the previous token's lifetime, that is
+// recorded once.
+func TestSamMcpTokenRenewal_UnsupportedRestartRecordsTheHardStopOnce(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	h.host.set(acp.IdleCredentialRestartUnsupported, true)
+	previousExpiry := mcpRenewalEpoch.Add(2 * time.Hour)
+	h.cp.answer(renewedReply("mcp-b", previousExpiry), notDueReply(previousExpiry.Add(18*time.Hour), 3600))
+
+	h.pass(0)
+	if h.installedToken() != "mcp-b" || !h.state().restartPending || h.state().reported {
+		t.Fatalf("token %q pending %v reported %v after the renewal", h.installedToken(), h.state().restartPending, h.state().reported)
+	}
+	h.pass(3 * time.Hour)
+	waitFor(t, func() bool { return h.cp.reportsWith("renewed_restart_unsupported") == 1 }, "unsupported hard stop recorded")
+	h.host.set(acp.IdleCredentialRestartNoProcess, false)
+	h.pass(time.Minute)
+	if h.state().restartPending {
+		t.Fatal("the pending restart was not cleared once the agent process ended")
+	}
+}
+
+// Renewed twice before the agent could restart: the running agent still holds the first
+// token, so its lifetime is the one that decides the hard stop.
+func TestSamMcpTokenRenewal_SecondRenewalKeepsTheRunningTokensExpiry(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	h.host.set(acp.IdleCredentialRestartBusy, true)
+	firstExpiry := mcpRenewalEpoch.Add(2 * time.Hour)
+	h.cp.answer(renewedReply("mcp-b", firstExpiry), renewedReply("mcp-c", firstExpiry.Add(18*time.Hour)),
+		notDueReply(firstExpiry.Add(36*time.Hour), 3600))
+
+	h.pass(0)
+	h.pass(time.Hour) // second renewal (B to C) while the agent is still busy
+	if h.installedToken() != "mcp-c" {
+		t.Fatalf("installed token = %q, want mcp-c", h.installedToken())
+	}
+	if got := h.state().expiresAt; !got.Equal(firstExpiry) {
+		t.Fatalf("tracked expiry = %s, want the running token's %s", got, firstExpiry)
+	}
+	h.pass(time.Hour + time.Minute)
+	waitFor(t, func() bool { return h.cp.reportsWith("renewed_never_idle") == 1 }, "never-idle hard stop at the running token's lifetime")
+}
+
+// A refused token whose lifetime was known is recorded once if its agent outlives it.
+func TestSamMcpTokenRenewal_RefusedTokenRecordsTheHardStopOnce(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	expiry := mcpRenewalEpoch.Add(2 * time.Hour)
+	h.cp.answer(notDueReply(expiry, 60), reply(404, `{"error":"NOT_FOUND"}`))
+	h.pass(0)
+	h.pass(time.Minute)
+	if !h.state().refused || h.state().reported {
+		t.Fatalf("refused %v reported %v", h.state().refused, h.state().reported)
+	}
+	h.pass(2 * time.Hour)
+	waitFor(t, func() bool { return h.cp.reportsWith("renewal_refused_lifetime_passed") == 1 }, "refused hard stop recorded")
+	if h.cp.requestCount() != 2 {
+		t.Fatalf("requests = %d: a refused token was presented again", h.cp.requestCount())
+	}
+}
+
+// The node credential goes to the node's control plane URL. On an own machine that is the
+// local broker, which swaps the slot secret for the node token; it must never be sent to
+// the control plane directly.
+func TestSamMcpTokenRenewal_UsesTheNodeControlPlaneURL(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("renewal went to the control plane directly: %s", r.URL.Path)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(direct.Close)
+	h.s.config.NodeControlPlaneURL = h.s.config.ControlPlaneURL
+	h.s.config.ControlPlaneURL = direct.URL
+	h.cp.answer(notDueReply(mcpRenewalEpoch.Add(24*time.Hour), 3600))
+	h.pass(0)
+	if h.cp.requestCount() != 1 {
+		t.Fatalf("requests through the node URL = %d, want 1", h.cp.requestCount())
+	}
+}
+
+// Production reaches the renewal pass through a successful node heartbeat, not by a
+// direct call (rule 62): drive the real heartbeat and observe the renewal request.
+func TestSamMcpTokenRenewal_RunsAfterASuccessfulHeartbeat(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	h.cp.answer(notDueReply(mcpRenewalEpoch.Add(24*time.Hour), 3600))
+	if !h.s.sendNodeHeartbeat() {
+		t.Fatal("setup: heartbeat failed")
+	}
+	waitFor(t, func() bool { return h.cp.requestCount() == 1 }, "renewal request after the heartbeat")
+	if sent := h.cp.requests[0]; sent.body["mcpToken"] != "mcp-a" {
+		t.Fatal("the heartbeat's renewal pass did not present the session's token")
 	}
 }

@@ -7,28 +7,37 @@ package server
 // each successful node heartbeat this pass asks the control plane, for every agent
 // session with a SAM MCP server, whether its token is close enough to that stop to renew
 // (POST /api/workspaces/:id/mcp-token/renew, apps/api/src/services/mcp-token-renewal.ts).
-// The request carries the workspace callback token, this node's token and the MCP token;
-// the coding agent holds only the last, so it cannot renew its own access.
+// The request carries the workspace callback token, this node's token and the MCP token.
+// On a rented VM the coding agent holds only the last, so it cannot renew its own access.
+// Instant and own machines are refused with a designed answer (see below); on an own
+// machine the request goes through the machine's broker (nodeControlPlaneURL), which
+// swaps the slot secret for the node's token, so that secret never leaves the machine.
 //
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the
 // session's MCP list is replaced, persisted and handed to its live SessionHost. A running
 // agent process keeps the token it started with, so the host's agent is then restarted in
 // place, but only while the session is idle
 // (acp.SessionHost.RestartIdleAgentProcessForCredentialRenewal): never in the middle of a
-// turn. The renewed token keeps working until its own hard lifetime, so the agent can
-// wait for the turn to end; the control plane renews well before the stop
-// (operations.mcpTokenRenewalLeadSeconds, 6 hours by default). A failed renewal leaves
-// the old token in place.
+// turn, and not while background work the harness owns is running. A session that cannot
+// resume its conversation, or whose credential is a file, is never restarted for this;
+// its next start reads the renewed token. The renewed token keeps working until its own
+// hard lifetime, so the agent can wait for the turn to end; the control plane renews well
+// before the stop (operations.mcpTokenRenewalLeadSeconds, 6 hours by default). A failed
+// renewal leaves the old token in place.
 //
-// Two hard stops are recorded, once per token, as warnings with source
-// samMcpTokenRenewalReportSource (stored by the control plane in platform_errors):
-//   - reason "renewed_never_idle": a renewed token was installed, but the session was never
-//     idle before the previous token's hard lifetime passed, so its agent lost SAM tools;
-//   - reason "renewal_unavailable_lifetime_passed": the control plane answers that renewal
-//     is unavailable on this runtime (Instant, MCP_TOKEN_RENEWAL_UNAVAILABLE) and the
-//     session's agent was still running when the token's hard lifetime passed (it stayed
-//     awake past the lifetime without a sleep). Lifting that refusal is tracked by idea
-//     01MAVHBM66HWR2MZ2EZGP0MKH1.
+// When a session's agent is still running as its token's hard lifetime passes, that is
+// recorded once per token through the node error reporter (a warning stored by the
+// control plane in platform_errors, with context.reason):
+//   - "renewed_never_idle": a renewed token was installed, but the session was never idle
+//     before the previous token's lifetime passed;
+//   - "renewed_restart_unsupported": a renewed token was installed, but the session's agent
+//     is never restarted for a renewal (see acp.IdleCredentialRestartUnsupported);
+//   - "renewal_unavailable_lifetime_passed": renewal is unavailable on this runtime
+//     (Instant or an own machine, MCP_TOKEN_RENEWAL_UNAVAILABLE), so the agent stayed
+//     awake past the lifetime without a sleep. Lifting that refusal is tracked by ideas
+//     01MAVHBM66HWR2MZ2EZGP0MKH1 (Instant) and OWN_MACHINE_IDEA (own machines);
+//   - "renewal_refused_lifetime_passed" and "renewal_failed_lifetime_passed": the control
+//     plane refused the token, or every attempt failed, before its lifetime passed.
 
 import (
 	"bytes"
@@ -68,7 +77,7 @@ type samMcpTokenRenewal struct {
 
 // samMcpTokenRenewalHost is what the pass needs from a session's live SessionHost.
 type samMcpTokenRenewalHost interface {
-	RestartIdleAgentProcessForCredentialRenewal() acp.IdleCredentialRestartOutcome
+	RestartIdleAgentProcessForCredentialRenewal(settlingWindow time.Duration) acp.IdleCredentialRestartOutcome
 	SecretExecutionContext() (containerID, user, workDir string, active bool)
 }
 
@@ -140,7 +149,7 @@ func (s *Server) renewDueSamMcpTokensOnce() {
 
 func (s *Server) renewDueSamMcpTokens() {
 	if s.controlPlaneCallbacksStopped() || s.config == nil ||
-		s.config.ControlPlaneURL == "" || s.config.NodeID == "" {
+		s.nodeControlPlaneURL() == "" || s.config.NodeID == "" {
 		return
 	}
 	nodeToken := strings.TrimSpace(s.getCallbackToken())
@@ -229,14 +238,14 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 		s.restartIdleAgentForRenewedToken(candidate, &state, now)
 	}
 	if state.unavailable {
-		if !state.reported && !state.expiresAt.IsZero() && !now.Before(state.expiresAt) &&
-			s.sessionAgentRunning(candidate) {
-			state.reported = true
-			s.reportSamMcpTokenHardStop(candidate, "renewal_unavailable_lifetime_passed", state.expiresAt)
-		}
+		s.reportIfLifetimePassedWhileRunning(candidate, &state, now, "renewal_unavailable_lifetime_passed")
 		return
 	}
-	if state.refused || now.Before(state.nextAttempt) {
+	if state.refused {
+		s.reportIfLifetimePassedWhileRunning(candidate, &state, now, "renewal_refused_lifetime_passed")
+		return
+	}
+	if now.Before(state.nextAttempt) {
 		return
 	}
 
@@ -262,12 +271,18 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 			"workspace", candidate.workspaceID, "session", candidate.sessionID,
 			"expiresAt", answer.expiresAt.UTC().Format(time.RFC3339))
 		candidate.entries = entries
-		state = samMcpTokenRenewalState{
+		next := samMcpTokenRenewalState{
 			token:          answer.token,
 			expiresAt:      answer.previousExpiresAt,
 			restartPending: true,
 			nextAttempt:    now.Add(s.samMcpTokenNextCheck(answer.nextCheck)),
 		}
+		if state.restartPending {
+			// Renewed again before any restart: the running agent still holds the token
+			// it started with, whose lifetime and report carry over.
+			next.expiresAt, next.reported = state.expiresAt, state.reported
+		}
+		state = next
 		s.restartIdleAgentForRenewedToken(candidate, &state, now)
 	case samMcpTokenRenewalUnavailable:
 		// Designed answer, not an error: no retry loop for this token, the session
@@ -286,7 +301,21 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 		slog.Warn("SAM MCP token renewal failed; will retry",
 			"workspace", candidate.workspaceID, "session", candidate.sessionID,
 			"failures", state.failures, "detail", answer.detail)
+		if !state.restartPending {
+			s.reportIfLifetimePassedWhileRunning(candidate, &state, now, "renewal_failed_lifetime_passed")
+		}
 	}
+}
+
+// reportIfLifetimePassedWhileRunning records the hard stop once per token, if the
+// lifetime of the token the running agent holds has passed and its agent still runs.
+func (s *Server) reportIfLifetimePassedWhileRunning(candidate samMcpTokenRenewalCandidate, state *samMcpTokenRenewalState, now time.Time, reason string) {
+	if state.reported || state.expiresAt.IsZero() || now.Before(state.expiresAt) ||
+		!s.sessionAgentRunning(candidate) {
+		return
+	}
+	state.reported = true
+	s.reportSamMcpTokenHardStop(candidate, reason, state.expiresAt)
 }
 
 // restartIdleAgentForRenewedToken restarts the session's agent process if it is idle,
@@ -297,14 +326,15 @@ func (s *Server) restartIdleAgentForRenewedToken(candidate samMcpTokenRenewalCan
 		state.restartPending = false // no live host: its next start reads the new token
 		return
 	}
-	switch host.RestartIdleAgentProcessForCredentialRenewal() {
+	settlingWindow := positiveDurationOrDefault(s.config.McpTokenRenewalSettlingWindow, config.DefaultMcpTokenRenewalSettlingWindow)
+	switch host.RestartIdleAgentProcessForCredentialRenewal(settlingWindow) {
 	case acp.IdleCredentialRestartRestarted, acp.IdleCredentialRestartNoProcess:
 		state.restartPending = false
 	case acp.IdleCredentialRestartBusy:
-		if !state.reported && !state.expiresAt.IsZero() && !now.Before(state.expiresAt) {
-			state.reported = true
-			s.reportSamMcpTokenHardStop(candidate, "renewed_never_idle", state.expiresAt)
-		}
+		s.reportIfLifetimePassedWhileRunning(candidate, state, now, "renewed_never_idle")
+	case acp.IdleCredentialRestartUnsupported:
+		// Stays pending: once the agent process ends, its next start reads the new token.
+		s.reportIfLifetimePassedWhileRunning(candidate, state, now, "renewed_restart_unsupported")
 	}
 }
 
@@ -373,7 +403,9 @@ func (s *Server) samMcpTokenRetryDelay(failures int) time.Duration {
 
 // requestSamMcpTokenRenewal performs one renewal request.
 func (s *Server) requestSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate, nodeToken string) samMcpTokenRenewalAnswer {
-	endpoint := strings.TrimRight(s.config.ControlPlaneURL, "/") +
+	// The node credential goes to the node's control plane URL: on an own machine that is
+	// the local broker, which swaps the slot secret for the node token.
+	endpoint := s.nodeControlPlaneURL() +
 		"/api/workspaces/" + neturl.PathEscape(candidate.workspaceID) + "/mcp-token/renew"
 	body, err := json.Marshal(map[string]string{
 		"mcpToken":  candidate.token(),
@@ -416,6 +448,9 @@ func parseSamMcpTokenRenewalResponse(status int, statusText string, payload []by
 		} `json:"details"`
 	}
 	parseErr := json.Unmarshal(payload, &parsed)
+	// Only SAM's JSON error envelope is an answer from SAM. Anything else (an edge or
+	// intermediary page, an empty body) says nothing about this token: retry.
+	samAnswer := parseErr == nil && parsed.Error != ""
 	answer := samMcpTokenRenewalAnswer{detail: "status " + statusText}
 	if parsed.Error != "" {
 		answer.detail += " " + parsed.Error
@@ -452,9 +487,9 @@ func parseSamMcpTokenRenewalResponse(status int, statusText string, payload []by
 		answer.outcome = samMcpTokenRenewalTransientFailure
 	case status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500:
 		answer.outcome = samMcpTokenRenewalTransientFailure
-	case status >= 400:
-		// 403/404/410: the token does not belong here, has passed its lifetime or was
-		// retired, or the workspace is gone. Presenting it again cannot succeed.
+	case status >= 400 && samAnswer:
+		// 403/404/410 from SAM: the token does not belong here, has passed its lifetime or
+		// was retired, or the workspace is gone. Presenting it again cannot succeed.
 		answer.outcome = samMcpTokenRenewalRefused
 	default:
 		answer.outcome = samMcpTokenRenewalTransientFailure

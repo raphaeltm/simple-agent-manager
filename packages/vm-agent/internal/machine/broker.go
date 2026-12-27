@@ -81,7 +81,8 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
 // the node's in the body. The slot sends its secret as the second. The workspace's MCP token renewal
-// also names the token to renew, which passes through unchanged.
+// also names the token to renew, which passes through unchanged; the control plane answers it for
+// an own machine with its designed "renewal unavailable" status, and the slot secret stays here.
 func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string) {
 	var renewal struct {
 		NodeID    string `json:"nodeId"`
