@@ -288,6 +288,24 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
       ]);
     });
 
+    it('takes the pool its owner moved it to while it was being removed', async () => {
+      sqlite.exec(`
+        DELETE FROM nodes WHERE id = 'm-2';
+        INSERT INTO capacity_pools (id, scope, owner_user_id, name, is_default)
+          VALUES ('pool-2', 'user', 'user-2', 'pool', 1);`);
+      mocks.deleteNodeResources.mockImplementationOnce(async () => {
+        sqlite.exec(`UPDATE nodes SET capacity_pool_id = 'pool-2' WHERE id = 'm-1';
+          DELETE FROM capacity_pools WHERE id = 'pool-1'`);
+        return {
+          runtimeTerminationConfirmed: true,
+          runtimeTerminationConfirmedAt: null,
+          errors: [],
+        };
+      });
+      await remove('m-1');
+      expect([left('nodes'), left('capacity_pools')]).toEqual([[], []]);
+    });
+
     it("keeps a joined machine's identity when its pool's project is deleted", async () => {
       sqlite.exec(`
         INSERT INTO projects

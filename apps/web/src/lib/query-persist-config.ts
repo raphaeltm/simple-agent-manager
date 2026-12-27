@@ -111,10 +111,9 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
  * hydrated into a cache that no longer understands them. Adding an operation needs no bump: older
  * records stay valid, and an older release restores the extra entry without reading it.
  *
- * Hand-maintained on purpose, following the `sam-shell-v4` precedent in
- * `src/sw.ts`: no build hash or version string reaches the web bundle today
- * (`vite.config.ts` has no `define` block and CI injects no SHA), so a derived
- * buster would have to be invented rather than read.
+ * Hand-maintained on purpose, like the cache names in `src/sw.ts`: no build hash or version
+ * string reaches the web bundle today, so a derived buster would have to be invented rather than
+ * read.
  */
 export const QUERY_PERSIST_SCHEMA_VERSION = 'v2';
 

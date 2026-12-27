@@ -495,6 +495,8 @@ describe('recovery task runner transport preserves completion and delivery mode'
             outputBranch: 'sam/original',
             chatSessionId: 'chat-1',
             resumeSnapshotChatSessionId: 'chat-1',
+            // Where its files may still be, for a wake on a person's own machine.
+            sleptIn: { workspaceId: 'ws-1', nodeId: context.workspace.nodeId },
             model: 'gpt-6.1-sol',
             effort: 'max',
             permissionMode: 'plan',

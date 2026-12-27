@@ -75,6 +75,8 @@ type SessionSnapshotRecoveryClaimInput = {
   sourceTaskGuard?: SessionRecoverySourceTaskGuard;
   /** Automatic eviction callbacks and cron retries share one non-decaying budget. */
   automaticEvictionRecovery?: boolean;
+  /** The last failure says nothing about the next wake (`ownMachineWakeFailedAt`). */
+  startNewBurst?: boolean;
 };
 
 export function claimSessionSnapshotRecovery(
@@ -94,8 +96,8 @@ async function claimOnce(
   const now = input.now ?? new Date();
   const nowIso = now.toISOString();
   const maxAttempts = sessionRecoveryMaxAttempts(env);
-  const decayMs = sessionRecoveryAttemptDecayMs(env);
-  const decayCutoff = sessionRecoveryDecayCutoffIso(env, now.getTime());
+  const decayMs = input.startNewBurst ? 0 : sessionRecoveryAttemptDecayMs(env);
+  const decayCutoff = new Date(now.getTime() - decayMs).toISOString();
   const nonDecaying =
     input.automaticEvictionRecovery || Boolean(input.sourceTaskGuard?.evictionRecoveryRetry);
   const claimBudgetCondition = nonDecaying

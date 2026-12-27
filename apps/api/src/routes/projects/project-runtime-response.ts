@@ -11,7 +11,7 @@ import {
 
 export async function buildProjectRuntimeConfigResponse(
   db: ReturnType<typeof drizzle<typeof schema>>,
-  project: schema.Project
+  project: Pick<schema.Project, 'id'>
 ): Promise<ProjectRuntimeConfigResponse> {
   const [envRows, fileRows] = await Promise.all([
     db
@@ -19,8 +19,11 @@ export async function buildProjectRuntimeConfigResponse(
         envKey: schema.projectRuntimeEnvVars.envKey,
         storedValue: sql<
           string | null
-        >`CASE WHEN ${schema.projectRuntimeEnvVars.isSecret} THEN NULL ELSE ${schema.projectRuntimeEnvVars.storedValue} END`,
-        isSecret: schema.projectRuntimeEnvVars.isSecret,
+        >`CASE WHEN ${schema.projectRuntimeEnvVars.isSecret} OR ${schema.projectRuntimeEnvVars.secretRequestId} IS NOT NULL THEN NULL ELSE ${schema.projectRuntimeEnvVars.storedValue} END`,
+        isSecret:
+          sql<boolean>`(${schema.projectRuntimeEnvVars.isSecret} OR ${schema.projectRuntimeEnvVars.secretRequestId} IS NOT NULL)`.mapWith(
+            Boolean
+          ),
         createdAt: schema.projectRuntimeEnvVars.createdAt,
         updatedAt: schema.projectRuntimeEnvVars.updatedAt,
         expiresAt: schema.projectRuntimeEnvVars.expiresAt,

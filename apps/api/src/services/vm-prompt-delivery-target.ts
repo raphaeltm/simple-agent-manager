@@ -264,6 +264,8 @@ export interface ResolveTargetOptions {
    * steer, so the resolver reports it instead of starting a recovery or container wake.
    */
   allowWake?: boolean;
+  /** When the message was sent (ms epoch), for the wake it may start. */
+  requestedAt?: number;
   /** Read the caller's current durable chat link synchronously after the target lookup. */
   isSessionActive?: (workspaceId: string) => boolean;
 }
@@ -346,6 +348,7 @@ export async function resolveVmPromptDeliveryTarget(
     if (guarded) return { kind: 'guarded', result: guarded };
     const recovery = await ensureSessionRecovery(env, projectId, chatSessionId, sourceTaskGuard, {
       isDeliveryStillAuthorized: async () => (await runSideEffectGuard()) === null,
+      requestedAt: options.requestedAt,
     });
     return recoveryResolution(recovery, 'Target workspace no longer exists');
   }
@@ -367,6 +370,7 @@ export async function resolveVmPromptDeliveryTarget(
     if (guarded) return { kind: 'guarded', result: guarded };
     const recovery = await ensureSessionRecovery(env, projectId, chatSessionId, sourceTaskGuard, {
       isDeliveryStillAuthorized: async () => (await runSideEffectGuard()) === null,
+      requestedAt: options.requestedAt,
     });
     return recoveryResolution(recovery, `Target workspace is ${row.workspace_status}`);
   }

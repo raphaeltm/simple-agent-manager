@@ -182,7 +182,7 @@ describe('a checkpoint continuation that outlives its wake', () => {
         projectId: PROJECT,
         chatSessionId: CHAT,
       },
-      { isDeliveryStillAuthorized: expect.any(Function) }
+      { isDeliveryStillAuthorized: expect.any(Function), requestedAt: expect.any(Number) }
     );
     expect(continuation()).toMatchObject({ state: 'retry_wait' });
   });

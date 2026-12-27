@@ -163,6 +163,7 @@ describe('TaskRunner workspace branch dispatch', () => {
     const state = makeState('main', 'sam/recovered-workspace');
     state.config.recoverySourceTaskId = 'source-task-1';
     state.config.resumeSnapshotChatSessionId = 'chat-1';
+    state.config.sleptIn = { workspaceId: 'workspace-0', nodeId: 'node-1' };
     const rc = makeContext();
     mocks.createWorkspaceOnNode.mockImplementationOnce(async (...args: unknown[]) => {
       const options = args[4] as { beforeExternalMutation: () => Promise<void> };
@@ -176,7 +177,7 @@ describe('TaskRunner workspace branch dispatch', () => {
       'node-1',
       rc.env,
       'user-1',
-      expect.any(Object),
+      expect.objectContaining({ continuesWorkspaceId: 'workspace-0' }),
       expect.objectContaining({
         sourceTaskGuard: {
           taskId: 'source-task-1',

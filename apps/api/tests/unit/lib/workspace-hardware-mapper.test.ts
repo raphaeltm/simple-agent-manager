@@ -29,6 +29,12 @@ describe('workspace public hardware mapping', () => {
     expect(JSON.stringify(response.hardware)).not.toMatch(/secret|other-user|Credential/);
     expect(response.vmSize).toBe('small');
   });
+  it("says when the workspace runs on a person's own machine", () => {
+    const own = { nodeClass: 'user-owned', cloudProvider: null } as unknown as schema.Node;
+    expect(toWorkspaceResponse(workspace, 'example.com', own).hardware?.nodeClass).toBe(
+      'user-owned'
+    );
+  });
   it('does not imply historical workspace offering metadata is observed host hardware', () => {
     const response = toWorkspaceResponse(
       { ...workspace, providerInstanceType: 'legacy-native' },

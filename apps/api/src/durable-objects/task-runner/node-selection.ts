@@ -9,12 +9,8 @@ import {
   pastLifetimeAdmissionCutoffColumnSql,
   resolvePlacementAdmissionPolicy,
 } from '../../services/node-lifetime-admission';
-import {
-  trustedWorkspaceNodeCapacityColumnsSql,
-} from '../../services/workspace-admission-sql';
-import {
-  loadActiveWorkspaceReservationUsage,
-} from '../../services/workspace-reservation-usage';
+import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
+import { loadActiveWorkspaceReservationUsage } from '../../services/workspace-reservation-usage';
 import { evaluateReusableNodeCandidate, type RankedReusableNode } from './node-placement-candidate';
 import {
   currentReusableNodeIds,
@@ -183,7 +179,13 @@ export async function findNodeWithCapacity(
     return null;
   }
 
-  candidates.sort((a, b) => compareReusableHosts(state, a, b));
+  // The machine where this chat slept still has its files: no other host is as quick or as complete.
+  const hasItsFiles = (host: RankedReusableNode) =>
+    host.id === state.config.sleptIn?.nodeId &&
+    host.capacityPlacementSnapshot?.nodeClass === 'user-owned';
+  candidates.sort(
+    (a, b) => Number(hasItsFiles(b)) - Number(hasItsFiles(a)) || compareReusableHosts(state, a, b)
+  );
 
   const best = candidates[0];
   if (!best) {

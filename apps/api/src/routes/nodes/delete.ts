@@ -113,7 +113,6 @@ async function removeDeletedNodeRecords(input: {
   userId: string;
   nodeRole: string | null;
   nodeClass: string | null;
-  capacityPoolId: string | null;
   cleanup: DeleteNodeResourcesResult;
 }): Promise<void> {
   if ((input.nodeRole ?? 'workspace') === 'deployment') {
@@ -136,10 +135,12 @@ async function removeDeletedNodeRecords(input: {
           workspaceHasNoSnapshotContext()
         )
       );
-    await input.db
+    // The pool it is in now: its owner may have moved it since this removal began.
+    const [removed] = await input.db
       .delete(schema.nodes)
-      .where(and(eq(schema.nodes.id, input.nodeId), eq(schema.nodes.userId, input.userId)));
-    await pruneEmptyMachinePool(input.env, input.capacityPoolId);
+      .where(and(eq(schema.nodes.id, input.nodeId), eq(schema.nodes.userId, input.userId)))
+      .returning({ poolId: schema.nodes.capacityPoolId });
+    await pruneEmptyMachinePool(input.env, removed?.poolId ?? null);
     return;
   }
   await removeManagedNodeRecords(input.db, input.nodeId, input.userId, input.cleanup);
@@ -171,7 +172,7 @@ export async function deleteOwnedNode(
   db: NodesDb,
   node: Pick<
     typeof schema.nodes.$inferSelect,
-    'id' | 'nodeRole' | 'nodeClass' | 'capacityPoolId' | 'lastHeartbeatAt' | 'createdAt'
+    'id' | 'nodeRole' | 'nodeClass' | 'lastHeartbeatAt' | 'createdAt'
   >,
   userId: string
 ): Promise<void> {
@@ -239,7 +240,7 @@ export async function completeOwnerNodeRemoval(input: {
   db: NodesDb;
   node: Pick<
     typeof schema.nodes.$inferSelect,
-    'id' | 'nodeRole' | 'nodeClass' | 'capacityPoolId' | 'lastHeartbeatAt' | 'createdAt'
+    'id' | 'nodeRole' | 'nodeClass' | 'lastHeartbeatAt' | 'createdAt'
   >;
   userId: string;
   cleanup: DeleteNodeResourcesResult;
@@ -261,7 +262,6 @@ export async function completeOwnerNodeRemoval(input: {
     userId,
     nodeRole: node.nodeRole,
     nodeClass: node.nodeClass,
-    capacityPoolId: node.capacityPoolId,
     cleanup,
   });
 
