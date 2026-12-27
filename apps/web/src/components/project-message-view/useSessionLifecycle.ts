@@ -4,25 +4,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SnapshotCurrent } from '../../hooks/chat-websocket-types';
 import type { WakeProgressUpdate } from '../../hooks/useChatWebSocket';
 import { useChatWebSocket } from '../../hooks/useChatWebSocket';
-import { useTokenRefresh } from '../../hooks/useTokenRefresh';
-import { useWorkspacePorts } from '../../hooks/useWorkspacePorts';
 import type {
   ChatMessageResponse,
   ChatSessionResponse,
   MessageCommentRealtimeEvent,
   SessionStateSnapshot,
 } from '../../lib/api';
-import {
-  getTranscribeApiUrl,
-  getWorkspaceConnectionToken,
-  sendFollowUpPrompt,
-} from '../../lib/api';
+import { getTranscribeApiUrl, sendFollowUpPrompt } from '../../lib/api';
 import type { PromptDeliveryUpdate } from '../../lib/prompt-delivery-update';
 import { deliveryUpdateMetadataPatch } from '../../lib/prompt-delivery-update';
 import { useRequestsHeld } from '../../lib/request-gate';
-import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
 import { DEFAULT_ATTACHMENT_MESSAGE } from '../../pages/project-chat/useAttachments';
-import { optimisticUserMessage, refreshIdleCleanupAfterSend } from './send-follow-up-helpers';
+import {
+  confirmOptimisticSend,
+  optimisticUserMessage,
+  refreshIdleCleanupAfterSend,
+} from './send-follow-up-helpers';
 import { useSessionDraft } from './session-drafts';
 import { parsePlanContent, useSessionStatusPush } from './session-lifecycle-helpers';
 import { ownedWorkspaceId, resolveSessionViewerCapabilities } from './session-viewer-access';
@@ -40,6 +37,7 @@ import { useSessionInfrastructure } from './useSessionInfrastructure';
 import type { UseSessionLifecycleResult } from './useSessionLifecycle.types';
 import { useSessionPanels } from './useSessionPanels';
 import { useSessionTranscript } from './useSessionTranscript';
+import { useSessionWorkspacePorts } from './useSessionWorkspacePorts';
 import { useWakeProgress } from './useWakeProgress';
 
 export function useSessionLifecycle(
@@ -330,25 +328,7 @@ export function useSessionLifecycle(
     }
   }, [serverSession, serverState, hydrateState, hydratePlan, hydrateWakeProgress]);
 
-  // Token refresh for port scanning
-  const isWorkspaceRunning = isWorkspaceOperational(workspace?.status);
-  const tokenRefreshFetchToken = useCallback(async () => {
-    const wsId = session?.workspaceId;
-    if (!wsId) throw new Error('No workspace ID');
-    return getWorkspaceConnectionToken(wsId);
-  }, [session?.workspaceId]);
-
-  const { token: connectionToken } = useTokenRefresh({
-    fetchToken: tokenRefreshFetchToken,
-    enabled: !!session?.workspaceId && isWorkspaceRunning,
-  });
-
-  const { ports: detectedPorts } = useWorkspacePorts(
-    workspace?.url ?? undefined,
-    session?.workspaceId ?? undefined,
-    connectionToken ?? undefined,
-    workspace?.status
-  );
+  const detectedPorts = useSessionWorkspacePorts(session?.workspaceId, workspace);
 
   useFallbackSessionPoll({
     projectId,
@@ -410,7 +390,18 @@ export function useSessionLifecycle(
       } else {
         // Forward prompt to the running agent via REST API
         try {
-          await sendFollowUpPrompt(projectId, sessionId, trimmed, attachmentRefs, deliveryIntent);
+          const sent = await sendFollowUpPrompt(
+            projectId,
+            sessionId,
+            trimmed,
+            attachmentRefs,
+            deliveryIntent
+          );
+          confirmOptimisticSend(
+            attachmentRefs.length === 0 ? optimisticMessage.id : null,
+            sent,
+            appendMessages
+          );
           clearAttachments();
           // Delivery confirmed — clear any stale recovery banner and the composer.
           recovery.clearResumeError();

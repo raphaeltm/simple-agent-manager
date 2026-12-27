@@ -23,6 +23,26 @@ written for a VM echo of the prompt, but the server already drops that echo
 
 PR #3278 did not cause it. Its staging run reused prompts in one chat, which made it visible.
 
+## The check did a second job
+
+Review found that the removed check also dropped an incoming *optimistic* row whose confirmed
+row was already on screen. Callers hand cached rows back to a merge: `mergeRecentWindow`
+(`useSessionTranscript.ts`) appends the live rows after replacing with the newest window,
+`loadTranscript` (`query-options/chats.ts`) merges a refresh that started from an older
+snapshot, and the reset branches merge rows added during a read. Without that check a sent
+message showed twice after a reconnect catch-up, for any message, and stayed that way.
+
+The fix keys on the message, not its text:
+
+- An optimistic row that a confirmed row replaced is retired and never re-enters a merge
+  (`retiredOptimisticIds`, `dropReplacedOptimistic` in `merge-messages.ts`).
+- The durable prompt route already answers with the stored row's id (`messageId`,
+  `send-chat.ts`). The sending page records it (`confirmOptimisticSend`), and any merge
+  holding both rows drops the optimistic one.
+- `mergeReplace` claims an optimistic row only with a confirmed row of the same text that was
+  not loaded before, one for one. Its old rule (any row with the same text) hid a repeated
+  message until its own row arrived.
+
 ## Checklist
 
 - [x] Reproduce through the real socket and `ProjectMessageView`, failing on main
@@ -31,6 +51,13 @@ PR #3278 did not cause it. Its staging run reused prompts in one chat, which mad
       one; confirmed rows are never dropped by content
 - [x] Update the old unit tests that asserted the dedup
 - [x] Fix the stale `mergeReplace` comment
+- [x] Review regression: a replaced optimistic row returns as a duplicate. Retire replaced rows,
+      record the stored id from the send response, claim one for one in `mergeReplace`
+- [x] Component tests: a reconnect reads the stored row before the socket frame, for a new and
+      a repeated message (red on the first fix commit)
+- [x] Merge tests for each caller shape, one-for-one claiming, two sends with the same text,
+      and each guard proven discriminating by mutation
+- [x] Split `useSessionLifecycle.ts` under 500 lines (`useSessionWorkspacePorts.ts`)
 - [x] Web tests, typecheck, lint
 - [ ] Staging: a repeated prompt with two quick replies shows two bubbles live and after reload
 
@@ -38,13 +65,13 @@ PR #3278 did not cause it. Its staging run reused prompts in one chat, which mad
 
 - A watching page and the sending page both show a repeated message and keep the replies
   around it apart, whatever order `message.new` and `messages.batch` arrive in.
+- A sent message shows once when a reconnect reads its stored row before the socket frame.
 - A batch with no message in between still joins the previous bubble (control).
 - A reload shows the same transcript.
 
 ## Found, not fixed
 
-- `mergeReplace` drops an optimistic row when any incoming row has the same role and text, so a
-  repeated message's optimistic row can briefly vanish on a catch-up before its confirmed row
-  arrives.
-- `broadcastToBrowserSockets` skips sockets whose access check is still pending, so a frame sent
-  in that window is not delivered to that socket. Not checked whether catch-up recovers it.
+- A send answered without a stored id (the direct path to a live agent, when durable delivery
+  is off), racing a read that must reset the window, can leave the optimistic row beside its
+  stored row until reload. Tracked in
+  `tasks/backlog/2026-12-27-optimistic-row-without-stored-id.md`.

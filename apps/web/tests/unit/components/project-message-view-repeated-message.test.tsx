@@ -66,25 +66,33 @@ const LOADED = [
   row('a2', 'assistant', LONG_REPLY, 4),
 ];
 
-async function openChat() {
-  mocks.getChatSession.mockResolvedValue({
+function sessionDetail(messages: ReturnType<typeof row>[]) {
+  return {
     session: {
       id: SESSION_ID,
       workspaceId: null,
       viewerAccess: 'owner',
       topic: 'Repeated message',
       status: 'active',
-      messageCount: LOADED.length,
+      messageCount: messages.length,
       startedAt: 1,
       endedAt: null,
       createdAt: 1,
     },
-    messages: LOADED,
+    messages,
     hasMore: false,
     state: { activity: 'idle', activityAt: 1, promptStartedAt: null, statusError: null },
-  });
+  };
+}
+
+/** The person's message as the server stored it. */
+const STORED_PROMPT = row('u3', 'user', PROMPT, 5);
+
+async function openChat() {
+  mocks.getChatSession.mockResolvedValue(sessionDetail(LOADED));
+  const client = new QueryClient();
   const { container } = render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <ProjectMessageView projectId="proj-1" sessionId={SESSION_ID} />
       </MemoryRouter>
@@ -98,14 +106,32 @@ async function openChat() {
   });
   await act(async () => socket.open());
 
+  let live = socket;
   const deliver = async (frame: unknown) => {
     await act(async () => {
-      socket.deliver(frame);
+      live.deliver(frame);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   };
   return {
     container,
+    /** Drops the socket and waits for the hook's reconnect, which re-reads the newest window. */
+    reconnect: async () => {
+      const dropped = live;
+      await act(async () => dropped.close(1006));
+      live = await waitFor(
+        () => {
+          const next = FakeWebSocket.instances.findLast((ws) => ws.url.includes(SESSION_ID));
+          if (!next || next === dropped) throw new Error('the chat has not reconnected');
+          return next;
+        },
+        { timeout: 5_000 }
+      );
+      await act(async () => {
+        live.open();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    },
     /** The server's broadcast of the accepted prompt (`acceptPromptDelivery`). */
     userMessage: () =>
       deliver({
@@ -131,6 +157,13 @@ async function openChat() {
           messages: [{ ...row('a3', 'assistant', SHORT_REPLY, 6), origin: null }],
         },
       }),
+    /** Ids of the user rows in the transcript cache the view renders from. */
+    userRowIds: () =>
+      client
+        .getQueriesData<{ messages?: { id: string; role: string }[] }>({})
+        .flatMap(([, data]) => data?.messages ?? [])
+        .filter((message) => message.role === 'user')
+        .map((message) => message.id),
     /** Every message bubble on screen, in order. */
     bubbles: () => [...container.querySelectorAll('.prose')].map((el) => el.textContent ?? ''),
   };
@@ -142,6 +175,29 @@ const LOADED_BUBBLES = [PROMPT, FIRST_REPLY, 'Now explain the scheduler.', LONG_
 async function expectSeparateReplies(chat: Awaited<ReturnType<typeof openChat>>) {
   // A new reply types out over a few frames; wait for it to finish.
   await waitFor(() => expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, PROMPT, SHORT_REPLY]));
+}
+
+/** Types the prompt into the composer and sends it, with the POST held open by the caller. */
+async function sendPrompt(chat: Awaited<ReturnType<typeof openChat>>, text: string) {
+  const composer = chat.container.querySelector('textarea');
+  if (!composer) throw new Error('the chat has no composer');
+  fireEvent.change(composer, { target: { value: text } });
+  await act(async () => {
+    fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(mocks.sendFollowUpPrompt).toHaveBeenCalledTimes(1);
+}
+
+/** A send whose POST resolves only when the test says so, as the durable route answers it. */
+function holdSend() {
+  let finish: () => void = () => {};
+  mocks.sendFollowUpPrompt.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve({ status: 'queued', messageId: STORED_PROMPT.id });
+    })
+  );
+  return () => act(async () => finish());
 }
 
 describe('ProjectMessageView: a repeated message between two replies', () => {
@@ -170,28 +226,57 @@ describe('ProjectMessageView: a repeated message between two replies', () => {
     const chat = await openChat();
     // Hold the send open, so the server's frames arrive while the request is in flight, as
     // they do in production: the prompt is accepted and broadcast before the POST returns.
-    let finishSend: () => void = () => {};
-    mocks.sendFollowUpPrompt.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finishSend = resolve;
-      })
-    );
-
-    const composer = chat.container.querySelector('textarea');
-    if (!composer) throw new Error('the chat has no composer');
-    fireEvent.change(composer, { target: { value: PROMPT } });
-    await act(async () => {
-      fireEvent.keyDown(composer, { key: 'Enter', ctrlKey: true });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(mocks.sendFollowUpPrompt).toHaveBeenCalledTimes(1);
+    const finishSend = holdSend();
+    await sendPrompt(chat, PROMPT);
     // The optimistic row is on screen before the server says anything.
     await waitFor(() => expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, PROMPT]));
+    expect(chat.userRowIds().filter((id) => id.startsWith('optimistic-'))).toHaveLength(1);
 
     await chat.userMessage();
-    await waitFor(() => expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, PROMPT]));
+    // The stored row takes the optimistic row's place: still one bubble for the message.
+    await waitFor(() => expect(new Set(chat.userRowIds())).toEqual(new Set(['u1', 'u2', 'u3'])));
+    expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, PROMPT]);
     await chat.reply();
-    await act(async () => finishSend());
+    await finishSend();
+
+    await expectSeparateReplies(chat);
+  });
+
+  it('shows a sent message once when a reconnect reads it before the socket says so', async () => {
+    const chat = await openChat();
+    const finishSend = holdSend();
+    await sendPrompt(chat, 'A brand new message');
+    await waitFor(() => expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, 'A brand new message']));
+
+    // The socket drops before the server's frame for the message; the reconnect's read of the
+    // newest window brings the stored row instead.
+    mocks.getChatSession.mockResolvedValue(
+      sessionDetail([...LOADED, row('u3', 'user', 'A brand new message', 5)])
+    );
+    await chat.reconnect();
+    await finishSend();
+    await chat.reply();
+
+    await waitFor(() =>
+      expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, 'A brand new message', SHORT_REPLY])
+    );
+    // A later read of the same window must not bring the optimistic row back either.
+    await chat.reconnect();
+    await waitFor(() =>
+      expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, 'A brand new message', SHORT_REPLY])
+    );
+  });
+
+  it('shows a repeated sent message once when a reconnect reads it', async () => {
+    const chat = await openChat();
+    const finishSend = holdSend();
+    await sendPrompt(chat, PROMPT);
+    await waitFor(() => expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, PROMPT]));
+
+    mocks.getChatSession.mockResolvedValue(sessionDetail([...LOADED, STORED_PROMPT]));
+    await chat.reconnect();
+    await finishSend();
+    await chat.reply();
 
     await expectSeparateReplies(chat);
   });

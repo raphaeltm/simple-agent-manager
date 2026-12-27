@@ -16,6 +16,17 @@ export async function resetIdleTimer(
 }
 
 /**
+ * The prompt route's answer. Durable delivery names the transcript row it stored
+ * (`messageId`); the direct path to a live agent does not.
+ */
+export interface SentFollowUpPrompt {
+  status: string;
+  sessionId?: string;
+  message?: string;
+  messageId?: string;
+}
+
+/**
  * Send a follow-up prompt via the REST API. `steer` asks the server to add it to the
  * agent's running turn; the server falls back to the queue, visibly, when it cannot.
  */
@@ -25,16 +36,13 @@ export async function sendFollowUpPrompt(
   content: string,
   attachments?: TaskAttachment[],
   deliveryIntent: PromptDeliveryIntent = 'queue'
-): Promise<{ status: string; sessionId?: string; message?: string }> {
-  return request<{ status: string; sessionId?: string; message?: string }>(
-    `/api/projects/${projectId}/sessions/${sessionId}/prompt`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        content,
-        attachments,
-        ...(deliveryIntent === 'steer' ? { deliveryIntent } : {}),
-      }),
-    }
-  );
+): Promise<SentFollowUpPrompt> {
+  return request<SentFollowUpPrompt>(`/api/projects/${projectId}/sessions/${sessionId}/prompt`, {
+    method: 'POST',
+    body: JSON.stringify({
+      content,
+      attachments,
+      ...(deliveryIntent === 'steer' ? { deliveryIntent } : {}),
+    }),
+  });
 }
