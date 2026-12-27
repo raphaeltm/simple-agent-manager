@@ -104,7 +104,7 @@ describe('probeTunnelWritePermission', () => {
     await expect(probeTunnelWritePermission(env)).resolves.toEqual({
       verdict: 'granted',
       status: 404,
-      codes: [1003],
+      codes: [1054],
     });
     expect(cf.calls.map((call) => call.op)).toEqual(['tunnel.permission_probe']);
   });
@@ -183,7 +183,7 @@ describe('provisionNode with nothing set', () => {
     expect(permissionWarnings()).toEqual([]);
     // The decision is logged, with Cloudflare's answer, so a deployment can show it ran.
     expect(
-      logged.some((line) => line.includes('tunnel_default_granted') && line.includes('1003'))
+      logged.some((line) => line.includes('tunnel_default_granted') && line.includes('1054'))
     ).toBe(true);
   });
 

@@ -205,7 +205,9 @@ export class FakeCloudflare {
       case 'tunnel.permission_probe':
       case 'tunnel.token': {
         const tunnel = this.tunnels.get(lastSegment(1));
-        if (!tunnel || tunnel.deleted) return fail(404, 1003, 'tunnel not found');
+        // Cloudflare's real answer for a token holding the tunnel permission, recorded on staging
+        // for the reserved probe id on 2026-12-27: HTTP 404 with error code 1054.
+        if (!tunnel || tunnel.deleted) return fail(404, 1054, 'tunnel not found');
         return ok(tunnel.token);
       }
       case 'tunnel.configure': {
