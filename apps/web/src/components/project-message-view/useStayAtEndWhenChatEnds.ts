@@ -33,6 +33,9 @@ export function useStayAtEndWhenChatEnds(
 
     const observer = new ResizeObserver(() => scroll.current());
     observer.observe(log);
+    // The rows can still change their height after the list was scrolled.
+    const rows = log.querySelector('[data-testid="virtuoso-item-list"]');
+    if (rows) observer.observe(rows);
     const stop = () => observer.disconnect();
     // The reader takes over as soon as they scroll.
     log.addEventListener('wheel', stop, { once: true, passive: true });

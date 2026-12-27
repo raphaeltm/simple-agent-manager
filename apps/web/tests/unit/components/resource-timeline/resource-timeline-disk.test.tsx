@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
-// The charts draw on a canvas, which jsdom does not have.
+// The charts draw on a canvas, which jsdom does not have. The text beside them stays.
 vi.mock('../../../../src/components/chat/resource-timeline/TimelinePanels', () => ({
-  TimelinePanels: () => null,
+  TimelinePanels: ({ readout }: { readout: { disk: string } }) => <p>disk {readout.disk}</p>,
 }));
 vi.mock('../../../../src/components/chat/resource-timeline/TimelineNavigator', () => ({
   TimelineNavigator: () => null,
@@ -52,11 +52,10 @@ function show(name: string, ioWriteBytes: number) {
 
 it('shows what a machine wrote', async () => {
   show('linux', 5 * 1024 ** 2);
-  expect(await screen.findByText(/5\.0 MB written · 0 B read/)).toBeInTheDocument();
+  expect(await screen.findByText('disk 5.0 MB written · 0 B read')).toBeInTheDocument();
 });
 
 it('does not claim 0 for a Mac, which cannot tell', async () => {
   show('mac', 0);
-  expect(await screen.findByText('Whole session')).toBeInTheDocument();
-  expect(screen.queryByText(/written/)).not.toBeInTheDocument();
+  expect(await screen.findByText('disk —')).toBeInTheDocument();
 });

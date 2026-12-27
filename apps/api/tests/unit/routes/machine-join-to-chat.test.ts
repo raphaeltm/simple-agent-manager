@@ -60,6 +60,7 @@ import {
   type TaskStartPlacement,
 } from '../../../src/services/placement-resolver';
 import { reserveWorkspacePlacement } from '../../../src/services/workspace-placement';
+import { loadActiveWorkspaceReservationUsage } from '../../../src/services/workspace-reservation-usage';
 import { resolveWorkspaceRuntime } from '../../../src/services/workspace-runtime';
 
 const RELEASE = 'release-1';
@@ -552,6 +553,21 @@ describe('a run on your own machine', () => {
     await post(`/nodes/${nodeId}/heartbeat`, { ...machineHeartbeat, nodeId }, nodeId);
     const [node] = await drizzle(env.DATABASE, { schema }).select().from(schema.nodes);
     expect(toNodeResponse(node!).lastMetrics).toMatchObject(machineHeartbeat.metrics);
+  });
+
+  it('does not count the memory a chat already uses twice when the next chat is placed', async () => {
+    const nodeId = await joinedMachine({ scope: 'user' });
+    expect(await reserve('WS1', nodeId, (await selectNode()).state)).toBe(true);
+    sqlite.exec(
+      `UPDATE workspaces SET status = 'running', updated_at = '2026-12-27T11:00:00.000Z'`
+    );
+    const credits = async () =>
+      (await loadActiveWorkspaceReservationUsage(env.DATABASE, [nodeId]))
+        .get(nodeId)
+        ?.observedMemoryCredits?.map((credit) => credit.memoryMb);
+    expect(await credits()).toBeUndefined();
+    await post(`/nodes/${nodeId}/heartbeat`, { ...machineHeartbeat, nodeId }, nodeId);
+    expect(await credits()).toEqual([1536]);
   });
 
   it('needs no cloud account and is charged to nobody', async () => {

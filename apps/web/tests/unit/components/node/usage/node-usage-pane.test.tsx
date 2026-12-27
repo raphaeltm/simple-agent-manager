@@ -74,7 +74,7 @@ describe('the usage card of an own machine', () => {
   });
 
   it('says that there is no reading, not 0, when the machine measured nothing', () => {
-    const { workspaceMemory: _none, ...older } = machineHeartbeat.metrics;
+    const older = { ...machineHeartbeat.metrics, workspaceMemory: undefined };
     expect(totals(machine(older), [chat('WS1'), chat('WS2')])).toBe(
       'memory: no reading yet | cpu: no reading yet'
     );

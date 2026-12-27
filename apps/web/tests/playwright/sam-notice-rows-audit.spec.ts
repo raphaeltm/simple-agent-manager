@@ -365,9 +365,13 @@ for (const viewport of [
       const send = (type: string, payload: unknown) =>
         sockets.forEach((socket) => socket.send(JSON.stringify({ type, payload })));
       send('message.new', reason);
+      const row = noticeRow(page, 'system.chat_ended');
+      await expect(row).toBeVisible();
+      // The server stops the session a moment after it wrote the reason. By then the list has
+      // scrolled to the reason, and the ended chat's panes take that room away again.
+      await page.waitForTimeout(400);
       send('session.stopped', { sessionId: SESSION.id });
 
-      const row = noticeRow(page, 'system.chat_ended');
       await expect(page.getByRole('button', { name: 'Fork', exact: true })).toBeVisible();
       await expect(row.getByText(/continue the work in a new one\.$/)).toBeInViewport({ ratio: 1 });
       await expect(

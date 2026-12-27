@@ -101,7 +101,8 @@ export function ConversationPane({
   const reportAtEnd = useStayAtEndWhenChatEnds(
     lc.sessionState === 'terminated',
     chatLogRef,
-    scrollToEnd
+    // To the very end: the last row alone would leave out the space below it.
+    () => virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER })
   );
 
   if (displayItems.length === 0) {
