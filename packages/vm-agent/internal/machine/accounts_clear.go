@@ -140,14 +140,18 @@ func vacate(ctx context.Context, folder string) error {
 	return nil
 }
 
-// onlyGuardedLeft returns why deleting failed, unless all that is left are folders of the user's home.
-// In its Library, macOS does not even let a service look into some.
+// onlyGuardedLeft returns why deleting failed, unless all that is left are folders of the user's home,
+// and in its Library what macOS made and does not even let a service open, such as the containers of
+// Apple's developer tools.
 func onlyGuardedLeft(folder string, failed error) error {
 	home := filepath.Join(folder, "home")
 	return filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		switch {
-		case errors.Is(err, os.ErrPermission) && strings.HasPrefix(path, filepath.Join(home, "Library")+string(filepath.Separator)):
-			return fs.SkipDir
+		case strings.HasPrefix(path, filepath.Join(home, "Library")+string(filepath.Separator)) && guarded(path):
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		case err != nil:
 			return err
 		case entry.IsDir() && (path == folder || path == home || strings.HasPrefix(path, home+string(filepath.Separator))):
@@ -155,6 +159,15 @@ func onlyGuardedLeft(folder string, failed error) error {
 		}
 		return fmt.Errorf("%s is still there: %w", path, failed)
 	})
+}
+
+// guarded says whether macOS keeps a file or folder from this program, which runs as root.
+func guarded(path string) bool {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		_ = file.Close()
+	}
+	return errors.Is(err, os.ErrPermission)
 }
 
 var accountPattern = regexp.MustCompile(`^` + accountPrefix + `(\d+)$`)

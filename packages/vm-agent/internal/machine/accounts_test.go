@@ -132,7 +132,7 @@ func TestWhatMacOSGuardsStopsNoCleanUp(t *testing.T) {
 	}
 }
 
-func TestOnlyEmptyFoldersOfTheHomeMayStayOfAChat(t *testing.T) {
+func TestNothingOfAChatStaysThatCouldBeDeleted(t *testing.T) {
 	refused := errors.New("refused")
 	for _, file := range []string{"home/Library/Preferences/x", "home/Library/x", "home/x", "home/Pictures/x", "work/x", "x"} {
 		folder := t.TempDir()
@@ -144,19 +144,26 @@ func TestOnlyEmptyFoldersOfTheHomeMayStayOfAChat(t *testing.T) {
 			t.Errorf("%s: %v", file, err)
 		}
 	}
-	// macOS closes some folders to a service.
-	for folder, stays := range map[string]bool{"home/Library/Preferences": true, "home/Pictures": false} {
+	// macOS closes some files and folders to a service.
+	for name, stays := range map[string]bool{"home/Library/Preferences": true, "home/Library/Containers/app/x.plist": true,
+		"home/Pictures": false, "home/x.plist": false} {
 		if os.Geteuid() == 0 {
 			break // nothing is closed to root here
 		}
 		chat := t.TempDir()
-		closed := filepath.Join(chat, folder)
-		if err := errors.Join(os.MkdirAll(closed, 0o700), os.Chmod(closed, 0)); err != nil {
+		closed := filepath.Join(chat, name)
+		err := os.MkdirAll(filepath.Dir(closed), 0o700)
+		if filepath.Ext(name) == "" {
+			err = errors.Join(err, os.Mkdir(closed, 0o700))
+		} else {
+			err = errors.Join(err, os.WriteFile(closed, nil, 0o600))
+		}
+		if err := errors.Join(err, os.Chmod(closed, 0)); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
 		if err := onlyGuardedLeft(chat, refused); (err == nil) != stays {
-			t.Errorf("a closed %s: %v", folder, err)
+			t.Errorf("a closed %s: %v", name, err)
 		}
 	}
 	empty := t.TempDir()
