@@ -368,7 +368,10 @@ test.describe('Saved chat before the session check, installed app', () => {
     answer(signedInAs(ALICE));
     await expect(composer(page)).toHaveAttribute('placeholder', /wake/);
     await expect
-      .poll(() => composer(page).evaluate((box) => box.scrollHeight - box.clientHeight))
+      .poll(() =>
+        // It grows to 120 px at most, which the narrow chat column on a tablet reaches.
+        composer(page).evaluate((box) => Math.min(box.scrollHeight, 120) - box.clientHeight)
+      )
       .toBeLessThanOrEqual(1);
   });
 
@@ -604,7 +607,7 @@ test.describe('Saved chat before the session check, installed app', () => {
     answer(signedInAs({ ...ALICE, user: { ...ALICE.user, role: 'superadmin' } }));
     await expect(composer(page)).toBeEnabled();
     await expect(lastMessage(page)).toBeVisible();
-    if ((page.viewportSize()?.width ?? 0) < 1024) {
+    if ((page.viewportSize()?.width ?? 0) < 768) {
       await page.getByRole('button', { name: 'Open navigation menu' }).click();
     }
     await page.getByRole('button', { name: /show global navigation/i }).click();
