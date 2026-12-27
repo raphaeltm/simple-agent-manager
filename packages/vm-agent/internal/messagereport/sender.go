@@ -179,7 +179,14 @@ func (r *Reporter) handleBatchResponse(batch []outboxRow, url, token, wsID strin
 	// A rejected batch may hold one oversized or invalid row. Sending each row
 	// on its own loses only that row, never its batch-mates.
 	if statusCode == http.StatusBadRequest && (len(batch) > 1 || isPayloadSizeError(responseBody)) {
-		return true, r.sendRowsIndividually(url, token, wsID, batch)
+		err := r.sendRowsIndividually(url, token, wsID, batch)
+		var transient rowTransientError
+		if errors.As(err, &transient) {
+			// A row got no verdict from SAM. Back off and resend the batch, as for
+			// any transient batch answer; SAM dedupes rows it already took by id.
+			return false, nil
+		}
+		return true, err
 	}
 	if isTerminalBatchResponse(statusCode) {
 		r.markTerminalPersistenceFailure(batch, statusCode, responseBody)
@@ -379,18 +386,28 @@ func (r *Reporter) doPostWithContext(ctx context.Context, url, token string, bod
 // readAnswer reads at most ResponseMaxBytes of the body. A body longer than
 // that is never taken as SAM's refusal, so a SAM-shaped prefix of a longer
 // page cannot drop rows.
+// samAnswerReadMaxBytes bounds how much of an answer is read to decide whether
+// it is SAM's refusal. It is independent of ResponseMaxBytes, which only limits
+// what is kept for diagnostics, so a small diagnostics limit cannot hide SAM's
+// refusal.
+const samAnswerReadMaxBytes = 16 * 1024
+
 func (r *Reporter) readAnswer(resp *http.Response) controlPlaneAnswer {
 	limit := DefaultResponseMaxBytes
 	if r != nil && r.cfg.ResponseMaxBytes > 0 {
 		limit = r.cfg.ResponseMaxBytes
 	}
-	answer, err := callbackresponse.ReadAnswer(resp, limit)
+	answer, err := callbackresponse.ReadAnswer(resp, samAnswerReadMaxBytes)
 	if err != nil {
 		return controlPlaneAnswer{status: resp.StatusCode, body: fmt.Sprintf("<read error: %v>", err)}
 	}
+	body := answer.Body
+	if len(body) > limit {
+		body = body[:limit]
+	}
 	return controlPlaneAnswer{
 		status:     resp.StatusCode,
-		body:       strings.TrimSpace(string(answer.Body)),
+		body:       strings.TrimSpace(string(body)),
 		samRefusal: answer.SAMRefusal,
 	}
 }

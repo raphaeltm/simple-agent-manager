@@ -38,7 +38,10 @@ func messageIntermediaryAnswers() []intermediaryAnswer {
 		{"HTML 400", http.StatusBadRequest, "text/html", "<html>bad request</html>"},
 		{"limit code as text", http.StatusConflict, "text/plain", "SESSION_MESSAGE_LIMIT_EXCEEDED"},
 		{"session mismatch as text", http.StatusBadRequest, "text/plain", "Session mismatch"},
-		{"oversized valid prefix", http.StatusUnauthorized, "application/json", samPrefix + strings.Repeat(" ", DefaultResponseMaxBytes) + "suffix"},
+		{"SAM code without message", http.StatusForbidden, "application/json", `{"error":"FORBIDDEN"}`},
+		{"SAM body as HTML", http.StatusForbidden, "text/html", `{"error":"FORBIDDEN","message":"Forbidden"}`},
+		{"code of another status", http.StatusBadRequest, "application/json", `{"error":"FORBIDDEN","message":"Forbidden"}`},
+		{"oversized valid prefix", http.StatusUnauthorized, "application/json", samPrefix + strings.Repeat(" ", samAnswerReadMaxBytes) + "suffix"},
 	}
 }
 
@@ -83,8 +86,8 @@ func newAnswerReporter(t *testing.T, cp *answerThenPersist) (*sql.DB, *Reporter)
 	// A short budget keeps several back-off retries per flush without spending
 	// real time on each intermediary case.
 	cfg.RetryInitial = 2 * time.Millisecond
-	cfg.RetryMax = 5 * time.Millisecond
-	cfg.RetryMaxElapsed = 30 * time.Millisecond
+	cfg.RetryMax = 10 * time.Millisecond
+	cfg.RetryMaxElapsed = 100 * time.Millisecond
 	r, err := New(db, cfg)
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -109,6 +112,7 @@ func quarantinedCount(t *testing.T, db *sql.DB) int {
 func TestDelivery_AnswerNotFromSAMKeepsRowsAndRetries(t *testing.T) {
 	for _, answer := range messageIntermediaryAnswers() {
 		t.Run(answer.name, func(t *testing.T) {
+			t.Parallel()
 			cp := &answerThenPersist{answer: answer.write, answered: 1 << 30}
 			db, r := newAnswerReporter(t, cp)
 			enqueueAssistant(t, r, "m1", "m2")
@@ -201,11 +205,13 @@ func assertTerminal(t *testing.T, db *sql.DB, r *Reporter, cp *answerThenPersist
 
 // A session switch drains the outbox with one bounded attempt. An answer that
 // is not SAM's must neither pause the credential nor refuse the switch; the
-// rows are kept in quarantine, as for any failed drain.
+// rows are kept in quarantine, as for any failed drain, and the new session's
+// messages are delivered.
 func TestSessionSwitch_AnswerNotFromSAMDoesNotStopDelivery(t *testing.T) {
 	for _, answer := range messageIntermediaryAnswers() {
 		t.Run(answer.name, func(t *testing.T) {
-			cp := &answerThenPersist{answer: answer.write, answered: 1 << 30}
+			t.Parallel()
+			cp := &answerThenPersist{answer: answer.write, answered: 1}
 			db, r := newAnswerReporter(t, cp)
 			enqueueAssistant(t, r, "old-1")
 			if err := r.SetSessionID("sess-2"); err != nil {
@@ -219,6 +225,12 @@ func TestSessionSwitch_AnswerNotFromSAMDoesNotStopDelivery(t *testing.T) {
 			}
 			if quarantinedCount(t, db) != 1 {
 				t.Fatal("the undelivered original was not kept")
+			}
+			// Liveness: delivery continues for the new session.
+			enqueueAssistant(t, r, "new-1")
+			r.flush()
+			if got := cp.persistedIDs(); got != "new-1" {
+				t.Fatalf("persisted = %q, want the new session's message", got)
 			}
 		})
 	}

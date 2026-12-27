@@ -286,7 +286,13 @@ its scoped stop:
   session on 403/404/410, marks the message limit on 409 and drops only rows SAM
   rejected with 400 (`internal/messagereport/sender.go:handleBatchResponse`).
   Any other answer leaves the rows queued and retried with capped back-off
-  inside the outbox size limit; nothing is quarantined or dropped.
+  inside the outbox size limit, also when rows are being sent one at a time
+  after SAM refused their batch (`internal/messagereport/sender_rows.go`).
+  During a chat session switch the old session's rows get one bounded attempt;
+  if SAM gives no verdict they are kept in quarantine for export, as for any
+  failed handoff (`internal/messagereport/session_switch.go`). Whether a
+  refusal is SAM's is decided on up to 16 KiB of the answer;
+  `MSG_RESPONSE_MAX_BYTES` only limits what is kept for diagnostics.
 
 Bodies of unrecognised answers are not logged.
 

@@ -98,7 +98,7 @@ func fallbackCandidateResult(row outboxRow, candidateIndex int, answer controlPl
 	if !answer.samRefusal {
 		// Never put the body in the error: an intermediary's page may reflect
 		// request data.
-		return false, fmt.Errorf("transient error sending a row status=%d err=%v samAnswer=false", statusCode, postErr)
+		return false, rowTransientError{statusCode: statusCode, postErr: postErr}
 	}
 	if statusCode == http.StatusBadRequest && isPayloadSizeError(responseBody) {
 		return true, nil
@@ -115,8 +115,22 @@ func fallbackCandidateResult(row outboxRow, candidateIndex int, answer controlPl
 	if statusCode == http.StatusBadRequest {
 		return false, rowRejectedError{statusCode: statusCode, responseBody: responseBody}
 	}
-	return false, fmt.Errorf("transient error sending a row status=%d err=%v", statusCode, postErr)
+	return false, rowTransientError{statusCode: statusCode, postErr: postErr}
 }
+
+// rowTransientError means a row got no verdict from SAM: a server error, a
+// transport error or an answer that is not SAM's. The row stays queued and the
+// batch is retried with back-off (handleBatchResponse).
+type rowTransientError struct {
+	statusCode int
+	postErr    error
+}
+
+func (e rowTransientError) Error() string {
+	return fmt.Sprintf("transient error sending a row status=%d err=%v", e.statusCode, e.postErr)
+}
+
+func (e rowTransientError) Unwrap() error { return e.postErr }
 
 func logFallbackSuccess(row outboxRow, candidateIndex int) {
 	if candidateIndex == 0 {

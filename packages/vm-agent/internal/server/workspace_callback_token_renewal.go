@@ -341,7 +341,7 @@ func (s *Server) requestWorkspaceCallbackTokenRenewal(
 		// Never log the body: an intermediary's page may reflect request data.
 		detail += " (answer not recognised as SAM's)"
 	}
-	outcome = classifyWorkspaceTokenRenewal(resp.StatusCode, parsed.Renewed, parsed.Token, nodeCredentialRefused, answer.SAMRefusal, parseErr)
+	outcome = classifyWorkspaceTokenRenewal(resp.StatusCode, parsed.Renewed, parsed.Token, answer.SAMRefusal, parseErr)
 	renewed = strings.TrimSpace(parsed.Token)
 	if outcome == renewalSucceeded && callbackTokenNamesOtherWorkspace(renewed, candidate.workspaceID) {
 		return renewalTransientFailure, "", detail + " (renewed token is not this workspace's token)"
@@ -350,8 +350,9 @@ func (s *Server) requestWorkspaceCallbackTokenRenewal(
 }
 
 // isRenewalNodeCredentialRefusal reports the renewal route's own refusal of the
-// node credential (NODE_CALLBACK_UNAUTHORIZED/FORBIDDEN). That is not a verdict
-// on the workspace token, so renewal retries it like a transient failure.
+// node credential (NODE_CALLBACK_UNAUTHORIZED/FORBIDDEN), so the log names it.
+// It is not a verdict on the workspace token: those codes are outside the set
+// ReadAnswer recognises as a refusal, so renewal retries them.
 func isRenewalNodeCredentialRefusal(status int, errorCode string) bool {
 	return (status == http.StatusUnauthorized && errorCode == renewalNodeCallbackUnauthorized) ||
 		(status == http.StatusForbidden && errorCode == renewalNodeCallbackForbidden)
@@ -364,7 +365,6 @@ func classifyWorkspaceTokenRenewal(
 	status int,
 	renewed bool,
 	token string,
-	nodeCredentialRefused bool,
 	samRefusal bool,
 	parseErr error,
 ) workspaceTokenRenewalOutcome {
@@ -375,8 +375,6 @@ func classifyWorkspaceTokenRenewal(
 		return renewalNotDue
 	case status == http.StatusOK:
 		return renewalTransientFailure // malformed success body
-	case nodeCredentialRefused:
-		return renewalTransientFailure // the node token, not the workspace token, was refused
 	case status == http.StatusTooManyRequests || status >= 500:
 		return renewalTransientFailure
 	case status >= 400 && samRefusal:

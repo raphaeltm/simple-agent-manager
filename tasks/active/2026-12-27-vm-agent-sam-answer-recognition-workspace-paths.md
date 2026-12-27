@@ -55,6 +55,13 @@ diverge whenever an intermediary answers with a 4xx (rule 74).
       like a 5xx within the bounded attempts
 - [x] Message delivery (batch, per-row fallback, session-switch drain): only a
       SAM refusal takes its scoped stop; any other answer keeps rows queued
+- [x] Per-row fallback (after SAM refused a batch): a row with no SAM verdict
+      returns `rowTransientError`, and the batch is retried with the same
+      back-off as any transient batch answer (review finding)
+- [x] Classification reads up to 16 KiB independent of `MSG_RESPONSE_MAX_BYTES`
+      (review finding)
+- [x] Merged main after #3307; its exchange refusals are AppError bodies and
+      its 503 "replacement not yet visible" is retried (test added)
 - [x] Bodies of unrecognised answers are not logged
 - [x] Paired tests through the real renewal pass, exchange call and reporter
       loops: intermediary answers retry, SAM refusals keep their scoped stop
@@ -72,7 +79,8 @@ diverge whenever an intermediary answers with a 4xx (rule 74).
 - Renewal: due at half the token lifetime (12 h for a 24 h token); back-off 1,
   2, 4, 8, 16 min then every 30 min, about 23 attempts before expiry.
 - sam-mcp exchange: 3 attempts, 1 s doubling, 10 s per request, 1 min budget.
-  After that the session keeps its current token, as after a 5xx.
+  After that the session keeps its current token, as after a 5xx. Retrying the
+  exchange later is the renewal ticker's job (task `01MAVEV77R0N29HVDES5TD332Y`).
 
 ## Runtimes (rule 61)
 
@@ -85,7 +93,10 @@ diverge whenever an intermediary answers with a 4xx (rule 74).
 ## Acceptance criteria
 
 - [x] An HTML 403, unrelated JSON 403, empty 401 and similar never latch a
-      credential, stop rotation or drop/quarantine messages (tests)
+      credential, stop rotation or drop/quarantine messages on the batch and
+      per-row paths (tests). A session-switch drain keeps undelivered rows in
+      quarantine on any failed attempt, as before; tracked in
+      `tasks/backlog/2026-12-27-vm-agent-remaining-status-only-answer-handling.md`
 - [x] SAM's own refusals keep their scoped stop (tests)
 - [x] Lost-response and credential-generation fences unchanged (existing tests)
 - [ ] Live proof on staging
