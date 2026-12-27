@@ -165,8 +165,8 @@ If your pool has only machines, a chat that cannot start says so at once instead
 
 In a pool that also has cloud accounts, SAM rents a cloud machine instead.
 
-After a restart the machine comes back online by itself. If its power is cut, a file that was written
-in the last half minute may be empty. Commit and push work that you cannot lose.
+After a restart the machine comes back online by itself. An agent that was working then stops; write to
+it, and it goes on. If the power is cut, a file that was written in the last half minute may be empty. Commit and push work that you cannot lose.
 
 ## Rename or move a machine
 

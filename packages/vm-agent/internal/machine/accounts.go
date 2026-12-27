@@ -360,7 +360,8 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
-	cmd := a.as(number, spec.Binary)
+	// Agents like to put things in /tmp, which all chats of a Mac share. So what a chat makes is its own.
+	cmd := a.as(number, "/bin/sh", "-c", `umask 077 && exec "$0"`, spec.Binary)
 	env, err := os.ReadFile(spec.EnvFile)
 	if err != nil {
 		return "", err
