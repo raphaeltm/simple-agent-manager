@@ -99,12 +99,35 @@ func TestCompleteCloneWorksAfterTheRemoteChanged(t *testing.T) {
 	runCheckoutBranchGit(t, remote.bare, "tag", "--force", "latest", "main")
 	runCheckoutBranchGit(t, remote.bare, "branch", "-D", "topic")
 	runCheckoutBranchGit(t, remote.bare, "branch", "topic/part", "main")
-	if err := c.complete(t, filteredCloneToken); err != nil {
-		t.Fatal(err)
+	runCheckoutBranchGit(t, remote.bare, "branch", "-D", "sam/existing")
+	// main is rewritten: the content of the commits that the workspace has is on no branch any more.
+	tree := runCheckoutBranchGit(t, remote.bare, "rev-parse", "main~2^{tree}")
+	rewritten := runCheckoutBranchGit(t, remote.bare, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit-tree", tree, "-m", "rewritten")
+	runCheckoutBranchGit(t, remote.bare, "update-ref", "refs/heads/main", rewritten)
+	runCheckoutBranchGit(t, remote.bare, "tag", "--force", "latest", rewritten)
+	runCheckoutBranchGit(t, remote.bare, "update-ref", "refs/heads/topic/part", rewritten)
+
+	for attempt := range 2 { // The second one finds what the first one left on the VM.
+		if err := c.complete(t, filteredCloneToken); err != nil {
+			t.Fatal(err)
+		}
+		if missing := missingObjects(t, c.container); missing != 0 {
+			t.Fatalf("attempt %d: %d objects are still missing", attempt, missing)
+		}
+		if out, err := c.git("show", "origin/sam/existing:existing.txt"); err != nil || out != "only on the existing branch" {
+			t.Fatalf("file of a deleted branch = %q, %v", out, err)
+		}
+		if _, err := c.git("config", "remote.origin.promisor", "true"); err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 0 {
+			runCheckoutBranchGit(t, remote.bare, "branch", "-D", "topic/part")
+			runCheckoutBranchGit(t, remote.bare, "branch", "topic", rewritten)
+		}
 	}
 }
 
-func TestCompleteCloneStartsNoBackgroundWork(t *testing.T) {
+func TestCompleteCloneNeedsOneDownloadAndNoBackgroundWork(t *testing.T) {
 	remote := newPrivateGitServer(t, true)
 	c := newOldGitContainer(t, remote)
 	trace := filepath.Join(t.TempDir(), "trace")
@@ -118,6 +141,9 @@ func TestCompleteCloneStartsNoBackgroundWork(t *testing.T) {
 	}
 	if strings.Contains(string(commands), "maintenance run") || strings.Contains(string(commands), "gc --auto") {
 		t.Fatal("git replaces packs in the background while they are copied")
+	}
+	if strings.Contains(string(commands), "--stdin origin") {
+		t.Fatal("the full download left files out, although the remote did not change")
 	}
 }
 

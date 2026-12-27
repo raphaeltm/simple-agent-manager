@@ -90,14 +90,40 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 	if err != nil {
 		return fmt.Errorf("prepare clone URL: %w", err)
 	}
+	git := func(input string, args ...string) (string, error) {
+		cmd := authenticatedGitCommand(ctx, repoURL, cloneURL, append([]string{"-C", cfg.WorkspaceDir}, args...)...)
+		cmd.Stdin = strings.NewReader(input)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		output, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("%w: %s", err, redactCloneCredentials(stderr.String(), cloneURL, token))
+		}
+		return string(output), nil
+	}
 	// The limit makes git keep a small download as a pack too, which is what copyPacks copies. Without
-	// maintenance no background process replaces those packs meanwhile. This can run long after the
-	// clone, so a tag that moved or a branch that made way for another must not stop it. Submodules were cloned in full.
-	raw, err := authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", cfg.WorkspaceDir,
-		"-c", "fetch.unpackLimit=1", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-		"fetch", "--refetch", "--no-filter", "--tags", "--force", "--prune", "--no-recurse-submodules", "origin").CombinedOutput()
+	// maintenance no background process replaces those packs meanwhile. Submodules were cloned in full.
+	fetch := []string{"-c", "fetch.unpackLimit=1", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+		"fetch", "--refetch", "--no-filter", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap="}
+	// This can run long after the clone, when the remote has moved on. So leave the refs of the clone as
+	// they are, and then download what only they still need.
+	if _, err := git("", append(fetch, "--prune", "origin", "+refs/heads/*:refs/sam/full/heads/*", "+refs/tags/*:refs/sam/full/tags/*")...); err != nil {
+		return fmt.Errorf("download old file contents for the old git in the devcontainer: %w", err)
+	}
+	objects, err := git("", "rev-list", "--objects", "--all", "--missing=print")
 	if err != nil {
-		return fmt.Errorf("download old file contents for the old git in the devcontainer: %w: %s", err, redactCloneCredentials(string(raw), cloneURL, token))
+		return fmt.Errorf("list missing file contents: %w", err)
+	}
+	var missing strings.Builder
+	for line := range strings.Lines(objects) {
+		if id, ok := strings.CutPrefix(line, "?"); ok {
+			missing.WriteString(id)
+		}
+	}
+	if missing.Len() > 0 {
+		if _, err := git(missing.String(), append(fetch, "--stdin", "origin")...); err != nil {
+			return fmt.Errorf("download file contents of replaced history: %w", err)
+		}
 	}
 	if err := copyPacks(filepath.Join(cfg.WorkspaceDir, ".git", "objects", "pack")); err != nil {
 		return fmt.Errorf("copy old file contents into the devcontainer: %w", err)
