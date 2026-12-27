@@ -276,10 +276,11 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
   if (!nodeRow || nodeStatusTerminatesCallbacks(nodeRow.status)) {
     rejectTerminalNodeCallback(nodeId, nodeRow?.status, 'origin_ca_certificate');
   }
-  // An Instant (cf-container) node never terminates TLS: its Durable Object proxies plain HTTP
-  // (standalone mode skips TLS setup), so it never needs the wildcard cert. Refuse it here
-  // rather than trusting the agent not to ask (rule 51).
-  if (nodeRow.runtime === 'cf-container') {
+  // Only VM nodes terminate TLS. An Instant (cf-container) node's Durable Object proxies plain
+  // HTTP (standalone mode skips TLS setup), so it never needs the wildcard cert. Refuse it here
+  // rather than trusting the agent not to ask (rule 51). Allow-list 'vm' so a future runtime
+  // fails closed.
+  if (nodeRow.runtime !== 'vm') {
     log.warn('node_origin_ca_certificate.denied_container_runtime', {
       nodeId,
       runtime: nodeRow.runtime,
@@ -292,7 +293,7 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
     nodeRow.transport === 'cloudflare-tunnel' ||
     nodeRow.transport === 'reverse-tunnel'
   ) {
-    log.error('node_origin_ca_certificate.denied_user_owned', {
+    log.warn('node_origin_ca_certificate.denied_user_owned', {
       nodeId,
       nodeClass: nodeRow.nodeClass,
       transport: nodeRow.transport,

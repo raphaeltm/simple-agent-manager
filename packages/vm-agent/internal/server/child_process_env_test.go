@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/secretexec"
 )
 
 // The VM agent's own environment carries its control-plane credential. These
@@ -130,4 +131,24 @@ func TestSnapshotRemoteProbeDoesNotPassTheNodeCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertChildEnv(t, string(data))
+}
+
+// exec_with_secrets on an Instant host runs the command directly, with no base
+// environment configured: the process environment is what it starts from.
+func TestStandaloneSessionExecDoesNotPassTheNodeCredential(t *testing.T) {
+	setChildEnvFixture(t)
+	s := &Server{config: &config.Config{Role: config.RoleStandalone, WorkspaceID: "ws-1"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result := s.execInSession(ctx, "ws-1", sessionExecTarget{Cwd: t.TempDir()}, secretexec.Input{
+		Argv:        []string{"env"},
+		OutputLimit: 256 << 10,
+	})
+	if result.ExitCode != 0 {
+		t.Fatalf("session exec exit %d", result.ExitCode)
+	}
+	assertChildEnv(t, result.Stdout)
+	if !strings.Contains(result.Stdout, "SAM_WORKSPACE_ID=ws-1") {
+		t.Fatal("session exec lost the workspace variables")
+	}
 }

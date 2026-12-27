@@ -31,18 +31,23 @@ Background and details: SAM idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
   TLS and never call it (rule 51: gate server-side).
 - Deferred, tracked in the idea: heartbeat IP/DNS reconcile for Instant nodes (Instant nodes do
   record an IP and backend DNS record today).
+- Deferred, tracked in the idea: slot container start-up on a person's own machine (how the slot
+  credential is delivered to the slot); see the idea for options.
 
 ## Implementation Checklist
 
 - [x] `internal/childenv`: `Filter`, `Environ`, `ClearProcessEnv`, `HardenProcess`
-- [x] `main.go`: clear the credentials from the process environment after config load; in
-      standalone mode, mark the process non-dumpable
+- [x] `main.go` → `protectControlPlaneCredentials` (`main_credentials.go`): clear the credentials
+      from the process environment after config load; in standalone mode, mark the process
+      non-dumpable. Subprocess test for both modes, each half proven discriminating
 - [x] Every explicit child environment built from `childenv.Environ()` / `childenv.Filter()`
 - [x] Coverage test: no production code reads `os.Environ()` / `syscall.Environ()` outside
       `internal/childenv`
 - [x] One test per child call site through its real entry point, with a liveness assertion; each
-      guard reverted once and its test went red
-- [x] API: refuse Origin CA issuance for `runtime = 'cf-container'` nodes, with a VM control
+      guard reverted once and its test went red. `resourcemon/docker_events.go` and
+      `server/eviction.go` run the host docker CLI and rely on the coverage test
+- [x] API: Origin CA issuance only for `runtime = 'vm'` nodes (fails closed for any other runtime),
+      with unit and real-D1 Workers tests and a VM control
 - [ ] Specialist review (security-auditor, go-specialist, cloudflare-specialist, test-engineer,
       task-completion-validator)
 - [ ] Staging: an Instant chat's agent-started process does not see the credential; chat starts,

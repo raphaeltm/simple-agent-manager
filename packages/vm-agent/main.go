@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/bootlog"
-	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/deploy"
 	"github.com/workspace/vm-agent/internal/errorreport"
@@ -42,18 +41,7 @@ func main() {
 		slog.Error("Configuration validation failed", "error", err)
 		os.Exit(1)
 	}
-	// Configuration holds the control-plane credentials now. Nothing this agent
-	// starts may inherit them: coding agents, workspace commands, git (which runs
-	// repository hooks) and compose (which interpolates the user's file).
-	childenv.ClearProcessEnv()
-	if cfg.IsStandaloneMode() {
-		// In standalone mode (Instant, a person's machine) the coding agent runs as
-		// this process's user, so it could otherwise read the credentials from
-		// /proc/<pid>/environ or this process's memory.
-		if err := childenv.HardenProcess(); err != nil {
-			slog.Error("Failed to mark the agent process non-dumpable", "error", err)
-		}
-	}
+	protectControlPlaneCredentials(cfg)
 
 	slog.Info("Configuration loaded", "node", cfg.NodeID, "port", cfg.Port, "role", cfg.Role)
 
