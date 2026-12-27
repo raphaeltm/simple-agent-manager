@@ -20,7 +20,7 @@ func TestCreateCheckoutBranchCreatesTaskBranchFromCloneBase(t *testing.T) {
 	baseCommit := runCheckoutBranchGit(t, repo, "rev-parse", "HEAD")
 
 	const outputBranch = "sam/staging-verification-output"
-	if err := createCheckoutBranch(context.Background(), repo, "main", outputBranch); err != nil {
+	if err := createCheckoutBranch(context.Background(), repo, "main", outputBranch, "", ""); err != nil {
 		t.Fatalf("create checkout branch: %v", err)
 	}
 
@@ -41,7 +41,7 @@ func TestCreateCheckoutBranchKeepsExistingExplicitBranch(t *testing.T) {
 	runCheckoutBranchGit(t, repo, "config", "user.email", "sam@example.invalid")
 	runCheckoutBranchGit(t, repo, "commit", "--allow-empty", "-m", "base")
 
-	if err := createCheckoutBranch(context.Background(), repo, "feature/existing", "feature/existing"); err != nil {
+	if err := createCheckoutBranch(context.Background(), repo, "feature/existing", "feature/existing", "", ""); err != nil {
 		t.Fatalf("keep explicit branch: %v", err)
 	}
 	if got := runCheckoutBranchGit(t, repo, "branch", "--show-current"); got != "feature/existing" {
@@ -72,7 +72,7 @@ func TestCreateCheckoutBranchTracksExistingRemoteBranch(t *testing.T) {
 
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	runCheckoutBranchGit(t, filepath.Dir(workspace), "clone", "--branch", "main", remote, workspace)
-	if err := createCheckoutBranch(context.Background(), workspace, "main", "sam/saved-task"); err != nil {
+	if err := createCheckoutBranch(context.Background(), workspace, "main", "sam/saved-task", remote, remote); err != nil {
 		t.Fatalf("create checkout branch: %v", err)
 	}
 
@@ -86,7 +86,7 @@ func TestCreateCheckoutBranchTracksExistingRemoteBranch(t *testing.T) {
 
 func TestCreateCheckoutBranchDoesNotTreatInspectionFailureAsMissingBranch(t *testing.T) {
 	workspace := t.TempDir()
-	err := createCheckoutBranch(context.Background(), workspace, "main", "sam/saved-task")
+	err := createCheckoutBranch(context.Background(), workspace, "main", "sam/saved-task", "", "")
 	if err == nil || !strings.Contains(err.Error(), "failed to inspect remote checkout branch") {
 		t.Fatalf("createCheckoutBranch() error = %v, want remote inspection failure", err)
 	}

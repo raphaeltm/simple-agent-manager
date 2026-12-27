@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -113,6 +114,62 @@ func snapshotWIPBundleBasis(ctx context.Context, git snapshotGitCommand, input s
 	return boundary, nil
 }
 
+// writeSnapshotBundle bundles the saved work. The bundle normally carries every commit that the default
+// branch does not have, because other branches can be deleted during the sleep. That needs the Git
+// host: for what it has published, and in a clone without old file contents also for old files that
+// were never read here. When the host does not help, the same bundle is made from what is on disk. Only
+// if files are missing for that, the save also leaves out what this clone knows was pushed to any
+// branch. Everything that is only in this workspace is still in it, and the wake gets the rest from the
+// host (ensureSnapshotBundlePrerequisites).
+func writeSnapshotBundle(ctx context.Context, git snapshotGitCommand, input snapshotGitInputCommand, path, worktreeRef, indexRef string, advertise func(context.Context) (string, error)) error {
+	refs := []string{worktreeRef, indexRef}
+	basis, err := snapshotWIPBundleBasis(ctx, git, input, worktreeRef, advertise)
+	if err == nil {
+		if err = createSnapshotBundle(ctx, input, path, append(refs, basis...), snapshotStalledDownloadOptions...); err == nil {
+			return nil
+		}
+		err = fmt.Errorf("create git bundle: %w", err)
+	}
+	for _, published := range []string{"refs/remotes/origin/HEAD", "refs/remotes/origin"} {
+		pushed, listErr := git(ctx, nil, "for-each-ref", "--format=^%(objectname)", published)
+		if listErr != nil || pushed == "" {
+			continue
+		}
+		boundary, _, localErr := snapshotPublishedBoundary(ctx, input, worktreeRef, strings.Fields(pushed))
+		if localErr == nil {
+			localErr = createSnapshotBundle(ctx, input, path, append(refs, boundary...), "-c", "protocol.allow=never")
+		}
+		if localErr == nil {
+			slog.Warn("Saved the workspace from what is on disk, because asking the Git host failed",
+				"needsPushedBranches", published == "refs/remotes/origin", "error", err)
+			return nil
+		}
+		err = fmt.Errorf("%w (from disk, without %s: %w)", err, published, localErr)
+	}
+	return err
+}
+
+// snapshotStalledDownloadOptions stop a download that receives nothing for a minute, so that a host
+// that accepts requests and never answers leaves time for a save without it. Git's own
+// GIT_HTTP_LOW_SPEED_LIMIT and GIT_HTTP_LOW_SPEED_TIME override them.
+var snapshotStalledDownloadOptions = []string{"-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60"}
+
+// snapshotBundleMaxArguments bounds the revisions passed as arguments, well below the system's limit.
+const snapshotBundleMaxArguments = 1000
+
+// createSnapshotBundle writes the revisions to a bundle. `git bundle create --stdin` before git 2.31
+// (Debian 11, Ubuntu 20.04) ignores the refs it reads and refuses "to create empty bundle", so the
+// revisions are arguments unless there are too many.
+func createSnapshotBundle(ctx context.Context, input snapshotGitInputCommand, path string, revisions []string, options ...string) error {
+	args := append(append([]string{}, options...), "bundle", "create", path)
+	if len(revisions) <= snapshotBundleMaxArguments {
+		_, err := input(ctx, nil, nil, append(args, revisions...)...)
+		return err
+	}
+	_, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), append(args, "--stdin")...)
+	return err
+}
+
 // Only the remote default and history archives have a retention contract.
 // Installations retain refs/tags/archive/* until dependent snapshots expire;
 // arbitrary tags and feature branches can be deleted as soon as a PR closes.
@@ -140,7 +197,8 @@ func refreshSnapshotPublishedHistory(ctx context.Context, input snapshotGitInput
 	// repository to a partial clone or changing future user fetch defaults.
 	// Disable automatic maintenance: capture must not start a detached repack of
 	// repository history after its bounded command has returned.
-	_, err := input(ctx, nil, []byte(strings.Join(tips, "\n")+"\n"), "-c", "protocol.version=2", "-c", "remote.origin.promisor=true", "-c", "remote.origin.partialclonefilter=tree:0", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "--filter=tree:0", "--no-tags", "--no-write-fetch-head", "--stdin", "--", "origin")
+	args := append(append([]string{}, snapshotStalledDownloadOptions...), "-c", "protocol.version=2", "-c", "remote.origin.promisor=true", "-c", "remote.origin.partialclonefilter=tree:0", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "--filter=tree:0", "--no-tags", "--no-write-fetch-head", "--stdin", "--", "origin")
+	_, err := input(ctx, nil, []byte(strings.Join(tips, "\n")+"\n"), args...)
 	if err != nil {
 		return fmt.Errorf("refresh snapshot published commit ancestry: %w", err)
 	}
