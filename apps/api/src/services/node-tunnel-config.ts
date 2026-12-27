@@ -1,11 +1,13 @@
 /**
  * Transport selection and tunnel configuration for managed VM nodes.
  *
- * `VM_AGENT_TRANSPORT='cloudflare-tunnel'` opts NEW managed VM nodes, workspace and deployment
- * role alike, into an outbound-only Cloudflare named tunnel for the VM agent's control channel
- * (`{nodeId}.vm.{BASE_DOMAIN}`). An unset transport keeps legacy public-IP transport
- * unchanged; unsupported values fail provisioning. Instant (cf-container) runtimes are
- * excluded: a container runtime has no VM to run cloudflared on.
+ * NEW managed VM nodes, workspace and deployment role alike, use an outbound-only Cloudflare
+ * named tunnel for the VM agent's control channel (`{nodeId}.vm.{BASE_DOMAIN}`) by default.
+ * `VM_AGENT_TRANSPORT='vm-public-dns'` keeps the deprecated public-IP transport; unsupported
+ * values fail provisioning. When the setting is unset, `resolveNewManagedNodeTransport`
+ * (node-transport-default.ts) first checks that the installation's token may create tunnels.
+ * Instant (cf-container) runtimes are excluded: a container runtime has no VM to run
+ * cloudflared on.
  *
  * Deployment nodes keep their public app ingress: app routes stay grey-cloud A records to the
  * node IP, with Caddy terminating TLS by ACME (services/dns-app-routes.ts). Routing app
@@ -142,16 +144,24 @@ export interface ManagedNodeTransportInput {
   nodeRole?: string;
 }
 
+/** True when the installation sets no VM transport, so the default decides. */
+export function isDefaultManagedNodeTransport(env: Pick<Env, 'VM_AGENT_TRANSPORT'>): boolean {
+  return (env.VM_AGENT_TRANSPORT?.trim() ?? '') === '';
+}
+
 /**
- * The transport a NEW managed node incarnation is provisioned with. Fails closed on an
- * unrecognised value: a typo must not silently fall back to public-IP exposure.
+ * The transport a NEW managed node incarnation is meant to use, from configuration alone.
+ * Unset means the default, Cloudflare Tunnel; provisioning resolves that default through
+ * `resolveNewManagedNodeTransport`, which keeps an installation whose token cannot create
+ * tunnels on public-IP transport. Fails closed on an unrecognised value: a typo must not
+ * silently fall back to public-IP exposure.
  */
 export function resolveManagedNodeTransport(
   env: TunnelTransportEnv,
   node: ManagedNodeTransportInput
 ): NodeTransport | null {
-  const configured = env.VM_AGENT_TRANSPORT?.trim() ?? '';
-  if (configured === '' || configured === 'vm-public-dns') return null;
+  const configured = env.VM_AGENT_TRANSPORT?.trim() || 'cloudflare-tunnel';
+  if (configured === 'vm-public-dns') return null;
   const adapter = nodeTransportExtension(configured);
   if (adapter) return adapter.select(node);
   if (configured !== 'cloudflare-tunnel') {

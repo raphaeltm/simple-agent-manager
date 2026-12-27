@@ -24,6 +24,15 @@ import { resolveNodeTunnelApiConfig } from './node-tunnel-config';
 
 const ERROR_MESSAGE_MAX_LENGTH = 200;
 
+/** The token permission tunnel transport needs, as the Cloudflare dashboard names it. */
+export const TUNNEL_TOKEN_PERMISSION = 'Account → Cloudflare One Connector: cloudflared → Edit';
+
+/**
+ * A tunnel id that never exists: the permission probe asks for this tunnel's connector token.
+ * Tunnel ids are random v4 UUIDs, so this one is reserved by construction, not by policy.
+ */
+export const TUNNEL_PERMISSION_PROBE_ID = '00000000-0000-4000-8000-000000000000';
+
 export type CloudflareTunnelEnv = Env;
 
 export interface CloudflareCallOptions {
@@ -45,8 +54,16 @@ export class CloudflareTunnelApiError extends Error {
   ) {
     super(
       `Cloudflare ${operation} failed${status === undefined ? '' : `: HTTP ${status}`}` +
-        `${codes.length ? ` codes=[${codes.join(',')}]` : ''}${detail ? ` ${detail}` : ''}`
+        `${codes.length ? ` codes=[${codes.join(',')}]` : ''}${detail ? ` ${detail}` : ''}` +
+        (status === 401 || status === 403
+          ? `. The installation's Cloudflare API token needs ${TUNNEL_TOKEN_PERMISSION} and Zone → DNS → Edit for tunnel transport`
+          : '')
     );
+  }
+
+  /** Cloudflare refused the token itself or the permission the request needs. */
+  get permissionDenied(): boolean {
+    return this.status === 401 || this.status === 403;
   }
 
   /** True when retrying the same idempotent request could succeed. */
@@ -191,6 +208,45 @@ export async function listTunnelsByExactName(
   return parse(v.array(tunnelSchema), result, 'tunnel.list').filter(
     (tunnel) => tunnel.name === name && !tunnel.deleted_at
   );
+}
+
+export type TunnelPermissionProbe =
+  | { verdict: 'granted' }
+  | { verdict: 'refused'; error: CloudflareTunnelApiError }
+  | { verdict: 'inconclusive'; error: unknown };
+
+/**
+ * Whether the installation's token may create and run tunnels, asked without creating anything.
+ * Cloudflare accepts only Write permissions (`Cloudflare One Connector: cloudflared Write` and
+ * its aliases) for the connector-token endpoint, so asking for the token of a tunnel that cannot
+ * exist answers 404 when the permission is held and 401/403 when it is not. The list endpoint is
+ * not used because a read-only token passes it and then fails to create.
+ *
+ * Only those two answers decide. A timeout, a 5xx, a 429 or any other status is inconclusive and
+ * must never be read as either verdict. A response body is never read or kept: a 200 would carry
+ * a connector token.
+ */
+export async function probeTunnelWritePermission(
+  env: CloudflareTunnelEnv,
+  options?: CloudflareCallOptions
+): Promise<TunnelPermissionProbe> {
+  try {
+    await cloudflareRequest(
+      env,
+      'tunnel.permission_probe',
+      'GET',
+      `${accountPath(env)}/${TUNNEL_PERMISSION_PROBE_ID}/token`,
+      undefined,
+      options
+    );
+    return { verdict: 'granted' };
+  } catch (error) {
+    if (error instanceof CloudflareTunnelApiError) {
+      if (error.notFound) return { verdict: 'granted' };
+      if (error.permissionDenied) return { verdict: 'refused', error };
+    }
+    return { verdict: 'inconclusive', error };
+  }
 }
 
 /** Create a remotely configured named tunnel. Never retried here; see {@link cloudflareRequest}. */

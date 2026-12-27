@@ -564,8 +564,11 @@ describe('durable attempt tunnel budget through the real resolver', () => {
     expect(
       await durableAttemptTunnelBudgetMs(env, node('vm-public-dns', 'resumed'), 'resumed')
     ).toBe(0);
-    const publicEnv = tunnelEnv({ VM_AGENT_TRANSPORT: undefined });
+    const publicEnv = tunnelEnv({ VM_AGENT_TRANSPORT: 'vm-public-dns' });
     expect(await durableAttemptTunnelBudgetMs(publicEnv, node(null, 'old'), 'new')).toBe(0);
+    // Nothing set: the attempt may provision a tunnel (the default), so it gets the budget.
+    const defaultEnv = tunnelEnv({ VM_AGENT_TRANSPORT: undefined });
+    expect(await durableAttemptTunnelBudgetMs(defaultEnv, node(null, 'old'), 'new')).toBe(20_000);
     const badEnv = tunnelEnv({ VM_AGENT_TRANSPORT: 'cloudflare-tunnle' });
     expect(await durableAttemptTunnelBudgetMs(badEnv, node(null, 'old'), 'new')).toBe(0);
   });

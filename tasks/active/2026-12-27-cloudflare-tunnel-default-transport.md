@@ -1,0 +1,79 @@
+# Make Cloudflare Tunnel the default VM transport
+
+## Problem
+
+Raphaël, 2026-12-27: "Tunnels should really be the default." Today an unset `VM_AGENT_TRANSPORT`
+means direct mode (`vm-public-dns`): a public agent port, a per-node A record and an Origin CA
+certificate. Both staging installations have run tunnels since November and production was
+switched by hand on 2026-12-27. The default must flip so an installation that sets nothing gets
+tunnels, without taking VM creation away from installations whose Cloudflare token lacks the
+tunnel permission (rule 71). Removing direct mode is out of scope; a deprecation notice is in.
+
+Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation notice).
+
+## Research findings
+
+- `resolveManagedNodeTransport` (`apps/api/src/services/node-tunnel-config.ts`) is the only
+  resolver; callers are `provisionNode` (`node-provisioning.ts`) and
+  `durableAttemptTunnelBudgetMs`. Unset and `vm-public-dns` return `null` (direct). Instant and
+  user-owned machines return `null` from the cloudflare-tunnel branch; own machines get a tunnel
+  elsewhere. `reverse-tunnel` is handled by `nodeTransportExtension` before that branch.
+- `OMITTED_WORKER_VAR_DEFAULTS.VM_AGENT_TRANSPORT = 'vm-public-dns'`
+  (`scripts/deploy/worker-var-defaults.ts`); probe in
+  `apps/api/tests/unit/config/omitted-worker-var-read-paths.ts`. Installer-run installations drop
+  a deployed var equal to the source default (`carryDeployedVars`), so after this change an
+  installation that set `cloudflare-tunnel` explicitly loses the binding and follows the default.
+- Tunnel mode needs the Worker's `CF_API_TOKEN` to hold Account → Cloudflare One Connector:
+  cloudflared → Edit. Installer-created runtime tokens include it
+  (`apps/installer/src/credentials.ts`); fork deployments and older tokens may not.
+- Cloudflare docs: `GET /accounts/{id}/cfd_tunnel/{id}/token` accepts only Write permissions
+  (`Cloudflare One Connector: cloudflared Write` and equivalents). Verified 2026-12-27 with the
+  limited staging debugging token (no tunnel permission): HTTP 401, code 10000.
+- Deploy-time checking was rejected: the deploy token is not always the Worker's token, the owner
+  can change permissions after a deploy, and a pinned `vm-public-dns` binding would be carried
+  forever by `carryDeployedVars` even after the permission is added.
+- `scripts/selfhost/celld-config.ts` sets `reverse-tunnel` explicitly: unaffected.
+- Cloudflare limits: 1,000 `cloudflared` tunnels per account included; Tunnels for Platforms adds
+  more at $4.50 per tunnel per month (cloudflare-one/account-limits, tunnel/features/tunnels-for-platforms).
+  SAM deletes a node's tunnel when the node is removed (`node-tunnel-cleanup.ts`).
+
+## Design
+
+- Unset now resolves to the tunnel intent for managed VMs.
+- When the transport came from the default, `provisionNode` probes the Worker's own token before
+  choosing: granted (404 for a reserved nonexistent tunnel id) → tunnel; refused (401/403) →
+  direct mode for this node, recorded as a warn log and a `platform_errors` warning that names the
+  permission; anything else → the attempt fails, nothing cached, no downgrade.
+- An explicit `cloudflare-tunnel` never falls back. A 401/403 from the tunnel API names the
+  permission in its error.
+
+## Implementation checklist
+
+- [ ] `resolveManagedNodeTransport`: unset → tunnel intent; add `isDefaultManagedNodeTransport`
+- [ ] `probeTunnelWritePermission` in `cloudflare-tunnel-api.ts`; permission hint on 401/403 errors
+- [ ] `resolveNewManagedNodeTransport` (new module) used by `provisionNode`
+- [ ] Recorded default + probe test updated to `cloudflare-tunnel`
+- [ ] Fake Cloudflare: probe path
+- [ ] Tests: resolver with nothing set (workspace, deployment, Instant, own machine, explicit
+      vm-public-dns, reverse-tunnel, typo); probe classification incl. degraded; provisionNode
+      with nothing set for granted / refused / degraded; explicit tunnel + refused fails naming
+      the permission
+- [ ] Update existing tests that assumed unset = direct
+- [ ] Docs: configuration.md, self-hosting.mdx, installer.mdx, security.md, `.env.example`,
+      `env.ts` comment, recent-product-changes; deprecation notice for direct mode
+- [ ] Guard-deletion checks recorded for the PR
+
+## Acceptance criteria
+
+- [ ] With nothing set, a new managed VM (workspace or deployment) gets a tunnel when the token can
+      create one (test + staging)
+- [ ] With nothing set and a token lacking the permission, VMs are still created in direct mode
+      and the owner sees a warning naming the permission (test)
+- [ ] A degraded probe never downgrades and never counts as permission (test)
+- [ ] Explicit `vm-public-dns` keeps direct mode; `reverse-tunnel` unchanged; unknown value fails closed
+- [ ] Deployed staging API Worker has no `VM_AGENT_TRANSPORT` binding and a new VM comes up on a tunnel
+- [ ] Docs describe tunnels as default, the permission as required, the opt-out and the deprecation
+
+## References
+
+- Rules 07, 62, 70, 71, 74, 76
