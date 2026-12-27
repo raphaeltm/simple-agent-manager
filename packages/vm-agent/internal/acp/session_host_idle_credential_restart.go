@@ -2,7 +2,10 @@ package acp
 
 import (
 	"log/slog"
+	"sync"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // IdleCredentialRestartOutcome says what RestartIdleAgentProcessForCredentialRenewal did.
@@ -55,7 +58,8 @@ func (h *SessionHost) RestartIdleAgentProcessForCredentialRenewal(settlingWindow
 	}
 	// Checked before promptMu is taken: harness and secret work have their own mutexes,
 	// which other paths take under h.mu only.
-	if h.status != HostReady || h.crashRecoveryInProgress || h.harnessWorkBlocksRestart(settlingWindow) {
+	if h.status != HostReady || h.crashRecoveryInProgress || h.harnessWorkBlocksRestart(settlingWindow) ||
+		h.agentActivity.blocksRestart(h.now(), settlingWindow) {
 		h.mu.Unlock()
 		return IdleCredentialRestartBusy
 	}
@@ -73,12 +77,12 @@ func (h *SessionHost) RestartIdleAgentProcessForCredentialRenewal(settlingWindow
 
 	// Stop outside the locks: it can block for the process's own shutdown timeout.
 	if err := process.Stop(); err != nil {
-		slog.Warn("Idle agent restart for a renewed SAM MCP token: failed to stop agent process",
+		// Stop reports container cleanup failures even when the process exited, and the
+		// exit monitor restarts the agent once it handles that exit. As for a guarded
+		// cancel, admission stays closed until then (handleProcessExit releases the fence),
+		// and the restart counts as done so it is not repeated onto the replacement.
+		slog.Warn("Idle agent restart for a renewed SAM MCP token: agent process stop reported an error",
 			"workspaceId", h.config.WorkspaceID, "sessionId", h.config.SessionID, "error", err)
-		// The process may still be running and attached, and no exit may ever be
-		// handled, so reopen admission rather than fence it forever.
-		h.releaseCredentialRestartFence(process)
-		return IdleCredentialRestartBusy
 	}
 	slog.Info("Restarting idle agent process for a renewed SAM MCP token",
 		"workspaceId", h.config.WorkspaceID, "sessionId", h.config.SessionID)
@@ -110,4 +114,53 @@ func (h *SessionHost) releaseCredentialRestartFence(process agentProcess) {
 	if process != nil && h.credentialRestartProcess == process {
 		h.credentialRestartProcess = nil
 	}
+}
+
+// agentActivityTracker records when the agent last produced a session update and which
+// of its tool calls are open, whatever the harness. An agent can work without a prompt
+// in flight (a turn it starts itself after background work completes), and one long
+// command can be silent for minutes, so an idle restart waits for both. Tool calls an
+// agent never closes are dropped at the end of each prompt turn, where ACP marks the
+// turn boundary; until then the session simply counts as busy, which is safe.
+type agentActivityTracker struct {
+	mu        sync.Mutex
+	lastAt    time.Time
+	openCalls map[string]struct{}
+}
+
+func (a *agentActivityTracker) note(params acpsdk.SessionNotification, now time.Time) {
+	update := params.Update
+	id, status := "", (*acpsdk.ToolCallStatus)(nil)
+	switch {
+	case update.ToolCall != nil:
+		id, status = string(update.ToolCall.ToolCallId), &update.ToolCall.Status
+	case update.ToolCallUpdate != nil:
+		id, status = string(update.ToolCallUpdate.ToolCallId), update.ToolCallUpdate.Status.Ptr()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lastAt = now
+	if id == "" {
+		return
+	}
+	if status != nil && isTerminalACPToolCallStatus(*status) {
+		delete(a.openCalls, id)
+		return
+	}
+	if a.openCalls == nil {
+		a.openCalls = make(map[string]struct{})
+	}
+	a.openCalls[id] = struct{}{}
+}
+
+func (a *agentActivityTracker) endTurn() {
+	a.mu.Lock()
+	a.openCalls = nil
+	a.mu.Unlock()
+}
+
+func (a *agentActivityTracker) blocksRestart(now time.Time, window time.Duration) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.openCalls) > 0 || (!a.lastAt.IsZero() && now.Before(a.lastAt.Add(window)))
 }

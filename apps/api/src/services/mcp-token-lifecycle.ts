@@ -230,7 +230,7 @@ export async function validateActiveWorkspaceMcpToken(
   });
   if (verdict.revoke) {
     // Best-effort: a KV failure must not turn a rejection into a 500.
-    await revokeMcpToken(env.KV, token).catch(() => {});
+    await revokeMcpToken(env.KV, token, env).catch(() => {});
   }
   return null;
 }

@@ -1032,7 +1032,8 @@ describe('Instant session wake after idle sleep', () => {
     expect(vmAgent.requests.filter((request) => request.path === `${AGENT_PATH}/restore`)).toEqual(
       []
     );
-    expect(kvValues.size).toBe(0);
+    // Only the chain's revocation marker remains; no token record does.
+    expect([...kvValues.keys()].filter((key) => key.startsWith('mcp:'))).toEqual([]);
     expect(vmAgent.running).toBe(false);
     expect(restorableGeneration()).toBe(generation);
     expect(runtimeRows().snapshot).toEqual(SLEPT_ROWS.snapshot);
@@ -1087,7 +1088,8 @@ describe('Instant session wake after idle sleep', () => {
     expect(vmAgent.creations).toHaveLength(1);
     const token = vmAgent.creations[0]!.mcpServers[0]!.token;
     expect(await validateMcpToken(env.KV, token, env)).toBeNull();
-    expect(kvValues.size).toBe(0);
+    // Only the chain's revocation marker remains; no token record does.
+    expect([...kvValues.keys()].filter((key) => key.startsWith('mcp:'))).toEqual([]);
     expect(vmAgent.requests.filter((request) => request.path === `${AGENT_PATH}/restore`)).toEqual(
       []
     );

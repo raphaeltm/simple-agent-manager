@@ -151,8 +151,8 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.mcpTokenRenewalMinAgeSeconds',
     DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS,
     'Operations',
-    'Seconds a SAM MCP token must exist before the VM agent may renew it, whatever the lead. Each renewal restarts an idle agent, so this bounds how often that can happen when the lead is close to the hard lifetime.',
-    { min: 60, max: 43200 }
+    'Seconds a SAM MCP token must exist before the VM agent may renew it, whatever the lead. Each renewal restarts an idle agent and adds a token to its chain, so this bounds both when the lead is close to the hard lifetime.',
+    { min: 300, max: 43200 }
   ),
   integerDefinition(
     'operations.sessionStaleTurnNoWorkMinutes',

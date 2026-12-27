@@ -40,6 +40,7 @@ import { verifyCallbackToken } from './jwt';
 import {
   generateMcpToken,
   inspectMcpToken,
+  isMcpTokenChainRevoked,
   markMcpTokenSuperseded,
   type McpTokenData,
   mcpTokenFingerprint,
@@ -219,12 +220,17 @@ export async function rotateWorkspaceMcpToken(
       // Rule 49: a deletion or another replacement that won meanwhile suppresses the token.
       await assertWorkspaceCallbackIdentityCurrent(env, workspace, 'mcp_token_rotation');
     } catch (err) {
-      await revokeMcpToken(env.KV, token).catch(() => {});
+      await revokeMcpToken(env.KV, token, env).catch(() => {});
       throw err;
     }
     // Before the marker, so revoking the old token always reaches the replacement, even
     // after the marker's replay window. The replacement keeps the old token's lifetime.
-    await recordMcpTokenSuccessor(env.KV, presented, token, mcpTokenHardExpiryMs(data, env));
+    const root = await recordMcpTokenSuccessor(
+      env.KV,
+      presented,
+      token,
+      mcpTokenHardExpiryMs(data, env)
+    );
     await markMcpTokenSuperseded(
       env.KV,
       presented,
@@ -236,6 +242,12 @@ export async function rotateWorkspaceMcpToken(
       },
       windowSeconds
     );
+    // A revocation that listed the chain before the link above could not see the
+    // replacement; it marked the chain first (`revokeMcpToken`).
+    if (await isMcpTokenChainRevoked(env.KV, root)) {
+      await revokeMcpToken(env.KV, token, env).catch(() => {});
+      return refuseExchange(workspaceId, presented, 'revoked_during_exchange', hops);
+    }
     log.info('mcp_token.rotated', {
       workspaceId,
       projectId: data.projectId,

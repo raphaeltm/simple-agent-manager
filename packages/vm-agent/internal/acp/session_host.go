@@ -324,13 +324,16 @@ type SessionHost struct {
 	// stopped this process (RestartIdleAgentProcessForCredentialRenewal). New prompts are
 	// rejected until handleProcessExit has handled its exit.
 	credentialRestartProcess agentProcess
-	evictionEpoch            uint64         // promptMu: identifies the current admission fence
-	evictionReplayPending    int            // promptMu: detached exit replay still owns admission
-	evictionPending          bool           // promptMu: durable eviction owns this runtime; reject new work
-	evictionParked           evictionParked // promptMu: crash handling deferred while evictionPending
-	evictionParkTimer        *time.Timer    // promptMu: replays parked handling if the eviction never resolves it
-	evictionParkExpired      bool           // promptMu: the deadline fired; this fence no longer parks exits
-	promptSeq                uint64
+	// agentActivity: its own leaf mutex; recent agent output and open tool calls,
+	// which an idle restart for a renewed SAM MCP token waits out.
+	agentActivity         agentActivityTracker
+	evictionEpoch         uint64         // promptMu: identifies the current admission fence
+	evictionReplayPending int            // promptMu: detached exit replay still owns admission
+	evictionPending       bool           // promptMu: durable eviction owns this runtime; reject new work
+	evictionParked        evictionParked // promptMu: crash handling deferred while evictionPending
+	evictionParkTimer     *time.Timer    // promptMu: replays parked handling if the eviction never resolves it
+	evictionParkExpired   bool           // promptMu: the deadline fired; this fence no longer parks exits
+	promptSeq             uint64
 	// promptAttempt remains attached until the next accepted prompt so late
 	// terminal signals from the same runtime are absorbed by its exact-once
 	// arbiter instead of reaching the control plane twice.

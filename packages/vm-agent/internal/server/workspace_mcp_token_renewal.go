@@ -327,8 +327,18 @@ func (s *Server) restartIdleAgentForRenewedToken(candidate samMcpTokenRenewalCan
 		return
 	}
 	settlingWindow := positiveDurationOrDefault(s.config.McpTokenRenewalSettlingWindow, config.DefaultMcpTokenRenewalSettlingWindow)
+	// Read before the restart: a session that went idle only after the previous token's
+	// lifetime passed still ran past it, and the restart below ends that evidence.
+	ranPastLifetime := !state.reported && !state.expiresAt.IsZero() && !now.Before(state.expiresAt) &&
+		s.sessionAgentRunning(candidate)
 	switch host.RestartIdleAgentProcessForCredentialRenewal(settlingWindow) {
-	case acp.IdleCredentialRestartRestarted, acp.IdleCredentialRestartNoProcess:
+	case acp.IdleCredentialRestartRestarted:
+		state.restartPending = false
+		if ranPastLifetime {
+			state.reported = true
+			s.reportSamMcpTokenHardStop(candidate, "renewed_never_idle", state.expiresAt)
+		}
+	case acp.IdleCredentialRestartNoProcess:
 		state.restartPending = false
 	case acp.IdleCredentialRestartBusy:
 		s.reportIfLifetimePassedWhileRunning(candidate, state, now, "renewed_never_idle")

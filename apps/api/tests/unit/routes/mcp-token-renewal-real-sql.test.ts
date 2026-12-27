@@ -573,6 +573,42 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
     });
   });
 
+  it('a successor the session has not started using yet outlives the idle TTL', async () => {
+    await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS);
+    const successor = (await renew(await nodeBody(MCP_TOKEN))).json.token as string;
+    // The session stays busy on the old token, then goes idle: 10 h without using the
+    // successor, more than the 8-hour idle TTL.
+    advance(10 * HOUR_MS);
+    expect(await validateActiveWorkspaceMcpToken(env, successor)).not.toBeNull();
+  });
+
+  it('an exchange that links its replacement while the chain is revoked leaves no live replacement', async () => {
+    sqlite
+      .prepare("UPDATE workspaces SET callback_generation = 'generation-next' WHERE id = ?")
+      .run(WORKSPACE_ID);
+    await storeSessionToken(MCP_TOKEN, 2 * HOUR_MS);
+    const jwt = await signCallbackToken(WORKSPACE_ID, env, {
+      callbackGeneration: 'generation-next',
+    });
+    // Hold the exchange just before the chain index names the replacement.
+    const gate = kv.holdNextPut((key) => key.startsWith(`mcp-chain:${MCP_TOKEN}:`));
+    const inFlight = app.fetch(
+      new Request(`https://api.test/api/workspaces/${WORKSPACE_ID}/mcp-token/rotate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mcpToken: MCP_TOKEN }),
+      }),
+      env,
+      { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext
+    );
+    await gate.reached;
+    await revokeMcpToken(kv.kv, MCP_TOKEN);
+    gate.release();
+    const response = await inFlight;
+    expect(response.status).toBe(404);
+    expect(kv.tokenCount()).toBe(0);
+  });
+
   describe('every proof and the actor are checked', () => {
     it('a suspended user is refused; the same token renews once the user is active (control)', async () => {
       await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS);

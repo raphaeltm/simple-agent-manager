@@ -414,7 +414,8 @@ describe('bootstrap retains responsibility until token handoff succeeds', () => 
     expect(vm.start).toHaveBeenCalledOnce();
     const token = vm.start.mock.calls[0]?.[7][0].token as string;
     expect(await validateMcpToken(env.KV, token)).toBeNull();
-    expect(tokens.size).toBe(0);
+    // Only the chain's revocation marker remains; no token record does.
+    expect([...tokens.keys()].filter((key) => key.startsWith('mcp:'))).toEqual([]);
   });
 
   it('revokes a generated token when durable ownership persistence rejects', async () => {

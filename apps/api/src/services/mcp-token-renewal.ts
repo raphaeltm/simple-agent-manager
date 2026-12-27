@@ -65,6 +65,7 @@ import {
   generateMcpToken,
   getMcpTokenMaxLifetime,
   inspectMcpToken,
+  isMcpTokenChainRevoked,
   type McpTokenData,
   mcpTokenFingerprint,
   mcpTokenHardExpiryMs,
@@ -351,22 +352,28 @@ export async function renewWorkspaceMcpToken(
       lastRefreshedAt: undefined,
       supersededBy: undefined,
     },
-    env
+    env,
+    // Unused until the session is next idle, which can be after the idle TTL; it lives
+    // its whole lifetime until first use (then slides the idle TTL like any token).
+    { ttlSeconds: getMcpTokenMaxLifetime(env) }
   );
   try {
     // Rule 49: a deletion or a newer runtime that won meanwhile suppresses the token.
     await assertWorkspaceCallbackIdentityCurrent(env, active, 'mcp_token_renewal');
   } catch (err) {
-    await revokeMcpToken(env.KV, token).catch(() => {});
+    await revokeMcpToken(env.KV, token, env).catch(() => {});
     throw err;
   }
   const successorExpiryMs = nowMs + getMcpTokenMaxLifetime(env) * 1000;
-  await recordMcpTokenSuccessor(env.KV, mcpToken, token, successorExpiryMs, nowMs);
+  const root = await recordMcpTokenSuccessor(env.KV, mcpToken, token, successorExpiryMs, nowMs);
   await recordMcpTokenRenewal(env.KV, mcpToken, token, successorExpiryMs, nowMs);
   // A revocation that ran between the inspection above and the links just written could
-  // not see the successor; the renewed token being gone means one did.
-  if (!(await mcpTokenRecordExists(env.KV, mcpToken))) {
-    await revokeMcpToken(env.KV, token).catch(() => {});
+  // not see the successor; it marked the chain first, and it deleted the renewed token.
+  if (
+    (await isMcpTokenChainRevoked(env.KV, root)) ||
+    !(await mcpTokenRecordExists(env.KV, mcpToken))
+  ) {
+    await revokeMcpToken(env.KV, token, env).catch(() => {});
     return refuseRenewal(workspaceId, mcpToken, 'revoked_during_renewal');
   }
   log.info('mcp_token.renewed', {

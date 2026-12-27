@@ -1,10 +1,14 @@
 package acp
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // gatedStopProcess holds Stop until the test releases it, so a test can act while
@@ -22,6 +26,17 @@ func (p *gatedStopProcess) Stop() error {
 		<-p.release
 	}
 	return p.fakeAgentProcess.Stop()
+}
+
+// cleanupErrorStopProcess exits on Stop but reports a cleanup error, as AgentProcess.Stop
+// does when container process cleanup fails after the host process exited.
+type cleanupErrorStopProcess struct {
+	*fakeAgentProcess
+}
+
+func (p *cleanupErrorStopProcess) Stop() error {
+	_ = p.fakeAgentProcess.Stop()
+	return errors.New("container process cleanup failed")
 }
 
 // An idle agent is replaced in place and resumes the same conversation with the
@@ -68,9 +83,10 @@ func TestSessionHost_IdleCredentialRestart_ResumesWithRenewedToken(t *testing.T)
 	if restartCount != 0 || cp.count("error") != 0 {
 		t.Fatalf("restartCount = %d, activities = %v: a renewal restart is not a crash", restartCount, cp.activities())
 	}
-	if _, ok := host.beginPrompt(func() {}, nil); !ok {
-		t.Fatal("prompt admission stayed closed after the restart")
-	}
+	waitFor(t, 8*time.Second, func() bool {
+		_, ok := host.beginPrompt(func() {}, nil)
+		return ok
+	})
 }
 
 // A turn in progress is never interrupted: the restart reports Busy and touches
@@ -163,10 +179,14 @@ func TestSessionHost_IdleCredentialRestart_ClosesAdmissionWhileStopping(t *testi
 	if _, ok := host.beginPrompt(func() {}, nil); ok {
 		t.Fatal("a prompt was admitted onto the stopped process before its exit was handled")
 	}
-	waitFor(t, 8*time.Second, func() bool { return recorder.count() >= 2 && host.Status() == HostReady })
-	if _, ok := host.beginPrompt(func() {}, nil); !ok {
-		t.Fatal("prompt admission stayed closed after the restart")
-	}
+	// Ready is set just before the exit handler releases the fence, so wait for admission.
+	waitFor(t, 8*time.Second, func() bool {
+		if recorder.count() < 2 || host.Status() != HostReady {
+			return false
+		}
+		_, ok := host.beginPrompt(func() {}, nil)
+		return ok
+	})
 }
 
 func setHarnessWork(host *SessionHost, state harnessWorkState, progressAt time.Time) {
@@ -230,4 +250,84 @@ func TestSessionHost_IdleCredentialRestart_UnsupportedSessionsAreNotTouched(t *t
 			}
 		})
 	}
+}
+
+// A Stop that reports a cleanup error after the process exited still restarts the agent
+// once, and prompts stay out until the exit is handled.
+func TestSessionHost_IdleCredentialRestart_StopErrorKeepsAdmissionClosedUntilExit(t *testing.T) {
+	host, _, acpServer, recorder := newCredentialRotationTestHost(t, "mcp-first", time.Minute)
+	defer host.Stop()
+	wrapped := false
+	start := host.config.StartProcess
+	host.config.StartProcess = func(startup *agentStartup) (agentProcess, error) {
+		proc, err := start(startup)
+		if err != nil || wrapped {
+			return proc, err
+		}
+		wrapped = true
+		return &cleanupErrorStopProcess{fakeAgentProcess: proc.(*fakeAgentProcess)}, nil
+	}
+	startAgentThroughDoomedRequest(t, host, true)
+	<-acpServer.loadSessionIDs
+
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(time.Minute); got != IdleCredentialRestartRestarted {
+		t.Fatalf("outcome = %v, want Restarted (a cleanup error must not cause a repeated restart)", got)
+	}
+	if _, ok := host.beginPrompt(func() {}, nil); ok {
+		t.Fatal("a prompt was admitted onto the stopped process before its exit was handled")
+	}
+	// Ready is set just before the exit handler releases the fence, so wait for admission.
+	waitFor(t, 8*time.Second, func() bool {
+		if recorder.count() < 2 || host.Status() != HostReady {
+			return false
+		}
+		_, ok := host.beginPrompt(func() {}, nil)
+		return ok
+	})
+}
+
+// The agent can work with no prompt in flight (a turn it starts itself) and a tool call
+// can run silently for minutes: the restart waits for open tool calls and for the
+// settling window after the agent's last session update, both seen through the real
+// session/update handler.
+func TestSessionHost_IdleCredentialRestart_WaitsForAgentActivityWithoutAPrompt(t *testing.T) {
+	host, _, acpServer, recorder := newCredentialRotationTestHost(t, "mcp-first", time.Minute)
+	defer host.Stop()
+	startAgentThroughDoomedRequest(t, host, true)
+	<-acpServer.loadSessionIDs
+	firstProcess, _ := recorder.at(0)
+
+	var offset atomic.Int64
+	host.config.Now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
+	advance := func(d time.Duration) { offset.Add(int64(d)) }
+	client := &sessionHostClient{host: host}
+	update := func(u acpsdk.SessionUpdate) {
+		if err := client.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "sess", Update: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	update(acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+		ToolCallId: "call-long", Title: "run tests", Status: acpsdk.ToolCallStatusInProgress,
+	}})
+	advance(10 * time.Minute)
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(5 * time.Minute); got != IdleCredentialRestartBusy {
+		t.Fatalf("outcome with a silent tool call open = %v, want Busy", got)
+	}
+	completed := acpsdk.ToolCallStatusCompleted
+	update(acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		ToolCallId: "call-long", Status: acpsdk.PatchFromPtr(&completed),
+	}})
+	advance(time.Minute)
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(5 * time.Minute); got != IdleCredentialRestartBusy {
+		t.Fatalf("outcome a minute after the agent's last update = %v, want Busy", got)
+	}
+	if firstProcess.stopCount.Load() != 0 {
+		t.Fatal("the process was stopped while the agent was working")
+	}
+	advance(10 * time.Minute)
+	if got := host.RestartIdleAgentProcessForCredentialRenewal(5 * time.Minute); got != IdleCredentialRestartRestarted {
+		t.Fatalf("outcome after the agent went quiet = %v, want Restarted", got)
+	}
+	waitFor(t, 8*time.Second, func() bool { return recorder.count() >= 2 })
 }

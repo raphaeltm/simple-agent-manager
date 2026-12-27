@@ -53,6 +53,7 @@ func (c *sessionHostClient) SessionUpdate(_ context.Context, params acpsdk.Sessi
 	if c.host.replaySuppressed.Load() {
 		return nil
 	}
+	c.host.agentActivity.note(params, c.host.now())
 
 	if c.host.applyACPToolCallLifecycle(params) {
 		c.host.nudgeHarnessActivityReport()

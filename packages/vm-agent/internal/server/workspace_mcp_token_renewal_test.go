@@ -293,6 +293,27 @@ func TestSamMcpTokenRenewal_WaitsForIdleAndRecordsANeverIdleSessionOnce(t *testi
 	}
 }
 
+// A session that goes idle only after the previous token's lifetime passed, between two
+// passes, still ran past it: the restart records that once.
+func TestSamMcpTokenRenewal_IdleOnlyAfterTheLifetimeIsRecordedOnRestart(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	h.host.set(acp.IdleCredentialRestartBusy, true)
+	previousExpiry := mcpRenewalEpoch.Add(2 * time.Hour)
+	h.cp.answer(renewedReply("mcp-b", previousExpiry), notDueReply(previousExpiry.Add(18*time.Hour), 3600))
+
+	h.pass(0)
+	if h.state().reported {
+		t.Fatal("recorded before the lifetime passed")
+	}
+	h.host.set(acp.IdleCredentialRestartRestarted, true)
+	h.pass(3 * time.Hour)
+	waitFor(t, func() bool { return h.cp.reportsWith("renewed_never_idle") == 1 }, "hard stop recorded on the late restart")
+	h.pass(time.Minute)
+	if h.cp.reportsWith("renewed_never_idle") != 1 {
+		t.Fatal("the hard stop was recorded more than once")
+	}
+}
+
 // Instant answers that renewal is unavailable: no retry for that token, the session
 // carries on, and an agent still running past the lifetime is recorded once.
 func TestSamMcpTokenRenewal_UnavailableLatchesAndRecordsALifetimePassedWhileRunning(t *testing.T) {
