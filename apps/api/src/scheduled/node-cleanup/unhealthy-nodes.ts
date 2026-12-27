@@ -1,10 +1,8 @@
+import { deriveNodeHealth } from '@simple-agent-manager/worker-core';
+
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
-import {
-  deriveNodeHealth,
-  hasNodeHealthEvent,
-  recordNodeHealthEvent,
-} from '../../services/node-health';
+import { hasNodeHealthEvent, recordNodeHealthEvent } from '../../services/node-health';
 import { captureNodeLogsOnUnhealthy } from '../../services/node-log-capture';
 import {
   listStrandedNodeTasks,

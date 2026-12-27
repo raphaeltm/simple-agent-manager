@@ -81,7 +81,7 @@ to `.codex/` like any other code you let the agent run.
 
 SAM runs Google's Antigravity ACP server, version 1.4.5, and signs it in with your Gemini API key. Only Gemini models are available: Antigravity offers its Claude and GPT models only to ACP clients it recognizes by name, and SAM is not one of them yet.
 
-SAM downloads the release from Google when a workspace or Instant session first starts Antigravity and checks its SHA-256 digest. The download is about 320 MB and unpacks to about 1 GB, so the first start takes longer than for other agents. It runs on Linux x86_64 and arm64 devcontainers with glibc; Alpine (musl) images are not supported.
+SAM downloads the release from Google when a workspace or Instant session first starts Antigravity and checks its SHA-256 digest. The download is about 320 MB and unpacks to about 1 GB, so the first start takes longer than for other agents. It runs on Linux x86_64 and arm64 devcontainers with glibc, and on [your own Mac](/docs/guides/own-machines/); Alpine (musl) images are not supported.
 
 This release writes a `skills/system/run-workflow/SKILL.md` file into the repository when a session starts, so SAM turns off the tool that does it.
 

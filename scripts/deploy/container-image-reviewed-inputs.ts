@@ -60,7 +60,7 @@ export const REVIEWED_BUILD_SCRIPTS: Readonly<Record<string, { sha256: string; r
       reason: 'installs from the copied, checksum-verified codex runtime archive only',
     },
     'container-entrypoints/patch-acp-amp.py': {
-      sha256: '69d60cd8f785160beba1c30d51becedac0cbd599d490b9579c015f45311d2ec5',
+      sha256: 'f9c5968e62a397017bbf690ad44613ef2cef2d95ed0d1a49ccd00889be87f604',
       reason: 'edits files of the already-installed acp-amp tool; no network access',
     },
   };

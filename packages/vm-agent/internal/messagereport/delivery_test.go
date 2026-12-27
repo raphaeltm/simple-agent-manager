@@ -76,8 +76,7 @@ func (cp *fakeControlPlane) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cp.requests = append(cp.requests, payload.Messages)
 
 	reject := func(message string) {
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprintf(w, `{"error":"BAD_REQUEST","message":%q}`, message)
+		writeSAMRefusal(w, http.StatusBadRequest, message)
 	}
 	if len(body) > cp.payloadLimit {
 		reject(fmt.Sprintf("Payload exceeds %d byte limit", cp.payloadLimit))

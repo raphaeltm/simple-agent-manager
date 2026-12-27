@@ -124,6 +124,9 @@ type Server struct {
 	callbackResumeC        chan struct{}
 	nodeRepairLastAt       time.Time
 	nodeRepairNow          func() time.Time
+	// restartCheckedHook runs after a restart passed its unlocked credential check and before the
+	// claim re-reads under nodeCallbackMu. Tests only: it lets a write land in that gap.
+	restartCheckedHook     func()
 	callbackRevision       uint64       // protected by nodeCallbackMu, also fences identical token redelivery
 	httpClient             *http.Client // shared HTTP client with timeout for control-plane callbacks
 	done                   chan struct{}

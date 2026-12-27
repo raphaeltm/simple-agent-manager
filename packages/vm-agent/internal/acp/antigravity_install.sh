@@ -2,6 +2,11 @@
 set -eu
 
 version=1.4.5
+folder=linux
+if [ "$(uname -s)" = Darwin ]; then
+  folder=macos
+  sha256sum() { shasum -a 256 "$@"; }
+fi
 if ! command -v curl >/dev/null || ! command -v unzip >/dev/null || ! command -v sha256sum >/dev/null; then
   if command -v apt-get >/dev/null && [ "$(id -u)" = 0 ]; then
     apt-get update -qq
@@ -25,6 +30,10 @@ case "$(uname -s)/$(uname -m)" in
     asset=linux-arm64
     digest=7d64246633ae094f67e3bbcd2d679e89048f91346d5339313336e7483f40f056
     ;;
+  Darwin/arm64)
+    asset=darwin-arm64
+    digest=886fff7767d08994ca39eb02c3d01a7532c7325a94aa33aaf52d52068733284f
+    ;;
   *) echo 'Antigravity: unsupported platform' >&2; exit 1 ;;
 esac
 
@@ -38,7 +47,7 @@ stage=$(mktemp -d "$lib/.install.XXXXXX")
 # before the stage is removed, so the launcher never points at missing files.
 trap 'if [ -e "$stage/previous" ] && [ ! -e "$lib/$version" ]; then mv "$stage/previous" "$lib/$version"; fi; rm -rf "$stage"' 0
 trap 'exit 1' HUP INT TERM
-curl --proto =https --proto-redir =https -fLsS --retry 2 "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-$version-$asset.zip" -o "$stage/archive.zip"
+curl --proto =https --proto-redir =https -fLsS --retry 2 "https://dl.google.com/agy-extensions/releases/$folder/agy-acp-server-$version-$asset.zip" -o "$stage/archive.zip"
 printf '%s  %s\n' "$digest" "$stage/archive.zip" | sha256sum -c -
 mkdir "$stage/release"
 unzip -q "$stage/archive.zip" agy_acp_server.par localharness_external -d "$stage/release"

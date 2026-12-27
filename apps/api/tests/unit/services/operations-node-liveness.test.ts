@@ -83,6 +83,17 @@ describe('nodeLivenessVerdict', () => {
     expect(result.reasons[0]).toContain('health: unhealthy');
   });
 
+  it('a silent deployment server is said to be reported only, not drained', () => {
+    const silent = (nodeRole: string) =>
+      nodeLivenessVerdict(
+        facts({ node: { ...facts().node, nodeRole, healthStatus: 'unhealthy' } }),
+        NOW
+      ).reasons[0];
+    expect(silent('deployment')).toContain('never drains or releases one');
+    expect(silent('deployment')).not.toContain('drains its workspaces');
+    expect(silent('workspace')).toContain('drains its workspaces and then releases it');
+  });
+
   it('a warm node reports its teardown deadline, and overdue once it passes', () => {
     const warm = facts({
       lifecycle: {
@@ -153,8 +164,7 @@ describe('nodeLivenessVerdict', () => {
         .verdict
     ).toContain('User-owned');
     expect(
-      nodeLivenessVerdict(facts({ node: { ...facts().node, nodeRole: 'deployment' } }), NOW)
-        .verdict
+      nodeLivenessVerdict(facts({ node: { ...facts().node, nodeRole: 'deployment' } }), NOW).verdict
     ).toContain('deployment');
     expect(
       nodeLivenessVerdict(facts({ node: { ...facts().node, status: 'deleted' } }), NOW)

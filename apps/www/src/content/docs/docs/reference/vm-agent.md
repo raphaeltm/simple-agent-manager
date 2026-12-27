@@ -265,11 +265,43 @@ the ordinary request-attempt budget; existing queue count, spool and retention
 limits still bound storage. Genuine SAM identity rejection remains terminal.
 Response bodies are excluded from failure diagnostics.
 
+Workspace callback-token renewal, the sam-mcp token exchange and workspace
+message delivery read refusals through the same recognition
+(`internal/callbackresponse/rejection.go:ReadAnswer`). It accepts SAM's JSON
+error contract for 400 (`BAD_REQUEST`), 401, 403, 404, 409 and 410; for 409 on
+message delivery the code is `SESSION_MESSAGE_LIMIT_EXCEEDED`. A body longer
+than the read limit is never treated as SAM's. Only a recognised refusal takes
+its scoped stop:
+
+- **Renewal** latches the workspace's credential as rejected
+  (`internal/server/workspace_callback_token_renewal.go:classifyWorkspaceTokenRenewal`).
+  Any other answer is retried on the renewal back-off (1, 2, 4, 8, 16 minutes,
+  then every `WORKSPACE_CALLBACK_TOKEN_RENEWAL_RETRY_MAX`), which stays far inside the
+  half of the token lifetime left when renewal starts.
+- **sam-mcp exchange** stops for that session and keeps its current token
+  (`internal/server/workspace_mcp_token_rotation.go:classifySamMcpTokenRotation`).
+  Any other answer is treated like a server error and retried within the
+  bounded rotation attempts.
+- **Message delivery** holds rows on a refused credential (401), stops the
+  session on 403/404/410, marks the message limit on 409 and drops only rows SAM
+  rejected with 400 (`internal/messagereport/sender.go:handleBatchResponse`).
+  Any other answer leaves the rows queued and retried with capped back-off
+  inside the outbox size limit, also when rows are being sent one at a time
+  after SAM refused their batch (`internal/messagereport/sender_rows.go`).
+  During a chat session switch the old session's rows get one bounded attempt;
+  if SAM gives no verdict they are kept in quarantine for export, as for any
+  failed handoff (`internal/messagereport/session_switch.go`). Whether a
+  refusal is SAM's is decided on up to 16 KiB of the answer;
+  `MSG_RESPONSE_MAX_BYTES` only limits what is kept for diagnostics.
+
+Bodies of unrecognised answers are not logged.
+
 ## Repairing node callbacks
 
 The management-authenticated `GET /system-info` response includes optional
 `callbackCredential.issuedAt`, `expiresAt`, and `persistedIssuedAt` Unix-second
-timestamps. Compare them before repair, after repair and after agent restart to
+timestamps, and `callbackCredential.restartCheck`, which is `true` on agents that check
+their saved credential before a restart (see below). Compare them before repair, after repair and after agent restart to
 confirm the replacement persisted. Missing fields mean unknown (including older
 agents or an unreadable credential file); never treat them as zero. Credentials,
 fingerprints and file paths are not returned. Public health does not expose them.
@@ -300,6 +332,41 @@ the repaired identity, including when a credential is redelivered unchanged
 (`nodeCallbackIdentity`, `markControlPlaneCallbacksTerminalIfCurrent`,
 `refreshNodeCallbackToken`). Regular heartbeat renewal also persists replacement
 node credentials before adopting them.
+
+## Restarting the agent safely
+
+A restarted agent loads its node callback credential from `CALLBACK_TOKEN_FILE`. If that saved
+credential cannot be loaded, is not valid for this node, belongs to an earlier callback
+generation, or is about to expire, the new agent cannot report and the server goes silent.
+
+`POST /admin/restart-agent` therefore requires a precondition body:
+
+```json
+{ "savedCallbackCredential": { "minValidSeconds": 3600, "callbackGeneration": null } }
+```
+
+`callbackGeneration` is the generation SAM holds for the node (`null` for VM nodes, which do not
+rotate it); it must be present, and `minValidSeconds` is at most a week. The agent reads the saved
+file under the lock that heartbeat renewal and callback repair take before they write it, then
+validates it without that lock, because validation can fetch SAM's signing keys
+(`restart_credential_check.go:savedCredentialRefusal`). It claims the restart only after taking
+the lock again and finding the same credential in the file, still valid for `minValidSeconds`
+from that moment (`restartClaimRefusalLocked`). After the claim, renewal and repair only replace
+the file with a newer credential of the same generation, so the file stays valid
+(`internal/server/self_restart.go:handleRestartAgent`). It answers `409` with a `reason` of
+`saved_credential_unavailable`, `saved_credential_invalid`,
+`saved_credential_generation_mismatch` or `saved_credential_expiring` and does not restart; `503`
+when the credential was replaced between the check and the claim (ask again); a missing or
+malformed body is `400`. The response never contains the credential.
+
+**Restart VM agent** in Operations first reads `/system-info` and refuses, without asking the
+agent to restart, when the server does not answer or its agent does not advertise
+`restartCheck`. This also refuses older builds whose credential would have been fine, because SAM
+cannot tell them apart from unsafe ones. It waits for the server as long as other operator
+requests do (`NODE_AGENT_REQUEST_TIMEOUT_MS`), not the shorter background timeout. Each refusal
+names its reason and the next step (usually **Repair node callbacks**, which saves a fresh
+credential without a restart); there is no override
+(`apps/api/src/services/operations-actions/restart-vm-agent.ts:restartVmAgent`).
 
 ### Durable workspace credential encryption
 

@@ -34,13 +34,14 @@ export function generateId(): string {
 
 /**
  * Persist a single error to the observability D1 database.
- * Validates/truncates fields. Fails silently on D1 errors (logs to console).
+ * Validates/truncates fields. Fails silently on D1 errors (logs to console) and returns whether
+ * the row was written, for the few callers that retry a warning that did not land.
  */
 export async function persistError(
   db: D1Database,
   input: PersistErrorInput,
   env?: ObservabilityFieldLimitEnv
-): Promise<void> {
+): Promise<boolean> {
   try {
     const source = VALID_SOURCES.has(input.source) ? input.source : 'api';
     const level = input.level && VALID_LEVELS.has(input.level) ? input.level : 'error';
@@ -79,11 +80,13 @@ export async function persistError(
       userAgent: input.userAgent ? truncate(input.userAgent, userAgentMaxLength) : null,
       timestamp: input.timestamp ?? Date.now(),
     });
+    return true;
   } catch (err) {
     // Fail-silent: never let observability writes impact the caller
     log.warn('observability.persist_error_failed', {
       error: err instanceof Error ? err.message : String(err),
     });
+    return false;
   }
 }
 

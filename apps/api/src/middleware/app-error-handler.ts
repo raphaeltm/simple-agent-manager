@@ -10,6 +10,7 @@ import type { Env } from '../env';
 import { clientIpFromHeaders } from '../lib/client-ip';
 import { d1CauseCode, d1ErrorCategory, isFailedQueryError } from '../lib/d1-error-code';
 import { log, serializeError } from '../lib/logger';
+import { redactRequestPath } from '../lib/redact-request-path';
 import { getTaskSubmitOperation } from '../lib/task-submit-diagnostics';
 import { GcpApiError, sanitizeGcpError } from '../services/gcp-errors';
 import { persistError, redactSensitiveData } from '../services/observability';
@@ -79,7 +80,7 @@ function scheduleErrorPersistence(
         ...(failingOperation ? { failingOperation } : {}),
         ...(causeCode ? { causeCode } : {}),
         ...(d1Category ? { d1Category } : {}),
-        path: new URL(c.req.url).pathname,
+        path: redactRequestPath(new URL(c.req.url).pathname),
         method: c.req.method,
         status,
         ...identifiers,
@@ -117,6 +118,7 @@ function scheduleErrorPersistence(
 export function handleAppError(err: Error, c: AppContext): Response {
   const path = new URL(c.req.url).pathname;
   if (isBenignDisconnect(err, path)) {
+    // Only the fixed BENIGN_DISCONNECT_PATHS reach here; none carries a credential.
     log.warn('request_disconnected', {
       path,
       method: c.req.method,

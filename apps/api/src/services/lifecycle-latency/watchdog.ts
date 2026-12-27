@@ -129,7 +129,7 @@ export async function runLifecycleLatencyWatchdog(
         ).bind(nowIso, watch.entityType, row.id, row.status, row.first_seen_at)
       )
     );
-    const writes: Promise<void>[] = [];
+    const writes: Promise<boolean>[] = [];
     for (const [index, { watch, row }] of alerts.entries()) {
       if ((claims[index]?.meta.changes ?? 0) !== 1) continue;
       result.alerted += 1;

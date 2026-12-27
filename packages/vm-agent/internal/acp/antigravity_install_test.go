@@ -19,6 +19,7 @@ type antigravityInstallCase struct {
 	// working release has already been moved aside.
 	failReplace bool
 	wantAsset   string
+	mac         bool
 }
 
 // Execute the real installer under /bin/sh. Only platform detection and the
@@ -31,6 +32,8 @@ func TestAntigravityReleaseInstaller(t *testing.T) {
 		{name: "reinstall replaces release and sweeps leftovers", arch: "x86_64", previous: true, wantAsset: "linux-x86_64"},
 		{name: "checksum mismatch preserves installed release", arch: "x86_64", previous: true, corrupt: true, wantAsset: "linux-x86_64"},
 		{name: "failed replacement restores installed release", arch: "x86_64", previous: true, failReplace: true, wantAsset: "linux-x86_64"},
+		{name: "Mac", arch: "arm64", mac: true, wantAsset: "darwin-arm64"},
+		{name: "Mac with an Intel processor rejects before download", arch: "x86_64", mac: true},
 		{name: "musl rejects before download", arch: "x86_64", libc: "musl"},
 		{name: "unsupported arch rejects before download", arch: "riscv64"},
 	} {
@@ -41,7 +44,7 @@ func TestAntigravityReleaseInstaller(t *testing.T) {
 			if (err == nil) != wantOK {
 				t.Fatalf("success=%v want %v: %s", err == nil, wantOK, output)
 			}
-			f.assertDownload(t, tt.wantAsset)
+			f.assertDownload(t, map[bool]string{false: "linux", true: "macos"}[tt.mac], tt.wantAsset)
 			if wantOK {
 				f.assertInstalled(t)
 			} else if tt.previous {
@@ -86,6 +89,11 @@ func newAntigravityInstallFixture(t *testing.T, tt antigravityInstallCase) antig
 		"uname": "case \"$1\" in -s) echo Linux;; -m) echo " + tt.arch + ";; esac\n",
 		"ldd":   "echo '" + tt.libc + " libc'\n",
 		"curl":  "printf '%s\\n' \"$@\" > \"$PROBE_LOG\"\nwhile [ \"$1\" != -o ]; do shift; done\ncp \"$PROBE_ARCHIVE\" \"$2\"\n",
+	}
+	if tt.mac {
+		stubs["uname"] = strings.Replace(stubs["uname"], "Linux", "Darwin", 1)
+		stubs["sha256sum"] = "exit 1\n" // a Mac has only shasum
+		stubs["shasum"] = "[ \"$1 $2\" = '-a 256' ] || exit 1\nshift 2\nexec " + mustLookPath(t, "sha256sum") + " \"$@\"\n"
 	}
 	if tt.failReplace {
 		stubs["mv"] = "case \"$1\" in */release) exit 1;; esac\nexec /bin/mv \"$@\"\n"
@@ -146,7 +154,7 @@ func (f antigravityInstallFixture) command() *exec.Cmd {
 	return cmd
 }
 
-func (f antigravityInstallFixture) assertDownload(t *testing.T, wantAsset string) {
+func (f antigravityInstallFixture) assertDownload(t *testing.T, folder, wantAsset string) {
 	t.Helper()
 	log, err := os.ReadFile(filepath.Join(f.root, "download.log"))
 	if wantAsset == "" {
@@ -158,7 +166,7 @@ func (f antigravityInstallFixture) assertDownload(t *testing.T, wantAsset string
 	if err != nil {
 		t.Fatalf("no download recorded: %v", err)
 	}
-	want := "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-" + antigravityVersion + "-" + wantAsset + ".zip"
+	want := "https://dl.google.com/agy-extensions/releases/" + folder + "/agy-acp-server-" + antigravityVersion + "-" + wantAsset + ".zip"
 	if !strings.Contains(string(log), want+"\n") || !strings.Contains(string(log), "=https\n") {
 		t.Fatalf("download args = %q, want HTTPS-only %s", log, want)
 	}

@@ -9,7 +9,7 @@
  * | sleep_session      | `sleepWorkspaceSession` (the Sleep button)                       |
  * | delete_workspace   | `cleanupWorkspaceForDeletion` (the proof-bearing deletion queue) |
  * | delete_node        | `deleteOwnedNode` (strict provider teardown, the Delete button)  |
- * | restart_vm_agent   | `nodeAgentRequest` POST /admin/restart-agent                     |
+ * | restart_vm_agent   | `restartVmAgent` (saved-credential check, then the restart)      |
  * | cancel_stuck_task  | `cancelTask` (the task Cancel control)                           |
  *
  * Each runs as the resource's OWNER, read from the row: the shared functions re-check
@@ -28,12 +28,7 @@ import type { Env } from '../../env';
 import { AppError } from '../../middleware/error';
 import { deleteOwnedNode } from '../../routes/nodes/delete';
 import { cancelTask } from '../cancel-task';
-import {
-  getNodeAgentBackgroundRequestTimeoutMs,
-  hibernateAgentSessionOnNode,
-  NodeAgentHttpError,
-  nodeAgentRequest,
-} from '../node-agent';
+import { hibernateAgentSessionOnNode } from '../node-agent';
 import { recordNodeLifecycleDecision } from '../node-lifecycle-decisions';
 import { handOffEmptyWorkspaceNode } from '../node-warm-handoff';
 import type { OperationsAccessContext } from '../operations-access';
@@ -41,6 +36,7 @@ import { listAcpSessions } from '../project-data';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from '../session-sleep';
 import { cleanupWorkspaceForDeletion } from '../workspace-cleanup';
 import { repairNodeCallbacks } from './repair-node-callbacks';
+import { restartVmAgent } from './restart-vm-agent';
 import type {
   ActionTarget,
   ChatSessionTarget,
@@ -238,57 +234,6 @@ async function deleteNode(env: Env, target: NodeTarget): Promise<ActionExecution
     throw error;
   }
   return { status: 'succeeded', message: 'Node deleted; provider termination confirmed' };
-}
-
-async function restartVmAgent(
-  env: Env,
-  grant: OperationsAccessContext,
-  target: NodeTarget
-): Promise<ActionExecutionResult> {
-  const { node } = target;
-  if (node.runtime !== 'vm') {
-    return {
-      status: 'unsupported',
-      message: `Node runtime ${node.runtime} has no restartable VM agent`,
-    };
-  }
-  if (node.status !== 'running') {
-    return { status: 'unsupported', message: `Node is ${node.status}, not running` };
-  }
-  try {
-    // Signed for the gated operator, as the Operations node reach-in tools are; the agent
-    // checks the token's node binding (node-scoped, no workspace claim).
-    const response = await nodeAgentRequest(node.id, env, '/admin/restart-agent', {
-      method: 'POST',
-      userId: grant.userId,
-      requestTimeoutMs: getNodeAgentBackgroundRequestTimeoutMs(env),
-    });
-    return {
-      status: 'accepted',
-      message: 'VM agent restart accepted; systemd starts a fresh agent',
-      detail: {
-        alreadyRequested:
-          typeof response === 'object' && response !== null && 'alreadyRequested' in response
-            ? Boolean((response as { alreadyRequested?: unknown }).alreadyRequested)
-            : false,
-      },
-    };
-  } catch (error) {
-    // Rollout compatibility (rule 54): an agent built before the endpoint answers 404.
-    if (error instanceof NodeAgentHttpError && error.statusCode === 404) {
-      return {
-        status: 'unsupported',
-        message: 'This node runs a VM agent without restart support',
-      };
-    }
-    if (error instanceof NodeAgentHttpError && error.statusCode === 409) {
-      return {
-        status: 'unsupported',
-        message: 'The node agent refused a restart (standalone mode)',
-      };
-    }
-    throw error;
-  }
 }
 
 async function cancelStuckTask(env: Env, target: TaskTarget): Promise<ActionExecutionResult> {
