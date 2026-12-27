@@ -226,6 +226,8 @@ jobs:
               - 'scripts/ci/verify-codex-runtime-image.sh'
               - 'scripts/deploy/prepare-codex-runtime-artifact.sh'
               - 'scripts/ci/verify-vm-agent-reproducible-build.sh'
+              - 'scripts/deploy/publish-vm-agent-artifacts.sh'
+              - 'scripts/deploy/resolve-vm-agent-release.sh'
             cli:
               - 'packages/cli/**'
               - 'packages/vm-agent/internal/config/**'
@@ -1235,6 +1237,7 @@ jobs:
       - durable-object-worker-shards
       - pulumi-infra
       - vm-agent-test
+      - vm-agent-reproducible-build
       - selfhost-email
       - selfhost-dns
       - selfhost-live
@@ -1303,7 +1306,9 @@ jobs:
   vm-agent-test:
     name: VM Agent Test
     needs: [changes]
-    if: needs.changes.outputs.vm-agent == 'true' && !github.event.pull_request.draft
+    if: (github.event_name == 'push' || needs.changes.outputs.vm-agent == 'true' || needs.changes.outputs.ci-workflow == 'true') && !github.event.pull_request.draft
+    # Observed: ~10m35s without reproducibility; slow checkout adds 3m36s.
+    # 20m leaves ~5m49s for test growth and runner variance.
     timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
@@ -1348,6 +1353,26 @@ jobs:
         run: |
           SAM_STEER_CLAUDE_ACP="$(command -v claude-agent-acp)" SAM_STEER_CLAUDE_CODE="$(command -v claude)" \
             go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude'
+
+  vm-agent-reproducible-build:
+    name: VM Agent Reproducible Build
+    needs: [changes]
+    if: (github.event_name == 'push' || needs.changes.outputs.vm-agent == 'true' || needs.changes.outputs.ci-workflow == 'true') && !github.event.pull_request.draft
+    # Observed clean builds: 4m02s–5m44s. Allow ~30s setup + 3m43s checkout,
+    # leaving ~5m03s headroom within an independent 15m deadline.
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: packages/vm-agent/go.sum
+
+      - name: Assert Go version
+        run: go version | grep -E '^go version go1\.26\.12 '
 
       # Static, host-independent release bytes: the deploy refuses to overwrite an immutable
       # release key with different bytes, so Actions and the installer must agree.
