@@ -274,11 +274,10 @@ export function createIdbQueryPersister(
       cancelPendingWrites();
       written.clear();
       headerSeen = false;
-      try {
-        await deleteRecords(store, (key) => isKeyOf(storageKey, key));
-      } catch {
-        // Nothing recoverable — the record either never existed or IDB is gone.
-      }
+      // Not awaited: a restore waits for this, and before the identity is confirmed the deletion
+      // itself waits (`storeWritingAfter`). A failure is not recoverable: the records either never
+      // existed or IDB is gone.
+      void deleteRecords(store, (key) => isKeyOf(storageKey, key)).catch(() => undefined);
     },
 
     cancelPendingWrites,

@@ -14,6 +14,8 @@ const CHAT = '/projects/proj-test-1/chat/session-1';
 const LAST_MESSAGE = 'The transcript was already on this device.';
 const HINT_KEY = 'sam-identity-hint:v1';
 const IMAGE_URL = 'https://images.example.test/chart.png';
+/** Loaded by the browser while Mermaid draws the diagram below, before anything is sanitized. */
+const DIAGRAM_URL = 'https://images.example.test/fill.svg';
 const TOPIC =
   'Why does reopening a chat wait for the network, with a long token https://example.com/' +
   'a'.repeat(90);
@@ -62,7 +64,11 @@ const SESSION = {
 };
 const MESSAGES = [
   ['user', 'Why does opening this chat take so long?'],
-  ['assistant', `Here is the timing chart.\n\n![Timing chart](${IMAGE_URL})`],
+  [
+    'assistant',
+    `Here is the timing chart.\n\n![Timing chart](${IMAGE_URL})\n\n` +
+      `\`\`\`mermaid\nclassDiagram\n  class Device\n  style Device fill:url(${DIAGRAM_URL}#p)\n\`\`\`\n\n`,
+  ],
   ['assistant', LAST_MESSAGE],
 ].map(([role, content], index) => ({
   id: `msg-${index}`,
@@ -90,6 +96,7 @@ class Backend {
   answer: SessionAnswer = signedInAs(ALICE);
   /** The user the cookie belongs to decides what the API gives. */
   project: { status: number; json: unknown } = { status: 200, json: PROJECT };
+  session: Record<string, unknown> = SESSION;
   sent: string[] = [];
   projectAsked = false;
   private projectReady: Promise<void> = Promise.resolve();
@@ -131,6 +138,10 @@ class Backend {
       this.sent.push('GET image');
       await route.fulfill({ status: 404 });
     });
+    await context.route(`${DIAGRAM_URL}*`, async (route) => {
+      this.sent.push('GET diagram');
+      await route.fulfill({ status: 404 });
+    });
     await context.route('**/api/**', async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
@@ -156,11 +167,11 @@ class Backend {
       }
       const projectPath = /^\/api\/projects\/[^/]+(\/.*)$/.exec(path)?.[1];
       if (projectPath === '/sessions') {
-        return route.fulfill({ json: { sessions: [SESSION], total: 1 } });
+        return route.fulfill({ json: { sessions: [this.session], total: 1 } });
       }
       if (projectPath === '/sessions/session-1') {
         return route.fulfill({
-          json: { session: SESSION, messages: MESSAGES, hasMore: false, state: null },
+          json: { session: this.session, messages: MESSAGES, hasMore: false, state: null },
         });
       }
       return route.fulfill({
@@ -277,6 +288,11 @@ test.describe('Saved chat before the session check, installed app', () => {
       page.getByRole('status').filter({ hasText: 'Verifying your session' })
     ).toHaveCount(1);
     await expect(palette).toHaveCount(0);
+    // Nothing is on its way.
+    await expect(page.getByTestId('background-fetch-indicator')).toHaveAttribute(
+      'data-refreshing',
+      'false'
+    );
     expect(await readDisk(page)).toEqual(diskBefore);
     await assertNoOverflow(page);
     await screenshot(page, 'saved-chat-unconfirmed', { scopeToProject: true });
@@ -292,6 +308,7 @@ test.describe('Saved chat before the session check, installed app', () => {
           'GET /api/projects/proj-test-1',
           'GET /api/projects/proj-test-1/sessions/session-1',
           'GET image',
+          'GET diagram',
           'WS /api/projects/proj-test-1/sessions/ws',
           'WS /api/notifications/ws',
           'POST /api/projects/proj-test-1/sessions/session-1/agent-sessions/agent-session-1/resume',
@@ -304,6 +321,55 @@ test.describe('Saved chat before the session check, installed app', () => {
     // Still there once the lists it asks for have arrived.
     await expect.poll(() => backend.sent).toContain('GET /api/nodes');
     await expect(palette).toBeVisible();
+  });
+
+  test('a working chat does not claim a lost connection while nothing is connected', async ({
+    context,
+    page,
+  }) => {
+    backend.session = { ...SESSION, isIdle: false, agentCompletedAt: null };
+    await page.goto(CHAT);
+    // Not `saveChat`: the copy already on disk is of the idle chat.
+    await expect
+      .poll(async () => JSON.stringify(await readDisk(page)).replaceAll('\\', ''))
+      .toContain('"isIdle":false');
+    await page.close();
+    backend.holdSession();
+    const reopened = await context.newPage();
+    await reopened.goto(CHAT);
+    await expect(lastMessage(reopened)).toBeVisible();
+    await reopened.waitForTimeout(1_500);
+    await expect(reopened.getByText('Disconnected')).toHaveCount(0);
+  });
+
+  test('selecting text offers no comment until the session check answers', async ({ page }) => {
+    const answer = backend.holdSession();
+    await page.goto(CHAT);
+    await expect(lastMessage(page)).toBeVisible();
+    const bar = page.getByLabel('Comment on selection');
+    await selectFirstMessage(page);
+    await page.waitForTimeout(500);
+    await expect(bar).toHaveCount(0);
+    answer(signedInAs(ALICE));
+    await expect(composer(page)).toBeEnabled();
+    await selectFirstMessage(page);
+    await expect(bar).toBeVisible();
+  });
+
+  test('a sleeping chat: the message box fits its longer text once confirmed', async ({
+    context,
+    page,
+  }) => {
+    backend.session = { ...SESSION, status: 'sleeping' };
+    await saveChat(context);
+    const answer = backend.holdSession();
+    await page.goto(CHAT);
+    await expect(composer(page)).toHaveAttribute('placeholder', 'Verifying your session...');
+    answer(signedInAs(ALICE));
+    await expect(composer(page)).toHaveAttribute('placeholder', /wake/);
+    await expect
+      .poll(() => composer(page).evaluate((box) => box.scrollHeight - box.clientHeight))
+      .toBeLessThanOrEqual(1);
   });
 
   test('what is saved to do this names the user and nothing more', async ({ page }) => {
@@ -432,6 +498,48 @@ test.describe('Saved chat before the session check, installed app', () => {
     });
   }
 
+  test('a page left open without an answer stops showing the chat after a day', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    backend.answer = unreachable;
+    await page.goto(CHAT);
+    await expect(lastMessage(page)).toBeVisible();
+    await page.clock.fastForward('23:30:00');
+    await page.waitForTimeout(500);
+    await expect(lastMessage(page)).toBeVisible();
+
+    await page.clock.fastForward('01:00:00');
+    await expect(page.getByText('Could not verify your session')).toBeVisible();
+    await expect(lastMessage(page)).toHaveCount(0);
+  });
+
+  test('offline with saved chats that are too old: it says so and does not just wait', async ({
+    page,
+  }) => {
+    await page.goto('/favicon.png');
+    await page.evaluate(async () => {
+      const open = indexedDB.open('keyval-store');
+      await new Promise((resolve) => (open.onsuccess = resolve));
+      const store = open.result.transaction('keyval', 'readwrite').objectStore('keyval');
+      const keys = store.getAllKeys();
+      const values = store.getAll();
+      await new Promise((resolve) => (values.onsuccess = resolve));
+      keys.result.forEach((key, i) => {
+        const record = values.result[i] as { timestamp?: number };
+        if (record.timestamp) {
+          store.put({ ...record, timestamp: record.timestamp - 25 * 3_600_000 }, key);
+        }
+      });
+      await new Promise((resolve) => (store.transaction.oncomplete = resolve));
+      open.result.close();
+    });
+    backend.answer = unreachable;
+    await page.goto(CHAT);
+    await expect(page.getByText('Could not verify your session')).toBeVisible();
+    await expect(lastMessage(page)).toHaveCount(0);
+  });
+
   test('approval withdrawn: the saved chat is deleted and the approval page is shown', async ({
     page,
   }) => {
@@ -467,10 +575,17 @@ test.describe('Saved chat before the session check, installed app', () => {
     const answer = backend.holdSession();
     await page.goto(CHAT);
     await expect(lastMessage(page)).toBeVisible();
-    await expect(page.getByRole('link', { name: /admin/i })).toHaveCount(0);
+    // Inside a project the entry sits in a menu that slides in. Text finds it there too.
+    const adminEntry = page.getByText('Admin', { exact: true });
+    await expect(adminEntry).toHaveCount(0);
     answer(signedInAs({ ...ALICE, user: { ...ALICE.user, role: 'superadmin' } }));
     await expect(composer(page)).toBeEnabled();
     await expect(lastMessage(page)).toBeVisible();
+    if ((page.viewportSize()?.width ?? 0) < 1024) {
+      await page.getByRole('button', { name: 'Open navigation menu' }).click();
+    }
+    await page.getByRole('button', { name: /show global navigation/i }).click();
+    await expect(adminEntry).toBeInViewport();
   });
 
   for (const [name, answered] of [
@@ -500,6 +615,9 @@ test.describe('Saved chat before the session check, installed app', () => {
       }
 
       if (answered === unreachable) {
+        // Without a connection a check fails at once: the tap has to be seen all the same.
+        await notice(page).getByRole('button', { name: 'Try again' }).click();
+        await expect(notice(page).getByRole('button', { name: 'Checking...' })).toBeVisible();
         const answer = backend.holdSession();
         await notice(page).getByRole('button', { name: 'Try again' }).click();
         answer(signedInAs(ALICE));
@@ -577,6 +695,22 @@ async function expectOnlyTheWait(page: Page): Promise<void> {
   // The whole text of the page, drawn or not.
   const text = await page.locator('body').textContent();
   for (const saved of SAVED_TEXTS) expect(text).not.toContain(saved);
+  // Nothing about the user or the chat is asked for either; what the sign-in page offers is public.
+  expect([...new Set(backend.sent)].sort()).toEqual([
+    'GET /api/auth/get-session',
+    'GET /api/config/platform-capabilities',
+  ]);
+}
+
+/** Select the first message's text, as a reader's drag would. */
+async function selectFirstMessage(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const paragraph = document.querySelector('[data-comment-anchor] p');
+    if (!paragraph) throw new Error('no message to select');
+    window.getSelection()?.selectAllChildren(paragraph);
+    document.dispatchEvent(new Event('selectionchange'));
+    document.dispatchEvent(new Event('mouseup'));
+  });
 }
 
 // The build under test sets no VITE_CHAT_PAINT_BEFORE_AUTH, and nothing here says the page is
@@ -585,6 +719,7 @@ test.describe('Saved chat before the session check, browser tab', () => {
   test('waits for the session check and saves nothing for it', async ({ context, page }) => {
     await saveChat(context, false);
     const answer = backend.holdSession();
+    backend.sent = [];
     await page.goto(CHAT);
     await expectOnlyTheWait(page);
     // The chat itself is on the device, so it is the wait that keeps it off the screen.
@@ -626,6 +761,7 @@ test.describe('Saved chat before the session check, browser tab', () => {
 
     test('still waits for the session check', async ({ page }) => {
       const answer = backend.holdSession();
+      backend.sent = [];
       await page.goto(CHAT);
       await expectOnlyTheWait(page);
       const left = await savedForChatFirst(page);

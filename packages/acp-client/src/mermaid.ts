@@ -8,8 +8,10 @@
  *    (no `<foreignObject>`), and a diagram's own directives can neither switch
  *    HTML labels back on nor inject CSS.
  * 2. The SVG is sanitized to an SVG-only allowlist in which every reference must
- *    point inside the document, so the browser never fetches a resource that a
- *    diagram names.
+ *    point inside the document, so the finished diagram loads nothing it names.
+ *
+ * Neither covers the moment Mermaid lays the diagram out in the live page: a host page
+ * that must not load anything yet holds diagrams back (`./diagram-gate`).
  *
  * Every Mermaid renderer goes through `renderMermaidSvg`. Mermaid and DOMPurify
  * are passed in rather than imported, so this module adds neither to a caller's
@@ -22,6 +24,8 @@ import type {
   UponSanitizeElementHookEvent,
 } from 'dompurify';
 import type { Mermaid, MermaidConfig } from 'mermaid';
+
+import { diagramsAllowed } from './diagram-gate';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const MERMAID_FONT = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -340,6 +344,7 @@ export async function renderMermaidSvg(
     mermaid.initialize(MERMAID_CONFIG);
     configuredMermaids.add(mermaid);
   }
+  await diagramsAllowed();
   const { svg } = await mermaid.render(diagramId, source);
   return sanitizeMermaidSvg(svg, domPurify);
 }

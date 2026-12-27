@@ -34,6 +34,9 @@ const HINT_KEY = 'sam-identity-hint:v1';
 /** Longest the page waits for the saved copy to be deleted before it reloads anyway. */
 const DISCARD_TIMEOUT_MS = 1_000;
 
+/** How often a page still waiting for the server checks that the hint may still be used. */
+const EXPIRY_CHECK_MS = 60_000;
+
 export interface SavedIdentity {
   id: string;
   name: string | null;
@@ -111,6 +114,21 @@ export function forgetIdentity(): void {
 }
 
 /**
+ * Delete a user's saved copy. Until that is done the hint keeps their id, too old to be used, so an
+ * interrupted deletion is repeated when the server next answers ({@link rememberIdentity}).
+ */
+async function discardIdentity(id: string): Promise<void> {
+  const retired: IdentityHint = { id, name: null, resolvedAt: 0 };
+  try {
+    localStorage.setItem(HINT_KEY, JSON.stringify(retired));
+  } catch {
+    forgetIdentity();
+  }
+  await deleteSavedCopy(id);
+  if (storedHint()?.resolvedAt === 0) forgetIdentity();
+}
+
+/**
  * Record what the server just answered: the user it confirmed, or nobody.
  *
  * If this device remembered somebody else, their saved copy is deleted too. That also covers a
@@ -119,8 +137,7 @@ export function forgetIdentity(): void {
 export function rememberIdentity(user: SavedIdentity | null): void {
   const previousId = storedHint()?.id;
   if (typeof previousId === 'string' && previousId !== user?.id) {
-    forgetIdentity();
-    void deleteSavedCopy(previousId);
+    void discardIdentity(previousId);
   }
   if (!user || !savedChatFirstAllowed()) return;
   const hint: IdentityHint = { id: user.id, name: user.name, resolvedAt: Date.now() };
@@ -140,6 +157,7 @@ export interface UnconfirmedIdentity {
 /** The identity this page load started on, until the server confirms it. */
 let current: UnconfirmedIdentity | null = null;
 let stopListening: (() => void) | null = null;
+let expiryCheck: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
 
 function update(next: UnconfirmedIdentity | null): void {
@@ -150,6 +168,12 @@ function update(next: UnconfirmedIdentity | null): void {
 function stopListeningForSignOut(): void {
   stopListening?.();
   stopListening = null;
+  clearInterval(expiryCheck);
+}
+
+/** A page left open without an answer: the age limit holds for it too, not only when it opens. */
+function leaveWhenExpired(): void {
+  if (!usableHint()) window.location.reload();
 }
 
 /**
@@ -164,6 +188,7 @@ export function startSavedIdentity(): void {
   holdRequests();
   // Another tab signed out, or switched account, before the server answered this one.
   stopListening = registerAuthCleanup(() => void rejectSavedIdentity());
+  expiryCheck = setInterval(leaveWhenExpired, EXPIRY_CHECK_MS);
   update({ identity, rejected: false });
 }
 
@@ -196,9 +221,8 @@ export async function rejectSavedIdentity(): Promise<void> {
   const { identity } = current;
   stopListeningForSignOut();
   update({ identity, rejected: true });
-  forgetIdentity();
   await Promise.race([
-    deleteSavedCopy(identity.id),
+    discardIdentity(identity.id),
     new Promise((resolve) => setTimeout(resolve, DISCARD_TIMEOUT_MS)),
   ]);
   // A hint that could not be deleted would start this over: leave for a page that has no chat.

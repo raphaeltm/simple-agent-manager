@@ -2088,7 +2088,8 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 
 The control-plane UI writes an allowlisted slice of its query cache to IndexedDB so a full page
 reload paints from cache instead of refetching. Persisted slices are limited to allowlisted
-project summaries, stripped library indexes, and project-chat session messages. Credentials,
+project summaries, stripped library indexes, project-chat session messages and, in the installed app,
+the short copy of a project described below. Credentials,
 admin diagnostics, node and workspace runtime details, file contents, signed URLs, and mutation state
 are never written to disk.
 
@@ -2114,15 +2115,18 @@ the app next loads.
 
 In a browser tab the cache is only read after the sign-in check completes. The installed app reads it
 first when it opens on a project chat: it keeps the id and name of the last user the server confirmed
-(in `localStorage`, for `VITE_IDENTITY_HINT_MAX_AGE_MS`) and shows that user's saved chat while the
-check runs. Until the server confirms the same user, the app sends nothing but the check, writes
-nothing to the cache and keeps every control disabled. If the server names nobody or somebody else,
-the saved copy is deleted. For this the installed app also saves a short copy of the project: its id,
-name, repository, provider, default branch, default workspace profile, default dev container and
-whether other people use it.
+(in `localStorage`, usable for `VITE_IDENTITY_HINT_MAX_AGE_MS` by the device's clock) and shows that
+user's saved chat while the check runs. Until the server confirms the same user, the app sends nothing
+but the check, writes nothing to the cache and keeps every control disabled except links; pictures and
+diagrams wait too. The saved copy is deleted if the server names nobody or somebody else, refuses the
+check, no longer approves the user, or still wants their second factor. For this the installed app
+also saves a short copy of the project: its id, name, repository, provider, default branch, default
+workspace profile, default dev container and whether other people use it.
 
 `VITE_CHAT_PAINT_BEFORE_AUTH` chooses where this applies: `standalone` (the installed app only),
-`always` (browser tabs too) or `never`. Like every `VITE_` setting it is read at build time.
+`always` (browser tabs too) or `never`. Like every `VITE_` setting it is read at build time. The deploy
+doesn't pass on this setting or `VITE_IDENTITY_HINT_MAX_AGE_MS`: build the web app yourself to change
+them.
 
 ## Analytics
 

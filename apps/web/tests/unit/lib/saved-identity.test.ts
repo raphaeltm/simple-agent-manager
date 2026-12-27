@@ -7,8 +7,9 @@ const removePersistedQueryCache = vi.fn((_namespace: string) => Promise.resolve(
 vi.mock('../../../src/lib/query-persistence', () => ({ removePersistedQueryCache }));
 
 /** A fresh page load at `path`, in the installed app unless told otherwise. */
-async function openApp(path: string, { installed = true, mode = '' } = {}) {
+async function openApp(path: string, { installed = true, iosHomeScreen = false, mode = '' } = {}) {
   vi.resetModules();
+  Object.defineProperty(navigator, 'standalone', { configurable: true, value: iosHomeScreen });
   vi.stubEnv('VITE_CHAT_PAINT_BEFORE_AUTH', mode);
   vi.stubGlobal(
     'matchMedia',
@@ -34,6 +35,7 @@ describe('saved identity', () => {
   });
   afterEach(() => {
     closeGate();
+    Reflect.deleteProperty(navigator, 'standalone');
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     window.history.replaceState(null, '', '/');
@@ -46,6 +48,13 @@ describe('saved identity', () => {
     expect(app.requestsHeld()).toBe(true);
     app.confirmSavedIdentity();
     expect(app.requestsHeld()).toBe(false);
+  });
+
+  it('starts on an iPhone home screen, which reports itself with its own flag', async () => {
+    storeHint(recentHint());
+    const app = await openApp('/projects/p1/chat/s1', { installed: false, iosHomeScreen: true });
+    app.startSavedIdentity();
+    expect(app.requestsHeld()).toBe(true);
   });
 
   it.each([
@@ -99,7 +108,24 @@ describe('saved identity', () => {
 
     app.rememberIdentity(null);
     await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledWith('user:user-2'));
-    expect(localStorage.getItem(HINT_KEY)).toBeNull();
+    await vi.waitFor(() => expect(localStorage.getItem(HINT_KEY)).toBeNull());
+  });
+
+  it('repeats a deletion that was interrupted', async () => {
+    storeHint(recentHint());
+    removePersistedQueryCache.mockReturnValueOnce(new Promise(() => undefined));
+    const closed = await openApp('/');
+    closed.rememberIdentity(null);
+    await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledTimes(1));
+    // Too old to be used, and without the name.
+    expect(localStorage.getItem(HINT_KEY)).toBe('{"id":"user-1","name":null,"resolvedAt":0}');
+
+    const reopened = await openApp('/projects/p1/chat/s1');
+    reopened.startSavedIdentity();
+    expect(reopened.requestsHeld()).toBe(false);
+    reopened.rememberIdentity(null);
+    await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(localStorage.getItem(HINT_KEY)).toBeNull());
   });
 
   it('reads a chat address, and nothing that only looks like one', async () => {

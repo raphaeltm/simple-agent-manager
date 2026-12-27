@@ -1,3 +1,4 @@
+import { diagramsAllowed } from '@simple-agent-manager/acp-client/diagram-gate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -89,18 +90,43 @@ describe('request barrier', () => {
     removed.src = PICTURE;
     removed.removeAttribute('src');
     local.src = '/sam-head.png';
-    expect([byAttribute, byProperty, removed].map((image) => image.getAttribute('src'))).toEqual([
-      null,
-      null,
-      null,
-    ]);
+    document.body.append(byAttribute, byProperty);
+    const scrolledAway = document.createElement('img');
+    scrolledAway.src = PICTURE;
+    const sound = document.createElement('audio');
+    sound.src = PICTURE;
+    const frame = document.createElement('iframe');
+    frame.src = PICTURE;
+    const source = document.createElement('source');
+    source.setAttribute('srcset', PICTURE);
+    const video = document.createElement('video');
+    video.setAttribute('poster', PICTURE);
+    for (const element of [byAttribute, byProperty, removed, scrolledAway, sound, frame, source]) {
+      expect(element.getAttribute('src')).toBeNull();
+    }
+    expect(source.getAttribute('srcset')).toBeNull();
+    expect(video.getAttribute('poster')).toBeNull();
     expect(local.getAttribute('src')).toBe('/sam-head.png');
 
     releaseRequests();
     expect(byAttribute.src).toBe(PICTURE);
     expect(byProperty.src).toBe(`${window.location.origin}/api/projects/p/library/f`);
     expect(removed.getAttribute('src')).toBeNull();
+    expect(scrolledAway.getAttribute('src')).toBeNull();
+    expect(sound.getAttribute('src')).toBe(PICTURE);
+    expect(frame.getAttribute('src')).toBe(PICTURE);
+    expect(video.getAttribute('poster')).toBe(PICTURE);
     expect(Object.hasOwn(HTMLImageElement.prototype, 'setAttribute')).toBe(false);
+  });
+
+  it('lets diagrams be drawn once released', async () => {
+    const drawn = vi.fn();
+    void diagramsAllowed()?.then(drawn);
+    await Promise.resolve();
+    expect(drawn).not.toHaveBeenCalled();
+    releaseRequests();
+    await diagramsAllowed();
+    expect(drawn).toHaveBeenCalledTimes(1);
   });
 
   it('tells waiting code when it opens', async () => {

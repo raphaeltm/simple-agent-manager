@@ -1,3 +1,4 @@
+import { holdDiagrams } from '@simple-agent-manager/acp-client/diagram-gate';
 import { useSyncExternalStore } from 'react';
 
 /**
@@ -16,6 +17,8 @@ import { useSyncExternalStore } from 'react';
  * - a read (`GET`, `HEAD`) waits, and is sent when the identity is confirmed;
  * - anything else is refused at once, never queued: a write must not fire later on its own;
  * - a picture, video or frame gets its address when the identity is confirmed ({@link holdElements});
+ * - a diagram is drawn when the identity is confirmed, because drawing one can load an address its
+ *   source names;
  * - only the session check itself, and signing out, go through.
  */
 
@@ -120,6 +123,8 @@ function holdElements(): { restore: () => void; load: () => void } {
     },
     load: () => {
       for (const [element, addresses] of waiting) {
+        // Scrolled away meanwhile. (A detached media element may still be in use.)
+        if (element instanceof HTMLImageElement && !element.isConnected) continue;
         for (const [name, value] of addresses) element.setAttribute(name, value);
       }
     },
@@ -174,6 +179,7 @@ export function holdRequests(): void {
   Object.defineProperty(navigator, 'sendBeacon', { configurable: true, value: () => false });
 
   const elements = holdElements();
+  holdDiagrams(opened);
 
   gate = {
     opened,

@@ -40,8 +40,8 @@ import { savedChatFirstAllowed } from '../lib/saved-identity';
  * ## Why signed-out sessions are never gated
  *
  * The returned flag gates rendering, and this gate can only ADD latency to first
- * paint: it starts after the session round trip (it needs the identity), and while
- * it is open `ProtectedRoute`'s spinner cannot show, because that spinner lives
+ * paint: it needs the identity, so in a browser tab it starts after the session round
+ * trip (the installed app may start on the remembered one, see below), and while it is open `ProtectedRoute`'s spinner cannot show, because that spinner lives
  * inside the gated subtree. With no identity there is nothing to restore, so a
  * signed-out session resolves on the very first render and never blanks.
  *
