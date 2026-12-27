@@ -90,7 +90,6 @@ Full hermetic Go suite at pre-expansion candidate passed5150, skipped34;
 32packagespassed2skipped. Final errorreport expansion and no-row degraded boot
 controls passed focused/race coverage; root full checks remain running.
 
-
 Sonar cleanup: extracted deployment heartbeat payload and each response effect in
 its existing order, heartbeat metrics, persistence/boot-reporter setup and runtime
 context/cache wiring. Split scenario tables, fixture setup and synchronization;
@@ -106,3 +105,21 @@ chat message inbox-ask:01MATXWJPW3Q77F5YXHDWMFB8V. This waives only genuine edge
 injection, not the normal fresh rented-node startup or real repair/restart proof.
 No Cloudflare zone changes. Staging2 first queued turn07:24:41UTC; wake schedule
 f1800ca6-6e03-4911-9664-05ab254b72da. No staging nodes created yet.
+
+### Repair observability and live-proof scope
+
+The existing node-management authenticated system-info response now exposes only
+optional credential issued/expiry and persisted-issued timestamps. Missing fields
+mean unknown, including older agents; public health does not expose them. A
+synchronized bounded read of the host-private file allows an operator to prove
+that repair persisted and that a supervised restart loaded that replacement.
+Auth, absent-file/nonregular-file, real renewal-loop race and old-agent reader
+controls pass; local Go and security reviewers approved the addition.
+
+The supported live fixture will repair a healthy fresh rented server and prove
+replacement issue-time continuity after restart plus a real workspace action.
+Genuine rejected/paused-to-resumed and ordinary age-triggered renewal persistence
+remain discriminating hermetic/local proofs. Direct D1 mutation was refused; no
+supported short-lifetime staging override exists. Preserve callback generation
+for this same-runtime repair. A supported credential-retirement action remains
+missing and is noted in the investigation idea.

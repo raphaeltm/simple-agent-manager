@@ -267,6 +267,13 @@ Response bodies are excluded from failure diagnostics.
 
 ## Repairing node callbacks
 
+The management-authenticated `GET /system-info` response includes optional
+`callbackCredential.issuedAt`, `expiresAt`, and `persistedIssuedAt` Unix-second
+timestamps. Compare them before repair, after repair and after agent restart to
+confirm the replacement persisted. Missing fields mean unknown (including older
+agents or an unreadable credential file); never treat them as zero. Credentials,
+fingerprints and file paths are not returned. Public health does not expose them.
+
 Operations can request **Repair node callbacks** (`repair_node_callbacks`) beside
 **Restart VM agent**. A superadmin approves it through the existing approval card
 or **Admin → Approvals**. The action accepts running managed VMs, including
