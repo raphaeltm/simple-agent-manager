@@ -13,6 +13,10 @@ makes the same bundle from what is on disk. Four gaps remain:
    its wake must get those from the host. If the branch was deleted during the sleep and the host no longer
    serves its commits, or if `origin` pushes to a different repository (`pushurl`), the save cannot be put
    back. The save is kept and the chat says so. The save is not marked as one of this kind.
+   The same goes for a branch that was already deleted when the save was made, while
+   `refs/remotes/origin/*` still lists it (security review, 2026-12-27; reproduced with git alone).
+   GitHub did serve commits by ID from four merged pull requests whose branch was deleted. Not checked:
+   a branch that never had a pull request, and GitLab.com.
    See also `2026-12-26-wake-after-the-branch-was-deleted.md`.
 2. The last capture before eviction runs in a helper container with `--network none`
    (`eviction_snapshot_helper.go`). From reading the code, its repository part could not succeed for a
