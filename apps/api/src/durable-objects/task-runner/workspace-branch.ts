@@ -18,7 +18,12 @@ import type { TaskRunnerContext, TaskRunnerState } from './types';
  */
 export async function ensureBranchExistsOnRemote(
   state: TaskRunnerState,
-  rc: TaskRunnerContext
+  rc: TaskRunnerContext,
+  /**
+   * Work that must succeed before the remote write. Lookups run alongside it; the write
+   * waits for it, so a refused session link still prevents the branch being created.
+   */
+  writePrecondition?: Promise<unknown>
 ): Promise<void> {
   const defaultBranch = state.config.defaultBranch || 'main';
   if (state.config.branch === defaultBranch) return;
@@ -36,7 +41,10 @@ export async function ensureBranchExistsOnRemote(
       userId: state.userId,
       branch: state.config.branch,
       baseBranch: defaultBranch,
-      beforeRemoteWrite: () => rc.assertRecoveryAuthority(state),
+      beforeRemoteWrite: async () => {
+        await writePrecondition;
+        await rc.assertRecoveryAuthority(state);
+      },
     });
 
     logWorkspaceBranchResult('task_runner_do.ensure_branch', result, {
@@ -49,6 +57,15 @@ export async function ensureBranchExistsOnRemote(
     // means the source parent terminalized and this replacement must abort
     // rather than continue provisioning.
     if (err instanceof SessionRecoveryAuthorityRevokedError) throw err;
+    // A failed precondition is the caller's own failure; it surfaces there, not as a
+    // best-effort branch problem.
+    if (writePrecondition) {
+      const preconditionFailed = await writePrecondition.then(
+        () => false,
+        () => true
+      );
+      if (preconditionFailed) return;
+    }
     log.warn('task_runner_do.ensure_branch.error', {
       taskId: state.taskId,
       branch: state.config.branch,
