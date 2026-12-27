@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest';
 
 import { hasActiveLoopbackGuidance } from '../../../src/components/project-message-view/SessionStatusBanners';
 import type { ChatMessageResponse } from '../../../src/lib/api';
-import { getLastMessageId, mergeMessages } from '../../../src/lib/merge-messages';
+import {
+  discardOptimisticMessage,
+  getLastMessageId,
+  mergeMessages,
+  recordOptimisticMessageStored,
+} from '../../../src/lib/merge-messages';
+
+/** A user row with the text people often repeat. */
+function yes(id: string, createdAt: number): ChatMessageResponse {
+  return msg({ id, role: 'user', content: 'yes', createdAt });
+}
+
+const ids = (messages: ChatMessageResponse[]) => messages.map((m) => m.id);
 
 function msg(overrides: Partial<ChatMessageResponse> & { id: string }): ChatMessageResponse {
   return {
@@ -122,16 +134,15 @@ describe('mergeMessages', () => {
       expect(result.map((m) => m.id)).toEqual(['a', 'b', 'c']);
     });
 
-    it('deduplicates confirmed user messages with same content but different IDs (dual-delivery)', () => {
-      // Simulates: DO WebSocket persists user message (server-123), then VM agent
-      // batch-persists the same content with a different ID (batch-456)
+    it('keeps a confirmed user message whose text repeats an earlier one', () => {
+      // The server never broadcasts the agent's echo of a prompt it already stored
+      // (persistMessageBatch drops it), so a second confirmed row is a new message.
       const prev = [msg({ id: 'server-123', role: 'user', content: 'Hello world', createdAt: 1 })];
       const incoming = [
-        msg({ id: 'batch-456', role: 'user', content: 'Hello world', createdAt: 2 }),
+        msg({ id: 'server-456', role: 'user', content: 'Hello world', createdAt: 2 }),
       ];
       const result = mergeMessages(prev, incoming, 'append');
-      expect(result).toHaveLength(1);
-      expect(result[0]!.id).toBe('server-123');
+      expect(result.map((m) => m.id)).toEqual(['server-123', 'server-456']);
     });
 
     it('does not deduplicate non-user messages with same content', () => {
@@ -147,48 +158,142 @@ describe('mergeMessages', () => {
       expect(result).toHaveLength(2);
     });
 
-    it('suppresses repeated user content via append (known limitation, acceptable trade-off)', () => {
-      // If a user sends the exact same text in a later turn, the append strategy
-      // will suppress it via content dedup. This is an acceptable trade-off:
-      // - The replace strategy (polling) will show both messages from server data
-      // - The next poll cycle corrects the client state within 3 seconds
-      // - The alternative (not deduping) causes 100% of follow-ups to appear twice
+    it('keeps a repeated user message between two replies, so the replies stay apart', () => {
       const prev = [
-        msg({ id: 'msg-1', role: 'user', content: 'yes', createdAt: 1 }),
+        yes('msg-1', 1),
         msg({ id: 'msg-2', role: 'assistant', content: 'Done.', createdAt: 2 }),
       ];
-      const incoming = [msg({ id: 'msg-3', role: 'user', content: 'yes', createdAt: 3 })];
+      const incoming = [yes('msg-3', 3)];
       const result = mergeMessages(prev, incoming, 'append');
-      // Suppressed by content dedup — the next poll (replace) will correct this
-      expect(result).toHaveLength(2);
+      expect(result.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'msg-3']);
     });
 
-    it('full dual-delivery scenario: optimistic → WS confirmed → batch confirmed', () => {
-      // Step 1: User sends follow-up → optimistic added
-      const afterOptimistic = mergeMessages(
+    it('a repeated message sent from this page: optimistic row → confirmed row', () => {
+      const loaded = [
+        yes('msg-1', 1),
+        msg({ id: 'msg-2', role: 'assistant', content: 'Done.', createdAt: 2 }),
+      ];
+      const afterOptimistic = mergeMessages(loaded, [yes('optimistic-abc', 3)], 'append');
+      expect(afterOptimistic.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'optimistic-abc']);
+
+      // The confirmed row replaces the optimistic one, not the earlier confirmed 'yes'.
+      const afterConfirmed = mergeMessages(afterOptimistic, [yes('ws-123', 3)], 'append');
+      expect(afterConfirmed.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'ws-123']);
+    });
+
+    it('one confirmed row claims the oldest optimistic row when the same text was sent twice', () => {
+      const prev = [
+        msg({ id: 'optimistic-a', role: 'user', content: 'go', createdAt: 1 }),
+        msg({ id: 'optimistic-b', role: 'user', content: 'go', createdAt: 2 }),
+      ];
+      const result = mergeMessages(
+        prev,
+        [msg({ id: 'ws-1', role: 'user', content: 'go', createdAt: 1 })],
+        'append'
+      );
+      expect(result.map((m) => m.id)).toEqual(['ws-1', 'optimistic-b']);
+    });
+
+    it('two confirmed rows in one batch claim both optimistic rows with their text', () => {
+      const prev = [
+        msg({ id: 'optimistic-a', role: 'user', content: 'go', createdAt: 1 }),
+        msg({ id: 'optimistic-b', role: 'user', content: 'go', createdAt: 2 }),
+      ];
+      const incoming = [
+        msg({ id: 'ws-1', role: 'user', content: 'go', createdAt: 1 }),
+        msg({ id: 'ws-2', role: 'user', content: 'go', createdAt: 2 }),
+      ];
+      expect(mergeMessages(prev, incoming, 'append').map((m) => m.id)).toEqual(['ws-1', 'ws-2']);
+    });
+
+    it('a second optimistic row with the same text does not replace the first', () => {
+      const first = mergeMessages(
         [],
-        [msg({ id: 'optimistic-abc', role: 'user', content: 'Fix the bug', createdAt: 1 })],
+        [msg({ id: 'optimistic-a', role: 'user', content: 'go', createdAt: 1 })],
         'append'
       );
-      expect(afterOptimistic).toHaveLength(1);
+      const second = mergeMessages(
+        first,
+        [msg({ id: 'optimistic-b', role: 'user', content: 'go', createdAt: 2 })],
+        'append'
+      );
+      expect(second.map((m) => m.id)).toEqual(['optimistic-a', 'optimistic-b']);
+    });
 
-      // Step 2: DO WebSocket broadcasts confirmed message → replaces optimistic
-      const afterWsBroadcast = mergeMessages(
-        afterOptimistic,
-        [msg({ id: 'ws-123', role: 'user', content: 'Fix the bug', createdAt: 1 })],
+    it('a replaced optimistic row handed back from an older snapshot stays replaced', () => {
+      // loadTranscript: the socket confirmed the message while a refresh that started from a
+      // snapshot holding the optimistic row was in flight; the refresh result comes back last.
+      const optimistic = msg({ id: 'optimistic-x', role: 'user', content: 'Hi', createdAt: 5 });
+      const snapshot = [msg({ id: 'a0', createdAt: 1 }), optimistic];
+      const latest = mergeMessages(
+        snapshot,
+        [msg({ id: 'u1', role: 'user', content: 'Hi', createdAt: 5 })],
         'append'
       );
-      expect(afterWsBroadcast).toHaveLength(1);
-      expect(afterWsBroadcast[0]!.id).toBe('ws-123');
+      const refreshed = mergeMessages(snapshot, [msg({ id: 'a1', createdAt: 6 })], 'append');
 
-      // Step 3: VM agent batch broadcasts same message with different ID → should be skipped
-      const afterBatch = mergeMessages(
-        afterWsBroadcast,
-        [msg({ id: 'batch-456', role: 'user', content: 'Fix the bug', createdAt: 2 })],
+      expect(mergeMessages(latest, refreshed, 'append').map((m) => m.id)).toEqual([
+        'a0',
+        'u1',
+        'a1',
+      ]);
+    });
+
+    it('control: an optimistic row nothing confirmed survives the same snapshot merge', () => {
+      const optimistic = msg({ id: 'optimistic-x', role: 'user', content: 'Hi', createdAt: 5 });
+      const snapshot = [msg({ id: 'a0', createdAt: 1 }), optimistic];
+      const refreshed = mergeMessages(snapshot, [msg({ id: 'a1', createdAt: 6 })], 'append');
+
+      expect(mergeMessages(snapshot, refreshed, 'append').map((m) => m.id)).toEqual([
+        'a0',
+        'optimistic-x',
+        'a1',
+      ]);
+    });
+
+    it('drops an optimistic row once its stored row, named by the send response, is present', () => {
+      // A read finished during the send brought the stored row; the socket frame never claimed
+      // the optimistic row, and the server's answer to the send names the stored row.
+      const merged = mergeMessages(
+        [yes('u0', 1), yes('u1', 3)],
+        [yes('optimistic-x', 2)],
         'append'
       );
-      expect(afterBatch).toHaveLength(1);
-      expect(afterBatch[0]!.id).toBe('ws-123');
+      expect(merged.map((m) => m.id)).toEqual(['u0', 'optimistic-x', 'u1']);
+
+      recordOptimisticMessageStored('optimistic-x', 'u1');
+      expect(mergeMessages(merged, [], 'append').map((m) => m.id)).toEqual(['u0', 'u1']);
+    });
+
+    it('control: a stored id that is not on screen yet leaves the optimistic row in place', () => {
+      const prev = [yes('optimistic-x', 2)];
+      recordOptimisticMessageStored('optimistic-x', 'u1');
+      expect(mergeMessages(prev, [], 'append').map((m) => m.id)).toEqual(['optimistic-x']);
+    });
+
+    it('an earlier message with the same text loading late does not hide a send the server named', () => {
+      // Sent from another device or by another participant, `u0` loads while `optimistic-x`
+      // waits for its own stored row `u5`.
+      const prev = [yes('optimistic-x', 4)];
+      recordOptimisticMessageStored('optimistic-x', 'u5');
+      const late = mergeMessages(prev, [yes('u0', 1)], 'append');
+      expect(late.map((m) => m.id)).toEqual(['u0', 'optimistic-x']);
+
+      const own = mergeMessages(late, [yes('u5', 5)], 'append');
+      expect(own.map((m) => m.id)).toEqual(['u0', 'u5']);
+    });
+
+    it('control: without a stored id, the same late row still confirms the optimistic row by text', () => {
+      const prev = [yes('optimistic-x', 4)];
+      const merged = mergeMessages(prev, [yes('u0', 1)], 'append');
+      expect(merged.map((m) => m.id)).toEqual(['u0']);
+    });
+
+    it('a stored row named for one send does not also replace the next send with its text', () => {
+      const prev = [yes('optimistic-a', 4), yes('optimistic-b', 6)];
+      recordOptimisticMessageStored('optimistic-a', 'u5');
+      const merged = mergeMessages(prev, [yes('u5', 5)], 'append');
+      expect(merged.map((m) => m.id)).toEqual(['u5', 'optimistic-b']);
     });
 
     it('reconciles optimistic AND appends new message in a single incoming batch', () => {
@@ -204,6 +309,36 @@ describe('mergeMessages', () => {
   });
 
   describe('replace strategy', () => {
+    it('a window that brings the stored row for an optimistic row retires it for later merges', () => {
+      // mergeRecentWindow: replace with the newest window, then append the live rows, which
+      // still hold the optimistic row.
+      const current = [
+        msg({ id: 'a0', createdAt: 1 }),
+        msg({ id: 'optimistic-x', role: 'user', content: 'Hi', createdAt: 5 }),
+      ];
+      const window = [
+        msg({ id: 'a0', createdAt: 1 }),
+        msg({ id: 'u1', role: 'user', content: 'Hi', createdAt: 5 }),
+      ];
+      const merged = mergeMessages(current, window, 'replace');
+      expect(merged.map((m) => m.id)).toEqual(['a0', 'u1']);
+      expect(mergeMessages(merged, current, 'append').map((m) => m.id)).toEqual(['a0', 'u1']);
+    });
+
+    /** An earlier `yes` and its reply are loaded; the person has just sent `yes` again. */
+    const loaded = () => [yes('u0', 1), msg({ id: 'a0', createdAt: 2 })];
+
+    it('keeps a repeated optimistic message when the window only holds the earlier one', () => {
+      const prev = [...loaded(), yes('optimistic-x', 3)];
+      expect(ids(mergeMessages(prev, loaded(), 'replace'))).toEqual(['u0', 'a0', 'optimistic-x']);
+    });
+
+    it('a repeated optimistic message is retired by its own row arriving in the window', () => {
+      const prev = [...loaded(), yes('optimistic-x', 3)];
+      const window = [...loaded(), yes('u1', 3)];
+      expect(ids(mergeMessages(prev, window, 'replace'))).toEqual(['u0', 'a0', 'u1']);
+    });
+
     it('preserves earlier-loaded messages that predate the incoming window', () => {
       const prev = [msg({ id: 'a', createdAt: 1 }), msg({ id: 'b', createdAt: 2 })];
       const incoming = [msg({ id: 'c', createdAt: 3 }), msg({ id: 'd', createdAt: 4 })];
@@ -369,6 +504,43 @@ describe('mergeMessages', () => {
       ]);
     });
 
+    it('a window with an earlier same-text row keeps a send the server named', () => {
+      const prev = [yes('optimistic-x', 4)];
+      recordOptimisticMessageStored('optimistic-x', 'u5');
+      const merged = mergeMessages(prev, [yes('u0', 1)], 'replace');
+      expect(merged.map((m) => m.id)).toEqual(['u0', 'optimistic-x']);
+    });
+
+    it('a replaced optimistic row handed back with a newer send leaves the newer send alone', () => {
+      // `optimistic-old` was replaced by `u1`; a stale cache hands both optimistic rows back
+      // with a window that brings `u1` again but not the newer send's row.
+      const old = yes('optimistic-old', 2);
+      expect(mergeMessages([old], [yes('u1', 3)], 'append').map((m) => m.id)).toEqual(['u1']);
+
+      const newer = yes('optimistic-new', 8);
+      const merged = mergeMessages(
+        [old, newer],
+        [yes('u1', 3), msg({ id: 'a1', createdAt: 4 })],
+        'replace'
+      );
+      expect(merged.map((m) => m.id)).toEqual(['u1', 'a1', 'optimistic-new']);
+    });
+
+    it('a replaced optimistic row handed back does not take the claim of a newer send', () => {
+      const old = yes('optimistic-old', 2);
+      mergeMessages([old], [yes('u1', 3)], 'append');
+
+      const newer = yes('optimistic-new', 8);
+      const merged = mergeMessages([old, newer], [yes('u1', 3), yes('u9', 9)], 'replace');
+      expect(merged.map((m) => m.id)).toEqual(['u1', 'u9']);
+    });
+
+    it("control: a window bringing the newer send's own row replaces it", () => {
+      const newer = yes('optimistic-new', 8);
+      const merged = mergeMessages([yes('u1', 3), newer], [yes('u1', 3), yes('u9', 9)], 'replace');
+      expect(merged.map((m) => m.id)).toEqual(['u1', 'u9']);
+    });
+
     it('does not duplicate messages at the boundary between earlier and incoming', () => {
       // Exact boundary: prev has msg at t=3, incoming starts at t=3
       const prev = [
@@ -494,6 +666,31 @@ describe('mergeMessages', () => {
       expect(result).toHaveLength(0);
     });
   });
+});
+
+describe('mergeMessages: optimistic rows and the rows that confirm them', () => {
+  it('a window bringing the stored row the server named drops its optimistic row', () => {
+    recordOptimisticMessageStored('optimistic-x', 'u5');
+    const merged = mergeMessages([yes('optimistic-x', 4)], [yes('u5', 5)], 'replace');
+    expect(ids(merged)).toEqual(['u5']);
+  });
+
+  it('a discarded optimistic row does not take the confirmation meant for a newer send', () => {
+    discardOptimisticMessage('optimistic-old');
+    const prev = [yes('optimistic-old', 2), yes('optimistic-new', 4)];
+    expect(ids(mergeMessages(prev, [yes('u5', 5)], 'append'))).toEqual(['u5']);
+  });
+
+  it.each(['append', 'replace'] as const)(
+    'an agent reply with the same text does not confirm a sent message (%s)',
+    (strategy) => {
+      const reply = msg({ id: 'a1', role: 'assistant', content: 'yes', createdAt: 5 });
+      expect(ids(mergeMessages([yes('optimistic-x', 4)], [reply], strategy))).toEqual([
+        'optimistic-x',
+        'a1',
+      ]);
+    }
+  );
 });
 
 describe('getLastMessageId', () => {

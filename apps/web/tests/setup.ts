@@ -4,7 +4,12 @@ import '@testing-library/jest-dom/vitest';
 // every identity transition, so any test that mounts AuthProvider touches it.
 import 'fake-indexeddb/auto';
 
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
+
+import { forgetOptimisticMessages } from '../src/lib/merge-messages';
+
+// Optimistic-row bookkeeping is module state; tests reuse ids like `optimistic-abc`.
+afterEach(() => forgetOptimisticMessages());
 
 // jsdom does not implement window.matchMedia — stub it globally for useIsMobile hook
 Object.defineProperty(window, 'matchMedia', {
