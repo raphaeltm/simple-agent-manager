@@ -4,7 +4,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { ChatMessageResponse, ChatSessionResponse } from '../../lib/api';
 import type { SentFollowUpPrompt } from '../../lib/api';
 import { resetIdleTimer } from '../../lib/api';
-import { recordOptimisticMessageStored } from '../../lib/merge-messages';
+import { discardOptimisticMessage, recordOptimisticMessageStored } from '../../lib/merge-messages';
 
 /** A follow-up to an idle session pushes its cleanup deadline out (best effort). */
 export function refreshIdleCleanupAfterSend(
@@ -61,5 +61,15 @@ export function confirmOptimisticSend(
 ): void {
   if (!optimisticId || typeof sent.messageId !== 'string') return;
   recordOptimisticMessageStored(optimisticId, sent.messageId);
+  appendMessages([]);
+}
+
+/** Removes the optimistic row of a send that failed; the composer still holds its text. */
+export function discardOptimisticSend(
+  optimisticId: string | null,
+  appendMessages: (incoming: ChatMessageResponse[]) => void
+): void {
+  if (!optimisticId) return;
+  discardOptimisticMessage(optimisticId);
   appendMessages([]);
 }

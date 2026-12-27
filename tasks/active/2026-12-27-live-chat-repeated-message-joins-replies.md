@@ -46,7 +46,9 @@ The fix keys on the message, not its text:
   that row confirms nothing else. A confirmed row that already replaced one optimistic row
   never replaces a second (`claimableOptimistic`, `claimingConfirmed`, `spentConfirmedIds`).
 - The resume path (`resumeAndSend`) hands the server's reply to `onDelivered`, so a message
-  sent to an idle chat records its stored id too.
+  sent to an idle chat records its stored id too, and so does the workspace page's chat.
+- A failed send's optimistic row is dropped (`discardOptimisticSend`); the composer keeps the
+  text. Otherwise a retry's stored row, linked to the retry, left the failed row on screen.
 
 ## Checklist
 
@@ -65,6 +67,9 @@ The fix keys on the message, not its text:
 - [x] UI review: the resume path records the stored id; a named send is not claimed by text;
       a replaced row cannot use up a newer send's claim; the component test waits up to 5 s
       for typed replies (`use-connection-recovery-delivered.test.ts`, merge tests, mutations)
+- [x] Validator round 2: a gap read bringing the stored row during the send, a failed send
+      then a retry, and the workspace page's chat, each red without its fix
+      (`project-message-view-repeated-message.test.tsx`, `workspace-chat-view-stored-id.test.tsx`)
 - [x] Playwright audit at 375x667 and 1280x800: repeated message between two socket replies,
       live and after reload, red on main's merge
       (`tests/playwright/project-chat-repeated-message-audit.spec.ts`)

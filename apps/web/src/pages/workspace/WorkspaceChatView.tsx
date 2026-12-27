@@ -18,6 +18,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { AcpConversationItemView } from '../../components/project-message-view/AcpConversationItemView';
 import { FollowUpInput } from '../../components/project-message-view/FollowUpInput';
+import { confirmOptimisticSend } from '../../components/project-message-view/send-follow-up-helpers';
 import type { DisplayItem } from '../../components/project-message-view/tool-call-groups';
 import {
   countDisplayRows,
@@ -238,10 +239,11 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
       }
 
       // Optimistic user message
+      const optimisticId = `optimistic-${crypto.randomUUID()}`;
       setMessages((prev) => [
         ...prev,
         {
-          id: `optimistic-${crypto.randomUUID()}`,
+          id: optimisticId,
           sessionId,
           role: 'user',
           content: trimmed,
@@ -253,7 +255,11 @@ export const WorkspaceChatView: FC<WorkspaceChatViewProps> = memo(function Works
       // Deliver through the REST API, which persists the attributed transcript row; the
       // project socket is read-only.
       try {
-        await sendFollowUpPrompt(projectId, sessionId, trimmed);
+        const sent = await sendFollowUpPrompt(projectId, sessionId, trimmed);
+        // The stored row the server names replaces the optimistic row exactly.
+        confirmOptimisticSend(optimisticId, sent, (incoming) =>
+          setMessages((prev) => mergeMessages(prev, incoming, 'append'))
+        );
       } catch {
         // Reset to idle so the input isn't stuck in "Agent is working..." forever.
         setAgentActivity('idle');

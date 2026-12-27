@@ -17,6 +17,7 @@ import { useRequestsHeld } from '../../lib/request-gate';
 import { DEFAULT_ATTACHMENT_MESSAGE } from '../../pages/project-chat/useAttachments';
 import {
   confirmOptimisticSend,
+  discardOptimisticSend,
   optimisticUserMessage,
   refreshIdleCleanupAfterSend,
 } from './send-follow-up-helpers';
@@ -363,7 +364,8 @@ export function useSessionLifecycle(
       const optimisticMessage = optimisticUserMessage(sessionId, trimmed, deliveryIntent);
       // Attachment display includes canonical workspace paths, so only plain messages get
       // an optimistic row; durable acceptance persists and broadcasts the real one.
-      if (attachmentRefs.length === 0) appendMessages([optimisticMessage]);
+      const optimisticId = attachmentRefs.length === 0 ? optimisticMessage.id : null;
+      if (optimisticId) appendMessages([optimisticMessage]);
       draft.sending(trimmed);
 
       // The transcript row is written by the server when the prompt is accepted (durable
@@ -380,10 +382,11 @@ export function useSessionLifecycle(
       ) {
         recovery.resumeAndSend(trimmed, {
           onDelivered: (sent) => {
-            confirmOptimisticSend(optimisticMessage.id, sent, appendMessages);
+            confirmOptimisticSend(optimisticId, sent, appendMessages);
             draft.delivered(trimmed);
           },
           onFailed: () => {
+            discardOptimisticSend(optimisticId, appendMessages);
             draft.failed(trimmed);
             setAgentActivity('idle');
           },
@@ -398,11 +401,7 @@ export function useSessionLifecycle(
             attachmentRefs,
             deliveryIntent
           );
-          confirmOptimisticSend(
-            attachmentRefs.length === 0 ? optimisticMessage.id : null,
-            sent,
-            appendMessages
-          );
+          confirmOptimisticSend(optimisticId, sent, appendMessages);
           clearAttachments();
           // Delivery confirmed — clear any stale recovery banner and the composer.
           recovery.clearResumeError();
@@ -412,6 +411,7 @@ export function useSessionLifecycle(
           // (composer disabled) or shows the recovery banner otherwise. Reset the
           // working state and keep the composer text so the user can retry.
           recovery.reportDeliveryError(err);
+          discardOptimisticSend(optimisticId, appendMessages);
           draft.failed(trimmed);
           if (wakingSleepingSession) sleepingWakePendingRef.current = false;
           setAgentActivity('idle');

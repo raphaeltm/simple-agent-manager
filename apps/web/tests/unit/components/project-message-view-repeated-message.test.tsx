@@ -285,6 +285,61 @@ describe('ProjectMessageView: a repeated message between two replies', { timeout
     await expectSeparateReplies(chat);
   });
 
+  it('shows a sent message once when the stored row arrives in a gap read during the send', async () => {
+    const chat = await openChat();
+    // The reconnect's newest window starts past the loaded tail, so the page reads the gap
+    // forward first. The person sends while that read is in flight, and the read brings the
+    // stored row. Only the id the send returns can tell the optimistic row is that message:
+    // the stored row is already loaded when the optimistic row joins the merge.
+    let finishGapRead: () => void = () => {};
+    const gapRead = new Promise((resolve) => {
+      finishGapRead = () => resolve(sessionDetail([STORED_PROMPT]));
+    });
+    mocks.getChatSession.mockImplementation(
+      (_projectId: string, _sessionId: string, options?: { after?: unknown }) =>
+        options?.after
+          ? gapRead
+          : Promise.resolve(sessionDetail([STORED_PROMPT, row('a3', 'assistant', SHORT_REPLY, 6)]))
+    );
+    await chat.reconnect();
+    await waitFor(() =>
+      expect(mocks.getChatSession).toHaveBeenCalledWith(
+        'proj-1',
+        SESSION_ID,
+        expect.objectContaining({ after: expect.anything() })
+      )
+    );
+    const finishSend = holdSend();
+    await sendPrompt(chat, PROMPT);
+    await act(async () => {
+      finishGapRead();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await finishSend();
+
+    await expectSeparateReplies(chat);
+    expect(chat.userRowIds().filter((id) => id.startsWith('optimistic-'))).toEqual([]);
+  });
+
+  it('shows a retried message once after the first send failed', async () => {
+    const chat = await openChat();
+    mocks.sendFollowUpPrompt.mockRejectedValue(new Error('network down'));
+    await sendPrompt(chat, PROMPT);
+    // The failed send leaves the text in the composer for a retry, not a bubble on screen.
+    await waitFor(() => expect(chat.bubbles()).toEqual(LOADED_BUBBLES));
+    expect(chat.container.querySelector('textarea')?.value).toBe(PROMPT);
+
+    mocks.sendFollowUpPrompt.mockReset();
+    const finishSend = holdSend();
+    await sendPrompt(chat, PROMPT);
+    await waitFor(() => expect(chat.bubbles()).toEqual([...LOADED_BUBBLES, PROMPT]));
+    await chat.userMessage();
+    await finishSend();
+    await chat.reply();
+
+    await expectSeparateReplies(chat);
+  });
+
   it('keeps the replies apart when the reply arrives before the message frame', async () => {
     const chat = await openChat();
 

@@ -126,6 +126,14 @@ export function recordOptimisticMessageStored(optimisticId: string, storedId: st
   linkedStoredIds.add(storedId);
 }
 
+/**
+ * Retires an optimistic row whose send failed. The composer keeps the text for a retry, so the
+ * row would only be a second copy of it, and one a retry's stored row could never replace.
+ */
+export function discardOptimisticMessage(optimisticId: string): void {
+  retireOptimistic(optimisticId);
+}
+
 /** Clears the optimistic-row bookkeeping. Tests call it between cases that reuse ids. */
 export function forgetOptimisticMessages(): void {
   retiredOptimisticIds.clear();
