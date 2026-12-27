@@ -34,6 +34,9 @@ function errorApp(errorFactory: () => Error): Hono<{ Bindings: Env }> {
   app.get('/api/workspaces/:id/fail', () => {
     throw errorFactory();
   });
+  app.get('/api/bootstrap/:token', () => {
+    throw errorFactory();
+  });
   app.get('/api/notifications/ws', () => {
     throw errorFactory();
   });
@@ -48,6 +51,28 @@ beforeEach(async () => {
 });
 
 describe('global app.onError observability persistence', () => {
+  it('persists a credential-bearing request path with the credential segment redacted', async () => {
+    const pending: Promise<unknown>[] = [];
+    // A bootstrap-token-shaped value made at runtime; not a real credential.
+    const secret = `bootstrap-${crypto.randomUUID()}`;
+    const app = errorApp(() => new Error('route exploded'));
+    const response = await app.fetch(
+      new Request(`https://api.test.example.com/api/bootstrap/${secret}`),
+      env,
+      executionContext(pending)
+    );
+    expect(response.status).toBe(500);
+    await Promise.all(pending);
+
+    const rows = await env.OBSERVABILITY_DATABASE.prepare(
+      'SELECT message, stack, context FROM platform_errors'
+    ).all<{ message: string; stack: string | null; context: string }>();
+    expect(rows.results).toHaveLength(1);
+    const context = JSON.parse(rows.results[0]!.context) as { path?: string };
+    expect(context.path).toBe('/api/bootstrap/[REDACTED]');
+    expect(JSON.stringify(rows.results)).not.toContain(secret);
+  });
+
   it('round-trips one requestId through the 5xx response and persisted row', async () => {
     const pending: Promise<unknown>[] = [];
     const app = errorApp(() => new Error('route exploded'));
