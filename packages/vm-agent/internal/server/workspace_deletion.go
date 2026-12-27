@@ -336,6 +336,13 @@ func (s *Server) finishWorkspaceDeletion(ctx context.Context, d *workspaceDeleti
 	if err := bootstrap.RemoveCredentialHelperFromHost(d.WorkspaceID); err != nil {
 		return err
 	}
+	configuredDefaultPath := ""
+	if s.config != nil {
+		configuredDefaultPath = s.config.DefaultDevcontainerConfigPath
+	}
+	if err := bootstrap.RemoveDefaultDevcontainerConfigFromHost(configuredDefaultPath, d.WorkspaceID); err != nil {
+		return err
+	}
 	for _, cleanup := range []func(string) error{s.store.DeleteWorkspaceTabs, s.store.DeleteWorkspaceMcpServers, s.store.DeleteWorkspaceExecutionProtocol, s.store.DeleteWorkspaceMetadata} {
 		if err := cleanup(d.WorkspaceID); err != nil {
 			return err

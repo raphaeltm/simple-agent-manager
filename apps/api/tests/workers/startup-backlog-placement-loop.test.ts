@@ -7,9 +7,7 @@
  * between. These tests start a run at node_selection and fire its real alarms:
  * selection → reservation → (conflict → reselection) → placement.
  */
-import {
-  DEFAULT_WORKSPACE_PLACEMENT_BACKLOG_CONFLICT_RETRIES,
-} from '@simple-agent-manager/scheduler-core';
+import { DEFAULT_WORKSPACE_PLACEMENT_BACKLOG_CONFLICT_RETRIES } from '@simple-agent-manager/scheduler-core';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -281,6 +279,14 @@ describe('startup backlog placement loop', () => {
     expect(fired.state.currentStep).toBe('workspace_dispatch');
     expect(fired.state.startupBacklogConflicts ?? 0).toBe(0);
     expect(await workspacesOf(taskId)).toEqual([{ nodeId: nodeB, status: 'creating' }]);
+    // The real reservation writer recorded the profile the backlog predicate reads
+    // (startupQueueWorkspaceSql), so this start does not count as a queued build.
+    const placed = await env.DATABASE.prepare(
+      'SELECT w.workspace_profile AS profile FROM workspaces w JOIN tasks t ON t.workspace_id = w.id WHERE t.id = ?'
+    )
+      .bind(taskId)
+      .first<{ profile: string | null }>();
+    expect(placed?.profile).toBe('lightweight');
   });
 
   // Lightweight starts never hold the build slot, so they do not make a node's queue longer

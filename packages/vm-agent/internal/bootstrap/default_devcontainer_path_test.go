@@ -55,8 +55,16 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
-sleep 0.3
-cp "$override" "` + outDir + `/$(basename "$folder").json"
+name=$(basename "$folder")
+: > "` + outDir + `/$name.started"
+# Read the override only after every setup has written its own: the test
+# releases this gate once both CLIs are running.
+i=0
+while [ ! -e "` + outDir + `/release" ]; do
+  i=$((i+1)); [ "$i" -gt 1000 ] && exit 3
+  sleep 0.01
+done
+cp "$override" "` + outDir + `/$name.json"
 `
 	if err := os.WriteFile(filepath.Join(binDir, "devcontainer"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake devcontainer: %v", err)
@@ -79,12 +87,14 @@ cp "$override" "` + outDir + `/$(basename "$folder").json"
 			}
 			_, errs[i] = runLightweightDevcontainerWithDefault(context.Background(), cfg, "sam-"+id, "/tmp/git-credential-sam-"+id)
 		}(i, id)
-		if i == 0 {
-			// Let the first setup write its config before the second one starts, the
-			// interleaving that a shared path loses.
-			// Wait on the directory, not a path derived from the code under test.
-			waitForAnyFile(t, filepath.Dir(configPath))
-		}
+	}
+	// Both CLIs have been invoked, so both setups have written their config before
+	// either reads it: the interleaving a shared path loses, without timing.
+	for _, id := range workspaces {
+		waitForFile(t, filepath.Join(outDir, id+".started"))
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "release"), nil, 0o644); err != nil {
+		t.Fatalf("release fake devcontainer: %v", err)
 	}
 	wg.Wait()
 
@@ -108,15 +118,47 @@ cp "$override" "` + outDir + `/$(basename "$folder").json"
 	}
 }
 
-func waitForAnyFile(t *testing.T, dir string) {
+func waitForFile(t *testing.T, path string) {
 	t.Helper()
-	for i := 0; i < 200; i++ {
-		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
 			return
 		}
-		sleepBriefly()
+		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("no config was written in %s", dir)
+	t.Fatalf("%s never appeared", path)
 }
 
-func sleepBriefly() { time.Sleep(10 * time.Millisecond) }
+func TestRemoveDefaultDevcontainerConfigFromHostRemovesOnlyThatWorkspace(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "default-devcontainer.json")
+	mine := defaultDevcontainerConfigPath(base, "ws-a")
+	other := defaultDevcontainerConfigPath(base, "ws-b")
+	for _, path := range []string{base, mine, other} {
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := RemoveDefaultDevcontainerConfigFromHost(base, "ws-a"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(mine); !os.IsNotExist(err) {
+		t.Fatalf("ws-a config still present: %v", err)
+	}
+	for _, kept := range []string{base, other} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("%s was removed: %v", kept, err)
+		}
+	}
+	// A second delete and an ID that sanitizes to nothing are both no-ops.
+	if err := RemoveDefaultDevcontainerConfigFromHost(base, "ws-a"); err != nil {
+		t.Fatalf("second remove: %v", err)
+	}
+	if err := RemoveDefaultDevcontainerConfigFromHost(base, "../"); err != nil {
+		t.Fatalf("empty-id remove: %v", err)
+	}
+	if _, err := os.Stat(base); err != nil {
+		t.Fatalf("shared configured path was removed: %v", err)
+	}
+}

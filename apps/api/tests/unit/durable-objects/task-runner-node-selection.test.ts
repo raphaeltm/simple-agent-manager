@@ -1822,78 +1822,92 @@ describe('TaskRunner node selection VM size minimum behavior', () => {
       expect(state.stepResults.nodeId).toBe(expected);
     });
 
-    it('does not let the warm shortcut take a warm-flagged node that already has a start queued', async () => {
-      const now = new Date().toISOString();
-      const state = createState();
-      const tryClaim = vi.fn().mockResolvedValue({
-        claimed: true,
-        state: {
-          nodeId: 'warm-raced',
-          status: 'active',
-          warmSince: null,
-          claimedByTask: state.taskId,
-        },
-      });
-      const metrics = idleBuildMetrics();
-      const rc = createContext({
-        // An ordinary placement reserved onto this node before NodeLifecycle cleared warm_since.
-        warmNodes: [
-          {
-            id: 'warm-raced',
-            vm_size: 'large',
-            vm_location: 'fsn1',
-            agent_version: 'current-sha',
-          },
-        ],
-        freshWarmNode: { status: 'running', warm_since: now, agent_version: 'current-sha' },
-        existingNodes: [
-          {
-            id: 'warm-raced',
-            vm_size: 'large',
-            vm_location: 'fsn1',
-            health_status: 'healthy',
-            last_metrics: busyBuildMetrics(),
-            last_heartbeat_at: now,
-            agent_version: 'current-sha',
-          },
-          {
-            id: 'node-idle',
-            vm_size: 'large',
-            vm_location: 'fsn1',
-            health_status: 'healthy',
-            last_metrics: metrics,
-            last_heartbeat_at: now,
-            agent_version: 'current-sha',
-          },
-        ],
-        workspaceReservations: [
-          {
+    // A queued full build makes the warm shortcut leave the node to the occupied ranking; a
+    // lightweight start holds no build slot, so the node still counts as empty for it.
+    it.each([
+      { profile: 'full' as const, claims: false },
+      { profile: 'lightweight' as const, claims: true },
+    ])(
+      'lets the warm shortcut take a warm-flagged node with a $profile start pending: $claims',
+      async ({ profile, claims }) => {
+        const now = new Date().toISOString();
+        const state = createState();
+        const tryClaim = vi.fn().mockResolvedValue({
+          claimed: true,
+          state: {
             nodeId: 'warm-raced',
-            resolvedReservationJson: JSON.stringify({
-              cpuMillis: 500,
-              memoryMb: 1_024,
-              diskMb: 1_024,
-              exclusiveNode: false,
-              source: 'task',
-              sourceId: 'other-task',
-              version: 1,
-            }),
-            status: 'creating',
+            status: 'active',
+            warmSince: null,
+            claimedByTask: state.taskId,
           },
-        ],
-        healthByNode: healthyAgents('warm-raced', 'node-idle'),
-      });
-      rc.env.NODE_LIFECYCLE = {
-        idFromName: vi.fn((id: string) => id),
-        get: vi.fn(() => ({ tryClaim, releaseClaim: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
+        });
+        const metrics = idleBuildMetrics();
+        const rc = createContext({
+          // An ordinary placement reserved onto this node before NodeLifecycle cleared warm_since.
+          warmNodes: [
+            {
+              id: 'warm-raced',
+              vm_size: 'large',
+              vm_location: 'fsn1',
+              agent_version: 'current-sha',
+            },
+          ],
+          freshWarmNode: { status: 'running', warm_since: now, agent_version: 'current-sha' },
+          existingNodes: [
+            {
+              id: 'warm-raced',
+              vm_size: 'large',
+              vm_location: 'fsn1',
+              health_status: 'healthy',
+              last_metrics: busyBuildMetrics(),
+              last_heartbeat_at: now,
+              agent_version: 'current-sha',
+            },
+            {
+              id: 'node-idle',
+              vm_size: 'large',
+              vm_location: 'fsn1',
+              health_status: 'healthy',
+              last_metrics: metrics,
+              last_heartbeat_at: now,
+              agent_version: 'current-sha',
+            },
+          ],
+          workspaceReservations: [
+            {
+              nodeId: 'warm-raced',
+              resolvedReservationJson: JSON.stringify({
+                cpuMillis: 500,
+                memoryMb: 1_024,
+                diskMb: 1_024,
+                exclusiveNode: false,
+                source: 'task',
+                sourceId: 'other-task',
+                version: 1,
+              }),
+              status: 'creating',
+              workspaceProfile: profile,
+            },
+          ],
+          healthByNode: healthyAgents('warm-raced', 'node-idle'),
+        });
+        rc.env.NODE_LIFECYCLE = {
+          idFromName: vi.fn((id: string) => id),
+          get: vi.fn(() => ({ tryClaim, releaseClaim: vi.fn() })),
+        } as unknown as DurableObjectNamespace;
 
-      await handleNodeSelection(state, rc);
+        await handleNodeSelection(state, rc);
 
-      expect(tryClaim).not.toHaveBeenCalled();
-      expect(state.stepResults.nodeId).toBe('node-idle');
-      expect(rc.advanceToStep).toHaveBeenCalledWith(state, 'workspace_creation');
-    });
+        if (claims) {
+          expect(tryClaim).toHaveBeenCalled();
+          expect(state.stepResults.claimedWarmNodeId).toBe('warm-raced');
+        } else {
+          expect(tryClaim).not.toHaveBeenCalled();
+          expect(state.stepResults.nodeId).toBe('node-idle');
+        }
+        expect(rc.advanceToStep).toHaveBeenCalledWith(state, 'workspace_creation');
+      }
+    );
   });
 
   it('keeps aggregate resource rejection for a first human conversation on a building host', async () => {

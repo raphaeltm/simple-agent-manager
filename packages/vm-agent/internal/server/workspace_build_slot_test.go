@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -254,6 +255,79 @@ func TestLightweightSetupReportsBuildStarted(t *testing.T) {
 	h.create("ws-light", true)
 	h.waitNotified("ws-light")
 	h.waitStarted("ws-light")
+}
+
+// A lightweight setup must not release a slot it never took: releaseBuildSlot
+// drains whatever token is in the channel, so it would free the running full
+// build's slot and let a second full build run beside it.
+func TestFinishingLightweightSetupKeepsAFullBuildsSlot(t *testing.T) {
+	h := newBuildSlotHarness(t)
+
+	h.create("ws-full-1", false)
+	h.waitStarted("ws-full-1")
+
+	h.create("ws-light", true)
+	h.waitStarted("ws-light")
+	h.finish("ws-light")
+
+	h.create("ws-full-2", false)
+	h.assertNotStarted("ws-full-2")
+
+	h.finish("ws-full-1")
+	h.waitStarted("ws-full-2")
+}
+
+// The standalone exemption, through the restart handler: with the only slot
+// held, a standalone agent's restart still finishes provisioning, while the same
+// restart on a VM agent waits for the slot.
+func TestStandaloneRestartDoesNotWaitForTheBuildSlot(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		role       string
+		wantFinish bool
+	}{
+		{name: "standalone", role: config.RoleStandalone, wantFinish: true},
+		{name: "vm full workspace", wantFinish: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, token, finish := newRestartGenerationTestServer(t, "stopped")
+			s.config.Role = tc.role
+			s.buildQueue = make(chan struct{}, 1)
+			s.buildQueue <- struct{}{} // another build holds the only slot
+			t.Cleanup(func() {
+				select {
+				case <-s.buildQueue:
+				default:
+				}
+			})
+			if changed, err := s.store.CompareAndSwapWorkspaceEvictionGeneration("ws-restart", "", restartTestGeneration); err != nil || !changed {
+				t.Fatal(changed, err)
+			}
+			s.workspaces["ws-restart"].EvictionGeneration = restartTestGeneration
+			body := `{"evictionGeneration":"` + restartTestNextGeneration + `","expectedEvictionGeneration":"` + restartTestGeneration + `"}`
+			if rec := postWorkspaceReprovision(t, s, token, "restart", body); rec.Code != http.StatusAccepted {
+				t.Fatalf("restart: %d %s", rec.Code, rec.Body)
+			}
+			finish(errors.New("test complete"))
+
+			finished := false
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				if !s.snapshotWorkspaceRuntime(s.workspaces["ws-restart"]).ProvisioningActive {
+					finished = true
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if finished != tc.wantFinish {
+				t.Fatalf("provisioning finished=%v with the slot held, want %v", finished, tc.wantFinish)
+			}
+			if !tc.wantFinish {
+				<-s.buildQueue // free the slot so the queued restart can end
+				waitForProvisioningInactive(t, s, "ws-restart")
+			}
+		})
+	}
 }
 
 func TestProvisionBuildsDevcontainer(t *testing.T) {
