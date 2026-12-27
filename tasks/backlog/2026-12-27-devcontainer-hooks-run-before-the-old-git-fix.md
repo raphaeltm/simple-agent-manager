@@ -9,7 +9,9 @@ has then already run `onCreateCommand`, `updateContentCommand`, `postCreateComma
 In a devcontainer with Git older than 2.24, a hook that reads file contents of another commit (checkout,
 `git show`, `git diff` against another branch) can fail or leave files out. With Git older than 2.7, any
 Git command in a hook fails. A hook that fails makes SAM start its fallback container with the build error,
-so it is visible, and saved work is not affected. Hooks that use only the current checkout or commit
+so it is visible, and saved work is not affected. A hook that checks out another commit can also succeed
+while files are left out; those then show as deleted in `git status`, and the later repair does not put
+them back. Hooks that use only the current checkout or commit
 history work with Git 2.7 and later.
 
 ## Context

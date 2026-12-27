@@ -79,7 +79,7 @@ July; VM workspaces did not. The numbers are for GitHub.
 - [x] 12. VMs use the filter only for github.com and gitlab.com (`gitrepo.CloneFilterSpeedsUp`,
       `TestVMCloneIsFilteredOnlyWhereThatIsFaster`)
 - [x] 13. The VM completes the clone when the devcontainer has such a git (`ensureContainerGitCanUseClone`,
-      `TestCompleteCloneGivesAnOldGitEveryFile`; with real git 2.11 in Docker:
+      `TestCompleteCloneGivesAnOldGitEveryFile`, `TestEveryStartCompletesTheCloneForAnOldGit`; with real git 2.11 in Docker:
       `TestIntegration_OldGitInDevcontainerGetsAFullClone`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
 

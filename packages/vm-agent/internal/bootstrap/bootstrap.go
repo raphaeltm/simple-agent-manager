@@ -2112,7 +2112,7 @@ func containerRepositoryGit(ctx context.Context, cfg *config.Config, containerID
 			cmd = append(cmd, "--user", cfg.ContainerUser)
 		}
 		cmd = append(cmd, "--workdir", cfg.ContainerWorkDir, containerID, "git")
-		out, err := exec.CommandContext(ctx, "/usr/bin/docker", append(cmd, args...)...).Output()
+		out, err := exec.CommandContext(ctx, dockerBinaryPath, append(cmd, args...)...).Output()
 		return string(out), err
 	}
 }

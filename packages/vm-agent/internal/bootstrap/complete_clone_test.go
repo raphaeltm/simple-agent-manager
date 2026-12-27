@@ -1,12 +1,16 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
 )
@@ -176,5 +180,68 @@ func TestCompleteCloneFailsWhenTheContainerStillMissesFiles(t *testing.T) {
 	}
 	if promisor, _ := c.git("config", "--get", "remote.origin.promisor"); strings.TrimSpace(promisor) != "true" {
 		t.Fatal("a newer git in the next devcontainer could no longer download the files")
+	}
+}
+
+// Both ways to start a workspace, with a docker that runs the container's git on the VM's directory.
+func TestEveryStartCompletesTheCloneForAnOldGit(t *testing.T) {
+	for name, start := range map[string]func(context.Context, *config.Config) error{
+		"on demand": func(ctx context.Context, cfg *config.Config) error {
+			_, err := PrepareWorkspace(ctx, cfg, ProvisionState{
+				GitHubToken: filteredCloneToken, CloneURL: cfg.CloneURL, RepoProvider: cfg.RepoProvider, RepositoryHost: cfg.RepositoryHost,
+			}, nil)
+			return err
+		},
+		"at boot": func(ctx context.Context, cfg *config.Config) error {
+			cfg.BootstrapToken, cfg.BootstrapStatePath = "token", filepath.Join(t.TempDir(), "state.json")
+			if err := saveState(cfg.BootstrapStatePath, &bootstrapState{WorkspaceID: cfg.WorkspaceID, CallbackToken: "callback", GitHubToken: filteredCloneToken}); err != nil {
+				return err
+			}
+			return Run(ctx, cfg, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			remote := newPrivateGitServer(t, true)
+			bin, workspace := t.TempDir(), filepath.Join(t.TempDir(), "workspace")
+			script := `#!/bin/sh
+case "$*" in
+"ps "*) echo 0123456789ab ;;
+"exec "*" git version") echo "git version 2.11.4" ;;
+"exec --workdir "*) shift 5; cd "$WORKSPACE" && exec ` + gitBinaryPath + ` "$@" ;;
+esac
+`
+			for _, tool := range []string{"docker", "devcontainer"} {
+				if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+			t.Setenv("WORKSPACE", workspace)
+			original := dockerBinaryPath
+			dockerBinaryPath = filepath.Join(bin, "docker")
+			t.Cleanup(func() { dockerBinaryPath = original })
+			remote.workspace.Store(workspace)
+			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if missing := missingObjects(t, workspace); missing != 0 {
+					t.Errorf("reported ready while %d objects are missing", missing)
+				}
+				_, _ = w.Write([]byte(`{"status":"running"}`))
+			}))
+			defer controlPlane.Close()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			if err := start(ctx, &config.Config{
+				WorkspaceID: "ws-old-git", ControlPlaneURL: controlPlane.URL, CallbackToken: "callback", Port: 8080,
+				Repository: remote.repo, CloneURL: remote.repo, RepoProvider: remote.provider, RepositoryHost: remote.host,
+				Branch: "main", WorkspaceDir: workspace, ContainerWorkDir: workspace, StandaloneCloneFilter: remote.filter,
+				DefaultDevcontainerConfigPath: filepath.Join(t.TempDir(), "devcontainer.json"),
+			}); err != nil {
+				t.Error(err)
+			}
+			if missing := missingObjects(t, workspace); missing != 0 {
+				t.Fatalf("%d objects are missing after the start", missing)
+			}
+		})
 	}
 }

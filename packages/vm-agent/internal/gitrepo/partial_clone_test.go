@@ -62,3 +62,12 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 		})
 	}
 }
+
+func TestSupportOldGitInPartialCloneReportsACheckThatCouldNotRun(t *testing.T) {
+	err := SupportOldGitInPartialClone(func(...string) (string, error) {
+		return "", exec.Command("sh", "-c", "exit 126").Run()
+	})
+	if err == nil || errors.Is(err, ErrGitNeedsFullClone) {
+		t.Fatalf("error = %v, want one that says nothing about the version", err)
+	}
+}

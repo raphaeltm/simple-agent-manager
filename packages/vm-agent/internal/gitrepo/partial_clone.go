@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"strings"
 )
 
@@ -20,7 +21,11 @@ func SupportOldGitInPartialClone(run func(...string) (string, error)) error {
 	// Name the file: after a rebuild with an older git, that git can refuse the repository because of the
 	// extension set below. Real git 2.11 then does not read the setting any other way.
 	promisor, err := run("config", "--file", ".git/config", "--get", "remote.origin.promisor")
-	if err != nil || strings.TrimSpace(promisor) != "true" {
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1 means that it is not set.
+		return fmt.Errorf("read whether the clone is filtered: %w", err)
+	}
+	if strings.TrimSpace(promisor) != "true" {
 		return nil
 	}
 	output, err := run("version")

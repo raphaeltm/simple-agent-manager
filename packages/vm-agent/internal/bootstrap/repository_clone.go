@@ -16,6 +16,8 @@ import (
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
 
+var dockerBinaryPath = "/usr/bin/docker" // Tests replace it.
+
 // cloneWorkspaceRepository clones cloneBranch and checks out branch.
 func cloneWorkspaceRepository(ctx context.Context, cfg *config.Config, repoURL, cloneURL, cloneToken, cloneBranch, branch string) error {
 	// Never add --single-branch: a single-branch clone has no
@@ -65,7 +67,7 @@ func ensureContainerGitCanUseClone(ctx context.Context, cfg *config.Config, stat
 			}
 			// Not `docker cp`: that would give the pack directory to root, and the workspace user has to
 			// write there.
-			if output, err := exec.CommandContext(ctx, "/usr/bin/docker", "run", "--rm", "--volumes-from", containerID, "-v", packs+":/src:ro",
+			if output, err := exec.CommandContext(ctx, dockerBinaryPath, "run", "--rm", "--volumes-from", containerID, "-v", packs+":/src:ro",
 				"alpine:latest", "sh", "-c", `cp /src/* "$1"`, "sh", cfg.ContainerWorkDir+"/.git/objects/pack").CombinedOutput(); err != nil {
 				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
 			}
