@@ -171,10 +171,17 @@ function claimingConfirmed(msg: ChatMessageResponse): boolean {
   );
 }
 
-/** Removes optimistic rows already replaced, or whose stored row is in the same merge. */
-function dropReplacedOptimistic(map: Map<string, ChatMessageResponse>): void {
-  for (const [id, message] of map) {
-    if (!isOptimistic(message)) continue;
+/**
+ * Removes optimistic rows already replaced, or whose stored row is in the same merge. Callers
+ * pass the optimistic ids they put in the map, so a merge of thousands of stored rows does not
+ * walk them all again.
+ */
+function dropReplacedOptimistic(
+  map: Map<string, ChatMessageResponse>,
+  optimisticIds: Iterable<string>
+): void {
+  for (const id of optimisticIds) {
+    if (!map.has(id)) continue;
     const storedId = storedIdByOptimisticId.get(id);
     if (retiredOptimisticIds.has(id) || (storedId !== undefined && map.has(storedId))) {
       map.delete(id);
@@ -296,14 +303,19 @@ function mergeReplace(
       unseenConfirmed.add(msg.content, msg.id);
     }
   }
-  for (const msg of [...prev].sort(compareMessages)) {
+  const optimisticRows = prev.filter(isOptimistic).sort(compareMessages);
+  for (const msg of optimisticRows) {
     // A row already replaced is dropped below; it must not use up a claim meant for a newer one.
-    if (!isOptimistic(msg) || retiredOptimisticIds.has(msg.id)) continue;
+    if (retiredOptimisticIds.has(msg.id)) continue;
     const confirmedId = claimableOptimistic(msg) ? unseenConfirmed.take(msg.content) : undefined;
     if (confirmedId) retireOptimistic(msg.id, confirmedId);
     else map.set(msg.id, msg);
   }
-  dropReplacedOptimistic(map);
+  // Callers can hand cached rows back as the window, optimistic ones included.
+  dropReplacedOptimistic(map, [
+    ...optimisticRows.map((msg) => msg.id),
+    ...incoming.filter(isOptimistic).map((msg) => msg.id),
+  ]);
 
   return Array.from(map.values()).sort(compareMessages);
 }
@@ -319,13 +331,16 @@ function mergeAppend(
   const map = new Map<string, ChatMessageResponse>();
 
   // Build map from existing messages
+  const optimisticIds: string[] = [];
   for (const msg of prev) {
     map.set(msg.id, msg);
+    if (isOptimistic(msg)) optimisticIds.push(msg.id);
   }
-  dropReplacedOptimistic(map);
+  dropReplacedOptimistic(map, optimisticIds);
   const optimistic = idsByContent();
-  for (const msg of map.values()) {
-    if (claimableOptimistic(msg)) optimistic.add(msg.content, msg.id);
+  for (const id of optimisticIds) {
+    const msg = map.get(id);
+    if (msg && claimableOptimistic(msg)) optimistic.add(msg.content, msg.id);
   }
 
   // Add incoming, skipping duplicates and reconciling optimistic messages
@@ -349,9 +364,10 @@ function mergeAppend(
     }
 
     map.set(msg.id, msg);
+    if (isOptimistic(msg)) optimisticIds.push(msg.id);
   }
   // An incoming optimistic row may be one a confirmed row already replaced.
-  dropReplacedOptimistic(map);
+  dropReplacedOptimistic(map, optimisticIds);
 
   return Array.from(map.values()).sort(compareMessages);
 }
