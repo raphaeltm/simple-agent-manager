@@ -87,13 +87,13 @@ func TestCallbackTokenRefresh(t *testing.T) {
 		done:          make(chan struct{}),
 	}
 
-	if got := s.getCallbackToken(); got != original {
+	if s.getCallbackToken() != original {
 		t.Fatal("callback credential did not match the expected identity")
 	}
 
 	s.sendNodeHeartbeat()
 
-	if got := s.getCallbackToken(); got != refreshedToken {
+	if s.getCallbackToken() != refreshedToken {
 		t.Fatal("callback credential did not match the expected identity")
 	}
 	if got := s.workspaces["ws-token-scoped"].CallbackToken; got != "workspace-token" {
@@ -102,7 +102,7 @@ func TestCallbackTokenRefresh(t *testing.T) {
 
 	s.sendNodeHeartbeat()
 
-	if got := s.getCallbackToken(); got != refreshedToken {
+	if s.getCallbackToken() != refreshedToken {
 		t.Fatal("callback credential did not match the expected identity")
 	}
 

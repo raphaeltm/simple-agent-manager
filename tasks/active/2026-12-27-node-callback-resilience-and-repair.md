@@ -89,3 +89,20 @@ once in idea 01MAV290QYJCQ3YH33ZMVBGMRQ, after focused duplicate searches.
 Full hermetic Go suite at pre-expansion candidate passed5150, skipped34;
 32packagespassed2skipped. Final errorreport expansion and no-row degraded boot
 controls passed focused/race coverage; root full checks remain running.
+
+
+Sonar cleanup: extracted deployment heartbeat payload and each response effect in
+its existing order, heartbeat metrics, persistence/boot-reporter setup and runtime
+context/cache wiring. Split scenario tables, fixture setup and synchronization;
+group HTTP body metadata. No callback, deployment or constructor behavior changes.
+Local cognitive complexity now <=15 for every newly added/touched function
+(the unchanged detached-apply function remains18). Go reviewer verified effect
+order and key pinning semantics; focused checks/vet pass. Root lint/typecheck pass;
+root tests/build rerun passed after one unrelated migration test's5s timeout was
+reproduced as a load-related transient (focused rerun passed). Final fullGo pending.
+
+Raphaël authorized the local proxy stand-in proof on2026-12-27, verified in parent
+chat message inbox-ask:01MATXWJPW3Q77F5YXHDWMFB8V. This waives only genuine edge
+injection, not the normal fresh rented-node startup or real repair/restart proof.
+No Cloudflare zone changes. Staging2 first queued turn07:24:41UTC; wake schedule
+f1800ca6-6e03-4911-9664-05ab254b72da. No staging nodes created yet.

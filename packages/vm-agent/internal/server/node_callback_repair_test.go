@@ -133,87 +133,96 @@ func TestNodeCallbackRepairRefusesUntrustedCredentials(t *testing.T) {
 		{"missing exp", fx.nodeToken, repairCallbackToken(t, fx, diagnosticAuthNodeID, "original", time.Now().Add(time.Hour), func(c *auth.Claims) { c.ExpiresAt = nil })},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			response := httptest.NewRecorder()
-			s.handleRepairCallbacks(response, callbackRepairRequest(tc.management, tc.replacement))
-			if response.Code < 400 {
-				t.Fatalf("unsafe repair accepted: %d", response.Code)
-			}
-			if s.getCallbackToken() != old || !s.controlPlaneCallbacksStopped() {
-				t.Fatal("rejected repair mutated state")
-			}
-			saved, _ := os.ReadFile(s.config.CallbackTokenFile)
-			if string(saved) != old {
-				t.Fatal("rejected credential persisted")
-			}
-			if strings.Contains(response.Body.String(), tc.replacement) && tc.replacement != "" {
-				t.Fatal("response exposed rejected credential")
-			}
+			assertCallbackRepairRefused(t, s, tc.management, tc.replacement, old)
 		})
+	}
+}
+
+func assertCallbackRepairRefused(t *testing.T, s *Server, management, replacement, old string) {
+	t.Helper()
+	response := httptest.NewRecorder()
+	s.handleRepairCallbacks(response, callbackRepairRequest(management, replacement))
+	if response.Code < 400 {
+		t.Fatalf("unsafe repair accepted: %d", response.Code)
+	}
+	if s.getCallbackToken() != old || !s.controlPlaneCallbacksStopped() {
+		t.Fatal("rejected repair mutated state")
+	}
+	saved, _ := os.ReadFile(s.config.CallbackTokenFile)
+	if string(saved) != old {
+		t.Fatal("rejected credential persisted")
+	}
+	if strings.Contains(response.Body.String(), replacement) && replacement != "" {
+		t.Fatal("response exposed rejected credential")
 	}
 }
 
 func TestNodeCallbackRepairFencesAnIdenticalCredentialInFlight(t *testing.T) {
 	for _, responseKind := range []string{"rejection", "refresh"} {
 		t.Run(responseKind, func(t *testing.T) {
-			fx := newDiagnosticAuthFixture(t)
-			defer fx.stop()
-			s := fx.server
-			token := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(time.Hour))
-			staleRefresh := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(2*time.Hour))
-			entered := make(chan struct{})
-			release := make(chan struct{})
-			healthy := make(chan struct{}, 1)
-			var requests atomic.Int32
-			cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				n := requests.Add(1)
-				w.Header().Set("Content-Type", "application/json")
-				if n == 1 {
-					close(entered)
-					<-release
-					if responseKind == "rejection" {
-						w.WriteHeader(403)
-						_, _ = w.Write([]byte(samRejectionBody(403)))
-					} else {
-						_ = json.NewEncoder(w).Encode(heartbeatResponse{Status: "running", RefreshedToken: staleRefresh})
-					}
-					return
-				}
-				_, _ = w.Write([]byte(`{"status":"running","healthStatus":"healthy"}`))
-				select {
-				case healthy <- struct{}{}:
-				default:
-				}
-			}))
-			defer cp.Close()
-			s.callbackToken = token
-			s.config.CallbackToken = token
-			s.config.CallbackTokenFile = filepath.Join(t.TempDir(), "callback-token")
-			s.config.ControlPlaneURL = cp.URL
-			s.config.HeartbeatInterval = 5 * time.Millisecond
-			s.done = make(chan struct{})
-			defer close(s.done)
-			s.callbackResumeC = make(chan struct{}, 1)
-			s.startNodeHealthReporter()
-			<-entered
-			result := httptest.NewRecorder()
-			s.handleRepairCallbacks(result, callbackRepairRequest(fx.nodeToken, token))
-			close(release)
-			if result.Code != 200 {
-				t.Fatalf("repair status %d", result.Code)
-			}
-			select {
-			case <-healthy:
-			case <-time.After(time.Second):
-				t.Fatal("old response undid repair")
-			}
-			if s.getCallbackToken() != token || s.controlPlaneCallbacksStopped() {
-				t.Fatal("stale response changed repaired identity")
-			}
-			saved, _ := os.ReadFile(s.config.CallbackTokenFile)
-			if string(saved) != token {
-				t.Fatal("stale response replaced durable identity")
-			}
+			testNodeRepairIdenticalCredentialCase(t, responseKind)
 		})
+	}
+}
+
+func testNodeRepairIdenticalCredentialCase(t *testing.T, responseKind string) {
+	fx := newDiagnosticAuthFixture(t)
+	defer fx.stop()
+	s := fx.server
+	token := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(time.Hour))
+	staleRefresh := repairCallbackToken(t, fx, diagnosticAuthNodeID, "same", time.Now().Add(2*time.Hour))
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	healthy := make(chan struct{}, 1)
+	var requests atomic.Int32
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			close(entered)
+			<-release
+			if responseKind == "rejection" {
+				w.WriteHeader(403)
+				_, _ = w.Write([]byte(samRejectionBody(403)))
+			} else {
+				_ = json.NewEncoder(w).Encode(heartbeatResponse{Status: "running", RefreshedToken: staleRefresh})
+			}
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"running","healthStatus":"healthy"}`))
+		select {
+		case healthy <- struct{}{}:
+		default:
+		}
+	}))
+	defer cp.Close()
+	s.callbackToken = token
+	s.config.CallbackToken = token
+	s.config.CallbackTokenFile = filepath.Join(t.TempDir(), "callback-token")
+	s.config.ControlPlaneURL = cp.URL
+	s.config.HeartbeatInterval = 5 * time.Millisecond
+	s.done = make(chan struct{})
+	defer close(s.done)
+	s.callbackResumeC = make(chan struct{}, 1)
+	s.startNodeHealthReporter()
+	<-entered
+	result := httptest.NewRecorder()
+	s.handleRepairCallbacks(result, callbackRepairRequest(fx.nodeToken, token))
+	close(release)
+	if result.Code != 200 {
+		t.Fatalf("repair status %d", result.Code)
+	}
+	select {
+	case <-healthy:
+	case <-time.After(time.Second):
+		t.Fatal("old response undid repair")
+	}
+	if s.getCallbackToken() != token || s.controlPlaneCallbacksStopped() {
+		t.Fatal("stale response changed repaired identity")
+	}
+	saved, _ := os.ReadFile(s.config.CallbackTokenFile)
+	if string(saved) != token {
+		t.Fatal("stale response replaced durable identity")
 	}
 }
 

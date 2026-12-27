@@ -94,7 +94,7 @@ func TestGetOrCreateReporterRetainsReportersWhileNodeCallbacksPaused(t *testing.
 		t.Fatal("paused node must retain a reporter for queued messages")
 	}
 	defer r.Shutdown()
-	if got := s.getOrCreateReporter("ws-terminal", "proj-1", "sess-1"); got != r {
+	if s.getOrCreateReporter("ws-terminal", "proj-1", "sess-1") != r {
 		t.Fatal("paused reporter was replaced")
 	}
 	if err := r.Enqueue(messagereport.Message{MessageID: "held", Role: "assistant", Content: "fixture"}); err != nil {

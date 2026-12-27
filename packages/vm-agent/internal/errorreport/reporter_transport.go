@@ -42,12 +42,16 @@ func (r *Reporter) token() string {
 	return r.authToken
 }
 
+type requestBodyMetadata struct {
+	length   int64
+	checksum string
+}
+
 func (r *Reporter) doRequest(
 	ctx context.Context,
 	method, endpoint, token, contentType string,
 	body io.Reader,
-	contentLength int64,
-	checksum string,
+	metadata requestBodyMetadata,
 ) (int, string, uint64, error) {
 	r.stateMu.RLock()
 	revision := r.authRevision
@@ -65,11 +69,11 @@ func (r *Reporter) doRequest(
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", contentType)
-	if contentLength >= 0 {
-		req.ContentLength = contentLength
+	if metadata.length >= 0 {
+		req.ContentLength = metadata.length
 	}
-	if checksum != "" {
-		req.Header.Set("X-Content-SHA256", checksum)
+	if metadata.checksum != "" {
+		req.Header.Set("X-Content-SHA256", metadata.checksum)
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {

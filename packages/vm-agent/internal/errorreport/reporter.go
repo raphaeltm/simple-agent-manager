@@ -345,7 +345,7 @@ func (r *Reporter) flushReports() error {
 	}
 	status, response, revision, err := r.doRequest(context.Background(), http.MethodPost,
 		r.apiBaseURL+"/api/nodes/"+url.PathEscape(r.nodeID)+"/errors", token,
-		"application/json", bytes.NewReader(body), int64(len(body)), "")
+		"application/json", bytes.NewReader(body), requestBodyMetadata{length: int64(len(body))})
 	if err == nil && status >= 200 && status < 300 {
 		return r.markReportAcknowledged(batch)
 	}
@@ -440,7 +440,7 @@ func (r *Reporter) deliverArtifact(row outboxRow) error {
 	}
 	base := r.apiBaseURL + "/api/nodes/" + url.PathEscape(r.nodeID) + "/diagnostic-incidents/" + url.PathEscape(row.entry.IncidentID) + "/artifacts"
 	status, response, revision, requestErr := r.doRequest(context.Background(), http.MethodPost, base, token,
-		"application/json", bytes.NewReader(registration), int64(len(registration)), "")
+		"application/json", bytes.NewReader(registration), requestBodyMetadata{length: int64(len(registration))})
 	if requestErr != nil || !success(status) {
 		return r.handleArtifactFailure(row, status, response, revision, requestErr)
 	}
@@ -449,7 +449,7 @@ func (r *Reporter) deliverArtifact(row outboxRow) error {
 	}
 	status, response, revision, requestErr = r.doRequest(context.Background(), http.MethodPut,
 		base+"/"+url.PathEscape(artifactID)+"/content", token, "application/gzip",
-		file, row.sizeBytes, row.checksum)
+		file, requestBodyMetadata{length: row.sizeBytes, checksum: row.checksum})
 	if requestErr != nil || !successOrConflict(status) {
 		return r.handleArtifactFailure(row, status, response, revision, requestErr)
 	}

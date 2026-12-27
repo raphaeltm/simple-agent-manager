@@ -37,8 +37,7 @@ export async function repairNodeCallbacks(
   const assertSameRuntime = async () => {
     const current = await db.select().from(schema.nodes).where(eq(schema.nodes.id, node.id)).get();
     if (
-      !current ||
-      current.status !== 'running' ||
+      current?.status !== 'running' ||
       current.runtime !== 'vm' ||
       current.nodeClass !== 'managed' ||
       current.userId !== node.userId ||

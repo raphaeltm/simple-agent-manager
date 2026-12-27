@@ -943,8 +943,7 @@ func TestConfigurableResponseErrorAndCollectorBounds(t *testing.T) {
 		"token",
 		"application/json",
 		nil,
-		-1,
-		"",
+		requestBodyMetadata{length: -1},
 	)
 	if err != nil || status != http.StatusOK || body != "response" {
 		t.Fatalf("status=%d body=%q error=%v", status, body, err)

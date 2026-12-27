@@ -37,7 +37,7 @@ func (s *Server) handleRepairCallbacks(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, int64(limit)))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil {
+	if decoder.Decode(&body) != nil {
 		writeError(w, http.StatusBadRequest, "invalid callback repair body")
 		return
 	}
