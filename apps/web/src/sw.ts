@@ -50,9 +50,7 @@ sw.addEventListener('install', (event: ExtendableEvent) => {
       );
       // On a first install only, and best effort: otherwise the next page open does it. A later
       // worker may be the fix for this one, so it must not wait for a release to download.
-      await usableSavedPage()
-        .then((page) => (page ? undefined : fetch('/').then(savePage)))
-        .catch(ignore);
+      if (!(await cache.match(CONFIRMED_AT))) await fetch('/').then(savePage).catch(ignore);
     })()
   );
   sw.skipWaiting();
@@ -377,7 +375,10 @@ async function savePage(response: Response): Promise<void> {
   const download = async () => {
     for (let file = missing.shift(); file; file = missing.shift()) await storeAsset(file, 'low');
   };
-  await Promise.all(Array.from({ length: PARALLEL_DOWNLOADS }, download));
+  // Waiting for all of them, also after a failure, keeps the browser from stopping the worker while
+  // the others are still downloading.
+  const results = await Promise.allSettled(Array.from({ length: PARALLEL_DOWNLOADS }, download));
+  if (results.some((result) => result.status === 'rejected')) return;
 
   const replaced = await shell.match(SAVED_PAGE);
   if (replaced && releaseListOf(await replaced.clone().text()) !== release) {
@@ -448,7 +449,8 @@ async function forgetPageNaming(path: string): Promise<void> {
   const shell = await caches.open(SHELL_CACHE);
   const page = await shell.match(SAVED_PAGE);
   if (!page || !(await releaseFiles(await page.clone().text()))?.has(path)) return;
-  await shell.put(PREVIOUS_PAGE, page);
+  // On a full device this copy cannot be stored; the page still has to go.
+  await shell.put(PREVIOUS_PAGE, page).catch(ignore);
   await shell.delete(SAVED_PAGE);
 }
 

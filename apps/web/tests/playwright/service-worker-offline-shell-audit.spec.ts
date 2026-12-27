@@ -198,6 +198,29 @@ test('dropping the saved page keeps the files other tabs still need', async ({ c
   await expectScreen(other, 'chat r1');
 });
 
+test('a full device still drops a saved page that names a missing file', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+  const page = await open(context, '/dashboard');
+  await expectScreen(page, 'home r1');
+  const devtools = await context.newCDPSession(page);
+  await devtools.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 });
+  const canStore = () =>
+    page.evaluate(async () => {
+      const cache = await caches.open('full-device-check');
+      return cache.put('/check', new Response('x')).then(
+        () => true,
+        () => false
+      );
+    });
+  expect(await canStore()).toBe(false);
+
+  const inbox = assetPath('inbox', 'r1');
+  server.statuses.set(inbox, 404);
+  await page.evaluate((path) => fetch(path).then((answer) => answer.status), inbox);
+  await expect.poll(() => readSaved(page, '/__sam/page')).toBe('none');
+});
+
 test('a host that fails for a moment does not cost the saved page', async ({ context }) => {
   await startWith(makeRelease('r1'));
   await useRelease(context, 'r1');
