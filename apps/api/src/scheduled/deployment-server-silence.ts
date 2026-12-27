@@ -198,6 +198,15 @@ async function recordAndRaise(
       WHERE status = 'running' AND node_role = 'deployment' AND runtime = 'vm'
         AND (julianday(?) - julianday(COALESCE(last_heartbeat_at, created_at))) * 86400.0
             > MAX(1, heartbeat_stale_after_seconds)
+        -- An episode already raised needs nothing more until the server reports again. Leaving
+        -- it in the scan would let long-silent servers hold every slot, so a server that goes
+        -- quiet later would never be looked at.
+        AND NOT EXISTS (
+          SELECT 1 FROM node_health_events e
+           WHERE e.node_id = nodes.id
+             AND e.episode_started_at = COALESCE(nodes.last_heartbeat_at, nodes.created_at)
+             AND e.event = 'raised'
+        )
       ORDER BY julianday(COALESCE(last_heartbeat_at, created_at)) ASC, id ASC
       LIMIT ?`
   )

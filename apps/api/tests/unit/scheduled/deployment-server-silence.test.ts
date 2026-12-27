@@ -336,6 +336,11 @@ describe('a deployment server that stops reporting', () => {
     expect(await tick(40, settings)).toMatchObject({ raised: 2, raiseDeferred: 2 });
     expect(warnings().map((w) => w.node_id)).toEqual(['srv-4', 'srv-3']);
     expect(await tick(45, settings)).toMatchObject({ raised: 2, raiseDeferred: 0 });
+
+    // Raised servers leave the scan, so the one the cap left out is reached and raised too.
+    expect(events('srv-0')).toHaveLength(1);
+    expect(await tick(50, settings)).toMatchObject({ scanned: 1, leftOver: 0, raised: 1 });
+    expect(warnings().map((w) => w.node_id)).toEqual(['srv-4', 'srv-3', 'srv-2', 'srv-1', 'srv-0']);
   });
 
   it('files one item per project the server hosts, and closes it when the environment moves', async () => {
