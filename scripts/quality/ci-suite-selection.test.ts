@@ -745,6 +745,18 @@ describe('runner budget (jobs a ready PR starts)', () => {
     expect(jobs(['apps/web/src/main.tsx']).get('deploy-scripts')).not.toBe('success');
   });
 
+  it('an edit to the Worker bundle check or its ceilings alone runs the check and its test', () => {
+    for (const path of [
+      'scripts/quality/worker-bundle-budget.json',
+      'scripts/quality/check-worker-bundle.ts',
+      'scripts/quality/check-worker-bundle.test.ts',
+    ]) {
+      const jobs = simulate({ eventName: 'pull_request', filters: filtersFor([path]) });
+      expect(jobs.get('typecheck'), path).toBe('success');
+      expect(jobs.get('deploy-scripts'), path).toBe('success');
+    }
+  });
+
   it('Claude workflow and contract changes select their regression suite', () => {
     for (const path of [
       '.github/workflows/claude.yml',
