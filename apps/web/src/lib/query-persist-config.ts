@@ -102,10 +102,9 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
  * or the allowlist changes so previously written records are discarded instead of
  * hydrated into a cache that no longer understands them.
  *
- * Hand-maintained on purpose, following the `sam-shell-v3` precedent in
- * `src/sw.ts`: no build hash or version string reaches the web bundle today
- * (`vite.config.ts` has no `define` block and CI injects no SHA), so a derived
- * buster would have to be invented rather than read.
+ * Hand-maintained on purpose, like the cache names in `src/sw.ts`: no build hash or version
+ * string reaches the web bundle today, so a derived buster would have to be invented rather than
+ * read.
  */
 export const QUERY_PERSIST_SCHEMA_VERSION = 'v2';
 
