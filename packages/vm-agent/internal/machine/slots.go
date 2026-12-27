@@ -111,6 +111,9 @@ type slotManager struct {
 	tidying sync.Mutex
 	// meters hold what each running slot has used so far.
 	meters map[string]*meter
+	// held is open while an update of the owner's tools keeps workspaces from starting (holdStarts).
+	held  chan struct{}
+	tools *toolKeeper
 	// diskPercent is how full the machine's disk is. A test sets its own.
 	diskPercent func() (float64, error)
 }
@@ -122,7 +125,7 @@ func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
-		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, diskPercent: diskPercent}
+		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, tools: newToolKeeper(), diskPercent: diskPercent}
 }
 
 // beginStart marks a workspace as being created until the returned function runs. Deleting the
@@ -533,7 +536,7 @@ func (m *slotManager) settle(ctx context.Context) {
 
 func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error {
 	slot := m.get(workspaceID)
-	if slot == nil {
+	if slot == nil || m.startsHeld() != nil {
 		return nil
 	}
 	if slot.Deleting {

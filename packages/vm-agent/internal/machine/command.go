@@ -48,6 +48,8 @@ func Main(args []string) int {
 		}
 	case "warm": // only as launcher.Warm starts it
 		err = warm(ctx, *controlPlaneURL)
+	case updateToolCommand: // only as startToolUpdate starts it
+		err = updateTool(ctx, layout, newHostTools(), flags.Arg(0))
 	case "version":
 		fmt.Println(sysinfo.Version)
 	case "uninstall":
