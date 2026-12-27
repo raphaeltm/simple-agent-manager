@@ -1043,7 +1043,7 @@ const aptRetryConfigScript = `mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::R
 // This makes apt operations resilient to transient network failures regardless of cloud provider.
 // Non-fatal: if injection fails, apt will use default settings (no retries).
 func injectAptRetryConfig(ctx context.Context, containerID string) {
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", aptRetryConfigScript)
+	cmd := exec.CommandContext(ctx, container.DockerCLIPath(), "exec", "-u", "root", containerID, "sh", "-c", aptRetryConfigScript)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		slog.Warn("Failed to inject apt retry config into container (non-fatal)", "error", err, "output", strings.TrimSpace(string(output)))

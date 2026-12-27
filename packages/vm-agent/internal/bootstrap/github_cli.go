@@ -9,6 +9,7 @@ import (
 
 	"github.com/workspace/vm-agent/internal/aptlock"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/container"
 	"github.com/workspace/vm-agent/internal/gitrepo"
 )
 
@@ -69,13 +70,13 @@ func EnsureGitHubCLI(ctx context.Context, cfg *config.Config) (GitHubCLIOutcome,
 		return "", fmt.Errorf("failed to locate devcontainer for gh CLI check: %w", err)
 	}
 
-	if err := exec.CommandContext(ctx, "docker", "exec", containerID, "which", "gh").Run(); err == nil {
+	if err := exec.CommandContext(ctx, container.DockerCLIPath(), "exec", containerID, "which", "gh").Run(); err == nil {
 		slog.Info("gh CLI already available in devcontainer", "containerID", containerID)
 		return GitHubCLIPresent, nil
 	}
 
 	slog.Info("gh CLI not found in devcontainer, installing", "containerID", containerID)
-	installCmd := exec.CommandContext(ctx, "docker", "exec", "-u", "root", containerID, "sh", "-c", gitHubCLIInstallScript)
+	installCmd := exec.CommandContext(ctx, container.DockerCLIPath(), "exec", "-u", "root", containerID, "sh", "-c", gitHubCLIInstallScript)
 	output, err := installCmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("failed to install gh CLI in devcontainer: %w: %s", err, strings.TrimSpace(string(output)))
