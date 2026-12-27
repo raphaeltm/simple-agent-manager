@@ -209,12 +209,22 @@ export interface UsageSummary {
   cpuMaxCores: number | null;
   memoryMaxBytes: number | null;
   workingSetMaxBytes: number | null;
-  ioReadBytes: number;
-  ioWriteBytes: number;
+  /** Null when nothing in the range measured the disk. */
+  ioReadBytes: number | null;
+  ioWriteBytes: number | null;
   oomKills: number;
   toolCallStarts: number;
   /** Every contributing aggregate was a raw sample. */
   exact: boolean;
+}
+
+/** Whether anything in the session ever read or wrote. A Mac cannot tell, and its samples then say 0. */
+export function measuresDisk(session: readonly ResourceAggregate[]): boolean {
+  return session.some((one) => (one.ioReadBytes ?? 0) + (one.ioWriteBytes ?? 0) > 0);
+}
+
+export function withoutDisk(aggregates: readonly ResourceAggregate[]): ResourceAggregate[] {
+  return aggregates.map((one) => ({ ...one, ioReadBytes: null, ioWriteBytes: null }));
 }
 
 /** Totals and peaks over the part of each aggregate inside `[from, to]` (wall clock). */
@@ -235,8 +245,8 @@ export function summarizeUsage(
     cpuMaxCores: acc.cpuMax,
     memoryMaxBytes: acc.memoryMax,
     workingSetMaxBytes: acc.workingSetMax,
-    ioReadBytes: acc.ioRead,
-    ioWriteBytes: acc.ioWrite,
+    ioReadBytes: acc.ioCovered > 0 ? acc.ioRead : null,
+    ioWriteBytes: acc.ioCovered > 0 ? acc.ioWrite : null,
     oomKills: acc.oomKills,
     toolCallStarts: Math.round(acc.toolStarts),
     exact: acc.covered > 0 && acc.exact,

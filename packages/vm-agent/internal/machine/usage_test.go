@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"testing"
@@ -57,6 +58,47 @@ func TestTheMeterKeepsWhatEndedProcessesUsed(t *testing.T) {
 	}
 	if m.total.MemoryPeak != 15 {
 		t.Errorf("peak %d", m.total.MemoryPeak)
+	}
+}
+
+func TestTheMeterAddsUpEverythingACgroupCounts(t *testing.T) {
+	count := func(id string, n uint64) usedPart {
+		return usedPart{id, resourcehistory.Counters{CPUUsageUsec: n, IOReadBytes: n * 2, IOWriteBytes: n * 3, OOM: n * 4, OOMKill: n * 5, PidsCurrent: 2}}
+	}
+	var m meter
+	for i, step := range []struct {
+		parts        []usedPart
+		sum, running uint64
+	}{
+		{[]usedPart{count("main", 10), count("docker", 5)}, 15, 4},
+		{[]usedPart{count("main", 12)}, 17, 2},
+		{[]usedPart{count("main", 12), count("docker", 1)}, 18, 4},
+		{[]usedPart{count("main", 3), count("docker", 1)}, 21, 4}, // it started again
+	} {
+		got := m.add(step.parts)
+		if got.IOReadBytes != step.sum*2 || got.IOWriteBytes != step.sum*3 || got.OOM != step.sum*4 || got.OOMKill != step.sum*5 || got.PidsCurrent != step.running {
+			t.Errorf("step %d: %+v", i, got)
+		}
+	}
+	// A disk counter that alone starts again counts from there.
+	if got := m.add([]usedPart{{"main", resourcehistory.Counters{CPUUsageUsec: 4, IOReadBytes: 1, IOWriteBytes: 9, OOM: 12, OOMKill: 15}}}); got.IOReadBytes != 43 || got.IOWriteBytes != 63 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestAChatThatCannotBeMeasuredDoesNotHoldUpTheHeartbeat(t *testing.T) {
+	was := usageTimeout
+	usageTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { usageTimeout = was })
+	r := newRig(t, &stubLauncher{hangs: "WS1", uses: map[string][]usedPart{"WS2": {part("main", 1, 9)}}})
+	for _, id := range []string{"WS1", "WS2"} {
+		r.create(t, id)
+		r.runs(t, id)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if got := r.slots.memory(ctx); len(got) != 1 || got[0].WorkspaceID != "WS2" || got[0].MemoryUsageBytes != 9 || ctx.Err() != nil {
+		t.Errorf("%+v %v", got, ctx.Err())
 	}
 }
 
@@ -142,6 +184,9 @@ func TestAMachineReportsWhatEachChatUses(t *testing.T) {
 func TestAMacUserWithoutAProcessUsesNothing(t *testing.T) {
 	r := newMacRig(t)
 	accounts := accountLauncher{r.layout}
+	if parts, err := accounts.Usage(context.Background(), "WS1"); !errors.Is(err, errNotRunning) {
+		t.Errorf("before it was made: %+v %v", parts, err)
+	}
 	if _, err := accounts.Prepare(r.layout.SlotDir("WS1")); err != nil {
 		t.Fatal(err)
 	}
@@ -203,5 +248,20 @@ func TestTheHeartbeatIsTheOneSAMReads(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("sent %v\nSAM reads %v", got, want)
+	}
+}
+
+// Docker says that a container which it is about to start again runs, but nothing can be read of it.
+func TestAContainerThatWaitsToStartAgainUsesNothing(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for state, waits := range map[string]bool{"true true": true, "false false": true, "true false": false} {
+		script := "#!/bin/sh\necho '" + state + " 0123456789abcdef'\n"
+		if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := containerUsage(context.Background(), "sam-ws-NONE"); err == nil || errors.Is(err, errNotRunning) != waits {
+			t.Errorf("%s: %v", state, err)
+		}
 	}
 }

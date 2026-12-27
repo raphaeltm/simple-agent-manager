@@ -40,13 +40,16 @@ warning first so the answer is above the fold.
 | **[Instant sessions](/docs/guides/instant-sessions/)** (Cloudflare Containers) | No               |
 | **[App deployment](/docs/guides/app-deployments/) nodes**                      | No               |
 
-The collector runs in the VM agent when it holds the workspace role, which Instant containers do
-not. Opening **Resources** on an Instant session says _"Not recorded for Instant sessions"_ — that
+The VM agent collects the history: for the workspaces of a rented machine, and for each chat on a machine
+of your own. In an Instant container it does not. Opening **Resources** on an Instant session says _"Not recorded for Instant sessions"_ — that
 is the expected result, not a failure. A brand-new VM session says _"No resource samples yet"_
 instead: the VM agent uploads its samples every 15 minutes, so give a young session a few minutes.
 
 On your own Mac, disk reads and writes and out-of-memory kills are not recorded, because macOS does not
-report them per chat. The disk line of a time range then shows "—".
+report them per chat. The disk figure then shows "—", and no out-of-memory warning can appear. The rest is
+added up from the chat's processes every 5 seconds. Memory that several of them share counts once for each,
+so it can read somewhat high. The work of a process that starts and ends between two samples is missed, so
+CPU can read low during builds with many short steps.
 
 ## Reading the panel
 
@@ -57,7 +60,8 @@ runs on a fresh workspace, and the gaps between them are drawn as hatched **slee
 ### The summary
 
 The line at the top says how much of the session was active, over how long, across how many wake
-cycles and nodes, how fresh the data is, and the kernel's memory high-water mark. Below it, a card
+cycles and nodes, how fresh the data is, and the memory high-water mark (the kernel's own on a rented
+machine, the highest sample on a machine of yours). Below it, a card
 names what you are looking at — **Whole session**, or the time range you have zoomed to — and calls
 out any **out-of-memory kills** in that range.
 
@@ -154,8 +158,8 @@ The panel is easy to over-read. Four things it cannot tell you:
   climbs toward the machine's limit as a matter of course, with no memory pressure at all. Read
   the **used** line where your VM agent reports it, and **treat out-of-memory kills, not peak
   memory, as evidence that memory ran out.**
-- **It is not per-process attribution.** Samples come from the workspace's cgroup — the whole
-  container, including the agent harness, your dev server, test runners, and background jobs. A
+- **It is not per-process attribution.** Samples cover the whole workspace (its cgroup, or on
+  a Mac all processes of the chat), including the agent harness, your dev server, test runners, and background jobs. A
   tool window that overlaps a CPU spike is a _correlation_, not proof that the tool caused the spike.
 - **It does not sample disk space.** Only disk _I/O_ (bytes read and written). If you are chasing a
   "no space left on device" failure, this panel will not show it.

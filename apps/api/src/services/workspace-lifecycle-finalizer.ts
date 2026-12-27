@@ -44,7 +44,7 @@ export interface FinalizeWorkspaceLifecycleClosureInput {
   /** Whether to close open compute usage rows. */
   endComputeUsage?: boolean;
   /**
-   * A person removed the machine and these workspaces are already `deleted` for good. An open
+   * The machine was removed and these workspaces are already `deleted` for good. An open
    * chat then ends at once and says why, also when its sleep was still pending: that sleep can
    * never finish. A chat asleep with a backup is still kept.
    */
@@ -241,6 +241,7 @@ async function finalizeProjectDataSession(
       if (
         input.machineRemoved &&
         (await closeChatOfDeletedSleepWorkspace(env, drizzle(env.DATABASE, { schema }), {
+          projectId: row.project_id,
           chatSessionId: row.chat_session_id,
           workspaceId: row.id,
         }))

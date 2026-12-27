@@ -414,6 +414,9 @@ func (c *Collector) sample(ctx context.Context) {
 	var sample Sample
 	if counters, err := c.readCounters(ctx); err != nil {
 		sample = Sample{T: now.UnixMilli(), Unsupported: err.Error()}
+		c.mu.Lock()
+		c.lastCounters = nil // the use of several intervals must not look like that of the next one
+		c.mu.Unlock()
 	} else {
 		sample = c.sampleFromCounters(now, counters)
 	}
@@ -441,10 +444,8 @@ func (c *Collector) sampleFromCounters(now time.Time, counters Counters) Sample 
 		MemoryWorkingSetBytes: counters.MemoryWorkingSet,
 	}
 	sample.PidsCurrent = counters.PidsCurrent
-	if !c.lastSampleAt.IsZero() {
-		sample.IntervalMillis = now.Sub(c.lastSampleAt).Milliseconds()
-	}
 	if c.lastCounters != nil {
+		sample.IntervalMillis = now.Sub(c.lastSampleAt).Milliseconds()
 		if counters.CPUUsageUsec >= c.lastCounters.CPUUsageUsec {
 			sample.CPUMillis = int64((counters.CPUUsageUsec - c.lastCounters.CPUUsageUsec) / 1000)
 		} else {

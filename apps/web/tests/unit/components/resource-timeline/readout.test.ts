@@ -6,7 +6,11 @@ import {
   readoutAtCursor,
   readoutForRange,
 } from '../../../../src/components/chat/resource-timeline/readout';
-import { buildSeries } from '../../../../src/components/chat/resource-timeline/series';
+import {
+  buildSeries,
+  measuresDisk,
+  withoutDisk,
+} from '../../../../src/components/chat/resource-timeline/series';
 import { buildTimeAxis, toAxis } from '../../../../src/components/chat/resource-timeline/time-axis';
 import type {
   ResourceAggregate,
@@ -115,20 +119,37 @@ describe('readoutForRange', () => {
     expect(readout.memory).toBe('peak 2.0 GB (3.0 GB w/ cache)');
   });
 
-  it('leaves the disk open when nothing was measured, as on a Mac', () => {
-    const axis = buildTimeAxis(RUNS, 'active');
-    const noDisk = SAMPLES.map((one) => ({ ...one, ioReadBytes: 0, ioWriteBytes: 0 }));
-
-    expect(readoutForRange(axis.min, axis.max, axis, noDisk).disk).toBe('—');
-    expect(readoutForRange(axis.min, axis.max, axis, SAMPLES).disk).toContain('written');
-  });
-
   it('does not call a truncated history the whole session', () => {
     const axis = buildTimeAxis(RUNS, 'active');
     const readout = readoutForRange(axis.min, axis.max, axis, SAMPLES, true);
 
     expect(readout.time).toBe('Everything shown');
     expect(readout.context).toBe('All 2h of shown active time');
+  });
+});
+
+describe('disk', () => {
+  const axis = buildTimeAxis(RUNS, 'active');
+  const quiet = SAMPLES.map((one, i) => (i < 60 ? { ...one, ioWriteBytes: 0 } : one));
+  const early = { min: axis.min, max: toAxis(axis, T0 + 4 * MINUTE) };
+  const disk = (samples: ResourceAggregate[]) => {
+    const series = buildSeries(samples, axis, early.min, early.max, 30, 5 * SECOND);
+    const at = toAxis(axis, T0 + 2 * MINUTE);
+    return [
+      readoutAtCursor(at, series, axis, RUNS, [], 5 * SECOND).disk,
+      readoutForRange(early.min, early.max, axis, samples).disk,
+    ];
+  };
+
+  it('shows a quiet stretch as a real zero', () => {
+    expect(measuresDisk(quiet)).toBe(true);
+    expect(disk(quiet)).toEqual(['↑ 0 B/s write · ↓ 0 B/s read', '0 B written · 0 B read']);
+  });
+
+  it('says nothing about a disk that nobody measured, as on a Mac', () => {
+    const mac = SAMPLES.map((one) => ({ ...one, ioWriteBytes: 0 }));
+    expect(measuresDisk(mac)).toBe(false);
+    expect(disk(withoutDisk(mac))).toEqual(['—', '—']);
   });
 });
 

@@ -7,7 +7,10 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { destroyNodeForCleanup } from '../../../src/scheduled/node-cleanup/shared';
 import { runTerminalNodeLifecycleRepair } from '../../../src/scheduled/terminal-node-lifecycle-repair';
-import { REMOVED_MACHINE_NOTICE } from '../../../src/services/session-sleep-deleted-workspace';
+import {
+  closeChatOfDeletedSleepWorkspace,
+  REMOVED_MACHINE_NOTICE,
+} from '../../../src/services/session-sleep-deleted-workspace';
 import { cleanupTerminalTaskResources } from '../../../src/services/task-terminal-cleanup';
 import { cleanupWorkspaceForDeletion } from '../../../src/services/workspace-cleanup';
 import { finalizeWorkspaceLifecycleClosure } from '../../../src/services/workspace-lifecycle-finalizer';
@@ -441,7 +444,7 @@ describe('finalizeWorkspaceLifecycleClosure ProjectData session finalization', (
       expect(mocks.persistMessage).not.toHaveBeenCalled();
     });
 
-    it('ends at once, and says why first, when a person removed the machine', async () => {
+    it('ends at once, and says why first, when the machine was removed', async () => {
       await finalizeWorkspace(true);
 
       expect(mocks.stopSession).toHaveBeenCalledWith(env, PROJECT_ID, CHAT_SESSION_ID);
@@ -450,6 +453,22 @@ describe('finalizeWorkspaceLifecycleClosure ProjectData session finalization', (
       expect(mocks.persistMessage.mock.invocationCallOrder[0]!).toBeLessThan(
         mocks.stopSession.mock.invocationCallOrder[0]!
       );
+    });
+
+    it('is not closed on behalf of another project', async () => {
+      sqlite.exec("UPDATE session_snapshots SET project_id = 'another-project'");
+      const closed = await closeChatOfDeletedSleepWorkspace(
+        env,
+        drizzle(env.DATABASE, { schema }),
+        {
+          projectId: PROJECT_ID,
+          chatSessionId: CHAT_SESSION_ID,
+          workspaceId: WORKSPACE_ID,
+        }
+      );
+
+      expect(closed).toBe(false);
+      expect(mocks.stopSession).not.toHaveBeenCalled();
     });
 
     it('ends also when the explanation cannot be written', async () => {
@@ -747,6 +766,43 @@ describe('real teardown writers preserve sleeping sessions through the finalizer
     expect(mocks.deleteNodeResourcesStrict).toHaveBeenCalledWith(NODE_ID, USER_ID, env);
     expect(mocks.stopSession).not.toHaveBeenCalled();
     expect(mocks.cleanupWorkspaceActivity).toHaveBeenCalledWith(env, PROJECT_ID, WORKSPACE_ID);
+  });
+
+  it('ends a chat with a pending sleep, and says why, when a requested deletion is confirmed', async () => {
+    seedNode(NODE_ID, { status: 'destroying' });
+    sqlite.prepare('UPDATE nodes SET provider_deletion_requested_at = ?').run(iso(-60_000));
+    seedWorkspace({ status: 'sleeping', updatedAt: iso(-31 * 60 * 1000) });
+    seedAgentSession();
+    seedRestorableSnapshot({ sleepStatus: 'scheduled', sleepingAt: null, updatedAt: NOW_ISO });
+    sqlite.prepare('UPDATE session_snapshots SET sleep_after = ?').run(NOW_ISO);
+    sqlite
+      .prepare(
+        `UPDATE workspaces SET status='deleted',
+      runtime_deletion_confirmed_at=?, runtime_deletion_proof='vm_agent_confirmed'`
+      )
+      .run(NOW_ISO);
+
+    const result = await destroyNodeForCleanup(
+      drizzle(env.DATABASE, { schema }),
+      env,
+      NOW_ISO,
+      { id: NODE_ID, user_id: USER_ID, status: 'destroying' },
+      {
+        logEvent: 'node_cleanup.destroying_max_lifetime',
+        failureLogEvent: 'node_cleanup.destroy_failed',
+        successMessage: 'Destroyed node',
+        failureMessagePrefix: 'Failed to destroy max-lifetime node',
+        recoveryType: 'max_lifetime',
+        failureRecoveryType: 'max_lifetime_failure',
+        failureBackoffMs: 60_000,
+        context: { phase: 'test' },
+        confirmPendingDeletion: true,
+      }
+    );
+
+    expect(result).toBe('destroyed');
+    expect(mocks.persistMessage.mock.calls[0]).toContain(REMOVED_MACHINE_NOTICE);
+    expect(mocks.stopSession).toHaveBeenCalledWith(env, PROJECT_ID, CHAT_SESSION_ID);
   });
 });
 

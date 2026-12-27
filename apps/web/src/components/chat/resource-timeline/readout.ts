@@ -185,9 +185,8 @@ export function readoutForRange(
         : usage.memoryMaxBytes == null
           ? DASH
           : `peak ${formatBytes(usage.memoryMaxBytes)} incl. cache`,
-    // A Mac does not say what a chat reads and writes. Its samples leave it out, as they do for none.
     disk:
-      usage.ioWriteBytes + usage.ioReadBytes === 0
+      usage.ioWriteBytes == null || usage.ioReadBytes == null
         ? DASH
         : `${formatBytes(usage.ioWriteBytes)} written · ${formatBytes(usage.ioReadBytes)} read`,
     tools: `${usage.toolCallStarts} tool call${usage.toolCallStarts === 1 ? '' : 's'}`,

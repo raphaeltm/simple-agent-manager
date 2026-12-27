@@ -295,6 +295,7 @@ export async function runSessionSleepSweep(
         // Stopped and errored workspaces can still be restarted and keep their chat.
         if (candidate.workspaceStatus === 'deleted') {
           const closed = await closeChatOfDeletedSleepWorkspace(env, db, {
+            projectId: candidate.projectId,
             chatSessionId: candidate.chatSessionId,
             workspaceId,
           }).then(

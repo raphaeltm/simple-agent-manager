@@ -67,6 +67,12 @@ describe('the usage card of an own machine', () => {
     ).toMatch(/^memory 2\.0 GB\s*of 16 GB \| cpu 1\.5\s*of 8\.0 vCPU$/);
   });
 
+  it('shows the memory of new chats before their history arrives', () => {
+    expect(totals(machine(machineHeartbeat.metrics), [chat('WS1'), chat('WS2')])).toMatch(
+      /^memory 2\.0 GB\s*of 16 GB \| cpu: no reading yet$/
+    );
+  });
+
   it('says that there is no reading, not 0, when the machine measured nothing', () => {
     const { workspaceMemory: _none, ...older } = machineHeartbeat.metrics;
     expect(totals(machine(older), [chat('WS1'), chat('WS2')])).toBe(
@@ -77,8 +83,7 @@ describe('the usage card of an own machine', () => {
   it('says that the total is partial when one chat has no reading', () => {
     const text = totals(machine(machineHeartbeat.metrics), [chat('WS1', 1200), chat('WS3')]);
     expect(text).toMatch(
-      /^memory 1\.5 GB\s*of 16 GB\s*· partial \| cpu 1\.2\s*of 8\.0 vCPU\s*· partial$/
+      /^memory 1\.5 GB\s*of 16 GB\s*· partial: No reading yet for 1 session \| cpu 1\.2\s*of 8\.0 vCPU\s*· partial: No reading yet for 1 session$/
     );
-    expect(screen.getAllByLabelText('partial: No reading yet for 1 session')).toHaveLength(2);
   });
 });

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -16,8 +17,8 @@ import (
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 )
 
-// A machine that takes longer to say what a slot uses is too busy to be asked.
-const usageTimeout = 5 * time.Second
+// A machine that takes longer to say what a slot uses is too busy to be asked. Tests shorten it.
+var usageTimeout = 5 * time.Second
 
 var errNotRunning = errors.New("this workspace does not run")
 
@@ -156,15 +157,16 @@ func containerUsage(ctx context.Context, name string) (usedPart, error) {
 		}
 		slotCgroups.Delete(name)
 	}
-	out, err := output(ctx, "docker", "inspect", "--type", "container", "--format", "{{.State.Running}} {{.Id}}", name)
+	out, err := output(ctx, "docker", "inspect", "--type", "container", "--format", "{{.State.Running}} {{.State.Restarting}} {{.Id}}", name)
 	if err != nil {
 		if isMissing(err) {
 			return usedPart{}, errNotRunning
 		}
 		return usedPart{}, err
 	}
-	running, id, _ := strings.Cut(out, " ")
-	if running != "true" {
+	// Docker also calls a container running while it waits to start it again. It has no processes then.
+	id, running := strings.CutPrefix(out, "true false ")
+	if !running {
 		return usedPart{}, errNotRunning
 	}
 	path, err := resourcehistory.ResolveCgroupPath(ctx, "", "", id)
@@ -180,10 +182,14 @@ func containerUsage(ctx context.Context, name string) (usedPart, error) {
 }
 
 // Usage adds up the processes of the chat's user, because macOS keeps no account of a group of them.
-// One that starts and ends between two measurements is missed. macOS shows nobody but root how much
+// One that starts and ends between two measurements is missed, and memory that processes share counts
+// for each of them. macOS shows nobody but root how much
 // another user's processes read and write, and only one process at a time, so that is left out.
 func (a accountLauncher) Usage(ctx context.Context, workspaceID string) ([]usedPart, error) {
 	number, err := a.number(a.layout.SlotDir(workspaceID))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errNotRunning // it is still being made
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -108,17 +108,28 @@ function NowTotal({
   unknown: number;
   sessions: number;
 }) {
-  if (sessions > 0 && unknown === sessions) return <span>{label}: no reading yet</span>;
+  if (sessions > 0 && unknown === sessions) {
+    return (
+      <span>
+        {label}: <span className="text-fg-muted">no reading yet</span>
+      </span>
+    );
+  }
   const missing = `No reading yet for ${unknown} session${unknown === 1 ? '' : 's'}`;
   return (
     <>
       <span>
         {label} {used}
       </span>
-      {capacity && <span className="text-fg-muted">of {capacity}</span>}
-      {unknown > 0 && (
-        <span className="text-fg-muted" title={missing} aria-label={`partial: ${missing}`}>
-          · partial
+      {(capacity || unknown > 0) && (
+        <span className="text-fg-muted">
+          {capacity && `of ${capacity}`}
+          {unknown > 0 && (
+            <span title={missing}>
+              {' · partial'}
+              <span className="sr-only">: {missing}</span>
+            </span>
+          )}
         </span>
       )}
     </>

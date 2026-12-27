@@ -165,6 +165,7 @@ jobs:
               - 'tests/fixtures/deploy-release/**'
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
               - 'tests/fixtures/durable-execution-protocol-v1.json'
+              - 'tests/fixtures/own-machine-heartbeat-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
             web:
@@ -174,6 +175,7 @@ jobs:
               - 'packages/shared/**'
               - 'packages/ui/**'
               - 'tests/fixtures/diagnostic-secret-canaries.json'
+              - 'tests/fixtures/own-machine-heartbeat-v1.json'
               # The self-host access-log redaction guard scans App.tsx against this filter.
               - 'deploy/selfhost/caddy/log-redaction.caddy'
             # Storybook (packages/ui) and the public site (apps/www, which depends on ui).
@@ -220,6 +222,7 @@ jobs:
               - 'packages/vm-agent/**'
               # Shared with the Worker tests; a fixture-only edit must run the Go half too.
               - 'tests/fixtures/devcontainer-cache-contract-v1.json'
+              - 'tests/fixtures/own-machine-heartbeat-v1.json'
               - 'tests/fixtures/session-snapshot-agent-contract-v1.json'
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
               - 'apps/api/Dockerfile.vm-agent-container'

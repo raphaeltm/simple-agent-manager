@@ -28,6 +28,7 @@ func TestResourceHistoryOfAWorkspaceOnAnOwnMachine(t *testing.T) {
 		n := asked.Add(1)
 		if n == 2 { // the service restarts for an update
 			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"not measured"}`))
 			return
 		}
 		workingSet := uint64(700)
@@ -59,7 +60,13 @@ func TestResourceHistoryOfAWorkspaceOnAnOwnMachine(t *testing.T) {
 	s.stopResourceHistoryForWorkspace(runtime.ID, context.Background())
 
 	var upload struct{ CompressedBase64 string }
-	if err := json.Unmarshal(<-uploads, &upload); err != nil {
+	var body []byte
+	select {
+	case body = <-uploads:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no history was sent")
+	}
+	if err := json.Unmarshal(body, &upload); err != nil {
 		t.Fatal(err)
 	}
 	packed, _ := base64.StdEncoding.DecodeString(upload.CompressedBase64)
@@ -77,10 +84,10 @@ func TestResourceHistoryOfAWorkspaceOnAnOwnMachine(t *testing.T) {
 	if missed := chunk.Samples[1]; missed.Unsupported == "" || missed.MemoryBytes != 0 {
 		t.Errorf("a sample without an answer: %+v", missed)
 	}
-	if next := chunk.Samples[2]; next.CPUMillis != 80 || next.CounterReset {
+	if next := chunk.Samples[2]; next.MemoryBytes != 1000 || next.CPUMillis != 0 || next.IntervalMillis != 0 || next.CounterReset {
 		t.Errorf("the sample after it: %+v", next)
 	}
-	if later := chunk.Samples[3]; later.CPUMillis != 40 {
+	if later := chunk.Samples[3]; later.CPUMillis != 40 || later.IntervalMillis == 0 {
 		t.Errorf("a later sample: %+v", later)
 	}
 }

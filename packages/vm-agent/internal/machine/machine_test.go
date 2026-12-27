@@ -129,6 +129,7 @@ type stubLauncher struct {
 	removeFails int
 	hits        []seen
 	uses        map[string][]usedPart
+	hangs       string // the workspace that gives no answer when it is measured
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -203,7 +204,11 @@ func (l *stubLauncher) Stop(_ context.Context, id string) error {
 	return nil
 }
 
-func (l *stubLauncher) Usage(_ context.Context, id string) ([]usedPart, error) {
+func (l *stubLauncher) Usage(ctx context.Context, id string) ([]usedPart, error) {
+	if id == l.hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.servers[id] == nil {

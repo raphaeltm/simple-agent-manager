@@ -16,6 +16,7 @@ import { ImmersiveChatToggle } from './ImmersiveChatToggle';
 import { CHAT_LIST_COMPONENTS, type ChatListContext } from './MessageListScaffold';
 import type { DisplayItem } from './tool-call-groups';
 import type { UseSessionLifecycleResult } from './useSessionLifecycle.types';
+import { useStayAtEndWhenChatEnds } from './useStayAtEndWhenChatEnds';
 
 interface ConversationPaneProps {
   lc: UseSessionLifecycleResult;
@@ -96,6 +97,12 @@ export function ConversationPane({
   statusCapsules,
 }: Readonly<ConversationPaneProps>) {
   const [readerScrolledUp, scrollIntentHandlers] = useReaderScrolledUp();
+  const scrollToEnd = () => virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+  const reportAtEnd = useStayAtEndWhenChatEnds(
+    lc.sessionState === 'terminated',
+    chatLogRef,
+    scrollToEnd
+  );
 
   if (displayItems.length === 0) {
     return (
@@ -147,7 +154,10 @@ export function ConversationPane({
                 followOutput={(isAtBottom: boolean) => (isAtBottom ? 'smooth' : false)}
                 alignToBottom
                 atBottomThreshold={50}
-                atBottomStateChange={(atBottom) => lc.setShowScrollButton(!atBottom)}
+                atBottomStateChange={(atBottom) => {
+                  reportAtEnd(atBottom);
+                  lc.setShowScrollButton(!atBottom);
+                }}
                 // A chat opens on its newest page; scrolling up to the top pages older
                 // history in (the list header's "Load earlier messages" button stays
                 // as the visible and keyboard path to the same load). Only once the
@@ -184,9 +194,7 @@ export function ConversationPane({
             <ImmersiveChatToggle
               agentActive={lc.agentActivity !== 'idle'}
               atBottom={!lc.showScrollButton}
-              scrollToBottom={() =>
-                virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' })
-              }
+              scrollToBottom={scrollToEnd}
             />
 
             {selectionControls}

@@ -159,7 +159,8 @@ The machine's card on the **Nodes** page shows the memory and processor use of e
 machine. Memory is at most about half a minute old. The processor numbers come every 15 minutes, so a chat that
 just started has none yet, and the card says so. The chat's **Resources** panel keeps
 [the history](/docs/guides/session-resources/). A Mac does not say what a chat reads from and writes to
-the disk, or when it ran out of memory, so both are missing there.
+the disk, or whether it ran out of memory. The disk figure is a "—" there, and no out-of-memory warning can
+appear.
 
 ## When the machine is off or full
 

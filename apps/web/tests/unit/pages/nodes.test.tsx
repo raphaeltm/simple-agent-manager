@@ -341,9 +341,7 @@ describe('Nodes page', () => {
     );
     const { unmount } = renderPage();
     const chart = await screen.findByTestId('machine-chart');
-    expect(within(chart).getAllByLabelText(/partial: No reading yet for 1 session/)).toHaveLength(
-      2
-    );
+    expect(chart.textContent?.match(/partial: No reading yet for 1 session/g)).toHaveLength(2);
     unmount();
 
     // Control: every session has data, so the totals are not labelled partial.

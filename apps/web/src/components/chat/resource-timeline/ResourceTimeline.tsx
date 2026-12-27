@@ -6,7 +6,7 @@ import { formatBytes, formatDayTime, formatElapsed, formatMinutes } from './form
 import { type PanelState, PLOT_LEFT_GUTTER_PX, PLOT_RIGHT_PADDING_PX } from './panels';
 import { readoutAtCursor, readoutForRange } from './readout';
 import type { ResourceHistorySource } from './resource-source';
-import { buildSeries, findPeaks, type UsagePeak } from './series';
+import { buildSeries, findPeaks, measuresDisk, type UsagePeak, withoutDisk } from './series';
 import { sleeps, type TimeAxisMode, toAxis, toReal } from './time-axis';
 import { useTimelineView } from './timeline-view';
 import { PEAK_CONTEXT_MS, PeakList, RangeControls, ReadoutBar } from './TimelineControls';
@@ -141,9 +141,15 @@ function TimelineBody({
     max: view.max,
     widthPx: plotWidth,
   });
+  // Decided for the whole session: a quiet minute of a machine that measures its disk is a real 0.
+  const hasDisk = useMemo(() => measuresDisk(data.overview), [data.overview]);
+  const aggregates = useMemo(
+    () => (hasDisk ? data.aggregates : withoutDisk(data.aggregates)),
+    [data.aggregates, hasDisk]
+  );
   const series = useMemo(
-    () => buildSeries(data.aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs),
-    [data.aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs]
+    () => buildSeries(aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs),
+    [aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs]
   );
   const hasWorkingSet = useMemo(
     () => data.overview.some((aggregate) => aggregate.workingSetMaxBytes != null),
@@ -170,7 +176,7 @@ function TimelineBody({
         view.min,
         view.max,
         axis,
-        data.aggregates,
+        aggregates,
         index.completeness.kind === 'truncated'
       );
 
@@ -248,8 +254,9 @@ function TimelineBody({
         <summary className="cursor-pointer font-medium text-fg-primary">About this data</summary>
         <ul className="mt-2 list-disc space-y-1 pl-4">
           <li>
-            Sampled every {formatElapsed(index.sampleIntervalMs)} from the workspace
-            container&apos;s cgroup. It covers everything in the container, not one process.
+            Sampled every {formatElapsed(index.sampleIntervalMs)} from everything the chat runs, not
+            one process: the workspace container&apos;s cgroup, or on a Mac the processes of the
+            chat&apos;s own user. A Mac does not measure disk or out-of-memory kills.
           </li>
           <li>CPU is in cores: 1.0 means one core fully busy.</li>
           <li>

@@ -7,7 +7,7 @@
  * quote with a URL, a notice with no cards, and a multi-line system log (rule 56).
  */
 
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 
 import {
   assertNoOverflow,
@@ -158,15 +158,15 @@ const MESSAGES = [
   ),
 ];
 
-async function openChat(page: Page) {
+async function openChat(page: Page, { session = SESSION, messages = MESSAGES } = {}) {
   await page.addInitScript(() => {
     window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-test-1', 'true');
   });
   await setupSleepingChatMocks(page, {
     user: MOCK_USER,
     project: MOCK_PROJECT,
-    session: SESSION,
-    messages: MESSAGES,
+    session,
+    messages,
     state: makeIdleSessionState(),
     ownTask: {
       id: 'child-1',
@@ -342,6 +342,40 @@ for (const viewport of [
       expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
       await assertNoOverflow(page);
       await screenshot(page, `sam-notice-rows-dialog-${viewport.name.toLowerCase()}`);
+    });
+
+    test('a chat that ends in front of its reader shows why, without a tap or a scroll', async ({
+      page,
+    }) => {
+      const session = { ...SESSION };
+      const messages = [...MESSAGES];
+      const sockets: WebSocketRoute[] = [];
+      await page.routeWebSocket('**/api/projects/**', (socket) => void sockets.push(socket));
+      await openChat(page, { session, messages });
+      await expect.poll(() => sockets.length).toBeGreaterThan(0);
+
+      const reason = message(
+        'removed-machine',
+        'system',
+        'This chat has ended because the machine or workspace it ran on was removed.\nChanges that were not pushed or saved elsewhere may be lost. You can still read this chat, and continue the work in a new one.',
+        { source: 'chat_ended' }
+      );
+      messages.push(reason);
+      session.status = 'stopped';
+      const send = (type: string, payload: unknown) =>
+        sockets.forEach((socket) => socket.send(JSON.stringify({ type, payload })));
+      send('message.new', reason);
+      send('session.stopped', { sessionId: SESSION.id });
+
+      const row = noticeRow(page, 'system.chat_ended');
+      await expect(page.getByRole('button', { name: 'Fork', exact: true })).toBeVisible();
+      await expect(row.getByText(/continue the work in a new one\.$/)).toBeInViewport({ ratio: 1 });
+      await expect(
+        row.getByText(/the machine or workspace it ran on was removed\.$/)
+      ).toBeInViewport({ ratio: 1 });
+      await assertInsideLog(page, '[data-notice-type="system.chat_ended"]');
+      await assertNoOverflow(page);
+      await screenshot(page, `sam-notice-chat-ended-${viewport.name.toLowerCase()}`);
     });
 
     test('a system row and a no-card notice expand cleanly', async ({ page }) => {
