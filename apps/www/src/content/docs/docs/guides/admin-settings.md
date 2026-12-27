@@ -1164,6 +1164,39 @@ action is recorded as unsupported with a reason and a next step, usually **Repai
 callbacks** first. Servers SAM cannot reach, and agent builds that cannot make the check, are
 refused too. See [VM Agent Reference](/docs/reference/vm-agent/#restarting-the-agent-safely).
 
+### Silent deployment servers
+
+A deployment server that stops checking in keeps serving its app, so SAM reports it and does
+nothing else: it never stops, restarts, redeploys or deletes a deployment server or its app
+because it went quiet, and it does not change the stored health that placement reads. The
+operational cron step `deployment_server_silence`
+(`apps/api/src/scheduled/deployment-server-silence.ts:runDeploymentServerSilenceSweep`) does
+this every five minutes:
+
+- It records each silent episode once in `node_health_events`, as soon as a running deployment
+  server is past its own stale bound (5 minutes), and says whether the server never reported or
+  stopped reporting.
+- After `operations.deploymentSilenceRaiseAfterMinutes` of silence (at least three stale bounds),
+  and only when an earlier sweep already saw the episode, it raises it once: a warning in the
+  platform error log, which the hourly triage turns into an incident, and an inbox item for the
+  server's owner in each project the server hosts. The item says the app may still be serving,
+  that SAM did nothing to it, and what to check. A short blip, such as a control-plane deploy,
+  raises nothing.
+- Raises per tick are capped; a server raised less than `operations.deploymentSilenceFlapHours`
+  ago is not raised again. The item closes by itself when the server checks in again, stops
+  running, or no longer hosts the project's environment.
+
+The deployment page shows health measured from the last heartbeat, so a silent server shows as
+silent there too. `ops_find_anomalies` (`stale_node_heartbeat`) tells a server that never reported
+apart from one that stopped.
+
+| Setting                                         | Default | Range    | What it controls                                                                                                   |
+| ----------------------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `operations.deploymentSilenceRaiseAfterMinutes` | 30      | 15–1,440 | Minutes of silence before SAM tells an operator and the owner (never less than three of the server's stale bounds) |
+| `operations.deploymentSilenceFlapHours`         | 6       | 1–168    | Hours after one raise before the same server is raised again                                                       |
+| `operations.deploymentSilenceScanCap`           | 25      | 1–200    | Silent servers one sweep looks at, longest silent first; the sweep logs how many it left                           |
+| `operations.deploymentSilenceRaisesPerTick`     | 2       | 1–20     | Silences raised per sweep; items closed per sweep are capped at four times this                                    |
+
 ### Telemetry and approval settings
 
 | Setting                                         | Default   | Range           | What it controls                                                                                                                                                                                                                                           |

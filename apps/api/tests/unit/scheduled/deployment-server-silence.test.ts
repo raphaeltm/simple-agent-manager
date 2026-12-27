@@ -1,0 +1,412 @@
+/**
+ * Silent deployment servers (token-flow review item 7), on a real SQL engine (`.claude/rules/28`).
+ * The sweep is driven the way the cron drives it, tick after tick with an advancing clock, and
+ * the owner's item is read back through the real inbox list. Only the notification DO is a stub.
+ */
+import { listInbox, type OperationContext } from '@simple-agent-manager/operations';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/d1';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { platformErrors } from '../../../src/db/observability-schema';
+import * as schema from '../../../src/db/schema';
+import type { Env } from '../../../src/env';
+import { createOperationPorts } from '../../../src/operation-ports';
+import {
+  type DeploymentServerSilenceSettings,
+  runDeploymentServerSilenceSweep,
+} from '../../../src/scheduled/deployment-server-silence';
+import { buildDeploymentEnvironmentResponse } from '../../../src/services/deployment-environment-summary';
+import {
+  applySqliteMigration,
+  createAllSchemaTables,
+  createSchemaTables,
+  createSqliteD1,
+} from '../../helpers/sqlite-d1';
+
+const MIN = 60_000;
+const P1 = 'proj-1';
+const P2 = 'proj-2';
+const T0 = Date.parse('2026-12-27T12:00:00.000Z');
+const SETTINGS: DeploymentServerSilenceSettings = {
+  deploymentSilenceRaiseAfterMinutes: 30,
+  deploymentSilenceFlapHours: 6,
+  deploymentSilenceScanCap: 25,
+  deploymentSilenceRaisesPerTick: 2,
+};
+
+let sqlite: Database.Database;
+let obs: Database.Database;
+let env: Env;
+const createNotification = vi.fn();
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function insert(db: Database.Database, table: string, row: Record<string, unknown>) {
+  const keys = Object.keys(row);
+  db.prepare(
+    `INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`
+  ).run(...Object.values(row));
+}
+
+function server(id: string, extra: Record<string, unknown> = {}) {
+  insert(sqlite, 'nodes', {
+    id,
+    user_id: 'owner',
+    name: id,
+    status: 'running',
+    node_role: 'deployment',
+    node_class: 'managed',
+    runtime: 'vm',
+    cloud_provider: 'hetzner',
+    health_status: 'healthy',
+    heartbeat_stale_after_seconds: 300,
+    last_heartbeat_at: iso(T0),
+    created_at: iso(T0 - 600 * MIN),
+    updated_at: iso(T0),
+    ...extra,
+  });
+}
+
+function environment(id: string, nodeId: string, projectId = P1, name = `app-${id}`) {
+  insert(sqlite, 'deployment_environments', {
+    id,
+    project_id: projectId,
+    name,
+    status: 'active',
+    node_id: nodeId,
+    created_at: iso(T0 - 600 * MIN),
+    updated_at: iso(T0 - 600 * MIN),
+  });
+}
+
+/** One cron tick at `minutes` after T0. */
+function tick(minutes: number, settings = SETTINGS) {
+  return runDeploymentServerSilenceSweep(env, new Date(T0 + minutes * MIN), settings);
+}
+
+function heartbeat(nodeId: string, minutes: number) {
+  sqlite
+    .prepare('UPDATE nodes SET last_heartbeat_at = ? WHERE id = ?')
+    .run(iso(T0 + minutes * MIN), nodeId);
+}
+
+function events(nodeId: string) {
+  return sqlite
+    .prepare(
+      'SELECT event, reason, episode_started_at FROM node_health_events WHERE node_id = ? ORDER BY created_at, rowid'
+    )
+    .all(nodeId) as Array<{ event: string; reason: string; episode_started_at: string }>;
+}
+
+function warnings() {
+  return obs
+    .prepare('SELECT message, level, node_id FROM platform_errors ORDER BY rowid')
+    .all() as Array<{ message: string; level: string; node_id: string }>;
+}
+
+function serverItems(projectId = P1) {
+  return sqlite
+    .prepare(
+      `SELECT * FROM asks WHERE kind = 'error' AND project_id = ? AND (dedupe_key LIKE 'error:server:%' OR answer_json IS NOT NULL) ORDER BY created_at`
+    )
+    .all(projectId) as Array<Record<string, unknown>>;
+}
+
+function ctx(userId: string): OperationContext {
+  return {
+    env,
+    ports: createOperationPorts(env),
+    actor: { userId, via: 'web', scopes: new Set(['sam.read', 'sam.write']) },
+    requestId: 'test',
+  };
+}
+
+beforeEach(() => {
+  createNotification.mockReset().mockResolvedValue({ id: 'n-1' });
+  sqlite = new Database(':memory:');
+  obs = new Database(':memory:');
+  createAllSchemaTables(sqlite, schema);
+  // The shipped migrations, not the drizzle mirror: the unique episode index and the partial
+  // error-key index are what make the sweep idempotent.
+  sqlite.exec('DROP TABLE asks');
+  sqlite.exec('DROP TABLE node_health_events');
+  for (const file of [
+    '0172_node_health_events.sql',
+    '0245_asks.sql',
+    '0247_asks_questions.sql',
+    '0248_asks_system_errors.sql',
+  ])
+    applySqliteMigration(sqlite, new URL(`../../../src/db/migrations/${file}`, import.meta.url));
+  createSchemaTables(obs, [platformErrors]);
+  for (const id of ['owner', 'other'])
+    insert(sqlite, 'users', {
+      id,
+      email: `${id}@x.test`,
+      name: id,
+      role: 'user',
+      status: 'active',
+    });
+  insert(sqlite, 'projects', { id: P1, user_id: 'owner', name: 'One', repository: 'o/one' });
+  insert(sqlite, 'projects', { id: P2, user_id: 'owner', name: 'Two', repository: 'o/two' });
+  for (const project of [P1, P2])
+    insert(sqlite, 'project_members', {
+      project_id: project,
+      user_id: 'owner',
+      role: 'owner',
+      status: 'active',
+    });
+  env = {
+    DATABASE: createSqliteD1(sqlite),
+    OBSERVABILITY_DATABASE: createSqliteD1(obs),
+    BASE_DOMAIN: 'example.test',
+    NOTIFICATION: {
+      idFromName: (name: string) => name,
+      get: () => ({
+        createNotification,
+        claimNotificationDeduplication: vi.fn().mockResolvedValue(true),
+      }),
+    },
+  } as unknown as Env;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  sqlite.close();
+  obs.close();
+});
+
+describe('a deployment server that stops reporting', () => {
+  it('is recorded once per episode, raised once after sustained silence, and the item closes when it reports again', async () => {
+    server('srv-1');
+    environment('env-1', 'srv-1');
+
+    // Healthy: nothing recorded (liveness of the scan is asserted by the counts below).
+    expect(await tick(2)).toMatchObject({ scanned: 0, raised: 0 });
+
+    // Silent past the 5-minute stale bound: recorded, not raised.
+    expect(await tick(10)).toMatchObject({ scanned: 1, recorded: 1, raised: 0 });
+    // A second sweep of the same episode records nothing new.
+    expect(await tick(15)).toMatchObject({ scanned: 1, recorded: 0, raised: 0 });
+    expect(events('srv-1')).toEqual([
+      {
+        event: 'silent',
+        reason: 'deployment_server_stopped_reporting',
+        episode_started_at: iso(T0),
+      },
+    ]);
+    expect(warnings()).toHaveLength(0);
+    expect(serverItems()).toHaveLength(0);
+
+    // Sustained: raised exactly once, with one warning and one owner item.
+    expect(await tick(30)).toMatchObject({ raised: 1 });
+    expect(await tick(35)).toMatchObject({ raised: 0 });
+    expect(await tick(240)).toMatchObject({ raised: 0 });
+    expect(warnings()).toEqual([
+      { message: 'Deployment server stopped reporting', level: 'warn', node_id: 'srv-1' },
+    ]);
+    const page = await listInbox(ctx('owner'), { projectId: P1 });
+    expect(page.items).toHaveLength(1);
+    const item = page.items[0]!;
+    expect(item.kind).toBe('error');
+    expect(item.title).toContain('stopped checking in');
+    expect(item.title).toContain('app-env-1');
+    expect(item.body).toContain('may still be serving');
+    expect(item.body).toContain('has not stopped, restarted, redeployed or deleted anything');
+    expect(item.links).toEqual([
+      {
+        kind: 'url',
+        id: 'https://app.example.test/projects/proj-1/deployments/env-1',
+        label: 'app-env-1',
+      },
+    ]);
+    expect(createNotification).toHaveBeenCalled();
+
+    // The server and its app are untouched: report only.
+    const node = sqlite
+      .prepare('SELECT status, health_status, last_heartbeat_at FROM nodes WHERE id = ?')
+      .get('srv-1');
+    expect(node).toEqual({
+      status: 'running',
+      health_status: 'healthy',
+      last_heartbeat_at: iso(T0),
+    });
+    expect(
+      sqlite
+        .prepare('SELECT status, node_id FROM deployment_environments WHERE id = ?')
+        .get('env-1')
+    ).toEqual({ status: 'active', node_id: 'srv-1' });
+
+    // Reports again: the item closes as recovered and the key is released.
+    heartbeat('srv-1', 241);
+    expect(await tick(242)).toMatchObject({ scanned: 0, closed: 1 });
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(0);
+    const closed = sqlite
+      .prepare(`SELECT status, dedupe_key, answer_json FROM asks WHERE kind = 'error'`)
+      .get() as Record<string, unknown>;
+    expect(closed).toMatchObject({ status: 'done', dedupe_key: null });
+    expect(JSON.parse(String(closed.answer_json))).toEqual({ resolution: 'recovered' });
+  });
+
+  it('raises an episode once when two sweeps overlap', async () => {
+    server('srv-race');
+    environment('env-race', 'srv-race');
+    await tick(10);
+    const [a, b] = await Promise.all([tick(30), tick(30)]);
+
+    expect(a.raised + b.raised).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(1);
+  });
+
+  it('raises nothing for a short blip such as a control-plane deploy', async () => {
+    server('srv-blip');
+    environment('env-blip', 'srv-blip');
+    for (const minute of [10, 15, 20, 25]) await tick(minute);
+    heartbeat('srv-blip', 27);
+    await tick(30);
+    await tick(31);
+
+    expect(events('srv-blip').map((e) => e.event)).toEqual(['silent']);
+    expect(warnings()).toHaveLength(0);
+    expect(serverItems()).toHaveLength(0);
+  });
+
+  it('needs two sweeps: a server first seen past the wait is raised on the next tick, not this one', async () => {
+    server('srv-late', { last_heartbeat_at: iso(T0 - 120 * MIN) });
+    environment('env-late', 'srv-late');
+
+    expect(await tick(0)).toMatchObject({ recorded: 1, raised: 0 });
+    expect(await tick(5)).toMatchObject({ raised: 1 });
+  });
+
+  it('waits at least three of the server’s own stale bounds, whatever the setting says', async () => {
+    server('srv-slow', { heartbeat_stale_after_seconds: 1_200 });
+    environment('env-slow', 'srv-slow');
+    await tick(25);
+    expect(await tick(35)).toMatchObject({ raised: 0 });
+    expect(await tick(60)).toMatchObject({ raised: 1 });
+  });
+
+  it('tells a server that never reported apart from one that stopped', async () => {
+    server('srv-new', { last_heartbeat_at: null, created_at: iso(T0) });
+    environment('env-new', 'srv-new');
+    await tick(10);
+    await tick(40);
+
+    expect(events('srv-new')).toEqual([
+      { event: 'silent', reason: 'deployment_server_never_reported', episode_started_at: iso(T0) },
+      { event: 'raised', reason: 'deployment_server_never_reported', episode_started_at: iso(T0) },
+    ]);
+    expect(warnings()[0]?.message).toBe('Deployment server never reported after it was created');
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items[0]?.title).toContain(
+      'never checked in'
+    );
+  });
+
+  it('rate-limits a flapping server: a new episode inside the flap window is not raised again', async () => {
+    server('srv-flap');
+    environment('env-flap', 'srv-flap');
+    await tick(10);
+    expect(await tick(30)).toMatchObject({ raised: 1 });
+    heartbeat('srv-flap', 50);
+    expect(await tick(51)).toMatchObject({ closed: 1 });
+
+    // Second episode, inside six hours of the first raise: recorded, held.
+    await tick(60);
+    expect(await tick(100)).toMatchObject({ raised: 0, flapHeld: 1 });
+    expect(warnings()).toHaveLength(1);
+
+    // Past the window it is raised once more.
+    expect(await tick(6 * 60 + 31)).toMatchObject({ raised: 1 });
+    expect(warnings()).toHaveLength(2);
+  });
+
+  it('caps raises per tick and discloses what the scan left for later', async () => {
+    for (let i = 0; i < 5; i++) {
+      server(`srv-${i}`, { last_heartbeat_at: iso(T0 - i * MIN) });
+      environment(`env-${i}`, `srv-${i}`);
+    }
+    const settings = { ...SETTINGS, deploymentSilenceScanCap: 4 };
+    expect(await tick(10, settings)).toMatchObject({ scanned: 4, leftOver: 1, recorded: 4 });
+    // Longest silent first.
+    expect(events('srv-4')).toHaveLength(1);
+    expect(events('srv-0')).toHaveLength(0);
+
+    expect(await tick(40, settings)).toMatchObject({ raised: 2, raiseDeferred: 2 });
+    expect(warnings().map((w) => w.node_id)).toEqual(['srv-4', 'srv-3']);
+    expect(await tick(45, settings)).toMatchObject({ raised: 2, raiseDeferred: 0 });
+  });
+
+  it('files one item per project the server hosts, and closes it when the environment moves', async () => {
+    server('srv-shared');
+    environment('env-a', 'srv-shared', P1);
+    environment('env-b', 'srv-shared', P2);
+    await tick(10);
+    await tick(30);
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(1);
+    expect((await listInbox(ctx('owner'), { projectId: P2 })).items).toHaveLength(1);
+
+    sqlite.prepare(`UPDATE deployment_environments SET node_id = NULL WHERE id = 'env-b'`).run();
+    expect(await tick(35)).toMatchObject({ closed: 1 });
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(1);
+    expect((await listInbox(ctx('owner'), { projectId: P2 })).items).toHaveLength(0);
+
+    // The server is deleted: the last item closes too.
+    sqlite.prepare(`UPDATE nodes SET status = 'deleted' WHERE id = 'srv-shared'`).run();
+    expect(await tick(40)).toMatchObject({ closed: 1 });
+    expect((await listInbox(ctx('owner'), { projectId: P1 })).items).toHaveLength(0);
+  });
+
+  it('ignores workspace nodes, stopped servers and Instant containers', async () => {
+    server('ws-node', { node_role: 'workspace' });
+    server('srv-stopped', { status: 'stopped' });
+    server('srv-container', { runtime: 'cf-container' });
+    await tick(10);
+    expect(await tick(60)).toMatchObject({ scanned: 0, raised: 0 });
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it('keeps closing items when the raise half fails', async () => {
+    server('srv-1');
+    environment('env-1', 'srv-1');
+    await tick(10);
+    await tick(30);
+    heartbeat('srv-1', 40);
+    sqlite.exec('DROP TABLE node_health_events');
+    expect(await tick(41)).toMatchObject({ closed: 1 });
+  });
+});
+
+describe('the deployment page', () => {
+  it('derives a silent server’s health from its heartbeat instead of the stored value', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0 + 20 * MIN);
+    try {
+      server('srv-page');
+      environment('env-page', 'srv-page');
+      const db = drizzle(env.DATABASE, { schema });
+      const row = sqlite
+        .prepare('SELECT * FROM deployment_environments WHERE id = ?')
+        .get('env-page') as Record<string, unknown>;
+      const [environmentRow] = await db
+        .select()
+        .from(schema.deploymentEnvironments)
+        .where((await import('drizzle-orm')).eq(schema.deploymentEnvironments.id, String(row.id)));
+      const response = await buildDeploymentEnvironmentResponse(db, env, environmentRow!);
+
+      expect(response.node?.healthStatus).toBe('unhealthy');
+      // Display only: the stored value placement reads is unchanged.
+      expect(
+        sqlite.prepare('SELECT health_status FROM nodes WHERE id = ?').get('srv-page')
+      ).toEqual({ health_status: 'healthy' });
+
+      heartbeat('srv-page', 19);
+      const fresh = await buildDeploymentEnvironmentResponse(db, env, environmentRow!);
+      expect(fresh.node?.healthStatus).toBe('healthy');
+      expect(fresh.node).not.toHaveProperty('heartbeatStaleAfterSeconds');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

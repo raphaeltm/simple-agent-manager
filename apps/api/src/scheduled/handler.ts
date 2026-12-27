@@ -25,6 +25,7 @@ import { runCronTriggerSweep } from './cron-triggers';
 import { runScheduledDeploymentReleaseRetention } from './d1-retention';
 import { DAILY_CRON, scheduleDailyJobs } from './daily-jobs';
 import { runDeploymentPublishJobSweep } from './deployment-publish-jobs';
+import { runDeploymentServerSilenceSweep } from './deployment-server-silence';
 import { notifyFailedSweeps } from './failed-sweep-notifications';
 import { runIncidentTriggerSweep } from './incident-triggers';
 import { reportIsolateHeapLimitFailures } from './isolate-heap-limit';
@@ -84,7 +85,9 @@ export async function scheduled(
 
   // Every sweep is isolated so one failure cannot suppress later recovery work.
   const sweeps = createSweepIsolator(env);
-  await sweeps.isolate('approved_commands', () => scheduleCommandMaintenance(env, ctx.waitUntil.bind(ctx)));
+  await sweeps.isolate('approved_commands', () =>
+    scheduleCommandMaintenance(env, ctx.waitUntil.bind(ctx))
+  );
   await sweeps.isolate('deployment_publish_jobs', () =>
     runDeploymentPublishJobSweep(env, createDeploymentPublishJobPorts(env), ctx.waitUntil.bind(ctx))
   );
@@ -138,6 +141,11 @@ export async function scheduled(
   const cronTriggers = await sweeps.isolate('cron_triggers', () => runCronTriggerSweep(env));
   const lifecycleLatency = await sweeps.isolate('lifecycle_latency_watchdog', () =>
     runLifecycleLatencyWatchdog(env)
+  );
+  // Report only: never acts on a server or its app. Three reads per idle tick, about 30 at
+  // worst (`deployment-server-silence.ts`).
+  const deploymentServerSilence = await sweeps.isolate('deployment_server_silence', () =>
+    runDeploymentServerSilenceSweep(env)
   );
   const incidentTriggers = await sweeps.isolate('incident_triggers', () =>
     runIncidentTriggerSweep(env)
@@ -260,6 +268,10 @@ export async function scheduled(
     provisioningTimedOut: timedOut,
     lifecycleLatencyAlerted: lifecycleLatency?.alerted,
     lifecycleLatencyDeferred: lifecycleLatency?.deferred,
+    deploymentServersSilent: deploymentServerSilence?.scanned,
+    deploymentServersSilentLeftOver: deploymentServerSilence?.leftOver,
+    deploymentServerSilenceRaised: deploymentServerSilence?.raised,
+    deploymentServerSilenceClosed: deploymentServerSilence?.closed,
     sleepLifecycleRepairSelected: sessionSleepLifecycleRepair?.selected,
     sleepLifecycleRepairRepaired: sessionSleepLifecycleRepair?.repaired,
     sleepLifecycleRepairSkipped: sessionSleepLifecycleRepair?.skipped,

@@ -61,40 +61,44 @@ heartbeats again, so a silent server can show as healthy there.
 ## Implementation checklist
 
 ### Item 6
-- [ ] vm-agent: `/admin/restart-agent` accepts an optional JSON precondition
+
+- [x] vm-agent: `/admin/restart-agent` requires a JSON precondition (400 without it)
       `{savedCallbackCredential:{minValidSeconds, callbackGeneration}}`. Under `nodeCallbackMu`,
       check the saved file (regular, bounded read, validates, generation equal, lifetime ≥ margin),
       then claim the restart. Refuse with 409 and a reason code; a 400 for a malformed body.
-- [ ] vm-agent: `/system-info` advertises `callbackCredential.restartCheck: true`.
-- [ ] Go tests: every refusal reason, the allowed control, the midpoint test (renewal and failed
-      persist after the claim), a legacy no-body request, standalone mode.
-- [ ] API: `restartVmAgent` reads system-info and refuses when the capability is absent, the
+- [x] vm-agent: `/system-info` advertises `callbackCredential.restartCheck: true`.
+- [x] Go tests: every refusal reason, the allowed control, the midpoint tests (renewal and repair
+      after the claim), a missing or malformed body (400), standalone mode, the lock test.
+- [x] API: `restartVmAgent` reads system-info and refuses when the capability is absent, the
       server is unreachable, or the answer is malformed. Otherwise it sends the precondition with
       `nodes.callback_generation`, and maps each 409 reason to a plain refusal with a next step.
-- [ ] Setting `operations.restartCredentialMinValidMinutes` (default 60, 5..720) in the typed admin
+- [x] Setting `operations.restartCredentialMinValidMinutes` (default 60, 5..720) in the typed admin
       registry.
-- [ ] API tests on a real SQL engine through `executeAction`: each refusal is recorded like other
+- [x] API tests on a real SQL engine through `executeAction`: each refusal is recorded like other
       outcomes, the allowed control, the generation comes from the row, and no override exists.
 
 ### Item 7
-- [ ] Move `deriveNodeHealth` to a shared package; the deployment environment summary derives
+
+- [x] Move `deriveNodeHealth` to a shared package; the deployment environment summary derives
       health live (display only).
-- [ ] New isolated cron step `deployment_server_silence`: candidates are running deployment-role
+- [x] New isolated cron step `deployment_server_silence`: candidates are running deployment-role
       nodes, ordered longest silent first, capped, with leftovers disclosed. Record a `silent` event
       per episode with reason `never_reported` or `stopped_reporting`.
-- [ ] Raise once per episode after sustained silence (a setting well above the stale bound, plus
+- [x] Raise once per episode after sustained silence (a setting well above the stale bound, plus
       evidence from an earlier sweep), with a flap limit: a `persistError` warning with a stable
       message, plus an owner inbox item per environment on the server.
-- [ ] Close the inbox items when the server reports again, or is gone, or the environment moved.
-- [ ] Settings: sustained-silence minutes, flap-limit hours, scan cap, raise cap.
-- [ ] Anomaly and liveness text: distinguish never reported from stopped reporting; deployment
+- [x] Close the inbox items when the server reports again, or is gone, or the environment moved.
+- [x] Settings: sustained-silence minutes, flap-limit hours, scan cap, raise cap.
+- [x] Anomaly and liveness text: distinguish never reported from stopped reporting; deployment
       servers are never drained or released for a missed heartbeat.
-- [ ] Tests: two-sweep idempotence, a short blip raises nothing, a sustained silence raises once,
+- [x] Tests: two-sweep idempotence, a short blip raises nothing, a sustained silence raises once,
       close on resume, the flap limit, the cap with disclosure, never vs stopped, the node and app
       untouched, isolation.
-- [ ] Read-only staging query: how many servers would qualify today.
+- [x] Read-only staging query: how many servers would qualify today. Result 2026-12-27 12:14 UTC:
+      staging has 0 running deployment servers, so 0 qualify.
 
 ### Docs
+
 - [ ] Operations docs (restart refusal, silent deployment servers), admin settings guide,
       vm-agent reference for the new precondition.
 

@@ -54,6 +54,7 @@ export {
   type OutboundRefusalReason,
   OutboundRequestRefusedError,
 } from './network-hosts';
+export { deriveNodeHealth, type NodeHealthFacts } from './node-health';
 export {
   type AskAttentionSummary,
   DEFAULT_OPEN_QUESTION_READ_LIMIT,

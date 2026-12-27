@@ -103,8 +103,13 @@ export function nodeLivenessVerdict(
     return { alive: false, verdict: 'The node is deleted.', reasons };
   }
   if (node.healthStatus === 'unhealthy') {
+    // Only workspace nodes are drained and released for a missed heartbeat
+    // (`sweepUnhealthyNodes`); a deployment server is only reported
+    // (`scheduled/deployment-server-silence.ts`).
     reasons.push(
-      'Heartbeats stopped (health: unhealthy). The unhealthy-node sweep drains its workspaces and then releases it.'
+      node.nodeRole === 'workspace'
+        ? 'Heartbeats stopped (health: unhealthy). The unhealthy-node sweep drains its workspaces and then releases it.'
+        : 'Heartbeats stopped (health: unhealthy). SAM only reports this for a deployment server; it never drains or releases one because it went quiet.'
     );
   }
   if (node.nodeClass === 'user-owned') {

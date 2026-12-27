@@ -256,6 +256,38 @@ export const FLEET_OPS_SETTINGS = [
     range: { min: 5, max: 720 },
   },
   {
+    name: 'operations.deploymentSilenceRaiseAfterMinutes',
+    key: 'deploymentSilenceRaiseAfterMinutes',
+    defaultValue: 30,
+    description:
+      "Minutes a deployment server must stay silent before SAM tells an operator and the owner. A deployment server counts as silent after 5 minutes; this wait (at least three times the server's own stale bound) lets a control-plane deploy or a short network blip pass without raising anything.",
+    range: { min: 15, max: 1440 },
+  },
+  {
+    name: 'operations.deploymentSilenceFlapHours',
+    key: 'deploymentSilenceFlapHours',
+    defaultValue: 6,
+    description:
+      'Hours after raising one silence before SAM raises another for the same deployment server, so a server that keeps dropping out and coming back is not reported over and over.',
+    range: { min: 1, max: 168 },
+  },
+  {
+    name: 'operations.deploymentSilenceScanCap',
+    key: 'deploymentSilenceScanCap',
+    defaultValue: 25,
+    description:
+      'Most silent deployment servers one sweep looks at, longest silent first. The sweep logs how many it left for later.',
+    range: { min: 1, max: 200 },
+  },
+  {
+    name: 'operations.deploymentSilenceRaisesPerTick',
+    key: 'deploymentSilenceRaisesPerTick',
+    defaultValue: 2,
+    description:
+      'Most deployment-server silences one sweep raises; the rest wait for the next sweep. Closing items for servers that reported again is capped at four times this.',
+    range: { min: 1, max: 20 },
+  },
+  {
     name: 'operations.opsListMaxRows',
     key: 'listMaxRows',
     defaultValue: 100,
