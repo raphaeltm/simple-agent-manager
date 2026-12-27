@@ -115,6 +115,8 @@ OpenCode, a message you send while the agent works waits until it has finished.
 Agents cannot use Docker there, and nobody can see a simulator's window. Agents take screenshots of it instead.
 A chat has no desktop, so an app for the Mac itself can be built and its code tested, but not looked at.
 Signing an app for a real iPhone or for the App Store has not been tried yet.
+Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
+people, ask it to run `umask 022` before it builds, so that they can read the app's files.
 
 ## When a chat sleeps
 

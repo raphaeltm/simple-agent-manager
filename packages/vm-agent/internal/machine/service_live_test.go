@@ -183,8 +183,10 @@ func TestServiceOnARealMac(t *testing.T) {
 		t.Errorf("upload: %d %s", status, body)
 	}
 	// What the chat's agent and its programs make is also in /tmp closed to other chats.
-	if info, err := os.Stat(filepath.Join(work, "a b.txt")); err != nil || info.Mode().Perm()&0o077 != 0 {
-		t.Errorf("an uploaded file is open to other chats: %v %v", info.Mode(), err)
+	if info, err := os.Stat(filepath.Join(work, "a b.txt")); err != nil {
+		t.Error(err)
+	} else if info.Mode().Perm()&0o077 != 0 {
+		t.Errorf("an uploaded file is open to other chats: %v", info.Mode())
 	}
 	if err := errors.Join(os.Mkdir(filepath.Join(work, "ünï dir"), 0o755), os.Symlink("/etc/hosts", filepath.Join(work, "elsewhere")),
 		os.WriteFile(filepath.Join(work, "ünï dir", "deep.txt"), []byte("deep"), 0o644), os.WriteFile(filepath.Join(work, "top.txt"), []byte("top"), 0o644)); err != nil {

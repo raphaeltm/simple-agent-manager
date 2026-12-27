@@ -825,16 +825,28 @@ func TestSharedAgentsInstallAfterNpmWasStoppedHalfway(t *testing.T) {
 	digest := sha1.Sum([]byte(filepath.Join(modules, "@sam-test", "agent")))
 	name := regexp.MustCompile("[^a-zA-Z0-9]+").ReplaceAllString(base64.StdEncoding.EncodeToString(digest[:]), "")[:8]
 	retired := filepath.Join(modules, "@sam-test", ".agent-"+name)
-	if err := errors.Join(os.MkdirAll(retired, 0o755), os.WriteFile(filepath.Join(retired, "package.json"), nil, 0o644)); err != nil {
+	leave := func() {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(retired, 0o755), os.WriteFile(filepath.Join(retired, "package.json"), nil, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave()
+	// The npm that comes with nodeVersion fails here. Another npm on the test computer may cope.
+	if err := install("2.0.0"); err == nil {
+		t.Log("this npm copes with what it left behind")
+	} else if !strings.Contains(err.Error(), "ENOTEMPTY") {
 		t.Fatal(err)
 	}
-	if err := install("2.0.0"); err == nil || !strings.Contains(err.Error(), "ENOTEMPTY") {
-		t.Fatalf("npm copes with what it left behind (%v): deleteRetired is no longer needed", err)
+	leave()
+	if err := deleteRetired(modules); err != nil || exists(retired) {
+		t.Fatalf("what npm left behind is still there: %v", err)
 	}
-	if err := errors.Join(deleteRetired(modules), install("2.0.0")); err != nil {
+	if err := install("3.0.0"); err != nil {
 		t.Error(err)
 	}
-	if exists(retired) || !exists(filepath.Join(modules, "@sam-test", "agent", "package.json")) {
-		t.Error("the old version is still there, or the new one is not")
+	installed, err := os.ReadFile(filepath.Join(modules, "@sam-test", "agent", "package.json"))
+	if err != nil || !strings.Contains(string(installed), "3.0.0") {
+		t.Errorf("the new version is not there: %s %v", installed, err)
 	}
 }
