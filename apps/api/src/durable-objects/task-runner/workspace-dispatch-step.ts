@@ -33,8 +33,11 @@ async function createWorkspaceOnVmAgent(
   const { signCurrentWorkspaceCallbackToken } = await import('../../services/jwt');
   const { createWorkspaceOnNode } = await import('../../services/node-agent');
   const { resolveWorkspaceGitSource } = await import('../../services/workspace-git-source');
-  const callbackToken = await signCurrentWorkspaceCallbackToken(workspaceId, rc.env);
-  const projectRepo = await loadTaskRunnerProjectRepo(state, rc);
+  // Two independent reads (the workspace's callback generation, the project's repository).
+  const [callbackToken, projectRepo] = await Promise.all([
+    signCurrentWorkspaceCallbackToken(workspaceId, rc.env),
+    loadTaskRunnerProjectRepo(state, rc),
+  ]);
   const { drizzle } = await import('drizzle-orm/d1');
   const schema = await import('../../db/schema');
   const gitSource = await resolveWorkspaceGitSource(drizzle(rc.env.DATABASE, { schema }), {
