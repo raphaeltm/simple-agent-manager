@@ -212,7 +212,6 @@ export async function rotateWorkspaceMcpToken(
         lastRefreshedAt: undefined,
         supersededBy: undefined,
         // A renewal recorded on the old token belongs to the old generation.
-        renewedTo: undefined,
       },
       env
     );

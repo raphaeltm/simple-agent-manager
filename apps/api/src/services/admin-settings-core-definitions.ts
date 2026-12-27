@@ -17,6 +17,7 @@ import {
   DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS,
   DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS,
   DEFAULT_MCP_TOKEN_RENEWAL_LIMIT_PER_HOUR,
+  DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS,
   DEFAULT_NODE_CLEANUP_BLOCKED_RETIREMENT_MS,
   DEFAULT_NODE_LIFETIME_ADMISSION_CUTOFF_PERCENT,
   DEFAULT_NODE_LIFETIME_FORCE_SLEEP_AFTER_MS,
@@ -136,7 +137,7 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.mcpTokenRenewalLeadSeconds',
     DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS,
     'Operations',
-    'Seconds before a SAM MCP token reaches its hard lifetime (24 hours by default) at which the VM agent may renew it. The agent installs the new token when the session is next idle, so a long lead leaves room for a long agent turn to finish. Instant workspaces never renew; they get a new token when they wake.',
+    'Seconds before a SAM MCP token reaches its hard lifetime (24 hours by default) at which the VM agent may renew it. The agent installs the new token when the session is next idle, so a long lead leaves room for a long agent turn to finish. A token is never renewed before the minimum age below. Instant workspaces and own machines do not renew.',
     { min: 300, max: 86340 }
   ),
   integerDefinition(
@@ -145,6 +146,13 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'Operations',
     'Renewal requests one workspace may make per hour for its SAM MCP tokens. Requests past the limit are refused with 429 until the hour ends.',
     { min: 1, max: 3600 }
+  ),
+  integerDefinition(
+    'operations.mcpTokenRenewalMinAgeSeconds',
+    DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS,
+    'Operations',
+    'Seconds a SAM MCP token must exist before the VM agent may renew it, whatever the lead. Each renewal restarts an idle agent, so this bounds how often that can happen when the lead is close to the hard lifetime.',
+    { min: 60, max: 43200 }
   ),
   integerDefinition(
     'operations.sessionStaleTurnNoWorkMinutes',

@@ -198,6 +198,10 @@ beforeEach(() => {
       delete: async (key: string) => {
         tokens.delete(key);
       },
+      list: async ({ prefix }: { prefix: string }) => ({
+        keys: [...tokens.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })),
+        list_complete: true,
+      }),
     },
     PROJECT_DATA: { idFromName: (id: string) => id, get: () => projectData },
     NODE_LIFECYCLE: {

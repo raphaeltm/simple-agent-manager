@@ -744,6 +744,12 @@ describe('Instant session wake after idle sleep', () => {
       delete: async (key: string) => {
         kvValues.delete(key);
       },
+      list: async ({ prefix }: { prefix: string }) => ({
+        keys: [...kvValues.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((name) => ({ name })),
+        list_complete: true,
+      }),
     };
     env = {
       KV: kv,

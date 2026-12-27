@@ -303,9 +303,14 @@ export const DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS = 10 * 60;
 export const DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS = 6 * 60 * 60;
 
 /** Default renewal requests one workspace may make per hour. Admin setting
- * `operations.mcpTokenRenewalLimitPerHour`. A healthy agent asks once per session about
- * every 15 minutes while a renewal is not due, far below this. */
+ * `operations.mcpTokenRenewalLimitPerHour`. A healthy agent asks once per session at most
+ * once an hour while a renewal is not due, far below this. */
 export const DEFAULT_MCP_TOKEN_RENEWAL_LIMIT_PER_HOUR = 60;
+
+/** Default seconds a SAM MCP token must exist before it can be renewed, whatever the lead.
+ * Admin setting `operations.mcpTokenRenewalMinAgeSeconds`. It bounds how often an idle
+ * agent is restarted for a renewal when the lead is close to, or above, the hard lifetime. */
+export const DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS = 5 * 60;
 
 // =============================================================================
 // Report Issue

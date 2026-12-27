@@ -96,6 +96,12 @@ function testKv() {
     delete: async (key: string) => {
       store.delete(key);
     },
+    list: async ({ prefix }: { prefix: string }) => ({
+      keys: [...store.keys()]
+        .filter((k) => k.startsWith(prefix) && live(k) !== null)
+        .map((name) => ({ name })),
+      list_complete: true,
+    }),
   } as unknown as KVNamespace;
 
   return {
@@ -298,9 +304,10 @@ describe('MCP token exchange replay — real SQL, real JWTs, controlled ordering
     const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
     const first = await exchange(jwtB, MCP_TOKEN_A);
     expect(first.status).toBe(200);
-    // The successor link outlives the marker: it lasts as long as the replacement can.
-    const link = kv.puts.filter((p) => p.key === `mcp-successor:${MCP_TOKEN_A}`).at(-1);
+    // The chain index outlives the marker: it lasts as long as the replacement can.
+    const link = kv.puts.filter((p) => p.key === `mcp-chain:${MCP_TOKEN_A}:${first.token}`).at(-1);
     expect(link?.ttl).toBeGreaterThan(DEFAULT_WINDOW_SECONDS);
+    expect(kv.snapshot(`mcp-root:${first.token}`)).toBe(MCP_TOKEN_A);
     kv.advance(DEFAULT_WINDOW_SECONDS + 1);
     expect(kv.record(MCP_TOKEN_A)).toBeNull();
     // Control: before revocation the replacement still works.

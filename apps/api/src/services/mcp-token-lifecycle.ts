@@ -67,7 +67,7 @@ import {
 } from './signup-approval';
 import { WORKSPACE_CALLBACK_ACTIVE_STATUSES } from './workspace-callback-identity';
 
-interface McpTokenWorkspaceRow {
+export interface McpTokenWorkspaceRow {
   userId: string;
   projectId: string | null;
   /** `users.id` from the LEFT JOIN: NULL exactly when the owner's account row is gone. */
@@ -86,7 +86,7 @@ interface McpTokenWorkspaceRow {
 }
 
 /** Why a token's workspace no longer authorizes it, or null when it does. */
-type McpTokenWorkspaceVerdict = { reason: string; revoke: boolean } | null;
+export type McpTokenWorkspaceVerdict = { reason: string; revoke: boolean } | null;
 
 /** Account states that may act through an MCP token (see the module comment for `pending`). */
 const MCP_ACCEPTED_USER_STATUSES: ReadonlySet<string> = new Set(['active', 'pending']);
@@ -159,18 +159,13 @@ function joinedStatus(
 }
 
 /**
- * Validate a workspace MCP token and require its workspace and actor to still authorize it.
- * Returns the token data, or null when the token is unknown, expired, or no longer
- * authorized (see the verdict table in the module comment).
+ * Reads the workspace, actor and node an MCP token was issued for, and the verdict on
+ * whether they still authorize it (null: they do). One D1 read.
  */
-export async function validateActiveWorkspaceMcpToken(
+export async function readMcpTokenWorkspaceAuthority(
   env: Env,
-  token: string
-): Promise<McpTokenData | null> {
-  const read = await readMcpToken(env.KV, token, env);
-  if (!read) return null;
-  const { data } = read;
-
+  data: McpTokenData
+): Promise<{ row: McpTokenWorkspaceRow | null; verdict: McpTokenWorkspaceVerdict | null }> {
   const row = data.workspaceId
     ? await env.DATABASE.prepare(
         `SELECT w.user_id AS userId,
@@ -198,8 +193,23 @@ export async function validateActiveWorkspaceMcpToken(
         .bind(SIGNUP_APPROVAL_SETTING_KEY, data.workspaceId)
         .first<McpTokenWorkspaceRow>()
     : null;
+  return { row, verdict: workspaceVerdict(env, data, row) };
+}
 
-  const verdict = workspaceVerdict(env, data, row);
+/**
+ * Validate a workspace MCP token and require its workspace and actor to still authorize it.
+ * Returns the token data, or null when the token is unknown, expired, or no longer
+ * authorized (see the verdict table in the module comment).
+ */
+export async function validateActiveWorkspaceMcpToken(
+  env: Env,
+  token: string
+): Promise<McpTokenData | null> {
+  const read = await readMcpToken(env.KV, token, env);
+  if (!read) return null;
+  const { data } = read;
+
+  const { row, verdict } = await readMcpTokenWorkspaceAuthority(env, data);
   // Only an accepted token slides its idle TTL: a token rejected while its user is
   // suspended or its workspace is stopped must still expire on the normal idle schedule.
   if (!verdict) return read.refreshIfDue();

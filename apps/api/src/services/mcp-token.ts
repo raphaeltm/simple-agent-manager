@@ -23,17 +23,19 @@ import { log } from '../lib/logger';
 /** KV key prefix for MCP tokens */
 const MCP_TOKEN_PREFIX = 'mcp:';
 /**
- * Successor links: `mcp-successor:<token>` names the token that replaced or renewed it, and
- * lives as long as that successor can. The token's own record (and the link inside it) can
- * expire long before the successor does, so revocation walks these keys instead.
+ * Token chains. An exchange or a renewal issues a successor; the token a chain started from
+ * is its root. `mcp-root:<token>` names a successor's root, and `mcp-chain:<root>:<token>`
+ * lists each successor under its root. Both live exactly as long as that successor can, so
+ * revoking the root reaches every successor still alive, however long the chain and however
+ * long ago its earlier tokens expired ({@link revokeMcpToken}).
  */
-const MCP_SUCCESSOR_PREFIX = 'mcp-successor:';
+const MCP_ROOT_PREFIX = 'mcp-root:';
+const MCP_CHAIN_PREFIX = 'mcp-chain:';
+/** `mcp-renewed:<token>` names the successor a renewal issued, for replay after a lost answer. */
+const MCP_RENEWED_PREFIX = 'mcp-renewed:';
 
 /** Cloudflare KV's minimum `expirationTtl`. */
 export const KV_MIN_EXPIRATION_TTL_SECONDS = 60;
-
-/** How many token records {@link revokeMcpToken} deletes, following replacement links. */
-const MAX_REVOCATION_RECORDS = 5;
 
 /** Env vars relevant to MCP token lifecycle */
 export interface McpTokenEnv {
@@ -76,19 +78,6 @@ export interface McpTokenData {
    * after a lost answer returns the same replacement.
    */
   supersededBy?: McpTokenSupersession;
-  /**
-   * Set when a renewal (`mcp-token-renewal.ts`) issued a successor with a fresh lifetime.
-   * Unlike a supersession this token keeps working until its own hard lifetime, because
-   * the running agent holds it until the session is next idle. The link lets a repeated
-   * renewal return the same successor and lets revocation reach the successor.
-   */
-  renewedTo?: McpTokenRenewal;
-}
-
-/** The successor a renewal issued for a token, kept on the renewed token's record. */
-export interface McpTokenRenewal {
-  successorToken: string;
-  renewedAt: string;
 }
 
 /** The replacement an exchange issued for a token, kept on the replaced token's record. */
@@ -340,43 +329,17 @@ export async function markMcpTokenSuperseded(
   });
 }
 
-/**
- * Record on a still-active token that a renewal issued `renewal.successorToken`. The token
- * keeps authorizing tool calls until its own hard lifetime; only the link is added. The
- * write also counts as a sliding refresh, so its TTL is capped at the remaining lifetime
- * exactly as {@link inspectMcpToken} caps it. Returns false when the token is too close to
- * its hard lifetime for KV to accept the write; the renewal still stands, it just cannot be
- * replayed or followed by revocation, and the old token dies within the minute.
- */
-export async function recordMcpTokenRenewal(
-  kv: KVNamespace,
-  token: string,
-  data: McpTokenData,
-  renewal: McpTokenRenewal,
-  env?: McpTokenEnv,
-  nowMs = Date.now()
-): Promise<boolean> {
-  const hardExpiryMs = mcpTokenHardExpiryMs(data, env);
-  if (hardExpiryMs === null) return false;
-  const remainingSeconds = Math.floor((hardExpiryMs - nowMs) / 1000);
-  const ttl = Math.min(getMcpTokenTTL(env), remainingSeconds);
-  if (ttl < KV_MIN_EXPIRATION_TTL_SECONDS) return false;
-  const updated: McpTokenData = {
-    ...data,
-    lastRefreshedAt: new Date(nowMs).toISOString(),
-    renewedTo: renewal,
-  };
-  await kv.put(`${MCP_TOKEN_PREFIX}${token}`, JSON.stringify(updated), { expirationTtl: ttl });
-  return true;
+/** Seconds until `expiryMs`, or null when KV would refuse a TTL that short. */
+function ttlUntil(expiryMs: number | null, nowMs: number): number | null {
+  if (expiryMs === null) return null;
+  const ttl = Math.ceil((expiryMs - nowMs) / 1000);
+  return ttl < KV_MIN_EXPIRATION_TTL_SECONDS ? null : ttl;
 }
 
 /**
- * Revoke an MCP token (e.g., when task completes or fails), together with any replacement
- * an exchange (`supersededBy`) or a renewal (`renewedTo`) issued for it, so revoking the
- * token a task was started with also ends the token its agent is using now. A renewed
- * token can later be exchanged too, so both links are followed. Deletes at most
- * {@link MAX_REVOCATION_RECORDS} records. Every token is still checked against its
- * workspace on each use (`mcp-token-lifecycle.ts`), which bounds a link this misses.
+ * Record that `successorToken` replaced or renewed `token`, under the root of `token`'s
+ * chain, for as long as the successor can live. Under KV's minimum TTL the successor dies
+ * within the minute anyway, so nothing is written.
  */
 export async function recordMcpTokenSuccessor(
   kv: KVNamespace,
@@ -385,30 +348,84 @@ export async function recordMcpTokenSuccessor(
   successorHardExpiryMs: number | null,
   nowMs = Date.now()
 ): Promise<void> {
-  if (successorHardExpiryMs === null) return;
-  const ttl = Math.ceil((successorHardExpiryMs - nowMs) / 1000);
-  // Under KV's minimum the successor dies within the minute anyway.
-  if (ttl < KV_MIN_EXPIRATION_TTL_SECONDS) return;
-  await kv.put(`${MCP_SUCCESSOR_PREFIX}${token}`, successorToken, { expirationTtl: ttl });
+  const ttl = ttlUntil(successorHardExpiryMs, nowMs);
+  if (ttl === null) return;
+  const root = (await kv.get(`${MCP_ROOT_PREFIX}${token}`)) ?? token;
+  await Promise.all([
+    kv.put(`${MCP_ROOT_PREFIX}${successorToken}`, root, { expirationTtl: ttl }),
+    kv.put(`${MCP_CHAIN_PREFIX}${root}:${successorToken}`, '', { expirationTtl: ttl }),
+  ]);
 }
 
+/** Record the successor a renewal issued for `token`, for replay after a lost answer. */
+export async function recordMcpTokenRenewal(
+  kv: KVNamespace,
+  token: string,
+  successorToken: string,
+  successorHardExpiryMs: number,
+  nowMs = Date.now()
+): Promise<void> {
+  const ttl = ttlUntil(successorHardExpiryMs, nowMs);
+  if (ttl === null) return;
+  await kv.put(`${MCP_RENEWED_PREFIX}${token}`, successorToken, { expirationTtl: ttl });
+}
+
+/** The successor a renewal issued for `token`, or null. */
+export async function readMcpTokenRenewal(kv: KVNamespace, token: string): Promise<string | null> {
+  return kv.get(`${MCP_RENEWED_PREFIX}${token}`);
+}
+
+/** Whether any record (active, expired or a superseded marker) is stored for `token`. */
+export async function mcpTokenRecordExists(kv: KVNamespace, token: string): Promise<boolean> {
+  return (await kv.get(`${MCP_TOKEN_PREFIX}${token}`)) !== null;
+}
+
+/** Every successor recorded under `root` that is still alive (KV list is eventually consistent). */
+async function listChain(kv: KVNamespace, root: string): Promise<string[]> {
+  const prefix = `${MCP_CHAIN_PREFIX}${root}:`;
+  const members: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix, cursor });
+    for (const key of page.keys) members.push(key.name.slice(prefix.length));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return members;
+}
+
+/**
+ * Revoke an MCP token (e.g., when a task fails to start), together with every token that
+ * replaced or renewed it: the whole chain from its root, found through the chain index
+ * ({@link recordMcpTokenSuccessor}), plus an exchange's replacement named in a record. KV
+ * list is eventually consistent, so a successor recorded within about the last minute can
+ * be missed; every token is still checked against its workspace on each use
+ * (`mcp-token-lifecycle.ts`), which bounds that.
+ */
 export async function revokeMcpToken(kv: KVNamespace, token: string): Promise<void> {
-  const pending = [token];
-  const seen = new Set<string>();
-  while (pending.length > 0 && seen.size < MAX_REVOCATION_RECORDS) {
-    const current = pending.shift() as string;
-    if (seen.has(current)) continue;
-    seen.add(current);
-    const key = `${MCP_TOKEN_PREFIX}${current}`;
-    const linkKey = `${MCP_SUCCESSOR_PREFIX}${current}`;
-    const [data, linked] = await Promise.all([
-      kv.get<McpTokenData>(key, { type: 'json' }),
-      kv.get(linkKey),
-    ]);
-    await Promise.all([kv.delete(key), kv.delete(linkKey)]);
-    const links = [data?.supersededBy?.successorToken, data?.renewedTo?.successorToken, linked];
-    for (const next of links) {
-      if (next && !seen.has(next)) pending.push(next);
-    }
+  const root = (await kv.get(`${MCP_ROOT_PREFIX}${token}`)) ?? token;
+  const [rootData, tokenData] = await Promise.all([
+    kv.get<McpTokenData>(`${MCP_TOKEN_PREFIX}${root}`, { type: 'json' }),
+    kv.get<McpTokenData>(`${MCP_TOKEN_PREFIX}${token}`, { type: 'json' }),
+  ]);
+  const known = new Set([root, token]);
+  for (const data of [rootData, tokenData]) {
+    const replacement = data?.supersededBy?.successorToken;
+    if (replacement) known.add(replacement);
   }
+  // What is known without listing goes first: callers treat revocation as best-effort, so a
+  // failed list must still leave the presented token revoked.
+  await deleteChainTokens(kv, root, known);
+  const members = (await listChain(kv, root)).filter((member) => !known.has(member));
+  await deleteChainTokens(kv, root, new Set(members));
+}
+
+async function deleteChainTokens(kv: KVNamespace, root: string, tokens: Set<string>) {
+  await Promise.all(
+    [...tokens].flatMap((t) => [
+      kv.delete(`${MCP_TOKEN_PREFIX}${t}`),
+      kv.delete(`${MCP_ROOT_PREFIX}${t}`),
+      kv.delete(`${MCP_RENEWED_PREFIX}${t}`),
+      kv.delete(`${MCP_CHAIN_PREFIX}${root}:${t}`),
+    ])
+  );
 }

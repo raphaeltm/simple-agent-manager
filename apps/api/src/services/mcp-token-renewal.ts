@@ -4,9 +4,11 @@
  * A SAM MCP token slides its idle TTL on use but stops at a hard lifetime
  * (MCP_TOKEN_MAX_LIFETIME_SECONDS, 24 hours by default), so an agent session awake longer
  * than that lost its SAM tools. The VM agent now asks here, for each session, whether the
- * token is within `operations.mcpTokenRenewalLeadSeconds` of that stop, and installs the
- * successor when the session is next idle
- * (packages/vm-agent/internal/server/workspace_mcp_token_renewal.go).
+ * token is due, and installs the successor when the session is next idle
+ * (packages/vm-agent/internal/server/workspace_mcp_token_renewal.go). A token is due
+ * `operations.mcpTokenRenewalLeadSeconds` before its hard lifetime, but never before it is
+ * `operations.mcpTokenRenewalMinAgeSeconds` old, so a lead set close to the lifetime cannot
+ * make a session renew and restart every minute.
  *
  * Three proofs are required, the same dual-credential rule as callback-token renewal
  * (`workspace-callback-token-renewal.ts`) plus the token itself: the workspace's current
@@ -14,23 +16,30 @@
  * (JSON body, which Workers Logs never records). The coding agent holds only the MCP
  * token, so it cannot renew its own access; only the VM agent, which also holds the
  * workspace and node credentials, can. An expired, superseded or unknown MCP token is never
- * renewed, and a token of a retired credential generation must go through the exchange
- * (`mcp-token-rotation.ts`) instead.
+ * renewed, a token whose user or membership no longer authorizes it is refused by the same
+ * verdict every tool call applies (`readMcpTokenWorkspaceAuthority`), and a token of a
+ * retired credential generation must go through the exchange (`mcp-token-rotation.ts`).
  *
  * The successor has the same context (task, project, user, workspace, session), the
  * credential generation the workspace token proved, and a fresh `createdAt`, so a fresh
- * hard lifetime. The renewed token keeps working until its own hard lifetime: the running
- * agent holds it until the session is idle, and a failed install leaves it in place. Its
- * record names the successor (`recordMcpTokenRenewal`), so a renewal repeated after a lost
- * answer returns the same successor, and revoking the original reaches the successor
- * (`revokeMcpToken`).
+ * hard lifetime. The renewed token's record is never rewritten: it keeps working until its
+ * own hard lifetime, because the running agent holds it until the session is idle and a
+ * failed install leaves it in place. A separate key names the successor
+ * (`recordMcpTokenRenewal`), so a renewal repeated after a lost answer returns the same
+ * successor, and the chain index (`recordMcpTokenSuccessor`) lets revoking any token of the
+ * chain reach every successor (`revokeMcpToken`).
  *
- * Instant (cf-container) workspaces are refused with the designed code
- * MCP_TOKEN_RENEWAL_UNAVAILABLE, decided from the node row's stored runtime. Inside an
- * Instant container the standalone agent and the coding agent share one container, so a
- * renew route usable from there would let the container extend its own SAM tool access
- * without bound; the hard lifetime is the bound, and a wake mints a new token. Lifting
- * this is tracked by idea 01MAVHBM66HWR2MZ2EZGP0MKH1, which depends on PR #3304.
+ * Two runtimes do not renew and get the designed refusal MCP_TOKEN_RENEWAL_UNAVAILABLE,
+ * decided from the node row D1 binds the workspace to:
+ * - Instant (cf-container): the standalone agent and the coding agent share one container,
+ *   so a renew route usable from there would let the container extend its own SAM tool
+ *   access without bound; the hard lifetime is the bound, and a wake mints a new token.
+ *   Tracked by idea 01MAVHBM66HWR2MZ2EZGP0MKH1.
+ * - Own machines (`nodes.node_class = 'user-owned'`): the separation between the slot
+ *   agent and the coding agent has not been verified there. Tracked by idea
+ *   01MAW0S18AH1DVTBHE8R17RNNT.
+ * Both keep the behavior they had before renewal existed: SAM tools end at the hard
+ * lifetime.
  *
  * Attempts are rate limited per workspace with one atomic D1 upsert
  * (`consumeWorkspaceRenewalQuota`), counted only after every proof passed.
@@ -38,6 +47,8 @@
 import {
   DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS,
   DEFAULT_MCP_TOKEN_RENEWAL_LIMIT_PER_HOUR,
+  DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS,
+  isUserOwnedNodeClass,
 } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
@@ -57,28 +68,41 @@ import {
   type McpTokenData,
   mcpTokenFingerprint,
   mcpTokenHardExpiryMs,
+  mcpTokenRecordExists,
+  readMcpTokenRenewal,
   recordMcpTokenRenewal,
   recordMcpTokenSuccessor,
   revokeMcpToken,
   storeMcpToken,
 } from './mcp-token';
+import { readMcpTokenWorkspaceAuthority } from './mcp-token-lifecycle';
 import {
   isInstantRuntimeBinding,
   loadWorkspaceCallbackTokenBinding,
   workspaceBoundToNode,
+  type WorkspaceCallbackTokenBinding,
 } from './workspace-callback-token-binding';
 import { verifyRenewalNodeCredential } from './workspace-callback-token-renewal';
 import { consumeWorkspaceRenewalQuota } from './workspace-callback-token-renewal-rate-limit';
 
-/** Designed refusal for a runtime that does not renew (Instant). Not a credential error. */
+/** Designed refusal for a runtime that does not renew. Not a credential error. */
 export const MCP_TOKEN_RENEWAL_UNAVAILABLE = 'MCP_TOKEN_RENEWAL_UNAVAILABLE';
 
 /** Window of `operations.mcpTokenRenewalLimitPerHour`. */
 const RENEWAL_LIMIT_WINDOW_SECONDS = 3600;
 
-/** Bounds on how long the agent waits before asking about a token again. */
+/**
+ * Bounds on how long the agent waits before asking about a token again. The answer never
+ * overshoots the due time; the upper bound only caps how long a change to the lead or
+ * minimum-age setting takes to reach a session that is not yet due (an hour at most).
+ */
 const MIN_NEXT_CHECK_SECONDS = 60;
 const MAX_NEXT_CHECK_SECONDS = 3600;
+
+type RenewalSettingName =
+  | 'operations.mcpTokenRenewalLeadSeconds'
+  | 'operations.mcpTokenRenewalLimitPerHour'
+  | 'operations.mcpTokenRenewalMinAgeSeconds';
 
 export type McpTokenRenewalResult =
   | { renewed: false; expiresAt: string; nextCheckSeconds: number }
@@ -90,18 +114,36 @@ export type McpTokenRenewalResult =
       nextCheckSeconds: number;
     };
 
+interface RenewalTiming {
+  leadSeconds: number;
+  minAgeSeconds: number;
+}
+
 async function integerSetting(
   env: Env,
-  name: 'operations.mcpTokenRenewalLeadSeconds' | 'operations.mcpTokenRenewalLimitPerHour',
+  name: RenewalSettingName,
   fallback: number
 ): Promise<number> {
   const value = Number(await resolveAdminSetting(env, name));
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
-/** Seconds until a token with this hard expiry becomes due, clamped for the agent's clock. */
-function nextCheckSeconds(hardExpiryMs: number, leadSeconds: number, nowMs: number): number {
-  const dueInSeconds = Math.ceil((hardExpiryMs - leadSeconds * 1000 - nowMs) / 1000);
+/**
+ * When a token created at `createdAtMs` with hard expiry `hardExpiryMs` becomes due: the
+ * lead before its hard lifetime, but not before the minimum age, and in any case a minute
+ * before the hard lifetime so a lifetime shorter than the minimum age still renews.
+ */
+function dueAtMs(createdAtMs: number, hardExpiryMs: number, timing: RenewalTiming): number {
+  const due = Math.max(
+    createdAtMs + timing.minAgeSeconds * 1000,
+    hardExpiryMs - timing.leadSeconds * 1000
+  );
+  return Math.min(due, hardExpiryMs - MIN_NEXT_CHECK_SECONDS * 1000);
+}
+
+/** Seconds until `dueMs`, clamped for the agent's clock. */
+function nextCheckSeconds(dueMs: number, nowMs: number): number {
+  const dueInSeconds = Math.ceil((dueMs - nowMs) / 1000);
   return Math.min(MAX_NEXT_CHECK_SECONDS, Math.max(MIN_NEXT_CHECK_SECONDS, dueInSeconds));
 }
 
@@ -128,6 +170,16 @@ function belongsToWorkspace(
     data.userId === workspace.userId &&
     data.projectId === workspace.projectId
   );
+}
+
+/** Why this runtime does not renew, or null when it does (rule 51: stored data only). */
+function renewalUnavailableReason(binding: WorkspaceCallbackTokenBinding | null): string | null {
+  if (!binding) return null;
+  // Tracked placeholder (rule 42): idea 01MAVHBM66HWR2MZ2EZGP0MKH1.
+  if (isInstantRuntimeBinding(binding)) return 'instant_runtime';
+  // Tracked placeholder (rule 42): idea 01MAW0S18AH1DVTBHE8R17RNNT.
+  if (isUserOwnedNodeClass(binding.nodeClass)) return 'own_machine';
+  return null;
 }
 
 export async function renewWorkspaceMcpToken(
@@ -196,27 +248,33 @@ export async function renewWorkspaceMcpToken(
     // A retired generation's token is exchanged, not renewed.
     return refuseRenewal(workspaceId, mcpToken, 'generation_retired');
   }
+  // The same user, membership and workspace verdict every tool call applies.
+  const authority = await readMcpTokenWorkspaceAuthority(env, data);
+  if (authority.verdict) {
+    return refuseRenewal(workspaceId, mcpToken, authority.verdict.reason);
+  }
   const hardExpiryMs = mcpTokenHardExpiryMs(data, env);
   if (hardExpiryMs === null) {
     return refuseRenewal(workspaceId, mcpToken, 'invalid_created_at');
   }
   const expiresAt = new Date(hardExpiryMs).toISOString();
 
-  // Rule 51: decided from the node row D1 binds the workspace to, never from the caller.
   // Not counted against the quota: the agent stops asking about this token on this answer.
-  if (binding && isInstantRuntimeBinding(binding)) {
+  const unavailable = renewalUnavailableReason(binding);
+  if (unavailable) {
     log.info('mcp_token.renewal_unavailable', {
       workspaceId,
       nodeId,
       agentSessionId: data.agentSessionId ?? null,
-      reason: 'instant_runtime',
+      reason: unavailable,
       expiresAt,
     });
-    // Tracked placeholder (rule 42): idea 01MAVHBM66HWR2MZ2EZGP0MKH1, after PR #3304.
     throw new AppError(
       403,
       MCP_TOKEN_RENEWAL_UNAVAILABLE,
-      'Instant workspaces get a new SAM MCP token when they wake',
+      unavailable === 'instant_runtime'
+        ? 'Instant workspaces get a new SAM MCP token when they wake'
+        : 'SAM MCP tokens on own machines are not renewed',
       { expiresAt }
     );
   }
@@ -250,63 +308,38 @@ export async function renewWorkspaceMcpToken(
     throw new RateLimitError(quota.retryAfterSeconds);
   }
 
-  const leadSeconds = await integerSetting(
-    env,
-    'operations.mcpTokenRenewalLeadSeconds',
-    DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS
-  );
-  const successorLifetimeMs = getMcpTokenMaxLifetime(env) * 1000;
+  const timing: RenewalTiming = {
+    leadSeconds: await integerSetting(
+      env,
+      'operations.mcpTokenRenewalLeadSeconds',
+      DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS
+    ),
+    minAgeSeconds: await integerSetting(
+      env,
+      'operations.mcpTokenRenewalMinAgeSeconds',
+      DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS
+    ),
+  };
 
-  if (data.renewedTo) {
-    // Already renewed: a repeat after a lost answer gets the same successor.
-    const successorToken = data.renewedTo.successorToken;
-    const successor = await inspectMcpToken(env.KV, successorToken, env);
-    if (successor.state === 'missing') {
-      log.info('mcp_token.renewal_deferred', {
-        workspaceId,
-        tokenFingerprint: await mcpTokenFingerprint(mcpToken),
-        reason: 'successor_missing',
-      });
-      throw errors.serviceUnavailable('MCP token successor not yet visible; retry');
-    }
-    if (
-      successor.state !== 'active' ||
-      !belongsToWorkspace(successor.read.data, active) ||
-      (successor.read.data.callbackGeneration ?? null) !== generation
-    ) {
-      return refuseRenewal(workspaceId, mcpToken, `successor_${successor.state}`);
-    }
-    const successorExpiryMs = mcpTokenHardExpiryMs(successor.read.data, env);
-    if (successorExpiryMs === null) {
-      return refuseRenewal(workspaceId, mcpToken, 'successor_invalid_created_at');
-    }
-    await assertWorkspaceCallbackIdentityCurrent(env, active, 'mcp_token_renewal');
-    log.info('mcp_token.renewal_replayed', {
-      workspaceId,
-      projectId: data.projectId,
-      agentSessionId: data.agentSessionId ?? null,
-      generation,
-      renewedAt: data.renewedTo.renewedAt,
-    });
-    return {
-      renewed: true,
-      token: successorToken,
-      expiresAt: new Date(successorExpiryMs).toISOString(),
-      previousExpiresAt: expiresAt,
-      nextCheckSeconds: nextCheckSeconds(successorExpiryMs, leadSeconds, nowMs),
-    };
+  const replayed = await readMcpTokenRenewal(env.KV, mcpToken);
+  if (replayed) {
+    return replayRenewal(
+      env,
+      { workspaceId, mcpToken, replayed, data, active, generation },
+      {
+        expiresAt,
+        timing,
+        nowMs,
+      }
+    );
   }
 
-  if (hardExpiryMs - nowMs > leadSeconds * 1000) {
-    return {
-      renewed: false,
-      expiresAt,
-      nextCheckSeconds: nextCheckSeconds(hardExpiryMs, leadSeconds, nowMs),
-    };
+  const due = dueAtMs(Date.parse(data.createdAt), hardExpiryMs, timing);
+  if (nowMs < due) {
+    return { renewed: false, expiresAt, nextCheckSeconds: nextCheckSeconds(due, nowMs) };
   }
 
   const token = generateMcpToken();
-  const createdAt = new Date(nowMs).toISOString();
   await storeMcpToken(
     env.KV,
     token,
@@ -314,10 +347,9 @@ export async function renewWorkspaceMcpToken(
       ...data,
       // The generation the presented workspace token proved (rule 34), not a newer one.
       callbackGeneration: generation,
-      createdAt,
+      createdAt: new Date(nowMs).toISOString(),
       lastRefreshedAt: undefined,
       supersededBy: undefined,
-      renewedTo: undefined,
     },
     env
   );
@@ -328,18 +360,15 @@ export async function renewWorkspaceMcpToken(
     await revokeMcpToken(env.KV, token).catch(() => {});
     throw err;
   }
-  const successorExpiryMs = nowMs + successorLifetimeMs;
-  // Task-end cleanup revokes the token it recorded; this link lets that reach the successor
-  // for as long as the successor lives.
+  const successorExpiryMs = nowMs + getMcpTokenMaxLifetime(env) * 1000;
   await recordMcpTokenSuccessor(env.KV, mcpToken, token, successorExpiryMs, nowMs);
-  const linked = await recordMcpTokenRenewal(
-    env.KV,
-    mcpToken,
-    data,
-    { successorToken: token, renewedAt: createdAt },
-    env,
-    nowMs
-  );
+  await recordMcpTokenRenewal(env.KV, mcpToken, token, successorExpiryMs, nowMs);
+  // A revocation that ran between the inspection above and the links just written could
+  // not see the successor; the renewed token being gone means one did.
+  if (!(await mcpTokenRecordExists(env.KV, mcpToken))) {
+    await revokeMcpToken(env.KV, token).catch(() => {});
+    return refuseRenewal(workspaceId, mcpToken, 'revoked_during_renewal');
+  }
   log.info('mcp_token.renewed', {
     workspaceId,
     projectId: data.projectId,
@@ -347,13 +376,68 @@ export async function renewWorkspaceMcpToken(
     generation,
     tokenFingerprint: await mcpTokenFingerprint(mcpToken),
     previousExpiresAt: expiresAt,
-    linked,
   });
   return {
     renewed: true,
     token,
     expiresAt: new Date(successorExpiryMs).toISOString(),
     previousExpiresAt: expiresAt,
-    nextCheckSeconds: nextCheckSeconds(successorExpiryMs, leadSeconds, nowMs),
+    nextCheckSeconds: nextCheckSeconds(dueAtMs(nowMs, successorExpiryMs, timing), nowMs),
+  };
+}
+
+/** A repeat after a lost answer gets the successor the first renewal issued. */
+async function replayRenewal(
+  env: Env,
+  request: {
+    workspaceId: string;
+    mcpToken: string;
+    replayed: string;
+    data: McpTokenData;
+    active: WorkspaceCallbackTokenBinding;
+    generation: WorkspaceCallbackTokenBinding['callbackGeneration'];
+  },
+  context: { expiresAt: string; timing: RenewalTiming; nowMs: number }
+): Promise<McpTokenRenewalResult> {
+  const { workspaceId, mcpToken, replayed, data, active, generation } = request;
+  const successor = await inspectMcpToken(env.KV, replayed, env);
+  if (successor.state === 'missing') {
+    log.info('mcp_token.renewal_deferred', {
+      workspaceId,
+      tokenFingerprint: await mcpTokenFingerprint(mcpToken),
+      reason: 'successor_missing',
+    });
+    throw errors.serviceUnavailable('MCP token successor not yet visible; retry');
+  }
+  if (successor.state !== 'active') {
+    return refuseRenewal(workspaceId, mcpToken, `successor_${successor.state}`);
+  }
+  const successorData = successor.read.data;
+  if (!belongsToWorkspace(successorData, active)) {
+    return refuseRenewal(workspaceId, mcpToken, 'successor_identity_mismatch');
+  }
+  if ((successorData.callbackGeneration ?? null) !== generation) {
+    return refuseRenewal(workspaceId, mcpToken, 'successor_generation_mismatch');
+  }
+  const successorExpiryMs = mcpTokenHardExpiryMs(successorData, env);
+  if (successorExpiryMs === null) {
+    return refuseRenewal(workspaceId, mcpToken, 'successor_invalid_created_at');
+  }
+  await assertWorkspaceCallbackIdentityCurrent(env, active, 'mcp_token_renewal');
+  log.info('mcp_token.renewal_replayed', {
+    workspaceId,
+    projectId: data.projectId,
+    agentSessionId: data.agentSessionId ?? null,
+    generation,
+  });
+  return {
+    renewed: true,
+    token: replayed,
+    expiresAt: new Date(successorExpiryMs).toISOString(),
+    previousExpiresAt: context.expiresAt,
+    nextCheckSeconds: nextCheckSeconds(
+      dueAtMs(Date.parse(successorData.createdAt), successorExpiryMs, context.timing),
+      context.nowMs
+    ),
   };
 }

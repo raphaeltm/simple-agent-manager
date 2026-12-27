@@ -35,7 +35,7 @@ package server
 //   - "renewal_unavailable_lifetime_passed": renewal is unavailable on this runtime
 //     (Instant or an own machine, MCP_TOKEN_RENEWAL_UNAVAILABLE), so the agent stayed
 //     awake past the lifetime without a sleep. Lifting that refusal is tracked by ideas
-//     01MAVHBM66HWR2MZ2EZGP0MKH1 (Instant) and OWN_MACHINE_IDEA (own machines);
+//     01MAVHBM66HWR2MZ2EZGP0MKH1 (Instant) and 01MAW0S18AH1DVTBHE8R17RNNT (own machines);
 //   - "renewal_refused_lifetime_passed" and "renewal_failed_lifetime_passed": the control
 //     plane refused the token, or every attempt failed, before its lifetime passed.
 
