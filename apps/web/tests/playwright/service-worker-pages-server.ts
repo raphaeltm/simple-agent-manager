@@ -100,12 +100,13 @@ export class PagesServer {
   redirectRoot = false;
   /** Answer these exact paths with this status. */
   readonly statuses = new Map<string, number>();
-  /** Accept requests for these exact paths and never answer them. */
+  /** Accept requests for these exact paths and do not answer them until `answerStalled()`. */
   readonly stalled = new Set<string>();
   /** Fail requests for these exact paths. */
   readonly broken = new Set<string>();
   readonly requests: string[] = [];
   private held: ServerResponse[] = [];
+  private unanswered: Array<() => void> = [];
   private pagesAnswered = 0;
   private readonly server: Server;
 
@@ -118,7 +119,11 @@ export class PagesServer {
         return;
       }
       this.requests.push(pathname);
-      if (this.stalled.has(pathname)) return;
+      if (this.stalled.has(pathname)) {
+        const file = this.site.get(pathname);
+        this.unanswered.push(() => this.answerFile(response, pathname, file ?? ''));
+        return;
+      }
       const status = this.statuses.get(pathname);
       if (status) {
         response.writeHead(status, { 'Content-Type': 'text/plain' }).end();
@@ -138,15 +143,19 @@ export class PagesServer {
           ? undefined
           : (this.site.get(pathname) ?? this.site.get(`${pathname}.html`));
       if (file !== undefined) {
-        const type = CONTENT_TYPES[pathname.split('.').at(-1) ?? ''] ?? 'text/html; charset=utf-8';
-        response
-          .writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=0' })
-          .end(file);
+        this.answerFile(response, pathname, file);
         return;
       }
       if (this.holdPages && !pathname.startsWith('/assets/')) this.held.push(response);
       else this.answerPage(response);
     });
+  }
+
+  private answerFile(response: ServerResponse, pathname: string, file: string | Buffer): void {
+    const type = CONTENT_TYPES[pathname.split('.').at(-1) ?? ''] ?? 'text/html; charset=utf-8';
+    response
+      .writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=0' })
+      .end(file);
   }
 
   private answerPage(response: ServerResponse): void {
@@ -164,6 +173,12 @@ export class PagesServer {
   answerPages(): void {
     this.holdPages = false;
     for (const response of this.held.splice(0)) this.answerPage(response);
+  }
+
+  /** Answer the stalled file requests with what the site served when they were made. */
+  answerStalled(): void {
+    this.stalled.clear();
+    for (const answer of this.unanswered.splice(0)) answer();
   }
 
   get heldPages(): number {

@@ -263,15 +263,22 @@ test('a saved page the server has not confirmed for long waits for the server', 
   await confirmedDaysAgo(6);
   await expectScreen(await open(context, '/dashboard'), 'home r1');
 
-  await confirmedDaysAgo(8);
-  const late = await context.newPage();
-  // Another address: Chrome holds back a second request for one that is still being answered.
-  const opened = late.goto(`${origin}/late`);
-  await expect.poll(() => server.heldPages).toBe(2);
-  await page.waitForTimeout(1_000);
-  server.answerPages();
-  await opened;
-  await expectScreen(late, 'home r2');
+  // Also when the date is in the future, because the clock was set back.
+  for (const days of [8, -1]) {
+    await confirmedDaysAgo(days);
+    server.holdPages = true;
+    const held = server.heldPages;
+    const late = await context.newPage();
+    // Another address: Chrome holds back a second request for one that is still being answered.
+    const opened = late.goto(`${origin}/late/${days}`);
+    await expect.poll(() => server.heldPages).toBe(held + 1);
+    await page.waitForTimeout(1_000);
+    await expectScreen(page, 'home r1');
+    expect(late.url()).toBe('about:blank');
+    server.answerPages();
+    await opened;
+    await expectScreen(late, 'home r2');
+  }
 
   // Without a connection the old release is still better than nothing.
   server.offline = true;
@@ -443,6 +450,49 @@ test('a redirected page is never saved', async ({ context }) => {
   expect(await readSaved(page, '/__sam/page')).toBe('none');
 });
 
+test('reloading gets past a file whose download never finishes', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+
+  server.site = makeRelease('r2');
+  const chat = assetPath('chat', 'r2');
+  server.stalled.add(chat);
+  const page = await open(context, '/chat');
+  await expect.poll(() => server.requests).toContain(chat);
+  await page.waitForTimeout(500);
+  await expectScreen(page, '');
+  // The page and the download in the background share one request.
+  expect(server.requests.filter((path) => path === chat)).toHaveLength(1);
+
+  server.stalled.clear();
+  await page.reload({ waitUntil: 'commit' });
+  await expectScreen(page, 'chat r2');
+});
+
+test('a slow download of an older release does not replace a newer one', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+
+  server.site = makeRelease('r2');
+  const chat = assetPath('chat', 'r2');
+  server.stalled.add(chat);
+  await expectScreen(await open(context, '/dashboard'), 'home r2');
+  await expect.poll(() => server.requests).toContain(chat);
+
+  server.site = makeRelease('r3');
+  const page = await open(context, '/dashboard');
+  await expectScreen(page, 'home r3');
+  await expectSaved(page, 'r3');
+  await expect.poll(() => cachedPaths(page)).not.toContain(assetPath('entry', 'r2'));
+
+  server.answerStalled();
+  await expect.poll(() => cachedPaths(page)).toContain(chat);
+  await page.waitForTimeout(500);
+  await expectSaved(page, 'r3');
+  server.offline = true;
+  await expectScreen(await open(context, '/dashboard'), 'home r3');
+});
+
 test('files on the device are not asked for again', async ({ context }) => {
   await startWith(makeRelease('r1'));
   await useRelease(context, 'r1');
@@ -494,6 +544,7 @@ test('the real build lists its files and starts offline on a route never opened'
 
   server.offline = true;
   const offline = await open(context, '/inbox');
-  await expect(offline.locator('#root > *').first()).toBeAttached();
+  // The app itself runs: this is its own message, with its own button.
+  await expect(offline.getByText('Could not verify your session')).toBeVisible();
   await expect(offline.getByRole('heading', { name: "You're offline" })).toHaveCount(0);
 });
