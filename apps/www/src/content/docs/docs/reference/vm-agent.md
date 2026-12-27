@@ -269,7 +269,8 @@ Response bodies are excluded from failure diagnostics.
 
 The management-authenticated `GET /system-info` response includes optional
 `callbackCredential.issuedAt`, `expiresAt`, and `persistedIssuedAt` Unix-second
-timestamps. Compare them before repair, after repair and after agent restart to
+timestamps, and `callbackCredential.restartCheck`, which is `true` on agents that check
+their saved credential before a restart (see below). Compare them before repair, after repair and after agent restart to
 confirm the replacement persisted. Missing fields mean unknown (including older
 agents or an unreadable credential file); never treat them as zero. Credentials,
 fingerprints and file paths are not returned. Public health does not expose them.
@@ -300,6 +301,35 @@ the repaired identity, including when a credential is redelivered unchanged
 (`nodeCallbackIdentity`, `markControlPlaneCallbacksTerminalIfCurrent`,
 `refreshNodeCallbackToken`). Regular heartbeat renewal also persists replacement
 node credentials before adopting them.
+
+## Restarting the agent safely
+
+A restarted agent loads its node callback credential from `CALLBACK_TOKEN_FILE`. If that saved
+credential cannot be loaded, is not valid for this node, belongs to an earlier callback
+generation, or is about to expire, the new agent cannot report and the server goes silent.
+
+`POST /admin/restart-agent` therefore requires a precondition body:
+
+```json
+{ "savedCallbackCredential": { "minValidSeconds": 3600, "callbackGeneration": null } }
+```
+
+`callbackGeneration` is the generation SAM holds for the node (`null` for VM nodes, which do not
+rotate it); it must be present. The agent reads and validates the saved file while holding the
+lock that heartbeat renewal and callback repair take before they write it, so a renewal or repair
+can only happen before the check or after the restart is claimed, and either way the file stays
+valid (`internal/server/self_restart.go:handleRestartAgent`,
+`internal/server/restart_credential_check.go:savedCredentialRefusalLocked`). It answers `409` with
+a `reason` of `saved_credential_unavailable`, `saved_credential_invalid`,
+`saved_credential_generation_mismatch` or `saved_credential_expiring` and does not restart; a
+missing or malformed body is `400`. The response never contains the credential.
+
+**Restart VM agent** in Operations first reads `/system-info` and refuses, without asking the
+agent to restart, when the server does not answer or its agent does not advertise
+`restartCheck`. This also refuses older builds whose credential would have been fine, because SAM
+cannot tell them apart from unsafe ones. Each refusal names its reason and the next step (usually
+**Repair node callbacks**, which saves a fresh credential without a restart); there is no override
+(`apps/api/src/services/operations-actions/restart-vm-agent.ts:restartVmAgent`).
 
 ### Durable workspace credential encryption
 

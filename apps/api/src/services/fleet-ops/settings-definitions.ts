@@ -248,6 +248,14 @@ export const FLEET_OPS_SETTINGS = [
     range: { min: 1, max: 200 },
   },
   {
+    name: 'operations.restartCredentialMinValidMinutes',
+    key: 'restartCredentialMinValidMinutes',
+    defaultValue: 60,
+    description:
+      "Minutes a server's saved callback credential must still be valid for Restart VM agent to go ahead. A healthy server renews at half of its 24-hour lifetime, so its saved credential has about 12 hours left; this margin is reached only after hours of failed renewals.",
+    range: { min: 5, max: 720 },
+  },
+  {
     name: 'operations.opsListMaxRows',
     key: 'listMaxRows',
     defaultValue: 100,

@@ -350,30 +350,7 @@ describe('rerun_node_cleanup → clear backoff + handOffEmptyWorkspaceNode', () 
   });
 });
 
-describe('restart_vm_agent → POST /admin/restart-agent', () => {
-  it('posts a node-scoped restart and reports it accepted', async () => {
-    shared.nodeAgentRequest.mockResolvedValueOnce({ accepted: true, restartInMs: 0 });
-    expect(await run('restart_vm_agent', 'node-1')).toMatchObject({ status: 'accepted' });
-    const [nodeId, , path, options] = shared.nodeAgentRequest.mock.calls[0] ?? [];
-    expect(nodeId).toBe('node-1');
-    expect(path).toBe('/admin/restart-agent');
-    expect(options).toMatchObject({ method: 'POST', userId: 'operator' });
-    // Node-scoped: the agent refuses a token carrying a workspace claim.
-    expect(options).not.toHaveProperty('workspaceId');
-  });
-
-  it('an older agent without the endpoint (404) is unsupported, not failed (rule 54)', async () => {
-    shared.nodeAgentRequest.mockRejectedValueOnce(new NodeAgentHttpError(404, 'not found'));
-    expect(await run('restart_vm_agent', 'node-1')).toMatchObject({ status: 'unsupported' });
-  });
-
-  it('a cf-container node is unsupported without calling it', async () => {
-    expect(await run('restart_vm_agent', 'node-container')).toMatchObject({
-      status: 'unsupported',
-    });
-    expect(shared.nodeAgentRequest).not.toHaveBeenCalled();
-  });
-});
+// restart_vm_agent has its own suite: tests/unit/services/operations-restart-vm-agent.test.ts
 
 describe('executeAction never throws', () => {
   it('turns an unexpected error into a failed result', async () => {
