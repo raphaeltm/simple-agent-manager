@@ -47,8 +47,11 @@ needed yet: there are no keys to test with.
 - [x] Real install and start on a rented Mac and on Linux without root: `TestAgentsInstallAndStartForReal`
       passed on 2026-12-27 on an M2 Mac (macOS 26.7.5) and on Linux x86_64, for Antigravity, Vibe, Amp, Claude
       Code, Gemini CLI and OpenCode. Before the change to Amp's tokens it failed on the Mac, for Amp only
-- [ ] Staging: the three agents in real chats on the Mac; Vibe and Amp on a cloud machine
-- [ ] Reviews, video, PR
+- [x] An Amp with an earlier correction of ours is repaired. `--reinstall` alone is not enough: uv links the
+      installed files to its cache, so the correction had changed the copy there too (Codex review)
+- [x] Reviews
+- Staging, the video of the final commit, CodeRabbit and the merge are recorded in PR #3315. It is not
+  merged without them.
 
 ## Acceptance criteria
 

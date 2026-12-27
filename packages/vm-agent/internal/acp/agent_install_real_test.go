@@ -73,6 +73,21 @@ func installAndStartForReal(t *testing.T, agentType, home string) {
 		t.Fatalf("%s is at %q: %v", info.command, path, err)
 	}
 
+	if agentType == "amp" && !present {
+		// An Amp that carries an earlier correction of ours is put right as well.
+		driver := filepath.Join(home, ".local/share/uv/tools/acp-amp/lib/python3.12/site-packages/acp_amp/driver/python_sdk.py")
+		text, err := os.ReadFile(driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(driver, []byte(strings.ReplaceAll(string(text), "mcp_config=mcp_file,", "mcp_config=earlier,")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.ensureAgentInstalled(ctx, info); err != nil {
+			t.Fatal("an earlier Amp is not repaired: ", err)
+		}
+	}
+
 	stop, recorded := make(chan struct{}), make(chan map[string]bool)
 	go recordCommandLines(stop, recorded)
 	err := host.startSelectedAgent(ctx, agentType, &agentCredential{credential: agentTestKey, credentialKind: "api-key"},

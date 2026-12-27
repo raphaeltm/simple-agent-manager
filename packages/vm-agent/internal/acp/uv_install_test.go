@@ -154,7 +154,7 @@ func (f uvInstallFixture) read(t *testing.T, name string) string {
 }
 
 func TestPythonAgentsInstallWhereTheyMayWrite(t *testing.T) {
-	for agentType, spec := range map[string]string{"mistral-vibe": "tool install mistral-vibe==2.25.8 --python 3.12", "amp": "tool install acp-amp==0.1.3 "} {
+	for agentType, spec := range map[string]string{"mistral-vibe": "tool install mistral-vibe==2.25.8 --python 3.12", "amp": "tool install --reinstall --no-cache acp-amp==0.1.3 "} {
 		t.Run(agentType, func(t *testing.T) {
 			f := newUVInstallFixture(t)
 			if out, err := f.run(t, agentType, "SAM_AGENT_HOME="+f.home); err != nil {

@@ -92,7 +92,7 @@ func TestGetAgentCommandInfo_OAuthToken(t *testing.T) {
 			credentialKind: "api-key",
 			wantCommand:    "acp-amp",
 			wantEnvVar:     "AMP_API_KEY",
-			wantInstallCmd: uvInstallScript + "uv tool install acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet\n",
+			wantInstallCmd: uvInstallScript + "uv tool install --reinstall --no-cache acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet\n",
 		},
 	}
 
@@ -529,7 +529,7 @@ func TestGetAgentCommandInfoAmp(t *testing.T) {
 	}
 	// Verify key parts of installCmd rather than exact match (it includes post-install patches)
 	for _, want := range []string{
-		"uv tool install acp-amp==0.1.3",
+		"uv tool install --reinstall --no-cache acp-amp==0.1.3",
 		"--with amp-sdk==0.1.2",
 		"npm install -g @ampcode/cli@0.0.1790261352-g2ab14a",
 	} {
@@ -575,7 +575,7 @@ func TestAgentInstallScriptAmpIncludesNodeBootstrap(t *testing.T) {
 		t.Fatalf("agentInstallScript did not inject Node.js bootstrap for amp")
 	}
 	// The original install command must still be present after the preamble.
-	if !strings.Contains(script, "uv tool install acp-amp") {
+	if !strings.Contains(script, "uv tool install --reinstall --no-cache acp-amp") {
 		t.Fatalf("agentInstallScript lost the uv install portion")
 	}
 	if !strings.Contains(script, "npm install -g @ampcode/cli@0.0.1790261352-g2ab14a") {
