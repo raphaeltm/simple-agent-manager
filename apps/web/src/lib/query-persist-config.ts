@@ -114,7 +114,7 @@ function readPositiveIntEnv(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** How long a persisted record may be restored after it was written. */
+/** How long the persisted cache may be restored after its last save. */
 export const QUERY_PERSIST_MAX_AGE_MS = readPositiveIntEnv(
   import.meta.env?.VITE_QUERY_PERSIST_MAX_AGE_MS,
   DEFAULT_QUERY_PERSIST_MAX_AGE_MS
@@ -167,7 +167,7 @@ export const CHAT_TRANSCRIPT_PERSIST_MAX_ROWS = readPositiveIntEnv(
 
 /**
  * How old a persisted operation's data may be and still be written to disk.
- * Operations without an entry are bounded by the record's own max age.
+ * Operations without an entry are bounded by {@link QUERY_PERSIST_MAX_AGE_MS}.
  */
 const PERSISTED_OPERATION_MAX_AGE_MS: ReadonlyMap<string, number> = new Map([
   [CHAT_TRANSCRIPT_OPERATION, CHAT_TRANSCRIPT_CACHE_TTL_MS],

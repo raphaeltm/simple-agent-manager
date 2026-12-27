@@ -252,6 +252,11 @@ describe('age', () => {
     const late = await openTab();
     expect(late.client.getQueryData(chatKey('one'))).toBeUndefined();
     expect(await keysOfUser()).toEqual([]);
+
+    // Discarding the expired cache is not a sign-out: this tab goes on saving.
+    late.client.setQueryData(chatKey('two'), chat('two', 'the next day'));
+    await settle();
+    expect(await chatTextOnDisk('two')).toBe('the next day');
   });
 });
 
@@ -277,7 +282,8 @@ describe('storage stays bounded', () => {
     for (const [tab, { client }] of tabs.entries()) {
       for (let n = 0; n < cap; n += 1) {
         const id = `tab${tab}-${n}`;
-        client.setQueryData(chatKey(id), chat(id, id), { updatedAt: now - (tab * cap + n) * 1000 });
+        const age = (1 - tab) * cap + n;
+        client.setQueryData(chatKey(id), chat(id, id), { updatedAt: now - age * 1000 });
       }
     }
     await settle();
@@ -288,9 +294,9 @@ describe('storage stays bounded', () => {
     const restored = next.client
       .getQueryCache()
       .findAll({ queryKey: chatQueryKeys.transcripts(USER) });
-    // The newest ones: everything of the first tab.
+    // The newest ones, not the first by key: everything of the second tab.
     expect(restored.map((query) => String(query.queryKey[5])).sort()).toEqual(
-      Array.from({ length: cap }, (_, n) => `tab0-${n}`).sort()
+      Array.from({ length: cap }, (_, n) => `tab1-${n}`).sort()
     );
     // The next write drops the rest from disk.
     next.client.setQueryData(projectQueryKeys.list(USER, 50), []);
@@ -305,6 +311,10 @@ describe('storage stays bounded', () => {
     first.close();
     await set(`${STORAGE_KEY}|broken`, { state: null });
     await set(`${STORAGE_KEY}|empty`, undefined);
+    await set(`${STORAGE_KEY}|broken-key`, {
+      queryHash: 'broken-key',
+      state: { dataUpdatedAt: Date.now() },
+    });
 
     const next = await openTab();
     expect(next.client.getQueryData(chatKey('good'))).toEqual(chat('good', 'good text'));
@@ -411,6 +421,18 @@ describe('clearing', () => {
     again.client.setQueryData(chatKey('new'), chat('new', 'new session'));
     await settle();
     expect(await chatTextOnDisk('new')).toBe('new session');
+  });
+
+  it('writes nothing back from a reloaded tab that had not saved yet', async () => {
+    (await signedInTab(USER)).close();
+    const reloaded = await openTab(USER);
+    expect(reloaded.client.getQueryData(chatKey('one'))).toBeDefined();
+
+    await removeAllPersistedQueryCaches();
+    reloaded.client.setQueryData(chatKey('one'), chat('one', 'late chunk'));
+    await settle();
+
+    expect(await keysOfUser()).toEqual([]);
   });
 
   it('discards the cache of an older build, also when its tab is still writing', async () => {

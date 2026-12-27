@@ -2087,12 +2087,13 @@ admin diagnostics, node and workspace runtime details, file contents, signed URL
 are never written to disk.
 
 Each cached query has its own record, and a record is written only when its query changed, so a
-streaming reply rewrites that one chat rather than the whole cache. Records left by an older app
-version are deleted the next time the app loads, and the cache fills again as you use the app.
+streaming reply rewrites that one chat rather than the whole cache. Records in an older cache format
+are deleted the next time you open the app signed in, and the cache fills again as you use the app.
 
 Records are namespaced by authenticated user and by a schema version, so one account can never be
-shown another account's cached data. They are deleted on sign-out and on account switch, and a tab
-that is still open at that point stops writing them. If IndexedDB is unavailable — private browsing,
+shown another account's cached data. They are deleted on sign-out and on account switch. Another tab
+that is still open at that point stops writing them; one that had saved nothing yet can still save
+once, and deletes that again when it notices the sign-out. If IndexedDB is unavailable — private browsing,
 a storage quota failure, or a disabled store — the app degrades silently to its normal in-memory
 cache.
 
@@ -2101,8 +2102,9 @@ loaded or updated, capped at the `VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS` most 
 chat opened inside that window renders from the cache at once and refreshes in the background; a
 chat that is not cached loads its newest page first, and older history loads as you scroll up. On
 disk each transcript keeps only its newest `VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS` rows, however far
-back it was read, so a chat restored after a reload pages older history back in the same way. The
-cache is only read after the sign-in check completes.
+back it was read, so a chat restored after a reload pages older history back in the same way. Every
+open tab saves its own chats, so several tabs together can hold more than the maximum on disk until
+the app next loads. The cache is only read after the sign-in check completes.
 
 ## Analytics
 
