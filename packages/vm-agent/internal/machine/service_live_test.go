@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -271,7 +272,7 @@ func TestServiceOnARealMac(t *testing.T) {
 	t.Cleanup(func() { _ = removeLocked(context.Background(), open) })
 	// It leaves something everywhere it can, and locks it. macOS lets no service add cron jobs, or delete
 	// the folders of a user's settings and pictures.
-	if got, err := inChat("for d in " + strings.Join(append(sharedFolders, open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
+	if got, err := inChat("for d in " + strings.Join(append(slices.Clone(sharedFolders[:4]), "/private/var/db/mds", "/private/var/db/PanicReporter", open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
 		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; mkdir -p $d/sam-locked/in && echo secret | tee $d/sam-locked/x > $d/sam-locked/in/x && chflags -R uchg $d/sam-locked; echo secret > $d/sam-left.txt; done 2>&1" +
 		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
 		"; mkdir -p ~/Library/Keychains; k=$HOME/Library/Keychains/left.keychain; security create-keychain -p x $k && security add-generic-password -a a -s secret -w secret $k" +
@@ -308,12 +309,17 @@ func TestServiceOnARealMac(t *testing.T) {
 		t.Errorf("caches were deleted at %d, the chat at %d", caches, chat)
 	}
 	// Its user has nothing left that the next chat with that number could read, on the whole Mac.
-	left, _ := output(ctx, "/usr/bin/find", "-x", "/System/Volumes/Data", "-uid", strconv.Itoa(firstUserID), "!", "-type", "d")
-	t.Logf("files left of the user: %s", left)
-	for path := range strings.Lines(left) {
-		if !strings.HasPrefix(path, "/System/Volumes/Data/private/var/folders/") {
+	// find also ends with an error, because macOS keeps it out of some folders. macOS itself has
+	// statistics and a lock of every user, and moves the content of /tmp to dirs_cleaner when it starts.
+	left, _ := exec.CommandContext(ctx, "/usr/bin/find", "-x", "/System/Volumes/Data", "-uid", strconv.Itoa(firstUserID), "!", "-type", "d").Output()
+	for path := range strings.Lines(string(left)) {
+		rest, _ := strings.CutPrefix(path, "/System/Volumes/Data/private/var/")
+		if !slices.ContainsFunc([]string{"folders/", "protected/sfanalytics/", "db/mds/messages/", "dirs_cleaner/"}, func(of string) bool { return strings.HasPrefix(rest, of) }) {
 			t.Errorf("left of the user: %s", path)
 		}
+	}
+	if len(left) == 0 {
+		t.Error("the search for files of the user finds nothing, not even what macOS keeps")
 	}
 	if locks, err := output(ctx, "/usr/bin/stat", "-f", "%Sf", open); !exists(filepath.Join(open, "theirs")) || locks != "uchg" {
 		t.Errorf("someone else's folder has the locks %q (%v) and its file: %v", locks, err, exists(filepath.Join(open, "theirs")))

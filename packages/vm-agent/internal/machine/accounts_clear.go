@@ -52,10 +52,11 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 
 // clearShared deletes what the user left in folders that someone else opened to everybody. find holds on
 // to the folder it is in, so nobody can send it elsewhere. A folder with files of others in it stays.
-// find complains where macOS does not let it in, so what counts is what it still sees.
+// find complains where macOS does not let it in, so what counts is what it still sees. The Mac's keychain
+// service has a file for every user in mds/messages, where the user can make no other.
 func clearShared(ctx context.Context, id string) error {
 	find := func(what ...string) (string, error) {
-		args := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id}, what)
+		args := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id, "!", "-path", "/private/var/db/mds/messages/*"}, what)
 		found, err := exec.CommandContext(ctx, "/usr/bin/find", args...).Output()
 		var ended *exec.ExitError
 		if errors.As(err, &ended) && ctx.Err() == nil {

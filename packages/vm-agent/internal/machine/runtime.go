@@ -222,10 +222,24 @@ func prepare(ctx context.Context, l launcher, controlPlaneURL string, tools, age
 
 // warm installs the shared coding agents where NPM_CONFIG_PREFIX points. See launcher.Warm.
 func warm(ctx context.Context, controlPlaneURL string) error {
-	var failed error
+	failed := deleteRetired(filepath.Join(os.Getenv("NPM_CONFIG_PREFIX"), "lib", "node_modules"))
 	for _, agent := range sharedAgents {
 		if err := acp.InstallShared(ctx, agent, controlPlaneURL); err != nil {
 			failed = errors.Join(failed, fmt.Errorf("%s: %w", agent, err))
+		}
+	}
+	return failed
+}
+
+// deleteRetired deletes the old versions that npm had set aside when it was stopped halfway. npm always
+// picks the same name for them, and fails for good if it is taken.
+func deleteRetired(modules string) error {
+	var failed error
+	for _, pattern := range []string{".*-????????", "@*/.*-????????"} {
+		found, err := filepath.Glob(filepath.Join(modules, pattern))
+		failed = errors.Join(failed, err)
+		for _, folder := range found {
+			failed = errors.Join(failed, os.RemoveAll(folder))
 		}
 	}
 	return failed
