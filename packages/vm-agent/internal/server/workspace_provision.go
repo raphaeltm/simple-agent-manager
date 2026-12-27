@@ -160,26 +160,38 @@ func (s *Server) startWorkspaceProvision(
 // WORKSPACE_BUILD_QUEUE_DEPTH) exists to serialize.
 //
 // Condition: "this setup builds a devcontainer image". Signal: the agent is not
-// standalone and the runtime is not lightweight. These are the two facts the
-// provisioning path itself branches on, read from the same snapshot it receives:
-// provisionWorkspaceRuntimeWithLifecycleLockHeld returns before bootstrap in
-// standalone mode, and bootstrap.PrepareWorkspace starts the ready-made default
-// image without a build when ProvisionState.Lightweight is set. So a setup this
-// returns false for cannot reach a build, while every full create, restart and
-// rebuild started here still takes the slot. (Container recovery, snapshot
-// restore and the legacy BootstrapWorkspace boot path never went through this
-// slot; that is unchanged.)
+// standalone, the runtime is not lightweight, and the workspace is not a cloned
+// repository without a devcontainer config. These are the facts the provisioning
+// path itself branches on: provisionWorkspaceRuntimeWithLifecycleLockHeld returns
+// before bootstrap in standalone mode; bootstrap.PrepareWorkspace starts the
+// ready-made default image without a build when ProvisionState.Lightweight is set;
+// and it does the same for a repository with no devcontainer config, reading the
+// clone that is already on disk for a restart or rebuild (it does not re-clone).
+// That third fact is also what the control plane counts: /ready reports the setup's
+// effective profile, and a restarted workspace whose last setup was lightweight is
+// not counted as a queued build (startupQueueWorkspaceSql). So a setup this returns
+// false for cannot reach a build, while every create that may build and every
+// restart or rebuild of a repository with a config still takes the slot.
+// (Container recovery, snapshot restore and the legacy BootstrapWorkspace boot path
+// never went through this slot; that is unchanged.)
 //
-// They diverge in one direction only: a full-profile workspace whose repository
-// has no devcontainer config also starts the default image, but that is known
-// only after the clone, so it still queues. That over-queues; it never lets a
-// build run unqueued. Lightweight is a *bool in workspaceRuntimeOpts, so no
-// caller that omits it can clear it (.claude/rules/73).
+// They diverge in one direction only: a full-profile create on a repository with no
+// devcontainer config also starts the default image, but that is known only after
+// the clone, so it still queues. That over-queues; it never lets a build run
+// unqueued. A named config (DevcontainerConfigName) always queues. Lightweight is a
+// *bool in workspaceRuntimeOpts, so no caller that omits it can clear it
+// (.claude/rules/73).
 func (s *Server) provisionBuildsDevcontainer(runtime WorkspaceRuntime) bool {
 	if s.config != nil && s.config.IsStandaloneMode() {
 		return false
 	}
-	return !runtime.Lightweight
+	if runtime.Lightweight {
+		return false
+	}
+	if runtime.DevcontainerConfigName == "" && bootstrap.ClonedRepositoryHasNoDevcontainerConfig(runtime.WorkspaceDir) {
+		return false
+	}
+	return true
 }
 
 func (s *Server) acquireBuildSlot(workspaceID string) {

@@ -12,10 +12,14 @@ setups; 41 waited > 30 s (23 behind a full build); 11 waited > 3 min; p90 65 s; 
 ## Condition, signal, divergence (rule 74)
 
 - **Condition:** this provisioning attempt will build a devcontainer image. (A lightweight setup still runs `devcontainer up`, but on the ready-made default image with no features, so it builds nothing.)
-- **Signal:** `!standalone && !runtime.Lightweight` (`provisionBuildsDevcontainer`).
+- **Signal:** `!standalone && !runtime.Lightweight && !(no named config && the clone on disk has
+no devcontainer config)` (`provisionBuildsDevcontainer`,
+  `bootstrap.ClonedRepositoryHasNoDevcontainerConfig`). The third conjunct was added after
+  CodeRabbit's review: restarts and rebuilds keep the clone, so the agent can read the same fact
+  bootstrap branches on.
   `bootstrap.PrepareWorkspace` forces the fallback image whenever `Lightweight` is set, so a
   lightweight setup never builds; standalone mode never builds either.
-- **Divergence:** a full-profile workspace on a repository with no devcontainer config builds no
+- **Divergence:** a full-profile create on a repository with no devcontainer config builds no
   image (bootstrap uses the default image) but still queues. That divergence only over-queues
   (today's behaviour), never under-queues. Decided deliberately: detecting the config needs the
   clone, which runs inside the slotted section, and the case is rare.
@@ -37,9 +41,9 @@ setups; 41 waited > 30 s (23 behind a full build); 11 waited > 3 min; p90 65 s; 
   `creating` workspaces whose profile is not `lightweight` (`startupQueueWorkspaceSql`), in both
   the loader and the reservation SQL.
 - A lightweight run carries no `maxStartupBacklog` guard (`resolveStartupBacklogGuard`).
-- Known divergence: `/ready` can rewrite a full workspace to `lightweight` when the repo has no
-  devcontainer config; on a later restart the agent queues it while the control plane does not
-  count it. Ranking-only effect.
+- `/ready` reports the effective profile every time, `full` included, and the agent's restart and
+  rebuild gate reads the clone's config, so a restarted row is counted the way the agent treats it
+  (CodeRabbit review finding; previously an undercount after a `/ready` rewrite to `lightweight`).
 
 ## Bound (rule 81)
 
@@ -58,6 +62,9 @@ admission (declared reservations: about 2 small workspaces on a 2 vCPU / 4 GB no
 - [x] Docs: vm-agent reference, durable-objects architecture, admin settings, configuration, env-reference, .env.example, code comments
 - [x] Review fix (go-specialist CRITICAL): per-workspace default devcontainer config path, so concurrent setups never read each other's config (`defaultDevcontainerConfigPathFor`, race test proven red without it)
 - [x] Review fix (cloudflare LOW): `/ready` re-dispatch sends `lightweight` from `workspaces.workspace_profile` (route test proven red without it)
+- [x] CodeRabbit: restart/rebuild of a no-config clone skips the slot; `/ready` reports `full` too (agent + tests)
+- [x] CodeRabbit: lightweight warm-shortcut test asserts the claimed node is selected and kept
+- [x] CodeRabbit: vm-agent.md qualifies build-started (task-bound only)
 - [ ] Full quality suite
 - [ ] Concurrency measurement on the smallest node size (serial vs concurrent lightweight clones; concurrent full build)
 - [ ] Staging: delete nodes (rule 27), deploy, provision, measure lightweight queue wait from D1

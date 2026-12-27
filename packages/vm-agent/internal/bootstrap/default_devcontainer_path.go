@@ -55,3 +55,20 @@ func RemoveDefaultDevcontainerConfigFromHost(configuredPath, workspaceID string)
 	}
 	return nil
 }
+
+// ClonedRepositoryHasNoDevcontainerConfig reports whether workspaceDir already
+// holds a cloned repository (a .git entry) with no devcontainer config. For such
+// a workspace with no named config, PrepareWorkspace keeps the clone
+// (ensureRepositoryReady skips it when .git exists) and starts the ready-made
+// default image without a build, exactly as for a lightweight setup. Before the
+// first clone it returns false: whether the repository has a config is not known
+// yet, so a create still counts as a possible build.
+func ClonedRepositoryHasNoDevcontainerConfig(workspaceDir string) bool {
+	if strings.TrimSpace(workspaceDir) == "" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(workspaceDir, ".git")); err != nil {
+		return false
+	}
+	return !hasDevcontainerConfig(workspaceDir)
+}

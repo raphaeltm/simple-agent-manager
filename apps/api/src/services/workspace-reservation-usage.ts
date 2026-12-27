@@ -30,10 +30,11 @@ const D1_BIND_LIMIT = D1_MAX_BOUND_PARAMETERS;
  * ready-made image without queueing, so it neither waits in nor lengthens the queue.
  * `workspace_profile` NULL is the legacy default ('full'). Shared by the admission statement and
  * the usage loader so the two cannot count different queues. `alias` is the workspaces alias.
- * Known divergence: the agent decides from the profile it was dispatched with, so a full workspace
- * whose profile `/ready` later rewrote to 'lightweight' still queues on a restart while this does
- * not count it. That undercounts the queue for ranking only; final admission still enforces
- * resource capacity.
+ * `/ready` writes the profile a setup actually used ('full' included), and the agent skips the slot
+ * on a restart or rebuild exactly when that clone has no devcontainer config, the same fact that
+ * made `/ready` report 'lightweight', so a restarted row is counted the way the agent will treat it.
+ * Remaining divergence: a full-profile create on a repository with no config queues on the agent
+ * (it cannot know before the clone) while this still counts it. That over-counts, never under.
  */
 export function startupQueueWorkspaceSql(alias: string): string {
   return `(${alias}.status = 'creating' AND COALESCE(${alias}.workspace_profile, 'full') <> 'lightweight')`;

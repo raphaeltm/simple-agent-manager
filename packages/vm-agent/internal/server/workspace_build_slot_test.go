@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -280,18 +282,42 @@ func TestFinishingLightweightSetupKeepsAFullBuildsSlot(t *testing.T) {
 // The standalone exemption, through the restart handler: with the only slot
 // held, a standalone agent's restart still finishes provisioning, while the same
 // restart on a VM agent waits for the slot.
-func TestStandaloneRestartDoesNotWaitForTheBuildSlot(t *testing.T) {
+func TestRestartWaitsForTheBuildSlotOnlyWhenItCanBuild(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		role       string
+		repo       string // "": not cloned; "no-config": clone with no devcontainer config; "config": clone with one
 		wantFinish bool
 	}{
 		{name: "standalone", role: config.RoleStandalone, wantFinish: true},
 		{name: "vm full workspace", wantFinish: false},
+		// A restart or rebuild keeps the clone, and bootstrap starts the default image
+		// without a build when that clone has no devcontainer config; /ready reported
+		// "lightweight" for it, so the control plane does not count it as queued.
+		{name: "vm full workspace, clone without a devcontainer config", repo: "no-config", wantFinish: true},
+		{name: "vm full workspace, clone with a devcontainer config", repo: "config", wantFinish: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, token, finish := newRestartGenerationTestServer(t, "stopped")
 			s.config.Role = tc.role
+			if tc.repo != "" {
+				dir := s.workspaces["ws-restart"].WorkspaceDir
+				if dir == "" {
+					t.Fatal("test runtime has no WorkspaceDir")
+				}
+				files := map[string]string{filepath.Join(dir, ".git", "HEAD"): "ref: refs/heads/main\n"}
+				if tc.repo == "config" {
+					files[filepath.Join(dir, ".devcontainer", "devcontainer.json")] = "{}"
+				}
+				for path, body := range files {
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			s.buildQueue = make(chan struct{}, 1)
 			s.buildQueue <- struct{}{} // another build holds the only slot
 			t.Cleanup(func() {

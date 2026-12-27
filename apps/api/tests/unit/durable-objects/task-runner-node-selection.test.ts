@@ -44,6 +44,8 @@ type D1ResultMap = {
         vm_location?: string;
         agent_version?: string | null;
         placement_explanation_json?: string | null;
+        last_metrics?: string | null;
+        last_heartbeat_at?: string | null;
       })
     | null;
   existingNodes?: Array<
@@ -1852,7 +1854,15 @@ describe('TaskRunner node selection VM size minimum behavior', () => {
               agent_version: 'current-sha',
             },
           ],
-          freshWarmNode: { status: 'running', warm_since: now, agent_version: 'current-sha' },
+          // The fresh read carries the node's telemetry: this node is occupied, so the
+          // warm shortcut's capacity check needs live metrics to admit the task.
+          freshWarmNode: {
+            status: 'running',
+            warm_since: now,
+            agent_version: 'current-sha',
+            last_metrics: metrics,
+            last_heartbeat_at: now,
+          },
           existingNodes: [
             {
               id: 'warm-raced',
@@ -1891,16 +1901,27 @@ describe('TaskRunner node selection VM size minimum behavior', () => {
           ],
           healthByNode: healthyAgents('warm-raced', 'node-idle'),
         });
+        const releaseClaim = vi.fn().mockResolvedValue({
+          released: true,
+          state: { nodeId: 'warm-raced', status: 'warm', warmSince: 1, claimedByTask: null },
+        });
         rc.env.NODE_LIFECYCLE = {
           idFromName: vi.fn((id: string) => id),
-          get: vi.fn(() => ({ tryClaim, releaseClaim: vi.fn() })),
+          get: vi.fn(() => ({ tryClaim, releaseClaim })),
         } as unknown as DurableObjectNamespace;
 
         await handleNodeSelection(state, rc);
 
         if (claims) {
+          // The warm shortcut itself succeeded: it selected the claimed node and kept
+          // the claim, rather than releasing it and falling through to ordinary selection.
           expect(tryClaim).toHaveBeenCalled();
-          expect(state.stepResults.claimedWarmNodeId).toBe('warm-raced');
+          expect(releaseClaim).not.toHaveBeenCalled();
+          expect(state.stepResults).toMatchObject({
+            nodeId: 'warm-raced',
+            claimedWarmNodeId: 'warm-raced',
+            autoProvisioned: false,
+          });
         } else {
           expect(tryClaim).not.toHaveBeenCalled();
           expect(state.stepResults.nodeId).toBe('node-idle');

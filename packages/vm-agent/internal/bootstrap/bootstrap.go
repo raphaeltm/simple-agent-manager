@@ -342,7 +342,12 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	reporter.Log("git_clone", "completed", "Repository cloned")
 
 	repoHasDevcontainerConfig := hasDevcontainerConfig(cfg.WorkspaceDir)
-	effectiveWorkspaceProfile := ""
+	// Reported on /ready every time, "full" included: the control plane counts a
+	// later restart of this workspace as a queued build from this value, and the
+	// agent's build-slot gate reads the same on-disk fact
+	// (ClonedRepositoryHasNoDevcontainerConfig). Omitting "full" would leave an
+	// earlier "lightweight" in place after the repository gains a config.
+	effectiveWorkspaceProfile := "full"
 	if state.Lightweight || (state.DevcontainerConfigName == "" && !repoHasDevcontainerConfig) {
 		effectiveWorkspaceProfile = "lightweight"
 	}
