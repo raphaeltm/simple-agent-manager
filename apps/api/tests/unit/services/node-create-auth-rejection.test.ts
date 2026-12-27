@@ -192,6 +192,15 @@ describe('durable Hetzner create auth rejection', () => {
     }
   );
 
+  it('control: conflicting HTTP 403 invalid_input is not an authentication refusal', async () => {
+    const fetchMock = reject(403, 'invalid_input');
+    await expect(
+      provisionNode('node-1', env, undefined, { durableAllocation: allocation })
+    ).rejects.toThrow(/unresolved/);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(row()).toMatchObject({ status: 'creating', runtime_termination_confirmed_at: null });
+  });
+
   it.each(['timeout', '5xx'])('control: %s create stays uncertain', async (mode) => {
     const fetchMock = vi.fn(async () => {
       if (mode === 'timeout') throw new Error('network timeout');
