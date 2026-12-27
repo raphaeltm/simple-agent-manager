@@ -3,6 +3,7 @@ package gitrepo
 import (
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,10 +15,12 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 		want          string
 		wantErr       bool
 		needsFull     bool
+		refusesRepo   bool
 	}{
 		{name: "old git", version: "git version 2.20.1", partial: true, want: "origin"},
 		{name: "first git with the extension", version: "git version 2.17.1", partial: true, want: "origin"},
 		{name: "git that refuses the extension", version: "git version 2.16.6", partial: true, wantErr: true, needsFull: true},
+		{name: "git that refuses what a newer one set", version: "git version 2.11.4", partial: true, wantErr: true, needsFull: true, refusesRepo: true},
 		{name: "git before version 2", version: "git version 1.8.3.1", partial: true, wantErr: true, needsFull: true},
 		{name: "last git without support", version: "git version 2.23.4", partial: true, want: "origin"},
 		{name: "first git with support", version: "git version 2.24.0", partial: true},
@@ -44,8 +47,8 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 				if args[0] == "version" {
 					return tc.version + "\n", nil
 				}
-				if tc.version == "git version 1.8.3.1" && (len(args) < 2 || args[1] != "--file") {
-					return "", errors.New("fatal: Expected git repo version <= 0, found 1")
+				if tc.refusesRepo && !slices.Contains(args, "--file") {
+					return "", errors.New("exit status 1")
 				}
 				return git(args...)
 			})

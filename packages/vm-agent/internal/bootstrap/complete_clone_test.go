@@ -57,6 +57,11 @@ func TestCompleteCloneGivesAnOldGitEveryFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// What git 2.17 to 2.23 got, before a rebuild with an older image.
+	if _, err := c.git("config", "extensions.partialClone", "origin"); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := c.complete(t, filteredCloneToken); err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +91,14 @@ func TestCompleteCloneGivesAnOldGitEveryFile(t *testing.T) {
 }
 
 // A failed start is tried again on the same VM, possibly much later.
-func TestCompleteCloneWorksAfterATagMoved(t *testing.T) {
+func TestCompleteCloneWorksAfterTheRemoteChanged(t *testing.T) {
 	remote := newPrivateGitServer(t, true)
 	runCheckoutBranchGit(t, remote.bare, "tag", "latest", "main~1")
+	runCheckoutBranchGit(t, remote.bare, "branch", "topic", "main")
 	c := newOldGitContainer(t, remote)
 	runCheckoutBranchGit(t, remote.bare, "tag", "--force", "latest", "main")
+	runCheckoutBranchGit(t, remote.bare, "branch", "-D", "topic")
+	runCheckoutBranchGit(t, remote.bare, "branch", "topic/part", "main")
 	if err := c.complete(t, filteredCloneToken); err != nil {
 		t.Fatal(err)
 	}

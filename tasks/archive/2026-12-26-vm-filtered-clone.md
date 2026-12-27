@@ -53,6 +53,8 @@ July; VM workspaces did not. The numbers are for GitHub.
     checkout of an older commit without the file, and git 1.8 refused every command. → 13
 18. Instant workspaces keep the filter for Artifacts, where a VM was slower with it. Not measured there.
     Deferred: `tasks/backlog/2026-12-26-instant-clones-from-artifacts-are-filtered.md`.
+19. Startup hooks of a devcontainer run before 7 and 13 take effect. Deferred:
+    `tasks/backlog/2026-12-27-devcontainer-hooks-run-before-the-old-git-fix.md`.
 
 ## Checklist
 

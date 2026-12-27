@@ -17,7 +17,8 @@ var ErrGitNeedsFullClone = errors.New("this git needs a full clone")
 // this function, and other tools can refuse a repository with an extension they do not know, so only
 // clones used by an old git get it.
 func SupportOldGitInPartialClone(run func(...string) (string, error)) error {
-	// Git before 2.7 does not open a filtered clone, so name the file.
+	// Name the file: after a rebuild with an older git, that git can refuse the repository because of the
+	// extension set below. Real git 2.11 then does not read the setting any other way.
 	promisor, err := run("config", "--file", ".git/config", "--get", "remote.origin.promisor")
 	if err != nil || strings.TrimSpace(promisor) != "true" {
 		return nil

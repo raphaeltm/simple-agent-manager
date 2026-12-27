@@ -92,10 +92,10 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 	}
 	// The limit makes git keep a small download as a pack too, which is what copyPacks copies. Without
 	// maintenance no background process replaces those packs meanwhile. This can run long after the
-	// clone, so a tag that moved must not stop it. Submodules were cloned in full.
+	// clone, so a tag that moved or a branch that made way for another must not stop it. Submodules were cloned in full.
 	raw, err := authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", cfg.WorkspaceDir,
 		"-c", "fetch.unpackLimit=1", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-		"fetch", "--refetch", "--no-filter", "--tags", "--force", "--no-recurse-submodules", "origin").CombinedOutput()
+		"fetch", "--refetch", "--no-filter", "--tags", "--force", "--prune", "--no-recurse-submodules", "origin").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("download old file contents for the old git in the devcontainer: %w: %s", err, redactCloneCredentials(string(raw), cloneURL, token))
 	}
@@ -103,10 +103,11 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 		return fmt.Errorf("copy old file contents into the devcontainer: %w", err)
 	}
 	// It is a full clone from here on. Git before 2.7 refuses every command in a repository with format
-	// version 1, which only a filter or an extension needs. The commands name the file for the same reason.
+	// version 1, which only a filter or an extension needs. It writes the config only when the file is named.
 	config := func(args ...string) (string, error) {
 		return containerGit(append([]string{"config", "--file", ".git/config"}, args...)...)
 	}
+	_, _ = config("--unset", "extensions.partialClone") // Set if the container had git 2.17 to 2.23 before.
 	if extensions, _ := config("--get-regexp", `^extensions\.`); strings.TrimSpace(extensions) == "" {
 		if _, err := config("core.repositoryformatversion", "0"); err != nil {
 			return fmt.Errorf("reset the repository format in the devcontainer: %w", err)
