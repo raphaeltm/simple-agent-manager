@@ -438,6 +438,19 @@ describe('MCP token exchange replay — real SQL, real JWTs, controlled ordering
     expect(kv.record(MCP_TOKEN_A)?.supersededBy?.successorToken).toBe(first.token);
   });
 
+  it('a followed replacement that is not visible is retryable too, after a second restart', async () => {
+    const x = await exchange(await jwtFor(WORKSPACE_ID, 'generation-b'), MCP_TOKEN_A);
+    expect(x.status).toBe(200);
+    setGeneration('generation-c');
+    await kv.kv.delete(`mcp:${x.token}`);
+    const repeat = await exchange(await jwtFor(WORKSPACE_ID, 'generation-c'), MCP_TOKEN_A);
+    expect(repeat.status).toBe(503);
+    expect(repeat.text).not.toContain(x.token!);
+    // Control: an unknown token presented directly is still a final 404.
+    const unknown = await exchange(await jwtFor(WORKSPACE_ID, 'generation-c'), 'never-issued');
+    expect(unknown.status).toBe(404);
+  });
+
   it('a token whose user or project differs from the workspace is refused', async () => {
     const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
     const data = kv.record(MCP_TOKEN_A)!;

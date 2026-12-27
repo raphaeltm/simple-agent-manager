@@ -100,6 +100,26 @@ async function refuseExchange(
   throw errors.notFound('MCP token');
 }
 
+/**
+ * A recorded replacement that this KV location cannot see yet. The replacement is written
+ * before the marker, but KV replicates each key on its own, so a location can see the marker
+ * first. Answer as retryable rather than final; if the replacement was really revoked, the
+ * caller's bounded retries end the same way.
+ */
+async function deferMissingSuccessor(
+  workspaceId: string,
+  marked: string,
+  hops: number
+): Promise<never> {
+  log.info('mcp_token.rotation_deferred', {
+    workspaceId,
+    tokenFingerprint: await mcpTokenFingerprint(marked),
+    reason: 'successor_missing',
+    hops,
+  });
+  throw errors.serviceUnavailable('MCP token replacement not yet visible; retry');
+}
+
 export async function rotateWorkspaceMcpToken(
   env: Env,
   input: { workspaceId: string; workspaceToken: string; mcpToken: string }
@@ -138,16 +158,7 @@ export async function rotateWorkspaceMcpToken(
       }
       const successor = await inspectMcpToken(env.KV, successorToken, env);
       if (successor.state === 'missing') {
-        // The replacement is written before the marker, but KV replicates each key on its
-        // own, so a location can see the marker first. Answer as retryable rather than final;
-        // if the replacement was really revoked, the caller's bounded retries end the same way.
-        log.info('mcp_token.rotation_deferred', {
-          workspaceId,
-          tokenFingerprint: await mcpTokenFingerprint(presented),
-          reason: 'successor_missing',
-          hops,
-        });
-        throw errors.serviceUnavailable('MCP token replacement not yet visible; retry');
+        return deferMissingSuccessor(workspaceId, presented, hops);
       }
       if (successor.state !== 'active') {
         return refuseExchange(workspaceId, presented, `successor_${successor.state}`, hops);
@@ -170,6 +181,10 @@ export async function rotateWorkspaceMcpToken(
       return { token: successorToken };
     }
 
+    if (inspection.state === 'missing' && hops > 0) {
+      // Reached through a recorded replacement, so it was issued: not yet visible here.
+      return deferMissingSuccessor(workspaceId, presented, hops);
+    }
     if (inspection.state !== 'active') {
       return refuseExchange(workspaceId, presented, inspection.state, hops);
     }
