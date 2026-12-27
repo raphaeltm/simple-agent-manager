@@ -63,11 +63,13 @@ export async function invalidParentWakeTargetResult(
   }
   const taskIds = [claim.message.sourceTaskId, ...childTaskIds];
   const placeholders = taskIds.map(() => '?').join(', ');
+  // Unary `+`: the project is still checked on every row, but it cannot pick the index. SQLite
+  // otherwise reads every task of the project instead of looking the few candidates up.
   const response = await env.DATABASE.prepare(
     `SELECT id, status, chat_session_id, superseded_by_task_id,
             recovery_source_task_id, triggered_by
      FROM tasks
-     WHERE project_id = ?
+     WHERE +project_id = ?
        AND (
          id IN (${placeholders})
          OR id = (

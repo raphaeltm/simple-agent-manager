@@ -1,4 +1,9 @@
-import type { Task, TaskExecutionStep, TaskMode, TaskStatus } from '@simple-agent-manager/shared';
+import type {
+  TaskExecutionStep,
+  TaskMode,
+  TaskStatus,
+  TaskSummary,
+} from '@simple-agent-manager/shared';
 
 import type { ChatSessionListItem, ChatSessionResponse } from '../../lib/api';
 
@@ -31,7 +36,7 @@ export interface TaskInfo {
 /**
  * Build a map from taskId to TaskInfo from a tasks array.
  */
-export function buildTaskInfoMap(tasks: Task[]): Map<string, TaskInfo> {
+export function buildTaskInfoMap(tasks: TaskSummary[]): Map<string, TaskInfo> {
   const map = new Map<string, TaskInfo>();
   for (const t of tasks) {
     map.set(t.id, {

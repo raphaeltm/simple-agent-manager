@@ -1,5 +1,5 @@
 import type { ProjectDetailResponse, TaskStatus } from '@simple-agent-manager/shared';
-import { and, count, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, count, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { type Hono } from 'hono';
 
@@ -47,32 +47,25 @@ export function registerProjectDetailRoute(crudRoutes: Hono<{ Bindings: Env }>) 
         return { recentSessions: [], recentActivity: [] };
       }
     };
-    const [
-      taskCountsRows,
-      linkedWorkspacesRow,
-      activeWorkspaceCountRow,
-      multiplayerState,
-      recentData,
-    ] = await Promise.all([
-      db
-        .select({ status: schema.tasks.status, count: count() })
-        .from(schema.tasks)
-        .where(eq(schema.tasks.projectId, project.id))
-        .groupBy(schema.tasks.status),
-      db
-        .select({ count: sql<number>`count(distinct ${schema.tasks.workspaceId})` })
-        .from(schema.tasks)
-        .where(and(eq(schema.tasks.projectId, project.id), isNotNull(schema.tasks.workspaceId)))
-        .limit(1),
-      db
-        .select({ count: count() })
-        .from(schema.workspaces)
-        .where(
-          and(eq(schema.workspaces.projectId, project.id), eq(schema.workspaces.status, 'running'))
-        ),
-      getProjectMultiplayerState(db, project.id),
-      recent(),
-    ]);
+    const [taskCountsRows, activeWorkspaceCountRow, multiplayerState, recentData] =
+      await Promise.all([
+        db
+          .select({ status: schema.tasks.status, count: count() })
+          .from(schema.tasks)
+          .where(eq(schema.tasks.projectId, project.id))
+          .groupBy(schema.tasks.status),
+        db
+          .select({ count: count() })
+          .from(schema.workspaces)
+          .where(
+            and(
+              eq(schema.workspaces.projectId, project.id),
+              eq(schema.workspaces.status, 'running')
+            )
+          ),
+        getProjectMultiplayerState(db, project.id),
+        recent(),
+      ]);
     const taskCountsByStatus: Partial<Record<TaskStatus, number>> = {};
     for (const row of taskCountsRows)
       taskCountsByStatus[row.status as TaskStatus] = Number(row.count);
@@ -83,7 +76,6 @@ export function registerProjectDetailRoute(crudRoutes: Hono<{ Bindings: Env }>) 
       multiplayerActive: multiplayerState.multiplayerActive,
       summary: {
         taskCountsByStatus,
-        linkedWorkspaces: linkedWorkspacesRow[0]?.count ?? 0,
         activeWorkspaceCount: activeWorkspaceCountRow[0]?.count ?? 0,
         activeSessionCount: project.activeSessionCount ?? 0,
         lastActivityAt: project.lastActivityAt ?? null,

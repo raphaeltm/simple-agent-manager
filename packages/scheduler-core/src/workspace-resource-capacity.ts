@@ -322,6 +322,7 @@ export function usableMemoryMb(memoryMb: number, policy: WorkspaceAdmissionPolic
 
 /** The node stopped reporting; for a person's own machine that means it is offline. */
 export const STALE_TELEMETRY_REASON = 'node telemetry is stale';
+export const DISK_PRESSURE_REASON = 'disk pressure threshold reached';
 
 /**
  * Live-telemetry admission checks, split by whether the resource is compressible.
@@ -373,7 +374,7 @@ function measuredAdmissionDiagnostic(
     return 'CPU saturation ceiling reached';
   }
   if (metrics.diskPercent >= policy.diskPressureThresholdPercent) {
-    return 'disk pressure threshold reached';
+    return DISK_PRESSURE_REASON;
   }
   // A workspace build in progress is NOT a veto. The node builds one workspace at a time, so a
   // new placement queues behind it while its reservation is already charged above. Refusing a

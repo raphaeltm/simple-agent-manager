@@ -37,13 +37,15 @@ interface FailureCardProps {
   isSessionCreator?: boolean;
 }
 
-function authSettingsAction(code: FailureClassification['code']) {
+function settingsActionFor(code: FailureClassification['code']) {
   switch (code) {
     case 'model-credential-missing':
     case 'model-credential-rejected':
       return { href: '/settings/agents', label: 'Open agent accounts' };
     case 'mcp-auth-required':
       return { href: '/settings/mcp-servers', label: 'Review personal MCP settings' };
+    case 'own-machine':
+      return { href: '/nodes', label: 'Open your machines' };
     default:
       return null;
   }
@@ -107,7 +109,10 @@ export function FailureCard({
   // The session can continue, but "send another message to retry" is wrong when retrying
   // cannot help (for example SAM's AI usage limit).
   const retryInSession = recoverable && classification.retryable;
-  const settingsAction = isSessionCreator ? authSettingsAction(classification.code) : null;
+  // SAM wrote this error for the person it concerns: it already says what happened and what to do.
+  const plainMessage =
+    classification.code === 'own-machine' ? (taskEmbed.errorMessage ?? null) : null;
+  const settingsAction = isSessionCreator ? settingsActionFor(classification.code) : null;
 
   const handleCopyReport = useCallback(async () => {
     const report = buildDebugReport({
@@ -190,7 +195,7 @@ export function FailureCard({
             className="text-[11px] mt-0.5 m-0 leading-snug"
             style={{ color: 'var(--sam-color-fg-secondary)' }}
           >
-            {classification.explanation}
+            {plainMessage ?? classification.explanation}
           </p>
         </div>
         <span className="shrink-0 mt-0.5 text-fg-muted" aria-hidden="true">
@@ -205,17 +210,19 @@ export function FailureCard({
           style={{ borderTop: `1px solid color-mix(in srgb, ${style.border} 15%, transparent)` }}
         >
           {/* Guidance */}
-          <div className="flex items-start gap-2 pt-2">
-            <span className="text-[10px] font-medium text-fg-muted uppercase shrink-0 mt-px">
-              Next step
-            </span>
-            <p
-              className="text-[11px] m-0 leading-snug"
-              style={{ color: 'var(--sam-color-fg-primary)' }}
-            >
-              {classification.guidance}
-            </p>
-          </div>
+          {!plainMessage && (
+            <div className="flex items-start gap-2 pt-2">
+              <span className="text-[10px] font-medium text-fg-muted uppercase shrink-0 mt-px">
+                Next step
+              </span>
+              <p
+                className="text-[11px] m-0 leading-snug"
+                style={{ color: 'var(--sam-color-fg-primary)' }}
+              >
+                {classification.guidance}
+              </p>
+            </div>
+          )}
           {settingsAction && (
             <a
               href={settingsAction.href}
@@ -236,7 +243,7 @@ export function FailureCard({
           )}
 
           {/* Failure reason */}
-          {taskEmbed.errorMessage && (
+          {taskEmbed.errorMessage && !plainMessage && (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-medium text-fg-muted uppercase">
                 {classification.diagnosable ? 'Error' : 'Reason'}
@@ -257,7 +264,7 @@ export function FailureCard({
           )}
 
           {/* Execution step */}
-          {taskEmbed.executionStep && (
+          {taskEmbed.executionStep && !plainMessage && (
             <div className="flex items-baseline gap-2">
               <span className="text-[10px] font-medium text-fg-muted uppercase shrink-0">Step</span>
               <span className="text-[11px]" style={{ color: 'var(--sam-color-fg-primary)' }}>

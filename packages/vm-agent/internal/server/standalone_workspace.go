@@ -230,7 +230,7 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 		if err := os.MkdirAll(workDir, 0o755); err != nil {
 			return fmt.Errorf("failed to create standalone workspace directory: %w", err)
 		}
-		s.persistWorkspaceMetadata(runtime)
+		s.persistStandaloneWorkspace(runtime)
 		return nil
 	}
 
@@ -241,7 +241,7 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 	if repositoryPresent {
 		gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
 		slog.Info("Standalone repository already present, skipping clone", "workspace", runtime.ID, "workDir", workDir)
-		s.persistWorkspaceMetadata(runtime)
+		s.persistStandaloneWorkspace(runtime)
 		return nil
 	}
 
@@ -258,8 +258,16 @@ func (s *Server) prepareStandaloneWorkspaceRuntime(ctx context.Context, runtime 
 
 	gitrepo.ConfigureInternalRemote(ctx, workDir, runtime.InternalGitURL)
 	configureStandaloneGitIdentity(ctx, runtime)
-	s.persistWorkspaceMetadata(runtime)
+	s.persistStandaloneWorkspace(runtime)
 	return nil
+}
+
+// persistStandaloneWorkspace holds the lock while it writes, so it cannot put an older copy over a
+// token that is renewed meanwhile.
+func (s *Server) persistStandaloneWorkspace(runtime *WorkspaceRuntime) {
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	s.persistWorkspaceMetadata(runtime)
 }
 
 // reprovisionStandaloneWorkspace is a restart or rebuild where the agent itself runs inside the
@@ -285,10 +293,9 @@ func (s *Server) reprovisionStandaloneWorkspace(ctx context.Context, runtime *Wo
 	return nil
 }
 
-// configureStandaloneGitIdentity lets the agent commit as the person whose workspace this is. It
-// writes the user's own Git settings, which a restored home folder may replace afterwards. Without
-// it Git refuses to commit, which the agent can still solve itself, so a failure does not stop the
-// workspace.
+// configureStandaloneGitIdentity lets the agent commit as the person whose workspace this is, unless
+// the home folder already names an author. Without one Git refuses to commit, which the agent can
+// still solve itself, so a failure does not stop the workspace.
 func configureStandaloneGitIdentity(ctx context.Context, runtime *WorkspaceRuntime) {
 	name, email, ok := bootstrap.GitIdentity(runtime.GitUserName, runtime.GitUserEmail, runtime.GitHubID)
 	if !ok {
@@ -296,6 +303,9 @@ func configureStandaloneGitIdentity(ctx context.Context, runtime *WorkspaceRunti
 		return
 	}
 	for key, value := range map[string]string{"user.name": name, "user.email": email} {
+		if _, err := runStandaloneGitCommand(ctx, "", nil, "config", "--global", key); err == nil {
+			continue
+		}
 		if output, err := runStandaloneGitCommand(ctx, "", nil, "config", "--global", key, value); err != nil {
 			slog.Warn("Git author not set", "workspace", runtime.ID, "setting", key, "error", err, "output", output)
 		}

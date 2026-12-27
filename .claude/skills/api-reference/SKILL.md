@@ -42,10 +42,11 @@ The old `POST /api/sam/chat` inference path is closed: enabled clients receive `
 - `GET /api/nodes/:id/system-info` — Full system info (proxied from VM Agent)
 - `POST /api/nodes/:id/token` — Get node-scoped token for direct VM Agent access
 - `POST /api/machines` — Session auth. `{ name, pool: { scope: 'user' } | { scope: 'project', projectId } }` creates a single-use join code (`201 { id, code, expiresAt, command }`). A project pool needs owner/admin (`secret:write`). `403` when `machines.registrationEnabled` is off, `409` at `machines.maxPerUser`
-- `GET /api/machines` — Session auth. The caller's machines and unused, unexpired join codes
+- `GET /api/machines` — Session auth. `{ machines, poolProjects, registrationEnabled, maxMachines }`: the caller's machines and unused, unexpired join codes (`nodeId` is the machine, `null` before it joins), and the projects whose pool they may add to
+- `PATCH /api/machines/:nodeId` — Session auth, owner only. `{ name?, pool? }` renames or moves the machine; a project pool needs `secret:write` there. `409` when it changed in the meantime
 - `GET /api/machines/install.sh` — Public POSIX script behind `command`
 - `POST /api/machines/enroll` — No session; the join code is the credential. `{ code, installId, facts }` returns the machine's identity (`machineKey`, `callbackToken`, tunnel). The same `installId` may retry until the code expires; it gets a new key. Per-IP rate limit
-- `POST /api/machines/:nodeId/token` — `Authorization: Bearer <machine key>`; returns a fresh node callback token and the required agent release. `401` once the machine is removed. Per-IP rate limit
+- `POST /api/machines/:nodeId/token` — `Authorization: Bearer <machine key>`; body `{ kept?: [{ workspaceId }], running?: [workspaceId] }` (at most 500 each). Returns a fresh node callback token, the required agent release and connector, and `kept: { forget, days, diskPercent }`, which is `null` when the machine sent no list or the lookup failed. `401` once the machine is removed. Per-IP rate limit
 
 ## Workspace Management
 
@@ -65,7 +66,7 @@ The control plane uses the VM-agent capability path `DELETE /workspaces/:id/phys
 
 - `POST /api/projects` — Create project
 - `GET /api/projects` — List user's projects (supports `limit` and `cursor`)
-- `GET /api/projects/:id` — Get project detail (includes task status counts and linked workspace count). Recent sessions/activity are empty by default; pass `?include=recent` for bounded best-effort recent data (the CLI requests this).
+- `GET /api/projects/:id` — Get project detail (includes task status counts and the running workspace count). Recent sessions/activity are empty by default; pass `?include=recent` for bounded best-effort recent data (the CLI requests this).
 - `GET /api/projects/:projectId/comments` — List project-wide comment inbox across chat and library threads (supports `status=open|sent|resolved`, `limit`)
 - `GET /api/projects/:id/capacity-pools/defaults` — Read default capacity pool context for the current project/user context. Requires project `project:read`; every active member receives the redacted `effectiveSummary` plus safe `placementSettings` resource defaults/settings. Raw project/user summaries require project `secret:read`, raw installation summaries are superadmin-only, and encrypted credential material is never returned. `?ensure=true` reconciles only for callers that also have project `secret:read`; non-superadmins never reconcile installation credentials through this route.
 - `POST /api/projects/:id/capacity-pools/defaults/reconcile` — Explicitly reconcile visible default capacity pool metadata from existing credentials and return the same safe summary payload. Non-superadmins reconcile project/user scopes only.
@@ -120,7 +121,7 @@ Comment threads are scoped to the ProjectData Durable Object addressed by `proje
 ## Task Management (Project Scoped)
 
 - `POST /api/projects/:projectId/tasks` — Create task
-- `GET /api/projects/:projectId/tasks` — List tasks (supports `status`, `minPriority`, `sort`, `limit`, `cursor`)
+- `GET /api/projects/:projectId/tasks` — List tasks (supports `status`, `minPriority`, `sort`, `limit`, `cursor`). `fields=summary` returns only the twelve `TaskSummary` fields (no descriptions, results or placement data) and is what the web app uses; the default is full tasks
 - `GET /api/projects/:projectId/tasks/:taskId` — Get task detail (includes dependencies + blocked state)
 - `PATCH /api/projects/:projectId/tasks/:taskId` — Update task fields (`title`, `description`, `priority`, `parentTaskId`)
 - `DELETE /api/projects/:projectId/tasks/:taskId` — Delete task

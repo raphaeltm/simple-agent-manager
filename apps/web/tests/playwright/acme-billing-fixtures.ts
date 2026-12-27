@@ -30,7 +30,6 @@ export function acmeBillingProject(projectId: string, userId: string) {
       activeSessionCount: 0,
       lastActivityAt: null,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     },
   };
 }

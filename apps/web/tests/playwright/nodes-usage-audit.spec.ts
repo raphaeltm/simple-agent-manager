@@ -275,8 +275,8 @@ for (const theme of ['dark', 'light'] as const) {
       await capture(page, `nodes-usage-own-machine-${theme}`);
 
       await page.getByRole('button', { name: 'Actions for Attic server' }).click();
-      await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
-      await expect(page.getByRole('menuitem', { name: 'Stop' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Remove' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: /Delete|Stop/ })).toHaveCount(0);
     });
 
     test('long text wraps correctly', async ({ page }) => {

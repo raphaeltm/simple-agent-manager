@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import type Database from 'better-sqlite3';
 import { is } from 'drizzle-orm';
@@ -244,4 +244,49 @@ export function withNumberedD1Bindings(database: ReturnType<typeof createSqliteD
       };
     },
   });
+}
+
+/**
+ * Apply the whole shipped migration chain, so query-plan tests see exactly the indexes
+ * production has (partial and expression indexes included) and, like production, no planner
+ * statistics until a test runs `ANALYZE` itself.
+ */
+export function applyAllMigrations(sqlite: Database.Database): void {
+  const directory = new URL('../../src/db/migrations/', import.meta.url);
+  for (const file of readdirSync(directory)
+    .filter((name) => name.endsWith('.sql'))
+    .sort()) {
+    applySqliteMigration(sqlite, new URL(file, directory));
+  }
+}
+
+/** Every statement the code under test bound, so a test can `EXPLAIN` the SQL that really ran. */
+export function recordStatements(database: D1Database): {
+  database: D1Database;
+  statements: { sql: string; params: unknown[] }[];
+} {
+  const statements: { sql: string; params: unknown[] }[] = [];
+  const prepare = (sql: string) => {
+    const statement = database.prepare(sql);
+    return {
+      ...statement,
+      bind: (...params: unknown[]) => {
+        statements.push({ sql, params });
+        return statement.bind(...params);
+      },
+    } as D1PreparedStatement;
+  };
+  return { database: { ...database, prepare } as D1Database, statements };
+}
+
+/** The steps of a statement's query plan, one string each. */
+export function queryPlan(
+  sqlite: Database.Database,
+  statement: { sql: string; params: unknown[] }
+): string[] {
+  return (
+    sqlite.prepare(`EXPLAIN QUERY PLAN ${statement.sql}`).all(...statement.params) as {
+      detail: string;
+    }[]
+  ).map((step) => step.detail);
 }

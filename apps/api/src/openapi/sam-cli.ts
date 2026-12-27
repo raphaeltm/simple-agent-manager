@@ -500,7 +500,6 @@ export const samCliOpenApiDocument: OpenApiDocument = {
           lastActivityAt: nullable(dateTimeSchema()),
           createdAt: dateTimeSchema(),
           taskCountsByStatus: objectSchema({}, [], true),
-          linkedWorkspaces: integerSchema(),
         },
         ['id', 'name', 'repository', 'defaultBranch', 'repoProvider', 'status', 'createdAt']
       ),

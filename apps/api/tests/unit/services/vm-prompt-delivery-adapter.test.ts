@@ -602,7 +602,7 @@ describe('VM prompt delivery adapter', () => {
       'project-1',
       'chat-1',
       request.sourceTaskGuard,
-      { isDeliveryStillAuthorized: expect.any(Function) }
+      { isDeliveryStillAuthorized: expect.any(Function), requestedAt: expect.any(Number) }
     );
     expect(mocks.nodeAgentRequest).not.toHaveBeenCalled();
   });

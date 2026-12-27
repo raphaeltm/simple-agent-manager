@@ -17,6 +17,7 @@ import type {
   TaskDependency,
   TaskMode,
   TaskStatus,
+  TaskSummary,
   WorkspaceResponse,
 } from '@simple-agent-manager/shared';
 import {
@@ -74,6 +75,7 @@ export function toWorkspaceResponse(
   node?: Pick<
     schema.Node,
     | 'cloudProvider'
+    | 'nodeClass'
     | 'vmSize'
     | 'providerInstanceType'
     | 'providerInstanceVcpuCount'
@@ -96,6 +98,7 @@ export function toWorkspaceResponse(
             cloudProvider: node.cloudProvider as NonNullable<
               WorkspaceResponse['hardware']
             >['cloudProvider'],
+            nodeClass: node.nodeClass as NonNullable<WorkspaceResponse['hardware']>['nodeClass'],
             vmSize: node.vmSize as WorkspaceResponse['vmSize'],
             providerInstanceType: node.providerInstanceType,
             providerInstanceVcpuCount: node.providerInstanceVcpuCount,
@@ -208,7 +211,40 @@ export function toProjectSummaryResponse(
     lastActivityAt: project.lastActivityAt ?? null,
     createdAt: project.createdAt,
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
+  };
+}
+
+/** The stored columns behind a `TaskSummary`; a list that needs no more reads only these. */
+export type TaskSummaryRow = Pick<
+  schema.Task,
+  | 'id'
+  | 'title'
+  | 'parentTaskId'
+  | 'status'
+  | 'terminalReason'
+  | 'errorMessage'
+  | 'executionStep'
+  | 'admissionState'
+  | 'triggeredBy'
+  | 'connectorClientName'
+  | 'dispatchDepth'
+  | 'taskMode'
+>;
+
+export function toTaskSummaryResponse(task: TaskSummaryRow, blocked = false): TaskSummary {
+  return {
+    id: task.id,
+    title: task.title,
+    parentTaskId: task.parentTaskId,
+    status: task.status as TaskStatus,
+    terminalReason: task.terminalReason,
+    errorMessage: task.errorMessage,
+    executionStep: isTaskExecutionStep(task.executionStep) ? task.executionStep : null,
+    blocked: blocked || task.admissionState === 'provider_limit_blocked',
+    triggeredBy: task.triggeredBy ?? 'user',
+    connectorClientName: task.connectorClientName ?? null,
+    dispatchDepth: task.dispatchDepth,
+    taskMode: (task.taskMode as TaskMode) || 'task',
   };
 }
 
@@ -218,24 +254,16 @@ export function toTaskResponse(
   displayAgentProfileHint = task.agentProfileHint
 ): Task {
   return {
-    id: task.id,
+    // Shared with the summary, so the two representations cannot disagree.
+    ...toTaskSummaryResponse(task, blocked),
     projectId: task.projectId,
     userId: task.userId,
-    parentTaskId: task.parentTaskId,
     workspaceId: task.workspaceId,
-    title: task.title,
     description: task.description,
-    status: task.status as TaskStatus,
-    executionStep: isTaskExecutionStep(task.executionStep) ? task.executionStep : null,
     priority: task.priority,
-    taskMode: (task.taskMode as TaskMode) || 'task',
-    dispatchDepth: task.dispatchDepth,
     agentProfileHint: displayAgentProfileHint,
     skillId: task.skillId ?? null,
     skillHint: task.skillHint ?? null,
-    blocked: blocked || task.admissionState === 'provider_limit_blocked',
-    triggeredBy: task.triggeredBy ?? 'user',
-    connectorClientName: task.connectorClientName ?? null,
     triggerId: task.triggerId ?? null,
     triggerExecutionId: task.triggerExecutionId ?? null,
     requestedVmSize: task.requestedVmSize ?? null,
@@ -251,8 +279,6 @@ export function toTaskResponse(
     admissionNextRetryAt: task.admissionNextRetryAt ?? null,
     startedAt: task.startedAt,
     completedAt: task.completedAt,
-    terminalReason: task.terminalReason,
-    errorMessage: task.errorMessage,
     outputSummary: task.outputSummary,
     outputBranch: task.outputBranch,
     outputPrUrl: task.outputPrUrl,

@@ -22,7 +22,6 @@ const BASE_PROJECT = {
   activeSessionCount: 1,
   lastActivityAt: '2026-08-07T20:00:00.000Z',
   taskCountsByStatus: { in_progress: 1 },
-  linkedWorkspaces: 2,
   createdAt: '2026-08-07T19:00:00.000Z',
 } satisfies ProjectSummary;
 
@@ -44,7 +43,6 @@ const BASE_PROJECT_DETAIL = {
     activeSessionCount: 1,
     lastActivityAt: '2026-08-07T20:00:00.000Z',
     taskCountsByStatus: { in_progress: 1 },
-    linkedWorkspaces: 2,
   },
 } satisfies ProjectDetailResponse;
 

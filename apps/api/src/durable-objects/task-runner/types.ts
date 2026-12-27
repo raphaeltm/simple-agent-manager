@@ -70,6 +70,12 @@ export interface StepResults {
   rankedStartupBacklog?: { nodeId: string; backlog: number } | null;
 }
 
+/** The workspace a chat slept in. A person's own machine still has its files. */
+export interface SleptIn {
+  workspaceId: string;
+  nodeId: string | null;
+}
+
 export interface TaskRunConfig {
   vmSize: VMSize;
   vmLocation: VMLocation;
@@ -84,6 +90,12 @@ export interface TaskRunConfig {
   preferredNodeId: string | null;
   /** Node that must not be reused for this run, e.g. the source of a resource eviction. */
   excludedNodeId?: string | null;
+  /**
+   * The workspace this chat slept in, and its node. A person's own machine keeps the files of a
+   * sleeping chat, so a wake goes there first and names the workspace whose files it wants. Any
+   * other node restores the backup. Absent on runs that are not a wake.
+   */
+  sleptIn?: SleptIn | null;
   userName: string | null;
   userEmail: string | null;
   githubId: string | null;

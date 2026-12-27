@@ -97,6 +97,7 @@ export async function startRecoveryTask(
       defaultBranch: context.project.defaultBranch,
       preferredNodeId: null,
       excludedNodeId: options.excludedNodeId ?? null,
+      sleptIn: { workspaceId: context.workspace.id, nodeId: context.workspace.nodeId },
       userName: context.user.name,
       userEmail: context.user.email,
       githubId: context.user.githubId,

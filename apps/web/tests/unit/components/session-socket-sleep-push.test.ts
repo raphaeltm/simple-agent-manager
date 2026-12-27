@@ -68,6 +68,7 @@ interface DetailOptions {
   agentCompletedAt?: number | null;
   wake?: { attemptId: string; phase: string } | null;
   messages?: ChatMessageResponse[];
+  task?: ChatSessionResponse['task'];
 }
 
 function detail({
@@ -76,6 +77,7 @@ function detail({
   agentCompletedAt = null,
   wake = null,
   messages = [reply],
+  task,
 }: DetailOptions = {}) {
   const session = {
     id: 'sess-1',
@@ -88,6 +90,7 @@ function detail({
     createdAt: 0,
     agentCompletedAt,
     viewerAccess: 'owner',
+    task,
   } as ChatSessionResponse;
   return {
     session,
@@ -238,6 +241,8 @@ describe('server-side sleep pushed to an open chat', () => {
 
     act(() => socket.deliver(sessionUpdated({ status: 'active' })));
     await waitFor(() => expect(mocks.getChatSession).toHaveBeenCalledTimes(2));
+    // What the server returns once the session has stopped.
+    mocks.getChatSession.mockResolvedValue(detail({ status: 'stopped' }));
     act(() => socket.deliver({ type: 'session.stopped', payload: { sessionId: 'sess-1' } }));
     await waitFor(() => expect(result.current.sessionState).toBe('terminated'));
 
@@ -254,6 +259,29 @@ describe('server-side sleep pushed to an open chat', () => {
     // Liveness: the read was merged (its new row landed); it just did not win.
     await waitFor(() => expect(result.current.messages.map((m) => m.id)).toEqual(['m1', 'm2']));
     expect(result.current.session?.status).toBe('stopped');
+  });
+
+  it('says why a chat stopped while it was open, although the push does not', async () => {
+    const task = { id: 'task-1', status: 'queued' } as ChatSessionResponse['task'];
+    mocks.getChatSession.mockResolvedValue(detail({ task }));
+    const { result, socket } = await renderConnected();
+    expect(result.current.taskEmbed?.status).toBe('queued');
+    const errorMessage = "The machine in this project's compute pool did not answer.";
+    const failed = { ...task, status: 'failed', errorMessage } as ChatSessionResponse['task'];
+    const stopRead = deferred<ReturnType<typeof detail>>();
+    mocks.getChatSession.mockReturnValue(stopRead.promise);
+
+    act(() => socket.deliver({ type: 'session.stopped', payload: { sessionId: 'sess-1' } }));
+
+    // The stop shows at once, before the read that explains it.
+    await waitFor(() => expect(result.current.sessionState).toBe('terminated'));
+    expect(result.current.taskEmbed?.errorMessage).toBeUndefined();
+    await act(async () => {
+      stopRead.resolve(detail({ status: 'stopped', task: failed }));
+      await stopRead.promise;
+    });
+    await waitFor(() => expect(result.current.taskEmbed?.errorMessage).toBe(errorMessage));
+    expect(result.current.sessionState).toBe('terminated');
   });
 
   it('ignores a status the DO does not push on session.updated', async () => {

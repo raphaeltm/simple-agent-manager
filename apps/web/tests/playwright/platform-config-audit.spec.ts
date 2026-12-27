@@ -159,7 +159,6 @@ async function setupMocks(
             lastActivityAt: null,
             createdAt: '2026-08-21T00:00:00.000Z',
             taskCountsByStatus: {},
-            linkedWorkspaces: 0,
           },
           {
             id: 'feedback-project-2',
@@ -174,7 +173,6 @@ async function setupMocks(
             lastActivityAt: null,
             createdAt: '2026-08-21T00:00:00.000Z',
             taskCountsByStatus: {},
-            linkedWorkspaces: 0,
           },
         ],
         nextCursor: new URL(request.url()).searchParams.has('cursor') ? null : 'next-project-page',

@@ -326,6 +326,7 @@ export type {
   GitPushResult,
   ListTaskEventsResponse,
   ListTasksResponse,
+  ListTaskSummariesResponse,
   RequestAttachmentUploadRequest,
   RequestAttachmentUploadResponse,
   RunTaskRequest,
@@ -343,6 +344,7 @@ export type {
   TaskSortOrder,
   TaskStatus,
   TaskStatusEvent,
+  TaskSummary,
   TaskTerminalStatus,
   TaskTerminalTransitionEvent,
   TaskTriggerExecutionInfo,
@@ -489,6 +491,15 @@ export {
 
 // Activity
 export type { ActivityActorType, ActivityEvent, ActivityEventType } from './activity';
+
+// Machines
+export type {
+  Machine,
+  MachineJoinCode,
+  MachinePool,
+  MachinesResponse,
+  UpdateMachineRequest,
+} from './machine';
 
 // Notification
 export type {

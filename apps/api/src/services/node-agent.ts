@@ -441,6 +441,8 @@ export async function createWorkspaceOnNode(
     devcontainerConfigName?: string;
     projectId?: string;
     taskId?: string;
+    /** The workspace this chat slept in. A person's own machine may still have its files. */
+    continuesWorkspaceId?: string;
   },
   options?: {
     /**

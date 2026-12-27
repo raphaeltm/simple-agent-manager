@@ -69,6 +69,7 @@ async function createWorkspaceOnVmAgent(
       devcontainerConfigName: state.config.devcontainerConfigName ?? undefined,
       projectId: state.projectId,
       taskId: state.taskId,
+      continuesWorkspaceId: state.config.sleptIn?.workspaceId,
     },
     {
       sourceTaskGuard,

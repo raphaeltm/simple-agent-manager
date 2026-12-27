@@ -6,6 +6,7 @@ import { Rocket } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 
+import { OwnMachineActions } from '../components/machine/OwnMachineActions';
 import { DockerSection } from '../components/node/DockerSection';
 import { LogsSection } from '../components/node/LogsSection';
 import { NodeEventsSection } from '../components/node/NodeEventsSection';
@@ -51,12 +52,11 @@ export function Node() {
   const [error, setError] = useState<string | null>(null);
 
   const { systemInfo, loading: sysInfoLoading } = useNodeSystemInfo(id, node?.status);
+  const isOwnMachine = node?.nodeClass === 'user-owned';
   const isDeploymentNode = node?.nodeRole === 'deployment';
   // SAM's own teardown already failed for these. The API makes the final call.
   const canConfirmManualDeletion =
-    !!node &&
-    node.nodeClass !== 'user-owned' &&
-    MANUAL_DELETION_NODE_STATUSES.includes(node.status as string);
+    !!node && !isOwnMachine && MANUAL_DELETION_NODE_STATUSES.includes(node.status as string);
   const deploymentEnvironments = node?.deploymentEnvironments ?? [];
 
   const loadNode = useCallback(async () => {
@@ -248,7 +248,7 @@ export function Node() {
   };
 
   return (
-    <PageLayout title="Node" maxWidth="xl">
+    <PageLayout title={isOwnMachine ? 'Your machine' : 'Node'} maxWidth="xl">
       {/* Breadcrumb navigation */}
       <nav
         className="flex flex-wrap items-center gap-2 mb-4 text-fg-muted"
@@ -276,10 +276,12 @@ export function Node() {
         </span>
       </nav>
 
+      {/* SAM cannot power off a person's own machine, and never deletes the computer itself. */}
+      {node && isOwnMachine && <OwnMachineActions node={node} onChanged={() => void loadNode()} />}
+
       {/* Action buttons */}
-      <div className="flex items-center gap-3 mb-6 flex-wrap">
-        {/* SAM cannot power off a person's own machine. */}
-        {node?.nodeClass !== 'user-owned' && (
+      {!isOwnMachine && (
+        <div className="flex items-center gap-3 mb-6 flex-wrap">
           <Button
             variant="secondary"
             onClick={handleStop}
@@ -287,20 +289,20 @@ export function Node() {
           >
             {stopping ? 'Stopping...' : 'Stop Node'}
           </Button>
-        )}
-        <Button variant="danger" onClick={handleDelete} disabled={stopping || deleting || !node}>
-          {deleting ? 'Deleting...' : isDeploymentNode ? 'Delete Node Only' : 'Delete Node'}
-        </Button>
-        {canConfirmManualDeletion && (
-          <Button
-            variant="ghost"
-            onClick={() => void handleConfirmManualDeletion()}
-            disabled={stopping || deleting}
-          >
-            I already deleted this server
+          <Button variant="danger" onClick={handleDelete} disabled={stopping || deleting || !node}>
+            {deleting ? 'Deleting...' : isDeploymentNode ? 'Delete Node Only' : 'Delete Node'}
           </Button>
-        )}
-      </div>
+          {canConfirmManualDeletion && (
+            <Button
+              variant="ghost"
+              onClick={() => void handleConfirmManualDeletion()}
+              disabled={stopping || deleting}
+            >
+              I already deleted this server
+            </Button>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="mb-4">

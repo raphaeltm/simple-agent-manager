@@ -1,16 +1,9 @@
 /**
  * Workspace-mutating phases of the cleanup sweep.
  *
- * Both phases here previously selected workspaces WITHOUT joining `nodes` at all,
- * so a workspace running on a user-owned BYO node was stopped/deleted by SAM's own
- * sweep. The destroy-service chokepoints stopped the user's cloud VM from being
- * deleted, but the D1 rows were still terminally mutated. Rule 51 requires the
- * class guard on every terminal-mutate candidate query, so both now LEFT JOIN
- * `nodes` and exclude `node_class = 'user-owned'`.
- *
- * The join is a LEFT JOIN because `workspaces.node_id` is nullable (FK is
- * ON DELETE SET NULL — the workspace row survives as history when its node dies).
- * A workspace with no node has no owning machine to protect, so it stays eligible.
+ * They include workspaces on people's own machines (`node_class = 'user-owned'`): the machine is
+ * theirs, but the workspaces on it are SAM's, and nothing else would ever end a forgotten one. The
+ * phases that destroy, stop or flag a node exclude those machines (rule 51).
  */
 import { DEFAULT_WORKSPACE_DELETION_RETRY_BASE_MS } from '@simple-agent-manager/shared';
 import { eq } from 'drizzle-orm';
@@ -65,9 +58,7 @@ export async function sweepOrphanedWorkspaces(
   const candidates = await env.DATABASE.prepare(
     `SELECT w.id, w.node_id, w.user_id, w.status, w.created_at, w.project_id, w.chat_session_id
      FROM workspaces w
-     LEFT JOIN nodes n ON n.id = w.node_id
      WHERE w.status IN ('running', 'creating', 'recovery')
-       AND (n.id IS NULL OR n.node_class != 'user-owned')
        AND EXISTS (
          SELECT 1 FROM tasks t
          WHERE t.workspace_id = w.id
@@ -210,7 +201,6 @@ export async function sweepStaleStoppedWorkspaces(
   const candidates = await env.DATABASE.prepare(
     `SELECT w.id, w.node_id, w.user_id, w.project_id, w.chat_session_id
      FROM workspaces w
-     LEFT JOIN nodes n ON n.id = w.node_id
      WHERE w.status IN ('stopped', 'sleeping', 'stopping', 'evicted')
        AND (EXISTS (
          SELECT 1 FROM session_snapshots s
@@ -234,7 +224,6 @@ export async function sweepStaleStoppedWorkspaces(
        -- sleep writer never queues it, and its teardown belongs to the snapshot purge
        -- (instant-sleeping-deletion-guard.ts). The queue refuses it too.
        AND NOT (w.status = 'sleeping' AND ${wakeableSleepingInstantSql('w')})
-       AND (n.id IS NULL OR n.node_class != 'user-owned')
        AND w.updated_at < ?
      ORDER BY w.updated_at ASC
      LIMIT ?`

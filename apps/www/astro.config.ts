@@ -61,6 +61,7 @@ export default defineConfig({
             { slug: 'docs/guides/library' },
             { slug: 'docs/guides/creating-workspaces' },
             { slug: 'docs/guides/compute-pools' },
+            { slug: 'docs/guides/own-machines' },
             { slug: 'docs/guides/google-cloud' },
             { slug: 'docs/guides/session-resources' },
             { slug: 'docs/guides/instant-sessions' },

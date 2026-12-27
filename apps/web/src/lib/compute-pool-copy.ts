@@ -155,6 +155,11 @@ export function emptyPoolTitle(scope: CapacityPoolScope): string {
   return `${capitalize(POOL_NOUN[scope])} is empty, so only Instant sessions can run${who}.`;
 }
 
+/** In place of the warnings above, for a pool whose only machines are the person's own. */
+export function ownMachinesOnlyTitle(count: number): string {
+  return `This pool starts no cloud machines. Work runs on your own ${count === 1 ? 'machine' : 'machines'}.`;
+}
+
 export const EMPTY_POOL_COPY = {
   body: 'Instant runs in a container on Cloudflare: no Docker, no devcontainer, and a slim toolchain (git, gh, curl, jq, uv, Node and the agent CLIs). Builds and test suites that need more will fail. Add machines from the list to run work on VMs.',
 } as const;
