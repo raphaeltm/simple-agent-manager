@@ -1,6 +1,7 @@
 import { Button, buttonClassName } from '@simple-agent-manager/ui';
 import { CloudOff, KeyRound, Link2Off, RotateCw } from 'lucide-react';
 
+import { useRequestsHeld } from '../../lib/request-gate';
 import { NOTICE_ACTION_CLASS, NoticeSlab, NoticeTextButton } from '../chat-notices/NoticeSlab';
 import { StatusCapsule, StatusCapsuleSlot } from '../chat-notices/StatusCapsule';
 import { ProviderLimitResume } from '../ProviderLimitResume';
@@ -188,8 +189,13 @@ export function SessionStatusBanners({
  * none applies.
  */
 export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycleResult }>) {
+  // Until the session check answers no connection is tried, so none is lost.
+  const requestsHeld = useRequestsHeld();
   const showConnection =
-    lc.sessionState === 'active' && lc.connectionState !== 'connected' && lc.showConnectionBanner;
+    !requestsHeld &&
+    lc.sessionState === 'active' &&
+    lc.connectionState !== 'connected' &&
+    lc.showConnectionBanner;
   /*
     Wake progress. `isWaking` is the server-derived signal (D1 hydrate + socket
     push). `agentActivity !== 'idle'` is retained as the pre-existing local

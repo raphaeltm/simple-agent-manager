@@ -1036,12 +1036,6 @@ describe('deploy reusable workflow', () => {
     const block = stepBlock('Configure Worker Secrets');
 
     expect(block).toContain('CF_AIG_TOKEN: ${{ secrets.CF_AIG_TOKEN }}');
-    expect(block).toContain(
-      'DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN: ${{ secrets.DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN }}'
-    );
-    expect(block).toContain(
-      'DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID }}'
-    );
   });
 
   it('allows only the intentionally gated Artifacts non-inheritance warning', () => {

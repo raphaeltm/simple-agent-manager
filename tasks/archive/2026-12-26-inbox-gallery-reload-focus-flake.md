@@ -19,6 +19,16 @@ on the page but not focused for 5 seconds.
 
 ## Acceptance Criteria
 
-- [ ] The order of events that loses the focus is reproduced with controlled timing (rule 62)
-- [ ] The focus returns to the file's card in that order, or the test is corrected if the app is right
-- [ ] 50 repeats of the test pass
+- [x] The order of events that loses the focus is reproduced with controlled timing (rule 62)
+- [x] The focus returns to the file's card in that order, or the test is corrected if the app is right
+- [x] 50 repeats of the test pass
+
+## Outcome (2026-12-27)
+
+The test pressed Escape as soon as the new viewer was drawn. The viewer attaches its key listener in
+an effect right after it takes the focus (`useDialogFocusTrap()`), which on a busy machine was about
+40 ms later in a recorded trace, so the key was lost and the viewer stayed open. The late item answer
+was not involved. No person presses a key that soon after the file changes, so the test was
+corrected: it waits until the viewer has the focus before the next key.
+
+Measured with the CPU kept busy: 5 of 32 runs failed before and 0 of 60 after.

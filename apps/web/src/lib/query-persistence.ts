@@ -37,6 +37,7 @@ import {
  */
 export {
   buildQueryPersistStorageKey,
+  isSavedProjectCopy,
   PERSISTED_QUERY_OPERATIONS,
   QUERY_PERSIST_MAX_AGE_MS,
   QUERY_PERSIST_RESTORE_TIMEOUT_MS,
@@ -111,7 +112,12 @@ function isCurrent(written: WrittenState | undefined, state: DehydratedQuery['st
 
 export function createIdbQueryPersister(
   storageKey: string,
-  options: { throttleMs?: number; store?: UseStore } = {}
+  options: {
+    throttleMs?: number;
+    store?: UseStore;
+    /** Records to leave as they are: not restored, and so never rewritten or deleted. */
+    ignores?: (query: DehydratedQuery) => boolean;
+  } = {}
 ): CancellablePersister {
   const throttleMs = options.throttleMs ?? QUERY_PERSIST_THROTTLE_MS;
   const store = options.store ?? defaultStore;
@@ -238,11 +244,12 @@ export function createIdbQueryPersister(
           (key) => !key.startsWith(`${QUERY_PERSIST_KEY_PREFIX}:${QUERY_PERSIST_SCHEMA_VERSION}:`)
         ).catch(() => undefined);
 
-        // Everything found is tracked, restored or not, so the next write deletes
+        // Everything else found is tracked, restored or not, so the next write deletes
         // the records that did not make it into the cache.
         const found: DehydratedQuery[] = [];
         records.forEach((query, index) => {
           const key = String(keys[index]);
+          if (Array.isArray(query?.queryKey) && options.ignores?.(query)) return;
           written.set(key, query?.state ?? {});
           if (query?.state && Array.isArray(query.queryKey) && recordKey(query.queryHash) === key) {
             found.push(query);
@@ -267,14 +274,26 @@ export function createIdbQueryPersister(
       cancelPendingWrites();
       written.clear();
       headerSeen = false;
-      try {
-        await deleteRecords(store, (key) => isKeyOf(storageKey, key));
-      } catch {
-        // Nothing recoverable — the record either never existed or IDB is gone.
-      }
+      // Not awaited: a restore waits for this, and before the identity is confirmed the deletion
+      // itself waits (`storeWritingAfter`). A failure is not recoverable: the records either never
+      // existed or IDB is gone.
+      void deleteRecords(store, (key) => isKeyOf(storageKey, key)).catch(() => undefined);
     },
 
     cancelPendingWrites,
+  };
+}
+
+/**
+ * The app's store, except that writes wait for `allowed`.
+ *
+ * For a cache read before the server has confirmed whose it is: even the clean-up a restore does
+ * on its own (outdated records, an expired cache) must not touch the disk until then.
+ */
+export function storeWritingAfter(allowed: Promise<void>): UseStore {
+  return async (mode, callback) => {
+    if (mode === 'readwrite') await allowed;
+    return defaultStore(mode, callback);
   };
 }
 
@@ -284,20 +303,22 @@ export function createIdbQueryPersister(
  *
  * Used by identity transitions, where the goal is only to make the previous user's
  * records unreadable. A tab still open for that user stops writing once it finds
- * its header gone.
+ * its header gone. Says whether they are gone.
  */
 export async function removePersistedQueryCache(
   namespace: string | null | undefined
-): Promise<void> {
-  if (!buildQueryPersistStorageKey(namespace)) return;
+): Promise<boolean> {
+  if (!buildQueryPersistStorageKey(namespace)) return true;
   try {
     await deleteRecords(defaultStore, (key) => {
       const version = key.split(':')[1];
       return isKeyOf(`${QUERY_PERSIST_KEY_PREFIX}:${version}:${namespace}`, key);
     });
+    return true;
   } catch {
     // Best effort: the records are already unreachable to the next user because the
     // storage key is namespaced and the allowlist re-checks the active scope.
+    return false;
   }
 }
 

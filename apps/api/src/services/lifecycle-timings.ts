@@ -6,6 +6,8 @@ import { log } from '../lib/logger';
 export const LIFECYCLE_PHASES = [
   'packages',
   'docker',
+  'buildx-plugin',
+  'compose-plugin',
   'docker-model-runner',
   'firewall',
   'tls-permissions',

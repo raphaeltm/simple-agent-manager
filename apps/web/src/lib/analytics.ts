@@ -13,6 +13,7 @@
 
 import { normalizeAnalyticsPath, normalizeAnalyticsReferrer } from '@simple-agent-manager/shared';
 
+import { requestsHeld } from './request-gate';
 import { expectJsonRecord } from './runtime-validation';
 
 interface AnalyticsEvent {
@@ -172,7 +173,7 @@ function captureUtmParams(): UtmParams {
 // ---------------------------------------------------------------------------
 
 function flush(): void {
-  if (_queue.length === 0 || _isFlushing || !_apiUrl) return;
+  if (_queue.length === 0 || _isFlushing || !_apiUrl || requestsHeld()) return;
 
   _isFlushing = true;
   const batch = _queue.splice(0, FLUSH_THRESHOLD);
@@ -197,7 +198,7 @@ function flush(): void {
 }
 
 function flushBeacon(): void {
-  if (_queue.length === 0 || !_apiUrl) return;
+  if (_queue.length === 0 || !_apiUrl || requestsHeld()) return;
 
   const batch = _queue.splice(0, MAX_QUEUE_SIZE);
   const blob = new Blob([JSON.stringify({ events: batch })], {

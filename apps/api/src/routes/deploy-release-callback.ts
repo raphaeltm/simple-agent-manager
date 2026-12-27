@@ -45,7 +45,6 @@ import { cleanupAppRouteDNSRecords } from '../services/dns';
 import { verifyCallbackToken } from '../services/jwt';
 import { nodeStatusTerminatesCallbacks } from '../services/node-callback-auth';
 import { recordDeploymentReleaseLifecycleEventBestEffort } from '../services/project-lifecycle-events';
-import { mintProjectRegistryCredential } from '../services/registry-credentials';
 import { getEncryptionKey, loadResolvedSecrets } from './deployment-releases';
 
 const deployReleaseCallbackRoute = new Hono<{ Bindings: Env }>();
@@ -288,7 +287,6 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
   let composeYaml: string;
   let interpolationEnv: Record<string, string> = {};
   let artifacts: ComposeImageArtifactDownload[] = [];
-  let isR2ComposePublishRelease = false;
   const environmentConfig = await loadDeploymentInterpolationEnv(
     db,
     environmentId,
@@ -317,7 +315,6 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
     interpolationEnv = environmentConfig.values;
     if (applied.artifacts.length > 0) {
       artifacts = await createComposeImageArtifactDownloads(c.env, applied.artifacts);
-      isR2ComposePublishRelease = true;
     }
 
     if (applied.warnings.length > 0) {
@@ -461,38 +458,6 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
     c.env
   );
 
-  // Mint short-lived pull-only registry credentials for legacy private image
-  // pulls. R2-backed compose-publish releases deliberately do not receive
-  // registry credentials; build-backed images are loaded locally from signed R2
-  // artifacts and image-only services are limited to unauthenticated pulls.
-  // Best-effort: if minting fails (e.g., CF_ACCOUNT_ID not configured),
-  // the payload is still served without credentials (public images still work).
-  let registryCredentials: { server: string; username: string; password: string } | null = null;
-  if (!isR2ComposePublishRelease) {
-    try {
-      const creds = await mintProjectRegistryCredential(
-        c.env,
-        deployEnv.projectId,
-        node.userId,
-        '', // no task context in deploy callback
-        environmentId,
-        { permissions: ['pull'] }
-      );
-      registryCredentials = {
-        server: creds.registry,
-        username: creds.username,
-        password: creds.password,
-      };
-    } catch (err) {
-      log.warn('deploy_release.registry_credentials_skipped', {
-        nodeId,
-        environmentId,
-        seq,
-        reason: err instanceof Error ? err.message : 'Unknown error',
-      });
-    }
-  }
-
   log.info('deploy_release.served', {
     nodeId,
     environmentId,
@@ -502,7 +467,6 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
     artifactCount: artifacts.length,
     volumeMountCount: volumeMounts.length,
     interpolationEnvKeyCount: Object.keys(interpolationEnv).length,
-    hasRegistryCredentials: registryCredentials !== null,
   });
 
   return c.json({
@@ -516,7 +480,6 @@ deployReleaseCallbackRoute.get('/:id/deploy-release', async (c) => {
     artifacts,
     volumeMounts,
     signature,
-    registryCredentials,
   });
 });
 

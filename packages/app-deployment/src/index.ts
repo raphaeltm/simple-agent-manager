@@ -203,16 +203,11 @@ export type {
   ImageResolverConfig,
   ImageResolverEnv,
   ImageResolverOptions,
-  RegistryAuth,
 } from './image-resolver';
 export { createImageResolver, ImageResolveError } from './image-resolver';
 export type { ResolverRuntimeOptions } from './image-resolver-outbound';
 export { getImageResolverConfig } from './image-resolver-outbound';
-export type {
-  ObjectPutUrlOptions,
-  ObjectUrlSigner,
-  S3PresignTarget,
-} from './object-url-signer';
+export type { ObjectPutUrlOptions, ObjectUrlSigner, S3PresignTarget } from './object-url-signer';
 export { s3ObjectUrlSigner } from './object-url-signer';
 export type {
   DeploymentLifecyclePort,

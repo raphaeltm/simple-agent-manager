@@ -13,6 +13,7 @@ import { getUserId } from '../../middleware/auth';
 import { requireProjectCapability } from '../../middleware/project-auth';
 import { resolveArtifactsBackendForCleanup } from '../../services/artifacts/backend';
 import { deleteProjectChatAttachments } from '../../services/chat-attachments';
+import { deleteProjectDevcontainerCache } from '../../services/devcontainer-cache';
 import {
   buildProjectLibraryDeleteStatements,
   buildProjectLibraryR2Prefix,
@@ -341,7 +342,32 @@ crudRoutes.delete('/:id', async (c) => {
       });
     });
 
-  const r2Cleanup = Promise.all([libraryCleanup, resourceHistoryCleanup, chatAttachmentCleanup]);
+  const devcontainerCacheCleanup = deleteProjectDevcontainerCache(
+    c.env.R2,
+    projectId,
+    getProjectDeleteCleanupBatchSize(c.env)
+  )
+    .then((stats) => {
+      log.info('project_delete.devcontainer_cache_cleanup_completed', {
+        projectId,
+        prefix: stats.prefix,
+        listedObjects: stats.listedObjects,
+        deletedObjects: stats.deletedObjects,
+      });
+    })
+    .catch((err) => {
+      log.warn('project_delete.devcontainer_cache_cleanup_failed', {
+        projectId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+
+  const r2Cleanup = Promise.all([
+    libraryCleanup,
+    resourceHistoryCleanup,
+    chatAttachmentCleanup,
+    devcontainerCacheCleanup,
+  ]);
 
   try {
     c.executionCtx.waitUntil(r2Cleanup);

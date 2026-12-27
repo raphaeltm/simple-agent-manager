@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { positiveIntEnv } from '../../lib/positive-int-env';
+import { useRequestsHeld } from '../../lib/request-gate';
 
 /** Timeout for the snippet's read (ms). Override via VITE_DOC_CARD_MD_FETCH_TIMEOUT_MS. */
 export const DEFAULT_DOC_CARD_MD_FETCH_TIMEOUT_MS = 15_000;
@@ -33,7 +34,10 @@ export function MarkdownSnippet({
   });
 
   // Only visible and near-visible cards mount (the chat list is virtualized), so this is lazy.
+  // While requests are held the read would only use up its timeout.
+  const requestsHeld = useRequestsHeld();
   useEffect(() => {
+    if (requestsHeld) return;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MD_FETCH_TIMEOUT_MS);
     fetch(previewUrl, { credentials: 'include', signal: controller.signal })
@@ -56,7 +60,7 @@ export function MarkdownSnippet({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [previewUrl]);
+  }, [previewUrl, requestsHeld]);
 
   if (!loaded || loaded.from !== previewUrl) return null;
   return (

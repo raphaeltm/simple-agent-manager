@@ -18,13 +18,13 @@ const (
 
 // ReleaseState represents a release's persisted metadata on disk.
 type ReleaseState struct {
-	Seq           int64       `json:"seq"`
-	EnvironmentID string      `json:"environmentId"`
-	NodeID        string      `json:"nodeId"`
-	Status        ApplyStatus `json:"status"`
-	AppliedAt     time.Time   `json:"appliedAt,omitempty"`
-	FailedAt      time.Time   `json:"failedAt,omitempty"`
-	ErrorMessage   string      `json:"errorMessage,omitempty"`
+	Seq             int64       `json:"seq"`
+	EnvironmentID   string      `json:"environmentId"`
+	NodeID          string      `json:"nodeId"`
+	Status          ApplyStatus `json:"status"`
+	AppliedAt       time.Time   `json:"appliedAt,omitempty"`
+	FailedAt        time.Time   `json:"failedAt,omitempty"`
+	ErrorMessage    string      `json:"errorMessage,omitempty"`
 	RoutingRevision int64       `json:"routingRevision,omitempty"`
 	RoutingStatus   string      `json:"routingStatus,omitempty"`
 	RoutingError    string      `json:"routingError,omitempty"`
@@ -70,10 +70,6 @@ type ApplyPayload struct {
 	Artifacts        []ImageArtifact   `json:"artifacts,omitempty"`
 	VolumeMounts     []VolumeMount     `json:"volumeMounts,omitempty"`
 	Signature        string            `json:"signature"` // Base64-encoded Ed25519 signature
-
-	// Registry credentials for private image pulls. When present, the
-	// deploy engine calls docker login --password-stdin before composePull.
-	RegistryCredentials *RegistryCredentials `json:"registryCredentials,omitempty"`
 }
 
 type RouteConfigPayload struct {
@@ -130,14 +126,6 @@ type VolumeMount struct {
 	ProviderName     string `json:"providerName"`
 	LinuxDevice      string `json:"linuxDevice,omitempty"`
 	FSFormat         string `json:"fsFormat"`
-}
-
-// RegistryCredentials holds credentials for pulling private container images.
-// Populated by the deploy-release callback when CF registry minting is available.
-type RegistryCredentials struct {
-	Server   string `json:"server"`
-	Username string `json:"username"`
-	Password string `json:"password"`
 }
 
 // SignablePayload is the canonical byte representation that gets signed.

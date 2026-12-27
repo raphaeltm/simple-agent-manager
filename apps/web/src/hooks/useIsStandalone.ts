@@ -1,6 +1,5 @@
+import { INSTALLED_APP_QUERY, isIosHomeScreenApp } from '../lib/display-mode';
 import { useMediaQuery } from './useMediaQuery';
-
-const QUERY = '(display-mode: standalone)';
 
 /**
  * Returns true when the app is running as an installed PWA (standalone mode).
@@ -8,10 +7,6 @@ const QUERY = '(display-mode: standalone)';
  * legacy `navigator.standalone` property used by older iOS Safari.
  */
 export function useIsStandalone(): boolean {
-  const displayStandalone = useMediaQuery(QUERY);
-  return (
-    displayStandalone ||
-    (typeof navigator !== 'undefined' &&
-      (navigator as { standalone?: boolean }).standalone === true)
-  );
+  const displayStandalone = useMediaQuery(INSTALLED_APP_QUERY);
+  return displayStandalone || isIosHomeScreenApp();
 }

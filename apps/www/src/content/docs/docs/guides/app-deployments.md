@@ -91,6 +91,8 @@ Agents can preview route behavior before publishing with `deployments_read` (`me
 
 The release submission format is Docker Compose YAML with SAM extensions. SAM supports multi-service Compose stacks, preserves service topology including Docker Model Runner `provider:` services, and derives route hints from either `x-sam-routes` or compose service `ports:`. Compose long-syntax `ports:` entries with `mode: host` are treated as internal/private route hints; other `ports:` entries are public by default unless an explicit private `x-sam-routes` entry suppresses them.
 
+SAM uploads the images it builds to its own R2 bucket, and the deployment node loads them from there. An `image:` that SAM does not build is pulled by the node without signing in, so it must be publicly pullable. SAM has no setting for private registry credentials.
+
 ```yaml
 services:
   web:

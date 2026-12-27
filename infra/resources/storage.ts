@@ -1,6 +1,7 @@
 import * as cloudflare from '@pulumi/cloudflare';
 import {
   accountId,
+  devcontainerCacheTtlDays,
   diagnosticIncidentPrefix,
   diagnosticIncidentTtlDays,
   prefix,
@@ -16,6 +17,9 @@ export const TTS_LIFECYCLE_RULE_ID = 'expire-tts-cache';
 export const TTS_R2_PREFIX = 'tts/';
 export const DIAGNOSTIC_INCIDENT_LIFECYCLE_RULE_ID = 'expire-diagnostic-incidents';
 export const DIAGNOSTIC_INCIDENT_R2_PREFIX = `${diagnosticIncidentPrefix}/`;
+export const DEVCONTAINER_CACHE_LIFECYCLE_RULE_ID = 'expire-devcontainer-cache';
+/** Must match DEVCONTAINER_CACHE_R2_PREFIX in apps/api/src/services/devcontainer-cache.ts. */
+export const DEVCONTAINER_CACHE_R2_PREFIX = 'devcontainer-cache/';
 const SECONDS_PER_DAY = 24 * 60 * 60;
 
 export const r2Bucket = new cloudflare.R2Bucket(`${prefix}-r2`, {
@@ -30,6 +34,17 @@ export const r2BucketLifecycle = new cloudflare.R2BucketLifecycle(
     accountId,
     bucketName: r2Bucket.name,
     rules: [
+      {
+        id: DEVCONTAINER_CACHE_LIFECYCLE_RULE_ID,
+        conditions: { prefix: DEVCONTAINER_CACHE_R2_PREFIX },
+        enabled: true,
+        deleteObjectsTransition: {
+          condition: {
+            maxAge: devcontainerCacheTtlDays * SECONDS_PER_DAY,
+            type: 'Age',
+          },
+        },
+      },
       {
         id: DIAGNOSTIC_INCIDENT_LIFECYCLE_RULE_ID,
         conditions: { prefix: DIAGNOSTIC_INCIDENT_R2_PREFIX },

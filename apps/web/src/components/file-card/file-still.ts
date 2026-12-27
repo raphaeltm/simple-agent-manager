@@ -18,6 +18,7 @@ import {
   isPreviewableImageMime,
   isVideoMime,
 } from '../../lib/file-utils';
+import { useRequestsHeld } from '../../lib/request-gate';
 import { type AttachmentInfo, describeAttachment } from './attachment-kind';
 import { type PdfCover, pdfCoverFor } from './pdf-cover';
 import {
@@ -182,9 +183,11 @@ export function usePdfCover(
   sourceRef.current = source;
 
   const key = local ?? remoteKey;
+  // The read's clock would run out while it waits at the request barrier.
+  const held = useRequestsHeld();
   useEffect(() => {
     const current = sourceRef.current;
-    if (!enabled || key === null || !current) return;
+    if (!enabled || held || key === null || !current) return;
     let cancelled = false;
     pdfCoverFor(key, () => readBytes(current))
       .then((cover) => {
@@ -197,7 +200,7 @@ export function usePdfCover(
     return () => {
       cancelled = true;
     };
-  }, [enabled, key]);
+  }, [enabled, held, key]);
 
   return drawn && drawn.of === key ? drawn.cover : null;
 }

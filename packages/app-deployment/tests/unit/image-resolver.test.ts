@@ -176,83 +176,9 @@ describe('ImageResolver', () => {
       }
     });
 
-    it('sends Basic auth header when credentials provided', async () => {
-      const { fetchFn, callLog } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-      });
-
-      await resolver('registry.example.com', 'org/app', 'latest');
-
-      expect(callLog[0]!.headers['authorization']).toBe(`Basic ${btoa('user:pass')}`);
-    });
-
-    it('sends auth when target registry matches authRegistryHost scope', async () => {
-      const { fetchFn, callLog } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-        authRegistryHost: 'registry.cloudflare.com',
-      });
-
-      await resolver('registry.cloudflare.com', 'acct/sam-proj/app', 'latest');
-
-      expect(callLog[0]!.headers['authorization']).toBe(`Basic ${btoa('user:pass')}`);
-    });
-
-    it('does NOT forward scoped auth to a mismatched (user-controlled) registry', async () => {
-      // Regression: minted SAM-registry credentials must never be sent to an
-      // arbitrary registry named in a manifest (e.g. attacker-controlled host).
-      const { fetchFn, callLog } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-        authRegistryHost: 'registry.cloudflare.com',
-      });
-
-      await resolver('evil.attacker.example', 'org/app', 'latest');
-
-      expect(callLog[0]!.url).toBe('https://evil.attacker.example/v2/org/app/manifests/latest');
-      expect(callLog[0]!.headers['authorization']).toBeUndefined();
-    });
-
-    it('does NOT forward scoped docker.io auth to an unrelated registry', async () => {
-      const { fetchFn, callLog } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-        authRegistryHost: 'docker.io',
-      });
-
-      await resolver('ghcr.io', 'org/app', 'latest');
-
-      expect(callLog[0]!.headers['authorization']).toBeUndefined();
-    });
-
-    it('does NOT forward scoped auth to a different port on the same host', async () => {
-      const { fetchFn, callLog } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-        authRegistryHost: 'registry.cloudflare.com',
-      });
-
-      await resolver('registry.cloudflare.com:4443', 'acct/sam-proj/app', 'latest');
-
-      expect(callLog[0]!.url).toBe(
-        'https://registry.cloudflare.com:4443/v2/acct/sam-proj/app/manifests/latest'
-      );
-      expect(callLog[0]!.headers['authorization']).toBeUndefined();
-    });
-
-    it('rejects repository and tag path smuggling before credentialed fetch', async () => {
+    it('rejects repository and tag path smuggling before any fetch', async () => {
       const { fetchFn } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-        authRegistryHost: 'registry.cloudflare.com',
-      });
+      const resolver = createImageResolver({ fetchFn });
 
       await expect(
         resolver('registry.cloudflare.com', 'acct/sam-proj/app/../../_catalog', 'latest?x=1')
@@ -275,22 +201,9 @@ describe('ImageResolver', () => {
       expect(callLog[1]!.url).toContain('registry.example.com/token');
       expect(callLog[2]!.url).toContain('/v2/org/app/manifests/v2.0');
       expect(callLog[2]!.headers['authorization']).toBe('Bearer mock-bearer-token');
-    });
-
-    it('token exchange passes Basic auth when credentials provided', async () => {
-      const { fetchFn, callLog } = mockRegistryFetch({
-        needsTokenExchange: true,
-      });
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'myuser', password: 'mypass' },
-      });
-
-      await resolver('registry.example.com', 'org/app', 'v2.0');
-
-      // Token exchange call should have Basic auth
-      const tokenCall = callLog[1]!;
-      expect(tokenCall.headers['authorization']).toBe(`Basic ${btoa('myuser:mypass')}`);
+      // SAM has no registry credentials: neither the registry nor its token endpoint gets any.
+      expect(callLog[0]!.headers['authorization']).toBeUndefined();
+      expect(callLog[1]!.headers['authorization']).toBeUndefined();
     });
 
     it('falls back to GET when HEAD returns no digest header', async () => {
@@ -350,12 +263,9 @@ describe('ImageResolver', () => {
       expect(callLog[0]!.url).toBe('https://ghcr.io/v2/org/app/manifests/v1.0');
     });
 
-    it('rejects plaintext http:// registry URLs (no creds over cleartext)', async () => {
+    it('rejects plaintext http:// registry URLs (no digests over cleartext)', async () => {
       const { fetchFn } = mockRegistryFetch();
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-      });
+      const resolver = createImageResolver({ fetchFn });
 
       // Scheme is built from a variable so the cleartext literal does not trip
       // static-analysis cleartext-protocol rules — the registry value under test
@@ -432,35 +342,41 @@ describe('ImageResolver', () => {
       expect(fetchFn).toHaveBeenCalledTimes(1);
     });
 
-    it('strips Authorization when following a validated cross-origin redirect', async () => {
-      const callLog: Array<{ url: string; headers: Record<string, string> }> = [];
+    it('strips the anonymous bearer token when following a cross-origin redirect', async () => {
+      const callLog: Array<{ url: string; authorization: string | null }> = [];
       const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
-        const headers = Object.fromEntries(new Headers(init?.headers).entries());
-        callLog.push({ url, headers });
-        if (callLog.length === 1) {
+        const authorization = new Headers(init?.headers).get('authorization');
+        callLog.push({ url, authorization });
+        if (url.includes('/token')) return Response.json({ token: 'anonymous-token' });
+        if (url.startsWith('https://cdn.example.com/')) {
           return new Response(null, {
-            status: 302,
-            headers: {
-              Location: 'https://cdn.example.com/v2/org/app/manifests/v1.0',
-            },
+            status: 200,
+            headers: { 'Docker-Content-Digest': REALISTIC_DIGEST },
+          });
+        }
+        if (!authorization) {
+          return new Response(null, {
+            status: 401,
+            headers: { 'WWW-Authenticate': 'Bearer realm="https://registry.example.com/token"' },
           });
         }
         return new Response(null, {
-          status: 200,
-          headers: { 'Docker-Content-Digest': REALISTIC_DIGEST },
+          status: 302,
+          headers: { Location: 'https://cdn.example.com/v2/org/app/manifests/v1.0' },
         });
       });
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-      });
+      const resolver = createImageResolver({ fetchFn });
 
       await expect(resolver('registry.example.com', 'org/app', 'v1.0')).resolves.toBe(
         REALISTIC_DIGEST
       );
-      expect(callLog[0]!.headers['authorization']).toBe(`Basic ${btoa('user:pass')}`);
-      expect(callLog[1]!.url).toBe('https://cdn.example.com/v2/org/app/manifests/v1.0');
-      expect(callLog[1]!.headers['authorization']).toBeUndefined();
+      expect(callLog.map((call) => call.authorization)).toEqual([
+        null,
+        null,
+        'Bearer anonymous-token',
+        null,
+      ]);
+      expect(callLog[3]!.url).toBe('https://cdn.example.com/v2/org/app/manifests/v1.0');
     });
 
     it('bounds redirect following', async () => {
@@ -479,17 +395,14 @@ describe('ImageResolver', () => {
       expect(fetchFn).toHaveBeenCalledTimes(1);
     });
 
-    it('refuses to forward credentials to an untrusted token realm host (exfil guard)', async () => {
+    it('refuses an untrusted token realm host', async () => {
       // Malicious registry redirects the token realm to an attacker host.
       const { fetchFn } = mockRegistryFetch({
         needsTokenExchange: true,
         wwwAuth:
           'Bearer realm="https://evil.attacker.com/token",service="registry.example.com",scope="repository:org/app:pull"',
       });
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-      });
+      const resolver = createImageResolver({ fetchFn });
 
       await expect(resolver('registry.example.com', 'org/app', 'v2.0')).rejects.toThrow(
         'untrusted token realm host'
@@ -699,10 +612,7 @@ describe('ImageResolver', () => {
         wwwAuth:
           'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:library/nginx:pull"',
       });
-      const resolver = createImageResolver({
-        fetchFn,
-        auth: { username: 'user', password: 'pass' },
-      });
+      const resolver = createImageResolver({ fetchFn });
 
       const digest = await resolver('docker.io', 'library/nginx', 'latest');
       expect(digest).toBe(REALISTIC_DIGEST);

@@ -1,0 +1,13 @@
+{
+  "downloadPath": "/api/nodes/node-1/workspaces/ws-1/devcontainer-cache/download-url",
+  "uploadPath": "/api/nodes/node-1/workspaces/ws-1/devcontainer-cache/upload-url",
+  "downloadRequest": { "architecture": "amd64" },
+  "uploadRequest": { "architecture": "amd64", "sizeBytes": 1234 },
+  "downloadFound": {
+    "enabled": true,
+    "download": { "url": "<link>", "etag": "\"etag-1\"", "sizeBytes": 1234 }
+  },
+  "downloadEmpty": { "enabled": true, "download": null },
+  "upload": { "enabled": true, "uploadUrl": "<link>" },
+  "off": { "enabled": false }
+}

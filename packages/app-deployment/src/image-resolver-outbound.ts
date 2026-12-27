@@ -1,11 +1,6 @@
 import { classifyHost } from '@simple-agent-manager/worker-core';
 
-import type {
-  ImageResolverConfig,
-  ImageResolverEnv,
-  ImageResolverOptions,
-  RegistryAuth,
-} from './image-resolver';
+import type { ImageResolverConfig, ImageResolverEnv, ImageResolverOptions } from './image-resolver';
 import { hasUnsafeRawUrlCharacters } from './image-resolver-oci';
 
 export { manifestUrl, parseBearerChallenge } from './image-resolver-oci';
@@ -25,8 +20,6 @@ interface ResolverFetchBudget {
 }
 
 export interface ResolverRuntimeOptions {
-  auth?: RegistryAuth;
-  authRegistryHost?: string;
   fetchFn: typeof fetch;
   config: ImageResolverConfig;
   budget: ResolverFetchBudget;
@@ -181,8 +174,7 @@ export function registryBaseUrl(registry: string): string {
   if (normalizedRegistry === 'docker.io' || normalizedRegistry === 'index.docker.io') {
     return 'https://registry-1.docker.io';
   }
-  // Reject plaintext HTTP: registry credentials (Basic auth) must never be sent
-  // over an unencrypted channel.
+  // Reject plaintext HTTP: a digest read over it could be replaced in transit.
   if (normalizedRegistry.startsWith('http://')) {
     throw new Error(
       `Insecure registry URL rejected: ${registry}. Registry endpoints must use HTTPS.`
@@ -194,33 +186,6 @@ export function registryBaseUrl(registry: string): string {
   }
   // Default to HTTPS
   return validateOutboundUrl(`https://${registry}`, 'registry').origin;
-}
-
-function authScopeOrigin(registry: string): string {
-  return new URL(registryBaseUrl(registry)).origin.toLowerCase();
-}
-
-/**
- * Returns true if `auth` credentials scoped to `authRegistryHost` may be sent
- * to a request targeting `registry`. Credentials are only forwarded when the
- * target registry host exactly matches the host the credentials were minted
- * for. When `authRegistryHost` is undefined the caller has explicitly opted
- * out of host scoping and credentials apply to every registry (legacy
- * behavior, used only when the caller fully controls the registry value).
- *
- * This prevents minted SAM registry credentials from being forwarded to an
- * arbitrary, user-controlled registry named in a deployment manifest.
- */
-export function authAppliesToRegistry(
-  registry: string,
-  authRegistryHost: string | undefined
-): boolean {
-  if (!authRegistryHost) return true;
-  try {
-    return authScopeOrigin(registry) === authScopeOrigin(authRegistryHost);
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -371,11 +336,10 @@ async function readTextBounded(response: Response, maxBytes: number): Promise<st
 }
 
 /**
- * Exchange credentials for a bearer token using the token endpoint.
+ * Fetch an anonymous bearer token from the token endpoint.
  */
 export async function fetchBearerToken(
   challenge: { realm: string; service?: string; scope?: string },
-  auth: RegistryAuth | undefined,
   registryBase: URL,
   runtime: ResolverRuntimeOptions
 ): Promise<string> {
@@ -383,8 +347,7 @@ export async function fetchBearerToken(
 
   // The token realm comes from a registry-controlled WWW-Authenticate header.
   // validateOutboundUrl() already requires HTTPS and public-safe authorities.
-  // Require the realm host to belong to the registry's domain even without
-  // credentials so a malicious registry cannot pivot the Worker into probing
+  // Require the realm host to belong to the registry's domain so a malicious registry cannot pivot the Worker into probing
   // arbitrary public control-plane endpoints.
   if (!realmOriginIsTrusted(url, registryBase)) {
     throw new Error(
@@ -396,17 +359,10 @@ export async function fetchBearerToken(
   if (challenge.service) url.searchParams.set('service', challenge.service);
   if (challenge.scope) url.searchParams.set('scope', challenge.scope);
 
-  const headers: Record<string, string> = {};
-  if (auth) {
-    const basicCredentials = btoa(`${auth.username}:${auth.password}`);
-    headers['Authorization'] = `Basic ${basicCredentials}`;
-  }
-
   const resp = await fetchValidated(
     url,
     {
       method: 'GET',
-      headers,
     },
     runtime,
     'token realm'

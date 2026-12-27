@@ -26,6 +26,7 @@ import {
   nextFocusMode,
 } from '../lib/focus-mode';
 import { PROJECT_LIST_LIMIT, SIDEBAR_PROJECT_POLL_INTERVAL_MS } from '../lib/project-query-config';
+import { requestsHeld } from '../lib/request-gate';
 import { isFullBleedRoute } from '../lib/shell-routes';
 import { useAuth } from './AuthProvider';
 import { CredentialHealthNavItem } from './CredentialHealthNavItem';
@@ -152,7 +153,8 @@ export function AppShell({ children }: AppShellProps) {
   useEffect(() => {
     if (isMobile) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'f' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (requestsHeld() || e.key.toLowerCase() !== 'f' || e.metaKey || e.ctrlKey || e.altKey)
+        return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable)
