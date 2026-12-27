@@ -22,6 +22,12 @@ success:
   (`internal/messagereport/session_switch.go`). The rows are kept for export but
   not resent.
 
+- Since #3312, an answer that is never SAM's for one particular batch (for
+  example an edge rule that always blocks that content) is retried with
+  back-off indefinitely. The outbox reads the oldest rows first, so later
+  messages wait behind it until the outbox is full. Nothing reports that stall
+  the way `OnAuthRenewalWaitExceeded` reports a long 401 wait.
+
 ## Context
 
 Found while reviewing #3312 (task `01MAVMBPXN0ET6E38K7NKYQ4KY`).
@@ -34,5 +40,8 @@ Found while reviewing #3312 (task `01MAVMBPXN0ET6E38K7NKYQ4KY`).
       reason it need not be is documented
 - [ ] Decide whether a failed session-switch drain should keep rows for resend
       instead of quarantine
+- [ ] A batch that stays unanswered by SAM past a configurable time is reported
+      once (error report naming the status and that the answer was not SAM's),
+      so a stalled outbox is visible without reading logs
 - [ ] Paired tests through the real loops (intermediary answer retries, SAM
       refusal stops), each guard proven discriminating

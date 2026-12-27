@@ -96,7 +96,7 @@ func (r *Reporter) switchSessionLocked(id string) error {
 		answer, err := r.doPostWithContext(ctx, url, r.authToken, body)
 		status := answer.status
 		// Only SAM's own refusal pauses the credential or ends persistence; any
-		// other answer leaves the rows to the quarantine below, kept for retry.
+		// other answer leaves the rows to the quarantine below, kept for export.
 		if answer.samRefusal && status == 401 {
 			r.credentialWait = credentialWait{rejectedToken: r.authToken, since: r.now()}
 			slog.Warn("messagereport: handoff delivery paused on rejected credential", "workspaceId", r.workspaceID, "oldSessionId", oldID, "newSessionId", id)

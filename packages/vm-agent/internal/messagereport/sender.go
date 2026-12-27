@@ -139,8 +139,10 @@ func (r *Reporter) sendBatchWithRetry(batch []outboxRow, url, token, wsID string
 			return nil
 		}
 		if time.Since(start) > r.cfg.RetryMaxElapsed {
-			return fmt.Errorf("retries exhausted after %v (last status=%d, err=%v)",
-				time.Since(start), statusCode, err)
+			// samAnswer=false names an answer that was not recognisably SAM's
+			// (an edge challenge page, a proxy error), retried by design.
+			return fmt.Errorf("retries exhausted after %v (last status=%d, samAnswer=%v, err=%v)",
+				time.Since(start), statusCode, answer.samRefusal, err)
 		}
 
 		if err := r.waitForRetry(delay, statusCode, err); err != nil {
@@ -383,15 +385,16 @@ func (r *Reporter) doPostWithContext(ctx context.Context, url, token string, bod
 	return r.readAnswer(resp), nil
 }
 
-// readAnswer reads at most ResponseMaxBytes of the body. A body longer than
-// that is never taken as SAM's refusal, so a SAM-shaped prefix of a longer
-// page cannot drop rows.
 // samAnswerReadMaxBytes bounds how much of an answer is read to decide whether
 // it is SAM's refusal. It is independent of ResponseMaxBytes, which only limits
 // what is kept for diagnostics, so a small diagnostics limit cannot hide SAM's
 // refusal.
 const samAnswerReadMaxBytes = 16 * 1024
 
+// readAnswer reads at most samAnswerReadMaxBytes of the body and keeps at most
+// ResponseMaxBytes of it for diagnostics. A body longer than the read limit is
+// never taken as SAM's refusal, so a SAM-shaped prefix of a longer page cannot
+// drop rows.
 func (r *Reporter) readAnswer(resp *http.Response) controlPlaneAnswer {
 	limit := DefaultResponseMaxBytes
 	if r != nil && r.cfg.ResponseMaxBytes > 0 {
