@@ -20,7 +20,8 @@
  *
  * A failed check either REVOKES the token (deletes it from KV: no later state can make it
  * valid, and rotation cannot recover a deleted token) or only REJECTS the call (the token
- * works again once the state recovers). Checks run in this order; the first failure wins.
+ * works again once the state recovers, or, for a retired generation, can still be exchanged
+ * by its own VM agent). Checks run in this order; the first failure wins.
  * Every revoking check runs before every rejecting one, so a reversible state (a suspension,
  * a pending approval, a stopped workspace) can never hide a permanent one and let the token
  * come back when the reversible state clears:
@@ -30,10 +31,10 @@
  * | workspace row missing                                 | revoke  | `workspace_missing`        |
  * | workspace user or project differs from the token's    | revoke  | `identity_mismatch`        |
  * | workspace `deleted`                                   | revoke  | `workspace_deleted`        |
- * | credential generation retired                         | revoke  | `generation_retired`       |
  * | `users` row missing (account deleted)                 | revoke  | `user_missing`             |
  * | no `project_members` row for (project, user)          | revoke  | `membership_missing`       |
  * | membership `removed` (offboarded)                     | revoke  | `membership_removed`       |
+ * | credential generation retired (kept for the exchange) | reject  | `generation_retired`       |
  * | user `suspended` (an admin can unsuspend)             | reject  | `user_suspended`           |
  * | user status not `active`/`pending` (unrecognised)     | reject  | `user_status_unrecognized` |
  * | user `pending` while signup approval is required      | reject  | `user_pending_approval`    |
@@ -123,14 +124,21 @@ function workspaceVerdict(
     return { reason: 'identity_mismatch', revoke: true };
   }
   if (row.status === 'deleted') return { reason: 'workspace_deleted', revoke: true };
-  // Issued to a runtime the workspace has since replaced: no later state can make it valid.
-  if ((data.callbackGeneration ?? null) !== row.callbackGeneration) {
-    return { reason: 'generation_retired', revoke: true };
-  }
   const actor = actorVerdict(
     row,
     signupApprovalRequiredFromStoredValue(env, row.signupApprovalSetting)
   );
+  // Permanent actor failures first, so the refusal below cannot hide them.
+  if (actor?.revoke) return actor;
+  // Issued to a runtime the workspace has since replaced. Refused, never valid again for a
+  // tool call, but kept: its own VM agent still has to exchange it for the new runtime's
+  // token (`mcp-token-rotation.ts`), and the old agent process can call a tool after the
+  // generation rotated and before that exchange. Deleting it there would strand the session.
+  // The exchange needs the new runtime's workspace token, so a copy alone gains nothing, and
+  // the record still idles out on its TTL.
+  if ((data.callbackGeneration ?? null) !== row.callbackGeneration) {
+    return { reason: 'generation_retired', revoke: false };
+  }
   if (actor) return actor;
   if (!WORKSPACE_CALLBACK_ACTIVE_STATUSES.has(row.status)) {
     return { reason: 'workspace_inactive', revoke: false };

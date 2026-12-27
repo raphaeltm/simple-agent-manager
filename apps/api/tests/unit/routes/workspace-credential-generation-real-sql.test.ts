@@ -366,14 +366,29 @@ describe('workspace credential generation across VM restart and rebuild — real
     expect(workspaceRow().callbackGeneration).toBe('generation-a');
   });
 
-  it('restart: a copied MCP token from A is refused and revoked without any exchange', async () => {
+  it('restart: a copied MCP token from A is refused for tools, and only B can exchange it', async () => {
+    const tokenA = await signCallbackToken(WORKSPACE_ID, env, {
+      callbackGeneration: 'generation-a',
+    });
     await storeMcpTokenForGeneration(MCP_TOKEN_A, 'generation-a');
     await stopIncarnationA();
     expect((await request('/restart')).status).toBe(200);
-    expect((await agentReportsReady(deliveredToken())).status).toBe(200);
+    const tokenB = deliveredToken();
+    expect((await agentReportsReady(tokenB)).status).toBe(200);
 
+    // Refused for a tool call, but kept: B's agent still has to exchange it.
     expect(await validateActiveWorkspaceMcpToken(env, MCP_TOKEN_A)).toBeNull();
-    expect(kv.store.has(`mcp:${MCP_TOKEN_A}`)).toBe(false);
+    expect(kv.store.has(`mcp:${MCP_TOKEN_A}`)).toBe(true);
+    // A copy with A's own credentials gains nothing ...
+    expect(
+      (await request('/mcp-token/rotate', { token: tokenA, body: { mcpToken: MCP_TOKEN_A } }))
+        .status
+    ).toBe(401);
+    // ... while B's agent exchanges it (control).
+    expect(
+      (await request('/mcp-token/rotate', { token: tokenB, body: { mcpToken: MCP_TOKEN_A } }))
+        .status
+    ).toBe(200);
   });
 
   it('restart: legacy credentials minted before generations existed die at the first rotation', async () => {

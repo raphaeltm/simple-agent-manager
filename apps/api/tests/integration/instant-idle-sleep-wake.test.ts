@@ -1009,9 +1009,11 @@ describe('Instant session wake after idle sleep', () => {
       agentSessionId: AGENT_SESSION_ID,
       callbackGeneration: woken.incarnation,
     });
-    // ... and the slept runtime's token is refused and revoked although the workspace runs.
+    // ... and the slept runtime's token is refused although the workspace runs. It is kept, not
+    // deleted (a VM restart's agent still has to exchange such a token), so it simply idles out;
+    // only the new runtime's workspace token could exchange it, for the same workspace.
     expect(await validateActiveWorkspaceMcpToken(env, 'mcp-token-of-slept-runtime')).toBeNull();
-    expect(await validateMcpToken(env.KV, 'mcp-token-of-slept-runtime')).toBeNull();
+    expect(kvValues.has('mcp:mcp-token-of-slept-runtime')).toBe(true);
   });
 
   it('preserves snapshot and creates no session or MCP token if workspace hydration is refused', async () => {
