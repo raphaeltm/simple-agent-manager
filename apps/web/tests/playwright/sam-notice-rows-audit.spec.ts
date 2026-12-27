@@ -403,11 +403,17 @@ for (const viewport of [
       await screenshot(page, `sam-notice-chat-ended-${viewport.name.toLowerCase()}`);
     });
 
-    // The newest message is taller than the screen, so the chat opens away from its end.
+    // The newest message is taller than the screen, so the chat can open away from its end.
     const TALL = [...MESSAGES, message('a-tall', 'assistant', TALL_ANSWER)];
 
     test('a chat that opened away from its end still shows why it ended', async ({ page }) => {
       const { row, end } = await openChatThatWillEnd(page, TALL);
+      // Whether the list opens there depends on timing, so put it there. Nothing the reader did.
+      await page.waitForTimeout(1_000);
+      await page
+        .getByRole('log', { name: 'Conversation' })
+        .getByTestId('virtuoso-scroller')
+        .evaluate((el) => el.scrollBy(0, -300));
       await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible();
       // Longer than the time in which the list itself may still be on its way to the end.
       await page.waitForTimeout(2_500);
