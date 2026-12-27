@@ -47,11 +47,13 @@ export interface WorkspacePlacementInput {
   authorityNodeClass?: PlacementAuthorityNodeClass;
   resolvedReservation?: ResolvedResourceReservation | null;
   /**
-   * Fairness guard for ranked placement: the node's startup backlog (`creating` workspaces) the
-   * caller observed when it chose this node over a less-queued alternative. The reservation is
+   * Fairness guard for ranked placement: the node's startup backlog (full-profile `creating`
+   * workspaces, `startupQueueWorkspaceSql`) the caller observed when it chose this node over a
+   * less-queued alternative. The reservation is
    * refused when the backlog has since grown, so a burst that ranked the same node first spreads
    * out instead of queueing behind itself. Null or absent means no fairness guard (pins, warm
-   * claims, a single candidate, or the bounded fallback); every capacity guard applies either way.
+   * claims, a single candidate, the bounded fallback, or a lightweight run, which waits for no
+   * build); every capacity guard applies either way.
    */
   maxStartupBacklog?: number | null;
   createdAt: string;

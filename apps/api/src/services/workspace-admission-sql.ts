@@ -13,6 +13,7 @@ import type { WorkspacePlacementInput } from './workspace-placement';
 import {
   ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL,
   RESOURCE_REQUIREMENTS_SOURCE_SQL,
+  startupQueueWorkspaceSql,
 } from './workspace-reservation-usage';
 
 /** Shared admission reads and parameter ordering for both atomic workspace mutations. */
@@ -131,7 +132,7 @@ export function buildWorkspaceAdmissionSql(
        active_reservations AS (
          SELECT
            COUNT(w.id) AS active_count,
-           COALESCE(SUM(CASE WHEN w.status = 'creating' THEN 1 ELSE 0 END), 0) AS startup_backlog,
+           COALESCE(SUM(CASE WHEN ${startupQueueWorkspaceSql('w')} THEN 1 ELSE 0 END), 0) AS startup_backlog,
            COALESCE(SUM(CASE
              WHEN w.id IS NULL THEN 0
              WHEN ${validReservationJsonSql('w.resolved_reservation_json')} THEN 0
@@ -332,7 +333,8 @@ function finalMeasuredPressurePredicateSql(): string {
       AND ${validCreatingWorkspacesSql()}
       -- CPU is compressible: bootstrap load must not veto the first reservation.
       -- Read occupancy in this claim so a concurrent co-tenant cannot bypass it.
-      AND (active.active_count = 0 OR (
+      -- A person's own machine has no ceiling, as in evaluateWorkspaceReservationCapacity.
+      AND (active.active_count = 0 OR n.node_class = 'user-owned' OR (
         ((CAST(json_extract(n.metrics_json, '$.cpuLoadAvg1') AS REAL) / n.trusted_provider_instance_vcpu_count) * 100)
           < policy.cpu_threshold_percent
       ))

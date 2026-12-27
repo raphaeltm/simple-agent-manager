@@ -20,6 +20,7 @@ interface FallbackSessionPollInput {
   projectId: string;
   sessionId: string;
   session: ChatSessionResponse | null;
+  isWaking: boolean;
   connectionState: ChatConnectionState;
   mergeRecentWindow: SessionTranscript['mergeRecentWindow'];
   /** Set while a user-triggered wake is in flight; see `serverStillHasStaleSleepingState`. */
@@ -40,6 +41,7 @@ export function useFallbackSessionPoll({
   projectId,
   sessionId,
   session,
+  isWaking,
   connectionState,
   mergeRecentWindow,
   sleepingWakePendingRef,
@@ -59,7 +61,9 @@ export function useFallbackSessionPoll({
     const becameVisible = documentVisible && !wasVisibleRef.current;
     wasVisibleRef.current = documentVisible;
 
-    if (!session || !['active', 'sleeping'].includes(session.status)) return;
+    if (!session) return;
+    // A wake in progress can show the chat as `failed` for a moment; keep asking.
+    if (!['active', 'sleeping'].includes(session.status) && !isWaking) return;
     if (session.status === 'active' && connectionState === 'connected') return;
     // Same reasoning as the chat socket's gate in `useSessionLifecycle`, applied
     // to the tab: nobody is reading this session while it is hidden, and this
@@ -140,6 +144,7 @@ export function useFallbackSessionPoll({
     };
   }, [
     session?.status,
+    isWaking,
     projectId,
     sessionId,
     hydrateState,

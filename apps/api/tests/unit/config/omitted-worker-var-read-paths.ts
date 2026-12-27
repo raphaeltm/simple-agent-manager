@@ -198,7 +198,7 @@ export const READ_PATHS: readonly ReadPath[] = [
     sources: [`${API}/services/machine-enrollment.ts`],
     read: (env) => {
       try {
-        return cloudflaredDownload(asEnv(env), 'amd64');
+        return cloudflaredDownload(asEnv(env), { os: 'linux', arch: 'amd64' });
       } catch (error) {
         // A release without pinned checksums is refused, never passed on to a machine.
         if (!(error instanceof AppError)) throw error;

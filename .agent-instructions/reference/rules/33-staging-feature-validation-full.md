@@ -26,7 +26,7 @@ Before testing any feature, you MUST walk backwards through the user journey to 
 
 ### Step 1: Identify What You're Validating
 
-Read the recent git history, CLAUDE.md "Recent Changes" section, or the task description to identify which features need validation.
+Read the recent git history, the `/changelog` skill, or the task description to identify which features need validation.
 
 For each feature, write a one-sentence description of **what a user would accomplish** with it. Not what the code does — what the user does.
 

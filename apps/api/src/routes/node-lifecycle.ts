@@ -166,6 +166,7 @@ nodeLifecycleRoutes.post('/:id/ready', async (c) => {
           repository: schema.workspaces.repository,
           branch: schema.workspaces.branch,
           projectId: schema.workspaces.projectId,
+          workspaceProfile: schema.workspaces.workspaceProfile,
         })
         .from(schema.workspaces)
         .where(
@@ -197,6 +198,11 @@ nodeLifecycleRoutes.post('/:id/ready', async (c) => {
             branch: workspace.branch,
             ...gitSource,
             callbackToken,
+            // Same profile signal the TaskRunner dispatch sends
+            // (workspace-dispatch-step.ts). Omitting it would make the agent run a
+            // full devcontainer build, and take the build slot, for a workspace the
+            // control plane counts as lightweight (startupQueueWorkspaceSql).
+            lightweight: workspace.workspaceProfile === 'lightweight',
           });
           await innerDb
             .update(schema.workspaces)
@@ -269,7 +275,11 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
   if (!nodeRow || nodeStatusTerminatesCallbacks(nodeRow.status)) {
     rejectTerminalNodeCallback(nodeId, nodeRow?.status, 'origin_ca_certificate');
   }
-  if (isUserOwnedNodeClass(nodeRow.nodeClass) || (nodeRow.transport === 'cloudflare-tunnel' || nodeRow.transport === 'reverse-tunnel')) {
+  if (
+    isUserOwnedNodeClass(nodeRow.nodeClass) ||
+    nodeRow.transport === 'cloudflare-tunnel' ||
+    nodeRow.transport === 'reverse-tunnel'
+  ) {
     log.error('node_origin_ca_certificate.denied_user_owned', {
       nodeId,
       nodeClass: nodeRow.nodeClass,

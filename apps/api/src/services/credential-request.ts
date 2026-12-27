@@ -78,6 +78,16 @@ export async function prepareCloudCredential(
 
   const tokenToEncrypt = serializeCredentialToken(providerName, body);
   const validation = await validateCloudCredentialRequest(body, env);
+  // Only an explicit authentication/permission refusal proves the candidate unusable.
+  // Timeouts, throttling and provider outages must not prevent storing a credential.
+  // DigitalOcean probes /account, whose account:read scope is not required to manage
+  // droplets. Its 403 cannot establish that a provisioning token is unusable.
+  if (
+    !validation.valid &&
+    (validation.status === 401 || (validation.status === 403 && providerName !== 'digitalocean'))
+  ) {
+    throw errors.badRequest(validation.error ?? validation.message);
+  }
   return { providerName, tokenToEncrypt, validation };
 }
 

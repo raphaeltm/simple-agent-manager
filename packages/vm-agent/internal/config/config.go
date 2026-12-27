@@ -74,7 +74,8 @@ type Config struct {
 	JWKSFetchTimeout          time.Duration // Timeout for startup JWKS fetches (env: JWKS_FETCH_TIMEOUT, default: 10s)
 
 	// StandaloneCloneFilter is the resolved git partial-clone filter for
-	// standalone (container) workspace clones. Empty means "full clone".
+	// workspace clones; VM workspaces use it only for the hosts in
+	// gitrepo.CloneFilterSpeedsUp. Empty means "full clone".
 	// See DefaultStandaloneCloneFilter and env STANDALONE_CLONE_FILTER.
 	StandaloneCloneFilter string
 
@@ -176,6 +177,7 @@ type Config struct {
 	DevcontainerBuildTimeout time.Duration // Max time for a single devcontainer up call (env: DEVCONTAINER_BUILD_TIMEOUT, default: 15m)
 
 	// WorkspaceBuildQueueDepth limits concurrent devcontainer builds on this VM.
+	// Lightweight setups build no image and do not take a slot.
 	// Configurable per constitution principle XI.
 	WorkspaceBuildQueueDepth int // Concurrent build slots (env: WORKSPACE_BUILD_QUEUE_DEPTH, default: 1)
 

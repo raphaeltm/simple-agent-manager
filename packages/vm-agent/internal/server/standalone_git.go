@@ -68,9 +68,9 @@ if [ -n "$path" ]; then
 fi
 
 exchange_token={{ git_credential_exchange_token }}
-curl -fsS --max-time {{ credential_timeout_seconds }} \
-  -H "Authorization: Bearer ${exchange_token}" \
-  "${endpoint}?${credential_query}" 2>/dev/null || true
+# Through a pipe, not as an argument: on a Mac every user can read the arguments of every program.
+printf 'header = "Authorization: Bearer %s"\n' "$exchange_token" |
+  curl -K - -fsS --max-time {{ credential_timeout_seconds }} "${endpoint}?${credential_query}" 2>/dev/null || true
 `
 
 func renderStandaloneGitCredentialHelperScript(timeout time.Duration, exchangeToken string) (string, error) {

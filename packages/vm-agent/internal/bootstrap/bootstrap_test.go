@@ -2040,6 +2040,124 @@ func TestPrepareWorkspaceMarksReady(t *testing.T) {
 	}
 }
 
+// TestPrepareWorkspaceReportsEffectiveProfileEveryTime: /ready names the profile
+// the setup actually used, "full" included. The control plane counts a later
+// restart as a queued build from this value; omitting "full" would leave an earlier
+// "lightweight" in place after the repository gains a devcontainer config, and the
+// agent's slot gate (ClonedRepositoryHasNoDevcontainerConfig) would then disagree.
+func TestPrepareWorkspaceReportsEffectiveProfileEveryTime(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withConfig bool
+		want       string
+	}{
+		{name: "repository with a devcontainer config", withConfig: true, want: "full"},
+		{name: "repository without a devcontainer config", want: "lightweight"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockBinDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(mockBinDir, "devcontainer"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", mockBinDir+":"+os.Getenv("PATH"))
+
+			const workspaceID = "ws-ready-profile"
+			readyCalled := false
+			reported := "<absent>"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/workspaces/"+workspaceID+"/ready" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					return
+				}
+				readyCalled = true
+				var payload map[string]interface{}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode ready payload: %v", err)
+				}
+				if v, ok := payload["workspaceProfile"].(string); ok {
+					reported = v
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"running"}`))
+			}))
+			defer server.Close()
+
+			workspaceDir := t.TempDir()
+			if tc.withConfig {
+				if err := os.MkdirAll(filepath.Join(workspaceDir, ".devcontainer"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(workspaceDir, ".devcontainer", "devcontainer.json"), []byte(`{"image":"example"}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := &config.Config{
+				WorkspaceID:                   workspaceID,
+				ControlPlaneURL:               server.URL,
+				CallbackToken:                 "cb-ready-profile",
+				WorkspaceDir:                  workspaceDir,
+				DefaultDevcontainerConfigPath: filepath.Join(t.TempDir(), "default-devcontainer.json"),
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := PrepareWorkspace(ctx, cfg, ProvisionState{}, nil); err != nil {
+				t.Fatalf("PrepareWorkspace: %v", err)
+			}
+			if !readyCalled {
+				t.Fatal("expected PrepareWorkspace to call /ready")
+			}
+			if reported != tc.want {
+				t.Fatalf("/ready workspaceProfile = %q, want %q", reported, tc.want)
+			}
+		})
+	}
+}
+
+func TestClonedRepositoryHasNoDevcontainerConfig(t *testing.T) {
+	write := func(t *testing.T, path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  bool
+	}{
+		{name: "not cloned yet", setup: func(*testing.T, string) {}, want: false},
+		{name: "cloned without a config", setup: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+		}, want: true},
+		{name: "cloned with .devcontainer/devcontainer.json", setup: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+			write(t, filepath.Join(dir, ".devcontainer", "devcontainer.json"), "{}")
+		}, want: false},
+		{name: "cloned with .devcontainer.json", setup: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+			write(t, filepath.Join(dir, ".devcontainer.json"), "{}")
+		}, want: false},
+		{name: "cloned with a named config", setup: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+			write(t, filepath.Join(dir, ".devcontainer", "py", "devcontainer.json"), "{}")
+		}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tc.setup(t, dir)
+			if got := ClonedRepositoryHasNoDevcontainerConfig(dir); got != tc.want {
+				t.Fatalf("ClonedRepositoryHasNoDevcontainerConfig = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if ClonedRepositoryHasNoDevcontainerConfig("") {
+		t.Fatal("an empty workspace dir must not count as a cloned repository")
+	}
+}
+
 func TestPrepareWorkspaceMarksReadyAsRecoveryWhenFallbackIsUsed(t *testing.T) {
 	mockBinDir := t.TempDir()
 	mockDevcontainer := filepath.Join(mockBinDir, "devcontainer")

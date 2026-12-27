@@ -116,6 +116,44 @@ describe('attachWakeState (hydration)', () => {
     expect(result?.wakeAttemptId).toBe('01ATTEMPT2');
   });
 
+  // A wake whose agent refuses its old session marks the chat failed, then starts afresh.
+  it.each([
+    ['waking', 'delegated', 'waking'],
+    ['restored', 'delegated', 'waking'],
+    ['waking', 'failed', undefined],
+    ['restored', 'in_progress', undefined],
+    ['failed', 'delegated', undefined],
+  ])(
+    'reports for a failed chat whether its wake goes on (%s, task %s)',
+    async (recoveryStatus, taskStatus, expected) => {
+      const { sqlite, db } = makeDb();
+      seedSnapshot(sqlite, {
+        chatSessionId: SESSION_ID,
+        recoveryStatus,
+        recoveryTaskId: 'recovery-task-1',
+      });
+      seedTask(sqlite, 'recovery-task-1', 'agent_session');
+      sqlite.prepare(`UPDATE tasks SET status = ?`).run(taskStatus);
+
+      const result = await attachWakeState(db, BASE_STATE, {
+        projectId: 'p1',
+        sessionId: SESSION_ID,
+        sessionStatus: 'failed',
+      });
+
+      expect(result).toMatchObject(BASE_STATE);
+      expect(result?.recoveryStatus).toBe(expected);
+
+      const withoutState = await attachWakeState(db, null, {
+        projectId: 'p1',
+        sessionId: SESSION_ID,
+        sessionStatus: 'failed',
+      });
+      expect(withoutState).toMatchObject({ activity: 'idle' });
+      expect(withoutState?.recoveryStatus).toBe(expected);
+    }
+  );
+
   it("does not leak another session's wake", async () => {
     // Discriminating: the join predicate is the only thing preventing this.
     // Delete `eq(sessionSnapshots.chatSessionId, sessionId)` and this fails.

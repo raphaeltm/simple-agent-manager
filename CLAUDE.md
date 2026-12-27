@@ -190,8 +190,6 @@ GitHub Actions secret names cannot start with `GITHUB_*`, so GitHub App secrets 
 | GitHub Environment    | `GH_`     | `GH_CLIENT_ID`     |
 | Worker runtime / .env | `GITHUB_` | `GITHUB_CLIENT_ID` |
 
-Full env var reference: use the `env-reference` skill or see `apps/api/.env.example`.
-
 ## Wrangler Binding Rule (CRITICAL)
 
 Environment-specific `[env.*]` sections are NOT checked into the repository. They are generated at deploy time by `scripts/deploy/sync-wrangler-config.ts` from Pulumi outputs + the top-level config. When adding ANY new binding to `wrangler.toml`, add it to the **top-level section only**. The sync script copies static bindings (Durable Objects, AI), resolves Durable Object migrations against the target Worker's deployed migration tag, and generates dynamic bindings (D1, KV, R2, worker name, routes, tail_consumers) automatically. The CI quality check (`pnpm quality:wrangler-bindings`) verifies that no env sections are committed and that required binding types are present at the top level. See `.claude/rules/07-env-and-urls.md` for details.
@@ -215,6 +213,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 
 ## Development Guidelines
 
+- **Shell commands: clean, clear, simple** — one purpose each, literal paths, no long chains, expansion tricks or nested quoting. Real logic goes in a script file in `.tmp/`. Claude Code asks Raphaël about commands it cannot read, which stops the work. If Raphaël refuses one, ask; never reword it.
 - **Fix all build/lint errors** before pushing — even pre-existing ones
 - **No dead code** — if code is no longer referenced, remove it in the same change
 - **Capability tests required** — every multi-component feature needs at least one test that exercises the complete happy path across system boundaries. Component tests alone are not sufficient. See `.claude/rules/10-e2e-verification.md`.
@@ -260,9 +259,7 @@ If the bug is blocking the current task or is a small adjacent fix, fix it in th
 
 ## Troubleshooting
 
-- **Build errors**: Run builds in dependency order (see Build Order above)
 - **Test failures**: Check Miniflare bindings are configured in `vitest.config.ts`
-- **Staging issues**: see Development Approach items 3-4.
 
 ## Task Tracking
 
@@ -286,7 +283,3 @@ Tasks tracked as markdown in `tasks/` (backlog -> active -> archive). See `tasks
 - Tailwind CSS v4 (Web), Astro + Starlight (Marketing site)
 - @mastra/core (AI agent orchestration), workers-ai-provider (Workers AI bridge)
 - ACP Go SDK, `agent subprocess management` + `gorilla/websocket` (VM Agent)
-
-## Recent Changes
-
-Not kept here: use `/changelog`, then `git log --oneline -20`.

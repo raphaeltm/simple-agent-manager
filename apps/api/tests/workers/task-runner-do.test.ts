@@ -746,6 +746,7 @@ describe('stable TaskRunner reactivation', () => {
       old.rejectedAutoProvisionedNodeId = 'old-rejected-node';
       old.workspacePlacementRejections = 3;
       old.startupBacklogConflicts = 3;
+      old.machineUpdateWaitStartedAt = 1;
       await instance.ctx.storage.put('state', old);
       await instance.ctx.storage.deleteAlarm();
       expect(await instance.ensureStarted('wake-1')).toBe(false);
@@ -754,6 +755,7 @@ describe('stable TaskRunner reactivation', () => {
       const waking = (await instance.ctx.storage.get<TaskRunnerState>('state'))!;
       expect(waking.rejectedAutoProvisionedNodeId).toBeUndefined();
       expect(waking.workspacePlacementRejections).toBe(0);
+      expect(waking.machineUpdateWaitStartedAt).toBeUndefined();
       expect(waking.startupBacklogConflicts).toBe(0);
       waking.currentStep = 'workspace_creation';
       waking.stepResults.nodeId = 'already-selected';

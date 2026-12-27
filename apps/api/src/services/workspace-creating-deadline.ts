@@ -2,10 +2,10 @@
  * When a workspace in 'creating' has run out of time. One rule, shared by the TaskRunner's
  * workspace_ready step, the provisioning-timeout cron and the stuck-task sweep.
  *
- * A node builds one workspace at a time, so 'creating' has two phases:
+ * A node builds one full workspace at a time, so 'creating' has two phases:
  *   queued    the reservation exists, waiting for the node's build slot
- *   building  the VM agent took the slot (`build_started_at`, written by the build-started
- *             callback, first write wins)
+ *   building  the VM agent took the slot, or started a lightweight setup, which skips it
+ *             (`build_started_at`, written by the build-started callback, first write wins)
  * A queued attempt may wait up to the queue budget from the start of the attempt
  * (`creating_started_at`). Once the build starts it has the build budget from that moment, so
  * time spent queued never eats into the build. A build that starts just inside the queue budget
@@ -22,9 +22,7 @@
  * Throughput at the default 60-minute queue budget: about 20 queued builds of ~3 minutes on one
  * node before the last one times out. Ranking spreads a burst across nodes first.
  */
-import {
-  DEFAULT_WORKSPACE_BUILD_QUEUE_TIMEOUT_MINUTES,
-} from '@simple-agent-manager/scheduler-core';
+import { DEFAULT_WORKSPACE_BUILD_QUEUE_TIMEOUT_MINUTES } from '@simple-agent-manager/scheduler-core';
 
 import type { Env } from '../env';
 import { resolveAdminSetting } from './admin-settings-resolution';

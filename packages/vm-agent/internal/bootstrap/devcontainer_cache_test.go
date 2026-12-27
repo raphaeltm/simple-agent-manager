@@ -250,7 +250,7 @@ func TestStalledBuildsLeaveTimeForTheNextStep(t *testing.T) {
 	}{
 		{"stored image stalls", `[ -n "$CACHED" ] && exec sleep 60`, 0, false, "[true false]"},
 		{"stored image stalls, short build timeout", `[ -n "$CACHED" ] && exec sleep 60`, time.Second, false, "[true false]"},
-		{"every build of the repo stalls", `case "$*" in *default.json*) ;; *) exec sleep 60 ;; esac`, time.Hour, true, "[true false false]"},
+		{"every build of the repo stalls", `case "$*" in *default-ws-1.json*) ;; *) exec sleep 60 ;; esac`, time.Hour, true, "[true false false]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -288,7 +288,7 @@ echo c2 > "$STATE/running"`)
 			}
 			data, _ := os.ReadFile(filepath.Join(n.state, "up"))
 			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-			if len(lines) != 2 || !strings.Contains(lines[1], n.cfg.DefaultDevcontainerConfigPath) {
+			if len(lines) != 2 || !strings.Contains(lines[1], defaultDevcontainerConfigPathFor(n.cfg)) {
 				t.Fatalf("want one repo build and then the default image, got:\n%s", data)
 			}
 			assertNoRestoredFiles(t, n.cacheDir)

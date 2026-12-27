@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -12,11 +13,13 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -156,7 +159,15 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 	return server.Listener.Addr().String(), nil
 }
 
-func (l *stubLauncher) Inside(dir string) string { return dir }
+func (l *stubLauncher) Tools(context.Context) error        { return nil }
+func (l *stubLauncher) Warm(context.Context, string) error { return nil }
+func (l *stubLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
+
+func (l *stubLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return containerLauncher{}.Dial(ctx, address)
+}
 
 func (l *stubLauncher) Address(_ context.Context, id string) (string, error) {
 	l.mu.Lock()
@@ -496,7 +507,7 @@ func TestAnInterruptedStartIsReportedAfterARestart(t *testing.T) {
 	r.sam.setStatus("/api/workspaces/WS2/provisioning-failed", 409)
 	next.settle(ctx)
 	next.settle(ctx)
-	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !healthy(ctx, next.address("WS2")) {
+	if slot := next.get("WS2"); slot == nil || !slot.HandedOver || !next.healthy(ctx, next.address("WS2")) {
 		t.Fatalf("a workspace SAM uses was given up: %+v", slot)
 	}
 }
@@ -619,7 +630,7 @@ func TestSlotsSurviveARestartAndFinishDeleting(t *testing.T) {
 		t.Fatalf("%d starts: only the ended slot needs another", n)
 	}
 	for _, id := range []string{"RUNS", "ENDED"} {
-		if !healthy(ctx, next.address(id)) {
+		if !next.healthy(ctx, next.address(id)) {
 			t.Errorf("%s does not answer after the restart", id)
 		}
 	}
@@ -669,7 +680,11 @@ type processLauncher struct {
 	runs map[string]*exec.Cmd
 }
 
-func (l *processLauncher) Inside(dir string) string { return dir }
+func (l *processLauncher) Tools(context.Context) error        { return nil }
+func (l *processLauncher) Warm(context.Context, string) error { return nil }
+func (l *processLauncher) Prepare(dir string) (place, error) {
+	return place{Dir: dir, UserID: os.Getuid(), Ports: containerPorts}, os.MkdirAll(dir, 0o700)
+}
 
 func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, error) {
 	cmd := exec.Command(spec.Binary)
@@ -685,7 +700,10 @@ func (l *processLauncher) Start(_ context.Context, spec launchSpec) (string, err
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runs[spec.WorkspaceID] = cmd
-	return fmt.Sprintf("127.0.0.1:%d", slotIngressPort), cmd.Start()
+	return fmt.Sprintf("127.0.0.1:%d", containerPorts.Tunnel), cmd.Start()
+}
+func (l *processLauncher) Dial(ctx context.Context, address string) (net.Conn, error) {
+	return containerLauncher{}.Dial(ctx, address)
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
@@ -773,5 +791,62 @@ func TestSlotRunsTheRealAgent(t *testing.T) {
 	last["workspaceGeneration"] = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	if w := call(r.http, "DELETE", "/workspaces/WS1", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), last); w.Code != 200 {
 		t.Errorf("delete: %d %s", w.Code, w.Body)
+	}
+}
+
+// npm itself is asked: it alone knows the name it sets an old version aside with.
+func TestSharedAgentsInstallAfterNpmWasStoppedHalfway(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm is needed")
+	}
+	prefix, source := t.TempDir(), t.TempDir()
+	modules := filepath.Join(prefix, "lib", "node_modules")
+	install := func(version string) error {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(source, "package.json"), []byte(`{"name":"@sam-test/agent","version":"`+version+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pack := exec.Command("npm", "pack", "--silent")
+		pack.Dir = source
+		if out, err := pack.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		cmd := exec.Command("npm", "install", "-g", "--offline", "--no-audit", "--no-fund", filepath.Join(source, "sam-test-agent-"+version+".tgz"))
+		cmd.Env = append(os.Environ(), "NPM_CONFIG_PREFIX="+prefix, "NPM_CONFIG_CACHE="+filepath.Join(source, "cache"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+	if err := install("1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha1.Sum([]byte(filepath.Join(modules, "@sam-test", "agent")))
+	name := regexp.MustCompile("[^a-zA-Z0-9]+").ReplaceAllString(base64.StdEncoding.EncodeToString(digest[:]), "")[:8]
+	retired := filepath.Join(modules, "@sam-test", ".agent-"+name)
+	leave := func() {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(retired, 0o755), os.WriteFile(filepath.Join(retired, "package.json"), nil, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave()
+	// The npm that comes with nodeVersion fails here. Another npm on the test computer may cope.
+	if err := install("2.0.0"); err == nil {
+		t.Log("this npm copes with what it left behind")
+	} else if !strings.Contains(err.Error(), "ENOTEMPTY") {
+		t.Fatal(err)
+	}
+	leave()
+	if err := deleteRetired(modules); err != nil || exists(retired) {
+		t.Fatalf("what npm left behind is still there: %v", err)
+	}
+	if err := install("3.0.0"); err != nil {
+		t.Error(err)
+	}
+	installed, err := os.ReadFile(filepath.Join(modules, "@sam-test", "agent", "package.json"))
+	if err != nil || !strings.Contains(string(installed), "3.0.0") {
+		t.Errorf("the new version is not there: %s %v", installed, err)
 	}
 }
