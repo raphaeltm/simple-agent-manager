@@ -111,6 +111,6 @@ describe('workspace provisioning paths all run the checkout-branch guard', () =>
 
     expect(instant).toContain('ensureWorkspaceBranchOnRemote');
     expect(vmDelegate).toContain('ensureWorkspaceBranchOnRemote');
-    expect(vmCreation).toContain('ensureBranchExistsOnRemote(state, rc),');
+    expect(vmCreation).toContain('ensureBranchExistsOnRemote(state, rc, linked),');
   });
 });

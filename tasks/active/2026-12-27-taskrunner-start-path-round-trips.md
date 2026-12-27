@@ -29,16 +29,19 @@ The control-plane phases (selection, creation, dispatch, agent session) sum to ~
 
 Serial round trips per phase (every trip waits a simulated 40 ms; concurrent trips count once):
 
-| Phase              | Before | After |
-| ------------------ | ------ | ----- |
-| node_selection     | 14     | 11    |
-| workspace_creation | 30     | 17    |
-| workspace_dispatch | 11     | 9     |
-| workspace_ready    | 3      | 3     |
-| agent_session      | 35     | 21    |
-| **Total**          | **93** | **61** |
+| Phase              | Before | After  |
+| ------------------ | ------ | ------ |
+| node_selection     | 14     | 11     |
+| workspace_creation | 30     | 20     |
+| workspace_dispatch | 11     | 10     |
+| workspace_ready    | 3      | 3      |
+| agent_session      | 35     | 24     |
+| **Total**          | **93** | **68** |
 
-At ~150 ms per round trip that is ~4.8 s less on a warm start.
+At ~150 ms per round trip that is ~3.75 s less on a warm start: about half of the ~8 s the
+goal asked for. Both columns ran without a GitHub App, so neither creates the output branch.
+The budget test now configures one; creating the branch adds 4 serial trips to
+workspace_creation (budget 24, total 72). Shortfall against the ~5 s goal: see Follow-ups.
 
 Biggest single cost before: the task execution-authority check
 (`SELECT id FROM tasks WHERE id=? AND project_id=? AND user_id=? AND status IN (...)`) ran 24
@@ -62,19 +65,20 @@ times, several times back to back with only reads in between.
       first), admission-lease release, compute metering and bookkeeping run concurrently. The
       recovery re-entry paths already ran them in either order. `settleAll` awaits every promise
       before rethrowing, so nothing writes after the error path starts (rule 45).
-- [x] Inside bookkeeping, session linking, the output-branch write and the remote branch
-      ensure run concurrently behind the recovery-authority check. The branch write keeps its own
-      check immediately before the GitHub write (`beforeRemoteWrite`); session linking keeps its
-      compare-and-sets. All three are idempotent on retry.
-- [x] `fetchNodeAgent`: the routing read of `nodes.runtime/transport` and the caller's
-      `beforeExternalMutation` run concurrently. The guard still completes before any request
-      leaves, which is the order it protects.
+- [x] Inside bookkeeping, session linking runs first-class; the output-branch write waits for
+      it, and the remote branch ensure overlaps only its lookups (project repo read) and waits for
+      the link before its GitHub write (`writePrecondition`, then `beforeRemoteWrite`). A refused
+      link therefore still blocks both writes, as in the sequential order (review finding).
+      All three are idempotent on retry.
+- [ ] ~~`fetchNodeAgent`: routing read alongside `beforeExternalMutation`~~ REVERTED after
+      review: on prompt delivery the hook is not a pure check (`vm-prompt-delivery-adapter.ts`
+      `beforeSubmit` marks `session_inbox` submitting), so it must stay after route resolution.
 - [x] `runMaybePhased({ calleeGuards: true })` for `create_vm_agent_session` and
       `start_acp_session`: their only mutation is a node-agent request that already runs
       `beforeExternalMutation` immediately before it leaves. The skipped check was the same check
       with only reads between it and the kept one.
-- [x] `markVmAgentContainerActiveWorkStarted(…, beforeMark)`: the start path's guard runs
-      alongside the container-runtime read and completes before the container is marked.
+- [ ] ~~`markVmAgentContainerActiveWorkStarted(…, beforeMark)`~~ REVERTED with the item above
+      (same files, `node-agent.ts` / `vm-agent-container.ts` are back to `main`).
 - [x] Agent-session row and runtime contract are one upsert (was an existence read, an insert
       or update, a second guard and a contract update). Both writes sat behind the first guard
       before; they are now one write behind it.
@@ -83,6 +87,14 @@ times, several times back to back with only reads in between.
 - [x] Dispatch: the callback-token generation read and the project repository read run
       concurrently.
 - [x] Round-trip budget test through the real step handlers, with per-phase serial budgets.
+- [x] Outcome tests on real D1 (`tests/workers/task-runner-start-path-ordering.test.ts`): one
+      event per transition, lost delegated and in_progress compare-and-sets write no event, a
+      refused session link writes no output branch and makes no GitHub call. Each proven red with
+      its guard removed.
+- [x] `settleAll` extracted (`task-runner/settle-all.ts`) and unit-tested: waits for siblings,
+      permanent failure (including a revoked recovery authority) wins.
+- [x] Agent-session upsert on real SQLite: retry resets status/error, keeps unnamed
+      profile/skill, rewrites the contract (proven red with an unconditional profile write).
 
 ## Guards (unchanged)
 
@@ -96,22 +108,23 @@ times, several times back to back with only reads in between.
 
 ## Shared helpers also on the Instant path (rule 61)
 
-`startSamAwareAgentSession`, `runMaybePhased`, `fetchNodeAgent`, `startAgentSessionOnNode` and
-`markVmAgentContainerActiveWorkStarted` are shared with `services/instant-session.ts`. Instant
-passes no `beforeExternalMutation`, so the guard changes are no-ops there; the upsert and early
-reads apply to both runtimes. Instant bootstrap tests are part of the validation below.
+`startSamAwareAgentSession` (agent-session upsert, early reads) and `runMaybePhased` are shared
+with `services/instant-session.ts`. Instant passes no `beforeExternalMutation`, so
+`calleeGuards` is a no-op there; the upsert and early reads apply to both runtimes. Instant
+bootstrap tests pass (`tests/unit/services/instant-session.test.ts`, Workers instant suites).
 
 ## Follow-ups noted, not done here
 
-- node_selection issues the reusable-node candidate SELECT twice (one round trip).
-- GitHub-app credential resolution for the branch ensure makes ~7 sequential reads
-  (`platform_settings` by key, `platform_credentials`); a per-isolate cache would cut them.
-- Recovery-authority check before every `updateD1ExecutionStep` could fold into that UPDATE.
+Tracked in `tasks/backlog/2026-12-27-taskrunner-start-path-round-trips-follow-ups.md`:
+node_selection's duplicate candidate SELECT, GitHub-app credential reads and token mint behind
+the link gate, folding the recovery-authority check into `updateD1ExecutionStep`, and the
+reverted `fetchNodeAgent` overlap (needs a pure-check/claim split of the delivery hook).
 
 ## Acceptance criteria
 
 - [ ] Staging `runner_start` phase medians drop (before/after from `lifecycle_phase_timings`)
 - [ ] `runner_wake` medians do not regress
 - [x] Round-trip budget test fails above the stated per-phase budgets
-- [ ] Existing TaskRunner, bootstrap and Instant tests pass
+- [x] Existing TaskRunner, bootstrap and Instant tests pass (API unit suite: 4,318 files,
+      20,063 passed, 0 failed)
 - [ ] PR states each moved step's dependency and why its new order is safe

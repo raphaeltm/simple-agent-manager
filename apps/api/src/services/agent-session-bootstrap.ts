@@ -105,9 +105,10 @@ export interface SamAwareAgentStartResult {
 /**
  * Create the agent session row, or reset it for a retried start, together with the runtime
  * contract it runs under: one write instead of an existence read, a write and a contract
- * update. A retry keeps the profile and skill unless this start names them.
+ * update. A retry keeps the profile and skill unless this start names them. Exported for
+ * `tests/unit/services/agent-session-row-upsert.test.ts`.
  */
-async function ensureAgentSessionRow(
+export async function ensureAgentSessionRow(
   db: Db,
   input: SamAwareAgentStartInput,
   agentSessionId: string,
@@ -262,13 +263,16 @@ export async function startSamAwareAgentSession(
   // injection point shared by BOTH runtimes — the VM path (task-runner/agent-session-step)
   // and the cf-container Instant path (instant-session.ts) both funnel through here, so a
   // change made once applies to both (rule 61).
+  // Wrapped so a synchronous throw (a missing encryption key) surfaces where the value is
+  // awaited, inside the try below, and the session row is marked failed as before.
   const sessionMcpServersRead = settled(
-    buildSessionMcpServers(
-      db,
-      { baseDomain: env.BASE_DOMAIN, encryptionKey: getCredentialEncryptionKey(env) },
-      { userId: input.userId, projectId: input.projectId },
-      mcpToken
-    )
+    (async () =>
+      buildSessionMcpServers(
+        db,
+        { baseDomain: env.BASE_DOMAIN, encryptionKey: getCredentialEncryptionKey(env) },
+        { userId: input.userId, projectId: input.projectId },
+        mcpToken
+      ))()
   );
 
   try {

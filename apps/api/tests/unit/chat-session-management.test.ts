@@ -211,7 +211,7 @@ describe('TDF-6 Fix 3: Workspace-session linking', () => {
     const bookkeepingCalls = wsCreationSection.split('ensureWorkspaceBookkeeping').length - 1;
     expect(bookkeepingCalls).toBeGreaterThanOrEqual(2);
     expect(taskRunnerDoSource).toContain('async function ensureWorkspaceBookkeeping(');
-    expect(taskRunnerDoSource).toContain('ensureSessionLinked(state, workspaceId, rc),');
+    expect(taskRunnerDoSource).toContain('ensureSessionLinked(state, workspaceId, rc);');
   });
 });
 

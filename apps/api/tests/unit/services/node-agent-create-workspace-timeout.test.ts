@@ -129,12 +129,6 @@ describe('createWorkspaceOnNode cf-container timeout plumbing', () => {
       sleepAfter: '10m',
     });
     mocks.container.markVmAgentContainerRequestInterrupted.mockResolvedValue(null);
-    // The real helper runs the caller's guard alongside its container lookup.
-    mocks.container.markVmAgentContainerActiveWorkStarted.mockImplementation(
-      async (_env: unknown, _nodeId: string, _input: unknown, beforeMark?: () => Promise<void>) => {
-        await beforeMark?.();
-      }
-    );
     mocks.drizzle.mockReturnValue({
       select: () => ({
         from: () => ({

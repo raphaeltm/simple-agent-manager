@@ -18,6 +18,7 @@ import { resolvePlacementAdmissionPolicy } from '../../services/node-lifetime-ad
 import { markVmAdmissionPlaced } from '../../services/vm-admission-control';
 import { reserveWorkspacePlacement } from '../../services/workspace-placement';
 import { persistPlacementDiagnostics, updatePlacementDiagnostics } from './placement-diagnostics';
+import { settleAll } from './settle-all';
 import { ensureSessionLinked } from './state-machine';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 import { ensureBranchExistsOnRemote } from './workspace-branch';
@@ -267,7 +268,8 @@ async function createAndProvisionWorkspace(
   await rc.ctx.storage.put('state', state);
   await claimWorkspaceAllocationForTask(state, rc, workspaceId, now);
   // After the first-owner claim these are independent of each other: the admission lease
-  // release, compute metering and the bookkeeping below touch disjoint rows, and the
+  // release, compute metering and the bookkeeping below write disjoint columns (they share
+  // only `tasks.updated_at`, which no step compare-and-sets on), and the
   // recovery paths above already run them in either order. All settle before the step
   // returns, so none can write after an error path has moved on (rule 45).
   await settleAll([
@@ -317,25 +319,17 @@ async function ensureWorkspaceBookkeeping(
   now = new Date().toISOString()
 ): Promise<void> {
   await rc.assertRecoveryAuthority(state);
-  // Independent writes, all behind the check above. The remote branch write keeps its own
-  // recovery-authority check immediately before it (`beforeRemoteWrite`); session linking
-  // keeps its compare-and-set predicates. Each is idempotent, so a retried step re-runs
-  // all three safely.
+  // Session linking carries its own checks (recovery-fence compare-and-sets, a current
+  // recovery attempt, no conflicting linkage), so both writes after it wait for it to succeed,
+  // as when these ran in sequence. Only the remote branch ensure's lookups (project repo,
+  // GitHub credentials) overlap the link; its GitHub write then re-checks recovery authority
+  // (`beforeRemoteWrite`). Each step is idempotent, so a retried step re-runs all three safely.
+  const linked = ensureSessionLinked(state, workspaceId, rc);
   await settleAll([
-    ensureSessionLinked(state, workspaceId, rc),
-    setOutputBranch(state, rc, now),
-    ensureBranchExistsOnRemote(state, rc),
+    linked,
+    linked.then(() => setOutputBranch(state, rc, now)),
+    ensureBranchExistsOnRemote(state, rc, linked),
   ]);
-}
-
-/**
- * Await every promise, then rethrow the first rejection. Unlike `Promise.all`, no sibling
- * is still running when the caller's error path begins.
- */
-async function settleAll(work: Promise<unknown>[]): Promise<void> {
-  const results = await Promise.allSettled(work);
-  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failed) throw failed.reason;
 }
 
 async function startComputeTrackingBestEffort(
