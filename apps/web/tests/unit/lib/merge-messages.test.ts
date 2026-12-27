@@ -3,10 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { hasActiveLoopbackGuidance } from '../../../src/components/project-message-view/SessionStatusBanners';
 import type { ChatMessageResponse } from '../../../src/lib/api';
 import {
+  discardOptimisticMessage,
   getLastMessageId,
   mergeMessages,
   recordOptimisticMessageStored,
 } from '../../../src/lib/merge-messages';
+
+/** A user row with the text people often repeat. */
+function yes(id: string, createdAt: number): ChatMessageResponse {
+  return msg({ id, role: 'user', content: 'yes', createdAt });
+}
+
+const ids = (messages: ChatMessageResponse[]) => messages.map((m) => m.id);
 
 function msg(overrides: Partial<ChatMessageResponse> & { id: string }): ChatMessageResponse {
   return {
@@ -152,32 +160,24 @@ describe('mergeMessages', () => {
 
     it('keeps a repeated user message between two replies, so the replies stay apart', () => {
       const prev = [
-        msg({ id: 'msg-1', role: 'user', content: 'yes', createdAt: 1 }),
+        yes('msg-1', 1),
         msg({ id: 'msg-2', role: 'assistant', content: 'Done.', createdAt: 2 }),
       ];
-      const incoming = [msg({ id: 'msg-3', role: 'user', content: 'yes', createdAt: 3 })];
+      const incoming = [yes('msg-3', 3)];
       const result = mergeMessages(prev, incoming, 'append');
       expect(result.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'msg-3']);
     });
 
     it('a repeated message sent from this page: optimistic row → confirmed row', () => {
       const loaded = [
-        msg({ id: 'msg-1', role: 'user', content: 'yes', createdAt: 1 }),
+        yes('msg-1', 1),
         msg({ id: 'msg-2', role: 'assistant', content: 'Done.', createdAt: 2 }),
       ];
-      const afterOptimistic = mergeMessages(
-        loaded,
-        [msg({ id: 'optimistic-abc', role: 'user', content: 'yes', createdAt: 3 })],
-        'append'
-      );
+      const afterOptimistic = mergeMessages(loaded, [yes('optimistic-abc', 3)], 'append');
       expect(afterOptimistic.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'optimistic-abc']);
 
       // The confirmed row replaces the optimistic one, not the earlier confirmed 'yes'.
-      const afterConfirmed = mergeMessages(
-        afterOptimistic,
-        [msg({ id: 'ws-123', role: 'user', content: 'yes', createdAt: 3 })],
-        'append'
-      );
+      const afterConfirmed = mergeMessages(afterOptimistic, [yes('ws-123', 3)], 'append');
       expect(afterConfirmed.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'ws-123']);
     });
 
@@ -255,11 +255,8 @@ describe('mergeMessages', () => {
       // A read finished during the send brought the stored row; the socket frame never claimed
       // the optimistic row, and the server's answer to the send names the stored row.
       const merged = mergeMessages(
-        [
-          msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 }),
-          msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 }),
-        ],
-        [msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 2 })],
+        [yes('u0', 1), yes('u1', 3)],
+        [yes('optimistic-x', 2)],
         'append'
       );
       expect(merged.map((m) => m.id)).toEqual(['u0', 'optimistic-x', 'u1']);
@@ -269,7 +266,7 @@ describe('mergeMessages', () => {
     });
 
     it('control: a stored id that is not on screen yet leaves the optimistic row in place', () => {
-      const prev = [msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 2 })];
+      const prev = [yes('optimistic-x', 2)];
       recordOptimisticMessageStored('optimistic-x', 'u1');
       expect(mergeMessages(prev, [], 'append').map((m) => m.id)).toEqual(['optimistic-x']);
     });
@@ -277,44 +274,25 @@ describe('mergeMessages', () => {
     it('an earlier message with the same text loading late does not hide a send the server named', () => {
       // Sent from another device or by another participant, `u0` loads while `optimistic-x`
       // waits for its own stored row `u5`.
-      const prev = [msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 4 })];
+      const prev = [yes('optimistic-x', 4)];
       recordOptimisticMessageStored('optimistic-x', 'u5');
-      const late = mergeMessages(
-        prev,
-        [msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 })],
-        'append'
-      );
+      const late = mergeMessages(prev, [yes('u0', 1)], 'append');
       expect(late.map((m) => m.id)).toEqual(['u0', 'optimistic-x']);
 
-      const own = mergeMessages(
-        late,
-        [msg({ id: 'u5', role: 'user', content: 'yes', createdAt: 5 })],
-        'append'
-      );
+      const own = mergeMessages(late, [yes('u5', 5)], 'append');
       expect(own.map((m) => m.id)).toEqual(['u0', 'u5']);
     });
 
     it('control: without a stored id, the same late row still confirms the optimistic row by text', () => {
-      const prev = [msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 4 })];
-      const merged = mergeMessages(
-        prev,
-        [msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 })],
-        'append'
-      );
+      const prev = [yes('optimistic-x', 4)];
+      const merged = mergeMessages(prev, [yes('u0', 1)], 'append');
       expect(merged.map((m) => m.id)).toEqual(['u0']);
     });
 
     it('a stored row named for one send does not also replace the next send with its text', () => {
-      const prev = [
-        msg({ id: 'optimistic-a', role: 'user', content: 'yes', createdAt: 4 }),
-        msg({ id: 'optimistic-b', role: 'user', content: 'yes', createdAt: 6 }),
-      ];
+      const prev = [yes('optimistic-a', 4), yes('optimistic-b', 6)];
       recordOptimisticMessageStored('optimistic-a', 'u5');
-      const merged = mergeMessages(
-        prev,
-        [msg({ id: 'u5', role: 'user', content: 'yes', createdAt: 5 })],
-        'append'
-      );
+      const merged = mergeMessages(prev, [yes('u5', 5)], 'append');
       expect(merged.map((m) => m.id)).toEqual(['u5', 'optimistic-b']);
     });
 
@@ -347,35 +325,18 @@ describe('mergeMessages', () => {
       expect(mergeMessages(merged, current, 'append').map((m) => m.id)).toEqual(['a0', 'u1']);
     });
 
+    /** An earlier `yes` and its reply are loaded; the person has just sent `yes` again. */
+    const loaded = () => [yes('u0', 1), msg({ id: 'a0', createdAt: 2 })];
+
     it('keeps a repeated optimistic message when the window only holds the earlier one', () => {
-      const prev = [
-        msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 }),
-        msg({ id: 'a0', createdAt: 2 }),
-        msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 3 }),
-      ];
-      const window = [
-        msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 }),
-        msg({ id: 'a0', createdAt: 2 }),
-      ];
-      expect(mergeMessages(prev, window, 'replace').map((m) => m.id)).toEqual([
-        'u0',
-        'a0',
-        'optimistic-x',
-      ]);
+      const prev = [...loaded(), yes('optimistic-x', 3)];
+      expect(ids(mergeMessages(prev, loaded(), 'replace'))).toEqual(['u0', 'a0', 'optimistic-x']);
     });
 
     it('a repeated optimistic message is retired by its own row arriving in the window', () => {
-      const prev = [
-        msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 }),
-        msg({ id: 'a0', createdAt: 2 }),
-        msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 3 }),
-      ];
-      const window = [
-        msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 }),
-        msg({ id: 'a0', createdAt: 2 }),
-        msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 }),
-      ];
-      expect(mergeMessages(prev, window, 'replace').map((m) => m.id)).toEqual(['u0', 'a0', 'u1']);
+      const prev = [...loaded(), yes('optimistic-x', 3)];
+      const window = [...loaded(), yes('u1', 3)];
+      expect(ids(mergeMessages(prev, window, 'replace'))).toEqual(['u0', 'a0', 'u1']);
     });
 
     it('preserves earlier-loaded messages that predate the incoming window', () => {
@@ -544,70 +505,39 @@ describe('mergeMessages', () => {
     });
 
     it('a window with an earlier same-text row keeps a send the server named', () => {
-      const prev = [msg({ id: 'optimistic-x', role: 'user', content: 'yes', createdAt: 4 })];
+      const prev = [yes('optimistic-x', 4)];
       recordOptimisticMessageStored('optimistic-x', 'u5');
-      const merged = mergeMessages(
-        prev,
-        [msg({ id: 'u0', role: 'user', content: 'yes', createdAt: 1 })],
-        'replace'
-      );
+      const merged = mergeMessages(prev, [yes('u0', 1)], 'replace');
       expect(merged.map((m) => m.id)).toEqual(['u0', 'optimistic-x']);
     });
 
     it('a replaced optimistic row handed back with a newer send leaves the newer send alone', () => {
       // `optimistic-old` was replaced by `u1`; a stale cache hands both optimistic rows back
       // with a window that brings `u1` again but not the newer send's row.
-      const old = msg({ id: 'optimistic-old', role: 'user', content: 'yes', createdAt: 2 });
-      expect(
-        mergeMessages(
-          [old],
-          [msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 })],
-          'append'
-        ).map((m) => m.id)
-      ).toEqual(['u1']);
+      const old = yes('optimistic-old', 2);
+      expect(mergeMessages([old], [yes('u1', 3)], 'append').map((m) => m.id)).toEqual(['u1']);
 
-      const newer = msg({ id: 'optimistic-new', role: 'user', content: 'yes', createdAt: 8 });
+      const newer = yes('optimistic-new', 8);
       const merged = mergeMessages(
         [old, newer],
-        [
-          msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 }),
-          msg({ id: 'a1', createdAt: 4 }),
-        ],
+        [yes('u1', 3), msg({ id: 'a1', createdAt: 4 })],
         'replace'
       );
       expect(merged.map((m) => m.id)).toEqual(['u1', 'a1', 'optimistic-new']);
     });
 
     it('a replaced optimistic row handed back does not take the claim of a newer send', () => {
-      const old = msg({ id: 'optimistic-old', role: 'user', content: 'yes', createdAt: 2 });
-      mergeMessages(
-        [old],
-        [msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 })],
-        'append'
-      );
+      const old = yes('optimistic-old', 2);
+      mergeMessages([old], [yes('u1', 3)], 'append');
 
-      const newer = msg({ id: 'optimistic-new', role: 'user', content: 'yes', createdAt: 8 });
-      const merged = mergeMessages(
-        [old, newer],
-        [
-          msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 }),
-          msg({ id: 'u9', role: 'user', content: 'yes', createdAt: 9 }),
-        ],
-        'replace'
-      );
+      const newer = yes('optimistic-new', 8);
+      const merged = mergeMessages([old, newer], [yes('u1', 3), yes('u9', 9)], 'replace');
       expect(merged.map((m) => m.id)).toEqual(['u1', 'u9']);
     });
 
     it("control: a window bringing the newer send's own row replaces it", () => {
-      const newer = msg({ id: 'optimistic-new', role: 'user', content: 'yes', createdAt: 8 });
-      const merged = mergeMessages(
-        [msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 }), newer],
-        [
-          msg({ id: 'u1', role: 'user', content: 'yes', createdAt: 3 }),
-          msg({ id: 'u9', role: 'user', content: 'yes', createdAt: 9 }),
-        ],
-        'replace'
-      );
+      const newer = yes('optimistic-new', 8);
+      const merged = mergeMessages([yes('u1', 3), newer], [yes('u1', 3), yes('u9', 9)], 'replace');
       expect(merged.map((m) => m.id)).toEqual(['u1', 'u9']);
     });
 
@@ -736,6 +666,31 @@ describe('mergeMessages', () => {
       expect(result).toHaveLength(0);
     });
   });
+});
+
+describe('mergeMessages: optimistic rows and the rows that confirm them', () => {
+  it('a window bringing the stored row the server named drops its optimistic row', () => {
+    recordOptimisticMessageStored('optimistic-x', 'u5');
+    const merged = mergeMessages([yes('optimistic-x', 4)], [yes('u5', 5)], 'replace');
+    expect(ids(merged)).toEqual(['u5']);
+  });
+
+  it('a discarded optimistic row does not take the confirmation meant for a newer send', () => {
+    discardOptimisticMessage('optimistic-old');
+    const prev = [yes('optimistic-old', 2), yes('optimistic-new', 4)];
+    expect(ids(mergeMessages(prev, [yes('u5', 5)], 'append'))).toEqual(['u5']);
+  });
+
+  it.each(['append', 'replace'] as const)(
+    'an agent reply with the same text does not confirm a sent message (%s)',
+    (strategy) => {
+      const reply = msg({ id: 'a1', role: 'assistant', content: 'yes', createdAt: 5 });
+      expect(ids(mergeMessages([yes('optimistic-x', 4)], [reply], strategy))).toEqual([
+        'optimistic-x',
+        'a1',
+      ]);
+    }
+  );
 });
 
 describe('getLastMessageId', () => {

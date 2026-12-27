@@ -202,8 +202,14 @@ function holdSend() {
 
 describe('ProjectMessageView: a repeated message between two replies', { timeout: 20_000 }, () => {
   beforeEach(() => {
-    // New replies type out over several frames; under a loaded CI runner that takes longer than
-    // the default one-second wait.
+    // The reveal starts its clock from performance.now() and advances on frame timestamps. jsdom
+    // stamps frames from a different origin (hundreds of ms apart), which stalls typing. Browsers
+    // share one origin, so stamp frames from performance.now() here too.
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) =>
+      window.setTimeout(() => callback(performance.now()), 16)
+    );
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => window.clearTimeout(id));
+    // A loaded CI runner can still take more than the default second to type a reply.
     configure({ asyncUtilTimeout: 5_000 });
     FakeWebSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeWebSocket);
