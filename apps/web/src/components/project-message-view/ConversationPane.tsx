@@ -14,6 +14,7 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { ImmersiveChatToggle } from './ImmersiveChatToggle';
 import { CHAT_LIST_COMPONENTS, type ChatListContext } from './MessageListScaffold';
+import { isChatEndedNotice } from './sam-notice/notice-items';
 import type { DisplayItem } from './tool-call-groups';
 import type { UseSessionLifecycleResult } from './useSessionLifecycle.types';
 import { useStayAtEndWhenChatEnds } from './useStayAtEndWhenChatEnds';
@@ -98,8 +99,10 @@ export function ConversationPane({
 }: Readonly<ConversationPaneProps>) {
   const [readerScrolledUp, scrollIntentHandlers] = useReaderScrolledUp();
   const scrollToEnd = () => virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+  const newestItem = displayItems[displayItems.length - 1];
   const reportAtEnd = useStayAtEndWhenChatEnds(
     lc.sessionState === 'terminated',
+    !readerScrolledUp && newestItem !== undefined && isChatEndedNotice(newestItem),
     chatLogRef,
     // To the very end: the last row alone would leave out the space below it.
     () => virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER })

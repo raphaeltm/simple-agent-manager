@@ -23,8 +23,8 @@ affects Linux machines people add too.
 
 ## Acceptance Criteria
 
-- [x] Reproduced on a real own machine, Mac and Linux: a rented M2 Mac on staging, and Linux with real Docker in CI
-      (`usage_live_test.go:measuresUsage`)
+- [x] Seen on a real own machine and measured there after the fix: a rented M2 Mac on staging. Linux is measured with
+      real Docker in the CI job `vm-agent-integration` (`usage_live_test.go:measuresUsage`)
 - [x] The card shows real usage per chat, or says plainly that it is not measured on this machine
 - [x] The machine total does not read as 0 GB when the machine reports its own memory use
 - [x] A test drives the change from the machine's samples or heartbeat to what the card shows
@@ -42,4 +42,7 @@ affects Linux machines people add too.
 ## Known limits
 
 - A Mac counts memory that several processes share once for each process, so a chat reads a little high.
+- SAM also subtracts these figures from the machine's own use when it decides whether another chat fits
+  (`measuredHostOverheadMb`), never more than a chat reserved. A chat that reads high can so make a Mac look a little
+  emptier than it is.
 - Chats that already run when the machine updates get no history until they start again.

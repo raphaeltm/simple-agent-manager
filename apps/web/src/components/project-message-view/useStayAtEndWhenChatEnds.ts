@@ -10,26 +10,34 @@ const SETTLE_MS = 3000;
  * reason is the newest message, and an ended chat leaves less room for the conversation, so the
  * reason would otherwise end up below the edge. A reader who scrolled up keeps their place.
  *
+ * `reasonUnseen`: SAM ended the chat, and its reason is the newest message of a reader who never
+ * scrolled up. They see it even when the list is away from the end, because a chat can open there
+ * when its newest message is taller than the screen.
+ *
  * Returns the function that takes the list's own "at the end" reports.
  */
 export function useStayAtEndWhenChatEnds(
   ended: boolean,
+  reasonUnseen: boolean,
   logRef: RefObject<HTMLElement | null>,
   scrollToEnd: () => void
 ): (atEnd: boolean) => void {
   const leftEndAt = useRef<number | null>(null);
   const wasEnded = useRef(ended);
   const scroll = useRef(scrollToEnd);
+  const showReason = useRef(reasonUnseen);
   useEffect(() => {
     scroll.current = scrollToEnd;
-  }, [scrollToEnd]);
+    showReason.current = reasonUnseen;
+  }, [scrollToEnd, reasonUnseen]);
 
   useEffect(() => {
     const endsNow = ended && !wasEnded.current;
     wasEnded.current = ended;
     const log = logRef.current;
     const left = leftEndAt.current;
-    if (!endsNow || !log || (left !== null && Date.now() - left > STILL_AT_END_MS)) return;
+    const atEnd = left === null || Date.now() - left <= STILL_AT_END_MS;
+    if (!endsNow || !log || !(atEnd || showReason.current)) return;
 
     const observer = new ResizeObserver(() => scroll.current());
     observer.observe(log);

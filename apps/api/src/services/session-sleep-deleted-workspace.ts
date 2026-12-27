@@ -12,7 +12,9 @@
  * that node deletion removes: the ProjectData session is stopped and its transcript kept.
  *
  * When a machine is removed, the finalizer calls this itself (`machineRemoved`), so the chat ends
- * at once. The sweep remains for a close that failed and for every other teardown.
+ * at once. The sweep remains for a close that failed and for every other teardown. A sleep that is
+ * already `stopping` cannot finish either: its last step needs a workspace that is not deleted
+ * (`completeSleepTeardown`). If it finished first, `sleeping_at` is set and the chat is kept.
  */
 import { CHAT_ENDED_SOURCE } from '@simple-agent-manager/shared';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';

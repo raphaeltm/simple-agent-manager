@@ -36,10 +36,14 @@ through its route with an open chat.
 
 ## What was done
 
-- Every removal of a machine passes `machineRemoved`. An open chat then ends at once, with a message that says why. A chat
-  that sleeps with a backup is kept (`closeChatOfDeletedSleepWorkspace`).
+- Each way of removing a machine that chats run on passes `machineRemoved`. An open chat then ends at once, with a message
+  that says why. A chat that sleeps with a backup is kept (`closeChatOfDeletedSleepWorkspace`), and
+  `apps/api/tests/unit/routes/node-delete-real-sql.test.ts` proves it can still wake.
+- A chat whose sleep is almost done when the machine goes also ends: the sleep's last step refuses a deleted workspace
+  (`completeSleepTeardown`), so waiting for it would only delay the reason.
 - The chat page shows that message opened, and stays at the end when the chat ends, also on a phone
-  (`useStayAtEndWhenChatEnds.ts`).
+  (`useStayAtEndWhenChatEnds.ts`). A chat that opened away from its end moves to the reason too. Only a reader who scrolled
+  up keeps their place.
 
 **Process fix:** `apps/api/tests/workers/node-delete-open-chat.test.ts` drives the real deletion route with open, sleeping
-and other people's chats. `sam-notice-rows-audit.spec.ts` checks in a browser that the whole reason is in view.
+and already ended chats. `sam-notice-rows-audit.spec.ts` checks in a browser that the whole reason is in view.

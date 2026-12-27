@@ -66,6 +66,10 @@ export function systemRowNotice(text: string): SamNotice {
 /** Shown opened: it is why the chat ended. */
 export const CHAT_ENDED_NOTICE_TYPE = 'system.chat_ended';
 
+export function isChatEndedNotice(item: { kind: string }): boolean {
+  return noticeOf(item)?.type === CHAT_ENDED_NOTICE_TYPE;
+}
+
 /**
  * The notice for a display-only system row. A row the workspace runtime reported (marked by
  * the server; an agent can hold the runtime's token) is quoted as a workspace report, and a
