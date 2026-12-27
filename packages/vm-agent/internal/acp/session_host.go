@@ -312,21 +312,24 @@ type SessionHost struct {
 	// Stop only latches teardown under reportMu, then releases it before callbacks.
 	// Prompt lifecycle state.
 	// promptMu guards promptInFlight (serialization gate only).
-	evictionDecisionMu    sync.Mutex // orders process-exit handling before a new eviction fence
-	evictionReportMu      sync.Mutex // orders parked-exit publication before final teardown
-	evictionTeardown      bool       // evictionReportMu: teardown has consumed late callbacks
-	promptMu              sync.Mutex
-	promptInFlight        bool
-	guardedCancelAttempt  *promptAttempt // promptMu: owns any pending guarded stop
-	guardedCancelProcess  agentProcess   // promptMu: fence survives detach until this process exits
-	guardedCancelPending  bool           // promptMu: a matched process stop still owns admission
-	evictionEpoch         uint64         // promptMu: identifies the current admission fence
-	evictionReplayPending int            // promptMu: detached exit replay still owns admission
-	evictionPending       bool           // promptMu: durable eviction owns this runtime; reject new work
-	evictionParked        evictionParked // promptMu: crash handling deferred while evictionPending
-	evictionParkTimer     *time.Timer    // promptMu: replays parked handling if the eviction never resolves it
-	evictionParkExpired   bool           // promptMu: the deadline fired; this fence no longer parks exits
-	promptSeq             uint64
+	evictionDecisionMu   sync.Mutex // orders process-exit handling before a new eviction fence
+	evictionReportMu     sync.Mutex // orders parked-exit publication before final teardown
+	evictionTeardown     bool       // evictionReportMu: teardown has consumed late callbacks
+	promptMu             sync.Mutex
+	promptInFlight       bool
+	guardedCancelAttempt *promptAttempt // promptMu: owns any pending guarded stop
+	guardedCancelProcess agentProcess   // promptMu: fence survives detach until this process exits
+	guardedCancelPending bool           // promptMu: a matched process stop still owns admission
+	// credentialRestartPending: promptMu; an idle restart for a renewed SAM MCP token is
+	// stopping the process (RestartIdleAgentProcessForCredentialRenewal); reject new prompts.
+	credentialRestartPending bool
+	evictionEpoch            uint64         // promptMu: identifies the current admission fence
+	evictionReplayPending    int            // promptMu: detached exit replay still owns admission
+	evictionPending          bool           // promptMu: durable eviction owns this runtime; reject new work
+	evictionParked           evictionParked // promptMu: crash handling deferred while evictionPending
+	evictionParkTimer        *time.Timer    // promptMu: replays parked handling if the eviction never resolves it
+	evictionParkExpired      bool           // promptMu: the deadline fired; this fence no longer parks exits
+	promptSeq                uint64
 	// promptAttempt remains attached until the next accepted prompt so late
 	// terminal signals from the same runtime are absorbed by its exact-once
 	// arbiter instead of reaching the control plane twice.

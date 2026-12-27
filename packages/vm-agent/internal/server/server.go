@@ -116,6 +116,7 @@ type Server struct {
 	callbackToken          string
 	devcontainerCache      *cache.Store          // Stored devcontainer images; nil when the cache is off.
 	tokenRenewal           workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
+	mcpTokenRenewal        samMcpTokenRenewal    // SAM MCP token renewal (workspace_mcp_token_renewal.go)
 	callbacksTerminal      atomic.Bool
 	httpClient             *http.Client // shared HTTP client with timeout for control-plane callbacks
 	done                   chan struct{}
