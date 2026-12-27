@@ -102,44 +102,44 @@ export interface SamAwareAgentStartResult {
   snapshotRestore?: 'restored' | 'degraded';
 }
 
+/**
+ * Create the agent session row, or reset it for a retried start, together with the runtime
+ * contract it runs under: one write instead of an existence read, a write and a contract
+ * update. A retry keeps the profile and skill unless this start names them.
+ */
 async function ensureAgentSessionRow(
   db: Db,
   input: SamAwareAgentStartInput,
-  agentSessionId: string
+  agentSessionId: string,
+  runtimeContractJson: string
 ): Promise<void> {
-  const existing = await db
-    .select({ id: schema.agentSessions.id })
-    .from(schema.agentSessions)
-    .where(eq(schema.agentSessions.id, agentSessionId))
-    .limit(1);
-
-  if (existing[0]) {
-    await db
-      .update(schema.agentSessions)
-      .set({
+  const now = new Date().toISOString();
+  await db
+    .insert(schema.agentSessions)
+    .values({
+      id: agentSessionId,
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      status: 'running',
+      label: input.label,
+      agentType: input.agentType,
+      agentProfileId: input.agentProfileId ?? null,
+      skillId: input.skillId ?? null,
+      runtimeContractJson,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: schema.agentSessions.id,
+      set: {
         status: 'running',
         errorMessage: null,
-        agentProfileId: input.agentProfileId ?? undefined,
-        skillId: input.skillId ?? undefined,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(schema.agentSessions.id, agentSessionId));
-    return;
-  }
-
-  const now = new Date().toISOString();
-  await db.insert(schema.agentSessions).values({
-    id: agentSessionId,
-    workspaceId: input.workspaceId,
-    userId: input.userId,
-    status: 'running',
-    label: input.label,
-    agentType: input.agentType,
-    agentProfileId: input.agentProfileId ?? null,
-    skillId: input.skillId ?? null,
-    createdAt: now,
-    updatedAt: now,
-  });
+        ...(input.agentProfileId ? { agentProfileId: input.agentProfileId } : {}),
+        ...(input.skillId ? { skillId: input.skillId } : {}),
+        runtimeContractJson,
+        updatedAt: now,
+      },
+    });
 }
 
 /**
@@ -166,6 +166,21 @@ function snapshotRestoreOutcome(restored: unknown): 'restored' | FreshStart['rea
   }
   const detail = typeof reason === 'string' && reason ? `: ${reason.slice(0, 80)}` : '';
   throw new Error(`Strict session restore failed (${String(status ?? 'unknown')}${detail})`);
+}
+
+/** A promise whose rejection is held until `value()` is awaited, so starting it early is safe. */
+function settled<T>(promise: Promise<T>): { value: () => Promise<T> } {
+  const outcome = promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error })
+  );
+  return {
+    value: async () => {
+      const result = await outcome;
+      if (!result.ok) throw result.error;
+      return result.value;
+    },
+  };
 }
 
 export async function startSamAwareAgentSession(
@@ -231,25 +246,40 @@ export async function startSamAwareAgentSession(
         }
       : undefined;
 
+  // Reads the phases below need, started now so they overlap the first write. Neither is a
+  // mutation, so neither needs the recovery-authority check that guards each phase. The
+  // catch keeps a failure unobserved until the phase that awaits it.
+  const workspaceGenerationRead = generatedMcpToken
+    ? settled(
+        db
+          .select({ callbackGeneration: schema.workspaces.callbackGeneration })
+          .from(schema.workspaces)
+          .where(eq(schema.workspaces.id, input.workspaceId))
+          .get()
+      )
+    : null;
+  // Resolved once and reused by both the create and start calls below. This is the single
+  // injection point shared by BOTH runtimes — the VM path (task-runner/agent-session-step)
+  // and the cf-container Instant path (instant-session.ts) both funnel through here, so a
+  // change made once applies to both (rule 61).
+  const sessionMcpServersRead = settled(
+    buildSessionMcpServers(
+      db,
+      { baseDomain: env.BASE_DOMAIN, encryptionKey: getCredentialEncryptionKey(env) },
+      { userId: input.userId, projectId: input.projectId },
+      mcpToken
+    )
+  );
+
   try {
     await runMaybePhased(input, 'create_agent_session_row', () =>
-      ensureAgentSessionRow(db, input, agentSessionId)
-    );
-    await runMaybePhased(input, 'persist_runtime_contract', () =>
-      db
-        .update(schema.agentSessions)
-        .set({ runtimeContractJson: JSON.stringify(contract) })
-        .where(eq(schema.agentSessions.id, agentSessionId))
+      ensureAgentSessionRow(db, input, agentSessionId, JSON.stringify(contract))
     );
     await input.onAgentSessionId?.(agentSessionId);
 
-    if (generatedMcpToken) {
+    if (workspaceGenerationRead) {
       // The runtime this session starts on: an MCP token from another generation is refused.
-      const workspaceGeneration = await db
-        .select({ callbackGeneration: schema.workspaces.callbackGeneration })
-        .from(schema.workspaces)
-        .where(eq(schema.workspaces.id, input.workspaceId))
-        .get();
+      const workspaceGeneration = await workspaceGenerationRead.value();
       const callbackGeneration = workspaceGeneration?.callbackGeneration ?? null;
       await runMaybePhased(input, 'store_mcp_token', () =>
         storeMcpToken(
@@ -278,33 +308,29 @@ export async function startSamAwareAgentSession(
       }
     }
 
-    // Resolved once and reused by both the create and start calls below. This is the single
-    // injection point shared by BOTH runtimes — the VM path (task-runner/agent-session-step)
-    // and the cf-container Instant path (instant-session.ts) both funnel through here, so a
-    // change made once applies to both (rule 61).
-    const sessionMcpServers = await buildSessionMcpServers(
-      db,
-      { baseDomain: env.BASE_DOMAIN, encryptionKey: getCredentialEncryptionKey(env) },
-      { userId: input.userId, projectId: input.projectId },
-      mcpToken
-    );
+    const sessionMcpServers = await sessionMcpServersRead.value();
 
-    await runMaybePhased(input, 'create_vm_agent_session', () => {
-      const args = [
-        input.nodeId,
-        input.workspaceId,
-        agentSessionId,
-        input.label,
-        env,
-        input.userId,
-        input.chatSessionId ?? undefined,
-        input.projectId,
-        sessionMcpServers,
-      ] as const;
-      return guardedMutationOptions
-        ? createAgentSessionOnNode(...args, guardedMutationOptions)
-        : createAgentSessionOnNode(...args);
-    });
+    await runMaybePhased(
+      input,
+      'create_vm_agent_session',
+      () => {
+        const args = [
+          input.nodeId,
+          input.workspaceId,
+          agentSessionId,
+          input.label,
+          env,
+          input.userId,
+          input.chatSessionId ?? undefined,
+          input.projectId,
+          sessionMcpServers,
+        ] as const;
+        return guardedMutationOptions
+          ? createAgentSessionOnNode(...args, guardedMutationOptions)
+          : createAgentSessionOnNode(...args);
+      },
+      { calleeGuards: true }
+    );
 
     let acpSessionId = await createAcpSessionWithLogging(env, input, agentSessionId);
 
@@ -387,32 +413,38 @@ export async function startSamAwareAgentSession(
       ]
         .filter(Boolean)
         .join('\n\n');
-      await runMaybePhased(input, 'start_acp_session', () => {
-        const args = [
-          input.nodeId,
-          input.workspaceId,
-          agentSessionId,
-          input.agentType,
-          input.visibleInitialPrompt,
-          env,
-          input.userId,
-          sessionMcpServers,
-          input.overrides,
-          input.taskContext
-            ? {
-                projectId: input.projectId,
-                taskId: input.taskContext.taskId,
-                freshWorkspace:
-                  input.taskContext.freshWorkspace === true && !input.restoreSnapshotChatSessionId,
-                taskMode: input.taskContext.taskMode,
-              }
-            : undefined,
-          injectedInstructions,
-          guardedMutationOptions,
-          contract.acpInteractions,
-        ] as const;
-        return startAgentSessionOnNode(...args);
-      });
+      await runMaybePhased(
+        input,
+        'start_acp_session',
+        () => {
+          const args = [
+            input.nodeId,
+            input.workspaceId,
+            agentSessionId,
+            input.agentType,
+            input.visibleInitialPrompt,
+            env,
+            input.userId,
+            sessionMcpServers,
+            input.overrides,
+            input.taskContext
+              ? {
+                  projectId: input.projectId,
+                  taskId: input.taskContext.taskId,
+                  freshWorkspace:
+                    input.taskContext.freshWorkspace === true &&
+                    !input.restoreSnapshotChatSessionId,
+                  taskMode: input.taskContext.taskMode,
+                }
+              : undefined,
+            injectedInstructions,
+            guardedMutationOptions,
+            contract.acpInteractions,
+          ] as const;
+          return startAgentSessionOnNode(...args);
+        },
+        { calleeGuards: true }
+      );
     }
 
     const runningAcpSessionId = acpSessionId;
@@ -432,7 +464,7 @@ export async function startSamAwareAgentSession(
     }
     if (restoreSnapshotChatSessionId) {
       await runMaybePhased(input, 'reset_agent_session_row_after_snapshot_restore', () =>
-        ensureAgentSessionRow(db, input, agentSessionId)
+        ensureAgentSessionRow(db, input, agentSessionId, JSON.stringify(contract))
       );
     }
 

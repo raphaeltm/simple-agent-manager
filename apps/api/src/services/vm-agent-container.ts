@@ -184,12 +184,18 @@ async function isCfContainerNode(env: Env, nodeId: string): Promise<boolean> {
   return node?.runtime === 'cf-container';
 }
 
+/**
+ * `beforeMark` is a caller's guard for this mutation. It runs alongside the read that tells
+ * whether the node is a container, and always completes before the container is marked.
+ */
 export async function markVmAgentContainerActiveWorkStarted(
   env: Env,
   nodeId: string,
-  input: { workspaceId: string; agentSessionId: string; reason: string }
+  input: { workspaceId: string; agentSessionId: string; reason: string },
+  beforeMark?: () => Promise<void>
 ): Promise<void> {
-  if (!(await isCfContainerNode(env, nodeId))) {
+  const [isContainer] = await Promise.all([isCfContainerNode(env, nodeId), beforeMark?.()]);
+  if (!isContainer) {
     return;
   }
   const container = getVmAgentContainer(env, nodeId);

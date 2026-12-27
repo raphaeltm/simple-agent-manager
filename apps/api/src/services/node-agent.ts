@@ -320,16 +320,21 @@ export async function fetchNodeAgent(
   }
 
   const db = drizzle(env.DATABASE, { schema });
-  const node = await db
-    .select({ runtime: schema.nodes.runtime, transport: schema.nodes.transport })
-    .from(schema.nodes)
-    .where(eq(schema.nodes.id, nodeId))
-    .get();
+  // The caller's guard and the routing read are independent, so they share one round trip.
+  // The guard still completes before any request leaves for the node, which is the order it
+  // protects; a refused guard rejects here even if the read is still in flight.
+  const [node] = await Promise.all([
+    db
+      .select({ runtime: schema.nodes.runtime, transport: schema.nodes.transport })
+      .from(schema.nodes)
+      .where(eq(schema.nodes.id, nodeId))
+      .get(),
+    beforeExternalMutation?.(),
+  ]);
 
   // Same single node read as before; only an installed build transport adds its own lookup.
   const route = await resolveNodeAgentRoute(env, nodeId, node);
   if (route.kind !== 'container') {
-    await beforeExternalMutation?.();
     return nodeResponse(
       await fetchWithTimeout(retargetNodeAgentUrl(url, route), options, requestTimeoutMs),
       allowApplicationRedirects
@@ -364,7 +369,6 @@ export async function fetchNodeAgent(
   // fetchVmAgentContainer. Deferred to the tracked backlog task.
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
   try {
-    await beforeExternalMutation?.();
     const response = await Promise.race([
       noWakeContainer
         ? fetchVmAgentContainerNoWake(
@@ -707,12 +711,12 @@ export async function startAgentSessionOnNode(
       body.taskMode = taskContext.taskMode;
     }
   }
-  await options?.beforeExternalMutation?.();
-  await markVmAgentContainerActiveWorkStarted(env, nodeId, {
-    workspaceId,
-    agentSessionId: sessionId,
-    reason: 'start_agent_session',
-  });
+  await markVmAgentContainerActiveWorkStarted(
+    env,
+    nodeId,
+    { workspaceId, agentSessionId: sessionId, reason: 'start_agent_session' },
+    options?.beforeExternalMutation
+  );
   try {
     return await nodeAgentRequest(
       nodeId,

@@ -76,16 +76,32 @@ export async function handleWorkspaceCreation(
     if (!created) return;
   }
 
-  // Transition task: queued → delegated (optimistic locking)
+  // Transition task: queued → delegated (optimistic locking). The status event rides in
+  // the same D1 batch (one transaction, one round trip) and is written only when this
+  // UPDATE is the one that delegated the task: it requires the exact `updated_at` the
+  // UPDATE stamped, so a lost compare-and-set records no event, as before.
   await rc.assertRecoveryAuthority(state);
   const now = new Date().toISOString();
-  const result = await rc.env.DATABASE.prepare(
-    `UPDATE tasks SET status = 'delegated', updated_at = ? WHERE id = ? AND status = 'queued'`
-  )
-    .bind(now, state.taskId)
-    .run();
+  const { ulid } = await import('../../lib/ulid');
+  const [result] = await rc.env.DATABASE.batch([
+    rc.env.DATABASE.prepare(
+      `UPDATE tasks SET status = 'delegated', updated_at = ? WHERE id = ? AND status = 'queued'`
+    ).bind(now, state.taskId),
+    rc.env.DATABASE.prepare(
+      `INSERT INTO task_status_events (id, task_id, from_status, to_status, actor_type, actor_id, reason, created_at)
+       SELECT ?, ?, 'queued', 'delegated', 'system', NULL, ?, ?
+       WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND status = 'delegated' AND updated_at = ?)`
+    ).bind(
+      ulid(),
+      state.taskId,
+      `Delegated to workspace ${state.stepResults.workspaceId} on node ${state.stepResults.nodeId}`,
+      now,
+      state.taskId,
+      now
+    ),
+  ]);
 
-  if (!result.meta.changes || result.meta.changes === 0) {
+  if (!result?.meta.changes || result.meta.changes === 0) {
     if (await convergeLostDelegationTransition(state, rc)) {
       return;
     }
@@ -98,20 +114,6 @@ export async function handleWorkspaceCreation(
     await rc.ctx.storage.put('state', state);
     return;
   }
-
-  // Record status event
-  const { ulid } = await import('../../lib/ulid');
-  await rc.env.DATABASE.prepare(
-    `INSERT INTO task_status_events (id, task_id, from_status, to_status, actor_type, actor_id, reason, created_at)
-     VALUES (?, ?, 'queued', 'delegated', 'system', NULL, ?, ?)`
-  )
-    .bind(
-      ulid(),
-      state.taskId,
-      `Delegated to workspace ${state.stepResults.workspaceId} on node ${state.stepResults.nodeId}`,
-      now
-    )
-    .run();
 
   await rc.advanceToStep(state, 'workspace_dispatch');
 }
@@ -242,26 +244,37 @@ async function createAndProvisionWorkspace(
   // A reservation that succeeds ends the refusal episode (rule 61).
   state.workspacePlacementRejections = 0;
   state.startupBacklogConflicts = 0;
-  await persistPlacementDiagnostics(state, rc, {
-    revalidatedAgainstCurrentAuthority: true,
-    queue: {},
-  });
-  await rc.env.DATABASE.prepare(
-    `UPDATE workspaces SET placement_explanation_json = ? WHERE id = ? AND user_id = ?`
-  )
-    .bind(
-      state.stepResults.capacityPlacementSnapshot?.placementExplanationJson ??
-        JSON.stringify({ diagnostics: state.stepResults.placementDiagnostics }),
-      workspaceId,
-      state.userId
+  // The task and workspace explanations are separate rows; write them concurrently.
+  // `persistPlacementDiagnostics` updates the in-memory diagnostics synchronously, before
+  // the workspace statement below reads them.
+  await settleAll([
+    persistPlacementDiagnostics(state, rc, {
+      revalidatedAgainstCurrentAuthority: true,
+      queue: {},
+    }),
+    rc.env.DATABASE.prepare(
+      `UPDATE workspaces SET placement_explanation_json = ? WHERE id = ? AND user_id = ?`
     )
-    .run();
+      .bind(
+        state.stepResults.capacityPlacementSnapshot?.placementExplanationJson ??
+          JSON.stringify({ diagnostics: state.stepResults.placementDiagnostics }),
+        workspaceId,
+        state.userId
+      )
+      .run(),
+  ]);
   state.stepResults.workspaceId = workspaceId;
   await rc.ctx.storage.put('state', state);
   await claimWorkspaceAllocationForTask(state, rc, workspaceId, now);
-  await finalizeVmAdmissionPlacement(state, rc);
-  await startComputeTrackingBestEffort(state, rc, db, workspaceId, nodeId);
-  await ensureWorkspaceBookkeeping(state, rc, workspaceId, now);
+  // After the first-owner claim these are independent of each other: the admission lease
+  // release, compute metering and the bookkeeping below touch disjoint rows, and the
+  // recovery paths above already run them in either order. All settle before the step
+  // returns, so none can write after an error path has moved on (rule 45).
+  await settleAll([
+    finalizeVmAdmissionPlacement(state, rc),
+    startComputeTrackingBestEffort(state, rc, db, workspaceId, nodeId),
+    ensureWorkspaceBookkeeping(state, rc, workspaceId, now),
+  ]);
   await rc.ctx.storage.put('state', state);
   return true;
 }
@@ -304,9 +317,25 @@ async function ensureWorkspaceBookkeeping(
   now = new Date().toISOString()
 ): Promise<void> {
   await rc.assertRecoveryAuthority(state);
-  await ensureSessionLinked(state, workspaceId, rc);
-  await setOutputBranch(state, rc, now);
-  await ensureBranchExistsOnRemote(state, rc);
+  // Independent writes, all behind the check above. The remote branch write keeps its own
+  // recovery-authority check immediately before it (`beforeRemoteWrite`); session linking
+  // keeps its compare-and-set predicates. Each is idempotent, so a retried step re-runs
+  // all three safely.
+  await settleAll([
+    ensureSessionLinked(state, workspaceId, rc),
+    setOutputBranch(state, rc, now),
+    ensureBranchExistsOnRemote(state, rc),
+  ]);
+}
+
+/**
+ * Await every promise, then rethrow the first rejection. Unlike `Promise.all`, no sibling
+ * is still running when the caller's error path begins.
+ */
+async function settleAll(work: Promise<unknown>[]): Promise<void> {
+  const results = await Promise.allSettled(work);
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 async function startComputeTrackingBestEffort(
