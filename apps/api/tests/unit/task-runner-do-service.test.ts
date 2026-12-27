@@ -182,9 +182,8 @@ describe('task-runner-do service', () => {
   });
 
   it('uses typed DO stub via getStub helper', () => {
-    expect(serviceSource).toContain(
-      'function getStub(env: Env, taskId: string): DurableObjectStub<TaskRunner>'
-    );
+    expect(serviceSource).toContain('function getStub(\n  env: Env,\n  taskId: string,');
+    expect(serviceSource).toContain('): DurableObjectStub<TaskRunner> {');
   });
 
   it('uses idFromName(taskId) for deterministic mapping', () => {

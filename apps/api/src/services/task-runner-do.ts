@@ -28,6 +28,7 @@ import type {
 } from './placement-resolver';
 import type { ProviderLimitRecoveryApproval } from './provider-limit-recovery-approval';
 import { assertReplacementDeletionConfirmed } from './replacement-deletion-fence';
+import { resolveTaskRunnerPlacement } from './task-runner-placement';
 import type { ProjectEventWakeRecoveryGuard } from './session-recovery-authority';
 import type { TaskRunnerStartGuard } from './task-runner-start-guard';
 
@@ -37,9 +38,17 @@ const TASK_RUNNER_COMPACT_SELECTION_MAX_BYTES = 96 * 1024;
  * Get a typed DO stub for the given task.
  * Uses `idFromName(taskId)` for deterministic mapping — one DO per task.
  */
-function getStub(env: Env, taskId: string): DurableObjectStub<TaskRunner> {
+function getStub(
+  env: Env,
+  taskId: string,
+  locationHint: DurableObjectLocationHint | null = null
+): DurableObjectStub<TaskRunner> {
   const id = env.TASK_RUNNER.idFromName(taskId);
-  return env.TASK_RUNNER.get(id) as DurableObjectStub<TaskRunner>;
+  // A hint only matters when this call creates the object (`start`); for an existing runner
+  // Cloudflare ignores it. See `services/task-runner-placement.ts`.
+  return (
+    locationHint ? env.TASK_RUNNER.get(id, { locationHint }) : env.TASK_RUNNER.get(id)
+  ) as DurableObjectStub<TaskRunner>;
 }
 
 function capacityCandidateMatchesStartInput(
@@ -279,14 +288,18 @@ export async function startTaskRunnerDO(
   options: { reactivate?: boolean } = {}
 ): Promise<void> {
   const deletionSourceTaskId = input.retrySourceTaskId ?? input.recoverySourceTaskId ?? null;
-  if (deletionSourceTaskId && deletionSourceTaskId !== input.taskId) {
-    await assertReplacementDeletionConfirmed(env, {
-      sourceTaskId: deletionSourceTaskId,
-      projectId: input.projectId,
-      userId: input.userId,
-    });
-  }
-  const stub = getStub(env, input.taskId);
+  // Placement never throws and never blocks the deletion check: they run together.
+  const [placement] = await Promise.all([
+    resolveTaskRunnerPlacement(env),
+    deletionSourceTaskId && deletionSourceTaskId !== input.taskId
+      ? assertReplacementDeletionConfirmed(env, {
+          sourceTaskId: deletionSourceTaskId,
+          projectId: input.projectId,
+          userId: input.userId,
+        })
+      : undefined,
+  ]);
+  const stub = getStub(env, input.taskId, placement.locationHint);
   const capacityPoolSelection = capacityPoolSelectionForStart(input);
   const initialCapacityCandidate = capacityPoolSelection?.candidates[0] ?? null;
 
@@ -359,6 +372,7 @@ export async function startTaskRunnerDO(
         ? { providerLimitRecoveryApproval: input.providerLimitRecoveryApproval }
         : {}),
     },
+    placement,
   };
 
   if (options.reactivate === true) {
@@ -374,6 +388,9 @@ export async function startTaskRunnerDO(
     {
       taskId: input.taskId,
       projectId: input.projectId,
+      locationHint: placement.locationHint,
+      hintSource: placement.hintSource,
+      callerColo: placement.callerColo,
     }
   );
 }

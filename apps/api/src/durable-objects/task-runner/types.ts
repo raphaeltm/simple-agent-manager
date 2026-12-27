@@ -267,6 +267,20 @@ export interface StartTaskInput {
   projectId: string;
   userId: string;
   config: TaskRunConfig;
+  /**
+   * Where the caller created this object and what start measurement to run. Diagnostic only and
+   * not persisted: the runner never branches on it except to run the placement probe.
+   */
+  placement?: TaskRunnerPlacementProbeInput | null;
+}
+
+/** Placement facts the Worker knows when it creates a TaskRunner (`services/task-runner-placement.ts`). */
+export interface TaskRunnerPlacementProbeInput {
+  callerColo: string | null;
+  locationHint: string | null;
+  hintSource: string;
+  probeSamples: number;
+  probeTimeoutMs: number;
 }
 
 /**

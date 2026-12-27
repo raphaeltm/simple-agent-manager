@@ -60,6 +60,7 @@ import {
 import { computeBackoffMs, isTransientError, parseEnvInt } from './helpers';
 import { handleNodeAgentReady, handleNodeProvisioning, handleNodeSelection } from './node-steps';
 import { recordRunnerPhase } from './phase-timings';
+import { recordTaskRunnerPlacementProbe } from './placement-probe';
 import { holdTaskForProviderLimit } from './provider-limit-admission';
 import {
   assertCurrentRecoveryAttempt,
@@ -186,6 +187,8 @@ export class TaskRunner extends DurableObject<Env> {
     // Shadow only: reached once per dispatched task, after its state and alarm are committed. It
     // reads `input`, never `state`, and never throws.
     this.ctx.waitUntil(recordShadowMemoryPredictions(this.env, input));
+    // Diagnostic only: where this object runs and what a D1 round trip costs from here.
+    this.ctx.waitUntil(recordTaskRunnerPlacementProbe(this.env, input));
   }
 
   /**
@@ -272,6 +275,7 @@ export class TaskRunner extends DurableObject<Env> {
         taskId: input.taskId,
         projectId: input.projectId,
       });
+      this.ctx.waitUntil(recordTaskRunnerPlacementProbe(this.env, input));
     }
   }
 
