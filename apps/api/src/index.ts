@@ -113,6 +113,7 @@ import { deploymentReleaseEventsCallbackRoute } from './routes/deployment-releas
 import { deploymentReleaseRoutes } from './routes/deployment-releases';
 import { deploymentSecretRoutes } from './routes/deployment-secrets';
 import { deploymentVolumeRoutes } from './routes/deployment-volumes';
+import { devcontainerCacheCallbackRoute } from './routes/devcontainer-cache-callback';
 import { deviceFlowRoutes } from './routes/device-flow';
 import { gcpRoutes } from './routes/gcp';
 import { githubRoutes } from './routes/github';
@@ -166,7 +167,6 @@ import { composeImageArtifactsCallbackRoute } from './routes/projects/compose-im
 import { composePublishReleaseCallbackRoute } from './routes/projects/compose-publish-release-callback';
 import { deploymentPublishJobCallbackRoute } from './routes/projects/deployment-publish-job-callback';
 import { nodeAcpHeartbeatRoute } from './routes/projects/node-acp-heartbeat';
-import { registryPushCredentialsCallbackRoute } from './routes/projects/registry-push-credentials-callback';
 import { workspaceEvictionCallbackRoute } from './routes/projects/workspace-eviction-callback';
 import { workspaceResourceHistoryCallbackRoute } from './routes/projects/workspace-resource-history-callback';
 import { providersRoutes } from './routes/providers';
@@ -402,6 +402,7 @@ app.route('/api/gitlab', gitlabRoutes);
 // Callback JWT routes — MUST be before session-auth node routes.
 app.route('/api/nodes', deployReleaseCallbackRoute); // Deploy node fetches signed release payload.
 app.route('/api/nodes', deploymentReleaseEventsCallbackRoute); // Deploy node reports apply events.
+app.route('/api/nodes', devcontainerCacheCallbackRoute); // Node fetches devcontainer cache links.
 // Node boot callbacks authenticate with node JWTs, before session-auth middleware.
 app.route('/api/nodes', nodeBootFailureRoutes);
 app.route('/api/nodes', nodesRoutes);
@@ -441,7 +442,6 @@ app.route('/api/projects', agentActivityCallbackRoute); // Must be before projec
 app.route('/api/projects', agentUsageCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth
 app.route('/api/projects', buildStartedCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth
 app.route('/api/projects', taskCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth
-app.route('/api/projects', registryPushCredentialsCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth
 app.route('/api/projects', composeImageArtifactsCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth
 app.route('/api/projects', composePublishReleaseCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth
 app.route('/api/projects', deploymentPublishJobCallbackRoute); // Must be before projectsRoutes — uses callback JWT, not session auth

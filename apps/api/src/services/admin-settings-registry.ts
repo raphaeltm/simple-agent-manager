@@ -6,6 +6,7 @@ import { CORE_SETTINGS } from './admin-settings-core-definitions';
 import { CREDENTIAL_SETUP_SETTINGS } from './admin-settings-credential-setup-definitions';
 import { DEPLOYMENT_NODE_EXISTENCE_SETTINGS } from './admin-settings-deployment-node-existence-definitions';
 import { DEPLOYMENT_PUBLISH_SETTINGS } from './admin-settings-deployment-publish-definitions';
+import { DEVCONTAINER_CACHE_SETTINGS } from './admin-settings-devcontainer-cache-definitions';
 import { FEATURE_SETTINGS } from './admin-settings-features-definitions';
 import { GCP_CATALOG_SETTINGS } from './admin-settings-gcp-catalog-definitions';
 import { INFOMANIAK_SETTINGS } from './admin-settings-infomaniak-definitions';
@@ -58,6 +59,7 @@ const definitions = [
   ...NODE_TUNNEL_SETTINGS,
   ...MACHINE_SETTINGS,
   ...SESSION_SNAPSHOT_SETTINGS,
+  ...DEVCONTAINER_CACHE_SETTINGS,
   ...APP_ROUTE_DNS_SETTINGS,
   ...DEPLOYMENT_NODE_EXISTENCE_SETTINGS,
   ...FEATURE_SETTINGS,
