@@ -23,10 +23,6 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 	if err := a.kill(ctx, number); err != nil {
 		return err
 	}
-	id := strconv.Itoa(firstUserID + number)
-	if err := clearShared(ctx, id); err != nil {
-		return err
-	}
 	patterns := []string{"/private/var/folders/*/*"}
 	for _, folder := range sharedFolders {
 		patterns = append(patterns, folder+"/*", folder+"/.*")
@@ -51,13 +47,12 @@ func (a accountLauncher) clearAccount(ctx context.Context, number int) error {
 			}
 		}
 	}
-	return nil
+	return clearShared(ctx, strconv.Itoa(firstUserID+number))
 }
 
 // clearShared deletes what the user left in folders that someone else opened to everybody. find holds on
-// to the folder it is in, so nobody can send it elsewhere. It also unlocks what it is to delete, but a
-// locked folder only after it tried what is inside, so that takes a second time. A folder with files of
-// others in it stays. find complains where macOS does not let it in, so what counts is what it still sees.
+// to the folder it is in, so nobody can send it elsewhere. A folder with files of others in it stays.
+// find complains where macOS does not let it in, so what counts is what it still sees.
 func clearShared(ctx context.Context, id string) error {
 	find := func(what ...string) (string, error) {
 		args := slices.Concat([]string{"-P", "-x"}, sharedFolders, []string{"-mindepth", "2", "-uid", id}, what)
@@ -68,19 +63,31 @@ func clearShared(ctx context.Context, id string) error {
 		}
 		return string(found), err
 	}
-	left := ""
-	for range 2 {
-		_, err := find("-delete")
-		if err == nil {
-			left, err = find("!", "-type", "d")
-		}
-		if err != nil || left == "" {
-			return err
-		}
+	if _, err := find("-delete"); err != nil {
+		return err
+	}
+	left, err := find("!", "-type", "d")
+	if err != nil || left == "" {
+		return err
+	}
+	// Whoever has the folder may have locked it since.
+	if _, err := find("!", "-type", "d", "-execdir", "/bin/sh", "-c", deleteFromLocked, "sh", "{}", ";"); err != nil {
+		return err
+	}
+	if _, err := find("-delete"); err != nil {
+		return err
+	}
+	if left, err = find("!", "-type", "d"); err != nil || left == "" {
+		return err
 	}
 	first, _, _ := strings.Cut(left, "\n")
 	return fmt.Errorf("files of the workspace are still there, such as %s", first)
 }
+
+// deleteFromLocked deletes a file from the current folder, which is as locked afterwards as before.
+const deleteFromLocked = `locks=$(/usr/bin/stat -f %Of .) || exit
+/usr/bin/chflags nouchg,nouappnd . && /bin/rm -f "$1"
+/usr/bin/chflags "$locks" .`
 
 // RemoveAll also deletes the users, which macOS allows only a person's own terminal.
 func (a accountLauncher) RemoveAll(ctx context.Context) error {

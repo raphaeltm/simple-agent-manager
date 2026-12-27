@@ -47,7 +47,8 @@ before you add one that holds something private.
 1. Open **Infrastructure** in the main menu and choose **Add a machine**.
 2. Give it a name, and choose which chats may use it: all your chats, or only your chats in one
    project. You can choose a project when you are its owner or an admin.
-3. Choose **Get the command**, copy it, and run it in a terminal on the machine.
+3. Choose **Get the command**, copy it, and run it in a terminal on the machine. If your terminal uses the
+   fish shell, start `bash` first.
 
 The command has to run on the machine itself. If you opened SAM on another device, such as your phone,
 send the command to the machine.

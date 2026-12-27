@@ -268,15 +268,18 @@ func TestServiceOnARealMac(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(open, 0o777), os.Chmod(open, 0o777), os.WriteFile(filepath.Join(open, "theirs"), nil, 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(open) })
+	t.Cleanup(func() { _ = removeLocked(context.Background(), open) })
 	// It leaves something everywhere it can, and locks it. macOS lets no service add cron jobs, or delete
 	// the folders of a user's settings and pictures.
 	if got, err := inChat("for d in " + strings.Join(append(sharedFolders, open, "$TMPDIR", "$(getconf DARWIN_USER_TEMP_DIR)", "$(getconf DARWIN_USER_CACHE_DIR)"), " ") + "; do" +
-		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; mkdir -p $d/sam-locked/in && echo secret > $d/sam-locked/in/x && chflags -R uchg $d/sam-locked; echo secret > $d/sam-left.txt; done 2>&1" +
+		" mkdir $d/sam-left && echo secret > $d/sam-left/x && chflags uchg $d/sam-left/x; mkdir -p $d/sam-locked/in && echo secret | tee $d/sam-locked/x > $d/sam-locked/in/x && chflags -R uchg $d/sam-locked; echo secret > $d/sam-left.txt; done 2>&1" +
 		"; mkdir -p ~/Pictures && echo secret > ~/Pictures/x" +
 		"; mkdir -p ~/Library/Keychains; k=$HOME/Library/Keychains/left.keychain; security create-keychain -p x $k && security add-generic-password -a a -s secret -w secret $k" +
 		"; echo '* * * * * true' | crontab - 2>/dev/null && echo has cron; crontab -l 2>/dev/null; true"); got != "" || err != nil {
 		t.Errorf("leaving things everywhere: %q %v", got, err)
+	}
+	if err := command(ctx, "/usr/bin/chflags", "uchg", open); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := inChat("mkdir -p ~/Library/Preferences ~/Library/Caches/big && echo secret | tee ~/Library/Preferences/x ~/Library/Caches/big/x > ~/mine" +
 		" && touch locked && chflags uchg locked && chmod 755 ~/.. && (nohup sleep 9999 >/dev/null 2>&1 &)"); err != nil {
@@ -312,8 +315,8 @@ func TestServiceOnARealMac(t *testing.T) {
 			t.Errorf("left of the user: %s", path)
 		}
 	}
-	if !exists(filepath.Join(open, "theirs")) {
-		t.Error("someone else's file is gone")
+	if locks, err := output(ctx, "/usr/bin/stat", "-f", "%Sf", open); !exists(filepath.Join(open, "theirs")) || locks != "uchg" {
+		t.Errorf("someone else's folder has the locks %q (%v) and its file: %v", locks, err, exists(filepath.Join(open, "theirs")))
 	}
 	if left, err := output(ctx, "/usr/bin/grep", "-rl", "secret", filepath.Dir(work)); left != "" {
 		t.Errorf("left of the chat: %s (%v)", left, err)
