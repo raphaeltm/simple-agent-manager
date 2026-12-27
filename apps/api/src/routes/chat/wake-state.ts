@@ -82,7 +82,11 @@ export async function attachWakeState(
   state: SessionStateSnapshot | null,
   args: { projectId: string; sessionId: string; sessionStatus: unknown; env?: Env }
 ): Promise<SessionStateSnapshot | null> {
-  if (args.sessionStatus !== 'sleeping') return state;
+  // A wake whose agent refuses its old session marks the chat failed for a few seconds, then
+  // starts a fresh agent. An open page that reads the chat in between must learn that the
+  // wake goes on, or it shows the chat as ended until it is reloaded.
+  const failedChat = args.sessionStatus === 'failed';
+  if (args.sessionStatus !== 'sleeping' && !failedChat) return state;
 
   try {
     const [row] = await db
@@ -119,6 +123,15 @@ export async function attachWakeState(
       .limit(1);
 
     if (!row) return state;
+    if (
+      failedChat &&
+      !(
+        ['waking', 'restored'].includes(row.recoveryStatus ?? '') &&
+        ['queued', 'delegated'].includes(row.taskStatus ?? '')
+      )
+    ) {
+      return state;
+    }
 
     // A wake may not claim while the slept workspace's deletion is unproven
     // (`assertReplacementDeletionConfirmed`). This applies the fence's own row
