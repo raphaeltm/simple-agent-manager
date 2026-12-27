@@ -250,6 +250,16 @@ describe('agent-key returns the key for the session agent type only', () => {
       expect(JSON.parse(result.text).apiKey).toBe(CODEX_KEY);
     });
 
+    // Discriminating partner of the case above: with only a recovering session of another type,
+    // ignoring 'recovery' would read as "no live sessions" and admit anything.
+    it('a recovering session of another type is the only live one: its type alone is admitted', async () => {
+      seedSession('s-claude', 'claude-code', 'recovery');
+      expectRefusedWithoutEffects(await agentKey({ agentType: 'openai-codex' }), ['s-claude']);
+      const owner = await agentKey({ agentType: 'claude-code' });
+      expect(owner.status).toBe(200);
+      expect(JSON.parse(owner.text).apiKey).toBe(CLAUDE_KEY);
+    });
+
     // Scoping attacks on the no-session-id lookup: a live session of the requested type in another
     // workspace, or under another user in this workspace, must not admit the request.
     it("refuses on the strength of another workspace's live session", async () => {

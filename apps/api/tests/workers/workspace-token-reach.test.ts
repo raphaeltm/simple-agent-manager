@@ -12,7 +12,7 @@
  * Token values are never printed: assertions compare them, or read claim names only.
  */
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
-import { decodeJwt } from 'jose';
+import { createLocalJWKSet, decodeJwt, jwtVerify } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../src/env';
@@ -192,6 +192,58 @@ describe('browser requests a VM agent receives', () => {
     expect(cookie).toBe(`vm_session_${workspaceId}=agent-value; theme=dark`);
     expect(cookie).not.toContain('better-auth');
     expect(cookie).not.toContain('sam_port_access');
+  });
+
+  it('signs the node token so it verifies against the published JWKS, as the VM agent does', async () => {
+    const userId = `tok-jwks-${suffix().toLowerCase()}`;
+    const { workspaceId, host } = await seedVmWorkspace(userId);
+    const { sessionToken } = await signedInSession(userId);
+    const { token } = await signWorkspaceConnectionToken(userId, workspaceId, testEnv(), {
+      sessionToken,
+    });
+    await call(new Request(`https://${host}/agent/ws?token=${token}`));
+    const nodeToken = forwarded().url.searchParams.get('token') ?? '';
+
+    vi.unstubAllGlobals();
+    const jwks = await call(new Request(`https://api.${env.BASE_DOMAIN}/.well-known/jwks.json`));
+    // createLocalJWKSet picks the key by the token's `kid`, as keyfunc does in the VM agent.
+    const { payload } = await jwtVerify(nodeToken, createLocalJWKSet(await jwks.json()), {
+      algorithms: ['RS256'],
+      audience: 'workspace-terminal',
+      issuer: decodeJwt(token).iss,
+    });
+    expect(payload.workspace).toBe(workspaceId);
+    expect(payload.sessionToken).toBeUndefined();
+  });
+
+  it("does not forward the user's own token for a different workspace", async () => {
+    const userId = `tok-cross-${suffix().toLowerCase()}`;
+    const target = await seedVmWorkspace(userId);
+    const other = await seedVmWorkspace(userId);
+    const { cookie, sessionToken } = await signedInSession(userId);
+    const { token } = await signWorkspaceConnectionToken(userId, other.workspaceId, testEnv(), {
+      sessionToken,
+    });
+
+    const response = await call(
+      new Request(`https://${target.host}/agent/ws?token=${token}`, { headers: { Cookie: cookie } })
+    );
+
+    expect(response.status).toBe(200);
+    expect(forwarded().url.searchParams.has('token')).toBe(false);
+  });
+
+  it('drops an unverifiable token and still serves the signed-in user', async () => {
+    const userId = `tok-stale-${suffix().toLowerCase()}`;
+    const { host } = await seedVmWorkspace(userId);
+    const { cookie } = await signedInSession(userId);
+
+    const response = await call(
+      new Request(`https://${host}/agent/ws?token=not-a-jwt`, { headers: { Cookie: cookie } })
+    );
+
+    expect(response.status).toBe(200);
+    expect(forwarded().url.searchParams.has('token')).toBe(false);
   });
 
   it('refuses the re-signed token when it is presented back to the Worker', async () => {

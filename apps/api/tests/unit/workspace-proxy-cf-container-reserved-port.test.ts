@@ -389,4 +389,39 @@ describe('cf-container workspace port routes', () => {
     expect(target.host).toBe('node-1.vm.workspaces.example.com:8443');
     expect(target.pathname).toBe(`/workspaces/${WORKSPACE_ID}/ports/8080`);
   });
+  it.each([
+    ['vm', 'workspace'],
+    ['vm', 'port'],
+    ['cf-container', 'workspace'],
+    ['cf-container', 'port'],
+  ] as const)(
+    '%s %s route: a signing failure answers 500 and forwards nothing',
+    async (runtime, kind) => {
+      nodeRuntime = runtime;
+      mockVerifyWorkspaceConnectionToken.mockResolvedValue({
+        workspace: WORKSPACE_ID,
+        subject: 'user-1',
+        sessionToken: 'token-session-1',
+        expiresAtSeconds: Math.floor(Date.now() / 1000) + 600,
+      });
+      const failing =
+        kind === 'port'
+          ? mockSignWorkspaceConnectionToken
+          : mockSignWorkspaceConnectionTokenForNode;
+      failing.mockRejectedValueOnce(new Error('signing key unavailable'));
+      const request =
+        kind === 'port'
+          ? publicPortRequest(3000, '/')
+          : new Request(
+              `https://ws-${WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=terminal-jwt`
+            );
+
+      const response = await worker.default.fetch(request, containerEnv());
+
+      expect(response.status).toBe(500);
+      expect(((await response.json()) as { error: string }).error).toBe('TOKEN_ERROR');
+      expect(proxyHttp).not.toHaveBeenCalled();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    }
+  );
 });
