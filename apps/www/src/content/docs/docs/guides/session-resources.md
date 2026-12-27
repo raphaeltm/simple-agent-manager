@@ -36,6 +36,7 @@ warning first so the answer is above the fold.
 | Runtime                                                                        | Resource history |
 | ------------------------------------------------------------------------------ | ---------------- |
 | **VM-backed workspaces** (standard sessions and tasks)                         | Yes              |
+| **Chats on [your own machines](/docs/guides/own-machines/)**                   | Yes; see below   |
 | **[Instant sessions](/docs/guides/instant-sessions/)** (Cloudflare Containers) | No               |
 | **[App deployment](/docs/guides/app-deployments/) nodes**                      | No               |
 
@@ -43,6 +44,9 @@ The collector runs in the VM agent when it holds the workspace role, which Insta
 not. Opening **Resources** on an Instant session says _"Not recorded for Instant sessions"_ — that
 is the expected result, not a failure. A brand-new VM session says _"No resource samples yet"_
 instead: the VM agent uploads its samples every 15 minutes, so give a young session a few minutes.
+
+On your own Mac, disk reads and writes and out-of-memory kills are not recorded, because macOS does not
+report them per chat. The disk line of a time range then shows "—".
 
 ## Reading the panel
 

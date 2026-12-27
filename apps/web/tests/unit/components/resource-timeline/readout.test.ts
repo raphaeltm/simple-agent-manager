@@ -43,7 +43,9 @@ function sample(end: number, cores: number): ResourceAggregate {
 }
 
 const RUNS = [run('ws-1', T0, T0 + HOUR), run('ws-2', T0 + 10 * HOUR, T0 + 11 * HOUR)];
-const SAMPLES = Array.from({ length: 720 }, (_, i) => sample(T0 + (i + 1) * 5 * SECOND, i === 100 ? 3 : 0.5));
+const SAMPLES = Array.from({ length: 720 }, (_, i) =>
+  sample(T0 + (i + 1) * 5 * SECOND, i === 100 ? 3 : 0.5)
+);
 const BASH: ResourceToolSpan = {
   id: 'bash',
   kind: 'execute',
@@ -111,6 +113,14 @@ describe('readoutForRange', () => {
     expect(readout.time).toBe('Whole session');
     expect(readout.context).toBe('All 2h of active time');
     expect(readout.memory).toBe('peak 2.0 GB (3.0 GB w/ cache)');
+  });
+
+  it('leaves the disk open when nothing was measured, as on a Mac', () => {
+    const axis = buildTimeAxis(RUNS, 'active');
+    const noDisk = SAMPLES.map((one) => ({ ...one, ioReadBytes: 0, ioWriteBytes: 0 }));
+
+    expect(readoutForRange(axis.min, axis.max, axis, noDisk).disk).toBe('—');
+    expect(readoutForRange(axis.min, axis.max, axis, SAMPLES).disk).toContain('written');
   });
 
   it('does not call a truncated history the whole session', () => {

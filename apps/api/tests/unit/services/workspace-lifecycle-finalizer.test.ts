@@ -7,6 +7,7 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { destroyNodeForCleanup } from '../../../src/scheduled/node-cleanup/shared';
 import { runTerminalNodeLifecycleRepair } from '../../../src/scheduled/terminal-node-lifecycle-repair';
+import { REMOVED_MACHINE_NOTICE } from '../../../src/services/session-sleep-deleted-workspace';
 import { cleanupTerminalTaskResources } from '../../../src/services/task-terminal-cleanup';
 import { cleanupWorkspaceForDeletion } from '../../../src/services/workspace-cleanup';
 import { finalizeWorkspaceLifecycleClosure } from '../../../src/services/workspace-lifecycle-finalizer';
@@ -17,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   deleteNodeResourcesStrict: vi.fn(async () => ({ providerVm: 'deleted' })),
   deleteWorkspaceOnNode: vi.fn(async () => {}),
   failSession: vi.fn(async () => {}),
+  getSession: vi.fn(async () => ({ status: 'active' })),
+  persistMessage: vi.fn(async () => 'message'),
   log: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   markIdle: vi.fn(async () => {}),
   persistError: vi.fn(async () => {}),
@@ -30,6 +33,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../../src/services/project-data', () => ({
   cleanupWorkspaceActivity: (...args: unknown[]) => mocks.cleanupWorkspaceActivity(...args),
   failSession: (...args: unknown[]) => mocks.failSession(...args),
+  getSession: (...args: unknown[]) => mocks.getSession(...args),
+  persistMessage: (...args: unknown[]) => mocks.persistMessage(...args),
   stopSession: (...args: unknown[]) => mocks.stopSession(...args),
 }));
 
@@ -53,7 +58,8 @@ vi.mock('../../../src/services/observability', () => ({
   persistError: (...args: unknown[]) => mocks.persistError(...args),
 }));
 
-vi.mock('../../../src/lib/logger', () => ({
+vi.mock('../../../src/lib/logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/logger')>()),
   createModuleLogger: () => mocks.log,
   log: mocks.log,
 }));
@@ -236,13 +242,14 @@ async function loadWorkspace(id = WORKSPACE_ID): Promise<schema.Workspace> {
   return row;
 }
 
-async function finalizeWorkspace(): Promise<void> {
+async function finalizeWorkspace(machineRemoved?: boolean): Promise<void> {
   await finalizeWorkspaceLifecycleClosure(env, {
     workspaceIds: [WORKSPACE_ID],
     userId: USER_ID,
     agentSessionStatus: 'completed',
     nowIso: NOW_ISO,
     reason: 'test_finalizer',
+    machineRemoved,
   });
 }
 
@@ -417,6 +424,78 @@ describe('finalizeWorkspaceLifecycleClosure ProjectData session finalization', (
       expect(mocks.stopSession).not.toHaveBeenCalled();
     }
   );
+
+  describe('a chat with a sleep that has not happened yet', () => {
+    beforeEach(() => {
+      seedNode();
+      seedWorkspace({ status: 'deleted' });
+      seedAgentSession();
+      seedRestorableSnapshot({ sleepStatus: 'scheduled', sleepingAt: null, updatedAt: NOW_ISO });
+      sqlite.prepare('UPDATE session_snapshots SET sleep_after = ?').run(NOW_ISO);
+    });
+
+    it('stays open for the sweep when only the workspace went', async () => {
+      await finalizeWorkspace();
+
+      expect(mocks.stopSession).not.toHaveBeenCalled();
+      expect(mocks.persistMessage).not.toHaveBeenCalled();
+    });
+
+    it('ends at once, and says why first, when a person removed the machine', async () => {
+      await finalizeWorkspace(true);
+
+      expect(mocks.stopSession).toHaveBeenCalledWith(env, PROJECT_ID, CHAT_SESSION_ID);
+      expect(mocks.persistMessage).toHaveBeenCalledOnce();
+      expect(mocks.persistMessage.mock.calls[0]).toContain(REMOVED_MACHINE_NOTICE);
+      expect(mocks.persistMessage.mock.invocationCallOrder[0]!).toBeLessThan(
+        mocks.stopSession.mock.invocationCallOrder[0]!
+      );
+    });
+
+    it('ends also when the explanation cannot be written', async () => {
+      mocks.persistMessage.mockRejectedValueOnce(new Error('storage full'));
+
+      await finalizeWorkspace(true);
+
+      expect(mocks.stopSession).toHaveBeenCalledOnce();
+    });
+
+    it('is left to the owner of a failed start that still saves its work', async () => {
+      seedTask({ status: 'failed' });
+      sqlite.exec(`UPDATE nodes SET runtime = 'cf-container';
+        UPDATE agent_sessions SET status = 'error';
+        UPDATE tasks SET chat_session_id = '${CHAT_SESSION_ID}'`);
+      const hold = sqlite.prepare(`UPDATE session_snapshots
+        SET runtime = 'cf-container', sleep_status = 'stopping', sleep_after = NULL,
+            agent_session_id = ?, sleep_claim_id = 'claim-1', snapshot_generation = 'snapshot-1',
+            startup_failure_intent_json = ?`);
+      const intent = (sleepClaimId: string) =>
+        JSON.stringify({
+          version: 1,
+          taskId: TASK_ID,
+          workspaceId: WORKSPACE_ID,
+          nodeId: NODE_ID,
+          userId: USER_ID,
+          projectId: PROJECT_ID,
+          chatSessionId: CHAT_SESSION_ID,
+          agentSessionId: AGENT_SESSION_ID,
+          nodeRuntimeIncarnationId: 'incarnation-1',
+          workspaceGeneration: 'generation-1',
+          sleepRetry: { owner: 'node_lifecycle', sleepClaimId, snapshotGeneration: 'snapshot-1' },
+        });
+
+      hold.run(AGENT_SESSION_ID, intent('claim-1'));
+      sqlite.exec("UPDATE agent_sessions SET status = 'error'");
+      await finalizeWorkspace(true);
+      expect(mocks.stopSession).not.toHaveBeenCalled();
+      expect(mocks.persistMessage).not.toHaveBeenCalled();
+
+      // Control: a claim that nobody holds any more does not keep the chat open.
+      hold.run(AGENT_SESSION_ID, intent('an-older-claim'));
+      await finalizeWorkspace(true);
+      expect(mocks.stopSession).toHaveBeenCalledOnce();
+    });
+  });
 
   it('withholds ProjectData stop when the snapshot lookup fails', async () => {
     seedNode();

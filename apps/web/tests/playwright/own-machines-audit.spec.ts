@@ -63,6 +63,7 @@ const offline = {
 
 interface Server {
   nodes: unknown[];
+  sessions: unknown[];
   machines: unknown[];
   registrationEnabled: boolean;
   poolProjects: { id: string; name: string }[];
@@ -77,6 +78,7 @@ interface Server {
 async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Server> {
   const server: Server = {
     nodes: [],
+    sessions: [makeSession({ nodeId: 'node-own', workspaceId: 'ws-1' })],
     machines: [],
     registrationEnabled: true,
     poolProjects: [
@@ -92,9 +94,7 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
   await page.addInitScript(() => {
     window.localStorage.setItem('sam-onboarding-wizard-dismissed-user-1', 'true');
   });
-  await setupApiMocks(page, {
-    sessions: [makeSession({ nodeId: 'node-own', workspaceId: 'ws-1' })],
-  });
+  await setupApiMocks(page, { sessions: server.sessions });
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
   await page.route('**/api/nodes', (route) => json(route, server.nodes));
   await page.route('**/api/workspaces**', (route) => json(route, []));
@@ -283,6 +283,63 @@ for (const viewport of [
       await expect(page.getByText('Online', { exact: true })).toBeVisible();
       await check(page, 'list');
     });
+
+    for (const theme of ['dark', 'light'] as const) {
+      test(`what its chats use: measured, partly and not yet (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        const collectedAt = new Date(NOW - 20_000).toISOString();
+        const chat = (nodeId: string, workspaceId: string, measured: boolean, title: string) =>
+          makeSession({
+            nodeId,
+            workspaceId,
+            title,
+            chatSessionId: `chat-${workspaceId}`,
+            ...(measured
+              ? {}
+              : { series: { start: [], cpuMillis: [], memoryBytes: [] }, historyEndsAt: null }),
+          });
+        const reports = (...workspaceIds: string[]) => ({
+          lastMetrics: {
+            cpuLoadAvg1: 2.1,
+            memoryPercent: 34,
+            diskPercent: 12,
+            workspaceMemory: workspaceIds.map((workspaceId, i) => ({
+              workspaceId,
+              memoryUsageBytes: (i + 1) * 1024 ** 3,
+              collectedAt,
+            })),
+          },
+        });
+        const names = { 'node-own': 'Mac mini', 'node-partly': 'Attic', 'node-new': LONG_NAME };
+        await setup(page, {
+          nodes: [
+            ownNode({ name: 'Mac mini', ...reports('ws-1', 'ws-2') }),
+            ownNode({ id: 'node-partly', name: 'Attic', ...reports('ws-3') }),
+            ownNode({ id: 'node-new', name: LONG_NAME }),
+          ],
+          machines: Object.entries(names).map(([nodeId, name]) =>
+            machine({ id: `join-${nodeId}`, nodeId, name })
+          ),
+          sessions: [
+            chat('node-own', 'ws-1', true, 'Build the iPhone app'),
+            chat('node-own', 'ws-2', true, LONG_PROJECT),
+            chat('node-partly', 'ws-3', true, 'Fix the login page'),
+            chat('node-partly', 'ws-4', false, 'Just started'),
+            chat('node-new', 'ws-5', false, 'Just started too'),
+          ],
+        });
+        await page.goto('/nodes');
+        const card = (name: string) =>
+          page.getByRole('article', { name: new RegExp(`^${name}`) }).getByTestId('machine-chart');
+        await expect(card('Mac mini').getByText('memory 3.0 GB')).toBeVisible();
+        await expect(card('Mac mini').getByText('· partial')).toHaveCount(0);
+        await expect(card('Attic').getByText('memory 1.0 GB')).toBeVisible();
+        await expect(card('Attic').getByText('· partial')).toHaveCount(2);
+        await expect(card(LONG_NAME).getByText('memory: no reading yet')).toBeVisible();
+        await expect(card(LONG_NAME).getByText('cpu: no reading yet')).toBeVisible();
+        await check(page, `usage-${theme}`);
+      });
+    }
 
     const lastMetrics = {
       cpuLoadAvg1: 2.1,

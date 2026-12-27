@@ -1,0 +1,25 @@
+{
+  "nodeId": "NODE1",
+  "agentVersion": "release-1",
+  "activeWorkspaces": 2,
+  "creatingWorkspaces": 0,
+  "metrics": {
+    "cpuLoadAvg1": 1.5,
+    "memoryPercent": 40,
+    "diskPercent": 20,
+    "keptChats": 0,
+    "keptBytes": 0,
+    "workspaceMemory": [
+      {
+        "workspaceId": "WS1",
+        "memoryUsageBytes": 1610612736,
+        "collectedAt": "2026-12-27T12:00:00Z"
+      },
+      {
+        "workspaceId": "WS2",
+        "memoryUsageBytes": 536870912,
+        "collectedAt": "2026-12-27T12:00:00Z"
+      }
+    ]
+  }
+}

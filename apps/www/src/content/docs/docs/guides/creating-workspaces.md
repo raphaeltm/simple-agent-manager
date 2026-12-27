@@ -200,6 +200,9 @@ soon as it is back online, and their files stay on it. To take SAM and those fil
 machine still needs keeping; a red line on the machine says why. If a machine stays for a long time,
 see [A node won't go away](/docs/guides/session-troubleshooting/#a-node-wont-go-away).
 
+Chats that were open on a removed machine end, and each says why. Sleeping chats go on from their backup on
+another machine.
+
 ## Machine sizing
 
 You do not pick a server. You state what the work needs — **vCPU**, **memory**, **disk**, and

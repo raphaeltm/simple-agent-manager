@@ -9,6 +9,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import machineHeartbeat from '../../../../../tests/fixtures/own-machine-heartbeat-v1.json';
 import * as schema from '../../../src/db/schema';
 import type {
   SleptIn,
@@ -52,6 +53,7 @@ import { trySelectReusableNodeForProvisioning } from '../../../src/durable-objec
 import { handleNodeSelection } from '../../../src/durable-objects/task-runner/node-steps';
 import { machinesRoutes } from '../../../src/routes/machines';
 import { nodeLifecycleRoutes } from '../../../src/routes/node-lifecycle';
+import { toNodeResponse } from '../../../src/routes/nodes/response';
 import {
   resolveTaskStartCapacityPoolSelection,
   resolveTaskStartPlacementCredentialAttribution,
@@ -544,6 +546,14 @@ describe('a chat in a pool that holds only a machine', () => {
 });
 
 describe('a run on your own machine', () => {
+  // The machine's own tests send this same document, and the web app draws its card from it.
+  it('shows the memory each chat uses, as the machine reports it', async () => {
+    const nodeId = await joinedMachine({ scope: 'user' });
+    await post(`/nodes/${nodeId}/heartbeat`, { ...machineHeartbeat, nodeId }, nodeId);
+    const [node] = await drizzle(env.DATABASE, { schema }).select().from(schema.nodes);
+    expect(toNodeResponse(node!).lastMetrics).toMatchObject(machineHeartbeat.metrics);
+  });
+
   it('needs no cloud account and is charged to nobody', async () => {
     await joinedMachine({ scope: 'user' });
     expect(await resolveStart()).toMatchObject({

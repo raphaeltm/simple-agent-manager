@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -144,5 +147,61 @@ func TestAMacUserWithoutAProcessUsesNothing(t *testing.T) {
 	}
 	if parts, err := accounts.Usage(context.Background(), "WS1"); !errors.Is(err, errNotRunning) {
 		t.Errorf("%+v %v", parts, err)
+	}
+}
+
+// The machine's side of tests/fixtures/own-machine-heartbeat-v1.json. The API sends the same document
+// through the real heartbeat route, and the web app draws the card of a machine from it.
+func TestTheHeartbeatIsTheOneSAMReads(t *testing.T) {
+	const mb = 1 << 20
+	r := newRig(t, &stubLauncher{})
+	for _, id := range []string{"WS1", "WS2"} {
+		r.create(t, id)
+		r.runs(t, id)
+	}
+	r.launcher.mu.Lock()
+	r.launcher.uses = map[string][]usedPart{
+		"WS1": {part("main", 1, 512*mb), part("docker", 1, 1024*mb)}, "WS2": {part("main", 1, 512*mb)},
+	}
+	r.launcher.mu.Unlock()
+	if err := heartbeat(context.Background(), r.slots.cp, r.slots); err != nil {
+		t.Fatal(err)
+	}
+	calls := r.sam.calls("/api/nodes/NODE1/heartbeat")
+	fixture, err := os.ReadFile("../../../../tests/fixtures/own-machine-heartbeat-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want map[string]any
+	for data, into := range map[string]*map[string]any{calls[len(calls)-1].body: &got, string(fixture): &want} {
+		if err := json.Unmarshal([]byte(data), into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What differs from run to run only has to be there, as the same kind of value.
+	same := func(got, want map[string]any, keys ...string) {
+		t.Helper()
+		for _, key := range keys {
+			if reflect.TypeOf(got[key]) != reflect.TypeOf(want[key]) {
+				t.Errorf("%s: sent %v, SAM reads %v", key, got[key], want[key])
+			}
+			got[key] = want[key]
+		}
+	}
+	metrics, wanted := got["metrics"].(map[string]any), want["metrics"].(map[string]any)
+	same(got, want, "agentVersion")
+	same(metrics, wanted, "cpuLoadAvg1", "memoryPercent", "diskPercent")
+	chats, wantedChats := metrics["workspaceMemory"].([]any), wanted["workspaceMemory"].([]any)
+	if len(chats) != len(wantedChats) {
+		t.Fatalf("sent %v", chats)
+	}
+	sort.Slice(chats, func(i, j int) bool {
+		return chats[i].(map[string]any)["workspaceId"].(string) < chats[j].(map[string]any)["workspaceId"].(string)
+	})
+	for i := range chats {
+		same(chats[i].(map[string]any), wantedChats[i].(map[string]any), "collectedAt")
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sent %v\nSAM reads %v", got, want)
 	}
 }
