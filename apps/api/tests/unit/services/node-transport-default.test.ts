@@ -59,6 +59,18 @@ function permissionWarnings() {
   );
 }
 
+/** The Admin -> Errors rows provisionNode's failure path writes for one node. */
+function provisioningErrorRows(nodeId: string) {
+  return persisted.mock.calls
+    .map(([, input]) => input)
+    .filter(
+      (input) =>
+        input.level === 'error' &&
+        input.nodeId === nodeId &&
+        input.message.startsWith('Node provisioning failed:')
+    );
+}
+
 describe('the configured transport with nothing set', () => {
   const unset = { VM_AGENT_TRANSPORT: undefined };
 
@@ -580,16 +592,35 @@ describe('resolveNewManagedNodeTransport gates', () => {
     expect(readNode(node.id)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
   });
 
+  // Rule 74 divergence: the probe reads a tunnel ("may this token read tunnels?") while the
+  // condition is "may this token create tunnels?". A read-only token passes the probe and is
+  // refused at tunnel.create. It must get the same outcome as an explicit cloudflare-tunnel
+  // setting: no VM, no public address, an error naming the permission, an Admin -> Errors row.
   it('does not fall back late: probe granted but tunnel creation refused fails with no VM', async () => {
     setEnv(UNSET());
     cf.inject('tunnel.create', DENY);
     const node = await freshNode();
     await provisionNode(node.id, env);
+    expect(cf.callCount('tunnel.permission_probe')).toBe(1);
     expect(readNode(node.id)?.status).toBe('error');
+    expect(readNode(node.id)?.transport).not.toBe('vm-public-dns');
     expect(nodeError(node.id)).toContain(TUNNEL_TOKEN_PERMISSION);
     expect(mocks.createVM).not.toHaveBeenCalled();
     expect(mocks.createARecord).not.toHaveBeenCalled();
     expect(permissionWarnings()).toEqual([]);
+    const errorRows = provisioningErrorRows(node.id);
+    expect(errorRows).toHaveLength(1);
+    expect(errorRows[0]?.message).toContain(TUNNEL_TOKEN_PERMISSION);
+    const unsetError = nodeError(node.id);
+    vi.clearAllMocks();
+
+    // Control: an explicit setting refused at the same step fails with the same text.
+    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: 'cloudflare-tunnel' }));
+    cf.inject('tunnel.create', DENY);
+    const explicit = await freshNode();
+    await provisionNode(explicit.id, env);
+    expect(nodeError(explicit.id)).toBe(unsetError);
+    expect(provisioningErrorRows(explicit.id)[0]?.message).toBe(errorRows[0]?.message);
   });
 
   it('sends the probe with the Worker token', async () => {
