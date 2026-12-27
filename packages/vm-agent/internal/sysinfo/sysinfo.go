@@ -460,10 +460,12 @@ func (c *Collector) collectSoftware() SoftwareInfo {
 		info.NodeVersion = strings.TrimSpace(string(out))
 	}
 
-	ctx2, cancel2 := context.WithTimeout(context.Background(), c.config.VersionTimeout)
-	defer cancel2()
-	if out, err := exec.CommandContext(ctx2, "docker", "version", "--format", "{{.Server.Version}}").Output(); err == nil {
-		info.DockerVersion = strings.TrimSpace(string(out))
+	if !c.config.NoDocker {
+		ctx2, cancel2 := context.WithTimeout(context.Background(), c.config.VersionTimeout)
+		defer cancel2()
+		if out, err := exec.CommandContext(ctx2, "docker", "version", "--format", "{{.Server.Version}}").Output(); err == nil {
+			info.DockerVersion = strings.TrimSpace(string(out))
+		}
 	}
 
 	ctx3, cancel3 := context.WithTimeout(context.Background(), c.config.VersionTimeout)

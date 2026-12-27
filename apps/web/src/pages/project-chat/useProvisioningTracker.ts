@@ -56,7 +56,7 @@ export interface UseProvisioningTrackerArgs {
   provisioning: ProvisioningState | null;
   setProvisioning: Dispatch<SetStateAction<ProvisioningState | null>>;
   navigate: NavigateFunction;
-  loadSessions: () => Promise<unknown>;
+  loadSessions: (options?: { fresh?: boolean }) => Promise<unknown>;
 }
 
 export function useProvisioningTracker({
@@ -112,12 +112,13 @@ export function useProvisioningTracker({
         if (agentRunning || slept) {
           navigate(`/projects/${projectId}/chat/${provisioning.sessionId}`, { replace: true });
           setProvisioning(null);
-          if (slept) void loadSessions();
+          // Fresh: a chat this young can still be missing from the index.
+          if (slept) void loadSessions({ fresh: true });
         }
         if (isTerminal(task.status)) {
           navigate(`/projects/${projectId}/chat/${provisioning.sessionId}`, { replace: true });
           setProvisioning(null);
-          void loadSessions();
+          void loadSessions({ fresh: true });
         }
       } catch {
         /* Continue polling on transient errors */

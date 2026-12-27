@@ -682,7 +682,7 @@ func TestCollectDockerUsesConfiguredCLIForAllQueries(t *testing.T) {
 func TestCollectNeverAsksDockerWhereThereIsNone(t *testing.T) {
 	for _, without := range []bool{false, true} {
 		logPath := installFakeDockerCLI(t, "collector")
-		t.Setenv("PATH", t.TempDir())
+		t.Setenv("PATH", filepath.Dir(logPath))
 		info, err := NewCollector(CollectorConfig{NoDocker: without}).Collect()
 		if err != nil {
 			t.Fatal(err)

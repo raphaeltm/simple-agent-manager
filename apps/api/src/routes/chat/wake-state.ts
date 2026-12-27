@@ -130,7 +130,8 @@ export async function attachWakeState(
         ['queued', 'delegated'].includes(row.taskStatus ?? '')
       )
     ) {
-      return state;
+      // Never null here: a page that still shows this wake must see that it is over.
+      return state ?? EMPTY_STATE;
     }
 
     // A wake may not claim while the slept workspace's deletion is unproven

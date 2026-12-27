@@ -143,6 +143,14 @@ describe('attachWakeState (hydration)', () => {
 
       expect(result).toMatchObject(BASE_STATE);
       expect(result?.recoveryStatus).toBe(expected);
+
+      const withoutState = await attachWakeState(db, null, {
+        projectId: 'p1',
+        sessionId: SESSION_ID,
+        sessionStatus: 'failed',
+      });
+      expect(withoutState).toMatchObject({ activity: 'idle' });
+      expect(withoutState?.recoveryStatus).toBe(expected);
     }
   );
 
