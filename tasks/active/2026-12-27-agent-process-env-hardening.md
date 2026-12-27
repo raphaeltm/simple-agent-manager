@@ -43,13 +43,23 @@ Background and details: SAM idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
 - [x] Every explicit child environment built from `childenv.Environ()` / `childenv.Filter()`
 - [x] Coverage test: no production code reads `os.Environ()` / `syscall.Environ()` outside
       `internal/childenv`
-- [x] One test per child call site through its real entry point, with a liveness assertion; each
-      guard reverted once and its test went red. `resourcemon/docker_events.go` and
-      `server/eviction.go` run the host docker CLI and rely on the coverage test
+- [x] One test per child call site through its real entry point, with a liveness assertion. Each
+      single guard was reverted once and its test went red; `session_exec.go` and
+      `workspace_exec.go` build the environment twice, so both layers were removed together for
+      their check. `resourcemon/docker_events.go` and `server/eviction.go` (host docker CLI) have
+      their own environment tests too
+- [x] Own-machine slots start through `slot-init` (the agent's own init) instead of Docker's
+      `--init`, so PID 1 of the workspace container is non-dumpable and holds no credential in its
+      environment; checked in real Docker with the slot flags
+- [x] Start-up config loading in `loadAgentConfig`, tested through the real entry point
+- [x] API: the node heartbeat records no address and no backend DNS for Instant nodes; deployment
+      tunnel address backfill unchanged
 - [x] API: Origin CA issuance only for `runtime = 'vm'` nodes (fails closed for any other runtime),
       with unit and real-D1 Workers tests and a VM control
-- [ ] Specialist review (security-auditor, go-specialist, cloudflare-specialist, test-engineer,
-      task-completion-validator)
+- [x] Specialist review (security-auditor, go-specialist, cloudflare-specialist, test-engineer,
+      task-completion-validator): all findings addressed or recorded below
+- [x] Follow-up recorded in the idea: rotate the callback generation when an Instant chat sleeps
+      (changes the sleep/wake round trip, so it goes in its own PR with round-trip tests)
 - [ ] Staging: an Instant chat's agent-started process does not see the credential; chat starts,
       answers, sleeps and wakes; heartbeat, message reporting and snapshot still work
 
