@@ -57,6 +57,21 @@ func TestIntegration_OldGitInDevcontainerGetsAFullClone(t *testing.T) {
 		t.Fatalf("the old file is already there, so this proves nothing: %s", out)
 	}
 
+	// A version that cannot be read proves nothing: the start goes on with the clone as it is.
+	fake := `printf '#!/bin/sh\n[ "$1" = version ] && { echo unknown; exit; }\nexec /usr/bin/git "$@"\n' > /usr/local/bin/git && chmod 755 /usr/local/bin/git`
+	if out, err := docker("exec", "--user", "root", containerID, "sh", "-c", fake); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := ensureContainerGitCanUseClone(t.Context(), cfg, nil); err != nil {
+		t.Fatalf("a check that could not run stopped the start: %v", err)
+	}
+	if promisor, err := inWorkspace("git config remote.origin.promisor"); err != nil || promisor != "true" {
+		t.Fatalf("a check that could not run changed the clone: %q, %v", promisor, err)
+	}
+	if out, err := docker("exec", "--user", "root", containerID, "rm", "/usr/local/bin/git"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+
 	if err := ensureContainerGitCanUseClone(t.Context(), cfg, &bootstrapState{GitHubToken: filteredCloneToken}); err != nil {
 		t.Fatal(err)
 	}
