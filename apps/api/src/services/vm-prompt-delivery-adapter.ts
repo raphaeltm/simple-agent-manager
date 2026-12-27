@@ -444,7 +444,11 @@ export class DefaultVmPromptDeliveryAdapter implements VmPromptDeliveryAdapter {
       chatSessionId,
       input.sourceTaskGuard,
       () => runSideEffectGuard(input),
-      { ...options, isSessionActive: input.isSessionActive }
+      {
+        ...options,
+        requestedAt: input.claim.message.createdAt,
+        isSessionActive: input.isSessionActive,
+      }
     );
   }
 

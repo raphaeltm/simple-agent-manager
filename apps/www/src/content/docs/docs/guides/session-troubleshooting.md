@@ -578,6 +578,7 @@ older sleep attempt. If cleanup remains stuck, [report it](/docs/guides/reportin
 your administrator.
 
 After a VM session saves a verified complete snapshot, SAM queues physical cleanup immediately.
+On your own machine this ends the chat's processes and keeps its files.
 A new message waits for confirmed removal of the old workspace before starting its replacement.
 Failed or incomplete snapshots do not authorize physical deletion.
 
@@ -677,6 +678,10 @@ whether the cause is something you can fix first:
   message again.
 - **SAM could not start the replacement runtime: …** SAM itself failed to start the wake. Send your
   message again. If the same error comes back, report it.
+- **Your own machine could not take this chat. …** The machine this chat runs on is off or full, and its
+  pool has nothing else. See [below](#your-own-machine-is-not-available), then send your message again;
+  it is tried at once (`ownMachineWakeFailedAt` in
+  `apps/api/src/services/session-snapshot-recovery-budget.ts`).
 - **SAM spent the wake retry budget for this sleep snapshot.** Several wake attempts failed in a
   row, so SAM paused. The chat doesn't say why they failed. If the session runs on your own cloud
   account, check that its credential still works and that the account hasn't hit a server or quota
@@ -766,6 +771,22 @@ brings this chat's files. Read the chat to see whether the work was kept:
 A task that fails while its workspace is still starting, or on a machine SAM lost contact with
 (below), is not saved this way. A kept chat stays wakeable for
 seven days, like any sleeping chat.
+
+### Your own machine is not available
+
+Chats in a pool that has only [your own machines](/docs/guides/own-machines/) stop at once when none
+of them can take the work (`noAvailableMachineError` in
+`apps/api/src/durable-objects/task-runner/machine-pool-error.ts`). The failure card says what to do:
+
+- **The machine in … did not answer**, or **No machine in … is online**: turn the machine on and check
+  its connection.
+- **No machine in … has enough free CPU, memory or disk space**: stop a chat that is open there, or
+  free up its disk.
+- **The disk of the machine in … is nearly full**: SAM deletes what sleeping chats there can spare
+  within a few minutes. If the message stays, delete files of your own, or add another machine.
+- **No machine in … can take this run now**: open the machine under **Infrastructure** to see its state.
+
+Then use **Retry**.
 
 ### SAM ended a stalled turn
 
@@ -864,7 +885,7 @@ anything at your provider (`recordManualNodeDeletion` in
 `apps/api/src/services/node-manual-deletion.ts`). For a deployment node this affects every
 environment it hosts.
 
-**I already deleted this server** isn't offered for machines you enrolled yourself (use **Delete** for those). On a machine that runs on SAM's own cloud account, SAM refuses
+**I already deleted this server** isn't offered for machines you added yourself (use **Remove** for those). On a machine that runs on SAM's own cloud account, SAM refuses
 with **This server runs on SAM-managed capacity; contact an operator**, so ask your administrator.
 An administrator removes those from **Admin → Infrastructure → Stuck nodes**; see
 [Stuck nodes on SAM's capacity](/docs/guides/admin-settings/#stuck-nodes-on-sams-capacity).

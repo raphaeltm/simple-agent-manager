@@ -164,6 +164,11 @@ import {
   handleUpdateAgentProfile,
 } from './profile-tools';
 import {
+  handleListProjectEnvVars,
+  handleRemoveProjectEnvVar,
+  handleSetProjectEnvVar,
+} from './project-env-tools';
+import {
   handleAckEventDelivery,
   handleGetEvent,
   handleListSubscriptionEvents,
@@ -249,6 +254,9 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   McpToolHandler
 >([
   ...OPERATIONS_TOOL_HANDLERS,
+  ['list_project_env_vars', handleListProjectEnvVars],
+  ['set_project_env_var', handleSetProjectEnvVar],
+  ['remove_project_env_var', handleRemoveProjectEnvVar],
   ['create_project_event_subscription', handleCreateProjectEventSubscription],
   ['list_project_event_subscriptions', handleListProjectEventSubscriptions],
   ['get_project_event_subscription', handleGetProjectEventSubscription],

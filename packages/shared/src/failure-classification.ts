@@ -14,6 +14,7 @@ export type FailureCode =
   | 'cancelled'
   | 'input-expired'
   | 'capacity'
+  | 'own-machine'
   | 'provisioning'
   | 'agent-install'
   | 'model-credential-missing'
@@ -61,6 +62,40 @@ interface FailureRule {
  * classification is worse than `unknown`.
  */
 const FAILURE_RULES: FailureRule[] = [
+  // A person's own machine could not take the run. SAM writes these sentences itself
+  // (`noAvailableMachineError` in the TaskRunner), so they are matched from their first word.
+  {
+    code: 'own-machine',
+    label: 'Your machine is not available',
+    explanation: 'Your own machine did not answer, so the chat could not start.',
+    guidance: 'Turn the machine on and check its connection, then try again.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [
+      /^the machine in [^.]*pool did not answer\b/,
+      /^no machine in [^.]*pool is online\b/,
+    ],
+  },
+  {
+    code: 'own-machine',
+    label: 'Your machine could not take the chat',
+    explanation: 'Your own machine could not take this chat.',
+    guidance:
+      'Open the machine to see its state, stop a chat that is open there, or add another machine to the pool.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [/^no machine in [^.]*pool (has enough free|can take this run)\b/],
+  },
+  {
+    code: 'own-machine',
+    label: "Your machine's disk is nearly full",
+    explanation: 'SAM starts no chats on a machine whose disk is nearly full.',
+    guidance:
+      'Delete files you no longer need on the machine, or add another machine to the pool, then try again.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [/^the disk of the machine in [^.]*pool is nearly full\b/],
+  },
   {
     code: 'cancelled',
     label: 'Cancelled',
@@ -203,8 +238,10 @@ const FAILURE_RULES: FailureRule[] = [
     // Display-time only; automatic retries are owned by the container startup path.
     code: 'provisioning',
     label: 'Instant startup failed',
-    explanation: 'The Instant image has missing or unreadable startup files (baked_artifact_missing).',
-    guidance: 'Retry after the update completes. If it repeats, report the failed Instant image to an administrator.',
+    explanation:
+      'The Instant image has missing or unreadable startup files (baked_artifact_missing).',
+    guidance:
+      'Retry after the update completes. If it repeats, report the failed Instant image to an administrator.',
     retryable: true,
     diagnosable: true,
     patterns: [/\binstant container bootstrap failed: baked_artifact_missing\b/],

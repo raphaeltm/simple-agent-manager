@@ -151,9 +151,9 @@ func (s *Server) configureSessionHostRuntime(cfg *acp.GatewayConfig, workspaceID
 	if resolver := s.containerResolverForLabel(runtime.ContainerLabelValue); resolver != nil {
 		cfg.ContainerResolver = resolver
 	}
-	// Standalone sessions apply all runtime assets. VM devcontainers still get
-	// their normal assets at bootstrap; they fetch only the per-session Codex
-	// candidate selector from this provider, bound to sessionID above.
+	// Every fresh agent process gets the current project/profile/skill env,
+	// including on existing VM containers. VM runtime files remain bootstrap-only.
+	// Bind the provider to this session so profile selection stays per-session.
 	if s.config != nil {
 		runtimeAssetsProvider = s.runtimeAssetsProviderForWorkspaceSession(workspaceID, sessionID)
 	}

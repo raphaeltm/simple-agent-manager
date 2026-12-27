@@ -8,12 +8,14 @@ export const DEFAULT_MACHINES_PER_USER = 5;
 export const DEFAULT_MACHINE_JOIN_CODE_MINUTES = 15;
 export const DEFAULT_MACHINE_JOIN_ATTEMPTS_PER_MINUTE = 20;
 export const DEFAULT_MACHINE_KEY_REQUESTS_PER_MINUTE = 300;
+export const DEFAULT_MACHINE_KEEP_FILES_DAYS = 7;
 
 export type MachineLimitName =
   | 'machines.maxPerUser'
   | 'machines.joinCodeMinutes'
   | 'machines.joinAttemptsPerMinute'
-  | 'machines.keyRequestsPerMinute';
+  | 'machines.keyRequestsPerMinute'
+  | 'machines.keepFilesDays';
 export type MachineSettingName = 'machines.registrationEnabled' | MachineLimitName;
 
 export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
@@ -51,5 +53,12 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'Operations',
     'Access renewals allowed per minute from one internet address. Every machine asks about every two minutes, so raise this when very many share one address.',
     { min: 1, max: 100_000 }
+  ),
+  integerDefinition(
+    'machines.keepFilesDays',
+    DEFAULT_MACHINE_KEEP_FILES_DAYS,
+    'Operations',
+    "Days a person's own machine keeps the files of a sleeping chat, so that it goes on at once and with everything it had. Files of a chat that ended go within minutes, and a machine whose disk is nearly full deletes the longest-sleeping ones earlier. A chat can also wake from its backup in SAM. Files never stay longer than that backup, which SAM keeps for 7 days unless the installation says otherwise.",
+    { min: 1, max: 365 }
   ),
 ];

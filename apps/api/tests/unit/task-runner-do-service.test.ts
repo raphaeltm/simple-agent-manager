@@ -31,7 +31,10 @@ const workspacesSource = [
   readFileSync(resolve(process.cwd(), 'src/routes/workspaces/runtime-git-token.ts'), 'utf8'),
   readFileSync(resolve(process.cwd(), 'src/routes/workspaces/runtime-message-helpers.ts'), 'utf8'),
   readFileSync(resolve(process.cwd(), 'src/routes/workspaces/runtime-messages.ts'), 'utf8'),
-  readFileSync(resolve(process.cwd(), 'src/routes/workspaces/runtime-callback-response.ts'), 'utf8'),
+  readFileSync(
+    resolve(process.cwd(), 'src/routes/workspaces/runtime-callback-response.ts'),
+    'utf8'
+  ),
 ].join('\n');
 const stuckTasksSource = readFileSync(
   resolve(process.cwd(), 'src/scheduled/stuck-tasks.ts'),
@@ -246,6 +249,13 @@ describe('task-runner-do service', () => {
     expect(forwarded.config.cloudProvider).toBe('hetzner');
     expect(forwarded.config.vmLocation).toBe('nbg1');
     expect(forwarded.config.capacityPoolSelection).toBeNull();
+  });
+
+  it('passes on where a waking chat slept, so that its files are found', async () => {
+    const { env, start } = createTaskRunnerEnv();
+    const sleptIn = { workspaceId: 'ws-1', nodeId: 'machine-1' };
+    await startTaskRunnerDO(env, { ...minimalStartInput, sleptIn });
+    expect(start.mock.calls[0]?.[0].config.sleptIn).toEqual(sleptIn);
   });
 
   it.each([

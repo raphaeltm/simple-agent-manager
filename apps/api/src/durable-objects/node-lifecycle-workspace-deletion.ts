@@ -41,6 +41,7 @@ import {
 import {
   claimWorkspaceDeletionInD1,
   type NodeLifecycleDeletionEnv,
+  onOwnMachine,
   type PendingWorkspaceDeletion,
   recordWorkspaceDeletionQuarantine,
   type StartupSleepRetryIdentity,
@@ -435,37 +436,22 @@ export class NodeLifecycleWorkspaceDeletionQueue {
     )
       return;
     entry.firstScheduledAt ??= now;
+    const giveUp = (reason: string) =>
+      dispatch(this.deadLetterExact(key, entry.claimId ?? null, entry, reason));
     const currentIdentity = await loadWorkspaceDeletionSnapshot(
       this.env.DATABASE,
       entry.workspaceId
     );
     if (deletionEntryClaimedWithoutNodeIncarnation(entry)) {
-      dispatch(
-        this.deadLetterExact(
-          key,
-          entry.claimId ?? null,
-          entry,
-          'claimed attempt lacks an immutable node-incarnation snapshot'
-        )
-      );
-      return;
+      return giveUp('claimed attempt lacks an immutable node-incarnation snapshot');
     }
-    if (now - entry.firstScheduledAt >= workspaceDeletionMaxResidenceMs(this.env)) {
-      dispatch(
-        this.deadLetterExact(key, entry.claimId ?? null, entry, 'maximum retry residence exceeded')
-      );
-      return;
+    const overAge = now - entry.firstScheduledAt >= workspaceDeletionMaxResidenceMs(this.env);
+    const tooLong = 'maximum retry residence exceeded';
+    if (overAge && !(await onOwnMachine(this.env, entry.nodeId ?? storedNodeId))) {
+      return giveUp(tooLong);
     }
     if (!entry.nodeId && !storedNodeId && !currentIdentity) {
-      dispatch(
-        this.deadLetterExact(
-          key,
-          entry.claimId ?? null,
-          entry,
-          'workspace and node identity unavailable'
-        )
-      );
-      return;
+      return giveUp('workspace and node identity unavailable');
     }
 
     const expected = deletionIdentityForAttempt({ entry, current: currentIdentity, storedNodeId });
@@ -475,6 +461,8 @@ export class NodeLifecycleWorkspaceDeletionQueue {
       !currentIdentity.runtimeDeletionConfirmedAt &&
       !(await automaticDeletionPreservationAvailable(this.env as Env, expected).catch(() => false))
     ) {
+      // An own machine that comes back later hears of it in `keptFilesRules`.
+      if (overAge) return giveUp(tooLong);
       await this.putEntryWithAlarm(key, {
         ...entry,
         deleteAt:

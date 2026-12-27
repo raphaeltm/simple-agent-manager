@@ -6,6 +6,7 @@ import { useId, useRef, useState } from 'react';
 import {
   EMPTY_POOL_COPY,
   emptyPoolTitle,
+  ownMachinesOnlyTitle,
   POOL_EDITOR_COPY,
   poolAccountsTitle,
   PROVIDER_ORDER_COPY,
@@ -28,6 +29,7 @@ interface PoolAccountsPaneProps {
   order: string[] | null;
   /** Rows SAM can place on: in the pool, on an account that is on. */
   usableCount: number;
+  ownMachineCount: number;
   /** Rows whose machine and region another account also offers (see `ambiguousRowKeys`). */
   ambiguous: ReadonlySet<string>;
   onAccountChange: (sourceId: string, on: boolean) => void;
@@ -71,6 +73,7 @@ export function PoolAccountsPane({
   excluded,
   order,
   usableCount,
+  ownMachineCount,
   ambiguous,
   onAccountChange,
   onOrderChange,
@@ -144,7 +147,10 @@ export function PoolAccountsPane({
         )}
       </div>
 
-      {usableCount === 0 && (
+      {usableCount === 0 && ownMachineCount > 0 && (
+        <p className="m-0 text-sm text-fg-primary">{ownMachinesOnlyTitle(ownMachineCount)}</p>
+      )}
+      {usableCount === 0 && ownMachineCount === 0 && (
         <Alert variant="warning">
           <strong className="block">{emptyPoolTitle(scope)}</strong>
           {EMPTY_POOL_COPY.body}
