@@ -276,7 +276,7 @@ export async function provisionNode(
     const tunnelIngress = !!tunnel || !!ingress.renderCloudInit;
     tunnelPhase = null;
 
-    const cloudInit = buildNodeCloudInit({
+    const cloudInit = await buildNodeCloudInit({
       env,
       node,
       runtimeIncarnationId: provisioningRuntimeIncarnationId,

@@ -1384,10 +1384,18 @@ describe('Worker vars omitted because they equal the code default', () => {
   // A question's window moved to the admin setting `inbox.questionTimeoutMinutes` with inbox
   // slice G (2026-11-16): questions are D1 `asks` rows, and nothing reads the variable.
   const RETIRED_WITH_QUESTION_ASKS = ['HUMAN_INPUT_TIMEOUT_MS'] as const;
+  // The devcontainer build cache moved from a container registry to R2 (2026-12-26), so these
+  // registry settings have no reader.
+  const RETIRED_WITH_REGISTRY_CACHE = [
+    'DEVCONTAINER_CACHE_REGISTRY_HOST',
+    'DEVCONTAINER_CACHE_REPOSITORY_PREFIX',
+    'DEVCONTAINER_CACHE_CREDENTIAL_EXPIRATION_MINUTES',
+  ] as const;
   const RETIRED_VARS: readonly string[] = [
     ...RETIRED_WITH_ANONYMOUS_TRIALS,
     ...RETIRED_WITH_BUSY_BUILD_WAIT,
     ...RETIRED_WITH_QUESTION_ASKS,
+    ...RETIRED_WITH_REGISTRY_CACHE,
   ];
 
   it('pins original bindings to retained values, deliberate retunes or proven runtime defaults', () => {

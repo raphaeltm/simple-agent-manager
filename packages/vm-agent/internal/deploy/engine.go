@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"sync"
 	"time"
-
-	"github.com/workspace/vm-agent/internal/cache"
 )
 
 // Engine manages the deployment lifecycle: reconcile, apply, revert, observe.
@@ -41,9 +39,6 @@ type Engine struct {
 	activeSeqMu sync.RWMutex
 	activeSeq   int64
 }
-
-// DockerLoginFunc is the signature for authenticating to a container registry.
-type DockerLoginFunc func(ctx context.Context, registry, username, password string) error
 
 type ApplyProgressFunc func(ctx context.Context, event ApplyProgressEvent)
 
@@ -247,28 +242,9 @@ func (e *Engine) applyLocked(ctx context.Context, payload *ApplyPayload) error {
 	return nil
 }
 
-// prepareApplyRuntime authenticates image pulls and verifies provider volumes
+// prepareApplyRuntime mounts and verifies provider volumes
 // before any artifact or Compose operation can start containers.
 func (e *Engine) prepareApplyRuntime(ctx context.Context, payload *ApplyPayload) error {
-	// Authenticate to private registry if credentials are provided
-	if payload.RegistryCredentials != nil {
-		slog.Info("deploy.apply: authenticating to container registry",
-			"server", payload.RegistryCredentials.Server)
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_started", "registry_login", "authenticating to container registry", map[string]any{"server": payload.RegistryCredentials.Server})
-		loginFn := e.cfg.DockerLogin
-		if loginFn == nil {
-			loginFn = cache.DockerLogin
-		}
-		if err := loginFn(ctx,
-			payload.RegistryCredentials.Server,
-			payload.RegistryCredentials.Username,
-			payload.RegistryCredentials.Password,
-		); err != nil {
-			return fmt.Errorf("docker login: %w", err)
-		}
-		e.reportApplyEvent(ctx, payload, "info", "deployment.apply.registry_login_completed", "registry_login", "container registry authentication completed", map[string]any{"server": payload.RegistryCredentials.Server})
-	}
-
 	if len(payload.VolumeMounts) > 0 {
 		volumeMounter := e.cfg.VolumeMounter
 		if volumeMounter == nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -196,9 +197,6 @@ func TestPublishHappyPath(t *testing.T) {
 	if api.SourceRef != "myrepo-api" {
 		t.Errorf("api sourceRef = %q", api.SourceRef)
 	}
-	if api.PushedRef != "" {
-		t.Errorf("api pushedRef should be empty for R2 path, got %q", api.PushedRef)
-	}
 	if api.R2Key == "" || api.SizeBytes <= 0 || !strings.HasPrefix(api.ArchiveSHA256, "sha256:") {
 		t.Errorf("api artifact descriptor incomplete: %+v", api)
 	}
@@ -330,29 +328,24 @@ func TestServiceSlugFallbacks(t *testing.T) {
 	}
 }
 
-func TestTargetRefDigestReferenceFallsBackToLatest(t *testing.T) {
-	creds := &PushCredentials{Registry: "reg", Namespace: "ns"}
-	got := targetRef(creds, "api", "sha256:deadbeef")
-	want := "reg/ns-api:latest"
-	if got != want {
-		t.Errorf("targetRef digest ref = %q, want %q", got, want)
-	}
-}
-
-func TestTargetRefEmptyReferenceFallsBackToLatest(t *testing.T) {
-	creds := &PushCredentials{Registry: "reg", Namespace: "ns"}
-	got := targetRef(creds, "api", "")
-	want := "reg/ns-api:latest"
-	if got != want {
-		t.Errorf("targetRef empty ref = %q, want %q", got, want)
-	}
-}
-
 func TestIsDigestReference(t *testing.T) {
 	if !IsDigestReference("sha256:abc") {
 		t.Error("sha256: prefix should be a digest reference")
 	}
 	if IsDigestReference("latest") {
 		t.Error("latest should not be a digest reference")
+	}
+}
+
+// An upload link works for anyone who reads it, and this error is reported to the control plane.
+func TestUploadArchiveErrorOmitsTheLink(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "image.tar")
+	if err := os.WriteFile(archive, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{httpClient: http.DefaultClient}
+	err := o.uploadArchive(context.Background(), "http://127.0.0.1:1/object?X-Amz-Signature=secret", "", archive, 1)
+	if err == nil || strings.Contains(err.Error(), "X-Amz") || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("err = %v, want the cause without the link", err)
 	}
 }

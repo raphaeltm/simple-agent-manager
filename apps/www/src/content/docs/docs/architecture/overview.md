@@ -194,11 +194,11 @@ Summary data flows back from DOs to D1 via debounced sync (e.g., `last_activity_
 
 ### Other Bindings
 
-| Service        | Binding | Purpose                                                                                                                                                                                            |
-| -------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **KV**         | `KV`    | Auth sessions, bootstrap tokens, boot logs, MCP tokens                                                                                                                                             |
-| **R2**         | `R2`    | VM Agent binaries, private diagnostic artifacts, session snapshots, compose image artifacts, TTS audio cache, ProjectData archived tool payloads, files people sent in chats (`chat-attachments/`) |
-| **Workers AI** | `AI`    | Idea title generation, transcription, TTS, agent model calls (`run_ai_model`)                                                                                                                      |
+| Service        | Binding | Purpose                                                                                                                                                                                                                                               |
+| -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **KV**         | `KV`    | Auth sessions, bootstrap tokens, boot logs, MCP tokens                                                                                                                                                                                                |
+| **R2**         | `R2`    | VM Agent binaries, private diagnostic artifacts, session snapshots, compose image artifacts, built devcontainer images (`devcontainer-cache/`), TTS audio cache, ProjectData archived tool payloads, files people sent in chats (`chat-attachments/`) |
+| **Workers AI** | `AI`    | Idea title generation, transcription, TTS, agent model calls (`run_ai_model`)                                                                                                                                                                         |
 
 ### API error diagnostics
 

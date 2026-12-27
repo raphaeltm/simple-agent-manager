@@ -129,6 +129,8 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 		Steps: []Step{
 			{Name: "packages", Status: "pending"},
 			{Name: "docker", Status: "pending"},
+			{Name: "buildx-plugin", Status: "pending"},
+			{Name: "compose-plugin", Status: "pending"},
 			{Name: "docker-model-runner", Status: "pending"},
 			{Name: "firewall", Status: "pending"},
 			{Name: "tls-permissions", Status: "pending"},
@@ -200,6 +202,18 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 		}
 	} else {
 		status.setStep("docker", "skipped")
+	}
+
+	// Step 2a: The BuildKit builder, for the devcontainer image cache. Non-fatal: without it
+	// devcontainers build with the legacy builder and no cache.
+	if !cfg.SkipDocker {
+		if err := runStep("buildx-plugin", func(ctx context.Context) error {
+			return dockersetup.EnsureBuildx(ctx)
+		}); err != nil {
+			slog.Warn("Docker buildx plugin install failed, continuing", "error", err)
+		}
+	} else {
+		status.setStep("buildx-plugin", "skipped")
 	}
 
 	// Step 2b: Ensure a modern Docker Compose plugin. The Hetzner docker-ce base

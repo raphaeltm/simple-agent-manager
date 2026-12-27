@@ -17,6 +17,7 @@ const RESERVED_R2_TOP_LEVEL_PREFIXES = new Set([
   'chat-attachments',
   'cli',
   'compose-image-artifacts',
+  'devcontainer-cache',
   'library',
   'session-snapshots',
   'temp-uploads',

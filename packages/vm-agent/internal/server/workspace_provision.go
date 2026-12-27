@@ -234,10 +234,4 @@ type createWorkspaceRequest struct {
 	GitHubID               string `json:"githubId,omitempty"`
 	Lightweight            bool   `json:"lightweight,omitempty"`
 	DevcontainerConfigName string `json:"devcontainerConfigName,omitempty"`
-	DevcontainerCache      struct {
-		Registry string `json:"registry,omitempty"`
-		Username string `json:"username,omitempty"`
-		Password string `json:"password,omitempty"`
-		Ref      string `json:"ref,omitempty"`
-	} `json:"devcontainerCache,omitempty"`
 }

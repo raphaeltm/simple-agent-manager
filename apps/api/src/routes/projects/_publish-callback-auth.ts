@@ -29,7 +29,7 @@ async function readPublishBody(c: Context<{ Bindings: Env }>, context: string) {
 }
 
 /** Only the existing events, artifact, and release sinks opt in. Context upload
- * and registry credentials remain source-workspace-only. The unverified scope
+ * remains source-workspace-only. The unverified scope
  * is routing information; both branches perform full signature verification. */
 export async function verifyPublishCallback(
   c: Context<{ Bindings: Env }>,

@@ -209,11 +209,8 @@ creation stores NULL when the field is omitted, and `resolveSkillProfile` keeps
 ## Audit Result for `workspaceRuntimeOpts`
 
 `Lightweight` was the only `bool`. Every other field is a `string` using the
-zero-value convention safely, except `DevcontainerCache`, a struct gated on
-`opt.DevcontainerCache.Ref != ""`. That is safe **today** only because no caller
-needs to explicitly clear cache credentials via an update; the day one does,
-`DevcontainerCacheCredentials{}` will be indistinguishable from "not supplied" and
-this rule applies to it verbatim.
+zero-value convention safely. A struct field added later needs its own way to say
+"not supplied": a check on one of its members cannot express "clear this".
 
 ## References
 

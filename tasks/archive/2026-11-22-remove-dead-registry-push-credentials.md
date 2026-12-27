@@ -32,3 +32,9 @@ Found 2026-11-22 during self-host multi-box step 3 (registry evidence,
       self-host installation that sets `CF_ACCOUNT_ID` and `CF_API_TOKEN` relies on private
       images through it; otherwise keep it, or document the removal as a breaking change
 - [ ] Docs and API reference no longer mention registry push credentials
+
+## Outcome (2026-12-26)
+
+Done as part of `2026-12-26-devcontainer-cache-r2.md`: the route, both credential services and the
+legacy pull path are removed, and release tags resolve with anonymous registry access only. The
+VM agent has published through bucket artifacts since 2026-06-23, and no node lives that long.

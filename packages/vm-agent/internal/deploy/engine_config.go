@@ -39,9 +39,8 @@ type EngineConfig struct {
 	ComposeOutputRetentionBytes int64
 	ApplyProgress               ApplyProgressFunc
 	ApplyLiveness               ApplyLivenessFunc
-	DockerLogin                 DockerLoginFunc // defaults to cache.DockerLogin if nil
-	MountChecker                MountChecker    // defaults to RealMountChecker if nil
-	VolumeMounter               VolumeMounter   // defaults to RealVolumeMounter if nil
+	MountChecker                MountChecker  // defaults to RealMountChecker if nil
+	VolumeMounter               VolumeMounter // defaults to RealVolumeMounter if nil
 }
 
 // NewEngine creates a new deployment engine.
