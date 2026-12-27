@@ -270,6 +270,15 @@ func TestAntigravityStartupAuthenticatesWithGeminiKeyAndKeepsRepositoryClean(t *
 	}
 }
 
+func TestTheMacBuildOfAntigravityIsStartedWithoutUID(t *testing.T) {
+	if got := antigravityArgsOn("darwin"); len(got) != 0 {
+		t.Errorf("on a Mac: %v", got)
+	}
+	if got := antigravityArgsOn("linux"); !slices.Equal(got, []string{"--uid="}) {
+		t.Errorf("on Linux: %v", got)
+	}
+}
+
 func TestAntigravityStartupMapsSAMPermissionModes(t *testing.T) {
 	for _, session := range []struct {
 		name              string

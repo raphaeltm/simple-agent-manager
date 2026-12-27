@@ -84,7 +84,7 @@ func TestGetAgentCommandInfo_OAuthToken(t *testing.T) {
 			credentialKind: "api-key",
 			wantCommand:    "vibe-acp",
 			wantEnvVar:     "MISTRAL_API_KEY",
-			wantInstallCmd: `curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_TOOL_BIN_DIR=/usr/local/bin uv tool install mistral-vibe==2.25.8 --python 3.12 --quiet`,
+			wantInstallCmd: uvInstallScript + "uv tool install mistral-vibe==2.25.8 --python 3.12 --quiet\n",
 		},
 		{
 			name:           "Amp uses API key",
@@ -92,7 +92,7 @@ func TestGetAgentCommandInfo_OAuthToken(t *testing.T) {
 			credentialKind: "api-key",
 			wantCommand:    "acp-amp",
 			wantEnvVar:     "AMP_API_KEY",
-			wantInstallCmd: `curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_TOOL_BIN_DIR=/usr/local/bin uv tool install acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet && npm install -g @ampcode/cli@0.0.1790261352-g2ab14a`,
+			wantInstallCmd: uvInstallScript + "uv tool install acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet\n",
 		},
 	}
 
@@ -435,34 +435,6 @@ func TestCodexInstalledCheckRequiresExactAdapterAndCLI(t *testing.T) {
 	}
 }
 
-func TestAgentsThatCannotRunOnAMacAreRefusedThere(t *testing.T) {
-	for agent, runs := range map[string]bool{"claude-code": true, "openai-codex": true, "google-gemini": true, "opencode": true,
-		"google-antigravity": false, "mistral-vibe": false, "amp": false} {
-		command := getAgentCommandInfo(agent, "api-key").command
-		if err := installableOn("darwin", command); (err == nil) != runs {
-			t.Errorf("%s (%s) on a Mac: %v", agent, command, err)
-		}
-		if err := installableOn("linux", command); err != nil {
-			t.Errorf("%s on Linux: %v", agent, err)
-		}
-	}
-}
-
-func TestTheMacRefusalComesBeforeTheInstaller(t *testing.T) {
-	previous := hostOS
-	hostOS = "darwin"
-	t.Cleanup(func() { hostOS = previous })
-	t.Setenv("PATH", t.TempDir()) // this computer may have the agent
-	ran := filepath.Join(t.TempDir(), "ran")
-	err := installAgentBinaryLocal(context.Background(), agentCommandInfo{command: "vibe-acp", installCmd: ": > " + ran})
-	if err == nil || !strings.Contains(err.Error(), "cannot run on a Mac yet") {
-		t.Errorf("the chat is told %v", err)
-	}
-	if _, err := os.Stat(ran); err == nil {
-		t.Error("the installer ran")
-	}
-}
-
 func TestAgentInstallScriptCleansBrokenGitHubCLIRepoBeforeNpmBootstrap(t *testing.T) {
 	t.Parallel()
 
@@ -513,7 +485,7 @@ func TestGetAgentCommandInfoMistralVibe(t *testing.T) {
 	if info.envVarName != "MISTRAL_API_KEY" {
 		t.Fatalf("envVarName=%q, want %q", info.envVarName, "MISTRAL_API_KEY")
 	}
-	wantInstall := `curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_TOOL_BIN_DIR=/usr/local/bin uv tool install mistral-vibe==2.25.8 --python 3.12 --quiet`
+	wantInstall := uvInstallScript + "uv tool install mistral-vibe==2.25.8 --python 3.12 --quiet\n"
 	if info.installCmd != wantInstall {
 		t.Fatalf("installCmd=%q, want %q", info.installCmd, wantInstall)
 	}
@@ -560,8 +532,8 @@ func TestGetAgentCommandInfoAmp(t *testing.T) {
 		"uv tool install acp-amp==0.1.3",
 		"--with amp-sdk==0.1.2",
 		"npm install -g @ampcode/cli@0.0.1790261352-g2ab14a",
-		"Patched acp-amp: error handling + MCP config wrapping",
-		"visibility default to private",
+		"MCPConfig(servers=cleaned)",
+		`"group"]] = "private"`,
 	} {
 		if !strings.Contains(info.installCmd, want) {
 			t.Fatalf("installCmd missing %q, got %q", want, info.installCmd)

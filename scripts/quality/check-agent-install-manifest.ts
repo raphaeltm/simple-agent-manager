@@ -114,7 +114,7 @@ for (const spec of specs) {
       !/apt-get install[^;]*\bunzip\b/.test(dockerfile)
     )
       throw new Error('Antigravity release installer is not synchronized across VM and Instant');
-    for (const target of ['linux-x86_64', 'linux-arm64']) {
+    for (const target of ['linux-x86_64', 'linux-arm64', 'darwin-arm64']) {
       const digest = spec.assets?.[target];
       if (
         !digest ||

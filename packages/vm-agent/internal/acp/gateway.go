@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -900,19 +899,6 @@ func installAgentBinary(ctx context.Context, containerID string, info agentComma
 	return nil
 }
 
-// agentsWithoutMacInstall have installers that work on Linux only.
-var agentsWithoutMacInstall = []string{"agy-acp", "vibe-acp", "acp-amp"}
-
-// hostOS is a variable so that a test can stand on a Mac.
-var hostOS = runtime.GOOS
-
-func installableOn(goos, command string) error {
-	if goos == "darwin" && slices.Contains(agentsWithoutMacInstall, command) {
-		return fmt.Errorf("%s cannot run on a Mac yet. Choose Claude Code, Codex, Gemini CLI or OpenCode", command)
-	}
-	return nil
-}
-
 // installAgentBinaryLocal installs the ACP adapter binary in the LOCAL process
 // namespace (standalone / cf-container mode), mirroring installAgentBinary but
 // without docker exec. In standalone mode the vm-agent runs INSIDE the container,
@@ -946,9 +932,6 @@ func installAgentBinaryLocal(ctx context.Context, info agentCommandInfo) error {
 		return nil
 	}
 
-	if err := installableOn(hostOS, info.command); err != nil {
-		return err
-	}
 	slog.Info("Agent binary not found locally, installing", "command", info.command)
 
 	// For npm-based installs, clean up stale partial install directories left
@@ -1099,7 +1082,7 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 	case "google-antigravity":
 		return agentCommandInfo{
 			command:       "agy-acp",
-			args:          []string{"--uid="},
+			args:          antigravityArgsOn(runtime.GOOS),
 			envVarName:    "GEMINI_API_KEY",
 			installCmd:    antigravityInstallScript,
 			validationCmd: antigravityVersionCheckCommand(),
@@ -1109,7 +1092,7 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 			command:       "vibe-acp",
 			envVarName:    "MISTRAL_API_KEY",
 			validationCmd: versionCheckCommand("vibe-acp", "vibe-acp "+strings.TrimPrefix(vibeInstallPackage, "mistral-vibe==")),
-			installCmd:    `curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_TOOL_BIN_DIR=/usr/local/bin uv tool install mistral-vibe==2.25.8 --python 3.12 --quiet`,
+			installCmd:    uvInstallScript + "uv tool install " + vibeInstallPackage + " --python 3.12 --quiet\n",
 		}
 	case "opencode":
 		return agentCommandInfo{
@@ -1127,49 +1110,8 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 			args:          []string{"run"},
 			envVarName:    "AMP_API_KEY",
 			validationCmd: versionCheckCommand("amp", strings.TrimPrefix(ampCLIInstallPackage, "@ampcode/cli@")),
-			installCmd: `curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_TOOL_BIN_DIR=/usr/local/bin uv tool install acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet && npm install -g @ampcode/cli@0.0.1790261352-g2ab14a && UV_PYTHON_INSTALL_DIR=/opt/uv-python uv run --python 3.12 python -c "
-PYTHON_SDK_PATH = "/opt/uv-tools/acp-amp/lib/python3.12/site-packages/acp_amp/driver/python_sdk.py"
-AMP_TYPES_PATH = "/opt/uv-tools/acp-amp/lib/python3.12/site-packages/amp_sdk/types.py"
-
-# Patch 1: acp-amp error handling — include ProcessError.stderr in error messages
-with open(PYTHON_SDK_PATH, encoding="utf-8") as handle:
-    t = handle.read()
-t = t.replace('\"message\": str(exc)', '\"message\": str(exc) + (" stderr: " + exc.stderr if hasattr(exc, "stderr") and exc.stderr else "")')
-
-# Patch 2: acp-amp MCP config — wrap raw dict in MCPConfig to fix pydantic Union
-# validation silently producing empty servers when dict keys are server names.
-# Also handle env:None which causes MCPServer validation to reject the entry.
-old_mcp = '''        if mcp_config:
-            base["mcp_config"] = mcp_config
-            base["mcpConfig"] = mcp_config'''
-new_mcp = '''        if mcp_config:
-            from amp_sdk.types import MCPConfig
-            cleaned = {}
-            for _n, _c in mcp_config.items():
-                if isinstance(_c, dict):
-                    _cc = dict(_c)
-                    if _cc.get("env") is None:
-                        _cc["env"] = {}
-                    cleaned[_n] = _cc
-                else:
-                    cleaned[_n] = _c
-            _wrapped = MCPConfig(servers=cleaned)
-            base["mcp_config"] = _wrapped
-            base["mcpConfig"] = _wrapped'''
-t = t.replace(old_mcp, new_mcp)
-with open(PYTHON_SDK_PATH, "w", encoding="utf-8") as handle:
-    handle.write(t)
-print('Patched acp-amp: error handling + MCP config wrapping')
-
-# Patch 3: amp_sdk visibility default — change from workspace to private
-with open(AMP_TYPES_PATH, encoding="utf-8") as handle:
-    vt = handle.read()
-vt = vt.replace('visibility: Optional[Literal["private", "public", "workspace", "group"]] = "workspace"', 'visibility: Optional[Literal["private", "public", "workspace", "group"]] = "private"')
-with open(AMP_TYPES_PATH, "w", encoding="utf-8") as handle:
-    handle.write(vt)
-print('Patched amp_sdk: visibility default to private')
-"`,
-			// isNpmBased must be true because installCmd chains `npm install -g @ampcode/cli@0.0.1790261352-g2ab14a`
+			installCmd: uvInstallScript + `uv tool install acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet
+npm install -g ` + ampCLIInstallPackage + "\n" + ampPatchCommand, // isNpmBased must be true because installCmd chains `npm install -g @ampcode/cli@0.0.1790261352-g2ab14a`
 			// after the uv install. The Node.js bootstrap preamble ensures npm is available
 			// inside devcontainers that don't ship with Node.js pre-installed.
 			isNpmBased:    true,
