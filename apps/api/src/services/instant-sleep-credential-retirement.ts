@@ -7,13 +7,23 @@
  * (`persistRuntimeRecovering`); sleep rotates them too, so a slept runtime holds no
  * credential the control plane accepts while it is asleep.
  *
- * The statements below join the transaction that commits the sleep
- * (`markSessionSnapshotSleepingWithConfig`, which every snapshot sleep writer finalizes
+ * The statements below join the transaction that commits an Instant sleep
+ * (`markSessionSnapshotSleepingWithConfig`, which the snapshot sleep writers finalize
  * through), so:
  * - a sleep that returns `retry` or `aborted` before its grant leaves the generations, and
  *   the still-running container's credentials, untouched;
- * - a committed sleep and the retirement cannot disagree: they apply or fail together, and
- *   a failed batch leaves the snapshot claimable for the next sleep attempt.
+ * - a committed sleep and the retirement cannot disagree: they apply or fail together. A
+ *   failed batch leaves neither, and whichever path later commits the sleep (the caller's
+ *   retry or the scheduled roll-forward) retires them in the same write.
+ *
+ * Writers that put a runtime to sleep without that grant rotate in their own row write with
+ * the SET fragments below: the container's idle sleep when the sleep had already committed
+ * and a wake never committed itself (`persistRuntimeSleeping`), and a wake that lost its
+ * authority (`persistRuntimeSleepingAfterRevokedWake`). Two snapshot writers set `sleeping`
+ * without rotating, both for VM workspaces only: an eviction (`evictedWorkspaceSnapshotSleepStatement`,
+ * which requires the workspace to be `evicted`, a status every workspace credential sink
+ * refuses; the wake runs in a new workspace) and the retired-VM repair, gated on
+ * `runtime = 'vm'`.
  *
  * Each statement only applies after the grant in the same batch did: the snapshot must read
  * `sleep_status = 'sleeping'` with this grant's exact `sleeping_at`. It touches only the
@@ -83,10 +93,8 @@ export function instantSleepCredentialRetirementStatements(
 }
 
 /**
- * SET fragments for a sleep writer that already updates the node and workspace rows by id:
- * an Instant wake that lost its authority after minting the woken runtime's credentials
- * (`persistRuntimeSleepingAfterRevokedWake`). Same runtime gate; each takes one bind, the
- * new generation.
+ * SET fragments for a sleep writer that already updates the node and workspace rows by id
+ * (see the header). Same runtime gate; each takes one bind, the new generation.
  */
 export const ROTATE_INSTANT_NODE_GENERATION_SET = `callback_generation = CASE
     WHEN nodes.${CF_CONTAINER_NODE} THEN ? ELSE nodes.callback_generation END`;

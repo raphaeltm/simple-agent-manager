@@ -269,21 +269,44 @@ export function resolveRuntimeSettings(
   };
 }
 
-export async function persistRuntimeSleeping(env: Env, identity: RuntimeIdentity): Promise<void> {
+/**
+ * Write the runtime rows as sleeping. `retireCredentials` is for a caller whose sleep
+ * commit has already happened (the snapshot already reads `sleeping`): no grant runs on
+ * that path, so this write retires the credentials instead, with the same runtime gate
+ * (`instant-sleep-credential-retirement.ts`). A caller still heading for its grant leaves
+ * it unset, because a sleep that has not committed may yet leave the container running.
+ */
+export async function persistRuntimeSleeping(
+  env: Env,
+  identity: RuntimeIdentity,
+  options: { retireCredentials?: boolean } = {}
+): Promise<void> {
   const now = new Date().toISOString();
+  const generation = options.retireCredentials ? crypto.randomUUID() : null;
+  const nodeRotation = generation ? `, ${ROTATE_INSTANT_NODE_GENERATION_SET}` : '';
+  const workspaceRotation = generation ? `, ${ROTATE_INSTANT_WORKSPACE_GENERATION_SET}` : '';
+  const rotationBinds = generation ? [generation] : [];
   await env.DATABASE.batch([
     env.DATABASE.prepare(
       `UPDATE nodes
-       SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'sleeping', health_status = 'unhealthy', error_message = NULL, updated_at = ?
+       SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'sleeping', health_status = 'unhealthy', error_message = NULL, updated_at = ?${nodeRotation}
        WHERE id = ?`
-    ).bind(now, identity.nodeId),
+    ).bind(now, ...rotationBinds, identity.nodeId),
     env.DATABASE.prepare(
-      `UPDATE workspaces SET status = 'sleeping', error_message = NULL, updated_at = ? WHERE id = ?`
-    ).bind(now, identity.workspaceId),
+      `UPDATE workspaces SET status = 'sleeping', error_message = NULL, updated_at = ?${workspaceRotation} WHERE id = ?`
+    ).bind(now, ...rotationBinds, identity.workspaceId),
     env.DATABASE.prepare(
       `UPDATE agent_sessions SET status = 'sleeping', error_message = NULL, updated_at = ? WHERE workspace_id = ?`
     ).bind(now, identity.workspaceId),
   ]);
+  // Only the container DO calls this, so the rows are Instant ones (the CASE still gates it).
+  if (generation) {
+    log.info('instant_sleep.callback_credentials_retired', {
+      nodeId: identity.nodeId,
+      workspaceId: identity.workspaceId,
+      path: 'already_committed_sleep',
+    });
+  }
 }
 
 /**
@@ -309,33 +332,49 @@ export async function persistRuntimeSleepingAfterRevokedWake(
        AND live_workspace.node_id = ?
        AND live_workspace.status NOT IN ('stopped', 'evicted', 'deleted', 'error')
   )`;
-  await env.DATABASE.batch([
-    env.DATABASE.prepare(
-      `UPDATE nodes
-          SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'sleeping', health_status = 'unhealthy', error_message = NULL, updated_at = ?,
-              ${ROTATE_INSTANT_NODE_GENERATION_SET}
-        WHERE id = ?
-          AND status NOT IN ('stopped', 'deleted', 'error')
-          AND ${liveWorkspace}`
-    ).bind(now, generation, identity.nodeId, identity.workspaceId, identity.nodeId),
-    env.DATABASE.prepare(
-      `UPDATE workspaces
-          SET status = 'sleeping', error_message = NULL, updated_at = ?,
-              ${ROTATE_INSTANT_WORKSPACE_GENERATION_SET}
-        WHERE id = ?
-          AND node_id = ?
-          AND status NOT IN ('stopped', 'evicted', 'deleted', 'error')
-          AND ${liveNode}`
-    ).bind(now, generation, identity.workspaceId, identity.nodeId, identity.nodeId),
-    env.DATABASE.prepare(
-      `UPDATE agent_sessions
-          SET status = 'sleeping', error_message = NULL, updated_at = ?
-        WHERE workspace_id = ?
-          AND status NOT IN ('stopped', 'deleted', 'error')
-          AND ${liveWorkspace}
-          AND ${liveNode}`
-    ).bind(now, identity.workspaceId, identity.workspaceId, identity.nodeId, identity.nodeId),
-  ]);
+  try {
+    await env.DATABASE.batch([
+      env.DATABASE.prepare(
+        `UPDATE nodes
+            SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'sleeping', health_status = 'unhealthy', error_message = NULL, updated_at = ?,
+                ${ROTATE_INSTANT_NODE_GENERATION_SET}
+          WHERE id = ?
+            AND status NOT IN ('stopped', 'deleted', 'error')
+            AND ${liveWorkspace}`
+      ).bind(now, generation, identity.nodeId, identity.workspaceId, identity.nodeId),
+      env.DATABASE.prepare(
+        `UPDATE workspaces
+            SET status = 'sleeping', error_message = NULL, updated_at = ?,
+                ${ROTATE_INSTANT_WORKSPACE_GENERATION_SET}
+          WHERE id = ?
+            AND node_id = ?
+            AND status NOT IN ('stopped', 'evicted', 'deleted', 'error')
+            AND ${liveNode}`
+      ).bind(now, generation, identity.workspaceId, identity.nodeId, identity.nodeId),
+      env.DATABASE.prepare(
+        `UPDATE agent_sessions
+            SET status = 'sleeping', error_message = NULL, updated_at = ?
+          WHERE workspace_id = ?
+            AND status NOT IN ('stopped', 'deleted', 'error')
+            AND ${liveWorkspace}
+            AND ${liveNode}`
+      ).bind(now, identity.workspaceId, identity.workspaceId, identity.nodeId, identity.nodeId),
+    ]);
+  } catch (error) {
+    // The container is already stopped. A failed write leaves the woken generation current,
+    // so record it rather than swallowing it.
+    log.warn('vm_agent_container_revoked_wake_sleep_write_failed', {
+      nodeId: identity.nodeId,
+      workspaceId: identity.workspaceId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+  log.info('instant_sleep.callback_credentials_retired', {
+    nodeId: identity.nodeId,
+    workspaceId: identity.workspaceId,
+    path: 'revoked_wake',
+  });
 }
 
 export async function persistRuntimeEnded(

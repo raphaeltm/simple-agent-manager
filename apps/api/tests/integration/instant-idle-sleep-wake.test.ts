@@ -48,6 +48,7 @@ import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/age
 import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
 import { emptyResult, resolveCleanupConfig } from '../../src/scheduled/node-cleanup/shared';
 import { sweepStaleStoppedWorkspaces } from '../../src/scheduled/node-cleanup/workspace-phases';
+import { runSessionSleepLifecycleRepair } from '../../src/scheduled/session-sleep-lifecycle-repair';
 import { assertCallbackCredentialGenerationCurrent } from '../../src/services/callback-token-generation';
 import { storeMcpToken, validateMcpToken } from '../../src/services/mcp-token';
 import { validateActiveWorkspaceMcpToken } from '../../src/services/mcp-token-lifecycle';
@@ -1084,6 +1085,143 @@ describe('Instant session wake after idle sleep', () => {
     // only the new runtime's workspace token could exchange it, for the same workspace.
     expect(await validateActiveWorkspaceMcpToken(env, 'mcp-token-of-slept-runtime')).toBeNull();
     expect(kvValues.has('mcp:mcp-token-of-slept-runtime')).toBe(true);
+  });
+
+  // The container idle timeout must leave a running container its credentials until its
+  // sleep commits, and must retire them whenever it sleeps the runtime. Each case starts from
+  // known generations so an unchanged pair is evidence, not two NULLs.
+  describe('callback credentials at the container idle timeout', () => {
+    const LIVE = { node: 'gen-live-node', workspace: 'gen-live-workspace' };
+    const generations = () =>
+      d1
+        .prepare(
+          `SELECT n.callback_generation AS node, w.callback_generation AS workspace
+             FROM workspaces w JOIN nodes n ON n.id = w.node_id WHERE w.id = ?`
+        )
+        .get(WORKSPACE_ID) as { node: string | null; workspace: string | null };
+    const sleepStatus = () =>
+      d1
+        .prepare(`SELECT sleep_status FROM session_snapshots WHERE chat_session_id = ?`)
+        .pluck()
+        .get(CHAT_SESSION_ID);
+    const accepted = async (scope: 'node' | 'workspace', generation: string | null) =>
+      assertCallbackCredentialGenerationCurrent(
+        env,
+        scope,
+        scope === 'node' ? NODE_ID : WORKSPACE_ID,
+        generation
+      ).then(
+        () => true,
+        (err: unknown) => {
+          if (err instanceof AppError && err.statusCode === 401) return false;
+          throw err;
+        }
+      );
+
+    beforeEach(() => {
+      d1.prepare(`UPDATE nodes SET callback_generation = ? WHERE id = ?`).run(LIVE.node, NODE_ID);
+      d1.prepare(`UPDATE workspaces SET callback_generation = ? WHERE id = ?`).run(
+        LIVE.workspace,
+        WORKSPACE_ID
+      );
+    });
+
+    it('keeps the running container credentials while a checkpoint is still being captured', async () => {
+      await prepareSessionSnapshot(drizzle(env.DATABASE, { schema }), env, {
+        workspaceId: WORKSPACE_ID,
+        nodeId: NODE_ID,
+        projectId: PROJECT_ID,
+        userId: USER_ID,
+        chatSessionId: CHAT_SESSION_ID,
+        agentSessionId: AGENT_SESSION_ID,
+        runtime: 'cf-container',
+      });
+      await sleepOnContainerIdleTimeout();
+      expect(vmAgent.running).toBe(true);
+      expect(runtimeRows().workspace).toEqual({ status: 'running' });
+      expect(generations()).toEqual(LIVE);
+      expect(await accepted('node', LIVE.node)).toBe(true);
+    });
+
+    it('keeps the running container credentials when the checkpoint is not durable', async () => {
+      const r2 = env.R2;
+      Object.assign(env, { R2: { ...r2, head: async () => null } });
+      await sleepOnContainerIdleTimeout();
+      expect(vmAgent.running).toBe(true);
+      expect(sleepStatus()).not.toBe('sleeping');
+      expect(generations()).toEqual(LIVE);
+      expect(await accepted('workspace', LIVE.workspace)).toBe(true);
+    });
+
+    // The grant and the retirement are one transaction: when the commit fails after the
+    // point of no return, neither applies, and the roll-forward retires them together.
+    it('retires nothing when the sleep commit fails, and retires both when it rolls forward', async () => {
+      // The commit itself fails (the grant writes `sleeping_at`), after teardown has begun.
+      d1.exec(`CREATE TRIGGER refuse_sleep_commit BEFORE UPDATE OF sleeping_at ON session_snapshots
+               WHEN NEW.sleeping_at IS NOT NULL
+               BEGIN SELECT RAISE(ABORT, 'injected D1 failure'); END`);
+      await sleepOnContainerIdleTimeout();
+      expect(sleepStatus()).toBe('stopping');
+      expect(generations()).toEqual(LIVE);
+
+      d1.exec('DROP TRIGGER refuse_sleep_commit');
+      const stats = await runSessionSleepLifecycleRepair(env, new Date(Date.now() + 60 * 60_000));
+      expect(stats.repaired).toBe(1);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      const asleep = generations();
+      expect(asleep.node).toEqual(expect.any(String));
+      expect(asleep.node).not.toBe(LIVE.node);
+      expect(asleep.workspace).not.toBe(LIVE.workspace);
+      expect(await accepted('node', LIVE.node)).toBe(false);
+      expect(await accepted('workspace', LIVE.workspace)).toBe(false);
+    });
+
+    // A wake whose commit failed leaves the snapshot's sleep markers in place, so the next idle
+    // timeout reaches the already-committed branch, where no grant runs. It must still retire
+    // what the wake minted.
+    it('retires the woken runtime credentials when the wake never committed', async () => {
+      await sleepOnContainerIdleTimeout();
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+
+      const database = env.DATABASE;
+      const prepare = database.prepare.bind(database);
+      let refusedCommits = 0;
+      Object.assign(database, {
+        prepare: (query: string) => {
+          if (query.includes('update "session_snapshots"') && query.includes('"restored_at" =')) {
+            refusedCommits += 1;
+            throw new Error('injected D1 failure');
+          }
+          return prepare(query);
+        },
+      });
+      try {
+        expect((await postWorkspaceAgentResume()).status).toBe(200);
+      } finally {
+        Object.assign(database, { prepare });
+      }
+      expect(refusedCommits).toBeGreaterThan(0);
+      expect(runtimeRows().node).toEqual({ status: 'running', health_status: 'healthy' });
+      expect(runtimeRows().snapshot).toEqual(SLEPT_ROWS.snapshot);
+      const woken = generations();
+      expect(woken.node).not.toBe(LIVE.node);
+      expect(await accepted('node', woken.node)).toBe(true);
+
+      await markVmAgentContainerActiveWorkEndedBestEffort(
+        env,
+        NODE_ID,
+        'session_snapshot_complete'
+      );
+      await sleepOnContainerIdleTimeout();
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      const asleep = generations();
+      expect(asleep.node).toEqual(expect.any(String));
+      expect(asleep.node).not.toBe(woken.node);
+      expect(asleep.workspace).not.toBe(woken.workspace);
+      expect(await accepted('node', woken.node)).toBe(false);
+      expect(await accepted('workspace', woken.workspace)).toBe(false);
+    });
   });
 
   it('preserves snapshot and creates no session or MCP token if workspace hydration is refused', async () => {
