@@ -110,26 +110,7 @@ func (s *Server) setupRoutes(mux *http.ServeMux) {
 func corsMiddleware(next http.Handler, allowedOrigins []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		allowed := false
-
-		for _, o := range allowedOrigins {
-			if o == "*" || o == origin {
-				allowed = true
-				break
-			}
-			// Support wildcard subdomain patterns like "https://*.example.com"
-			if strings.Contains(o, "*.") {
-				// Split pattern into scheme + wildcard domain
-				// e.g. "https://*.example.com" → prefix="https://", suffix=".example.com"
-				wildcardIdx := strings.Index(o, "*.")
-				prefix := o[:wildcardIdx]
-				suffix := o[wildcardIdx+1:] // includes the dot
-				if strings.HasPrefix(origin, prefix) && strings.HasSuffix(origin, suffix) {
-					allowed = true
-					break
-				}
-			}
-		}
+		allowed := corsOriginAllowed(origin, allowedOrigins)
 
 		if allowed {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -145,4 +126,28 @@ func corsMiddleware(next http.Handler, allowedOrigins []string) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+func corsOriginAllowed(origin string, allowedOrigins []string) bool {
+	allowed := false
+
+	for _, o := range allowedOrigins {
+		if o == "*" || o == origin {
+			allowed = true
+			break
+		}
+		// Support wildcard subdomain patterns like "https://*.example.com"
+		if strings.Contains(o, "*.") {
+			// Split pattern into scheme + wildcard domain
+			// e.g. "https://*.example.com" → prefix="https://", suffix=".example.com"
+			wildcardIdx := strings.Index(o, "*.")
+			prefix := o[:wildcardIdx]
+			suffix := o[wildcardIdx+1:] // includes the dot
+			if strings.HasPrefix(origin, prefix) && strings.HasSuffix(origin, suffix) {
+				allowed = true
+				break
+			}
+		}
+	}
+	return allowed
 }

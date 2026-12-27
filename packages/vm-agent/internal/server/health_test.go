@@ -96,7 +96,7 @@ func TestCallbackTokenRefresh(t *testing.T) {
 	if s.getCallbackToken() != refreshedToken {
 		t.Fatal("callback credential did not match the expected identity")
 	}
-	if got := s.workspaces["ws-token-scoped"].CallbackToken; got != "workspace-token" {
+	if s.workspaces["ws-token-scoped"].CallbackToken != "workspace-token" {
 		t.Fatal("callback credential did not match the expected identity")
 	}
 

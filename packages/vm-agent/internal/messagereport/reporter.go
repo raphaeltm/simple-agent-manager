@@ -73,7 +73,8 @@ type Reporter struct {
 	flushCtx    context.Context
 	flushCancel context.CancelFunc
 
-	stopC      chan struct{}
+	stopC chan struct{}
+	// Reporter-owned lifetime, canceled by Shutdown; never a request context.
 	stopCtx    context.Context
 	stopCancel context.CancelFunc
 	doneC      chan struct{}
@@ -93,6 +94,42 @@ func New(db *sql.DB, cfg Config) (*Reporter, error) {
 		return nil, nil
 	}
 
+	cfg = withReporterDefaults(cfg)
+
+	if err := migrateOutbox(db); err != nil {
+		return nil, fmt.Errorf("messagereport: migrate outbox: %w", err)
+	}
+	incarnation, err := loadOutboxIncarnation(db)
+	if err != nil {
+		return nil, fmt.Errorf("messagereport: initialize outbox incarnation: %w", err)
+	}
+
+	stopCtx, stopCancel := context.WithCancel(context.Background())
+
+	r := &Reporter{
+		cfg:               cfg,
+		db:                db,
+		client:            config.NewControlPlaneClient(cfg.HTTPTimeout),
+		outboxIncarnation: incarnation,
+		workspaceID:       cfg.WorkspaceID,
+		sessionID:         cfg.SessionID,
+		terminalWakeC:     make(chan struct{}, 1),
+		now:               time.Now,
+		stopC:             make(chan struct{}),
+		stopCtx:           stopCtx,
+		stopCancel:        stopCancel,
+		doneC:             make(chan struct{}),
+	}
+
+	if err := r.quarantineOtherSessions(cfg.SessionID); err != nil {
+		stopCancel()
+		return nil, err
+	}
+	go r.flushLoop()
+	return r, nil
+}
+
+func withReporterDefaults(cfg Config) Config {
 	// Apply defaults for any zero-value config fields.
 	defaults := DefaultConfig()
 	if cfg.BatchMaxWait <= 0 {
@@ -135,37 +172,7 @@ func New(db *sql.DB, cfg Config) (*Reporter, error) {
 		cfg.AuthRenewalWait = defaults.AuthRenewalWait
 	}
 
-	if err := migrateOutbox(db); err != nil {
-		return nil, fmt.Errorf("messagereport: migrate outbox: %w", err)
-	}
-	incarnation, err := loadOutboxIncarnation(db)
-	if err != nil {
-		return nil, fmt.Errorf("messagereport: initialize outbox incarnation: %w", err)
-	}
-
-	stopCtx, stopCancel := context.WithCancel(context.Background())
-
-	r := &Reporter{
-		cfg:               cfg,
-		db:                db,
-		client:            config.NewControlPlaneClient(cfg.HTTPTimeout),
-		outboxIncarnation: incarnation,
-		workspaceID:       cfg.WorkspaceID,
-		sessionID:         cfg.SessionID,
-		terminalWakeC:     make(chan struct{}, 1),
-		now:               time.Now,
-		stopC:             make(chan struct{}),
-		stopCtx:           stopCtx,
-		stopCancel:        stopCancel,
-		doneC:             make(chan struct{}),
-	}
-
-	if err := r.quarantineOtherSessions(cfg.SessionID); err != nil {
-		stopCancel()
-		return nil, err
-	}
-	go r.flushLoop()
-	return r, nil
+	return cfg
 }
 
 // SetToken updates the authorization token used for HTTP POSTs.

@@ -45,27 +45,10 @@ func TestSystemInfoCredentialTimestampsRequireNodeManagement(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		if credential != fx.nodeToken {
-			if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
-				t.Fatalf("unprivileged status %d", w.Code)
-			}
-			if strings.Contains(w.Body.String(), "callbackCredential") {
-				t.Fatal("credential metadata leaked without node management auth")
-			}
+			assertCredentialMetadataDenied(t, w)
 			continue
 		}
-		var info struct {
-			CallbackCredential nodeCallbackCredentialMetadata `json:"callbackCredential"`
-		}
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &info) != nil {
-			t.Fatal("authenticated system info unavailable")
-		}
-		m := info.CallbackCredential
-		if m.IssuedAt == nil || *m.IssuedAt != iat || m.ExpiresAt == nil || m.PersistedIssuedAt == nil || *m.PersistedIssuedAt != iat {
-			t.Fatal("initial credential timestamps missing")
-		}
-		if strings.Contains(w.Body.String(), old) || strings.Contains(w.Body.String(), fx.server.config.CallbackTokenFile) {
-			t.Fatal("system info exposed credential or private path")
-		}
+		assertInitialCredentialMetadata(t, w, old, fx.server.config.CallbackTokenFile, iat)
 	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, callbackRepairRequest(fx.nodeToken, fresh))
@@ -184,5 +167,32 @@ func TestCredentialMetadataNonRegularFileIsUnknown(t *testing.T) {
 				t.Fatal("metadata read blocked on nonregular path")
 			}
 		})
+	}
+}
+
+func assertCredentialMetadataDenied(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
+		t.Fatalf("unprivileged status %d", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "callbackCredential") {
+		t.Fatal("credential metadata leaked without node management auth")
+	}
+}
+
+func assertInitialCredentialMetadata(t *testing.T, w *httptest.ResponseRecorder, old, path string, iat int64) {
+	t.Helper()
+	var info struct {
+		CallbackCredential nodeCallbackCredentialMetadata `json:"callbackCredential"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &info) != nil {
+		t.Fatal("authenticated system info unavailable")
+	}
+	m := info.CallbackCredential
+	if m.IssuedAt == nil || *m.IssuedAt != iat || m.ExpiresAt == nil || m.PersistedIssuedAt == nil || *m.PersistedIssuedAt != iat {
+		t.Fatal("initial credential timestamps missing")
+	}
+	if strings.Contains(w.Body.String(), old) || strings.Contains(w.Body.String(), path) {
+		t.Fatal("system info exposed credential or private path")
 	}
 }

@@ -42,7 +42,7 @@ func (s *Server) handleRepairCallbacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if decoder.Decode(&extra) != io.EOF {
 		writeError(w, http.StatusBadRequest, "expected one callback repair body")
 		return
 	}
