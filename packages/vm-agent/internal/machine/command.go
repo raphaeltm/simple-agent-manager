@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -101,7 +102,8 @@ func install(ctx context.Context, layout Layout, controlPlaneURL, code string) e
 	}
 	if runtime.GOOS == "darwin" {
 		for _, home := range openHomes("/Users") {
-			fmt.Printf("sam: every user of this Mac can look into %[1]s, and so can your chats. To close it, run: sudo chmod o-rwx '%[1]s'\n", home)
+			quoted := "'" + strings.ReplaceAll(home, "'", `'\''`) + "'"
+			fmt.Printf("sam: every user of this Mac can look into %s, and so can your chats. To close it, run: sudo chmod o-rwx %s\n", home, quoted)
 		}
 	}
 	fmt.Printf("sam: %s is in your pool. It shows as online in SAM within a few seconds.\n", id.Name)

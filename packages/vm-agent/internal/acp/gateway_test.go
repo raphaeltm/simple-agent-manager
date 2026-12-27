@@ -448,6 +448,20 @@ func TestAgentsThatCannotRunOnAMacAreRefusedThere(t *testing.T) {
 	}
 }
 
+func TestTheMacRefusalComesBeforeTheInstaller(t *testing.T) {
+	previous := hostOS
+	hostOS = "darwin"
+	t.Cleanup(func() { hostOS = previous })
+	ran := filepath.Join(t.TempDir(), "ran")
+	err := installAgentBinaryLocal(context.Background(), agentCommandInfo{command: "vibe-acp", installCmd: "touch " + ran})
+	if err == nil || !strings.Contains(err.Error(), "cannot run on a Mac yet") {
+		t.Errorf("the chat is told %v", err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the installer ran")
+	}
+}
+
 func TestAgentInstallScriptCleansBrokenGitHubCLIRepoBeforeNpmBootstrap(t *testing.T) {
 	t.Parallel()
 

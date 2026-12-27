@@ -7,7 +7,8 @@ A Linux computer or a Mac you already have, at home, at the office or rented, ca
 You add it with one command. It needs no cloud account, and no opened ports: the machine connects to
 SAM, not the other way round.
 
-On a Mac, agents can build and test apps for iPhone, iPad and Mac.
+On a Mac, agents can build apps for iPhone and iPad and test them in the simulator. They can also build
+Mac apps, but not open their windows.
 
 ## What you need
 
@@ -106,10 +107,12 @@ container. Agents can:
 - open ports. All chats share the Mac's ports, so when two of them want port 3000, the second has to take
   another one.
 
-Claude Code, Codex, Gemini CLI and OpenCode work on a Mac. Antigravity, Mistral Vibe and Amp do not yet. With
+Claude Code, Codex and OpenCode work on a Mac. Gemini CLI starts there, but we have not tried a whole chat with
+it yet. Antigravity, Mistral Vibe and Amp do not yet. With
 OpenCode, a message you send while the agent works waits until it has finished.
 
 Agents cannot use Docker there, and nobody can see a simulator's window. Agents take screenshots of it instead.
+A chat has no desktop, so an app for the Mac itself can be built and its code tested, but not looked at.
 Signing an app for a real iPhone or for the App Store has not been tried yet.
 
 ## When a chat sleeps

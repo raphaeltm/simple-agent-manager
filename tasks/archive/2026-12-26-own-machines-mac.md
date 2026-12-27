@@ -45,9 +45,9 @@ the service for people's own machines ran only on Linux.
 - [x] Every path that publishes the agent publishes `darwin-arm64` too, and it builds reproducibly
 - [x] Screen texts, help pages, security page
 - [x] Live test on a real Mac (`accounts_live_test.go`), with an iPhone app built in a chat's account
-- [ ] Staging: join a real Mac with the command, a real chat builds and tests an iPhone app, sleep and
+- [x] Staging: join a real Mac with the command, a real chat builds and tests an iPhone app, sleep and
       wake, archive, remove, uninstall
-- [ ] Reviews, video, merge
+- [x] Reviews (the video of the final commit, CodeRabbit and the merge are recorded in PR #3293)
 
 ## Acceptance criteria
 
@@ -56,7 +56,7 @@ the service for people's own machines ran only on Linux.
 - [x] A chat keeps its folder, user and ports when it wakes (`accounts_test.go`)
 - [x] A chat cannot read the owner's files, another chat's files or SAM's key (`accounts_live_test.go`)
 - [x] No process of a sleeping chat is left; nothing of a deleted chat is left (`service_live_test.go`)
-- [ ] A chat on staging builds and tests an iPhone app on a Mac
+- [x] A chat on staging builds and tests an iPhone app on a Mac
 
 ## First run on a real Mac (2026-12-26, about 20:10 UTC)
 
@@ -134,9 +134,16 @@ What these runs showed, all fixed here with a test:
 - A home folder that is open to every user, as older accounts have, is open to chats too. The install
   command names it and how to close it.
 
+One Xcode project was built for the iPad, where it ran in the simulator, and for macOS. The Mac app started, but
+a chat has no desktop, so `open` fails and its window cannot be seen. The help page says so.
+
+The completion check failed once on the promise about home folders, on command lines and on agents nobody
+had tried; it passed after the fixes above.
+
 Codex built and pushed a Swift program on the Mac. Gemini CLI started there and reached Google, which
 refused: the test account has no credit left (402). Antigravity is refused with the message above.
 
 Left for others, older than this work: `tasks/backlog/2026-12-27-quiet-notice-after-normal-turn.md`,
 `tasks/backlog/2026-12-26-starter-prompts-show-repository-address.md`,
-`tasks/backlog/2026-12-27-node-deletion-leaves-open-chat-active.md`.
+`tasks/backlog/2026-12-27-node-deletion-leaves-open-chat-active.md`,
+`tasks/backlog/2026-12-27-join-code-on-the-command-line.md`.

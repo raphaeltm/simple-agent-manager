@@ -903,6 +903,9 @@ func installAgentBinary(ctx context.Context, containerID string, info agentComma
 // agentsWithoutMacInstall have installers that work on Linux only.
 var agentsWithoutMacInstall = []string{"agy-acp", "vibe-acp", "acp-amp"}
 
+// hostOS is a variable so that a test can stand on a Mac.
+var hostOS = runtime.GOOS
+
 func installableOn(goos, command string) error {
 	if goos == "darwin" && slices.Contains(agentsWithoutMacInstall, command) {
 		return fmt.Errorf("%s cannot run on a Mac yet. Choose Claude Code, Codex, Gemini CLI or OpenCode", command)
@@ -943,7 +946,7 @@ func installAgentBinaryLocal(ctx context.Context, info agentCommandInfo) error {
 		return nil
 	}
 
-	if err := installableOn(runtime.GOOS, info.command); err != nil {
+	if err := installableOn(hostOS, info.command); err != nil {
 		return err
 	}
 	slog.Info("Agent binary not found locally, installing", "command", info.command)
