@@ -4,6 +4,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTokenRefresh } from '../../../src/hooks/useTokenRefresh';
 import { cleanupAuthSecrets, resetAuthRevoked } from '../../../src/lib/auth-cleanup';
 
+/**
+ * Render the hook, let its first fetch start, then disable and re-enable it so a second
+ * fetch starts while the first is still pending.
+ */
+async function startThenDisableAndReEnable(
+  fetchToken: () => Promise<{ token: string; expiresAt: string }>
+) {
+  const { result, rerender } = renderHook(
+    ({ enabled }) => useTokenRefresh({ fetchToken, enabled }),
+    { initialProps: { enabled: true } }
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  rerender({ enabled: false });
+  rerender({ enabled: true });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  return result;
+}
+
 describe('useTokenRefresh', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -316,18 +338,7 @@ describe('useTokenRefresh', () => {
           expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         });
 
-      const { result, rerender } = renderHook(
-        ({ enabled }) => useTokenRefresh({ fetchToken, enabled }),
-        { initialProps: { enabled: true } }
-      );
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      rerender({ enabled: false });
-      rerender({ enabled: true });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
+      const result = await startThenDisableAndReEnable(fetchToken);
       expect(fetchToken).toHaveBeenCalledTimes(2);
       expect(result.current.token).toBe('tok-again');
 
@@ -360,18 +371,7 @@ describe('useTokenRefresh', () => {
         );
       const expiresAt = () => new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
-      const { result, rerender } = renderHook(
-        ({ enabled }) => useTokenRefresh({ fetchToken, enabled }),
-        { initialProps: { enabled: true } }
-      );
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      rerender({ enabled: false });
-      rerender({ enabled: true });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
+      const result = await startThenDisableAndReEnable(fetchToken);
       expect(fetchToken).toHaveBeenCalledTimes(2);
       expect(result.current.loading).toBe(true);
 

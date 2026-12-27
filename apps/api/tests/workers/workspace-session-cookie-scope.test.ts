@@ -76,6 +76,34 @@ const base = env.BASE_DOMAIN;
 const legacyCookie = (name: string) =>
   `${name}=agent-session-value; Path=/; Domain=.${base}; Expires=Wed, 01 Jan 2031 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
 
+/**
+ * Ask a running workspace's agent for a file list while the agent answers with a redirect
+ * that also sets a whole-domain session cookie.
+ */
+async function callProxyWithAgentRedirect(
+  runtime: Runtime,
+  init: (workspaceId: string) => RequestInit = () => ({})
+) {
+  const { workspaceId, nodeId, token } = await seedRunningWorkspace(runtime);
+  const host = `ws-${workspaceId.toLowerCase()}.${base}`;
+  const { response, context } = await callProxy(
+    runtime,
+    nodeId,
+    `https://${host}/workspaces/${workspaceId}/files/list?token=${token}`,
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          location: `https://${host}/elsewhere`,
+          'set-cookie': legacyCookie(`vm_session_${workspaceId}`),
+        },
+      }),
+    init(workspaceId)
+  );
+  await waitOnExecutionContext(context);
+  return { response, workspaceId };
+}
+
 function attributes(setCookie: string) {
   return setCookie
     .split(';')
@@ -266,21 +294,7 @@ describe('workspace host: agent session cookies are host-only', () => {
   it.each(['vm', 'cf-container'] as const)(
     '%s: an agent redirect carrying a session cookie is refused, so the cookie never reaches the browser',
     async (runtime) => {
-      const { workspaceId, nodeId, token } = await seedRunningWorkspace(runtime);
-      const { response, context } = await callProxy(
-        runtime,
-        nodeId,
-        `https://ws-${workspaceId.toLowerCase()}.${base}/workspaces/${workspaceId}/files/list?token=${token}`,
-        () =>
-          new Response(null, {
-            status: 302,
-            headers: {
-              location: `https://ws-${workspaceId.toLowerCase()}.${base}/elsewhere`,
-              'set-cookie': legacyCookie(`vm_session_${workspaceId}`),
-            },
-          })
-      );
-      await waitOnExecutionContext(context);
+      const { response } = await callProxyWithAgentRedirect(runtime);
       expect(response.status).toBe(502);
       expect((await response.json()) as { error: string }).toMatchObject({
         error: 'NODE_REDIRECT_REFUSED',
@@ -359,22 +373,9 @@ describe("workspace host: the Worker's own answers also clear domain-wide sessio
   it.each(['vm', 'cf-container'] as const)(
     '%s: a refused agent redirect answers 502 with the clears and never the agent cookie',
     async (runtime) => {
-      const { workspaceId, nodeId, token } = await seedRunningWorkspace(runtime);
-      const { response, context } = await callProxy(
-        runtime,
-        nodeId,
-        `https://ws-${workspaceId.toLowerCase()}.${base}/workspaces/${workspaceId}/files/list?token=${token}`,
-        () =>
-          new Response(null, {
-            status: 302,
-            headers: {
-              location: `https://ws-${workspaceId.toLowerCase()}.${base}/elsewhere`,
-              'set-cookie': legacyCookie(`vm_session_${workspaceId}`),
-            },
-          }),
-        { headers: legacyRequestCookies(workspaceId) }
-      );
-      await waitOnExecutionContext(context);
+      const { response, workspaceId } = await callProxyWithAgentRedirect(runtime, (id) => ({
+        headers: legacyRequestCookies(id),
+      }));
       expect(response.status).toBe(502);
       expectOnlyClears(response, workspaceId);
       expect(response.headers.getSetCookie().join('\n')).not.toContain('agent-session-value');

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/rsa"
 	"net/http"
 	"net/http/httptest"
@@ -26,22 +25,13 @@ const sessionCookieTestWorkspace = "ws-cookie"
 func newSessionCookieTestServer(t *testing.T, sessionTTL time.Duration) (http.Handler, *rsa.PrivateKey) {
 	t.Helper()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("generate RSA key: %v", err)
-	}
-	jwks := buildWorkspaceCreateJWKS(privateKey.Public().(*rsa.PublicKey))
-	jwksServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(jwks)
-	}))
-	t.Cleanup(jwksServer.Close)
+	privateKey, jwksURL := startWorkspaceCreateJWKSServer(t)
 
 	dir := t.TempDir()
 	srv, err := New(&config.Config{
 		NodeID:                   "node-cookie",
 		ControlPlaneURL:          "https://api.example.com",
-		JWKSEndpoint:             jwksServer.URL,
+		JWKSEndpoint:             jwksURL,
 		JWTIssuer:                "test-issuer",
 		JWTAudience:              "workspace-terminal",
 		CookieName:               "vm_session",
