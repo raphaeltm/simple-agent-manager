@@ -510,6 +510,7 @@ export {
   shareSessionAccess,
   sleepChatSession,
 } from './session-access';
+export type { SentFollowUpPrompt } from './session-prompts';
 export { resetIdleTimer, sendFollowUpPrompt } from './session-prompts';
 export type {
   ActivityEventResponse,

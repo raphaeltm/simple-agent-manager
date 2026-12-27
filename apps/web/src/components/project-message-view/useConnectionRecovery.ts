@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ChatConnectionState } from '../../hooks/useChatWebSocket';
 import type { ChatSessionResponse } from '../../lib/api';
-import { resumeChatSessionAgent, sendFollowUpPrompt } from '../../lib/api';
+import { resumeChatSessionAgent, sendFollowUpPrompt, type SentFollowUpPrompt } from '../../lib/api';
 import { useRequestsHeld } from '../../lib/request-gate';
 import {
   DEFAULT_DELIVERY_ERROR_MESSAGE,
@@ -23,8 +23,11 @@ import { AUTO_RESUME_DELAY_MS, DEFAULT_IDLE_TIMEOUT_MS, RECONNECT_BANNER_DELAY_M
 
 /** Outcome callbacks for a follow-up dispatched through the resume path. */
 export interface ResumeSendHandlers {
-  /** Fired once the follow-up was resumed AND delivered successfully. */
-  onDelivered?: () => void;
+  /**
+   * Fired once the follow-up was resumed AND delivered successfully, with the server's reply
+   * (its `messageId` is the stored transcript row, which replaces the optimistic one).
+   */
+  onDelivered?: (sent: SentFollowUpPrompt) => void;
   /** Fired when the resume or the delivery failed (including terminal stop). */
   onFailed?: () => void;
 }
@@ -227,10 +230,10 @@ export function useConnectionRecovery(
           pendingFollowUpRef.current = null;
           if (!pending) return;
           try {
-            await sendFollowUpPrompt(projectId, sessionId, pending.text);
+            const sent = await sendFollowUpPrompt(projectId, sessionId, pending.text);
             if (attempt !== resumeAttemptRef.current) return;
             setResumeError(null);
-            pending.handlers?.onDelivered?.();
+            pending.handlers?.onDelivered?.(sent);
           } catch (err) {
             if (attempt !== resumeAttemptRef.current) return;
             applyDeliveryError(err);

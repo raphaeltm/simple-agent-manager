@@ -190,7 +190,7 @@ back to another pool.
 
 ### Your own machines
 
-A Linux machine you already have can join your own pool, or a project's pool if you are an owner or
+A Linux machine or a Mac you already have can join your own pool, or a project's pool if you are an owner or
 admin of the project. [Your Own Machines](/docs/guides/own-machines/) shows how to add one, and how to
 rename, move or remove it.
 
@@ -199,14 +199,15 @@ rename, move or remove it.
   no cloud account, and it fails at once with a clear message when no machine is online or has room.
   Everyone else's work, and app deployments, use the next pool as if this one did not exist.
 - **In a pool with cloud accounts**, your machine is used when it has room, and otherwise the pool
-  rents one as usual.
+  rents one as usual. A pool does not choose by operating system: give a Mac a project of its own.
 - Joining creates the pool if there is none. Removing the last machine from a pool that never had a
   cloud account removes the pool again.
 - The pool's page lists the machines you have in it, and has a link to add one. In a pool that has only
   machines there is nothing else to set, so it shows no editor.
 
-Workspaces on your machine use SAM's default image instead of your repository's devcontainer. Agents
-can run containers but have no `sudo`. See
+Workspaces on your machine do not use your repository's devcontainer, and agents have no `sudo`. On Linux
+they use SAM's default image and can run containers. On a Mac each one is a hidden user account, with
+Xcode and without Docker. See
 [what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
 ## What is inside a pool
@@ -465,8 +466,10 @@ A few things worth knowing:
 - "Projected utilization" means how full a host would be _after_ placing this work, measured on
   its fullest dimension (CPU, memory, or disk).
 - **For agent workspaces, SAM prefers the existing machine with the shortest setup queue before
-  applying strategy.** Each machine sets up one workspace at a time, so new work waits behind
-  every workspace still being set up there. Among existing machines that already fit, the one with fewer workspaces waiting goes
+  applying strategy.** Each machine builds one full workspace at a time, so new full work waits
+  behind every full workspace still being set up there. Lightweight workspaces build no container
+  image: they skip that queue and are not counted in it. Among existing machines that already fit,
+  the one with fewer workspaces waiting goes
   first; strategy breaks ties. A machine that is busy setting up is still used when it is the only
   one that fits: SAM queues the work there and does not start a new machine just to avoid the
   wait. A location you asked for explicitly still comes before the queue. (`compareReusableHosts()` in `apps/api/src/durable-objects/task-runner/task-placement-strategy.ts`)

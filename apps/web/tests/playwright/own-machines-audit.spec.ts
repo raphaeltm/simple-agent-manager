@@ -18,7 +18,7 @@ const LONG_NAME = 'the-old-workstation-under-the-desk-in-the-back-office-of-floo
 const LONG_PROJECT =
   'Customer portal rewrite with a very long project name that nobody shortened in time';
 const COMMAND =
-  'curl -fsSL https://api.sam.example.com/api/machines/install.sh | sudo sh -s -- --code smj_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample';
+  '{ echo SAM_JOIN_CODE=smj_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample; curl -fsSL https://api.sam.example.com/api/machines/install.sh; } | sudo sh';
 
 const ownNode = (overrides: Record<string, unknown> = {}) =>
   makeNode({

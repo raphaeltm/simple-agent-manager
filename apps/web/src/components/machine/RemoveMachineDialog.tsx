@@ -48,9 +48,10 @@ export function RemoveMachineDialog({
       message={
         <div className="grid gap-3 [overflow-wrap:anywhere]">
           <p className="m-0">
-            Chats that are open on it stop, and SAM starts no new ones there. Chats that sleep there
-            can only go on from their backup, without what a backup leaves out. The files of all of
-            them stay on the machine until you uninstall SAM on it.
+            Chats that are open on it stop and cannot go on, so let their agents push first. SAM
+            starts no new ones there. Chats that sleep there can only go on from their backup,
+            without what a backup leaves out. The files of all of them stay on the machine until you
+            uninstall SAM on it.
           </p>
           {remove.isError && (
             <Alert variant="error">

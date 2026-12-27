@@ -377,8 +377,8 @@ function measuredAdmissionDiagnostic(
   if (metrics.diskPercent >= policy.diskPressureThresholdPercent) {
     return DISK_PRESSURE_REASON;
   }
-  // A workspace build in progress is NOT a veto. The node builds one workspace at a time, so a
-  // new placement queues behind it while its reservation is already charged above. Refusing a
+  // A workspace build in progress is NOT a veto. The node builds one full workspace at a time, so a
+  // new full placement queues behind it while its reservation is already charged above. Refusing a
   // busy-but-sufficient node only sent work to a fresh VM (#2065's expiry path); queue length is
   // a ranking preference instead (`startupBacklog`, `compareReusableHosts`).
   return null;

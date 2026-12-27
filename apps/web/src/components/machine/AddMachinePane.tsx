@@ -123,8 +123,8 @@ export function AddMachinePane({
           }}
         >
           <p className="m-0 text-sm text-fg-muted">
-            For a Linux computer with Docker and at least 8 GB of memory. You need administrator
-            rights on it to set it up; the agents run in containers without them.
+            For a Linux computer with Docker, or a Mac with Apple silicon, with at least 8 GB of
+            memory. You need administrator rights on it to set it up; the agents run without them.
           </p>
           {isError && !data && (
             <Alert variant="error">

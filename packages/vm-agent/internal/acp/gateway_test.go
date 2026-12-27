@@ -435,6 +435,34 @@ func TestCodexInstalledCheckRequiresExactAdapterAndCLI(t *testing.T) {
 	}
 }
 
+func TestAgentsThatCannotRunOnAMacAreRefusedThere(t *testing.T) {
+	for agent, runs := range map[string]bool{"claude-code": true, "openai-codex": true, "google-gemini": true, "opencode": true,
+		"google-antigravity": false, "mistral-vibe": false, "amp": false} {
+		command := getAgentCommandInfo(agent, "api-key").command
+		if err := installableOn("darwin", command); (err == nil) != runs {
+			t.Errorf("%s (%s) on a Mac: %v", agent, command, err)
+		}
+		if err := installableOn("linux", command); err != nil {
+			t.Errorf("%s on Linux: %v", agent, err)
+		}
+	}
+}
+
+func TestTheMacRefusalComesBeforeTheInstaller(t *testing.T) {
+	previous := hostOS
+	hostOS = "darwin"
+	t.Cleanup(func() { hostOS = previous })
+	t.Setenv("PATH", t.TempDir()) // this computer may have the agent
+	ran := filepath.Join(t.TempDir(), "ran")
+	err := installAgentBinaryLocal(context.Background(), agentCommandInfo{command: "vibe-acp", installCmd: ": > " + ran})
+	if err == nil || !strings.Contains(err.Error(), "cannot run on a Mac yet") {
+		t.Errorf("the chat is told %v", err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the installer ran")
+	}
+}
+
 func TestAgentInstallScriptCleansBrokenGitHubCLIRepoBeforeNpmBootstrap(t *testing.T) {
 	t.Parallel()
 

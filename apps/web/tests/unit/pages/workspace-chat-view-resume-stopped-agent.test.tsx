@@ -3,10 +3,13 @@
  * delivery refuses a stopped agent session. The workspace chat must restart it before sending
  * a follow-up, as the project chat does, instead of silently dropping the prompt.
  *
+ * The same composer also records the stored row the server names for a send, so only that row
+ * replaces the optimistic one, and keeps a failed send in the composer rather than as a bubble.
+ *
  * Driven through the real `WorkspaceChatView` composer: type, press Send.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -190,5 +193,84 @@ describe('WorkspaceChatView — follow-up after the agent session was stopped', 
     await waitFor(() =>
       expect(mocks.sendFollowUpPrompt).toHaveBeenCalledWith('proj-1', SESSION_ID, 'Carry on please')
     );
+  });
+});
+
+describe('WorkspaceChatView: a sent message matched by the stored row the server names', () => {
+  const PROMPT = 'First prompt';
+  const promptBubbles = () =>
+    screen.queryAllByTestId('acp-message-user').filter((el) => el.textContent === PROMPT);
+  /** The server's broadcast of a stored user row with the prompt's text. */
+  const frame = (messageId: string, sequence: number) => ({
+    type: 'message.new',
+    payload: {
+      sessionId: SESSION_ID,
+      messageId,
+      role: 'user',
+      content: PROMPT,
+      toolMetadata: null,
+      createdAt: 1_000 + sequence,
+      sequence,
+      origin: null,
+    },
+  });
+
+  async function openLiveChat() {
+    renderView(null);
+    await waitFor(() => expect(promptBubbles()).toHaveLength(1));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
+    const socket = FakeWebSocket.instances.at(-1)!;
+    act(() => socket.open());
+    return (messageId: string, sequence: number) =>
+      act(async () => socket.deliver(frame(messageId, sequence)));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetVirtuosoMock();
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    mocks.getChatSession.mockResolvedValue(sessionRead());
+    mocks.getChatSessionState.mockResolvedValue({
+      state: null,
+      agentSessionId: null,
+      agentType: 'claude-code',
+    });
+    mocks.listChatMessages.mockResolvedValue({ messages: [], hasMore: false });
+    mocks.sendFollowUpPrompt.mockResolvedValue({ status: 'queued', messageId: 'm3' });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the message while an earlier one with the same text arrives, then swaps in its row', async () => {
+    const deliver = await openLiveChat();
+    await sendFollowUp(PROMPT);
+    await waitFor(() => expect(mocks.sendFollowUpPrompt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(promptBubbles()).toHaveLength(2));
+
+    // A teammate's message with the same words, stored before this send, arrives late.
+    await deliver('m2', 2);
+    await waitFor(() => expect(promptBubbles()).toHaveLength(3));
+    // The send's own row replaces the optimistic row: still three messages.
+    await deliver('m3', 3);
+    await waitFor(() => expect(promptBubbles()).toHaveLength(3));
+  });
+
+  it('keeps a failed send in the composer, not as a bubble, so a retry shows once', async () => {
+    mocks.sendFollowUpPrompt.mockRejectedValueOnce(new Error('network down'));
+    const deliver = await openLiveChat();
+    await sendFollowUp(PROMPT);
+    expect(await screen.findByText('Could not send the message: network down')).toBeInTheDocument();
+    expect(promptBubbles()).toHaveLength(1);
+    expect(await composer()).toHaveValue(PROMPT);
+
+    // The retry succeeds; its stored row replaces its own optimistic row.
+    await sendFollowUp(PROMPT);
+    await waitFor(() => expect(mocks.sendFollowUpPrompt).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(promptBubbles()).toHaveLength(2));
+    await deliver('m3', 3);
+    await waitFor(() => expect(promptBubbles()).toHaveLength(2));
+    expect(screen.queryByText('Could not send the message: network down')).toBeNull();
   });
 });

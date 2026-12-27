@@ -72,8 +72,9 @@ export interface PlacementHostSignals {
   /** Active workspaces already placed on the host. */
   coTenantCount: number;
   /**
-   * Workspaces still starting on the host (`status = 'creating'`). The node builds one at a
-   * time, so a new placement waits behind every one of them. Ranked by `compareReusableHosts`
+   * Full-profile workspaces still starting on the host (`status = 'creating'`, profile not
+   * `lightweight`). The node builds one at a time, so a new full placement waits behind every
+   * one of them; lightweight setups skip the build slot and are not counted. Ranked by `compareReusableHosts`
    * (task-runner), never by the strategy comparator below: it is a property of reuse, and
    * fresh offerings have no backlog.
    */

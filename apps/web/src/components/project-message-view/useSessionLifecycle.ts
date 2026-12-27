@@ -4,25 +4,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SnapshotCurrent } from '../../hooks/chat-websocket-types';
 import type { WakeProgressUpdate } from '../../hooks/useChatWebSocket';
 import { useChatWebSocket } from '../../hooks/useChatWebSocket';
-import { useTokenRefresh } from '../../hooks/useTokenRefresh';
-import { useWorkspacePorts } from '../../hooks/useWorkspacePorts';
 import type {
   ChatMessageResponse,
   ChatSessionResponse,
   MessageCommentRealtimeEvent,
   SessionStateSnapshot,
 } from '../../lib/api';
-import {
-  getTranscribeApiUrl,
-  getWorkspaceConnectionToken,
-  sendFollowUpPrompt,
-} from '../../lib/api';
+import { getTranscribeApiUrl, sendFollowUpPrompt } from '../../lib/api';
 import type { PromptDeliveryUpdate } from '../../lib/prompt-delivery-update';
 import { deliveryUpdateMetadataPatch } from '../../lib/prompt-delivery-update';
 import { useRequestsHeld } from '../../lib/request-gate';
-import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
 import { DEFAULT_ATTACHMENT_MESSAGE } from '../../pages/project-chat/useAttachments';
-import { optimisticUserMessage, refreshIdleCleanupAfterSend } from './send-follow-up-helpers';
+import {
+  confirmOptimisticSend,
+  discardOptimisticSend,
+  optimisticUserMessage,
+  refreshIdleCleanupAfterSend,
+} from './send-follow-up-helpers';
 import { useSessionDraft } from './session-drafts';
 import { parsePlanContent, useSessionStatusPush } from './session-lifecycle-helpers';
 import { ownedWorkspaceId, resolveSessionViewerCapabilities } from './session-viewer-access';
@@ -40,6 +38,7 @@ import { useSessionInfrastructure } from './useSessionInfrastructure';
 import type { UseSessionLifecycleResult } from './useSessionLifecycle.types';
 import { useSessionPanels } from './useSessionPanels';
 import { useSessionTranscript } from './useSessionTranscript';
+import { useSessionWorkspacePorts } from './useSessionWorkspacePorts';
 import { useWakeProgress } from './useWakeProgress';
 
 export function useSessionLifecycle(
@@ -158,7 +157,7 @@ export function useSessionLifecycle(
     showScrollButton,
     setShowScrollButton,
   } = useSessionPanels();
-  const sessionState = session ? deriveSessionState(session) : 'terminated';
+  const sessionState = session ? deriveSessionState(session, wake.isWaking) : 'terminated';
   const transcribeApiUrl = getTranscribeApiUrl();
 
   // ── DO WebSocket (sole message source) ──
@@ -215,12 +214,13 @@ export function useSessionLifecycle(
     ),
     onSessionStopped: useCallback(() => {
       reconcileStop();
+      if (wake.isWaking) return; // Not final mid-wake: the read says how it goes on.
       setSession((prev) => (prev ? { ...prev, status: 'stopped' } : prev));
       setAgentActivity('idle');
       setPromptStartedAt(null);
       // Stop any pending verify timer so it can't re-arm and flash the bar back on.
       stopVerifyDecayTimer();
-    }, [reconcileStop, stopVerifyDecayTimer]),
+    }, [reconcileStop, stopVerifyDecayTimer, wake.isWaking]),
     onSessionAccessChanged,
     onCatchUp: useSessionCatchUp(setSession, mergeRecentWindow, hydrateState),
     // What the agent's runtime did with a steer, on its transcript row.
@@ -330,30 +330,13 @@ export function useSessionLifecycle(
     }
   }, [serverSession, serverState, hydrateState, hydratePlan, hydrateWakeProgress]);
 
-  // Token refresh for port scanning
-  const isWorkspaceRunning = isWorkspaceOperational(workspace?.status);
-  const tokenRefreshFetchToken = useCallback(async () => {
-    const wsId = session?.workspaceId;
-    if (!wsId) throw new Error('No workspace ID');
-    return getWorkspaceConnectionToken(wsId);
-  }, [session?.workspaceId]);
-
-  const { token: connectionToken } = useTokenRefresh({
-    fetchToken: tokenRefreshFetchToken,
-    enabled: !!session?.workspaceId && isWorkspaceRunning,
-  });
-
-  const { ports: detectedPorts } = useWorkspacePorts(
-    workspace?.url ?? undefined,
-    session?.workspaceId ?? undefined,
-    connectionToken ?? undefined,
-    workspace?.status
-  );
+  const detectedPorts = useSessionWorkspacePorts(session?.workspaceId, workspace);
 
   useFallbackSessionPoll({
     projectId,
     sessionId,
     session,
+    isWaking: wake.isWaking,
     connectionState,
     mergeRecentWindow,
     sleepingWakePendingRef,
@@ -383,7 +366,8 @@ export function useSessionLifecycle(
       const optimisticMessage = optimisticUserMessage(sessionId, trimmed, deliveryIntent);
       // Attachment display includes canonical workspace paths, so only plain messages get
       // an optimistic row; durable acceptance persists and broadcasts the real one.
-      if (attachmentRefs.length === 0) appendMessages([optimisticMessage]);
+      const optimisticId = attachmentRefs.length === 0 ? optimisticMessage.id : null;
+      if (optimisticId) appendMessages([optimisticMessage]);
       draft.sending(trimmed);
 
       // The transcript row is written by the server when the prompt is accepted (durable
@@ -399,10 +383,12 @@ export function useSessionLifecycle(
         session?.agentSessionId
       ) {
         recovery.resumeAndSend(trimmed, {
-          onDelivered: () => {
+          onDelivered: (sent) => {
+            confirmOptimisticSend(optimisticId, sent, appendMessages);
             draft.delivered(trimmed);
           },
           onFailed: () => {
+            discardOptimisticSend(optimisticId, appendMessages);
             draft.failed(trimmed);
             setAgentActivity('idle');
           },
@@ -410,7 +396,14 @@ export function useSessionLifecycle(
       } else {
         // Forward prompt to the running agent via REST API
         try {
-          await sendFollowUpPrompt(projectId, sessionId, trimmed, attachmentRefs, deliveryIntent);
+          const sent = await sendFollowUpPrompt(
+            projectId,
+            sessionId,
+            trimmed,
+            attachmentRefs,
+            deliveryIntent
+          );
+          confirmOptimisticSend(optimisticId, sent, appendMessages);
           clearAttachments();
           // Delivery confirmed — clear any stale recovery banner and the composer.
           recovery.clearResumeError();
@@ -420,6 +413,7 @@ export function useSessionLifecycle(
           // (composer disabled) or shows the recovery banner otherwise. Reset the
           // working state and keep the composer text so the user can retry.
           recovery.reportDeliveryError(err);
+          discardOptimisticSend(optimisticId, appendMessages);
           draft.failed(trimmed);
           if (wakingSleepingSession) sleepingWakePendingRef.current = false;
           setAgentActivity('idle');
