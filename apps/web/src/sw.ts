@@ -296,7 +296,9 @@ async function usableSavedPage(): Promise<Response | undefined> {
 async function isSavedPageRecent(): Promise<boolean> {
   const confirmed = await (await caches.open(SHELL_CACHE)).match(CONFIRMED_AT);
   if (!confirmed) return false;
-  return Date.now() - Number(await confirmed.text()) < __SW_SAVED_PAGE_MAX_AGE_MS__;
+  const age = Date.now() - Number(await confirmed.text());
+  // A date in the future means the clock moved: its real age is unknown.
+  return age >= 0 && age < __SW_SAVED_PAGE_MAX_AGE_MS__;
 }
 
 async function cachedAssets(): Promise<Set<string>> {
@@ -377,8 +379,10 @@ async function savePage(response: Response): Promise<void> {
   };
   // Waiting for all of them, also after a failure, keeps the browser from stopping the worker while
   // the others are still downloading.
-  const results = await Promise.allSettled(Array.from({ length: PARALLEL_DOWNLOADS }, download));
-  if (results.some((result) => result.status === 'rejected')) return;
+  await Promise.allSettled(Array.from({ length: PARALLEL_DOWNLOADS }, download));
+  // One may have failed, or a newer release was saved meanwhile and its files kept instead of these.
+  const stored = await cachedAssets();
+  if (![...filesNamedBy(html), ...wanted].every((file) => stored.has(file))) return;
 
   const replaced = await shell.match(SAVED_PAGE);
   if (replaced && releaseListOf(await replaced.clone().text()) !== release) {
@@ -406,8 +410,13 @@ async function deleteUnusedAssets(savedFiles: ReleaseFiles): Promise<void> {
 interface AssetDownload {
   response: Promise<Response>;
   stored: Promise<void>;
+  /** A page is waiting for it. */
+  forPage: boolean;
 }
-/** Shared so a page and `savePage` asking for the same file download it once. */
+/**
+ * Shared so a page and `savePage` asking for the same file download it once. Two pages do not share
+ * one: the second is often a reload because the first never got its answer.
+ */
 const downloads = new Map<string, AssetDownload>();
 
 /**
@@ -415,10 +424,17 @@ const downloads = new Map<string, AssetDownload>();
  * server about it again is worse than wasteful: once a release has replaced the file, the server
  * answers with index.html and status 200, which must not be stored as a script.
  */
-function downloadAsset(path: string, priority: RequestPriority = 'auto'): AssetDownload {
+function downloadAsset(
+  path: string,
+  { forPage = false, priority = 'auto' as RequestPriority } = {}
+): AssetDownload {
   const running = downloads.get(path);
-  if (running) return running;
-  const response = fetch(path, { priority });
+  if (running && !(forPage && running.forPage)) {
+    running.forPage ||= forPage;
+    return running;
+  }
+  // The browser's own cache would hold this request back until the unanswered one ends.
+  const response = fetch(path, { priority, cache: running ? 'no-store' : 'default' });
   const stored = response
     .then(async (answer) => {
       if (answer.status !== 200 || isHtml(answer)) {
@@ -428,16 +444,18 @@ function downloadAsset(path: string, priority: RequestPriority = 'auto'): AssetD
       }
       await (await caches.open(RUNTIME_CACHE)).put(path, answer.clone());
     })
-    .finally(() => downloads.delete(path));
+    .finally(() => {
+      if (downloads.get(path) === download) downloads.delete(path);
+    });
   stored.catch(ignore);
-  const download = { response, stored };
+  const download: AssetDownload = { response, stored, forPage };
   downloads.set(path, download);
   return download;
 }
 
 async function storeAsset(path: string, priority?: RequestPriority): Promise<void> {
   if (await (await caches.open(RUNTIME_CACHE)).match(path, { ignoreVary: true })) return;
-  await downloadAsset(path, priority).stored;
+  await downloadAsset(path, { priority }).stored;
 }
 
 /**
@@ -457,7 +475,7 @@ async function forgetPageNaming(path: string): Promise<void> {
 async function serveAsset(event: FetchEvent, path: string): Promise<Response> {
   const cached = await (await caches.open(RUNTIME_CACHE)).match(path, { ignoreVary: true });
   if (cached) return cached;
-  const download = downloadAsset(path);
+  const download = downloadAsset(path, { forPage: true });
   event.waitUntil(download.stored.catch(ignore));
   try {
     const answer = await download.response;
