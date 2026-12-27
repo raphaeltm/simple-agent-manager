@@ -210,8 +210,11 @@ for (const viewport of [
       await assertViewerFits(page);
       await page.keyboard.press('ArrowRight');
       await expect(dialog(page).getByText('4 of 6')).toBeVisible();
+      // A new viewer listens for keys once it has taken the focus, a moment after it is drawn.
+      await expect(dialog(page)).toBeFocused();
       await page.keyboard.press('ArrowLeft');
       await expect(dialog(page).getByText('3 of 6')).toBeVisible();
+      await expect(dialog(page)).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(page.getByRole('button', { name: /^Open my-sketch\.png/ })).toBeFocused();
     });
