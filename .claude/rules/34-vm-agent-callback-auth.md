@@ -67,7 +67,7 @@ were fenced correctly.
    On 2026-11-08 a VM restart kept its callback token and an Instant wake left the previous
    container's tokens valid, because both were checked only against the workspace's status. Every
    credential minted for a runtime carries the row's `callback_generation` (`cgen` claim, MCP
-   `callbackGeneration`); the reactivating write rotates it; `verifyCallbackToken` and
+   `callbackGeneration`); the reactivating write rotates it, and so does the write that commits an Instant sleep (`services/instant-sleep-credential-retirement.ts`); `verifyCallbackToken` and
    `validateActiveWorkspaceMcpToken` refuse a retired generation. When you add a path that starts a
    new runtime for an existing workspace or node, rotate the generation in that write and mint the
    runtime's credentials from it, and make sure no process of the old runtime keeps running (a VM

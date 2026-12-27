@@ -101,7 +101,9 @@ export function toRuntimeRecoveryTarget(
  * Workspace and node statuses the container DO may wake a runtime from, in place.
  * `sleeping` is what every sleep writer leaves behind (`persistRuntimeSleeping`,
  * `persistRuntimeSleepingAfterRevokedWake`, the scheduled sleep in
- * `services/session-sleep-execution.ts`); `error` is a container that failed while
+ * `services/session-sleep-execution.ts`); a committed sleep also rotates both rows'
+ * `callback_generation` (`services/instant-sleep-credential-retirement.ts`), and the wake
+ * rotates them again below. `error` is a container that failed while
  * running. Deletion states stay out, so a wake can never revive a runtime that
  * deletion has quarantined.
  */
