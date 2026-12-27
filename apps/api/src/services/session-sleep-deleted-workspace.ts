@@ -22,7 +22,7 @@ import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
-import { log, serializeError } from '../lib/logger';
+import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { startupSleepHeldByOwnerSql } from './instant-startup-sleep-ownership';
 import * as projectDataService from './project-data';
@@ -37,30 +37,20 @@ export const REMOVED_MACHINE_NOTICE =
   'You can still read this chat, and continue the work in a new one.';
 
 /**
- * Say in an open chat why it is about to end. Call it before the session is stopped. A chat that
- * already ended, or sleeps, gets no notice: ProjectData accepts messages in any state, so this has
- * to check. The fixed message id makes a repeated close add nothing. Best effort: a chat that
- * cannot take the notice must still end.
+ * End a chat whose machine or workspace was removed, and say why if it was still open. A chat that
+ * already ended, or sleeps, gets no notice. See `ProjectData.stopSession`.
  */
-export async function explainRemovedMachine(
+export async function endChatOfRemovedMachine(
   env: Env,
   input: { projectId: string; chatSessionId: string; workspaceId: string }
 ): Promise<void> {
-  try {
-    const session = await projectDataService.getSession(env, input.projectId, input.chatSessionId);
-    if (session?.status !== 'active') return;
-    await projectDataService.persistMessage(
-      env,
-      input.projectId,
-      input.chatSessionId,
-      'system',
-      REMOVED_MACHINE_NOTICE,
-      { source: CHAT_ENDED_SOURCE },
-      `removed-machine-${input.workspaceId}-${input.chatSessionId}`
-    );
-  } catch (error) {
-    log.warn('removed_machine_chat.notice_failed', { ...input, ...serializeError(error) });
-  }
+  await projectDataService.stopSession(env, input.projectId, input.chatSessionId, {
+    explanation: {
+      messageId: `removed-machine-${input.workspaceId}-${input.chatSessionId}`,
+      content: REMOVED_MACHINE_NOTICE,
+      toolMetadata: JSON.stringify({ source: CHAT_ENDED_SOURCE }),
+    },
+  });
 }
 
 export async function closeChatOfDeletedSleepWorkspace(
@@ -98,8 +88,7 @@ export async function closeChatOfDeletedSleepWorkspace(
     .get();
   if (live) return false;
 
-  await explainRemovedMachine(env, { projectId, ...input });
-  await projectDataService.stopSession(env, projectId, input.chatSessionId);
+  await endChatOfRemovedMachine(env, { projectId, ...input });
   log.info('session_sleep.deleted_workspace_chat_closed', {
     chatSessionId: input.chatSessionId,
     workspaceId: input.workspaceId,

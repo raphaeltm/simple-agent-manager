@@ -426,8 +426,14 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       }
     );
     mocks.stopSession.mockImplementation(
-      async (_env: Env, _projectId: string, chatSessionId: string) => {
+      async (
+        _env: Env,
+        _projectId: string,
+        chatSessionId: string,
+        options?: { explanation?: { messageId: string; content: string } }
+      ) => {
         const state = projectData.get(chatSessionId);
+        if (options?.explanation) notices.push({ chatSessionId, ...options.explanation });
         if (state) state.status = 'stopped';
         return true;
       }

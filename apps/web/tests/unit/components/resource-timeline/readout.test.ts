@@ -6,11 +6,7 @@ import {
   readoutAtCursor,
   readoutForRange,
 } from '../../../../src/components/chat/resource-timeline/readout';
-import {
-  buildSeries,
-  measuresDisk,
-  withoutDisk,
-} from '../../../../src/components/chat/resource-timeline/series';
+import { buildSeries, withoutDisk } from '../../../../src/components/chat/resource-timeline/series';
 import { buildTimeAxis, toAxis } from '../../../../src/components/chat/resource-timeline/time-axis';
 import type {
   ResourceAggregate,
@@ -142,13 +138,11 @@ describe('disk', () => {
   };
 
   it('shows a quiet stretch as a real zero', () => {
-    expect(measuresDisk(quiet)).toBe(true);
     expect(disk(quiet)).toEqual(['↑ 0 B/s write · ↓ 0 B/s read', '0 B written · 0 B read']);
   });
 
   it('says nothing about a disk that nobody measured, as on a Mac', () => {
     const mac = SAMPLES.map((one) => ({ ...one, ioWriteBytes: 0 }));
-    expect(measuresDisk(mac)).toBe(false);
     expect(disk(withoutDisk(mac))).toEqual(['—', '—']);
   });
 });

@@ -6,7 +6,7 @@ import { log } from '../lib/logger';
 import * as projectDataService from './project-data';
 import {
   closeChatOfDeletedSleepWorkspace,
-  explainRemovedMachine,
+  endChatOfRemovedMachine,
 } from './session-sleep-deleted-workspace';
 import { findRestorableOrInFlightSleepSnapshot } from './session-snapshot-sleep-predicate';
 
@@ -269,13 +269,12 @@ async function finalizeProjectDataSession(
 
   try {
     if (input.machineRemoved) {
-      await explainRemovedMachine(env, {
+      await endChatOfRemovedMachine(env, {
         projectId: row.project_id,
         chatSessionId: row.chat_session_id,
         workspaceId: row.id,
       });
-    }
-    if (input.agentSessionStatus === 'failed' || input.agentSessionStatus === 'error') {
+    } else if (input.agentSessionStatus === 'failed' || input.agentSessionStatus === 'error') {
       await projectDataService.failSession(
         env,
         row.project_id,

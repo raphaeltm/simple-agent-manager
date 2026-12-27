@@ -57,6 +57,7 @@ func (m *meter) add(parts []usedPart) resourcehistory.Counters {
 		} else {
 			workingSet += part.MemoryCurrent
 		}
+		m.total.DiskUnmeasured = m.total.DiskUnmeasured || part.DiskUnmeasured
 		now[part.ID] = part.Counters
 	}
 	m.parts = now
@@ -181,10 +182,14 @@ func containerUsage(ctx context.Context, name string) (usedPart, error) {
 	return usedPart{path, used}, nil
 }
 
+var listProcesses = func(ctx context.Context, userID int) (string, error) {
+	return output(ctx, "/bin/ps", "-U", strconv.Itoa(userID), "-o", "pid=,rss=,time=")
+}
+
 // Usage adds up the processes of the chat's user, because macOS keeps no account of a group of them.
 // One that starts and ends between two measurements is missed, and memory that processes share counts
-// for each of them. macOS shows nobody but root how much
-// another user's processes read and write, and only one process at a time, so that is left out.
+// for each of them. macOS shows nobody but root how much another user's processes read and write, and
+// only one process at a time, so that is left out.
 func (a accountLauncher) Usage(ctx context.Context, workspaceID string) ([]usedPart, error) {
 	number, err := a.number(a.layout.SlotDir(workspaceID))
 	if errors.Is(err, os.ErrNotExist) {
@@ -193,7 +198,10 @@ func (a accountLauncher) Usage(ctx context.Context, workspaceID string) ([]usedP
 	if err != nil {
 		return nil, err
 	}
-	out, err := output(ctx, "/bin/ps", "-U", strconv.Itoa(firstUserID+number), "-o", "pid=,rss=,time=")
+	out, err := listProcesses(ctx, firstUserID+number)
+	if again, changed := a.number(a.layout.SlotDir(workspaceID)); changed != nil || again != number {
+		return nil, errNotRunning // it was deleted meanwhile, and another chat may have its user now
+	}
 	var ended *exec.ExitError
 	if errors.As(err, &ended) && ended.ExitCode() == 1 && len(ended.Stderr) == 0 {
 		return nil, errNotRunning // the user has no process
@@ -228,7 +236,7 @@ func processUsage(list string) ([]usedPart, error) {
 			seconds = seconds*60 + value
 		}
 		bytes := kilobytes << 10
-		parts = append(parts, usedPart{fields[0], resourcehistory.Counters{PidsCurrent: 1,
+		parts = append(parts, usedPart{fields[0], resourcehistory.Counters{PidsCurrent: 1, DiskUnmeasured: true,
 			MemoryCurrent: bytes, MemoryWorkingSet: &bytes, CPUUsageUsec: uint64(math.Round(seconds * 1e6))}})
 	}
 	if len(parts) == 0 {

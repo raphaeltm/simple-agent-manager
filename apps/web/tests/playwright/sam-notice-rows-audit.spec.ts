@@ -230,19 +230,34 @@ async function openChatThatWillEnd(page: Page, messages: typeof MESSAGES) {
 
   return {
     row: noticeRow(page, 'system.chat_ended'),
-    end: async (beforeStop: () => Promise<void> = async () => {}) => {
+    end: async (
+      beforeStop: () => Promise<void> = async () => {},
+      { reasonLater = false }: { reasonLater?: boolean } = {}
+    ) => {
       const reason = message(
         'removed-machine',
         'system',
         'This chat has ended because the machine or workspace it ran on was removed.\nChanges that were not pushed or saved elsewhere may be lost. You can still read this chat, and continue the work in a new one.',
         { source: 'chat_ended' }
       );
+      let explain = () => {};
+      if (reasonLater) {
+        // This reader missed the message. The page reads the chat again when it ends, and that
+        // answer takes its time.
+        const answered = new Promise<void>((resolve) => (explain = resolve));
+        await page.route(/\/sessions\/session-1(\?|$)/, async (route) => {
+          await answered;
+          await route.fallback();
+        });
+      } else {
+        send('message.new', reason);
+      }
       served.push(reason);
       session.status = 'stopped';
-      send('message.new', reason);
       await beforeStop();
       send('session.stopped', { sessionId: SESSION.id });
       await expect(page.getByRole('button', { name: 'Fork', exact: true })).toBeVisible();
+      return explain;
     },
   };
 }
@@ -408,13 +423,8 @@ for (const viewport of [
 
     test('a chat that opened away from its end still shows why it ended', async ({ page }) => {
       const { row, end } = await openChatThatWillEnd(page, TALL);
-      // Whether the list opens there depends on timing, so put it there. Nothing the reader did.
-      await page.waitForTimeout(1_000);
-      await page
-        .getByRole('log', { name: 'Conversation' })
-        .getByTestId('virtuoso-scroller')
-        .evaluate((el) => el.scrollBy(0, -300));
-      await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible();
+      // Whether the list opens there depends on timing.
+      await awayFromEnd(page);
       // Longer than the time in which the list itself may still be on its way to the end.
       await page.waitForTimeout(2_500);
       await end();
@@ -422,24 +432,102 @@ for (const viewport of [
       await assertNoOverflow(page);
     });
 
-    test('a reader who scrolled up keeps their place when the chat ends', async ({ page }) => {
+    /** Opens the chat away from its end, as a tall newest message can. Nothing the reader did. */
+    async function awayFromEnd(page: Page) {
+      await page.waitForTimeout(1_000);
+      const scroller = page
+        .getByRole('log', { name: 'Conversation' })
+        .getByTestId('virtuoso-scroller');
+      await scroller.evaluate((el) => el.scrollBy(0, -300));
+      await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible();
+      return scroller;
+    }
+
+    test('a reason that arrives after the chat ended comes into view too', async ({ page }) => {
       const { row, end } = await openChatThatWillEnd(page, TALL);
-      const log = page.getByRole('log', { name: 'Conversation' });
-      const scroller = log.getByTestId('virtuoso-scroller');
-      // The list's own movement after opening is over once its position stays the same.
-      await page.waitForTimeout(1_000);
-      await scroller.evaluate((el) => {
-        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, bubbles: true }));
-        el.scrollBy(0, -200);
-      });
+      await awayFromEnd(page);
       await page.waitForTimeout(2_500);
+      const explain = await end(undefined, { reasonLater: true });
+      // Longer than the time in which an ended chat still settles.
+      await page.waitForTimeout(3_500);
+      await expect(row).toHaveCount(0);
+      explain();
+      await assertReasonInView(page, row);
+    });
+
+    test('a late reason does not move a reader who went on to something else', async ({ page }) => {
+      const { row, end } = await openChatThatWillEnd(page, TALL);
+      const scroller = await awayFromEnd(page);
+      await page.waitForTimeout(2_500);
+      const explain = await end(undefined, { reasonLater: true });
+      await page.waitForTimeout(500);
+      await scroller.evaluate((el) => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+        el.scrollBy(0, -100);
+      });
+      await page.waitForTimeout(500);
       const before = await scroller.evaluate((el) => el.scrollTop);
-      await end();
+      const read = page.waitForResponse(/\/sessions\/session-1(\?|$)/);
+      explain();
+      await read;
       await page.waitForTimeout(1_000);
-      const after = await scroller.evaluate((el) => el.scrollTop);
-      expect(Math.abs(after - before)).toBeLessThanOrEqual(1);
+      expect(Math.abs((await scroller.evaluate((el) => el.scrollTop)) - before)).toBeLessThan(2);
       await expect(row.filter({ visible: true })).not.toBeInViewport();
     });
+
+    for (const input of ['wheel', 'keyboard', 'scrollbar'] as const) {
+      for (const wait of [2_500, 100]) {
+        test(`a reader who scrolled up by ${input} keeps their place when the chat ends ${wait} ms later`, async ({
+          page,
+        }) => {
+          const { row, end } = await openChatThatWillEnd(page, TALL);
+          const log = page.getByRole('log', { name: 'Conversation' });
+          const scroller = log.getByTestId('virtuoso-scroller');
+          // The list's own movement after opening is over once its position stays the same.
+          await page.waitForTimeout(1_000);
+          await scroller.evaluate((el, by) => {
+            // Headless browsers draw no scrollbar to drag, so its events are sent.
+            const event = {
+              wheel: () => new WheelEvent('wheel', { deltaY: -200, bubbles: true }),
+              keyboard: () => new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }),
+              scrollbar: () => new PointerEvent('pointerdown', { buttons: 1, bubbles: true }),
+            }[by]();
+            el.dispatchEvent(event);
+            el.scrollBy(0, -200);
+          }, input);
+          await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible();
+          await page.waitForTimeout(wait);
+          const before = await scroller.evaluate((el) => el.scrollTop);
+          await end();
+          await page.waitForTimeout(1_000);
+          const after = await scroller.evaluate((el) => el.scrollTop);
+          expect(Math.abs(after - before)).toBeLessThanOrEqual(1);
+          await expect(row.filter({ visible: true })).not.toBeInViewport();
+        });
+      }
+    }
+
+    for (const type of ['wheel', 'keydown', 'pointerdown']) {
+      test(`the list stops following the end of a chat after ${type}`, async ({ page }) => {
+        const { row, end } = await openChatThatWillEnd(page, TALL);
+        const scroller = page
+          .getByRole('log', { name: 'Conversation' })
+          .getByTestId('virtuoso-scroller');
+        await page.waitForTimeout(1_000);
+        await end();
+        await assertReasonInView(page, row);
+        const top = await scroller.evaluate((el, name) => {
+          el.dispatchEvent(new Event(name, { bubbles: true }));
+          el.scrollBy(0, -300);
+          return el.scrollTop;
+        }, type);
+        // The room for the conversation changes again, as when a pane of the ended chat appears.
+        await page.setViewportSize({ width: viewport.width, height: viewport.height - 40 });
+        await page.waitForTimeout(1_000);
+        const after = await scroller.evaluate((el) => el.scrollTop);
+        expect(Math.abs(after - top)).toBeLessThanOrEqual(60);
+      });
+    }
 
     test('a system row and a no-card notice expand cleanly', async ({ page }) => {
       await openChat(page);

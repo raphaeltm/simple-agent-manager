@@ -16,23 +16,35 @@ import type { ResourceTimelineIndexResponse } from '../../../../src/lib/api';
 
 const T0 = Date.UTC(2026, 11, 27, 12);
 
-function show(name: string, ioWriteBytes: number) {
+const MB = 1024 ** 2;
+
+/** One minute for each run: what it wrote, or `null` on a machine that cannot tell. */
+function show(name: string, ...written: Array<number | null>) {
   const response = {
     sessionId: 's',
-    runs: [{ workspaceId: 'ws', nodeId: 'n', startedAt: T0, endedAt: T0 + 60_000 }],
-    chunks: [
-      {
-        id: 'c',
-        workspaceId: 'ws',
-        startedAt: T0,
-        endedAt: T0 + 60_000,
-        sampleCount: 12,
-        toolSpanCount: 0,
-        completeness: {},
-        summary: { cpuMeanMillis: 100, cpuPeakMillis: 200, ioReadBytes: 0, ioWriteBytes },
+    runs: written.map((_, i) => ({
+      workspaceId: `ws-${i}`,
+      nodeId: 'n',
+      startedAt: T0 + i * 60_000,
+      endedAt: T0 + (i + 1) * 60_000,
+    })),
+    chunks: written.map((ioWriteBytes, i) => ({
+      id: `c-${i}`,
+      workspaceId: `ws-${i}`,
+      startedAt: T0 + i * 60_000,
+      endedAt: T0 + (i + 1) * 60_000,
+      sampleCount: 12,
+      toolSpanCount: 0,
+      completeness: ioWriteBytes === null ? { diskUnmeasured: true } : {},
+      summary: {
+        cpuMeanMillis: 100,
+        cpuPeakMillis: 200,
+        memoryKernelPeakBytes: 3 * MB,
+        ioReadBytes: 0,
+        ioWriteBytes: ioWriteBytes ?? 0,
       },
-    ],
-    totalChunkCount: 1,
+    })),
+    totalChunkCount: written.length,
     omittedChunkCount: 0,
     maxChunks: 1000,
     collection: 'recorded',
@@ -51,11 +63,23 @@ function show(name: string, ioWriteBytes: number) {
 }
 
 it('shows what a machine wrote', async () => {
-  show('linux', 5 * 1024 ** 2);
+  show('linux', 5 * MB);
   expect(await screen.findByText('disk 5.0 MB written · 0 B read')).toBeInTheDocument();
+  // The number is the kernel's on Linux and SAM's own on a Mac.
+  expect(screen.getByText(/ · memory peak 3\.0 MB$/)).toBeInTheDocument();
+});
+
+it('shows a real 0 for a machine that measured an idle disk', async () => {
+  show('idle', 0);
+  expect(await screen.findByText('disk 0 B written · 0 B read')).toBeInTheDocument();
 });
 
 it('does not claim 0 for a Mac, which cannot tell', async () => {
-  show('mac', 0);
+  show('mac', null);
   expect(await screen.findByText('disk —')).toBeInTheDocument();
+});
+
+it('keeps the numbers of an earlier Linux run when the chat went on to a Mac', async () => {
+  show('moved', 5 * MB, null);
+  expect(await screen.findByText('disk 5.0 MB written · 0 B read')).toBeInTheDocument();
 });

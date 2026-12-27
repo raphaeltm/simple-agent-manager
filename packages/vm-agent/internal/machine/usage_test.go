@@ -20,7 +20,7 @@ func TestProcessUsageReadsWhatPsPrints(t *testing.T) {
 	if err != nil || len(parts) != 2 {
 		t.Fatal(parts, err)
 	}
-	if one := parts[0]; one.ID != "501" || one.MemoryCurrent != 1<<20 || *one.MemoryWorkingSet != 1<<20 || one.CPUUsageUsec != 1_250_000 {
+	if one := parts[0]; one.ID != "501" || one.MemoryCurrent != 1<<20 || *one.MemoryWorkingSet != 1<<20 || one.CPUUsageUsec != 1_250_000 || !one.DiskUnmeasured {
 		t.Errorf("%+v", one)
 	}
 	if parts[1].CPUUsageUsec != 7_380_500_000 {
@@ -55,6 +55,12 @@ func TestTheMeterKeepsWhatEndedProcessesUsed(t *testing.T) {
 		if got := m.add(step.parts); got.CPUUsageUsec != step.cpu || got.MemoryCurrent != step.memory || *got.MemoryWorkingSet != step.memory {
 			t.Errorf("step %d: %+v", i, got)
 		}
+	}
+	if m.total.DiskUnmeasured {
+		t.Error("a container's disk is measured")
+	}
+	if m.add([]usedPart{{"1", resourcehistory.Counters{DiskUnmeasured: true}}}); !m.total.DiskUnmeasured {
+		t.Error("the sum hides that the disk was not measured")
 	}
 	if m.total.MemoryPeak != 15 {
 		t.Errorf("peak %d", m.total.MemoryPeak)
@@ -192,6 +198,40 @@ func TestAMacUserWithoutAProcessUsesNothing(t *testing.T) {
 	}
 	if parts, err := accounts.Usage(context.Background(), "WS1"); !errors.Is(err, errNotRunning) {
 		t.Errorf("%+v %v", parts, err)
+	}
+}
+
+// A chat's user belongs to the next chat as soon as the first one is deleted.
+func TestAMacChatDeletedWhileItIsMeasuredGetsNoOneElsesNumbers(t *testing.T) {
+	r := newMacRig(t)
+	accounts := accountLauncher{r.layout}
+	first, err := accounts.Prepare(r.layout.SlotDir("WS1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := listProcesses
+	t.Cleanup(func() { listProcesses = was })
+	listProcesses = func(_ context.Context, userID int) (string, error) {
+		if userID != first.UserID {
+			t.Errorf("measured user %d", userID)
+		}
+		return "501 1024 0:01.00\n", nil
+	}
+	if parts, err := accounts.Usage(context.Background(), "WS1"); err != nil || len(parts) != 1 {
+		t.Fatalf("while it runs: %+v %v", parts, err)
+	}
+	listed := listProcesses
+	listProcesses = func(ctx context.Context, userID int) (string, error) {
+		if err := os.Remove(r.layout.SlotDir("WS1")); err != nil {
+			t.Error(err)
+		}
+		if next, err := accounts.Prepare(r.layout.SlotDir("WS2")); err != nil || next.UserID != userID {
+			t.Errorf("the next chat: %+v %v", next, err)
+		}
+		return listed(ctx, userID)
+	}
+	if parts, err := accounts.Usage(context.Background(), "WS1"); !errors.Is(err, errNotRunning) {
+		t.Errorf("the next chat's use was given: %+v %v", parts, err)
 	}
 }
 

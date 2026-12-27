@@ -13,23 +13,17 @@ type Counters struct {
 	OOM              uint64  `json:"oom"`
 	OOMKill          uint64  `json:"oomKill"`
 	PidsCurrent      uint64  `json:"pidsCurrent"`
+	// DiskUnmeasured says that the IO numbers are 0 because nothing can tell (a Mac), not because
+	// nothing was read or written.
+	DiskUnmeasured bool `json:"diskUnmeasured,omitempty"`
 }
 
-// readCounters measures the workspace, and keeps the reason when that is not possible for the chunk's
-// completeness.
 func (c *Collector) readCounters(ctx context.Context) (Counters, error) {
 	read := c.cfg.ReadCounters
 	if read == nil {
 		read = c.readCgroup
 	}
-	counters, err := read(ctx)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cgroupErr = ""
-	if err != nil {
-		c.cgroupErr = err.Error()
-	}
-	return counters, err
+	return read(ctx)
 }
 
 // readCgroup looks for the container's cgroup once, and again after it could not be read.

@@ -2,6 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import type { ResourceHistorySource } from './resource-source';
+import { withoutDisk } from './series';
 import { buildTimeAxis, type TimeAxis, type TimeAxisMode, toReal } from './time-axis';
 import type {
   ResourceAggregate,
@@ -86,6 +87,12 @@ function combineChunkQueries(
   };
 }
 
+/** The best a chunk has: its samples where downloaded, its overview until then. */
+function bestOf(chunk: ResourceChunkRef, detail: ResourceChunkDetail | undefined) {
+  if (!detail) return chunk.overview;
+  return chunk.diskUnmeasured ? withoutDisk(detail.samples) : detail.samples;
+}
+
 /** Duration of the chunk's coarsest overview aggregate — what the overview can resolve. */
 function overviewResolutionMs(chunk: ResourceChunkRef): number {
   return chunk.overview.reduce(
@@ -147,7 +154,7 @@ export function useResourceTimelineData(
     const spans: ResourceToolSpan[] = [];
     visibleChunks.forEach((chunk, position) => {
       const detail = details[position];
-      merged.push(...(detail ? detail.samples : chunk.overview));
+      merged.push(...bestOf(chunk, detail));
       if (detail) spans.push(...detail.toolSpans);
     });
     return { aggregates: merged, toolSpans: spans };
@@ -155,7 +162,7 @@ export function useResourceTimelineData(
 
   const sessionAggregates = useMemo(() => {
     const loaded = new Map(visibleChunks.map((chunk, position) => [chunk.id, details[position]]));
-    return index.chunks.flatMap((chunk) => loaded.get(chunk.id)?.samples ?? chunk.overview);
+    return index.chunks.flatMap((chunk) => bestOf(chunk, loaded.get(chunk.id)));
   }, [index.chunks, visibleChunks, details]);
 
   return {

@@ -51,6 +51,9 @@ added up from the chat's processes every 5 seconds. Memory that several of them 
 so it can read somewhat high. The work of a process that starts and ends between two samples is missed, so
 CPU can read low during builds with many short steps.
 
+A chat that was already running when your machine got the version of SAM that records this has no history
+until the chat starts again, for example after it slept.
+
 ## Reading the panel
 
 The drawer always opens on the **whole session**, from the first sample of the first wake to the
@@ -60,8 +63,10 @@ runs on a fresh workspace, and the gaps between them are drawn as hatched **slee
 ### The summary
 
 The line at the top says how much of the session was active, over how long, across how many wake
-cycles and nodes, how fresh the data is, and the memory high-water mark (the kernel's own on a rented
-machine, the highest sample on a machine of yours). Below it, a card
+cycles and nodes, how fresh the data is, and the highest memory use: the kernel's own peak on a
+rented machine, and the highest sample on your own Mac. On your own Linux machine it is the kernel's peaks
+of the chat's containers added up. They can come from different moments, so it can read higher than the
+chat ever used at once. Below it, a card
 names what you are looking at — **Whole session**, or the time range you have zoomed to — and calls
 out any **out-of-memory kills** in that range.
 

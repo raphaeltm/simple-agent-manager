@@ -105,6 +105,28 @@ function rollup(start: number, minutes: number): ResourceTimelineRollup {
   };
 }
 
+describe('a disk that a machine could not measure', () => {
+  it('is unknown in its own chunk, and known in the chunk of another machine', () => {
+    const { chunks } = indexFromApi(
+      response(
+        [
+          chunk('linux', 'ws-1', T0, { rollup: rollup(T0, 2) }),
+          chunk('mac', 'ws-2', T0 + 15 * MINUTE, {
+            rollup: rollup(T0 + 15 * MINUTE, 2),
+            completeness: { status: 'complete', diskUnmeasured: true },
+          }),
+        ],
+        []
+      )
+    );
+    expect(chunks.map((one) => one.diskUnmeasured)).toEqual([false, true]);
+    expect(chunks.map((one) => one.overview.map((part) => part.ioWriteBytes))).toEqual([
+      [200, 200],
+      [null, null],
+    ]);
+  });
+});
+
 describe('sampleToAggregate', () => {
   it('turns CPU milliseconds per interval into cores and keeps disk bytes', () => {
     const aggregate = sampleToAggregate({

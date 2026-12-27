@@ -218,11 +218,7 @@ export interface UsageSummary {
   exact: boolean;
 }
 
-/** Whether anything in the session ever read or wrote. A Mac cannot tell, and its samples then say 0. */
-export function measuresDisk(session: readonly ResourceAggregate[]): boolean {
-  return session.some((one) => (one.ioReadBytes ?? 0) + (one.ioWriteBytes ?? 0) > 0);
-}
-
+/** For a machine that cannot tell (a Mac): its samples say 0, which would read as an idle disk. */
 export function withoutDisk(aggregates: readonly ResourceAggregate[]): ResourceAggregate[] {
   return aggregates.map((one) => ({ ...one, ioReadBytes: null, ioWriteBytes: null }));
 }

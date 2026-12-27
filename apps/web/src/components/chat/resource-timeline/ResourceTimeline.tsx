@@ -6,7 +6,7 @@ import { formatBytes, formatDayTime, formatElapsed, formatMinutes } from './form
 import { type PanelState, PLOT_LEFT_GUTTER_PX, PLOT_RIGHT_PADDING_PX } from './panels';
 import { readoutAtCursor, readoutForRange } from './readout';
 import type { ResourceHistorySource } from './resource-source';
-import { buildSeries, findPeaks, measuresDisk, type UsagePeak, withoutDisk } from './series';
+import { buildSeries, findPeaks, type UsagePeak } from './series';
 import { sleeps, type TimeAxisMode, toAxis, toReal } from './time-axis';
 import { useTimelineView } from './timeline-view';
 import { PEAK_CONTEXT_MS, PeakList, RangeControls, ReadoutBar } from './TimelineControls';
@@ -106,7 +106,7 @@ function SessionSummary({
       </p>
       <p>
         Data until {formatDayTime(last)} · uploaded every {formatMinutes(index.uploadIntervalMs)}
-        {highWater > 0 && ` · kernel memory peak ${formatBytes(highWater)}`}
+        {highWater > 0 && ` · memory peak ${formatBytes(highWater)}`}
       </p>
       {index.completeness.kind === 'truncated' && (
         <p className="mt-1 flex items-start gap-1 text-warning-fg">
@@ -141,15 +141,9 @@ function TimelineBody({
     max: view.max,
     widthPx: plotWidth,
   });
-  // Decided for the whole session: a quiet minute of a machine that measures its disk is a real 0.
-  const hasDisk = useMemo(() => measuresDisk(data.overview), [data.overview]);
-  const aggregates = useMemo(
-    () => (hasDisk ? data.aggregates : withoutDisk(data.aggregates)),
-    [data.aggregates, hasDisk]
-  );
   const series = useMemo(
-    () => buildSeries(aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs),
-    [aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs]
+    () => buildSeries(data.aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs),
+    [data.aggregates, axis, view.min, view.max, plotWidth, index.sampleIntervalMs]
   );
   const hasWorkingSet = useMemo(
     () => data.overview.some((aggregate) => aggregate.workingSetMaxBytes != null),
@@ -176,7 +170,7 @@ function TimelineBody({
         view.min,
         view.max,
         axis,
-        aggregates,
+        data.aggregates,
         index.completeness.kind === 'truncated'
       );
 

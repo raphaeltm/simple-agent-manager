@@ -197,4 +197,26 @@ describe('removing a machine with chats on it', () => {
       });
     }
   );
+
+  it('explains a stop once, and ends a chat that cannot take the explanation', async () => {
+    const fixture = await machine('own machine');
+    const explanation = { messageId: crypto.randomUUID(), content: 'Why', toolMetadata: '{}' };
+    const chat = await fixture.addChat('repeated', 'none');
+
+    expect(await fixture.stub.stopSession(chat, { explanation })).toBe(true);
+    // The answer was lost and the caller tries again.
+    expect(await fixture.stub.stopSession(chat, { explanation })).toBe(false);
+    expect(await fixture.chat(chat)).toEqual({
+      status: 'stopped',
+      messages: ['assistant: Work in repeated', 'system: Why'],
+    });
+
+    // Another chat already has a message with this id, so this one cannot take it.
+    const refused = await fixture.addChat('refused', 'none');
+    expect(await fixture.stub.stopSession(refused, { explanation })).toBe(true);
+    expect(await fixture.chat(refused)).toEqual({
+      status: 'stopped',
+      messages: ['assistant: Work in refused'],
+    });
+  });
 });
