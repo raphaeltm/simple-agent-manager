@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/aptlock"
 	"github.com/workspace/vm-agent/internal/config"
@@ -119,9 +121,9 @@ func TestEnsureGitHubCLISkipsNonGitHubRepositories(t *testing.T) {
 	}
 }
 
-// The install script itself, run by a real sh, waits for the package lock and then skips
-// the install when gh appeared while it waited.
-func TestGitHubCLIInstallScriptWaitsForTheLockAndRechecksGh(t *testing.T) {
+// The install script itself, run by a real sh, rechecks for gh after taking the package lock
+// and skips apt when gh is there (a concurrent setup installed it while this one waited).
+func TestGitHubCLIInstallScriptSkipsAptWhenGhIsAlreadyThere(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/flock"); err != nil {
 		t.Skip("flock not available")
 	}
@@ -145,4 +147,56 @@ func TestGitHubCLIInstallScriptWaitsForTheLockAndRechecksGh(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the script ran apt although gh was already installed")
 	}
+}
+
+// With a deadline, the install's docker argv runs the script under the container's timeout
+// for the time the attempt has left.
+func TestEnsureGitHubCLIBoundsTheInstallByTheAttemptDeadline(t *testing.T) {
+	log := fakeDockerForGitHubCLI(t, 1, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, err := EnsureGitHubCLI(ctx, gitHubCLITestConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`exec timeout -k 10 "\$1" sh -c "\$2".* sh (59|60) set -e`).MatchString(readDockerLog(t, log)) {
+		t.Fatalf("install was not bounded by the attempt deadline: %s", readDockerLog(t, log))
+	}
+}
+
+// The wrapper, run by a real sh, stops a stuck script at the deadline, and runs the script
+// unbounded when the container has no timeout.
+func TestBoundedInContainerScriptStopsAStuckInstall(t *testing.T) {
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("timeout not available")
+	}
+	start := time.Now()
+	err := exec.Command("/bin/sh", "-c", boundedInContainerScript, "sh", "1", "sleep 30").Run()
+	if err == nil {
+		t.Fatal("a stuck script was reported as finished")
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Fatalf("the stuck script ran %s past a 1 second bound", elapsed)
+	}
+
+	t.Run("no timeout in the container", func(t *testing.T) {
+		bin := t.TempDir()
+		for _, tool := range []string{"sh", "touch"} {
+			path, err := exec.LookPath(tool)
+			if err != nil {
+				t.Skip(tool + " not available")
+			}
+			if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		marker := filepath.Join(t.TempDir(), "ran")
+		cmd := exec.Command("/bin/sh", "-c", boundedInContainerScript, "sh", "1", "touch "+marker)
+		cmd.Env = []string{"PATH=" + bin}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("script failed without timeout: %v: %s", err, out)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatal("script did not run without timeout")
+		}
+	})
 }

@@ -32,10 +32,11 @@ type gitHubCLIInstall struct {
 // that provisioned it (a restore runs under an HTTP request context, provisioning under the
 // bootstrap timeout). Its context therefore derives from context.Background(), is cancelled
 // by cancelGitHubCLIInstall (stop, delete, eviction) or server shutdown, and bounds the
-// attempt with GitHubCLIInstallTimeout. That timeout bounds how long SAM waits and when the
-// attempt is recorded as failed; a package manager already running inside the container is
-// not killed and may still finish. A newer setup of the same workspace cancels the
-// older install and waits for it to end, so two never run at once.
+// attempt with GitHubCLIInstallTimeout. That timeout also bounds the script inside the
+// container where the image has a usable `timeout` (EnsureGitHubCLI); a cancel kills only
+// the docker exec client. A newer setup of the same workspace cancels the older install and
+// waits for its goroutine to end, so two never run at once from this server; the package
+// lock (aptlock) keeps apt runs inside the container apart.
 func (s *Server) startGitHubCLIInstall(workspaceID string, cfg config.Config) {
 	timeout := config.DefaultGitHubCLIInstallTimeout
 	if s.config != nil && s.config.GitHubCLIInstallTimeout > 0 {

@@ -25,3 +25,7 @@ const LockPath = "/var/lock/sam-apt.lock"
 // matches the default GitHub CLI install attempt (config.DefaultGitHubCLIInstallTimeout):
 // waiting longer than an attempt may run would only outlive the attempt that waits.
 const LockWaitSeconds = "300"
+
+// Release drops the lock Prelude took, for a script that has more to do after its package
+// steps. Closing the descriptor is harmless when Prelude did not open it.
+const Release = `exec 9>&-; `

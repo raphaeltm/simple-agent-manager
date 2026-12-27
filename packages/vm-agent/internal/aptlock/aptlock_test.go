@@ -49,6 +49,46 @@ func TestPreludeSerializesScripts(t *testing.T) {
 	}
 }
 
+// After Release, the rest of a script runs unlocked: another script can take the lock while
+// it is still running (the agent install's npm step must not hold up the gh install).
+func TestReleaseLetsTheNextScriptRunBeforeTheFirstEnds(t *testing.T) {
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock not available")
+	}
+	dir := t.TempDir()
+	finish := filepath.Join(dir, "finish")
+	released := filepath.Join(dir, "released")
+	second := filepath.Join(dir, "second")
+
+	first := exec.Command("/bin/sh", "-c", preludeAt(dir)+Release+"touch "+released+"; while [ ! -e "+finish+" ]; do sleep 0.05; done")
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(finish, nil, 0o600)
+		_ = first.Wait()
+	})
+	waitForFile(t, released)
+
+	next := exec.Command("/bin/sh", "-c", preludeAt(dir)+"touch "+second)
+	if err := next.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- next.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the second script still waited for a lock the first had released")
+	}
+	if _, err := os.Stat(second); err != nil {
+		t.Fatal("the second script did not run")
+	}
+}
+
 // Without flock, or when the lock file cannot be written, the script still runs.
 func TestPreludeNeverFailsTheScript(t *testing.T) {
 	t.Run("no flock", func(t *testing.T) {

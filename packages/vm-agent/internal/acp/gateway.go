@@ -962,10 +962,12 @@ func agentInstallScript(info agentCommandInfo) string {
 		return info.installCmd
 	}
 	return fmt.Sprintf(
-		`node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"; { which npm >/dev/null 2>&1 && [ "$node_major" -ge 22 ]; } || { %srm -f /etc/apt/sources.list.d/github-cli.list /etc/apt/keyrings/githubcli-archive-keyring.gpg; apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm && npm install -g n && n 22 && hash -r; }; %s`,
+		`node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"; { which npm >/dev/null 2>&1 && [ "$node_major" -ge 22 ]; } || { %srm -f /etc/apt/sources.list.d/github-cli.list /etc/apt/keyrings/githubcli-archive-keyring.gpg; apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm && npm install -g n && n 22 && hash -r; }; %s%s`,
 		// The lock keeps this apt run from overlapping the background GitHub CLI install,
-		// which writes the apt source removed here (aptlock).
+		// which writes the apt source removed here (aptlock). It is released before the
+		// agent's own npm install, which does not touch apt.
 		aptlock.Prelude,
+		aptlock.Release,
 		info.installCmd,
 	)
 }

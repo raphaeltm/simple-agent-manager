@@ -1035,8 +1035,9 @@ func devcontainerBuildContext(parent context.Context, cfg *config.Config) (conte
 }
 
 // aptRetryConfigScript writes the container's apt retry and lock settings. DPkg::Lock::Timeout
-// makes apt wait for another apt's lock instead of failing at once: the GitHub CLI install runs
-// in the background while the agent, or the user, may already use apt.
+// makes apt-get install wait for the dpkg lock instead of failing at once: the GitHub CLI
+// install runs in the background while the agent, or the user, may already use apt. It does
+// not cover apt-get update's lists lock; SAM's own apt runs share aptlock for that.
 const aptRetryConfigScript = `mkdir -p /etc/apt/apt.conf.d && printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nDPkg::Lock::Timeout "120";\n' > /etc/apt/apt.conf.d/80-retries`
 
 // injectAptRetryConfig injects apt retry and timeout configuration into a running container.

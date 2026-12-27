@@ -509,3 +509,105 @@ func TestGitHubCLIInstallStartsWhenOnlyTheReadyCallbackFailed(t *testing.T) {
 		})
 	}
 }
+
+// An install that outlasts GitHubCLIInstallTimeout is stopped and stored as an error, not
+// left running or reported as success.
+func TestGitHubCLIInstallTimeoutIsRecordedAsFailed(t *testing.T) {
+	held := holdGitHubCLIInstall(t) // never released: only the attempt timeout ends it
+	cp := newGitHubCLIControlPlane(t)
+	s, _, finish := newRestartGenerationTestServer(t, "running")
+	defer finish(errors.New("test complete"))
+	s.config.ControlPlaneURL = cp.URL
+	s.config.CallbackToken = "callback-token"
+	s.config.GitHubCLIInstallTimeout = 50 * time.Millisecond
+
+	runtime, _ := s.getWorkspaceRuntime("ws-restart")
+	s.startGitHubCLIInstall("ws-restart", s.workspaceBootstrapConfig(runtime, "callback-token"))
+	held.waitStarted(t)
+	payload := cp.waitTiming(t)
+	if payload["outcome"] != "error" {
+		t.Fatalf("outcome = %v, want error", payload["outcome"])
+	}
+	if _, ctxErrs, _ := held.snapshot(); len(ctxErrs) != 1 || !errors.Is(ctxErrs[0], context.DeadlineExceeded) {
+		t.Fatalf("install context = %v, want the attempt deadline", ctxErrs)
+	}
+	if !hasNodeEvent(s, "ws-restart", "workspace.gh_cli_failed") {
+		t.Fatal("the timed-out install left no node event")
+	}
+}
+
+// A container that already has gh stores no timing, so install-time statistics stay install
+// times. The install check itself still ran.
+func TestGitHubCLIAlreadyPresentRecordsNoTiming(t *testing.T) {
+	held := holdGitHubCLIInstall(t)
+	held.outcome = bootstrap.GitHubCLIPresent
+	close(held.release)
+	cp := newGitHubCLIControlPlane(t)
+	s, _, finish := newRestartGenerationTestServer(t, "running")
+	defer finish(errors.New("test complete"))
+	s.config.ControlPlaneURL = cp.URL
+	s.config.CallbackToken = "callback-token"
+
+	runtime, _ := s.getWorkspaceRuntime("ws-restart")
+	s.startGitHubCLIInstall("ws-restart", s.workspaceBootstrapConfig(runtime, "callback-token"))
+	waitForInstallsDone(t, s, "ws-restart")
+	if calls, ctxErrs, _ := held.snapshot(); calls != 1 || len(ctxErrs) != 1 || ctxErrs[0] != nil {
+		t.Fatalf("install calls=%d ctxErrs=%v, want one completed check", calls, ctxErrs)
+	}
+	cp.assertNoTiming(t)
+}
+
+// A restart cancels the running install as soon as it is accepted, before the rebuild
+// runs, so the old install does not hold the container's package lock through it.
+func TestRestartCancelsTheRunningGitHubCLIInstallBeforeProvisioning(t *testing.T) {
+	held := holdGitHubCLIInstall(t)
+	prepareEntered := make(chan struct{}, 1)
+	releasePrepare := make(chan struct{})
+	original := prepareWorkspaceForRuntime
+	prepareWorkspaceForRuntime = func(ctx context.Context, cfg *config.Config, _ bootstrap.ProvisionState, _ *bootlog.Reporter) (bool, error) {
+		prepareEntered <- struct{}{}
+		select {
+		case <-releasePrepare:
+		case <-ctx.Done():
+		}
+		cfg.ContainerUser = "vscode"
+		return false, nil
+	}
+	t.Cleanup(func() { prepareWorkspaceForRuntime = original })
+	cp := newGitHubCLIControlPlane(t)
+	s, token, finish := newRestartGenerationTestServer(t, "evicted")
+	s.config.ControlPlaneURL = cp.URL
+	s.config.CallbackToken = "callback-token"
+	finish(nil)
+
+	runtime, _ := s.getWorkspaceRuntime("ws-restart")
+	s.startGitHubCLIInstall("ws-restart", s.workspaceBootstrapConfig(runtime, "callback-token"))
+	held.waitStarted(t)
+
+	body := `{"evictionGeneration":"` + restartTestGeneration + `","expectedEvictionGeneration":""}`
+	if rec := postWorkspaceReprovision(t, s, token, "restart", body); rec.Code != http.StatusAccepted {
+		t.Fatalf("restart: %d %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-prepareEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the restart never started provisioning")
+	}
+	// Provisioning is held: only the restart itself can have cancelled the old install.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, ctxErrs, _ := held.snapshot(); len(ctxErrs) == 1 {
+			if !errors.Is(ctxErrs[0], context.Canceled) {
+				t.Fatalf("old install context = %v, want cancelled", ctxErrs[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the old install was still running while the restart provisioned")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(releasePrepare)
+	close(held.release)
+	waitForWorkspaceStatus(t, s, "ws-restart", "running")
+}

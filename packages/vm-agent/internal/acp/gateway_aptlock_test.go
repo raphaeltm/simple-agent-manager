@@ -24,4 +24,9 @@ func TestAgentInstallAptBranchTakesTheSharedAptLock(t *testing.T) {
 	if removeSource < 0 || aptUpdate < 0 || lock > removeSource || lock > aptUpdate {
 		t.Fatalf("the lock (at %d) must precede removing the gh source (%d) and apt-get (%d)", lock, removeSource, aptUpdate)
 	}
+	release := strings.Index(script, aptlock.Release)
+	agentInstall := strings.LastIndex(script, "npm install -g "+claudeACPInstallPackage)
+	if release < aptUpdate || release > agentInstall {
+		t.Fatalf("the lock must be released (at %d) after apt (%d) and before the agent's npm install (%d)", release, aptUpdate, agentInstall)
+	}
 }

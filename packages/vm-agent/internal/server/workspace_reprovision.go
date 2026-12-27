@@ -115,6 +115,9 @@ func (s *Server) claimWorkspaceReprovision(ctx context.Context, workspaceID stri
 	if err != nil {
 		return nil, WorkspaceRuntime{}, statusCode, err
 	}
+	// The restart provisions afresh and starts its own install; the old one would
+	// otherwise keep the container's package lock while the rebuild runs.
+	s.cancelGitHubCLIInstall(workspaceID)
 	if body.CallbackToken != "" {
 		// The new token is installed and persisted; hand it to the consumers that
 		// copied the old one. propagateWorkspaceCallbackToken must run without
