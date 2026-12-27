@@ -194,11 +194,14 @@ Restarting starts from a clean checkout. Any uncommitted changes from the previo
 
 A machine's menu (**⋮**) on the Nodes page has **Stop** and **Delete**, and its page has **Stop Node** and **Delete Node** (**Delete Node Only** on a machine that
 hosts [app deployments](/docs/guides/app-deployments/)). Deleting a machine deletes its server at
-your cloud provider. A machine you added yourself has **Remove** instead, and is only removed from SAM. Its chats stop within about a minute, or as
-soon as it is back online, and their files stay on it. To take SAM and those files off it, run
+your cloud provider. A machine you added yourself has **Remove** instead, and is only removed from SAM. Its chats end in SAM at once. What they still run
+on the machine stops within about two minutes, or as soon as it is back online, and their files stay on it. To take SAM and those files off it, run
 `sudo /opt/sam/bin/vm-agent machine uninstall` there. Deleting a server can take a while, and it waits on purpose while something on the
 machine still needs keeping; a red line on the machine says why. If a machine stays for a long time,
 see [A node won't go away](/docs/guides/session-troubleshooting/#a-node-wont-go-away).
+
+Chats that were open on a removed machine end, and each says why. Sleeping chats go on from their backup if
+another machine is available, for up to seven days.
 
 ## Machine sizing
 

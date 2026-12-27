@@ -68,6 +68,13 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == node+"/ready" || path == node+"/heartbeat":
 		// The machine is one node: the supervisor reports for it.
 		reply(w, http.StatusOK, map[string]string{"status": "running"})
+	case r.Method == http.MethodGet && path == "/usage":
+		used, err := b.slots.usage(r.Context(), workspaceID)
+		if err != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "not measured"})
+			return
+		}
+		reply(w, http.StatusOK, used)
 	case post && slot.ProjectID != "" && path == "/api/projects/"+slot.ProjectID+"/node-acp-heartbeat",
 		post && path == node+"/errors",
 		(post || r.Method == http.MethodPut) && strings.HasPrefix(path, incidents):

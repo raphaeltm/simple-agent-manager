@@ -42,6 +42,7 @@ export function selectSweepCandidates(
       startupFailureIntentJson: snapshots.startupFailureIntentJson,
       workspaceId: snapshots.workspaceId,
       userId: snapshots.userId,
+      projectId: snapshots.projectId,
       chatSessionId: snapshots.chatSessionId,
       sleepAttempts: snapshots.sleepAttempts,
       sleepStatus: snapshots.sleepStatus,

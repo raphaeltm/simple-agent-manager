@@ -2,7 +2,11 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +15,8 @@ import (
 	"github.com/workspace/vm-agent/internal/container"
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 )
+
+const maxMachineUsageBytes = 4 << 10
 
 type resourceHistoryObserver struct {
 	server      *Server
@@ -53,7 +59,8 @@ func (s *Server) ensureResourceHistoryForRuntime(runtime *WorkspaceRuntime) {
 	if s == nil || s.config == nil || runtime == nil {
 		return
 	}
-	if s.config.Role != config.RoleWorkspace {
+	// An Instant container has nobody to measure it: it does not see its own cgroup.
+	if s.config.Role != config.RoleWorkspace && s.config.ResourceUsageURL == "" {
 		return
 	}
 	workspaceID := strings.TrimSpace(runtime.ID)
@@ -113,6 +120,7 @@ func (s *Server) ensureResourceHistoryForRuntime(runtime *WorkspaceRuntime) {
 		SpoolMaxBytes:   s.config.ResourceHistorySpoolMaxBytes,
 		MaxSamples:      s.config.ResourceHistoryMaxSamples,
 		ContainerID:     s.resourceHistoryContainerResolver(runtime.ContainerLabelValue),
+		ReadCounters:    s.machineUsageReader(),
 		CallbackToken: func() string {
 			return s.callbackTokenForWorkspace(workspaceID)
 		},
@@ -142,6 +150,31 @@ func (s *Server) resourceHistoryContainerResolver(labelValue string) func(contex
 	})
 	return func(ctx context.Context) (string, error) {
 		return discovery.GetContainerIDContext(ctx)
+	}
+}
+
+// machineUsageReader asks the service of a person's own machine, which alone sees the whole workspace:
+// on Linux it is two containers, on a Mac every process of its user. Nil everywhere else.
+func (s *Server) machineUsageReader() func(context.Context) (resourcehistory.Counters, error) {
+	if s.config.ResourceUsageURL == "" {
+		return nil
+	}
+	client := config.NewControlPlaneClient(s.config.HTTPCallbackTimeout)
+	return func(ctx context.Context) (counters resourcehistory.Counters, err error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.config.ResourceUsageURL, nil)
+		if err != nil {
+			return counters, err
+		}
+		req.Header.Set("Authorization", "Bearer "+s.getCallbackToken())
+		resp, err := client.Do(req)
+		if err != nil {
+			return counters, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return counters, fmt.Errorf("the machine did not measure this workspace: status %d", resp.StatusCode)
+		}
+		return counters, json.NewDecoder(io.LimitReader(resp.Body, maxMachineUsageBytes)).Decode(&counters)
 	}
 }
 

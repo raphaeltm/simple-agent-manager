@@ -106,7 +106,7 @@ function SessionSummary({
       </p>
       <p>
         Data until {formatDayTime(last)} · uploaded every {formatMinutes(index.uploadIntervalMs)}
-        {highWater > 0 && ` · kernel memory peak ${formatBytes(highWater)}`}
+        {highWater > 0 && ` · memory peak ${formatBytes(highWater)}`}
       </p>
       {index.completeness.kind === 'truncated' && (
         <p className="mt-1 flex items-start gap-1 text-warning-fg">
@@ -248,8 +248,9 @@ function TimelineBody({
         <summary className="cursor-pointer font-medium text-fg-primary">About this data</summary>
         <ul className="mt-2 list-disc space-y-1 pl-4">
           <li>
-            Sampled every {formatElapsed(index.sampleIntervalMs)} from the workspace
-            container&apos;s cgroup. It covers everything in the container, not one process.
+            Sampled every {formatElapsed(index.sampleIntervalMs)} from everything the chat runs, not
+            one process: the workspace container&apos;s cgroup, or on a Mac the processes of the
+            chat&apos;s own user. A Mac does not measure disk or out-of-memory kills.
           </li>
           <li>CPU is in cores: 1.0 means one core fully busy.</li>
           <li>

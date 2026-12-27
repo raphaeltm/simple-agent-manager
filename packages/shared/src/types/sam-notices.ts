@@ -25,6 +25,12 @@ export const SAM_RUNTIME_REPORTED_KEY = 'runtimeReported';
  */
 export const CHAT_CONTEXT_SUMMARY_SOURCE = 'context_summary';
 
+/**
+ * `tool_metadata.source` on a `system` row that says why SAM ended the chat. The chat shows such a
+ * row opened, because it is the last thing its reader needs to know.
+ */
+export const CHAT_ENDED_SOURCE = 'chat_ended';
+
 /** `warning` renders amber, which SAM reserves for things waiting on the human. */
 export const SAM_NOTICE_SEVERITIES = ['info', 'success', 'warning', 'error'] as const;
 export type SamNoticeSeverity = (typeof SAM_NOTICE_SEVERITIES)[number];

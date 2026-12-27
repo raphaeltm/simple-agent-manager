@@ -3,6 +3,7 @@ package resourcehistory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +45,7 @@ func TestResolveCgroupPathFindsDockerScopeAndReadsCounters(t *testing.T) {
 	if resolved != path {
 		t.Fatalf("resolved path = %q, want %q", resolved, path)
 	}
-	counters, err := readCgroupCounters(resolved)
+	counters, err := ReadCgroupCounters(resolved)
 	if err != nil {
 		t.Fatalf("read counters: %v", err)
 	}
@@ -103,9 +104,9 @@ func TestReadCgroupCountersWorkingSetMemory(t *testing.T) {
 				writeFile(t, filepath.Join(path, "memory.stat"), *test.memoryStat)
 			}
 
-			counters, err := readCgroupCounters(path)
+			counters, err := ReadCgroupCounters(path)
 			if err != nil {
-				t.Fatalf("readCgroupCounters: %v", err)
+				t.Fatalf("ReadCgroupCounters: %v", err)
 			}
 			if test.want == nil {
 				if counters.MemoryWorkingSet != nil {
@@ -117,6 +118,72 @@ func TestReadCgroupCountersWorkingSetMemory(t *testing.T) {
 				t.Fatalf("working set = %v, want %d", counters.MemoryWorkingSet, *test.want)
 			}
 		})
+	}
+}
+
+func TestReadCgroupCountersFailsWithoutMemory(t *testing.T) {
+	path := t.TempDir()
+	writeFile(t, filepath.Join(path, "cpu.stat"), "usage_usec 1\n")
+	if counters, err := ReadCgroupCounters(path); err == nil {
+		t.Errorf("a missing number was read as %+v", counters)
+	}
+}
+
+// A sample without an answer says nothing about what the workspace used.
+func TestSummarizeLeavesOutSamplesWithoutAnAnswer(t *testing.T) {
+	missed := Sample{T: 1, Unsupported: "no answer"}
+	if got := summarize([]Sample{missed, missed}, time.Second); got.CPUMeanMillis != nil || got.CPUPeakMillis != nil || got.MemoryMeanBytes != nil ||
+		got.MemoryPeakBytes != nil || got.MemoryKernelPeakBytes != nil || got.IOReadBytes != nil || got.IOWriteBytes != nil || got.OOMCount != nil {
+		t.Errorf("nothing was measured: %+v", got)
+	}
+	first := Sample{T: 2, MemoryBytes: 100}
+	got := summarize([]Sample{missed, first, {T: 3, IntervalMillis: 1000, CPUMillis: 50, MemoryBytes: 300, IOReadBytes: 7}, missed}, time.Second)
+	if got.CPUMeanMillis == nil || *got.CPUMeanMillis != 50 || *got.MemoryMeanBytes != 200 || *got.MemoryPeakBytes != 300 || *got.IOReadBytes != 7 {
+		t.Errorf("%+v", got)
+	}
+	// One sample alone knows the memory, but no processor time yet.
+	if got := summarize([]Sample{first}, time.Second); got.CPUMeanMillis != nil || got.MemoryMeanBytes == nil {
+		t.Errorf("one sample: %+v", got)
+	}
+}
+
+// Every chunk says for itself whether it was measured, and whether the disk could be.
+func TestAChunkDescribesItsOwnSamples(t *testing.T) {
+	now := time.Unix(100, 0)
+	var failure error
+	noDisk := false
+	collector := New(Config{ControlPlaneURL: "http://127.0.0.1:9", ProjectID: "p", WorkspaceID: "w", SpoolDir: t.TempDir(),
+		SampleInterval: time.Second, Now: func() time.Time { return now },
+		ReadCounters: func(context.Context) (Counters, error) {
+			return Counters{MemoryCurrent: 9, DiskUnmeasured: noDisk}, failure
+		}})
+	for _, step := range []struct {
+		name                string
+		answers             []error
+		noDisk              bool
+		status, unsupported string
+	}{
+		{"all answered", []error{nil, nil}, false, "complete", ""},
+		{"one missed, then answered again", []error{errors.New("restarting"), nil}, false, "partial", ""},
+		{"the next one is whole", []error{nil}, false, "complete", ""},
+		{"never answered", []error{errors.New("gone"), errors.New("gone")}, false, "partial", "gone"},
+		{"a machine that cannot tell", []error{nil, nil}, true, "complete", ""},
+	} {
+		noDisk = step.noDisk
+		for _, failure = range step.answers {
+			now = now.Add(time.Second)
+			collector.sample(context.Background())
+		}
+		body, ok := collector.buildUpload(false)
+		if !ok || body.Completeness["status"] != step.status || body.Completeness["unsupported"] != step.unsupported {
+			t.Errorf("%s: %+v", step.name, body.Completeness)
+		}
+		if told := body.Completeness["diskUnmeasured"] == true; told != step.noDisk {
+			t.Errorf("%s: disk %+v", step.name, body.Completeness)
+		}
+		if hasDisk := body.Summary.IOReadBytes != nil && body.Summary.IOWriteBytes != nil; hasDisk == (step.noDisk || step.unsupported != "") {
+			t.Errorf("%s: disk in the summary: %v", step.name, hasDisk)
+		}
 	}
 }
 
@@ -403,7 +470,7 @@ func BenchmarkReadCgroupCounters(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := readCgroupCounters(path); err != nil {
+		if _, err := ReadCgroupCounters(path); err != nil {
 			b.Fatal(err)
 		}
 	}

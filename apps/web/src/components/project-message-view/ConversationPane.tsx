@@ -1,21 +1,15 @@
 import { Pane } from '@simple-agent-manager/ui';
 import { ChevronDown } from 'lucide-react';
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  type TouchEvent,
-  useMemo,
-  useRef,
-  useState,
-  type WheelEvent,
-} from 'react';
+import { type ReactNode, type RefObject } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
 import { ImmersiveChatToggle } from './ImmersiveChatToggle';
 import { CHAT_LIST_COMPONENTS, type ChatListContext } from './MessageListScaffold';
+import { isChatEndedNotice } from './sam-notice/notice-items';
 import type { DisplayItem } from './tool-call-groups';
+import { useReaderScrolledUp } from './useReaderScrolledUp';
 import type { UseSessionLifecycleResult } from './useSessionLifecycle.types';
+import { useStayAtEndWhenChatEnds } from './useStayAtEndWhenChatEnds';
 
 interface ConversationPaneProps {
   lc: UseSessionLifecycleResult;
@@ -43,44 +37,6 @@ interface ConversationPaneProps {
 const PANE_CLASS_NAME =
   'relative flex min-h-[min(180px,28dvh)] min-w-0 flex-1 flex-row overflow-hidden';
 
-/** Keys that scroll a focused conversation toward older messages. */
-const SCROLL_UP_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'PageUp', 'Home']);
-/** Finger travel toward the bottom of the screen that counts as swiping back through history. */
-const SWIPE_UP_THRESHOLD_PX = 10;
-
-/**
- * Whether the reader has scrolled toward older messages in this chat: a wheel or
- * trackpad scroll up, a swipe down, or a key that scrolls up. Only the reader's
- * own input counts — the list's position does not, because a chat can open away
- * from the bottom when its newest message is taller than the screen.
- */
-function useReaderScrolledUp() {
-  const [scrolledUp, setScrolledUp] = useState(false);
-  const touchStartY = useRef<number | null>(null);
-  const handlers = useMemo(
-    () => ({
-      onWheel: (event: WheelEvent<HTMLDivElement>) => {
-        if (event.deltaY < 0) setScrolledUp(true);
-      },
-      onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
-        touchStartY.current = event.touches[0]?.clientY ?? null;
-      },
-      onTouchMove: (event: TouchEvent<HTMLDivElement>) => {
-        const startY = touchStartY.current;
-        const y = event.touches[0]?.clientY;
-        if (startY !== null && y !== undefined && y - startY > SWIPE_UP_THRESHOLD_PX) {
-          setScrolledUp(true);
-        }
-      },
-      onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-        if (SCROLL_UP_KEYS.has(event.key)) setScrolledUp(true);
-      },
-    }),
-    []
-  );
-  return [scrolledUp, handlers] as const;
-}
-
 /** The conversation itself — virtualized, DO-only — or its empty state. */
 export function ConversationPane({
   lc,
@@ -95,7 +51,16 @@ export function ConversationPane({
   tail,
   statusCapsules,
 }: Readonly<ConversationPaneProps>) {
-  const [readerScrolledUp, scrollIntentHandlers] = useReaderScrolledUp();
+  const scrollToEnd = () => virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+  const newestItem = displayItems.at(-1);
+  const { reportAtEnd, reportScrollUp } = useStayAtEndWhenChatEnds(
+    lc.sessionState === 'terminated',
+    newestItem !== undefined && isChatEndedNotice(newestItem),
+    chatLogRef,
+    // To the very end: the last row alone would leave out the space below it.
+    () => virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER })
+  );
+  const [readerScrolledUp, scrollIntentHandlers] = useReaderScrolledUp(reportScrollUp);
 
   if (displayItems.length === 0) {
     return (
@@ -147,7 +112,10 @@ export function ConversationPane({
                 followOutput={(isAtBottom: boolean) => (isAtBottom ? 'smooth' : false)}
                 alignToBottom
                 atBottomThreshold={50}
-                atBottomStateChange={(atBottom) => lc.setShowScrollButton(!atBottom)}
+                atBottomStateChange={(atBottom) => {
+                  reportAtEnd(atBottom);
+                  lc.setShowScrollButton(!atBottom);
+                }}
                 // A chat opens on its newest page; scrolling up to the top pages older
                 // history in (the list header's "Load earlier messages" button stays
                 // as the visible and keyboard path to the same load). Only once the
@@ -184,9 +152,7 @@ export function ConversationPane({
             <ImmersiveChatToggle
               agentActive={lc.agentActivity !== 'idle'}
               atBottom={!lc.showScrollButton}
-              scrollToBottom={() =>
-                virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' })
-              }
+              scrollToBottom={scrollToEnd}
             />
 
             {selectionControls}

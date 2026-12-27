@@ -89,6 +89,20 @@ func TestContainersOnRealDocker(t *testing.T) {
 	}
 	eventually(t, "the workspace's own Docker answers", func() bool { _, err := in("LIVE1", "docker version"); return err == nil })
 
+	measuresUsage(t, r, "LIVE1", in)
+	if _, err := in("LIVE1", "docker run --detach --name busy alpine sh -c 'while :; do :; done'"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.slots.usage(ctx, "LIVE1")
+	time.Sleep(3 * time.Second)
+	after, afterErr := r.slots.usage(ctx, "LIVE1")
+	if used := after.CPUUsageUsec - before.CPUUsageUsec; err != nil || afterErr != nil || used < 2e6 {
+		t.Errorf("a container that the workspace started used %d us of processor time in 3 s: %v %v", used, err, afterErr)
+	}
+	if _, err := in("LIVE1", "docker rm --force busy"); err != nil {
+		t.Error(err)
+	}
+
 	otherIP, err := output(ctx, "docker", "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", slotContainer("LIVE2"))
 	if err != nil || otherIP == "" {
 		t.Fatal(otherIP, err)

@@ -10,37 +10,69 @@
  *
  * This finishes what the finalizer deferred, with the outcome it gives every other workspace
  * that node deletion removes: the ProjectData session is stopped and its transcript kept.
+ *
+ * When a machine is removed, the finalizer calls this itself (`machineRemoved`), so the chat ends
+ * at once. The sweep remains for a close that failed and for every other teardown. A sleep that is
+ * already `stopping` cannot finish either: its last step needs a workspace that is not deleted
+ * (`completeSleepTeardown`). If it finished first, `sleeping_at` is set and the chat is kept.
  */
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { CHAT_ENDED_SOURCE } from '@simple-agent-manager/shared';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { startupSleepHeldByOwnerSql } from './instant-startup-sleep-ownership';
 import * as projectDataService from './project-data';
 import { DEFAULT_SESSION_SLEEP_RETRY_DELAY_MS } from './session-snapshot-artifacts';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
+/** The sweep also closes chats of a workspace deleted on a machine that stays, so name both. */
+export const REMOVED_MACHINE_NOTICE =
+  'This chat has ended because the machine or workspace it ran on was removed.\n' +
+  'Changes that were not pushed or saved elsewhere may be lost. ' +
+  'You can still read this chat, and continue the work in a new one.';
+
+/**
+ * End a chat whose machine or workspace was removed, and say why if it was still open. A chat that
+ * already ended, or sleeps, gets no notice. See `ProjectData.stopSession`.
+ */
+export async function endChatOfRemovedMachine(
+  env: Env,
+  input: { projectId: string; chatSessionId: string; workspaceId: string }
+): Promise<void> {
+  await projectDataService.stopSession(env, input.projectId, input.chatSessionId, {
+    explanation: {
+      messageId: `removed-machine-${input.workspaceId}-${input.chatSessionId}`,
+      content: REMOVED_MACHINE_NOTICE,
+      toolMetadata: JSON.stringify({ source: CHAT_ENDED_SOURCE }),
+    },
+  });
+}
+
 export async function closeChatOfDeletedSleepWorkspace(
   env: Env,
   db: Db,
-  input: { snapshotId: string; chatSessionId: string; workspaceId: string }
+  { projectId, ...input }: { projectId: string | null; chatSessionId: string; workspaceId: string }
 ): Promise<boolean> {
+  if (!projectId) return false;
   const snapshot = await db
-    .select({ projectId: schema.sessionSnapshots.projectId })
+    .select({ id: schema.sessionSnapshots.id })
     .from(schema.sessionSnapshots)
     .where(
       and(
-        eq(schema.sessionSnapshots.id, input.snapshotId),
+        eq(schema.sessionSnapshots.projectId, projectId),
         eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
         // A chat with a sleeping snapshot can still be woken; never close it.
-        isNull(schema.sessionSnapshots.sleepingAt)
+        isNull(schema.sessionSnapshots.sleepingAt),
+        sql.raw(`NOT ${startupSleepHeldByOwnerSql('session_snapshots')}`)
       )
     )
     .get();
-  if (!snapshot?.projectId) return false;
+  if (!snapshot) return false;
 
   const live = await db
     .select({ id: schema.workspaces.id })
@@ -56,12 +88,11 @@ export async function closeChatOfDeletedSleepWorkspace(
     .get();
   if (live) return false;
 
-  await projectDataService.stopSession(env, snapshot.projectId, input.chatSessionId);
-  log.info('session_sleep_sweep.deleted_workspace_chat_closed', {
-    snapshotId: input.snapshotId,
+  await endChatOfRemovedMachine(env, { projectId, ...input });
+  log.info('session_sleep.deleted_workspace_chat_closed', {
     chatSessionId: input.chatSessionId,
     workspaceId: input.workspaceId,
-    projectId: snapshot.projectId,
+    projectId,
   });
   return true;
 }

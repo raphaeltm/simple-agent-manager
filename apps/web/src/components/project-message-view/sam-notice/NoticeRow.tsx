@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useId, useState } from 'react';
 
+import { CHAT_ENDED_NOTICE_TYPE } from './notice-items';
 import { NoticeRefCard } from './NoticeRefCard';
 import { TaskQuickLookDialog } from './TaskQuickLookDialog';
 
@@ -83,7 +84,8 @@ export interface NoticeRowProps {
  * detail, any quoted text from outside SAM, a card per thing it refers to, and the raw text.
  */
 function NoticeRowImpl({ notice, rawText, rawLabel, timestamp, projectId }: NoticeRowProps) {
-  const [expanded, setExpanded] = useState(false);
+  const endsChat = notice.type === CHAT_ENDED_NOTICE_TYPE;
+  const [expanded, setExpanded] = useState(endsChat);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const bodyId = useId();
   const Icon = noticeIcon(notice);
@@ -93,7 +95,8 @@ function NoticeRowImpl({ notice, rawText, rawLabel, timestamp, projectId }: Noti
   // The quote is often exactly what the agent received (a peer's message), and a one-line
   // system row is its own headline; say each thing once.
   const raw = rawText.trim();
-  const showRaw = raw !== '' && raw !== notice.quote?.text.trim() && raw !== notice.headline;
+  const showRaw =
+    !endsChat && raw !== '' && raw !== notice.quote?.text.trim() && raw !== notice.headline;
 
   return (
     // pr-12 below md: the phone's floating chat toggle rests in the row's right-hand column at

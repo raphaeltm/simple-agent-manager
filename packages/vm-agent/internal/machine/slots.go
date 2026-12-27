@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 const (
@@ -114,6 +116,8 @@ type slotManager struct {
 	deleted map[string]bool
 	// tidying is held while kept files are cleaned up, which may take longer than SAM's next answer.
 	tidying sync.Mutex
+	// meters hold what each running slot has used so far.
+	meters map[string]*meter
 	// diskPercent is how full the machine's disk is. A test sets its own.
 	diskPercent func() (float64, error)
 }
@@ -125,7 +129,7 @@ func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
-		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, diskPercent: diskPercent}
+		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, diskPercent: diskPercent}
 }
 
 // beginStart marks a workspace as being created until the returned function runs. Deleting the
@@ -268,6 +272,7 @@ func (m *slotManager) environment(slot *Slot, at place) []string {
 		filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".local", "bin"), filepath.Join(dir, "bin"),
 		filepath.Join(m.layout.Agents(), "bin"), filepath.Join(m.layout.Node(), "bin"),
 	}, at.Path, []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}), ":")
+	broker := "http://127.0.0.1:" + strconv.Itoa(at.Ports.Broker) + "/slots/" + slot.WorkspaceID
 	return append([]string{
 		"NODE_ROLE=standalone",
 		"NODE_ID=" + m.id.NodeID,
@@ -280,7 +285,7 @@ func (m *slotManager) environment(slot *Slot, at place) []string {
 		"CONTROL_PLANE_URL=" + m.id.ControlPlaneURL,
 		brokerSocketEnv + "=" + m.layout.BrokerSocket(),
 		brokerPortEnv + "=" + strconv.Itoa(at.Ports.Broker),
-		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(at.Ports.Broker) + "/slots/" + slot.WorkspaceID,
+		"NODE_CONTROL_PLANE_URL=" + broker,
 		"CALLBACK_TOKEN=" + slot.Secret,
 		"CONTAINER_MODE=false",
 		"PORT_SCAN_ENABLED=false",
@@ -297,6 +302,7 @@ func (m *slotManager) environment(slot *Slot, at place) []string {
 		"EVENTSTORE_DB_PATH=" + filepath.Join(state, "events.db"),
 		"METRICS_DB_PATH=" + filepath.Join(state, "metrics.db"),
 		"BOOTSTRAP_STATE_PATH=" + filepath.Join(state, "bootstrap-state.json"),
+		config.EnvResourceUsageURL + "=" + broker + "/usage",
 		"RESOURCE_HISTORY_SPOOL_DIR=" + filepath.Join(state, "resource-history"),
 		"RESUME_SESSIONS_ON_START=true",
 		"WORKSPACE_FILES_KEPT=" + strconv.FormatBool(slot.HasFiles),
@@ -444,6 +450,7 @@ func (m *slotManager) forget(workspaceID string) error {
 	}
 	delete(m.slots, workspaceID)
 	delete(m.addresses, workspaceID)
+	delete(m.meters, workspaceID)
 	return nil
 }
 

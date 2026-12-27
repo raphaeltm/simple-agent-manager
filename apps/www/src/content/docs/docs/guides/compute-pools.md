@@ -74,7 +74,8 @@ vCPU, memory and disk), not for the task that first started it; a machine whose 
 known yet is just called **Machine**. Its chart covers the last hour by default:
 memory rises above the middle line, CPU hangs below it, and the dashed lines mark what SAM set aside
 for the sessions running there. Stopped sessions stay in the list, but what was set aside for them
-no longer counts. When a running session has no reading yet, the machine's totals say **partial**. Under the chart, each session is a row with its chat's title (select
+no longer counts. When a running session has no reading yet, the machine's totals say **partial**, or **no reading yet** when
+none has one. Under the chart, each session is a row with its chat's title (select
 it to open the chat), who started it, the project and how long it has been running, a small chart of
 its own, and what it is using against what was set aside, for example **2.8/4.0 GB** and
 **0.7/2.0 vCPU**.

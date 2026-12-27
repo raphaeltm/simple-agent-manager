@@ -415,6 +415,13 @@ export function wakeSession(
   return true;
 }
 
+/** Why SAM ends a chat, written into the chat with the stop. */
+export interface SessionStopExplanation {
+  messageId: string;
+  content: string;
+  toolMetadata: string;
+}
+
 export function stopSession(
   sql: SqlStorage,
   sessionId: string,

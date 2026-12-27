@@ -18,6 +18,7 @@ import {
   type WorkspaceResourceSample,
   type WorkspaceResourceToolSpan,
 } from '../../../lib/api';
+import { withoutDisk } from './series';
 import {
   type ResourceAggregate,
   type ResourceChunkDetail,
@@ -178,21 +179,29 @@ function runsFromApi(response: ResourceTimelineIndexResponse): ResourceRun[] {
     .sort((a, b) => a.startedAt - b.startedAt);
 }
 
+function chunkFromApi(chunk: ResourceTimelineChunkEntry): ResourceChunkRef {
+  const diskUnmeasured =
+    (chunk.completeness as { diskUnmeasured?: unknown } | null)?.diskUnmeasured === true;
+  const overview =
+    chunk.rollup && chunk.rollup.start.length > 0
+      ? rollupOverview(chunk.rollup)
+      : [summaryOverview(chunk)];
+  return {
+    id: chunk.id,
+    runId: chunk.workspaceId,
+    startedAt: chunk.startedAt,
+    endedAt: chunk.endedAt,
+    sampleCount: chunk.sampleCount,
+    diskUnmeasured,
+    overview: diskUnmeasured ? withoutDisk(overview) : overview,
+    memoryHighWaterBytes: numberField(chunk.summary, 'memoryKernelPeakBytes'),
+  };
+}
+
 export function indexFromApi(response: ResourceTimelineIndexResponse): ResourceTimelineIndex {
   const chunks: ResourceChunkRef[] = [...response.chunks]
     .sort((a, b) => a.startedAt - b.startedAt)
-    .map((chunk) => ({
-      id: chunk.id,
-      runId: chunk.workspaceId,
-      startedAt: chunk.startedAt,
-      endedAt: chunk.endedAt,
-      sampleCount: chunk.sampleCount,
-      overview:
-        chunk.rollup && chunk.rollup.start.length > 0
-          ? rollupOverview(chunk.rollup)
-          : [summaryOverview(chunk)],
-      memoryHighWaterBytes: numberField(chunk.summary, 'memoryKernelPeakBytes'),
-    }));
+    .map(chunkFromApi);
   return {
     runs: runsFromApi(response),
     chunks,

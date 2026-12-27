@@ -71,6 +71,8 @@ export interface ResourceChunkRef {
   startedAt: number;
   endedAt: number;
   sampleCount: number;
+  /** The machine could not tell what this part of the session read and wrote (a Mac). */
+  diskUnmeasured: boolean;
   /**
    * Coarse usage for this chunk. When the backend stores per-minute rollups this
    * holds one aggregate per minute; otherwise a single aggregate spans the chunk.
