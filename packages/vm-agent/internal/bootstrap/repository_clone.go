@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -90,38 +91,47 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 	if err != nil {
 		return fmt.Errorf("prepare clone URL: %w", err)
 	}
-	git := func(input string, args ...string) (string, error) {
+	git := func(input string, eachLine func(string), args ...string) error {
 		cmd := authenticatedGitCommand(ctx, repoURL, cloneURL, append([]string{"-C", cfg.WorkspaceDir}, args...)...)
 		cmd.Stdin = strings.NewReader(input)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
-		output, err := cmd.Output()
+		stdout, err := cmd.StdoutPipe()
 		if err != nil {
-			return "", fmt.Errorf("%w: %s", err, redactCloneCredentials(stderr.String(), cloneURL, token))
+			return err
 		}
-		return string(output), nil
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		lines := bufio.NewScanner(stdout)
+		for lines.Scan() {
+			eachLine(lines.Text())
+		}
+		if err := errors.Join(lines.Err(), cmd.Wait()); err != nil {
+			return fmt.Errorf("%w: %s", err, redactCloneCredentials(stderr.String(), cloneURL, token))
+		}
+		return nil
 	}
+	ignore := func(string) {}
 	// The limit makes git keep a small download as a pack too, which is what copyPacks copies. Without
 	// maintenance no background process replaces those packs meanwhile. Submodules were cloned in full.
 	fetch := []string{"-c", "fetch.unpackLimit=1", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
 		"fetch", "--refetch", "--no-filter", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap="}
 	// This can run long after the clone, when the remote has moved on. So leave the refs of the clone as
 	// they are, and then download what only they still need.
-	if _, err := git("", append(fetch, "--prune", "origin", "+refs/heads/*:refs/sam/full/heads/*", "+refs/tags/*:refs/sam/full/tags/*")...); err != nil {
+	if err := git("", ignore, append(fetch, "--prune", "origin", "+refs/heads/*:refs/sam/full/heads/*", "+refs/tags/*:refs/sam/full/tags/*")...); err != nil {
 		return fmt.Errorf("download old file contents for the old git in the devcontainer: %w", err)
 	}
-	objects, err := git("", "rev-list", "--objects", "--all", "--missing=print")
-	if err != nil {
+	var missing strings.Builder // Of a very long list of objects, only these are kept.
+	if err := git("", func(line string) {
+		if id, ok := strings.CutPrefix(line, "?"); ok {
+			missing.WriteString(id + "\n")
+		}
+	}, "rev-list", "--objects", "--no-object-names", "--all", "--missing=print"); err != nil {
 		return fmt.Errorf("list missing file contents: %w", err)
 	}
-	var missing strings.Builder
-	for line := range strings.Lines(objects) {
-		if id, ok := strings.CutPrefix(line, "?"); ok {
-			missing.WriteString(id)
-		}
-	}
 	if missing.Len() > 0 {
-		if _, err := git(missing.String(), append(fetch, "--stdin", "origin")...); err != nil {
+		if err := git(missing.String(), ignore, append(fetch, "--stdin", "origin")...); err != nil {
 			return fmt.Errorf("download file contents of replaced history: %w", err)
 		}
 	}
@@ -138,6 +148,11 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 		if _, err := config("core.repositoryformatversion", "0"); err != nil {
 			return fmt.Errorf("reset the repository format in the devcontainer: %w", err)
 		}
+	}
+	// The container can have fetched history that the VM's clone never had and the remote no longer has.
+	// A git this old stops at the first missing file. A newer git can still use the clone then.
+	if _, err := containerGit("rev-list", "--objects", "--all", "--quiet"); err != nil {
+		return fmt.Errorf("files of older commits are missing, which needs git 2.17 or newer in the devcontainer: %w", err)
 	}
 	_, _ = config("--unset", "remote.origin.partialclonefilter") // An earlier attempt may have removed it.
 	// Last, because the next start repairs the clone only while it is marked as filtered.

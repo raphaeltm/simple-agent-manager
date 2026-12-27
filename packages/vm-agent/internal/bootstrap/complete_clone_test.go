@@ -15,6 +15,8 @@ import (
 type oldGitContainer struct {
 	cfg       *config.Config
 	container string
+	// missesFiles makes the container's git find a commit without its files.
+	missesFiles bool
 }
 
 func newOldGitContainer(t *testing.T, remote *privateGitServer) oldGitContainer {
@@ -36,6 +38,9 @@ func newOldGitContainer(t *testing.T, remote *privateGitServer) oldGitContainer 
 }
 
 func (c oldGitContainer) git(args ...string) (string, error) {
+	if args[0] == "rev-list" && c.missesFiles {
+		return "", errors.New("exit status 128") // what git 1.8 and 2.11 do
+	}
 	output, err := exec.Command(gitBinaryPath, append([]string{"-C", c.container}, args...)...).Output()
 	return string(output), err
 }
@@ -159,5 +164,17 @@ func TestCompleteCloneFailsWhenTheDownloadFails(t *testing.T) {
 	}
 	if promisor, _ := c.git("config", "--get", "remote.origin.promisor"); strings.TrimSpace(promisor) != "true" {
 		t.Fatal("an incomplete clone is marked as complete, so the next start would not repair it")
+	}
+}
+
+func TestCompleteCloneFailsWhenTheContainerStillMissesFiles(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	c := newOldGitContainer(t, remote)
+	c.missesFiles = true
+	if err := c.complete(t, filteredCloneToken); err == nil {
+		t.Fatal("reported success although files are missing")
+	}
+	if promisor, _ := c.git("config", "--get", "remote.origin.promisor"); strings.TrimSpace(promisor) != "true" {
+		t.Fatal("a newer git in the next devcontainer could no longer download the files")
 	}
 }
