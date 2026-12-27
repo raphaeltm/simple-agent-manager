@@ -213,7 +213,7 @@ Environment-specific `[env.*]` sections are NOT checked into the repository. The
 
 ## Development Guidelines
 
-- **Shell commands: clean, clear, simple** — one purpose each, literal paths, no long chains, expansion tricks or nested quoting. Real logic goes in a script file in `.tmp/`. Claude Code asks Raphaël about commands it cannot read, which stops the work. If refused, ask; never run a reworded version.
+- **Shell commands: clean, clear, simple** — one purpose each, literal paths, no long chains, expansion tricks or nested quoting. Real logic goes in a script file in `.tmp/`. Claude Code asks Raphaël about commands it cannot read, which stops the work. If Raphaël refuses one, ask; never reword it.
 - **Fix all build/lint errors** before pushing — even pre-existing ones
 - **No dead code** — if code is no longer referenced, remove it in the same change
 - **Capability tests required** — every multi-component feature needs at least one test that exercises the complete happy path across system boundaries. Component tests alone are not sufficient. See `.claude/rules/10-e2e-verification.md`.
