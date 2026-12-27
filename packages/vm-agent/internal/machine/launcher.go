@@ -48,6 +48,8 @@ type launcher interface {
 	Address(ctx context.Context, workspaceID string) (string, error)
 	// Dial connects to such an address, and to nothing but the slot that has it.
 	Dial(ctx context.Context, address string) (net.Conn, error)
+	// Usage measures the containers or processes that a running slot consists of right now.
+	Usage(ctx context.Context, workspaceID string) ([]usedPart, error)
 	// Stop ends every process of the slot and keeps its files. It is safe to repeat.
 	Stop(ctx context.Context, workspaceID string) error
 	// Remove ends every process of the slot and deletes what Start made outside the slot's

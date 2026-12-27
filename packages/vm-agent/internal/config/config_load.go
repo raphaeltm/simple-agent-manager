@@ -256,6 +256,7 @@ func Load() (*Config, error) {
 		ResourceHistorySampleInterval:    getEnvDuration(EnvResourceHistorySampleInterval, 5*time.Second),
 		ResourceHistoryChunkInterval:     getEnvDuration(EnvResourceHistoryChunkInterval, 15*time.Minute),
 		ResourceHistorySpoolDir:          getEnv(EnvResourceHistorySpoolDir, "/var/lib/vm-agent/resource-history"),
+		ResourceUsageURL:                 getEnv(EnvResourceUsageURL, ""),
 		ResourceHistorySpoolMaxBytes:     getEnvInt64(EnvResourceHistorySpoolMaxBytes, DefaultResourceHistorySpoolMaxBytes),
 		ResourceHistoryUploadTimeout:     getEnvDuration(EnvResourceHistoryUploadTimeout, 10*time.Second),
 		ResourceHistoryMaxSamples:        getBoundedPositiveEnvInt(EnvResourceHistoryMaxSamples, DefaultResourceHistoryMaxSamples, MaxResourceHistoryMaxSamples),

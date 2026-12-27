@@ -40,6 +40,8 @@ const (
 	EnvResourceHistoryChunkInterval = "RESOURCE_HISTORY_CHUNK_INTERVAL"
 	// EnvResourceHistorySpoolDir configures the node-local retry spool directory.
 	EnvResourceHistorySpoolDir = "RESOURCE_HISTORY_SPOOL_DIR"
+	// EnvResourceUsageURL is where a workspace on a person's own machine asks what it uses.
+	EnvResourceUsageURL = "RESOURCE_USAGE_URL"
 	// EnvResourceHistorySpoolMaxBytes configures the maximum local retry spool size.
 	EnvResourceHistorySpoolMaxBytes = "RESOURCE_HISTORY_SPOOL_MAX_BYTES"
 	// EnvResourceHistoryUploadTimeout configures each telemetry upload request deadline.

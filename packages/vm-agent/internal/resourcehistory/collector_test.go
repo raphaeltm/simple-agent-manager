@@ -44,7 +44,7 @@ func TestResolveCgroupPathFindsDockerScopeAndReadsCounters(t *testing.T) {
 	if resolved != path {
 		t.Fatalf("resolved path = %q, want %q", resolved, path)
 	}
-	counters, err := readCgroupCounters(resolved)
+	counters, err := ReadCgroupCounters(resolved)
 	if err != nil {
 		t.Fatalf("read counters: %v", err)
 	}
@@ -103,9 +103,9 @@ func TestReadCgroupCountersWorkingSetMemory(t *testing.T) {
 				writeFile(t, filepath.Join(path, "memory.stat"), *test.memoryStat)
 			}
 
-			counters, err := readCgroupCounters(path)
+			counters, err := ReadCgroupCounters(path)
 			if err != nil {
-				t.Fatalf("readCgroupCounters: %v", err)
+				t.Fatalf("ReadCgroupCounters: %v", err)
 			}
 			if test.want == nil {
 				if counters.MemoryWorkingSet != nil {
@@ -403,7 +403,7 @@ func BenchmarkReadCgroupCounters(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := readCgroupCounters(path); err != nil {
+		if _, err := ReadCgroupCounters(path); err != nil {
 			b.Fatal(err)
 		}
 	}

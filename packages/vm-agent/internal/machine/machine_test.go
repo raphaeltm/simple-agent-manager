@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,7 @@ type stubLauncher struct {
 	// removeFails is how often Remove fails before it works.
 	removeFails int
 	hits        []seen
+	uses        map[string][]usedPart
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -199,6 +201,15 @@ func (l *stubLauncher) Stop(_ context.Context, id string) error {
 		delete(l.servers, id)
 	}
 	return nil
+}
+
+func (l *stubLauncher) Usage(_ context.Context, id string) ([]usedPart, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.servers[id] == nil {
+		return nil, errNotRunning
+	}
+	return l.uses[id], l.unknown
 }
 
 func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
@@ -706,6 +717,19 @@ func (l *processLauncher) Dial(ctx context.Context, address string) (net.Conn, e
 	return containerLauncher{}.Dial(ctx, address)
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
+func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, error) {
+	l.mu.Lock()
+	cmd := l.runs[id]
+	l.mu.Unlock()
+	if cmd == nil {
+		return nil, errNotRunning
+	}
+	out, err := output(ctx, "ps", "-p", strconv.Itoa(cmd.Process.Pid), "-o", "pid=,rss=,time=")
+	if err != nil {
+		return nil, err
+	}
+	return processUsage(out)
+}
 func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
 func (l *processLauncher) Remove(ctx context.Context, id string) error     { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
@@ -772,6 +796,21 @@ func TestSlotRunsTheRealAgent(t *testing.T) {
 	}
 	if w := control("stop", map[string]string{"expectedEvictionGeneration": ""}); w.Code != 200 {
 		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	// The agent hands in what it knows of the workspace's use when that stops. It learned it from the machine.
+	history := r.sam.calls("/api/projects/proj-WS1/workspace-resource-history")
+	if len(history) == 0 {
+		t.Fatal("SAM has no history of what the workspace used")
+	}
+	var chunk struct {
+		WorkspaceID  string
+		SampleCount  int
+		Summary      struct{ MemoryWorkingSetPeakBytes uint64 }
+		Completeness map[string]any
+	}
+	if err := json.Unmarshal([]byte(history[0].body), &chunk); err != nil || chunk.WorkspaceID != "WS1" || chunk.SampleCount == 0 ||
+		chunk.Summary.MemoryWorkingSetPeakBytes < 1<<20 || chunk.Completeness["status"] != "complete" || chunk.Completeness["source"] != "machine" {
+		t.Errorf("history: %+v %v", chunk, err)
 	}
 	if err := r.slots.launcher.Stop(t.Context(), "WS1"); err != nil {
 		t.Fatal(err)

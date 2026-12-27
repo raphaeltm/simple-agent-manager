@@ -59,6 +59,9 @@ type Config struct {
 	Now             func() time.Time
 	CgroupRoot      string
 	ProcRoot        string
+	// ReadCounters measures the workspace in place of ContainerID and its cgroup, where the agent
+	// cannot see either (a workspace on a person's own machine).
+	ReadCounters func(context.Context) (Counters, error)
 }
 
 type Attribution struct {
@@ -78,7 +81,7 @@ type Collector struct {
 	started        bool
 	chunkStartedAt time.Time
 	lastSampleAt   time.Time
-	lastCounters   *cgroupCounters
+	lastCounters   *Counters
 	cgroupPath     string
 	cgroupErr      string
 	sequence       int64
@@ -408,38 +411,11 @@ func (c *Collector) shouldFlush() bool {
 
 func (c *Collector) sample(ctx context.Context) {
 	now := c.cfg.Now()
-	c.mu.Lock()
-	path := c.cgroupPath
-	c.mu.Unlock()
-	if path == "" {
-		resolved, err := c.resolveCgroupPath(ctx)
-		c.mu.Lock()
-		if err != nil {
-			c.cgroupErr = err.Error()
-		} else {
-			c.cgroupErr = ""
-			c.cgroupPath = resolved
-			path = resolved
-		}
-		c.mu.Unlock()
-	}
-
 	var sample Sample
-	if path == "" {
-		sample = Sample{T: now.UnixMilli(), Unsupported: c.cgroupErr}
+	if counters, err := c.readCounters(ctx); err != nil {
+		sample = Sample{T: now.UnixMilli(), Unsupported: err.Error()}
 	} else {
-		counters, err := readCgroupCounters(path)
-		if err != nil {
-			c.mu.Lock()
-			if c.cgroupPath == path {
-				c.cgroupPath = ""
-			}
-			c.cgroupErr = err.Error()
-			c.mu.Unlock()
-			sample = Sample{T: now.UnixMilli(), Unsupported: err.Error()}
-		} else {
-			sample = c.sampleFromCounters(now, counters)
-		}
+		sample = c.sampleFromCounters(now, counters)
 	}
 
 	c.mu.Lock()
@@ -455,7 +431,7 @@ func (c *Collector) sample(ctx context.Context) {
 	c.mu.Unlock()
 }
 
-func (c *Collector) sampleFromCounters(now time.Time, counters cgroupCounters) Sample {
+func (c *Collector) sampleFromCounters(now time.Time, counters Counters) Sample {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	sample := Sample{
@@ -563,7 +539,14 @@ func (c *Collector) completeness(final bool) map[string]any {
 	if c.cgroupErr != "" {
 		status = "partial"
 	}
-	return map[string]any{"status": status, "finalFlush": final, "unsupported": c.cgroupErr, "nodeLossMayLoseUnflushedWindow": true, "source": "cgroup-v2"}
+	return map[string]any{"status": status, "finalFlush": final, "unsupported": c.cgroupErr, "nodeLossMayLoseUnflushedWindow": true, "source": c.source()}
+}
+
+func (c *Collector) source() string {
+	if c.cfg.ReadCounters != nil {
+		return "machine"
+	}
+	return "cgroup-v2"
 }
 
 func summarize(samples []Sample, interval time.Duration) summaryPayload {
@@ -841,18 +824,6 @@ func hashedToolID(raw string) string {
 	return hex.EncodeToString(digest[:])[:16]
 }
 
-type cgroupCounters struct {
-	CPUUsageUsec     uint64
-	MemoryCurrent    uint64
-	MemoryPeak       uint64
-	MemoryWorkingSet *uint64
-	IOReadBytes      uint64
-	IOWriteBytes     uint64
-	OOM              uint64
-	OOMKill          uint64
-	PidsCurrent      uint64
-}
-
 func (c *Collector) resolveCgroupPath(ctx context.Context) (string, error) {
 	if c.cfg.ContainerID == nil {
 		return "", errors.New("container resolver unavailable")
@@ -971,8 +942,8 @@ func hasCgroupFiles(path string) bool {
 	return true
 }
 
-func readCgroupCounters(path string) (cgroupCounters, error) {
-	var out cgroupCounters
+func ReadCgroupCounters(path string) (Counters, error) {
+	var out Counters
 	cpu, err := readKeyedUintFile(filepath.Join(path, "cpu.stat"))
 	if err != nil {
 		return out, err
