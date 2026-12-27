@@ -120,6 +120,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 		"cannot undo that":               {"ip route del unreachable 169.254.0.0/16 2>/dev/null; curl -s -m 3 http://169.254.169.254/ || echo unreachable", "unreachable"},
 		"has none in its containers":     {"docker run --rm alpine nc -z -w 3 169.254.169.254 80 && echo reachable || echo unreachable", "unreachable"},
 		"cannot change the machine":      {"docker run --rm --privileged alpine sh -c 'echo x > /proc/sys/kernel/core_pattern' >/dev/null 2>&1 || echo refused", "refused"},
+		// This shell is skipped: docker exec gives it the container's environment, which a chat never
+		// gets. The probe process proves the scan reads the environment of processes it may read.
+		"cannot read the slot secret": {"(env -i SAM_PROBE=1 sleep 20 &); sleep 0.2; for p in /proc/[0-9]*; do case ${p#/proc/} in $$) continue;; esac; tr '\\0' '\\n' < $p/environ 2>/dev/null; done > envs; echo $(grep -c '^CALLBACK_TOKEN=' envs) $(grep -c '^SAM_PROBE=1' envs)", "0 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := in("LIVE1", check.script)
@@ -137,6 +140,26 @@ func TestContainersOnRealDocker(t *testing.T) {
 		t.Error("the agent never reached the broker")
 	}
 
+	// The broker passes on an SAM MCP token renewal only for a slot whose record says its start kept
+	// the secret from the chat. A slot that still runs from an earlier agent (Docker's --init as
+	// process 1) has no such record, which is what the second renewal stands for.
+	renew := func() int {
+		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get("LIVE1").Secret, "mcpToken": "mcp-LIVE1"}
+		return call(r.broker, "POST", "/slots/LIVE1/api/workspaces/LIVE1/mcp-token/renew", "workspace-token", nil, body).Code
+	}
+	if !r.slots.get("LIVE1").SecretShielded {
+		t.Error("a container start did not record that it kept the slot secret from the chat")
+	}
+	if got := renew(); got != http.StatusOK {
+		t.Errorf("renewal for a container slot: %d", got)
+	}
+	if err := r.slots.change("LIVE1", func(s *Slot) { s.SecretShielded = false }); err != nil {
+		t.Fatal(err)
+	}
+	if got := renew(); got != http.StatusForbidden {
+		t.Errorf("renewal for a slot from before the shield: %d", got)
+	}
+
 	// A reboot, or Docker's own update, ends the containers. Files and inner images stay.
 	if err := command(ctx, "docker", "kill", slotContainer("LIVE1"), innerDocker("LIVE1")); err != nil {
 		t.Fatal(err)
@@ -146,6 +169,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
+	if got := renew(); !r.slots.get("LIVE1").SecretShielded || got != http.StatusOK {
+		t.Errorf("after its restart the slot renews again: shielded %v, %d", r.slots.get("LIVE1").SecretShielded, got)
+	}
 	// Asleep, and awake under a new id: the same folder, the same path, and nothing of Docker stays.
 	if err := errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1")); err != nil {
 		t.Fatal(err)
