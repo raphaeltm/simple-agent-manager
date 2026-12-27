@@ -16,8 +16,8 @@ settings or database migrations.
   through an outbound Cloudflare Tunnel instead of a public IP address, unless
   `VM_AGENT_TRANSPORT` is set. The installation's Cloudflare API token needs **Account → Cloudflare One
   Connector: cloudflared → Edit**. Without it, new VMs keep the public-IP transport and **Admin →
-  Errors** shows a warning naming the permission; once an installation has run VMs on tunnels, losing
-  the permission stops new VMs instead, with an error naming it. Running VMs keep their transport. Installer-created
+  Errors** shows a warning naming the permission; once an installation has created tunnels (for VMs
+  or machines people add), losing the permission stops new VMs instead, with an error naming it. Running VMs keep their transport. Installer-created
   tokens already have it. GitHub Actions deployments can stay on public IPs on purpose with
   `VM_AGENT_TRANSPORT=vm-public-dns`; that transport is deprecated and will be removed in a later
   release.

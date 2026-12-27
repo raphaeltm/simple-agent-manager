@@ -729,9 +729,9 @@ email sending and routing, Cloudflare Tunnel, and Cloudflare Artifacts (the full
 
 The runtime credential includes **Cloudflare One Connector: cloudflared → Edit**
 (`RUNTIME_ACCOUNT` in `apps/installer/src/credentials.ts`), so new VMs use Cloudflare Tunnel, SAM's
-default VM transport. An installation whose runtime token lacks it, and has never run a VM on a
-tunnel, falls back to the deprecated public-IP transport with a warning in **Admin → Errors**; one
-that has run tunnel VMs refuses to create new VMs until the permission is restored. See
+default VM transport. An installation whose runtime token lacks it, and has never created a
+Cloudflare tunnel, falls back to the deprecated public-IP transport with a warning in **Admin →
+Errors**; one that has created tunnels refuses to create new VMs until the permission is restored. See
 [VM transport and TLS](/docs/reference/configuration/#vm-transport-and-tls).
 
 ## Installer options

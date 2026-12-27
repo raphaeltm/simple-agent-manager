@@ -44,20 +44,24 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
   choosing: granted (a 404 with a Cloudflare error code other than 7003, for a reserved
   nonexistent tunnel id) → tunnel; refused (a 401/403 with a Cloudflare error code) → direct mode
   for this node, recorded as a warn log and a `platform_errors` warning that names the permission,
-  but only while this installation has never run a managed VM on a tunnel. Condition: "this
-  installation never relied on tunnels". Signal: no `nodes` row (any status, deleted included) with
-  `transport='cloudflare-tunnel'`, `node_class='managed'`, `runtime='vm'` (`hasRunManagedVmTunnels`),
-  read only inside the refused branch. Once such a row exists, or the lookup fails, a refusal fails
-  the attempt with an error naming the permission and the `vm-public-dns` opt-out. Divergence: an
-  installation that tried tunnels and then deliberately went back by deleting the binding now fails
-  loudly instead of falling back (it must set `vm-public-dns`); own machines always run tunnels and
-  are excluded so they cannot remove the fallback for managed VMs.
+  but only while this installation has never created a Cloudflare tunnel. Condition: "this
+  installation never relied on tunnels". Signal: no `node_cloudflare_tunnels` row with a
+  `tunnel_id` (the journal row is written before any Cloudflare call, `tunnel_id` is set only once
+  Cloudflare created the tunnel, and rows are never deleted) and no `nodes.tunnel_id`
+  (`readTunnelHistory`, read only inside the refused branch). Own machines count: `enrollMachine`
+  creates their tunnels with the same token, so the same refusal would break them. Once such a
+  tunnel exists, or the lookup fails, a refusal fails the attempt with an error naming the
+  permission and the `vm-public-dns` opt-out, logged at error level to `platform_errors`.
+  Divergence: an installation that tried tunnels and then deliberately went back by deleting the
+  binding now fails loudly instead of falling back (it must set `vm-public-dns`).
+  First cut read `nodes` only; both delta reviewers found the owner's Delete hard-deletes node rows
+  (`removeManagedNodeRecords`), which erased the signal, so it moved to the journal.
   Anything else (including a 7003 routing 404 or a 401/403/404 without Cloudflare's error
   envelope) → the attempt fails, nothing cached, no downgrade. That failure is permanent for the
   task today; retrying it is deferred to
   `tasks/backlog/2026-12-27-transient-tunnel-api-errors-fail-tasks.md`.
 - With the recorded default at `cloudflare-tunnel`, the installer drops a deployed explicit
-  `cloudflare-tunnel` binding on its next update. Such an installation has run tunnel VMs, so the
+  `cloudflare-tunnel` binding on its next update. Such an installation has created tunnels, so the
   history gate keeps it fail-closed on a refusal, which is what its explicit setting meant
   (coordinator design change, 2026-12-27).
 - An explicit `cloudflare-tunnel` never falls back. A 401/403 from the tunnel API names the
@@ -79,17 +83,19 @@ Idea: 01MAVXYG3MTSK6VCRFJQSZ3EED (step "Flip the default" and the deprecation no
 - [x] Docs: configuration.md, self-hosting.mdx, installer.mdx, security.md, `.env.example`,
       `env.ts` comment, recent-product-changes; deprecation notice for direct mode
 - [x] Guard-deletion checks recorded for the PR
-- [x] Refused branch gated on tunnel history (`hasRunManagedVmTunnels`), read only on a refusal
+- [x] Refused branch gated on tunnel history (`readTunnelHistory`, journal + `nodes.tunnel_id`),
+      read only on a refusal; survives the owner's Delete (`node-delete-real-sql.test.ts`)
 
 ## Acceptance criteria
 
 - [ ] With nothing set, a new managed VM (workspace or deployment) gets a tunnel when the token can
       create one (test + staging)
 - [x] With nothing set and a token lacking the permission, VMs are still created in direct mode
-      and the owner sees a warning naming the permission, while the installation has never run a
-      tunnel VM (test)
-- [x] After a managed tunnel VM has existed (running or deleted), or when that history cannot be
-      read, a refusal creates nothing and fails naming the permission and the opt-out (test)
+      and the owner sees a warning naming the permission, while the installation has never created
+      a tunnel (test)
+- [x] After the installation has created a tunnel (VM running, soft-deleted or hard-deleted by
+      the owner, or an own machine), or when that history cannot be read, a refusal creates
+      nothing and fails naming the permission and the opt-out (test)
 - [x] A degraded probe never downgrades and never counts as permission (test)
 - [x] Explicit `vm-public-dns` keeps direct mode; `reverse-tunnel` unchanged; unknown value fails closed
 - [ ] Deployed staging API Worker has no `VM_AGENT_TRANSPORT` binding and a new VM comes up on a tunnel

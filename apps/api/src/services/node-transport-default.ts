@@ -8,14 +8,14 @@
  * whether this Worker's own token may create tunnels before choosing:
  *
  * - granted: tunnel, as configured by default;
- * - refused, and this installation has never run a rented VM on a tunnel: this node uses the
- *   deprecated public-IP transport, which is what every installation that set nothing ran before
- *   tunnels became the default. The fallback is recorded for the owner (a warning in the admin
- *   error log naming the permission), never silent;
- * - refused, and this installation has run a rented VM on a tunnel (or that cannot be read): the
- *   attempt fails with an error naming the permission, as an explicit `cloudflare-tunnel` would.
- *   An installation that relied on tunnels is never moved to public addresses behind its back,
- *   whether or not it ever set the variable by hand;
+ * - refused, and this installation has never created a tunnel: this node uses the deprecated
+ *   public-IP transport, which is what every installation that set nothing ran before tunnels
+ *   became the default. The fallback is recorded for the owner (a warning in the admin error log
+ *   naming the permission), never silent;
+ * - refused, and this installation has created a tunnel before (or that cannot be read): the
+ *   attempt fails with an error naming the permission, as an explicit `cloudflare-tunnel` would,
+ *   and the owner sees it in the admin error log. An installation that relied on tunnels is never
+ *   moved to public addresses behind its back, whether or not it ever set the variable by hand;
  * - inconclusive (timeout, 5xx, rate limit, unexpected answer): the attempt fails with that error.
  *   An unknown answer neither grants tunnels nor downgrades a VM to a public address.
  *
@@ -25,13 +25,16 @@
  * Edit (the probe passes, but public-IP mode needs that permission too, so nothing is lost) and
  * when the tunnel quota is exhausted (the probe passes and creation fails with its own error).
  *
- * Fallback condition: "this installation has not relied on tunnels for rented VMs". Signal: no
- * managed VM node row, in any status including deleted, records `transport = 'cloudflare-tunnel'`
- * (`hasRunManagedVmTunnels`). Own machines are excluded: they always run tunnels, so counting
- * them would take the fallback from an installation whose VMs never did. They diverge for an
- * installation that tried VM tunnels once and went back by deleting the setting rather than
- * setting `vm-public-dns`: it now fails loudly, and the error says how to choose public IPs.
- * Rows deleted outright never had a provider instance, so they never ran a tunnel either.
+ * Fallback condition: "this token never could create tunnels, so a refusal is not a lost
+ * permission". Signal: no tunnel this installation created is on record (`readTunnelHistory`):
+ * no tunnel ownership journal row with a Cloudflare tunnel id, and no node row with one. The
+ * journal is the authority because nothing deletes its rows and it has no foreign key to `nodes`
+ * (migration 0230), so it survives the owner's Delete, which removes node rows outright
+ * (`removeManagedNodeRecords`). A journal row without a tunnel id is an attempt that never got a
+ * tunnel and does not count. Own machines count: their tunnels are created with the same token,
+ * so a refusal after one is a lost permission too. They diverge for an installation that tried
+ * tunnels once and went back by deleting the setting rather than setting `vm-public-dns`: it now
+ * fails loudly, and the error says how to choose public IPs.
  *
  * An explicit setting always wins and is never second-guessed: `cloudflare-tunnel` fails with an
  * error naming the permission rather than falling back, `vm-public-dns` keeps public-IP
@@ -49,24 +52,29 @@ import {
 } from './node-tunnel-config';
 import { persistError } from './observability';
 
+/** Whether this installation has created a Cloudflare tunnel before: 'unknown' if unreadable. */
+export type TunnelHistory = 'created' | 'none' | 'unknown';
+
 /**
- * Whether any rented VM of this installation has been recorded on a tunnel. A failed or
- * unreadable lookup answers true, so the caller fails closed instead of falling back.
+ * Reads whether this installation's token has created a tunnel before. Both tables are read so a
+ * tunnel recorded on a node row before the journal existed still counts. Only an answer the
+ * database gave can be 'none'; the caller treats 'unknown' like 'created' and fails closed.
  */
-export async function hasRunManagedVmTunnels(env: Env, nodeId: string): Promise<boolean> {
+export async function readTunnelHistory(env: Env, nodeId: string): Promise<TunnelHistory> {
   try {
     const row = await env.DATABASE.prepare(
-      `SELECT 1 AS found FROM nodes
-        WHERE transport = 'cloudflare-tunnel' AND node_class = 'managed' AND runtime = 'vm'
-        LIMIT 1`
+      `SELECT
+         EXISTS (SELECT 1 FROM node_cloudflare_tunnels WHERE tunnel_id IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM nodes WHERE tunnel_id IS NOT NULL) AS found`
     ).first<{ found: unknown }>();
-    return row !== null;
+    if (row === null) return 'unknown';
+    return Number(row.found) === 1 ? 'created' : 'none';
   } catch (error) {
     log.error('node_provisioning.tunnel_history_lookup_failed', {
       nodeId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return true;
+    return 'unknown';
   }
 }
 
@@ -114,13 +122,31 @@ export async function resolveNewManagedNodeTransport(
     codes: probe.error.codes.join(','),
   };
   // Read only on a refusal, so the ordinary path costs nothing extra.
-  if (await hasRunManagedVmTunnels(env, node.id)) {
-    log.warn('node_provisioning.tunnel_permission_missing_after_tunnels', fields);
-    throw new Error(
-      `VM ${node.id} not created: this installation has run VMs on Cloudflare Tunnel, and its ` +
-        `token can no longer create tunnels (HTTP ${fields.status ?? '?'}, codes ${fields.codes}). ` +
-        `Add ${TUNNEL_TOKEN_PERMISSION}, or set VM_AGENT_TRANSPORT=vm-public-dns explicitly.`
+  const history = await readTunnelHistory(env, node.id);
+  if (history !== 'none') {
+    const reason =
+      history === 'created'
+        ? 'this installation has created Cloudflare tunnels before'
+        : 'SAM could not read whether this installation has used Cloudflare tunnels';
+    const refusal =
+      `VM ${node.id} not created: ${reason}, and its token cannot create tunnels ` +
+      `(HTTP ${fields.status ?? '?'}, codes ${fields.codes}). ` +
+      `Add ${TUNNEL_TOKEN_PERMISSION}, or set VM_AGENT_TRANSPORT=vm-public-dns explicitly.`;
+    const event = 'node_provisioning.tunnel_permission_lost';
+    log.warn(event, { ...fields, history });
+    await persistError(
+      env.OBSERVABILITY_DATABASE,
+      {
+        source: 'api',
+        level: 'error',
+        message: refusal,
+        context: { event, ...fields, history },
+        userId: node.userId,
+        nodeId: node.id,
+      },
+      env
     );
+    throw new Error(refusal);
   }
 
   const message =

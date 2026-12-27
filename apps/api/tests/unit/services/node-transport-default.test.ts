@@ -49,9 +49,10 @@ function nodeError(id: string): string | null {
   return row.e;
 }
 
+/** The "fell back to public IP" warnings, told apart by event from the lost-permission error. */
 function permissionWarnings() {
-  return persisted.mock.calls.filter(([, input]) =>
-    input.message.includes('cannot create tunnels')
+  return persisted.mock.calls.filter(
+    ([, input]) => input.context?.event === 'node_provisioning.tunnel_permission_missing'
   );
 }
 
@@ -288,16 +289,37 @@ function durableFor(id: string) {
   };
 }
 
-const HISTORY_SQL = "transport = 'cloudflare-tunnel' AND node_class = 'managed'";
+const HISTORY_SQL = 'FROM node_cloudflare_tunnels WHERE tunnel_id IS NOT NULL';
 
-/** A past node of this installation, recorded on a tunnel by the real schema. */
-async function seedTunnelHistory(status: string, nodeClass = 'managed'): Promise<string> {
+/**
+ * A past VM of this installation, provisioned through the real provisionNode with the given
+ * setting, so the tunnel journal and node row are written by their real writers. Mocks and
+ * Cloudflare call counts are reset afterwards so assertions only see the next provisioning.
+ */
+async function provisionPastVm(setting: string | undefined): Promise<string> {
+  setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: setting }));
   const past = await freshNode();
-  sqlite
-    .prepare('UPDATE nodes SET transport = ?, status = ?, node_class = ? WHERE id = ?')
-    .run('cloudflare-tunnel', status, nodeClass, past.id);
+  await provisionNode(past.id, env);
+  vi.clearAllMocks();
+  cf.calls.length = 0;
+  setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
   return past.id;
 }
+
+/** What happens to a past node row before the next VM is requested. */
+const PAST_NODE_FATES: Array<[string, (id: string) => void]> = [
+  ['still running', () => undefined],
+  [
+    'soft-deleted by cleanup',
+    (id) => void sqlite.prepare("UPDATE nodes SET status = 'deleted' WHERE id = ?").run(id),
+  ],
+  // removeManagedNodeRecords (routes/nodes/delete.ts) removes the row outright; the journal row
+  // has no foreign key and survives (asserted through deleteOwnedNode in node-delete-real-sql).
+  [
+    'removed by the owner’s Delete',
+    (id) => void sqlite.prepare('DELETE FROM nodes WHERE id = ?').run(id),
+  ],
+];
 
 /** Wraps the real D1 binding: counts the tunnel-history lookup, or makes it fail. */
 function watchHistoryLookup(fail: boolean): { count: () => number } {
@@ -322,62 +344,108 @@ function watchHistoryLookup(fail: boolean): { count: () => number } {
   return { count: () => count };
 }
 
-describe('a refusal after this installation has run VMs on tunnels', () => {
-  it.each(['running', 'deleted'])(
-    'creates nothing and names the permission when a %s VM ran on a tunnel',
-    async (pastStatus) => {
-      setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
-      await seedTunnelHistory(pastStatus);
-      cf.inject('tunnel.permission_probe', { kind: 'status', status: 403, code: 10000 });
+function lostPermissionErrors() {
+  return persisted.mock.calls.filter(
+    ([, input]) => input.context?.event === 'node_provisioning.tunnel_permission_lost'
+  );
+}
+
+/** Asserts the next VM was refused, nothing was created, and the owner was told why. */
+function expectRefusedWithoutVm(nodeId: string, reason: string, history: string) {
+  expect(readNode(nodeId)?.status).toBe('error');
+  const error = nodeError(nodeId) ?? '';
+  expect(error).toContain(reason);
+  expect(error).toContain('HTTP 403, codes 10000');
+  expect(error).toContain(TUNNEL_TOKEN_PERMISSION);
+  expect(error).toContain('VM_AGENT_TRANSPORT=vm-public-dns');
+  // No public-address VM, no tunnel attempt, and no "fell back" warning.
+  expect(mocks.createVM).not.toHaveBeenCalled();
+  expect(mocks.createARecord).not.toHaveBeenCalled();
+  expect(cf.callCount('tunnel.create')).toBe(0);
+  expect(permissionWarnings()).toEqual([]);
+  const rows = lostPermissionErrors();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.[1]).toMatchObject({
+    level: 'error',
+    nodeId,
+    context: expect.objectContaining({ history, permission: TUNNEL_TOKEN_PERMISSION }),
+  });
+}
+
+describe('a refusal after this installation has created tunnels', () => {
+  it.each(PAST_NODE_FATES)(
+    'creates nothing and names the permission when a past tunnel VM is %s',
+    async (_label, fate) => {
+      const pastId = await provisionPastVm(undefined);
+      expect(journal(pastId)[0]?.tunnelId).toBeTruthy();
+      fate(pastId);
+      cf.inject('tunnel.permission_probe', DENY);
       const node = await freshNode();
       await provisionNode(node.id, env);
 
-      expect(readNode(node.id)?.status).toBe('error');
-      const error = nodeError(node.id) ?? '';
-      expect(error).toContain('has run VMs on Cloudflare Tunnel');
-      expect(error).toContain('HTTP 403, codes 10000');
-      expect(error).toContain(TUNNEL_TOKEN_PERMISSION);
-      expect(error).toContain('VM_AGENT_TRANSPORT=vm-public-dns');
-      // No public-address VM, no tunnel attempt, and no "fell back" warning.
-      expect(mocks.createVM).not.toHaveBeenCalled();
-      expect(mocks.createARecord).not.toHaveBeenCalled();
-      expect(cf.callCount('tunnel.create')).toBe(0);
-      expect(permissionWarnings()).toEqual([]);
-      expect(logged.some((line) => line.includes('tunnel_permission_missing_after_tunnels'))).toBe(
-        true
-      );
+      expectRefusedWithoutVm(node.id, 'has created Cloudflare tunnels before', 'created');
+      expect(logged.some((line) => line.includes('tunnel_permission_lost'))).toBe(true);
     }
   );
 
-  it('fails closed when the tunnel history cannot be read', async () => {
-    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
+  it('counts an own machine’s tunnel: it was created with the same token', async () => {
+    const pastId = await provisionPastVm(undefined);
+    sqlite.prepare("UPDATE nodes SET node_class = 'user-owned' WHERE id = ?").run(pastId);
+    cf.inject('tunnel.permission_probe', DENY);
+    const node = await freshNode();
+    await provisionNode(node.id, env);
+
+    expectRefusedWithoutVm(node.id, 'has created Cloudflare tunnels before', 'created');
+  });
+
+  it('fails closed, and says the history is unknown, when it cannot be read', async () => {
+    setEnv(UNSET());
     const lookup = watchHistoryLookup(true);
-    cf.inject('tunnel.permission_probe', { kind: 'status', status: 403, code: 10000 });
+    cf.inject('tunnel.permission_probe', DENY);
     const node = await freshNode();
     await provisionNode(node.id, env);
 
     expect(lookup.count()).toBe(1);
-    expect(readNode(node.id)?.status).toBe('error');
-    expect(nodeError(node.id)).toContain(TUNNEL_TOKEN_PERMISSION);
-    expect(mocks.createVM).not.toHaveBeenCalled();
-    expect(mocks.createARecord).not.toHaveBeenCalled();
-    expect(permissionWarnings()).toEqual([]);
+    expectRefusedWithoutVm(node.id, 'could not read whether', 'unknown');
+    expect(nodeError(node.id)).not.toContain('has created');
     expect(logged.some((line) => line.includes('tunnel_history_lookup_failed'))).toBe(true);
   });
 
-  it('still falls back when only an own machine has run a tunnel', async () => {
-    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
-    await seedTunnelHistory('running', 'user-owned');
-    cf.inject('tunnel.permission_probe', { kind: 'status', status: 403, code: 10000 });
+  it('still falls back when past VMs ran on public IPs', async () => {
+    const pastId = await provisionPastVm('vm-public-dns');
+    expect(readNode(pastId)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
+    cf.inject('tunnel.permission_probe', DENY);
     const node = await freshNode();
     await provisionNode(node.id, env);
 
     expect(readNode(node.id)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
     expect(permissionWarnings()).toHaveLength(1);
+    expect(lostPermissionErrors()).toEqual([]);
+  });
+
+  it('still falls back after a tunnel attempt that never got a tunnel', async () => {
+    // An explicit setting whose tunnel creation was refused: the journal row and the node's
+    // transport are written, but Cloudflare never created a tunnel.
+    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: 'cloudflare-tunnel' }));
+    cf.inject('tunnel.create', DENY);
+    const attempt = await freshNode();
+    await provisionNode(attempt.id, env);
+    expect(readNode(attempt.id)?.status).toBe('error');
+    expect(journal(attempt.id)).toHaveLength(1);
+    expect(journal(attempt.id)[0]?.tunnelId).toBeNull();
+    vi.clearAllMocks();
+
+    setEnv(UNSET());
+    cf.inject('tunnel.permission_probe', DENY);
+    const node = await freshNode();
+    await provisionNode(node.id, env);
+
+    expect(readNode(node.id)).toMatchObject({ status: 'running', transport: 'vm-public-dns' });
+    expect(lostPermissionErrors()).toEqual([]);
   });
 
   it('reads the history only on a refusal, never on the granted path', async () => {
-    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
+    setEnv(UNSET());
     const lookup = watchHistoryLookup(false);
     const node = await freshNode();
     await provisionNode(node.id, env);
@@ -387,9 +455,9 @@ describe('a refusal after this installation has run VMs on tunnels', () => {
   });
 
   it('reads the history once on a refusal with no tunnel history, then falls back', async () => {
-    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
+    setEnv(UNSET());
     const lookup = watchHistoryLookup(false);
-    cf.inject('tunnel.permission_probe', { kind: 'status', status: 403, code: 10000 });
+    cf.inject('tunnel.permission_probe', DENY);
     const node = await freshNode();
     await provisionNode(node.id, env);
 
