@@ -84,9 +84,23 @@ var (
 func macSystemFile(path string, ask func(string, ...string) (string, error)) (string, error) {
 	sysctl := func(name string) (string, error) { return ask("/usr/sbin/sysctl", "-n", name) }
 	switch path {
-	case "/proc/loadavg": // "{ 1.50 1.40 1.30 }"
-		load, err := sysctl("vm.loadavg")
-		return strings.Trim(load, "{} "), err
+	case "/proc/loadavg":
+		// Not the Mac's own load average: it counts the hundreds of small helpers a simulator starts
+		// and stood at 74 with 8 processors three quarters idle, so SAM refused the next chat. This is
+		// the number of processors in use, over about the last minute.
+		shares, err := ask("/bin/ps", "-A", "-o", "%cpu=")
+		if err != nil {
+			return "", err
+		}
+		busy := 0.0
+		for _, share := range strings.Fields(strings.ReplaceAll(shares, ",", ".")) {
+			percent, err := strconv.ParseFloat(share, 64)
+			if err != nil {
+				return "", fmt.Errorf("unexpected output of ps: %w", err)
+			}
+			busy += percent / 100
+		}
+		return fmt.Sprintf("%.2f %.2f %.2f", busy, busy, busy), nil
 	case "/proc/meminfo":
 		size, err := sysctl("hw.memsize")
 		if err != nil {

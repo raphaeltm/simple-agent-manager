@@ -161,7 +161,7 @@ func TestAMacWorkspaceIsNotFoundOutsideTheChatsFolder(t *testing.T) {
 }
 
 func TestAMacReportsItsLoadAndMemory(t *testing.T) {
-	answers := map[string]string{"vm.loadavg": "{ 1.50 1.40 1.30 }", "hw.memsize": "17179869184",
+	answers := map[string]string{"vm.loadavg": "{ 74.68 43.47 19.49 }", "%cpu=": " 101.5\n  0.0\n 48,5\n", "hw.memsize": "17179869184",
 		"kern.boottime": "{ sec = 1798300000, usec = 5 } Sat Dec 26 15:46:40 2026"}
 	ask := func(name string, args ...string) (string, error) {
 		if strings.HasSuffix(name, "memory_pressure") {
