@@ -11,6 +11,10 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
+    "./diagram-gate": {
+      "import": "./dist/diagram-gate.js",
+      "types": "./dist/diagram-gate.d.ts"
+    },
     "./mermaid": {
       "import": "./dist/mermaid.js",
       "types": "./dist/mermaid.d.ts"

@@ -17,6 +17,7 @@ import { ZenPeekRail } from '../../components/ZenPeekRail';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { resolveAttentionAnswer } from '../../lib/api';
 import { sessionWidthForMode } from '../../lib/focus-mode';
+import { useRequestsHeld } from '../../lib/request-gate';
 import { AttentionAnswerNotice, type AttentionAnswerStatus } from './AttentionAnswerNotice';
 import { ChatInput } from './ChatInput';
 import { ChatLoadingLayout } from './ChatLoadingLayout';
@@ -108,6 +109,7 @@ export function ProjectChat() {
     [loadSessions, projectId, sessionId]
   );
 
+  const requestsHeld = useRequestsHeld();
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const attentionHash = location.hash.startsWith('#attentionMarker=')
@@ -115,7 +117,8 @@ export function ProjectChat() {
       : null;
     const markerId = attentionHash?.get('attentionMarker') ?? params.get('attentionMarker');
     const answer = attentionHash?.get('attentionAnswer') ?? params.get('attentionAnswer');
-    if (!markerId || !answer || !sessionId) return;
+    // An answer tapped in a notification is a write: it waits for the session check, then goes once.
+    if (!markerId || !answer || !sessionId || requestsHeld) return;
     const key = `${sessionId}:${markerId}:${answer}`;
     if (processedAttentionAction.current === key) return;
     processedAttentionAction.current = key;
@@ -135,6 +138,7 @@ export function ProjectChat() {
     location.pathname,
     location.search,
     navigate,
+    requestsHeld,
     sessionId,
     submitAttentionAnswer,
   ]);

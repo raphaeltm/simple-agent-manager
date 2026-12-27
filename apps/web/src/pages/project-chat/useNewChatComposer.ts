@@ -6,8 +6,7 @@
  * the same way. The start returns what it created and leaves navigation to the caller: the
  * chat page opens the new chat, the Overview stays put and shows a receipt.
  */
-import type { WorkspaceProfile } from '@simple-agent-manager/shared';
-import { DEFAULT_WORKSPACE_PROFILE, hasByocComputeCredential } from '@simple-agent-manager/shared';
+import { hasByocComputeCredential } from '@simple-agent-manager/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { selectProfileId } from '../../components/project-chat/profile-picker/model';
@@ -29,6 +28,7 @@ import {
 import type { PendingDerived } from './types';
 import { DEFAULT_ATTACHMENT_MESSAGE, useAttachments } from './useAttachments';
 import { useComposerOverrides } from './useComposerOverrides';
+import { useNewChatDefaults } from './useNewChatDefaults';
 import { useProfileChoice } from './useProfileChoice';
 import { useProjectSkills } from './useProjectSkills';
 
@@ -45,7 +45,8 @@ export type NewChatStart =
     };
 
 export function useNewChatComposer() {
-  const { projectId, project } = useProjectContext();
+  const projectContext = useProjectContext();
+  const { projectId } = projectContext;
   const queryScope = useQueryScope();
 
   // Credentials, platform compute availability, the agent catalog and agent profiles all come
@@ -99,11 +100,10 @@ export function useNewChatComposer() {
 
   const attachments = useAttachments(projectId, setSubmitError);
 
-  // Keep the defaults captured when the composer opened, even on a project refetch.
-  const [selectedWorkspaceProfile] = useState<WorkspaceProfile>(
-    (project?.defaultWorkspaceProfile as WorkspaceProfile | null) ?? DEFAULT_WORKSPACE_PROFILE
-  );
-  const [selectedDevcontainerConfigName] = useState(project?.defaultDevcontainerConfigName ?? '');
+  const {
+    workspaceProfile: selectedWorkspaceProfile,
+    devcontainerConfigName: selectedDevcontainerConfigName,
+  } = useNewChatDefaults(projectContext);
   const selectedTaskMode = selectedWorkspaceProfile === 'lightweight' ? 'conversation' : 'task';
 
   // Per-chat resource, model and effort overrides — blank fields inherit from profile/project

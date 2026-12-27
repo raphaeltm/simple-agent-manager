@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { projectQueryKeys, savedProjectCopy } from '../../src/lib/query-options/projects';
 import { Project } from '../../src/pages/Project';
 import { useProjectContext } from '../../src/pages/ProjectContext';
 import { renderWithQuery } from '../test-utils/query-test-utils';
@@ -247,6 +248,35 @@ describe('Project reload (stale-while-revalidate)', () => {
     expect(getByTestId('stale-child-content')).toHaveTextContent('Cached project content');
     expect(queryByRole('alert')).not.toBeInTheDocument();
   });
+});
+
+it('tells the chat page that a copy saved on the device is not the loaded project', async () => {
+  let finish: (project: ProjectDetailResponse) => void = () => undefined;
+  mockGetProject.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const seen: unknown[] = [];
+  const Probe = () => {
+    const { project, isSavedCopy } = useProjectContext();
+    seen.push([project?.defaultBranch, isSavedCopy]);
+    return null;
+  };
+  const { queryClient } = renderWithQuery(
+    <MemoryRouter initialEntries={['/projects/proj-1/chat']}>
+      <Routes>
+        <Route path="/projects/:id" element={<Project />}>
+          <Route path="chat" element={<Probe />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>
+  );
+  act(() => {
+    queryClient.setQueryData(
+      projectQueryKeys.savedCopy('user-1', 'proj-1'),
+      savedProjectCopy({ ...defaultProject, defaultBranch: 'saved' })
+    );
+  });
+  await waitFor(() => expect(seen.at(-1)).toEqual(['saved', true]));
+  act(() => finish(defaultProject));
+  await waitFor(() => expect(seen.at(-1)).toEqual(['main', false]));
 });
 
 it('starts Runtime and MCP reads and renders the tab before project detail resolves', async () => {

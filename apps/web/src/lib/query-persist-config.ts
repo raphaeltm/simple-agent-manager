@@ -64,6 +64,8 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
  * response body before adding one; the query key will not tell you.
  */
 
+const SAVED_PROJECT_COPY_OPERATION = 'projects/saved-copy';
+
 /** Query-key `domain/operation` pairs (`key[2]/key[3]`) approved for persistence.
  *
  * Adding an entry writes that endpoint's response to the user's disk and requires
@@ -74,6 +76,11 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
  *    agent-authored activity text (see above).
  *  - `github/installations` — installation identifiers are connection
  *    configuration, which the backlog task lists as review-gated.
+ *
+ * `projects/saved-copy` is the client's own short version of `projects/detail`, written only in
+ * the installed app so a saved chat can be shown before the session check answers. It is an
+ * allow-list of fields (`savedProjectCopy` in `lib/query-options/projects.ts`): never the session
+ * topics, the activity text or the installation id.
  *
  * `projects/list` is included because `ProjectSummary` is names, counts and
  * timestamps only — no free-text user or agent content.
@@ -88,6 +95,7 @@ import type { DehydratedState, Query } from '@tanstack/react-query';
 export const PERSISTED_QUERY_OPERATIONS: ReadonlySet<string> = new Set([
   'library/index',
   'projects/list',
+  SAVED_PROJECT_COPY_OPERATION,
   'sessions/messages',
 ]);
 
@@ -100,7 +108,8 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
 /**
  * Generation marker for the persisted payload. Bump whenever the dehydrated shape
  * or the allowlist changes so previously written records are discarded instead of
- * hydrated into a cache that no longer understands them.
+ * hydrated into a cache that no longer understands them. Adding an operation needs no bump: older
+ * records stay valid, and an older release restores the extra entry without reading it.
  *
  * Hand-maintained on purpose, like the cache names in `src/sw.ts`: no build hash or version
  * string reaches the web bundle today, so a derived buster would have to be invented rather than
@@ -108,7 +117,8 @@ export const QUERY_PERSIST_KEY_PREFIX = 'sam-query-cache';
  */
 export const QUERY_PERSIST_SCHEMA_VERSION = 'v2';
 
-function readPositiveIntEnv(raw: string | undefined, fallback: number): number {
+/** A positive number from a build-time variable, or the fallback. */
+export function readPositiveIntEnv(raw: string | undefined, fallback: number): number {
   const parsed = raw ? Number(raw) : Number.NaN;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
@@ -237,6 +247,11 @@ export type DehydratedQuery = DehydratedState['queries'][number];
 function persistedOperationOf(query: DehydratedQuery): string {
   const [, , domain, operation] = query.queryKey;
   return `${String(domain)}/${String(operation)}`;
+}
+
+/** Whether a record is the project copy that only the installed app uses. */
+export function isSavedProjectCopy(query: DehydratedQuery): boolean {
+  return persistedOperationOf(query) === SAVED_PROJECT_COPY_OPERATION;
 }
 
 /**

@@ -6,6 +6,7 @@ import * as v from 'valibot';
 import { ApiClientError } from '../../lib/api/client';
 import { submitTask, type SubmitTaskRequest } from '../../lib/api/tasks';
 import { getAuthEpoch, registerAuthCleanup } from '../../lib/auth-cleanup';
+import { useRequestsHeld } from '../../lib/request-gate';
 import { useAuth } from '../AuthProvider';
 import { ProjectChatComposer } from '../project-chat/ProjectChatComposer';
 
@@ -58,6 +59,7 @@ export function ArchivedForkComposer({
   workspaceExpired?: boolean;
 }) {
   const { user } = useAuth();
+  const requestsHeld = useRequestsHeld();
   const navigate = useNavigate();
   const storageKey = `${STORAGE_PREFIX}${user?.id}:${projectId}:${sessionId}`;
   const [intent, setIntent] = useState(() => readIntent(storageKey));
@@ -199,7 +201,11 @@ export function ArchivedForkComposer({
         }}
         sending={sending}
         readOnly={!!intent}
-        placeholder="Write a prompt to fork this archived chat..."
+        placeholder={
+          requestsHeld
+            ? 'Verifying your session...'
+            : 'Write a prompt to fork this archived chat...'
+        }
         transcribeApiUrl={transcribeApiUrl}
         focusOnMount={false}
         submitLabel="Fork"

@@ -21,6 +21,7 @@ import {
   resetStillTurnsForTests,
 } from '../../../../src/components/file-card/still-queue';
 import { FILE_PREVIEW_INLINE_MAX_BYTES, formatFileSize } from '../../../../src/lib/file-utils';
+import { holdRequests, releaseRequests } from '../../../../src/lib/request-gate';
 import { installIntersectionObserver } from '../../../helpers/intersection-observer';
 import { pdfEngine, resetPdfEngine, stubCanvasDataUrl } from '../../../helpers/pdf-engine-mock';
 import { failStillTwice } from '../../../helpers/still-read';
@@ -78,12 +79,25 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
+  releaseRequests();
   vi.useRealTimers();
   restoreCanvas();
   vi.unstubAllGlobals();
 });
 
 describe('a PDF card', () => {
+  it('starts its read, and the clock on it, only when the identity is confirmed', async () => {
+    holdRequests();
+    fakeClock();
+    render(<FileSummaryRow file={pdf()} />);
+    act(() => screenEdge.reveal());
+    await pass(DEFAULT_FILE_STILL_READ_TIMEOUT_MS * 3);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.useRealTimers();
+    act(() => releaseRequests());
+    expect(await screen.findByTestId('file-pdf-cover')).toBeInTheDocument();
+  });
+
   it('reads nothing until it is on screen, then shows the cover and the page count', async () => {
     pdfEngine.pages = 17;
     render(<FileSummaryRow file={pdf()} />);

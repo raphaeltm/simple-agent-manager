@@ -2,12 +2,15 @@ import { useIsFetching } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { BACKGROUND_FETCH_DELAY_MS } from '../lib/project-query-config';
+import { useRequestsHeld } from '../lib/request-gate';
 
 export function BackgroundFetchIndicator() {
   const backgroundFetchCount = useIsFetching({
     predicate: (query) => query.state.data !== undefined,
   });
-  const isRefreshing = backgroundFetchCount > 0;
+  // A held read is waiting for the session check, not on its way.
+  const requestsHeld = useRequestsHeld();
+  const isRefreshing = backgroundFetchCount > 0 && !requestsHeld;
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {

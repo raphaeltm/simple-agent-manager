@@ -144,7 +144,7 @@ export function ProjectChatComposer({
 
   useEffect(() => {
     fitTextareaHeight();
-  }, [value, fitTextareaHeight]);
+  }, [value, placeholder, fitTextareaHeight]);
 
   // The height depends on the width too: a box first measured while its row was narrower
   // (controls that leave once profiles load, a rotation) would keep a wrapped placeholder's

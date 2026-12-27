@@ -2046,6 +2046,10 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 | `VITE_QUERY_PERSIST_MAX_AGE_MS`              | `86400000` (24 h)  | How long the persisted query cache may be restored after its last save                                                                               |
 | `VITE_QUERY_PERSIST_THROTTLE_MS`             | `1000`             | Minimum gap between IndexedDB writes of the query cache                                                                                              |
 | `VITE_QUERY_PERSIST_RESTORE_TIMEOUT_MS`      | `250`              | Budget for the initial cache restore before failing open to no cache                                                                                 |
+| `VITE_CHAT_PAINT_BEFORE_AUTH`                | `standalone`       | Where a saved chat may be shown before the sign-in check: `standalone` (installed app), `always` or `never`                                          |
+| `VITE_IDENTITY_HINT_MAX_AGE_MS`              | `86400000` (24 h)  | How long after the last confirmed sign-in check a saved chat may be shown first                                                                      |
+| `VITE_SESSION_CONFIRM_NOTICE_MS`             | `8000`             | How long the sign-in check may take before a saved chat says SAM can't be reached                                                                    |
+| `VITE_SESSION_CONFIRM_RETRY_MS`              | `5000`             | Pause between sign-in checks after one failed, while a saved chat is shown                                                                           |
 | `VITE_CHAT_TRANSCRIPT_CACHE_TTL_MS`          | `86400000` (24 h)  | How long a chat transcript stays cached after it was last used                                                                                       |
 | `VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS`    | `20`               | Most chat transcripts cached at once; older ones are evicted                                                                                         |
 | `VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS`      | `500`              | Newest rows of each chat transcript written to IndexedDB                                                                                             |
@@ -2087,7 +2091,8 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 
 The control-plane UI writes an allowlisted slice of its query cache to IndexedDB so a full page
 reload paints from cache instead of refetching. Persisted slices are limited to allowlisted
-project summaries, stripped library indexes, and project-chat session messages. Credentials,
+project summaries, stripped library indexes, project-chat session messages and, in the installed app,
+the short copy of a project described below. Credentials,
 admin diagnostics, node and workspace runtime details, file contents, signed URLs, and mutation state
 are never written to disk.
 
@@ -2109,7 +2114,22 @@ chat that is not cached loads its newest page first, and older history loads as 
 disk each transcript keeps only its newest `VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS` rows, however far
 back it was read, so a chat restored after a reload pages older history back in the same way. Every
 open tab saves its own chats, so several tabs together can hold more than the maximum on disk until
-the app next loads. The cache is only read after the sign-in check completes.
+the app next loads.
+
+In a browser tab the cache is only read after the sign-in check completes. The installed app reads it
+first when it opens on a project chat: it keeps the id and name of the last user the server confirmed
+(in `localStorage`, usable for `VITE_IDENTITY_HINT_MAX_AGE_MS` by the device's clock) and shows that
+user's saved chat while the check runs. Until the server confirms the same user, the app sends nothing
+but the check, writes nothing to the cache and disables the message box and every button that sends or changes
+something; pictures and diagrams wait too. The saved copy is deleted if the server names nobody or somebody else, refuses the
+check, no longer approves the user, or still wants their second factor. For this the installed app
+also saves a short copy of the project: its id, name, repository, provider, default branch, default
+workspace profile, default dev container and whether other people use it.
+
+`VITE_CHAT_PAINT_BEFORE_AUTH` chooses where this applies: `standalone` (the installed app only),
+`always` (browser tabs too) or `never`. Like every `VITE_` setting it is read at build time. The deploy
+doesn't pass on this setting or `VITE_IDENTITY_HINT_MAX_AGE_MS`: build the web app yourself to change
+them.
 
 ## Analytics
 

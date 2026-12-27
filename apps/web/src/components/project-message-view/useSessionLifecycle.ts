@@ -12,9 +12,14 @@ import type {
   MessageCommentRealtimeEvent,
   SessionStateSnapshot,
 } from '../../lib/api';
-import { getTranscribeApiUrl, getWorkspaceConnectionToken, sendFollowUpPrompt } from '../../lib/api';
+import {
+  getTranscribeApiUrl,
+  getWorkspaceConnectionToken,
+  sendFollowUpPrompt,
+} from '../../lib/api';
 import type { PromptDeliveryUpdate } from '../../lib/prompt-delivery-update';
 import { deliveryUpdateMetadataPatch } from '../../lib/prompt-delivery-update';
+import { useRequestsHeld } from '../../lib/request-gate';
 import { isWorkspaceOperational } from '../../lib/workspace-status-utils';
 import { DEFAULT_ATTACHMENT_MESSAGE } from '../../pages/project-chat/useAttachments';
 import { optimisticUserMessage, refreshIdleCleanupAfterSend } from './send-follow-up-helpers';
@@ -157,6 +162,7 @@ export function useSessionLifecycle(
   const transcribeApiUrl = getTranscribeApiUrl();
 
   // ── DO WebSocket (sole message source) ──
+  const requestsHeld = useRequestsHeld();
   const { connectionState, retry: retryWs } = useChatWebSocket({
     projectId,
     sessionId,
@@ -170,7 +176,7 @@ export function useSessionLifecycle(
     // poll. Opening the socket for that bounded window (and only then — an
     // ordinary sleeping session still connects nothing) is what makes the push
     // half of wake progress actually reach the user.
-    enabled: session?.status === 'active' || wake.isWaking,
+    enabled: !requestsHeld && (session?.status === 'active' || wake.isWaking),
     onMessageAppend: useCallback(
       (append: ChatMessageAppend) => {
         const applied = appendMessageContent(append);
