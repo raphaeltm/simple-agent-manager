@@ -199,22 +199,13 @@ func newWorkspaceBuildQueueDepthTestServer(
 ) *Server {
 	t.Helper()
 
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("generate RSA key: %v", err)
-	}
-	jwks := buildWorkspaceCreateJWKS(privateKey.Public().(*rsa.PublicKey))
-	jwksServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(jwks)
-	}))
-	t.Cleanup(jwksServer.Close)
+	_, jwksURL := startWorkspaceCreateJWKSServer(t)
 
 	dir := t.TempDir()
 	cfg := &config.Config{
 		NodeID:                   nodeID,
 		ControlPlaneURL:          "http://localhost:8787",
-		JWKSEndpoint:             jwksServer.URL,
+		JWKSEndpoint:             jwksURL,
 		JWTIssuer:                "test-issuer",
 		JWTAudience:              "test-audience",
 		CookieName:               "vm_session",
@@ -687,24 +678,31 @@ func newWorkspaceCreateServer(t *testing.T, controlPlaneURL string, validator *a
 
 func newWorkspaceCreateJWTValidator(t *testing.T, nodeID string) (*auth.JWTValidator, *rsa.PrivateKey) {
 	t.Helper()
+	privateKey, jwksURL := startWorkspaceCreateJWKSServer(t)
+
+	validator, err := auth.NewJWTValidator(jwksURL, nodeID, "test-issuer", "test-audience")
+	if err != nil {
+		t.Fatalf("create JWT validator: %v", err)
+	}
+	t.Cleanup(validator.Close)
+	return validator, privateKey
+}
+
+// startWorkspaceCreateJWKSServer serves a fresh RSA key as a JWKS for the length of the test
+// and returns the private key and the JWKS URL.
+func startWorkspaceCreateJWKSServer(t *testing.T) (*rsa.PrivateKey, string) {
+	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("generate RSA key: %v", err)
 	}
-
 	jwks := buildWorkspaceCreateJWKS(privateKey.Public().(*rsa.PublicKey))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(jwks)
 	}))
 	t.Cleanup(server.Close)
-
-	validator, err := auth.NewJWTValidator(server.URL, nodeID, "test-issuer", "test-audience")
-	if err != nil {
-		t.Fatalf("create JWT validator: %v", err)
-	}
-	t.Cleanup(validator.Close)
-	return validator, privateKey
+	return privateKey, server.URL
 }
 
 func buildWorkspaceCreateJWKS(pub *rsa.PublicKey) []byte {

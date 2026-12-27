@@ -1,3 +1,5 @@
+import { isVmSessionCookieName } from './workspace-session-cookies';
+
 /** Preview apps must never receive control-plane or VM-agent session cookies. */
 export function stripPreviewAuthCookies(headers: Headers): void {
   const cookie = headers.get('cookie');
@@ -5,14 +7,11 @@ export function stripPreviewAuthCookies(headers: Headers): void {
   const retained = cookie
     .split(';')
     .filter((part) => {
-      const name = part
-        .slice(0, part.indexOf('='))
-        .trim()
-        .replace(/^__(?:Secure|Host)-/, '');
+      const rawName = part.slice(0, part.indexOf('=')).trim();
+      const name = rawName.replace(/^__(?:Secure|Host)-/, '');
       return (
         name !== 'sam_port_access' &&
-        name !== 'vm_session' &&
-        !name.startsWith('vm_session_') &&
+        !isVmSessionCookieName(rawName) &&
         !name.startsWith('better-auth.')
       );
     })

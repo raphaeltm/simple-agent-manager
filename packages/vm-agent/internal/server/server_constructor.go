@@ -29,23 +29,13 @@ func New(cfg *config.Config) (*Server, error) {
 		return nil, fmt.Errorf("failed to create JWT validator: %w", err)
 	}
 
-	// Derive cookie domain from control plane URL for cross-subdomain sharing.
-	// This allows session cookies set on ws-ABC123.example.com to also be sent
-	// to ws-ABC123--3000.example.com (port proxy subdomains).
-	baseDomain := config.DeriveBaseDomain(cfg.ControlPlaneURL)
-	cookieDomain := ""
-	if baseDomain != "" {
-		cookieDomain = "." + baseDomain
-	}
-
-	// Create session manager with full configuration
+	// Session cookies are host-only (see auth.SessionManager.sessionCookie).
 	sessionManager := auth.NewSessionManagerWithConfig(auth.SessionManagerConfig{
 		CookieName:      cfg.CookieName,
 		Secure:          cfg.CookieSecure,
 		TTL:             cfg.SessionTTL,
 		CleanupInterval: cfg.SessionCleanupInterval,
 		MaxSessions:     cfg.SessionMaxCount,
-		CookieDomain:    cookieDomain,
 	})
 
 	containerContext := newServerContainerContext(cfg)
