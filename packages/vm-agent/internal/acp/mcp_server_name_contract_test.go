@@ -91,8 +91,8 @@ func TestMcpServerNameContract_Normalizes(t *testing.T) {
 }
 
 // Header names are judged as exact strings on both sides — no trimming or case folding — so a
-// name the control plane stores is byte-for-byte the name written into TOML and mcp-remote
-// arguments. The TypeScript half checks MCP_CONNECTION_HEADER_NAME_PATTERN against the same list.
+// name the control plane stores is byte-for-byte the name written into TOML and sent to the
+// server. The TypeScript half checks MCP_CONNECTION_HEADER_NAME_PATTERN against the same list.
 func TestMcpHeaderNameContract(t *testing.T) {
 	t.Parallel()
 	contract := loadMcpNameContract(t)

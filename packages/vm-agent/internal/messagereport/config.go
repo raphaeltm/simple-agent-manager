@@ -62,7 +62,8 @@ type Config struct {
 	HTTPTimeout time.Duration
 
 	// ResponseMaxBytes bounds the amount of response body retained for retry
-	// diagnostics when the control plane rejects a batch.
+	// diagnostics when the control plane rejects a batch. It does not limit
+	// recognising SAM's refusal, which reads up to samAnswerReadMaxBytes.
 	ResponseMaxBytes int
 
 	// AuthRenewalWait is how long delivery may stay paused on a rejected (401)

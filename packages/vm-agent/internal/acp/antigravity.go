@@ -11,6 +11,15 @@ import (
 // verifies the archive digest before extraction.
 const antigravityVersion = "1.4.5"
 
+// antigravityArgsOn is what the server is started with. The empty uid is an option of the Linux build's
+// launcher; the Mac build ends with "Unknown command line flag 'uid'".
+func antigravityArgsOn(system string) []string {
+	if system == "darwin" {
+		return nil
+	}
+	return []string{"--uid="}
+}
+
 //go:embed antigravity_install.sh
 var antigravityInstallScript string
 

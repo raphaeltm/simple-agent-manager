@@ -7,14 +7,6 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 )
 
-const (
-	ampMcpRemotePackage = "mcp-remote@0.1.38"
-	ampMcpTokenEnvVar   = "SAM_MCP_TOKEN"
-	// ampMcpHeaderEnvVarPrefix + index names the variable that carries a custom header's value
-	// into the mcp-remote bridge, so values stay out of argv exactly like the token.
-	ampMcpHeaderEnvVarPrefix = "SAM_MCP_HEADER_"
-)
-
 // maxMcpHeaderNameLen bounds a control-plane-supplied header name. It mirrors
 // MCP_CONNECTION_HEADER_NAME_MAX_LENGTH in packages/shared/src/types/mcp-connection.ts; the two
 // are pinned together by packages/shared/src/fixtures/mcp-server-name-contract.json.
@@ -65,7 +57,7 @@ type McpHeader struct {
 
 // httpHeaders returns every header the server receives, in order: the bearer token as
 // Authorization, then the custom headers. Harnesses that take a literal header list use it;
-// Codex and Amp route values through environment variables and build their own.
+// Codex routes values through environment variables and builds its own.
 func (e McpServerEntry) httpHeaders() []McpHeader {
 	headers := make([]McpHeader, 0, len(e.Headers)+1)
 	if e.Token != "" {
@@ -83,9 +75,8 @@ func (e McpServerEntry) safeForConfigFile() bool {
 		e.ValidateHeaders() == nil
 }
 
-// ValidMcpHeaderName reports whether name can be written as a TOML key and passed to
-// mcp-remote as `--header name:value`: 1-64 letters, digits, hyphens or underscores.
-// mcp-remote silently drops any header whose name falls outside that set.
+// ValidMcpHeaderName reports whether name can be written as a TOML key and sent as an
+// HTTP header: 1-64 letters, digits, hyphens or underscores.
 //
 // This mirrors MCP_CONNECTION_HEADER_NAME_PATTERN in packages/shared/src/types/mcp-connection.ts
 // — keep the two in sync. Unlike server names, header names are judged exactly as sent.
@@ -165,7 +156,7 @@ func mcpHeadersTOMLTable(headers []McpHeader, value func(index int, header McpHe
 
 // buildAcpMcpServers converts McpServerEntry configs into acpsdk.McpServer
 // entries for NewSession/LoadSession requests.
-func buildAcpMcpServers(entries []McpServerEntry, agentType string) []acpsdk.McpServer {
+func buildAcpMcpServers(entries []McpServerEntry) []acpsdk.McpServer {
 	if len(entries) == 0 {
 		return []acpsdk.McpServer{}
 	}
@@ -173,10 +164,6 @@ func buildAcpMcpServers(entries []McpServerEntry, agentType string) []acpsdk.Mcp
 	names := ResolveMcpServerNames(entries)
 	for i, e := range entries {
 		name := names[i]
-		if agentType == "amp" {
-			servers = append(servers, buildAmpMcpServer(name, e))
-			continue
-		}
 		// ACP requires an array, including when the server has no headers.
 		headers := make([]acpsdk.HttpHeader, 0, len(e.Headers)+1)
 		for _, header := range e.httpHeaders() {
@@ -192,41 +179,4 @@ func buildAcpMcpServers(entries []McpServerEntry, agentType string) []acpsdk.Mcp
 		})
 	}
 	return servers
-}
-
-// KNOWN EXPOSURE (idea 01M0QQ7PTBDPG0DVR10XMKB679): entry.URL is passed as a positional CLI
-// argument, so it is visible in /proc/<pid>/cmdline to anything running as the same container
-// user. That is fine for SAM's own static endpoint but NOT for a bring-your-own connection,
-// where the URL can itself be a credential (pre-signed MCP URLs). The token and header values
-// below are already kept out of argv for exactly this reason; the URL should get the same
-// treatment once it is verified how mcp-remote accepts a URL from the environment.
-func buildAmpMcpServer(name string, entry McpServerEntry) acpsdk.McpServer {
-	// ACP requires an array, including when the bridge needs no environment.
-	env := make([]acpsdk.EnvVariable, 0, len(entry.Headers)+1)
-	args := []string{"-y", ampMcpRemotePackage, entry.URL}
-	if entry.Token != "" {
-		env = append(env, acpsdk.EnvVariable{
-			Name:  ampMcpTokenEnvVar,
-			Value: entry.Token,
-		})
-		// mcp-remote expands ${ENV_VAR} references in --header values internally.
-		// The token is passed via env var (not in CLI args) to avoid /proc visibility.
-		args = append(args, "--header", "Authorization:Bearer ${"+ampMcpTokenEnvVar+"}")
-	}
-	// Custom headers take the same route: only the header NAME reaches argv.
-	for i, header := range entry.Headers {
-		envVar := fmt.Sprintf("%s%d", ampMcpHeaderEnvVarPrefix, i)
-		env = append(env, acpsdk.EnvVariable{Name: envVar, Value: header.Value})
-		args = append(args, "--header", header.Name+":${"+envVar+"}")
-	}
-	args = append(args, "--silent")
-
-	return acpsdk.McpServer{
-		Stdio: &acpsdk.McpServerStdio{
-			Name:    name,
-			Command: "npx",
-			Args:    args,
-			Env:     env,
-		},
-	}
 }

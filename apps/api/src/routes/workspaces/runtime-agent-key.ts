@@ -40,6 +40,7 @@ import {
   persistAgentCredentialAttribution,
   platformProxyAttribution,
 } from './agent-credential-attribution';
+import { assertAgentKeyMatchesSessionAgentType } from './agent-key-session-binding';
 import { callbackJsonWithJit } from './runtime-callback-response';
 function getProxyCapability(agentType: string) {
   const capability = HARNESS_CAPABILITIES.find((entry) => entry.agentType === agentType);
@@ -90,6 +91,13 @@ runtimeRoutes.post('/:id/agent-key', jsonValidator(AgentTypeBodySchema), async (
   const db = drizzle(c.env.DATABASE, { schema });
 
   const workspace = await assertWorkspaceCallbackResourceById(c.env, workspaceId, 'agent_key');
+  // Before any credential is read: the key is only for the agent type the session runs.
+  await assertAgentKeyMatchesSessionAgentType(c.env, {
+    workspaceId,
+    userId: workspace.userId,
+    agentType: body.agentType,
+    agentSessionId: body.agentSessionId,
+  });
 
   // OpenCode always uses a user-supplied credential (zen/go/custom). It never
   // routes through the SAM platform proxy, so it always requires a dedicated key.

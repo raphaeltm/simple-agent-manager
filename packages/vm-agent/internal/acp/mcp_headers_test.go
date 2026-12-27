@@ -3,16 +3,14 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
-// Custom MCP headers reach four harness formats: ACP HTTP header lists (Claude Code and most
-// agents), Codex config.toml, Vibe config.toml, and mcp-remote arguments for Amp. These tests
-// pin each format to the one entry below, and prove secret values only ever travel where the
+// Custom MCP headers reach three harness formats: ACP HTTP header lists (Claude Code and most
+// agents), Codex config.toml and Vibe config.toml. These tests pin each format to the one entry below, and prove secret values only ever travel where the
 // bearer token already travels.
 
 const composioAPIKey = "ak_live_composio_secret"
@@ -28,18 +26,13 @@ func composioEntry() McpServerEntry {
 	}
 }
 
-// mcpRemoteHeaderArg is the parser mcp-remote@0.1.38 applies to each `--header` argument
-// (dist/chunk-65X3S4HB.js:20713). An argument it cannot parse is dropped with only a log line,
-// so the header would silently never be sent.
-var mcpRemoteHeaderArg = regexp.MustCompile(`^([A-Za-z0-9_-]+):\s*(.*)$`)
-
 func TestBuildAcpMcpServers_SendsCustomHeadersAfterAuthorization(t *testing.T) {
 	t.Parallel()
 
 	entry := composioEntry()
 	entry.Token = "bearer-token"
 
-	servers := buildAcpMcpServers([]McpServerEntry{entry}, "claude-code")
+	servers := buildAcpMcpServers([]McpServerEntry{entry})
 
 	if len(servers) != 1 || servers[0].Http == nil {
 		t.Fatalf("expected one HTTP server, got %#v", servers)
@@ -64,7 +57,7 @@ func TestBuildAcpMcpServers_CustomHeadersWithoutBearerToken(t *testing.T) {
 	t.Parallel()
 
 	// Composio's shape: no bearer token, the API key travels in its own header.
-	servers := buildAcpMcpServers([]McpServerEntry{composioEntry()}, "claude-code")
+	servers := buildAcpMcpServers([]McpServerEntry{composioEntry()})
 
 	wire, err := json.Marshal(servers[0])
 	if err != nil {
@@ -89,56 +82,6 @@ func TestBuildAcpMcpServers_CustomHeadersWithoutBearerToken(t *testing.T) {
 	}
 	if decoded.Headers[0].Name != "x-api-key" || decoded.Headers[0].Value != composioAPIKey {
 		t.Errorf("first wire header = %#v, want x-api-key", decoded.Headers[0])
-	}
-}
-
-func TestBuildAmpMcpServer_HeaderValuesTravelInEnvNotArgs(t *testing.T) {
-	t.Parallel()
-
-	entry := composioEntry()
-	entry.Token = "bearer-token"
-	server := buildAcpMcpServers([]McpServerEntry{entry}, "amp")[0].Stdio
-	if server == nil {
-		t.Fatal("expected the Amp stdio bridge")
-	}
-
-	env := map[string]string{}
-	for _, variable := range server.Env {
-		env[variable.Name] = variable.Value
-	}
-
-	// Every --header argument must parse the way mcp-remote parses it, and its value must be
-	// an ${ENV} reference that resolves to the intended secret.
-	sent := map[string]string{}
-	for i, arg := range server.Args {
-		if arg != "--header" {
-			continue
-		}
-		match := mcpRemoteHeaderArg.FindStringSubmatch(server.Args[i+1])
-		if match == nil {
-			t.Fatalf("mcp-remote would drop header argument %q", server.Args[i+1])
-		}
-		reference := strings.TrimSuffix(strings.TrimPrefix(match[2], "${"), "}")
-		value, ok := env[reference]
-		if !ok && match[1] != "Authorization" {
-			t.Fatalf("header %s references %q, which is not in the bridge env", match[1], match[2])
-		}
-		sent[match[1]] = value
-	}
-
-	if sent["x-api-key"] != composioAPIKey || sent["X-Org_Id"] != "org-42" {
-		t.Errorf("custom headers resolved to %#v", sent)
-	}
-	if env[ampMcpTokenEnvVar] != "bearer-token" {
-		t.Errorf("bearer token env = %q, want it kept alongside the custom headers", env[ampMcpTokenEnvVar])
-	}
-	for _, arg := range server.Args {
-		if strings.Contains(arg, composioAPIKey) || strings.Contains(arg, "org-42") {
-			t.Fatalf("header value leaked into argv (visible in /proc/*/cmdline): %q", arg)
-		}
-	}
-	if last := server.Args[len(server.Args)-1]; last != "--silent" {
-		t.Errorf("last arg = %q, want --silent after every header", last)
 	}
 }
 

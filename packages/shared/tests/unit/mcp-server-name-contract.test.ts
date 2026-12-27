@@ -72,7 +72,7 @@ describe('MCP server name contract (TypeScript side)', () => {
 /**
  * Header names are judged as exact strings on both sides — no trimming or case folding — so a
  * name the control plane stores is byte-for-byte the name the vm-agent writes into TOML and
- * mcp-remote arguments. The Go half is TestMcpHeaderNameContract in mcp_server_name_contract_test.go.
+ * sends to the server. The Go half is TestMcpHeaderNameContract in mcp_server_name_contract_test.go.
  */
 describe('MCP custom header name contract (TypeScript side)', () => {
   it('accepts every header name the contract marks valid', () => {
