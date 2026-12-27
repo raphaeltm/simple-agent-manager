@@ -28,4 +28,21 @@ describe('logger JWT redaction', () => {
       expect.objectContaining({ version: '1.2.3', host: 'api.example.com', id: 'eyJ.short.x' })
     );
   });
+
+  it('redacts a JWT after a query separator or whitespace', () => {
+    const entry = captureInfo({ q: `/agent/ws?token=${JWT}`, msg: `rejected ${JWT} here` });
+    expect(entry.q).toBe('/agent/ws?token=[REDACTED]');
+    expect(entry.msg).toBe('rejected [REDACTED] here');
+  });
+
+  // A logged path or client error string is attacker-chosen. `eyJ-eyJ-…` with no dots made the
+  // previous pattern rescan the rest of the value from every `-`: about 3 s for 64,000 characters.
+  it('sanitizes a long adversarial value in linear time', () => {
+    const adversarial = 'eyJ-'.repeat(16_000);
+    const started = performance.now();
+    const entry = captureInfo({ path: adversarial });
+    const elapsedMs = performance.now() - started;
+    expect(entry.path).toBe(adversarial);
+    expect(elapsedMs).toBeLessThan(500);
+  });
 });

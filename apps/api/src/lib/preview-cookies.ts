@@ -26,7 +26,7 @@ function dropCookies(headers: Headers, drop: (name: string) => boolean): void {
 }
 
 /** Preview apps must never receive control-plane or VM-agent session cookies. */
-export function stripPreviewAuthCookies(headers: Headers): void {
+function stripPreviewAuthCookies(headers: Headers): void {
   dropCookies(headers, (name) => isControlPlaneCookie(name) || isVmAgentSessionCookie(name));
 }
 
@@ -34,6 +34,23 @@ export function stripPreviewAuthCookies(headers: Headers): void {
  * Requests to a workspace's VM agent keep the agent's own session cookie (`vm_session_*`, which
  * the agent issues and reads) and lose every control-plane cookie, which the agent never reads.
  */
-export function stripControlPlaneCookies(headers: Headers): void {
+function stripControlPlaneCookies(headers: Headers): void {
   dropCookies(headers, isControlPlaneCookie);
+}
+
+/**
+ * Credentials a request to a workspace node keeps. Port requests go to the user's own app and keep
+ * their `Authorization` header; preview auth cookies are dropped. Workspace (agent) requests keep
+ * only the agent's own session cookie and lose `Authorization`: the Worker authenticates them by
+ * session cookie or `?token=` and hands the node a token it minted, while the VM agent would read
+ * a forwarded `Authorization: Bearer` before that token
+ * (`packages/vm-agent/internal/server/workspace_request_auth.go`).
+ */
+export function stripNodeRequestCredentials(headers: Headers, targetPort: number | null): void {
+  if (targetPort !== null) {
+    stripPreviewAuthCookies(headers);
+    return;
+  }
+  stripControlPlaneCookies(headers);
+  headers.delete('authorization');
 }

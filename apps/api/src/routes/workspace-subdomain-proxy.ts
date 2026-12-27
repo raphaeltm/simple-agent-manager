@@ -14,7 +14,7 @@ import { createAuth } from '../auth';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log, serializeError } from '../lib/logger';
-import { stripControlPlaneCookies, stripPreviewAuthCookies } from '../lib/preview-cookies';
+import { stripNodeRequestCredentials } from '../lib/preview-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
 import {
@@ -248,8 +248,7 @@ export async function workspaceSubdomainProxy(
     }
 
     const headers = new Headers(c.req.raw.headers);
-    if (targetPort !== null) stripPreviewAuthCookies(headers);
-    else stripControlPlaneCookies(headers);
+    stripNodeRequestCredentials(headers, targetPort);
     headers.delete('x-sam-node-id');
     headers.delete('x-sam-workspace-id');
     headers.delete('x-forwarded-host');
@@ -393,8 +392,7 @@ export async function workspaceSubdomainProxy(
 
   // Strip client-supplied routing headers and inject trusted routing context.
   const headers = new Headers(c.req.raw.headers);
-  if (targetPort !== null) stripPreviewAuthCookies(headers);
-  else stripControlPlaneCookies(headers);
+  stripNodeRequestCredentials(headers, targetPort);
   headers.delete('x-sam-node-id');
   headers.delete('x-sam-workspace-id');
   headers.delete('x-forwarded-host');

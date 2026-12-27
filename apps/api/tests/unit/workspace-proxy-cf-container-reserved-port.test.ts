@@ -323,6 +323,57 @@ describe('cf-container workspace port routes', () => {
     expect(forwarded.headers.get('X-SAM-Proxied-Request')).toBe('1');
   });
 
+  // Rule 61: the Instant runtime gets the same narrowing as the VM path
+  // (tests/workers/workspace-token-reach.test.ts covers the VM path end to end).
+  it('hands an Instant container a re-signed token and none of the control-plane credentials', async () => {
+    const verified = {
+      workspace: WORKSPACE_ID,
+      subject: 'user-1',
+      sessionToken: 'token-session-1',
+      expiresAtSeconds: Math.floor(Date.now() / 1000) + 600,
+    };
+    mockVerifyWorkspaceConnectionToken.mockResolvedValue(verified);
+
+    const response = await worker.default.fetch(
+      new Request(
+        `https://ws-${WORKSPACE_ID.toLowerCase()}.workspaces.example.com/agent/ws?token=terminal-jwt&sessionId=s1`,
+        {
+          headers: {
+            cookie:
+              '__Secure-better-auth.session_token=cp; sam_port_access=port; vm_session_ws=agent-session; theme=dark',
+            authorization: 'Bearer terminal-jwt',
+          },
+        }
+      ),
+      containerEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const [forwarded] = proxyHttp.mock.calls[0] as [Request, number];
+    const url = new URL(forwarded.url);
+    expect(url.searchParams.getAll('token')).toEqual(['node-connection-token']);
+    expect(url.searchParams.get('sessionId')).toBe('s1');
+    expect(mockSignWorkspaceConnectionTokenForNode).toHaveBeenCalledWith(
+      verified,
+      expect.anything()
+    );
+    expect(forwarded.headers.get('cookie')).toBe('vm_session_ws=agent-session; theme=dark');
+    expect(forwarded.headers.get('authorization')).toBeNull();
+  });
+
+  it("keeps a port app's own Authorization header on an Instant port route", async () => {
+    const response = await worker.default.fetch(
+      new Request(`https://ws-${WORKSPACE_ID.toLowerCase()}--3000.workspaces.example.com/api`, {
+        headers: { authorization: 'Bearer app-own-token' },
+      }),
+      containerEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const [forwarded] = proxyHttp.mock.calls[0] as [Request, number];
+    expect(forwarded.headers.get('authorization')).toBe('Bearer app-own-token');
+  });
+
   it('leaves VM runtime port routing unchanged for the same port number', async () => {
     nodeRuntime = 'vm';
 

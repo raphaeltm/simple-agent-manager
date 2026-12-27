@@ -118,8 +118,9 @@ function scheduleErrorPersistence(
 export function handleAppError(err: Error, c: AppContext): Response {
   const path = new URL(c.req.url).pathname;
   if (isBenignDisconnect(err, path)) {
+    // Only the fixed BENIGN_DISCONNECT_PATHS reach here; none carries a credential.
     log.warn('request_disconnected', {
-      path: redactRequestPath(path),
+      path,
       method: c.req.method,
       error: err.message,
     });

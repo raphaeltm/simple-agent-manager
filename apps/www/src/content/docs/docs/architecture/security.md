@@ -372,8 +372,10 @@ Chat and boot-log WebSocket connections use short-lived JWTs:
 1. Browser requests a workspace connection token: `POST /api/workspace-connection/token`
 2. API signs a JWT with the workspace ID and user ID
 3. Browser connects: `wss://ws-{id}.domain/agent/ws?token=...`
-4. Worker proxies the WebSocket to the VM Agent
+4. Worker verifies the token (or the browser's session cookie), then proxies the WebSocket to the VM Agent with a token of its own: the same workspace, user and expiry, signed again without the browser's control-plane session claim (`setNodeConnectionToken` in `apps/api/src/routes/workspace-node-token.ts`, `signWorkspaceConnectionTokenForNode` in `apps/api/src/services/jwt.ts`). The Worker refuses that token if it is presented back to it, because it carries no live session.
 5. VM Agent validates the JWT against the API's JWKS endpoint (`/.well-known/jwks.json`)
+
+Requests to the agent itself keep only the agent's own `vm_session*` cookie: control-plane cookies (`better-auth.*`, `sam_port_access`) and the `Authorization` header are not forwarded. Port requests (`ws-{id}--{port}`) go to the user's application and keep its `Authorization` header, while every SAM auth cookie is removed (`stripNodeRequestCredentials` in `apps/api/src/lib/preview-cookies.ts`). The same rules apply to Instant workspaces and to the self-hosted WebSocket gateway.
 
 ## Bootstrap Security
 
@@ -394,7 +396,7 @@ New nodes use per-node Origin CA key material rather than a platform-shared priv
 3. The API Worker verifies the callback token is node-scoped and matches `:id`, then signs the CSR through Cloudflare Origin CA using `CF_API_TOKEN` (`apps/api/src/routes/node-lifecycle.ts`, `apps/api/src/services/origin-ca-certificates.ts`).
 4. The VM stores the returned certificate at `/etc/sam/tls/origin-ca.pem` and starts the VM agent with `TLS_CERT_PATH` and `TLS_KEY_PATH`.
 
-Each certificate names one hostname: the node's own backend hostname, `{nodeId}.vm.BASE_DOMAIN` (`buildOriginCaHostnames` in `apps/api/src/services/origin-ca-certificates.ts`). That is the only name the API Worker uses to reach a node (`getNodeBackendHostname` in `apps/api/src/services/dns-core.ts`); browser-facing `ws-*` names end at Cloudflare's edge and reach the node only as `X-Forwarded-Host`. The private key is no longer shared across nodes or embedded in static cloud-init user-data. Each node receives a distinct private key and short-lived certificate, with `ORIGIN_CA_CERT_VALIDITY_DAYS` defaulting to 7 days.
+Each certificate names one hostname: the node's own backend hostname, `{nodeId}.vm.BASE_DOMAIN` (`buildOriginCaHostnames` in `apps/api/src/services/origin-ca-certificates.ts`). That is the only name the API Worker uses to reach a node (`getNodeBackendHostname` in `apps/api/src/services/dns-core.ts`); browser-facing `ws-*` names end at Cloudflare's edge and reach the node only as `X-Forwarded-Host`. A node keeps the certificate it was issued at first boot, so nodes created before this narrowing hold a certificate with broader names until they are replaced. The private key is no longer shared across nodes or embedded in static cloud-init user-data. Each node receives a distinct private key and short-lived certificate, with `ORIGIN_CA_CERT_VALIDITY_DAYS` defaulting to 7 days.
 
 ### Preview credential isolation
 
@@ -552,7 +554,7 @@ triggers (`findSignedWebhookTrigger`).
 
 ## Secret Redaction in Logs and Diagnostics
 
-Credential tokens are stripped before text reaches a log line or a stored diagnostic: OpenAI and Anthropic `sk-...` keys (including `sk-proj-...` and `sk-ant-...`), OpenCode `oc_sk_...` keys, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), and SAM personal access and webhook tokens. Every API redactor takes these token shapes from one definition, `redactCredentialTokens` in `packages/worker-core/src/credential-token-redaction.ts`: structured Worker logs (`packages/worker-core/src/logger.ts`), stored VM agent error reports and debug-agent evidence (`redactSensitiveData`), comment directives delivered to agents, deployment publish and apply events, Report Issue text, and agent sign-in helper diagnostics. `Bearer ...` and `Basic ...` values are matched by each redactor's own rule, because those are also ordinary words and a log line can afford to over-redact where text shown to a user cannot. Redaction is pattern-based and best-effort - a safety net, not a reason to paste secrets anywhere.
+Credential tokens are stripped before text reaches a log line or a stored diagnostic: OpenAI and Anthropic `sk-...` keys (including `sk-proj-...` and `sk-ant-...`), OpenCode `oc_sk_...` keys, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), and SAM personal access and webhook tokens. Every API redactor takes these token shapes from one definition, `redactCredentialTokens` in `packages/worker-core/src/credential-token-redaction.ts`: structured Worker logs (`packages/worker-core/src/logger.ts`), stored VM agent error reports and debug-agent evidence (`redactSensitiveData`), comment directives delivered to agents, deployment publish and apply events, Report Issue text, and agent sign-in helper diagnostics. `Bearer ...` and `Basic ...` values are matched by each redactor's own rule, because those are also ordinary words and a log line can afford to over-redact where text shown to a user cannot. Structured Worker logs also replace any compact JWT-shaped value (`JWT_VALUE_RE` in `packages/worker-core/src/logger.ts`). Request paths that carry a credential as a path segment (`/ai/proxy/:token/...`, `/api/bootstrap/:token`, `/api/projects/invite-links/:token`) are written to request logs and stored error records with that segment replaced, matched on the path the router sees (`redactRequestPath` in `apps/api/src/lib/redact-request-path.ts`). Redaction is pattern-based and best-effort - a safety net, not a reason to paste secrets anywhere.
 
 ## Shared Chat Sessions
 

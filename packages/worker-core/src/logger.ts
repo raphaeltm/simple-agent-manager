@@ -58,7 +58,10 @@ const SENSITIVE_VALUE_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*|\bsam_[A-Z
 // A compact JWS (three base64url segments, header starting `eyJ`), wherever it sits in a value:
 // a request path, a URL, an error message. Kept separate from `redactCredentialTokens`, whose
 // shapes are shared with the VM agent's canary fixture.
-const JWT_VALUE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+// A match may only start at an `eyJ` that is not inside a longer base64url run. With `\b` it could
+// start after every `-`, so a long `eyJ-eyJ-…` value (a logged URL path) cost quadratic time.
+const JWT_VALUE_RE =
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 
 function sanitizeString(value: string, redactWholeValue: boolean): string {
   if (redactWholeValue) return REDACTED;

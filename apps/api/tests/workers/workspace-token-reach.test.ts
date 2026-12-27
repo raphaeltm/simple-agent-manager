@@ -22,6 +22,7 @@ import {
   signPortAccessToken,
   signWorkspaceConnectionToken,
 } from '../../src/services/jwt';
+import { verifyWorkspaceConnectionToken } from '../../src/services/jwt-verify';
 import { seedNode, seedSignedInUser, seedUser, seedWorkspace } from './helpers/seed-d1';
 
 const testEnv = (): Env => ({ ...env }) as Env;
@@ -158,6 +159,7 @@ describe('browser requests a VM agent receives', () => {
             `vm_session_${workspaceId}=agent-value`,
             'theme=dark',
           ].join('; '),
+          Authorization: `Bearer ${token}`,
         },
       })
     );
@@ -179,6 +181,12 @@ describe('browser requests a VM agent receives', () => {
     expect(nodeClaims.iss).toBe(browserClaims.iss);
     expect(nodeClaims.exp).toBe(browserClaims.exp);
     expect(nodeClaims.sessionNotAfter).toBe(browserClaims.sessionNotAfter);
+    // Signed so the node's own checks pass: the Worker's key, issuer, audience and workspace.
+    const verified = await verifyWorkspaceConnectionToken(nodeToken, testEnv());
+    expect(verified).toEqual(expect.objectContaining({ workspace: workspaceId, subject: userId }));
+    expect(verified.sessionToken).toBeUndefined();
+    // The agent reads `Authorization: Bearer` before `?token=`, so the browser's header is dropped.
+    expect(headers.get('authorization')).toBeNull();
 
     const cookie = headers.get('cookie') ?? '';
     expect(cookie).toBe(`vm_session_${workspaceId}=agent-value; theme=dark`);
@@ -250,6 +258,7 @@ describe('browser requests a VM agent receives', () => {
       new Request(`https://${portHost}/`, {
         headers: {
           Cookie: `sam_port_access=${portToken}; ${cookie}; vm_session_${workspaceId}=agent-value`,
+          Authorization: 'Bearer app-own-value',
         },
       })
     );
@@ -259,5 +268,7 @@ describe('browser requests a VM agent receives', () => {
     expect(url.pathname).toBe(`/workspaces/${workspaceId}/ports/3000`);
     expect(decodeJwt(url.searchParams.get('token') ?? '').sub).toBe('port-proxy');
     expect(headers.get('cookie')).toBeNull();
+    // A port request goes to the user's own app, whose Authorization header is its own.
+    expect(headers.get('authorization')).toBe('Bearer app-own-value');
   });
 });

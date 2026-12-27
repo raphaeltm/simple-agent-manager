@@ -30,8 +30,34 @@ describe('redactRequestPath', () => {
       '/ai/v1/chat/completions',
       '/api/bootstrapping/x',
       '/x/ai/proxy/abc/y',
+      '/api/projects/p1/invite-links',
+      '/api/projects/p1/invite-links/link1/revoke',
+      '/api/projects/%E0%A4%A',
     ]) {
       expect(redactRequestPath(path)).toBe(path);
     }
+  });
+
+  it('replaces an invite link secret and keeps the request action', () => {
+    expect(redactRequestPath(`/api/projects/invite-links/${SEGMENT}/request`)).toBe(
+      `/api/projects/invite-links/${REDACTED_PATH_SEGMENT}/request`
+    );
+    expect(redactRequestPath(`/api/projects/invite-links/${SEGMENT}`)).toBe(
+      `/api/projects/invite-links/${REDACTED_PATH_SEGMENT}`
+    );
+  });
+
+  // The router matches the decoded path, so a percent-encoded prefix still reaches the route.
+  it('matches the path the router sees, not only its raw spelling', () => {
+    expect(redactRequestPath(`/api/%62ootstrap/${SEGMENT}`)).toBe(
+      `/api/bootstrap/${REDACTED_PATH_SEGMENT}`
+    );
+    expect(redactRequestPath(`/ai/%70roxy/${SEGMENT}/anthropic/v1/messages`)).toBe(
+      `/ai/proxy/${REDACTED_PATH_SEGMENT}/anthropic/v1/messages`
+    );
+    expect(redactRequestPath(`/api/bootstrap//${SEGMENT}`)).toBe(
+      `/api/bootstrap/${REDACTED_PATH_SEGMENT}`
+    );
+    expect(redactRequestPath(`//ai//proxy/${SEGMENT}`)).toBe(`/ai/proxy/${REDACTED_PATH_SEGMENT}`);
   });
 });

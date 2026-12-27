@@ -45,13 +45,19 @@ async function seedKey(id: string, agentType: string, provider: string, value: s
     .run(id, provider, agentType, ciphertext, iv, NOW, NOW);
 }
 
-function seedSession(id: string, agentType: string | null, status = 'running', workspace = 'w1') {
+function seedSession(
+  id: string,
+  agentType: string | null,
+  status = 'running',
+  workspace = 'w1',
+  user = 'u1'
+) {
   sqlite
     .prepare(
       `INSERT INTO agent_sessions (id, user_id, workspace_id, status, agent_type, agent_credential_generation)
-       VALUES (?, 'u1', ?, ?, ?, 0)`
+       VALUES (?, ?, ?, ?, ?, 0)`
     )
-    .run(id, workspace, status, agentType);
+    .run(id, user, workspace, status, agentType);
 }
 
 beforeEach(async () => {
@@ -67,6 +73,7 @@ beforeEach(async () => {
   } as unknown as Env;
   sqlite.exec(`
     INSERT INTO users (id, email, role, status) VALUES ('u1', 'u1@example.com', 'user', 'active');
+    INSERT INTO users (id, email, role, status) VALUES ('u2', 'u2@example.com', 'user', 'active');
     INSERT INTO projects (id, user_id, name, normalized_name, repository, default_branch, status, created_by, created_at, updated_at)
       VALUES ('p1', 'u1', 'P', 'p', 'acme/repo', 'main', 'active', 'u1', '${NOW}', '${NOW}');
     INSERT INTO nodes (id, user_id, status) VALUES ('n1', 'u1', 'running');
@@ -234,6 +241,29 @@ describe('agent-key returns the key for the session agent type only', () => {
       const result = await agentKey({ agentType: 'openai-codex' });
       expect(result.status).toBe(200);
       expect(JSON.parse(result.text).apiKey).toBe(CODEX_KEY);
+    });
+
+    it('a recovering session counts as live: its type is admitted', async () => {
+      seedSession('s-codex', 'openai-codex', 'recovery');
+      const result = await agentKey({ agentType: 'openai-codex' });
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.text).apiKey).toBe(CODEX_KEY);
+    });
+
+    // Scoping attacks on the no-session-id lookup: a live session of the requested type in another
+    // workspace, or under another user in this workspace, must not admit the request.
+    it("refuses on the strength of another workspace's live session", async () => {
+      seedSession('s-claude', 'claude-code');
+      seedSession('s-codex-w2', 'openai-codex', 'running', 'w2');
+      const result = await agentKey({ agentType: 'openai-codex' });
+      expectRefusedWithoutEffects(result, ['s-claude', 's-codex-w2']);
+    });
+
+    it("refuses on the strength of another user's live session in this workspace", async () => {
+      seedSession('s-claude', 'claude-code');
+      seedSession('s-codex-u2', 'openai-codex', 'running', 'w1', 'u2');
+      const result = await agentKey({ agentType: 'openai-codex' });
+      expectRefusedWithoutEffects(result, ['s-claude', 's-codex-u2']);
     });
 
     it('allows a workspace with no live session (nothing to compare against)', async () => {
