@@ -3,6 +3,9 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,13 +25,35 @@ func stubSelfRestartSignal(t *testing.T) *atomic.Int32 {
 	return &calls
 }
 
+// validRestartBody is the precondition the control plane sends for a VM node (no generation) with
+// a one-hour margin.
+const validRestartBody = `{"savedCallbackCredential":{"minValidSeconds":3600,"callbackGeneration":null}}`
+
 func restartRequest(token string) *http.Request {
-	request := httptest.NewRequest(http.MethodPost, "/admin/restart-agent", nil)
+	return restartRequestWithBody(token, validRestartBody)
+}
+
+func restartRequestWithBody(token, body string) *http.Request {
+	request := httptest.NewRequest(http.MethodPost, "/admin/restart-agent", strings.NewReader(body))
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	request.Header.Set("X-SAM-Node-Id", diagnosticAuthNodeID)
 	return request
+}
+
+// armSavedCredential gives the fixture a running and saved node credential, as cloud-init and
+// renewal leave them, and returns it.
+func armSavedCredential(t *testing.T, fx diagnosticAuthFixture, generation string, expires time.Time) string {
+	t.Helper()
+	token := repairCallbackToken(t, fx, diagnosticAuthNodeID, generation, expires)
+	fx.server.config.CallbackTokenFile = filepath.Join(t.TempDir(), "callback-token")
+	fx.server.callbackToken = token
+	// cloud-init writes the token followed by a newline; the agent trims it on load.
+	if err := os.WriteFile(fx.server.config.CallbackTokenFile, []byte(token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return token
 }
 
 func waitForSignals(t *testing.T, calls *atomic.Int32, want int32) {
@@ -76,6 +101,7 @@ func TestRestartAgentAnswersFirstThenSignalsOnceForRepeatedRequests(t *testing.T
 	defer fx.stop()
 	calls := stubSelfRestartSignal(t)
 	fx.server.config.SelfRestartDelay = 20 * time.Millisecond
+	armSavedCredential(t, fx, "", time.Now().Add(20*time.Hour))
 
 	first := httptest.NewRecorder()
 	fx.server.handleRestartAgent(first, restartRequest(fx.nodeToken))

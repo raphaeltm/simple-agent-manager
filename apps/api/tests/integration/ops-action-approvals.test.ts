@@ -299,6 +299,41 @@ describe('request → approve → execute', () => {
     });
   });
 
+  it('records a restart refused to keep a server reporting on the approval and in the audit', async () => {
+    edges.executeAction.mockResolvedValueOnce({
+      status: 'unsupported',
+      message: 'SAM did not restart the agent: its saved credential expires within 60 minutes.',
+      detail: { reason: 'saved_credential_expiring' },
+    });
+    const approval = await request('restart_vm_agent', NODE_A);
+    await decide(approval.id, 'approve');
+
+    const outcome = toolResult<{ result: { status: string; detail: { reason: string } } }>(
+      await execute(approval.id, 'restart_vm_agent', NODE_A)
+    );
+
+    expect(outcome.result).toMatchObject({
+      status: 'unsupported',
+      detail: { reason: 'saved_credential_expiring' },
+    });
+    expect(row(approval.id).status).toBe('executed');
+    expect(JSON.parse(String(row(approval.id).execution_result_json))).toMatchObject({
+      status: 'unsupported',
+      detail: { reason: 'saved_credential_expiring' },
+    });
+    const audit = main
+      .prepare(
+        "SELECT outcome, detail FROM operations_audit_log WHERE tool = 'ops_execute_action' AND approval_id = ?"
+      )
+      .get(approval.id) as { outcome: string; detail: string };
+    expect(audit.outcome).toBe('succeeded');
+    expect(JSON.parse(audit.detail)).toMatchObject({
+      action: 'restart_vm_agent',
+      status: 'unsupported',
+      reason: 'saved_credential_expiring',
+    });
+  });
+
   it('two concurrent executes of one approval run the action once', async () => {
     const approval = await request('delete_workspace', 'ws-1');
     await decide(approval.id, 'approve');
