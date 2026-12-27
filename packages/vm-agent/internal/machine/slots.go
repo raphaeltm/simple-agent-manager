@@ -64,7 +64,7 @@ type Slot struct {
 	// SecretShielded says the slot secret has been kept from the chat's processes since the slot was
 	// created: allocate sets it when the launcher shields the secret (launcher.ShieldsSecret), and any
 	// start without that protection clears it for good. It is never set later, because the secret
-	// lives as long as the slot, and an earlier agent passed it to the chat; a record written before
+	// lives as long as the slot and an earlier agent's start did not shield it; a record written before
 	// this field existed therefore stays without it until a new slot replaces it.
 	SecretShielded bool `json:"secretShielded,omitempty"`
 }

@@ -530,7 +530,7 @@ func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
 	}
 }
 
-// A slot whose secret the chat's own processes may read (an older start, or a Mac) must not let
+// A slot without the shield record (an earlier agent's slot, or a Mac) must not let
 // its MCP token outlive the hard lifetime: the broker answers with SAM's designed "renewal
 // unavailable", so the agent stops asking. The workspace callback token renews as before.
 func TestBrokerRefusesAnMcpTokenRenewalForASlotWhoseSecretIsNotShielded(t *testing.T) {
@@ -562,7 +562,7 @@ func TestBrokerRefusesAnMcpTokenRenewalForASlotWhoseSecretIsNotShielded(t *testi
 }
 
 // A slot counts as shielded only if its secret has been kept from the chat since the slot was
-// created. A record from an earlier agent, whose chat could read the secret, stays unshielded even
+// created. A record from an earlier agent stays unshielded even
 // when a shielding launcher starts it again: the secret is the same one.
 func TestASlotIsShieldedOnlyIfEveryStartSinceItsCreationWas(t *testing.T) {
 	stub := &stubLauncher{}

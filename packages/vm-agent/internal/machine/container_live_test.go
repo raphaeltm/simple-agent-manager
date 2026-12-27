@@ -142,7 +142,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 
 	// The broker passes on an SAM MCP token renewal only for a slot whose secret has been kept from
 	// the chat since the slot was created. A slot from an earlier agent (Docker's --init as process
-	// 1, the secret in the chat's environment) has no such record, which clearing it stands for; its
+	// 1) has no such record, which clearing it stands for; its
 	// restart below does not change that, and only the new slot that continues it renews.
 	renew := func(id string) int {
 		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get(id).Secret, "mcpToken": "mcp-" + id}
