@@ -825,6 +825,57 @@ describe('ProjectChat new chat button', () => {
     expect(await screen.findAllByText('Mine, just created')).not.toHaveLength(0);
   });
 
+  it('keeps the first chat of a project on the page while the index does not have it yet', async () => {
+    const created = { ...SESSION_1, id: 'session-new', topic: 'My first chat', taskId: 'task-new' };
+    let started = false;
+    mocks.listChatSessions.mockImplementation(
+      async (_project: string, params: { authoritative?: boolean }) =>
+        started && params.authoritative
+          ? { sessions: [created], total: 1 }
+          : { sessions: [], total: 0 }
+    );
+    mocks.listCredentials.mockResolvedValue([
+      { id: 'cred-1', provider: 'hetzner', name: 'My Hetzner', createdAt: Date.now() },
+    ]);
+    mocks.submitTask.mockImplementation(async () => {
+      started = true;
+      // The project's socket reports the chat before the start request is answered.
+      mocks.capturedOnSessionEvent?.({ type: 'session.created', payload: created });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return {
+        taskId: 'task-new',
+        sessionId: 'session-new',
+        branchName: 'sam/task-new',
+        status: 'queued',
+      };
+    });
+    // A computer of one's own starts a chat at once, before the index has caught up.
+    mocks.getProjectTask.mockResolvedValue({
+      id: 'task-new',
+      status: 'in_progress',
+      executionStep: 'running',
+      workspaceId: 'ws-new',
+      errorMessage: null,
+    });
+    renderProjectChat(`/projects/${PROJECT_ID}/chat`);
+    fireEvent.change(
+      await screen.findByPlaceholderText('Describe what you want the agent to do...'),
+      {
+        target: { value: 'Build an app' },
+      }
+    );
+    const reads = mocks.listChatSessions.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(mocks.listChatSessions.mock.calls.length).toBeGreaterThan(reads));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByTestId('message-view')).toHaveTextContent('session-new');
+    expect(screen.getAllByText('My first chat')).not.toHaveLength(0);
+    expect(screen.queryByText('What do you want to build?')).not.toBeInTheDocument();
+  });
+
   it('keeps the newest task read when an older one finishes last', async () => {
     const waiting = {
       ...SESSION_1,

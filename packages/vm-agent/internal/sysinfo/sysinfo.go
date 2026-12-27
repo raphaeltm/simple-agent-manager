@@ -102,6 +102,7 @@ type AgentInfo struct {
 
 // CollectorConfig holds configurable timeouts for the Collector.
 type CollectorConfig struct {
+	NoDocker           bool          // The computer runs without Docker: it is never asked
 	DockerTimeout      time.Duration // Timeout for Docker CLI commands (default: 10s) — used for version check
 	DockerListTimeout  time.Duration // Timeout for docker ps (default: 10s)
 	DockerStatsTimeout time.Duration // Timeout for docker stats (default: 10s)
@@ -240,7 +241,10 @@ func (c *Collector) Collect() (*SystemInfo, error) {
 	}
 	network := c.collectNetwork()
 	uptime := c.collectUptime()
-	docker := c.collectDocker()
+	docker := DockerInfo{ContainerList: []ContainerInfo{}}
+	if !c.config.NoDocker {
+		docker = c.collectDocker()
+	}
 	software := c.collectSoftware()
 	agent := c.collectAgent()
 

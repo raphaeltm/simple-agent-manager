@@ -15,7 +15,8 @@ import (
 )
 
 // measured is the disk that workspaces are on, which need not be the system's.
-var measured = sysinfo.CollectorConfig{DiskMountPath: DefaultRoot, StatFSFunc: statDisk, ReadFileFunc: readSystem()}
+var measured = sysinfo.CollectorConfig{DiskMountPath: DefaultRoot, StatFSFunc: statDisk, ReadFileFunc: readSystem(),
+	NoDocker: runtime.GOOS == "darwin"}
 
 // collector answers from memory for a few seconds.
 var collector = sysinfo.NewCollector(measured)
