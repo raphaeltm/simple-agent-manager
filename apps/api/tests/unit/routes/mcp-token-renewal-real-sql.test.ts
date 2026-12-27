@@ -70,6 +70,10 @@ function testKv() {
       const raw = store.get(`mcp:${token}`);
       return raw === undefined ? null : (JSON.parse(raw) as McpTokenData);
     },
+    /** The token's own record expires, as KV's TTL would remove it. */
+    expire(token: string): void {
+      store.delete(`mcp:${token}`);
+    },
     tokenCount(): number {
       return [...store.keys()].filter((key) => key.startsWith('mcp:')).length;
     },
@@ -274,6 +278,17 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
     const successor = (await renew(await nodeBody(MCP_TOKEN))).json.token as string;
     await revokeMcpToken(kv.kv, MCP_TOKEN);
     expect(kv.record(MCP_TOKEN)).toBeNull();
+    expect(kv.record(successor)).toBeNull();
+    expect(await validateActiveWorkspaceMcpToken(env, successor)).toBeNull();
+  });
+
+  it('revoking the original reaches the successor even after the original record expired', async () => {
+    await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS);
+    const successor = (await renew(await nodeBody(MCP_TOKEN))).json.token as string;
+    kv.expire(MCP_TOKEN);
+    // Control: the successor works until revoked.
+    expect(await validateActiveWorkspaceMcpToken(env, successor)).not.toBeNull();
+    await revokeMcpToken(kv.kv, MCP_TOKEN);
     expect(kv.record(successor)).toBeNull();
     expect(await validateActiveWorkspaceMcpToken(env, successor)).toBeNull();
   });

@@ -22,6 +22,12 @@ import { log } from '../lib/logger';
 
 /** KV key prefix for MCP tokens */
 const MCP_TOKEN_PREFIX = 'mcp:';
+/**
+ * Successor links: `mcp-successor:<token>` names the token that replaced or renewed it, and
+ * lives as long as that successor can. The token's own record (and the link inside it) can
+ * expire long before the successor does, so revocation walks these keys instead.
+ */
+const MCP_SUCCESSOR_PREFIX = 'mcp-successor:';
 
 /** Cloudflare KV's minimum `expirationTtl`. */
 export const KV_MIN_EXPIRATION_TTL_SECONDS = 60;
@@ -372,6 +378,20 @@ export async function recordMcpTokenRenewal(
  * {@link MAX_REVOCATION_RECORDS} records. Every token is still checked against its
  * workspace on each use (`mcp-token-lifecycle.ts`), which bounds a link this misses.
  */
+export async function recordMcpTokenSuccessor(
+  kv: KVNamespace,
+  token: string,
+  successorToken: string,
+  successorHardExpiryMs: number | null,
+  nowMs = Date.now()
+): Promise<void> {
+  if (successorHardExpiryMs === null) return;
+  const ttl = Math.ceil((successorHardExpiryMs - nowMs) / 1000);
+  // Under KV's minimum the successor dies within the minute anyway.
+  if (ttl < KV_MIN_EXPIRATION_TTL_SECONDS) return;
+  await kv.put(`${MCP_SUCCESSOR_PREFIX}${token}`, successorToken, { expirationTtl: ttl });
+}
+
 export async function revokeMcpToken(kv: KVNamespace, token: string): Promise<void> {
   const pending = [token];
   const seen = new Set<string>();
@@ -380,9 +400,14 @@ export async function revokeMcpToken(kv: KVNamespace, token: string): Promise<vo
     if (seen.has(current)) continue;
     seen.add(current);
     const key = `${MCP_TOKEN_PREFIX}${current}`;
-    const data = await kv.get<McpTokenData>(key, { type: 'json' });
-    await kv.delete(key);
-    for (const next of [data?.supersededBy?.successorToken, data?.renewedTo?.successorToken]) {
+    const linkKey = `${MCP_SUCCESSOR_PREFIX}${current}`;
+    const [data, linked] = await Promise.all([
+      kv.get<McpTokenData>(key, { type: 'json' }),
+      kv.get(linkKey),
+    ]);
+    await Promise.all([kv.delete(key), kv.delete(linkKey)]);
+    const links = [data?.supersededBy?.successorToken, data?.renewedTo?.successorToken, linked];
+    for (const next of links) {
       if (next && !seen.has(next)) pending.push(next);
     }
   }

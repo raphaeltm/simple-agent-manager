@@ -43,6 +43,8 @@ import {
   markMcpTokenSuperseded,
   type McpTokenData,
   mcpTokenFingerprint,
+  mcpTokenHardExpiryMs,
+  recordMcpTokenSuccessor,
   revokeMcpToken,
   storeMcpToken,
 } from './mcp-token';
@@ -221,6 +223,9 @@ export async function rotateWorkspaceMcpToken(
       await revokeMcpToken(env.KV, token).catch(() => {});
       throw err;
     }
+    // Before the marker, so revoking the old token always reaches the replacement, even
+    // after the marker's replay window. The replacement keeps the old token's lifetime.
+    await recordMcpTokenSuccessor(env.KV, presented, token, mcpTokenHardExpiryMs(data, env));
     await markMcpTokenSuperseded(
       env.KV,
       presented,

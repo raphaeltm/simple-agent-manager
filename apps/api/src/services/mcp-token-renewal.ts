@@ -58,6 +58,7 @@ import {
   mcpTokenFingerprint,
   mcpTokenHardExpiryMs,
   recordMcpTokenRenewal,
+  recordMcpTokenSuccessor,
   revokeMcpToken,
   storeMcpToken,
 } from './mcp-token';
@@ -327,6 +328,10 @@ export async function renewWorkspaceMcpToken(
     await revokeMcpToken(env.KV, token).catch(() => {});
     throw err;
   }
+  const successorExpiryMs = nowMs + successorLifetimeMs;
+  // Task-end cleanup revokes the token it recorded; this link lets that reach the successor
+  // for as long as the successor lives.
+  await recordMcpTokenSuccessor(env.KV, mcpToken, token, successorExpiryMs, nowMs);
   const linked = await recordMcpTokenRenewal(
     env.KV,
     mcpToken,
@@ -335,7 +340,6 @@ export async function renewWorkspaceMcpToken(
     env,
     nowMs
   );
-  const successorExpiryMs = nowMs + successorLifetimeMs;
   log.info('mcp_token.renewed', {
     workspaceId,
     projectId: data.projectId,

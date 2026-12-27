@@ -26,7 +26,7 @@ import {
   updateAdminSettings,
 } from '../../../src/services/admin-settings';
 import { signCallbackToken } from '../../../src/services/jwt';
-import { type McpTokenData, storeMcpToken } from '../../../src/services/mcp-token';
+import { type McpTokenData, revokeMcpToken, storeMcpToken } from '../../../src/services/mcp-token';
 import { validateActiveWorkspaceMcpToken } from '../../../src/services/mcp-token-lifecycle';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
@@ -292,6 +292,23 @@ describe('MCP token exchange replay — real SQL, real JWTs, controlled ordering
     expect(late.text).not.toContain(first.token!);
     // Control: the replacement itself still works.
     expect(await validateActiveWorkspaceMcpToken(env, first.token!)).not.toBeNull();
+  });
+
+  it('revoking the original at task end reaches the replacement after the replay window', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const first = await exchange(jwtB, MCP_TOKEN_A);
+    expect(first.status).toBe(200);
+    // The successor link outlives the marker: it lasts as long as the replacement can.
+    const link = kv.puts.filter((p) => p.key === `mcp-successor:${MCP_TOKEN_A}`).at(-1);
+    expect(link?.ttl).toBeGreaterThan(DEFAULT_WINDOW_SECONDS);
+    kv.advance(DEFAULT_WINDOW_SECONDS + 1);
+    expect(kv.record(MCP_TOKEN_A)).toBeNull();
+    // Control: before revocation the replacement still works.
+    expect(await validateActiveWorkspaceMcpToken(env, first.token!)).not.toBeNull();
+    // Task-end cleanup revokes the token it recorded, which is the original.
+    await revokeMcpToken(kv.kv, MCP_TOKEN_A);
+    expect(kv.record(first.token!)).toBeNull();
+    expect(await validateActiveWorkspaceMcpToken(env, first.token!)).toBeNull();
   });
 
   it('a tool call with the old token during the exchange is refused, and the marker survives it', async () => {
