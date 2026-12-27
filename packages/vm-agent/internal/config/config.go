@@ -88,7 +88,10 @@ type Config struct {
 	CookieSecure                               bool
 
 	// Node health reporter interval
-	HeartbeatInterval time.Duration
+	HeartbeatInterval     time.Duration
+	NodeCallbackRetryMax  time.Duration
+	NodeReadyRetryInitial time.Duration
+	NodeReadyMaxAttempts  int
 
 	// HTTP server timeouts
 	HTTPReadTimeout     time.Duration
