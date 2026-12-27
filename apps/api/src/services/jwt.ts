@@ -20,7 +20,7 @@ import {
   PORT_ACCESS_AUDIENCE,
   WORKSPACE_CONNECTION_AUDIENCE,
 } from './jwt-keys';
-import type { LocalForwardTokenPayload } from './jwt-verify';
+import type { LocalForwardTokenPayload, WorkspaceConnectionTokenPayload } from './jwt-verify';
 
 // Verification and the JWKS document live in jwt-verify.ts; re-exported so importers keep using
 // this module.
@@ -106,6 +106,31 @@ export async function signWorkspaceConnectionToken(
     token,
     expiresAt: expiresAt.toISOString(),
   };
+}
+
+/**
+ * Re-sign a verified browser workspace connection token for the node that serves the workspace.
+ * The copy keeps the subject, workspace, expiry and `sessionNotAfter` cap, and leaves out the
+ * control-plane `sessionToken` claim: the Worker checks that claim (session liveness) before it
+ * forwards anything, the VM agent never reads it, and a node must not hold it. A copy without the
+ * claim is refused if presented back to the Worker (`assertWorkspaceConnectionTokenSessionLive`).
+ */
+export async function signWorkspaceConnectionTokenForNode(
+  payload: WorkspaceConnectionTokenPayload,
+  env: Env
+): Promise<string> {
+  const privateKey = await importPKCS8(env.JWT_PRIVATE_KEY, 'RS256');
+  return new SignJWT({
+    workspace: payload.workspace,
+    ...(payload.sessionNotAfter !== undefined ? { sessionNotAfter: payload.sessionNotAfter } : {}),
+  })
+    .setProtectedHeader({ alg: 'RS256', kid: currentJwtKeyId(env) })
+    .setIssuer(getIssuer(env))
+    .setSubject(payload.subject)
+    .setAudience(WORKSPACE_CONNECTION_AUDIENCE)
+    .setExpirationTime(payload.expiresAtSeconds)
+    .setIssuedAt()
+    .sign(privateKey);
 }
 
 export interface SignCallbackTokenOptions {

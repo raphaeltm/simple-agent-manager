@@ -269,7 +269,11 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
   if (!nodeRow || nodeStatusTerminatesCallbacks(nodeRow.status)) {
     rejectTerminalNodeCallback(nodeId, nodeRow?.status, 'origin_ca_certificate');
   }
-  if (isUserOwnedNodeClass(nodeRow.nodeClass) || (nodeRow.transport === 'cloudflare-tunnel' || nodeRow.transport === 'reverse-tunnel')) {
+  if (
+    isUserOwnedNodeClass(nodeRow.nodeClass) ||
+    nodeRow.transport === 'cloudflare-tunnel' ||
+    nodeRow.transport === 'reverse-tunnel'
+  ) {
     log.error('node_origin_ca_certificate.denied_user_owned', {
       nodeId,
       nodeClass: nodeRow.nodeClass,
@@ -281,7 +285,8 @@ nodeLifecycleRoutes.post('/:id/origin-ca-certificate', async (c) => {
 
   const csr = await c.req.text();
   try {
-    const result = await issueNodeOriginCertificate(c.env, csr);
+    // The certificate names this node's own hostname only (`buildOriginCaHostnames`).
+    const result = await issueNodeOriginCertificate(c.env, nodeId, csr);
     log.info('node_origin_ca_certificate.issued', {
       nodeId,
       certificateId: result.certificateId,

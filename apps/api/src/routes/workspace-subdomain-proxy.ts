@@ -14,10 +14,13 @@ import { createAuth } from '../auth';
 import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log, serializeError } from '../lib/logger';
-import { stripPreviewAuthCookies } from '../lib/preview-cookies';
+import { stripControlPlaneCookies, stripPreviewAuthCookies } from '../lib/preview-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
-import { signWorkspaceConnectionToken, verifyWorkspaceConnectionToken } from '../services/jwt';
+import {
+  verifyWorkspaceConnectionToken,
+  type WorkspaceConnectionTokenPayload,
+} from '../services/jwt';
 import { getNodeBackendBaseUrl } from '../services/node-agent-readiness';
 import {
   type NodeAgentRoute,
@@ -38,6 +41,7 @@ import {
   SAM_PROXIED_REQUEST_HEADER,
 } from '../services/vm-agent-container';
 import { assertWorkspaceConnectionTokenSessionLive } from '../services/workspace-connection-token-liveness';
+import { refuseNodeRedirect, setNodeConnectionToken } from './workspace-node-token';
 import { resolveWorkspacePortAccess } from './workspace-port-access';
 import {
   isExpectedWorkspacePortsUpstreamUnavailable,
@@ -90,6 +94,8 @@ export async function workspaceSubdomainProxy(
   // This is necessary because BetterAuth cookies are scoped to api.{BASE_DOMAIN}
   // and are NOT sent to ws-{id}--{port}.{BASE_DOMAIN} subdomains.
   let userId: string | null = null;
+  // The connection token this Worker verified, re-signed without its session claim for the node.
+  let verifiedConnectionToken: WorkspaceConnectionTokenPayload | null = null;
   let portAccessRedirect: Response | null = null;
   let publicPortAccess = false;
 
@@ -132,6 +138,7 @@ export async function workspaceSubdomainProxy(
       }
       await assertWorkspaceConnectionTokenSessionLive(c.env, payload);
       userId = payload.subject;
+      verifiedConnectionToken = payload;
     } catch (err) {
       log.warn('ws_proxy_terminal_token_rejected', {
         workspaceId,
@@ -234,24 +241,15 @@ export async function workspaceSubdomainProxy(
     if (targetPort !== null) {
       const subPath = url.pathname === '/' ? '' : url.pathname;
       containerUrl.pathname = `/workspaces/${workspaceId}/ports/${targetPort}${subPath}`;
-      containerUrl.searchParams.delete('port_token');
-      try {
-        const { token } = await signWorkspaceConnectionToken('port-proxy', workspaceId, c.env);
-        containerUrl.searchParams.set('token', token);
-      } catch (err) {
-        log.error('cf_container_port_proxy_token_error', {
-          workspaceId,
-          ...serializeError(err),
-        });
-        return c.json(
-          { error: 'TOKEN_ERROR', message: 'Failed to generate port proxy token' },
-          500
-        );
-      }
+    }
+    const tokenInput = { workspaceId, targetPort, userId, verifiedToken: verifiedConnectionToken };
+    if (!(await setNodeConnectionToken(c.env, containerUrl, tokenInput))) {
+      return nodeTokenErrorResponse(c, targetPort);
     }
 
     const headers = new Headers(c.req.raw.headers);
     if (targetPort !== null) stripPreviewAuthCookies(headers);
+    else stripControlPlaneCookies(headers);
     headers.delete('x-sam-node-id');
     headers.delete('x-sam-workspace-id');
     headers.delete('x-forwarded-host');
@@ -386,29 +384,17 @@ export async function workspaceSubdomainProxy(
   if (targetPort !== null) {
     const subPath = url.pathname === '/' ? '' : url.pathname;
     vmUrl.pathname = `/workspaces/${workspaceId}/ports/${targetPort}${subPath}`;
-
-    // Strip port_token from the proxied URL (it was already validated above).
-    vmUrl.searchParams.delete('port_token');
-
-    // Inject a workspace-scoped JWT so the VM agent can authenticate this request.
-    // Port-forwarded URLs are accessed directly by browsers which have no pre-existing
-    // workspace session cookie or token. The Worker is a trusted intermediary that has
-    // already validated the workspace exists and is running.
-    try {
-      const { token } = await signWorkspaceConnectionToken('port-proxy', workspaceId, c.env);
-      vmUrl.searchParams.set('token', token);
-    } catch (err) {
-      log.error('port_proxy_token_error', {
-        workspaceId,
-        ...serializeError(err),
-      });
-      return c.json({ error: 'TOKEN_ERROR', message: 'Failed to generate port proxy token' }, 500);
-    }
+  }
+  // The node gets a token minted here, never the browser's own (`workspace-node-token.ts`).
+  const tokenInput = { workspaceId, targetPort, userId, verifiedToken: verifiedConnectionToken };
+  if (!(await setNodeConnectionToken(c.env, vmUrl, tokenInput))) {
+    return nodeTokenErrorResponse(c, targetPort);
   }
 
   // Strip client-supplied routing headers and inject trusted routing context.
   const headers = new Headers(c.req.raw.headers);
   if (targetPort !== null) stripPreviewAuthCookies(headers);
+  else stripControlPlaneCookies(headers);
   headers.delete('x-sam-node-id');
   headers.delete('x-sam-workspace-id');
   headers.delete('x-forwarded-host');
@@ -487,22 +473,10 @@ export async function workspaceSubdomainProxy(
   return response;
 }
 
-/** Node control redirects fail; application redirects may pass without the injected SAM JWT.
- * This Worker check also protects requests to older, still-running VM/Instant agents.
- */
-function refuseNodeRedirect(
-  response: Response,
-  targetPort: number | null,
-  upstream: URL
-): Response | null {
-  // Cache revalidation cannot trigger a follow and must preserve its response headers.
-  if (response.status === 304 || response.status < 300 || response.status >= 400) return null;
-  const location = response.headers.get('location') ?? '';
-  const token = upstream.searchParams.get('token');
-  if (targetPort !== null && !(token && location.includes(token))) return null;
-  void response.body?.cancel().catch(() => undefined);
-  return Response.json(
-    { error: 'NODE_REDIRECT_REFUSED', message: 'Node returned a redirect' },
-    { status: 502 }
-  );
+function nodeTokenErrorResponse(c: Context<{ Bindings: Env }>, targetPort: number | null) {
+  const message =
+    targetPort !== null
+      ? 'Failed to generate port proxy token'
+      : 'Failed to forward workspace token';
+  return c.json({ error: 'TOKEN_ERROR', message }, 500);
 }

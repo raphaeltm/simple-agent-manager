@@ -16,6 +16,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mockGetSession = vi.fn();
 const mockVerifyWorkspaceConnectionToken = vi.fn();
 const mockSignWorkspaceConnectionToken = vi.fn();
+// The token forwarded to the node is re-signed without the session claim.
+const mockSignWorkspaceConnectionTokenForNode = vi.fn(async () => 'node-connection-token');
 const mockVerifyPortAccessToken = vi.fn();
 let workspaceResult: {
   nodeId: string;
@@ -39,6 +41,7 @@ vi.mock('../../src/auth', () => ({
 vi.mock('../../src/services/jwt', () => ({
   verifyWorkspaceConnectionToken: mockVerifyWorkspaceConnectionToken,
   signWorkspaceConnectionToken: mockSignWorkspaceConnectionToken,
+  signWorkspaceConnectionTokenForNode: mockSignWorkspaceConnectionTokenForNode,
   verifyPortAccessToken: mockVerifyPortAccessToken,
 }));
 
