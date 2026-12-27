@@ -212,6 +212,8 @@ The same workspace ID can run again under a new runtime: a VM workspace is resta
 
 VM node rows are not rotated. A VM node's token is held only by the VM agent on the host, outside every devcontainer, and its generation stays empty; Instant nodes, whose token lives in the same container as the agent, rotate with their workspace.
 
+The VM agent passes none of its control-plane credentials (`CALLBACK_TOKEN`, `CALLBACK_TOKEN_FILE`, `BOOTSTRAP_TOKEN`) to the processes it starts, including the coding agent, git, compose and terminal commands: every child environment goes through `packages/vm-agent/internal/childenv`, and a test keeps raw `os.Environ()` out of the rest of the agent. After loading its configuration the agent also removes them from its own environment (`childenv.ClearProcessEnv` in `packages/vm-agent/main.go`), and on Instant and own-machine hosts it marks itself non-dumpable (`childenv.HardenProcess`), so another process of the same user cannot read its memory or `/proc/<pid>/environ`.
+
 A VM sleep and wake does not reuse the workspace ID: the wake creates a new workspace, and the sleeping one's credentials stay refused by the lifecycle check above. A copy taken from a running workspace still works while that same runtime runs, until it expires (`CALLBACK_TOKEN_EXPIRY_MS`, 24 hours by default); it cannot renew itself without the node's token.
 
 Credentials that an agent process received when it started, such as the SAM AI proxy key, are not rotated inside the running process; the process picks up the current token the next time it starts. A runtime replacement always starts new processes.
@@ -393,6 +395,8 @@ New nodes use per-node Origin CA key material rather than a platform-shared priv
 2. Cloud-init generates `/etc/sam/tls/origin-ca-key.pem` locally on the VM, creates a CSR, and posts only that CSR to `POST /api/nodes/:id/origin-ca-certificate` with the node callback JWT (`ORIGIN_CA_BOOTSTRAP_RUNCMD` in `packages/cloud-init/src/template-ingress.ts`).
 3. The API Worker verifies the callback token is node-scoped and matches `:id`, then signs the CSR through Cloudflare Origin CA using `CF_API_TOKEN` (`apps/api/src/routes/node-lifecycle.ts`, `apps/api/src/services/origin-ca-certificates.ts`).
 4. The VM stores the returned certificate at `/etc/sam/tls/origin-ca.pem` and starts the VM agent with `TLS_CERT_PATH` and `TLS_KEY_PATH`.
+
+Instant (cf-container) nodes never terminate TLS, so the route refuses them with `403` (`apps/api/src/routes/node-lifecycle.ts`).
 
 The certificate hostnames remain wildcard-scoped (`*.BASE_DOMAIN`, `*.vm.BASE_DOMAIN`, and `BASE_DOMAIN`) so existing `ws-*` and `{node}.vm` routing continues to work. The private key is no longer shared across nodes or embedded in static cloud-init user-data. Each node receives a distinct private key and short-lived certificate, with `ORIGIN_CA_CERT_VALIDITY_DAYS` defaulting to 7 days.
 
