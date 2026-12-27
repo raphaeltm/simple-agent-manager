@@ -332,7 +332,8 @@ function finalMeasuredPressurePredicateSql(): string {
       AND ${validCreatingWorkspacesSql()}
       -- CPU is compressible: bootstrap load must not veto the first reservation.
       -- Read occupancy in this claim so a concurrent co-tenant cannot bypass it.
-      AND (active.active_count = 0 OR (
+      -- A person's own machine has no ceiling, as in evaluateWorkspaceReservationCapacity.
+      AND (active.active_count = 0 OR n.node_class = 'user-owned' OR (
         ((CAST(json_extract(n.metrics_json, '$.cpuLoadAvg1') AS REAL) / n.trusted_provider_instance_vcpu_count) * 100)
           < policy.cpu_threshold_percent
       ))

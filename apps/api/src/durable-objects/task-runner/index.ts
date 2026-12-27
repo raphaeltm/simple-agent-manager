@@ -243,6 +243,7 @@ export class TaskRunner extends DurableObject<Env> {
         admissionScopeKey: null,
         admissionLeaseToken: null,
         agentReadyStartedAt: null,
+        machineUpdateWaitStartedAt: undefined,
         workspaceDispatchStartedAt: null,
         workspaceDispatchAttempts: 0,
         workspaceDispatchLastAttemptAt: null,

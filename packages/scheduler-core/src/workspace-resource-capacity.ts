@@ -215,7 +215,8 @@ export function evaluateWorkspaceReservationCapacity(
     metrics,
     policy,
     active.activeCount === 0 && vcpu === null,
-    active.activeCount > 0 || node.nodeRole === 'deployment'
+    // A person's own machine is slower when it is busy, and usually has no other host to give way to.
+    (active.activeCount > 0 && node.nodeClass !== 'user-owned') || node.nodeRole === 'deployment'
   );
   if (measuredAdmissionReason) {
     if (active.activeCount > 0 || metrics !== null) {

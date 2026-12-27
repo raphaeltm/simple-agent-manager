@@ -412,14 +412,15 @@ started is never cut or repeated: if it outlives the attempt, the next attempt (
 
 These **Operations** settings control whether people can add a Linux machine they already have to a compute pool (`apps/api/src/services/machine-enrollment.ts`). [What such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
-| Setting                          | Default | Range     | What it controls                                                                                                         |
-| -------------------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `machines.registrationEnabled`   | on      | on, off   | Whether new machines can join. Machines that already joined keep working when it is off                                  |
-| `machines.maxPerUser`            | 5       | 1–100     | Machines one person can have at a time. Each uses one tunnel and one DNS record in the installation's Cloudflare account |
-| `machines.joinCodeMinutes`       | 15      | 1–1440    | Minutes a one-time join code stays valid                                                                                 |
-| `machines.joinAttemptsPerMinute` | 20      | 1–10,000  | Attempts to use a join code, per minute and internet address. Also how many codes one person can make per minute         |
-| `machines.keyRequestsPerMinute`  | 300     | 1–100,000 | Access renewals, per minute and internet address. Every machine asks about every two minutes                             |
-| `machines.keepFilesDays`         | 7       | 1–365     | Days a machine keeps the files of a sleeping chat. Never longer than SAM keeps its backup, which is 7 days by default    |
+| Setting                          | Default | Range     | What it controls                                                                                                                                       |
+| -------------------------------- | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `machines.registrationEnabled`   | on      | on, off   | Whether new machines can join. Machines that already joined keep working when it is off                                                                |
+| `machines.maxPerUser`            | 5       | 1–100     | Machines one person can have at a time. Each uses one tunnel and one DNS record in the installation's Cloudflare account                               |
+| `machines.joinCodeMinutes`       | 15      | 1–1440    | Minutes a one-time join code stays valid                                                                                                               |
+| `machines.joinAttemptsPerMinute` | 20      | 1–10,000  | Attempts to use a join code, per minute and internet address. Also how many codes one person can make per minute                                       |
+| `machines.keyRequestsPerMinute`  | 300     | 1–100,000 | Access renewals, per minute and internet address. Every machine asks about every two minutes                                                           |
+| `machines.keepFilesDays`         | 7       | 1–365     | Days a machine keeps the files of a sleeping chat. Never longer than SAM keeps its backup, which is 7 days by default                                  |
+| `machines.updateWaitMinutes`     | 5       | 0–15      | Minutes a chat waits for a machine that still updates itself after an update of SAM, when its pool has nothing else for it. 0 refuses the chat at once |
 
 ## Eviction recovery
 

@@ -678,8 +678,8 @@ whether the cause is something you can fix first:
   message again.
 - **SAM could not start the replacement runtime: …** SAM itself failed to start the wake. Send your
   message again. If the same error comes back, report it.
-- **Your own machine could not take this chat. …** The machine this chat runs on is off or full, and its
-  pool has nothing else. See [below](#your-own-machine-is-not-available), then send your message again;
+- **Your own machine could not take this chat. …** The machine this chat runs on is off or full, or still
+  updates itself after an update of SAM, and its pool has nothing else. See [below](#your-own-machine-is-not-available), then send your message again;
   it is tried at once (`ownMachineWakeFailedAt` in
   `apps/api/src/services/session-snapshot-recovery-budget.ts`).
 - **SAM spent the wake retry budget for this sleep snapshot.** Several wake attempts failed in a
@@ -776,7 +776,8 @@ seven days, like any sleeping chat.
 
 Chats in a pool that has only [your own machines](/docs/guides/own-machines/) stop at once when none
 of them can take the work (`noAvailableMachineError` in
-`apps/api/src/durable-objects/task-runner/machine-pool-error.ts`). The failure card says what to do:
+`apps/api/src/durable-objects/task-runner/machine-pool-error.ts`). Only a machine that still updates
+itself after an update of SAM is waited for, up to 5 minutes by default. The failure card says what to do:
 
 - **The machine in … did not answer**, or **No machine in … is online**: turn the machine on and check
   its connection.
@@ -784,6 +785,8 @@ of them can take the work (`noAvailableMachineError` in
   free up its disk.
 - **The disk of the machine in … is nearly full**: SAM deletes what sleeping chats there can spare
   within a few minutes. If the message stays, delete files of your own, or add another machine.
+- **The machine in … is still updating itself**: try again in a few minutes. If this stays, open the
+  machine to see its state, or restart it.
 - **No machine in … can take this run now**: open the machine under **Infrastructure** to see its state.
 
 Then use **Retry**.

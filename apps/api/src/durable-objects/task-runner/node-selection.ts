@@ -136,7 +136,11 @@ export async function findNodeWithCapacity(
       pastLifetimeAdmissionCutoff: number;
     }>();
 
-  if (!nodes.results.length) return null;
+  if (!nodes.results.length) {
+    // What an earlier look found is gone, and must not explain this one.
+    updatePlacementDiagnostics(state, { hosts: [] });
+    return null;
+  }
 
   const authoritativeNodes = await currentReusableNodeIds(state, rc, nodes.results);
 

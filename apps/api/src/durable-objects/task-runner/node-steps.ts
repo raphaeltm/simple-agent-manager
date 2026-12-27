@@ -22,8 +22,13 @@ import {
 import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-node-authority';
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
-import { noAvailableMachineError } from './machine-pool-error';
-import { findMachineWithFiles, findUsableRunningNode, machineAnswers } from './machine-selection';
+import { isMachineUpdating, noAvailableMachineError } from './machine-pool-error';
+import {
+  findMachineWithFiles,
+  findUsableRunningNode,
+  machineAnswers,
+  waitForMachineUpdate,
+} from './machine-selection';
 import {
   getTaskReservation,
   hasReusableNodeReservationCapacity,
@@ -232,7 +237,8 @@ export async function handleNodeSelection(
   }
 
   // Only a registered machine can take this run: use one that can do so now, or fail with the
-  // reason. Nothing is queued, no cloud VM is rented and no other runtime is tried.
+  // reason. No cloud VM is rented and no other runtime is tried. The one thing worth waiting for is a
+  // machine that is on and updating itself, as each one does after an update of SAM.
   if (selection && needsRegisteredMachine(selection)) {
     const { node: machine, silentMachine } = await findUsableRunningNode(state, rc);
     if (machine) {
@@ -242,8 +248,12 @@ export async function handleNodeSelection(
       return;
     }
     await persistPlacementDiagnostics(state, rc);
+    // Once it waits, it looks until the time is over: a machine that restarts with its new version
+    // is away for a moment, and then no look shows that it was updating.
+    const waits = isMachineUpdating(state) || state.machineUpdateWaitStartedAt !== undefined;
+    if (waits && (await waitForMachineUpdate(state, rc))) return;
     // With a cloud account in the pool, the missing offering is the thing to fix.
-    throw selection.hasCloudAccount
+    throw selection.hasCloudAccount && !isMachineUpdating(state)
       ? capacityPoolNoCandidatesError(selection)
       : noAvailableMachineError(state, silentMachine);
   }
