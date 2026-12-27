@@ -7,9 +7,7 @@
  * between. These tests start a run at node_selection and fire its real alarms:
  * selection → reservation → (conflict → reselection) → placement.
  */
-import {
-  DEFAULT_WORKSPACE_PLACEMENT_BACKLOG_CONFLICT_RETRIES,
-} from '@simple-agent-manager/scheduler-core';
+import { DEFAULT_WORKSPACE_PLACEMENT_BACKLOG_CONFLICT_RETRIES } from '@simple-agent-manager/scheduler-core';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -87,15 +85,25 @@ async function seedReadyCx23(
     .run();
 }
 
-async function queueStartupOn(nodeId: string, workspaceId: string): Promise<void> {
+async function queueStartupOn(
+  nodeId: string,
+  workspaceId: string,
+  workspaceProfile: 'full' | 'lightweight' = 'full'
+): Promise<void> {
   await seedWorkspace(workspaceId, nodeId, USER_ID, {
     projectId: PROJECT_ID,
     status: 'creating',
     resolvedReservationJson: JSON.stringify({ ...SMALL_RESERVATION, source: 'platform' }),
   });
+  await env.DATABASE.prepare('UPDATE workspaces SET workspace_profile = ? WHERE id = ?')
+    .bind(workspaceProfile, workspaceId)
+    .run();
 }
 
-function runnerInput(taskId: string): StartTaskInput {
+function runnerInput(
+  taskId: string,
+  workspaceProfile: 'full' | 'lightweight' = 'full'
+): StartTaskInput {
   return {
     taskId,
     projectId: PROJECT_ID,
@@ -118,7 +126,7 @@ function runnerInput(taskId: string): StartTaskInput {
       projectDefaultVmSize: null,
       chatSessionId: null,
       agentType: 'openai-codex',
-      workspaceProfile: 'full',
+      workspaceProfile,
       devcontainerConfigName: null,
       cloudProvider: null,
       credentialAttributionUserId: USER_ID,
@@ -143,14 +151,17 @@ function taskRunner(taskId: string): DurableObjectStub<TaskRunner> {
   return env.TASK_RUNNER.get(env.TASK_RUNNER.idFromName(taskId)) as DurableObjectStub<TaskRunner>;
 }
 
-async function startAtNodeSelection(taskId: string): Promise<void> {
+async function startAtNodeSelection(
+  taskId: string,
+  workspaceProfile: 'full' | 'lightweight' = 'full'
+): Promise<void> {
   await seedTask(taskId, PROJECT_ID, USER_ID, {
     status: 'queued',
     executionStep: 'node_selection',
     taskMode: 'task',
   });
   await runInDurableObject(taskRunner(taskId), async (instance) => {
-    await instance.start(runnerInput(taskId));
+    await instance.start(runnerInput(taskId, workspaceProfile));
     await instance.ctx.storage.deleteAlarm();
   });
 }
@@ -245,6 +256,56 @@ describe('startup backlog placement loop', () => {
     expect(await workspacesOf(taskId)).toEqual([{ nodeId: nodeA, status: 'creating' }]);
     // Nothing was provisioned to relieve either queue.
     expect(await provisionedNodeCount()).toBe(0);
+  });
+
+  // The VM agent starts a lightweight setup without waiting for its build slot, so builds that
+  // queue on the ranked node after ranking cannot delay it: no fairness refusal.
+  it('places a lightweight run on its ranked node even after builds queued there', async () => {
+    const nodeA = 'node-loop-light-a';
+    const nodeB = 'node-loop-light-b';
+    const taskId = 'task-backlog-loop-light';
+    await seedReadyCx23(nodeA);
+    await seedReadyCx23(nodeB);
+    await queueStartupOn(nodeA, 'ws-loop-light-a-queued');
+    await startAtNodeSelection(taskId, 'lightweight');
+
+    let fired = await fireAlarm(taskId);
+    expect(fired.state.stepResults.nodeId).toBe(nodeB);
+    await queueStartupOn(nodeB, 'ws-loop-light-b-raced-1');
+    await queueStartupOn(nodeB, 'ws-loop-light-b-raced-2');
+
+    fired = await fireAlarm(taskId);
+    expect(fired.ran).toBe('workspace_creation');
+    expect(fired.state.currentStep).toBe('workspace_dispatch');
+    expect(fired.state.startupBacklogConflicts ?? 0).toBe(0);
+    expect(await workspacesOf(taskId)).toEqual([{ nodeId: nodeB, status: 'creating' }]);
+    // The real reservation writer recorded the profile the backlog predicate reads
+    // (startupQueueWorkspaceSql), so this start does not count as a queued build.
+    const placed = await env.DATABASE.prepare(
+      'SELECT w.workspace_profile AS profile FROM workspaces w JOIN tasks t ON t.workspace_id = w.id WHERE t.id = ?'
+    )
+      .bind(taskId)
+      .first<{ profile: string | null }>();
+    expect(placed?.profile).toBe('lightweight');
+  });
+
+  // Lightweight starts never hold the build slot, so they do not make a node's queue longer
+  // for a full build. The full-profile control is the first test in this block.
+  it('ranks a node with only lightweight starts ahead of a node with a queued build', async () => {
+    const nodeA = 'node-loop-mixed-a';
+    const nodeB = 'node-loop-mixed-b';
+    const taskId = 'task-backlog-loop-mixed';
+    await seedReadyCx23(nodeA);
+    await seedReadyCx23(nodeB);
+    await queueStartupOn(nodeA, 'ws-loop-mixed-a-light-1', 'lightweight');
+    await queueStartupOn(nodeA, 'ws-loop-mixed-a-light-2', 'lightweight');
+    await queueStartupOn(nodeB, 'ws-loop-mixed-b-build');
+    await startAtNodeSelection(taskId);
+
+    const fired = await fireAlarm(taskId);
+    expect(fired.ran).toBe('node_selection');
+    expect(fired.state.stepResults.nodeId).toBe(nodeA);
+    expect(fired.state.stepResults.rankedStartupBacklog).toEqual({ nodeId: nodeA, backlog: 0 });
   });
 
   it('does not count a fairness refusal whose queue drained before the diagnostic re-read', async () => {

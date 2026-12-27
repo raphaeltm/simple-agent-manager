@@ -347,7 +347,12 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 	reporter.Log("git_clone", "completed", "Repository cloned")
 
 	repoHasDevcontainerConfig := hasDevcontainerConfig(cfg.WorkspaceDir)
-	effectiveWorkspaceProfile := ""
+	// Reported on /ready every time, "full" included: the control plane counts a
+	// later restart of this workspace as a queued build from this value, and the
+	// agent's build-slot gate reads the same on-disk fact
+	// (ClonedRepositoryHasNoDevcontainerConfig). Omitting "full" would leave an
+	// earlier "lightweight" in place after the repository gains a config.
+	effectiveWorkspaceProfile := "full"
 	if state.Lightweight || (state.DevcontainerConfigName == "" && !repoHasDevcontainerConfig) {
 		effectiveWorkspaceProfile = "lightweight"
 	}
@@ -1807,8 +1812,8 @@ func removeStaleContainers(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// writeDefaultDevcontainerConfig writes a default devcontainer.json to the configured
-// path (DefaultDevcontainerConfigPath) and returns the path. The config uses the image
+// writeDefaultDevcontainerConfig writes a default devcontainer.json to the
+// workspace's own path (defaultDevcontainerConfigPathFor) and returns the path. The config uses the image
 // specified by DefaultDevcontainerImage. This is only used when a repo has no devcontainer
 // config of its own.
 //
@@ -1823,10 +1828,7 @@ func writeDefaultDevcontainerConfig(cfg *config.Config, volumeName, credHelperHo
 }
 
 func writeDefaultDevcontainerConfigForMode(cfg *config.Config, volumeName, credHelperHostPath string, includeDefaultFeatures bool) (string, error) {
-	configPath := cfg.DefaultDevcontainerConfigPath
-	if configPath == "" {
-		configPath = config.DefaultDevcontainerConfigPath
-	}
+	configPath := defaultDevcontainerConfigPathFor(cfg)
 
 	// Create parent directory if needed
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {

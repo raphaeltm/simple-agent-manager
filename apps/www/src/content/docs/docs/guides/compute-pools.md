@@ -466,8 +466,10 @@ A few things worth knowing:
 - "Projected utilization" means how full a host would be _after_ placing this work, measured on
   its fullest dimension (CPU, memory, or disk).
 - **For agent workspaces, SAM prefers the existing machine with the shortest setup queue before
-  applying strategy.** Each machine sets up one workspace at a time, so new work waits behind
-  every workspace still being set up there. Among existing machines that already fit, the one with fewer workspaces waiting goes
+  applying strategy.** Each machine builds one full workspace at a time, so new full work waits
+  behind every full workspace still being set up there. Lightweight workspaces build no container
+  image: they skip that queue and are not counted in it. Among existing machines that already fit,
+  the one with fewer workspaces waiting goes
   first; strategy breaks ties. A machine that is busy setting up is still used when it is the only
   one that fits: SAM queues the work there and does not start a new machine just to avoid the
   wait. A location you asked for explicitly still comes before the queue. (`compareReusableHosts()` in `apps/api/src/durable-objects/task-runner/task-placement-strategy.ts`)

@@ -307,7 +307,8 @@ export class TaskRunner extends DurableObject<Env> {
   }
 
   /**
-   * Called when the VM agent dequeues a workspace build and actual provisioning starts. The
+   * Called when the VM agent starts provisioning a workspace: when it dequeues a full build, or
+   * at once for a lightweight setup, which skips the build slot. The
    * callback route has already recorded the durable `workspaces.build_started_at`; the
    * workspace_ready step measures its deadline from that row (`workspace-creating-deadline.ts`),
    * so this only wakes the step to re-read it. It writes no clock of its own: a duplicate or a

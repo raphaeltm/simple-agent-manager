@@ -293,7 +293,8 @@ export async function handleNodeSelection(
   }
 
   // Try existing running nodes with capacity. A node busy building another workspace is
-  // still a candidate: this start queues behind its build slot, and ranking prefers the
+  // still a candidate: a full start queues behind its build slot (a lightweight start skips
+  // it), and ranking prefers the
   // shortest queue. Nothing here provisions because a build queue is long.
   const { node: existingNode } = await findUsableRunningNode(state, rc);
   if (existingNode) {
