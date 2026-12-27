@@ -730,8 +730,8 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 	}
 	return processUsage(out)
 }
-func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
-func (l *processLauncher) Remove(ctx context.Context, id string) error     { return l.Stop(ctx, id) }
+func (l *processLauncher) RemoveAll(context.Context) error             { return nil }
+func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
