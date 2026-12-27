@@ -227,6 +227,8 @@ export interface TaskRunnerState {
   admissionLeaseToken?: number | null;
   /** Set when we started waiting for agent ready — used for timeout detection */
   agentReadyStartedAt: number | null;
+  /** Set when this run started waiting for a person's own machine to update itself. */
+  machineUpdateWaitStartedAt?: number;
   /**
    * Consecutive final-reservation refusals in this run (`workspace-placement-rejection.ts`).
    * Reset on successful reservation or the single provisioned-node fallback. At the configured

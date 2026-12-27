@@ -294,7 +294,7 @@ TaskRunner replans through node selection; after `operations.workspacePlacementM
 consecutive refusals (3 by default), an owned provisioned node gets one fallback to normal placement.
 The rejected host retains cleanup/lifetime provenance; an empty host enters warm retention and an
 occupied host stays active. Exhausting the refusal budget again fails the run with the refusal reasons (`handleWorkspacePlacementRefused()` in
-`durable-objects/task-runner/workspace-placement-rejection.ts`). Disk pressure remains a live overload veto. CPU saturation is one only for a node that already holds a workspace reservation: an empty node, warm ones included, is admitted on declared reservations alone, because bootstrap work can saturate a fresh host's CPU before any workspace exists. Exclusive requests require an empty
+`durable-objects/task-runner/workspace-placement-rejection.ts`). Disk pressure remains a live overload veto. CPU saturation is one only for a node that already holds a workspace reservation: an empty node, warm ones included, is admitted on declared reservations alone, because bootstrap work can saturate a fresh host's CPU before any workspace exists. A person's own machine (`node_class = 'user-owned'`) has no CPU ceiling at all. Exclusive requests require an empty
 node, and an active exclusive workspace prevents any additional placement. Legacy workspace-count
 and co-tenant settings remain compatible audit data but do not block placement.
 

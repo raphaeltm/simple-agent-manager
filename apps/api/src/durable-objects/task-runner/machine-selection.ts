@@ -1,4 +1,5 @@
 import { log } from '../../lib/logger';
+import { machineSetting } from '../../services/machine-enrollment';
 import { probeNodeHealthForTaskLiveness } from '../../services/task-runtime-liveness-node-probe';
 import { findNodeWithCapacity, verifyNodeAgentHealthy } from './node-selection';
 import type { ReusableNodeSelection } from './node-selection-shared';
@@ -65,4 +66,23 @@ export async function findUsableRunningNode(
       .bind(node.nodeId)
       .run();
   }
+}
+
+/**
+ * Looks again shortly, for as long as a machine may take to update itself. False when that time
+ * is over. The time counts once per run, however often the search starts again.
+ */
+export async function waitForMachineUpdate(
+  state: TaskRunnerState,
+  rc: TaskRunnerContext
+): Promise<boolean> {
+  const now = Date.now();
+  state.machineUpdateWaitStartedAt ??= now;
+  const waitMs = (await machineSetting(rc.env, 'machines.updateWaitMinutes')) * 60_000;
+  const deadline = state.machineUpdateWaitStartedAt + waitMs;
+  if (now >= deadline) return false;
+  log.info('task_runner_do.machine_update_waiting', { taskId: state.taskId, deadline });
+  await rc.ctx.storage.put('state', state);
+  await rc.ctx.storage.setAlarm(Math.min(deadline, now + rc.getAgentPollIntervalMs()));
+  return true;
 }

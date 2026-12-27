@@ -420,6 +420,8 @@ These **Operations** settings control whether people can add a Linux machine the
 | `machines.keyRequestsPerMinute`  | 300     | 1–100,000 | Access renewals, per minute and internet address. Every machine asks about every two minutes                             |
 | `machines.keepFilesDays`         | 7       | 1–365     | Days a machine keeps the files of a sleeping chat. Never longer than SAM keeps its backup, which is 7 days by default    |
 
+`machines.updateWaitMinutes` (default 5, 0–60) is how many minutes a chat waits for a machine that is still updating itself after an update of SAM, when its pool has no other machine for it (`waitForMachineUpdate` in `apps/api/src/durable-objects/task-runner/machine-selection.ts`). 0 refuses the chat at once.
+
 ## Eviction recovery
 
 These **Operations** settings bound automatic retries after an eviction wake fails to start. Retries preserve the snapshot and source ownership checks.

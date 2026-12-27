@@ -98,7 +98,12 @@ many chats sleep there and how much disk they take.
 
 ## When the machine is off or full
 
-If your pool has only machines, a chat that cannot start says so at once instead of waiting:
+After an update of SAM, each machine updates itself within a few minutes. A chat that needs it in that
+time waits up to 5 minutes and then starts. A busy processor does not stop a new chat either: everything
+on the machine only runs slower.
+
+If your pool has only machines, a chat that cannot start for another reason says so at once instead of
+waiting:
 
 - **The machine did not answer**, or **no machine is online.** Turn it on, check its connection, and try
   again.
@@ -107,6 +112,9 @@ If your pool has only machines, a chat that cannot start says so at once instead
 - **The disk is nearly full.** SAM starts no chats on a machine whose disk is nearly full. It deletes what
   sleeping chats can spare within a few minutes. If the message stays, delete files of your own there,
   or add another machine.
+
+- **The machine is still updating itself** after those 5 minutes. Try again a little later. If the message
+  stays, restart the machine.
 
 In a pool that also has cloud accounts, SAM rents a cloud machine instead.
 

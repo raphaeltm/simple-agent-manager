@@ -7,6 +7,7 @@ import {
   type PlacementHostDiagnosticInput,
   type PlacementHostSignals,
   resolveTrustedWorkspaceNodeCapacity,
+  STALE_TELEMETRY_REASON,
   usableMemoryMb,
   type WorkspaceAdmissionPolicy,
 } from '@simple-agent-manager/scheduler-core';
@@ -22,6 +23,8 @@ export type RankedReusableNode = {
     import('@simple-agent-manager/shared').CapacityPlacementSnapshot | null;
   signals: PlacementHostSignals;
 };
+
+export const INCOMPATIBLE_AGENT_REASON = 'Host agent version is incompatible';
 
 type ReusableNodeCandidateEvaluation = {
   diagnosticHost: PlacementHostDiagnosticInput;
@@ -57,7 +60,13 @@ function candidateSignals(input: ReusableNodeCandidateInput): PlacementHostSigna
 
 function reusableNodeExclusion(input: ReusableNodeCandidateInput): string | null {
   if (input.pastLifetimeAdmissionCutoff) return LIFETIME_ADMISSION_CUTOFF_REASON;
-  if (!input.agentCompatible) return 'Host agent version is incompatible';
+  if (!input.agentCompatible) {
+    // A machine that is off does not update itself, so its old version says nothing: it is off.
+    const off =
+      input.node.nodeClass === 'user-owned' &&
+      !parseWorkspaceAdmissionMetrics(input.node, input.policy)?.fresh;
+    return off ? STALE_TELEMETRY_REASON : INCOMPATIBLE_AGENT_REASON;
+  }
   const capacity = resolveTrustedWorkspaceNodeCapacity(input.node);
   if (
     capacity.vcpuCount !== null &&

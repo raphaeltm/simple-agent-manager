@@ -705,7 +705,8 @@ A node accepts additional work only if **all** of these hold:
   from the machine's budget above. Measured CPU therefore only blocks placement once the machine is
   **saturated** (85% by default); below that, the reservations decide. A machine with no workspaces
   on it yet, including a warm one, is never refused for being busy: a new machine is often busy
-  setting itself up, and nothing is there to slow down. It still needs a valid CPU reading, like
+  setting itself up, and nothing is there to slow down. Neither is
+  [your own machine](/docs/guides/own-machines/). It still needs a valid CPU reading, like
   any machine. SAM also gives its own agent
   a larger share of the CPU than the workspace containers get, so a busy machine slows the work down
   without making the machine look unreachable.

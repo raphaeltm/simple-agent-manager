@@ -1,6 +1,7 @@
 import { DISK_PRESSURE_REASON, STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
 
 import { MACHINE_LOCATION } from '../../services/capacity-pool-machines';
+import { INCOMPATIBLE_AGENT_REASON } from './node-placement-candidate';
 import type { TaskRunnerState } from './types';
 
 const POOL_LABELS = {
@@ -22,6 +23,18 @@ function shortResources(reasons: string[]): string | null {
   return short.length > 0 && short.every(Boolean) ? [...new Set(short)].join(' and ') : null;
 }
 
+/** The people's own machines the last search looked at, with why each could not take the run. */
+function machineHosts(state: TaskRunnerState) {
+  return (state.stepResults.placementDiagnostics?.hosts ?? []).filter(
+    (host) => host.location === MACHINE_LOCATION
+  );
+}
+
+/** Whether a machine that is on only has to update itself, which it does within minutes. */
+export function isMachineUpdating(state: TaskRunnerState): boolean {
+  return machineHosts(state).some((host) => host.reasons?.includes(INCOMPATIBLE_AGENT_REASON));
+}
+
 /**
  * Why a pool of registered machines could not take this run. Permanent on purpose: the pool has
  * no cloud VM to fall back to, so the run fails at once with something the person can act on.
@@ -30,9 +43,7 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   const scope = state.config.capacityPoolSelection?.scope;
   const pool = scope ? POOL_LABELS[scope] : 'this pool';
   // The person's cloud VMs from other pools were looked at too, and say nothing about the machine.
-  const hosts = (state.stepResults.placementDiagnostics?.hosts ?? []).filter(
-    (host) => host.location === MACHINE_LOCATION
-  );
+  const hosts = machineHosts(state);
   // What a machine that is off has free does not matter: it only counts as off.
   const reachable = hosts.filter((host) => !host.reasons?.includes(STALE_TELEMETRY_REASON));
   const reasons = [...new Set(reachable.flatMap((host) => host.reasons ?? []))];
@@ -44,6 +55,11 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   } else if (reasons.length > 0 && reasons.every((reason) => reason === DISK_PRESSURE_REASON)) {
     // The machine also makes room itself, within minutes, from what sleeping chats can spare (`keeping.go:tidy`).
     message = `The disk of the machine in ${pool} is nearly full. Delete files you no longer need there, or add another machine to the pool.`;
+  } else if (
+    reasons.length > 0 &&
+    reasons.every((reason) => reason === INCOMPATIBLE_AGENT_REASON)
+  ) {
+    message = `The machine in ${pool} is still updating itself to the latest version of SAM. Try again in a few minutes, or open the machine to see its state.`;
   } else if (short) {
     message = `No machine in ${pool} has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`;
   } else if (reasons.length > 0) {

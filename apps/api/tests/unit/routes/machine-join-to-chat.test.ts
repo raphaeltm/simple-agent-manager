@@ -3,6 +3,7 @@
  * reservation on a real SQLite engine. Only Cloudflare (the tunnel) and the machine are stand-ins.
  */
 import { resolveWorkspaceAdmissionPolicy } from '@simple-agent-manager/scheduler-core';
+import { classifyFailure } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -165,6 +166,8 @@ async function selectNode(
     spread?: boolean;
     sleptIn?: SleptIn;
     step?: (s: TaskRunnerState, rc: TaskRunnerContext) => Promise<unknown>;
+    /** The same run again, as its alarm would start it. */
+    again?: TaskRunnerState;
   } = {}
 ) {
   const db = drizzle(env.DATABASE, { schema });
@@ -182,7 +185,7 @@ async function selectNode(
   );
   if (options.rented) selection!.candidates = [RENTED as never];
   if (options.spread) Object.assign(selection!, { strategy: 'spread', maxNodes: 3 });
-  const state = {
+  const state = (options.again ?? {
     version: 1,
     taskId: 'task-1',
     projectId,
@@ -197,11 +200,13 @@ async function selectNode(
       preferredNodeId,
       sleptIn: options.sleptIn,
     },
-  } as unknown as TaskRunnerState;
+  }) as unknown as TaskRunnerState;
+  const setAlarm = vi.fn();
   const advanceToStep = vi.fn().mockResolvedValue(undefined);
   const rc = {
     env,
-    ctx: { storage: { put: vi.fn(), setAlarm: vi.fn() } },
+    ctx: { storage: { put: vi.fn(), setAlarm } },
+    getAgentPollIntervalMs: () => 5000,
     assertRecoveryAuthority: vi.fn().mockResolvedValue(undefined),
     updateD1ExecutionStep: vi.fn().mockResolvedValue(undefined),
     advanceToStep,
@@ -210,7 +215,40 @@ async function selectNode(
     () => null,
     (e: Error & { permanent?: boolean }) => e
   );
-  return { state, error, next: advanceToStep.mock.calls[0]?.[1] as string | undefined };
+  return {
+    state,
+    error,
+    next: advanceToStep.mock.calls[0]?.[1] as string | undefined,
+    alarm: setAlarm.mock.calls[0]?.[0] as number | undefined,
+  };
+}
+
+/** The final reservation, which looks at the machine once more. */
+function reserve(id: string, nodeId: string, state: TaskRunnerState) {
+  return reserveWorkspacePlacement(
+    env.DATABASE,
+    {
+      id,
+      nodeId,
+      projectId: 'project-1',
+      userId: 'user-1',
+      installationId: 'i',
+      name: id,
+      displayName: id,
+      normalizedDisplayName: id,
+      repository: 'o/r',
+      branch: 'main',
+      vmSize: 'medium',
+      vmLocation: 'own-machine',
+      workspaceProfile: 'full',
+      devcontainerConfigName: null,
+      agentProfileHint: null,
+      resourceRequirementsJson: null,
+      capacityPlacementSnapshot: state.stepResults.capacityPlacementSnapshot ?? null,
+      createdAt: new Date().toISOString(),
+    },
+    resolveWorkspaceAdmissionPolicy({} as never)
+  );
 }
 
 beforeEach(() => {
@@ -256,30 +294,7 @@ describe('a chat in a pool that holds only a machine', () => {
     expect(next).toBe('workspace_creation');
     expect(state.stepResults.nodeId).toBe(machine);
 
-    const reserved = await reserveWorkspacePlacement(
-      env.DATABASE,
-      {
-        id: 'ws-1',
-        nodeId: machine,
-        projectId: 'project-1',
-        userId: 'user-1',
-        installationId: 'i',
-        name: 'w',
-        displayName: 'w',
-        normalizedDisplayName: 'w',
-        repository: 'o/r',
-        branch: 'main',
-        vmSize: 'medium',
-        vmLocation: 'own-machine',
-        workspaceProfile: 'full',
-        devcontainerConfigName: null,
-        agentProfileHint: null,
-        resourceRequirementsJson: null,
-        capacityPlacementSnapshot: state.stepResults.capacityPlacementSnapshot ?? null,
-        createdAt: new Date().toISOString(),
-      },
-      resolveWorkspaceAdmissionPolicy({} as never)
-    );
+    const reserved = await reserve('ws-1', machine, state);
     expect(reserved).toBe(true);
     expect(sqlite.prepare('SELECT node_id FROM workspaces').get()).toEqual({ node_id: machine });
   });
@@ -316,6 +331,78 @@ describe('a chat in a pool that holds only a machine', () => {
     expect(error).toBeNull();
     expect(next).toBe('node_provisioning');
     expect(health(machine)).toBe('unhealthy');
+  });
+
+  it('starts although the processor is fully busy, because it only gets slower', async () => {
+    const machine = await joinedMachine({ scope: 'user' });
+    const first = await selectNode();
+    expect(await reserve('ws-1', machine, first.state)).toBe(true);
+    const metrics = (value: object) =>
+      sqlite
+        .prepare('UPDATE nodes SET last_metrics = ? WHERE id = ?')
+        .run(JSON.stringify({ ...METRICS, ...value }), machine);
+    // Memory and disk do not get slower: they run out.
+    metrics({ cpuLoadAvg1: 40, diskPercent: 90 });
+    expect((await selectNode()).error?.message).toContain('nearly full');
+    expect(await reserve('ws-2', machine, first.state)).toBe(false);
+    metrics({ cpuLoadAvg1: 40 });
+    const { state, error, next } = await selectNode();
+    expect([error, next]).toEqual([null, 'workspace_creation']);
+    expect(await reserve('ws-2', machine, state)).toBe(true);
+  });
+
+  describe('while the machine still updates itself after an update of SAM', () => {
+    const agent = (version: string) =>
+      sqlite.prepare('UPDATE nodes SET agent_version = ?').run(version);
+    const minutesLater = (minutes: number) => {
+      const now = Date.now() + minutes * 60_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      sqlite.prepare('UPDATE nodes SET last_heartbeat_at = ?').run(new Date(now).toISOString());
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('waits, and starts as soon as the new version reports', async () => {
+      const machine = await joinedMachine({ scope: 'user' });
+      agent('release-0');
+      const before = Date.now();
+      const waiting = await selectNode();
+      expect([waiting.error, waiting.next]).toEqual([null, undefined]);
+      expect(waiting.alarm).toBeGreaterThanOrEqual(before + 5000);
+      minutesLater(4);
+      expect(await selectNode('project-1', undefined, { again: waiting.state })).toMatchObject({
+        error: null,
+        next: undefined,
+        alarm: Date.now() + 5000,
+      });
+      agent(RELEASE);
+      const { state, next } = await selectNode('project-1', undefined, { again: waiting.state });
+      expect([next, state.stepResults.nodeId]).toEqual(['workspace_creation', machine]);
+    });
+
+    it('gives up after five minutes and says what it waited for', async () => {
+      await joinedMachine({ scope: 'user' });
+      agent('release-0');
+      const { state } = await selectNode();
+      minutesLater(5.1);
+      const { error, alarm } = await selectNode('project-1', undefined, { again: state });
+      expect(alarm).toBeUndefined();
+      expect(error).toMatchObject({ permanent: true });
+      expect(classifyFailure(error!.message, 'node_selection')).toMatchObject({
+        code: 'own-machine',
+        label: 'Your machine is updating',
+      });
+    });
+
+    it('does not wait for a machine that is off, or when the pool can rent a cloud VM', async () => {
+      await joinedMachine({ scope: 'user' });
+      agent('release-0');
+      const rented = await selectNode('project-1', undefined, { rented: true });
+      expect([rented.next, rented.alarm]).toEqual(['node_provisioning', undefined]);
+      sqlite.exec(`UPDATE nodes SET last_heartbeat_at = '2020-01-01T00:00:00.000Z'`);
+      const { error, alarm } = await selectNode();
+      expect(alarm).toBeUndefined();
+      expect(error?.message).toContain('did not answer');
+    });
   });
 
   it('leaves the number of sleeping chats for the page of the machine', async () => {
