@@ -16,7 +16,10 @@ import {
   probeTunnelWritePermission,
   TUNNEL_TOKEN_PERMISSION,
 } from '../../../src/services/cloudflare-tunnel-api';
-import { resolveNewManagedNodeTransport } from '../../../src/services/node-transport-default';
+import {
+  readTunnelHistory,
+  resolveNewManagedNodeTransport,
+} from '../../../src/services/node-transport-default';
 import {
   isDefaultManagedNodeTransport,
   resolveManagedNodeTransport,
@@ -398,6 +401,23 @@ describe('a refusal after this installation has created tunnels', () => {
     expectRefusedWithoutVm(node.id, 'has created Cloudflare tunnels before', 'created');
   });
 
+  it('counts an own machine tunnel recorded only on its node row, from before the journal', async () => {
+    // Own machines enrolled before migration 0230 have nodes.tunnel_id and no journal row.
+    const pastId = await provisionPastVm('vm-public-dns');
+    sqlite
+      .prepare(
+        `UPDATE nodes SET node_class = 'user-owned', transport = 'cloudflare-tunnel',
+           tunnel_id = 'legacy-tunnel' WHERE id = ?`
+      )
+      .run(pastId);
+    expect(journal(pastId)).toEqual([]);
+    cf.inject('tunnel.permission_probe', DENY);
+    const node = await freshNode();
+    await provisionNode(node.id, env);
+
+    expectRefusedWithoutVm(node.id, 'has created Cloudflare tunnels before', 'created');
+  });
+
   it('fails closed, and says the history is unknown, when it cannot be read', async () => {
     setEnv(UNSET());
     const lookup = watchHistoryLookup(true);
@@ -580,4 +600,31 @@ describe('resolveNewManagedNodeTransport gates', () => {
       Authorization: `Bearer ${env.CF_API_TOKEN}`,
     });
   });
+});
+
+describe('readTunnelHistory answers', () => {
+  function databaseAnswering(row: Record<string, unknown> | null) {
+    return {
+      ...env,
+      DATABASE: { prepare: () => ({ first: () => Promise.resolve(row) }) },
+    } as unknown as typeof env;
+  }
+
+  it.each([
+    [{ found: 1 }, 'created'],
+    [{ found: 1n }, 'created'],
+    [{ found: '1' }, 'created'],
+    [{ found: 0 }, 'none'],
+    [{ found: 0n }, 'none'],
+    [{ found: '0' }, 'none'],
+  ])('reads %o as %s', async (row, expected) => {
+    expect(await readTunnelHistory(databaseAnswering(row), 'node-x')).toBe(expected);
+  });
+
+  it.each([[null], [{}], [{ found: null }], [{ found: 'true' }], [{ found: 2 }]])(
+    'reads an unexpected answer %o as unknown, never none',
+    async (row) => {
+      expect(await readTunnelHistory(databaseAnswering(row), 'node-x')).toBe('unknown');
+    }
+  );
 });

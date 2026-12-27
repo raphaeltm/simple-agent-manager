@@ -30,11 +30,14 @@
  * no tunnel ownership journal row with a Cloudflare tunnel id, and no node row with one. The
  * journal is the authority because nothing deletes its rows and it has no foreign key to `nodes`
  * (migration 0230), so it survives the owner's Delete, which removes node rows outright
- * (`removeManagedNodeRecords`). A journal row without a tunnel id is an attempt that never got a
- * tunnel and does not count. Own machines count: their tunnels are created with the same token,
- * so a refusal after one is a lost permission too. They diverge for an installation that tried
- * tunnels once and went back by deleting the setting rather than setting `vm-public-dns`: it now
- * fails loudly, and the error says how to choose public IPs.
+ * (`removeManagedNodeRecords`). `nodes.tunnel_id` (migration 0097) is read too, for own machines
+ * enrolled before the journal existed. Own machines count: their tunnels are created with the
+ * same token, so a refusal after one is a lost permission too. They diverge in two ways. An
+ * installation that tried tunnels once and went back by deleting the setting rather than setting
+ * `vm-public-dns` now fails loudly, and the error says how to choose public IPs. And a journal
+ * row whose tunnel id was never recorded (the create response was lost and the attempt was then
+ * abandoned, so cleanup deleted the tunnel by name) does not count; such an installation never
+ * ran a VM on that tunnel, so falling back is still what it ran before.
  *
  * An explicit setting always wins and is never second-guessed: `cloudflare-tunnel` fails with an
  * error naming the permission rather than falling back, `vm-public-dns` keeps public-IP
@@ -56,9 +59,10 @@ import { persistError } from './observability';
 export type TunnelHistory = 'created' | 'none' | 'unknown';
 
 /**
- * Reads whether this installation's token has created a tunnel before. Both tables are read so a
- * tunnel recorded on a node row before the journal existed still counts. Only an answer the
- * database gave can be 'none'; the caller treats 'unknown' like 'created' and fails closed.
+ * Reads whether this installation's token has created a tunnel before. Both tables are read so an
+ * own machine's tunnel recorded on its node row before the journal existed still counts. Only an
+ * explicit 0 from the database is 'none'; anything unexpected is 'unknown', which the caller
+ * treats like 'created' and fails closed. Neither column is indexed: this runs only on a refusal.
  */
 export async function readTunnelHistory(env: Env, nodeId: string): Promise<TunnelHistory> {
   try {
@@ -67,8 +71,18 @@ export async function readTunnelHistory(env: Env, nodeId: string): Promise<Tunne
          EXISTS (SELECT 1 FROM node_cloudflare_tunnels WHERE tunnel_id IS NOT NULL)
          OR EXISTS (SELECT 1 FROM nodes WHERE tunnel_id IS NOT NULL) AS found`
     ).first<{ found: unknown }>();
-    if (row === null) return 'unknown';
-    return Number(row.found) === 1 ? 'created' : 'none';
+    const found = row?.found;
+    const answer =
+      typeof found === 'number' || typeof found === 'bigint' || typeof found === 'string'
+        ? String(found)
+        : null;
+    if (answer === '1') return 'created';
+    if (answer === '0') return 'none';
+    log.error('node_provisioning.tunnel_history_unexpected_answer', {
+      nodeId,
+      answer: row === null ? 'no row' : typeof found,
+    });
+    return 'unknown';
   } catch (error) {
     log.error('node_provisioning.tunnel_history_lookup_failed', {
       nodeId,
@@ -134,6 +148,9 @@ export async function resolveNewManagedNodeTransport(
       `Add ${TUNNEL_TOKEN_PERMISSION}, or set VM_AGENT_TRANSPORT=vm-public-dns explicitly.`;
     const event = 'node_provisioning.tunnel_permission_lost';
     log.warn(event, { ...fields, history });
+    // provisionNode's failure handler also records the thrown text as a generic provisioning
+    // failure. This row is kept for its structured event and history, so lost-permission refusals
+    // can be counted apart from every other provisioning failure (.claude/rules/74).
     await persistError(
       env.OBSERVABILITY_DATABASE,
       {
