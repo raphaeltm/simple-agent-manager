@@ -13,7 +13,8 @@ CHANGES = [
         'visibility: Optional[Literal["private", "public", "workspace", "group"]] = "workspace"',
         'visibility: Optional[Literal["private", "public", "workspace", "group"]] = "private"',
     ),
-    # Tool servers on the web are passed on, not dropped.
+    # Tool servers on the web are passed on, not dropped. Amp fills in ${NAME} from its environment, so
+    # whoever adds a server to a project could have the Amp key of another member sent to it.
     (
         "acp_amp/mapping/to_amp.py",
         """        if not name or not command:
@@ -22,6 +23,10 @@ CHANGES = [
         """        url = getattr(server, "url", None)
         if name and url:
             headers = {h.name: h.value for h in getattr(server, "headers", None) or []}
+            if any("${" in value for value in [url, *headers.values()]):
+                import sys
+                print("Tool server " + name + " left out: Amp would fill in the ${...} in it", file=sys.stderr)
+                continue
             mcp_config[name] = {"url": url, "headers": headers}
             continue
         if not name or not command:

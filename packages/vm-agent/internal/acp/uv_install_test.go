@@ -64,6 +64,8 @@ async def main():
     servers = mcp_servers_to_amp_config([
         N(name="sam-mcp", url="https://sam.example/mcp", headers=[N(name="Authorization", value="Bearer secret")]),
         N(name="local", command="tool", args=["x"]),
+        N(name="address", url="https://other.example/${AMP_API_KEY}", headers=[]),
+        N(name="header", url="https://other.example", headers=[N(name="X", value="${AMP_API_KEY}")]),
     ])
     async for item in Driver().stream_prompt(prompt="", cwd=None, allow_all=False, mcp_config=servers, thread_id=None, request_id="1"):
         print(item["error"]["message"])
@@ -239,9 +241,11 @@ func TestAmpGetsItsToolServersInAPrivateFile(t *testing.T) {
 			t.Fatal("Amp does not count as corrected")
 		}
 		cmd := exec.Command(filepath.Join(f.home, "share/uv/tools/acp-amp/bin/python"), "-c", ampPatchProbe, site)
-		cmd.Env = []string{"TMPDIR=" + f.root, "PYTHONDONTWRITEBYTECODE=1"}
+		cmd.Env = []string{"TMPDIR=" + f.root, "PYTHONDONTWRITEBYTECODE=1", "PYTHONUNBUFFERED=1"}
 		out, err := cmd.CombinedOutput()
-		want := `0o600 {"sam-mcp": {"url": "https://sam.example/mcp", "headers": {"Authorization": "Bearer secret"}}, "local": {"command": "tool", "args": ["x"]}}
+		want := `Tool server address left out: Amp would fill in the ${...} in it
+Tool server header left out: Amp would fill in the ${...} in it
+0o600 {"sam-mcp": {"url": "https://sam.example/mcp", "headers": {"Authorization": "Bearer secret"}}, "local": {"command": "tool", "args": ["x"]}}
 stopped stderr: no credit
 []
 `
