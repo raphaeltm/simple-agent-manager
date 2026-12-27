@@ -16,6 +16,12 @@ var selfRestartSignal = func() error { return syscall.Kill(os.Getpid(), syscall.
 // VM agent. Only a node-scoped management token may call it. Refused in standalone
 // (cf-container) mode, where no supervisor would start the agent again.
 //
+// A restarted agent loads the saved callback credential (CALLBACK_TOKEN_FILE). If that credential
+// is missing, invalid, of a retired generation or about to expire, the new process cannot report
+// and the server goes silent. So every request carries a precondition, and the restart is refused
+// unless the saved credential satisfies it (restart_credential_check.go). The check and the
+// restart claim happen under nodeCallbackMu.
+//
 // The control plane signs this token for the approving Operations superadmin, not the node
 // owner: requireNodeEventAuth checks only that it is node-scoped and bound to this node, so the
 // token subject must not be read as the owner here.
@@ -31,10 +37,32 @@ func (s *Server) handleRestartAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "agent restart is not supported in standalone mode")
 		return
 	}
-	if !s.selfRestartRequested.CompareAndSwap(false, true) {
+	precondition, err := parseRestartPrecondition(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	now := nowUTC()
+	if s.nodeRepairNow != nil {
+		now = s.nodeRepairNow()
+	}
+
+	s.nodeCallbackMu.Lock()
+	if s.selfRestartRequested.Load() {
+		s.nodeCallbackMu.Unlock()
 		writeJSON(w, http.StatusAccepted, map[string]interface{}{"accepted": true, "alreadyRequested": true})
 		return
 	}
+	if reason, message := s.savedCredentialRefusalLocked(precondition, now); reason != "" {
+		s.nodeCallbackMu.Unlock()
+		slog.Warn("Refused Operations-approved vm-agent restart: saved callback credential would not keep reporting",
+			"reason", reason)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": message, "reason": reason})
+		return
+	}
+	s.selfRestartRequested.Store(true)
+	s.nodeCallbackMu.Unlock()
+
 	delay := time.Duration(0)
 	if s.config != nil {
 		delay = s.config.SelfRestartDelay
