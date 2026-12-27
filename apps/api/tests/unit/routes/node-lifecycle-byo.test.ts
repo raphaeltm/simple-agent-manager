@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { log } from '../../../src/lib/logger';
 import { AppError } from '../../../src/middleware/error';
+import { issueNodeOriginCertificate } from '../../../src/services/origin-ca-certificates';
 
 /**
  * BYO / user-owned node behaviors on node-lifecycle callback routes (Phase 0, PR 0B):
@@ -75,6 +76,7 @@ function createMockDb() {
               selection
                 ? {
                     nodeClass: (state.node as NodeRow)?.nodeClass,
+                    runtime: (state.node as NodeRow)?.runtime,
                     status: (state.node as NodeRow)?.status,
                     transport: (state.node as NodeRow)?.transport,
                   }
@@ -249,6 +251,22 @@ describe('node-lifecycle BYO gates', () => {
       state.node = makeNode({ nodeClass: 'managed', transport: 'cloudflare-tunnel' });
       const res = await appRequest('/api/nodes/node-1/origin-ca-certificate', VALID_CSR, true);
       expect(res.status).toBe(403);
+    });
+
+    it('denies issuance for an Instant (cf-container) node, which never terminates TLS', async () => {
+      vi.mocked(issueNodeOriginCertificate).mockClear();
+      state.node = makeNode({ runtime: 'cf-container', nodeClass: 'managed', transport: null });
+      const res = await appRequest('/api/nodes/node-1/origin-ca-certificate', VALID_CSR, true);
+      expect(res.status).toBe(403);
+      expect(await res.text()).not.toContain('MANAGED-CERT');
+      expect(issueNodeOriginCertificate).not.toHaveBeenCalled();
+    });
+
+    it('still issues a cert for a managed VM node with no stored transport', async () => {
+      state.node = makeNode({ runtime: 'vm', nodeClass: 'managed', transport: null });
+      const res = await appRequest('/api/nodes/node-1/origin-ca-certificate', VALID_CSR, true);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('MANAGED-CERT');
     });
 
     it('still issues a cert for a managed public-DNS node', async () => {
@@ -500,6 +518,28 @@ describe('node-lifecycle BYO gates', () => {
       );
       expect(res.status).toBe(200);
       expect(state.updates.some((u) => u.ipAddress === '203.0.113.7')).toBe(true);
+      expect(state.dns.create).toBe(true);
+    });
+
+    it('never records an address or creates DNS for an Instant (cf-container) node', async () => {
+      state.node = makeNode({ runtime: 'cf-container', ipAddress: null, status: 'running' });
+      const res = await heartbeatFrom('203.0.113.9');
+      expect(res.status).toBe(200);
+      // Liveness: the heartbeat itself was still recorded.
+      expect(state.updates.some((u) => 'lastHeartbeatAt' in u)).toBe(true);
+      expect(state.updates.some((u) => 'ipAddress' in u)).toBe(false);
+      expect(state.dns.create).toBeNull();
+      expect(state.dns.update).toBeNull();
+    });
+
+    it('does not move an existing DNS record for an Instant node', async () => {
+      state.node = makeNode({ runtime: 'cf-container', ipAddress: '198.51.100.1',
+        backendDnsRecordId: 'dns-1' });
+      const res = await heartbeatFrom('203.0.113.9');
+      expect(res.status).toBe(200);
+      expect(state.updates.some((u) => 'lastHeartbeatAt' in u)).toBe(true);
+      expect(state.dns.update).toBeNull();
+      expect(state.dns.create).toBeNull();
     });
   });
 });

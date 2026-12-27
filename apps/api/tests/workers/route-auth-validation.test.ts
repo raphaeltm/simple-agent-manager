@@ -52,6 +52,7 @@ const PROJECT_ID = `${TEST_PREFIX}-proj`;
 const NODE_ID = `${TEST_PREFIX}-node`;
 const DELETED_NODE_ID = `${TEST_PREFIX}-deleted-node`;
 const STOPPED_NODE_ID = `${TEST_PREFIX}-stopped-node`;
+const INSTANT_NODE_ID = `${TEST_PREFIX}-instant-node`;
 const WORKSPACE_ID = `${TEST_PREFIX}-ws`;
 const INACTIVE_WORKSPACE_ID = `${TEST_PREFIX}-inactive-ws`;
 const EVICTION_WORKSPACE_ID = `${TEST_PREFIX}-eviction-ws`;
@@ -70,6 +71,7 @@ let deletedWorkspaceCallbackToken: string;
 let nodeCallbackToken: string;
 let deletedNodeCallbackToken: string;
 let stoppedNodeCallbackToken: string;
+let instantNodeCallbackToken: string;
 let expiredNodeCallbackToken: string;
 
 async function signExpiredNodeCallbackToken(nodeId: string): Promise<string> {
@@ -186,6 +188,13 @@ beforeAll(async () => {
      VALUES (?, ?, ?, 'running', 'hetzner', 'fsn1', 'cx22', datetime('now'), datetime('now'))`
   )
     .bind(NODE_ID, USER_ID, 'auth-test-node')
+    .run();
+
+  await env.DATABASE.prepare(
+    `INSERT OR IGNORE INTO nodes (id, user_id, name, status, runtime, cloud_provider, vm_location, vm_size, created_at, updated_at)
+     VALUES (?, ?, ?, 'running', 'cf-container', 'hetzner', 'fsn1', 'cx22', datetime('now'), datetime('now'))`
+  )
+    .bind(INSTANT_NODE_ID, USER_ID, 'instant-auth-test-node')
     .run();
 
   await env.DATABASE.prepare(
@@ -353,6 +362,9 @@ beforeAll(async () => {
     callbackGeneration: null,
   });
   stoppedNodeCallbackToken = await signNodeCallbackToken(STOPPED_NODE_ID, env as any, {
+    callbackGeneration: null,
+  });
+  instantNodeCallbackToken = await signNodeCallbackToken(INSTANT_NODE_ID, env as any, {
     callbackGeneration: null,
   });
   expiredNodeCallbackToken = await signExpiredNodeCallbackToken(NODE_ID);
@@ -942,6 +954,29 @@ describe('node ready callback', () => {
 
     expect(response.status).toBe(410);
     expect(await countPlatformErrorsForNode(DELETED_NODE_ID)).toBe(beforeErrors);
+  });
+
+  it('refuses origin CA issuance for an Instant (cf-container) node, and only for it', async () => {
+    const csr = '-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE REQUEST-----';
+    const call = (nodeId: string, token: string) =>
+      SELF.fetch(`https://api.test.example.com/api/nodes/${nodeId}/origin-ca-certificate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' },
+        body: csr,
+      });
+
+    const instant = await call(INSTANT_NODE_ID, instantNodeCallbackToken);
+    expect(instant.status).toBe(403);
+    const body = await instant.json<{ message?: string }>();
+    expect(body.message).toContain('Instant');
+
+    // Control: a live VM node with the same request passes the gate. Its CSR is not
+    // a real one, so it fails later, but never with the runtime refusal.
+    const vm = await call(NODE_ID, nodeCallbackToken);
+    expect(vm.status).not.toBe(401);
+    expect(vm.status).not.toBe(403);
+    const vmBody = await vm.text();
+    expect(vmBody).not.toContain('Instant');
   });
 
   it('returns 410 for deleted node diagnostic error callback without persisting platform errors', async () => {

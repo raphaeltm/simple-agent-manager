@@ -42,7 +42,7 @@ func (s *Server) startAcpHeartbeatReporter() {
 				return
 			case <-ticker.C:
 				if s.controlPlaneCallbacksStopped() {
-					return
+					continue
 				}
 				s.sendAcpHeartbeats()
 			}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/childenv"
 )
 
 func startLocalProcess(cfg ProcessConfig) (*AgentProcess, error) {
@@ -21,7 +23,7 @@ func startLocalProcess(cfg ProcessConfig) (*AgentProcess, error) {
 			return nil, fmt.Errorf("failed to ensure local work dir %q: %w", cfg.WorkDir, err)
 		}
 	}
-	processEnv := mergeProcessEnv(os.Environ(), cfg.EnvVars)
+	processEnv := mergeProcessEnv(childenv.Environ(), cfg.EnvVars)
 	command := resolveLocalProcessCommand(cfg.AcpCommand, processEnv)
 	cmd := exec.Command(command, cfg.AcpArgs...)
 	cmd.Env = processEnv

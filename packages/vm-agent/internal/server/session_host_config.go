@@ -46,24 +46,20 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 		chatSessionID = runtime.ChatSessionID
 	}
 	// Use per-workspace message reporter to prevent cross-workspace contamination.
-	// Lock ordering: sessionHostMu → messageReportersMu → Reporter.mu
+	// Lock ordering: sessionHostMu → nodeCallbackMu → messageReportersMu → Reporter.mu
 	// and: callbackTokenMu → messageReportersMu → Reporter.mu
 	// Never acquire sessionHostMu while holding messageReportersMu.
-	if !s.controlPlaneCallbacksStopped() {
-		s.messageReportersMu.Lock()
-		if r, ok := s.messageReporters[workspaceID]; ok {
-			boundChat, bindErr := r.BindProducer(sessionID, chatSessionID)
-			cfg.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: boundChat, bindingError: bindErr}
+	s.nodeCallbackMu.Lock()
+	s.messageReportersMu.Lock()
+	if r, ok := s.messageReporters[workspaceID]; ok {
+		if s.controlPlaneCallbacksStopped() {
+			r.PauseNodeCallbacks()
 		}
-		s.messageReportersMu.Unlock()
-	} else {
-		s.messageReportersMu.RLock()
-		r, ok := s.messageReporters[workspaceID]
-		s.messageReportersMu.RUnlock()
-		if ok {
-			r.MarkTerminal(terminalControlPlaneCallbackReason)
-		}
+		boundChat, bindErr := r.BindProducer(sessionID, chatSessionID)
+		cfg.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: boundChat, bindingError: bindErr}
 	}
+	s.messageReportersMu.Unlock()
+	s.nodeCallbackMu.Unlock()
 	cfg.SessionManager = s.agentSessions
 	cfg.TabStore = s.store
 	cfg.TabLastPromptStore = s.store

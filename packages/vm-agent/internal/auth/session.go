@@ -30,7 +30,6 @@ type SessionManager struct {
 	ttl             time.Duration
 	cleanupInterval time.Duration
 	maxSessions     int
-	cookieDomain    string // Domain for cookie sharing across subdomains (e.g., ".example.com")
 	stopCleanup     chan struct{}
 	cleanupDone     chan struct{}
 	stopOnce        sync.Once
@@ -43,7 +42,6 @@ type SessionManagerConfig struct {
 	TTL             time.Duration
 	CleanupInterval time.Duration
 	MaxSessions     int
-	CookieDomain    string // Domain for cookie sharing (e.g., ".example.com"); empty = exact hostname
 }
 
 // NewSessionManager creates a new session manager.
@@ -67,7 +65,6 @@ func NewSessionManagerWithConfig(cfg SessionManagerConfig) *SessionManager {
 		ttl:             cfg.TTL,
 		cleanupInterval: cfg.CleanupInterval,
 		maxSessions:     cfg.MaxSessions,
-		cookieDomain:    cfg.CookieDomain,
 		stopCleanup:     make(chan struct{}),
 		cleanupDone:     make(chan struct{}),
 	}
@@ -111,12 +108,22 @@ func (sm *SessionManager) CreateSession(claims *Claims) (*Session, error) {
 	return session, nil
 }
 
-// sessionExpiry is now+ttl, capped at the token's SessionNotAfter when it carries one.
+// sessionExpiry is the earliest of now+ttl, the expiry of the token that created the
+// session, and the token's SessionNotAfter. A session never outlives the token that proved
+// the browser: once it ends, the browser must present a current token again (the web app
+// refreshes its workspace connection token before expiry and sends it on every request).
+// The ttl (SESSION_TTL) remains the ceiling, including for a token without an expiry.
 func sessionExpiry(now time.Time, ttl time.Duration, claims *Claims) time.Time {
 	expiresAt := now.Add(ttl)
-	if claims != nil && claims.SessionNotAfter > 0 {
+	if claims == nil {
+		return expiresAt
+	}
+	if claims.ExpiresAt != nil && claims.ExpiresAt.Before(expiresAt) {
+		expiresAt = claims.ExpiresAt.Time
+	}
+	if claims.SessionNotAfter > 0 {
 		if notAfter := time.Unix(claims.SessionNotAfter, 0); notAfter.Before(expiresAt) {
-			return notAfter
+			expiresAt = notAfter
 		}
 	}
 	return expiresAt
@@ -192,37 +199,30 @@ func (sm *SessionManager) ClearCookieForWorkspace(w http.ResponseWriter, workspa
 }
 
 func (sm *SessionManager) setCookieWithName(w http.ResponseWriter, name string, session *Session) {
-	sameSite := http.SameSiteStrictMode
-	if sm.cookieDomain != "" {
-		sameSite = http.SameSiteLaxMode
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     name,
-		Value:    session.ID,
-		Path:     "/",
-		Domain:   sm.cookieDomain,
-		Expires:  session.ExpiresAt,
-		HttpOnly: true,
-		Secure:   sm.secure,
-		SameSite: sameSite,
-	})
+	http.SetCookie(w, sm.sessionCookie(name, session.ID, session.ExpiresAt))
 }
 
 func (sm *SessionManager) clearCookieWithName(w http.ResponseWriter, name string) {
-	sameSite := http.SameSiteStrictMode
-	if sm.cookieDomain != "" {
-		sameSite = http.SameSiteLaxMode
-	}
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, sm.sessionCookie(name, "", time.Unix(0, 0)))
+}
+
+// sessionCookie builds every session cookie the agent writes. It deliberately has no
+// Domain attribute: the browser then keeps it host-only, sending it back only to the
+// workspace hostname that set it (ws-<id>.<base>), never to the installation's other
+// hostnames. Nothing else needs it: port hostnames are authorized by the Worker, which
+// strips these cookies and sends its own token. Host-only cookies stay SameSite=Strict;
+// the app (app.<base>) and the workspace hostname are same-site, so its requests still
+// carry the cookie.
+func (sm *SessionManager) sessionCookie(name, value string, expires time.Time) *http.Cookie {
+	return &http.Cookie{
 		Name:     name,
-		Value:    "",
+		Value:    value,
 		Path:     "/",
-		Domain:   sm.cookieDomain,
-		Expires:  time.Unix(0, 0),
+		Expires:  expires,
 		HttpOnly: true,
 		Secure:   sm.secure,
-		SameSite: sameSite,
-	})
+		SameSite: http.SameSiteStrictMode,
+	}
 }
 
 // DeleteSession removes a session.
@@ -232,44 +232,14 @@ func (sm *SessionManager) DeleteSession(sessionID string) {
 	sm.mu.Unlock()
 }
 
-// SetCookie sets the session cookie on the response.
-// When CookieDomain is configured, the cookie is shared across all subdomains
-// (e.g., ws-ABC123.example.com and ws-ABC123--3000.example.com).
-// Uses SameSite=Lax when domain is set (required for cross-subdomain cookies)
-// and SameSite=Strict otherwise.
+// SetCookie sets the legacy (unscoped) session cookie on the response.
 func (sm *SessionManager) SetCookie(w http.ResponseWriter, session *Session) {
-	sameSite := http.SameSiteStrictMode
-	if sm.cookieDomain != "" {
-		sameSite = http.SameSiteLaxMode
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     sm.cookieName,
-		Value:    session.ID,
-		Path:     "/",
-		Domain:   sm.cookieDomain,
-		Expires:  session.ExpiresAt,
-		HttpOnly: true,
-		Secure:   sm.secure,
-		SameSite: sameSite,
-	})
+	sm.setCookieWithName(w, sm.cookieName, session)
 }
 
-// ClearCookie clears the session cookie.
+// ClearCookie clears the legacy (unscoped) session cookie.
 func (sm *SessionManager) ClearCookie(w http.ResponseWriter) {
-	sameSite := http.SameSiteStrictMode
-	if sm.cookieDomain != "" {
-		sameSite = http.SameSiteLaxMode
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     sm.cookieName,
-		Value:    "",
-		Path:     "/",
-		Domain:   sm.cookieDomain,
-		Expires:  time.Unix(0, 0),
-		HttpOnly: true,
-		Secure:   sm.secure,
-		SameSite: sameSite,
-	})
+	sm.clearCookieWithName(w, sm.cookieName)
 }
 
 // cleanup periodically removes expired sessions.

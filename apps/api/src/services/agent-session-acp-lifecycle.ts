@@ -10,12 +10,21 @@ import * as projectDataService from './project-data';
 import { failedRestoreNotice } from './session-kept-save-messages';
 import type { FailedRestoreReport } from './session-kept-saves';
 
+/**
+ * Run one bootstrap phase behind the caller's recovery-authority check.
+ *
+ * `calleeGuards: true` is for a phase whose only mutation is a node-agent request that
+ * already receives `beforeExternalMutation` and runs it immediately before the request
+ * leaves (`fetchNodeAgent`). Checking here as well would repeat the same check with only
+ * reads in between, so the closer check is kept and this one is skipped.
+ */
 export async function runMaybePhased<T>(
   input: SamAwareAgentStartInput,
   name: string,
-  fn: () => Promise<T>
+  fn: () => Promise<T>,
+  options: { calleeGuards?: boolean } = {}
 ): Promise<T> {
-  await input.beforeExternalMutation?.();
+  if (!options.calleeGuards) await input.beforeExternalMutation?.();
   return input.runPhase ? input.runPhase(name, fn) : fn();
 }
 

@@ -142,9 +142,12 @@ function createD1Database(
 ) {
   return {
     // A wake's commit runs with its receipt stamp as one transaction (`transitionToInProgress`).
-    batch: vi.fn(async (statements: Array<{ run: () => Promise<unknown> }>) =>
-      Promise.all(statements.map((statement) => statement.run()))
-    ),
+    // D1 runs a batch's statements in order inside one transaction.
+    batch: vi.fn(async (statements: Array<{ run: () => Promise<unknown> }>) => {
+      const results: unknown[] = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
+    }),
     prepare: vi.fn((sql: string) => ({
       bind: (...params: unknown[]) => ({
         first: async () => {
@@ -194,6 +197,13 @@ function createD1Database(
 
           if (sql.includes('INSERT INTO task_status_events')) {
             const isInProgressEvent = sql.includes("'in_progress'");
+            // The in_progress event is gated on the transition that stamped `started_at`.
+            if (isInProgressEvent && sql.includes('WHERE EXISTS')) {
+              const task = state.tasks.get(String(params[4]));
+              if (task?.status !== 'in_progress' || task.started_at !== String(params[5])) {
+                return { success: true, meta: { changes: 0 } };
+              }
+            }
             state.statusEvents.push({
               task_id: String(params[1]),
               from_status: isInProgressEvent ? 'delegated' : String(params[2]),
@@ -408,7 +418,8 @@ describe('transitionToInProgress', () => {
     await transitionToInProgress(state, rc);
 
     expect(dbState.tasks.get('task-1')).toMatchObject({ status: 'in_progress' });
-    expect(publishSessionWakeProgress).toHaveBeenCalledTimes(1);
+    // The broadcast is `waitUntil` work: it runs after the transition returns.
+    await vi.waitFor(() => expect(publishSessionWakeProgress).toHaveBeenCalledTimes(1));
     expect(publishSessionWakeProgress).toHaveBeenCalledWith({
       chatSessionId: 'chat-session-1',
       recoveryStatus: 'restored',

@@ -156,7 +156,9 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, 
 // what is there with a link to anywhere on this machine.
 func (c containerLauncher) slotArgs(spec launchSpec) []string {
 	args := []string{"run", "--detach", "--name", slotContainer(spec.WorkspaceID), "--label", machineLabel,
-		"--init", "--user", fmt.Sprintf("%d:%d", slotUserID, slotUserID),
+		// Process 1 is the agent binary's own init (SlotInitCommand), not Docker's --init: it shares the
+		// workspace's user and holds the slot's environment, so it must keep that environment unreadable.
+		"--user", fmt.Sprintf("%d:%d", slotUserID, slotUserID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", slotProcessLimit,
 		// The supervisor starts it again: Docker would do so without the metadata block.
 		"--restart", "no",
@@ -173,7 +175,7 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
 	}
-	return append(args, "--entrypoint", spec.Binary, slotImage)
+	return append(args, "--entrypoint", spec.Binary, slotImage, SlotInitCommand)
 }
 
 func (c containerLauncher) innerArgs(spec launchSpec) []string {

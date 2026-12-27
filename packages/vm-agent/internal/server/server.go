@@ -107,6 +107,8 @@ type Server struct {
 	logReader              *logreader.Reader
 	bootLogBroadcasters    *BootLogBroadcasterManager
 	containerDiscovery     *container.Discovery
+	gitHubCLIMu            sync.Mutex
+	gitHubCLIInstalls      map[string]*gitHubCLIInstall // background GitHub CLI installs by workspace (github_cli_install.go)
 	portScannerMu          sync.RWMutex
 	portScanners           map[string]*ports.Scanner
 	portDiscoveries        map[string]*container.Discovery // per-workspace container discovery
@@ -118,6 +120,11 @@ type Server struct {
 	tokenRenewal           workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
 	mcpTokenRenewal        samMcpTokenRenewal    // SAM MCP token renewal (workspace_mcp_token_renewal.go)
 	callbacksTerminal      atomic.Bool
+	nodeCallbackMu         sync.Mutex // serializes identity transitions, never held over HTTP
+	callbackResumeC        chan struct{}
+	nodeRepairLastAt       time.Time
+	nodeRepairNow          func() time.Time
+	callbackRevision       uint64       // protected by nodeCallbackMu, also fences identical token redelivery
 	httpClient             *http.Client // shared HTTP client with timeout for control-plane callbacks
 	done                   chan struct{}
 	stopOnce               sync.Once

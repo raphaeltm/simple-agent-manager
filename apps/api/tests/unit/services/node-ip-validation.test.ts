@@ -23,6 +23,7 @@ async function heartbeat(
   const node = {
     id: 'node-1',
     status: 'running',
+    runtime: 'vm',
     nodeClass: 'managed',
     nodeRole: 'workspace',
     ipAddress: null,

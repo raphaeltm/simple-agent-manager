@@ -8,13 +8,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,6 +64,8 @@ type Reporter struct {
 	snapshotActive atomic.Bool
 	closed         atomic.Bool
 	terminal       atomic.Bool
+	nodePaused     atomic.Bool
+	authRevision   uint64 // protected by stateMu
 }
 
 const terminalCallbackFailureReason = "error reporter control-plane callback returned terminal status"
@@ -128,6 +128,7 @@ func (r *Reporter) SetToken(token string) {
 	}
 	r.stateMu.Lock()
 	r.authToken = token
+	r.authRevision++
 	r.stateMu.Unlock()
 	if !r.terminalStopped() {
 		r.signalFlush()
@@ -307,7 +308,7 @@ func (r *Reporter) flushLoop() {
 }
 
 func (r *Reporter) flush() {
-	if r == nil || r.db == nil || r.terminalStopped() {
+	if r == nil || r.db == nil || (r.terminalStopped() || r.nodePaused.Load()) {
 		return
 	}
 	if err := r.terminalizeExpired(); err != nil {
@@ -326,7 +327,7 @@ func (r *Reporter) flush() {
 }
 
 func (r *Reporter) flushReports() error {
-	if r.terminalStopped() {
+	if r.terminalStopped() || r.nodePaused.Load() {
 		return nil
 	}
 	rows, err := r.readReportCandidates()
@@ -342,19 +343,13 @@ func (r *Reporter) flushReports() error {
 		_ = r.markAttempt(rows[:1], err, true)
 		return err
 	}
-	status, response, err := r.doRequest(context.Background(), http.MethodPost,
+	status, response, revision, err := r.doRequest(context.Background(), http.MethodPost,
 		r.apiBaseURL+"/api/nodes/"+url.PathEscape(r.nodeID)+"/errors", token,
-		"application/json", bytes.NewReader(body), int64(len(body)), "")
+		"application/json", bytes.NewReader(body), requestBodyMetadata{length: int64(len(body))})
 	if err == nil && status >= 200 && status < 300 {
 		return r.markReportAcknowledged(batch)
 	}
-	deliveryErr := fmt.Errorf("status=%d response=%s transport=%v", status, response, err)
-	permanent := permanentCallbackFailureStatus(status) || status == http.StatusRequestEntityTooLarge
-	_ = r.markAttempt(batch, deliveryErr, permanent)
-	if terminalCallbackFailureStatus(status) {
-		r.MarkTerminal(terminalCallbackFailureReason)
-	}
-	return deliveryErr
+	return r.handleReportFailure(batch, status, response, revision, err)
 }
 
 func (r *Reporter) buildReportBatch(rows []outboxRow) ([]outboxRow, []byte, error) {
@@ -386,7 +381,7 @@ func (r *Reporter) buildReportBatch(rows []outboxRow) ([]outboxRow, []byte, erro
 }
 
 func (r *Reporter) flushArtifacts() error {
-	if r.terminalStopped() {
+	if r.terminalStopped() || r.nodePaused.Load() {
 		return nil
 	}
 	rows, err := r.readDeliverableArtifacts()
@@ -394,7 +389,7 @@ func (r *Reporter) flushArtifacts() error {
 		return err
 	}
 	for _, row := range rows {
-		if r.terminalStopped() {
+		if r.terminalStopped() || r.nodePaused.Load() {
 			return nil
 		}
 		if err := r.deliverArtifact(row); err != nil {
@@ -444,19 +439,19 @@ func (r *Reporter) deliverArtifact(row outboxRow) error {
 		return err
 	}
 	base := r.apiBaseURL + "/api/nodes/" + url.PathEscape(r.nodeID) + "/diagnostic-incidents/" + url.PathEscape(row.entry.IncidentID) + "/artifacts"
-	status, response, requestErr := r.doRequest(context.Background(), http.MethodPost, base, token,
-		"application/json", bytes.NewReader(registration), int64(len(registration)), "")
+	status, response, revision, requestErr := r.doRequest(context.Background(), http.MethodPost, base, token,
+		"application/json", bytes.NewReader(registration), requestBodyMetadata{length: int64(len(registration))})
 	if requestErr != nil || !success(status) {
-		return r.handleArtifactFailure(row, status, response, requestErr)
+		return r.handleArtifactFailure(row, status, response, revision, requestErr)
 	}
 	if row.artifactState == "failed" {
 		return r.markArtifactAcknowledged(row)
 	}
-	status, response, requestErr = r.doRequest(context.Background(), http.MethodPut,
+	status, response, revision, requestErr = r.doRequest(context.Background(), http.MethodPut,
 		base+"/"+url.PathEscape(artifactID)+"/content", token, "application/gzip",
-		file, row.sizeBytes, row.checksum)
+		file, requestBodyMetadata{length: row.sizeBytes, checksum: row.checksum})
 	if requestErr != nil || !successOrConflict(status) {
-		return r.handleArtifactFailure(row, status, response, requestErr)
+		return r.handleArtifactFailure(row, status, response, revision, requestErr)
 	}
 	return r.markArtifactAcknowledged(row)
 }
@@ -493,109 +488,3 @@ func successOrConflict(status int) bool {
 }
 
 func success(status int) bool { return status >= 200 && status < 300 }
-
-func permanentCallbackFailureStatus(status int) bool {
-	switch status {
-	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
-		return true
-	default:
-		return false
-	}
-}
-
-func terminalCallbackFailureStatus(status int) bool {
-	switch status {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
-		return true
-	default:
-		return false
-	}
-}
-
-func (r *Reporter) handleArtifactFailure(row outboxRow, status int, response string, requestErr error) error {
-	deliveryErr := fmt.Errorf("status=%d response=%s transport=%v", status, response, requestErr)
-	permanent := permanentCallbackFailureStatus(status) || status == http.StatusRequestEntityTooLarge
-	_ = r.markAttempt([]outboxRow{row}, deliveryErr, permanent)
-	if terminalCallbackFailureStatus(status) {
-		r.MarkTerminal(terminalCallbackFailureReason)
-	}
-	return deliveryErr
-}
-
-func (r *Reporter) token() string {
-	r.stateMu.RLock()
-	defer r.stateMu.RUnlock()
-	return r.authToken
-}
-
-func (r *Reporter) doRequest(
-	ctx context.Context,
-	method, endpoint, token, contentType string,
-	body io.Reader,
-	contentLength int64,
-	checksum string,
-) (int, string, error) {
-	if r.terminalStopped() {
-		return 0, "", fmt.Errorf("callback resource is terminal")
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return 0, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", contentType)
-	if contentLength >= 0 {
-		req.ContentLength = contentLength
-	}
-	if checksum != "" {
-		req.Header.Set("X-Content-SHA256", checksum)
-	}
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return 0, "", err
-	}
-	defer resp.Body.Close()
-	response, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(r.config.ResponseMaxBytes)))
-	if readErr != nil {
-		return resp.StatusCode, "", readErr
-	}
-	return resp.StatusCode, string(response), nil
-}
-
-// MarkTerminal disables future durable error reporting after any control-plane
-// callback proves this VM agent resource is no longer accepted. Queued rows are
-// removed because retrying them cannot succeed with this callback identity.
-func (r *Reporter) MarkTerminal(reason string) {
-	if r == nil {
-		return
-	}
-	if !r.terminal.CompareAndSwap(false, true) {
-		return
-	}
-	slog.Warn("errorreport: terminal callback state latched; dropping queued reports", "reason", reason)
-	if r.db == nil {
-		return
-	}
-	if _, err := r.db.Exec(`DELETE FROM error_report_outbox`); err != nil {
-		slog.Warn("errorreport: failed to clear terminal outbox", "error", boundedError(err, r.config.StoredErrorBytes))
-		return
-	}
-	if err := r.cleanupSpool(); err != nil {
-		slog.Warn("errorreport: failed to clean terminal spool", "error", boundedError(err, r.config.StoredErrorBytes))
-	}
-}
-
-func (r *Reporter) terminalStopped() bool {
-	return r != nil && r.terminal.Load()
-}
-
-func (r *Reporter) pendingCount() int {
-	if r == nil || r.db == nil {
-		return 0
-	}
-	var count int
-	_ = r.db.QueryRow(`SELECT COUNT(*) FROM error_report_outbox`).Scan(&count)
-	return count
-}
-
-var validIncidentID = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)

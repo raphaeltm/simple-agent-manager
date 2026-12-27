@@ -15,6 +15,10 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log, serializeError } from '../lib/logger';
 import { stripPreviewAuthCookies } from '../lib/preview-cookies';
+import {
+  dropPortHostSetCookies,
+  scopeWorkspaceSessionCookies,
+} from '../lib/workspace-session-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
 import { signWorkspaceConnectionToken, verifyWorkspaceConnectionToken } from '../services/jwt';
@@ -38,6 +42,7 @@ import {
   SAM_PROXIED_REQUEST_HEADER,
 } from '../services/vm-agent-container';
 import { assertWorkspaceConnectionTokenSessionLive } from '../services/workspace-connection-token-liveness';
+import { refuseNodeRedirect } from './workspace-node-redirect';
 import { resolveWorkspacePortAccess } from './workspace-port-access';
 import {
   isExpectedWorkspacePortsUpstreamUnavailable,
@@ -70,6 +75,25 @@ export async function workspaceSubdomainProxy(
     return c.json({ error: 'INVALID_WORKSPACE', message: 'Invalid workspace subdomain' }, 400);
   }
   const { workspaceId, targetPort } = parsed;
+
+  const response = await routeWorkspaceSubdomain(c, url, workspaceId, targetPort, baseDomain);
+  // A workspace host scopes the agent's session cookies on every response it returns, including
+  // the Worker's own early 401/404/503 answers and refused redirects, so a legacy domain-wide
+  // cookie the browser sent is cleared on its next workspace-host response. Port hosts filter
+  // proxied responses themselves (the port-access redirect must keep its cookie), and a gateway
+  // decision answers the self-host Caddy, not the browser.
+  if (targetPort !== null || isGatewayAuthorizationRequest(c.req.raw)) return response;
+  return scopeWorkspaceSessionCookies(response, c.req.raw.headers, baseDomain);
+}
+
+async function routeWorkspaceSubdomain(
+  c: Context<{ Bindings: Env }>,
+  url: URL,
+  workspaceId: string,
+  targetPort: number | null,
+  baseDomain: string
+): Promise<Response> {
+  const hostname = url.hostname;
 
   // Deny removed human-terminal routes here as well as on new agents. Busy older
   // agents keep their chat/boot-log connections during rollout, but no browser
@@ -325,18 +349,8 @@ export async function workspaceSubdomainProxy(
     const redirectFailure = refuseNodeRedirect(response, targetPort, containerUrl);
     if (redirectFailure) return redirectFailure;
 
-    if (targetPort !== null) {
-      const responseHeaders = new Headers(response.headers);
-      responseHeaders.delete('set-cookie');
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: responseHeaders,
-        // A 101 response must carry its accepted socket through cookie filtering.
-        webSocket: response.webSocket,
-      });
-    }
-    return response;
+    // Port hosts drop every app Set-Cookie; the caller scopes workspace-host responses.
+    return targetPort === null ? response : dropPortHostSetCookies(response);
   }
 
   // Proxy to the VM agent via its proxied (orange-clouded) backend hostname.
@@ -470,39 +484,6 @@ export async function workspaceSubdomainProxy(
   const redirectFailure = refuseNodeRedirect(response, targetPort, vmUrl);
   if (redirectFailure) return redirectFailure;
 
-  // 5e: Strip Set-Cookie headers from container responses on port-proxy path.
-  // Prevents a malicious container app from overwriting the sam_port_access cookie.
-  if (targetPort !== null) {
-    const headers = new Headers(response.headers);
-    headers.delete('set-cookie');
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-      // Preserve preview WebSockets (including dev-server HMR).
-      webSocket: response.webSocket,
-    });
-  }
-
-  return response;
-}
-
-/** Node control redirects fail; application redirects may pass without the injected SAM JWT.
- * This Worker check also protects requests to older, still-running VM/Instant agents.
- */
-function refuseNodeRedirect(
-  response: Response,
-  targetPort: number | null,
-  upstream: URL
-): Response | null {
-  // Cache revalidation cannot trigger a follow and must preserve its response headers.
-  if (response.status === 304 || response.status < 300 || response.status >= 400) return null;
-  const location = response.headers.get('location') ?? '';
-  const token = upstream.searchParams.get('token');
-  if (targetPort !== null && !(token && location.includes(token))) return null;
-  void response.body?.cancel().catch(() => undefined);
-  return Response.json(
-    { error: 'NODE_REDIRECT_REFUSED', message: 'Node returned a redirect' },
-    { status: 502 }
-  );
+  // Port hosts drop every app Set-Cookie; the caller scopes workspace-host responses.
+  return targetPort === null ? response : dropPortHostSetCookies(response);
 }

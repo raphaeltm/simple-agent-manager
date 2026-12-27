@@ -44,6 +44,12 @@ function createDatabase(workspaceId: string | null = 'workspace-1') {
   return {
     runCalls,
     database: {
+      // D1 runs a batch's statements in order inside one transaction.
+      async batch(statements: Array<{ run: () => Promise<unknown> }>) {
+        const results: unknown[] = [];
+        for (const statement of statements) results.push(await statement.run());
+        return results;
+      },
       prepare(sql: string) {
         let bound: unknown[] = [];
         return {

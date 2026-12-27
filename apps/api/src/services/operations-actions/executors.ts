@@ -40,6 +40,7 @@ import type { OperationsAccessContext } from '../operations-access';
 import { listAcpSessions } from '../project-data';
 import { isSafeSleepDeferral, sleepWorkspaceSession } from '../session-sleep';
 import { cleanupWorkspaceForDeletion } from '../workspace-cleanup';
+import { repairNodeCallbacks } from './repair-node-callbacks';
 import type {
   ActionTarget,
   ChatSessionTarget,
@@ -339,6 +340,8 @@ export async function executeAction(
         return await deleteNode(env, targetOf(target, 'node'));
       case 'restart_vm_agent':
         return await restartVmAgent(env, grant, targetOf(target, 'node'));
+      case 'repair_node_callbacks':
+        return await repairNodeCallbacks(env, grant, targetOf(target, 'node'));
       case 'cancel_stuck_task':
         return await cancelStuckTask(env, targetOf(target, 'task'));
     }

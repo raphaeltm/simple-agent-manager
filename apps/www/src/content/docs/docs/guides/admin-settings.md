@@ -673,7 +673,7 @@ trigger are configured, files them as incidents for that project's agents to inv
   than `lifecycleLatency.regressionPercent` of its p95 over the previous 7 days. Every run logs a
   `lifecycle_latency.daily_summary` line with those numbers for every watched state.
 - **Phase timings are stored.** The phase durations the VM agent reports for provisioning,
-  workspace setup, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
+  workspace setup, the background GitHub CLI install, sleep, checkpoint and wake, and the TaskRunner's step durations, are written to
   `lifecycle_phase_timings` (migration `0250_lifecycle_phase_timings.sql`) by
   `recordLifecycleTimings` and `recordRunnerPhase`, one row per phase, as well as being logged.
   The daily check purges them with the same `lifecycleLatency.retentionDays`.
@@ -1120,15 +1120,16 @@ period.
 
 With the setting at `read_ask` or `read_auto_safe`, Operations agents can ask to act:
 
-| Action               | Acts on      | `read_ask`     | `read_auto_safe` |
-| -------------------- | ------------ | -------------- | ---------------- |
-| `retry_snapshot`     | chat session | needs approval | runs at once     |
-| `rerun_node_cleanup` | node         | needs approval | runs at once     |
-| `sleep_session`      | chat session | needs approval | needs approval   |
-| `delete_workspace`   | workspace    | needs approval | needs approval   |
-| `delete_node`        | node         | needs approval | needs approval   |
-| `restart_vm_agent`   | node         | needs approval | needs approval   |
-| `cancel_stuck_task`  | task         | needs approval | needs approval   |
+| Action                  | Acts on      | `read_ask`     | `read_auto_safe` |
+| ----------------------- | ------------ | -------------- | ---------------- |
+| `retry_snapshot`        | chat session | needs approval | runs at once     |
+| `rerun_node_cleanup`    | node         | needs approval | runs at once     |
+| `sleep_session`         | chat session | needs approval | needs approval   |
+| `delete_workspace`      | workspace    | needs approval | needs approval   |
+| `delete_node`           | node         | needs approval | needs approval   |
+| `restart_vm_agent`      | node         | needs approval | needs approval   |
+| `repair_node_callbacks` | node         | needs approval | needs approval   |
+| `cancel_stuck_task`     | task         | needs approval | needs approval   |
 
 1. The agent calls `ops_request_action` with the action, the target ID, a reason and a short
    evidence summary. SAM saves an approval record and, when approval is needed, sends the task's
@@ -1148,6 +1149,15 @@ runs through the same code as the matching button in the app (for example, delet
 the same provider teardown as **Delete Node**). The result is saved on the record and shown on
 **Admin → Approvals**. Requests and approvals expire after `operations.actionApprovalTtlMs`; ask
 again once one has expired.
+
+**Repair node callbacks** delivers a fresh credential over the independent authenticated
+management channel without restarting workloads. It supports a running managed VM with
+an updated agent and a configured private callback file, including an unhealthy deployment
+server. The action preserves the same runtime's callback generation and waits for a new
+heartbeat to prove health. Older agents return unsupported and require an operator upgrade;
+restarting an old agent alone neither updates its binary nor replaces an expired credential.
+See [VM Agent Reference](/docs/reference/vm-agent/#repairing-node-callbacks). The shared
+executor is `apps/api/src/services/operations-actions/repair-node-callbacks.ts:repairNodeCallbacks`.
 
 ### Telemetry and approval settings
 

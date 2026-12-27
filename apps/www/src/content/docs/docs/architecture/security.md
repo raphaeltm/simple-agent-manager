@@ -219,6 +219,8 @@ An Instant workspace is refused with 403 `MCP_TOKEN_RENEWAL_UNAVAILABLE`. Inside
 
 VM node rows are not rotated. A VM node's token is held only by the VM agent on the host, outside every devcontainer, and its generation stays empty; Instant nodes, whose token lives in the same container as the agent, rotate with their workspace.
 
+The VM agent passes none of its control-plane credentials (`CALLBACK_TOKEN`, `CALLBACK_TOKEN_FILE`, `BOOTSTRAP_TOKEN`) to the processes it starts, including the coding agent, git, compose and terminal commands. Every explicit child environment is built through `packages/vm-agent/internal/childenv`, and a test keeps raw `os.Environ()` out of the rest of the agent. After loading its configuration the agent removes the credentials from its own environment, so children started with an inherited environment get none of them either (`protectControlPlaneCredentials` in `packages/vm-agent/main_credentials.go`). In standalone mode (Instant and a person's own machine) it also marks itself non-dumpable, so another process of the same user cannot read the agent's memory or its `/proc/<pid>/environ`. On a person's own machine each workspace container starts through the agent binary's own init (`slot-init`, `packages/vm-agent/internal/machine/slot_init.go`) rather than Docker's `--init`: it marks itself non-dumpable before it starts the workspace's agent, removes the credentials from its own environment once the agent has started, and reaps child processes and forwards signals as an init does. Slot containers already running when the agent is updated pick this up when they next start.
+
 A VM sleep and wake does not reuse the workspace ID: the wake creates a new workspace, and the sleeping one's credentials stay refused by the lifecycle check above. A copy taken from a running workspace still works while that same runtime runs, until it expires (`CALLBACK_TOKEN_EXPIRY_MS`, 24 hours by default); it cannot renew itself without the node's token.
 
 Credentials that an agent process received when it started, such as the SAM AI proxy key, are not rotated inside the running process; the process picks up the current token the next time it starts. A runtime replacement always starts new processes.
@@ -401,11 +403,21 @@ New nodes use per-node Origin CA key material rather than a platform-shared priv
 3. The API Worker verifies the callback token is node-scoped and matches `:id`, then signs the CSR through Cloudflare Origin CA using `CF_API_TOKEN` (`apps/api/src/routes/node-lifecycle.ts`, `apps/api/src/services/origin-ca-certificates.ts`).
 4. The VM stores the returned certificate at `/etc/sam/tls/origin-ca.pem` and starts the VM agent with `TLS_CERT_PATH` and `TLS_KEY_PATH`.
 
+Instant (cf-container) nodes never terminate TLS, so the route refuses them with `403` (`apps/api/src/routes/node-lifecycle.ts`). For the same reason the node heartbeat records no address and creates no backend DNS record for an Instant node, which is reached only through its Durable Object (`applyHeartbeatIp` in `apps/api/src/routes/node-heartbeat-ip.ts`).
+
 The certificate hostnames remain wildcard-scoped (`*.BASE_DOMAIN`, `*.vm.BASE_DOMAIN`, and `BASE_DOMAIN`) so existing `ws-*` and `{node}.vm` routing continues to work. The private key is no longer shared across nodes or embedded in static cloud-init user-data. Each node receives a distinct private key and short-lived certificate, with `ORIGIN_CA_CERT_VALIDITY_DAYS` defaulting to 7 days.
 
 ### Preview credential isolation
 
 Forwarded HTTP and WebSocket applications never receive SAM preview cookies, VM session cookies or valid SAM Bearer credentials. Application cookies and application Authorization headers remain available, except for reserved SAM cookie names. The Worker authenticates preview access and injects a workspace-scoped token; the VM agent consumes that token before forwarding. Redirects return to the browser without the Worker following them against the agent hostname.
+
+### Workspace session cookies
+
+The VM agent turns a valid workspace connection token into a session so a browser on the workspace host can make follow-up requests. It answers with two cookies, `vm_session_<workspaceId>` and the older unscoped `vm_session` (`SessionManager.SetCookieForWorkspace` in `packages/vm-agent/internal/auth/session.go`).
+
+- **Host-only.** Both cookies carry no `Domain` attribute, so the browser sends them only to the `ws-<id>` hostname that set them, never to `app.`, `api.`, another workspace or a port host. They are `HttpOnly`, `Secure`, `SameSite=Strict` and `Path=/` (`SessionManager.sessionCookie`).
+- **Bounded by the token.** A session ends at the earliest of `SESSION_TTL` (24 hours by default), the token's own `exp` and its `sessionNotAfter` claim (`sessionExpiry`). A browser whose session has ended presents a fresh token; the web app attaches one to every agent request and refreshes it before it expires (`apps/web/src/hooks/useTokenRefresh.ts`).
+- **Older agents.** Agents built before this rule set the cookies for the whole base domain. The Worker rewrites every `vm_session*` cookie on a workspace-host response to host-only, and expires a domain-wide copy of any `vm_session*` cookie the browser sent or the agent set. This applies to every response a workspace host returns: ordinary responses and WebSocket upgrades from VM and Instant runtimes, and the Worker's own answers such as a rejected token, a missing or stopped workspace and a refused agent redirect (`scopeWorkspaceSessionCookies` in `apps/api/src/lib/workspace-session-cookies.ts`, applied by `workspaceSubdomainProxy`). It does not apply to a WebSocket that a self-hosted box's Caddy carries itself after asking the API. Agent redirects are refused (`refuseNodeRedirect` in `apps/api/src/routes/workspace-node-redirect.ts`). Port-host responses that pass through the Worker keep dropping every `Set-Cookie`. An older agent does not end a session when its token expires: it keeps it for up to `SESSION_TTL` (or until `sessionNotAfter`, where it supports that claim) or until the node is replaced.
 
 ### Tunnel Ingress Nodes
 

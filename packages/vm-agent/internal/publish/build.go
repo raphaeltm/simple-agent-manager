@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/childenv"
 )
 
 const secretInterpolationPlaceholder = "__SAM_CONFIGURED_SECRET_PLACEHOLDER__"
@@ -723,9 +724,9 @@ func runCommand(ctx context.Context, dir string, env map[string]string, name str
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	if len(env) > 0 {
-		cmd.Env = mergeEnvForCommand(env)
-	}
+	// Always set: a nil Env would inherit the full process environment.
+	// cmd.Environ() after Dir keeps PWD matching the working directory.
+	cmd.Env = mergeEnvForCommand(childenv.Filter(cmd.Environ()), env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -753,10 +754,10 @@ func missingVariableWarnings(stderr string) []string {
 	return warnings
 }
 
-func mergeEnvForCommand(overrides map[string]string) []string {
-	env := make([]string, 0, len(overrides)+len(overrides))
+func mergeEnvForCommand(base []string, overrides map[string]string) []string {
+	env := make([]string, 0, len(base)+len(overrides))
 	seen := make(map[string]bool, len(overrides))
-	for _, item := range os.Environ() {
+	for _, item := range base {
 		key, _, ok := strings.Cut(item, "=")
 		if ok {
 			if value, exists := overrides[key]; exists {
