@@ -94,6 +94,7 @@ async function upload(
     sessionId: string;
     sequence: number;
     start: number;
+    summary?: WorkspaceResourceUploadBody['summary'];
   }
 ) {
   const payload = chunkPayload(input.start);
@@ -113,7 +114,12 @@ async function upload(
     uncompressedBytes: new TextEncoder().encode(json).byteLength,
     sha256: await sha256Hex(compressed),
     completeness: { status: 'complete' },
-    summary: { cpuMeanMillis: 2_500, cpuPeakMillis: 2_500, sampleIntervalMillis: 5_000 },
+    summary: {
+      cpuMeanMillis: 2_500,
+      cpuPeakMillis: 2_500,
+      sampleIntervalMillis: 5_000,
+      ...input.summary,
+    },
   };
   return storeWorkspaceResourceChunk(env, input.projectId, body, null);
 }
@@ -153,6 +159,35 @@ function setup(envOverrides: Record<string, string> = {}) {
       .run(id, projectId, nodeId, sessionId, reservation, createdAt);
   return { sqlite, env, addNode, addWorkspace };
 }
+
+describe('disk totals of a workspace', () => {
+  it.each([
+    ['stay unknown when no part measured the disk', undefined, undefined, null],
+    ['keep what one part measured', 7, undefined, 7],
+    ['start with the first part that measured', undefined, 7, 7],
+    ['add up', 7, 5, 12],
+  ])('%s', async (_, first, second, total) => {
+    const { sqlite, env, addNode, addWorkspace } = setup();
+    addNode('node-1', 'vm');
+    addWorkspace('ws-1', 'project-1', 'node-1', 'session-1');
+    const part = { projectId: 'project-1', workspaceId: 'ws-1', sessionId: 'session-1' };
+    for (const [sequence, bytes] of [first, second].entries()) {
+      await upload(env, {
+        ...part,
+        sequence,
+        start: T0 + sequence * 15 * MINUTE,
+        summary: { ioReadBytes: bytes, ioWriteBytes: bytes },
+      });
+    }
+    expect(
+      sqlite
+        .prepare(
+          'SELECT io_read_bytes, io_write_bytes, sample_count FROM workspace_resource_summaries'
+        )
+        .all()
+    ).toEqual([{ io_read_bytes: total, io_write_bytes: total, sample_count: 360 }]);
+  });
+});
 
 describe('computeWorkspaceResourceRollup', () => {
   it('buckets samples per minute with CPU in cores, memory mean/max and summed I/O', () => {

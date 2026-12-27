@@ -828,7 +828,10 @@ instead, assume anything the agent had not pushed is gone. Check GitHub, then us
 **Fork**.
 
 If you delete a node yourself from the **Nodes** page, the tasks still running on it are marked
-**cancelled**, not failed — deleting it was your decision, not a malfunction.
+**cancelled**, not failed — deleting it was your decision, not a malfunction. Chats that were open on
+it end, with a message saying that the machine was removed. You can still read them, and continue the
+work in a new chat. A chat that was already **Sleeping** still wakes from its backup if another machine is
+available, for up to seven days.
 
 ## A node won't go away
 

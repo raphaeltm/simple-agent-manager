@@ -39,6 +39,7 @@ import { generateEncryptionKey } from '../../src/services/encryption';
 import { NodeAgentHttpError } from '../../src/services/node-agent';
 import { ensureSessionRecovery } from '../../src/services/session-recovery';
 import { sleepWorkspaceSession } from '../../src/services/session-sleep';
+import { REMOVED_MACHINE_NOTICE } from '../../src/services/session-sleep-deleted-workspace';
 import { parseSessionSleepFallbackRecord } from '../../src/services/session-sleep-episode';
 import { sessionRecoveryInitialPrompt } from '../../src/services/session-sleep-fallback-messages';
 import { askInstantAgentBeforeSleep } from '../../src/services/session-sleep-question';
@@ -425,8 +426,14 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       }
     );
     mocks.stopSession.mockImplementation(
-      async (_env: Env, _projectId: string, chatSessionId: string) => {
+      async (
+        _env: Env,
+        _projectId: string,
+        chatSessionId: string,
+        options?: { explanation?: { messageId: string; content: string } }
+      ) => {
         const state = projectData.get(chatSessionId);
+        if (options?.explanation) notices.push({ chatSessionId, ...options.explanation });
         if (state) state.status = 'stopped';
         return true;
       }
@@ -2415,6 +2422,8 @@ describe('bounded sleep-failure episode: transcript-and-Git fallback', () => {
       expect(row()).toMatchObject({ sleep_status: null, sleep_after: null });
       expect(String(row().sleep_error)).toContain('workspace is deleted');
       expect(mocks.getSessionState).not.toHaveBeenCalled();
+      expect(projectData.get('chat-a')?.status).toBe('stopped');
+      expect(notices.map((notice) => notice.content)).toEqual([REMOVED_MACHINE_NOTICE]);
       expect(await sweepAt(tick(2))).toMatchObject({ selected: 0 });
     });
 

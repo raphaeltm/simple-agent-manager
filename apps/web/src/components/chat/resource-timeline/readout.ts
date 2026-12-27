@@ -185,7 +185,10 @@ export function readoutForRange(
         : usage.memoryMaxBytes == null
           ? DASH
           : `peak ${formatBytes(usage.memoryMaxBytes)} incl. cache`,
-    disk: `${formatBytes(usage.ioWriteBytes)} written · ${formatBytes(usage.ioReadBytes)} read`,
+    disk:
+      usage.ioWriteBytes == null || usage.ioReadBytes == null
+        ? DASH
+        : `${formatBytes(usage.ioWriteBytes)} written · ${formatBytes(usage.ioReadBytes)} read`,
     tools: `${usage.toolCallStarts} tool call${usage.toolCallStarts === 1 ? '' : 's'}`,
     oomKills: usage.oomKills,
   };

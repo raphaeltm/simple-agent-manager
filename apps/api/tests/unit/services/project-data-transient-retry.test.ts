@@ -12,6 +12,7 @@ import {
   getSessionState,
   linkSessionToTask,
   listSessions,
+  stopSession,
 } from '../../../src/services/project-data';
 
 function transientReset(): Error {
@@ -279,6 +280,30 @@ describe('ProjectData transient retry wrappers', () => {
       ).rejects.toThrow(failure.message);
       expect(linkMock).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('repeats a stop that explains itself, because nothing would end that chat later', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const stop = vi.fn().mockRejectedValueOnce(connectionLost()).mockResolvedValue(true);
+    const env = {
+      ...envForStub(
+        { ensureProjectId: vi.fn().mockResolvedValue(undefined), stopSession: stop },
+        { DO_RETRY_CONNECTION_LOST_MAX_ATTEMPTS: '2' }
+      ),
+      DATABASE: { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) },
+    } as unknown as Env;
+    const explanation = { messageId: 'removed', content: 'Why it ended', toolMetadata: '{}' };
+
+    await stopSession(env, 'project-1', 'session-1', { explanation });
+    expect(stop.mock.calls).toEqual([
+      ['session-1', { explanation }],
+      ['session-1', { explanation }],
+    ]);
+
+    // Control: an ordinary stop has other ways to happen later, and is tried once.
+    stop.mockReset().mockRejectedValue(connectionLost());
+    await expect(stopSession(env, 'project-1', 'session-1')).rejects.toThrow('connection lost');
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it('still retries a mutation the object rejected before doing anything (control)', async () => {

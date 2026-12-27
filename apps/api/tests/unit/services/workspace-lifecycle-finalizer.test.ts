@@ -7,6 +7,10 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import { destroyNodeForCleanup } from '../../../src/scheduled/node-cleanup/shared';
 import { runTerminalNodeLifecycleRepair } from '../../../src/scheduled/terminal-node-lifecycle-repair';
+import {
+  closeChatOfDeletedSleepWorkspace,
+  REMOVED_MACHINE_NOTICE,
+} from '../../../src/services/session-sleep-deleted-workspace';
 import { cleanupTerminalTaskResources } from '../../../src/services/task-terminal-cleanup';
 import { cleanupWorkspaceForDeletion } from '../../../src/services/workspace-cleanup';
 import { finalizeWorkspaceLifecycleClosure } from '../../../src/services/workspace-lifecycle-finalizer';
@@ -53,7 +57,8 @@ vi.mock('../../../src/services/observability', () => ({
   persistError: (...args: unknown[]) => mocks.persistError(...args),
 }));
 
-vi.mock('../../../src/lib/logger', () => ({
+vi.mock('../../../src/lib/logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/lib/logger')>()),
   createModuleLogger: () => mocks.log,
   log: mocks.log,
 }));
@@ -236,13 +241,23 @@ async function loadWorkspace(id = WORKSPACE_ID): Promise<schema.Workspace> {
   return row;
 }
 
-async function finalizeWorkspace(): Promise<void> {
+/** A stop that also says in the chat why it ended. */
+const EXPLAINED = {
+  explanation: {
+    messageId: `removed-machine-${WORKSPACE_ID}-${CHAT_SESSION_ID}`,
+    content: REMOVED_MACHINE_NOTICE,
+    toolMetadata: '{"source":"chat_ended"}',
+  },
+};
+
+async function finalizeWorkspace(machineRemoved?: boolean): Promise<void> {
   await finalizeWorkspaceLifecycleClosure(env, {
     workspaceIds: [WORKSPACE_ID],
     userId: USER_ID,
     agentSessionStatus: 'completed',
     nowIso: NOW_ISO,
     reason: 'test_finalizer',
+    machineRemoved,
   });
 }
 
@@ -417,6 +432,84 @@ describe('finalizeWorkspaceLifecycleClosure ProjectData session finalization', (
       expect(mocks.stopSession).not.toHaveBeenCalled();
     }
   );
+
+  describe('a chat with a sleep that has not happened yet', () => {
+    beforeEach(() => {
+      seedNode();
+      seedWorkspace({ status: 'deleted' });
+      seedAgentSession();
+      seedRestorableSnapshot({ sleepStatus: 'scheduled', sleepingAt: null, updatedAt: NOW_ISO });
+      sqlite.prepare('UPDATE session_snapshots SET sleep_after = ?').run(NOW_ISO);
+    });
+
+    it('stays open for the sweep when only the workspace went', async () => {
+      await finalizeWorkspace();
+
+      expect(mocks.stopSession).not.toHaveBeenCalled();
+    });
+
+    it('ends at once, and says why, when the machine was removed', async () => {
+      await finalizeWorkspace(true);
+
+      expect(mocks.stopSession).toHaveBeenCalledExactlyOnceWith(
+        env,
+        PROJECT_ID,
+        CHAT_SESSION_ID,
+        EXPLAINED
+      );
+    });
+
+    it('is not closed on behalf of another project', async () => {
+      sqlite.exec("UPDATE session_snapshots SET project_id = 'another-project'");
+      const closed = await closeChatOfDeletedSleepWorkspace(
+        env,
+        drizzle(env.DATABASE, { schema }),
+        {
+          projectId: PROJECT_ID,
+          chatSessionId: CHAT_SESSION_ID,
+          workspaceId: WORKSPACE_ID,
+        }
+      );
+
+      expect(closed).toBe(false);
+      expect(mocks.stopSession).not.toHaveBeenCalled();
+    });
+
+    it('is left to the owner of a failed start that still saves its work', async () => {
+      seedTask({ status: 'failed' });
+      sqlite.exec(`UPDATE nodes SET runtime = 'cf-container';
+        UPDATE agent_sessions SET status = 'error';
+        UPDATE tasks SET chat_session_id = '${CHAT_SESSION_ID}'`);
+      const hold = sqlite.prepare(`UPDATE session_snapshots
+        SET runtime = 'cf-container', sleep_status = 'stopping', sleep_after = NULL,
+            agent_session_id = ?, sleep_claim_id = 'claim-1', snapshot_generation = 'snapshot-1',
+            startup_failure_intent_json = ?`);
+      const intent = (sleepClaimId: string) =>
+        JSON.stringify({
+          version: 1,
+          taskId: TASK_ID,
+          workspaceId: WORKSPACE_ID,
+          nodeId: NODE_ID,
+          userId: USER_ID,
+          projectId: PROJECT_ID,
+          chatSessionId: CHAT_SESSION_ID,
+          agentSessionId: AGENT_SESSION_ID,
+          nodeRuntimeIncarnationId: 'incarnation-1',
+          workspaceGeneration: 'generation-1',
+          sleepRetry: { owner: 'node_lifecycle', sleepClaimId, snapshotGeneration: 'snapshot-1' },
+        });
+
+      hold.run(AGENT_SESSION_ID, intent('claim-1'));
+      sqlite.exec("UPDATE agent_sessions SET status = 'error'");
+      await finalizeWorkspace(true);
+      expect(mocks.stopSession).not.toHaveBeenCalled();
+
+      // Control: a claim that nobody holds any more does not keep the chat open.
+      hold.run(AGENT_SESSION_ID, intent('an-older-claim'));
+      await finalizeWorkspace(true);
+      expect(mocks.stopSession).toHaveBeenCalledOnce();
+    });
+  });
 
   it('withholds ProjectData stop when the snapshot lookup fails', async () => {
     seedNode();
@@ -668,6 +761,42 @@ describe('real teardown writers preserve sleeping sessions through the finalizer
     expect(mocks.deleteNodeResourcesStrict).toHaveBeenCalledWith(NODE_ID, USER_ID, env);
     expect(mocks.stopSession).not.toHaveBeenCalled();
     expect(mocks.cleanupWorkspaceActivity).toHaveBeenCalledWith(env, PROJECT_ID, WORKSPACE_ID);
+  });
+
+  it('ends a chat with a pending sleep, and says why, when a requested deletion is confirmed', async () => {
+    seedNode(NODE_ID, { status: 'destroying' });
+    sqlite.prepare('UPDATE nodes SET provider_deletion_requested_at = ?').run(iso(-60_000));
+    seedWorkspace({ status: 'sleeping', updatedAt: iso(-31 * 60 * 1000) });
+    seedAgentSession();
+    seedRestorableSnapshot({ sleepStatus: 'scheduled', sleepingAt: null, updatedAt: NOW_ISO });
+    sqlite.prepare('UPDATE session_snapshots SET sleep_after = ?').run(NOW_ISO);
+    sqlite
+      .prepare(
+        `UPDATE workspaces SET status='deleted',
+      runtime_deletion_confirmed_at=?, runtime_deletion_proof='vm_agent_confirmed'`
+      )
+      .run(NOW_ISO);
+
+    const result = await destroyNodeForCleanup(
+      drizzle(env.DATABASE, { schema }),
+      env,
+      NOW_ISO,
+      { id: NODE_ID, user_id: USER_ID, status: 'destroying' },
+      {
+        logEvent: 'node_cleanup.destroying_max_lifetime',
+        failureLogEvent: 'node_cleanup.destroy_failed',
+        successMessage: 'Destroyed node',
+        failureMessagePrefix: 'Failed to destroy max-lifetime node',
+        recoveryType: 'max_lifetime',
+        failureRecoveryType: 'max_lifetime_failure',
+        failureBackoffMs: 60_000,
+        context: { phase: 'test' },
+        confirmPendingDeletion: true,
+      }
+    );
+
+    expect(result).toBe('destroyed');
+    expect(mocks.stopSession).toHaveBeenCalledWith(env, PROJECT_ID, CHAT_SESSION_ID, EXPLAINED);
   });
 });
 

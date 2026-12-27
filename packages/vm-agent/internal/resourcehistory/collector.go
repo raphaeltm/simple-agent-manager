@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,9 @@ type Config struct {
 	Now             func() time.Time
 	CgroupRoot      string
 	ProcRoot        string
+	// ReadCounters measures the workspace in place of ContainerID and its cgroup, where the agent
+	// cannot see either (a workspace on a person's own machine).
+	ReadCounters func(context.Context) (Counters, error)
 }
 
 type Attribution struct {
@@ -78,9 +82,9 @@ type Collector struct {
 	started        bool
 	chunkStartedAt time.Time
 	lastSampleAt   time.Time
-	lastCounters   *cgroupCounters
+	lastCounters   *Counters
 	cgroupPath     string
-	cgroupErr      string
+	diskUnmeasured bool
 	sequence       int64
 	samples        []Sample
 	gaps           []map[string]any
@@ -408,38 +412,14 @@ func (c *Collector) shouldFlush() bool {
 
 func (c *Collector) sample(ctx context.Context) {
 	now := c.cfg.Now()
-	c.mu.Lock()
-	path := c.cgroupPath
-	c.mu.Unlock()
-	if path == "" {
-		resolved, err := c.resolveCgroupPath(ctx)
-		c.mu.Lock()
-		if err != nil {
-			c.cgroupErr = err.Error()
-		} else {
-			c.cgroupErr = ""
-			c.cgroupPath = resolved
-			path = resolved
-		}
-		c.mu.Unlock()
-	}
-
 	var sample Sample
-	if path == "" {
-		sample = Sample{T: now.UnixMilli(), Unsupported: c.cgroupErr}
+	if counters, err := c.readCounters(ctx); err != nil {
+		sample = Sample{T: now.UnixMilli(), Unsupported: err.Error()}
+		c.mu.Lock()
+		c.lastCounters = nil // the use of several intervals must not look like that of the next one
+		c.mu.Unlock()
 	} else {
-		counters, err := readCgroupCounters(path)
-		if err != nil {
-			c.mu.Lock()
-			if c.cgroupPath == path {
-				c.cgroupPath = ""
-			}
-			c.cgroupErr = err.Error()
-			c.mu.Unlock()
-			sample = Sample{T: now.UnixMilli(), Unsupported: err.Error()}
-		} else {
-			sample = c.sampleFromCounters(now, counters)
-		}
+		sample = c.sampleFromCounters(now, counters)
 	}
 
 	c.mu.Lock()
@@ -455,7 +435,7 @@ func (c *Collector) sample(ctx context.Context) {
 	c.mu.Unlock()
 }
 
-func (c *Collector) sampleFromCounters(now time.Time, counters cgroupCounters) Sample {
+func (c *Collector) sampleFromCounters(now time.Time, counters Counters) Sample {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	sample := Sample{
@@ -465,10 +445,8 @@ func (c *Collector) sampleFromCounters(now time.Time, counters cgroupCounters) S
 		MemoryWorkingSetBytes: counters.MemoryWorkingSet,
 	}
 	sample.PidsCurrent = counters.PidsCurrent
-	if !c.lastSampleAt.IsZero() {
-		sample.IntervalMillis = now.Sub(c.lastSampleAt).Milliseconds()
-	}
 	if c.lastCounters != nil {
+		sample.IntervalMillis = now.Sub(c.lastSampleAt).Milliseconds()
 		if counters.CPUUsageUsec >= c.lastCounters.CPUUsageUsec {
 			sample.CPUMillis = int64((counters.CPUUsageUsec - c.lastCounters.CPUUsageUsec) / 1000)
 		} else {
@@ -491,6 +469,7 @@ func (c *Collector) sampleFromCounters(now time.Time, counters cgroupCounters) S
 			sample.OOMKill = counters.OOMKill - c.lastCounters.OOMKill
 		}
 	}
+	c.diskUnmeasured = counters.DiskUnmeasured
 	copyCounters := counters
 	c.lastCounters = &copyCounters
 	return sample
@@ -553,19 +532,39 @@ func (c *Collector) buildUpload(final bool) (uploadBody, bool) {
 		SourceVersion: SourceVersion, ChunkSequence: sequence, StartedAt: started.UnixMilli(), EndedAt: ended.UnixMilli(),
 		SampleCount: len(samples), GapCount: len(gaps), ToolSpanCount: len(spans), CompressedBase64: base64.StdEncoding.EncodeToString(compressed),
 		CompressedBytes: len(compressed), UncompressedBytes: len(uncompressed), SHA256: hex.EncodeToString(digest[:]), StorageFormat: StorageFormat,
-		Completeness: c.completeness(final), Summary: summarize(samples, c.cfg.SampleInterval),
+		Completeness: c.completeness(samples, final), Summary: summarize(samples, c.cfg.SampleInterval),
+	}
+	if c.diskUnmeasured {
+		body.Completeness["diskUnmeasured"] = true
+		body.Summary.IOReadBytes, body.Summary.IOWriteBytes = nil, nil
 	}
 	return body, true
 }
 
-func (c *Collector) completeness(final bool) map[string]any {
-	status := "complete"
-	if c.cgroupErr != "" {
-		status = "partial"
+// completeness describes this chunk alone. "unsupported" says why nothing in it was measured; one
+// missed sample among others only makes it partial, and keeps its own reason.
+func (c *Collector) completeness(samples []Sample, final bool) map[string]any {
+	status, unsupported := "complete", ""
+	for _, sample := range samples {
+		if sample.Unsupported != "" {
+			status, unsupported = "partial", sample.Unsupported
+		}
 	}
-	return map[string]any{"status": status, "finalFlush": final, "unsupported": c.cgroupErr, "nodeLossMayLoseUnflushedWindow": true, "source": "cgroup-v2"}
+	if slices.ContainsFunc(samples, func(sample Sample) bool { return sample.Unsupported == "" }) {
+		unsupported = ""
+	}
+	return map[string]any{"status": status, "finalFlush": final, "unsupported": unsupported, "nodeLossMayLoseUnflushedWindow": true, "source": c.source()}
 }
 
+func (c *Collector) source() string {
+	if c.cfg.ReadCounters != nil {
+		return "machine"
+	}
+	return "cgroup-v2"
+}
+
+// summarize counts only what was measured: a sample without an answer is not a use of 0. Processor time
+// also needs the sample before it.
 func summarize(samples []Sample, interval time.Duration) summaryPayload {
 	var totalCPU int64
 	var peakCPU int64
@@ -574,12 +573,19 @@ func summarize(samples []Sample, interval time.Duration) summaryPayload {
 	var kernelPeak uint64
 	var totalWorkingSet uint64
 	var peakWorkingSet uint64
-	var workingSetSamples int
+	var workingSetSamples, measured, cpuSamples int
 	var read uint64
 	var write uint64
 	var oom uint64
 	var weightedWall int64
 	for _, s := range samples {
+		if s.Unsupported != "" {
+			continue
+		}
+		measured++
+		if s.IntervalMillis > 0 {
+			cpuSamples++
+		}
 		totalCPU += s.CPUMillis
 		if s.CPUMillis > peakCPU {
 			peakCPU = s.CPUMillis
@@ -604,11 +610,13 @@ func summarize(samples []Sample, interval time.Duration) summaryPayload {
 		weightedWall += s.IntervalMillis
 	}
 	out := summaryPayload{SampleIntervalMillis: interval.Milliseconds(), WeightedMeanWallMillis: weightedWall}
-	if len(samples) > 0 {
-		meanCPU := float64(totalCPU) / float64(len(samples))
-		meanMem := totalMem / uint64(len(samples))
+	if cpuSamples > 0 {
+		meanCPU := float64(totalCPU) / float64(cpuSamples)
 		out.CPUMeanMillis = &meanCPU
 		out.CPUPeakMillis = &peakCPU
+	}
+	if measured > 0 {
+		meanMem := totalMem / uint64(measured)
 		out.MemoryMeanBytes = &meanMem
 		out.MemoryPeakBytes = &peakMem
 		out.MemoryKernelPeakBytes = &kernelPeak
@@ -841,18 +849,6 @@ func hashedToolID(raw string) string {
 	return hex.EncodeToString(digest[:])[:16]
 }
 
-type cgroupCounters struct {
-	CPUUsageUsec     uint64
-	MemoryCurrent    uint64
-	MemoryPeak       uint64
-	MemoryWorkingSet *uint64
-	IOReadBytes      uint64
-	IOWriteBytes     uint64
-	OOM              uint64
-	OOMKill          uint64
-	PidsCurrent      uint64
-}
-
 func (c *Collector) resolveCgroupPath(ctx context.Context) (string, error) {
 	if c.cfg.ContainerID == nil {
 		return "", errors.New("container resolver unavailable")
@@ -971,17 +967,18 @@ func hasCgroupFiles(path string) bool {
 	return true
 }
 
-func readCgroupCounters(path string) (cgroupCounters, error) {
-	var out cgroupCounters
+func ReadCgroupCounters(path string) (Counters, error) {
+	var out Counters
 	cpu, err := readKeyedUintFile(filepath.Join(path, "cpu.stat"))
 	if err != nil {
 		return out, err
 	}
 	out.CPUUsageUsec = cpu["usage_usec"]
-	var memoryCurrentErr error
-	out.MemoryCurrent, memoryCurrentErr = readUintFile(filepath.Join(path, "memory.current"))
+	if out.MemoryCurrent, err = readUintFile(filepath.Join(path, "memory.current")); err != nil {
+		return Counters{}, err
+	}
 	out.MemoryPeak, _ = readUintFile(filepath.Join(path, "memory.peak"))
-	if inactiveFile, statErr := readInactiveFile(filepath.Join(path, "memory.stat")); memoryCurrentErr == nil && statErr == nil {
+	if inactiveFile, statErr := readInactiveFile(filepath.Join(path, "memory.stat")); statErr == nil {
 		workingSet := out.MemoryCurrent
 		if inactiveFile < workingSet {
 			workingSet -= inactiveFile

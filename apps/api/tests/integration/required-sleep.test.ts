@@ -377,7 +377,13 @@ describe('required sleep', () => {
       strand('deleted');
       const sweep = await runSessionSleepSweep(env, START);
       expect(sweep).toMatchObject({ retired: 1 });
-      expect(mocks.stopSession).toHaveBeenCalledWith(env, 'project-1', 'chat-1');
+      // The chat is told why in the same call that ends it.
+      expect(mocks.stopSession).toHaveBeenCalledWith(env, 'project-1', 'chat-1', {
+        explanation: expect.objectContaining({
+          messageId: 'removed-machine-workspace-1-chat-1',
+          content: expect.stringContaining('the machine or workspace it ran on was removed'),
+        }),
+      });
       expect(fixture.sessionStatus).toBe('stopped');
     });
 

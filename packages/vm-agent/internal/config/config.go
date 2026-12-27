@@ -223,6 +223,7 @@ type Config struct {
 	ResourceHistorySampleInterval    time.Duration        // Retained per-workspace resource sampling cadence (env: RESOURCE_HISTORY_SAMPLE_INTERVAL, default: 5s)
 	ResourceHistoryChunkInterval     time.Duration        // Retained resource chunk duration (env: RESOURCE_HISTORY_CHUNK_INTERVAL, default: 15m)
 	ResourceHistorySpoolDir          string               // Node-local retry spool directory (env: RESOURCE_HISTORY_SPOOL_DIR)
+	ResourceUsageURL                 string               // Where a workspace on a person's own machine asks what it uses; empty elsewhere (env: RESOURCE_USAGE_URL)
 	ResourceHistorySpoolMaxBytes     int64                // Node-local retry spool size (env: RESOURCE_HISTORY_SPOOL_MAX_BYTES, default: 20MiB)
 	ResourceHistoryUploadTimeout     time.Duration        // Upload request timeout (env: RESOURCE_HISTORY_UPLOAD_TIMEOUT, default: 10s)
 	ResourceHistoryMaxSamples        int                  // Max samples per chunk (env: RESOURCE_HISTORY_MAX_SAMPLES, default: 4096)

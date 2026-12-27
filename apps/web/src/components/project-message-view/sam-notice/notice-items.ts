@@ -2,6 +2,7 @@ import type { ConversationItem } from '@simple-agent-manager/acp-client';
 import {
   buildSamNotice,
   CHAT_CONTEXT_SUMMARY_SOURCE,
+  CHAT_ENDED_SOURCE,
   parseSamNotice,
   SAM_NOTICE_METADATA_KEY,
   SAM_RUNTIME_REPORTED_KEY,
@@ -62,6 +63,13 @@ export function systemRowNotice(text: string): SamNotice {
   });
 }
 
+/** Shown opened: it is why the chat ended. */
+export const CHAT_ENDED_NOTICE_TYPE = 'system.chat_ended';
+
+export function isChatEndedNotice(item: { kind: string }): boolean {
+  return noticeOf(item)?.type === CHAT_ENDED_NOTICE_TYPE;
+}
+
 /**
  * The notice for a display-only system row. A row the workspace runtime reported (marked by
  * the server; an agent can hold the runtime's token) is quoted as a workspace report, and a
@@ -90,6 +98,18 @@ export function systemRowNoticeForMessage(
       quote: { from: 'Provided context', text: message.content },
       refs: [],
     });
+  }
+  if (meta?.source === CHAT_ENDED_SOURCE) {
+    const [headline = '', ...rest] = message.content.trim().split('\n');
+    if (headline) {
+      return buildSamNotice({
+        type: CHAT_ENDED_NOTICE_TYPE,
+        headline,
+        detail: rest.join('\n'),
+        severity: 'info',
+        refs: [],
+      });
+    }
   }
   return systemRowNotice(message.content);
 }

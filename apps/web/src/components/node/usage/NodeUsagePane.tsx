@@ -90,14 +90,49 @@ function emptyNote(node: NodeResponse): string {
   }
 }
 
-/** Marks a machine total that leaves out sessions with no reading yet. */
-function PartialNote({ unknown }: { unknown: number }) {
-  if (unknown === 0) return null;
-  const label = `No reading yet for ${unknown} session${unknown === 1 ? '' : 's'}`;
+/**
+ * What the machine's sessions use now, of what it has. It says when a session is missing from the
+ * total, and never shows 0 for a machine that has not reported anything.
+ */
+function NowTotal({
+  label,
+  used,
+  capacity,
+  unknown,
+  sessions,
+}: {
+  label: string;
+  used: string;
+  capacity: string | null;
+  /** Sessions with no reading yet, out of `sessions`. */
+  unknown: number;
+  sessions: number;
+}) {
+  if (sessions > 0 && unknown === sessions) {
+    return (
+      <span>
+        {label}: <span className="text-fg-muted">no reading yet</span>
+      </span>
+    );
+  }
+  const missing = `No reading yet for ${unknown} session${unknown === 1 ? '' : 's'}`;
   return (
-    <span className="text-fg-muted" title={label} aria-label={`partial: ${label}`}>
-      · partial
-    </span>
+    <>
+      <span>
+        {label} {used}
+      </span>
+      {(capacity || unknown > 0) && (
+        <span className="text-fg-muted">
+          {capacity && `of ${capacity}`}
+          {unknown > 0 && (
+            <span title={missing}>
+              {' · partial'}
+              <span className="sr-only">: {missing}</span>
+            </span>
+          )}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -262,11 +297,13 @@ export const NodeUsagePane = memo(function NodeUsagePane({
               <div className="flex items-center justify-between gap-2 font-mono text-[10.5px]">
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-fg-primary [&>span]:whitespace-nowrap">
                   <Swatch color={MEMORY_COLOR} />
-                  <span>memory {formatGb(memoryNow)}</span>
-                  {memoryCapacity && (
-                    <span className="text-fg-muted">of {formatGb(memoryCapacity)}</span>
-                  )}
-                  <PartialNote unknown={memoryUnknown} />
+                  <NowTotal
+                    label="memory"
+                    used={formatGb(memoryNow)}
+                    capacity={memoryCapacity ? formatGb(memoryCapacity) : null}
+                    unknown={memoryUnknown}
+                    sessions={active.length}
+                  />
                 </span>
                 <span className="shrink-0 text-fg-muted">set aside {formatGb(memorySetAside)}</span>
               </div>
@@ -287,11 +324,13 @@ export const NodeUsagePane = memo(function NodeUsagePane({
               <div className="flex items-center justify-between gap-2 font-mono text-[10.5px]">
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-fg-primary [&>span]:whitespace-nowrap">
                   <Swatch color={CPU_COLOR} />
-                  <span>cpu {formatVcpuBare(cpuNow)}</span>
-                  {cpuCapacity && (
-                    <span className="text-fg-muted">of {formatVcpu(cpuCapacity)}</span>
-                  )}
-                  <PartialNote unknown={cpuUnknown} />
+                  <NowTotal
+                    label="cpu"
+                    used={formatVcpuBare(cpuNow)}
+                    capacity={cpuCapacity ? formatVcpu(cpuCapacity) : null}
+                    unknown={cpuUnknown}
+                    sessions={active.length}
+                  />
                 </span>
                 <span className="shrink-0 text-fg-muted">set aside {formatVcpu(cpuSetAside)}</span>
               </div>
