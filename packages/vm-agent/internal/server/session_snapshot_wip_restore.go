@@ -62,7 +62,7 @@ func (s *Server) downloadAndRestoreWIPWithGitState(ctx context.Context, download
 		if err := restoreSnapshotGitState(ctx, git, gitState); err != nil {
 			return err
 		}
-		if output, err := git(ctx, nil, "read-tree", "--reset", "-u", worktreeCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, git, worktreeCommit, "read-tree", "--reset", "-u"); err != nil {
 			return fmt.Errorf("materialize snapshot worktree: %w: %s", err, output)
 		}
 		if strings.TrimSpace(gitState.BaseCommit) != "" {
@@ -90,7 +90,7 @@ func (s *Server) downloadAndRestoreWIPWithGitState(ctx context.Context, download
 	if err := restoreSnapshotGitState(ctx, git, gitState); err != nil {
 		return err
 	}
-	if output, err := git(ctx, nil, "read-tree", "--reset", "-u", "FETCH_HEAD"); err != nil {
+	if output, err := replaceSnapshotCheckout(ctx, git, "FETCH_HEAD", "read-tree", "--reset", "-u"); err != nil {
 		return fmt.Errorf("materialize snapshot tree: %w: %s", err, output)
 	}
 	if strings.TrimSpace(gitState.BaseCommit) != "" {

@@ -62,7 +62,11 @@ SAM supports seven providers:
 3. Fill in that provider's form: use the linked provider console to create the credential, paste it in, and save. Hetzner's form can test the token first; Google Cloud offers **Connect with Google** or a service-account JSON key. SAM encrypts the credential at rest and validates it before the first VM is created.
 4. Name the account (for example, Work or Personal). It becomes your default for that provider. A previous default stays connected and shows as **Unattached**.
 
+When a cloud provider explicitly refuses a submitted credential with HTTP 401 or 403, SAM shows the error and keeps the stored credential unchanged. If validation cannot run because the provider is unavailable, the save still succeeds with a validation warning. This applies to personal and project cloud credentials (`prepareCloudCredential` in `apps/api/src/services/credential-request.ts`). DigitalOcean’s account-probe 403 remains a warning: a token can lack `account:read` while retaining permission to manage droplets.
+
 To change your default cloud account later, connect the new one the same way (or select **Replace your … default** under the provider's accounts). **Make default** and **Use in projects…** are for agent accounts only; to give one project its own cloud account, open the project's **Settings → Accounts** and select **Use a cloud account only this project bills to**.
+
+When Hetzner refuses a server-create request because the token or its permissions are invalid, the node immediately shows an error asking you to reconnect the credential. You can delete that failed node even before reconnecting. A timeout, provider outage, or a refused lookup after an earlier create keeps the allocation unresolved until SAM can confirm whether a server exists (`provisionNode` in `apps/api/src/services/node-provisioning.ts`).
 
 Once a provider is connected, SAM uses it automatically when it provisions workspaces. You can connect more than one; which provider and region a workspace lands on is decided by the [compute pool](/docs/guides/compute-pools/) and the work's resource requirements. For per-provider VM sizes, regions, and example pricing, see the [Self-Hosting guide](/docs/guides/self-hosting/#user-vm-costs).
 
