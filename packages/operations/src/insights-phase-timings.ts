@@ -21,8 +21,8 @@ const DAY_MS = 86_400_000;
 /**
  * Newest rows read per (operation, phase) to compute percentiles. Callers may pass another cap.
  * Work bound (rule 81): pairs come from a closed vocabulary (the VM phases under workspace, sleep
- * and wake, plus runner steps under runner_start and runner_wake; about 30 pairs per skill or
- * profile in practice). One call reads at most pairs x (sample + 1) index entries and rows: about
+ * and wake, runner steps under runner_start and runner_wake, and runner_placement's one
+ * d1_round_trip; about 30 pairs per skill or profile in practice). One call reads at most pairs x (sample + 1) index entries and rows: about
  * 15k at the default, 60k at the maximum, whatever the retained history.
  */
 export const DEFAULT_PHASE_STATS_SAMPLE_LIMIT = 500;

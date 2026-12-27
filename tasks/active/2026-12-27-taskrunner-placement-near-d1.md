@@ -103,11 +103,13 @@ ATL/EWR/MIA to ORD plus the D1 front end.
 | Four-phase total | 10104 | 5880 | -42% |
 | workspace_ready (VM-bound, unchanged) | 27114 | 27057 | 0% |
 
-What got worse: every leg the runner crosses that is not D1 is now ~100 ms longer for a
-European caller (8 ProjectData waves, 3 VM agent waves, 4 GitHub waves per start, from
-`tests/workers/task-runner-start-legs.test.ts`), plus the Worker-to-TaskRunner `start` RPC. The
-58 D1 waves each got ~75 ms shorter, so the net is the -4.2 s above. VM agents on staging2 run in
-GCP; their location was not changed.
+What may have got worse (estimated, not measured): each leg the runner crosses that is not D1
+is likely about 100 ms longer for a European caller, judging by the D1 distance. A start has 8
+ProjectData waves, 3 VM agent waves and 4 GitHub waves, from
+`tests/workers/task-runner-start-legs.test.ts`. The Worker-to-TaskRunner `start` RPC also crosses
+the ocean once, and it is not in the four-phase total because `runner_start` phases begin inside
+the runner. The 58 D1 waves each got ~75 ms shorter; the measured net is the -4.2 s above. VM
+agents on staging2 run in GCP; their location was not changed.
 
 ### Per-leg serial waves on a warm fresh start
 

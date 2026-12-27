@@ -48,7 +48,7 @@ export const INSIGHTS_TOOLS = [
         operation: {
           type: 'string',
           enum: [...PROJECT_LIFECYCLE_PHASE_OPERATIONS],
-          description: 'phases: only workspace, wake, sleep, runner_start or runner_wake.',
+          description: 'phases: only workspace, wake, sleep, runner_start, runner_wake or runner_placement.',
         },
         phaseNames: {
           type: 'array',
