@@ -9,11 +9,15 @@ interface Application {
   id: string;
   name: string;
   version: number;
+  /** Image it runs or, during a rollout, still ran before it. Absent when the API names none. */
+  image?: string;
 }
 export interface Rollout {
   id: string;
   status: string;
   target_version: number;
+  /** Image it rolls out. Absent when the API names none. */
+  targetImage?: string;
   steps: { status: string; step_size: { percentage: number } }[];
 }
 export interface Snapshot {
@@ -45,6 +49,14 @@ function version(value: unknown): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new Error('Unreadable container API version');
   return value as number;
+}
+/** Only the image leaves a configuration: the rest may contain launch secrets. */
+function imageOf(configuration: unknown): string | undefined {
+  const image =
+    configuration && typeof configuration === 'object'
+      ? (configuration as Record<string, unknown>).image
+      : undefined;
+  return typeof image === 'string' && image ? image : undefined;
 }
 export function parseSnapshot(value: unknown): Snapshot[] {
   if (!Array.isArray(value) || !value.length) throw new Error('Unreadable container snapshot');
@@ -158,7 +170,15 @@ export function createRolloutApi(
       const found = (await request(''))
         .map((value) => record(value))
         .filter((a) => wanted.has(text(a.name)))
-        .map((a) => ({ id: text(a.id), name: text(a.name), version: version(a.version) }));
+        .map((a) => {
+          const image = imageOf(a.configuration);
+          return {
+            id: text(a.id),
+            name: text(a.name),
+            version: version(a.version),
+            ...(image ? { image } : {}),
+          };
+        });
       if (new Set(found.map((a) => a.name)).size !== found.length)
         throw new Error('Duplicate container application name');
       return found;
@@ -168,10 +188,12 @@ export function createRolloutApi(
         const r = record(value);
         if (!Array.isArray(r.steps) || !r.steps.length)
           throw new Error('Unreadable container rollout steps');
+        const targetImage = imageOf(r.target_configuration);
         return {
           id: text(r.id),
           status: text(r.status),
           target_version: version(r.target_version),
+          ...(targetImage ? { targetImage } : {}),
           steps: r.steps.map((value) => {
             const step = record(value);
             const percentage = version(record(step.step_size).percentage);

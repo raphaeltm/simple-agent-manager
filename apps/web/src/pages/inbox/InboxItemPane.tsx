@@ -77,6 +77,8 @@ export function InboxItemPane({
     const first = !mounted.current;
     mounted.current = true;
     if (first && !focusOnMount) return;
+    // After a reload a file can be open over an item that is still loading: it keeps the focus.
+    if (first && document.activeElement?.closest('[aria-modal="true"]')) return;
     // preventScroll: the conversation chooses where an item opens (`openingEntryKey`).
     headingRef.current?.focus({ preventScroll: true });
   }, [item.ref, focusOnMount]);

@@ -16,9 +16,11 @@ import { type GcpCatalogSettingName } from './admin-settings-gcp-catalog-definit
 import { type InfomaniakSettingName } from './admin-settings-infomaniak-definitions';
 import { type InstructionBudgetSettingName } from './admin-settings-instructions-definitions';
 import type { LibrarySettingName } from './admin-settings-library-definitions';
+import type { MachineSettingName } from './admin-settings-machine-definitions';
 import type { NodeTunnelSettingName } from './admin-settings-node-tunnel-definitions';
 import type { OrchestratorSettingName } from './admin-settings-orchestrator-definitions';
 import { type OutboundSettingName } from './admin-settings-outbound-definitions';
+import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
@@ -36,6 +38,7 @@ import { type LifecycleLatencySettingKey } from './lifecycle-latency/defaults';
 import type { LlmEndpointSettingName } from './llm-endpoint-settings';
 import { type OperationsTelemetrySettingName } from './operations-telemetry-defaults';
 import { type RuntimeSecretRequestSettingName } from './runtime-secret-request-settings-definition';
+import type { KeptSaveSettingName } from './session-kept-save-settings';
 import { type WORKFLOW_DEFAULTS } from './workflow-defaults';
 
 export type AdminSettingValue = boolean | number | string | readonly string[] | null;
@@ -43,6 +46,7 @@ export type AdminSettingValue = boolean | number | string | readonly string[] | 
 export type AdminSettingType = 'boolean' | 'integer' | 'string' | 'string-list' | 'enum';
 
 export type AdminSettingName =
+  | KeptSaveSettingName
   | 'operations.providerOrphanListMaxAttempts'
   | 'operations.githubWebhookD1Attempts'
   | 'operations.githubWebhookD1RetryWindowMs'
@@ -79,6 +83,8 @@ export type AdminSettingName =
   | AgentEmailSettingName
   | FleetOpsSettingName
   | NodeTunnelSettingName
+  | MachineSettingName
+  | SessionSnapshotSettingName
   | AppRouteDnsSettingName
   | DeploymentNodeExistenceSettingName
   | OrchestratorSettingName

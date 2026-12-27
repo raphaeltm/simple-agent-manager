@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -130,6 +138,8 @@ describe('verified download', () => {
     };
     expect(await placePrebuiltFiles({ ...input, key: 'k1', paths: ['bin/a', 'bin/b'] })).toBe(true);
     expect(readFileSync(join(dir, 'bin/b'), 'utf8')).toBe('bee');
+    // Executable like a compiled one: container image keys include the mode.
+    expect(statSync(join(dir, 'bin/b')).mode & 0o777).toBe(0o755);
     // A different content key, or a path the publisher did not provide, means build.
     expect(await placePrebuiltFiles({ ...input, key: 'k2', paths: ['bin/a', 'bin/b'] })).toBe(
       false

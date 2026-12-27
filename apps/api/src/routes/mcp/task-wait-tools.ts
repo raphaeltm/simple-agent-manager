@@ -8,7 +8,7 @@ import {
   INVALID_PARAMS,
   jsonRpcError,
   type JsonRpcResponse,
-  jsonRpcSuccess,
+  jsonTextResult,
   type McpTokenData,
 } from './_helpers';
 
@@ -19,12 +19,6 @@ interface TaskWaitTargetRow {
 }
 
 const WAIT_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-
-function textResult(requestId: string | number | null, payload: Record<string, unknown>) {
-  return jsonRpcSuccess(requestId, {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
-  });
-}
 
 export async function handleWaitForSubtasks(
   requestId: string | number | null,
@@ -102,10 +96,12 @@ export async function handleWaitForSubtasks(
 
   const ids = [tokenData.taskId, ...taskIds];
   const placeholders = ids.map(() => '?').join(', ');
+  // Unary `+`: the project is still checked on every row, but it cannot pick the index. For
+  // three or more ids SQLite otherwise reads every task of the project.
   const taskRows = await env.DATABASE.prepare(
     `SELECT id, status, chat_session_id
 		 FROM tasks
-		 WHERE project_id = ? AND id IN (${placeholders})`
+		 WHERE +project_id = ? AND id IN (${placeholders})`
   )
     .bind(tokenData.projectId, ...ids)
     .all<TaskWaitTargetRow>();
@@ -155,7 +151,7 @@ export async function handleWaitForSubtasks(
   if (!registered.subscription) {
     throw new Error('Task wait registration returned no durable subscription');
   }
-  return textResult(requestId, {
+  return jsonTextResult(requestId, {
     registered: true,
     created: registered.created,
     waitId: registered.subscription.id,

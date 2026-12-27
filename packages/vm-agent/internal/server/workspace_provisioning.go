@@ -135,6 +135,11 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 		return false, err
 	}
 
+	if s.config.IsStandaloneMode() {
+		nextLifecyclePhase(ctx, "workspace_prepare")
+		return false, s.reprovisionStandaloneWorkspace(ctx, runtime)
+	}
+
 	if err := s.createOwnedWorkspaceRoot(runtime, runtime.WorkspaceDir); err != nil {
 		return false, err
 	}

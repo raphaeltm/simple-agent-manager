@@ -750,6 +750,8 @@ export async function sendPromptToAgentOnNode(
     requestTimeoutMs?: number;
     protocolVersion?: number;
     deliveryId?: string;
+    /** SAM's own question, not work on the task: however its turn ends, the task is not failed. */
+    housekeeping?: boolean;
     sourceTaskGuard?: VmAgentContainerRequestGuard;
     beforeExternalMutation?: () => Promise<void>;
   }
@@ -759,10 +761,12 @@ export async function sendPromptToAgentOnNode(
     messageId?: string;
     protocolVersion?: number;
     deliveryId?: string;
+    housekeeping?: boolean;
   } = { prompt };
   if (messageId) body.messageId = messageId;
   if (options?.protocolVersion !== undefined) body.protocolVersion = options.protocolVersion;
   if (options?.deliveryId) body.deliveryId = options.deliveryId;
+  if (options?.housekeeping) body.housekeeping = true;
 
   await markVmAgentContainerActiveWorkStarted(env, nodeId, {
     workspaceId,

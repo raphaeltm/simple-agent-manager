@@ -365,7 +365,8 @@ export const ImageViewer: FC<ImageViewerProps> = ({ src, fileName, fileSize, err
         onPointerCancel={handlePointerCancel}
       >
         {loading && !error && (
-          <div className="flex w-full justify-center p-8">
+          // Out of the row: the hidden picture takes its width as soon as its size is known.
+          <div className="absolute inset-0 flex items-center justify-center">
             <Spinner size="md" />
           </div>
         )}

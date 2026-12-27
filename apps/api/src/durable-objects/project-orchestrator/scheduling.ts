@@ -377,10 +377,15 @@ async function routeHandoffsForTask(
   );
   let routeIncomplete = false;
 
+  const tasksById = new Map<string, TaskRow>();
+  for (const task of allTasks) {
+    if (!tasksById.has(task.id)) tasksById.set(task.id, task);
+  }
+
   // Route each handoff to dependent tasks via durable messages
   for (const depTaskId of dependentTaskIds) {
     // Find the chat session for the dependent task (needed for mailbox targeting)
-    const depTask = allTasks.find((t) => t.id === depTaskId);
+    const depTask = tasksById.get(depTaskId);
     if (!depTask || depTask.status === 'completed' || depTask.status === 'cancelled') continue;
 
     const targetSessionId = sessionResolutions.get(depTaskId) ?? null;

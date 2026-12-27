@@ -116,7 +116,6 @@ export function projectFromSavedCopy(copy: SavedProjectCopy): ProjectDetailRespo
       activeSessionCount: 0,
       lastActivityAt: null,
       taskCountsByStatus: {},
-      linkedWorkspaces: 0,
     },
   };
 }

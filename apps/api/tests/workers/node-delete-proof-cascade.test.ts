@@ -344,10 +344,9 @@ describe('managed node DELETE with real D1 proof and task foreign-key cascades',
         status: 'deleted',
         project_id: projectId,
         chat_session_id: variant === 'different-session' ? null : chatSessionId,
-        runtime_deletion_proof: nodeClass === 'managed' ? 'node_runtime_terminated' : null,
+        runtime_deletion_proof: 'node_runtime_terminated',
       });
-      if (nodeClass === 'managed') expect(workspace?.runtime_deletion_confirmed_at).toBeTruthy();
-      else expect(workspace?.runtime_deletion_confirmed_at).toBeNull();
+      expect(workspace?.runtime_deletion_confirmed_at).toBeTruthy();
       expect(JSON.parse(workspace!.resolved_reservation_json as string)).toMatchObject({
         memoryMb: 1024,
       });
@@ -363,9 +362,8 @@ describe('managed node DELETE with real D1 proof and task foreign-key cascades',
           .bind(`${nodeId}-unrestorable`)
           .first()
       ).toBeNull();
-      // These cases prove conservative context retention without inventing a new
-      // wake claim or treating BYO deregistration as physical termination proof.
-      if (variant !== 'available' && variant !== 'degraded') return;
+      // The other cases prove conservative context retention without inventing a new wake claim.
+      if (variant !== 'available' && variant !== 'degraded' && variant !== 'byo') return;
       const claim = await claimSessionSnapshotRecovery(
         drizzle(env.DATABASE, { schema }),
         env as unknown as Env,

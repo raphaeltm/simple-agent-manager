@@ -28,6 +28,11 @@ type snapshotPrepareResponse struct {
 		EntryThresholdBytes   int64 `json:"entryThresholdBytes"`
 		TransferIdleTimeoutMs int64 `json:"transferIdleTimeoutMs"`
 		JSONBodyMaxBytes      int64 `json:"jsonBodyMaxBytes"`
+		// HomeCompression is what the control plane accepts for the HOME archive. An older one
+		// sends nothing and gets a plain tar.
+		HomeCompression string `json:"homeCompression"`
+		// UncompressedMaxBytes limits the archive's contents before compression.
+		UncompressedMaxBytes int64 `json:"uncompressedMaxBytes"`
 	} `json:"config"`
 	Upload struct {
 		Home string `json:"home"`
@@ -50,6 +55,7 @@ type snapshotRestoreResponse struct {
 		TotalBudgetBytes      int64 `json:"totalBudgetBytes"`
 		EntryThresholdBytes   int64 `json:"entryThresholdBytes"`
 		TransferIdleTimeoutMs int64 `json:"transferIdleTimeoutMs"`
+		UncompressedMaxBytes  int64 `json:"uncompressedMaxBytes"`
 	} `json:"config"`
 	Download struct {
 		Home     string `json:"home"`
@@ -74,8 +80,12 @@ type snapshotManifest struct {
 	Skipped                  []snapshotSkippedEntry `json:"skipped"`
 	// Omitted lists non-regular entries (links, sockets, FIFOs, devices) the snapshot did not
 	// contain because restore cannot recreate them. They do not degrade the snapshot.
-	Omitted      []snapshotOmittedEntry      `json:"omitted,omitempty"`
-	OmittedCount int                         `json:"omittedCount,omitempty"`
+	Omitted      []snapshotOmittedEntry `json:"omitted,omitempty"`
+	OmittedCount int                    `json:"omittedCount,omitempty"`
+	// LeftOut lists files that were not saved, important ones first, then largest first.
+	// They do not degrade the snapshot. The list is bounded; LeftOutCount is the full number.
+	LeftOut      []snapshotLeftOutEntry      `json:"leftOut,omitempty"`
+	LeftOutCount int                         `json:"leftOutCount,omitempty"`
 	Artifacts    map[string]snapshotArtifact `json:"artifacts"`
 	CreatedAt    string                      `json:"createdAt"`
 }
@@ -96,6 +106,9 @@ type snapshotOmittedEntry struct {
 type snapshotArtifact struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	SHA256    string `json:"sha256,omitempty"`
+	// Compression and UncompressedBytes are set only for a compressed HOME archive.
+	Compression       string `json:"compression,omitempty"`
+	UncompressedBytes int64  `json:"uncompressedBytes,omitempty"`
 }
 
 type sessionSnapshotHandlerInput struct {
@@ -295,11 +308,9 @@ func (s *Server) hibernateSessionSnapshot(ctx context.Context, input *sessionSna
 	if snapshotTarget != nil {
 		workDir = snapshotTarget.workDir
 	}
-	capture := snapshotArtifactCapture{server: s, target: snapshotTarget, workDir: workDir, token: callbackToken, prepare: prepare, threshold: entryThreshold, budget: totalBudget, idleTimeout: idleTimeout, progress: progress, manifest: &manifest}
-	// HOME carries harness state and gets its budget before WIP. A rejected
-	// or unexpectedly large bundle must not prevent preserving that state.
-	homeCaptureFailed := capture.captureHome(ctx)
-	wipCaptureFailed := capture.captureWIP(ctx)
+	capture := snapshotArtifactCapture{server: s, target: snapshotTarget, workDir: workDir, token: callbackToken, prepare: prepare, threshold: entryThreshold, budget: totalBudget, idleTimeout: idleTimeout, progress: progress, manifest: &manifest, homeLimits: snapshotCaptureHomeLimits(prepare, entryThreshold, totalBudget),
+		conversation: snapshotConversation{agentType: manifest.AgentType, acpSessionID: manifest.AcpSessionID}}
+	homeCaptureFailed, wipCaptureFailed := capture.capture(ctx)
 	applySnapshotOmittedEntries(&manifest)
 	if homeCaptureFailed && wipCaptureFailed {
 		manifest.Degradation = "transcript-only"

@@ -278,13 +278,16 @@ export function Node() {
 
       {/* Action buttons */}
       <div className="flex items-center gap-3 mb-6 flex-wrap">
-        <Button
-          variant="secondary"
-          onClick={handleStop}
-          disabled={stopping || deleting || !node || node.status === 'stopped'}
-        >
-          {stopping ? 'Stopping...' : 'Stop Node'}
-        </Button>
+        {/* SAM cannot power off a person's own machine. */}
+        {node?.nodeClass !== 'user-owned' && (
+          <Button
+            variant="secondary"
+            onClick={handleStop}
+            disabled={stopping || deleting || !node || node.status === 'stopped'}
+          >
+            {stopping ? 'Stopping...' : 'Stop Node'}
+          </Button>
+        )}
         <Button variant="danger" onClick={handleDelete} disabled={stopping || deleting || !node}>
           {deleting ? 'Deleting...' : isDeploymentNode ? 'Delete Node Only' : 'Delete Node'}
         </Button>

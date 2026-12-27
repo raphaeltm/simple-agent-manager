@@ -69,6 +69,7 @@ export async function reportDegradedSessionSnapshot(
             reason: sanitizeSnapshotDiagnosticText(entry.reason),
           })),
         omittedCount: input.manifest.omittedCount ?? input.manifest.omitted?.length ?? 0,
+        leftOutCount: input.manifest.leftOutCount ?? 0,
       },
       userId: input.userId,
       nodeId: input.nodeId,

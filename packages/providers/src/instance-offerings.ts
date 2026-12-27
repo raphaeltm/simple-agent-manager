@@ -5,14 +5,24 @@ import {
   type VMSize,
 } from '@simple-agent-manager/shared';
 
-import { DIGITALOCEAN_SIZE_CONFIGS } from './digitalocean';
+import { DIGITALOCEAN_SIZE_CONFIGS } from './digitalocean-metadata';
 import { SIZE_MAP as GCP_SIZE_CONFIGS } from './gcp-metadata';
 import { HETZNER_SIZE_CONFIGS } from './hetzner-metadata';
 import { INFOMANIAK_SIZE_CONFIGS } from './infomaniak-metadata';
-import { SCALEWAY_SIZE_CONFIGS } from './scaleway';
+import { SCALEWAY_SIZE_CONFIGS } from './scaleway-metadata';
 import type { LocationMeta, SizeConfig } from './types';
-import { UPCLOUD_SIZE_CONFIGS } from './upcloud';
-import { VULTR_SIZE_CONFIGS } from './vultr';
+import { UPCLOUD_SIZE_CONFIGS } from './upcloud-metadata';
+import { VULTR_SIZE_CONFIGS } from './vultr-metadata';
+
+const SIZE_CONFIGS: Record<CredentialProvider, Readonly<Record<VMSize, SizeConfig>>> = {
+  hetzner: HETZNER_SIZE_CONFIGS,
+  infomaniak: INFOMANIAK_SIZE_CONFIGS,
+  scaleway: SCALEWAY_SIZE_CONFIGS,
+  vultr: VULTR_SIZE_CONFIGS,
+  digitalocean: DIGITALOCEAN_SIZE_CONFIGS,
+  upcloud: UPCLOUD_SIZE_CONFIGS,
+  gcp: GCP_SIZE_CONFIGS,
+};
 
 const PRICE_CURRENCIES: Record<string, string> = {
   $: 'USD',
@@ -121,7 +131,7 @@ export function getProviderInstanceOfferings(
   provider: CredentialProvider,
   options: ProviderPriceNormalizationOptions = {}
 ): ProviderInstanceOffering[] {
-  const sizeConfigs = getProviderSizeConfigs(provider);
+  const sizeConfigs = SIZE_CONFIGS[provider];
   return (Object.entries(sizeConfigs) as Array<[VMSize, SizeConfig]>).map(([legacyVmSize, config]) =>
     toOffering(provider, legacyVmSize, config, options)
   );
@@ -189,29 +199,8 @@ export function getProviderInstanceOfferingForLegacySize(
   legacyVmSize: VMSize,
   options: ProviderPriceNormalizationOptions = {}
 ): ProviderInstanceOffering | null {
-  const config = getProviderSizeConfigs(provider)[legacyVmSize];
+  const config = SIZE_CONFIGS[provider][legacyVmSize];
   return config ? toOffering(provider, legacyVmSize, config, options) : null;
-}
-
-function getProviderSizeConfigs(
-  provider: CredentialProvider
-): Readonly<Record<VMSize, SizeConfig>> {
-  switch (provider) {
-    case 'hetzner':
-      return HETZNER_SIZE_CONFIGS;
-    case 'infomaniak':
-      return INFOMANIAK_SIZE_CONFIGS;
-    case 'scaleway':
-      return SCALEWAY_SIZE_CONFIGS;
-    case 'vultr':
-      return VULTR_SIZE_CONFIGS;
-    case 'digitalocean':
-      return DIGITALOCEAN_SIZE_CONFIGS;
-    case 'upcloud':
-      return UPCLOUD_SIZE_CONFIGS;
-    case 'gcp':
-      return GCP_SIZE_CONFIGS;
-  }
 }
 
 function toOffering(

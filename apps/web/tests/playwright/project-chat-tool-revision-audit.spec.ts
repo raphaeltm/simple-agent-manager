@@ -1,6 +1,7 @@
-import { expect, test, type WebSocketRoute } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { assertNoOverflow, setupProjectChatMocks } from './audit-helpers';
+import { setupLiveChat } from './live-chat-fixture';
 
 const projectId = 'tool-revision-audit';
 const sessionId = 'tool-revision-session';
@@ -9,7 +10,6 @@ const title = 'Run canonical tool ' + 'Unicode 日本語 <script> '.repeat(12);
 test('expanded canonical tool replaces lazy output by revision and survives reload', async ({
   page,
 }, info) => {
-  let socket: WebSocketRoute | undefined;
   const message = {
     id: 'canonical-tool',
     sessionId,
@@ -29,37 +29,10 @@ test('expanded canonical tool replaces lazy output by revision and survives relo
   };
   let output = 'Old canonical output';
   let loads = 0;
-  await page.routeWebSocket(/\/api\/projects\/[^/]+\/sessions\/ws/, (ws) => {
-    if (new URL(ws.url()).searchParams.get('sessionId') === sessionId) socket = ws;
-    ws.onMessage((raw) => {
-      if (JSON.parse(String(raw)).type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-    });
-  });
-  await setupProjectChatMocks(page, {
+  const socket = await setupLiveChat(page, {
     projectId,
-    project: {
-      id: projectId,
-      name: 'Canonical tool audit',
-      repository: 'example/tools',
-      repoProvider: 'github',
-    },
-    session: {
-      id: sessionId,
-      workspaceId: null,
-      taskId: null,
-      topic: 'Canonical tool revision',
-      status: 'active',
-      messageCount: 1,
-      createdAt: 100,
-      updatedAt: 100,
-      endedAt: null,
-      cleanupAt: null,
-      isIdle: false,
-      agentCompletedAt: null,
-      agentSessionId: null,
-      viewerAccess: 'owner',
-      agentType: 'openai-codex',
-    },
+    sessionId,
+    topic: 'Canonical tool revision',
     messages: [message],
   });
   await page.route(`**/sessions/${sessionId}/messages/canonical-tool/tool-content`, (route) => {
@@ -67,15 +40,15 @@ test('expanded canonical tool replaces lazy output by revision and survives relo
     return route.fulfill({ json: { content: [{ type: 'terminal', output }] } });
   });
   await page.goto(`/projects/${projectId}/chat/${sessionId}`);
-  await expect.poll(() => socket !== undefined).toBe(true);
-  expect(new URL(socket!.url()).searchParams.get('toolReplace')).toBe('tool-replace-v1');
+  await expect.poll(() => socket() !== undefined).toBe(true);
+  expect(new URL(socket()!.url()).searchParams.get('toolReplace')).toBe('tool-replace-v1');
   await page.getByRole('button', { name: /1 tool call/ }).click();
   await page.getByRole('button', { name: /^Run canonical tool/ }).click();
   await expect(page.getByText('Old canonical output', { exact: true })).toBeVisible();
   output = 'Updated canonical output 🙂\n' + 'https://example.com/long-unbroken-output/'.repeat(8);
   message.content = 'Updated canonical output';
   message.toolMetadata = { ...message.toolMetadata, _samToolRevision: 2, status: 'completed' };
-  socket!.send(
+  socket()!.send(
     JSON.stringify({
       type: 'messages.batch',
       payload: { sessionId, messages: [message], count: 1 },

@@ -103,7 +103,7 @@ export function OverviewTaskBox({
 }) {
   const isMobile = useIsMobile();
   const queryScope = useQueryScope();
-  const { projectId, profileChoice, attachments, overrides } = composer;
+  const { projectId } = composer;
   const { commands: slashCommands } = useAvailableCommands(projectId);
   const [started, setStarted] = useState<StartedReceipt | null>(null);
   // The confirmation is momentary: it leaves after a while, or as soon as the next task is typed.
@@ -125,7 +125,8 @@ export function OverviewTaskBox({
       return;
     }
     const title = startedTitle(start.message);
-    const profile = composer.agentProfiles.find((p) => p.id === start.profileId) ?? null;
+    const profile =
+      composer.profileChoice.agentProfiles.find((p) => p.id === start.profileId) ?? null;
     const now = Date.now();
     setStarted({ title, sessionId: start.sessionId });
     onStarted({
@@ -150,41 +151,9 @@ export function OverviewTaskBox({
       error={null}
       receipt={<ReceiptLine projectId={projectId} started={started} error={composer.submitError} />}
       placeholder="Start a task…"
-      transcribeApiUrl={composer.transcribeApiUrl}
-      projectId={projectId}
-      agents={composer.configuredAgents}
-      agentProfiles={composer.agentProfiles}
-      profilesLoading={profileChoice.profilesLoading}
-      selectedProfileId={composer.selectedProfileId}
-      onProfileChange={profileChoice.setSelectedProfileId}
-      profilePicker={profileChoice.profilePicker}
+      composer={composer}
       profileUsages={profileUsages}
-      profileSheet={profileChoice.profileSheet}
-      onOpenProfileSheet={profileChoice.openProfileSheet}
-      onCloseProfileSheet={profileChoice.closeProfileSheet}
-      skills={composer.skills}
-      selectedSkillId={composer.selectedSkillId}
-      onSkillChange={composer.setSelectedSkillId}
-      onUpdateProfile={profileChoice.handleUpdateProfile}
-      taskResourceReqs={overrides.taskResourceReqs}
-      onTaskResourceReqsChange={overrides.setTaskResourceReqs}
-      taskResourceErrors={overrides.taskResourceErrors}
-      onTaskResourceErrorsClear={() => overrides.setTaskResourceErrors({})}
-      agentOverrides={overrides.agentOverrides}
-      onAgentOverridesChange={overrides.setAgentOverrides}
-      profileWizard={profileChoice.profileWizard}
-      onOpenProfileWizard={profileChoice.openProfileWizard}
-      onCloseProfileWizard={profileChoice.closeProfileWizard}
-      onUpdateProfileWizard={profileChoice.updateProfileWizard}
-      onCreateProfileFromWizard={profileChoice.createProfileFromWizard}
-      onCreateDefaultChatProfile={profileChoice.createDefaultChatProfile}
-      suggestProfileName={profileChoice.suggestProfileName}
       slashCommands={slashCommands}
-      attachments={attachments.chatAttachments}
-      onFilesSelected={attachments.handleChatFilesSelected}
-      onRemoveAttachment={attachments.handleRemoveChatAttachment}
-      fileInputRef={attachments.chatFileInputRef}
-      uploading={attachments.chatUploading}
       collapseToolbarWhenIdle={isMobile}
       focusOnMount={false}
       inputLabel="Start a task"

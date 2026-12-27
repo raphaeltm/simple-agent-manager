@@ -92,7 +92,7 @@ jobs:
           BUILD_DATE: ${{ steps.agent.outputs.build_date }}
         run: |
           bash scripts/deploy/prepare-codex-runtime-artifact.sh apps/api/container-artifacts
-          make -C packages/vm-agent build-all VERSION="$RELEASE" BUILD_DATE="$BUILD_DATE"
+          make -C packages/vm-agent build-linux-amd64 build-linux-arm64 VERSION="$RELEASE" BUILD_DATE="$BUILD_DATE"
           make -C packages/vm-agent -o prepare-codex-runtime -o build-linux-amd64 prepare-container \
             VERSION="$RELEASE" BUILD_DATE="$BUILD_DATE"
 

@@ -54,12 +54,17 @@ func validEvictionGeneration(value string) bool {
 	return true
 }
 
-func validateWorkspaceReprovisionGeneration(runtime *WorkspaceRuntime, body workspaceReprovisionRequest) (int, error) {
+func (s *Server) validateWorkspaceReprovisionGeneration(runtime *WorkspaceRuntime, body workspaceReprovisionRequest) (int, error) {
 	if body.EvictionGeneration == "" && body.ExpectedEvictionGeneration == nil && runtime.Status != "evicted" && runtime.EvictionGeneration == "" {
 		return 0, nil // Compatibility for management clients predating eviction fencing.
 	}
 	if !validEvictionGeneration(body.EvictionGeneration) || body.ExpectedEvictionGeneration == nil {
 		return http.StatusBadRequest, errors.New("workspace restart requires a valid evictionGeneration and expectedEvictionGeneration")
+	}
+	if s.config.ResumeSessionsOnStart && body.EvictionGeneration > runtime.EvictionGeneration {
+		// The machine may have been off when SAM sent an earlier restart. SAM moved on without this
+		// workspace then, and its unpushed work must not stay out of reach for good. ULIDs sort by age.
+		return 0, nil
 	}
 	if *body.ExpectedEvictionGeneration != runtime.EvictionGeneration || body.EvictionGeneration == runtime.EvictionGeneration {
 		return http.StatusConflict, errors.New("workspace eviction generation changed")
@@ -231,7 +236,7 @@ func (s *Server) prepareWorkspaceReprovision(workspaceID string, body workspaceR
 	if !allowed || runtime.ProvisioningActive {
 		return nil, WorkspaceRuntime{}, http.StatusConflict, errors.New("workspace cannot be restarted from its current state")
 	}
-	if status, err := validateWorkspaceReprovisionGeneration(runtime, body); err != nil {
+	if status, err := s.validateWorkspaceReprovisionGeneration(runtime, body); err != nil {
 		return nil, WorkspaceRuntime{}, status, err
 	}
 	if err := validateReprovisionCallbackToken(workspaceID, body.CallbackToken); err != nil {

@@ -111,9 +111,10 @@ export function Project() {
     () => ({
       projectId: projectId ?? '',
       project,
+      isSavedCopy: project !== null && loadedProject === null,
       reload: loadProject,
     }),
-    [projectId, project, loadProject]
+    [projectId, project, loadedProject, loadProject]
   );
 
   if (!projectId) {

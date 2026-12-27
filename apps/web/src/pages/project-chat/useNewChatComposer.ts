@@ -6,9 +6,8 @@
  * the same way. The start returns what it created and leaves navigation to the caller: the
  * chat page opens the new chat, the Overview stays put and shows a receipt.
  */
-import type { TaskMode, WorkspaceProfile } from '@simple-agent-manager/shared';
-import { DEFAULT_WORKSPACE_PROFILE, hasByocComputeCredential } from '@simple-agent-manager/shared';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { hasByocComputeCredential } from '@simple-agent-manager/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { selectProfileId } from '../../components/project-chat/profile-picker/model';
 import {
@@ -18,7 +17,6 @@ import {
 import { useAgentCatalog } from '../../hooks/useAgentCatalog';
 import { useCredentials } from '../../hooks/useCredentials';
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { useStateFromDefault } from '../../hooks/useStateFromDefault';
 import { useTrialStatus } from '../../hooks/useTrialStatus';
 import { getTranscribeApiUrl, startInstantChatSession, submitTask } from '../../lib/api';
 import { useProjectContext } from '../ProjectContext';
@@ -30,6 +28,7 @@ import {
 import type { PendingDerived } from './types';
 import { DEFAULT_ATTACHMENT_MESSAGE, useAttachments } from './useAttachments';
 import { useComposerOverrides } from './useComposerOverrides';
+import { useNewChatDefaults } from './useNewChatDefaults';
 import { useProfileChoice } from './useProfileChoice';
 import { useProjectSkills } from './useProjectSkills';
 
@@ -46,7 +45,8 @@ export type NewChatStart =
     };
 
 export function useNewChatComposer() {
-  const { projectId, project } = useProjectContext();
+  const projectContext = useProjectContext();
+  const { projectId } = projectContext;
   const queryScope = useQueryScope();
 
   // Credentials, platform compute availability, the agent catalog and agent profiles all come
@@ -100,32 +100,11 @@ export function useNewChatComposer() {
 
   const attachments = useAttachments(projectId, setSubmitError);
 
-  // Workspace profile selection — defaults to project setting or platform default
-  const [selectedWorkspaceProfile, setSelectedWorkspaceProfile] = useStateFromDefault(
-    (project?.defaultWorkspaceProfile as WorkspaceProfile | null) ?? DEFAULT_WORKSPACE_PROFILE
-  );
-  // Devcontainer config name — empty string means auto-detect
-  const [selectedDevcontainerConfigName, setSelectedDevcontainerConfigName] = useStateFromDefault(
-    project?.defaultDevcontainerConfigName ?? ''
-  );
-
-  // Task mode selection — defaults based on workspace profile
-  const [selectedTaskMode, setSelectedTaskMode] = useState<TaskMode>(
-    ((project?.defaultWorkspaceProfile as WorkspaceProfile | null) ?? DEFAULT_WORKSPACE_PROFILE) ===
-      'lightweight'
-      ? 'conversation'
-      : 'task'
-  );
-  const userSetTaskModeRef = useRef(false);
-  useEffect(() => {
-    if (!userSetTaskModeRef.current) {
-      setSelectedTaskMode(selectedWorkspaceProfile === 'lightweight' ? 'conversation' : 'task');
-    }
-  }, [selectedWorkspaceProfile]);
-  const handleTaskModeChange = useCallback((mode: TaskMode) => {
-    userSetTaskModeRef.current = true;
-    setSelectedTaskMode(mode);
-  }, []);
+  const {
+    workspaceProfile: selectedWorkspaceProfile,
+    devcontainerConfigName: selectedDevcontainerConfigName,
+  } = useNewChatDefaults(projectContext);
+  const selectedTaskMode = selectedWorkspaceProfile === 'lightweight' ? 'conversation' : 'task';
 
   // Per-chat resource, model and effort overrides — blank fields inherit from profile/project
   const overrides = useComposerOverrides(projectId);
@@ -268,23 +247,12 @@ export function useNewChatComposer() {
     setSubmitError,
     startNewChat,
     configuredAgents,
-    selectedAgentType,
-    setSelectedAgentType,
-    agentProfiles,
-    selectedProfileId,
     profileChoice,
     skills,
     selectedSkillId,
     setSelectedSkillId,
     attachments,
     hasCloudCredentials,
-    hasUserCloudCredentials,
-    selectedWorkspaceProfile,
-    setSelectedWorkspaceProfile,
-    selectedDevcontainerConfigName,
-    setSelectedDevcontainerConfigName,
-    selectedTaskMode,
-    handleTaskModeChange,
     overrides,
     transcribeApiUrl,
   };

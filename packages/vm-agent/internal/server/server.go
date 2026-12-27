@@ -92,6 +92,7 @@ type Server struct {
 	sessionHosts           map[string]*acp.SessionHost
 	sessionRestores        map[string]*sessionRestoreAttempt // guarded by sessionHostMu
 	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
+	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go
 	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
 	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
 	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context

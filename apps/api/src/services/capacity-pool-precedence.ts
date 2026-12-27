@@ -9,7 +9,40 @@ import {
   type EffectiveDefaultCapacityPoolScopeInput,
   higherPrecedenceDefaultCapacityPoolScopes,
 } from '@simple-agent-manager/scheduler-core';
-import type { CapacityPoolScope } from '@simple-agent-manager/shared';
+import type { CapacityPoolScope, CapacityWorkloadRole } from '@simple-agent-manager/shared';
+
+/** Machines that have been removed from SAM. An offline machine is still a member. */
+export const REMOVED_MACHINE_STATUSES = ['deleted', 'destroying'] as const;
+
+/** `alias` is a machine that is still in SAM, online or not. */
+export function liveMachineSql(alias: string): string {
+  const machine = assertSafeSqlAlias(alias);
+  return `${machine}.node_class = 'user-owned' AND ${machine}.status NOT IN ('${REMOVED_MACHINE_STATUSES.join("', '")}')`;
+}
+
+/**
+ * A pool decides placement only for those it can serve. A pool that holds machines and never had a
+ * cloud account serves workspaces of the people whose machines are in it, and nobody else: for
+ * everyone else, and for app deployments, the pools below it go on as if it did not exist.
+ *
+ * Binds at most one value, the user id, and only when `userIdSql` is `?`.
+ */
+export function poolServesSql(
+  poolAlias: string,
+  workloadRole: CapacityWorkloadRole,
+  userIdSql: string
+): string {
+  const pool = assertSafeSqlAlias(poolAlias);
+  // Its own alias: `userIdSql` can name a column of the statement around this one.
+  const own = `
+      OR EXISTS (SELECT 1 FROM nodes pool_machine WHERE pool_machine.capacity_pool_id = ${pool}.id
+        AND pool_machine.user_id = ${userIdSql} AND ${liveMachineSql('pool_machine')})`;
+  return `(NOT EXISTS (SELECT 1 FROM nodes pool_machine WHERE pool_machine.capacity_pool_id = ${pool}.id
+        AND pool_machine.node_class = 'user-owned')
+      OR EXISTS (SELECT 1 FROM capacity_sources pool_source WHERE pool_source.scope = ${pool}.scope
+        AND pool_source.owner_user_id IS ${pool}.owner_user_id
+        AND pool_source.owner_project_id IS ${pool}.owner_project_id)${workloadRole === 'workspace' ? own : ''})`;
+}
 
 export type CapacityPoolPrecedenceBind = string | number | null;
 
@@ -19,6 +52,8 @@ export interface CapacityPoolPrecedenceSql {
 }
 
 export interface DefaultCapacityPoolScopeSqlOptions {
+  /** What is being placed: a pool of machines serves workspaces only. */
+  workloadRole?: CapacityWorkloadRole;
   /**
    * SQL expression already equal to the placing user's id (for example the node
    * alias's `user_id` column). Supplying it removes a duplicate bound parameter
@@ -104,13 +139,15 @@ export function buildHigherPrecedenceDefaultCapacityPoolExclusionSql(
     options
   );
   if (!match) return null;
+  const serves = servesCaller(alias, input.userId, options);
   return {
     sql: `NOT EXISTS (
       SELECT 1
       FROM capacity_pools ${assertSafeSqlAlias(alias)}
       WHERE ${match.sql}
+        AND ${serves.sql}
     )`,
-    binds: match.binds,
+    binds: [...match.binds, ...serves.binds],
   };
 }
 
@@ -130,13 +167,27 @@ export function buildAnyDefaultCapacityPoolExclusionSql(
     options
   );
   if (!match) return null;
+  const serves = servesCaller(alias, input.userId, options);
   return {
     sql: `NOT EXISTS (
       SELECT 1
       FROM capacity_pools ${assertSafeSqlAlias(alias)}
       WHERE ${match.sql}
+        AND ${serves.sql}
     )`,
-    binds: match.binds,
+    binds: [...match.binds, ...serves.binds],
+  };
+}
+
+function servesCaller(
+  alias: string,
+  userId: string,
+  options: DefaultCapacityPoolScopeSqlOptions
+): CapacityPoolPrecedenceSql {
+  const workloadRole = options.workloadRole ?? 'workspace';
+  return {
+    sql: poolServesSql(alias, workloadRole, options.userIdSql ?? '?'),
+    binds: workloadRole === 'workspace' && !options.userIdSql ? [userId] : [],
   };
 }
 

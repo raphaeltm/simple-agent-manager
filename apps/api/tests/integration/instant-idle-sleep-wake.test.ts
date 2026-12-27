@@ -52,7 +52,10 @@ import { storeMcpToken, validateMcpToken } from '../../src/services/mcp-token';
 import { validateActiveWorkspaceMcpToken } from '../../src/services/mcp-token-lifecycle';
 import { resolveSessionRuntimeContract } from '../../src/services/session-runtime-contract';
 import { sleepWorkspaceSession } from '../../src/services/session-sleep-execution';
-import { endSessionSleepEpisodeBlocked } from '../../src/services/session-sleep-fallback';
+import {
+  endSessionSleepEpisodeBlocked,
+  runSessionSleepFallback,
+} from '../../src/services/session-sleep-fallback';
 import {
   completeSessionSnapshot,
   prepareSessionSnapshot,
@@ -77,6 +80,31 @@ function projectDataSql(): SqlStorage {
 vi.mock('../../src/services/project-data', () => ({
   getSession: async (_env: unknown, _projectId: string, sessionId: string) =>
     getSession(projectDataSql(), sessionId),
+  acceptPromptDelivery: async (
+    _env: unknown,
+    _projectId: string,
+    input: Parameters<typeof acceptPromptDelivery>[2]
+  ) => acceptPromptDelivery(projectDataSql(), {}, input),
+  persistMessage: async (
+    _env: unknown,
+    _projectId: string,
+    sessionId: string,
+    role: string,
+    content: string,
+    _metadata: unknown,
+    messageId: string
+  ) => {
+    projectDataSql().exec(
+      `INSERT OR IGNORE INTO chat_messages (id, session_id, role, content, created_at, sequence)
+       VALUES (?, ?, ?, ?, ?, 0)`,
+      messageId,
+      sessionId,
+      role,
+      content,
+      Date.now()
+    );
+    return messageId;
+  },
   // Session-writer checks resolve against the real grant rows, as the ProjectData RPC does.
   getSessionAccess: async (
     _env: unknown,
@@ -205,6 +233,10 @@ class ContainerVmAgent {
     projectId: string;
     mcpServers: { name: string; url: string; token: string }[];
   }[] = [];
+  /** The bodies of `/start`: an agent that begins again instead of resuming. */
+  readonly freshStarts: { initialPrompt: string; deliveryId: string }[] = [];
+  /** What the agent answers to a restore. */
+  restoreAnswer: Record<string, unknown> = { status: 'restored', degradation: 'none', skipped: [] };
   createStatus = 201;
   workspaceStatus = 201;
   readonly hydratedWorkspaces: {
@@ -275,7 +307,11 @@ class ContainerVmAgent {
     if (pathname === `${AGENT_PATH}/restore`) {
       this.notifyRestoreStarted?.();
       await this.restoreGate;
-      return Response.json({ status: 'restored', degradation: 'none', skipped: [] });
+      return Response.json(this.restoreAnswer);
+    }
+    if (pathname === `${AGENT_PATH}/start`) {
+      this.freshStarts.push((await request.json()) as ContainerVmAgent['freshStarts'][number]);
+      return Response.json({ status: 'started' });
     }
     if (pathname === `${AGENT_PATH}/hibernate`) {
       await this.captureSnapshot();
@@ -313,6 +349,8 @@ describe('Instant session wake after idle sleep', () => {
   let deliveries = 0;
   let background: Promise<unknown>[] = [];
   let kvValues: Map<string, { value: string; expiresAt: number | null }>;
+  /** What the next checkpoints leave out, and how a degraded one looks. */
+  let checkpoint: Partial<SessionSnapshotManifest> = {};
 
   /** What the vm-agent does to capture a snapshot: prepare, upload HOME, complete. */
   async function captureSnapshot(): Promise<void> {
@@ -336,6 +374,7 @@ describe('Instant session wake after idle sleep', () => {
       skipped: [],
       artifacts: { home: { sizeBytes: HOME_BYTES, sha256: HOME_SHA256 } },
       createdAt: new Date().toISOString(),
+      ...checkpoint,
     };
     await completeSessionSnapshot(db, env, {
       workspaceId: WORKSPACE_ID,
@@ -762,6 +801,7 @@ describe('Instant session wake after idle sleep', () => {
       VM_AGENT_CONTAINER: { idFromName: (name: string) => name, get: () => container },
     });
     deliveries = 0;
+    checkpoint = {};
     seedLiveInstantSession();
     // The turn-end checkpoint the agent captured after answering its first prompt.
     await captureSnapshot();
@@ -1151,6 +1191,159 @@ describe('Instant session wake after idle sleep', () => {
       expect(vmAgent.running).toBe(false);
       expect(runtimeRows()).toEqual(SLEPT_ROWS);
       expect(episode()).toEqual({ sleep_status: 'sleeping', asleep: 1, outcome: null });
+    });
+  });
+
+  describe('when an important file does not fit in the checkpoint', () => {
+    const QUESTION = /^This chat is idle and SAM is about to put it to sleep\./;
+
+    beforeEach(async () => {
+      checkpoint = {
+        leftOut: [
+          {
+            path: '/workspaces/repo/model.bin',
+            reason: 'did not fit in the save',
+            sizeBytes: 300 * 1024 * 1024,
+            files: 1,
+            important: true,
+          },
+        ],
+      };
+      Object.assign(container, { renewActivityTimeout: vi.fn(async () => {}) });
+      await captureSnapshot();
+    });
+
+    it('asks the awake agent at the idle timeout, and sleeps at the next one', async () => {
+      await sleepOnContainerIdleTimeout();
+      expect(vmAgent.running).toBe(true);
+      expect(runtimeRows().workspace).toEqual({ status: 'running' });
+
+      await runDeliveryAlarm();
+      expect(vmAgent.prompts).toEqual([expect.stringMatching(QUESTION)]);
+      expect(vmAgent.starts).toBe(0);
+
+      // The agent does nothing about it, and its turn ends.
+      await captureSnapshot();
+      await markVmAgentContainerActiveWorkEndedBestEffort(
+        env,
+        NODE_ID,
+        'session_snapshot_complete'
+      );
+      await sleepOnContainerIdleTimeout();
+      expect(vmAgent.running).toBe(false);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      await runDeliveryAlarm();
+      expect(vmAgent.prompts).toHaveLength(1);
+    });
+
+    it('never wakes a chat to ask, and does not hold up the next message', async () => {
+      await sleepOnContainerIdleTimeout();
+      // The question is still queued when a person presses Sleep.
+      await sleepThroughSessionSleep();
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+
+      await runDeliveryAlarm();
+
+      expect(vmAgent.starts).toBe(0);
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+      expect(vmAgent.prompts).toEqual([]);
+      expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+
+      await sendFollowUp('Pick up where you left off.');
+      expect(vmAgent.starts).toBe(1);
+      expect(vmAgent.prompts).toEqual(['Pick up where you left off.']);
+    });
+  });
+
+  describe('after a sleep that saved the repository but not the conversation', () => {
+    const COMMIT = 'a'.repeat(40);
+
+    beforeEach(async () => {
+      const db = drizzle(env.DATABASE, { schema });
+      const prepared = await prepareSessionSnapshot(db, env, {
+        workspaceId: WORKSPACE_ID,
+        nodeId: NODE_ID,
+        projectId: PROJECT_ID,
+        userId: USER_ID,
+        chatSessionId: CHAT_SESSION_ID,
+        agentSessionId: AGENT_SESSION_ID,
+        runtime: 'cf-container',
+      });
+      await env.R2.put(prepared.keys.wip, 'work');
+      await completeSessionSnapshot(db, env, {
+        workspaceId: WORKSPACE_ID,
+        chatSessionId: CHAT_SESSION_ID,
+        agentSessionId: AGENT_SESSION_ID,
+        runtime: 'cf-container',
+        baseCommit: COMMIT,
+        status: 'degraded',
+        degradation: 'home-skipped',
+        captureGeneration: prepared.generation,
+        artifactSha256: { wipSha256: HOME_SHA256 },
+        manifest: {
+          version: 1,
+          chatSessionId: CHAT_SESSION_ID,
+          workspaceId: WORKSPACE_ID,
+          status: 'degraded',
+          degradation: 'home-skipped',
+          baseCommit: COMMIT,
+          git: { branch: 'main', upstream: null, remote: null, detached: false },
+          skipped: [{ path: '~/.claude/projects/-w/a.jsonl', reason: 'snapshot budget exhausted' }],
+          artifacts: { wip: { sizeBytes: 4, sha256: HOME_SHA256 } },
+          createdAt: new Date().toISOString(),
+        },
+        artifactSizes: { wipBytes: 4 },
+      });
+      // Three complete saves have failed, so the next sweep ends the bounded episode.
+      d1.prepare(
+        `UPDATE session_snapshots SET sleep_status = 'failed', sleep_episode_failures = 3,
+                sleep_episode_started_at = ?, sleep_after = ? WHERE chat_session_id = ?`
+      ).run(new Date().toISOString(), new Date().toISOString(), CHAT_SESSION_ID);
+      await expect(
+        runSessionSleepFallback(env, {
+          workspaceId: WORKSPACE_ID,
+          userId: USER_ID,
+          chatSessionId: CHAT_SESSION_ID,
+          claimId: 'fallback-claim',
+          trigger: 'attempt_budget',
+          lastError: null,
+        })
+      ).resolves.toBe('slept');
+      expect(runtimeRows()).toEqual(SLEPT_ROWS);
+    });
+
+    it('restores the repository and starts a fresh agent that knows what is missing', async () => {
+      // The VM agent restored every saved file, but there is no agent session to resume.
+      vmAgent.restoreAnswer = {
+        status: 'degraded',
+        restoredParts: { home: true, repository: true },
+      };
+
+      await sendFollowUp('Pick up where you left off.');
+
+      expect(vmAgent.requests.filter(({ path }) => path === `${AGENT_PATH}/restore`)).toHaveLength(
+        1
+      );
+      expect(vmAgent.freshStarts).toHaveLength(1);
+      expect(vmAgent.freshStarts[0]?.initialPrompt).toContain(
+        `SAM restored commit ${COMMIT} on branch main with the uncommitted changes`
+      );
+      expect(vmAgent.prompts).toEqual(['Pick up where you left off.']);
+      expect(wakeFailures()).toEqual({ markers: [], messages: [] });
+      expect(runtimeRows()).toEqual(AWAKE_ROWS);
+    });
+
+    it('does not claim a restored repository when the restore lost it', async () => {
+      vmAgent.restoreAnswer = {
+        status: 'degraded',
+        restoredParts: { home: true, repository: false },
+      };
+
+      await sendFollowUp('Pick up where you left off.');
+
+      // An ordinary failed restore: it is tried again before anything starts fresh.
+      expect(vmAgent.requests.some(({ path }) => path === `${AGENT_PATH}/restore`)).toBe(true);
+      expect(vmAgent.freshStarts).toEqual([]);
     });
   });
 

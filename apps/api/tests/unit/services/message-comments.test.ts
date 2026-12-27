@@ -23,6 +23,11 @@ import {
 
 const projectDataMocks = vi.hoisted(() => ({
   acceptPromptDelivery: vi.fn(),
+  cancelSleep: vi.fn(),
+}));
+
+vi.mock('../../../src/services/session-snapshots', () => ({
+  cancelScheduledSessionSleep: projectDataMocks.cancelSleep,
 }));
 
 vi.mock('../../../src/services/project-data', () => ({
@@ -230,6 +235,9 @@ describe('message comment directive service', () => {
       thread: { id: 'thread-1', status: 'sent' },
     });
 
+    // As a person: without the option for the agent's own work, which would keep SAM's question
+    // about going to sleep open.
+    expect(projectDataMocks.cancelSleep.mock.calls).toEqual([[expect.anything(), 'session-1']]);
     expect(projectDataService.acceptPromptDelivery).toHaveBeenCalledWith(
       expect.anything(),
       'project-1',

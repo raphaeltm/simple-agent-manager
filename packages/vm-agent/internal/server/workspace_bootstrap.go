@@ -40,6 +40,18 @@ func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
 		}
 		if meta != nil {
 			s.workspaces[cfg.WorkspaceID].EvictionGeneration = meta.EvictionGeneration
+			if cfg.ResumeSessionsOnStart {
+				runtime := s.workspaces[cfg.WorkspaceID]
+				// The workspace's own callback token: cfg.CallbackToken is only the node's.
+				runtime.CallbackToken = firstNonEmpty(meta.CallbackToken, cfg.CallbackToken)
+				// All that SAM's create call said about the repository. The Git credential checks
+				// refuse a workspace that knows only part of it.
+				runtime.RepoProvider, runtime.CloneURL = meta.RepoProvider, meta.CloneURL
+				runtime.RepositoryHost, runtime.RepositoryPath = meta.RepositoryHost, meta.RepositoryPath
+				runtime.InternalGitURL = meta.InternalGitURL
+				runtime.BaseBranch = firstNonEmpty(meta.BaseBranch, cfg.BaseBranch)
+				runtime.DefaultBranch = meta.DefaultBranch
+			}
 			s.workspaces[cfg.WorkspaceID].ProjectID = firstNonEmpty(meta.ProjectID, cfg.ProjectID)
 			s.workspaces[cfg.WorkspaceID].ChatSessionID = firstNonEmpty(meta.ChatSessionID, cfg.ChatSessionID)
 			if meta.Evicted {

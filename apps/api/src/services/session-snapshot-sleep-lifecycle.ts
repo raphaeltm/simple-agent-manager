@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
+import { closedSleepQuestionSql } from './session-sleep-question-record';
 import {
   DEFAULT_SESSION_SLEEP_RETRY_DELAY_MS,
   DEFAULT_SESSION_SNAPSHOT_TTL_DAYS,
@@ -232,6 +233,7 @@ async function markSessionSnapshotSleepingWithConfig(
       // `sleep_fallback_json` stays, so the wake can tell what was not saved.
       sleepEpisodeStartedAt: null,
       sleepEpisodeFailures: 0,
+      sleepQuestionJson: closedSleepQuestionSql(),
       updatedAt: now.toISOString(),
     })
     .where(

@@ -320,6 +320,9 @@ export function usableMemoryMb(memoryMb: number, policy: WorkspaceAdmissionPolic
   return Math.max(0, memoryMb - policy.hostMemoryReserveMb);
 }
 
+/** The node stopped reporting; for a person's own machine that means it is offline. */
+export const STALE_TELEMETRY_REASON = 'node telemetry is stale';
+
 /**
  * Live-telemetry admission checks, split by whether the resource is compressible.
  *
@@ -350,7 +353,7 @@ function measuredAdmissionDiagnostic(
   if (!metrics) return 'occupied node has no resource telemetry';
   if (metrics.unsupportedVersion) return 'node resource telemetry version is unsupported';
   if (metrics.malformed) return 'node resource telemetry is malformed';
-  if (!metrics.fresh) return 'node telemetry is stale';
+  if (!metrics.fresh) return STALE_TELEMETRY_REASON;
   // Saturation still needs a reading to evaluate, so absent CPU telemetry keeps
   // failing closed exactly as before.
   if (metrics.cpuPercent === null && !allowUnknownCpuPressure) {

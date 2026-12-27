@@ -10,8 +10,10 @@ import { FEATURE_SETTINGS } from './admin-settings-features-definitions';
 import { GCP_CATALOG_SETTINGS } from './admin-settings-gcp-catalog-definitions';
 import { INFOMANIAK_SETTINGS } from './admin-settings-infomaniak-definitions';
 import { INSTRUCTION_BUDGET_SETTINGS } from './admin-settings-instructions-definitions';
+import { KEPT_SAVE_SETTINGS } from './admin-settings-kept-save-definitions';
 import { LIBRARY_SETTINGS } from './admin-settings-library-definitions';
 import { LIFECYCLE_LATENCY_SETTINGS } from './admin-settings-lifecycle-latency-definitions';
+import { MACHINE_SETTINGS } from './admin-settings-machine-definitions';
 import { MESSAGE_MERGE_SETTINGS } from './admin-settings-message-merge-definitions';
 import { NODE_TUNNEL_SETTINGS } from './admin-settings-node-tunnel-definitions';
 import { OPERATIONS_TELEMETRY_SETTINGS } from './admin-settings-operations-telemetry-definitions';
@@ -20,6 +22,7 @@ import { ORCHESTRATOR_SETTINGS } from './admin-settings-orchestrator-definitions
 import { OUTBOUND_SETTINGS } from './admin-settings-outbound-definitions';
 import { OVERVIEW_BRIEF_SETTINGS } from './admin-settings-overview-brief-definitions';
 import { PROJECT_EVENT_SETTINGS } from './admin-settings-project-event-definitions';
+import { SESSION_SNAPSHOT_SETTINGS } from './admin-settings-session-snapshot-definitions';
 import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
 import { AI_PROXY_SETTINGS } from './ai-proxy-settings';
 import { REPOSITORY_SETTINGS } from './artifacts/settings';
@@ -53,6 +56,8 @@ const definitions = [
   ...CORE_SETTINGS,
   ...CREDENTIAL_SETUP_SETTINGS,
   ...NODE_TUNNEL_SETTINGS,
+  ...MACHINE_SETTINGS,
+  ...SESSION_SNAPSHOT_SETTINGS,
   ...APP_ROUTE_DNS_SETTINGS,
   ...DEPLOYMENT_NODE_EXISTENCE_SETTINGS,
   ...FEATURE_SETTINGS,
@@ -60,6 +65,7 @@ const definitions = [
   ...INFOMANIAK_SETTINGS,
   ...OPERATOR_SETTINGS,
   ...ORCHESTRATOR_SETTINGS,
+  ...KEPT_SAVE_SETTINGS,
   ...LIFECYCLE_LATENCY_SETTINGS,
   ...OPERATIONS_TELEMETRY_SETTINGS,
   ...OUTBOUND_SETTINGS,

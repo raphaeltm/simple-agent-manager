@@ -257,6 +257,7 @@ beforeEach(() => {
     schema.agentSessions,
     schema.computeUsage,
     schema.sessionSnapshots,
+    schema.sessionSnapshotKeptSaves,
   ]);
   env = {
     DATABASE: createSqliteD1(sqlite),

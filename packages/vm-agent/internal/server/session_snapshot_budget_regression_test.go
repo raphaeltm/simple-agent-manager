@@ -20,8 +20,9 @@ import (
 )
 
 // Exercise the real hibernation entry point and the upload/completion boundary.
-// A WIP artifact may fit the whole budget while leaving too little for HOME;
-// HOME must survive that case as well as an outright WIP capture rejection.
+// A WIP artifact may fit the whole budget while leaving too little for HOME, or not fit at all
+// because of a new file: the file is left out and the conversation survives. HOME also survives
+// an outright WIP capture rejection.
 func TestHibernateSessionSnapshotPreservesHomeWhenWIPRejected(t *testing.T) {
 	for _, runtime := range []string{"standalone", "container"} {
 		for _, scenario := range []string{"wip-fits-total", "wip-exceeds-total", "remote-unreachable"} {
@@ -128,16 +129,23 @@ func TestHibernateSessionSnapshotPreservesHomeWhenWIPRejected(t *testing.T) {
 				}
 				mu.Lock()
 				defer mu.Unlock()
-				if result["status"] != "degraded" || result["degradation"] != "wip-skipped" || completionCount != 1 || completion.Status != "degraded" || completion.Degradation != "wip-skipped" {
+				if scenario != "remote-unreachable" {
+					if completion.Status != "available" || completion.Degradation != "none" || len(uploads) != 2 || uploadedBytes > totalBudget {
+						t.Fatalf("manifest = %#v, uploads %v (%d bytes), want a complete save", completion, uploads, uploadedBytes)
+					}
+					if len(completion.LeftOut) != 1 || !completion.LeftOut[0].Important || completion.LeftOut[0].Path != filepath.Join(repo, "local-binary.dat") || completion.LeftOut[0].SizeBytes != int64(blobSize) {
+						t.Fatalf("left out %#v, want the binary marked important", completion.LeftOut)
+					}
+				} else if result["status"] != "degraded" || result["degradation"] != "wip-skipped" || completionCount != 1 || completion.Status != "degraded" || completion.Degradation != "wip-skipped" {
 					t.Fatalf("dishonest capture result %#v, manifest %#v, completions %d", result, completion, completionCount)
 				}
-				if len(uploads) != 1 || uploads[0] != "/upload/home" {
+				if scenario == "remote-unreachable" && (len(uploads) != 1 || uploads[0] != "/upload/home") {
 					t.Fatalf("uploads = %v, want only HOME; rejected WIP must never reach PUT", uploads)
 				}
-				if completion.Artifacts["home"].SizeBytes != int64(len(homeArchive)) || len(homeArchive) == 0 || completion.Artifacts["wip"].SizeBytes != 0 || uploadedBytes > totalBudget {
+				if completion.Artifacts["home"].SizeBytes != int64(len(homeArchive)) || len(homeArchive) == 0 || uploadedBytes > totalBudget {
 					t.Fatalf("invalid artifact budget/accounting: uploaded %d, HOME %d, artifacts %#v", uploadedBytes, len(homeArchive), completion.Artifacts)
 				}
-				if len(completion.Skipped) == 0 {
+				if scenario == "remote-unreachable" && len(completion.Skipped) == 0 {
 					t.Fatal("WIP rejection has no retained diagnostic")
 				}
 				reader := tar.NewReader(bytes.NewReader(homeArchive))

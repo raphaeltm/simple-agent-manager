@@ -1,8 +1,4 @@
-import {
-  parseStoredResourceRequirementsJson,
-  ResourceRequirementsValidationError,
-  serializeResourceRequirementsInput,
-} from '@simple-agent-manager/scheduler-core';
+import { parseStoredResourceRequirementsJson } from '@simple-agent-manager/scheduler-core';
 import type {
   AgentEffort,
   AgentSkill,
@@ -30,6 +26,7 @@ import {
   baseProfileInsertValues,
   toBaseProfileFields,
 } from './profile-fields';
+import { serializeResourceRequirements } from './resource-requirements';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -43,29 +40,6 @@ function toSkill(row: schema.SkillRow): AgentSkill {
     resourceRequirementsJson: row.resourceRequirementsJson,
     defaultProfileId: row.defaultProfileId,
   };
-}
-
-function serializeSkillResourceRequirements(body: {
-  resourceRequirements?: unknown;
-  resourceRequirementsJson?: string | null;
-}): string | null {
-  try {
-    if (body.resourceRequirements !== undefined) {
-      return serializeResourceRequirementsInput(body.resourceRequirements);
-    }
-    if (body.resourceRequirementsJson !== undefined) {
-      return serializeResourceRequirementsInput(
-        body.resourceRequirementsJson,
-        'resourceRequirementsJson'
-      );
-    }
-    return null;
-  } catch (err) {
-    if (err instanceof ResourceRequirementsValidationError) {
-      throw errors.badRequest(err.message);
-    }
-    throw err;
-  }
 }
 
 export function parseSkillResourceRequirementsJson(
@@ -191,7 +165,7 @@ export async function createSkill(
     agentType: createAgentType,
     effort: body.effort ?? null,
     taskMode: body.taskMode ?? 'task',
-    resourceRequirementsJson: serializeSkillResourceRequirements(body),
+    resourceRequirementsJson: serializeResourceRequirements(body),
     defaultProfileId: await requireProjectProfile(db, projectId, body.defaultProfileId, userId),
     isBuiltin: 0,
   });
@@ -240,7 +214,7 @@ export async function updateSkill(
     updates.effort = body.effort as AgentEffort | null;
   }
   if (body.resourceRequirements !== undefined || body.resourceRequirementsJson !== undefined) {
-    updates.resourceRequirementsJson = serializeSkillResourceRequirements(body);
+    updates.resourceRequirementsJson = serializeResourceRequirements(body);
   }
   if (body.defaultProfileId !== undefined) {
     updates.defaultProfileId = await requireProjectProfile(

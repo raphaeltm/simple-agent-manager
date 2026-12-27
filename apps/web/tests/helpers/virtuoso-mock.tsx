@@ -117,10 +117,12 @@ export const MockVirtuoso = React.forwardRef<unknown, MockVirtuosoProps>(functio
   const HeaderComponent = components?.Header;
   const ListComponent = components?.List;
 
-  // `data-index` is the 0-based data position, as real Virtuoso renders it.
+  // `data-index` is the 0-based data position, and `itemContent` gets the offset one, as real
+  // Virtuoso does it. With a 0-based `itemContent` index no agent reply ever counts as the live
+  // one, so its typing animation is never on in a test.
   const rows = data?.map((item, index) => (
     <div key={index} data-index={index}>
-      {itemContent?.(index, item as never)}
+      {itemContent?.((firstItemIndex ?? 0) + index, item as never)}
     </div>
   ));
 

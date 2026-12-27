@@ -79,6 +79,7 @@ func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Workspace teardown still removes all session bootstrap configuration.
+	s.rememberSessionStatus(workspaceID, sessionID)
 
 	s.appendNodeEvent(workspaceID, "info", "agent_session.stopped", "Agent session stopped", map[string]interface{}{"sessionId": sessionID})
 	writeJSON(w, http.StatusOK, session)
@@ -122,6 +123,7 @@ func (s *Server) handleAutoSuspend(workspaceID, sessionID string) {
 		return
 	}
 
+	s.rememberSessionStatus(workspaceID, sessionID)
 	slog.Info("Auto-suspend: session suspended", "workspace", workspaceID, "session", sessionID, "acpSessionId", session.AcpSessionID)
 }
 
@@ -160,6 +162,7 @@ func (s *Server) handleSuspendAgentSession(w http.ResponseWriter, r *http.Reques
 		session.AgentType = agentType
 	}
 
+	s.rememberSessionStatus(workspaceID, sessionID)
 	s.appendNodeEvent(workspaceID, "info", "agent_session.suspended", "Agent session suspended", map[string]interface{}{
 		"sessionId":    sessionID,
 		"acpSessionId": session.AcpSessionID,
@@ -231,6 +234,7 @@ func (s *Server) resumeAgentSessionLocked(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	s.rememberSessionStatus(workspaceID, sessionID)
 	s.appendNodeEvent(workspaceID, "info", "agent_session.resumed", "Agent session resumed", map[string]interface{}{
 		"sessionId":    sessionID,
 		"acpSessionId": session.AcpSessionID,

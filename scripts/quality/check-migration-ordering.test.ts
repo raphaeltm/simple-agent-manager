@@ -86,6 +86,13 @@ describe('D1 migration ordering check', () => {
     ]);
   });
 
+  it('preserves only the exact staging2-applied machine enrollment pair', () => {
+    expectOnlyTheseDuplicateFiles('0282', [
+      '0282_machine_enrollments.sql',
+      '0282_session_snapshot_sleep_question.sql',
+    ]);
+  });
+
   it('preserves only the exact staging2-applied inbox reply migration pair', () => {
     expectOnlyTheseDuplicateFiles('0263', [
       '0263_inbox_replies.sql',

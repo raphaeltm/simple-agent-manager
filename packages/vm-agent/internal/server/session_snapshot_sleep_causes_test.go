@@ -227,12 +227,12 @@ func TestHibernateOmitsHomeLinksSocketsAndFIFOsWithoutDegrading(t *testing.T) {
 	}
 }
 
-// A file over the entry threshold is real data loss and must still degrade the snapshot.
-func TestHibernateStillDegradesForOversizedHomeFilesNextToOmittedEntries(t *testing.T) {
+// Conversation state over the entry threshold is real data loss and must still degrade the snapshot.
+func TestHibernateStillDegradesForOversizedHarnessFilesNextToOmittedEntries(t *testing.T) {
 	repo, _, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
 	writeLocalTaskWork(t, repo, "sam/oversized")
 	home := writeHomeWithRuntimeEntries(t)
-	writeNestedHomeFile(t, home, "big.bin", strings.Repeat("x", 2*1024*1024))
+	writeNestedHomeFile(t, home, ".codex/big.bin", strings.Repeat("x", 2*1024*1024))
 	t.Setenv("HOME", home)
 	controlPlane, recorder := serveSleepCauseControlPlane(t, nil)
 	s := &Server{config: &config.Config{Role: config.RoleStandalone, ControlPlaneURL: controlPlane.URL}}

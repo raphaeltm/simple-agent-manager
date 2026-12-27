@@ -13,6 +13,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   'skills_read/skills_write (agent configuration), schedules_read/schedules_write (one-off wake-ups), deployments_read/deployments_write (app deploys).',
   'approved_commands_read/approved_commands_write (owner-approved commands in this chat).',
   'Project library files: list_library_files, download_library_file, upload_to_library, replace_library_file, display_from_library, update_library_file, delete_library_file, delete_library_files.',
+  'Files a wake could not restore: recover_saved_files.',
   'Reaching a person: inbox_read/inbox_write (people read their inbox, not chats; request_human_input is a blocking-ask alias).',
   'Task lifecycle: update_task_status, complete_task, associate_pull_request, update_session_topic.',
   'Delegation and messaging: dispatch_task, wait_for_subtasks, send_durable_message, send_message_to_subtask, stop_subtask,',

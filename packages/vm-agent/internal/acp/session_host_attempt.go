@@ -18,6 +18,7 @@ type PromptCompletionContext struct {
 	CredentialGeneration int64
 	PromptAttemptID      uint64
 	StartedAt            int64
+	Housekeeping         bool // see AcceptedPrompt.MarkHousekeeping
 }
 
 type promptAttempt struct {
@@ -43,6 +44,7 @@ type promptAttempt struct {
 	checkpointOwned     bool
 	observer            PromptTerminalObserver
 	checkpointRequested atomic.Bool
+	housekeeping        atomic.Bool
 	guardedCancel       atomic.Bool // guarded stop/process monitor owns terminal activity
 }
 
@@ -216,7 +218,7 @@ func (a *promptAttempt) publishCompletion(h *SessionHost, stopReason string, pro
 	// Release the admission gate before publishing the terminal status. The
 	// public AcceptPrompt path also requires HostReady, so the intermediate
 	// prompting/starting/error status cannot admit a new prompt.
-	completion := PromptCompletionContext{AgentSessionID: h.config.SessionID, CredentialGeneration: a.credentialGeneration, PromptAttemptID: a.id, StartedAt: a.startedAt.UnixMilli()}
+	completion := PromptCompletionContext{AgentSessionID: h.config.SessionID, CredentialGeneration: a.credentialGeneration, PromptAttemptID: a.id, StartedAt: a.startedAt.UnixMilli(), Housekeeping: a.housekeeping.Load()}
 	h.releasePrompt(a)
 	if finalize != nil {
 		finalize()

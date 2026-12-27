@@ -25,15 +25,29 @@ type startupSnapshotStore struct {
 	mu        sync.Mutex
 	manifest  snapshotManifest
 	artifacts map[string][]byte
+	config    map[string]any // prepare and restore config; nil for the default
+	calls     []string       // progress steps and uploads, in order
 }
 
 func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request) bool {
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	snapshotConfig := store.config
+	if snapshotConfig == nil {
+		snapshotConfig = map[string]any{"totalBudgetBytes": 16 * 1024 * 1024, "entryThresholdBytes": 8 * 1024 * 1024}
+	}
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/session-snapshot/prepare"):
-		json.NewEncoder(w).Encode(map[string]any{"generation": "startup-generation", "config": map[string]any{"totalBudgetBytes": 16 * 1024 * 1024, "entryThresholdBytes": 8 * 1024 * 1024}, "upload": map[string]string{"home": "/upload/home", "wip": "/upload/wip"}})
+		json.NewEncoder(w).Encode(map[string]any{"generation": "startup-generation", "config": snapshotConfig, "upload": map[string]string{"home": "/upload/home", "wip": "/upload/wip"}})
+	case strings.HasSuffix(r.URL.Path, "/session-snapshot/progress"):
+		var body struct {
+			Step string `json:"step"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		store.calls = append(store.calls, body.Step)
+		w.Write([]byte(`{}`))
 	case strings.HasPrefix(r.URL.Path, "/upload/"):
+		store.calls = append(store.calls, r.URL.Path)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			http.Error(w, "upload failed", http.StatusInternalServerError)
@@ -52,12 +66,23 @@ func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request)
 		store.manifest = body.Manifest
 		json.NewEncoder(w).Encode(map[string]string{"status": body.Manifest.Status, "degradation": body.Manifest.Degradation})
 	case strings.HasSuffix(r.URL.Path, "/session-snapshot/restore"):
+		// Like requireReadableHomeCompression in the Worker.
+		if saved := store.manifest.Artifacts["home"].Compression; saved != "" && r.URL.Query().Get("homeCompression") != saved {
+			http.Error(w, "agent cannot read the saved session", http.StatusServiceUnavailable)
+			return true
+		}
 		base := "http://" + r.Host
-		json.NewEncoder(w).Encode(snapshotRestoreResponse{Available: true, Status: store.manifest.Status, Degradation: store.manifest.Degradation, BaseCommit: store.manifest.BaseCommit, Manifest: &store.manifest, Download: struct {
+		restore := snapshotRestoreResponse{Available: true, Status: store.manifest.Status, Degradation: store.manifest.Degradation, BaseCommit: store.manifest.BaseCommit, Manifest: &store.manifest, Download: struct {
 			Home     string `json:"home"`
 			WIP      string `json:"wip"`
 			Manifest string `json:"manifest"`
-		}{Home: base + "/download/home", WIP: base + "/download/wip"}})
+		}{Home: base + "/download/home", WIP: base + "/download/wip"}}
+		encodedConfig, _ := json.Marshal(snapshotConfig)
+		if json.Unmarshal(encodedConfig, &restore.Config) != nil {
+			http.Error(w, "bad config", http.StatusInternalServerError)
+			return true
+		}
+		json.NewEncoder(w).Encode(restore)
 	case strings.HasPrefix(r.URL.Path, "/download/"):
 		w.Write(store.artifacts[strings.TrimPrefix(r.URL.Path, "/download/")])
 	default:
@@ -168,6 +193,12 @@ func openStartupPreservationLog(t *testing.T, s *Server, runtime *WorkspaceRunti
 
 func restoreStartupSnapshot(t *testing.T, source *instantStartupFixture, destination string) map[string]any {
 	t.Helper()
+	result, _ := restoreStartupSnapshotServer(t, source, destination)
+	return result
+}
+
+func restoreStartupSnapshotServer(t *testing.T, source *instantStartupFixture, destination string) (map[string]any, *Server) {
+	t.Helper()
 	s := newEvictionTestServer()
 	s.config.PersistenceDBPath = initializeEvictionTestStore(t, s)
 	s.messageReporters = make(map[string]*messagereport.Reporter)
@@ -193,7 +224,7 @@ func restoreStartupSnapshot(t *testing.T, source *instantStartupFixture, destina
 			t.Fatalf("restored result had no new live ACP session: %#v", session)
 		}
 	}
-	return result
+	return result, s
 }
 
 func assertStartupPreservedFile(t *testing.T, path, want string) {
@@ -224,7 +255,7 @@ func assertStartupCaptureControl(t *testing.T, fresh, oversized bool, degradatio
 	isolateStartupSnapshotHome(t, home)
 	mustWriteSnapshotFile(t, home, "notes.txt", "saved HOME")
 	if oversized {
-		mustWriteSnapshotFile(t, home, "too-large.txt", strings.Repeat("x", 8*1024*1024+1))
+		writeNestedHomeFile(t, home, ".codex/too-large.txt", strings.Repeat("x", 8*1024*1024+1))
 	}
 	store := &startupSnapshotStore{artifacts: make(map[string][]byte)}
 	f := newInstantStartupFixture(t, instantStartupScenario{handleExtra: store.serve})

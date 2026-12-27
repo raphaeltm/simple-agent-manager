@@ -8,11 +8,33 @@ import { handleReplyToEmail } from './agent-email-tools';
 import { handleListAiModels, handleRunAiModel } from './agent-model-tools';
 import { handleApprovedCommand } from './approved-command-tools';
 import {
+  handleCreateMessageCommentThread,
+  handleGetMessageCommentThread,
+  handleListMessageCommentThreads,
+  handleReopenMessageCommentThread,
+  handleReplyToMessageCommentThread,
+  handleResolveMessageCommentThread,
+} from './comment-tools';
+import {
   handleBuildAndPublish,
   handleCancelPublish,
   handleGetPublishStatus,
 } from './compose-publish-tools';
-import { handleListDeploymentRoutes, handleReadDeploymentLogs } from './deployment-tools';
+import {
+  handleCreateDeploymentEnvironment,
+  handleListDeploymentEnvironmentConfig,
+  handleListDeploymentEnvironments,
+  handleListDeploymentRoutes,
+  handlePreviewDeploymentRoutes,
+  handleReadDeploymentLogs,
+  handleSetDeploymentEnvironmentConfig,
+} from './deployment-tools';
+import {
+  handleCancelProjectEventSubscription,
+  handleCreateProjectEventSubscription,
+  handleGetProjectEventSubscription,
+  handleListProjectEventSubscriptions,
+} from './event-subscription-tools';
 import { handleLinkToIdea, handleUnlinkFromIdea } from './idea-resource-link-tools';
 import {
   handleCreateIdea,
@@ -48,6 +70,7 @@ import {
   handleResolveIncident,
 } from './incident-tools';
 import { handleRequestHumanInput } from './instruction-tools';
+import { handleRecoverSavedFiles } from './kept-save-tools';
 import {
   handleAddKnowledge,
   handleConfirmKnowledge,
@@ -62,6 +85,10 @@ import {
   handleUpdateKnowledge,
 } from './knowledge-tools';
 import { handleDeleteLibraryFile, handleDeleteLibraryFiles } from './library-delete-tools';
+import {
+  handleCreateLibraryFileCommentThread,
+  handleListLibraryFileCommentThreads,
+} from './library-file-comment-tools';
 import {
   handleDisplayFromLibrary,
   handleDownloadLibraryFile,
@@ -136,10 +163,15 @@ import {
   handleRemoveProfileEnvVar,
   handleUpdateAgentProfile,
 } from './profile-tools';
-import { handleAckEventDelivery, handleGetEvent } from './project-event-tools';
+import {
+  handleAckEventDelivery,
+  handleGetEvent,
+  handleListSubscriptionEvents,
+} from './project-event-tools';
 import { handleProjectInsights } from './project-insights-tool';
 import { handleListRuntimeEnv, handleRequestSecret } from './secret-request-tools';
 import {
+  handleGetArchivedToolPayloads,
   handleGetResourceHistory,
   handleGetSessionMessages,
   handleListSessions,
@@ -170,7 +202,11 @@ import {
 import { handleGetWorkflowRun, handleStartWorkflowRun } from './workflow-tools';
 import { handleExposePort } from './workspace-tools';
 import { handleGetCredentialLimits } from './workspace-tools-credential-limits';
-import { handleGetPeerAgentOutput, handleListProjectAgents } from './workspace-tools-direct';
+import {
+  handleGetPeerAgentOutput,
+  handleListProjectAgents,
+  handleReportEnvironmentIssue,
+} from './workspace-tools-direct';
 
 export type McpToolHandler = (
   requestId: string | number | null,
@@ -213,6 +249,26 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   McpToolHandler
 >([
   ...OPERATIONS_TOOL_HANDLERS,
+  ['create_project_event_subscription', handleCreateProjectEventSubscription],
+  ['list_project_event_subscriptions', handleListProjectEventSubscriptions],
+  ['get_project_event_subscription', handleGetProjectEventSubscription],
+  ['cancel_project_event_subscription', handleCancelProjectEventSubscription],
+  ['list_subscription_events', handleListSubscriptionEvents],
+  ['list_message_comment_threads', handleListMessageCommentThreads],
+  ['get_message_comment_thread', handleGetMessageCommentThread],
+  ['create_message_comment_thread', handleCreateMessageCommentThread],
+  ['reply_to_message_comment_thread', handleReplyToMessageCommentThread],
+  ['resolve_message_comment_thread', handleResolveMessageCommentThread],
+  ['reopen_message_comment_thread', handleReopenMessageCommentThread],
+  ['list_library_file_comment_threads', handleListLibraryFileCommentThreads],
+  ['create_library_file_comment_thread', handleCreateLibraryFileCommentThread],
+  ['get_archived_tool_payloads', handleGetArchivedToolPayloads],
+  ['create_deployment_environment', handleCreateDeploymentEnvironment],
+  ['list_deployment_environments', handleListDeploymentEnvironments],
+  ['preview_deployment_routes', handlePreviewDeploymentRoutes],
+  ['list_deployment_environment_config', handleListDeploymentEnvironmentConfig],
+  ['set_deployment_environment_config', handleSetDeploymentEnvironmentConfig],
+  ['report_environment_issue', handleReportEnvironmentIssue],
   ...(['list', 'status', 'propose', 'run', 'cancel'] as const).map(
     (method): [string, McpToolHandler] => [
       `approved_commands_${method}`,
@@ -282,6 +338,7 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   ['get_peer_agent_output', handleGetPeerAgentOutput],
   ['list_library_files', handleListLibraryFiles],
   ['download_library_file', handleDownloadLibraryFile],
+  ['recover_saved_files', handleRecoverSavedFiles],
   ['upload_to_library', handleUploadToLibrary],
   ['replace_library_file', handleReplaceLibraryFile],
   ['display_from_library', handleDisplayFromLibrary],

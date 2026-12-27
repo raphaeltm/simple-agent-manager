@@ -1336,6 +1336,12 @@ describe('deploy reusable workflow', () => {
     expect(resolve).toContain('API_WORKER_NAME: ${{ steps.deploy_resources.outputs.api_worker }}');
     expect(resolve).toContain('DEPLOY_ENV: ${{ steps.deploy_resources.outputs.environment }}');
     expect(resolve).toContain("vars.CONTAINER_IMAGE_REUSE_ENABLED != 'false'");
+    // Without all four the step has no image records and builds every image.
+    expect(resolve).toContain(
+      'PULUMI_STATE_BUCKET: ${{ steps.deploy_resources.outputs.pulumi_state_bucket }}'
+    );
+    for (const secret of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'PULUMI_CONFIG_PASSPHRASE'])
+      expect(resolve).toContain(`${secret}: \${{ secrets.${secret} }}`);
     // The vm-agent image copies the prepared artifact, the generated env section
     // must exist, and the build uses the mirror-configured Docker daemon.
     for (const before of [

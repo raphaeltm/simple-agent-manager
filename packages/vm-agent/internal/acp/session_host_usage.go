@@ -210,16 +210,6 @@ func (h *SessionHost) enqueueUsageReportRequest(request usageReportRequest, allo
 	go h.runUsageReporter(reporterCtx, done)
 }
 
-func removeUsageReportOrderKey(order []string, key string) []string {
-	next := order[:0]
-	for _, existing := range order {
-		if existing != key {
-			next = append(next, existing)
-		}
-	}
-	return next
-}
-
 func (h *SessionHost) runUsageReporter(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	for {

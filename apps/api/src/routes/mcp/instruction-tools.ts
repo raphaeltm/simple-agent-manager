@@ -32,6 +32,7 @@ import {
 import { buildInstructionIdeaSlice, type InstructionIdeaContext } from './instruction-idea-context';
 import { INBOX_TURN_END_INSTRUCTION } from './instruction-inbox-guidance';
 import { renderWithinBudgets } from './instruction-payload';
+import { buildSleepInstruction } from './sleep-instructions';
 
 export { handleRequestHumanInput } from './human-input-tool';
 
@@ -363,6 +364,7 @@ export async function handleGetInstructions(
             'For external delivery, push your changes to the output branch before calling the SAM MCP `complete_task` tool.',
             'If you encounter blockers, report them via the SAM MCP `update_task_status` tool with a clear description.',
           ]),
+      ...(tokenData.workspaceId ? [buildSleepInstruction(env)] : []),
       // Event tools need a task-backed agent token.
       ...(tokenData.taskId
         ? buildEventingInstructions({

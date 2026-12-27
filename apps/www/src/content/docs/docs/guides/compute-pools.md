@@ -3,8 +3,8 @@ title: Compute Pools
 description: How SAM decides which cloud machine to run your work on — pools, scopes, strategies, exhaustion policies, and resource requirements.
 ---
 
-A **compute pool** is the set of cloud machines SAM is allowed to rent on your behalf. When you
-start work, SAM looks at how much machine that work asks for, looks at the pool that governs it,
+A **compute pool** is the set of machines your work may run on: cloud machines SAM is allowed to
+rent on your behalf, and [machines you add yourself](#your-own-machines). When you start work, SAM looks at how much machine that work asks for, looks at the pool that governs it,
 and either reuses a machine you already have or provisions one of the specific instance types the
 pool permits.
 
@@ -185,6 +185,24 @@ that needs a VM cannot start" ("This project's compute pool…" or "The shared c
 those scopes; `emptyCapacityPoolMessage()`), naming the two ways forward: add machines (for the
 shared pool, ask an admin to), or run it as an Instant session. An empty pool is still authoritative: SAM does not fall
 back to another pool.
+
+### Your own machines
+
+A Linux machine you already have can join your own pool, or a project's pool if you are an owner or
+admin of the project. For now you add one [through the API](/docs/reference/api/#machines-you-add-yourself).
+
+- **Only your own work runs on your machine**, also in a project's pool.
+- **A pool that has only machines decides only for the people who have one in it.** Their work needs
+  no cloud account, and it fails at once with a clear message when no machine is online or has room.
+  Everyone else's work, and app deployments, use the next pool as if this one did not exist.
+- **In a pool with cloud accounts**, your machine is used when it has room, and otherwise the pool
+  rents one as usual.
+- Joining creates the pool if there is none. Removing the last machine from a pool that never had a
+  cloud account removes the pool again.
+
+Workspaces on your machine use SAM's default image instead of your repository's devcontainer. Agents
+can run containers but have no `sudo`. See
+[what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves).
 
 ## What is inside a pool
 

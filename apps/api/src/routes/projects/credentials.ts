@@ -13,19 +13,11 @@
  */
 import type {
   AgentCredentialInfo,
-  AgentType,
-  CreateCredentialRequest,
   CredentialKind,
   CredentialProvider,
   CredentialResponse,
-  CredentialValidationStatus,
 } from '@simple-agent-manager/shared';
-import {
-  CREDENTIAL_PROVIDERS,
-  getAgentDefinition,
-  isValidAgentType,
-  PROVIDER_LABELS,
-} from '@simple-agent-manager/shared';
+import { CREDENTIAL_PROVIDERS, isValidAgentType } from '@simple-agent-manager/shared';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -50,22 +42,15 @@ import {
   disconnectComputeCredentialFromCC,
   syncComputeCredentialToCC,
 } from '../../services/composable-credentials/compute-sync';
+import {
+  getAgentCredentialLabel,
+  prepareCloudCredential,
+  validateAgentCredentialFormat,
+} from '../../services/credential-request';
 import { decrypt, encrypt } from '../../services/encryption';
-import { getTimeoutMs } from '../../services/fetch-timeout';
 import { deleteGcpApiHealthSafely } from '../../services/gcp-api-health';
 import { assertGcpWifPayloadOwnership } from '../../services/gcp-wif-pool-ownership';
 import { reconcileGcpWifPoolIndex } from '../../services/gcp-wif-pool-ownership';
-import { serializeCredentialToken } from '../../services/provider-credentials';
-import {
-  CredentialValidator,
-  formatOnlyValidation,
-  validateDigitalOceanCredentialWithProvider,
-  validateHetznerCredentialWithProvider,
-  validateInfomaniakCredentialWithProvider,
-  validateScalewayCredentialWithProvider,
-  validateUpCloudCredentialWithProvider,
-  validateVultrCredentialWithProvider,
-} from '../../services/validation';
 
 const projectCredentialsRoutes = new Hono<{ Bindings: Env }>();
 
@@ -73,145 +58,6 @@ const projectCredentialsRoutes = new Hono<{ Bindings: Env }>();
 // if mounted independently (e.g., test harness). Parent `projectsRoutes` also
 // applies these, but duplicated middleware is idempotent.
 projectCredentialsRoutes.use('/*', requireAuth(), requireApproved());
-
-function getAgentCredentialLabel(
-  agentType: string,
-  credentialKind: CredentialKind
-): string | undefined {
-  if (credentialKind !== 'oauth-token') return undefined;
-  return agentType === 'openai-codex' ? 'Codex auth.json' : 'Pro/Max Subscription';
-}
-
-interface CloudCredentialFields {
-  providerName: CredentialProvider;
-  tokenToValidate: string;
-}
-
-function getCloudCredentialFields(body: CreateCredentialRequest): CloudCredentialFields {
-  const providerName = body.provider;
-  if (!providerName) throw errors.badRequest('Provider is required');
-
-  switch (providerName) {
-    case 'hetzner':
-    case 'vultr':
-    case 'digitalocean':
-      if (!body.token)
-        throw errors.badRequest(`Token is required for ${PROVIDER_LABELS[providerName]}`);
-      return {
-        providerName,
-        tokenToValidate: serializeCredentialToken(providerName, { token: body.token }),
-      };
-    case 'scaleway':
-      if (!body.secretKey || !body.projectId)
-        throw errors.badRequest('secretKey and projectId are required for Scaleway');
-      return {
-        providerName,
-        tokenToValidate: serializeCredentialToken(providerName, {
-          secretKey: body.secretKey,
-          projectId: body.projectId,
-        }),
-      };
-    case 'infomaniak':
-      if (!body.applicationCredentialId || !body.applicationCredentialSecret)
-        throw errors.badRequest('Application credential ID and secret are required for Infomaniak');
-      return {
-        providerName,
-        tokenToValidate: serializeCredentialToken(providerName, {
-          applicationCredentialId: body.applicationCredentialId,
-          applicationCredentialSecret: body.applicationCredentialSecret,
-        }),
-      };
-    case 'upcloud':
-      if (!body.username || !body.password)
-        throw errors.badRequest('Username and password are required for UpCloud');
-      return {
-        providerName,
-        tokenToValidate: serializeCredentialToken(providerName, {
-          username: body.username,
-          password: body.password,
-        }),
-      };
-    case 'gcp':
-      if (
-        !body.gcpProjectId ||
-        !body.gcpProjectNumber ||
-        !body.serviceAccountEmail ||
-        !body.wifPoolId ||
-        !body.wifProviderId ||
-        !body.defaultZone
-      )
-        throw errors.badRequest(
-          'gcpProjectId, gcpProjectNumber, serviceAccountEmail, wifPoolId, wifProviderId, and defaultZone are required for GCP'
-        );
-      return {
-        providerName,
-        tokenToValidate: serializeCredentialToken(providerName, {
-          gcpProjectId: body.gcpProjectId,
-          gcpProjectNumber: body.gcpProjectNumber,
-          serviceAccountEmail: body.serviceAccountEmail,
-          wifPoolId: body.wifPoolId,
-          wifProviderId: body.wifProviderId,
-          defaultZone: body.defaultZone,
-        }),
-      };
-  }
-}
-
-const DEFAULT_SAVE_VALIDATION_TIMEOUT_MS = 8000;
-
-function getSaveValidationTimeoutMs(env: Env): number {
-  return getTimeoutMs(
-    env.AGENT_CREDENTIAL_VALIDATION_TIMEOUT_MS,
-    DEFAULT_SAVE_VALIDATION_TIMEOUT_MS
-  );
-}
-
-async function validateCloudCredentialRequest(
-  body: CreateCredentialRequest,
-  env: Env
-): Promise<CredentialValidationStatus> {
-  if (body.provider === 'hetzner') {
-    return validateHetznerCredentialWithProvider(body.token, {
-      timeoutMs: getSaveValidationTimeoutMs(env),
-    });
-  }
-  if (body.provider === 'scaleway') {
-    return validateScalewayCredentialWithProvider(body.secretKey, body.projectId, {
-      timeoutMs: getSaveValidationTimeoutMs(env),
-    });
-  }
-  if (body.provider === 'vultr') {
-    return validateVultrCredentialWithProvider(body.token, {
-      timeoutMs: getSaveValidationTimeoutMs(env),
-    });
-  }
-  if (body.provider === 'infomaniak') {
-    const validationOptions = {
-      timeoutMs: getSaveValidationTimeoutMs(env),
-      authUrl: env.INFOMANIAK_AUTH_URL,
-      region: env.INFOMANIAK_REGION,
-    };
-    return validateInfomaniakCredentialWithProvider(
-      body.applicationCredentialId,
-      body.applicationCredentialSecret,
-      validationOptions
-    );
-  }
-  if (body.provider === 'digitalocean') {
-    return validateDigitalOceanCredentialWithProvider(body.token, {
-      timeoutMs: getSaveValidationTimeoutMs(env),
-    });
-  }
-  if (body.provider === 'upcloud') {
-    return validateUpCloudCredentialWithProvider(body.username, body.password, {
-      timeoutMs: getSaveValidationTimeoutMs(env),
-    });
-  }
-
-  return formatOnlyValidation(
-    'GCP credential metadata accepted. Live validation runs during Google setup.'
-  );
-}
 
 /**
  * GET /api/projects/:id/credentials — list agent credentials scoped to this project.
@@ -253,25 +99,15 @@ projectCredentialsRoutes.get('/:id/credentials', async (c) => {
           cred.iv,
           getCredentialEncryptionKey(c.env)
         );
+        const agentType = cred.agentType as AgentCredentialInfo['agentType'];
         const maskedKey = maskCredential(plaintext);
-        let label: string | undefined;
-        if (cred.credentialKind === 'oauth-token' && cred.agentType) {
-          const agentDef = getAgentDefinition(cred.agentType as AgentType);
-          if (agentDef?.id === 'claude-code') {
-            label = 'Pro/Max Subscription';
-          }
-        }
         return {
-          agentType: cred.agentType as AgentCredentialInfo['agentType'],
+          agentType,
           provider: cred.provider as AgentCredentialInfo['provider'],
           credentialKind: cred.credentialKind as CredentialKind,
           isActive: cred.isActive,
           maskedKey,
-          label:
-            getAgentCredentialLabel(
-              cred.agentType as AgentType,
-              cred.credentialKind as CredentialKind
-            ) ?? label,
+          label: getAgentCredentialLabel(agentType, cred.credentialKind as CredentialKind),
           createdAt: cred.createdAt,
           updatedAt: cred.updatedAt,
           scope: 'project' as const,
@@ -299,8 +135,11 @@ projectCredentialsRoutes.put(
     await requireProjectCapability(db, projectId, userId, 'secret:write');
 
     const requestBody = c.req.valid('json');
-    const { providerName, tokenToValidate: tokenToEncrypt } = getCloudCredentialFields(requestBody);
-    const validation = await validateCloudCredentialRequest(requestBody, c.env);
+    const { providerName, tokenToEncrypt, validation } = await prepareCloudCredential(
+      requestBody,
+      c.env,
+      'project'
+    );
     // Same owner as the user's own credentials: a user may reuse their pool per project, but
     // never name a pool another user or the installation uses.
     await assertGcpWifPayloadOwnership(
@@ -464,25 +303,7 @@ projectCredentialsRoutes.put(
     const credentialKind = body.credentialKind || 'api-key';
     const autoActivate = body.autoActivate !== false;
 
-    if (!isValidAgentType(body.agentType)) {
-      throw errors.badRequest('Invalid agent type');
-    }
-    const agentDef = getAgentDefinition(body.agentType);
-    if (!agentDef) {
-      throw errors.badRequest('Unknown agent type');
-    }
-
-    const validation = CredentialValidator.validateCredential(
-      credential,
-      credentialKind,
-      body.agentType
-    );
-    if (!validation.valid) {
-      throw errors.badRequest(validation.error || 'Invalid credential format');
-    }
-    if (credentialKind === 'oauth-token' && !agentDef.oauthSupport) {
-      throw errors.badRequest(`OAuth tokens are not supported for ${agentDef.name}`);
-    }
+    const agentDef = validateAgentCredentialFormat(body.agentType, credentialKind, credential);
 
     // Encrypt + persist (legacy credentials + cc_* dual-write) through the shared
     // single-writer service (rule 44) — same writer as the user-scoped route and

@@ -177,6 +177,14 @@ const LEGACY_ALLOWED_DUPLICATE_FILES = new Map<string, Map<string, Set<string>>>
         '0263',
         new Set(['0263_inbox_replies.sql', '0263_platform_feedback_triage_idea_ownership.sql']),
       ],
+      // PR #3289's machine enrollment table was applied to staging2 (sam2-staging2) as
+      // d1_migrations id 305 on 2026-12-26 at 07:54:18 UTC, before #3288 claimed prefix
+      // 0282 on main. Wrangler tracks exact filenames, so renumbering would replay
+      // CREATE TABLE machine_enrollments against staging2 and abort its migration run.
+      [
+        '0282',
+        new Set(['0282_machine_enrollments.sql', '0282_session_snapshot_sleep_question.sql']),
+      ],
     ]),
   ],
 ]);

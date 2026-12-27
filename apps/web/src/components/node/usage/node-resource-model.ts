@@ -42,14 +42,19 @@ export function machineSpec(node: NodeResponse): MachineSpec {
   const location = VM_LOCATIONS[node.vmLocation];
   // Instant sessions run in a Cloudflare container, not a VM with a provider type.
   const instant = type === INSTANT_CONTAINER_TYPE;
+  // `node.name` is "Auto: <task title>" for task-provisioned nodes, so it is never the title.
+  let title = [provider, type].filter(Boolean).join(' ') || 'Machine';
+  let place = location ? `${location.name}, ${location.country}` : node.vmLocation;
+  if (node.nodeClass === 'user-owned') {
+    title = node.name; // the owner chose it when adding the machine
+    place = 'Your own machine';
+  } else if (instant) {
+    title = 'Instant container';
+    place = 'Cloudflare';
+  }
   return {
-    // `node.name` is "Auto: <task title>" for task-provisioned nodes, so it is never the title.
-    title: instant ? 'Instant container' : [provider, type].filter(Boolean).join(' ') || 'Machine',
-    location: instant
-      ? 'Cloudflare'
-      : location
-        ? `${location.name}, ${location.country}`
-        : node.vmLocation,
+    title,
+    location: place,
     vcpu: node.observedProviderInstanceVcpuCount ?? node.providerInstanceVcpuCount ?? null,
     memoryMb: node.observedProviderInstanceMemoryMb ?? node.providerInstanceMemoryMb ?? null,
     diskGb: node.observedProviderInstanceDiskGb ?? node.providerInstanceDiskGb ?? null,

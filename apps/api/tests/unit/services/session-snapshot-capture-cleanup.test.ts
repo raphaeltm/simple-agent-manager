@@ -88,6 +88,7 @@ function harness(
   const sqlite = new Database(':memory:');
   createSchemaTables(sqlite, [
     schema.sessionSnapshots,
+    schema.sessionSnapshotKeptSaves,
     schema.agentSessions,
     schema.workspaces,
     schema.nodes,

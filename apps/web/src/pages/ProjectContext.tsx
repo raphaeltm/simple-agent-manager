@@ -4,6 +4,8 @@ import { createContext, useContext } from 'react';
 export interface ProjectContextValue {
   projectId: string;
   project: ProjectDetailResponse | null;
+  /** `project` is the short copy saved on this device; its details have not loaded yet. */
+  isSavedCopy?: boolean;
   reload: () => Promise<void>;
 }
 

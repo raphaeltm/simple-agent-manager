@@ -38,6 +38,23 @@ export function jsonRpcSuccess(id: string | number | null, result: unknown): Jso
   return { jsonrpc: '2.0', id, result };
 }
 
+export function jsonTextResult(
+  requestId: string | number | null,
+  value: unknown,
+  indent?: number
+): JsonRpcResponse {
+  return jsonRpcSuccess(requestId, {
+    content: [{ type: 'text', text: JSON.stringify(value, null, indent) }],
+  });
+}
+
+export function prettyJsonTextResult(
+  requestId: string | number | null,
+  value: unknown
+): JsonRpcResponse {
+  return jsonTextResult(requestId, value, 2);
+}
+
 export function jsonRpcError(
   id: string | number | null,
   code: number,

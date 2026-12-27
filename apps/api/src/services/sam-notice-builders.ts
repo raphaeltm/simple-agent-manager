@@ -376,6 +376,16 @@ export function restoredSessionNotice(): SamNotice {
   });
 }
 
+export function sleepQuestionNotice(files: number, minutes: number): SamNotice {
+  return buildSamNotice({
+    type: 'sleep.question',
+    headline: 'SAM asked the agent what to keep before sleeping',
+    detail: `${plural(files, 'important file does', 'important files do')} not fit in the save. If the agent does nothing, the chat sleeps without ${files === 1 ? 'it' : 'them'} in about ${plural(minutes, 'minute', 'minutes')}.`,
+    severity: 'info',
+    refs: [],
+  });
+}
+
 export function stallCheckinNotice(idleDurationMs: number): SamNotice {
   const minutes = Math.max(1, Math.round(idleDurationMs / 60_000));
   return buildSamNotice({

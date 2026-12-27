@@ -63,6 +63,7 @@ func (s *Server) handleStopWorkspace(w http.ResponseWriter, r *http.Request) {
 	sessions := s.agentSessions.List(workspaceID)
 	for _, session := range sessions {
 		_, _ = s.agentSessions.Stop(workspaceID, session.ID)
+		s.rememberSessionStatus(workspaceID, session.ID)
 		s.stopSessionHost(workspaceID, session.ID)
 	}
 
@@ -99,7 +100,13 @@ func (s *Server) handleRestartWorkspace(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	runtime, snapshot, statusCode, err := s.claimWorkspaceReprovision(r.Context(), workspaceID, body, []string{"stopped", "evicted", "error"})
+	allowed := []string{"stopped", "evicted", "error"}
+	if s.config.ResumeSessionsOnStart {
+		// This agent may have started again since the workspace was stopped, and then counts it as
+		// running. SAM admits a restart only for a workspace that is not.
+		allowed = append(allowed, "running", "recovery")
+	}
+	runtime, snapshot, statusCode, err := s.claimWorkspaceReprovision(r.Context(), workspaceID, body, allowed)
 	if err != nil {
 		writeWorkspaceReprovisionError(w, statusCode, err)
 		return

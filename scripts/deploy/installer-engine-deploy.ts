@@ -59,6 +59,9 @@ export async function deployEngineApi(
         config.sourceCommit,
         '--message',
         `commit:${config.sourceCommit}`,
+        // One step instead of two halves the wait for new containers. Only a service in staging
+        // mode sets this: elsewhere the first, smaller step limits the harm of a broken image.
+        ...(config.stagingMode === true ? ['--containers-rollout', 'immediate'] : []),
       ],
     },
     {

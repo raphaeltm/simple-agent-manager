@@ -47,7 +47,7 @@ Plain \`git fetch\` and \`git push\` work in the shell. On a GitHub project, run
 SAM workspaces are cloud VMs that exist only for the duration of a task or conversation. When the workspace stops, **everything not pushed to git is gone**. This is the single most important thing for agents to internalize:
 
 - **Commit and push frequently.** After every meaningful unit of work — a passing test, a completed function, a fixed bug — commit and push. Large uncommitted changesets are a liability.
-- **Don't rely on local state.** Installed packages not in lockfiles, environment customizations, files outside the repo, local databases — none of it survives workspace teardown.
+- **Don't rely on local state.** Installed packages not in lockfiles, environment customizations, files outside the repo, local databases — none of it survives workspace teardown. A sleeping chat keeps some files for a few days; \`get_instructions\` says which.
 - **The output branch is your lifeline.** SAM assigns an output branch for your work (provided via \`get_instructions\`). Push there. Don't push directly to the default branch.
 
 ### MCP Servers Available to You

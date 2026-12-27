@@ -105,7 +105,7 @@ Starting work from your app creates a VM or an [Instant](/docs/guides/instant-se
 workspace, which costs what it would anywhere else. The app chooses an agent profile (it can list
 yours), or your project's default agent settings apply. A profile set to **Cloud VM** or **Instant
 container** decides where the work runs; with an **Auto** profile, or none, it runs on a VM when you
-or the project has a cloud credential connected, and on Instant otherwise. To stop runaway use, each person can start 10 pieces of
+or the project has a cloud credential connected or a machine of yours is in the pool, and on Instant otherwise. To stop runaway use, each person can start 10 pieces of
 work an hour and 50 a day through the Connector unless your administrator changed the limits.
 
 The app can also pick a different model, and an effort level, for one piece of work. That changes

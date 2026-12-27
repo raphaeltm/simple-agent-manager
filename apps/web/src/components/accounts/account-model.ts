@@ -115,10 +115,21 @@ function isKind(value: string): value is AccountKind {
   return value === 'agent' || value === 'compute';
 }
 
+/** Preserve the first match when an API snapshot has several rows for one key. */
+function firstBy<T>(rows: T[], key: (row: T) => string | null) {
+  const index = new Map<string, T>();
+  for (const row of rows) {
+    const id = key(row);
+    if (id !== null && !index.has(id)) index.set(id, row);
+  }
+  return index;
+}
+
 function buildProvider(
   provider: AccountProvider,
   snapshot: AccountsSnapshot,
-  credentialsById: Map<string, CCCredentialListItem>
+  credentialsById: Map<string, CCCredentialListItem>,
+  limitsByCredential: Map<string, CredentialLimitCredentialSummary>
 ): ProviderAccounts {
   const configurations = snapshot.configurations.filter(
     (cfg) => cfg.consumerKind === provider.kind && cfg.consumerTarget === provider.id
@@ -165,7 +176,7 @@ function buildProvider(
       pausedProjectIds,
       profilePins,
       swatch: '',
-      usage: snapshot.limits.find((limit) => limit.credentialId === credential.id) ?? null,
+      usage: limitsByCredential.get(credential.id) ?? null,
       validation:
         isDefault && resolution?.source === 'user-attachment'
           ? (resolution.validation ?? null)
@@ -200,13 +211,14 @@ function buildProvider(
   );
   const userLevel = resolveEnvironment(composition, consumer, { userId: OWNER });
   const platformFallback = userLevel !== null && isPlatformManaged(userLevel);
+  const pinsByProject = firstBy(attachments, (att) => att.projectId);
   const resolutions = new Map<string, ProjectResolution>();
   for (const project of snapshot.projects) {
     const resolved = resolveEnvironment(composition, consumer, {
       userId: OWNER,
       projectId: project.id,
     });
-    const pin = attachments.find((att) => att.projectId === project.id);
+    const pin = pinsByProject.get(project.id);
     resolutions.set(project.id, toResolution(resolved, pin, accountsByConfiguration));
   }
 
@@ -388,6 +400,9 @@ function segmentSeed(
 
 export function buildAccountsModel(snapshot: AccountsSnapshot): AccountsModel {
   const credentialsById = new Map(snapshot.credentials.map((cred) => [cred.id, cred]));
+  const limitsByCredential = firstBy(snapshot.limits, (limit) => limit.credentialId);
+  const build = (provider: AccountProvider) =>
+    buildProvider(provider, snapshot, credentialsById, limitsByCredential);
   const linked = new Set(
     snapshot.configurations
       .filter((cfg) => isKind(cfg.consumerKind))
@@ -395,12 +410,8 @@ export function buildAccountsModel(snapshot: AccountsSnapshot): AccountsModel {
       .filter((id): id is string => Boolean(id))
   );
   return {
-    agents: accountProvidersOfKind('agent').map((provider) =>
-      buildProvider(provider, snapshot, credentialsById)
-    ),
-    clouds: accountProvidersOfKind('compute').map((provider) =>
-      buildProvider(provider, snapshot, credentialsById)
-    ),
+    agents: accountProvidersOfKind('agent').map(build),
+    clouds: accountProvidersOfKind('compute').map(build),
     unlinkedCredentialCount: snapshot.credentials.filter((cred) => !linked.has(cred.id)).length,
   };
 }

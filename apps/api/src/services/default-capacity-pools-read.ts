@@ -1,5 +1,8 @@
 import { effectiveDefaultCapacityPoolScopeChain } from '@simple-agent-manager/scheduler-core';
-import type { SafeEffectiveCapacityPoolSummary } from '@simple-agent-manager/shared';
+import type {
+  CapacityWorkloadRole,
+  SafeEffectiveCapacityPoolSummary,
+} from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
 import { log, serializeError } from '../lib/logger';
@@ -16,7 +19,7 @@ import {
   resolveBackfillScopeBatchSize,
   writeBackfillCursor,
 } from './default-capacity-pool-storage';
-import { findDefaultPool, readDefaultPoolSummary } from './default-capacity-pool-summaries';
+import { findServingDefaultPool, readDefaultPoolSummary } from './default-capacity-pool-summaries';
 import {
   type CapacityPoolSummary,
   type CapacityPoolSummaryWorkloadRoles,
@@ -165,6 +168,8 @@ export async function resolveEffectiveDefaultCapacityPoolSummary(
     offeringResolver?: DefaultCapacityPoolOfferingResolver;
     /** Placement callers pass 'all' to see the coupled non-primary workload-role rows. */
     workloadRoles?: CapacityPoolSummaryWorkloadRoles;
+    /** What will be placed. A pool of machines serves workspaces only. */
+    workloadRole?: CapacityWorkloadRole;
   }
 ): Promise<CapacityPoolSummary | null> {
   if (input.ensure === true && !input.initializeOnly) {
@@ -180,14 +185,16 @@ export async function resolveEffectiveDefaultCapacityPoolSummary(
   // One ordering, shared with the final-admission SQL predicate. The first scope
   // that HAS a default pool row wins outright: an existing but unusable pool
   // (configured-empty, source-disabled, disabled) is still authoritative and must
-  // never fall through to a lower scope.
+  // never fall through to a lower scope. The exception is a pool that only holds
+  // machines this caller cannot use (`poolServesSql`).
   const scopes = effectiveDefaultCapacityPoolScopeChain({
     userId: input.userId,
     projectId: input.projectId ?? null,
     includeInstallation: input.includeInstallation,
   });
+  const caller = { userId: input.userId, workloadRole: input.workloadRole ?? 'workspace' };
   for (const scope of scopes) {
-    if (await findDefaultPool(db, scope)) {
+    if (await findServingDefaultPool(db, scope, caller)) {
       const summary = await readDefaultPoolSummary(db, scope, {
         includeDisabled: true,
         workloadRoles: input.workloadRoles,

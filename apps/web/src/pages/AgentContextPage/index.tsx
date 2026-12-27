@@ -11,37 +11,7 @@ import { ActionsTab } from './ActionsTab';
 import { MemoryTab } from './MemoryTab';
 import { OverviewTab } from './OverviewTab';
 import { PoliciesTab } from './PoliciesTab';
-
-// ── Shared glass styling constants ──────────────────────────────────────────
-
-export const GLASS_CARD =
-  'rounded-lg border border-[var(--sam-form-border)] bg-[var(--sam-glass-nested-bg)]';
-export const GLASS_CARD_HOVER = `${GLASS_CARD} hover:border-[var(--sam-form-border-hover)] transition-colors`;
-export const GLASS_CARD_MUTED =
-  'rounded-md bg-accent-tint border border-[color-mix(in_srgb,var(--sam-form-border)_60%,transparent)]';
-export const GLASS_BADGE =
-  'inline-flex min-h-[22px] items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight';
-export const FOCUS_RING =
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
-
-// ── Shared primitive components ─────────────────────────────────────────────
-
-export function Badge({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <span className={`${GLASS_BADGE} ${className}`}>{children}</span>;
-}
-
-export function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`${GLASS_CARD} p-3 md:p-4 ${className}`}>{children}</section>;
-}
-
-export function SectionHeader({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="min-w-0 px-1">
-      <h2 className="m-0 text-base font-semibold text-fg-primary">{title}</h2>
-      <p className="m-0 mt-1 text-sm text-fg-muted leading-relaxed max-w-3xl">{description}</p>
-    </div>
-  );
-}
+import { FOCUS_RING, GLASS_CARD, Panel } from './shared';
 
 // ── Tab types ───────────────────────────────────────────────────────────────
 

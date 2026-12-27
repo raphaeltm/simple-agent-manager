@@ -541,6 +541,7 @@ describe('D1 migration safety gates', () => {
   it.each([
     'deployment_releases',
     'diagnostic_reconciliation_state',
+    'session_snapshot_kept_saves',
     'session_snapshots',
     'project_files',
     'vm_provisioning_leases',

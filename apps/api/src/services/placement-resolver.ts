@@ -5,6 +5,7 @@ import {
   directPlacementAuditSnapshot,
   hasNoCapacityPoolCandidates,
   mergeResourceRequirementLayers,
+  needsRegisteredMachine,
   noEligibleCapacityCandidateMessage,
   normalizeCredentialAttribution,
   type PlacementCredentialAttribution,
@@ -50,8 +51,10 @@ import { type drizzle } from 'drizzle-orm/d1';
 import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { countPoolMachines } from './capacity-pool-machines';
 import { resolveCapacityPoolPlacementSettings } from './capacity-pool-placement-settings';
 import { resolveEffectiveDefaultCapacityPoolSummary } from './default-capacity-pools';
+import { SELF_HOSTED_CREDENTIAL_SOURCE } from './node-usage-common';
 import { resolveCredentialSource } from './provider-credentials';
 
 export {
@@ -63,6 +66,7 @@ export {
   capacityPoolSnapshotForPool,
   directPlacementAuditSnapshot,
   hasNoCapacityPoolCandidates,
+  needsRegisteredMachine,
   type PlacementCredentialAttribution,
   type PlacementCredentialAttributionInput,
   type PlacementCredentialLookup,
@@ -265,7 +269,9 @@ export function resolvePlacementCredentialAttribution(
   credential: PlacementCredentialSourceResult
 ): PlacementCredentialAttribution {
   const inherited = placement.inheritedCredentialAttribution;
-  const credentialAttributionSource = inherited.source ?? credential.credentialSource;
+  // Where the parent ran says nothing about who pays for a cloud VM.
+  const inheritedSource = inherited.source === 'self-hosted' ? null : inherited.source;
+  const credentialAttributionSource = inheritedSource ?? credential.credentialSource;
   const credentialAttributionProjectId =
     credentialAttributionSource === 'project'
       ? (inherited.projectId ?? placement.credentialLookup.projectId ?? placement.projectId)
@@ -298,6 +304,7 @@ export async function resolveTaskStartCapacityPoolSelection(
       env: options.env,
       // Allocation filters by the requested role; editor summaries hide deployment mirrors.
       workloadRoles: 'all',
+      workloadRole: placement.workloadRole,
     });
     if (!summary) return null;
 
@@ -311,15 +318,24 @@ export async function resolveTaskStartCapacityPoolSelection(
       resolvedSettings?.placementSettings ?? placement.placementSettings ?? undefined,
       resolveEffectiveNodeHostMemoryReserveMb(options.env ?? {})
     );
-    return selection && placement.preferredVmLocation
-      ? {
-          ...selection,
-          candidates: preferCapacityCandidatesInLocation(
-            selection.candidates,
-            placement.preferredVmLocation
-          ),
-        }
-      : selection;
+    if (!selection) return selection;
+    const machineCount =
+      placement.workloadRole === 'workspace'
+        ? await countPoolMachines(db, selection.poolId, placement.userId)
+        : 0;
+    return {
+      ...selection,
+      machineCount,
+      hasCloudAccount: summary.sources.some((source) => source.status === 'active'),
+      ...(placement.preferredVmLocation
+        ? {
+            candidates: preferCapacityCandidatesInLocation(
+              selection.candidates,
+              placement.preferredVmLocation
+            ),
+          }
+        : {}),
+    };
   } catch (error) {
     if (options.failOpen === false) throw error;
     log.warn('placement_resolver.capacity_pool_unavailable', {
@@ -446,6 +462,20 @@ export async function resolveTaskStartPlacementCredentialAttributionFromPlacemen
       };
     }
     throw err;
+  }
+  if (needsRegisteredMachine(capacityPoolSelection)) {
+    // No cloud account is involved, so none is required and no quota applies.
+    return {
+      placement,
+      credential: null,
+      capacityPoolSelection,
+      quotaCredentialSource: SELF_HOSTED_CREDENTIAL_SOURCE,
+      capacityPlacementSnapshot: capacityPlacementSnapshotForTaskStart(capacityPoolSelection),
+      effectiveProvider: null,
+      credentialAttributionUserId: placement.userId,
+      credentialAttributionProjectId: null,
+      credentialAttributionSource: SELF_HOSTED_CREDENTIAL_SOURCE,
+    };
   }
   const credential = await resolveCredentialSource(
     db,

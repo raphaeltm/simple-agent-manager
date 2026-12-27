@@ -41,7 +41,6 @@ const PROJECTS: ProjectSummary[] = [
     lastActivityAt: '2026-08-28T12:00:00.000Z',
     createdAt: '2026-08-01T12:00:00.000Z',
     taskCountsByStatus: { in_progress: 3, completed: 18 },
-    linkedWorkspaces: 2,
   },
   {
     id: EMPTY_PROJECT_ID,
@@ -56,7 +55,6 @@ const PROJECTS: ProjectSummary[] = [
     lastActivityAt: null,
     createdAt: '2026-08-01T12:00:00.000Z',
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
   },
   {
     id: ERROR_PROJECT_ID,
@@ -71,7 +69,6 @@ const PROJECTS: ProjectSummary[] = [
     lastActivityAt: '2026-08-28T11:00:00.000Z',
     createdAt: '2026-08-01T12:00:00.000Z',
     taskCountsByStatus: {},
-    linkedWorkspaces: 0,
   },
 ];
 

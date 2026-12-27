@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   closeSync,
   createWriteStream,
   mkdirSync,
@@ -214,16 +215,17 @@ export async function placePrebuiltFiles(input: {
   if (covered.size !== input.paths.length || !input.paths.every((path) => covered.has(path)))
     return false;
   const results = await Promise.all(
-    input.paths.map((path) => {
+    input.paths.map(async (path) => {
       const file = covered.get(path);
       if (!file) return false;
-      return downloadVerified(
-        input.request,
-        `${input.base}/${file.name}`,
-        join(input.root, path),
-        file,
-        input.timeoutMs
-      );
+      const destination = join(input.root, path);
+      const url = `${input.base}/${file.name}`;
+      if (!(await downloadVerified(input.request, url, destination, file, input.timeoutMs)))
+        return false;
+      // The mode `make` gives the same file (binaries have no extension): container image keys
+      // include it, so a downloaded file must not look different from a compiled one.
+      chmodSync(destination, /\.(?:json|sh)$/.test(path) ? 0o644 : 0o755);
+      return true;
     })
   );
   return results.every(Boolean);

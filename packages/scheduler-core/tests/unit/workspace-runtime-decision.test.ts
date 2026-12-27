@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  decideWorkspaceRuntime,
-} from '../../src';
+import { decideWorkspaceRuntime } from '../../src';
 
 describe('decideWorkspaceRuntime', () => {
   it('forces vm when the container kill switch is disabled', () => {
@@ -33,6 +31,14 @@ describe('decideWorkspaceRuntime', () => {
         credentialSource: 'user',
       })
     ).toEqual({ runtime: 'cf-container', reason: 'explicit-cf-container' });
+  });
+
+  it('uses a registered machine rather than an instant container, unless one was asked for', () => {
+    const input = { containerEnabled: true, hasRegisteredMachine: true };
+    expect(decideWorkspaceRuntime(input)).toEqual({ runtime: 'vm', reason: 'registered-machine' });
+    expect(decideWorkspaceRuntime({ ...input, explicitRuntime: 'cf-container' }).runtime).toBe(
+      'cf-container'
+    );
   });
 
   it('keeps user cloud credential work on vm by default', () => {

@@ -163,6 +163,32 @@ for (const viewport of [
       await screenshot(page, `node-manual-deletion-refused-${viewport.name}`);
     });
 
+    test("a person's own machine offers no Stop", async ({ page }) => {
+      await dismissOnboarding(page);
+      await setupMocks(page, {
+        ...STUCK_NODE,
+        status: 'running',
+        healthStatus: 'healthy',
+        errorMessage: null,
+        nodeClass: 'user-owned',
+        cloudProvider: null,
+        vmLocation: 'own-machine',
+        observedProviderInstanceVcpuCount: 8,
+        observedProviderInstanceMemoryMb: 16384,
+        observedProviderInstanceDiskGb: 512,
+        lastHeartbeatAt: new Date().toISOString(),
+      });
+      await page.goto(`/nodes/${STUCK_NODE.id}`);
+      await expect(page.getByRole('button', { name: 'Delete Node' })).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(page.getByRole('button', { name: 'Stop Node' })).toHaveCount(0);
+      await expect(page.getByText('Your own machine')).toBeVisible();
+      await assertNoOverflow(page);
+      await assertNodeNameFitsViewport(page);
+      await screenshot(page, `node-own-machine-${viewport.name}`);
+    });
+
     test('a running node does not offer manual removal', async ({ page }) => {
       await dismissOnboarding(page);
       await setupMocks(page, {

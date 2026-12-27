@@ -274,7 +274,7 @@ export interface PlacementSnapshotGuard {
 }
 
 export interface CredentialSnapshotGuard {
-  effectiveProvider: string;
+  effectiveProvider: string | null;
   credentialAttributionUserId: string;
   credentialAttributionProjectId: string | null;
   credentialAttributionSource: CredentialSource;

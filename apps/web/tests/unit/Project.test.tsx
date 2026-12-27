@@ -58,7 +58,6 @@ const defaultProject = {
     activeSessionCount: 3,
     lastActivityAt: '2026-01-15T12:00:00Z',
     taskCountsByStatus: { ready: 1, in_progress: 2 },
-    linkedWorkspaces: 2,
   },
 } satisfies ProjectDetailResponse;
 
