@@ -258,6 +258,13 @@ leaves heartbeats running (`SendNodeReady` in the same file). Challenge pages do
 not prove SAM revoked a node. Genuine SAM identity rejections still stop delivery;
 project, workspace and task rejections keep their narrower scope.
 
+Node error reporting uses the same SAM rejection contract as ready/heartbeat.
+An HTML, unrelated JSON or oversized intermediary refusal leaves reports queued
+and retrying with capped backoff. These unknown-authority refusals do not exhaust
+the ordinary request-attempt budget; existing queue count, spool and retention
+limits still bound storage. Genuine SAM identity rejection remains terminal.
+Response bodies are excluded from failure diagnostics.
+
 ## Repairing node callbacks
 
 Operations can request **Repair node callbacks** (`repair_node_callbacks`) beside

@@ -3,9 +3,16 @@ package errorreport
 import (
 	"context"
 	"fmt"
+	"github.com/workspace/vm-agent/internal/callbackresponse"
 	"io"
 	"net/http"
 )
+
+type nonSAMNodeResponse struct{ status int }
+
+func (e *nonSAMNodeResponse) Error() string {
+	return fmt.Sprintf("unrecognized node callback response status=%d", e.status)
+}
 
 func permanentCallbackFailureStatus(status int) bool {
 	switch status {
@@ -69,9 +76,15 @@ func (r *Reporter) doRequest(
 		return 0, "", revision, err
 	}
 	defer resp.Body.Close()
-	response, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(r.config.ResponseMaxBytes)))
+	response, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(r.config.ResponseMaxBytes)+1))
+	if terminalCallbackFailureStatus(resp.StatusCode) && (readErr != nil || len(response) > r.config.ResponseMaxBytes || !callbackresponse.IsSAMRejection(resp, string(response))) {
+		return resp.StatusCode, "", revision, &nonSAMNodeResponse{status: resp.StatusCode}
+	}
 	if readErr != nil {
 		return resp.StatusCode, "", revision, readErr
+	}
+	if len(response) > r.config.ResponseMaxBytes {
+		response = response[:r.config.ResponseMaxBytes]
 	}
 	return resp.StatusCode, string(response), revision, nil
 }

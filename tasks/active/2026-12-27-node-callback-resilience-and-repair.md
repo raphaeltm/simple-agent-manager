@@ -76,3 +76,16 @@ quarantine/rekey/delivery design separately, referenced beside the write refusal
 Standalone runtimes never create the pinned key or persist renewed node tokens.
 PR3304 isolation diff reviewed; preserve its child-env clearing/non-dumpable process
 contract when rebasing whichever lands first. Production recovery remains unrun.
+
+Parent expanded PR2 to the node-error reporter's independent status-only latch.
+It now shares the SAM contract with node identity callbacks. Non-SAM refusals
+retain queued reports beyond the ordinary attempt budget within existing queue,
+spool and retention bounds, with capped backoff. Full errorreport package and
+race/vet passed. Actual reporter-loop HTML/unrelated JSON403 cases were red on
+old code, green on new. Status-only, never-terminal and overflow-ignored mutation
+controls failed as intended. Oversized JSON-prefix responses are unrecognized.
+Remaining workspace renewal, MCP exchange and message classifiers are tracked
+once in idea 01MAV290QYJCQ3YH33ZMVBGMRQ, after focused duplicate searches.
+Full hermetic Go suite at pre-expansion candidate passed5150, skipped34;
+32packagespassed2skipped. Final errorreport expansion and no-row degraded boot
+controls passed focused/race coverage; root full checks remain running.

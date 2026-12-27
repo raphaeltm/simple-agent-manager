@@ -1,6 +1,7 @@
 package errorreport
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -79,7 +80,13 @@ func (r *Reporter) handleReportFailure(batch []outboxRow, status int, response s
 	if r.authRevision != revision || r.nodePaused.Load() {
 		return fmt.Errorf("node callback delivery paused or replaced")
 	}
-	deliveryErr := fmt.Errorf("status=%d response=%s transport=%v", status, response, requestErr)
+	deliveryErr := fmt.Errorf("status=%d transport=%v", status, requestErr)
+	var unknown *nonSAMNodeResponse
+	if errors.As(requestErr, &unknown) {
+		// Retain unknown-authority refusals until delivery, retention or bounded queue eviction.
+		_ = r.recordAttempt(batch, deliveryErr, false, true)
+		return deliveryErr
+	}
 	permanent := permanentCallbackFailureStatus(status) || status == http.StatusRequestEntityTooLarge
 	_ = r.markAttempt(batch, deliveryErr, permanent)
 	if terminalCallbackFailureStatus(status) {
