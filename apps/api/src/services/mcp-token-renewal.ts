@@ -266,7 +266,8 @@ export async function renewWorkspaceMcpToken(
   // The same user, membership and workspace verdict every tool call applies. A permanent
   // verdict ends renewal for this token. A recoverable one (a suspended user or membership,
   // a workspace or node that is not running) only holds it: the agent keeps the token and
-  // asks again, so restoring access restores renewal before the hard lifetime.
+  // asks again, so restoring access restores renewal before the hard lifetime, provided the
+  // token has not idled out (MCP_TOKEN_TTL_SECONDS) meanwhile.
   const authority = await readMcpTokenWorkspaceAuthority(env, data);
   if (authority.verdict?.revoke) {
     return refuseRenewal(workspaceId, mcpToken, authority.verdict.reason);
