@@ -41,7 +41,8 @@ Serial round trips per phase (every trip waits a simulated 40 ms; concurrent tri
 At ~150 ms per round trip that is ~3.75 s less on a warm start: about half of the ~8 s the
 goal asked for. Both columns ran without a GitHub App, so neither creates the output branch.
 The budget test now configures one; creating the branch adds 4 serial trips to
-workspace_creation (budget 24, total 72). Shortfall against the ~5 s goal: see Follow-ups.
+workspace_creation, plus 1 because the ref create waits for the output-branch D1 write
+(CodeRabbit review; budget 25, total 73). Shortfall against the ~5 s goal: see Follow-ups.
 
 Biggest single cost before: the task execution-authority check
 (`SELECT id FROM tasks WHERE id=? AND project_id=? AND user_id=? AND status IN (...)`) ran 24

@@ -23,14 +23,16 @@ afterEach(() => {
  * and 35 (93), and after it for 11, 20, 10, 3 and 24 (68). Those figures had no GitHub App,
  * so the output branch was never created. The fixture now creates it, which adds 4 serial trips
  * to workspace_creation (credential reads, installation token, branch lookup, base ref, ref
- * create; the token is minted behind the session-link gate). The budget is the measured value,
+ * create; the token is minted behind the session-link gate), and 1 more because the remote ref
+ * create waits for the output-branch D1 write, so a failed write never leaves a remote ref.
+ * The budget is the measured value,
  * so any added serial round trip on the start path fails here and must be justified.
  * node_selection includes the one `platform_settings` read the per-isolate settings cache makes
  * on its first use.
  */
 const SERIAL_BUDGET: Record<string, number> = {
   node_selection: 11,
-  workspace_creation: 24,
+  workspace_creation: 25,
   workspace_dispatch: 10,
   workspace_ready: 3,
   agent_session: 24,

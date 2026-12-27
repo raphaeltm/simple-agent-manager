@@ -320,15 +320,17 @@ async function ensureWorkspaceBookkeeping(
 ): Promise<void> {
   await rc.assertRecoveryAuthority(state);
   // Session linking carries its own checks (recovery-fence compare-and-sets, a current
-  // recovery attempt, no conflicting linkage), so both writes after it wait for it to succeed,
-  // as when these ran in sequence. Only the remote branch ensure's lookups (project repo,
-  // GitHub credentials) overlap the link; its GitHub write then re-checks recovery authority
-  // (`beforeRemoteWrite`). Each step is idempotent, so a retried step re-runs all three safely.
+  // recovery attempt, no conflicting linkage), so the output-branch write waits for it, and the
+  // remote branch write waits for both, as when these ran in sequence: a failed D1 write never
+  // leaves a remote ref behind. Only the remote branch ensure's lookups (project repo) overlap
+  // the D1 writes; its GitHub write then re-checks recovery authority (`beforeRemoteWrite`).
+  // Each step is idempotent, so a retried step re-runs all three safely.
   const linked = ensureSessionLinked(state, workspaceId, rc);
+  const outputBranchRecorded = linked.then(() => setOutputBranch(state, rc, now));
   await settleAll([
     linked,
-    linked.then(() => setOutputBranch(state, rc, now)),
-    ensureBranchExistsOnRemote(state, rc, linked),
+    outputBranchRecorded,
+    ensureBranchExistsOnRemote(state, rc, outputBranchRecorded),
   ]);
 }
 
