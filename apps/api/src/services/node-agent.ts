@@ -439,13 +439,6 @@ export async function createWorkspaceOnNode(
     lightweight?: boolean;
     /** Devcontainer config name (subdirectory under .devcontainer/). Undefined = auto-discover. */
     devcontainerConfigName?: string;
-    /** Optional explicit devcontainer cache credentials minted by the control plane. */
-    devcontainerCache?: {
-      registry: string;
-      username: string;
-      password: string;
-      ref: string;
-    } | null;
     projectId?: string;
     taskId?: string;
     /** The workspace this chat slept in. A person's own machine may still have its files. */

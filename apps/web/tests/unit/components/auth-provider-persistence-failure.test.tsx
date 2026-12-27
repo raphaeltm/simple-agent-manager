@@ -21,11 +21,10 @@ const { mockUseSession, idbGet } = vi.hoisted(() => ({
 }));
 
 vi.mock('idb-keyval', () => ({
-  get: idbGet,
-  set: vi.fn().mockResolvedValue(undefined),
-  del: vi.fn().mockResolvedValue(undefined),
-  delMany: vi.fn().mockResolvedValue(undefined),
-  keys: vi.fn().mockResolvedValue([]),
+  // The restore is the only read transaction; every write succeeds.
+  createStore: () => (mode: IDBTransactionMode) =>
+    mode === 'readonly' ? idbGet() : Promise.resolve(),
+  promisifyRequest: vi.fn(),
 }));
 
 vi.mock('../../../src/lib/auth', () => ({

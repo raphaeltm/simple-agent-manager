@@ -45,7 +45,6 @@ type workspaceRuntimeOpts struct {
 	RepositoryPath         string
 	Lightweight            *bool // nil leaves the runtime's existing flag unchanged
 	DevcontainerConfigName string
-	DevcontainerCache      DevcontainerCacheCredentials
 	DefaultBranch          string // project's actual default branch; used by the push guard
 	ProjectID              string
 	ChatSessionID          string
@@ -170,9 +169,6 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		}
 		if opt.DevcontainerConfigName != "" {
 			runtime.DevcontainerConfigName = opt.DevcontainerConfigName
-		}
-		if opt.DevcontainerCache.Ref != "" {
-			runtime.DevcontainerCache = opt.DevcontainerCache
 		}
 		if opt.DefaultBranch != "" {
 			runtime.DefaultBranch = opt.DefaultBranch
@@ -300,7 +296,6 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 		Lightweight:            (opt.Lightweight != nil && *opt.Lightweight) || persistedLightweight,
 		DevcontainerConfigName: firstNonEmpty(opt.DevcontainerConfigName, persistedDevcontainerConfigName),
 		DefaultBranch:          firstNonEmpty(opt.DefaultBranch, persistedDefaultBranch),
-		DevcontainerCache:      opt.DevcontainerCache,
 	}
 	s.workspaces[workspaceID] = runtime
 	adoptedCallbackToken = runtime.CallbackToken

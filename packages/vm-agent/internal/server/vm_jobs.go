@@ -91,7 +91,7 @@ func (s *Server) persistApplyProgress(_ context.Context, event deploy.ApplyProgr
 // observed.AppliedSeq advances, which only happens after a full successful
 // apply. Any release slower than one heartbeat interval therefore used to spawn
 // another concurrent apply per tick, each re-running the whole control-plane
-// fetch: re-decrypting secrets, re-minting a registry credential, regenerating
+// fetch: re-decrypting secrets, regenerating
 // presigned artifact URLs, re-signing the payload, and racing on app-route DNS
 // creation (the failure loud enough to 500 — see .claude/rules/75).
 //

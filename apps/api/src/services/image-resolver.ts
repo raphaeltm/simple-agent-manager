@@ -6,7 +6,6 @@ export type {
   ImageResolverConfig,
   ImageResolverEnv,
   ImageResolverOptions,
-  RegistryAuth,
 } from '@simple-agent-manager/app-deployment';
 export {
   createImageResolver,

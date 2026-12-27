@@ -1164,17 +1164,7 @@ export interface Env
   HEARTBEAT_DOCKER_STATS_TIMEOUT?: string; // VM-agent heartbeat Docker stats timeout (default: 5s)
   HEARTBEAT_WORKSPACE_METRICS_MAX_CONTAINERS?: string; // Max workspace containers measured per heartbeat (default: 8)
   // Devcontainer image caching
-  DEVCONTAINER_CACHE_ENABLED?: string; // "true" to enable managed registry caching (default: disabled)
-  DEVCONTAINER_CACHE_CLOUDFLARE_ACCOUNT_ID?: string; // Cloudflare account for managed registry credentials
-  DEVCONTAINER_CACHE_CLOUDFLARE_API_TOKEN?: string; // Token allowed to mint managed registry credentials
-  DEVCONTAINER_CACHE_REGISTRY_HOST?: string; // Registry host (default: registry.cloudflare.com)
-  DEVCONTAINER_CACHE_REPOSITORY_PREFIX?: string; // Optional cache repository name prefix
-  DEVCONTAINER_CACHE_CREDENTIAL_EXPIRATION_MINUTES?: string; // Temporary registry credential TTL
-  // Deployment registry credentials (pivot option 1: server-minted short-lived credentials)
-  REGISTRY_CREDENTIAL_EXPIRATION_MINUTES?: string; // TTL for minted registry credentials (default: 60)
-  REGISTRY_HOST?: string; // Registry host override (default: registry.cloudflare.com)
-  REGISTRY_CREDENTIAL_RATE_LIMIT?: string; // Max credential mints per project per window (default: 10)
-  REGISTRY_CREDENTIAL_RATE_WINDOW_SECONDS?: string; // Rate limit window in seconds (default: 300)
+  DEVCONTAINER_CACHE_ENABLED?: string; // "true" stores devcontainer build caches in R2 (default: disabled)
   // Workspace tool proxy configuration (unified from workspace-mcp)
   WORKSPACE_TOOL_TIMEOUT_MS?: string; // Timeout for VM agent proxy calls (default: 15000)
   BUILD_PUBLISH_TOOL_TIMEOUT_MS?: string; // Legacy timeout for synchronous build_and_publish VM agent proxy (default: 1260000)

@@ -30,7 +30,6 @@ export type WorkspaceDeletionCallbackKind =
   | 'node_acp_heartbeat'
   | 'provisioning_failed'
   | 'ready'
-  | 'registry_push_cred'
   | 'runtime'
   | 'runtime_assets'
   | 'session_snapshot'
