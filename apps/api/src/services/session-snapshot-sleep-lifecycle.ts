@@ -5,6 +5,10 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
+import {
+  instantSleepCredentialRetirementStatements,
+  retirementOutcome,
+} from './instant-sleep-credential-retirement';
 import { closedSleepQuestionSql } from './session-sleep-question-record';
 import {
   DEFAULT_SESSION_SLEEP_RETRY_DELAY_MS,
@@ -282,19 +286,47 @@ async function markSessionSnapshotSleepingWithConfig(
           : [])
       )
     );
-  if (!receipt) return ((await grant).meta.changes ?? 0) > 0;
-  // The receipt joins the grant's transaction, after it: it copies only a generation the
-  // grant just preserved, so it is a no-op when the grant did not apply.
+  // Every statement after the grant joins its transaction and applies only if the grant did.
+  // The sleep is committed here, so an Instant runtime's callback credentials are retired
+  // here too (`instant-sleep-credential-retirement.ts`): a sleep that never reaches this
+  // grant leaves the still-running container's credentials working.
+  const database = receipt?.database ?? db.$client;
   const { sql: grantSql, params } = grant.toSQL();
-  const [granted] = await receipt.database.batch([
-    receipt.database.prepare(grantSql).bind(...params),
-    preservationReceiptStatement(receipt.database, {
-      chatSessionId,
-      reason: 'sleep',
-      nowIso: receipt.nowIso,
-    }),
+  const retirement = instantSleepCredentialRetirementStatements(database, {
+    chatSessionId,
+    sleepingAtIso: now.toISOString(),
+  });
+  const [granted, ...rest] = await database.batch([
+    database.prepare(grantSql).bind(...params),
+    ...retirement,
+    // The receipt copies only a generation the grant just preserved, so it is a no-op
+    // when the grant did not apply.
+    ...(receipt
+      ? [
+          preservationReceiptStatement(receipt.database, {
+            chatSessionId,
+            reason: 'sleep',
+            nowIso: receipt.nowIso,
+          }),
+        ]
+      : []),
   ]);
-  return (granted?.meta.changes ?? 0) > 0;
+  const applied = (granted?.meta.changes ?? 0) > 0;
+  if (applied) {
+    const outcome = retirementOutcome(rest.slice(0, retirement.length));
+    // Neither rotating is the VM and own-machine case (or a node row already gone). One
+    // without the other means the workspace no longer sits on the snapshot's node: recorded,
+    // and it never undoes the sleep.
+    if (outcome.nodeRotated && outcome.workspaceRotated) {
+      log.info('instant_sleep.callback_credentials_retired', { chatSessionId });
+    } else if (outcome.nodeRotated || outcome.workspaceRotated) {
+      log.warn('instant_sleep.callback_credentials_partially_retired', {
+        chatSessionId,
+        ...outcome,
+      });
+    }
+  }
+  return applied;
 }
 
 export async function finalizeSessionSnapshotSleeping(

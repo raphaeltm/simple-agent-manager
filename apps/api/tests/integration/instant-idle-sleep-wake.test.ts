@@ -48,6 +48,7 @@ import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/age
 import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
 import { emptyResult, resolveCleanupConfig } from '../../src/scheduled/node-cleanup/shared';
 import { sweepStaleStoppedWorkspaces } from '../../src/scheduled/node-cleanup/workspace-phases';
+import { assertCallbackCredentialGenerationCurrent } from '../../src/services/callback-token-generation';
 import { storeMcpToken, validateMcpToken } from '../../src/services/mcp-token';
 import { validateActiveWorkspaceMcpToken } from '../../src/services/mcp-token-lifecycle';
 import { resolveSessionRuntimeContract } from '../../src/services/session-runtime-contract';
@@ -817,7 +818,8 @@ describe('Instant session wake after idle sleep', () => {
 
   // The third sleep writer, `persistRuntimeSleepingAfterRevokedWake`, leaves the same rows;
   // its round trip into the resumer runs on real D1 in
-  // `tests/workers/instant-runtime-recovery-persistence.test.ts`.
+  // `tests/workers/instant-runtime-recovery-persistence.test.ts`, and its credential
+  // retirement in `tests/unit/services/instant-sleep-credential-retirement-real-sql.test.ts`.
   describe.each([
     ['the container idle timeout', sleepOnContainerIdleTimeout],
     ['the session sleep', sleepThroughSessionSleep],
@@ -875,6 +877,74 @@ describe('Instant session wake after idle sleep', () => {
       expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
         status: 'active',
       });
+    });
+
+    // While asleep, no credential an earlier runtime holds may be accepted for this node or
+    // workspace: the sleep commit retires both generations, and the wake mints its own. The
+    // real-JWT cases per route and per runtime are in
+    // `tests/unit/services/instant-sleep-credential-retirement-real-sql.test.ts`.
+    it('retires the runtime credentials while asleep and wakes with working ones, twice', async () => {
+      const current = () =>
+        d1
+          .prepare(
+            `SELECT n.callback_generation AS node, w.callback_generation AS workspace
+               FROM workspaces w JOIN nodes n ON n.id = w.node_id WHERE w.id = ?`
+          )
+          .get(WORKSPACE_ID) as { node: string | null; workspace: string | null };
+      const accepted = async (scope: 'node' | 'workspace', generation: string | null) =>
+        assertCallbackCredentialGenerationCurrent(
+          env,
+          scope,
+          scope === 'node' ? NODE_ID : WORKSPACE_ID,
+          generation
+        ).then(
+          () => true,
+          (err: unknown) => {
+            if (err instanceof AppError && err.statusCode === 401) return false;
+            throw err;
+          }
+        );
+      const retired = new Set<string | null>();
+
+      for (const prompt of ['First follow-up.', 'Second follow-up.']) {
+        const beforeSleep = current();
+        expect(await accepted('node', beforeSleep.node)).toBe(true);
+        expect(await accepted('workspace', beforeSleep.workspace)).toBe(true);
+
+        await sleep();
+        expect(runtimeRows()).toEqual(SLEPT_ROWS);
+        const asleep = current();
+        expect(asleep.node).toEqual(expect.any(String));
+        expect(asleep.node).not.toBe(beforeSleep.node);
+        expect(asleep.workspace).not.toBe(beforeSleep.workspace);
+        expect(await accepted('node', beforeSleep.node)).toBe(false);
+        expect(await accepted('workspace', beforeSleep.workspace)).toBe(false);
+        retired.add(beforeSleep.node);
+
+        mintedGenerations.node.length = 0;
+        mintedGenerations.workspace.length = 0;
+        const deliveryId = await sendFollowUp(prompt);
+        expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+          deliveryState: 'acked',
+        });
+        expect(runtimeRows()).toEqual(AWAKE_ROWS);
+        const woken = current();
+        expect(retired.has(woken.node)).toBe(false);
+        expect(woken.node).not.toBe(asleep.node);
+        // The woken container is handed credentials for the generation it runs under.
+        expect(mintedGenerations.node).toEqual([woken.node]);
+        expect(mintedGenerations.workspace).toEqual([woken.workspace]);
+        expect(await accepted('node', woken.node)).toBe(true);
+        for (const old of retired) expect(await accepted('node', old)).toBe(false);
+        // The woken turn ends with a checkpoint, which releases its keepalive.
+        await captureSnapshot();
+        await markVmAgentContainerActiveWorkEndedBestEffort(
+          env,
+          NODE_ID,
+          'session_snapshot_complete'
+        );
+      }
+      expect(vmAgent.prompts).toEqual(['First follow-up.', 'Second follow-up.']);
     });
 
     // Staging 2026-11-03..08: the stale-workspace safety net queued slept Instant workspaces

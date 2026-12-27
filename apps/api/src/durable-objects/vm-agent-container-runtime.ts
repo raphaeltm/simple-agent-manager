@@ -4,6 +4,10 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { readResponseJson } from '../lib/runtime-validation';
 import { getCfContainerCreateWorkspaceTimeoutMs } from '../services/cf-container-timeouts';
+import {
+  ROTATE_INSTANT_NODE_GENERATION_SET,
+  ROTATE_INSTANT_WORKSPACE_GENERATION_SET,
+} from '../services/instant-sleep-credential-retirement';
 import { signNodeManagementToken } from '../services/jwt';
 import { finalizeWorkspaceLifecycleClosure } from '../services/workspace-lifecycle-finalizer';
 import {
@@ -284,13 +288,16 @@ export async function persistRuntimeSleeping(env: Env, identity: RuntimeIdentity
 
 /**
  * Compensate a guarded wake that lost its source authority without reviving a
- * runtime that another lifecycle owner already stopped or deleted.
+ * runtime that another lifecycle owner already stopped or deleted. The wake already
+ * minted the woken runtime's credentials, so this sleep retires them as well
+ * (`instant-sleep-credential-retirement.ts`).
  */
 export async function persistRuntimeSleepingAfterRevokedWake(
   env: Env,
   identity: RuntimeIdentity
 ): Promise<void> {
   const now = new Date().toISOString();
+  const generation = crypto.randomUUID();
   const liveNode = `EXISTS (
     SELECT 1 FROM nodes live_node
      WHERE live_node.id = ?
@@ -305,19 +312,21 @@ export async function persistRuntimeSleepingAfterRevokedWake(
   await env.DATABASE.batch([
     env.DATABASE.prepare(
       `UPDATE nodes
-          SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'sleeping', health_status = 'unhealthy', error_message = NULL, updated_at = ?
+          SET cleanup_blocked_since = NULL, cleanup_blocked_reason = NULL, cleanup_blocked_alerted_at = NULL, status = 'sleeping', health_status = 'unhealthy', error_message = NULL, updated_at = ?,
+              ${ROTATE_INSTANT_NODE_GENERATION_SET}
         WHERE id = ?
           AND status NOT IN ('stopped', 'deleted', 'error')
           AND ${liveWorkspace}`
-    ).bind(now, identity.nodeId, identity.workspaceId, identity.nodeId),
+    ).bind(now, generation, identity.nodeId, identity.workspaceId, identity.nodeId),
     env.DATABASE.prepare(
       `UPDATE workspaces
-          SET status = 'sleeping', error_message = NULL, updated_at = ?
+          SET status = 'sleeping', error_message = NULL, updated_at = ?,
+              ${ROTATE_INSTANT_WORKSPACE_GENERATION_SET}
         WHERE id = ?
           AND node_id = ?
           AND status NOT IN ('stopped', 'evicted', 'deleted', 'error')
           AND ${liveNode}`
-    ).bind(now, identity.workspaceId, identity.nodeId, identity.nodeId),
+    ).bind(now, generation, identity.workspaceId, identity.nodeId, identity.nodeId),
     env.DATABASE.prepare(
       `UPDATE agent_sessions
           SET status = 'sleeping', error_message = NULL, updated_at = ?

@@ -37,7 +37,7 @@ validate it against the merged code, archive it, and give every leftover a track
    token without a `cgen` claim. Once rotated, a first-launch (claimless) token is refused. Every sink
    verifies through `verifyCallbackToken` (`tests/unit/services/callback-credential-generation.test.ts`).
    Node routes: `verifyNodeCallbackAuth` (`services/node-callback-auth.ts`); `sleeping` is not a
-   terminal node status, so before this change a node token kept working through a sleep. MCP:
+   terminal node status, so node routes rely on the generation check. MCP:
    `validateActiveWorkspaceMcpToken` compares `callbackGeneration` with the workspace row.
 4. **Wake.** `loadRuntimeRecoveryContext` + `persistRuntimeRecovering` rotate again and mint new
    credentials. Live resume (`vm-agent-container-agent-resume.ts`) excludes snapshots with
@@ -49,17 +49,27 @@ validate it against the merged code, archive it, and give every leftover a track
 
 ## Implementation checklist
 
-- [ ] `services/instant-sleep-credential-retirement.ts`: shared statements/fragment
-- [ ] Join into `markSessionSnapshotSleepingWithConfig` batch (both receipt and non-receipt paths)
-- [ ] Rotate in `persistRuntimeSleepingAfterRevokedWake`
-- [ ] Record when a grant applied for a cf-container snapshot but rotated nothing (structured log)
-- [ ] Update comments: `callback-token-generation.ts`, `vm-agent-container-recovery.ts` (sleep writers), rule 34 text
-- [ ] Tests (real SQL, `createSqliteD1`): node + workspace pre-sleep token refused after sleep through
-      `verifyCallbackToken` / node route; claimless first-launch token refused; post-wake token
-      accepted; aborted/retry sleep leaves old token accepted; VM and own-machine rows untouched;
-      unknown runtime untouched; sleep→wake→sleep→wake twice; MCP token refused after sleep
-- [ ] Each guard deleted once; name the reddened test in the PR
-- [ ] Docs: public docs mention of Instant sleep credentials, if any
+- [x] `services/instant-sleep-credential-retirement.ts`: shared statements and SET fragments
+- [x] Join into `markSessionSnapshotSleepingWithConfig` batch (receipt and plain paths; the plain
+      path runs on `db.$client`, the grant's own handle, so the env-less repair overload rotates too)
+- [x] Rotate in `persistRuntimeSleepingAfterRevokedWake`
+- [x] Structured log: `instant_sleep.callback_credentials_retired` (both rows) and
+      `instant_sleep.callback_credentials_partially_retired` (warn, workspace moved off the
+      snapshot's node). Neither rotating is the VM/own-machine case and is not logged; telling a
+      cf-container full miss apart would need an extra read, and it can only happen when the
+      snapshot's node row is gone. Rotation is in the commit batch, so it cannot fail on its own:
+      a failed batch leaves the snapshot claimable and the container's credentials as they were.
+- [x] Update comments: `callback-token-generation.ts`, `vm-agent-container-recovery.ts` (sleep writers), rule 34 text
+- [x] Tests (real SQL, `createSqliteD1`, real RS256 tokens):
+      `tests/unit/services/instant-sleep-credential-retirement-real-sql.test.ts` (14 cases: each
+      commit entry point refuses first-launch node+workspace tokens; two sleep/wake cycles; a sleep
+      that does not commit; duplicate grant; VM, own machine, unknown runtime; moved workspace;
+      revoked wake rotate/stopped/VM). Vertical slice in
+      `tests/integration/instant-idle-sleep-wake.test.ts` for both real sleep writers, twice.
+      MCP tokens: a sleeping workspace already refuses them (`validateActiveWorkspaceMcpToken`
+      status check); the existing post-wake MCP case still passes.
+- [x] Each guard deleted once (see PR body for the reddened tests)
+- [x] Docs: `apps/www/src/content/docs/docs/architecture/security.md` credential generations
 - [ ] PR #3304 task file: run task-completion-validator against merged d769b9665, archive it
 - [ ] #3304 leftovers: confirm from PR body + idea updates; give each a home (idea or backlog file)
 
