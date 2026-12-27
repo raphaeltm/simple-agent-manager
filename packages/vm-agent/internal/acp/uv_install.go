@@ -8,15 +8,15 @@ import _ "embed" // Register go:embed support for the installers below.
 var uvInstallScript string
 
 // ampPatchScript corrects acp-amp and amp-sdk after their install: error messages, tool servers given in
-// a private file, and threads that are private by default. The Instant image runs the same file, which names the image's
-// folder (apps/api/container-entrypoints/patch-acp-amp.py).
+// a private file, and threads that are private by default. The Instant image runs the same file
+// (apps/api/container-entrypoints/patch-acp-amp.py).
 //
 //go:embed patch-acp-amp.py
 var ampPatchScript string
 
 // ampPatchCommand runs the patch with acp-amp's own Python. The quoted delimiter keeps the shell out of
 // the program.
-var ampPatchCommand = `sed "s|/opt/uv-tools|$UV_TOOL_DIR|" <<'SAM_AMP_PATCH' | "$UV_TOOL_DIR/acp-amp/bin/python" -I -
+var ampPatchCommand = `"$UV_TOOL_DIR/acp-amp/bin/python" -I - <<'SAM_AMP_PATCH'
 ` + ampPatchScript + `SAM_AMP_PATCH
 `
 

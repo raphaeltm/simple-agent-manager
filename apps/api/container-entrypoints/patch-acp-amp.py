@@ -1,6 +1,8 @@
 """Corrects acp-amp 0.1.3 and amp-sdk 0.1.2 after their install. Running it again changes nothing."""
 
-SITE = "/opt/uv-tools/acp-amp/lib/python3.12/site-packages/"
+import os
+
+SITE = os.environ.get("UV_TOOL_DIR", "/opt/uv-tools") + "/acp-amp/lib/python3.12/site-packages/"
 
 # Every change: file, text to find, text that replaces it. The driver comes last: Amp's install check
 # (ampPatchCheck in uv_install.go) looks for its text.

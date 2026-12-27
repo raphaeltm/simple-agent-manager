@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -123,12 +124,20 @@ func mustLookPath(t *testing.T, name string) string {
 	return path
 }
 
+// pathWithoutUV is the PATH of this computer without the folders that have a uv of its own.
+func pathWithoutUV() string {
+	return strings.Join(slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, "uv"))
+		return err == nil
+	}), ":")
+}
+
 func (f uvInstallFixture) run(t *testing.T, agentType string, env ...string) (string, error) {
 	t.Helper()
 	installer := f.read(t, "installer")
 	script := strings.Replace(getAgentCommandInfo(agentType, "api-key").installCmd, pinnedUV, fmt.Sprintf("%x", sha256.Sum256([]byte(installer))), 1)
 	cmd := exec.Command(localShellPath, "-c", script)
-	cmd.Env = append([]string{"PATH=" + f.tools + ":" + os.Getenv("PATH"), "PROBE=" + f.root, "TMPDIR=" + f.root}, env...)
+	cmd.Env = append([]string{"PATH=" + f.tools + ":" + pathWithoutUV(), "PROBE=" + f.root, "TMPDIR=" + f.root}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -213,12 +222,13 @@ func TestTheUVInstallerCanCheckItsArchiveOnAnOldMac(t *testing.T) {
 func TestAmpGetsItsToolServersInAPrivateFile(t *testing.T) {
 	f := newUVInstallFixture(t)
 	check := func() error {
-		cmd := exec.Command(localShellPath, "-c", ampPatchCheck)
+		cmd := exec.Command(localShellPath, "-c", agentInstalledCheckScript(getAgentCommandInfo("amp", "api-key")))
 		cmd.Env = []string{"PATH=" + filepath.Join(f.home, "bin") + ":" + os.Getenv("PATH")}
 		return cmd.Run()
 	}
+	writeOpenCodeFixtureFile(t, filepath.Join(f.home, "bin/amp"), []byte("#!/bin/sh\necho "+strings.TrimPrefix(ampCLIInstallPackage, "@ampcode/cli@")+"\n"), 0o755)
 	if check() == nil {
-		t.Fatal("Amp counts as corrected before it is")
+		t.Fatal("Amp counts as installed without the correction")
 	}
 	site := filepath.Join(f.home, "share/uv/tools/acp-amp/lib/python3.12/site-packages")
 	for range 2 { // An install that is repeated changes nothing.

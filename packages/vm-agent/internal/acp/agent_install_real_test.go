@@ -95,7 +95,10 @@ func installAndStartForReal(t *testing.T, agentType, home string) {
 	if len(lines) < 5 {
 		t.Fatalf("only %d command lines were seen, so this proves nothing", len(lines))
 	}
-	t.Logf("its tools were asked for with SAM's token: %v", asked.Load())
+	// Gemini checks its key first, and this one is not real.
+	if !asked.Load() && agentType != "google-gemini" {
+		t.Error("it did not ask its tool server for its tools with SAM's token")
+	}
 	for line := range lines {
 		for _, secret := range []string{secretMcpToken, secretMcpHeader, agentTestKey} {
 			if strings.Contains(line, secret) {
