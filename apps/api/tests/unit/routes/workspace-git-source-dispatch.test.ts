@@ -191,6 +191,56 @@ describe('GitLab metadata propagation to VM workspace dispatch', () => {
     );
   });
 
+  it.each([
+    { workspaceProfile: 'lightweight', lightweight: true },
+    { workspaceProfile: 'full', lightweight: false },
+    { workspaceProfile: null, lightweight: false },
+  ])(
+    'node-ready replay sends the workspace profile ($workspaceProfile) to the VM agent',
+    async ({ workspaceProfile, lightweight }) => {
+      const { db } = makeDb([
+        [{ status: 'running' }],
+        [
+          {
+            id: 'workspace-1',
+            userId: 'user-1',
+            repository: 'group/repository',
+            branch: 'main',
+            projectId: gitlabProject.id,
+            workspaceProfile,
+          },
+        ],
+        [gitlabProject],
+        [gitlabMetadata],
+      ]);
+      (drizzle as unknown as ReturnType<typeof vi.fn>).mockReturnValue(db);
+      const { env } = makeEnv();
+      const waitUntilPromises: Promise<unknown>[] = [];
+      const executionCtx = {
+        waitUntil: vi.fn((promise: Promise<unknown>) => waitUntilPromises.push(promise)),
+        passThroughOnException: vi.fn(),
+      } as unknown as ExecutionContext;
+      const app = new Hono<{ Bindings: Env }>();
+      app.route('/api/nodes', nodeLifecycleRoutes);
+
+      const response = await app.request(
+        '/api/nodes/node-1/ready',
+        { method: 'POST', headers: { Authorization: 'Bearer node-token' } },
+        env,
+        executionCtx
+      );
+      await Promise.all(waitUntilPromises);
+
+      expect(response.status).toBe(200);
+      expect(mocks.createWorkspaceOnNode).toHaveBeenCalledWith(
+        'node-1',
+        env,
+        'user-1',
+        expect.objectContaining({ workspaceId: 'workspace-1', lightweight })
+      );
+    }
+  );
+
   it('node-ready replay fails closed when a GitLab project has no metadata record', async () => {
     const pendingWorkspace = {
       id: 'workspace-1',

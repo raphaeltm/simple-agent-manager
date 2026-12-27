@@ -72,8 +72,9 @@ export interface PlacementHostDiagnostic {
   /** Active workspaces already placed on the host. */
   coTenantCount: number | null;
   /**
-   * Workspaces still starting on the host (reserved, building, or waiting for its single build
-   * slot). Absent on diagnostics recorded before startup backlog was tracked.
+   * Full-profile workspaces still starting on the host (reserved, building, or waiting for its
+   * build slot); lightweight setups skip the slot and are not counted. Absent on diagnostics
+   * recorded before startup backlog was tracked.
    */
   startupBacklog?: number | null;
   /** Dominant-resource utilization after placing this run, 0-100. */

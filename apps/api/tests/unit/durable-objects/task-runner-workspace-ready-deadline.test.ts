@@ -125,7 +125,7 @@ describe('workspace_ready deadline', () => {
   it('fails a workspace whose build has not started within the queue budget', async () => {
     seedWorkspace({ createdAt: ago(61), creatingStartedAt: ago(61) });
     const { rc } = context();
-    const message = `Workspace build did not start within ${60 * MINUTE}ms (waiting for the node's build slot)`;
+    const message = `Workspace build did not start within ${60 * MINUTE}ms (waiting for the node's build slot or the VM agent to start it)`;
 
     await expect(handleWorkspaceReady(freshState(), rc)).rejects.toMatchObject({
       message,

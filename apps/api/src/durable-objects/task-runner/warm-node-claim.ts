@@ -288,7 +288,9 @@ export async function tryClaimWarmNode(
       // The warm shortcut runs before occupied ranking on the premise that a warm node is
       // empty. `warm_since` is cleared by NodeLifecycle after a placement lands, so an
       // ordinary placement can already have a workspace starting here. Leave such a node
-      // to the occupied ranking, which weighs its queue against the alternatives.
+      // to the occupied ranking, which weighs its queue against the alternatives. A lightweight
+      // setup in progress is not counted: it holds no build slot, so a run here waits behind
+      // nothing, and the final reservation still enforces capacity.
       if (signals.startupBacklog > 0) return [];
       return [{ ...node, selection, signals }];
     })

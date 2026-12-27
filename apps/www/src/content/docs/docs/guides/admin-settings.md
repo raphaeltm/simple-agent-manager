@@ -1298,8 +1298,8 @@ Nodes created before this change still boot from the flavor's local disk and kee
 | ----------------------------------------------------- | ------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operations.provisioningAttemptsPerProviderTier`      | 8       | 1–50          | Most offerings one task tries from one provider source under `fallback-chain` before moving to the pool's next-ranked provider                                      |
 | `operations.workspacePlacementMaxRejections`          | 3       | 1–20          | Consecutive times the node a task selected may refuse its final workspace reservation per episode; an owned provisioned node gets one fallback before final failure |
-| `operations.workspacePlacementBacklogConflictRetries` | 3       | 1–20          | Times a task may pick again because its chosen node gained a queued workspace setup before the reservation, counted until one succeeds                              |
-| `operations.workspaceBuildQueueTimeoutMinutes`        | 60      | 5–1440        | Minutes a workspace may wait for its node's single build slot before it times out                                                                                   |
+| `operations.workspacePlacementBacklogConflictRetries` | 3       | 1–20          | Times a full-profile task may pick again because its chosen node gained a queued workspace setup before the reservation, counted until one succeeds                 |
+| `operations.workspaceBuildQueueTimeoutMinutes`        | 60      | 5–1440        | Minutes a full-profile workspace may wait for its node's build slot before it times out; lightweight setups skip the slot                                           |
 
 See [Provider order](/docs/guides/compute-pools/#provider-order). Each attempt is a create request
 to the provider, so this bounds the work one task does before it reaches the next provider.
@@ -1312,9 +1312,11 @@ refusal budget, plus ordinary provisioning and queue time. Empty rejected nodes 
 retention; occupied nodes stay active. The final failure names the refusal reasons, also recorded
 in placement diagnostics. Success or a genuinely new wake resets the episode.
 
-A node busy setting up another workspace does not refuse a reservation; the new workspace waits in
-that node's setup queue. When a task chose a node over another one with a longer queue and that
-node's queue grows before the reservation, the task picks again. That does not count toward
+A node busy setting up another workspace does not refuse a reservation; a new full-profile
+workspace waits in that node's setup queue. A lightweight workspace builds no container image, so
+it skips the queue, is not counted in it and carries no queue check. When a full-profile task
+chose a node over another one with a longer queue and that node's queue grows before the
+reservation, the task picks again. That does not count toward
 `operations.workspacePlacementMaxRejections`, never fails the task, and never starts a new machine.
 After `operations.workspacePlacementBacklogConflictRetries` such conflicts, the next reservation
 skips this check; every capacity check still applies. The conflicts are counted until a reservation

@@ -415,7 +415,7 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.workspaceBuildQueueTimeoutMinutes',
     DEFAULT_WORKSPACE_BUILD_QUEUE_TIMEOUT_MINUTES,
     'Operations',
-    "Minutes a workspace may wait for its node's single build slot before it times out. Once its build starts, the build gets the full workspace-ready timeout from that moment, so queue time never shortens the build. Workspaces that do not report a build start (direct creates) stay on this budget for the whole start.",
+    "Minutes a full-profile workspace may wait for its node's build slot before it times out (lightweight setups skip the slot). Once its build starts, the build gets the full workspace-ready timeout from that moment, so queue time never shortens the build. Workspaces that do not report a build start (direct creates) stay on this budget for the whole start.",
     { min: 5, max: 1440 }
   ),
   ...Object.keys(CONNECTOR_DEFAULTS).map((key) => connectorDefinition(key as ConnectorSettingKey)),
