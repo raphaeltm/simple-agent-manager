@@ -28,6 +28,10 @@ at `image-resolver.ts:162-172`/`:87-91` and `diskstate.go:96`). These are
 genuine but low-priority hardening items captured per rule 42 so they are not
 lost.
 
+> **Update 2026-12-26:** deployment nodes no longer receive a registry credential and the deploy engine
+> no longer logs in to a registry (`tasks/archive/2026-12-26-devcontainer-cache-r2.md`). The items below
+> about `RegistryCredentials`, the credential lifetime, `DockerLogin` and `DockerLogout` no longer apply.
+
 ## Problem
 
 The agent-first deploy pipeline (registry-credential minting → signed
