@@ -2038,7 +2038,7 @@ Project event MCP tools use the ProjectData event limits above: `PROJECT_EVENT_L
 | `VITE_CHUNK_LOAD_RETRY_DELAY_MS`             | `350`              | Wait before retrying a failed lazy route-chunk import                                                                                                |
 | `VITE_CHUNK_RELOAD_COOLDOWN_MS`              | `15000`            | Minimum gap between chunk-recovery reloads; guards against a reload loop                                                                             |
 | `VITE_ROUTE_FALLBACK_REVEAL_DELAY_MS`        | `180`              | Delay before the route loading spinner fades in, avoiding a flash                                                                                    |
-| `VITE_QUERY_PERSIST_MAX_AGE_MS`              | `86400000` (24 h)  | How long a persisted query-cache record may be restored after writing                                                                                |
+| `VITE_QUERY_PERSIST_MAX_AGE_MS`              | `86400000` (24 h)  | How long the persisted query cache may be restored after its last save                                                                               |
 | `VITE_QUERY_PERSIST_THROTTLE_MS`             | `1000`             | Minimum gap between IndexedDB writes of the query cache                                                                                              |
 | `VITE_QUERY_PERSIST_RESTORE_TIMEOUT_MS`      | `250`              | Budget for the initial cache restore before failing open to no cache                                                                                 |
 | `VITE_CHAT_TRANSCRIPT_CACHE_TTL_MS`          | `86400000` (24 h)  | How long a chat transcript stays cached after it was last used                                                                                       |
@@ -2086,18 +2086,25 @@ project summaries, stripped library indexes, and project-chat session messages. 
 admin diagnostics, node and workspace runtime details, file contents, signed URLs, and mutation state
 are never written to disk.
 
-Records are namespaced by authenticated user and by a schema version, and are deleted on sign-out
-and on account switch, so one account can never be shown another account's cached data. If
-IndexedDB is unavailable — private browsing, a storage quota failure, or a disabled store — the app
-degrades silently to its normal in-memory cache.
+Each cached query has its own record, and a record is written only when its query changed, so a
+streaming reply rewrites that one chat rather than the whole cache. Records in an older cache format
+are deleted the next time you open the app signed in, and the cache fills again as you use the app.
+
+Records are namespaced by authenticated user and by a schema version, so one account can never be
+shown another account's cached data. They are deleted on sign-out and on account switch. Another tab
+that is still open at that point stops writing them; one that had saved nothing yet can still save
+once, and deletes that again when it notices the sign-out. If IndexedDB is unavailable — private browsing,
+a storage quota failure, or a disabled store — the app degrades silently to its normal in-memory
+cache.
 
 Project chat transcripts are kept for `VITE_CHAT_TRANSCRIPT_CACHE_TTL_MS` after they were last
 loaded or updated, capped at the `VITE_CHAT_TRANSCRIPT_CACHE_MAX_SESSIONS` most recently used. A
 chat opened inside that window renders from the cache at once and refreshes in the background; a
 chat that is not cached loads its newest page first, and older history loads as you scroll up. On
 disk each transcript keeps only its newest `VITE_CHAT_TRANSCRIPT_PERSIST_MAX_ROWS` rows, however far
-back it was read, so a chat restored after a reload pages older history back in the same way. The
-cache is only read after the sign-in check completes.
+back it was read, so a chat restored after a reload pages older history back in the same way. Every
+open tab saves its own chats, so several tabs together can hold more than the maximum on disk until
+the app next loads. The cache is only read after the sign-in check completes.
 
 ## Analytics
 
