@@ -159,6 +159,27 @@ describe('findAnomalies', () => {
     expect(entry.findings.map((f) => f.ids.nodeId)).toEqual(['node-never', 'node-stale']);
     expect(entry.findings[0]?.reason).toContain('is unhealthy');
     expect(entry.findings[1]?.reason).toContain('is stale');
+    // A server that never reported is told apart from one that stopped.
+    expect(entry.findings[0]?.reason).toContain('never reported since it was created');
+    expect(entry.findings[1]?.reason).toContain('stopped reporting; last heartbeat');
+  });
+
+  it('says a silent deployment server is only reported, never drained', async () => {
+    node('node-deploy', {
+      node_role: 'deployment',
+      last_heartbeat_at: iso(40 * MIN),
+      heartbeat_stale_after_seconds: 300,
+    });
+    node('node-ws', { last_heartbeat_at: iso(40 * MIN), heartbeat_stale_after_seconds: 300 });
+
+    const entry = findingIds(
+      await findAnomalies(env, FLEET_OPS_DEFAULTS, { now: NOW }),
+      'stale_node_heartbeat'
+    );
+    const byId = new Map(entry.findings.map((f) => [f.ids.nodeId, f.reason]));
+
+    expect(byId.get('node-deploy')).toContain('never drained or released');
+    expect(byId.get('node-ws')).not.toContain('never drained or released');
   });
 
   it('finds nodes destroying past the threshold with their recorded cleanup refusal', async () => {

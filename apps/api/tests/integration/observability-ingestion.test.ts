@@ -223,13 +223,14 @@ describe('observability error ingestion pipeline (behavioral)', () => {
   describe('observability service', () => {
     it('persistError writes a row that queryErrors returns with an ISO timestamp', async () => {
       const ts = Date.UTC(2026, 0, 2, 3, 4, 5);
-      await persistError(obsDb, {
+      const written = await persistError(obsDb, {
         source: 'api',
         level: 'error',
         message: 'boom',
         context: { route: '/x' },
         timestamp: ts,
       });
+      expect(written).toBe(true);
 
       const { errors, hasMore } = await queryErrors(obsDb, {});
       expect(errors).toHaveLength(1);
@@ -347,7 +348,7 @@ describe('observability error ingestion pipeline (behavioral)', () => {
       });
     });
 
-    it('is fail-silent when the database throws', async () => {
+    it('is fail-silent when the database throws, and reports that nothing was written', async () => {
       await expect(
         persistError(createBrokenD1(), {
           source: 'api',
@@ -355,7 +356,7 @@ describe('observability error ingestion pipeline (behavioral)', () => {
           message: 'will-fail',
           timestamp: Date.now(),
         })
-      ).resolves.toBeUndefined();
+      ).resolves.toBe(false);
     });
 
     it('queryErrors filters by source', async () => {

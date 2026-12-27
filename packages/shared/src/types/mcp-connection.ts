@@ -53,8 +53,8 @@ export const MCP_CONNECTION_NAME_RULE = `name must be 1-${MCP_CONNECTION_NAME_MA
  * Maximum custom header name length.
  *
  * A safety ceiling like `MCP_CONNECTION_NAME_MAX_LENGTH`, not a business policy: the name
- * becomes a TOML key and an mcp-remote `--header` argument on the VM. The vm-agent re-checks
- * it (`maxMcpHeaderNameLen` in `packages/vm-agent/internal/acp/mcp_servers.go`); the two are
+ * becomes a TOML key and an HTTP header on the VM. The vm-agent re-checks it
+ * (`maxMcpHeaderNameLen` in `packages/vm-agent/internal/acp/mcp_servers.go`); the two are
  * pinned together by `packages/shared/src/fixtures/mcp-server-name-contract.json`.
  */
 export const MCP_CONNECTION_HEADER_NAME_MAX_LENGTH = 64;
@@ -62,9 +62,8 @@ export const MCP_CONNECTION_HEADER_NAME_MAX_LENGTH = 64;
 /**
  * Custom header names: letters, digits, hyphens and underscores.
  *
- * Deliberately narrower than an HTTP token. It is exactly the set the Amp harness's
- * mcp-remote bridge accepts in `--header name:value` (it silently drops anything else), and
- * the set TOML accepts as a bare key for the Codex and Vibe config files.
+ * Deliberately narrower than an HTTP token: the set TOML accepts as a bare key for the Codex
+ * and Vibe config files.
  */
 export const MCP_CONNECTION_HEADER_NAME_PATTERN = new RegExp(
   `^[A-Za-z0-9_-]{1,${MCP_CONNECTION_HEADER_NAME_MAX_LENGTH}}$`

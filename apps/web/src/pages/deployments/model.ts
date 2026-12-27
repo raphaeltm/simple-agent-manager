@@ -90,7 +90,8 @@ export function placementFailed(env: DeploymentEnvironment): boolean {
 /**
  * The server's heartbeat state as one of three facts. `stale` and `unhealthy` both mean
  * "no check-in": `unhealthy` is the longer silence, past twice the stale window
- * (`deriveNodeHealth`, apps/api/src/services/node-health.ts). Neither says anything about
+ * (`deriveNodeHealth`, packages/worker-core/src/node-health.ts). The deployment summary now
+ * derives it at read time, so it no longer lags the heartbeat. Neither says anything about
  * memory or CPU.
  */
 export function serverSilent(env: DeploymentEnvironment): boolean {

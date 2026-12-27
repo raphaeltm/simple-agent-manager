@@ -1,24 +1,5 @@
-import type { NodeHealthStatus } from '@simple-agent-manager/shared';
-
-import type * as schema from '../db/schema';
 import type { Env } from '../env';
 import { ulid } from '../lib/ulid';
-
-export function deriveNodeHealth(
-  node: Pick<
-    schema.Node,
-    'status' | 'healthStatus' | 'lastHeartbeatAt' | 'createdAt' | 'heartbeatStaleAfterSeconds'
-  >,
-  now: number
-): NodeHealthStatus {
-  if (node.status !== 'running') return (node.healthStatus as NodeHealthStatus) || 'stale';
-  const heartbeatAt = Date.parse(node.lastHeartbeatAt ?? node.createdAt);
-  if (!Number.isFinite(heartbeatAt)) return 'unhealthy';
-  const staleAfterMs = Math.max(1, node.heartbeatStaleAfterSeconds) * 1000;
-  const age = Math.max(0, now - heartbeatAt);
-  if (age <= staleAfterMs) return 'healthy';
-  return age <= staleAfterMs * 2 ? 'stale' : 'unhealthy';
-}
 
 export type NodeHealthEvent = {
   nodeId: string;

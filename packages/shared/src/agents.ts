@@ -124,7 +124,7 @@ export const AGENT_CATALOG: readonly AgentDefinition[] = [
     provider: 'google',
     envVarName: 'GEMINI_API_KEY',
     acpCommand: 'agy-acp',
-    acpArgs: ['--uid='],
+    acpArgs: ['--uid='], // on Linux; the Mac build does not know it
     supportsAcp: true,
     credentialHelpUrl: 'https://aistudio.google.com/apikey',
   },

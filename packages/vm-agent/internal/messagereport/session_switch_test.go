@@ -152,10 +152,11 @@ func TestSessionRejectionQuarantinesWithoutDeletingAndRestartDoesNotSendOldRows(
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				requests.Add(1)
-				w.WriteHeader(status)
 				if status == 400 {
-					json.NewEncoder(w).Encode(map[string]string{"message": "Session mismatch"})
+					writeSAMRefusal(w, status, "Session mismatch: workspace linked to another session")
+					return
 				}
+				w.WriteHeader(status)
 			}))
 			defer server.Close()
 			db, r := productionShapedReporter(t, server.URL)
@@ -238,7 +239,10 @@ func TestSetSessionID_InterruptsAlreadyRunningBackgroundFlush(t *testing.T) {
 
 func TestSetSessionID_DoesNotReuseRejectedCredential(t *testing.T) {
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(401) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writeSAMRefusal(w, http.StatusUnauthorized, "Invalid or expired callback token")
+	}))
 	defer server.Close()
 	_, r := productionShapedReporter(t, server.URL)
 	enqueue(t, r, Message{MessageID: "old-unauthorized", Role: "assistant", Content: "keep"})
@@ -267,7 +271,7 @@ func TestSetSessionID_InterruptsStalledIndividualRowFallback(t *testing.T) {
 		}
 		json.NewDecoder(req.Body).Decode(&body)
 		if len(body.Messages) > 1 {
-			w.WriteHeader(400)
+			writeSAMRefusal(w, http.StatusBadRequest, "Payload exceeds 262144 byte limit")
 			return
 		}
 		select {
@@ -319,7 +323,10 @@ func TestSessionSwitchRejectionStopsCredentialAndResourceRetries(t *testing.T) {
 	for _, status := range []int{401, 403, 404, 410} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			var requests atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests.Add(1); w.WriteHeader(status) }))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				writeSAMRefusal(w, status, "rejected")
+			}))
 			defer server.Close()
 			_, r := productionShapedReporter(t, server.URL)
 			enqueue(t, r, Message{MessageID: "old-rejected", Role: "assistant", Content: "keep"})
@@ -429,10 +436,11 @@ func TestCallbackRejectionQuarantineCapacityRetainsOriginals(t *testing.T) {
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
-				w.WriteHeader(status)
 				if status == 400 {
-					w.Write([]byte(`{"message":"Session mismatch"}`))
+					writeSAMRefusal(w, status, "Session mismatch: workspace linked to another session")
+					return
 				}
+				w.WriteHeader(status)
 			}))
 			defer server.Close()
 			db := openTestDB(t)

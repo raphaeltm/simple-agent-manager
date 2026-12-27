@@ -48,6 +48,10 @@ export interface WorkspaceConnectionTokenPayload {
   workspace: string;
   subject: string;
   sessionToken?: string;
+  /** The token's `exp` (unix seconds). */
+  expiresAtSeconds: number;
+  /** The `sessionNotAfter` cap (unix seconds) a capped control-plane session put on the token. */
+  sessionNotAfter?: number;
 }
 
 export interface PortAccessTokenPayload {
@@ -321,6 +325,9 @@ export async function verifyWorkspaceConnectionToken(
   if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
     throw new Error('Missing subject claim');
   }
+  if (typeof payload.exp !== 'number') {
+    throw new Error('Missing expiry claim');
+  }
 
   return {
     workspace: payload.workspace,
@@ -329,6 +336,10 @@ export async function verifyWorkspaceConnectionToken(
       typeof payload.sessionToken === 'string' && payload.sessionToken.length > 0
         ? payload.sessionToken
         : undefined,
+    expiresAtSeconds: payload.exp,
+    ...(typeof payload.sessionNotAfter === 'number'
+      ? { sessionNotAfter: payload.sessionNotAfter }
+      : {}),
   };
 }
 

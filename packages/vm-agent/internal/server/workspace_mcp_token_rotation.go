@@ -34,7 +34,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	neturl "net/url"
@@ -43,6 +42,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/callbackresponse"
 	"github.com/workspace/vm-agent/internal/config"
 )
 
@@ -232,22 +232,34 @@ func (s *Server) requestSamMcpTokenRotation(ctx context.Context, workspaceID, ca
 		return mcpTokenRotationTransientFailure, "", "request failed: " + err.Error()
 	}
 	defer resp.Body.Close()
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, mcpTokenRotationResponseMaxBytes))
+	answer, readErr := callbackresponse.ReadAnswer(resp, mcpTokenRotationResponseMaxBytes)
+	if readErr != nil {
+		return mcpTokenRotationTransientFailure, "", "status " + resp.Status + ": read response: " + readErr.Error()
+	}
 
 	var parsed struct {
 		Token string `json:"token"`
 		Error string `json:"error"`
 	}
-	parseErr := json.Unmarshal(payload, &parsed)
+	parseErr := json.Unmarshal(answer.Body, &parsed)
 	detail = "status " + resp.Status
-	if parsed.Error != "" {
+	switch {
+	case answer.SAMRefusal:
 		detail += " " + parsed.Error
+	case resp.StatusCode >= 400 && resp.StatusCode < 500 &&
+		resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusRequestTimeout:
+		// Never log the body: an intermediary's page may reflect request data.
+		detail += " (answer not recognised as SAM's)"
 	}
 	token = strings.TrimSpace(parsed.Token)
-	return classifySamMcpTokenRotation(resp.StatusCode, token, parseErr), token, detail
+	return classifySamMcpTokenRotation(resp.StatusCode, token, answer.SAMRefusal, parseErr), token, detail
 }
 
-func classifySamMcpTokenRotation(status int, token string, parseErr error) mcpTokenRotationOutcome {
+// classifySamMcpTokenRotation maps one rotation answer to an outcome. samRefusal
+// is callbackresponse.ReadAnswer's verdict that SAM itself refused the request;
+// a 4xx without it came from something in front of SAM and is retried within
+// the rotation's attempt and time budget.
+func classifySamMcpTokenRotation(status int, token string, samRefusal bool, parseErr error) mcpTokenRotationOutcome {
 	switch {
 	case status == http.StatusOK && parseErr == nil && token != "":
 		return mcpTokenRotated
@@ -255,11 +267,13 @@ func classifySamMcpTokenRotation(status int, token string, parseErr error) mcpTo
 		return mcpTokenRotationTransientFailure // malformed success body
 	case status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500:
 		return mcpTokenRotationTransientFailure
-	case status >= 400:
-		// 401/403/404/410: the callback token or MCP token was refused, or the
-		// session is gone; other 4xx can never succeed either. Stop (rule 54.13).
+	case status >= 400 && samRefusal:
+		// SAM refused (400/401/403/404/410): the callback token or MCP token was
+		// refused, the session is gone, or the request can never succeed. Stop
+		// (rule 54.13).
 		return mcpTokenRotationRefused
 	default:
+		// Includes a 4xx that is not SAM's answer: retry.
 		return mcpTokenRotationTransientFailure
 	}
 }

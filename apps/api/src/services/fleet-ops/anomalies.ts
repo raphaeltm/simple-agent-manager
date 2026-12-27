@@ -14,13 +14,13 @@
  * Each class is isolated: one failing query reports an error for that class only.
  */
 import { neutralizeUntrustedText } from '@simple-agent-manager/operations';
+import { deriveNodeHealth } from '@simple-agent-manager/worker-core';
 
 import { WORKSPACE_DELETION_QUARANTINE_MESSAGE } from '../../durable-objects/node-lifecycle-workspace-deletion';
 import type { Env } from '../../env';
 import { chunk, D1_MAX_BOUND_PARAMETERS } from '../../lib/d1-limits';
 import { log } from '../../lib/logger';
 import { resolveCleanupConfig } from '../../scheduled/node-cleanup/config';
-import { deriveNodeHealth } from '../node-health';
 import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from '../workspace-reservation-usage';
 import { incidentDispatchStalled, pendingIncidents } from './anomalies-incidents';
 import { snapshotFailures, stalledWakes } from './anomalies-sessions';
@@ -121,9 +121,15 @@ async function staleHeartbeats(ctx: SweepContext): Promise<AnomalyClassResult> {
       ids: { nodeId: text(row.id), userId: text(row.user_id) },
       reason:
         `Running ${text(row.runtime) ?? 'vm'} ${text(row.node_role) ?? 'workspace'} node is ${health}: ` +
-        `last heartbeat ${lastHeartbeat ?? 'never'} ` +
-        `(${minutesSince(lastHeartbeat ?? text(row.created_at), ctx.now) ?? '?'} min ago, ` +
-        `stale after ${int(row.heartbeat_stale_after_seconds)} s).`,
+        (lastHeartbeat
+          ? `stopped reporting; last heartbeat ${lastHeartbeat} ` +
+            `(${minutesSince(lastHeartbeat, ctx.now) ?? '?'} min ago, `
+          : `never reported since it was created ` +
+            `(${minutesSince(text(row.created_at), ctx.now) ?? '?'} min ago, `) +
+        `stale after ${int(row.heartbeat_stale_after_seconds)} s).` +
+        (text(row.node_role) === 'deployment'
+          ? ' A deployment server is never drained or released for this; its app may still be serving.'
+          : ''),
       observedAt: lastHeartbeat,
     };
   });

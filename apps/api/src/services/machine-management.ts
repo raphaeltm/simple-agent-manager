@@ -5,6 +5,7 @@ import type {
   MachinesResponse,
   UpdateMachineRequest,
 } from '@simple-agent-manager/shared';
+import { deriveNodeHealth } from '@simple-agent-manager/worker-core';
 import { and, asc, desc, eq, gt, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -17,7 +18,6 @@ import { machinePoolScope, pruneEmptyMachinePoolStatement } from './capacity-poo
 import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { MACHINE_POOL_CAPABILITY, machineSetting, readStoredFacts } from './machine-enrollment';
-import { deriveNodeHealth } from './node-health';
 
 /** This user's machines, the join codes still waiting for one, and what they may add. */
 export async function listMachines(env: Env, userId: string): Promise<MachinesResponse> {

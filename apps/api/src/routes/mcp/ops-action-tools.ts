@@ -109,7 +109,15 @@ export const handleOpsExecuteAction: Handler = (requestId, params, tokenData, en
       );
       return {
         result: { approval: publicApproval(outcome.approval), result: outcome.result },
-        detail: { action, targetId: outcome.approval.targetId, status: outcome.result.status },
+        detail: {
+          action,
+          targetId: outcome.approval.targetId,
+          status: outcome.result.status,
+          // A refusal's reason code (for example a restart refused to keep a server reporting).
+          ...(typeof outcome.result.detail?.reason === 'string'
+            ? { reason: outcome.result.detail.reason }
+            : {}),
+        },
         approvalId,
       };
     }

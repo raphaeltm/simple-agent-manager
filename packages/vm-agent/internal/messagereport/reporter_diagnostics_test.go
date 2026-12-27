@@ -22,14 +22,17 @@ func TestDoPostReturnsBoundedResponseBody(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	reporter := &Reporter{client: config.NewControlPlaneClient(0), cfg: cfg}
-	status, responseBody, err := reporter.doPost(server.URL, "token", []byte(`{"messages":[]}`))
+	answer, err := reporter.doPost(server.URL, "token", []byte(`{"messages":[]}`))
 	if err != nil {
 		t.Fatalf("doPost returned error: %v", err)
 	}
-	if status != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", status)
+	if answer.status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", answer.status)
 	}
-	if len(responseBody) != cfg.ResponseMaxBytes {
-		t.Fatalf("response body length = %d, want %d", len(responseBody), cfg.ResponseMaxBytes)
+	if len(answer.body) != cfg.ResponseMaxBytes {
+		t.Fatalf("response body length = %d, want %d", len(answer.body), cfg.ResponseMaxBytes)
+	}
+	if answer.samRefusal {
+		t.Fatal("an overlong, non-JSON 403 was taken as SAM's refusal")
 	}
 }
