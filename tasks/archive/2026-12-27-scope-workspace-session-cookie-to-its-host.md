@@ -46,9 +46,10 @@ the one `ws-<id>` hostname that set them and end when the token that created the
 - [x] Cookie rewrite edge cases unit-tested; 101 test uses a real agent's cookie-less upgrade
 - [x] Follow-up idea filed for removing the agent cookie and refusing non-Worker browser routes: `01MAV3T037WVE5P7S82341Z6M1`
 - [x] CodeRabbit review (6519846973) addressed: cookie scoping applied once at the proxy boundary so the Worker's own 401/404/503 and refused redirects also clear domain-wide copies; `refuseNodeRedirect` moved to `routes/workspace-node-redirect.ts` (rule 18); stale fetch no longer clears `loading`, sign-out clears it; hidden tabs do not retry (per-user token quota); agent-sign-in wording qualified for older agents
-- [ ] Specialist review
-- [ ] Staging: fresh server on this build, browser checks, token expiry crossed, annotated video
-- [ ] Merge and main CI
+- [x] Specialist review (six reviewers on af1569399, table in PR #3306; main merged in at 93c8820c0 with no overlap in the changed code, so no re-review)
+- [x] Follow-up idea filed for token-minted sign-in sessions setting the app cookie for the whole base domain: `01MAVFNBXF5CPGYPE8HE5FXGV3`
+
+Task `01MAVESZD732PY3YHGN0EH0SYS` continued this work after the first task stopped. The staging run (fresh server, one browser tab kept open past a full token lifetime, annotated video) and the merge are recorded in PR #3306, not here, so this file does not change after the build that was verified.
 
 ## Acceptance criteria
 
