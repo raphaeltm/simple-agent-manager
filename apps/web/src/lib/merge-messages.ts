@@ -102,37 +102,24 @@ function isOptimistic(msg: ChatMessageResponse): boolean {
 }
 
 /**
- * User-message lookups for one append merge, so reconciling an incoming message
- * costs O(1) rather than a scan of every loaded message — a refresh after a
- * long absence can append tens of thousands of rows at once.
+ * Optimistic user rows by content for one append merge, so reconciling an incoming message
+ * costs O(1) rather than a scan of every loaded message — a refresh after a long absence can
+ * append tens of thousands of rows at once.
  */
-function indexUserMessages(messages: Iterable<ChatMessageResponse>) {
-  const optimisticIdsByContent = new Map<string, string[]>();
-  const confirmedContents = new Set<string>();
-  const add = (message: ChatMessageResponse): void => {
-    if (message.role !== 'user') return;
-    if (!isOptimistic(message)) {
-      confirmedContents.add(message.content);
-      return;
-    }
-    const ids = optimisticIdsByContent.get(message.content);
+function indexOptimisticUserMessages(messages: Iterable<ChatMessageResponse>) {
+  const idsByContent = new Map<string, string[]>();
+  for (const message of messages) {
+    if (message.role !== 'user' || !isOptimistic(message)) continue;
+    const ids = idsByContent.get(message.content);
     if (ids) ids.push(message.id);
-    else optimisticIdsByContent.set(message.content, [message.id]);
-  };
-  for (const message of messages) add(message);
+    else idsByContent.set(message.content, [message.id]);
+  }
   return {
-    add,
-    /** Claims the oldest optimistic row with this user message's content, if any. */
-    claimOptimistic: (message: ChatMessageResponse): string | undefined =>
-      message.role === 'user' ? optimisticIdsByContent.get(message.content)?.shift() : undefined,
-    /**
-     * Whether a confirmed user message with the same content is already loaded.
-     * This catches dual delivery: durable prompt acceptance persists the user
-     * message (message.new), then the VM agent batch-persists the same content
-     * under a new ID (ExtractMessages → messages.batch).
-     */
-    duplicatesConfirmed: (message: ChatMessageResponse): boolean =>
-      message.role === 'user' && confirmedContents.has(message.content),
+    /** Claims the oldest optimistic row with this confirmed user message's content, if any. */
+    claim: (message: ChatMessageResponse): string | undefined =>
+      message.role === 'user' && !isOptimistic(message)
+        ? idsByContent.get(message.content)?.shift()
+        : undefined,
   };
 }
 
@@ -175,10 +162,9 @@ export function mergeMessages(
  * that the user explicitly loaded via the "Load earlier messages" button, or
  * that the socket delivered while the window was in flight.
  *
- * Note: content-based user message dedup (hasConfirmedDuplicate) is intentionally
- * NOT applied here. The REST API snapshot is the ground truth — if the server has
- * duplicate rows, they should be shown. The server-side content dedup in
- * persistMessageBatch prevents new duplicates from being created.
+ * Note: confirmed user rows are never deduplicated by content, here or in the
+ * append strategy. The REST API snapshot is the ground truth, and the server-side
+ * content dedup in persistMessageBatch drops the agent's echo of a stored prompt.
  */
 function mergeReplace(
   prev: ChatMessageResponse[],
@@ -249,7 +235,7 @@ function mergeAppend(
   for (const msg of prev) {
     map.set(msg.id, msg);
   }
-  const userMessages = indexUserMessages(map.values());
+  const optimistic = indexOptimisticUserMessages(map.values());
 
   // Add incoming, skipping duplicates and reconciling optimistic messages
   for (const msg of incoming) {
@@ -259,14 +245,16 @@ function mergeAppend(
       continue;
     }
 
-    // A server-confirmed message replaces the optimistic row it stands in for;
-    // otherwise a confirmed user message already loaded under another ID wins.
-    const optimisticId = userMessages.claimOptimistic(msg);
+    // A server-confirmed message replaces the optimistic row it stands in for. A user message
+    // whose text matches an earlier one is still a new message: people repeat themselves
+    // ("continue", "yes"). Dropping it hid the message and joined the replies on either side
+    // into one bubble. The agent's echo of an accepted prompt, the double delivery this once
+    // guarded against, is dropped by the server (`persistMessageBatch` content dedup) and never
+    // broadcast.
+    const optimisticId = optimistic.claim(msg);
     if (optimisticId) map.delete(optimisticId);
-    else if (userMessages.duplicatesConfirmed(msg)) continue;
 
     map.set(msg.id, msg);
-    userMessages.add(msg);
   }
 
   return Array.from(map.values()).sort(compareMessages);

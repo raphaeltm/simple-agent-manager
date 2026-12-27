@@ -122,16 +122,15 @@ describe('mergeMessages', () => {
       expect(result.map((m) => m.id)).toEqual(['a', 'b', 'c']);
     });
 
-    it('deduplicates confirmed user messages with same content but different IDs (dual-delivery)', () => {
-      // Simulates: DO WebSocket persists user message (server-123), then VM agent
-      // batch-persists the same content with a different ID (batch-456)
+    it('keeps a confirmed user message whose text repeats an earlier one', () => {
+      // The server never broadcasts the agent's echo of a prompt it already stored
+      // (persistMessageBatch drops it), so a second confirmed row is a new message.
       const prev = [msg({ id: 'server-123', role: 'user', content: 'Hello world', createdAt: 1 })];
       const incoming = [
-        msg({ id: 'batch-456', role: 'user', content: 'Hello world', createdAt: 2 }),
+        msg({ id: 'server-456', role: 'user', content: 'Hello world', createdAt: 2 }),
       ];
       const result = mergeMessages(prev, incoming, 'append');
-      expect(result).toHaveLength(1);
-      expect(result[0]!.id).toBe('server-123');
+      expect(result.map((m) => m.id)).toEqual(['server-123', 'server-456']);
     });
 
     it('does not deduplicate non-user messages with same content', () => {
@@ -147,48 +146,49 @@ describe('mergeMessages', () => {
       expect(result).toHaveLength(2);
     });
 
-    it('suppresses repeated user content via append (known limitation, acceptable trade-off)', () => {
-      // If a user sends the exact same text in a later turn, the append strategy
-      // will suppress it via content dedup. This is an acceptable trade-off:
-      // - The replace strategy (polling) will show both messages from server data
-      // - The next poll cycle corrects the client state within 3 seconds
-      // - The alternative (not deduping) causes 100% of follow-ups to appear twice
+    it('keeps a repeated user message between two replies, so the replies stay apart', () => {
       const prev = [
         msg({ id: 'msg-1', role: 'user', content: 'yes', createdAt: 1 }),
         msg({ id: 'msg-2', role: 'assistant', content: 'Done.', createdAt: 2 }),
       ];
       const incoming = [msg({ id: 'msg-3', role: 'user', content: 'yes', createdAt: 3 })];
       const result = mergeMessages(prev, incoming, 'append');
-      // Suppressed by content dedup — the next poll (replace) will correct this
-      expect(result).toHaveLength(2);
+      expect(result.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'msg-3']);
     });
 
-    it('full dual-delivery scenario: optimistic → WS confirmed → batch confirmed', () => {
-      // Step 1: User sends follow-up → optimistic added
+    it('a repeated message sent from this page: optimistic row → confirmed row', () => {
+      const loaded = [
+        msg({ id: 'msg-1', role: 'user', content: 'yes', createdAt: 1 }),
+        msg({ id: 'msg-2', role: 'assistant', content: 'Done.', createdAt: 2 }),
+      ];
       const afterOptimistic = mergeMessages(
-        [],
-        [msg({ id: 'optimistic-abc', role: 'user', content: 'Fix the bug', createdAt: 1 })],
+        loaded,
+        [msg({ id: 'optimistic-abc', role: 'user', content: 'yes', createdAt: 3 })],
         'append'
       );
-      expect(afterOptimistic).toHaveLength(1);
+      expect(afterOptimistic.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'optimistic-abc']);
 
-      // Step 2: DO WebSocket broadcasts confirmed message → replaces optimistic
-      const afterWsBroadcast = mergeMessages(
+      // The confirmed row replaces the optimistic one, not the earlier confirmed 'yes'.
+      const afterConfirmed = mergeMessages(
         afterOptimistic,
-        [msg({ id: 'ws-123', role: 'user', content: 'Fix the bug', createdAt: 1 })],
+        [msg({ id: 'ws-123', role: 'user', content: 'yes', createdAt: 3 })],
         'append'
       );
-      expect(afterWsBroadcast).toHaveLength(1);
-      expect(afterWsBroadcast[0]!.id).toBe('ws-123');
+      expect(afterConfirmed.map((m) => m.id)).toEqual(['msg-1', 'msg-2', 'ws-123']);
+    });
 
-      // Step 3: VM agent batch broadcasts same message with different ID → should be skipped
-      const afterBatch = mergeMessages(
-        afterWsBroadcast,
-        [msg({ id: 'batch-456', role: 'user', content: 'Fix the bug', createdAt: 2 })],
+    it('one confirmed row claims one optimistic row when the same text was sent twice', () => {
+      const prev = [
+        msg({ id: 'optimistic-a', role: 'user', content: 'go', createdAt: 1 }),
+        msg({ id: 'optimistic-b', role: 'user', content: 'go', createdAt: 2 }),
+      ];
+      const result = mergeMessages(
+        prev,
+        [msg({ id: 'ws-1', role: 'user', content: 'go', createdAt: 1 })],
         'append'
       );
-      expect(afterBatch).toHaveLength(1);
-      expect(afterBatch[0]!.id).toBe('ws-123');
+      expect(result).toHaveLength(2);
+      expect(result.map((m) => m.id)).toContain('ws-1');
     });
 
     it('reconciles optimistic AND appends new message in a single incoming batch', () => {
