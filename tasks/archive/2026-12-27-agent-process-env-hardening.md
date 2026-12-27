@@ -55,19 +55,40 @@ Background and details: SAM idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
 - [x] API: Origin CA issuance only for `runtime = 'vm'` nodes (fails closed for any other runtime),
       with unit and real-D1 Workers tests and a VM control
 - [x] Specialist review (security-auditor, go-specialist, cloudflare-specialist, test-engineer,
-      task-completion-validator): all findings addressed or recorded below
+      task-completion-validator): all findings addressed; remaining items are listed under
+      Follow-ups below
 - [x] Follow-up work is tracked in the SAM idea
-- [ ] Staging: an Instant chat's agent-started process does not see the credential; chat starts,
-      answers, sleeps and wakes; heartbeat, message reporting and snapshot still work
+- [x] Staging: an Instant chat's agent-started process does not see the credential; chat starts,
+      answers, sleeps and wakes; heartbeat, message reporting and snapshot still work (staging2,
+      commit `2a7996303`, evidence and video in the PR #3304 body)
 
 ## Acceptance Criteria
 
-- [ ] A process started by the coding agent in an Instant chat on staging does not have
-      `CALLBACK_TOKEN` in its environment
-- [ ] Instant chats still start, answer a prompt, sleep and wake on staging
-- [ ] Node heartbeat, message reporting and snapshots still work on staging
+- [x] A process started by the coding agent in an Instant chat on staging does not have
+      `CALLBACK_TOKEN` in its environment (PR #3304 staging evidence, 12:06Z answer)
+- [x] Instant chats still start, answer a prompt, sleep and wake on staging (slept 12:25Z, woke
+      12:26Z with the earlier answer recalled)
+- [x] Node heartbeat, message reporting and snapshots still work on staging (heartbeats every
+      minute until sleep; the agent's answers were reported into the chat; the snapshot restored)
 - [x] Every child spawn site has a discriminating test
 - [x] Origin CA issuance refused for Instant nodes, still issued for VM nodes
+
+## Follow-ups
+
+Closed out by task `01MAVV8TK8V0CPJ5QWZQHB9A0N` (PR #3316) after a task-completion-validator run
+against the merged commit `d769b9665`.
+
+- `tasks/backlog/2026-12-27-own-machine-running-slots-keep-docker-init.md`: slots already running at
+  an agent update keep the old start-up and agent process until they restart.
+- `tasks/backlog/2026-12-27-instant-node-address-dns-rows-from-older-builds.md`: address and DNS rows
+  written by older Instant nodes stay until the node is deleted.
+- `tasks/backlog/2026-12-27-agent-hardening-failure-not-reported.md`: a failed non-dumpable step is
+  logged at error level only in the process's own log.
+- `tasks/backlog/2026-12-27-agent-start-before-hardening-window.md`: the start-up window before
+  hardening applies.
+- `tasks/backlog/2026-12-27-instant-git-token-node-status-race.md`: staging finding during this PR.
+- `tasks/backlog/2026-12-27-snapshot-tests-depend-on-codex-home.md`: test environment finding.
+- Further notes in idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
 
 ## References
 

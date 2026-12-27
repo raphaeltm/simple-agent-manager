@@ -70,8 +70,10 @@ validate it against the merged code, archive it, and give every leftover a track
       status check); the existing post-wake MCP case still passes.
 - [x] Each guard deleted once (see PR body for the reddened tests)
 - [x] Docs: `apps/www/src/content/docs/docs/architecture/security.md` credential generations
-- [ ] PR #3304 task file: run task-completion-validator against merged d769b9665, archive it
-- [ ] #3304 leftovers: confirm from PR body + idea updates; give each a home (idea or backlog file)
+- [x] PR #3304 task file: task-completion-validator run against merged d769b9665; staging items
+      checked from the #3304 PR evidence; archived. One finding outside this scope (own machines on
+      macOS) reported to the coordinator before any change
+- [x] #3304 leftovers homed in `tasks/backlog/` (listed under Follow-ups in the archived task file)
 
 ## Acceptance criteria
 
