@@ -15,6 +15,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log, serializeError } from '../lib/logger';
 import { stripPreviewAuthCookies } from '../lib/preview-cookies';
+import { applyWorkspaceResponseCookiePolicy } from '../lib/workspace-session-cookies';
 import { parseWorkspaceSubdomain } from '../lib/workspace-subdomain';
 import { isPastHardExpiry } from '../services/agent-sign-in/session-cap';
 import { signWorkspaceConnectionToken, verifyWorkspaceConnectionToken } from '../services/jwt';
@@ -325,18 +326,7 @@ export async function workspaceSubdomainProxy(
     const redirectFailure = refuseNodeRedirect(response, targetPort, containerUrl);
     if (redirectFailure) return redirectFailure;
 
-    if (targetPort !== null) {
-      const responseHeaders = new Headers(response.headers);
-      responseHeaders.delete('set-cookie');
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: responseHeaders,
-        // A 101 response must carry its accepted socket through cookie filtering.
-        webSocket: response.webSocket,
-      });
-    }
-    return response;
+    return applyWorkspaceResponseCookiePolicy(response, targetPort, c.req.raw.headers, baseDomain);
   }
 
   // Proxy to the VM agent via its proxied (orange-clouded) backend hostname.
@@ -470,21 +460,8 @@ export async function workspaceSubdomainProxy(
   const redirectFailure = refuseNodeRedirect(response, targetPort, vmUrl);
   if (redirectFailure) return redirectFailure;
 
-  // 5e: Strip Set-Cookie headers from container responses on port-proxy path.
-  // Prevents a malicious container app from overwriting the sam_port_access cookie.
-  if (targetPort !== null) {
-    const headers = new Headers(response.headers);
-    headers.delete('set-cookie');
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-      // Preserve preview WebSockets (including dev-server HMR).
-      webSocket: response.webSocket,
-    });
-  }
-
-  return response;
+  // Port hosts drop every app Set-Cookie; workspace hosts keep agent session cookies host-only.
+  return applyWorkspaceResponseCookiePolicy(response, targetPort, c.req.raw.headers, baseDomain);
 }
 
 /** Node control redirects fail; application redirects may pass without the injected SAM JWT.

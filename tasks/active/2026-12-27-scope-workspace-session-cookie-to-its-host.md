@@ -1,0 +1,53 @@
+# Scope the workspace session cookie to its host
+
+SAM task `01MAV2EQAN6ZJTH6RNDRQV0WW5`, branch `sam/scope-servers-browser-session-qv0ww5`.
+
+## Problem
+
+The VM agent turns a workspace connection token into a browser session and sets two cookies,
+`vm_session_<workspaceId>` and the older unscoped `vm_session`. They were set for the whole base
+domain and lived for `SESSION_TTL` (24 h) whatever the token's own lifetime. They should belong to
+the one `ws-<id>` hostname that set them and end when the token that created them ends.
+
+## Research findings
+
+- Cookie creation: `packages/vm-agent/internal/auth/session.go` (`SetCookieForWorkspace`, `sessionExpiry`);
+  domain was derived in `internal/server/server_constructor.go` from `ControlPlaneURL`.
+- Consumers: `workspace_request_auth.go` and `workspace_websocket_auth.go` read the cookie first, then
+  Bearer, then `?token=`. The web app sends `?token=` on every agent call (files, git, raw, events,
+  ports, agent and boot-log WebSockets) and `useTokenRefresh` refreshes it before expiry, so no SAM
+  surface needs the cookie on another hostname; the token is the re-proof path.
+- BetterAuth cookies are host-only on `api.` (no cross-subdomain option in `apps/api/src/auth.ts`).
+- Worker `routes/workspace-subdomain-proxy.ts` returns agent `Set-Cookie` on workspace hosts (VM and
+  Instant paths) and drops every `Set-Cookie` on port hosts; agent redirects on workspace hosts are
+  refused (`refuseNodeRedirect`), so a redirect never carries the cookie to the browser.
+- Token lifetime: `WORKSPACE_CONNECTION_TOKEN_EXPIRY_MS` (1 h default). Session upper bound stays
+  `SESSION_TTL` (24 h default, configurable).
+
+## Runtimes
+
+| Runtime           | Agent change                        | Worker rewrite                                 |
+| ----------------- | ----------------------------------- | ---------------------------------------------- |
+| Rented VM         | new servers only                    | yes                                            |
+| Deployment server | same agent binary: new servers only | only for requests that arrive on a ws- host    |
+| Instant container | new container image                 | yes                                            |
+| Own machine       | when the machine updates its agent  | yes, except self-host Caddy-carried WebSockets |
+
+## Checklist
+
+- [x] Agent: cookies host-only, `SameSite=Strict`; drop the cookie-domain config
+- [x] Agent: session expiry = min(`SESSION_TTL`, token `exp`, `sessionNotAfter`)
+- [x] Agent tests through the real server handler: host-only cookies; session ends with token; fresh token re-proves
+- [x] Worker: rewrite `vm_session*` Set-Cookie to host-only and expire domain-wide copies on workspace hosts (VM + Instant, 200 + 101)
+- [x] Worker tests through the real entry point, incl. 101, redirect, non-session cookie control, port-host control
+- [x] Docs: `architecture/security.md`, `guides/agent-sign-in.md`
+- [ ] Specialist review
+- [ ] Staging: fresh server on this build, browser checks, token expiry crossed, annotated video
+- [ ] Merge and main CI
+
+## Acceptance criteria
+
+- Session cookies have no `Domain` attribute on new agents, and on old agents behind the Worker.
+- A session made from a token ends no later than that token; a fresh token starts a new one.
+- A long-open tab keeps working across token expiry with no 401 on the workspace host.
+- Port hosts still receive no SAM cookies and set none.
