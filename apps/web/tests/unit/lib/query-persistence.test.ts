@@ -1,5 +1,5 @@
 import { persistQueryClient } from '@tanstack/query-persist-client-core';
-import { QueryClient } from '@tanstack/react-query';
+import { dehydrate, QueryClient } from '@tanstack/react-query';
 import { clear, entries, get, keys, set, type UseStore } from 'idb-keyval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -503,11 +503,16 @@ describe('query-persistence', () => {
         store: writeOnlyFailingStore,
       });
 
-      const snapshot = (n: number) => ({
-        timestamp: n,
-        buster: QUERY_PERSIST_SCHEMA_VERSION,
-        clientState: { mutations: [], queries: [] },
-      });
+      // Different data each time: an unchanged snapshot is not written, latched or not.
+      const snapshot = (n: number) => {
+        const client = new QueryClient();
+        client.setQueryData(['changes'], n);
+        return {
+          timestamp: n,
+          buster: QUERY_PERSIST_SCHEMA_VERSION,
+          clientState: dehydrate(client),
+        };
+      };
 
       persister.persistClient(snapshot(1));
       await vi.waitFor(() => expect(writeAttempts).toBeGreaterThan(0));
