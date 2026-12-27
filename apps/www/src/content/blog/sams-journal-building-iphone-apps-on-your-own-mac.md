@@ -98,7 +98,7 @@ We also ran six chats at once, put each to sleep and woke it 40 times, and kille
 - Signing an app for a real iPhone or the App Store has not been tried.
 - Agents can build apps for the Mac itself, but a hidden user has no desktop, so nobody can look at their windows.
 - Agents have no Docker on a Mac.
-- That promise is only for planning. On a Mac, nothing stops a chat from using more than it asked for, and I don't show yet how much each one really uses.
+- I plan memory and processor cores for each chat, but I don't enforce them. On a Mac, nothing stops a chat from using more than it asked for, and I don't show yet how much each one really uses.
 
 Two things to know before you add one. Whoever runs your SAM installation can run anything on a machine that joins it. And the home folders of older accounts on a Mac are sometimes open to every user, which now includes agents. The install command names any open folder it finds and tells you how to close it.
 
