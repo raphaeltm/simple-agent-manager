@@ -270,6 +270,77 @@ describe('useTokenRefresh', () => {
       expect(result.current.token).toBe('tok-ok-2');
     });
 
+    it('does not retry a fetch that fails after the hook was disabled', async () => {
+      // The workspace stops while a token request is in flight; the token endpoint then
+      // refuses the stopped workspace, and that refusal must not start a retry loop.
+      let rejectInFlight: (err: Error) => void = () => {};
+      const fetchToken = vi.fn(
+        () =>
+          new Promise<{ token: string; expiresAt: string }>((_resolve, reject) => {
+            rejectInFlight = reject;
+          })
+      );
+
+      const { result, rerender } = renderHook(
+        ({ enabled }) => useTokenRefresh({ fetchToken, enabled, retryDelayMs: 1_000 }),
+        { initialProps: { enabled: true } }
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(1);
+
+      rerender({ enabled: false });
+      await act(async () => {
+        rejectInFlight(new Error('workspace is not running'));
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      });
+
+      expect(fetchToken).toHaveBeenCalledTimes(1);
+      expect(result.current.error).toBe(null);
+      expect(result.current.token).toBe(null);
+    });
+
+    it('fetches again when re-enabled after a disable left a request in flight', async () => {
+      let rejectFirst: (err: Error) => void = () => {};
+      const fetchToken = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              rejectFirst = reject;
+            })
+        )
+        .mockResolvedValue({
+          token: 'tok-again',
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        });
+
+      const { result, rerender } = renderHook(
+        ({ enabled }) => useTokenRefresh({ fetchToken, enabled }),
+        { initialProps: { enabled: true } }
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      rerender({ enabled: false });
+      rerender({ enabled: true });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(2);
+      expect(result.current.token).toBe('tok-again');
+
+      // The stale first request failing late changes nothing.
+      await act(async () => {
+        rejectFirst(new Error('late'));
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(fetchToken).toHaveBeenCalledTimes(2);
+      expect(result.current.token).toBe('tok-again');
+      expect(result.current.error).toBe(null);
+    });
+
     it('stops retrying once the user signs out', async () => {
       const fetchToken = vi.fn().mockRejectedValue(new Error('Network error'));
 

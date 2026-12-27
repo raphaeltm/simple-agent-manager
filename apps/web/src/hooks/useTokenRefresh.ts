@@ -81,6 +81,13 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
   /** When the current token is due for refresh (ms epoch); null until the first token. */
   const refreshDueAtRef = useRef<number | null>(null);
   const consecutiveFailuresRef = useRef(0);
+  /**
+   * Bumped whenever the hook is enabled, disabled or signed out. A fetch that started under
+   * an older generation is dropped when it settles, so a request in flight when the
+   * workspace stops cannot schedule a refresh or retry against a disabled hook.
+   */
+  const generationRef = useRef(0);
+  const enabledRef = useRef(enabled);
 
   const clearRefreshTimer = useCallback(() => {
     if (refreshTimerRef.current) {
@@ -129,28 +136,37 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
   }, [retryDelayMs, maxRetryDelayMs, clearRefreshTimer]);
 
   const doFetch = useCallback(async () => {
-    if (fetchingRef.current) return;
+    if (fetchingRef.current || !enabledRef.current) return;
     fetchingRef.current = true;
 
     const epochAtStart = getAuthEpoch();
+    const generationAtStart = generationRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      generationRef.current !== generationAtStart ||
+      isAuthRevoked() ||
+      getAuthEpoch() !== epochAtStart;
 
     try {
       setLoading((prev) => (token === null ? true : prev));
       setError(null);
 
       const result = await fetchTokenRef.current();
-      if (!mountedRef.current || isAuthRevoked() || getAuthEpoch() !== epochAtStart) return;
+      if (isStale()) return;
 
       consecutiveFailuresRef.current = 0;
       setToken(result.token);
       scheduleRefresh(result.expiresAt);
     } catch (err) {
-      if (!mountedRef.current || isAuthRevoked() || getAuthEpoch() !== epochAtStart) return;
+      if (isStale()) return;
       setError(err instanceof Error ? err.message : 'Token fetch failed');
       consecutiveFailuresRef.current += 1;
       scheduleRetry();
     } finally {
-      fetchingRef.current = false;
+      // A newer generation may already have its own fetch in flight; leave its guard alone.
+      if (generationRef.current === generationAtStart) {
+        fetchingRef.current = false;
+      }
       if (mountedRef.current) {
         setLoading(false);
       }
@@ -163,6 +179,9 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
   // Initial fetch and cleanup
   useEffect(() => {
     mountedRef.current = true;
+    enabledRef.current = enabled;
+    generationRef.current += 1;
+    fetchingRef.current = false;
 
     if (!enabled) {
       setToken(null);
@@ -210,6 +229,7 @@ export function useTokenRefresh(options: UseTokenRefreshOptions): UseTokenRefres
       setToken(null);
       setError(null);
       fetchingRef.current = false;
+      generationRef.current += 1;
       refreshDueAtRef.current = null;
       consecutiveFailuresRef.current = 0;
     });
