@@ -44,6 +44,8 @@ type D1ResultMap = {
         vm_location?: string;
         agent_version?: string | null;
         placement_explanation_json?: string | null;
+        last_metrics?: string | null;
+        last_heartbeat_at?: string | null;
       })
     | null;
   existingNodes?: Array<
@@ -61,6 +63,8 @@ type D1ResultMap = {
     resolvedReservationJson: string | null;
     /** Workspace status; defaults to `running`. `creating` rows are the node's startup backlog. */
     status?: string;
+    /** Workspace profile; defaults to `full`. A creating `lightweight` row does not queue. */
+    workspaceProfile?: 'full' | 'lightweight';
   }>;
   healthByNode?: Record<
     string,
@@ -324,6 +328,12 @@ function createStatement(sql: string, results: D1ResultMap) {
             reservationJson: row.resolvedReservationJson,
             workspaceId: `ws-${row.nodeId}-${index}`,
             status: row.status ?? 'running',
+            // Mirrors `startupQueueWorkspaceSql`: a creating full-profile row is a queued build.
+            inStartupQueue:
+              (row.status ?? 'running') === 'creating' &&
+              (row.workspaceProfile ?? 'full') !== 'lightweight'
+                ? 1
+                : 0,
           })),
         });
       }
@@ -1539,6 +1549,32 @@ describe('TaskRunner node selection VM size minimum behavior', () => {
       expect(state.stepResults.rankedStartupBacklog).toEqual({ nodeId: 'node-one', backlog: 1 });
     });
 
+    it('does not count lightweight starts as queued builds', async () => {
+      const selection = capacityPoolSelection('user', { strategy: 'pack' });
+      const state = busyBuildState({ selection });
+      const rc = createContext({
+        existingNodes: [
+          busyBuildNode('node-light', selection),
+          busyBuildNode('node-full', selection),
+        ],
+        // Three lightweight setups starting skip the build slot (provisionBuildsDevcontainer),
+        // so node-light has no queue; node-full has one full build waiting.
+        workspaceReservations: [
+          ...reservationsOn('node-light', 3, state).map((row) => ({
+            ...row,
+            workspaceProfile: 'lightweight' as const,
+          })),
+          ...reservationsOn('node-full', 1, state),
+        ],
+        healthByNode: healthyAgents('node-light', 'node-full'),
+      });
+
+      await handleNodeSelection(state, rc);
+
+      expect(state.stepResults.nodeId).toBe('node-light');
+      expect(state.stepResults.rankedStartupBacklog).toEqual({ nodeId: 'node-light', backlog: 0 });
+    });
+
     it('prefers an idle node over one with a single active build and no waiters', async () => {
       const selection = capacityPoolSelection('user', { strategy: 'pack' });
       const state = busyBuildState({ selection });
@@ -1788,78 +1824,111 @@ describe('TaskRunner node selection VM size minimum behavior', () => {
       expect(state.stepResults.nodeId).toBe(expected);
     });
 
-    it('does not let the warm shortcut take a warm-flagged node that already has a start queued', async () => {
-      const now = new Date().toISOString();
-      const state = createState();
-      const tryClaim = vi.fn().mockResolvedValue({
-        claimed: true,
-        state: {
-          nodeId: 'warm-raced',
-          status: 'active',
-          warmSince: null,
-          claimedByTask: state.taskId,
-        },
-      });
-      const metrics = idleBuildMetrics();
-      const rc = createContext({
-        // An ordinary placement reserved onto this node before NodeLifecycle cleared warm_since.
-        warmNodes: [
-          {
-            id: 'warm-raced',
-            vm_size: 'large',
-            vm_location: 'fsn1',
-            agent_version: 'current-sha',
+    // A queued full build makes the warm shortcut leave the node to the occupied ranking; a
+    // lightweight start holds no build slot, so the node still counts as empty for it.
+    it.each([
+      { profile: 'full' as const, claims: false },
+      { profile: 'lightweight' as const, claims: true },
+    ])(
+      'lets the warm shortcut take a warm-flagged node with a $profile start pending: $claims',
+      async ({ profile, claims }) => {
+        const now = new Date().toISOString();
+        const state = createState();
+        const tryClaim = vi.fn().mockResolvedValue({
+          claimed: true,
+          state: {
+            nodeId: 'warm-raced',
+            status: 'active',
+            warmSince: null,
+            claimedByTask: state.taskId,
           },
-        ],
-        freshWarmNode: { status: 'running', warm_since: now, agent_version: 'current-sha' },
-        existingNodes: [
-          {
-            id: 'warm-raced',
-            vm_size: 'large',
-            vm_location: 'fsn1',
-            health_status: 'healthy',
-            last_metrics: busyBuildMetrics(),
-            last_heartbeat_at: now,
+        });
+        const metrics = idleBuildMetrics();
+        const rc = createContext({
+          // An ordinary placement reserved onto this node before NodeLifecycle cleared warm_since.
+          warmNodes: [
+            {
+              id: 'warm-raced',
+              vm_size: 'large',
+              vm_location: 'fsn1',
+              agent_version: 'current-sha',
+            },
+          ],
+          // The fresh read carries the node's telemetry: this node is occupied, so the
+          // warm shortcut's capacity check needs live metrics to admit the task.
+          freshWarmNode: {
+            status: 'running',
+            warm_since: now,
             agent_version: 'current-sha',
-          },
-          {
-            id: 'node-idle',
-            vm_size: 'large',
-            vm_location: 'fsn1',
-            health_status: 'healthy',
             last_metrics: metrics,
             last_heartbeat_at: now,
-            agent_version: 'current-sha',
           },
-        ],
-        workspaceReservations: [
-          {
+          existingNodes: [
+            {
+              id: 'warm-raced',
+              vm_size: 'large',
+              vm_location: 'fsn1',
+              health_status: 'healthy',
+              last_metrics: busyBuildMetrics(),
+              last_heartbeat_at: now,
+              agent_version: 'current-sha',
+            },
+            {
+              id: 'node-idle',
+              vm_size: 'large',
+              vm_location: 'fsn1',
+              health_status: 'healthy',
+              last_metrics: metrics,
+              last_heartbeat_at: now,
+              agent_version: 'current-sha',
+            },
+          ],
+          workspaceReservations: [
+            {
+              nodeId: 'warm-raced',
+              resolvedReservationJson: JSON.stringify({
+                cpuMillis: 500,
+                memoryMb: 1_024,
+                diskMb: 1_024,
+                exclusiveNode: false,
+                source: 'task',
+                sourceId: 'other-task',
+                version: 1,
+              }),
+              status: 'creating',
+              workspaceProfile: profile,
+            },
+          ],
+          healthByNode: healthyAgents('warm-raced', 'node-idle'),
+        });
+        const releaseClaim = vi.fn().mockResolvedValue({
+          released: true,
+          state: { nodeId: 'warm-raced', status: 'warm', warmSince: 1, claimedByTask: null },
+        });
+        rc.env.NODE_LIFECYCLE = {
+          idFromName: vi.fn((id: string) => id),
+          get: vi.fn(() => ({ tryClaim, releaseClaim })),
+        } as unknown as DurableObjectNamespace;
+
+        await handleNodeSelection(state, rc);
+
+        if (claims) {
+          // The warm shortcut itself succeeded: it selected the claimed node and kept
+          // the claim, rather than releasing it and falling through to ordinary selection.
+          expect(tryClaim).toHaveBeenCalled();
+          expect(releaseClaim).not.toHaveBeenCalled();
+          expect(state.stepResults).toMatchObject({
             nodeId: 'warm-raced',
-            resolvedReservationJson: JSON.stringify({
-              cpuMillis: 500,
-              memoryMb: 1_024,
-              diskMb: 1_024,
-              exclusiveNode: false,
-              source: 'task',
-              sourceId: 'other-task',
-              version: 1,
-            }),
-            status: 'creating',
-          },
-        ],
-        healthByNode: healthyAgents('warm-raced', 'node-idle'),
-      });
-      rc.env.NODE_LIFECYCLE = {
-        idFromName: vi.fn((id: string) => id),
-        get: vi.fn(() => ({ tryClaim, releaseClaim: vi.fn() })),
-      } as unknown as DurableObjectNamespace;
-
-      await handleNodeSelection(state, rc);
-
-      expect(tryClaim).not.toHaveBeenCalled();
-      expect(state.stepResults.nodeId).toBe('node-idle');
-      expect(rc.advanceToStep).toHaveBeenCalledWith(state, 'workspace_creation');
-    });
+            claimedWarmNodeId: 'warm-raced',
+            autoProvisioned: false,
+          });
+        } else {
+          expect(tryClaim).not.toHaveBeenCalled();
+          expect(state.stepResults.nodeId).toBe('node-idle');
+        }
+        expect(rc.advanceToStep).toHaveBeenCalledWith(state, 'workspace_creation');
+      }
+    );
   });
 
   it('keeps aggregate resource rejection for a first human conversation on a building host', async () => {

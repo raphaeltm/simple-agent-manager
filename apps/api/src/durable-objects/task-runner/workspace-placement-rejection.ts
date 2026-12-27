@@ -59,12 +59,17 @@ interface PlacementRefusal {
  * reservation, the guard is dropped, so a run that keeps losing the race to the shortest queue
  * still places. Every capacity,
  * telemetry and authority guard stays in the reservation SQL either way.
+ *
+ * A lightweight run gets no guard: the VM agent starts it without waiting for the build slot
+ * (`provisionBuildsDevcontainer`), so a queue that grew after ranking cannot delay it. Ranking
+ * still prefers the node with fewer queued builds, as a contention preference only.
  */
 export async function resolveStartupBacklogGuard(
   state: TaskRunnerState,
   rc: TaskRunnerContext,
   nodeId: string
 ): Promise<number | null> {
+  if (state.config.workspaceProfile === 'lightweight') return null;
   const ranked = state.stepResults.rankedStartupBacklog;
   if (!ranked || ranked.nodeId !== nodeId) return null;
   const conflicts = state.startupBacklogConflicts ?? 0;

@@ -679,6 +679,21 @@ func TestCollectDockerUsesConfiguredCLIForAllQueries(t *testing.T) {
 	}
 }
 
+func TestCollectNeverAsksDockerWhereThereIsNone(t *testing.T) {
+	for _, without := range []bool{false, true} {
+		logPath := installFakeDockerCLI(t, "collector")
+		t.Setenv("PATH", filepath.Dir(logPath))
+		info, err := NewCollector(CollectorConfig{NoDocker: without}).Collect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked, _ := os.ReadFile(logPath)
+		if (len(asked) == 0) != without || info.Docker.ContainerList == nil || info.Docker.Error != nil {
+			t.Errorf("NoDocker %v: asked %q, docker %+v", without, asked, info.Docker)
+		}
+	}
+}
+
 func TestCollectDockerContainerStatsForLabelsUsesDockerLabelFunctionFormatter(t *testing.T) {
 	logPath := installFakeDockerCLI(t, "json-labels")
 	labelValue := `/workspace/repo "quoted",comma\path`

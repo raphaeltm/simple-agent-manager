@@ -213,6 +213,56 @@ describe('server-side sleep pushed to an open chat', () => {
     expect(result.current.sessionState).toBe('active');
   });
 
+  /**
+   * Staging, 2026-12-27: a chat woke on another machine, its agent refused the old session, and
+   * the server marked the chat failed for a few seconds before it started a fresh agent. The open
+   * page said "This session has ended" until it was reloaded.
+   */
+  async function renderWaking() {
+    const waking = { attemptId: '01WAKEATTEMPT', phase: 'agent_session' };
+    mocks.getChatSession.mockResolvedValue(detail({ status: 'sleeping', wake: waking }));
+    const view = renderHook(() => useSessionLifecycle('proj-1', 'sess-1', false), { wrapper });
+    await waitFor(() => expect(view.result.current.isWaking).toBe(true));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0]!;
+    act(() => socket.open());
+    await waitFor(() => expect(mocks.getChatSession).toHaveBeenCalledTimes(2));
+    return { ...view, socket, waking };
+  }
+
+  it('stays with a wake whose chat is marked failed on the way to a fresh agent', async () => {
+    const { result, socket, waking } = await renderWaking();
+    const failedRead = deferred<ReturnType<typeof detail>>();
+    mocks.getChatSession.mockReturnValueOnce(failedRead.promise);
+
+    act(() => socket.deliver({ type: 'session.failed', payload: { sessionId: 'sess-1' } }));
+    await waitFor(() => expect(mocks.getChatSession).toHaveBeenCalledTimes(3));
+    expect(result.current.sessionState).toBe('sleeping');
+
+    await act(async () => {
+      failedRead.resolve(detail({ status: 'failed', wake: waking }));
+      await failedRead.promise;
+    });
+    await waitFor(() => expect(result.current.session?.status).toBe('failed'));
+    expect(result.current.sessionState).toBe('sleeping');
+    expect(result.current.isWaking).toBe(true);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+
+    mocks.getChatSession.mockResolvedValue(detail({ status: 'active' }));
+    act(() => socket.deliver(sessionUpdated({ status: 'active', workspaceId: 'ws-2' })));
+    await waitFor(() => expect(result.current.sessionState).toBe('active'));
+  });
+
+  it('shows a chat as ended when its wake really failed', async () => {
+    const { result, socket } = await renderWaking();
+    mocks.getChatSession.mockResolvedValue(detail({ status: 'failed' }));
+
+    act(() => socket.deliver({ type: 'session.failed', payload: { sessionId: 'sess-1' } }));
+
+    await waitFor(() => expect(result.current.sessionState).toBe('terminated'));
+    expect(result.current.isWaking).toBe(false);
+  });
+
   it('a reconcile read overtaken by a later push keeps its rows but not its session', async () => {
     const { result, socket } = await renderConnected();
     const reconcileRead = deferred<ReturnType<typeof detail>>();

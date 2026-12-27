@@ -58,3 +58,32 @@ it('refreshes a sleeping chat when only the provider wait changes or clears', as
   );
   expect(setTaskEmbed).toHaveBeenCalledTimes(4);
 });
+
+it.each([
+  [true, 1],
+  [false, 0],
+])(
+  'reads a failed chat again only while its wake goes on (waking: %s)',
+  async (isWaking, reads) => {
+    vi.useFakeTimers();
+    mocks.fetch.mockReset();
+    mocks.fetch.mockResolvedValue({ session: { id: 'session', status: 'failed' }, messages: [] });
+    const input = {
+      projectId: 'project',
+      sessionId: 'session',
+      session: { id: 'session', status: 'failed' },
+      isWaking,
+      connectionState: 'connected',
+      mergeRecentWindow: vi.fn().mockResolvedValue(undefined),
+      sleepingWakePendingRef: { current: false },
+      setSession: vi.fn(),
+      setTaskEmbed: vi.fn(),
+      hydrateState: vi.fn(),
+      hydratePlan: vi.fn(),
+      hydrateWakeProgress: vi.fn(),
+    } as unknown as Parameters<typeof useFallbackSessionPoll>[0];
+    renderHook(() => useFallbackSessionPoll(input));
+    await act(() => vi.advanceTimersByTimeAsync(CHAT_FALLBACK_POLL_MS));
+    expect(mocks.fetch).toHaveBeenCalledTimes(reads);
+  }
+);

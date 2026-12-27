@@ -25,9 +25,10 @@ export const RESOURCE_REQUIREMENTS_SOURCES = [
 export interface ActiveWorkspaceReservationUsage {
   activeCount: number;
   /**
-   * Workspaces still starting on the node (`status = 'creating'`): reserved but not yet
-   * dispatched, building, or waiting for the node's single build slot. The node builds one
-   * workspace at a time, so this is the startup queue a new placement would join. Only
+   * Full-profile workspaces still starting on the node (`status = 'creating'`): reserved but
+   * not yet dispatched, building, or waiting for the node's single build slot. The node builds
+   * one devcontainer at a time, so this is the startup queue a new full build would join.
+   * Lightweight setups skip the build slot on the VM agent and are not counted. Only
    * `loadActiveWorkspaceReservationUsage` knows row status; other aggregations report 0.
    */
   startupBacklog: number;

@@ -48,8 +48,9 @@ func newFakeControlPlane(t *testing.T, terminalPath string, terminalStatus int) 
 		cp.mu.Unlock()
 		switch {
 		case r.URL.Path == terminalPath:
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(terminalStatus)
-			_, _ = w.Write([]byte(`{"error":"GONE","message":"resource is gone"}`))
+			_, _ = w.Write([]byte(samRejectionBody(terminalStatus)))
 		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
 			_, _ = w.Write([]byte(`{"status":"running","healthStatus":"healthy"}`))
 		default:

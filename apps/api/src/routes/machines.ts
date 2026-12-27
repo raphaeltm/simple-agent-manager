@@ -81,14 +81,20 @@ const positiveInt = (max: number) =>
 const EnrollSchema = v.object({
   code: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
   installId: v.pipe(v.string(), v.uuid()),
-  facts: v.object({
-    hostname: v.pipe(v.string(), v.maxLength(255)),
-    os: v.literal('linux'),
-    arch: v.picklist(['amd64', 'arm64']),
-    vcpu: positiveInt(1024),
-    memoryMb: positiveInt(16 * 1024 * 1024),
-    diskGb: positiveInt(1024 * 1024),
-  }),
+  facts: v.pipe(
+    v.object({
+      hostname: v.pipe(v.string(), v.maxLength(255)),
+      os: v.picklist(['linux', 'darwin']),
+      arch: v.picklist(['amd64', 'arm64']),
+      vcpu: positiveInt(1024),
+      memoryMb: positiveInt(16 * 1024 * 1024),
+      diskGb: positiveInt(1024 * 1024),
+    }),
+    v.check(
+      ({ os, arch }) => os !== 'darwin' || arch === 'arm64',
+      'Only Macs with Apple silicon can be added'
+    )
+  ),
 });
 
 machinesRoutes.get('/', requireAuth(), requireApproved(), async (c) =>
@@ -109,8 +115,13 @@ machinesRoutes.post(
     await requireMayUsePool(c.env, user.id, pool);
     const created = await createMachineEnrollment(c.env, { userId: user.id, name, pool });
     const script = `https://api.${c.env.BASE_DOMAIN}/api/machines/install.sh`;
+    // The code is on no command line, which other users of that computer could read: echo is part of
+    // the shell. It is made of letters, digits, "_" and "-".
     return c.json(
-      { ...created, command: `curl -fsSL ${script} | sudo sh -s -- --code ${created.code}` },
+      {
+        ...created,
+        command: `{ echo SAM_JOIN_CODE=${created.code}; curl -fsSL ${script}; } | sudo sh`,
+      },
       201,
       { 'Cache-Control': 'no-store' }
     );

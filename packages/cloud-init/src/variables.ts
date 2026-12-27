@@ -90,7 +90,7 @@ export interface CloudInitVariables {
   cfIpFetchTimeout?: string;
   /** Reuse built devcontainer images through R2 (default: false) */
   devcontainerCacheEnabled?: string;
-  /** Concurrent devcontainer build slots on a workspace VM (default: 1). */
+  /** Concurrent devcontainer build slots on a workspace VM (default: 1). Lightweight setups skip the slot. */
   workspaceBuildQueueDepth?: string;
   /** Swap file size in MB (default: 2048). Set to "0" to disable swap. */
   swapSizeMb?: string;

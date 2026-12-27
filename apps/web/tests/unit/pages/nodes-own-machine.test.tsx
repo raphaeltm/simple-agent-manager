@@ -43,7 +43,7 @@ import { ToastProvider } from '../../../src/hooks/useToast';
 import { Nodes } from '../../../src/pages/Nodes';
 
 const COMMAND =
-  'curl -fsSL https://api.example.com/api/machines/install.sh | sudo sh -s -- --code x';
+  '{ echo SAM_JOIN_CODE=x; curl -fsSL https://api.example.com/api/machines/install.sh; } | sudo sh';
 
 /** What the server knows; the page only ever learns it by asking. */
 let server: MachinesResponse;

@@ -274,15 +274,15 @@ func (s *Server) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// First check file exists and get size (no shell interpolation — pass path as arg)
-	sizeOutput, _, statErr := s.execInContainer(ctx, containerID, user, workDir, "stat", "-c", "%s", "--", readPath)
+	statOutput, _, statErr := s.statFile(ctx, containerID, user, workDir, readPath)
 	if statErr != nil {
 		writeError(w, http.StatusNotFound, "file not found")
 		return
 	}
 
-	sizeStr := strings.TrimSpace(sizeOutput)
 	var fileSize int64
-	if _, err := fmt.Sscanf(sizeStr, "%d", &fileSize); err != nil {
+	_, size, _ := strings.Cut(statOutput, "\t")
+	if _, err := fmt.Sscanf(size, "%d", &fileSize); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to determine file size")
 		return
 	}
