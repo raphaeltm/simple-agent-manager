@@ -44,6 +44,14 @@ This task extends renewal to own Linux machines. Own Macs stay refused (see belo
 - [x] Docs: `security.md`, api-reference skill; deferred-renewal wording notes the idle TTL
 - [ ] Narrow idea `01MAW0S18AH1DVTBHE8R17RNNT` to Macs
 - [ ] Staging proof on a Linux machine: not available (see below)
+- [x] Security review fixes: the shield record is set at slot creation and only cleared later (a
+      restarted slot from an earlier agent keeps a secret its chat could read); the broker adds
+      `slotSecretShielded` and the Worker requires it for own machines (a broker from before the check
+      is refused); a retry by the same install keeps the enrolled OS; test for a second machine's row
+- [x] Deferred (LOW): records across an agent downgrade
+      (`tasks/backlog/2026-12-27-own-machine-shield-record-across-downgrade.md`); start-up hardening
+      failure (not a practical path: `prctl(PR_SET_DUMPABLE, 0)` fails only on an invalid argument, and
+      `HardenProcess` reads the flag back)
 - [ ] Reviewers: task-completion-validator, security-auditor, go-specialist (one at a time)
 
 ## Staging Proof
@@ -60,6 +68,6 @@ host kernel's policy. The coordinator declined that variant.
 
 - [ ] An own Linux machine's chat gets a renewed SAM MCP token and keeps its SAM tools
 - [ ] An own Mac, or an own machine with missing or unreadable facts, is refused, token untouched
-- [ ] A workspace that is not running in a container started by the current agent is refused by the
-      broker until it starts again
+- [ ] A workspace whose slot was created by an earlier agent is refused by the broker, also after a
+      restart; the new slot a sleep and wake creates renews
 - [ ] Not merged without the coordinator's go

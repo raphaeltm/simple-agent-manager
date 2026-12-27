@@ -462,9 +462,15 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
         .run(USER_ID, OWN_NODE_ID, factsJson);
     }
 
-    async function renewOwn(): Promise<{ status: number; json: Record<string, unknown> }> {
+    /** As the machine's broker sends it: with its shielded marker unless `extra` says otherwise. */
+    async function renewOwn(
+      extra: Record<string, unknown> = { slotSecretShielded: true }
+    ): Promise<{ status: number; json: Record<string, unknown> }> {
       await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS, { workspaceId: OWN_WORKSPACE_ID });
-      return renew(await nodeBody(MCP_TOKEN, OWN_NODE_ID), { workspaceId: OWN_WORKSPACE_ID });
+      return renew(
+        { ...(await nodeBody(MCP_TOKEN, OWN_NODE_ID)), ...extra },
+        { workspaceId: OWN_WORKSPACE_ID }
+      );
     }
 
     function expectRefusedUntouched(result: { status: number; json: Record<string, unknown> }) {
@@ -484,6 +490,29 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
       expect(result.status).toBe(200);
       expect(result.json.renewed).toBe(true);
       expect(quotaCount(OWN_WORKSPACE_ID)).toBe(1);
+    });
+
+    it("an own Linux machine is refused without its broker's shielded marker", async () => {
+      enroll(JSON.stringify({ hostname: 'box', os: 'linux', arch: 'amd64', vcpu: 4 }));
+      // A broker from before the check sends no marker; a false one is the same.
+      expectRefusedUntouched(await renewOwn({}));
+      expectRefusedUntouched(await renewOwn({ slotSecretShielded: false }));
+      expect(await validateActiveWorkspaceMcpToken(env, MCP_TOKEN)).not.toBeNull();
+    });
+
+    it('reads the enrollment of the hosting machine, not of another one', async () => {
+      // Another machine of the same user is Linux; this one is a Mac.
+      insertNode('node-own-linux', 'vm', 'user-owned');
+      sqlite
+        .prepare(
+          `INSERT INTO machine_enrollments (id, user_id, name, pool_scope, code_hash, expires_at,
+             install_id, node_id, facts_json, created_at, updated_at)
+           VALUES ('enrollment-linux', ?, 'Other', 'user', 'code-hash-linux', '2026-12-26T00:00:00.000Z',
+             'install-linux', 'node-own-linux', ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z')`
+        )
+        .run(USER_ID, JSON.stringify({ os: 'linux', arch: 'amd64' }));
+      enroll(JSON.stringify({ hostname: 'mac', os: 'darwin', arch: 'arm64', vcpu: 8 }));
+      expectRefusedUntouched(await renewOwn());
     });
 
     it('an own Mac is refused with the designed status, mints nothing and counts nothing', async () => {

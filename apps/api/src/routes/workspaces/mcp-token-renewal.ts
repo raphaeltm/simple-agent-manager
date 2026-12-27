@@ -29,6 +29,8 @@ const RenewalRequestSchema = v.object({
   mcpToken: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_MCP_TOKEN_LENGTH)),
   nodeId: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_NODE_ID_LENGTH)),
   nodeToken: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_NODE_TOKEN_LENGTH)),
+  /** Set by an own machine's broker that checked the workspace's protection (broker.go). */
+  slotSecretShielded: v.optional(v.boolean()),
 });
 
 const mcpTokenRenewalRoutes = new Hono<{ Bindings: Env }>();
@@ -59,6 +61,7 @@ mcpTokenRenewalRoutes.post('/:id/mcp-token/renew', async (c) => {
         nodeId: parsed.output.nodeId,
         nodeToken: parsed.output.nodeToken,
         mcpToken: parsed.output.mcpToken,
+        slotSecretShielded: parsed.output.slotSecretShielded === true,
       })
     );
   } catch (err) {
