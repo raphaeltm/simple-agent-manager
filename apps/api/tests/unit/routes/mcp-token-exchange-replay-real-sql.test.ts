@@ -382,6 +382,10 @@ describe('MCP token exchange replay — real SQL, real JWTs, controlled ordering
       OTHER_WORKSPACE_ID
     );
     expect(crossed.status).toBe(403);
+    expect(crossed.text).not.toContain(first.token!);
+    // Owner control after every attack: the owner's repeat still gets the same replacement.
+    const owner = await exchange(await jwtFor(WORKSPACE_ID, 'generation-b'), MCP_TOKEN_A);
+    expect(owner).toMatchObject({ status: 200, token: first.token });
   });
 
   it('a repeat after a second restart exchanges the recorded replacement for the new generation', async () => {
@@ -399,12 +403,237 @@ describe('MCP token exchange replay — real SQL, real JWTs, controlled ordering
     expect((await exchange(jwtC, MCP_TOKEN_A)).token).toBe(repeat.token);
   });
 
-  it('a marker whose replacement is gone is refused, not re-minted', async () => {
+  it('a replay chain longer than the hop limit is refused, while the newest token still exchanges', async () => {
+    // Four generations: each exchange replaced the token the previous exchange returned.
+    const x = await exchange(await jwtFor(WORKSPACE_ID, 'generation-b'), MCP_TOKEN_A);
+    setGeneration('generation-c');
+    const z = await exchange(await jwtFor(WORKSPACE_ID, 'generation-c'), x.token!);
+    setGeneration('generation-d');
+    const w = await exchange(await jwtFor(WORKSPACE_ID, 'generation-d'), z.token!);
+    expect([x.status, z.status, w.status]).toEqual([200, 200, 200]);
+    setGeneration('generation-e');
+    const jwtE = await jwtFor(WORKSPACE_ID, 'generation-e');
+
+    // A -> X -> Z -> W is three recorded replacements; the limit is two.
+    const tooLong = await exchange(jwtE, MCP_TOKEN_A);
+    expect(tooLong.status).toBe(404);
+    for (const token of [x.token!, z.token!, w.token!]) expect(tooLong.text).not.toContain(token);
+    // One hop shorter is followed (control).
+    const viaX = await exchange(jwtE, x.token!);
+    expect(viaX.status).toBe(200);
+    expect((await validateActiveWorkspaceMcpToken(env, viaX.token!))?.callbackGeneration).toBe(
+      'generation-e'
+    );
+  });
+
+  it('a marker whose replacement is not visible is answered as retryable, not re-minted', async () => {
     const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
     const first = await exchange(jwtB, MCP_TOKEN_A);
     await kv.kv.delete(`mcp:${first.token}`);
+    const putsBefore = kv.puts.length;
     const repeat = await exchange(jwtB, MCP_TOKEN_A);
-    expect(repeat.status).toBe(404);
+    expect(repeat.status).toBe(503);
     expect(repeat.text).not.toContain(first.token!);
+    expect(kv.puts).toHaveLength(putsBefore);
+    expect(kv.record(MCP_TOKEN_A)?.supersededBy?.successorToken).toBe(first.token);
+  });
+
+  it('a token whose user or project differs from the workspace is refused', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const data = kv.record(MCP_TOKEN_A)!;
+    await storeMcpToken(kv.kv, 'token-of-another-user', { ...data, userId: 'someone-else' });
+    await storeMcpToken(kv.kv, 'token-of-another-project', { ...data, projectId: 'project-else' });
+    expect((await exchange(jwtB, 'token-of-another-user')).status).toBe(403);
+    expect((await exchange(jwtB, 'token-of-another-project')).status).toBe(403);
+    expect(kv.record('token-of-another-user')?.supersededBy).toBeUndefined();
+    // Owner control in the same fixture.
+    expect((await exchange(jwtB, MCP_TOKEN_A)).status).toBe(200);
+  });
+
+  it("another workspace's repeat is refused even when the replacement is gone", async () => {
+    const first = await exchange(await jwtFor(WORKSPACE_ID, 'generation-b'), MCP_TOKEN_A);
+    await kv.kv.delete(`mcp:${first.token}`);
+    const res = await exchange(
+      await jwtFor(OTHER_WORKSPACE_ID, 'generation-o'),
+      MCP_TOKEN_A,
+      OTHER_WORKSPACE_ID
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it('a replay does not return a replacement owned by someone else', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const first = await exchange(jwtB, MCP_TOKEN_A);
+    await storeMcpToken(kv.kv, first.token!, {
+      ...kv.record(first.token!)!,
+      userId: 'someone-else',
+    });
+    const res = await exchange(jwtB, MCP_TOKEN_A);
+    expect(res.status).toBe(403);
+    expect(res.text).not.toContain(first.token!);
+  });
+
+  it('a replay does not return a replacement of another generation', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const first = await exchange(jwtB, MCP_TOKEN_A);
+    await storeMcpToken(kv.kv, first.token!, {
+      ...kv.record(first.token!)!,
+      callbackGeneration: 'generation-a',
+    });
+    const res = await exchange(jwtB, MCP_TOKEN_A);
+    expect(res.status).toBe(404);
+    expect(res.text).not.toContain(first.token!);
+  });
+
+  it('a replay does not return a replacement past its hard lifetime', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const first = await exchange(jwtB, MCP_TOKEN_A);
+    (env as unknown as Record<string, string>).MCP_TOKEN_MAX_LIFETIME_SECONDS = '30';
+    const res = await exchange(jwtB, MCP_TOKEN_A);
+    expect(res.status).toBe(404);
+    expect(res.text).not.toContain(first.token!);
+  });
+
+  it.each(['deleted', 'rotated'])(
+    'a replay is refused when the workspace is %s while the replacement is read',
+    async (change) => {
+      const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+      const first = await exchange(jwtB, MCP_TOKEN_A);
+      const get = kv.kv.get.bind(kv.kv);
+      kv.kv.get = (async (key: string, options?: unknown) => {
+        const value = await (get as (k: string, o?: unknown) => Promise<unknown>)(key, options);
+        if (key === `mcp:${first.token}`) {
+          if (change === 'deleted') {
+            sqlite
+              .prepare("UPDATE workspaces SET status = 'deleted' WHERE id = ?")
+              .run(WORKSPACE_ID);
+          } else {
+            setGeneration('generation-c');
+          }
+        }
+        return value;
+      }) as KVNamespace['get'];
+      const res = await exchange(jwtB, MCP_TOKEN_A);
+      expect(res.status).toBe(410);
+      expect(res.text).not.toContain(first.token!);
+    }
+  );
+
+  it.each(['deleted', 'rotated'])(
+    'an exchange is refused and leaves nothing behind when the workspace is %s during the write',
+    async (change) => {
+      const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+      const put = kv.kv.put.bind(kv.kv);
+      let minted = '';
+      kv.kv.put = (async (key: string, value: string, options?: unknown) => {
+        await (put as (k: string, v: string, o?: unknown) => Promise<void>)(key, value, options);
+        if (!minted && key !== `mcp:${MCP_TOKEN_A}`) {
+          minted = key;
+          if (change === 'deleted') {
+            sqlite
+              .prepare("UPDATE workspaces SET status = 'deleted' WHERE id = ?")
+              .run(WORKSPACE_ID);
+          } else {
+            setGeneration('generation-c');
+          }
+        }
+      }) as KVNamespace['put'];
+      const res = await exchange(jwtB, MCP_TOKEN_A);
+      expect(res.status).toBe(410);
+      expect(minted).not.toBe('');
+      expect(kv.snapshot(minted)).toBeNull();
+      expect(kv.record(MCP_TOKEN_A)?.supersededBy).toBeUndefined();
+    }
+  );
+
+  it('a generation that changes between token verification and the workspace read is refused', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const real = env.DATABASE;
+    let rotated = false;
+    const wrap = (statement: D1PreparedStatement, sql: string): D1PreparedStatement =>
+      new Proxy(statement, {
+        get(target, prop) {
+          const value = (target as unknown as Record<PropertyKey, unknown>)[prop];
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]) => {
+            const out = (value as (...a: unknown[]) => unknown).apply(target, args);
+            if (prop === 'bind') return wrap(out as D1PreparedStatement, sql);
+            if (['first', 'all', 'raw'].includes(String(prop))) {
+              return Promise.resolve(out).then((result) => {
+                if (!rotated && /callback_generation/.test(sql) && /workspaces/.test(sql)) {
+                  rotated = true;
+                  setGeneration('generation-c');
+                }
+                return result;
+              });
+            }
+            return out;
+          };
+        },
+      });
+    env.DATABASE = {
+      prepare: (sql: string) => wrap(real.prepare(sql), sql),
+      batch: real.batch.bind(real),
+    } as unknown as D1Database;
+    const res = await exchange(jwtB, MCP_TOKEN_A);
+    expect(rotated).toBe(true);
+    expect(res.status).toBe(410);
+    expect(kv.puts).toHaveLength(1); // only the fixture's own write
+  });
+
+  it('a token already at the current generation is returned and its idle expiry refreshed', async () => {
+    const data = kv.record(MCP_TOKEN_A)!;
+    await storeMcpToken(kv.kv, 'already-current', { ...data, callbackGeneration: 'generation-b' });
+    (env as unknown as Record<string, string>).MCP_TOKEN_TTL_SECONDS = '100';
+    const res = await exchange(await jwtFor(WORKSPACE_ID, 'generation-b'), 'already-current');
+    expect(res.token).toBe('already-current');
+    expect(kv.record('already-current')?.lastRefreshedAt).toBeDefined();
+  });
+
+  it('a repeat while the first exchange is still storing the replacement succeeds', async () => {
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const put = kv.kv.put.bind(kv.kv);
+    let reached!: () => void;
+    let release!: () => void;
+    const atGate = new Promise<void>((resolve) => (reached = resolve));
+    const open = new Promise<void>((resolve) => (release = resolve));
+    let held = false;
+    kv.kv.put = (async (key: string, value: string, options?: unknown) => {
+      if (!held && key !== `mcp:${MCP_TOKEN_A}`) {
+        held = true;
+        reached();
+        await open;
+      }
+      await (put as (k: string, v: string, o?: unknown) => Promise<void>)(key, value, options);
+    }) as KVNamespace['put'];
+    const inFlight = exchange(jwtB, MCP_TOKEN_A);
+    await atGate;
+    const repeat = await exchange(jwtB, MCP_TOKEN_A);
+    release();
+    const first = await inFlight;
+    expect([first.status, repeat.status]).toEqual([200, 200]);
+    for (const token of [first.token!, repeat.token!]) {
+      expect((await validateActiveWorkspaceMcpToken(env, token))?.callbackGeneration).toBe(
+        'generation-b'
+      );
+    }
+  });
+
+  it('exchange and replay logs never contain a token', async () => {
+    const lines: unknown[] = [];
+    for (const level of ['info', 'warn', 'error'] as const) {
+      vi.spyOn(log, level).mockImplementation((...args: unknown[]) => {
+        lines.push(args);
+      });
+    }
+    const jwtB = await jwtFor(WORKSPACE_ID, 'generation-b');
+    const first = await exchange(jwtB, MCP_TOKEN_A);
+    const repeat = await exchange(jwtB, MCP_TOKEN_A);
+    expect(repeat.token).toBe(first.token);
+    const text = JSON.stringify(lines);
+    expect(text).toContain('mcp_token.rotated');
+    expect(text).toContain('mcp_token.rotation_replayed');
+    expect(text).not.toContain(MCP_TOKEN_A);
+    expect(text).not.toContain(first.token!);
   });
 });

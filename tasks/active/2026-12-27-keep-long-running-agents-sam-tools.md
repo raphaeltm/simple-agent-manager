@@ -11,8 +11,9 @@ Two improvements are planned, in two PRs:
 
 - **PR A (this branch, control plane only):** the exchange can be repeated safely when its answer
   is lost, and token refusals and exchanges are recorded so tool loss becomes measurable.
-- **PR B (later branch):** re-issue a session's token through the VM agent before its hard
-  lifetime ends.
+- **PR B (same SAM task, a later branch):** re-issue a session's token through the VM agent
+  before its hard lifetime ends. It also covers ending the replacement token when the task ends
+  (task-end cleanup currently ends only the token it recorded).
 
 ## Research findings
 
@@ -26,9 +27,11 @@ Two improvements are planned, in two PRs:
   generation was retired. The old agent process can call a tool between the generation rotation
   and the exchange, which deleted the token the exchange still needed.
 - Hard-lifetime expiries and refused tokens were not logged.
-- Per runtime for PR A: control plane only. VM (restart/rebuild exchange) uses it directly; Instant
-  wakes mint fresh tokens (`session-restore-mcp.ts`) and are unaffected; own machines reach the
-  same route through the VM agent. No VM agent change, so old agents keep working.
+- Per runtime for PR A: control plane only. VM (restart/rebuild exchange) uses it directly; own
+  machines reach the same route through the VM agent. Instant wakes mint fresh tokens
+  (`session-restore-mcp.ts`); the slept runtime's old token is now refused but kept until its
+  idle expiry instead of deleted on first use (covered in `instant-idle-sleep-wake.test.ts`). No
+  VM agent change, so old agents keep working.
 
 ## Implementation checklist (PR A)
 
@@ -44,7 +47,10 @@ Two improvements are planned, in two PRs:
 - [x] Retired-generation tool call refuses without deleting the token
 - [x] Real-SQL controlled-ordering tests (`tests/unit/routes/mcp-token-exchange-replay-real-sql.test.ts`)
 - [x] Refusal-log tests (`tests/unit/services/mcp-token-sliding-window.test.ts`)
-- [x] Docs: `architecture/security.md`, `guides/admin-settings.md`
+- [x] Docs: `architecture/security.md`, `guides/admin-settings.md`, `api-reference` skill
+- [x] Review fixes: replay re-reads the workspace before answering; a marker whose replacement is
+      not yet visible answers 503 (retryable); idle refresh never writes a TTL under KV's 60 s
+      minimum; reviewer probes ported as tests, every guard proven discriminating
 - [ ] Local validation (lint, typecheck, tests, quality checks)
 - [ ] Local reviewers
 - [ ] Staging: replayed exchange after a restart, and refusal logs

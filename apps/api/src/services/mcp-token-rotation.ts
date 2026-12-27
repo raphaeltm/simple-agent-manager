@@ -23,7 +23,8 @@
  * runs a fresh exchange and mints a second replacement, which overwrites the marker; the
  * first replacement, which nobody received, is never used and idles out. There is no state in
  * which neither the old record nor its marker is visible, so a repeat never reads a 404 that
- * the first exchange caused.
+ * the first exchange caused. A location that sees the marker before the replacement answers
+ * 503, which the VM agent retries.
  */
 import { DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS } from '@simple-agent-manager/shared';
 
@@ -136,6 +137,18 @@ export async function rotateWorkspaceMcpToken(
         continue;
       }
       const successor = await inspectMcpToken(env.KV, successorToken, env);
+      if (successor.state === 'missing') {
+        // The replacement is written before the marker, but KV replicates each key on its
+        // own, so a location can see the marker first. Answer as retryable rather than final;
+        // if the replacement was really revoked, the caller's bounded retries end the same way.
+        log.info('mcp_token.rotation_deferred', {
+          workspaceId,
+          tokenFingerprint: await mcpTokenFingerprint(presented),
+          reason: 'successor_missing',
+          hops,
+        });
+        throw errors.serviceUnavailable('MCP token replacement not yet visible; retry');
+      }
       if (successor.state !== 'active') {
         return refuseExchange(workspaceId, presented, `successor_${successor.state}`, hops);
       }
@@ -143,6 +156,9 @@ export async function rotateWorkspaceMcpToken(
       if ((successor.read.data.callbackGeneration ?? null) !== generation) {
         return refuseExchange(workspaceId, presented, 'successor_generation_mismatch', hops);
       }
+      // Same re-check as a fresh exchange: a deletion or a newer runtime since the first read
+      // must not receive the replacement.
+      await assertWorkspaceCallbackIdentityCurrent(env, workspace, 'mcp_token_rotation');
       log.info('mcp_token.rotation_replayed', {
         workspaceId,
         projectId: successor.read.data.projectId,

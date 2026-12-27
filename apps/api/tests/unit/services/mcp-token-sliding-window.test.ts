@@ -6,7 +6,10 @@
  *
  * See: apps/api/src/services/mcp-token.ts
  */
-import { DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS, DEFAULT_MCP_TOKEN_TTL_SECONDS } from '@simple-agent-manager/shared';
+import {
+  DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS,
+  DEFAULT_MCP_TOKEN_TTL_SECONDS,
+} from '@simple-agent-manager/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { McpTokenData, McpTokenEnv } from '../../../src/services/mcp-token';
@@ -55,7 +58,9 @@ describe('MCP Token Sliding Window', () => {
 
     it('returns default for invalid env value', async () => {
       const { getMcpTokenMaxLifetime } = await import('../../../src/services/mcp-token');
-      expect(getMcpTokenMaxLifetime({ MCP_TOKEN_MAX_LIFETIME_SECONDS: 'invalid' })).toBe(DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS);
+      expect(getMcpTokenMaxLifetime({ MCP_TOKEN_MAX_LIFETIME_SECONDS: 'invalid' })).toBe(
+        DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS
+      );
     });
   });
 
@@ -89,7 +94,11 @@ describe('MCP Token Sliding Window', () => {
       expect(result).toEqual({ ...data, lastRefreshedAt: '2026-05-12T17:00:00.000Z' });
       // Should write back to KV with refreshed TTL
       expect(mockKV.put).toHaveBeenCalledTimes(1);
-      const [key, value, opts] = mockKV.put.mock.calls[0] as [string, string, { expirationTtl: number }];
+      const [key, value, opts] = mockKV.put.mock.calls[0] as [
+        string,
+        string,
+        { expirationTtl: number },
+      ];
       expect(key).toBe('mcp:test-token');
       const parsed = JSON.parse(value) as McpTokenData;
       expect(parsed.lastRefreshedAt).toBe('2026-05-12T17:00:00.000Z');
@@ -173,6 +182,25 @@ describe('MCP Token Sliding Window', () => {
       expect(opts.expirationTtl).toBeGreaterThan(0);
     });
 
+    it('keeps the current expiry instead of writing a TTL KV would refuse near the hard lifetime', async () => {
+      const { validateMcpToken } = await import('../../../src/services/mcp-token');
+      // 30 seconds before the 24h cap: KV refuses an expirationTtl under 60.
+      const data = makeTokenData({ createdAt: '2026-05-11T12:00:30Z' });
+      mockKV.get.mockResolvedValue(data);
+
+      expect(await validateMcpToken(kv, 'last-minute-token')).toMatchObject({ taskId: 'task-1' });
+      expect(mockKV.put).not.toHaveBeenCalled();
+    });
+
+    it('still refreshes 90 seconds before the hard lifetime (control)', async () => {
+      const { validateMcpToken } = await import('../../../src/services/mcp-token');
+      mockKV.get.mockResolvedValue(makeTokenData({ createdAt: '2026-05-11T12:01:30Z' }));
+
+      await validateMcpToken(kv, 'ninety-seconds-left');
+      const [, , opts] = mockKV.put.mock.calls[0] as [string, string, { expirationTtl: number }];
+      expect(opts.expirationTtl).toBe(90);
+    });
+
     it('respects custom max lifetime from env', async () => {
       const { validateMcpToken } = await import('../../../src/services/mcp-token');
       // Created 5 hours ago
@@ -213,6 +241,16 @@ describe('MCP Token Sliding Window', () => {
   });
 
   describe('refusal logging', () => {
+    it('a refusal stays a refusal when the refusal log itself throws', async () => {
+      const { log } = await import('../../../src/lib/logger');
+      const { readMcpToken } = await import('../../../src/services/mcp-token');
+      vi.spyOn(log, 'info').mockImplementation(() => {
+        throw new Error('log sink down');
+      });
+      mockKV.get.mockResolvedValue(null);
+      await expect(readMcpToken(kv, 'never-issued')).resolves.toBeNull();
+    });
+
     function refusals(info: ReturnType<typeof vi.spyOn>) {
       return info.mock.calls.filter(([event]) => event === 'mcp_token.refused');
     }

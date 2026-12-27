@@ -127,7 +127,7 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.mcpTokenExchangeReplayWindowSeconds',
     DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS,
     'Operations',
-    "Seconds a replaced SAM MCP token keeps naming its replacement after a workspace restart or rebuild. A VM agent that repeats the exchange within this window, because the first answer was lost, receives the same replacement instead of a refusal. The replaced token authorizes no tool call during the window.",
+    'Seconds a replaced SAM MCP token keeps naming its replacement after a workspace restart or rebuild. A VM agent that repeats the exchange within this window, because the first answer was lost, receives the same replacement instead of a refusal. The replaced token authorizes no tool call during the window.',
     { min: 60, max: 3600 }
   ),
   integerDefinition(

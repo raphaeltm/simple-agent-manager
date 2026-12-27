@@ -225,7 +225,10 @@ export async function inspectMcpToken(
     const updatedData: McpTokenData = { ...data, lastRefreshedAt: new Date(now).toISOString() };
     // Cap the remaining TTL so it doesn't extend past max lifetime
     const remainingMaxLifetime = maxLifetime - ageSeconds;
-    const effectiveTtl = Math.min(ttl, Math.max(1, Math.floor(remainingMaxLifetime)));
+    const effectiveTtl = Math.min(ttl, Math.floor(remainingMaxLifetime));
+    // KV refuses an expirationTtl under 60 seconds. A token that close to its hard lifetime
+    // keeps its current expiry instead of failing the caller's read.
+    if (effectiveTtl < KV_MIN_EXPIRATION_TTL_SECONDS) return data;
     await kv.put(key, JSON.stringify(updatedData), { expirationTtl: effectiveTtl });
     return updatedData;
   };
@@ -239,9 +242,9 @@ export async function inspectMcpToken(
  */
 export async function mcpTokenFingerprint(token: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-  return Array.from(new Uint8Array(digest).slice(0, 6), (b) => b.toString(16).padStart(2, '0')).join(
-    ''
-  );
+  return Array.from(new Uint8Array(digest).slice(0, 6), (b) =>
+    b.toString(16).padStart(2, '0')
+  ).join('');
 }
 
 /**
