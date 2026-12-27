@@ -405,7 +405,7 @@ describe('POST /api/credentials — cloud-provider credentials', () => {
     expect(body.message).toContain('projectId');
   });
 
-  it('saves and returns a validation warning when Hetzner rejects the token', async () => {
+  it('rejects a token refused by Hetzner before encryption or persistence', async () => {
     const { encrypt } = await import('../../../src/services/encryption');
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'bad key' }), {
@@ -424,15 +424,14 @@ describe('POST /api/credentials — cloud-provider credentials', () => {
       mockEnv
     );
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.validation.valid).toBe(false);
-    expect(body.validation.error).toContain('Token rejected by Hetzner API (401 Unauthorized)');
-    expect(encrypt).toHaveBeenCalled();
-    expect(mockDB.insert).toHaveBeenCalled();
+    expect(body.message).toContain('Token rejected by Hetzner API (401 Unauthorized)');
+    expect(encrypt).not.toHaveBeenCalled();
+    expect(mockDB.insert).not.toHaveBeenCalled();
   });
 
-  it('saves and returns provider-specific validation warning for Scaleway failure', async () => {
+  it('rejects a token refused by Scaleway with a provider-specific message', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'forbidden' }), { status: 403, statusText: 'Forbidden' })
     );
@@ -451,10 +450,9 @@ describe('POST /api/credentials — cloud-provider credentials', () => {
       mockEnv
     );
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(400);
     const body = await res.json();
-    expect(body.validation.valid).toBe(false);
-    expect(body.validation.error).toContain('Token rejected by Scaleway API (403 Forbidden)');
+    expect(body.message).toContain('Token rejected by Scaleway API (403 Forbidden)');
   });
 });
 

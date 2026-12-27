@@ -966,6 +966,8 @@ Add or update a credential (cloud provider token or agent API key).
 }
 ```
 
+A provider authentication or permission rejection (HTTP 401/403 during validation) returns `400` before changing the stored credential or its compute attachment. Provider timeouts, network failures, throttling and 5xx responses still allow saving; the response includes the failed `validation` outcome. The same policy applies to `PUT /api/projects/:id/cloud-credentials` (`prepareCloudCredential` in `apps/api/src/services/credential-request.ts`). DigitalOcean’s account-probe 403 remains a warning: a token can lack `account:read` while retaining permission to manage droplets.
+
 ### `GET /api/credentials`
 
 List all credentials for the authenticated user (tokens are not returned).
