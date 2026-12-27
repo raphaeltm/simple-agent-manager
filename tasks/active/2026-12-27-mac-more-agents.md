@@ -20,6 +20,11 @@ needed yet: there are no keys to test with.
   The shell removed its quotes, so Python stopped with a SyntaxError and the first install failed. The next
   try found the commands there and went on without the corrections. The Instant image is not affected: it
   runs the program from a file.
+- Amp got SAM's tool token on a command line. Every account of a Mac can read those, and SAM promises that
+  no secret of a workspace is there (`security.md`). Our stdio bridge (`mcp-remote`) kept it in a variable,
+  but Amp fills the variable in before it starts the bridge, and acp-amp gave Amp the whole configuration
+  as an argument. Found by reading all command lines on the Mac while each agent ran. Claude Code, Gemini,
+  OpenCode, Vibe and Antigravity had no secret there.
 - What the installs leave in the home folder is already left out of a sleeping chat's backup
   (`.local/bin`, `.local/lib`, `.local/share/uv`, `.npm-global`; `session_snapshot_archive.go`).
 
@@ -29,6 +34,9 @@ needed yet: there are no keys to test with.
 - [x] Vibe and Amp: one uv setup (`uv_install.sh`), pinned as in the Instant image, into the agent's own
       folder where `SAM_AGENT_HOME` is set; the old folders in a devcontainer
 - [x] Amp corrections run from the same file as the Instant image
+- [x] Amp gets its tool servers directly, in a file only its user can read; no bridge, and an Amp without
+      this correction counts as not installed
+- [x] uv's installer can check its archive on a macOS without `sha256sum`; a uv that is there stays
 - [x] Remove the refusal on a Mac
 - [x] Install manifest, its check, and the list of embedded installers
 - [x] Tests with stand-ins, and one that installs and starts the real agents
@@ -41,5 +49,6 @@ needed yet: there are no keys to test with.
 
 - On a Mac, each of the three installs in the pinned version, starts, and opens a session.
 - A second chat start does not install again.
+- No secret of SAM is on the command line of any program while an agent runs.
 - Cloud machines keep `/usr/local/bin`, `/opt/uv-tools` and `/opt/uv-python`.
 - A changed download is refused before it runs.

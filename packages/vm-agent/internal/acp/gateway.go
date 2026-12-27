@@ -1109,7 +1109,7 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 			command:       "acp-amp",
 			args:          []string{"run"},
 			envVarName:    "AMP_API_KEY",
-			validationCmd: versionCheckCommand("amp", strings.TrimPrefix(ampCLIInstallPackage, "@ampcode/cli@")),
+			validationCmd: versionCheckCommand("amp", strings.TrimPrefix(ampCLIInstallPackage, "@ampcode/cli@")) + " && " + ampPatchCheck,
 			installCmd: uvInstallScript + `uv tool install acp-amp==0.1.3 --with agent-client-protocol==0.7.1 --with amp-sdk==0.1.2 --with pydantic==2.12.5 --with pydantic-core==2.41.5 --with annotated-types==0.7.0 --with typing-inspection==0.4.2 --with typing-extensions==4.15.0 --python 3.12 --quiet
 npm install -g ` + ampCLIInstallPackage + "\n" + ampPatchCommand, // isNpmBased must be true because installCmd chains `npm install -g @ampcode/cli@0.0.1790261352-g2ab14a`
 			// after the uv install. The Node.js bootstrap preamble ensures npm is available

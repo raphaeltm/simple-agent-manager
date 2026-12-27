@@ -3,7 +3,7 @@
  *
  * Rules this module owns, for both the write path (`mcp-connections.ts`) and the injection
  * path (`mcp-connection-resolution.ts`):
- *  - Names use the mcp-remote / TOML-bare-key charset, are unique case-insensitively, and may
+ *  - Names use the TOML-bare-key charset, are unique case-insensitively, and may
  *    not be headers the MCP transport sets itself.
  *  - `Authorization` would collide with a bearer token, so it is only accepted when the
  *    connection's `authType` is `none` (a non-Bearer scheme).

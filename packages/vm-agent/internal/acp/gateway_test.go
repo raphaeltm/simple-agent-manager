@@ -532,8 +532,6 @@ func TestGetAgentCommandInfoAmp(t *testing.T) {
 		"uv tool install acp-amp==0.1.3",
 		"--with amp-sdk==0.1.2",
 		"npm install -g @ampcode/cli@0.0.1790261352-g2ab14a",
-		"MCPConfig(servers=cleaned)",
-		`"group"]] = "private"`,
 	} {
 		if !strings.Contains(info.installCmd, want) {
 			t.Fatalf("installCmd missing %q, got %q", want, info.installCmd)

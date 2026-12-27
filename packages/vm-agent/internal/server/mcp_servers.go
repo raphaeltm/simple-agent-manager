@@ -28,7 +28,7 @@ func normalizeMcpServers(entries []acp.McpServerEntry) ([]acp.McpServerEntry, er
 		if !strings.HasPrefix(u, "https://") && !isLocalhost {
 			return nil, fmt.Errorf("mcpServers[%d].url must use HTTPS (or http:// on localhost/127.0.0.1 with an explicit port)", i)
 		}
-		// Header values reach TOML files and mcp-remote arguments, so a malformed header fails
+		// Header values reach TOML files and HTTP requests, so a malformed header fails
 		// the request here, like a malformed URL, rather than being written out.
 		if err := srv.ValidateHeaders(); err != nil {
 			return nil, fmt.Errorf("mcpServers[%d]: %w", i, err)

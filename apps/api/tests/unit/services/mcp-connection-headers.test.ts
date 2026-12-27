@@ -123,11 +123,7 @@ describe('creating a connection with custom headers', () => {
   });
 
   it.each([
-    [
-      'a name mcp-remote cannot parse',
-      [{ name: 'x:api-key', value: API_KEY }],
-      /Invalid header name/,
-    ],
+    ['a name with a colon', [{ name: 'x:api-key', value: API_KEY }], /Invalid header name/],
     ['a name with a dot', [{ name: 'x.api.key', value: API_KEY }], /Invalid header name/],
     [
       'a name over 64 characters',

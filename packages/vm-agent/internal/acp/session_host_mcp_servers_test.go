@@ -26,7 +26,7 @@ func TestSessionHostAgentStartUsesReplacedMcpServers(t *testing.T) {
 	}
 	assertEnvContains(t, startup.envVars, "SAM_MCP_TOKEN", "rotated-sam-token")
 
-	acpServers := buildAcpMcpServers(h.mcpServers(), "claude-code")
+	acpServers := buildAcpMcpServers(h.mcpServers())
 	if len(acpServers) != 2 || acpServers[0].Http == nil {
 		t.Fatalf("ACP session servers = %#v", acpServers)
 	}

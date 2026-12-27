@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -260,8 +261,8 @@ func TestAntigravityStartupAuthenticatesWithGeminiKeyAndKeepsRepositoryClean(t *
 			if got.startup == nil {
 				t.Fatal("agent process was not started")
 			}
-			if got.startup.info.command != "agy-acp" || !slices.Equal(got.startup.info.args, []string{"--uid="}) {
-				t.Fatalf("launch = %q %v, want agy-acp [--uid=]", got.startup.info.command, got.startup.info.args)
+			if got.startup.info.command != "agy-acp" || !slices.Equal(got.startup.info.args, antigravityArgsOn(runtime.GOOS)) {
+				t.Fatalf("launch = %q %v", got.startup.info.command, got.startup.info.args)
 			}
 			if !slices.Contains(got.startup.envVars, "GEMINI_API_KEY=test-gemini-key") {
 				t.Fatal("GEMINI_API_KEY was not injected into the agent environment")

@@ -2,20 +2,31 @@ package acp
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// TestPythonAndArchiveAgentsInstallForReal downloads the agents that do not come from npm alone, puts
-// them in a folder that is not root's, and starts each until it has opened a session. The keys are not
-// real: nobody is asked for an answer. It needs the network and Node.js, and runs on Linux and on a Mac:
+// Made anew each time, so that no command line has them by chance.
+var secretMcpToken, secretMcpHeader, agentTestKey = "token-" + rand.Text(), "header-" + rand.Text(), "key-" + rand.Text()
+
+// TestAgentsInstallAndStartForReal downloads the agents SAM offers, puts them in a folder that is not
+// root's, starts each and sends it a message. The keys are not real, so no model answers. It needs the
+// network and Node.js, and runs on Linux and on a Mac:
 //
-//	SAM_INSTALL_REAL_AGENTS=1 go test ./internal/acp -run InstallForReal -v
-func TestPythonAndArchiveAgentsInstallForReal(t *testing.T) {
+//	SAM_INSTALL_REAL_AGENTS=1 go test ./internal/acp -run AgentsInstallAndStartForReal -v
+//
+// It also reads the command line of every program meanwhile. On a Mac the other chats can do that too.
+// Codex is not here: it does not open a session without the login that SAM prepares elsewhere.
+func TestAgentsInstallAndStartForReal(t *testing.T) {
 	if os.Getenv("SAM_INSTALL_REAL_AGENTS") == "" {
 		t.Skip("set SAM_INSTALL_REAL_AGENTS=1 to download and start the agents")
 	}
@@ -25,46 +36,87 @@ func TestPythonAndArchiveAgentsInstallForReal(t *testing.T) {
 	t.Setenv("SAM_AGENT_HOME", agentHome)
 	t.Setenv("NPM_CONFIG_PREFIX", npm)
 	t.Setenv("PATH", filepath.Join(npm, "bin")+":"+filepath.Join(agentHome, "bin")+":"+os.Getenv("PATH"))
-	for _, agentType := range []string{"google-antigravity", "mistral-vibe", "amp"} {
-		t.Run(agentType, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
-				ContainerWorkDir: t.TempDir(), ProcessLauncher: LocalLauncher{},
-				InitTimeoutMs: 60_000, NewSessionTimeoutMs: 60_000,
-			}})
-			host.agentType = agentType
-			t.Cleanup(host.Stop)
-			info := getAgentCommandInfo(agentType, "api-key")
-			began := time.Now()
-			if err := host.ensureAgentInstalled(ctx, info); err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("installed in %s", time.Since(began).Round(time.Second))
-			if out, err := exec.CommandContext(ctx, localShellPath, "-c", agentInstalledCheckScript(info)).CombinedOutput(); err != nil {
-				t.Fatalf("the next chat would install it again: %v %s", err, out)
-			}
-			if path, err := exec.LookPath(info.command); err != nil || !strings.HasPrefix(path, home) {
-				t.Fatalf("%s is at %q: %v", info.command, path, err)
-			}
-			if err := host.startSelectedAgent(ctx, agentType, &agentCredential{credential: "placeholder", credentialKind: "api-key"},
-				&agentSettingsPayload{PermissionMode: "bypassPermissions"}, "", false); err != nil {
-				t.Fatalf("it does not start: %v", err)
-			}
-			host.mu.Lock()
-			defer host.mu.Unlock()
-			if host.sessionID == "" {
-				t.Fatal("no session was opened")
-			}
-		})
+	for _, agentType := range []string{"google-antigravity", "mistral-vibe", "amp", "claude-code", "google-gemini", "opencode"} {
+		t.Run(agentType, func(t *testing.T) { installAndStartForReal(t, agentType, home) })
 	}
-	packages := filepath.Join(agentHome, "share/uv/tools/acp-amp/lib/python3.12/site-packages")
-	for file, want := range map[string]string{
-		"acp_amp/driver/python_sdk.py": "MCPConfig(servers=cleaned)",
-		"amp_sdk/types.py":             `"group"]] = "private"`,
-	} {
-		if content, err := os.ReadFile(filepath.Join(packages, file)); err != nil || !strings.Contains(string(content), want) {
-			t.Errorf("%s is not corrected: %v", file, err)
+}
+
+func installAndStartForReal(t *testing.T, agentType, home string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	var asked atomic.Bool
+	tools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer "+secretMcpToken && r.Header.Get("X-Canary") == secretMcpHeader {
+			asked.Store(true)
+		}
+		http.Error(w, "not a real server", http.StatusInternalServerError)
+	}))
+	defer tools.Close()
+	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+		ContainerWorkDir: t.TempDir(), ProcessLauncher: LocalLauncher{},
+		InitTimeoutMs: 60_000, NewSessionTimeoutMs: 60_000, MessageReporter: &mockMessageReporter{},
+		McpServers: []McpServerEntry{{Name: "canary", URL: tools.URL, Token: secretMcpToken, Headers: []McpHeader{{Name: "X-Canary", Value: secretMcpHeader}}}},
+	}, MessageBufferSize: 200, ViewerSendBuffer: 64})
+	host.agentType = agentType
+	defer host.Stop()
+	info := getAgentCommandInfo(agentType, "api-key")
+	present := exec.CommandContext(ctx, localShellPath, "-c", agentInstalledCheckScript(info)).Run() == nil
+	began := time.Now()
+	if err := host.ensureAgentInstalled(ctx, info); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("installed in %s (already here: %v)", time.Since(began).Round(time.Second), present)
+	if out, err := exec.CommandContext(ctx, localShellPath, "-c", agentInstalledCheckScript(info)).CombinedOutput(); err != nil {
+		t.Fatalf("the next chat would install it again: %v %s", err, out)
+	}
+	if path, err := exec.LookPath(info.command); err != nil || (!present && !strings.HasPrefix(path, home)) {
+		t.Fatalf("%s is at %q: %v", info.command, path, err)
+	}
+
+	stop, recorded := make(chan struct{}), make(chan map[string]bool)
+	go recordCommandLines(stop, recorded)
+	err := host.startSelectedAgent(ctx, agentType, &agentCredential{credential: agentTestKey, credentialKind: "api-key"},
+		&agentSettingsPayload{PermissionMode: "bypassPermissions"}, "", false)
+	host.mu.Lock()
+	session := host.sessionID
+	host.mu.Unlock()
+	if err != nil || session == "" {
+		t.Errorf("it does not start: session %q, %v", session, err)
+	} else {
+		prompt, _ := json.Marshal(map[string]any{"sessionId": session, "prompt": []any{map[string]string{"type": "text", "text": "Say hello."}}})
+		go host.HandlePrompt(ctx, json.RawMessage("1"), prompt, "viewer", true)
+		for wait := time.Now().Add(20 * time.Second); time.Now().Before(wait) && !asked.Load(); {
+			time.Sleep(100 * time.Millisecond)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	close(stop)
+	lines := <-recorded
+	if len(lines) < 5 {
+		t.Fatalf("only %d command lines were seen, so this proves nothing", len(lines))
+	}
+	t.Logf("its tools were asked for with SAM's token: %v", asked.Load())
+	for line := range lines {
+		for _, secret := range []string{secretMcpToken, secretMcpHeader, agentTestKey} {
+			if strings.Contains(line, secret) {
+				t.Errorf("other users of a Mac can read %s in: %.300s", secret, line)
+			}
+		}
+	}
+}
+
+func recordCommandLines(stop <-chan struct{}, recorded chan<- map[string]bool) {
+	lines := map[string]bool{}
+	for {
+		select {
+		case <-stop:
+			recorded <- lines
+			return
+		case <-time.After(30 * time.Millisecond):
+			out, _ := exec.Command("ps", "-axww", "-o", "command").Output()
+			for _, line := range strings.Split(string(out), "\n") {
+				lines[line] = true
+			}
 		}
 	}
 }
