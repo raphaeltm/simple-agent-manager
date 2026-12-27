@@ -1,13 +1,11 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
@@ -161,30 +159,14 @@ func (s *Server) sendNodeHeartbeat() bool {
 		return false
 	}
 
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		slog.Error("Node heartbeat request create failed", "error", err)
-		return false
-	}
-	req.Header.Set("Authorization", "Bearer "+s.getCallbackToken())
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.controlPlaneHTTPClient(0).Do(req)
+	resp, err := s.postNodeIdentityCallback(url, body, s.getCallbackToken())
 	if err != nil {
 		slog.Error("Node heartbeat failed", "error", err)
 		return false
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 300 {
-		body := readAcpHeartbeatErrorBody(resp.Body)
-		if isSAMNodeRejection(resp, body) {
-			s.markControlPlaneCallbacksTerminal(nodeHeartbeatCallback, resp.StatusCode)
-			return false
-		}
-		slog.Warn("Node heartbeat returned non-success status",
-			"statusCode", resp.StatusCode,
-			"responseClass", "unrecognized_or_transient")
+	if s.nodeIdentityCallbackFailed(nodeHeartbeatCallback, resp) {
 		return false
 	}
 
