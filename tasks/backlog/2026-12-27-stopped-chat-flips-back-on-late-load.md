@@ -6,7 +6,8 @@ When a chat page opens from the cache, it refreshes the chat from the server. If
 while that refresh is under way, and the refresh answers after the read that follows the stop, the
 older answer puts the chat back to "active" (`useSessionLifecycle.ts`, the effect that copies
 `transcript.detail.session` into the session). It needs two answers to arrive out of order, so it
-is rare. The reads that follow a pushed status are fenced (`useSessionStatusPush`); the first load
+is rare. It probably corrects itself: an active chat opens its socket again, and the first
+catch-up reads "stopped" (from reading `useChatWebSocket.ts`, not run). The reads that follow a pushed status are fenced (`useSessionStatusPush`); the first load
 is not.
 
 ## Context
