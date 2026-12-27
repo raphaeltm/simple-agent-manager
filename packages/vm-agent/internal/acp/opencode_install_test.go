@@ -15,6 +15,7 @@ import (
 
 type openCodeInstallCase struct {
 	name, arch, libc, version       string
+	mac                             bool
 	corrupt, unsupported, npmPrefix bool
 }
 
@@ -34,13 +35,14 @@ func TestOpenCodeReleaseInstaller(t *testing.T) {
 		{name: "arm64 musl", arch: "arm64", libc: "musl", version: "opencode v2.2.5-sam-s1"},
 		{name: "checksum mismatch preserves installed binary", arch: "x86_64", version: "opencode v2.2.5-sam-s1", corrupt: true},
 		{name: "wrong version preserves installed binary", arch: "x86_64", version: "1.18.32"},
+		{name: "Mac gets OpenCode's own build", arch: "arm64", version: "opencode v2.2.5", mac: true},
 		{name: "unsupported arch rejects before download", arch: "riscv64", unsupported: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture := newOpenCodeInstallFixture(t, tt)
 			cmd := fixture.command()
 			output, err := cmd.CombinedOutput()
-			wantOK := !tt.corrupt && !tt.unsupported && tt.version == "opencode v2.2.5-sam-s1"
+			wantOK := !tt.corrupt && !tt.unsupported && tt.version == map[bool]string{false: "opencode v2.2.5-sam-s1", true: "opencode v2.2.5"}[tt.mac]
 			if (err == nil) != wantOK {
 				t.Fatalf("success=%v want %v: %s", err == nil, wantOK, output)
 			}
@@ -111,10 +113,15 @@ func newOpenCodeInstallFixture(t *testing.T, tt openCodeInstallCase) openCodeIns
 
 func (f openCodeInstallFixture) writeBoundaryStubs(t *testing.T, tt openCodeInstallCase) {
 	t.Helper()
+	system := "Linux"
+	if tt.mac {
+		system = "Darwin"
+	}
 	stubs := map[string]string{
-		"uname": "case \"$1\" in -s) echo Linux;; -m) echo " + tt.arch + ";; esac\n",
-		"apk":   "if [ \"$1\" = info ]; then exit 1; fi\nprintf \"%s\\n\" \"$*\" > \"$PROBE_APK_LOG\"\n",
-		"ldd":   "echo '" + tt.libc + " libc'\n",
+		"shasum": "shift 2; exec sha256sum \"$@\"\n",
+		"uname":  "case \"$1\" in -s) echo " + system + ";; -m) echo " + tt.arch + ";; esac\n",
+		"apk":    "if [ \"$1\" = info ]; then exit 1; fi\nprintf \"%s\\n\" \"$*\" > \"$PROBE_APK_LOG\"\n",
+		"ldd":    "echo '" + tt.libc + " libc'\n",
 		// Capture individual arguments, preserving option/value boundaries.
 		"curl": "printf '%s\\n' \"$@\" > \"$PROBE_LOG\"\nwhile [ \"$1\" != -o ]; do shift; done\ncp \"$PROBE_ARCHIVE\" \"$2\"\n",
 	}
@@ -189,7 +196,11 @@ func (f openCodeInstallFixture) assertDownload(t *testing.T, tt openCodeInstallC
 	if tt.libc == "musl" {
 		target += "-musl"
 	}
-	if !strings.Contains(string(log), "/opencode-v2.2.5-sam-s1/opencode-"+target+".tar.gz") {
+	from := "/raphaeltm/simple-agent-manager/releases/download/opencode-v2.2.5-sam-s1/opencode-" + target + ".tar.gz"
+	if tt.mac {
+		from = "/anomalyco/opencode/releases/download/v2.2.5/opencode-darwin-arm64.zip"
+	}
+	if !strings.Contains(string(log), from) {
 		t.Fatalf("wrong download: %s", log)
 	}
 }

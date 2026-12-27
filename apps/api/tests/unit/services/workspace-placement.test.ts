@@ -1278,16 +1278,21 @@ describe('startup backlog fairness guard in the atomic reservation', () => {
     creatingWorkspaces: 1,
   });
 
-  function seedStartingWorkspace(id: string, nodeId = 'node-1', status = 'creating'): void {
+  function seedStartingWorkspace(
+    id: string,
+    nodeId = 'node-1',
+    status = 'creating',
+    workspaceProfile: 'full' | 'lightweight' | null = 'full'
+  ): void {
     sqlite
       ?.prepare(
         `INSERT INTO workspaces
          (id, node_id, user_id, project_id, name, repository, branch, status, vm_size, vm_location,
-          resolved_reservation_json, created_at, updated_at)
-         VALUES (?, ?, 'user-1', 'project-1', ?, 'acme/repo', 'main', ?, 'large', 'fsn1', ?,
+          workspace_profile, resolved_reservation_json, created_at, updated_at)
+         VALUES (?, ?, 'user-1', 'project-1', ?, 'acme/repo', 'main', ?, 'large', 'fsn1', ?, ?,
           '2026-11-08T22:00:00.000Z', '2026-11-08T22:00:00.000Z')`
       )
-      .run(id, nodeId, id, status, JSON.stringify(reservation()));
+      .run(id, nodeId, id, status, workspaceProfile, JSON.stringify(reservation()));
   }
 
   function seedTwoNodes(): void {
@@ -1345,6 +1350,42 @@ describe('startup backlog fairness guard in the atomic reservation', () => {
         admissionPolicy()
       )
     ).resolves.toBe(true);
+  });
+
+  // The VM agent lets lightweight setups skip its build slot, so they are not in the queue a
+  // new build would join. Full and legacy (NULL profile) starts still are.
+  it('counts only full-build starts as the queue, in both the loader and the reservation', async () => {
+    const database = createDb();
+    seedNode();
+    seedStartingWorkspace('light-1', 'node-1', 'creating', 'lightweight');
+    seedStartingWorkspace('light-2', 'node-1', 'creating', 'lightweight');
+    const input = reserveInput(capacitySnapshot());
+
+    const lightOnly = (await loadActiveWorkspaceReservationUsage(database, ['node-1'])).get('node-1');
+    expect(lightOnly?.activeCount).toBe(2); // liveness: both rows were read and still reserve
+    expect(lightOnly?.startupBacklog).toBe(0);
+    await expect(
+      reserveWorkspacePlacement(
+        database,
+        { ...input, id: 'ranked-with-light-starts', maxStartupBacklog: 0 },
+        admissionPolicy()
+      )
+    ).resolves.toBe(true);
+
+    // Controls: a full build and a legacy row with no profile are both queued starts.
+    seedStartingWorkspace('full-start', 'node-1', 'creating', 'full');
+    seedStartingWorkspace('legacy-start', 'node-1', 'creating', null);
+    const withBuilds = (await loadActiveWorkspaceReservationUsage(database, ['node-1'])).get('node-1');
+    // The full-profile reservation admitted above is itself a queued start: 3, not 2.
+    expect(withBuilds?.startupBacklog).toBe(3);
+    await expect(
+      reserveWorkspacePlacement(
+        database,
+        { ...input, id: 'ranked-before-builds', maxStartupBacklog: 2 },
+        admissionPolicy()
+      )
+    ).resolves.toBe(false);
+    expect(countWorkspace('ranked-before-builds')).toBe(0);
   });
 
   it('never lets a missing guard bypass a capacity check', async () => {

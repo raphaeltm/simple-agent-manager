@@ -97,7 +97,7 @@ export async function handleWorkspaceReady(
   }
 
   // Check timeout. The build budget runs from the durable build start; before it, the attempt
-  // waits for the node's build slot on the queue budget.
+  // waits on the queue budget (for the node's build slot; a lightweight setup skips it).
   const budgets = {
     buildMs: rc.getWorkspaceReadyTimeoutMs(),
     queueWaitMs: await resolveWorkspaceBuildQueueWaitMs(rc.env),
@@ -119,7 +119,7 @@ export async function handleWorkspaceReady(
     const message =
       deadline.phase === 'building'
         ? `Workspace did not become ready within ${budgetMs}ms of its build starting`
-        : `Workspace build did not start within ${budgetMs}ms (waiting for the node's build slot)`;
+        : `Workspace build did not start within ${budgetMs}ms (waiting for the node's build slot or the VM agent to start it)`;
     // The row above was read before this step's other awaits; a ready callback or a build start
     // may have landed since. Fail only if the conditional expiry claim still wins on the current
     // row, the same claim the provisioning-timeout cron makes.

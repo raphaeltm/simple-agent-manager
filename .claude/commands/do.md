@@ -394,12 +394,12 @@ Merging to `main` does not deploy production. Production, like every installatio
 2. **Find and watch the CI run for your merge commit** to completion:
 
    ```bash
-   MERGE_SHA=$(gh pr view <pr-number> --json mergeCommit --jq .mergeCommit.oid)
-   gh run list --workflow=ci.yml --commit "$MERGE_SHA" --event=push --json databaseId,status,conclusion
+   gh pr view <pr-number> --json mergeCommit --jq .mergeCommit.oid
+   gh run list --workflow=ci.yml --commit <merge-sha> --event=push --json databaseId,status,conclusion
    gh run view <run-id> --json status,conclusion
    ```
 
-   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record `MERGE_SHA` in `.do-state.md`, since shell variables do not survive between tool calls. Wait with a durable subscription (`workflow_run.completed` / `check_suite.completed` on the full merge SHA), not a foreground watch.
+   The run can take a few seconds to appear after the merge: if the list is empty, check again about 30 seconds later. Record the merge SHA in `.do-state.md`. Wait with a durable subscription (`workflow_run.completed` / `check_suite.completed` on the full merge SHA), not a foreground watch.
 
 3. **If `main` CI succeeds**: report that the change is merged with green `main` CI and will ship in the next release (the next 06:00 UTC `vYYYY.MM.DD` tag at or after the merge), once Raphaël approves that update on production's installation service. Do not describe it as live in production.
 

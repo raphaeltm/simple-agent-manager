@@ -60,6 +60,15 @@ func TestTunnelConfigPortOverride(t *testing.T) {
 
 // Malformed values fail startup instead of silently disabling the listener or
 // moving it away from the port the connector forwards to.
+func TestTunnelConfigSocketNeedsNoPort(t *testing.T) {
+	t.Setenv("VM_AGENT_TUNNEL_ENABLED", "true")
+	t.Setenv("VM_AGENT_TUNNEL_PORT", "0")
+	t.Setenv("VM_AGENT_TUNNEL_SOCKET", "/run/a.sock")
+	if cfg, err := loadTunnelConfig(8080); err != nil || !cfg.Enabled || cfg.Socket != "/run/a.sock" {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+}
+
 func TestTunnelConfigRejectsInvalidValues(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

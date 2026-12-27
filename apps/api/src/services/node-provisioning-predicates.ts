@@ -27,7 +27,13 @@ export function isProviderCreateRejectedBeforeVmIdentity(
   }
 
   return (
-    err.statusCode === 412 || isTransientCapacityError(err) || err.category === 'quota_exceeded'
+    // These are replies to Hetzner's create POST, which allocates nothing on refusal.
+    // Permission 403 is distinct from quota 403; both are definitive rejected requests.
+    err.statusCode === 401 ||
+    (err.statusCode === 403 && err.category === 'auth_error') ||
+    err.statusCode === 412 ||
+    isTransientCapacityError(err) ||
+    err.category === 'quota_exceeded'
   );
 }
 

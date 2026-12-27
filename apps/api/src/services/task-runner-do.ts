@@ -400,7 +400,8 @@ export async function advanceTaskRunnerWorkspaceReady(
 }
 
 /**
- * Notify the TaskRunner DO that the VM agent has started the queued workspace build.
+ * Notify the TaskRunner DO that the VM agent has started provisioning the workspace (a queued
+ * full build took the slot, or a lightweight setup, which skips it, started).
  * Called from the build-started callback route.
  */
 export async function notifyTaskRunnerWorkspaceBuildStarted(

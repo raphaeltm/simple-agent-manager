@@ -53,7 +53,7 @@ export function PoolMachines({
         </ul>
       ) : (
         <p className="m-0 text-sm text-fg-muted">
-          None yet. Agents can also run on a Linux computer you already have.
+          None yet. Agents can also run on a Linux computer or a Mac you already have.
         </p>
       )}
     </section>

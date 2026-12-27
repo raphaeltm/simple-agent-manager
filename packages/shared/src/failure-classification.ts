@@ -88,6 +88,16 @@ const FAILURE_RULES: FailureRule[] = [
   },
   {
     code: 'own-machine',
+    label: 'Your machine is updating',
+    explanation: 'Your own machine was still updating itself to the latest version of SAM.',
+    guidance:
+      'Try again in a few minutes. If this stays, open the machine to see its state, or restart it.',
+    retryable: true,
+    diagnosable: true,
+    patterns: [/^the machine in [^.]*pool is still updating itself\b/],
+  },
+  {
+    code: 'own-machine',
     label: "Your machine's disk is nearly full",
     explanation: 'SAM starts no chats on a machine whose disk is nearly full.',
     guidance:

@@ -99,6 +99,13 @@ export async function handleNodeProvisioningFailure(
 
 function provisioningFailureMessage(err: unknown): string {
   if (err instanceof GcpApiError) return sanitizeGcpError(err, 'node-provisioning');
+  if (
+    err instanceof ProviderError &&
+    err.providerName === 'hetzner' &&
+    (err.statusCode === 401 || (err.statusCode === 403 && err.category === 'auth_error'))
+  ) {
+    return 'Hetzner rejected the cloud token or its permissions. Reconnect your Hetzner credential and try again.';
+  }
   return err instanceof Error ? err.message : String(err);
 }
 

@@ -21,16 +21,17 @@ import type { CloudInitVariables } from './variables';
 
 /**
  * cloudflared releases a tunnel node may install, with the sha256 of each
- * Linux binary. Values were checked against the GitHub release asset digests
- * and the checksums published in the release notes. Add a release here (both
- * architectures) before selecting it with `cloudflaredVersion`.
+ * Linux binary and of the archive for Macs people add themselves. Values were checked against the GitHub release asset digests
+ * and the checksums published in the release notes. Add a release here (all
+ * three) before selecting it with `cloudflaredVersion`.
  */
 export const CLOUDFLARED_RELEASES: Readonly<
-  Record<string, Readonly<{ amd64: string; arm64: string }>>
+  Record<string, Readonly<{ amd64: string; arm64: string; macArm64: string }>>
 > = {
   '2026.10.7': {
     amd64: '1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872',
     arm64: '3df43aedc9ff291d1735b5cb576cb97e0b157488796db2e32b28aecabb445775',
+    macArm64: '3586ccf397e98e5f437e60e7c307ca6ac463e110580503af8bb8e6f9ebf831bd',
   },
 };
 
