@@ -43,20 +43,18 @@ This task extends renewal to own Linux machines. Own Macs stay refused (see belo
       starts again
 - [x] Docs: `security.md`, api-reference skill; deferred-renewal wording notes the idle TTL
 - [ ] Narrow idea `01MAW0S18AH1DVTBHE8R17RNNT` to Macs
-- [ ] Staging proof on a Linux machine (see below), annotated MP4 in the Library
+- [ ] Staging proof on a Linux machine: not available (see below)
 - [ ] Reviewers: task-completion-validator, security-auditor, go-specialist (one at a time)
 
-## Staging Proof Plan
+## Staging Proof
 
-No physical or rented Linux machine is available. The proof uses one privileged `debian:12`
-container with systemd as process 1 inside this workspace's own Docker daemon, with Docker installed
-from the distribution or Docker's packages, running the normal install command against `staging`.
-Nothing from the agent workspace is mounted or passed in. The PR lists what differs from a person's
-machine as a result.
+Not shown live. No physical or rented Linux machine is available to agents. A systemd container inside the agent
+workspace was tried and stopped before enrolling: the workspace runs on a host kernel that restricts unprivileged user
+namespaces, so the agent would load an AppArmor profile, which Debian 12's parser cannot read
+(`tasks/backlog/2026-12-27-own-machine-debian12-apparmor-abi.md`), and loading it with a newer parser would change the
+host kernel's policy. The coordinator declined that variant.
 
-- [ ] Renewal lead shortened by setting; a chat on that machine; token renewed; idle restart; SAM
-      tools work afterwards
-- [ ] Machine removed in SAM, container, volumes and image removed; before/after evidence
+- [ ] Live proof on a Linux machine enrolled in staging, if one is provided (decision pending with Raphaël)
 
 ## Acceptance Criteria
 
