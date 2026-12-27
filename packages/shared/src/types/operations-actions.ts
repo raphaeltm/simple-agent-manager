@@ -11,6 +11,7 @@ export const OPERATIONS_ACTIONS = [
   'delete_workspace',
   'delete_node',
   'restart_vm_agent',
+  'repair_node_callbacks',
   'cancel_stuck_task',
 ] as const;
 export type OperationsAction = (typeof OPERATIONS_ACTIONS)[number];
@@ -26,6 +27,7 @@ export const OPERATIONS_ACTION_TARGET_TYPES: Record<OperationsAction, Operations
     delete_workspace: 'workspace',
     delete_node: 'node',
     restart_vm_agent: 'node',
+    repair_node_callbacks: 'node',
     cancel_stuck_task: 'task',
   };
 
@@ -37,6 +39,7 @@ export const OPERATIONS_ACTION_LABELS: Record<OperationsAction, string> = {
   delete_workspace: 'Delete workspace',
   delete_node: 'Delete node',
   restart_vm_agent: 'Restart VM agent',
+  repair_node_callbacks: 'Repair node callbacks',
   cancel_stuck_task: 'Cancel stuck task',
 };
 

@@ -483,6 +483,7 @@ describe('the action dial and matrix', () => {
     delete_workspace: 'ws-1',
     delete_node: NODE_A,
     restart_vm_agent: NODE_A,
+    repair_node_callbacks: NODE_A,
     cancel_stuck_task: 'task-user',
   };
 
