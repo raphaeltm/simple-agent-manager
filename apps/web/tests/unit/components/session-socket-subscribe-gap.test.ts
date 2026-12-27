@@ -292,6 +292,9 @@ describe('rows persisted between the last read and the socket subscription', () 
         );
       if (['output', 'batch', 'plan', 'invalid-plan'].includes(event))
         await waitFor(() => expect(result.current.agentActivity).toBe('responding'));
+      // The read after the stop lands first, so it cannot repair what the held one breaks.
+      if (event === 'stop')
+        await waitFor(() => expect(result.current.session?.topic).toBe('Recovered topic'));
       await act(async () => {
         held.resolve(fresh);
         await held.promise;
