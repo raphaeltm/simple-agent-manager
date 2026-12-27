@@ -1,8 +1,11 @@
 package server
 
 import (
+	"encoding/json"
 	"log/slog"
+	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/workspace/vm-agent/internal/messagereport"
 )
@@ -34,6 +37,26 @@ func isTerminalControlPlaneCallbackStatus(statusCode int) bool {
 	}
 }
 
+// Match the existing SAM AppError JSON contract (worker-core/src/errors.ts).
+// A status alone is not evidence of revocation: intermediaries also return 403.
+// TLS authenticates the endpoint; this recognizes SAM's application response,
+// not a signature and not a rule based on Cloudflare-specific page text.
+func isSAMNodeRejection(resp *http.Response, body string) bool {
+	expected := map[int]string{http.StatusUnauthorized: "UNAUTHORIZED", http.StatusForbidden: "FORBIDDEN", http.StatusNotFound: "NOT_FOUND", http.StatusGone: "GONE"}[resp.StatusCode]
+	if expected == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+	var rejection struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	return json.Unmarshal([]byte(body), &rejection) == nil && rejection.Error == expected && strings.TrimSpace(rejection.Message) != ""
+}
+
 func (s *Server) controlPlaneCallbacksStopped() bool {
 	if s == nil {
 		return true
@@ -45,7 +68,7 @@ func (s *Server) controlPlaneCallbacksStopped() bool {
 // this node: it rejected the node's own identity (401/403) or reports the node
 // gone (404/410). Nothing the node sends can succeed after that, so every
 // callback loop stops for the life of the process instead of retrying forever.
-func (s *Server) markControlPlaneCallbacksTerminal(callback nodeIdentityCallback, statusCode int, responseBody string) {
+func (s *Server) markControlPlaneCallbacksTerminal(callback nodeIdentityCallback, statusCode int) {
 	if s == nil {
 		return
 	}
@@ -56,7 +79,6 @@ func (s *Server) markControlPlaneCallbacksTerminal(callback nodeIdentityCallback
 	slog.Warn("control-plane callbacks returned terminal status; stopping callback retries",
 		"operation", callback.name,
 		"statusCode", statusCode,
-		"responseBody", responseBody,
 	)
 	if s.errorReporter != nil {
 		s.errorReporter.MarkTerminal(terminalControlPlaneCallbackReason)

@@ -54,79 +54,6 @@ func (s *Server) nodeControlPlaneURL() string {
 	return strings.TrimRight(firstNonEmpty(s.config.NodeControlPlaneURL, s.config.ControlPlaneURL), "/")
 }
 
-func (s *Server) startNodeHealthReporter() {
-	if s.config.ControlPlaneURL == "" || s.config.NodeID == "" || s.config.CallbackToken == "" {
-		return
-	}
-
-	// Only start heartbeats here — NOT the ready callback.
-	// The ready callback must be sent AFTER provisioning completes
-	// (called explicitly from main.go via SendNodeReady).
-	// Otherwise the control plane dispatches workspace creation
-	// before Docker/Node.js are installed.
-	go func() {
-		ticker := time.NewTicker(s.config.HeartbeatInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-s.done:
-				return
-			case <-ticker.C:
-				if s.controlPlaneCallbacksStopped() {
-					return
-				}
-				s.sendNodeHeartbeat()
-			}
-		}
-	}()
-}
-
-// SendNodeReady sends the one-time node-ready callback to the control plane.
-// Call this AFTER system provisioning completes — not during server start.
-func (s *Server) SendNodeReady() {
-	s.sendNodeReady()
-}
-
-func (s *Server) sendNodeReady() {
-	if s.controlPlaneCallbacksStopped() {
-		return
-	}
-
-	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/ready"
-	body, err := json.Marshal(map[string]interface{}{"agentVersion": sysinfo.Version, "provisionTimings": provisioningTimingSummary(s.eventStore)})
-	if err != nil {
-		slog.Error("Node ready callback payload marshal failed", "error", err)
-		return
-	}
-
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		slog.Error("Node ready callback request create failed", "error", err)
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+s.getCallbackToken())
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.controlPlaneHTTPClient(0).Do(req)
-	if err != nil {
-		slog.Error("Node ready callback failed", "error", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 300 {
-		body := readAcpHeartbeatErrorBody(resp.Body)
-		if isTerminalControlPlaneCallbackStatus(resp.StatusCode) {
-			s.markControlPlaneCallbacksTerminal(nodeReadyCallback, resp.StatusCode, body)
-			return
-		}
-		slog.Warn("Node ready callback returned non-success status",
-			"statusCode", resp.StatusCode,
-			"responseBody", body)
-	}
-}
-
 type deploymentEnvironmentResponse struct {
 	EnvironmentID string `json:"environmentId"`
 }
@@ -162,9 +89,9 @@ type heartbeatResponse struct {
 	Deployment        deploymentHeartbeatResponse `json:"deployment,omitempty"`
 }
 
-func (s *Server) sendNodeHeartbeat() {
+func (s *Server) sendNodeHeartbeat() bool {
 	if s.controlPlaneCallbacksStopped() {
-		return
+		return false
 	}
 
 	url := s.nodeControlPlaneURL() + "/api/nodes/" + s.config.NodeID + "/heartbeat"
@@ -231,13 +158,13 @@ func (s *Server) sendNodeHeartbeat() {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		slog.Error("Node heartbeat payload marshal failed", "error", err)
-		return
+		return false
 	}
 
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		slog.Error("Node heartbeat request create failed", "error", err)
-		return
+		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+s.getCallbackToken())
 	req.Header.Set("Content-Type", "application/json")
@@ -245,33 +172,33 @@ func (s *Server) sendNodeHeartbeat() {
 	resp, err := s.controlPlaneHTTPClient(0).Do(req)
 	if err != nil {
 		slog.Error("Node heartbeat failed", "error", err)
-		return
+		return false
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
 		body := readAcpHeartbeatErrorBody(resp.Body)
-		if isTerminalControlPlaneCallbackStatus(resp.StatusCode) {
-			s.markControlPlaneCallbacksTerminal(nodeHeartbeatCallback, resp.StatusCode, body)
-			return
+		if isSAMNodeRejection(resp, body) {
+			s.markControlPlaneCallbacksTerminal(nodeHeartbeatCallback, resp.StatusCode)
+			return false
 		}
 		slog.Warn("Node heartbeat returned non-success status",
 			"statusCode", resp.StatusCode,
-			"responseBody", body)
-		return
+			"responseClass", "unrecognized_or_transient")
+		return false
 	}
 
 	// Parse response to check for a refreshed callback token.
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if readErr != nil {
 		slog.Warn("Failed to read heartbeat response body", "error", readErr)
-		return
+		return false
 	}
 
 	var hbResp heartbeatResponse
 	if err := json.Unmarshal(respBody, &hbResp); err != nil {
 		slog.Warn("Failed to parse heartbeat response", "error", err)
-		return
+		return false
 	}
 
 	if hbResp.RefreshedToken != "" {
@@ -395,6 +322,7 @@ func (s *Server) sendNodeHeartbeat() {
 		defer s.readyRetryMu.Unlock()
 		s.retryPendingReadyCallbacks()
 	}()
+	return true
 }
 
 func (s *Server) runDetachedDeploymentApply(environmentID string, seq int64, engine *deploy.Engine) {
@@ -517,88 +445,4 @@ func (s *Server) runDetachedDeploymentRouteApply(environmentID string, revision 
 		return
 	}
 	s.persistVMJobComplete(jobID, vmJobStatusSucceeded, "succeeded", "", map[string]any{"revision": revision})
-}
-
-// retryPendingReadyCallbacks checks for workspaces whose ready callback was not
-// delivered and retries them. Called after a successful heartbeat proves that
-// outbound connectivity to the control plane has been restored.
-func (s *Server) retryPendingReadyCallbacks() {
-	pending := s.pendingReadyCallbacks()
-	if len(pending) == 0 {
-		return
-	}
-
-	for _, p := range pending {
-		status := p.Status
-		if status == "" {
-			status = "running"
-		}
-
-		body, err := json.Marshal(map[string]string{"status": status})
-		if err != nil {
-			slog.Error("Failed to marshal workspace-ready retry payload",
-				"workspace", p.WorkspaceID, "error", err)
-			continue
-		}
-
-		endpoint := strings.TrimRight(s.config.ControlPlaneURL, "/") +
-			"/api/workspaces/" + p.WorkspaceID + "/ready"
-
-		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			slog.Error("Failed to create workspace-ready retry request",
-				"workspace", p.WorkspaceID, "error", err)
-			continue
-		}
-		req.Header.Set("Authorization", "Bearer "+p.CallbackToken)
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := s.controlPlaneHTTPClient(s.config.WorkspaceReadyCallbackTimeout).Do(req)
-		if err != nil {
-			slog.Warn("Workspace-ready retry failed (will try again on next heartbeat)",
-				"workspace", p.WorkspaceID, "error", err)
-			continue
-		}
-		responseBody := readAcpHeartbeatErrorBody(resp.Body)
-		resp.Body.Close()
-
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			s.clearReadyCallbackPending(p.WorkspaceID)
-			slog.Info("Workspace-ready callback delivered on heartbeat retry",
-				"workspace", p.WorkspaceID, "status", status)
-		} else if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			// Permanent failure (e.g., workspace was already stopped/deleted)
-			// — stop retrying.
-			s.clearReadyCallbackPending(p.WorkspaceID)
-			slog.Warn("Workspace-ready retry got permanent error, giving up",
-				"workspace", p.WorkspaceID, "statusCode", resp.StatusCode, "responseBody", responseBody)
-		} else {
-			slog.Warn("Workspace-ready retry got transient error (will try again)",
-				"workspace", p.WorkspaceID, "statusCode", resp.StatusCode, "responseBody", responseBody)
-		}
-	}
-}
-
-func (s *Server) activeWorkspaceCount() int {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	count := 0
-	for _, runtime := range s.workspaces {
-		if runtime.Status == "running" || runtime.Status == "recovery" {
-			count++
-		}
-	}
-	return count
-}
-
-func (s *Server) creatingWorkspaceCount() int {
-	s.workspaceMu.RLock()
-	defer s.workspaceMu.RUnlock()
-	count := 0
-	for _, runtime := range s.workspaces {
-		if runtime.Status == "creating" {
-			count++
-		}
-	}
-	return count
 }

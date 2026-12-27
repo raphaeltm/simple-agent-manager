@@ -126,7 +126,10 @@ func Load() (*Config, error) {
 		CookieName:                                 getEnv("COOKIE_NAME", "vm_session"),
 		CookieSecure:                               getEnvBool("COOKIE_SECURE", true),
 
-		HeartbeatInterval: getEnvDuration("HEARTBEAT_INTERVAL", 60*time.Second),
+		HeartbeatInterval:     getEnvDuration("HEARTBEAT_INTERVAL", DefaultNodeHeartbeatInterval),
+		NodeCallbackRetryMax:  positiveDurationOr(getEnvDuration("NODE_CALLBACK_RETRY_MAX", DefaultNodeCallbackRetryMax), DefaultNodeCallbackRetryMax),
+		NodeReadyRetryInitial: positiveDurationOr(getEnvDuration("NODE_READY_RETRY_INITIAL", DefaultNodeReadyRetryInitial), DefaultNodeReadyRetryInitial),
+		NodeReadyMaxAttempts:  getBoundedPositiveEnvInt("NODE_READY_MAX_ATTEMPTS", DefaultNodeReadyMaxAttempts, MaxNodeReadyMaxAttempts),
 
 		// HTTP server timeouts - configurable per constitution
 		HTTPReadTimeout:     getEnvDuration("HTTP_READ_TIMEOUT", 15*time.Second),

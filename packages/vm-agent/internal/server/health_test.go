@@ -118,8 +118,9 @@ func TestNodeHeartbeatTerminalStatusStopsFurtherHeartbeats(t *testing.T) {
 			var heartbeatCount int
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				heartbeatCount++
+				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(status)
-				_, _ = w.Write([]byte(`{"error":"terminal","message":"callback resource is gone"}`))
+				_, _ = w.Write([]byte(samRejectionBody(status)))
 			}))
 			defer ts.Close()
 
