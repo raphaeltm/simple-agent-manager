@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
+import { handleAppError } from '../../../src/middleware/app-error-handler';
 import { projectCredentialsRoutes } from '../../../src/routes/projects/credentials';
 import { decrypt, encrypt } from '../../../src/services/encryption';
 import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
@@ -33,13 +34,13 @@ function credentials() {
 function mirrors() {
   return sqlite.prepare('SELECT * FROM cc_credentials ORDER BY id').all();
 }
-async function save(path: string, token = 'replacement-token') {
+async function save(path: string, token = 'replacement-token', provider = 'hetzner') {
   return app.request(
     path,
     {
       method: path === '/api/credentials' ? 'POST' : 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'hetzner', token }),
+      body: JSON.stringify({ provider, token }),
     },
     env
   );
@@ -67,6 +68,7 @@ beforeEach(async () => {
     KV: { get: async () => null, put: async () => undefined },
   } as unknown as Env;
   app = createCredentialsTestApp();
+  app.onError(handleAppError);
   app.route('/api/projects', projectCredentialsRoutes);
   sqlite.exec(`INSERT INTO projects (id,user_id,name) VALUES ('project','owner','Test');
     INSERT INTO project_members (project_id,user_id,role,status) VALUES ('project','owner','owner','active')`);
@@ -94,6 +96,23 @@ afterEach(() => {
 
 for (const path of ['/api/credentials', '/api/projects/project/cloud-credentials']) {
   describe(`cloud token save ${path}`, () => {
+    it('saves a DigitalOcean account-probe 403 but refuses its 401, with owner control', async () => {
+      sqlite.exec("UPDATE credentials SET provider='digitalocean'");
+      answer(403);
+      const warned = await save(path, 'replacement-token', 'digitalocean');
+      expect(warned.status, await warned.clone().text()).toBe(200);
+      expect(await warned.json()).toMatchObject({ validation: { valid: false, status: 403 } });
+      const before = credentials();
+      const beforeMirror = mirrors();
+      answer(401);
+      const rejected = await save(path, 'replacement-token', 'digitalocean');
+      expect(rejected.status).toBe(400);
+      expect(credentials()).toEqual(before);
+      expect(mirrors()).toEqual(beforeMirror);
+      answer(200);
+      expect((await save(path, 'replacement-token', 'digitalocean')).status).toBe(200);
+    });
+
     it.each([401, 403])(
       'rejects HTTP %s before changing SQL or CC mirrors, with successful owner control',
       async (status) => {
@@ -169,4 +188,13 @@ it('control: an unreadable stored row cannot cause a 500 on validation/save/list
   answer(200);
   expect((await save('/api/credentials')).status).toBe(200);
   expect((await app.request('/api/credentials', {}, env)).status).toBe(200);
+});
+
+it('control: an unrelated infrastructure error remains HTTP 500 in the production handler', async () => {
+  answer(200);
+  vi.spyOn(env.DATABASE, 'prepare').mockImplementation(() => {
+    throw new Error('test infrastructure unavailable');
+  });
+  const response = await save('/api/credentials');
+  expect(response.status).toBe(500);
 });
