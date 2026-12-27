@@ -42,9 +42,24 @@ func (s *Server) handleRestartAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	now := nowUTC()
-	if s.nodeRepairNow != nil {
-		now = s.nodeRepairNow()
+	s.nodeCallbackMu.Lock()
+	if s.selfRestartRequested.Load() {
+		s.nodeCallbackMu.Unlock()
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{"accepted": true, "alreadyRequested": true})
+		return
+	}
+	saved, ok := s.readSavedNodeCallbackTokenLocked()
+	s.nodeCallbackMu.Unlock()
+
+	// Validated without the lock: it can fetch the JWKS.
+	reason, message, expiresAt := s.savedCredentialRefusal(saved, ok, precondition, s.restartNow())
+	if reason != "" {
+		refuseRestart(w, reason, message)
+		return
+	}
+
+	if s.restartCheckedHook != nil {
+		s.restartCheckedHook()
 	}
 
 	s.nodeCallbackMu.Lock()
@@ -53,11 +68,14 @@ func (s *Server) handleRestartAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, map[string]interface{}{"accepted": true, "alreadyRequested": true})
 		return
 	}
-	if reason, message := s.savedCredentialRefusalLocked(precondition, now); reason != "" {
+	reason, message, err = s.restartClaimRefusalLocked(saved, expiresAt, precondition, s.restartNow())
+	if err != nil || reason != "" {
 		s.nodeCallbackMu.Unlock()
-		slog.Warn("Refused Operations-approved vm-agent restart: saved callback credential would not keep reporting",
-			"reason", reason)
-		writeJSON(w, http.StatusConflict, map[string]string{"error": message, "reason": reason})
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		refuseRestart(w, reason, message)
 		return
 	}
 	s.selfRestartRequested.Store(true)
@@ -76,4 +94,17 @@ func (s *Server) handleRestartAgent(w http.ResponseWriter, r *http.Request) {
 			s.selfRestartRequested.Store(false)
 		}
 	}()
+}
+
+func (s *Server) restartNow() time.Time {
+	if s.nodeRepairNow != nil {
+		return s.nodeRepairNow()
+	}
+	return nowUTC()
+}
+
+func refuseRestart(w http.ResponseWriter, reason, message string) {
+	slog.Warn("Refused Operations-approved vm-agent restart: saved callback credential would not keep reporting",
+		"reason", reason)
+	writeJSON(w, http.StatusConflict, map[string]string{"error": message, "reason": reason})
 }

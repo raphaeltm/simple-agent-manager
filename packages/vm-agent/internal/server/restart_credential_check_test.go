@@ -177,6 +177,10 @@ func TestRestartAgentRequiresThePrecondition(t *testing.T) {
 		"no margin":         `{"savedCallbackCredential":{"minValidSeconds":0,"callbackGeneration":null}}`,
 		"unknown field":     `{"savedCallbackCredential":{"minValidSeconds":3600,"callbackGeneration":null},"force":true}`,
 		"two documents":     validRestartBody + validRestartBody,
+		"trailing brace":    validRestartBody + "}",
+		"trailing bracket":  validRestartBody + "]",
+		"margin overflows":  `{"savedCallbackCredential":{"minValidSeconds":9223372036854775807,"callbackGeneration":null}}`,
+		"over the size cap": `{"savedCallbackCredential":{"minValidSeconds":3600,"callbackGeneration":"` + strings.Repeat("g", restartPreconditionMaxBodyBytes) + `"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newDiagnosticAuthFixture(t)
@@ -227,6 +231,55 @@ func TestRestartAgentChecksTheSavedCredentialUnderTheCallbackLock(t *testing.T) 
 	assertNoRestart(t, fx, calls)
 }
 
+// Validation runs without the callback lock (it can fetch the JWKS), so the claim re-reads the
+// file under the lock. A credential replaced in that gap is not the one that was checked: the
+// restart is not claimed, and the control plane is told to ask again.
+func TestRestartAgentRefusesTheClaimWhenTheCredentialChangedAfterTheCheck(t *testing.T) {
+	fx := newDiagnosticAuthFixture(t)
+	defer fx.stop()
+	calls := stubSelfRestartSignal(t)
+	fx.server.config.SelfRestartDelay = 0
+	armSavedCredential(t, fx, "", time.Now().Add(20*time.Hour))
+	checked := false
+	fx.server.restartCheckedHook = func() {
+		checked = true
+		fx.server.nodeCallbackMu.Lock()
+		defer fx.server.nodeCallbackMu.Unlock()
+		if err := os.WriteFile(fx.server.config.CallbackTokenFile, []byte("not-a-jwt"), 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	response := httptest.NewRecorder()
+	fx.server.handleRestartAgent(response, restartRequest(fx.nodeToken))
+	if !checked {
+		t.Fatal("the credential check did not pass, so the gap was never reached")
+	}
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", response.Code, response.Body.String())
+	}
+	assertNoRestart(t, fx, calls)
+}
+
+// The margin is measured again at the claim, so time spent between the check and the claim
+// (waiting for the lock or the JWKS) cannot let a credential that now falls inside it through.
+func TestRestartAgentMeasuresTheMarginAgainAtTheClaim(t *testing.T) {
+	fx := newDiagnosticAuthFixture(t)
+	defer fx.stop()
+	calls := stubSelfRestartSignal(t)
+	fx.server.config.SelfRestartDelay = 0
+	start := time.Now()
+	armSavedCredential(t, fx, "", start.Add(90*time.Minute))
+	clock := start
+	fx.server.nodeRepairNow = func() time.Time { return clock }
+	fx.server.restartCheckedHook = func() { clock = start.Add(45 * time.Minute) }
+	response := httptest.NewRecorder()
+	fx.server.handleRestartAgent(response, restartRequest(fx.nodeToken))
+	if got := decodeRestartRefusal(t, response); got != restartRefusedSavedCredentialExpiringSoon {
+		t.Fatalf("reason = %q", got)
+	}
+	assertNoRestart(t, fx, calls)
+}
+
 // Midpoint (rule 62): a renewal or a repair lands after the restart was allowed and before the
 // process exits. Both persist before adopting, so the credential the new process loads is still
 // one the control plane accepts, for longer than the checked margin.
@@ -264,8 +317,8 @@ func TestRestartAgentStaysSafeWhenACredentialWriteLandsAfterTheClaim(t *testing.
 
 			fx.server.nodeCallbackMu.Lock()
 			saved, ok := fx.server.readSavedNodeCallbackTokenLocked()
-			reason, _ := fx.server.savedCredentialRefusalLocked(restartPrecondition{minValid: time.Hour}, time.Now())
 			fx.server.nodeCallbackMu.Unlock()
+			reason, _, _ := fx.server.savedCredentialRefusal(saved, ok, restartPrecondition{minValid: time.Hour}, time.Now())
 			if !ok || saved != fresh {
 				t.Fatal("the write did not leave the new credential where a restarted agent loads it")
 			}
