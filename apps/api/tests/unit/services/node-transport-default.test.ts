@@ -69,11 +69,15 @@ describe('the configured transport with nothing set', () => {
     expect(
       resolveManagedNodeTransport(unset, { runtime: 'cf-container', nodeClass: 'managed' })
     ).toBeNull();
-    expect(resolveManagedNodeTransport(unset, { runtime: 'vm', nodeClass: 'user-owned' })).toBeNull();
+    expect(
+      resolveManagedNodeTransport(unset, { runtime: 'vm', nodeClass: 'user-owned' })
+    ).toBeNull();
   });
 
   it('keeps explicit choices: vm-public-dns is direct, reverse-tunnel and typos fail closed here', () => {
-    expect(resolveManagedNodeTransport({ VM_AGENT_TRANSPORT: 'vm-public-dns' }, MANAGED_VM)).toBeNull();
+    expect(
+      resolveManagedNodeTransport({ VM_AGENT_TRANSPORT: 'vm-public-dns' }, MANAGED_VM)
+    ).toBeNull();
     // reverse-tunnel belongs to the self-host build's extension, not installed in this build.
     expect(() =>
       resolveManagedNodeTransport({ VM_AGENT_TRANSPORT: 'reverse-tunnel' }, MANAGED_VM)

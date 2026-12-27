@@ -1145,7 +1145,7 @@ export interface Env
   TTS_RETRY_ATTEMPTS?: string;
   TTS_RETRY_BASE_DELAY_MS?: string;
   // Managed VM transport (new nodes only; legacy nodes and instant containers keep their transport)
-  VM_AGENT_TRANSPORT?: string; // "vm-public-dns" (default) or "cloudflare-tunnel"
+  VM_AGENT_TRANSPORT?: string; // unset = Cloudflare Tunnel default (see node-transport-default.ts), "cloudflare-tunnel", or deprecated "vm-public-dns"
   VM_AGENT_TUNNEL_PORT?: string; // Dedicated loopback tunnel ingress port (default: 8444)
   CLOUDFLARED_VERSION?: string; // Pinned connector release supported by cloud-init (default: 2026.10.7)
   VM_AGENT_TUNNEL_LISTENER_WAIT_SECONDS?: string; // Default: 120. Elapsed connector startup wait for the loopback agent listener (1-3600 seconds).
