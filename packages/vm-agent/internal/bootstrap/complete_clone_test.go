@@ -63,6 +63,9 @@ func TestCompleteCloneGivesAnOldGitEveryFile(t *testing.T) {
 	if missing := missingObjects(t, c.container); missing != 0 {
 		t.Fatalf("%d objects are still missing", missing)
 	}
+	if format, err := c.git("config", "core.repositoryformatversion"); err != nil || strings.TrimSpace(format) != "0" {
+		t.Fatalf("git before 2.7 refuses format version %q: %v", format, err)
+	}
 	// Without the promisor setting, git does not download: this content has to be there.
 	if out, err := c.git("config", "--get-regexp", `promisor|partialclone`); err == nil {
 		t.Fatalf("still marked as a filtered clone: %s", out)
@@ -79,6 +82,34 @@ func TestCompleteCloneGivesAnOldGitEveryFile(t *testing.T) {
 	stored, _ := os.ReadFile(filepath.Join(c.cfg.WorkspaceDir, ".git", "config"))
 	if strings.Contains(string(stored), "canary") {
 		t.Fatal("the token was saved")
+	}
+}
+
+// A failed start is tried again on the same VM, possibly much later.
+func TestCompleteCloneWorksAfterATagMoved(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	runCheckoutBranchGit(t, remote.bare, "tag", "latest", "main~1")
+	c := newOldGitContainer(t, remote)
+	runCheckoutBranchGit(t, remote.bare, "tag", "--force", "latest", "main")
+	if err := c.complete(t, filteredCloneToken); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompleteCloneStartsNoBackgroundWork(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	c := newOldGitContainer(t, remote)
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	if err := c.complete(t, filteredCloneToken); err != nil {
+		t.Fatal(err)
+	}
+	commands, err := os.ReadFile(trace)
+	if err != nil || !strings.Contains(string(commands), "--refetch") {
+		t.Fatalf("the trace does not show the download: %v", err)
+	}
+	if strings.Contains(string(commands), "maintenance run") || strings.Contains(string(commands), "gc --auto") {
+		t.Fatal("git replaces packs in the background while they are copied")
 	}
 }
 

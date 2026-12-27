@@ -29,6 +29,7 @@ const filteredCloneToken = "art_v1_canary?expires=1893456000"
 // failFetch makes the nth upload-pack fetch fail.
 type privateGitServer struct {
 	repo      string
+	bare      string
 	filter    string
 	host      string
 	provider  string
@@ -75,7 +76,7 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 		runCheckoutBranchGit(t, bare, "config", "uploadpack.allowAnySHA1InWant", "true")
 	}
 
-	remote := &privateGitServer{filter: config.DefaultStandaloneCloneFilter}
+	remote := &privateGitServer{bare: bare, filter: config.DefaultStandaloneCloneFilter}
 	remote.answerFor("gitlab.com", "gitlab", "oauth2")
 	backend := &cgi.Handler{Path: gitBinaryPath, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

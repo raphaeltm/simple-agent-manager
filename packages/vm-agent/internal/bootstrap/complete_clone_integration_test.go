@@ -23,6 +23,11 @@ func TestIntegration_OldGitInDevcontainerGetsAFullClone(t *testing.T) {
 		return strings.TrimSpace(string(out)), err
 	}
 
+	// Pull first: mustStartContainer reads the container ID from output that would include the progress.
+	if out, err := docker("pull", "--quiet", image); err != nil {
+		t.Fatalf("pull %s: %v: %s", image, err, out)
+	}
+
 	remote := newPrivateGitServer(t, true)
 	host := filepath.Join(t.TempDir(), "workspace")
 	if err := remote.clone(t, host, "main", "main"); err != nil {

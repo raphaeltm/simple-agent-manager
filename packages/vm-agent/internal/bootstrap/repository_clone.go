@@ -90,20 +90,32 @@ func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapStat
 	if err != nil {
 		return fmt.Errorf("prepare clone URL: %w", err)
 	}
-	// The limit makes git keep a small download as a pack too, which is what copyPacks copies.
-	raw, err := authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", cfg.WorkspaceDir, "-c", "fetch.unpackLimit=1",
-		"fetch", "--refetch", "--no-filter", "--tags", "origin").CombinedOutput()
+	// The limit makes git keep a small download as a pack too, which is what copyPacks copies. Without
+	// maintenance no background process replaces those packs meanwhile. This can run long after the
+	// clone, so a tag that moved must not stop it. Submodules were cloned in full.
+	raw, err := authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", cfg.WorkspaceDir,
+		"-c", "fetch.unpackLimit=1", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+		"fetch", "--refetch", "--no-filter", "--tags", "--force", "--no-recurse-submodules", "origin").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("download old file contents for the old git in the devcontainer: %w: %s", err, redactCloneCredentials(string(raw), cloneURL, token))
 	}
 	if err := copyPacks(filepath.Join(cfg.WorkspaceDir, ".git", "objects", "pack")); err != nil {
 		return fmt.Errorf("copy old file contents into the devcontainer: %w", err)
 	}
-	// It is a full clone from here on.
-	for _, key := range []string{"remote.origin.promisor", "remote.origin.partialclonefilter"} {
-		if _, err := containerGit("config", "--local", "--unset", key); err != nil {
-			return fmt.Errorf("unset %s in the devcontainer: %w", key, err)
+	// It is a full clone from here on. Git before 2.7 refuses every command in a repository with format
+	// version 1, which only a filter or an extension needs. The commands name the file for the same reason.
+	config := func(args ...string) (string, error) {
+		return containerGit(append([]string{"config", "--file", ".git/config"}, args...)...)
+	}
+	if extensions, _ := config("--get-regexp", `^extensions\.`); strings.TrimSpace(extensions) == "" {
+		if _, err := config("core.repositoryformatversion", "0"); err != nil {
+			return fmt.Errorf("reset the repository format in the devcontainer: %w", err)
 		}
+	}
+	_, _ = config("--unset", "remote.origin.partialclonefilter") // An earlier attempt may have removed it.
+	// Last, because the next start repairs the clone only while it is marked as filtered.
+	if _, err := config("--unset", "remote.origin.promisor"); err != nil {
+		return fmt.Errorf("mark the clone in the devcontainer as complete: %w", err)
 	}
 	return nil
 }

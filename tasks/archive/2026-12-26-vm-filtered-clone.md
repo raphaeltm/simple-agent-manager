@@ -50,7 +50,7 @@ July; VM workspaces did not. The numbers are for GitHub.
     (1.6 GB) took 16 s instead of 107 s. From GitLab.com a
     large repository took 3-4 s instead of 20 s. → 12
 17. Git before 2.17 in a devcontainer cannot read a filtered clone. Real git 2.11 reported a successful
-    checkout of an older commit without the file. → 13
+    checkout of an older commit without the file, and git 1.8 refused every command. → 13
 18. Instant workspaces keep the filter for Artifacts, where a VM was slower with it. Not measured there.
     Deferred: `tasks/backlog/2026-12-26-instant-clones-from-artifacts-are-filtered.md`.
 

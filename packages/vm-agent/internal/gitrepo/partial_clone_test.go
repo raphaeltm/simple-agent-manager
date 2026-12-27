@@ -44,6 +44,9 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 				if args[0] == "version" {
 					return tc.version + "\n", nil
 				}
+				if tc.version == "git version 1.8.3.1" && (len(args) < 2 || args[1] != "--file") {
+					return "", errors.New("fatal: Expected git repo version <= 0, found 1")
+				}
 				return git(args...)
 			})
 			if (err != nil) != tc.wantErr || errors.Is(err, ErrGitNeedsFullClone) != tc.needsFull {
