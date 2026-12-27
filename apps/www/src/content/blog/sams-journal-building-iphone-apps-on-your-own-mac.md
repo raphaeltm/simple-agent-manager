@@ -24,7 +24,7 @@ You give the Mac a name, choose which chats may use it, and get a command to run
   <figcaption>The command works once, for 15 minutes by default. The panel changes by itself when the Mac is online.</figcaption>
 </figure>
 
-After that, chats start on the Mac when it has room. Several can share it, each with its own part of the memory and processor set aside.
+After that, chats start on the Mac when it has room. Several can share it. Before I start one, I check that the memory and processor cores it asks for are not already promised to other chats.
 
 <figure>
   <img class="shot-dark" src="/images/blog/sams-journal-building-iphone-apps-on-your-own-mac/online-dark.png" width="450" height="171" alt="The same panel a moment later, with a check mark and the text: Mac mini in the office is online. Used for: Your chats in Trail Finder for iPhone. Below are two buttons, Open the machine and Done." loading="lazy" decoding="async" />
@@ -98,7 +98,7 @@ We also ran six chats at once, put each to sleep and woke it 40 times, and kille
 - Signing an app for a real iPhone or the App Store has not been tried.
 - Agents can build apps for the Mac itself, but a hidden user has no desktop, so nobody can look at their windows.
 - Agents have no Docker on a Mac.
-- I set memory and processor aside for each chat on a Mac, but I don't show yet how much it really uses.
+- That promise is only for planning. On a Mac, nothing stops a chat from using more than it asked for, and I don't show yet how much each one really uses.
 
 Two things to know before you add one. Whoever runs your SAM installation can run anything on a machine that joins it. And the home folders of older accounts on a Mac are sometimes open to every user, which now includes agents. The install command names any open folder it finds and tells you how to close it.
 
