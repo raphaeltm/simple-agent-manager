@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const HINT_KEY = 'sam-identity-hint:v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
-const removePersistedQueryCache = vi.fn((_namespace: string) => Promise.resolve());
+const removePersistedQueryCache = vi.fn((_namespace: string) => Promise.resolve(true));
 
 vi.mock('../../../src/lib/query-persistence', () => ({ removePersistedQueryCache }));
 
@@ -104,7 +104,7 @@ describe('saved identity', () => {
 
     app.rememberIdentity({ id: 'user-2', name: 'Bob' });
     await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledWith('user:user-1'));
-    expect(localStorage.getItem(HINT_KEY)).toContain('user-2');
+    await vi.waitFor(() => expect(localStorage.getItem(HINT_KEY)).toContain('user-2'));
 
     app.rememberIdentity(null);
     await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledWith('user:user-2'));
@@ -126,6 +126,34 @@ describe('saved identity', () => {
     reopened.rememberIdentity(null);
     await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(localStorage.getItem(HINT_KEY)).toBeNull());
+  });
+
+  it('repeats a failed deletion also after somebody else signed in', async () => {
+    storeHint(recentHint());
+    removePersistedQueryCache.mockResolvedValueOnce(false);
+    const app = await openApp('/');
+    app.rememberIdentity({ id: 'user-2', name: 'Bob' });
+    await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledTimes(1));
+    await vi.dynamicImportSettled();
+    expect(localStorage.getItem(HINT_KEY)).toBe('{"id":"user-1","name":null,"resolvedAt":0}');
+
+    app.rememberIdentity({ id: 'user-2', name: 'Bob' });
+    await vi.waitFor(() => expect(localStorage.getItem(HINT_KEY)).toContain('user-2'));
+    expect(removePersistedQueryCache.mock.calls).toEqual([['user:user-1'], ['user:user-1']]);
+  });
+
+  it('remembers nobody when the user signs out before the deletion is done', async () => {
+    let finish: (deleted: boolean) => void = () => undefined;
+    storeHint(recentHint());
+    removePersistedQueryCache.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const app = await openApp('/');
+    app.rememberIdentity({ id: 'user-2', name: 'Bob' });
+    await vi.waitFor(() => expect(removePersistedQueryCache).toHaveBeenCalledTimes(1));
+    app.forgetIdentity();
+    finish(true);
+    await vi.dynamicImportSettled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(localStorage.getItem(HINT_KEY)).toBeNull();
   });
 
   it('reads a chat address, and nothing that only looks like one', async () => {

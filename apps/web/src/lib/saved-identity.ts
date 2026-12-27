@@ -95,13 +95,23 @@ function usableHint(): SavedIdentity | null {
   return { id: hint.id, name: typeof hint.name === 'string' ? hint.name : null };
 }
 
-async function deleteSavedCopy(userId: string): Promise<void> {
+async function deleteSavedCopy(userId: string): Promise<boolean> {
   const namespace = buildLibraryCacheNamespace(userId);
-  if (!namespace) return;
+  if (!namespace) return true;
   clearLibraryCache(namespace);
-  await import('./query-persistence')
+  return import('./query-persistence')
     .then((persistence) => persistence.removePersistedQueryCache(namespace))
-    .catch(() => undefined);
+    .catch(() => false);
+}
+
+function storeHint(hint: IdentityHint): void {
+  try {
+    localStorage.setItem(HINT_KEY, JSON.stringify(hint));
+  } catch {
+    // Storage full or blocked. What was there may be used no longer, and the next open waits for
+    // the session check, as it always did.
+    forgetIdentity();
+  }
 }
 
 /** Forget who was signed in here. The next open waits for the session check. */
@@ -114,18 +124,17 @@ export function forgetIdentity(): void {
 }
 
 /**
- * Delete a user's saved copy. Until that is done the hint keeps their id, too old to be used, so an
- * interrupted deletion is repeated when the server next answers ({@link rememberIdentity}).
+ * Delete a user's saved copy, and only then remember the user who took their place. Until it is
+ * deleted the hint keeps the old id, too old to be used, so a deletion that failed or was
+ * interrupted is repeated when the server next answers ({@link rememberIdentity}).
  */
-async function discardIdentity(id: string): Promise<void> {
-  const retired: IdentityHint = { id, name: null, resolvedAt: 0 };
-  try {
-    localStorage.setItem(HINT_KEY, JSON.stringify(retired));
-  } catch {
-    forgetIdentity();
-  }
-  await deleteSavedCopy(id);
-  if (storedHint()?.resolvedAt === 0) forgetIdentity();
+async function discardIdentity(id: string, next: IdentityHint | null = null): Promise<void> {
+  storeHint({ id, name: null, resolvedAt: 0 });
+  const deleted = await deleteSavedCopy(id);
+  // Changed meanwhile: signed out, or the same user came back.
+  if (!deleted || storedHint()?.resolvedAt !== 0) return;
+  if (next) storeHint(next);
+  else forgetIdentity();
 }
 
 /**
@@ -135,16 +144,15 @@ async function discardIdentity(id: string): Promise<void> {
  * session that ended while the app was closed, whose copy used to stay until the next sign-out.
  */
 export function rememberIdentity(user: SavedIdentity | null): void {
+  const hint =
+    user && savedChatFirstAllowed()
+      ? { id: user.id, name: user.name, resolvedAt: Date.now() }
+      : null;
   const previousId = storedHint()?.id;
   if (typeof previousId === 'string' && previousId !== user?.id) {
-    void discardIdentity(previousId);
-  }
-  if (!user || !savedChatFirstAllowed()) return;
-  const hint: IdentityHint = { id: user.id, name: user.name, resolvedAt: Date.now() };
-  try {
-    localStorage.setItem(HINT_KEY, JSON.stringify(hint));
-  } catch {
-    // Storage full or blocked: the next open waits for the session check, as it always did.
+    void discardIdentity(previousId, hint);
+  } else if (hint) {
+    storeHint(hint);
   }
 }
 
@@ -171,9 +179,12 @@ function stopListeningForSignOut(): void {
   clearInterval(expiryCheck);
 }
 
-/** A page left open without an answer: the age limit holds for it too, not only when it opens. */
+/**
+ * A page left open without an answer: the age limit holds for it too, not only when it opens. So
+ * does an answer another window got: by then the hint may name somebody else.
+ */
 function leaveWhenExpired(): void {
-  if (!usableHint()) window.location.reload();
+  if (usableHint()?.id !== current?.identity.id) window.location.reload();
 }
 
 /**

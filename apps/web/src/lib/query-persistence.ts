@@ -303,20 +303,22 @@ export function storeWritingAfter(allowed: Promise<void>): UseStore {
  *
  * Used by identity transitions, where the goal is only to make the previous user's
  * records unreadable. A tab still open for that user stops writing once it finds
- * its header gone.
+ * its header gone. Says whether they are gone.
  */
 export async function removePersistedQueryCache(
   namespace: string | null | undefined
-): Promise<void> {
-  if (!buildQueryPersistStorageKey(namespace)) return;
+): Promise<boolean> {
+  if (!buildQueryPersistStorageKey(namespace)) return true;
   try {
     await deleteRecords(defaultStore, (key) => {
       const version = key.split(':')[1];
       return isKeyOf(`${QUERY_PERSIST_KEY_PREFIX}:${version}:${namespace}`, key);
     });
+    return true;
   } catch {
     // Best effort: the records are already unreachable to the next user because the
     // storage key is namespaced and the allowlist re-checks the active scope.
+    return false;
   }
 }
 

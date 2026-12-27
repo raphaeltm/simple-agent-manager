@@ -514,6 +514,29 @@ test.describe('Saved chat before the session check, installed app', () => {
     await expect(lastMessage(page)).toHaveCount(0);
   });
 
+  test('a page left open without an answer ends when another window signs in somebody else', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    backend.answer = unreachable;
+    await page.goto(CHAT);
+    await expect(lastMessage(page)).toBeVisible();
+    await page.evaluate(
+      ([key, id]) =>
+        localStorage.setItem(key, JSON.stringify({ id, name: null, resolvedAt: Date.now() })),
+      [HINT_KEY, BOB.user.id] as const
+    );
+    await page.clock.fastForward('01:01');
+    await expect(page.getByText('Could not verify your session')).toBeVisible();
+    await expect(lastMessage(page)).toHaveCount(0);
+  });
+
+  test('a check refused on another page deletes the saved chat too', async ({ page }) => {
+    backend.answer = failsWith(403);
+    await page.goto('/dashboard');
+    await expectNothingLeftOf(ALICE, page);
+  });
+
   test('offline with saved chats that are too old: it says so and does not just wait', async ({
     page,
   }) => {

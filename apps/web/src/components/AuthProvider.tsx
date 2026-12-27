@@ -179,14 +179,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // user, approved and past the second factor, or the saved chat goes. A check that failed
   // (offline, a server error) is not an answer.
   const isAnswered = Boolean(session?.user) || (!sessionRequestPending && !error);
+  const isRefused = !sessionRequestPending && isSessionRefused(error);
   const unconfirmedId = unconfirmed?.identity.id;
   const isConfirmed = isAnswered && identityId !== undefined && isApproved;
   const isSavedIdentityConfirmed = isConfirmed && identityId === unconfirmedId;
   const isSavedIdentityRejected =
     unconfirmed !== null &&
-    (unconfirmed.rejected ||
-      (isAnswered && !isSavedIdentityConfirmed) ||
-      (!sessionRequestPending && isSessionRefused(error)));
+    (unconfirmed.rejected || (isAnswered && !isSavedIdentityConfirmed) || isRefused);
   const isUnconfirmed =
     unconfirmed !== null && !isSavedIdentityRejected && !isSavedIdentityConfirmed;
 
@@ -273,10 +272,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // time. `session` is a dependency so that every fresh answer renews it.
   const confirmedId = isConfirmed ? identityId : undefined;
   const confirmedName = enrichedUser?.name ?? null;
+  // A refusal counts too, unless this page is still working for a user confirmed earlier.
+  const hasAnswerToKeep = isAnswered || (isRefused && !identityId);
   useEffect(() => {
-    if (!isAnswered || isSavedIdentityRejected) return;
+    if (!hasAnswerToKeep || isSavedIdentityRejected) return;
     rememberIdentity(confirmedId ? { id: confirmedId, name: confirmedName } : null);
-  }, [confirmedId, confirmedName, isAnswered, isSavedIdentityRejected, session]);
+  }, [confirmedId, confirmedName, hasAnswerToKeep, isSavedIdentityRejected, session]);
 
   // Sync authenticated userId to analytics tracker
   useEffect(() => {
