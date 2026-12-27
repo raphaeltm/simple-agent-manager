@@ -134,6 +134,8 @@ export type AdminSettingName =
   | 'operations.nodeProvisioningAttemptDeadlineMs'
   | 'operations.nodeLifetimeForceSleepAfterMs'
   | 'operations.mcpTokenExchangeReplayWindowSeconds'
+  | 'operations.mcpTokenRenewalLeadSeconds'
+  | 'operations.mcpTokenRenewalLimitPerHour'
   | 'operations.sessionStaleTurnNoWorkMinutes'
   | 'operations.projectDataArchiveMinStorageUsagePercent'
   | 'operations.projectDataArchiveStorageTelemetryMaxAgeHours'

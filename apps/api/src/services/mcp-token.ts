@@ -24,7 +24,10 @@ import { log } from '../lib/logger';
 const MCP_TOKEN_PREFIX = 'mcp:';
 
 /** Cloudflare KV's minimum `expirationTtl`. */
-const KV_MIN_EXPIRATION_TTL_SECONDS = 60;
+export const KV_MIN_EXPIRATION_TTL_SECONDS = 60;
+
+/** How many token records {@link revokeMcpToken} deletes, following replacement links. */
+const MAX_REVOCATION_RECORDS = 5;
 
 /** Env vars relevant to MCP token lifecycle */
 export interface McpTokenEnv {
@@ -67,6 +70,19 @@ export interface McpTokenData {
    * after a lost answer returns the same replacement.
    */
   supersededBy?: McpTokenSupersession;
+  /**
+   * Set when a renewal (`mcp-token-renewal.ts`) issued a successor with a fresh lifetime.
+   * Unlike a supersession this token keeps working until its own hard lifetime, because
+   * the running agent holds it until the session is next idle. The link lets a repeated
+   * renewal return the same successor and lets revocation reach the successor.
+   */
+  renewedTo?: McpTokenRenewal;
+}
+
+/** The successor a renewal issued for a token, kept on the renewed token's record. */
+export interface McpTokenRenewal {
+  successorToken: string;
+  renewedAt: string;
 }
 
 /** The replacement an exchange issued for a token, kept on the replaced token's record. */
@@ -97,6 +113,16 @@ export function getMcpTokenMaxLifetime(env?: McpTokenEnv): number {
     }
   }
   return DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS;
+}
+
+/**
+ * When a token reaches its hard lifetime, in epoch milliseconds, or null for a malformed
+ * `createdAt` (such a token is refused anyway, see {@link inspectMcpToken}).
+ */
+export function mcpTokenHardExpiryMs(data: McpTokenData, env?: McpTokenEnv): number | null {
+  const createdAtMs = Date.parse(data.createdAt);
+  if (isNaN(createdAtMs)) return null;
+  return createdAtMs + getMcpTokenMaxLifetime(env) * 1000;
 }
 
 /**
@@ -309,8 +335,55 @@ export async function markMcpTokenSuperseded(
 }
 
 /**
- * Revoke an MCP token (e.g., when task completes or fails).
+ * Record on a still-active token that a renewal issued `renewal.successorToken`. The token
+ * keeps authorizing tool calls until its own hard lifetime; only the link is added. The
+ * write also counts as a sliding refresh, so its TTL is capped at the remaining lifetime
+ * exactly as {@link inspectMcpToken} caps it. Returns false when the token is too close to
+ * its hard lifetime for KV to accept the write; the renewal still stands, it just cannot be
+ * replayed or followed by revocation, and the old token dies within the minute.
+ */
+export async function recordMcpTokenRenewal(
+  kv: KVNamespace,
+  token: string,
+  data: McpTokenData,
+  renewal: McpTokenRenewal,
+  env?: McpTokenEnv,
+  nowMs = Date.now()
+): Promise<boolean> {
+  const hardExpiryMs = mcpTokenHardExpiryMs(data, env);
+  if (hardExpiryMs === null) return false;
+  const remainingSeconds = Math.floor((hardExpiryMs - nowMs) / 1000);
+  const ttl = Math.min(getMcpTokenTTL(env), remainingSeconds);
+  if (ttl < KV_MIN_EXPIRATION_TTL_SECONDS) return false;
+  const updated: McpTokenData = {
+    ...data,
+    lastRefreshedAt: new Date(nowMs).toISOString(),
+    renewedTo: renewal,
+  };
+  await kv.put(`${MCP_TOKEN_PREFIX}${token}`, JSON.stringify(updated), { expirationTtl: ttl });
+  return true;
+}
+
+/**
+ * Revoke an MCP token (e.g., when task completes or fails), together with any replacement
+ * an exchange (`supersededBy`) or a renewal (`renewedTo`) issued for it, so revoking the
+ * token a task was started with also ends the token its agent is using now. A renewed
+ * token can later be exchanged too, so both links are followed. Deletes at most
+ * {@link MAX_REVOCATION_RECORDS} records. Every token is still checked against its
+ * workspace on each use (`mcp-token-lifecycle.ts`), which bounds a link this misses.
  */
 export async function revokeMcpToken(kv: KVNamespace, token: string): Promise<void> {
-  await kv.delete(`${MCP_TOKEN_PREFIX}${token}`);
+  const pending = [token];
+  const seen = new Set<string>();
+  while (pending.length > 0 && seen.size < MAX_REVOCATION_RECORDS) {
+    const current = pending.shift() as string;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const key = `${MCP_TOKEN_PREFIX}${current}`;
+    const data = await kv.get<McpTokenData>(key, { type: 'json' });
+    await kv.delete(key);
+    for (const next of [data?.supersededBy?.successorToken, data?.renewedTo?.successorToken]) {
+      if (next && !seen.has(next)) pending.push(next);
+    }
+  }
 }
