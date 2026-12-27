@@ -28,6 +28,8 @@ const DefaultDevcontainerImage = "mcr.microsoft.com/devcontainers/typescript-nod
 
 // DefaultDevcontainerConfigPath is where the VM agent writes the default devcontainer.json
 // when a repo has no devcontainer config. Override via DEFAULT_DEVCONTAINER_CONFIG_PATH env var.
+// Bootstrap suffixes it with the workspace ID (default-devcontainer-<id>.json) so
+// concurrent setups on one node never read each other's config.
 const DefaultDevcontainerConfigPath = "/etc/sam/default-devcontainer.json"
 
 const (

@@ -36,8 +36,9 @@ export { releaseClaimedWarmNode, tryClaimWarmNode } from './warm-node-claim';
 /**
  * The best admitted running node for this run, or null when none can admit it.
  *
- * A node that is building another workspace is NOT refused: it queues this start behind its
- * single build slot, and the ranking prefers the shorter queue (`compareReusableHosts`). Only
+ * A node that is building another workspace is NOT refused: a full start queues behind its
+ * build slot (a lightweight start skips it), and the ranking prefers the shorter queue
+ * (`compareReusableHosts`). Only
  * capacity, telemetry, identity, authority, version and lifetime checks refuse a node, so a
  * busy-but-sufficient node never sends a run to provisioning.
  */

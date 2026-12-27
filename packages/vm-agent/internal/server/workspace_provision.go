@@ -165,7 +165,10 @@ func (s *Server) startWorkspaceProvision(
 // provisionWorkspaceRuntimeWithLifecycleLockHeld returns before bootstrap in
 // standalone mode, and bootstrap.PrepareWorkspace starts the ready-made default
 // image without a build when ProvisionState.Lightweight is set. So a setup this
-// returns false for cannot reach a build, and a full build can never skip the slot.
+// returns false for cannot reach a build, while every full create, restart and
+// rebuild started here still takes the slot. (Container recovery, snapshot
+// restore and the legacy BootstrapWorkspace boot path never went through this
+// slot; that is unchanged.)
 //
 // They diverge in one direction only: a full-profile workspace whose repository
 // has no devcontainer config also starts the default image, but that is known

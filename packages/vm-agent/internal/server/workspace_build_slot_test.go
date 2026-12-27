@@ -143,16 +143,40 @@ func (h *buildSlotHarness) finish(workspaceID string) {
 	waitForProvisioningInactive(h.t, h.s, workspaceID)
 }
 
+// releaseAll lets every setup finish and waits for it, so no provisioning
+// goroutine outlives the test. Channels stay in the maps: a setup still queued
+// for the slot looks its channels up after this runs.
 func (h *buildSlotHarness) releaseAll() {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	ids := make([]string, 0, len(h.release))
 	for id, release := range h.release {
 		select {
 		case <-release:
 		default:
 			close(release)
 		}
-		delete(h.release, id)
+		ids = append(ids, id)
+	}
+	h.mu.Unlock()
+	for _, id := range ids {
+		waitForProvisioningInactive(h.t, h.s, id)
+	}
+}
+
+// assertNotNotified fails if workspaceID reports build-started within a short
+// window. Callbacks for other workspaces are consumed and ignored.
+func (h *buildSlotHarness) assertNotNotified(workspaceID string) {
+	h.t.Helper()
+	window := time.After(150 * time.Millisecond)
+	for {
+		select {
+		case got := <-h.notified:
+			if got == workspaceID {
+				h.t.Fatalf("%s reported build-started while it was still queued for the slot", workspaceID)
+			}
+		case <-window:
+			return
+		}
 	}
 }
 
@@ -198,9 +222,13 @@ func TestSecondFullBuildStillWaitsForTheSlot(t *testing.T) {
 
 	h.create("ws-full-2", false)
 	h.assertNotStarted("ws-full-2")
+	// While queued it must not stamp build_started_at: that would end the
+	// control plane's queue-wait budget for a build that has not started.
+	h.assertNotNotified("ws-full-2")
 
 	h.finish("ws-full-1")
 	h.waitStarted("ws-full-2")
+	h.waitNotified("ws-full-2")
 }
 
 func TestLightweightSetupsDoNotConsumeTheSlot(t *testing.T) {
@@ -217,6 +245,11 @@ func TestLightweightSetupsDoNotConsumeTheSlot(t *testing.T) {
 
 func TestLightweightSetupReportsBuildStarted(t *testing.T) {
 	h := newBuildSlotHarness(t)
+
+	// Hold the only slot first: a lightweight setup must report build-started
+	// without waiting for it, not merely eventually.
+	h.create("ws-full", false)
+	h.waitStarted("ws-full")
 
 	h.create("ws-light", true)
 	h.waitNotified("ws-light")
