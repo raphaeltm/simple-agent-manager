@@ -49,7 +49,8 @@ no devcontainer config)` (`provisionBuildsDevcontainer`,
 
 Lightweight setups have no separate agent-side limit; their concurrency is bounded by placement
 admission (declared reservations: about 2 small workspaces on a 2 vCPU / 4 GB node, 6 on 8 GB,
-13 on 16 GB). Measurement on staging decides whether a separate configurable limit is needed.
+13 on 16 GB). Measured (see checklist): three concurrent clones cost at most ~20% each and finish
+~2.5x sooner than serial, so no separate limit was added.
 
 ## Checklist
 
@@ -65,10 +66,11 @@ admission (declared reservations: about 2 small workspaces on a 2 vCPU / 4 GB no
 - [x] CodeRabbit: restart/rebuild of a no-config clone skips the slot; `/ready` reports `full` too (agent + tests)
 - [x] CodeRabbit: lightweight warm-shortcut test asserts the claimed node is selected and kept
 - [x] CodeRabbit: vm-agent.md qualifies build-started (task-bound only)
-- [ ] Full quality suite
-- [ ] Concurrency measurement on the smallest node size (serial vs concurrent lightweight clones; concurrent full build)
-- [ ] Staging: delete nodes (rule 27), deploy, provision, measure lightweight queue wait from D1
-- [ ] Note on idea `01MANWR095B9N30AHTHCMB40RW`
+- [x] Full quality suite (workspace lint + typecheck, Go vet + `-race`, API unit + placement Workers suites; CI full suite on the PR head)
+- [x] Concurrency measurement: local, 2 CPUs, this repo's 1.6 GB clone: serial 51.2 s, three at once 53.5 / 54.6 / 61.3 s (61.3 s wall). Staging, smallest size (GCP `e2-medium`, 2 vCPU / 4 GB): one lightweight setup beside a full build; both reached `running` (lightweight 33 s after build-started, full 42 s with a cached image)
+- [x] Staging (`c0dc034`, 2026-12-27): no live nodes before deploy (rule 27), deployed, fresh node heartbeat 06:16:19Z on the required release. Full build-started 06:23:38.7, lightweight created 06:23:38.8 and build-started 06:23:44.9 (6.1 s, same as the full one's 6.3 s), running 06:24:18.0, before the full build finished at 06:24:20.9. Node and workspaces deleted
+- [x] Finding filed: the CPU saturation ceiling refuses a lightweight co-tenant while a full build saturates a 2-vCPU node (`tasks/backlog/2026-12-27-cpu-saturation-ceiling-blocks-lightweight-cotenants.md`)
+- [x] Note on idea `01MANWR095B9N30AHTHCMB40RW`
 
 ## Acceptance criteria
 
