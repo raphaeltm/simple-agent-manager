@@ -49,8 +49,8 @@ July; VM workspaces did not. The numbers are for GitHub.
     Artifacts (230 MB) took 57-60 s with the filter and 29-50 s without; this repository from GitHub
     (1.6 GB) took 16 s instead of 107 s. From GitLab.com a
     large repository took 3-4 s instead of 20 s. → 12
-17. Git before 2.17 in a devcontainer cannot read a filtered clone, and only a warning is logged. Deferred:
-    `tasks/backlog/2026-12-26-git-before-2-17-cannot-read-a-filtered-clone.md`.
+17. Git before 2.17 in a devcontainer cannot read a filtered clone. Real git 2.11 reported a successful
+    checkout of an older commit without the file. → 13
 18. Instant workspaces keep the filter for Artifacts, where a VM was slower with it. Not measured there.
     Deferred: `tasks/backlog/2026-12-26-instant-clones-from-artifacts-are-filtered.md`.
 
@@ -76,6 +76,9 @@ July; VM workspaces did not. The numbers are for GitHub.
       (`TestSaveWithoutTheGitHostKeepsPushedCommitsThatAreOnDisk`)
 - [x] 12. VMs use the filter only for github.com and gitlab.com (`gitrepo.CloneFilterSpeedsUp`,
       `TestVMCloneIsFilteredOnlyWhereThatIsFaster`)
+- [x] 13. The VM completes the clone when the devcontainer has such a git (`ensureContainerGitCanUseClone`,
+      `TestCompleteCloneGivesAnOldGitEveryFile`; with real git 2.11 in Docker:
+      `TestIntegration_OldGitInDevcontainerGetsAFullClone`)
 - [x] Public docs: `vm-agent.md`, `instant-sessions.md`
 
 ## Acceptance criteria

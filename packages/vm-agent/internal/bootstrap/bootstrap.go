@@ -244,6 +244,11 @@ func Run(ctx context.Context, cfg *config.Config, reporter *bootlog.Reporter) er
 		reporter.Log("gh_cli", "completed", "GitHub CLI available")
 	}
 
+	if err := ensureContainerGitCanUseClone(ctx, cfg, state); err != nil {
+		reporter.Log("git_clone", "failed", "Repository clone failed", err.Error())
+		return err
+	}
+
 	reporter.Log("git_creds", "started", "Configuring git credentials")
 	if err := ensureGitCredentialHelper(ctx, cfg); err != nil {
 		reporter.Log("git_creds", "failed", "Git credential setup failed", err.Error())
@@ -430,6 +435,11 @@ func PrepareWorkspace(ctx context.Context, cfg *config.Config, state ProvisionSt
 		slog.Warn("GitHub CLI install failed (non-fatal)", "error", err)
 	} else {
 		reporter.Log("gh_cli", "completed", "GitHub CLI available")
+	}
+
+	if err := ensureContainerGitCanUseClone(ctx, cfg, bootstrap); err != nil {
+		reporter.Log("git_clone", "failed", "Repository clone failed", err.Error())
+		return recoveryMode, err
 	}
 
 	reporter.Log("git_creds", "started", "Configuring git credentials")
@@ -2124,11 +2134,6 @@ func ensureGitCredentialHelper(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("failed to locate devcontainer for credential helper setup: %w", err)
 	}
 
-	if cfg.ContainerWorkDir != "" {
-		if err := gitrepo.SupportOldGitInPartialClone(containerRepositoryGit(ctx, cfg, containerID)); err != nil {
-			slog.Warn("Could not check whether git in the devcontainer supports partial clones", "containerID", containerID, "error", err)
-		}
-	}
 	if cfg.InternalGitURL != "" && cfg.ContainerWorkDir != "" {
 		gitrepo.ConfigureInternalRemoteWith(cfg.InternalGitURL, containerRepositoryGit(ctx, cfg, containerID))
 	}

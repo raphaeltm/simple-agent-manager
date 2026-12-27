@@ -591,6 +591,9 @@ func TestIntegration_EnsureGitCredentialHelper(t *testing.T) {
 		t.Fatalf("install old git: %v: %s", err, out)
 	}
 
+	if err := ensureContainerGitCanUseClone(ctx, cfg, nil); err != nil {
+		t.Fatalf("ensureContainerGitCanUseClone: %v", err)
+	}
 	if err := ensureGitCredentialHelper(ctx, cfg); err != nil {
 		t.Fatalf("ensureGitCredentialHelper: %v", err)
 	}

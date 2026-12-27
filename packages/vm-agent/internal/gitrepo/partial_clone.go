@@ -1,10 +1,14 @@
 package gitrepo
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 )
+
+// ErrGitNeedsFullClone means that the git that was asked cannot use a clone without old file contents.
+var ErrGitNeedsFullClone = errors.New("this git needs a full clone")
 
 // SupportOldGitInPartialClone makes a clone without old file contents work for git before 2.24, which
 // a devcontainer image can have although the host cloned with a newer one. Such a git does not read
@@ -29,8 +33,9 @@ func SupportOldGitInPartialClone(run func(...string) (string, error)) error {
 		return nil
 	}
 	if major < 2 || minor < 17 {
-		// It would refuse every command in a repository with an extension it does not know.
-		return fmt.Errorf("git %d.%d does not support partial clones: files can be missing after a checkout", major, minor)
+		// It would refuse every command in a repository with an extension it does not know. Without the
+		// extension, a checkout can report success while files are missing.
+		return fmt.Errorf("git %d.%d: %w", major, minor, ErrGitNeedsFullClone)
 	}
 	if _, err := run("config", "--local", "extensions.partialClone", "origin"); err != nil {
 		return fmt.Errorf("enable partial clone for git %d.%d: %w", major, minor, err)

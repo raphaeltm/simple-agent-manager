@@ -1,6 +1,7 @@
 package gitrepo
 
 import (
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -12,10 +13,12 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 		partial       bool
 		want          string
 		wantErr       bool
+		needsFull     bool
 	}{
 		{name: "old git", version: "git version 2.20.1", partial: true, want: "origin"},
 		{name: "first git with the extension", version: "git version 2.17.1", partial: true, want: "origin"},
-		{name: "git that refuses the extension", version: "git version 2.16.6", partial: true, wantErr: true},
+		{name: "git that refuses the extension", version: "git version 2.16.6", partial: true, wantErr: true, needsFull: true},
+		{name: "git before version 2", version: "git version 1.8.3.1", partial: true, wantErr: true, needsFull: true},
 		{name: "last git without support", version: "git version 2.23.4", partial: true, want: "origin"},
 		{name: "first git with support", version: "git version 2.24.0", partial: true},
 		{name: "vendor suffix", version: "git version 2.39.5 (Apple Git-154)", partial: true},
@@ -43,8 +46,8 @@ func TestSupportOldGitInPartialClone(t *testing.T) {
 				}
 				return git(args...)
 			})
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("error = %v, want error %v", err, tc.wantErr)
+			if (err != nil) != tc.wantErr || errors.Is(err, ErrGitNeedsFullClone) != tc.needsFull {
+				t.Fatalf("error = %v, want error %v, needs a full clone %v", err, tc.wantErr, tc.needsFull)
 			}
 			got, _ := git("config", "--get", "extensions.partialClone")
 			if strings.TrimSpace(got) != tc.want {

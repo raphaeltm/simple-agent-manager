@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/workspace/vm-agent/internal/config"
@@ -38,6 +39,71 @@ func cloneWorkspaceRepository(ctx context.Context, cfg *config.Config, repoURL, 
 
 	if err := createCheckoutBranch(ctx, cfg.WorkspaceDir, cloneBranch, branch, repoURL, cloneURL); err != nil {
 		return errors.New(redactCloneCredentials(err.Error(), cloneURL, cloneToken))
+	}
+	return nil
+}
+
+// ensureContainerGitCanUseClone makes a clone without old file contents usable for the git in the
+// devcontainer. Which version that is, is known only now that the container runs.
+func ensureContainerGitCanUseClone(ctx context.Context, cfg *config.Config, state *bootstrapState) error {
+	if cfg.Repository == "" || cfg.ContainerWorkDir == "" {
+		return nil
+	}
+	containerID, err := findDevcontainerID(ctx, cfg)
+	if err != nil {
+		slog.Warn("Could not check whether git in the devcontainer supports partial clones", "error", err)
+		return nil
+	}
+	containerGit := containerRepositoryGit(ctx, cfg, containerID)
+	err = gitrepo.SupportOldGitInPartialClone(containerGit)
+	if errors.Is(err, gitrepo.ErrGitNeedsFullClone) {
+		slog.Info("Downloading old file contents for the git in the devcontainer", "containerID", containerID, "reason", err)
+		return completeClone(ctx, cfg, state, containerGit, func(packs string) error {
+			if !cfg.ContainerMode {
+				return nil // The container uses the VM's directory itself.
+			}
+			// Not `docker cp`: that would give the pack directory to root, and the workspace user has to
+			// write there.
+			if output, err := exec.CommandContext(ctx, "/usr/bin/docker", "run", "--rm", "--volumes-from", containerID, "-v", packs+":/src:ro",
+				"alpine:latest", "sh", "-c", `cp /src/* "$1"`, "sh", cfg.ContainerWorkDir+"/.git/objects/pack").CombinedOutput(); err != nil {
+				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		slog.Warn("Could not check whether git in the devcontainer supports partial clones", "containerID", containerID, "error", err)
+	}
+	return nil
+}
+
+// completeClone downloads what a filtered clone left out with the VM's own git, and hands the result to
+// the container's repository. It fails rather than leave a repository in which a checkout by an old git
+// reports success while files are missing.
+func completeClone(ctx context.Context, cfg *config.Config, state *bootstrapState, containerGit func(...string) (string, error), copyPacks func(string) error) error {
+	token := ""
+	if state != nil {
+		token = state.GitHubToken
+	}
+	repoURL := normalizeRepoURL(firstNonEmptyString(cfg.CloneURL, cfg.Repository))
+	cloneURL, err := withGitToken(repoURL, token, cfg)
+	if err != nil {
+		return fmt.Errorf("prepare clone URL: %w", err)
+	}
+	// The limit makes git keep a small download as a pack too, which is what copyPacks copies.
+	raw, err := authenticatedGitCommand(ctx, repoURL, cloneURL, "-C", cfg.WorkspaceDir, "-c", "fetch.unpackLimit=1",
+		"fetch", "--refetch", "--no-filter", "--tags", "origin").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("download old file contents for the old git in the devcontainer: %w: %s", err, redactCloneCredentials(string(raw), cloneURL, token))
+	}
+	if err := copyPacks(filepath.Join(cfg.WorkspaceDir, ".git", "objects", "pack")); err != nil {
+		return fmt.Errorf("copy old file contents into the devcontainer: %w", err)
+	}
+	// It is a full clone from here on.
+	for _, key := range []string{"remote.origin.promisor", "remote.origin.partialclonefilter"} {
+		if _, err := containerGit("config", "--local", "--unset", key); err != nil {
+			return fmt.Errorf("unset %s in the devcontainer: %w", key, err)
+		}
 	}
 	return nil
 }

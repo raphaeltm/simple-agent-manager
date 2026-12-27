@@ -1,0 +1,98 @@
+package bootstrap
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/workspace/vm-agent/internal/config"
+)
+
+// oldGitContainer is a filtered clone on the VM and the copy of it that a devcontainer gets.
+type oldGitContainer struct {
+	cfg       *config.Config
+	container string
+}
+
+func newOldGitContainer(t *testing.T, remote *privateGitServer) oldGitContainer {
+	t.Helper()
+	root := t.TempDir()
+	host, container := filepath.Join(root, "host"), filepath.Join(root, "container")
+	if err := remote.clone(t, host, "main", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if missingObjects(t, host) == 0 {
+		t.Fatal("the clone is already complete, so this proves nothing")
+	}
+	if output, err := exec.Command("cp", "-a", host, container).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	return oldGitContainer{container: container, cfg: &config.Config{
+		Repository: remote.repo, CloneURL: remote.repo, RepoProvider: remote.provider, RepositoryHost: remote.host, WorkspaceDir: host,
+	}}
+}
+
+func (c oldGitContainer) git(args ...string) (string, error) {
+	output, err := exec.Command(gitBinaryPath, append([]string{"-C", c.container}, args...)...).Output()
+	return string(output), err
+}
+
+func (c oldGitContainer) complete(t *testing.T, token string) error {
+	t.Helper()
+	return completeClone(t.Context(), c.cfg, &bootstrapState{GitHubToken: token}, c.git, func(packs string) error {
+		if output, err := exec.Command("cp", "-rf", packs+"/.", filepath.Join(c.container, ".git", "objects", "pack")).CombinedOutput(); err != nil {
+			return errors.New(string(output))
+		}
+		return nil
+	})
+}
+
+func TestCompleteCloneGivesAnOldGitEveryFile(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	c := newOldGitContainer(t, remote)
+	if err := os.WriteFile(filepath.Join(c.container, "app.txt"), []byte("changed by a setup script"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.complete(t, filteredCloneToken); err != nil {
+		t.Fatal(err)
+	}
+	if missing := missingObjects(t, c.container); missing != 0 {
+		t.Fatalf("%d objects are still missing", missing)
+	}
+	// Without the promisor setting, git does not download: this content has to be there.
+	if out, err := c.git("config", "--get-regexp", `promisor|partialclone`); err == nil {
+		t.Fatalf("still marked as a filtered clone: %s", out)
+	}
+	if out, err := c.git("show", "HEAD~1:app.txt"); err != nil || out != "current version" {
+		t.Fatalf("current file = %q, %v", out, err)
+	}
+	if out, err := c.git("show", "HEAD~2:app.txt"); err != nil || out != "old version, only in history" {
+		t.Fatalf("old file = %q, %v", out, err)
+	}
+	if body, _ := os.ReadFile(filepath.Join(c.container, "app.txt")); string(body) != "changed by a setup script" {
+		t.Fatalf("the working tree changed: %q", body)
+	}
+	stored, _ := os.ReadFile(filepath.Join(c.cfg.WorkspaceDir, ".git", "config"))
+	if strings.Contains(string(stored), "canary") {
+		t.Fatal("the token was saved")
+	}
+}
+
+func TestCompleteCloneFailsWhenTheDownloadFails(t *testing.T) {
+	remote := newPrivateGitServer(t, true)
+	c := newOldGitContainer(t, remote)
+	err := c.complete(t, "canary-refused")
+	if err == nil {
+		t.Fatal("reported success although files are missing")
+	}
+	if strings.Contains(err.Error(), "canary") {
+		t.Fatal("the error shows the token")
+	}
+	if promisor, _ := c.git("config", "--get", "remote.origin.promisor"); strings.TrimSpace(promisor) != "true" {
+		t.Fatal("an incomplete clone is marked as complete, so the next start would not repair it")
+	}
+}
