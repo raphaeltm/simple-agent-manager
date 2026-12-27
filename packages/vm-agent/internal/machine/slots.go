@@ -7,14 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -75,14 +78,13 @@ type createRequest struct {
 // asleep reports that only files are left of the workspace.
 func (s *Slot) asleep() bool { return !s.KeptAt.IsZero() && !s.Deleting }
 
-// slotHTTP reaches the agent of a slot, which must not send the supervisor elsewhere on the machine.
-var slotHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
 type slotManager struct {
 	layout   Layout
 	cp       *controlPlane
 	id       *Identity
 	launcher launcher
+	// http reaches the agents of the slots, which must not send the supervisor elsewhere on the machine.
+	http *http.Client
 	// prepared is closed once this machine had its chance to install the shared agents.
 	prepared chan struct{}
 	// removed is set while SAM no longer knows this machine. Its workspaces then stop, because SAM
@@ -110,7 +112,11 @@ type slotManager struct {
 }
 
 func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
-	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, prepared: make(chan struct{}), answered: make(chan struct{}),
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) { return l.Dial(ctx, address) }
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
 		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, diskPercent: diskPercent}
 }
@@ -247,14 +253,14 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 
 // environment is everything a slot's agent is told. The node token is not in it: CALLBACK_TOKEN is
 // the slot's own secret, which only the broker accepts.
-func (m *slotManager) environment(slot *Slot) []string {
-	dir := m.launcher.Inside(m.layout.SlotDir(slot.WorkspaceID))
+func (m *slotManager) environment(slot *Slot, at place) []string {
+	dir := at.Dir
 	home, work, state := filepath.Join(dir, "home"), filepath.Join(dir, "work"), filepath.Join(dir, "state")
-	path := strings.Join([]string{
+	path := strings.Join(slices.Concat([]string{
 		filepath.Join(home, ".npm-global", "bin"), filepath.Join(home, ".local", "bin"), filepath.Join(dir, "bin"),
 		filepath.Join(m.layout.Agents(), "bin"), filepath.Join(m.layout.Node(), "bin"),
-		filepath.Join(m.layout.Docker(), "bin"), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":")
-	return []string{
+	}, at.Path, []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}), ":")
+	return append([]string{
 		"NODE_ROLE=standalone",
 		"NODE_ID=" + m.id.NodeID,
 		"NODE_USER_ID=" + m.id.UserID,
@@ -265,15 +271,16 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"BRANCH=" + slot.Branch,
 		"CONTROL_PLANE_URL=" + m.id.ControlPlaneURL,
 		brokerSocketEnv + "=" + m.layout.BrokerSocket(),
-		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(slotBrokerPort) + "/slots/" + slot.WorkspaceID,
+		brokerPortEnv + "=" + strconv.Itoa(at.Ports.Broker),
+		"NODE_CONTROL_PLANE_URL=http://127.0.0.1:" + strconv.Itoa(at.Ports.Broker) + "/slots/" + slot.WorkspaceID,
 		"CALLBACK_TOKEN=" + slot.Secret,
 		"CONTAINER_MODE=false",
 		"PORT_SCAN_ENABLED=false",
 		"VM_AGENT_HOST=127.0.0.1",
 		"VM_AGENT_PROTOCOL=http",
-		"VM_AGENT_PORT=" + strconv.Itoa(slotAgentPort),
+		"VM_AGENT_PORT=" + strconv.Itoa(at.Ports.Agent),
 		"VM_AGENT_TUNNEL_ENABLED=true",
-		"VM_AGENT_TUNNEL_PORT=" + strconv.Itoa(slotTunnelPort),
+		"VM_AGENT_TUNNEL_PORT=" + strconv.Itoa(at.Ports.Tunnel),
 		"WORKSPACE_DIR=" + work,
 		"CONTAINER_WORK_DIR=" + work,
 		"GIT_CREDENTIAL_HELPER_PATH=" + filepath.Join(dir, "bin", "git-credential-sam"),
@@ -286,13 +293,11 @@ func (m *slotManager) environment(slot *Slot) []string {
 		"RESUME_SESSIONS_ON_START=true",
 		"WORKSPACE_FILES_KEPT=" + strconv.FormatBool(slot.HasFiles),
 		"HOME=" + home,
-		"DOCKER_HOST=" + innerDockerHost(dir),
 		"NPM_CONFIG_PREFIX=" + filepath.Join(home, ".npm-global"),
 		"SAM_AGENT_HOME=" + filepath.Join(home, ".local"),
 		"SHELL=/bin/bash",
-		"LANG=C.UTF-8",
 		"PATH=" + path,
-	}
+	}, at.Env...)
 }
 
 // start launches the slot's agent and waits until it answers. It is also how a slot comes back
@@ -300,19 +305,25 @@ func (m *slotManager) environment(slot *Slot) []string {
 // holds the slot's lock.
 func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	dir := m.layout.SlotDir(slot.WorkspaceID)
+	at, err := m.launcher.Prepare(dir)
+	if err != nil {
+		return err
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return err
+	}
 	for _, sub := range []string{"", "home", "work", "state", "bin", "run"} {
 		path := filepath.Join(dir, sub)
 		if err := os.MkdirAll(path, 0o700); err != nil {
 			return err
 		}
 		if os.Geteuid() == 0 {
-			// Not the link's target: the slot may have put a link here.
-			if err := os.Lchown(path, slotUserID, slotUserID); err != nil {
+			if err := giveFolder(path, at.UserID); err != nil {
 				return err
 			}
 		}
 	}
-	env := m.environment(slot)
+	env := m.environment(slot, at)
 	for _, entry := range env {
 		if strings.ContainsAny(entry, "\r\n") {
 			return errors.New("a workspace setting contains a line break")
@@ -329,7 +340,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	}
 	m.setAddress(slot.WorkspaceID, address)
 	deadline := time.Now().Add(slotStartTimeout)
-	for !healthy(ctx, address) {
+	for !m.healthy(ctx, address) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the workspace agent did not answer within %s", slotStartTimeout)
 		}
@@ -342,19 +353,33 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	return nil
 }
 
-// slotURL is never encrypted: the address is this machine's own loopback.
+// giveFolder changes the owner of a folder that the slot can swap for something else at any moment. A
+// link, or another name of a file of root, stays with whoever has it.
+func giveFolder(path string, userID int) error {
+	folder, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return folder.Chown(userID, userID)
+}
+
+// slotURL is never encrypted: it does not leave this machine.
 func slotURL(address, path string) string {
 	return (&url.URL{Scheme: "http", Host: address, Path: path}).String()
 }
 
-func healthy(ctx context.Context, address string) bool {
+func (m *slotManager) healthy(ctx context.Context, address string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, slotURL(address, "/health"), nil)
 	if err != nil {
 		return false
 	}
-	resp, err := slotHTTP.Do(req)
+	resp, err := m.http.Do(req)
 	if err != nil {
 		return false
 	}
@@ -387,11 +412,8 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 			return err
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := m.layout.deleteSlotDir(ctx, workspaceID); err != nil {
 		return err
-	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("the workspace directory is still there")
 	}
 	return m.forget(workspaceID)
 }
@@ -400,7 +422,7 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 func (m *slotManager) forget(workspaceID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, file := range []string{m.layout.SlotEnv(workspaceID), m.layout.SlotFile(workspaceID)} {
+	for _, file := range []string{m.layout.SlotEnv(workspaceID), m.layout.SlotLog(workspaceID), m.layout.SlotFile(workspaceID)} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

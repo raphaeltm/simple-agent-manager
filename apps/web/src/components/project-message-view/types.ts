@@ -186,10 +186,12 @@ export function formatCountdown(ms: number): string {
 
 export type SessionState = 'active' | 'idle' | 'sleeping' | 'terminated';
 
-export function deriveSessionState(session: ChatSessionResponse): SessionState {
+export function deriveSessionState(session: ChatSessionResponse, isWaking = false): SessionState {
   if (isExpiredTask(session.task)) return 'terminated';
   if (session.status === 'stopped') return 'terminated';
   if (session.status === 'sleeping') return 'sleeping';
+  // A wake can pass through `failed` before it starts a fresh agent (`attachWakeState`).
+  if (session.status === 'failed' && isWaking) return 'sleeping';
   if (session.isIdle || session.agentCompletedAt) return 'idle';
   if (session.status === 'active') return 'active';
   return 'terminated';

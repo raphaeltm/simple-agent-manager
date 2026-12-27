@@ -102,6 +102,7 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 	}
 	target := &url.URL{Scheme: "http", Host: s.slots.address(workspaceID)}
 	(&httputil.ReverseProxy{
+		Transport: s.slots.http.Transport,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
 			p.Out.Host = p.In.Host
@@ -211,7 +212,7 @@ func (s *server) handOver(ctx context.Context, slot *Slot, body []byte, header h
 	for _, name := range []string{"Authorization", "Content-Type", "X-Sam-Node-Id", "X-Sam-Workspace-Id"} {
 		req.Header[name] = header.Values(name)
 	}
-	resp, err := slotHTTP.Do(req)
+	resp, err := s.slots.http.Do(req)
 	if err != nil {
 		return err
 	}

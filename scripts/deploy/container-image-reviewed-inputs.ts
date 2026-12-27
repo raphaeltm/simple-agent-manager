@@ -50,7 +50,7 @@ export const REVIEWED_BUILD_SCRIPTS: Readonly<Record<string, { sha256: string; r
   {
     'container-artifacts/install-opencode.sh': {
       // packages/vm-agent/internal/acp/opencode_install.sh, copied by `make prepare-container`.
-      sha256: '4220eb1f3100f32dbd8ed69f21305c84500988a8a26223895dbf8bf3703955be',
+      sha256: 'cab70d5f5c66aca2367ed4a3a34cee45150490cd2bdf3d7b0ef951f62c30721e',
       reason:
         'downloads one opencode release archive checked against a pinned sha256; its apt-get fallback only runs when curl/tar/gzip/sha256sum are missing, and the Dockerfile installs them first',
     },

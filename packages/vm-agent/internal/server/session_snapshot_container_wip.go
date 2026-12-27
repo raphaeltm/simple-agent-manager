@@ -126,15 +126,10 @@ func (s *Server) createContainerWIPBundleWithGitState(ctx context.Context, targe
 		return base, "", skipped, fmt.Errorf("create container index snapshot ref: %w", err)
 	}
 	defer func() { _, _ = s.containerGit(context.Background(), target, nil, "update-ref", "-d", indexRef) }()
-	basis, err := snapshotWIPBundleBasis(ctx, gitCommand, input, worktreeRef, func(ctx context.Context) (string, error) {
+	if err := writeSnapshotBundle(ctx, gitCommand, input, containerBundle, worktreeRef, indexRef, func(ctx context.Context) (string, error) {
 		return snapshotRemoteAdvertisement(ctx, target.workDir, s, target)
-	})
-	if err != nil {
+	}); err != nil {
 		return base, "", skipped, err
-	}
-	revisions := append([]string{worktreeRef, indexRef}, basis...)
-	if _, err := input(ctx, nil, []byte(strings.Join(revisions, "\n")+"\n"), "bundle", "create", containerBundle, "--stdin"); err != nil {
-		return base, "", skipped, fmt.Errorf("create container git bundle: %w", err)
 	}
 	if reportProgress != nil {
 		reportProgress(ctx, "wip-capture")
@@ -205,7 +200,7 @@ func (s *Server) downloadAndRestoreContainerWIPWithGitState(ctx context.Context,
 		if err := restoreSnapshotGitState(ctx, gitCommand, gitState); err != nil {
 			return err
 		}
-		if output, err := s.containerGit(ctx, target, nil, "read-tree", "--reset", "-u", worktreeCommit); err != nil {
+		if output, err := replaceSnapshotCheckout(ctx, gitCommand, worktreeCommit, "read-tree", "--reset", "-u"); err != nil {
 			return fmt.Errorf("materialize container snapshot worktree: %w: %s", err, output)
 		}
 		if strings.TrimSpace(gitState.BaseCommit) != "" {
@@ -229,7 +224,7 @@ func (s *Server) downloadAndRestoreContainerWIPWithGitState(ctx context.Context,
 	if err := restoreSnapshotGitState(ctx, gitCommand, gitState); err != nil {
 		return err
 	}
-	if output, err := s.containerGit(ctx, target, nil, "read-tree", "--reset", "-u", "FETCH_HEAD"); err != nil {
+	if output, err := replaceSnapshotCheckout(ctx, gitCommand, "FETCH_HEAD", "read-tree", "--reset", "-u"); err != nil {
 		return fmt.Errorf("materialize legacy container snapshot tree: %w: %s", err, output)
 	}
 	if strings.TrimSpace(gitState.BaseCommit) != "" {

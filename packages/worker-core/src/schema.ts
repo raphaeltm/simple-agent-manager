@@ -2434,7 +2434,7 @@ export const workspaces = sqliteTable(
     dispatchedAt: text('dispatched_at'),
     /** When the current attempt entered 'creating' (`workspace-creating-deadline.ts`). */
     creatingStartedAt: text('creating_started_at'),
-    /** When the VM agent took the build slot for the current attempt; first write wins. */
+    /** When the VM agent started provisioning the current attempt (took the build slot, or at once for a lightweight setup); first write wins. */
     buildStartedAt: text('build_started_at'),
     /** Agent profile ID used for this workspace's task — drives GitHub CLI policy enforcement. */
     agentProfileHint: text('agent_profile_hint'),

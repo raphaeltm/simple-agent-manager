@@ -18,8 +18,7 @@ import (
 // restoreRepository restores the saved bundle into a fresh clone and returns it.
 func (trip *sleepRoundTrip) restoreRepository(manifest snapshotManifest) string {
 	trip.t.Helper()
-	clone := filepath.Join(trip.t.TempDir(), "clone")
-	runGit(trip.t, trip.repo, "clone", "-q", trip.remote, clone)
+	clone := cloneFilteredSnapshotRemote(trip.t, trip.remote)
 	ctx := context.Background()
 	restore, err := trip.server.fetchSnapshotRestore(ctx, "ws-1", "chat-1", "token")
 	if err != nil {

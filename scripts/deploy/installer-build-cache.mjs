@@ -43,6 +43,7 @@ const HEX64 = /^[a-f0-9]{64}$/;
 export const VM_AGENT_OUTPUTS = [
   'packages/vm-agent/bin/vm-agent-linux-amd64',
   'packages/vm-agent/bin/vm-agent-linux-arm64',
+  'packages/vm-agent/bin/vm-agent-darwin-arm64',
   'apps/api/container-artifacts/vm-agent-linux-amd64',
   'apps/api/container-artifacts/sam-builder-linux-amd64',
   'apps/api/container-artifacts/install-opencode.sh',
