@@ -518,6 +518,28 @@ describe('node-lifecycle BYO gates', () => {
       );
       expect(res.status).toBe(200);
       expect(state.updates.some((u) => u.ipAddress === '203.0.113.7')).toBe(true);
+      expect(state.dns.create).toBe(true);
+    });
+
+    it('never records an address or creates DNS for an Instant (cf-container) node', async () => {
+      state.node = makeNode({ runtime: 'cf-container', ipAddress: null, status: 'running' });
+      const res = await heartbeatFrom('203.0.113.9');
+      expect(res.status).toBe(200);
+      // Liveness: the heartbeat itself was still recorded.
+      expect(state.updates.some((u) => 'lastHeartbeatAt' in u)).toBe(true);
+      expect(state.updates.some((u) => 'ipAddress' in u)).toBe(false);
+      expect(state.dns.create).toBeNull();
+      expect(state.dns.update).toBeNull();
+    });
+
+    it('does not move an existing DNS record for an Instant node', async () => {
+      state.node = makeNode({ runtime: 'cf-container', ipAddress: '198.51.100.1',
+        backendDnsRecordId: 'dns-1' });
+      const res = await heartbeatFrom('203.0.113.9');
+      expect(res.status).toBe(200);
+      expect(state.updates.some((u) => 'lastHeartbeatAt' in u)).toBe(true);
+      expect(state.dns.update).toBeNull();
+      expect(state.dns.create).toBeNull();
     });
   });
 });

@@ -139,6 +139,13 @@ async function reconcileHeartbeatDns(
 
 export async function applyHeartbeatIp(params: HeartbeatIpParams): Promise<void> {
   const { c, node, nodeId, updatePayload } = params;
+  // An Instant (cf-container) node is reached only through its Durable Object, never by address,
+  // so it has no IP to record and no backend DNS name. Gate on the stored runtime server-side
+  // (rule 51): the connecting address of its heartbeat says nothing about where it runs.
+  if (node.runtime === 'cf-container') {
+    log.debug('heartbeat.ip_backfill_skipped_instant_node', { nodeId, action: 'skipped' });
+    return;
+  }
   // Also heal an old awaiting-IP error when the address was backfilled on a prior heartbeat.
   if (node.ipAddress && node.errorMessage?.includes('Awaiting IP allocation')) {
     updatePayload.errorMessage = sql`NULL`;
