@@ -1,13 +1,12 @@
-# Own-machine slots that were already running keep Docker's init until they restart
+# Apply the current start-up to own-machine slots that were running during an agent update
 
 ## Problem
 
 PR #3304 starts own-machine slot containers through the agent's own init (`slot-init`,
 `packages/vm-agent/internal/machine/slot_init.go`) instead of Docker's `--init`. Slot settling
 (`settleSlot` in `internal/machine/slots.go`) leaves a running container alone, so a slot that was
-already running when the machine's agent updated keeps the old start-up until it next starts, and
-keeps its old agent process too, so it also lacks the child-environment filtering from #3304 until
-then.
+already running when the machine's agent updated keeps its previous start-up, and its previous
+agent process, until it next starts.
 
 ## Context
 

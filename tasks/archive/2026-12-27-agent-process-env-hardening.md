@@ -78,14 +78,16 @@ Background and details: SAM idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
 Closed out by task `01MAVV8TK8V0CPJ5QWZQHB9A0N` (PR #3316) after a task-completion-validator run
 against the merged commit `d769b9665`.
 
-- `tasks/backlog/2026-12-27-own-machine-running-slots-keep-docker-init.md`: slots already running at
-  an agent update keep the old start-up and agent process until they restart.
+- `tasks/backlog/2026-12-27-own-machine-running-slots-keep-docker-init.md`: apply the current
+  start-up to slots that were running during an agent update.
 - `tasks/backlog/2026-12-27-instant-node-address-dns-rows-from-older-builds.md`: address and DNS rows
   written by older Instant nodes stay until the node is deleted.
-- `tasks/backlog/2026-12-27-agent-hardening-failure-not-reported.md`: a failed non-dumpable step is
-  logged at error level only in the process's own log.
-- `tasks/backlog/2026-12-27-agent-start-before-hardening-window.md`: the start-up window before
-  hardening applies.
+- `tasks/backlog/2026-12-27-agent-hardening-failure-not-reported.md`: report a failed hardening step
+  to the control plane.
+- `tasks/backlog/2026-12-27-agent-start-before-hardening-window.md`: harden the standalone agent as
+  the first start-up step.
+- `tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md`: give the agent on a
+  person's own Mac the start-up protection it has on Linux (the docs were corrected in PR #3316).
 - `tasks/backlog/2026-12-27-instant-git-token-node-status-race.md`: staging finding during this PR.
 - `tasks/backlog/2026-12-27-snapshot-tests-depend-on-codex-home.md`: test environment finding.
 - Further notes in idea `01MATRZ4F0CXJC1EDZR7DK17CX`.

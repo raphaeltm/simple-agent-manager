@@ -1,24 +1,23 @@
-# Narrow the start-up window before the agent hardens itself
+# Harden the standalone agent as the first start-up step
 
 ## Problem
 
-The standalone VM agent clears its control-plane variables and marks itself non-dumpable only after
-`config.Load()` returns (`loadAgentConfig`, `packages/vm-agent/main_credentials.go`). From process
-start until then the process is dumpable and its start-up environment readable to processes of the
-same user. On a Linux own-machine slot, `machine.ConnectSlot()` runs first (`main.go`) and can wait
-up to `metadataBlockTimeout` (30 s, `internal/machine/slot_ports.go`) for the metadata network to be
-blocked. A fresh slot should have no workspace process running yet, but nothing asserts that.
-`slot-init` hardens itself first, yet the agent it starts (`exec.Command`,
-`internal/machine/slot_init.go`) begins dumpable again until its own `loadAgentConfig` runs.
+In standalone mode (Instant and a person's own Linux machine) the VM agent applies its process
+hardening after its configuration loads (`loadAgentConfig`, `packages/vm-agent/main_credentials.go`).
+Other start-up work runs before that: on an own-machine slot, `machine.ConnectSlot()` (`main.go`,
+`internal/machine/slot_ports.go`). The agent that `slot-init` starts (`exec.Command`,
+`internal/machine/slot_init.go`) also applies its own hardening only at that point. Hardening should
+come first, so that what it covers does not depend on how long the earlier steps take.
 
 ## Context
 
 Found while closing out PR #3304 (task `tasks/archive/2026-12-27-agent-process-env-hardening.md`,
-idea `01MATRZ4F0CXJC1EDZR7DK17CX`). Follow-up of task `01MAVV8TK8V0CPJ5QWZQHB9A0N`.
+idea `01MATRZ4F0CXJC1EDZR7DK17CX`, which holds the detail). Follow-up of task
+`01MAVV8TK8V0CPJ5QWZQHB9A0N`.
 
 ## Acceptance Criteria
 
-- [ ] Mark the process non-dumpable as the first step of `main` when the mode is known to be
-      standalone, or record why the remaining window is acceptable
-- [ ] A test asserts the process is non-dumpable before configuration loads
+- [ ] The standalone agent hardens itself as the first step of `main` once the mode is known, or
+      the task records why the current order is acceptable
+- [ ] A test asserts the hardening is in place before configuration loads
 - [ ] VM mode is unchanged

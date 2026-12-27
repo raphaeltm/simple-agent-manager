@@ -1,4 +1,4 @@
-# A failed process-hardening step is only in the agent's local log
+# Report a failed process-hardening step to the control plane
 
 ## Problem
 
