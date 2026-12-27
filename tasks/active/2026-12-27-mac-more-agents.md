@@ -25,6 +25,8 @@ needed yet: there are no keys to test with.
   but Amp fills the variable in before it starts the bridge, and acp-amp gave Amp the whole configuration
   as an argument. Found by reading all command lines on the Mac while each agent ran. Claude Code, Gemini,
   OpenCode, Vibe and Antigravity had no secret there.
+- Amp fills in `${NAME}` in the address and headers of a tool server from its environment (seen on the Mac
+  with a local server). Whoever adds a server to a project could have had another member's Amp key sent to it.
 - What the installs leave in the home folder is already left out of a sleeping chat's backup
   (`.local/bin`, `.local/lib`, `.local/share/uv`, `.npm-global`; `session_snapshot_archive.go`).
 
@@ -36,12 +38,15 @@ needed yet: there are no keys to test with.
 - [x] Amp corrections run from the same file as the Instant image
 - [x] Amp gets its tool servers directly, in a file only its user can read; no bridge, and an Amp without
       this correction counts as not installed
+- [x] Amp leaves out a tool server that has `${` in its address or a header
 - [x] uv's installer can check its archive on a macOS without `sha256sum`; a uv that is there stays
 - [x] Remove the refusal on a Mac
 - [x] Install manifest, its check, and the list of embedded installers
 - [x] Tests with stand-ins, and one that installs and starts the real agents
 - [x] Help page
-- [x] Real install and start on a rented Mac and on Linux without root
+- [x] Real install and start on a rented Mac and on Linux without root: `TestAgentsInstallAndStartForReal`
+      passed on 2026-12-27 on an M2 Mac (macOS 26.7.5) and on Linux x86_64, for Antigravity, Vibe, Amp, Claude
+      Code, Gemini CLI and OpenCode. Before the change to Amp's tokens it failed on the Mac, for Amp only
 - [ ] Staging: the three agents in real chats on the Mac; Vibe and Amp on a cloud machine
 - [ ] Reviews, video, PR
 
