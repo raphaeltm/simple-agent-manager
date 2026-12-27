@@ -1,4 +1,4 @@
-import { STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
+import { DISK_PRESSURE_REASON, STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
 
 import { MACHINE_LOCATION } from '../../services/capacity-pool-machines';
 import type { TaskRunnerState } from './types';
@@ -41,10 +41,14 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   let message = `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
   if (offline) {
     message = `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`;
+  } else if (reasons.length > 0 && reasons.every((reason) => reason === DISK_PRESSURE_REASON)) {
+    // The machine also makes room itself, within minutes, from what sleeping chats can spare (`keeping.go:tidy`).
+    message = `The disk of the machine in ${pool} is nearly full. Delete files you no longer need there, or add another machine to the pool.`;
   } else if (short) {
     message = `No machine in ${pool} has enough free ${short} for this chat. Stop a chat that is open there, or add another machine to the pool.`;
   } else if (reasons.length > 0) {
-    message = `No machine in ${pool} can take this run now: ${reasons.join('; ')}.`;
+    // The scheduler's own words are for us; they stay in the run's placement diagnostics.
+    message = `No machine in ${pool} can take this run now. Open the machine to see its state, or add another machine to the pool.`;
   }
   return Object.assign(new Error(message), { permanent: true });
 }

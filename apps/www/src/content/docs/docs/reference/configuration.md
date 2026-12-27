@@ -309,13 +309,13 @@ starting new work. A project default takes precedence over a personal default,
 which takes precedence over installation capacity. These states need different
 responses:
 
-| Pool state          | What to do                                                                                                           |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Migration pending   | Allow reconciliation to finish; if it persists, check scheduled reconciliation errors and the affected credential.   |
-| Configured empty    | Add a machine from **Available machines**, or switch an account back on. Only Instant sessions run in an empty pool. |
-| Source disabled     | Re-enable or replace the pool's credential source.                                                                   |
-| Catalog unavailable | Check provider access and retry after inventory refresh. A failed refresh preserves the last valid inventory.        |
-| Configured ready    | Start a small test workload and check its requested resources and provider-native hardware in the node details.      |
+| Pool state          | What to do                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Migration pending   | Allow reconciliation to finish; if it persists, check scheduled reconciliation errors and the affected credential.                                                       |
+| Configured empty    | Add a machine from **Available machines**, switch an account back on, or [add your own machine](/docs/guides/own-machines/). Only Instant sessions run in an empty pool. |
+| Source disabled     | Re-enable or replace the pool's credential source.                                                                                                                       |
+| Catalog unavailable | Check provider access and retry after inventory refresh. A failed refresh preserves the last valid inventory.                                                            |
+| Configured ready    | Start a small test workload and check its requested resources and provider-native hardware in the node details.                                                          |
 
 An administrator can verify completion in D1 by inspecting `capacity_pools`:
 `migration_state` must be `complete` for the affected pool. The durable user and

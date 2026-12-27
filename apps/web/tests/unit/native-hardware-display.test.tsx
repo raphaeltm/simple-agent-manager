@@ -39,6 +39,17 @@ describe('hardware provenance at the public display boundary', () => {
       ['Compatibility estimate', 'small'],
     ]);
   });
+  it('describes a machine of your own by its size alone', () => {
+    expect(
+      hardwareRows({
+        nodeClass: 'user-owned',
+        vmSize: 'medium',
+        observedProviderInstanceVcpuCount: 4,
+        observedProviderInstanceMemoryMb: 16_384,
+        observedProviderInstanceDiskGb: 98,
+      })
+    ).toEqual([['Hardware', '4 vCPU · 16 GB RAM · 98 GB disk']]);
+  });
   it('does not make up an offering for an unknown historical record', () => {
     expect(hardwareRows({})).toEqual([['Observed hardware', 'Unknown — no hardware report']]);
   });
@@ -54,12 +65,16 @@ describe('hardware provenance at the public display boundary', () => {
     [1, '0.001'],
     [2505, '2.505'],
   ])('preserves milliCPU precision for a %i milliCPU request', (cpuMillis, label) => {
-    expect(requestedResources({
-      resolvedReservationJson: JSON.stringify({ cpuMillis, memoryMb: 1024 }),
-    })).toBe(`${label} vCPU · 1 GB RAM`);
-    expect(requestedResources({
-      resourceRequirementsJson: JSON.stringify({ minVcpu: cpuMillis / 1000 }),
-    })).toBe(`${label} vCPU`);
+    expect(
+      requestedResources({
+        resolvedReservationJson: JSON.stringify({ cpuMillis, memoryMb: 1024 }),
+      })
+    ).toBe(`${label} vCPU · 1 GB RAM`);
+    expect(
+      requestedResources({
+        resourceRequirementsJson: JSON.stringify({ minVcpu: cpuMillis / 1000 }),
+      })
+    ).toBe(`${label} vCPU`);
   });
   it('marks only translated fields as compatibility estimates', () => {
     expect(

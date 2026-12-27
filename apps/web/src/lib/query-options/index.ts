@@ -172,6 +172,7 @@ export {
   linkedWorkQueryKeys,
   sessionLinksQueryOptions,
 } from './links';
+export { machineQueryKeys, machinesQueryOptions } from './machines';
 export { mcpConnectionQueryKeys, mcpConnectionsQueryOptions } from './mcp-connections';
 export {
   notificationPreferencesQueryOptions,

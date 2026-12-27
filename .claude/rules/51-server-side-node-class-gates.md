@@ -63,6 +63,9 @@ The tells:
    sweep, cron, or reconcile that can destroy or terminally mutate rows MUST include the
    class/ownership predicate (e.g. `node_class != 'user-owned'`) in EVERY candidate query — not just
    the "obvious" one. Enumerate them (see `.claude/rules/47-control-loop-io-budget.md`).
+   The guard protects the machine, not what SAM put on it: queries that only end SAM's own
+   workspaces include own machines, or a forgotten workspace runs there for ever
+   (`scheduled/node-cleanup/workspace-phases.ts`).
 
 4. **Fail closed.** When the bound identity is absent/mismatched or the row lookup fails in a way
    that leaves the class ambiguous for a privileged action, reject — do not fall through to the
