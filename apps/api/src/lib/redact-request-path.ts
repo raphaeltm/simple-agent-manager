@@ -20,18 +20,22 @@ const CREDENTIAL_PATH_PREFIXES = [
 
 export const REDACTED_PATH_SEGMENT = '[REDACTED]';
 
+const PERCENT_ESCAPE_RUN = /(?:%[0-9A-Fa-f]{2})+/g;
+
 /**
- * The path the router matches: Hono percent-decodes with `decodeURI` (which leaves `%2F`
- * encoded) before routing, and an empty segment such as `/api/bootstrap//x` must not hide the
- * credential segment from the prefix match.
+ * The path the router matches. Hono decodes each run of percent escapes with `decodeURI`
+ * (which leaves `%2F` encoded) and keeps a run it cannot decode as it is, so one malformed
+ * escape does not stop the rest of the path from being decoded. An empty segment such as
+ * `/api/bootstrap//x` must not hide the credential segment from the prefix match either.
  */
 function routedPath(pathname: string): string {
-  let decoded = pathname;
-  try {
-    decoded = decodeURI(pathname);
-  } catch {
-    // A malformed escape is not routed as decoded either; match the raw form.
-  }
+  const decoded = pathname.replace(PERCENT_ESCAPE_RUN, (run) => {
+    try {
+      return decodeURI(run);
+    } catch {
+      return run;
+    }
+  });
   return decoded.replace(/\/{2,}/g, '/');
 }
 

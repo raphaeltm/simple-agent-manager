@@ -375,7 +375,7 @@ Chat and boot-log WebSocket connections use short-lived JWTs:
 4. Worker verifies the token (or the browser's session cookie), then proxies the WebSocket to the VM Agent with a token of its own: the same workspace, user and expiry, signed again without the browser's control-plane session claim (`setNodeConnectionToken` in `apps/api/src/routes/workspace-node-token.ts`, `signWorkspaceConnectionTokenForNode` in `apps/api/src/services/jwt.ts`). The Worker refuses that token if it is presented back to it, because it carries no live session.
 5. VM Agent validates the JWT against the API's JWKS endpoint (`/.well-known/jwks.json`)
 
-Requests to the agent itself keep only the agent's own `vm_session*` cookie: control-plane cookies (`better-auth.*`, `sam_port_access`) and the `Authorization` header are not forwarded. Port requests (`ws-{id}--{port}`) go to the user's application and keep its `Authorization` header, while every SAM auth cookie is removed (`stripNodeRequestCredentials` in `apps/api/src/lib/preview-cookies.ts`). The same rules apply to Instant workspaces and to the self-hosted WebSocket gateway.
+Requests to the agent itself lose the control-plane cookies (`better-auth.*`, `sam_port_access`) and the `Authorization` header; the agent's own `vm_session*` cookie and unrelated cookies are forwarded. Port requests (`ws-{id}--{port}`) go to the user's application and keep its `Authorization` header, while every SAM auth cookie is removed (`stripNodeRequestCredentials` in `apps/api/src/lib/preview-cookies.ts`). The same rules apply to Instant workspaces and to the self-hosted WebSocket gateway.
 
 ## Bootstrap Security
 

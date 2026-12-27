@@ -60,4 +60,16 @@ describe('redactRequestPath', () => {
     );
     expect(redactRequestPath(`//ai//proxy/${SEGMENT}`)).toBe(`/ai/proxy/${REDACTED_PATH_SEGMENT}`);
   });
+
+  // Hono decodes each run of escapes on its own when the whole path will not decode, so one
+  // malformed escape elsewhere in the path must not leave an encoded prefix unmatched.
+  it('still matches the decoded prefix when the path also holds a malformed escape', () => {
+    expect(redactRequestPath(`/api/%62ootstrap/${SEGMENT}%ZZ`)).toBe(
+      `/api/bootstrap/${REDACTED_PATH_SEGMENT}`
+    );
+    expect(redactRequestPath(`/ai/%70roxy/${SEGMENT}/anthropic/%C3`)).toBe(
+      `/ai/proxy/${REDACTED_PATH_SEGMENT}/anthropic/%C3`
+    );
+    expect(redactRequestPath('/api/other/%ZZ%62')).toBe('/api/other/%ZZ%62');
+  });
 });
