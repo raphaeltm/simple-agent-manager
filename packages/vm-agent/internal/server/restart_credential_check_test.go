@@ -27,7 +27,8 @@ func decodeRestartRefusal(t *testing.T, response *httptest.ResponseRecorder) str
 
 func assertNoRestart(t *testing.T, fx diagnosticAuthFixture, calls interface{ Load() int32 }) {
 	t.Helper()
-	time.Sleep(50 * time.Millisecond)
+	// No wait needed: the signal goroutine starts only after the restart is claimed, and the
+	// claim is checked below, synchronously after the handler returned.
 	if calls.Load() != 0 {
 		t.Fatal("a refused restart signalled the agent")
 	}
