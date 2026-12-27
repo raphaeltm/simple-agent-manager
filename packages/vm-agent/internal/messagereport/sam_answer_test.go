@@ -80,6 +80,11 @@ func newAnswerReporter(t *testing.T, cp *answerThenPersist) (*sql.DB, *Reporter)
 	db := openTestDB(t)
 	cfg := testConfig(server.URL, "ws-1")
 	cfg.BatchMaxWait = time.Hour // every flush below is driven by the test
+	// A short budget keeps several back-off retries per flush without spending
+	// real time on each intermediary case.
+	cfg.RetryInitial = 2 * time.Millisecond
+	cfg.RetryMax = 5 * time.Millisecond
+	cfg.RetryMaxElapsed = 30 * time.Millisecond
 	r, err := New(db, cfg)
 	if err != nil {
 		t.Fatalf("new: %v", err)

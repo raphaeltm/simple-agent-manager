@@ -72,3 +72,23 @@ func TestSamMcpTokenRotation_PersistentIntermediaryStopsAtAttemptLimit(t *testin
 		t.Fatalf("rotation requests = %d, want %d", got, s.config.McpTokenRotationMaxAttempts)
 	}
 }
+
+// Since #3307 SAM answers a repeated exchange whose replacement is not yet
+// visible with its own 503. That is SAM's answer but not a refusal: the exchange
+// must retry it and complete, as before.
+func TestSamMcpTokenRotation_SAMReplacementNotYetVisibleIsRetried(t *testing.T) {
+	answer := controlPlaneAnswer{
+		name:        "SAM 503 replacement not yet visible",
+		status:      http.StatusServiceUnavailable,
+		contentType: "application/json",
+		body:        `{"error":"SERVICE_UNAVAILABLE","message":"MCP token replacement not yet visible; retry"}`,
+	}
+	s, cp, current := rotationAnswerServer(t, answer, 1)
+	s.rotateWorkspaceSamMcpTokens(generationTestWorkspace, current)
+	if got := len(cp.rotationRequests()); got != 2 {
+		t.Fatalf("rotation requests = %d, want a retry after SAM's 503", got)
+	}
+	if got := s.sessionMcpServers[generationTestWorkspace+":s1"][0].Token; got != "new-1" {
+		t.Fatalf("sam-mcp token = %q, want the exchanged token", got)
+	}
+}
