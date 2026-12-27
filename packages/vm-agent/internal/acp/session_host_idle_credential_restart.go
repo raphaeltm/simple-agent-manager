@@ -124,8 +124,10 @@ func (h *SessionHost) releaseCredentialRestartFence(process agentProcess) {
 // turn boundary; until then the session simply counts as busy, which is safe.
 //
 // note does not read the clock: it runs on every session/update, where clock reads
-// belong to usage capture. The next restart check stamps unseen activity with its own
-// reading, so the window can start up to one check interval late, never early.
+// belong to usage capture. Restart checks run only while a renewed token waits to be
+// picked up, and the first one stamps unseen activity with its own reading. The
+// window therefore never starts before the activity, but can start as late as that
+// check: a renewal can wait a full window even when the agent was already quiet.
 type agentActivityTracker struct {
 	mu        sync.Mutex
 	unstamped bool
