@@ -122,13 +122,18 @@ func (h *SessionHost) releaseCredentialRestartFence(process agentProcess) {
 // command can be silent for minutes, so an idle restart waits for both. Tool calls an
 // agent never closes are dropped at the end of each prompt turn, where ACP marks the
 // turn boundary; until then the session simply counts as busy, which is safe.
+//
+// note does not read the clock: it runs on every session/update, where clock reads
+// belong to usage capture. The next restart check stamps unseen activity with its own
+// reading, so the window can start up to one check interval late, never early.
 type agentActivityTracker struct {
 	mu        sync.Mutex
+	unstamped bool
 	lastAt    time.Time
 	openCalls map[string]struct{}
 }
 
-func (a *agentActivityTracker) note(params acpsdk.SessionNotification, now time.Time) {
+func (a *agentActivityTracker) note(params acpsdk.SessionNotification) {
 	update := params.Update
 	id, status := "", (*acpsdk.ToolCallStatus)(nil)
 	switch {
@@ -139,7 +144,7 @@ func (a *agentActivityTracker) note(params acpsdk.SessionNotification, now time.
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.lastAt = now
+	a.unstamped = true
 	if id == "" {
 		return
 	}
@@ -162,5 +167,8 @@ func (a *agentActivityTracker) endTurn() {
 func (a *agentActivityTracker) blocksRestart(now time.Time, window time.Duration) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.unstamped {
+		a.lastAt, a.unstamped = now, false
+	}
 	return len(a.openCalls) > 0 || (!a.lastAt.IsZero() && now.Before(a.lastAt.Add(window)))
 }
