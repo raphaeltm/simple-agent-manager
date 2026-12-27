@@ -29,7 +29,8 @@ var runStandaloneGitCommand = func(ctx context.Context, workDir string, extraEnv
 		cmd.Dir = workDir
 	}
 	// Always set: a nil Env would inherit the full process environment.
-	cmd.Env = append(childenv.Environ(), extraEnv...)
+	// cmd.Environ() after Dir keeps PWD matching the working directory.
+	cmd.Env = append(childenv.Filter(cmd.Environ()), extraEnv...)
 	gitrepo.StopWithHelpers(cmd)
 	output, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(output)), err

@@ -18,7 +18,13 @@ func TestProtectControlPlaneCredentialsHelper(t *testing.T) {
 	if role == "" {
 		t.Skip("helper process only")
 	}
-	protectControlPlaneCredentials(&config.Config{Role: role})
+	cfg, err := loadAgentConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CallbackToken == "" {
+		t.Fatal("configuration lost the callback token it needs for its own callbacks")
+	}
 	dumpable, err := childenv.Dumpable()
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +64,9 @@ func TestProtectControlPlaneCredentials(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestProtectControlPlaneCredentialsHelper$", "-test.v")
 			cmd.Env = append(os.Environ(),
 				"SAM_PROTECT_HELPER_ROLE="+tc.role,
+				"NODE_ROLE="+tc.role,
+				"NODE_ID=node-test",
+				"CONTROL_PLANE_URL=https://api.example.com",
 				"CALLBACK_TOKEN=fake-node-credential-for-child-env-tests",
 				"SAM_CHILD_ENV_LIVENESS=present",
 			)

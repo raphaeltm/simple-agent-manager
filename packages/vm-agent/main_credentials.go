@@ -1,11 +1,26 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/workspace/vm-agent/internal/childenv"
 	"github.com/workspace/vm-agent/internal/config"
 )
+
+// loadAgentConfig is the only way main gets its configuration: it loads and validates it, then
+// protects the control-plane credentials it now holds, so that no start-up path can skip the step.
+func loadAgentConfig() (*config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load configuration: %w", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("validate configuration: %w", err)
+	}
+	protectControlPlaneCredentials(cfg)
+	return cfg, nil
+}
 
 // protectControlPlaneCredentials runs once configuration holds the control-plane
 // credentials. Nothing this agent starts may inherit them: coding agents,

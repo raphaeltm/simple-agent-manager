@@ -44,7 +44,8 @@ func standaloneSnapshotGitWithInput(workDir string) snapshotGitInputCommand {
 		cmd.Dir = workDir
 		cmd.WaitDelay = config.DefaultSessionSnapshotProgressReportTimeout
 		// Always set: git runs repository hooks and configured helpers.
-		cmd.Env = append(childenv.Environ(), env...)
+		// cmd.Environ() after Dir keeps PWD matching the working directory.
+		cmd.Env = append(childenv.Filter(cmd.Environ()), env...)
 		return runSnapshotGitWithInput(cmd, input, args)
 	}
 }

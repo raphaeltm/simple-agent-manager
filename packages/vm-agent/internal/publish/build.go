@@ -724,9 +724,8 @@ func runCommand(ctx context.Context, dir string, env map[string]string, name str
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	if len(env) > 0 {
-		cmd.Env = mergeEnvForCommand(env)
-	}
+	// Always set: a nil Env would inherit the full process environment.
+	cmd.Env = mergeEnvForCommand(env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

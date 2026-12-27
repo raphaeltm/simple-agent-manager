@@ -94,19 +94,28 @@ func TestStandaloneGitCommandDoesNotPassTheNodeCredential(t *testing.T) {
 	assertChildEnv(t, string(data))
 }
 
+// Instant takes the standalone branch (through workspace exec); the unscoped helper serves local
+// callers. Both start git.
 func TestStandaloneSnapshotGitDoesNotPassTheNodeCredential(t *testing.T) {
 	setChildEnvFixture(t)
-	dir := t.TempDir()
-	dump := filepath.Join(dir, "env")
-	run := standaloneSnapshotGitWithInput(dir)
-	if _, err := run(context.Background(), nil, nil, gitEnvDumpArgs(dump)...); err != nil {
-		t.Fatalf("git: %v", err)
+	for name, server := range map[string]*Server{
+		"unscoped":   {config: &config.Config{}},
+		"standalone": {config: &config.Config{Role: config.RoleStandalone, WorkspaceID: "ws-1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			dump := filepath.Join(dir, "env")
+			run := server.standaloneSnapshotGitWithInput(dir)
+			if _, err := run(context.Background(), nil, nil, gitEnvDumpArgs(dump)...); err != nil {
+				t.Fatalf("git: %v", err)
+			}
+			data, err := os.ReadFile(dump)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertChildEnv(t, string(data))
+		})
 	}
-	data, err := os.ReadFile(dump)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertChildEnv(t, string(data))
 }
 
 // The remote probe runs the repository's configured upload-pack program.
@@ -120,17 +129,24 @@ func TestSnapshotRemoteProbeDoesNotPassTheNodeCredential(t *testing.T) {
 	}
 	repo, _ := initSnapshotRemoteRepo(t)
 	runGit(t, repo, "config", "remote.origin.uploadpack", uploadPack)
-	server := &Server{config: &config.Config{SessionSnapshotProgressReportTimeout: time.Second}}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := snapshotRemoteAdvertisement(ctx, repo, server, nil); err != nil {
-		t.Fatalf("probe: %v", err)
+	for name, cfg := range map[string]*config.Config{
+		"unscoped":   {SessionSnapshotProgressReportTimeout: time.Second},
+		"standalone": {Role: config.RoleStandalone, WorkspaceID: "ws-1", SessionSnapshotProgressReportTimeout: time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_ = os.Remove(dump)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if _, err := snapshotRemoteAdvertisement(ctx, repo, &Server{config: cfg}, nil); err != nil {
+				t.Fatalf("probe: %v", err)
+			}
+			data, err := os.ReadFile(dump)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertChildEnv(t, string(data))
+		})
 	}
-	data, err := os.ReadFile(dump)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertChildEnv(t, string(data))
 }
 
 // exec_with_secrets on an Instant host runs the command directly, with no base

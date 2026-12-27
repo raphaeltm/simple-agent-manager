@@ -75,6 +75,13 @@ func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 			t.Errorf("%s may start processes without end", name)
 		}
 	}
+	// Docker's --init would hold the slot's environment, readable by the workspace's own user.
+	if slices.Contains(slot, "--init") {
+		t.Errorf("the workspace starts under Docker's init: %v", slot)
+	}
+	if tail := slot[len(slot)-2:]; !slices.Equal(tail, []string{slotImage, SlotInitCommand}) {
+		t.Errorf("the workspace's process 1 is not the agent's slot init: %v", tail)
+	}
 	if restart := values(slot, "--restart"); !slices.Equal(restart, []string{"no"}) {
 		t.Errorf("Docker restarts the workspace (%v), and then without its metadata block", restart)
 	}
