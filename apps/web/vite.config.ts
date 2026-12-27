@@ -8,6 +8,15 @@ import { defineConfig, type Plugin, transformWithEsbuild } from 'vite';
 
 /** How long a page open waits for the server before the service worker shows the saved copy. */
 const DEFAULT_SW_NAVIGATION_TIMEOUT_MS = 400;
+/** How long the saved copy may stand in for a slow server after the server last confirmed it. */
+const DEFAULT_SW_SAVED_PAGE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** `setTimeout` fires at once for anything longer. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+function readMs(raw: string | undefined, fallback: number): number {
+  const configured = Number.parseInt(raw ?? '', 10);
+  return configured >= 0 ? configured : fallback;
+}
 
 /**
  * Vite plugin that compiles src/sw.ts → dist/sw.js during build.
@@ -23,12 +32,19 @@ const DEFAULT_SW_NAVIGATION_TIMEOUT_MS = 400;
  */
 function buildServiceWorker(): Plugin {
   let navigationTimeoutMs = DEFAULT_SW_NAVIGATION_TIMEOUT_MS;
+  let savedPageMaxAgeMs = DEFAULT_SW_SAVED_PAGE_MAX_AGE_MS;
   return {
     name: 'build-service-worker',
     apply: 'build',
     configResolved(config) {
-      const configured = Number.parseInt(config.env.VITE_SW_NAVIGATION_TIMEOUT_MS ?? '', 10);
-      if (configured >= 0) navigationTimeoutMs = configured;
+      navigationTimeoutMs = Math.min(
+        readMs(config.env.VITE_SW_NAVIGATION_TIMEOUT_MS, DEFAULT_SW_NAVIGATION_TIMEOUT_MS),
+        MAX_TIMER_MS
+      );
+      savedPageMaxAgeMs = readMs(
+        config.env.VITE_SW_SAVED_PAGE_MAX_AGE_MS,
+        DEFAULT_SW_SAVED_PAGE_MAX_AGE_MS
+      );
     },
     async writeBundle(options, bundle) {
       const outDir = options.dir ?? path.resolve(__dirname, 'dist');
@@ -49,6 +65,8 @@ function buildServiceWorker(): Plugin {
           ];
         })
         .sort(([a], [b]) => a.localeCompare(b, 'en'));
+      if (!html.includes('</head>'))
+        throw new Error('index.html has no </head> to name the files in');
       const list = JSON.stringify(Object.fromEntries(files));
       const listFile = `assets/release-files-${createHash('sha256').update(list).digest('hex').slice(0, 8)}.json`;
       writeFileSync(path.resolve(outDir, listFile), list);
@@ -64,7 +82,10 @@ function buildServiceWorker(): Plugin {
       const result = await transformWithEsbuild(source, 'sw.ts', {
         minify: true,
         target: 'es2020',
-        define: { __SW_NAVIGATION_TIMEOUT_MS__: String(navigationTimeoutMs) },
+        define: {
+          __SW_NAVIGATION_TIMEOUT_MS__: String(navigationTimeoutMs),
+          __SW_SAVED_PAGE_MAX_AGE_MS__: String(savedPageMaxAgeMs),
+        },
       });
       writeFileSync(path.resolve(outDir, 'sw.js'), result.code);
     },

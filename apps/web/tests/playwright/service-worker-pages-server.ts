@@ -84,8 +84,9 @@ export function makeRelease(release: string, chatNeeds?: string): Site {
 }
 
 /**
- * Serves `site` the way Cloudflare Pages serves the app: `/index.html` redirects to `/`, and any
- * unknown path, including a script an earlier release had, answers index.html with status 200.
+ * Serves `site` the way Cloudflare Pages serves the app: an address ending in `.html` redirects to
+ * the one without it, any unknown path, including a script an earlier release had, answers
+ * index.html with status 200, and Cloudflare adds a different id to that page every time.
  */
 export class PagesServer {
   site: Site;
@@ -95,10 +96,17 @@ export class PagesServer {
   holdPages = false;
   /** Answer page requests with this status instead of 200. */
   pageStatus = 200;
+  /** Answer `/` with a redirect to another address. */
+  redirectRoot = false;
+  /** Answer these exact paths with this status. */
+  readonly statuses = new Map<string, number>();
+  /** Accept requests for these exact paths and never answer them. */
+  readonly stalled = new Set<string>();
   /** Fail requests for these exact paths. */
   readonly broken = new Set<string>();
   readonly requests: string[] = [];
   private held: ServerResponse[] = [];
+  private pagesAnswered = 0;
   private readonly server: Server;
 
   constructor(site: Site) {
@@ -110,11 +118,25 @@ export class PagesServer {
         return;
       }
       this.requests.push(pathname);
-      if (pathname === '/index.html') {
-        response.writeHead(308, { Location: '/' }).end();
+      if (this.stalled.has(pathname)) return;
+      const status = this.statuses.get(pathname);
+      if (status) {
+        response.writeHead(status, { 'Content-Type': 'text/plain' }).end();
         return;
       }
-      const file = pathname === '/' ? undefined : this.site.get(pathname);
+      if (pathname.endsWith('.html')) {
+        const location = pathname.replace(/(?:index)?\.html$/, '');
+        response.writeHead(308, { Location: location }).end();
+        return;
+      }
+      if (pathname === '/' && this.redirectRoot) {
+        response.writeHead(302, { Location: '/home' }).end();
+        return;
+      }
+      const file =
+        pathname === '/'
+          ? undefined
+          : (this.site.get(pathname) ?? this.site.get(`${pathname}.html`));
       if (file !== undefined) {
         const type = CONTENT_TYPES[pathname.split('.').at(-1) ?? ''] ?? 'text/html; charset=utf-8';
         response
@@ -128,9 +150,14 @@ export class PagesServer {
   }
 
   private answerPage(response: ServerResponse): void {
+    this.pagesAnswered += 1;
+    const added = [
+      ...(this.pageStatus === 200 ? [] : ['<h1>Server error</h1>']),
+      `<a hidden href="/cdn-cgi/content?id=${this.pagesAnswered}"></a>`,
+    ].join('');
     response
       .writeHead(this.pageStatus, { 'Content-Type': 'text/html; charset=utf-8' })
-      .end(this.pageStatus === 200 ? this.site.get('/') : '<h1>Server error</h1>');
+      .end(String(this.site.get('/')).replace('</body>', `${added}</body>`));
   }
 
   /** Answer the page requests that have been waiting, with what the site serves now. */

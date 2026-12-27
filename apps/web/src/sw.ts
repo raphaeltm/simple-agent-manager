@@ -7,6 +7,8 @@ const sw = self as unknown as ServiceWorkerGlobalScope;
 
 /** Set at build time from VITE_SW_NAVIGATION_TIMEOUT_MS (vite.config.ts). */
 declare const __SW_NAVIGATION_TIMEOUT_MS__: number;
+/** Set at build time from VITE_SW_SAVED_PAGE_MAX_AGE_MS (vite.config.ts). */
+declare const __SW_SAVED_PAGE_MAX_AGE_MS__: number;
 
 const SHELL_CACHE = 'sam-shell-v4';
 const RUNTIME_CACHE = 'sam-runtime-v4';
@@ -15,13 +17,16 @@ const OFFLINE_URL = '/offline.html';
 const SAVED_PAGE = '/__sam/page';
 /** The page saved before it. Never served; its files are kept for tabs still running it. */
 const PREVIOUS_PAGE = '/__sam/previous-page';
+/** When the server last answered with the release of the saved page. */
+const CONFIRMED_AT = '/__sam/confirmed-at';
+/** How many files of a new release are fetched at a time in the background. */
+const PARALLEL_DOWNLOADS = 6;
 const STATIC_FILES: string[] = [
   '/manifest.webmanifest',
   '/favicon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
-  OFFLINE_URL,
 ];
 /** Sign-in, consent and API pages: always the server's own answer, never the saved page. */
 const SERVER_ONLY_PATHS = /^\/(?:api|oauth|device|setup|cdn-cgi|\.well-known)(?:\/|$)/;
@@ -33,8 +38,21 @@ sw.addEventListener('install', (event: ExtendableEvent) => {
     (async () => {
       const cache = await caches.open(SHELL_CACHE);
       await cache.addAll(STATIC_FILES);
-      // Best effort: without it the next page open saves the page instead.
-      await fetch('/').then(savePage).catch(ignore);
+      // Cloudflare Pages redirects this address, and a browser refuses a redirected answer for a
+      // page open, so only the body is kept.
+      const offline = await fetch(OFFLINE_URL);
+      if (!offline.ok) throw new Error(`No offline page: ${offline.status}`);
+      await cache.put(
+        OFFLINE_URL,
+        new Response(await offline.blob(), {
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })
+      );
+      // On a first install only, and best effort: otherwise the next page open does it. A later
+      // worker may be the fix for this one, so it must not wait for a release to download.
+      await usableSavedPage()
+        .then((page) => (page ? undefined : fetch('/').then(savePage)))
+        .catch(ignore);
     })()
   );
   sw.skipWaiting();
@@ -235,10 +253,13 @@ function isHtml(response: Response): boolean {
  * The server's page if it answers within the timeout, otherwise the saved one.
  *
  * Every route is the same index.html, so one saved copy serves them all. Without a usable saved
- * page this waits for the server, however long that takes.
+ * page this waits for the server, however long that takes. So does a saved page the server has not
+ * confirmed for a while: the device was away for many releases, or cannot store the new one. Then
+ * the saved page is only for when there is no server at all.
  */
 async function openPage(network: Promise<Response>): Promise<Response> {
-  const saved = usableSavedPage();
+  const saved = usableSavedPage().catch(ignore);
+  const recent = isSavedPageRecent().catch(ignore);
   const timeout = new Promise<void>((resolve) => {
     setTimeout(resolve, __SW_NAVIGATION_TIMEOUT_MS__);
   });
@@ -246,11 +267,12 @@ async function openPage(network: Promise<Response>): Promise<Response> {
   if (answer) return answer;
 
   const page = await saved;
-  if (page) return page;
+  if (page && (await recent)) return page;
 
   try {
     return await network;
   } catch {
+    if (page) return page;
     const offline = await caches.match(OFFLINE_URL);
     return (
       offline ??
@@ -273,6 +295,12 @@ async function usableSavedPage(): Promise<Response | undefined> {
     : undefined;
 }
 
+async function isSavedPageRecent(): Promise<boolean> {
+  const confirmed = await (await caches.open(SHELL_CACHE)).match(CONFIRMED_AT);
+  if (!confirmed) return false;
+  return Date.now() - Number(await confirmed.text()) < __SW_SAVED_PAGE_MAX_AGE_MS__;
+}
+
 async function cachedAssets(): Promise<Set<string>> {
   const keys = await (await caches.open(RUNTIME_CACHE)).keys();
   return new Set(
@@ -290,9 +318,18 @@ function filesNamedBy(html: string): string[] {
 /** Every file of a release, with the files each one cannot run without (vite.config.ts). */
 type ReleaseFiles = Map<string, string[]>;
 
+/**
+ * The file that lists the release's files. Its name contains a hash of that list, so it also
+ * identifies the release. The page's text does not: Cloudflare adds something different to it on
+ * every request.
+ */
+function releaseListOf(html: string): string | undefined {
+  return /<meta name="sam-release-files" content="([^"]+)"/.exec(html)?.[1];
+}
+
 /** The files of the release `html` belongs to, or undefined if the page does not say. */
 async function releaseFiles(html: string): Promise<ReleaseFiles | undefined> {
-  const list = /<meta name="sam-release-files" content="([^"]+)"/.exec(html)?.[1];
+  const list = releaseListOf(html);
   if (!list) return undefined;
   const response = await (await caches.open(RUNTIME_CACHE)).match(list);
   if (!response) return undefined;
@@ -316,8 +353,15 @@ function nameWithoutHash(path: string): string {
 async function savePage(response: Response): Promise<void> {
   if (!response.ok || response.redirected || !isHtml(response)) return;
   const html = await response.clone().text();
+  const release = releaseListOf(html);
+  if (!release) return;
+
+  const shell = await caches.open(SHELL_CACHE);
   const saved = await usableSavedPage();
-  if (saved && (await saved.text()) === html) return;
+  if (saved && releaseListOf(await saved.text()) === release) {
+    await putSavedPage(shell, response);
+    return;
+  }
 
   await Promise.all(filesNamedBy(html).map((file) => storeAsset(file)));
   const files = await releaseFiles(html);
@@ -327,19 +371,25 @@ async function savePage(response: Response): Promise<void> {
   const older = [...cached].filter((file) => !files.has(file));
   const names = new Set(older.map(nameWithoutHash));
   const wanted = new Set([...files.keys()].filter((file) => names.has(nameWithoutHash(file))));
-  for (const file of wanted) {
-    if (!cached.has(file)) await storeAsset(file, 'low');
-    // A Set hands out entries added while it is being walked, so this follows imports of imports.
-    files.get(file)?.forEach((need) => wanted.add(need));
-  }
+  // A Set hands out entries added while it is being walked, so this follows imports of imports.
+  for (const file of wanted) files.get(file)?.forEach((need) => wanted.add(need));
+  const missing = [...wanted].filter((file) => !cached.has(file));
+  const download = async () => {
+    for (let file = missing.shift(); file; file = missing.shift()) await storeAsset(file, 'low');
+  };
+  await Promise.all(Array.from({ length: PARALLEL_DOWNLOADS }, download));
 
-  const shell = await caches.open(SHELL_CACHE);
   const replaced = await shell.match(SAVED_PAGE);
-  if (replaced && (await replaced.clone().text()) !== html) {
+  if (replaced && releaseListOf(await replaced.clone().text()) !== release) {
     await shell.put(PREVIOUS_PAGE, replaced);
   }
-  await shell.put(SAVED_PAGE, response);
+  await putSavedPage(shell, response);
   await deleteUnusedAssets(files);
+}
+
+async function putSavedPage(shell: Cache, response: Response): Promise<void> {
+  await shell.put(SAVED_PAGE, response);
+  await shell.put(CONFIRMED_AT, new Response(String(Date.now())));
 }
 
 /** Drop files that belong to neither the saved release nor the one before it. */
@@ -392,12 +442,14 @@ async function storeAsset(path: string, priority?: RequestPriority): Promise<voi
 /**
  * The server no longer has `path`, so a page that needs it cannot finish loading. The app reloads
  * itself when that happens (lib/lazy-with-retry.ts); without this a slow connection would answer
- * the reload with the same page.
+ * the reload with the same page. Other tabs may still run that release, so its files are kept.
  */
 async function forgetPageNaming(path: string): Promise<void> {
   const shell = await caches.open(SHELL_CACHE);
   const page = await shell.match(SAVED_PAGE);
-  if (page && (await releaseFiles(await page.text()))?.has(path)) await shell.delete(SAVED_PAGE);
+  if (!page || !(await releaseFiles(await page.clone().text()))?.has(path)) return;
+  await shell.put(PREVIOUS_PAGE, page);
+  await shell.delete(SAVED_PAGE);
 }
 
 async function serveAsset(event: FetchEvent, path: string): Promise<Response> {
@@ -406,7 +458,10 @@ async function serveAsset(event: FetchEvent, path: string): Promise<Response> {
   const download = downloadAsset(path);
   event.waitUntil(download.stored.catch(ignore));
   try {
-    return (await download.response).clone();
+    const answer = await download.response;
+    // The app reloads when a file is gone, so the saved page has to be dropped first.
+    if (answer.status !== 200 || isHtml(answer)) await download.stored.catch(ignore);
+    return answer.clone();
   } catch {
     return new Response('', { status: 504, statusText: 'Gateway Timeout' });
   }
