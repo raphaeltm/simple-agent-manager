@@ -36,31 +36,37 @@ export type CallbackTokenRenewalQuota =
   | { outcome: 'limited'; retryAfterSeconds: number }
   | { outcome: 'workspace_missing' };
 
+/** Per-workspace renewal counter tables (D1); each has the same shape. */
+export type WorkspaceRenewalRateLimitTable =
+  'workspace_callback_token_renewal_rate_limits' | 'workspace_mcp_token_renewal_rate_limits';
+
 /**
  * Atomically count one renewal attempt for `workspaceId` in the current fixed window.
  *
  * SQLite serializes the single upsert, so concurrent attempts cannot both read the same
  * count. The row is inserted only while the workspace row exists; a workspace deleted
  * since the caller's checks returns `workspace_missing` instead of a foreign-key error.
+ * `table` is one of a fixed set of names, never caller input.
  */
-export async function consumeCallbackTokenRenewalQuota(
+export async function consumeWorkspaceRenewalQuota(
   env: Env,
+  table: WorkspaceRenewalRateLimitTable,
   workspaceId: string,
+  { limit, windowSeconds }: { limit: number; windowSeconds: number },
   nowMs = Date.now()
 ): Promise<CallbackTokenRenewalQuota> {
-  const { limit, windowSeconds } = getCallbackTokenRenewalRateLimit(env);
   const nowSeconds = Math.floor(nowMs / 1000);
   const windowStart = Math.floor(nowSeconds / windowSeconds) * windowSeconds;
 
   // The SELECT needs its WHERE clause: SQLite requires one to parse an upsert whose
   // values come from a SELECT.
   const row = await env.DATABASE.prepare(
-    `INSERT INTO workspace_callback_token_renewal_rate_limits (workspace_id, window_start, count)
+    `INSERT INTO ${table} (workspace_id, window_start, count)
      SELECT id, ?, 1 FROM workspaces WHERE id = ?
      ON CONFLICT(workspace_id) DO UPDATE SET
        count = CASE
-         WHEN workspace_callback_token_renewal_rate_limits.window_start = excluded.window_start
-           THEN workspace_callback_token_renewal_rate_limits.count + 1
+         WHEN ${table}.window_start = excluded.window_start
+           THEN ${table}.count + 1
          ELSE 1
        END,
        window_start = excluded.window_start
@@ -77,4 +83,19 @@ export async function consumeCallbackTokenRenewalQuota(
     };
   }
   return { outcome: 'allowed' };
+}
+
+/** Count one callback-token renewal attempt (see {@link consumeWorkspaceRenewalQuota}). */
+export async function consumeCallbackTokenRenewalQuota(
+  env: Env,
+  workspaceId: string,
+  nowMs = Date.now()
+): Promise<CallbackTokenRenewalQuota> {
+  return consumeWorkspaceRenewalQuota(
+    env,
+    'workspace_callback_token_renewal_rate_limits',
+    workspaceId,
+    getCallbackTokenRenewalRateLimit(env),
+    nowMs
+  );
 }

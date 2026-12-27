@@ -154,6 +154,8 @@ func (s *Server) sendNodeHeartbeat() bool {
 	go s.retryPendingEvictionCallbacks()
 	// Renew workspace callback tokens that are past their refresh point.
 	go s.renewDueWorkspaceCallbackTokensOnce()
+	// Renew SAM MCP tokens close to their hard lifetime (installed when sessions are idle).
+	go s.renewDueSamMcpTokensOnce()
 
 	// Retry any pending workspace-ready callbacks in a background goroutine
 	// so the heartbeat ticker is not blocked by potentially slow HTTP calls.

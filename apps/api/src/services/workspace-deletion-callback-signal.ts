@@ -26,6 +26,7 @@ export type WorkspaceDeletionCallbackKind =
   | 'deployment_publish_job_event'
   | 'git_token'
   | 'mcp_token_rotation'
+  | 'mcp_token_renewal'
   | 'messages'
   | 'node_acp_heartbeat'
   | 'provisioning_failed'

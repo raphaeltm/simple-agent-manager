@@ -9,6 +9,7 @@ import { crudRoutes } from './crud';
 import { lifecycleRoutes } from './lifecycle';
 import { lifecycleTimingsRoutes } from './lifecycle-timings';
 import { localForwardRoutes } from './local-forward';
+import { mcpTokenRenewalRoutes } from './mcp-token-renewal';
 import { mcpTokenRotationRoutes } from './mcp-token-rotation';
 import { messageQuarantineRoutes } from './message-quarantine';
 import { runtimeRoutes } from './runtime';
@@ -27,5 +28,6 @@ workspacesRoutes.route('/', agentCredentialSyncRoutes);
 workspacesRoutes.route('/', sessionSnapshotRoutes);
 workspacesRoutes.route('/', callbackTokenRenewalRoutes);
 workspacesRoutes.route('/', mcpTokenRotationRoutes);
+workspacesRoutes.route('/', mcpTokenRenewalRoutes);
 
 export { workspacesRoutes };

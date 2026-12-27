@@ -53,7 +53,7 @@ export const NODE_CALLBACK_FORBIDDEN = 'NODE_CALLBACK_FORBIDDEN';
 export type WorkspaceCallbackTokenRenewalResult =
   { renewed: true; token: string; expiresAt: string | null } | { renewed: false };
 
-async function verifyRenewalNodeCredential(
+export async function verifyRenewalNodeCredential(
   env: Env,
   nodeId: string,
   nodeToken: string

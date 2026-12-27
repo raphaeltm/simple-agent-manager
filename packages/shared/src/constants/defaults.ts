@@ -296,6 +296,22 @@ export const DEFAULT_MCP_TOKEN_MAX_LIFETIME_SECONDS = 24 * 60 * 60; // 24 hours
  * `operations.mcpTokenExchangeReplayWindowSeconds`; KV enforces a 60-second minimum. */
 export const DEFAULT_MCP_TOKEN_EXCHANGE_REPLAY_WINDOW_SECONDS = 10 * 60;
 
+/** Default seconds before an MCP token's hard lifetime at which the VM agent may renew it
+ * (`POST /api/workspaces/:id/mcp-token/renew`). Admin setting
+ * `operations.mcpTokenRenewalLeadSeconds`. Six hours leaves room for a long agent turn to
+ * finish, because the renewed token reaches the agent only when the session is idle. */
+export const DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS = 6 * 60 * 60;
+
+/** Default renewal requests one workspace may make per hour. Admin setting
+ * `operations.mcpTokenRenewalLimitPerHour`. A healthy agent asks once per session at most
+ * once an hour while a renewal is not due, far below this. */
+export const DEFAULT_MCP_TOKEN_RENEWAL_LIMIT_PER_HOUR = 60;
+
+/** Default seconds a SAM MCP token must exist before it can be renewed, whatever the lead.
+ * Admin setting `operations.mcpTokenRenewalMinAgeSeconds`. It bounds how often an idle
+ * agent is restarted for a renewal when the lead is close to, or above, the hard lifetime. */
+export const DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS = 5 * 60;
+
 // =============================================================================
 // Report Issue
 // =============================================================================
