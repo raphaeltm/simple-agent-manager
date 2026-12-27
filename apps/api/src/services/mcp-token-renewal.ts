@@ -17,7 +17,8 @@
  * token, so it cannot renew its own access; only the VM agent, which also holds the
  * workspace and node credentials, can. An expired, superseded or unknown MCP token is never
  * renewed, a token whose user or membership no longer authorizes it is refused by the same
- * verdict every tool call applies (`readMcpTokenWorkspaceAuthority`), and a token of a
+ * verdict every tool call applies (`readMcpTokenWorkspaceAuthority`) when that verdict is
+ * permanent and held (not renewed, asked again later) when it is reversible, and a token of a
  * retired credential generation must go through the exchange (`mcp-token-rotation.ts`).
  *
  * The successor has the same context (task, project, user, workspace, session), the
@@ -127,6 +128,21 @@ async function integerSetting(
 ): Promise<number> {
   const value = Number(await resolveAdminSetting(env, name));
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+async function renewalTiming(env: Env): Promise<RenewalTiming> {
+  return {
+    leadSeconds: await integerSetting(
+      env,
+      'operations.mcpTokenRenewalLeadSeconds',
+      DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS
+    ),
+    minAgeSeconds: await integerSetting(
+      env,
+      'operations.mcpTokenRenewalMinAgeSeconds',
+      DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS
+    ),
+  };
 }
 
 /**
@@ -249,9 +265,12 @@ export async function renewWorkspaceMcpToken(
     // A retired generation's token is exchanged, not renewed.
     return refuseRenewal(workspaceId, mcpToken, 'generation_retired');
   }
-  // The same user, membership and workspace verdict every tool call applies.
+  // The same user, membership and workspace verdict every tool call applies. A permanent
+  // verdict ends renewal for this token. A recoverable one (a suspended user or membership,
+  // a workspace or node that is not running) only holds it: the agent keeps the token and
+  // asks again, so restoring access restores renewal before the hard lifetime.
   const authority = await readMcpTokenWorkspaceAuthority(env, data);
-  if (authority.verdict) {
+  if (authority.verdict?.revoke) {
     return refuseRenewal(workspaceId, mcpToken, authority.verdict.reason);
   }
   const hardExpiryMs = mcpTokenHardExpiryMs(data, env);
@@ -278,6 +297,25 @@ export async function renewWorkspaceMcpToken(
         : 'SAM MCP tokens on own machines are not renewed',
       { expiresAt }
     );
+  }
+
+  // Before the quota, so a long suspension cannot use up the workspace's renewal attempts.
+  if (authority.verdict) {
+    const timing = await renewalTiming(env);
+    log.info('mcp_token.renewal_deferred', {
+      workspaceId,
+      tokenFingerprint: await mcpTokenFingerprint(mcpToken),
+      reason: authority.verdict.reason,
+      expiresAt,
+    });
+    return {
+      renewed: false,
+      expiresAt,
+      nextCheckSeconds: nextCheckSeconds(
+        dueAtMs(Date.parse(data.createdAt), hardExpiryMs, timing),
+        nowMs
+      ),
+    };
   }
 
   // Counted only after every proof passed, so a party without the workspace's
@@ -309,18 +347,7 @@ export async function renewWorkspaceMcpToken(
     throw new RateLimitError(quota.retryAfterSeconds);
   }
 
-  const timing: RenewalTiming = {
-    leadSeconds: await integerSetting(
-      env,
-      'operations.mcpTokenRenewalLeadSeconds',
-      DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS
-    ),
-    minAgeSeconds: await integerSetting(
-      env,
-      'operations.mcpTokenRenewalMinAgeSeconds',
-      DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS
-    ),
-  };
+  const timing = await renewalTiming(env);
 
   const replayed = await readMcpTokenRenewal(env.KV, mcpToken);
   if (replayed) {

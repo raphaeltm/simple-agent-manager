@@ -610,22 +610,42 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
   });
 
   describe('every proof and the actor are checked', () => {
-    it('a suspended user is refused; the same token renews once the user is active (control)', async () => {
+    // A suspension can be lifted: the agent must keep asking, or restoring access would not
+    // restore renewal and the session would still lose its tools at the hard lifetime.
+    it('a suspended user is held without a new token; the same token renews once the user is active', async () => {
       await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS);
       sqlite.prepare("UPDATE users SET status = 'suspended' WHERE id = ?").run(USER_ID);
       const suspended = await renew(await nodeBody(MCP_TOKEN));
-      expect(suspended.status).toBe(404);
+      expect(suspended.status).toBe(200);
+      expect(suspended.json.renewed).toBe(false);
+      expect(suspended.json.nextCheckSeconds).toBeGreaterThan(0);
+      expect(suspended.json.token).toBeUndefined();
       expect(kv.tokenCount()).toBe(1);
+      expect(kv.raw(`mcp-renewed:${MCP_TOKEN}`)).toBeNull();
+      expect(quotaCount()).toBe(0);
       sqlite.prepare("UPDATE users SET status = 'active' WHERE id = ?").run(USER_ID);
       const active = await renew(await nodeBody(MCP_TOKEN));
       expect(active.json.renewed).toBe(true);
     });
 
-    it('an inactive project membership is refused', async () => {
+    it('a suspended project membership is held without a new token, then renews once restored', async () => {
       await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS);
       sqlite
         .prepare("UPDATE project_members SET status = 'suspended' WHERE user_id = ?")
         .run(USER_ID);
+      const held = await renew(await nodeBody(MCP_TOKEN));
+      expect(held.status).toBe(200);
+      expect(held.json.renewed).toBe(false);
+      expect(kv.tokenCount()).toBe(1);
+      expect(quotaCount()).toBe(0);
+      sqlite.prepare("UPDATE project_members SET status = 'active' WHERE user_id = ?").run(USER_ID);
+      const restored = await renew(await nodeBody(MCP_TOKEN));
+      expect(restored.json.renewed).toBe(true);
+    });
+
+    it('a membership that no longer exists is refused', async () => {
+      await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS);
+      sqlite.prepare('DELETE FROM project_members WHERE user_id = ?').run(USER_ID);
       const result = await renew(await nodeBody(MCP_TOKEN));
       expect(result.status).toBe(404);
       expect(kv.tokenCount()).toBe(1);
