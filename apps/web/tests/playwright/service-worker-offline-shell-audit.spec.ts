@@ -469,6 +469,24 @@ test('reloading gets past a file whose download never finishes', async ({ contex
   await expectScreen(page, 'chat r2');
 });
 
+test('reloading gets past a file the background download is stuck on', async ({ context }) => {
+  await startWith(makeRelease('r1'));
+  await useRelease(context, 'r1');
+
+  server.site = makeRelease('r2');
+  const chat = assetPath('chat', 'r2');
+  server.stalled.add(chat);
+  await expectScreen(await open(context, '/dashboard'), 'home r2');
+  await expect.poll(() => server.requests).toContain(chat);
+  const page = await open(context, '/chat');
+  await page.waitForTimeout(500);
+  await expectScreen(page, '');
+
+  server.stalled.clear();
+  await page.reload({ waitUntil: 'commit' });
+  await expectScreen(page, 'chat r2');
+});
+
 test('a slow download of an older release does not replace a newer one', async ({ context }) => {
   await startWith(makeRelease('r1'));
   await useRelease(context, 'r1');
