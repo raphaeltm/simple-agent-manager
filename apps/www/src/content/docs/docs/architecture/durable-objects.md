@@ -298,16 +298,22 @@ occupied host stays active. Exhausting the refusal budget again fails the run wi
 node, and an active exclusive workspace prevents any additional placement. Legacy workspace-count
 and co-tenant settings remain compatible audit data but do not block placement.
 
-A node that is building another workspace is not refused. The VM agent builds one workspace at a
-time (`acquireBuildSlot()` in `packages/vm-agent/internal/server/workspaces.go`), so a placement
-there waits for every workspace still `creating` on that node. Node selection ranks admitted nodes
-by that startup backlog before the pool strategy (`compareReusableHosts()` in
-`durable-objects/task-runner/task-placement-strategy.ts`), reading the D1 `creating` count from the
-rows `loadActiveWorkspaceReservationUsage()` already loads. An explicit location ranks before
+A node that is building another workspace is not refused. The VM agent builds one devcontainer at
+a time (`acquireBuildSlot()` in `packages/vm-agent/internal/server/workspace_provision.go`), so a
+full-profile placement there waits for every full-profile workspace still `creating` on that node.
+A lightweight setup builds no image and does not take the slot (`provisionBuildsDevcontainer()`),
+so it does not queue and does not count. Node selection ranks admitted nodes by that startup
+backlog before the pool strategy (`compareReusableHosts()` in
+`durable-objects/task-runner/task-placement-strategy.ts`), reading the D1 count of `creating`
+workspaces whose profile is not `lightweight` (`startupQueueWorkspaceSql()` in
+`services/workspace-reservation-usage.ts`) from the rows `loadActiveWorkspaceReservationUsage()`
+already loads. An explicit location ranks before
 backlog; otherwise the resolved location (a woken session's previous region, else the provider
 or platform default) is only a tie-break after it. When another admitted node was available, the TaskRunner
 carries the chosen node's observed backlog into the final reservation, which refuses the claim if
-that node's backlog has grown since (`maxStartupBacklog` in `reserveWorkspacePlacement()`). Such a
+that node's backlog has grown since (`maxStartupBacklog` in `reserveWorkspacePlacement()`). A
+lightweight run carries no such guard (`resolveStartupBacklogGuard()`), because it waits for no
+build. Such a
 refusal replans without counting toward `operations.workspacePlacementMaxRejections`; after
 `operations.workspacePlacementBacklogConflictRetries` such conflicts (3 by default) since the run's last
 successful reservation, the next reservation omits only that guard; capacity refusals neither add to
@@ -316,7 +322,8 @@ even when its queue is long.
 
 Queued work is timed against its own budget (`workspace-creating-deadline.ts`). Every transition
 into `creating` starts a per-attempt clock (`workspaces.creating_started_at`), and the build-started
-callback records when the VM agent took the build slot (`workspaces.build_started_at`, first write
+callback records when the VM agent started provisioning: when it took the build slot, or at once
+for a lightweight setup, which skips it (`workspaces.build_started_at`, first write
 wins, in `routes/projects/build-started-callback.ts`). Before the build starts, the attempt has the
 queue budget (`operations.workspaceBuildQueueTimeoutMinutes`, 60 minutes by default, or the build
 budget if that is larger). After it starts, the attempt has the build budget from that moment. The

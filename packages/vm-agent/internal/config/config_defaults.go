@@ -181,7 +181,8 @@ const (
 
 	// DefaultWorkspaceBuildQueueDepth preserves the historical single devcontainer
 	// build slot per VM while allowing operators to tune the per-node queue depth.
-	// Override via WORKSPACE_BUILD_QUEUE_DEPTH.
+	// Only setups that build a devcontainer image take a slot; lightweight setups
+	// skip it (see provisionBuildsDevcontainer). Override via WORKSPACE_BUILD_QUEUE_DEPTH.
 	DefaultWorkspaceBuildQueueDepth = 1
 
 	// MaxWorkspaceBuildQueueDepth bounds the per-node devcontainer build semaphore

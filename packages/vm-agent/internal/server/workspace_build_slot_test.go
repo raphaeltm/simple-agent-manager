@@ -1,0 +1,248 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/bootlog"
+	"github.com/workspace/vm-agent/internal/bootstrap"
+	"github.com/workspace/vm-agent/internal/config"
+)
+
+// Lightweight setups start a ready-made image and never build one, so they must
+// neither wait for nor hold the per-node build slot. Full builds still serialize.
+// Every test enters through handleCreateWorkspace, so the gate is exercised with
+// the Lightweight value the real create path stores, not a hand-fed flag.
+
+type buildSlotHarness struct {
+	t        *testing.T
+	s        *Server
+	token    func(workspaceID string) string
+	mu       sync.Mutex
+	started  map[string]chan struct{}
+	release  map[string]chan struct{}
+	notified chan string
+}
+
+func newBuildSlotHarness(t *testing.T) *buildSlotHarness {
+	t.Helper()
+	h := &buildSlotHarness{
+		t:        t,
+		started:  map[string]chan struct{}{},
+		release:  map[string]chan struct{}{},
+		notified: make(chan string, 16),
+	}
+
+	originalPrepare := prepareWorkspaceForRuntime
+	t.Cleanup(func() { prepareWorkspaceForRuntime = originalPrepare })
+	prepareWorkspaceForRuntime = func(_ context.Context, cfg *config.Config, _ bootstrap.ProvisionState, _ *bootlog.Reporter) (bool, error) {
+		started, release := h.channels(cfg.WorkspaceID)
+		close(started)
+		<-release
+		return false, nil
+	}
+
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/build-started"):
+			var body struct {
+				WorkspaceID string `json:"workspaceId"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			h.notified <- body.WorkspaceID
+			w.WriteHeader(http.StatusNoContent)
+		case strings.HasSuffix(r.URL.Path, "/git-token"):
+			_, _ = w.Write([]byte(`{"token":"git-token"}`))
+		case strings.HasSuffix(r.URL.Path, "/runtime-assets"):
+			_, _ = w.Write([]byte(`{"envVars":[],"files":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/ready"):
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(controlPlane.Close)
+
+	validator, privateKey := newWorkspaceCreateJWTValidator(t, "node-1")
+	h.s = newWorkspaceCreateServer(t, controlPlane.URL, validator)
+	h.s.config.WorkspaceReadyCallbackTimeout = time.Second
+	// The production default: one slot per node (WORKSPACE_BUILD_QUEUE_DEPTH=1).
+	h.s.buildQueue = make(chan struct{}, configuredWorkspaceBuildQueueDepth(h.s.config))
+	h.token = func(workspaceID string) string {
+		return signWorkspaceCreateNodeToken(t, privateKey, "node-1", workspaceID)
+	}
+	t.Cleanup(h.releaseAll)
+	return h
+}
+
+func (h *buildSlotHarness) channels(workspaceID string) (chan struct{}, chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.started[workspaceID] == nil {
+		h.started[workspaceID] = make(chan struct{})
+		h.release[workspaceID] = make(chan struct{})
+	}
+	return h.started[workspaceID], h.release[workspaceID]
+}
+
+func (h *buildSlotHarness) create(workspaceID string, lightweight bool) {
+	h.t.Helper()
+	h.channels(workspaceID)
+	payload := map[string]interface{}{
+		"workspaceId":   workspaceID,
+		"repository":    "owner/repo",
+		"branch":        "main",
+		"callbackToken": "callback-token",
+		"projectId":     "project-1",
+		"taskId":        "task-" + workspaceID,
+		"lightweight":   lightweight,
+	}
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/workspaces", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+h.token(workspaceID))
+	req.Header.Set("X-SAM-Node-Id", "node-1")
+	req.Header.Set("X-SAM-Workspace-Id", workspaceID)
+	rec := httptest.NewRecorder()
+	h.s.handleCreateWorkspace(rec, req)
+	if rec.Code != http.StatusAccepted {
+		h.t.Fatalf("create %s: status %d body=%s", workspaceID, rec.Code, rec.Body.String())
+	}
+}
+
+func (h *buildSlotHarness) waitStarted(workspaceID string) {
+	h.t.Helper()
+	started, _ := h.channels(workspaceID)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		h.t.Fatalf("%s did not start provisioning", workspaceID)
+	}
+}
+
+func (h *buildSlotHarness) assertNotStarted(workspaceID string) {
+	h.t.Helper()
+	started, _ := h.channels(workspaceID)
+	select {
+	case <-started:
+		h.t.Fatalf("%s started provisioning while the build slot was held", workspaceID)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func (h *buildSlotHarness) finish(workspaceID string) {
+	h.t.Helper()
+	_, release := h.channels(workspaceID)
+	close(release)
+	waitForProvisioningInactive(h.t, h.s, workspaceID)
+}
+
+func (h *buildSlotHarness) releaseAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, release := range h.release {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		delete(h.release, id)
+	}
+}
+
+func (h *buildSlotHarness) waitNotified(workspaceID string) {
+	h.t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case got := <-h.notified:
+			if got == workspaceID {
+				return
+			}
+		case <-deadline:
+			h.t.Fatalf("no build-started callback for %s", workspaceID)
+		}
+	}
+}
+
+func TestLightweightCreateDoesNotWaitBehindAFullBuild(t *testing.T) {
+	h := newBuildSlotHarness(t)
+
+	h.create("ws-full", false)
+	h.waitStarted("ws-full") // the full build now holds the only slot
+
+	h.create("ws-light", true)
+	h.waitStarted("ws-light") // starts while the full build is still running
+	h.waitNotified("ws-light")
+
+	// Liveness: the full build is still mid-provision, so the slot really was held.
+	h.s.workspaceMu.RLock()
+	fullActive := h.s.workspaces["ws-full"].ProvisioningActive
+	h.s.workspaceMu.RUnlock()
+	if !fullActive {
+		t.Fatal("the full build finished early; the test did not hold the slot")
+	}
+}
+
+func TestSecondFullBuildStillWaitsForTheSlot(t *testing.T) {
+	h := newBuildSlotHarness(t)
+
+	h.create("ws-full-1", false)
+	h.waitStarted("ws-full-1")
+
+	h.create("ws-full-2", false)
+	h.assertNotStarted("ws-full-2")
+
+	h.finish("ws-full-1")
+	h.waitStarted("ws-full-2")
+}
+
+func TestLightweightSetupsDoNotConsumeTheSlot(t *testing.T) {
+	h := newBuildSlotHarness(t)
+
+	h.create("ws-light-1", true)
+	h.create("ws-light-2", true)
+	h.waitStarted("ws-light-1")
+	h.waitStarted("ws-light-2") // two lightweight setups run at once on a one-slot node
+
+	h.create("ws-full", false)
+	h.waitStarted("ws-full") // and a full build still gets the slot alongside them
+}
+
+func TestLightweightSetupReportsBuildStarted(t *testing.T) {
+	h := newBuildSlotHarness(t)
+
+	h.create("ws-light", true)
+	h.waitNotified("ws-light")
+	h.waitStarted("ws-light")
+}
+
+func TestProvisionBuildsDevcontainer(t *testing.T) {
+	cases := []struct {
+		name        string
+		role        string
+		lightweight bool
+		want        bool
+	}{
+		{name: "vm full", want: true},
+		{name: "vm lightweight", lightweight: true, want: false},
+		// The standalone agent (Instant containers, user-owned machines) never runs a
+		// devcontainer build; its restart/rebuild reprovision must not queue either.
+		{name: "standalone full flag", role: config.RoleStandalone, want: false},
+		{name: "standalone lightweight", role: config.RoleStandalone, lightweight: true, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{config: &config.Config{Role: tc.role}}
+			if got := s.provisionBuildsDevcontainer(WorkspaceRuntime{Lightweight: tc.lightweight}); got != tc.want {
+				t.Fatalf("provisionBuildsDevcontainer = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -170,6 +170,7 @@ type Config struct {
 	DevcontainerBuildTimeout time.Duration // Max time for a single devcontainer up call (env: DEVCONTAINER_BUILD_TIMEOUT, default: 15m)
 
 	// WorkspaceBuildQueueDepth limits concurrent devcontainer builds on this VM.
+	// Lightweight setups build no image and do not take a slot.
 	// Configurable per constitution principle XI.
 	WorkspaceBuildQueueDepth int // Concurrent build slots (env: WORKSPACE_BUILD_QUEUE_DEPTH, default: 1)
 

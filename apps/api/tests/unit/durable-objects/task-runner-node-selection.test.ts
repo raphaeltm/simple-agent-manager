@@ -61,6 +61,8 @@ type D1ResultMap = {
     resolvedReservationJson: string | null;
     /** Workspace status; defaults to `running`. `creating` rows are the node's startup backlog. */
     status?: string;
+    /** Workspace profile; defaults to `full`. A creating `lightweight` row does not queue. */
+    workspaceProfile?: 'full' | 'lightweight';
   }>;
   healthByNode?: Record<
     string,
@@ -324,6 +326,12 @@ function createStatement(sql: string, results: D1ResultMap) {
             reservationJson: row.resolvedReservationJson,
             workspaceId: `ws-${row.nodeId}-${index}`,
             status: row.status ?? 'running',
+            // Mirrors `startupQueueWorkspaceSql`: a creating full-profile row is a queued build.
+            inStartupQueue:
+              (row.status ?? 'running') === 'creating' &&
+              (row.workspaceProfile ?? 'full') !== 'lightweight'
+                ? 1
+                : 0,
           })),
         });
       }
