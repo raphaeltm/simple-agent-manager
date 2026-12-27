@@ -28,8 +28,8 @@ import type {
 } from './placement-resolver';
 import type { ProviderLimitRecoveryApproval } from './provider-limit-recovery-approval';
 import { assertReplacementDeletionConfirmed } from './replacement-deletion-fence';
-import { resolveTaskRunnerPlacement } from './task-runner-placement';
 import type { ProjectEventWakeRecoveryGuard } from './session-recovery-authority';
+import { resolveTaskRunnerPlacement } from './task-runner-placement';
 import type { TaskRunnerStartGuard } from './task-runner-start-guard';
 
 const TASK_RUNNER_COMPACT_SELECTION_MAX_BYTES = 96 * 1024;

@@ -21,6 +21,7 @@ const TRACE_COLO = /^colo=([A-Z0-9]{3,4})$/m;
 /** The colo this isolate's outbound requests leave from, read from a Cloudflare trace. */
 async function readObjectColo(baseDomain: string, timeoutMs: number): Promise<string | null> {
   try {
+    // eslint-disable-next-line sam/no-unguarded-outbound-fetch -- SAM's own API host, derived from BASE_DOMAIN
     const response = await fetch(`https://api.${baseDomain}/cdn-cgi/trace`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
