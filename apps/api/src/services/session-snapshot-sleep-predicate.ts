@@ -1,10 +1,6 @@
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
-import {
-  startupCaptureQuarantineSql,
-  startupFailureSleepSnapshotOwnershipSql,
-  startupSleepRetryOwnerSql,
-} from './instant-startup-sleep-ownership';
+import { startupSleepHeldByOwnerSql } from './instant-startup-sleep-ownership';
 import {
   sessionRecoveryBudgetAvailableSql,
   sessionRecoveryDecayCutoffIso,
@@ -74,11 +70,7 @@ export function restorableOrInFlightSleepSnapshotPredicateSql(alias = 'snapshot'
         OR (${s}.status = 'degraded' AND ${s}.degradation IS NOT NULL AND ${s}.degradation != 'none')
       )
     )
-    OR (
-      ${s}.sleeping_at IS NULL
-      AND (${startupSleepRetryOwnerSql(s)} OR ${startupCaptureQuarantineSql(s)})
-      AND ${startupFailureSleepSnapshotOwnershipSql(s)}
-    )
+    OR ${startupSleepHeldByOwnerSql(s)}
     OR (
       ${s}.sleeping_at IS NULL
       AND ${s}.sleep_status IN ('scheduled', 'preparing', 'stopping', 'failed')

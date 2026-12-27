@@ -1,6 +1,13 @@
+import { drizzle } from 'drizzle-orm/d1';
+
+import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import * as projectDataService from './project-data';
+import {
+  closeChatOfDeletedSleepWorkspace,
+  explainRemovedMachine,
+} from './session-sleep-deleted-workspace';
 import { findRestorableOrInFlightSleepSnapshot } from './session-snapshot-sleep-predicate';
 
 export type WorkspaceLifecycleClosureStatus = 'completed' | 'stopped' | 'failed' | 'error';
@@ -36,6 +43,12 @@ export interface FinalizeWorkspaceLifecycleClosureInput {
   cleanupWorkspaceActivity?: boolean;
   /** Whether to close open compute usage rows. */
   endComputeUsage?: boolean;
+  /**
+   * A person removed the machine and these workspaces are already `deleted` for good. An open
+   * chat then ends at once and says why, also when its sleep was still pending: that sleep can
+   * never finish. A chat asleep with a backup is still kept.
+   */
+  machineRemoved?: boolean;
   /** Diagnostic reason for logs. */
   reason?: string;
 }
@@ -225,6 +238,15 @@ async function finalizeProjectDataSession(
         now: new Date(nowIso),
       })
     ) {
+      if (
+        input.machineRemoved &&
+        (await closeChatOfDeletedSleepWorkspace(env, drizzle(env.DATABASE, { schema }), {
+          chatSessionId: row.chat_session_id,
+          workspaceId: row.id,
+        }))
+      ) {
+        return 'closed';
+      }
       log.info('workspace_lifecycle_finalizer.project_session_preserved_for_snapshot', {
         workspaceId: row.id,
         projectId: row.project_id,
@@ -245,6 +267,13 @@ async function finalizeProjectDataSession(
   }
 
   try {
+    if (input.machineRemoved) {
+      await explainRemovedMachine(env, {
+        projectId: row.project_id,
+        chatSessionId: row.chat_session_id,
+        workspaceId: row.id,
+      });
+    }
     if (input.agentSessionStatus === 'failed' || input.agentSessionStatus === 'error') {
       await projectDataService.failSession(
         env,
