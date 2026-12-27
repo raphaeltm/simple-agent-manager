@@ -13,8 +13,6 @@ import (
 const (
 	maxBrokerBody  = 4 << 20
 	maxRenewalBody = 64 << 10
-	// mcpTokenRenewalUnavailable is SAM's designed answer for a runtime that does not renew.
-	mcpTokenRenewalUnavailable = "MCP_TOKEN_RENEWAL_UNAVAILABLE"
 )
 
 // broker answers the node-level calls of a slot's agent. The agent was written to hold the node
@@ -83,17 +81,17 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
 // the node's in the body. The slot sends its secret as the second, and it stays here. The
-// workspace's MCP token renewal also names the token to renew, which passes through unchanged, and
-// only for a slot whose secret has been shielded since it was created (Slot.SecretShielded), with
-// a marker that tells SAM this broker checked that.
+// workspace's MCP token renewal also names the token to renew, which passes through unchanged.
 func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string, mcpRenewal bool) {
 	var renewal struct {
 		NodeID    string `json:"nodeId"`
 		NodeToken string `json:"nodeToken"`
 		McpToken  string `json:"mcpToken,omitempty"`
-		// SlotSecretShielded tells SAM that this broker checked the slot's protection. SAM renews an
-		// own machine's MCP token only with it, so a broker from before that check gets no renewal.
-		// The slot's own value is dropped: only the broker sets it.
+		// SlotSecretShielded tells SAM that the slot's secret has been kept from the chat since the
+		// slot was created (Slot.SecretShielded). SAM renews an own machine's MCP token only with it,
+		// and otherwise answers its designed "renewal unavailable" with the token's hard lifetime,
+		// so the agent stops asking and records the hard stop. Only this broker sets it: the slot's
+		// own value is replaced, and SAM also requires the node token, which only the broker holds.
 		SlotSecretShielded bool `json:"slotSecretShielded,omitempty"`
 	}
 	body, ok := readBody(w, r, maxRenewalBody)
@@ -104,18 +102,8 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 		reply(w, http.StatusUnauthorized, map[string]string{"error": "slot secret required"})
 		return
 	}
-	// A renewed MCP token outlives its hard lifetime, so it needs a slot whose secret the chat's own
-	// processes cannot read. Otherwise the answer is SAM's own "renewal unavailable": the agent then
-	// stops asking about that token and the session keeps it until its hard lifetime.
-	if mcpRenewal && !slot.SecretShielded {
-		reply(w, http.StatusForbidden, map[string]string{
-			"error":   mcpTokenRenewalUnavailable,
-			"message": "SAM MCP tokens are not renewed for this workspace on this machine",
-		})
-		return
-	}
 	renewal.NodeID, renewal.NodeToken = b.cp.id.NodeID, b.cp.token()
-	renewal.SlotSecretShielded = mcpRenewal
+	renewal.SlotSecretShielded = mcpRenewal && slot.SecretShielded
 	body, _ = json.Marshal(renewal)
 	b.forward(w, r, path, r.Header.Get("Authorization"), body)
 }

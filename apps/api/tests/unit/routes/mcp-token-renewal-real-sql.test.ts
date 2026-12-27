@@ -9,6 +9,8 @@
  * only) and KV honours TTLs and prefix listing, so hard lifetimes and the revocation chain
  * expire the way they do in production without real-time waits.
  */
+import { readFileSync } from 'node:fs';
+
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
@@ -490,6 +492,31 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
       expect(result.status).toBe(200);
       expect(result.json.renewed).toBe(true);
       expect(quotaCount(OWN_WORKSPACE_ID)).toBe(1);
+    });
+
+    it("accepts the body an own machine's broker forwards, field for field", async () => {
+      // The same file the broker's Go test checks its forwarded fields against.
+      const forwarded = JSON.parse(
+        readFileSync(
+          new URL(
+            '../../../../../packages/vm-agent/internal/machine/testdata/mcp-token-renewal-forwarded.json',
+            import.meta.url
+          ),
+          'utf8'
+        )
+      ) as Record<string, unknown>;
+      enroll(JSON.stringify({ hostname: 'box', os: 'linux', arch: 'amd64', vcpu: 4 }));
+      const real = await nodeBody(MCP_TOKEN, OWN_NODE_ID);
+      const body = Object.fromEntries(
+        Object.entries(forwarded).map(([key, value]) => [
+          key,
+          key in real ? real[key as keyof typeof real] : value,
+        ])
+      );
+      await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS, { workspaceId: OWN_WORKSPACE_ID });
+      const result = await renew(body, { workspaceId: OWN_WORKSPACE_ID });
+      expect(result.status).toBe(200);
+      expect(result.json.renewed).toBe(true);
     });
 
     it("an own Linux machine is refused without its broker's shielded marker", async () => {

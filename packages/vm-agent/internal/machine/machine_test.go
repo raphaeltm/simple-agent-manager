@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -525,39 +527,44 @@ func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
 	if sent["slotSecretShielded"] != true {
 		t.Errorf("SAM got no shielded marker: %v", sent["slotSecretShielded"])
 	}
+	// The fields are the ones SAM's own tests send (apps/api, mcp-token-renewal-real-sql.test.ts).
+	raw, err := os.ReadFile(filepath.Join("testdata", "mcp-token-renewal-forwarded.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract map[string]any
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := slices.Sorted(maps.Keys(sent)), slices.Sorted(maps.Keys(contract)); !slices.Equal(got, want) {
+		t.Errorf("forwarded fields %v, SAM expects %v", got, want)
+	}
 	if strings.Contains(calls[0].body, one.Secret) {
 		t.Error("the slot secret reached SAM")
 	}
 }
 
-// A slot without the shield record (an earlier agent's slot, or a Mac) must not let
-// its MCP token outlive the hard lifetime: the broker answers with SAM's designed "renewal
-// unavailable", so the agent stops asking. The workspace callback token renews as before.
-func TestBrokerRefusesAnMcpTokenRenewalForASlotWhoseSecretIsNotShielded(t *testing.T) {
+// A slot without the shield record (an earlier agent's slot, or a Mac) gets no marker, whatever it
+// sends itself: SAM then answers its designed "renewal unavailable" with the token's hard
+// lifetime, which the agent records when the session outlives it.
+func TestBrokerSendsNoShieldedMarkerForASlotWithoutTheRecord(t *testing.T) {
 	r := newRig(t, &stubLauncher{})
 	one, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1", ProjectID: "P1"})
 	if err := r.slots.start(context.Background(), one); err != nil {
 		t.Fatal(err)
 	}
-	body := map[string]string{"nodeId": "NODE1", "nodeToken": one.Secret, "mcpToken": "mcp-WS1"}
-	w := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/mcp-token/renew", "workspace-token", nil, body)
-	var answer map[string]string
-	_ = json.Unmarshal(w.Body.Bytes(), &answer)
-	if w.Code != http.StatusForbidden || answer["error"] != "MCP_TOKEN_RENEWAL_UNAVAILABLE" {
-		t.Fatalf("renewal for an unshielded slot: %d %s", w.Code, w.Body)
+	body := map[string]any{"nodeId": "NODE1", "nodeToken": one.Secret, "mcpToken": "mcp-WS1", "slotSecretShielded": true}
+	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/mcp-token/renew", "workspace-token", nil, body).Code; got != 200 {
+		t.Fatalf("renewal for an unshielded slot was not passed on: %d", got)
 	}
-	if calls := r.sam.calls("/api/workspaces/WS1/mcp-token/renew"); len(calls) != 0 {
-		t.Fatalf("the renewal reached SAM: %+v", calls)
+	calls := r.sam.calls("/api/workspaces/WS1/mcp-token/renew")
+	if len(calls) != 1 || strings.Contains(calls[0].body, "slotSecretShielded") || !strings.Contains(calls[0].body, "mcp-WS1") {
+		t.Fatalf("SAM got %+v", calls)
 	}
-	// Without the slot secret it stays a credential error, as for a shielded slot.
+	// Without the slot secret it stays a credential error.
 	body["nodeToken"] = "not-the-secret"
 	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/mcp-token/renew", "workspace-token", nil, body).Code; got != 401 {
 		t.Errorf("renewal without the slot secret: %d", got)
-	}
-	// Control: the same slot still renews its workspace callback token.
-	renewal := map[string]string{"nodeId": "NODE1", "nodeToken": one.Secret}
-	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS1/callback-token/renew", "workspace-token", nil, renewal).Code; got != 200 {
-		t.Errorf("callback token renewal: %d", got)
 	}
 }
 
@@ -590,8 +597,9 @@ func TestASlotIsShieldedOnlyIfEveryStartSinceItsCreationWas(t *testing.T) {
 		t.Fatal("a shielded restart vouched for a secret the chat could already read")
 	}
 	body := map[string]string{"nodeId": "NODE1", "nodeToken": old.Secret, "mcpToken": "mcp-OLD1"}
-	if got := call(r.broker, "POST", "/slots/OLD1/api/workspaces/OLD1/mcp-token/renew", "workspace-token", nil, body).Code; got != http.StatusForbidden {
-		t.Errorf("renewal for the restarted earlier slot: %d", got)
+	call(r.broker, "POST", "/slots/OLD1/api/workspaces/OLD1/mcp-token/renew", "workspace-token", nil, body)
+	if calls := r.sam.calls("/api/workspaces/OLD1/mcp-token/renew"); len(calls) != 1 || strings.Contains(calls[0].body, "slotSecretShielded") {
+		t.Errorf("SAM was told the restarted earlier slot is shielded: %+v", calls)
 	}
 
 	// Created by a shielding launcher: shielded before and after its start, and on disk.

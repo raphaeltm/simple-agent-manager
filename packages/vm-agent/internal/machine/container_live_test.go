@@ -154,25 +154,31 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 		t.Error("the agent never reached the broker")
 	}
 
-	// The broker passes on an SAM MCP token renewal only for a slot whose secret has been kept from
-	// the chat since the slot was created. A slot from an earlier agent (Docker's --init as process
-	// 1) has no such record, which clearing it stands for; its
-	// restart below does not change that, and only the new slot that continues it renews.
-	renew := func(id string) int {
+	// The broker tells SAM a slot is shielded (the marker SAM renews an own machine's MCP token
+	// with) only when its secret has been kept from the chat since the slot was created. A slot
+	// from an earlier agent (Docker's --init as process 1) has no such record, which clearing it
+	// stands for; its restart below does not change that, and only the new slot that continues it
+	// gets the marker.
+	shielded := func(id string) bool {
+		path := "/api/workspaces/" + id + "/mcp-token/renew"
 		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get(id).Secret, "mcpToken": "mcp-" + id}
-		return call(r.broker, "POST", "/slots/"+id+"/api/workspaces/"+id+"/mcp-token/renew", "workspace-token", nil, body).Code
+		if got := call(r.broker, "POST", "/slots/"+id+path, "workspace-token", nil, body).Code; got != http.StatusOK {
+			t.Errorf("renewal for %s was not passed on: %d", id, got)
+		}
+		calls := r.sam.calls(path)
+		return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, `"slotSecretShielded":true`)
 	}
 	if !r.slots.get("LIVE1").SecretShielded {
 		t.Error("a container slot is not recorded as keeping its secret from the chat")
 	}
-	if got := renew("LIVE1"); got != http.StatusOK {
-		t.Errorf("renewal for a container slot: %d", got)
+	if !shielded("LIVE1") {
+		t.Error("SAM was not told a container slot is shielded")
 	}
 	if err := r.slots.change("LIVE1", func(s *Slot) { s.SecretShielded = false }); err != nil {
 		t.Fatal(err)
 	}
-	if got := renew("LIVE1"); got != http.StatusForbidden {
-		t.Errorf("renewal for a slot from an earlier agent: %d", got)
+	if shielded("LIVE1") {
+		t.Error("SAM was told a slot from an earlier agent is shielded")
 	}
 
 	// A reboot, or Docker's own update, ends the containers. Files and inner images stay.
@@ -184,8 +190,8 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
-	if got := renew("LIVE1"); got != http.StatusForbidden {
-		t.Errorf("a restart made the earlier slot's secret renew: %d", got)
+	if shielded("LIVE1") {
+		t.Error("a restart made SAM count the earlier slot as shielded")
 	}
 	// Asleep, and awake under a new id: the same folder, the same path, and nothing of Docker stays.
 	if err := errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1")); err != nil {
@@ -213,8 +219,8 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 	if got, err := in("LIVE3", "cat a && pwd && touch new && echo $WORKSPACE_FILES_KEPT"); err != nil || got != "hi\n/workspaces/work\ntrue" {
 		t.Errorf("the woken workspace: %q %v", got, err)
 	}
-	if got := renew("LIVE3"); got != http.StatusOK {
-		t.Errorf("renewal for the new slot that continues the earlier one: %d", got)
+	if !shielded("LIVE3") {
+		t.Error("SAM was not told the new slot that continues the earlier one is shielded")
 	}
 	if err := r.slots.remove(ctx, "LIVE3"); err != nil {
 		t.Fatal(err)

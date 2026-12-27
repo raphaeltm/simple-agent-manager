@@ -35,24 +35,30 @@ This task extends renewal to own Linux machines. Own Macs stay refused (see belo
 - [x] Distinct refusal messages per reason
 - [x] Real-SQL tests: Linux renews, darwin/missing/broken/unknown OS refused and the token untouched,
       managed-node control
-- [x] Broker: `launcher.ShieldsSecret()`; every successful start records `Slot.SecretShielded`; the
-      broker refuses an MCP token renewal for a slot without it, callback-token renewal unchanged
-- [x] Go unit tests for the broker refusal and the persisted record; guard deletion verified red
-- [x] Real-Docker test (`container_live_test.go`, CI `vm-agent-integration`): no process in a slot
-      exposes the slot secret, a container slot renews, a slot without the record is refused until it
-      starts again
+- [x] Broker: `launcher.ShieldsSecret()`; a slot's `SecretShielded` record is set at creation and cleared
+      by any start without the protection; the broker forwards every MCP token renewal and adds
+      `slotSecretShielded: true` only for a slot with the record, so SAM gives its designed refusal (with
+      `expiresAt`, keeping the hard-stop warning) otherwise; callback-token renewal unchanged
+- [x] Go unit tests for the marker and the persisted record; guard deletion verified red
+- [x] Shared field contract: `packages/vm-agent/internal/machine/testdata/mcp-token-renewal-forwarded.json`
+      is checked by the Go broker test (key set) and the API real-SQL test (accepted body)
+- [x] Real-Docker test (`container_live_test.go`, CI `vm-agent-integration`): no process or slot file
+      holds the slot secret's value, a container slot renews with the marker, a slot without the record
+      gets no marker even after a restart; the new slot a sleep and wake creates gets it
 - [x] Docs: `security.md`, api-reference skill; deferred-renewal wording notes the idle TTL
-- [ ] Narrow idea `01MAW0S18AH1DVTBHE8R17RNNT` to Macs
+- [x] Narrow idea `01MAW0S18AH1DVTBHE8R17RNNT` to Macs (retitled "Renew SAM MCP tokens on own Macs";
+      widen it back if this PR closes unmerged)
 - [ ] Staging proof on a Linux machine: not available (see below)
-- [x] Security review fixes: the shield record is set at slot creation and only cleared later (a
-      restarted slot from an earlier agent keeps a secret its chat could read); the broker adds
+- [x] Security review fixes: the record is set at slot creation and only cleared later; the broker adds
       `slotSecretShielded` and the Worker requires it for own machines (a broker from before the check
-      is refused); a retry by the same install keeps the enrolled OS; test for a second machine's row
+      gets the refusal); a retry by the same install keeps the enrolled OS; test for a second machine's row
 - [x] Deferred (LOW): records across an agent downgrade
       (`tasks/backlog/2026-12-27-own-machine-shield-record-across-downgrade.md`); start-up hardening
       failure (not a practical path: `prctl(PR_SET_DUMPABLE, 0)` fails only on an invalid argument, and
       `HardenProcess` reads the flag back)
-- [ ] Reviewers: task-completion-validator, security-auditor, go-specialist (one at a time)
+- [x] Reviewers: security-auditor ADDRESSED, go-specialist ADDRESSED, task-completion-validator
+      ADDRESSED (its "live test skipped on a draft" finding: the dispatched CI run executes it; stale
+      comments, the lost lifetime warning and the field contract fixed)
 
 ## Staging Proof
 
@@ -66,8 +72,10 @@ host kernel's policy. The coordinator declined that variant.
 
 ## Acceptance Criteria
 
-- [ ] An own Linux machine's chat gets a renewed SAM MCP token and keeps its SAM tools
-- [ ] An own Mac, or an own machine with missing or unreadable facts, is refused, token untouched
-- [ ] A workspace whose slot was created by an earlier agent is refused by the broker, also after a
-      restart; the new slot a sleep and wake creates renews
+- [ ] An own Linux machine's chat gets a renewed SAM MCP token and keeps its SAM tools (tests only:
+      real-SQL route test and the real-Docker broker test; not shown live)
+- [x] An own Mac, or an own machine with missing or unreadable facts, is refused, token untouched (real-SQL
+      tests)
+- [x] A workspace whose slot was created by an earlier agent is refused (the broker sends no marker),
+      also after a restart; the new slot a sleep and wake creates renews (Go unit and real-Docker tests)
 - [ ] Not merged without the coordinator's go

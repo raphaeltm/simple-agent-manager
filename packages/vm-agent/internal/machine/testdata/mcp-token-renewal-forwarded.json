@@ -1,0 +1,6 @@
+{
+  "nodeId": "node-id",
+  "nodeToken": "node-token",
+  "mcpToken": "mcp-token",
+  "slotSecretShielded": true
+}
