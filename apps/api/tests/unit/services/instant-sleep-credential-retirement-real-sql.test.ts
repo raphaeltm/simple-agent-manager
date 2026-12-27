@@ -13,11 +13,10 @@
  * The vertical slice through the container DO and the sleep sweep is
  * `tests/integration/instant-idle-sleep-wake.test.ts`.
  */
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
-import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import * as schema from '../../../src/db/schema';
 import {
@@ -37,7 +36,7 @@ import {
   finalizeSessionSnapshotSleeping,
   markSessionSnapshotSleeping,
 } from '../../../src/services/session-snapshot-sleep-lifecycle';
-import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
+import { useRealCallbackJwtEnv } from '../../helpers/real-callback-jwt-env';
 
 const BASE_DOMAIN = 'example.test';
 const USER = 'user-1';
@@ -47,30 +46,13 @@ const CHAT = 'chat-1';
 const CLAIM = 'claim-1';
 const GENERATION = 'snapshot-generation-1';
 
-let keys: { privateKey: string; publicKey: string };
+const harness = useRealCallbackJwtEnv(BASE_DOMAIN);
 let sqlite: Database.Database;
 let env: Env;
 
-beforeAll(async () => {
-  const pair = await generateKeyPair('RS256', { extractable: true });
-  keys = {
-    privateKey: await exportPKCS8(pair.privateKey),
-    publicKey: await exportSPKI(pair.publicKey),
-  };
-});
-
 beforeEach(() => {
-  sqlite = new Database(':memory:');
-  createAllSchemaTables(sqlite, schema as unknown as Record<string, unknown>);
-  env = {
-    DATABASE: createSqliteD1(sqlite),
-    BASE_DOMAIN,
-    JWT_PRIVATE_KEY: keys.privateKey,
-    JWT_PUBLIC_KEY: keys.publicKey,
-  } as unknown as Env;
+  ({ sqlite, env } = harness);
 });
-
-afterEach(() => sqlite.close());
 
 function seed(options: {
   runtime: string;
