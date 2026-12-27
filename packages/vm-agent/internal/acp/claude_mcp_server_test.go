@@ -111,7 +111,7 @@ func TestShippedClaudeAdapterStartsSamMcpServer(t *testing.T) {
 	if _, err := client.Initialize(ctx, acpsdk.InitializeRequest{ProtocolVersion: acpsdk.ProtocolVersionNumber}); err != nil {
 		t.Fatalf("initialize: %v", err)
 	}
-	servers := buildAcpMcpServers([]McpServerEntry{{URL: mcpServer.URL + "/mcp", Token: "mcp-probe-token"}}, "claude-code")
+	servers := buildAcpMcpServers([]McpServerEntry{{URL: mcpServer.URL + "/mcp", Token: "mcp-probe-token"}})
 	session, err := client.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: home, McpServers: servers})
 	if err != nil {
 		t.Fatalf("new session: %v", err)

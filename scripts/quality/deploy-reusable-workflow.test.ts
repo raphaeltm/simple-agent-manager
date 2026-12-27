@@ -758,6 +758,8 @@ describe('deploy reusable workflow', () => {
         'internal/acp/antigravity.go://go:embed antigravity_install.sh',
         'internal/acp/codex_runtime_distribution.go://go:embed codex_runtime_installer.sh',
         'internal/acp/opencode_install.go://go:embed opencode_install.sh',
+        'internal/acp/uv_install.go://go:embed patch-acp-amp.py',
+        'internal/acp/uv_install.go://go:embed uv_install.sh',
       ]);
       withAgentReleaseRepo((repo) => {
         const seen = [releaseOf(repo.directory, repo.workerOnlyCommit).release];
@@ -765,6 +767,8 @@ describe('deploy reusable workflow', () => {
           'codex_runtime_installer.sh',
           'opencode_install.sh',
           'antigravity_install.sh',
+          'uv_install.sh',
+          'patch-acp-amp.py',
         ]) {
           const path = join(repo.directory, 'packages/vm-agent/internal/acp', installer);
           writeFileSync(path, '#!/bin/bash\necho installer-v2\n');

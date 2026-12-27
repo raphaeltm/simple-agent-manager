@@ -43,22 +43,18 @@ func TestSessionMcpRequiredArraysOnWire(t *testing.T) {
 						if server["name"] != entry.Name {
 							t.Errorf("server name = %v, want %s", server["name"], entry.Name)
 						}
-						if agentType == "amp" {
-							assertAmpMcpWireServer(t, server, entry)
-						} else {
-							if server["type"] != "http" || server["url"] != entry.URL {
-								t.Error("HTTP transport or URL changed")
-							}
-							want := []any{}
-							if entry.Token != "" {
-								want = append(want, map[string]any{"name": "Authorization", "value": "Bearer " + entry.Token})
-							}
-							for _, header := range entry.Headers {
-								want = append(want, map[string]any{"name": header.Name, "value": header.Value})
-							}
-							if got := requireMcpWireArray(t, server, "headers", len(want)); !reflect.DeepEqual(got, want) {
-								t.Error("HTTP auth/custom headers changed")
-							}
+						if server["type"] != "http" || server["url"] != entry.URL {
+							t.Error("HTTP transport or URL changed")
+						}
+						want := []any{}
+						if entry.Token != "" {
+							want = append(want, map[string]any{"name": "Authorization", "value": "Bearer " + entry.Token})
+						}
+						for _, header := range entry.Headers {
+							want = append(want, map[string]any{"name": header.Name, "value": header.Value})
+						}
+						if got := requireMcpWireArray(t, server, "headers", len(want)); !reflect.DeepEqual(got, want) {
+							t.Error("HTTP auth/custom headers changed")
 						}
 					}
 				})
@@ -77,32 +73,6 @@ func requireMcpWireArray(t *testing.T, object map[string]any, key string, length
 		t.Fatalf("%s length = %d, want %d", key, len(value), length)
 	}
 	return value
-}
-
-func assertAmpMcpWireServer(t *testing.T, server map[string]any, entry McpServerEntry) {
-	t.Helper()
-	if _, hasType := server["type"]; hasType || server["command"] != "npx" {
-		t.Error("Amp stdio transport changed")
-	}
-	wantEnv := []any{}
-	wantArgs := []any{"-y", "mcp-remote@0.1.38", entry.URL}
-	if entry.Token != "" {
-		wantEnv = append(wantEnv, map[string]any{"name": "SAM_MCP_TOKEN", "value": entry.Token})
-		wantArgs = append(wantArgs, "--header", "Authorization:Bearer ${SAM_MCP_TOKEN}")
-	}
-	// Fixtures have at most one custom header. Exact argv equality also proves
-	// token and custom-header values never become command-line arguments.
-	for _, header := range entry.Headers {
-		wantEnv = append(wantEnv, map[string]any{"name": "SAM_MCP_HEADER_0", "value": header.Value})
-		wantArgs = append(wantArgs, "--header", header.Name+":${SAM_MCP_HEADER_0}")
-	}
-	wantArgs = append(wantArgs, "--silent")
-	if got := requireMcpWireArray(t, server, "env", len(wantEnv)); !reflect.DeepEqual(got, wantEnv) {
-		t.Error("Amp auth/custom env changed")
-	}
-	if got := requireMcpWireArray(t, server, "args", len(wantArgs)); !reflect.DeepEqual(got, wantArgs) {
-		t.Error("Amp bridge arguments changed or contain secret values")
-	}
 }
 
 func captureSessionMcpWireRequest(t *testing.T, method, agentType string, entries []McpServerEntry) map[string]any {

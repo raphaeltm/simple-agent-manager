@@ -19,7 +19,7 @@ ChatGPT, see [Use SAM from Claude and ChatGPT](/docs/guides/sam-connector/).
 
 This works on both runtimes — VM workspaces and Instant (container) sessions.
 
-How the endpoint reaches the agent depends on the agent. Claude Code receives it in the session handshake, Codex and Vibe get it written into their own config files (Codex reads the token and header values from environment variables, so they never land in its config file), and Amp reaches it through a bridge. Agents that do not implement remote MCP servers will not see the tools.
+How the endpoint reaches the agent depends on the agent. Claude Code receives it in the session handshake, Codex and Vibe get it written into their own config files (Codex reads the token and header values from environment variables, so they never land in its config file), and Amp reads it from a file that only its own user can read, which is deleted after each turn. Agents that do not implement remote MCP servers will not see the tools.
 
 ## Choosing a provider
 
@@ -109,7 +109,7 @@ Tools from a connected MCP server run inside your agent's session, which already
 
 - **Remote HTTP servers only.** `stdio` servers are not supported: configuring an arbitrary command from a web UI is an unnecessary attack surface, and every major provider is remote-first.
 - **Personal and project scope only.** Attaching a server to a specific agent profile or skill is not yet supported.
-- **Amp exposes the endpoint URL locally.** The Amp harness reaches remote MCP servers through a bridge process that receives the URL and the header names as command-line arguments, so anything running inside that same workspace can read them. The bearer token and header values are not exposed this way. If your endpoint's URL is itself the credential (a pre-signed URL), prefer a different agent for now.
+- **Amp leaves out an endpoint that has `${` in its URL or in a header value.** Amp would replace `${NAME}` with a variable of the workspace, which can be a key of the person whose chat it is.
 
 ## Triggers that agents create
 
