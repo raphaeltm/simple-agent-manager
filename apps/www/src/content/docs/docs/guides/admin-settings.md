@@ -1183,6 +1183,11 @@ this every five minutes:
   owner can no longer be asked). The warning records how many owners were told. The item says the
   app may still be serving, that SAM did nothing to it, and what to check. A short blip, such as a
   control-plane deploy, raises nothing.
+- If the owner's item or the operator's warning could not be written, SAM tries that part
+  again while the server stays silent, up to `operations.deploymentSilenceDeliveryRetries`
+  times, spaced by the silence wait and using raise slots left free in that sweep. Parts that
+  landed are not repeated. After the last failed try the sweep logs
+  `deployment_server_silence.delivery_abandoned`.
 - Raises per tick are capped; a server raised less than `operations.deploymentSilenceFlapHours`
   ago is not raised again, and is looked at after every other silent server. If the step fails,
   the cron's completion log lists it under `failedSweeps`. The item closes by itself when the server checks in again, stops
@@ -1198,6 +1203,7 @@ apart from one that stopped.
 | `operations.deploymentSilenceFlapHours`         | 6       | 1–168    | Hours after one raise before the same server is raised again                                                       |
 | `operations.deploymentSilenceScanCap`           | 25      | 1–200    | Silent servers one sweep looks at, longest silent first; the sweep logs how many it left                           |
 | `operations.deploymentSilenceRaisesPerTick`     | 2       | 1–20     | Silences raised per sweep; items closed per sweep are capped at four times this                                    |
+| `operations.deploymentSilenceDeliveryRetries`   | 3       | 0–10     | Retries of an owner item or warning that did not land; retries share the per-sweep raise cap. 0 turns them off     |
 
 ### Telemetry and approval settings
 

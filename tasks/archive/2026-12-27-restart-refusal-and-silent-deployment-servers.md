@@ -99,7 +99,7 @@ heartbeats again, so a silent server can show as healthy there.
 
 ### Docs
 
-- [ ] Operations docs (restart refusal, silent deployment servers), admin settings guide,
+- [x] Operations docs (restart refusal, silent deployment servers), admin settings guide,
       vm-agent reference for the new precondition.
 
 ## Acceptance criteria
@@ -110,8 +110,25 @@ heartbeats again, so a silent server can show as healthy there.
       exact unsafe state cannot be produced).
 - [ ] A deployment server that stops reporting shows up in anomalies, incidents, the node page, and
       the owner's inbox, and its app is untouched (staging, live).
-- [ ] Coordinator conditions met: generation compared with the control plane's; per-case next steps
+- [x] Coordinator conditions met: generation compared with the control plane's; per-case next steps
       and no override; midpoint test; margin in the registry with stated frequency; the
       `health_status` reader audit; sustained silence ≥2 sweeps, once per episode, close on resume,
       flap-limited; tick cap with disclosure; one incident per episode; plain owner text; the
       round-trip budget stated.
+
+## Review and validation notes (2026-12-27)
+
+- Local reviewers (task-completion-validator, go-specialist, cloudflare-specialist,
+  security-auditor) all ADDRESSED in 2567487a3 and b9898111e. The go reviewer's existing
+  `auth/jwt.go` refresh-context issue is filed as
+  `tasks/backlog/2026-12-27-vm-agent-jwks-refresh-context.md`.
+- Owner decision relayed by the coordinator (inbox ask:01MAVNY624PWARNM05028XQVGX): merge on the
+  closest staging proof. The credential-state refusals and a server going silent are proven by
+  tests; the allowed restart, the older-build refusal and the silence scan are shown live.
+- Full Go server suite: only two snapshot tests fail, because they read the agent workspace's
+  `CODEX_HOME`; both pass with it unset. They are unrelated to this change.
+- Codex review (PR #3313, P2): a failed owner filing or warning was lost for the whole episode,
+  because the `raised` claim removed the episode from the scan. Fixed: the parts that land are
+  recorded (`owners_told`, `warned`), and a bounded retry pass repeats only the missing parts for a
+  server still silent in the same episode (`operations.deploymentSilenceDeliveryRetries`, default 3,
+  spaced by the silence wait, sharing the raise cap). `persistError` now returns whether it wrote.

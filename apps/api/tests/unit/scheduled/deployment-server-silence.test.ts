@@ -33,6 +33,7 @@ const SETTINGS: DeploymentServerSilenceSettings = {
   deploymentSilenceFlapHours: 6,
   deploymentSilenceScanCap: 25,
   deploymentSilenceRaisesPerTick: 2,
+  deploymentSilenceDeliveryRetries: 3,
 };
 
 let sqlite: Database.Database;
@@ -297,6 +298,12 @@ describe('a deployment server that stops reporting', () => {
     expect(events('srv-new')).toEqual([
       { event: 'silent', reason: 'deployment_server_never_reported', episode_started_at: iso(T0) },
       { event: 'raised', reason: 'deployment_server_never_reported', episode_started_at: iso(T0) },
+      {
+        event: 'owners_told',
+        reason: 'deployment_server_never_reported',
+        episode_started_at: iso(T0),
+      },
+      { event: 'warned', reason: 'deployment_server_never_reported', episode_started_at: iso(T0) },
     ]);
     expect(warnings()[0]?.message).toBe('Deployment server never reported after it was created');
     expect((await listInbox(ctx('owner'), { projectId: P1 })).items[0]?.title).toContain(
@@ -457,7 +464,12 @@ describe('a deployment server that stops reporting', () => {
     expect(await tick(70, settings)).toMatchObject({ scanned: 1, leftOver: 1 });
     expect(events('srv-quiet').map((e) => e.event)).toEqual(['silent']);
     expect(await tick(90, settings)).toMatchObject({ raised: 1 });
-    expect(events('srv-quiet').map((e) => e.event)).toEqual(['silent', 'raised']);
+    expect(events('srv-quiet').map((e) => e.event)).toEqual([
+      'silent',
+      'raised',
+      'owners_told',
+      'warned',
+    ]);
   });
 
   it('runs on the admin settings’ defaults when the cron passes none', async () => {
@@ -502,5 +514,120 @@ describe('the deployment page', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a raise whose owner item or warning did not land', () => {
+  // Filing fails while the close scan, which reads the same table, keeps working.
+  const hideAsks = () =>
+    sqlite.exec(
+      "CREATE TRIGGER refuse_asks BEFORE INSERT ON asks BEGIN SELECT RAISE(ABORT, 'inbox down'); END"
+    );
+  const showAsks = () => sqlite.exec('DROP TRIGGER refuse_asks');
+  const hideWarnings = () => obs.exec('ALTER TABLE platform_errors RENAME TO hidden_errors');
+  const showWarnings = () => obs.exec('ALTER TABLE hidden_errors RENAME TO platform_errors');
+  const eventNames = (nodeId: string) => events(nodeId).map((e) => e.event);
+
+  beforeEach(() => {
+    server('srv-1');
+    environment('env-1', 'srv-1');
+  });
+
+  it('files the owner item on a later sweep after the first filing failed, without a second warning', async () => {
+    await tick(10);
+    hideAsks();
+    expect(await tick(35)).toMatchObject({ raised: 1, retried: 0 });
+    showAsks();
+    expect(serverItems()).toHaveLength(0);
+    expect(warnings()).toHaveLength(1);
+    expect(eventNames('srv-1')).toEqual(['silent', 'raised', 'warned']);
+
+    // Retries are spaced by the silence wait, so the next sweeps do nothing yet.
+    expect(await tick(40)).toMatchObject({ retried: 0 });
+    expect(await tick(66)).toMatchObject({ retried: 1, retryAbandoned: 0 });
+    expect(serverItems()).toHaveLength(1);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+    expect(warnings()).toHaveLength(1);
+    expect(eventNames('srv-1')).toEqual(['silent', 'raised', 'warned', 'retry', 'owners_told']);
+
+    // Delivered: nothing more is tried.
+    expect(await tick(100)).toMatchObject({ retried: 0 });
+  });
+
+  it('writes the operator warning on a later sweep after it failed, without filing the owner again', async () => {
+    await tick(10);
+    hideWarnings();
+    expect(await tick(35)).toMatchObject({ raised: 1 });
+    showWarnings();
+    expect(warnings()).toHaveLength(0);
+    expect(serverItems()).toHaveLength(1);
+
+    expect(await tick(66)).toMatchObject({ retried: 1 });
+    expect(warnings()).toEqual([
+      { message: 'Deployment server stopped reporting', level: 'warn', node_id: 'srv-1' },
+    ]);
+    expect(serverItems()).toHaveLength(1);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+    expect(eventNames('srv-1')).toEqual(['silent', 'raised', 'owners_told', 'retry', 'warned']);
+  });
+
+  it('does not retry a raise that landed', async () => {
+    await tick(10);
+    await tick(35);
+    expect(await tick(66)).toMatchObject({ retried: 0 });
+    expect(await tick(200)).toMatchObject({ retried: 0 });
+    expect(eventNames('srv-1')).toEqual(['silent', 'raised', 'owners_told', 'warned']);
+  });
+
+  it('stops after the configured retries and says so', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await tick(10);
+    hideAsks();
+    await tick(35);
+    expect(await tick(66)).toMatchObject({ retried: 1, retryAbandoned: 0 });
+    expect(await tick(97)).toMatchObject({ retried: 1, retryAbandoned: 0 });
+    expect(await tick(128)).toMatchObject({ retried: 1, retryAbandoned: 1 });
+    expect(await tick(160)).toMatchObject({ retried: 0 });
+    expect(await tick(400)).toMatchObject({ retried: 0 });
+    showAsks();
+    expect(eventNames('srv-1').filter((e) => e === 'retry')).toHaveLength(3);
+    expect(error.mock.calls.flat().join(' ')).toContain(
+      'deployment_server_silence.delivery_abandoned'
+    );
+  });
+
+  it('retries nothing when retries are turned off', async () => {
+    const settings = { ...SETTINGS, deploymentSilenceDeliveryRetries: 0 };
+    await tick(10, settings);
+    hideAsks();
+    await tick(35, settings);
+    showAsks();
+    expect(await tick(66, settings)).toMatchObject({ retried: 0 });
+    expect(serverItems()).toHaveLength(0);
+  });
+
+  it('retries nothing once the server reports again', async () => {
+    await tick(10);
+    hideAsks();
+    await tick(35);
+    showAsks();
+    heartbeat('srv-1', 64);
+    expect(await tick(66)).toMatchObject({ retried: 0, scanned: 0 });
+    expect(serverItems()).toHaveLength(0);
+  });
+
+  it('gives new raises the slots first; a retry waits for a free one', async () => {
+    const settings = { ...SETTINGS, deploymentSilenceRaisesPerTick: 1 };
+    await tick(10, settings);
+    hideAsks();
+    await tick(35, settings);
+    showAsks();
+    // A second server goes silent so that its raise falls on the retry's tick.
+    server('srv-2', { last_heartbeat_at: iso(T0 + 30 * MIN) });
+    environment('env-2', 'srv-2');
+    await tick(40, settings);
+    expect(await tick(66, settings)).toMatchObject({ raised: 1, retried: 0 });
+    expect(await tick(67, settings)).toMatchObject({ raised: 0, retried: 1 });
+    expect(serverItems()).toHaveLength(2);
   });
 });

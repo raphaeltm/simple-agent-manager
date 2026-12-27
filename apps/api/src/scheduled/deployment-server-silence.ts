@@ -18,19 +18,22 @@
  *    environments are read first, then the raise is claimed with a `raised` row, then it files
  *    one inbox item per project the server hosts (for the server's owner, or the project's
  *    owner when that fails) and one `platform_errors` warning recording whether the owner was
- *    told (the hourly triage turns it into an incident). Servers held by the flap limit are
- *    scanned last.
- * 4. Items close when the server reports again, stops running or is gone, or no longer hosts an
+ *    told (the hourly triage turns it into an incident). The parts that landed are recorded
+ *    (`owners_told`, `warned`). Servers held by the flap limit are scanned last.
+ * 4. Parts that did not land are retried for a server still silent in the same episode, with the
+ *    raise slots left free this tick (`deployment-server-silence-retry.ts`).
+ * 5. Items close when the server reports again, stops running or is gone, or no longer hosts an
  *    environment of that project.
  *
- * D1 round trips per tick: settings (1), candidates (1), close scan (1) when idle. With silent
- * servers: one batched `silent` insert and one flap read; with raises due, one environments
- * read, one inbox-limits read and one batched claim, then per raise one observability insert
- * and one filing per project (about five, twice when it falls back to the project's owner), and
- * one write per closed item (at most four times the raise cap). At the defaults (2 raises,
- * 8 closes, one project per server) the worst case is about 40.
+ * D1 round trips per tick: settings (1), candidates (1), retry read (1), close scan (1) when idle.
+ * With silent servers: one batched `silent` insert and one flap read; with raises or retries due,
+ * one environments read, one inbox-limits read, one batched claim and one batched delivery record
+ * per pass, then per raise one observability insert and one filing per project (about five, twice
+ * when it falls back to the project's owner), and one write per closed item (at most four times
+ * the raise cap). Retries share the raise cap. At the defaults (2 raises, 8 closes, one project per
+ * server) a raise tick is about 27 when the owner can be told and about 37 at worst.
  */
-import { getInboxLimits, quotedName } from '@simple-agent-manager/operations';
+import { getInboxLimits } from '@simple-agent-manager/operations';
 
 import type { Env } from '../env';
 import { chunk } from '../lib/d1-limits';
@@ -38,17 +41,25 @@ import { log, serializeError } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { resolveFleetOpsSettings } from '../services/fleet-ops/settings';
 import { resolveSystemErrorFor } from '../services/inbox/system-error-resolve';
-import { fileAndNotify, systemErrorDeps } from '../services/inbox/system-errors';
-import { persistError } from '../services/observability';
+import { systemErrorDeps } from '../services/inbox/system-errors';
+import {
+  episodeOf,
+  type RaiseDelivery,
+  raiseSilence,
+  readHostedEnvironments,
+  recordDelivery,
+  silenceReason,
+  type SilentServer,
+} from './deployment-server-silence-raise';
+import { retryUndeliveredRaises } from './deployment-server-silence-retry';
 
 export interface DeploymentServerSilenceSettings {
   deploymentSilenceRaiseAfterMinutes: number;
   deploymentSilenceFlapHours: number;
   deploymentSilenceScanCap: number;
   deploymentSilenceRaisesPerTick: number;
+  deploymentSilenceDeliveryRetries: number;
 }
-
-export type SilenceKind = 'never_reported' | 'stopped_reporting';
 
 export interface DeploymentServerSilenceResult {
   /** Silent servers looked at this tick. */
@@ -63,24 +74,16 @@ export interface DeploymentServerSilenceResult {
   raiseDeferred: number;
   /** Episodes due but held by the flap limit. */
   flapHeld: number;
+  /** Retries of raises whose owner items or warning did not land. */
+  retried: number;
+  /** Retries after which nothing more is tried for the episode. */
+  retryAbandoned: number;
   /** Inbox items closed this tick. */
   closed: number;
 }
 
-interface SilentServer {
-  id: string;
-  user_id: string;
-  created_at: string;
-  last_heartbeat_at: string | null;
-  heartbeat_stale_after_seconds: number;
+interface ScannedServer extends SilentServer {
   total: number;
-}
-
-interface HostedEnvironment {
-  id: string;
-  project_id: string;
-  name: string;
-  project_owner_id: string | null;
 }
 
 const KEY_PREFIX = 'error:server:';
@@ -88,16 +91,6 @@ const KEY_PREFIX = 'error:server:';
 const FLAP_READ_CHUNK = 90;
 /** A raise waits for at least this many stale bounds of silence, whatever the setting says. */
 const MIN_STALE_BOUNDS_BEFORE_RAISE = 3;
-/** Environments named in one item's title. */
-const TITLE_NAMES_MAX = 2;
-
-export function silenceKind(server: Pick<SilentServer, 'last_heartbeat_at'>): SilenceKind {
-  return server.last_heartbeat_at ? 'stopped_reporting' : 'never_reported';
-}
-
-function episodeOf(server: Pick<SilentServer, 'last_heartbeat_at' | 'created_at'>): string {
-  return server.last_heartbeat_at ?? server.created_at;
-}
 
 /** How long a server must be silent before it is raised: the setting, or three stale bounds. */
 export function raiseAfterMs(
@@ -110,42 +103,6 @@ export function raiseAfterMs(
   );
 }
 
-/** Stable per kind, so the hourly triage groups every server's episode into one signature. */
-export function silenceMessage(kind: SilenceKind): string {
-  return kind === 'never_reported'
-    ? 'Deployment server never reported after it was created'
-    : 'Deployment server stopped reporting';
-}
-
-function minutesSince(iso: string, now: number): number {
-  return Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
-}
-
-/** The owner's item. Plain words, no hostnames: an app's domain is the user's business. */
-export function silenceInboxText(
-  kind: SilenceKind,
-  environments: readonly Pick<HostedEnvironment, 'name'>[],
-  silentMinutes: number
-): { title: string; body: string } {
-  const names = environments.slice(0, TITLE_NAMES_MAX).map((e) => quotedName(e.name, 'an app'));
-  const more = environments.length - names.length;
-  const which = `${names.join(' and ')}${more > 0 ? ` and ${more} more` : ''}`;
-  const title =
-    kind === 'never_reported'
-      ? `The server for ${which} never checked in`
-      : `The server for ${which} stopped checking in`;
-  const since =
-    kind === 'never_reported'
-      ? `SAM has not heard from this server since it was created, ${silentMinutes} minutes ago.`
-      : `SAM has not heard from this server for ${silentMinutes} minutes.`;
-  const body = [
-    since,
-    'Your app may still be serving visitors. SAM has not stopped, restarted, redeployed or deleted anything because of this.',
-    'Open the deployment and check whether the app answers. If it does not, deploy it again or ask an agent to look. If it does, the server can no longer report to SAM, so new deploys will not reach it until an operator repairs its connection. This item closes by itself when the server checks in again.',
-  ].join('\n\n');
-  return { title, body };
-}
-
 async function resolveSettings(env: Env): Promise<DeploymentServerSilenceSettings> {
   const settings = await resolveFleetOpsSettings(env);
   return {
@@ -153,12 +110,13 @@ async function resolveSettings(env: Env): Promise<DeploymentServerSilenceSetting
     deploymentSilenceFlapHours: settings.deploymentSilenceFlapHours,
     deploymentSilenceScanCap: settings.deploymentSilenceScanCap,
     deploymentSilenceRaisesPerTick: settings.deploymentSilenceRaisesPerTick,
+    deploymentSilenceDeliveryRetries: settings.deploymentSilenceDeliveryRetries,
   };
 }
 
 /**
- * Both halves always run. A failure in either is logged and, after the other half has run,
- * rethrown, so the cron's step isolation records the step as failed rather than as a tick that
+ * Raising, retrying and closing always all run. A failure in any is logged and, after the others
+ * have run, rethrown, so the cron's step isolation records the step as failed rather than as a tick that
  * found nothing. A settings failure throws before either half.
  */
 export async function runDeploymentServerSilenceSweep(
@@ -174,6 +132,8 @@ export async function runDeploymentServerSilenceSweep(
     raised: 0,
     raiseDeferred: 0,
     flapHeld: 0,
+    retried: 0,
+    retryAbandoned: 0,
     closed: 0,
   };
   const failures: unknown[] = [];
@@ -184,12 +144,25 @@ export async function runDeploymentServerSilenceSweep(
     log.error('deployment_server_silence.raise_failed', serializeError(error));
   }
   try {
+    const retries = await retryUndeliveredRaises(
+      env,
+      now,
+      settings,
+      settings.deploymentSilenceRaisesPerTick - result.raised
+    );
+    result.retried = retries.retried;
+    result.retryAbandoned = retries.abandoned;
+  } catch (error) {
+    failures.push(error);
+    log.error('deployment_server_silence.retry_failed', serializeError(error));
+  }
+  try {
     result.closed = await closeRecovered(env, now, settings);
   } catch (error) {
     failures.push(error);
     log.error('deployment_server_silence.close_failed', serializeError(error));
   }
-  if (result.scanned > 0 || result.closed > 0) {
+  if (result.scanned > 0 || result.retried > 0 || result.closed > 0) {
     log.info('deployment_server_silence.sweep', { ...result });
   }
   if (failures.length > 0) throw failures[0];
@@ -232,7 +205,7 @@ async function recordAndRaise(
       LIMIT ?`
   )
     .bind(nowIso, flapSince, settings.deploymentSilenceScanCap)
-    .all<SilentServer>();
+    .all<ScannedServer>();
   const servers = silent.results ?? [];
   result.scanned = servers.length;
   result.leftOver = Math.max(0, Number(servers[0]?.total ?? 0) - servers.length);
@@ -244,13 +217,7 @@ async function recordAndRaise(
         `INSERT OR IGNORE INTO node_health_events
            (id, node_id, episode_started_at, event, reason, created_at)
          VALUES (?, ?, ?, 'silent', ?, ?)`
-      ).bind(
-        ulid(),
-        server.id,
-        episodeOf(server),
-        `deployment_server_${silenceKind(server)}`,
-        nowIso
-      )
+      ).bind(ulid(), server.id, episodeOf(server), silenceReason(server), nowIso)
     )
   );
   // An ignored insert means an earlier sweep already saw this episode: the second sighting a
@@ -287,124 +254,35 @@ async function recordAndRaise(
   const hostedBy = await readHostedEnvironments(env, selected);
   const linksMax = (await getInboxLimits(systemErrorDeps(env))).linksMax;
 
-  // Claim before raising: of two overlapping sweeps, exactly one raises each episode. After the
-  // claim nothing a raise does throws (filing and the warning never throw), so a claimed raise is
-  // lost only if the Worker itself is killed in the few calls between the claim and the warning.
+  // Claim before raising: of two overlapping sweeps, exactly one raises each episode. Nothing a
+  // raise does throws, so a part that fails is recorded as missing and retried by
+  // `retryUndeliveredRaises`. If the Worker is killed between the claim and the record, the
+  // episode reads as undelivered and the retry repeats it.
   const claims = await env.DATABASE.batch(
     selected.map((server) =>
       env.DATABASE.prepare(
         `INSERT OR IGNORE INTO node_health_events
            (id, node_id, episode_started_at, event, reason, created_at)
          VALUES (?, ?, ?, 'raised', ?, ?)`
-      ).bind(
-        ulid(),
-        server.id,
-        episodeOf(server),
-        `deployment_server_${silenceKind(server)}`,
-        nowIso
-      )
+      ).bind(ulid(), server.id, episodeOf(server), silenceReason(server), nowIso)
     )
   );
+  const delivered: { server: SilentServer; delivery: RaiseDelivery }[] = [];
   for (const [index, server] of selected.entries()) {
     if ((claims[index]?.meta.changes ?? 0) !== 1) continue;
     result.raised += 1;
-    await raise(env, server, hostedBy.get(server.id) ?? [], linksMax, now);
+    const delivery = await raiseSilence(
+      env,
+      server,
+      hostedBy.get(server.id) ?? [],
+      linksMax,
+      now,
+      { owners: true, warning: true },
+      1
+    );
+    delivered.push({ server, delivery });
   }
-}
-
-/** The environments each server hosts, with each project's owner, in one read. */
-async function readHostedEnvironments(
-  env: Env,
-  servers: readonly SilentServer[]
-): Promise<Map<string, HostedEnvironment[]>> {
-  const rows = await env.DATABASE.prepare(
-    `SELECT de.node_id, de.id, de.project_id, de.name, p.user_id AS project_owner_id
-       FROM deployment_environments de
-       LEFT JOIN projects p ON p.id = de.project_id
-      WHERE de.node_id IN (${servers.map(() => '?').join(', ')})
-      ORDER BY de.node_id, de.project_id, de.name, de.id`
-  )
-    .bind(...servers.map((server) => server.id))
-    .all<HostedEnvironment & { node_id: string }>();
-  const byServer = new Map<string, HostedEnvironment[]>();
-  for (const row of rows.results ?? []) {
-    byServer.set(row.node_id, [...(byServer.get(row.node_id) ?? []), row]);
-  }
-  return byServer;
-}
-
-/** Never throws: filing and the warning each catch their own failures. */
-async function raise(
-  env: Env,
-  server: SilentServer,
-  environments: readonly HostedEnvironment[],
-  linksMax: number,
-  now: Date
-): Promise<void> {
-  const kind = silenceKind(server);
-  const episode = episodeOf(server);
-  const silentMinutes = minutesSince(episode, now.getTime());
-
-  const byProject = new Map<string, HostedEnvironment[]>();
-  for (const environment of environments) {
-    byProject.set(environment.project_id, [
-      ...(byProject.get(environment.project_id) ?? []),
-      environment,
-    ]);
-  }
-  let ownerItemsFiled = 0;
-  let ownerItemsNotFiled = 0;
-  for (const [projectId, projectEnvironments] of byProject) {
-    const { title, body } = silenceInboxText(kind, projectEnvironments, silentMinutes);
-    const item = {
-      projectId,
-      source: 'server' as const,
-      subjectId: server.id,
-      title,
-      body,
-      actions: [],
-      links: projectEnvironments.slice(0, Math.max(0, linksMax)).map((environment) => ({
-        kind: 'url' as const,
-        id: `https://app.${env.BASE_DOMAIN}/projects/${projectId}/deployments/${environment.id}`,
-        label: environment.name,
-      })),
-    };
-    // fileAndNotify never throws; a failure is logged there. The server's owner may no longer
-    // be a member of the project, so the project's owner is asked instead.
-    let filed = await fileAndNotify(env, { ...item, assigneeUserId: server.user_id });
-    const projectOwner = projectEnvironments[0]?.project_owner_id;
-    if (!filed && projectOwner && projectOwner !== server.user_id) {
-      filed = await fileAndNotify(env, { ...item, assigneeUserId: projectOwner });
-    }
-    if (filed) ownerItemsFiled += 1;
-    else ownerItemsNotFiled += 1;
-  }
-
-  const context = {
-    kind,
-    lastHeartbeatAt: server.last_heartbeat_at,
-    createdAt: server.created_at,
-    silentMinutes,
-    staleAfterSeconds: server.heartbeat_stale_after_seconds,
-    environmentIds: environments.map((e) => e.id),
-    ownerItemsFiled,
-    ownerItemsNotFiled,
-    action: 'reported_only',
-  };
-  log.warn('deployment_server_silence.raised', { nodeId: server.id, ...context });
-  // Written after filing so it records whether the owner was told. persistError never throws.
-  await persistError(
-    env.OBSERVABILITY_DATABASE,
-    {
-      source: 'api',
-      level: 'warn',
-      message: silenceMessage(kind),
-      context,
-      nodeId: server.id,
-      userId: server.user_id,
-    },
-    env
-  );
+  await recordDelivery(env, delivered, nowIso);
 }
 
 /**

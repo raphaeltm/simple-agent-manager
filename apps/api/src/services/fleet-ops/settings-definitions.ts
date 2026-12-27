@@ -288,6 +288,14 @@ export const FLEET_OPS_SETTINGS = [
     range: { min: 1, max: 20 },
   },
   {
+    name: 'operations.deploymentSilenceDeliveryRetries',
+    key: 'deploymentSilenceDeliveryRetries',
+    defaultValue: 3,
+    description:
+      "Times SAM tries again to file the owner's item or the operator's warning for a silent deployment server when the first attempt did not land, spaced by the silence wait and sharing the per-sweep raise cap. 0 turns retries off.",
+    range: { min: 0, max: 10 },
+  },
+  {
     name: 'operations.opsListMaxRows',
     key: 'listMaxRows',
     defaultValue: 100,
