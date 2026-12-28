@@ -77,6 +77,13 @@ const samToolsOpenAttempts = 2
 // the credential. Not a secret: the address carries none.
 const SamToolsURLEnvVar = "SAM_MCP_URL"
 
+// SamToolsLocalTokenEnvVar names, beside SAM_MCP_URL, the value a listener outside this agent asks
+// its callers for: the chat's stand-in, which an own Mac's listener checks
+// (internal/machine/sam_tools_caller.go). Shell commands send it as their bearer value
+// (Authorization: Bearer $SAM_MCP_LOCAL_TOKEN). Set only for such a listener. Not a SAM credential:
+// SAM refuses it.
+const SamToolsLocalTokenEnvVar = "SAM_MCP_LOCAL_TOKEN"
+
 type samToolsFallbackError struct {
 	reason string
 	err    error
@@ -119,7 +126,7 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	// A trusted side outside this process already holds the token and listens at SAM's entry (a
 	// person's own Linux machine or Mac). The agent is proxied as on a rented VM: it gets that address
 	// with the stand-in (no SAM credential) and SAM_MCP_URL, and a renewal restarts nothing.
-	if url, ok := h.samToolsLocalEntry(); ok {
+	if url, _, ok := h.samToolsLocalEntry(); ok {
 		h.samTools.dropListener()
 		return &url
 	}
@@ -260,15 +267,16 @@ func (h *SessionHost) samToolsUpstream() (string, string, bool) {
 	return "", "", false
 }
 
-// samToolsLocalEntry returns SAM's entry's address when it is a local one (SamMcpEntryIsLocal).
-func (h *SessionHost) samToolsLocalEntry() (string, bool) {
+// samToolsLocalEntry returns SAM's entry's address and stand-in when it is a local one
+// (SamMcpEntryIsLocal).
+func (h *SessionHost) samToolsLocalEntry() (url, standIn string, ok bool) {
 	servers := h.mcpServers()
 	for i, name := range ResolveMcpServerNames(servers) {
 		if name == SamMcpServerName && SamMcpEntryIsLocal(servers[i]) {
-			return strings.TrimSpace(servers[i].URL), true
+			return strings.TrimSpace(servers[i].URL), strings.TrimSpace(servers[i].Token), true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // SamToolsStandInPrefix marks the stand-in a trusted side outside this agent delivers in place of
@@ -321,10 +329,15 @@ func (h *SessionHost) agentMcpServers() []McpServerEntry {
 
 // withSamToolsURLEnv sets SamToolsURLEnvVar in an agent's environment when its process is proxied,
 // and removes any inherited value otherwise, so the variable never names an address that is not live.
+// SamToolsLocalTokenEnvVar goes with it only for a listener outside this agent.
 func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 	envVars = removeEnvVar(envVars, SamToolsURLEnvVar)
+	envVars = removeEnvVar(envVars, SamToolsLocalTokenEnvVar)
 	if url := h.samTools.agentURL.Load(); url != nil && *url != "" {
 		envVars = append(envVars, SamToolsURLEnvVar+"="+*url)
+		if local, standIn, ok := h.samToolsLocalEntry(); ok && local == *url {
+			envVars = append(envVars, SamToolsLocalTokenEnvVar+"="+standIn)
+		}
 	}
 	return envVars
 }

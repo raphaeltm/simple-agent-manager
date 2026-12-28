@@ -340,7 +340,6 @@ func (u *mcpUpstream) count() int {
 	return len(u.auths)
 }
 
-// answered says whether an MCP call to url got an answer.
 // callAsChat calls a chat's listener as its coding agent does: presenting the stand-in its slot got.
 func callAsChat(t *testing.T, entry map[string]any) int {
 	t.Helper()
@@ -359,6 +358,7 @@ func servesChat(entry map[string]any) bool {
 	return res.StatusCode == http.StatusOK
 }
 
+// answered says whether an MCP call to url got an answer.
 func answered(url string) bool {
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{}`))
 	res, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)

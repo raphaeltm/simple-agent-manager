@@ -522,6 +522,11 @@ func TestSamToolsProxy_AddressVariableOnlyWhenProxied(t *testing.T) {
 		if got, n := envValue(f.lastStartup(t).envVars); n != 1 || got != url {
 			t.Fatalf("%s = %q (%d entries), want the local address %q", SamToolsURLEnvVar, got, n, url)
 		}
+		for _, e := range f.lastStartup(t).envVars {
+			if strings.HasPrefix(e, SamToolsLocalTokenEnvVar+"=") {
+				t.Fatalf("this process's own listener asks for nothing, yet %s is set", SamToolsLocalTokenEnvVar)
+			}
+		}
 	})
 	t.Run("direct", func(t *testing.T) {
 		f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
@@ -696,5 +701,9 @@ func TestSamToolsProxy_AnEntryAlreadyProxiedOutsideThisAgentIsUsedAsItIs(t *test
 	}
 	if !slices.Contains(f.lastStartup(t).envVars, SamToolsURLEnvVar+"="+local) {
 		t.Fatalf("%s not set to the local address", SamToolsURLEnvVar)
+	}
+	// Shell commands (a webhook claim) present the stand-in to that listener too.
+	if !slices.Contains(f.lastStartup(t).envVars, SamToolsLocalTokenEnvVar+"="+SamToolsStandInPrefix+"abc") {
+		t.Fatalf("%s not set to the stand-in", SamToolsLocalTokenEnvVar)
 	}
 }

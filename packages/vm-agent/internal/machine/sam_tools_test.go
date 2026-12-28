@@ -25,6 +25,7 @@ type mcpUpstream struct {
 	*httptest.Server
 	mu    sync.Mutex
 	auths []string
+	paths []string
 }
 
 func newMCPUpstream(t *testing.T) *mcpUpstream {
@@ -32,12 +33,22 @@ func newMCPUpstream(t *testing.T) *mcpUpstream {
 	u.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
+		u.paths = append(u.paths, r.URL.Path)
 		u.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 	}))
 	t.Cleanup(u.Close)
 	return u
+}
+
+func (u *mcpUpstream) lastPath() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.paths) == 0 {
+		return ""
+	}
+	return u.paths[len(u.paths)-1]
 }
 
 func (u *mcpUpstream) last() string {

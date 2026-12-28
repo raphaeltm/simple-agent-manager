@@ -62,3 +62,27 @@ func TestAContainerListenerNeedsNoStandIn(t *testing.T) {
 		t.Fatalf("status %d, SAM got %q", status, upstream.last())
 	}
 }
+
+// A webhook claim is redeemed from the chat's shell as SAM's instructions say: POST
+// $SAM_MCP_URL/webhook-claims/<id> with Authorization: Bearer $SAM_MCP_LOCAL_TOKEN, which the chat's
+// agent sets to the stand-in (acp.SamToolsLocalTokenEnvVar). That call answers with a webhook
+// credential, so it is held to the same check as a tool call.
+func TestAMacWebhookClaimIsRedeemedWithTheChatsStandIn(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	entry := samEntry(t, got)
+	claim := entry["url"].(string) + "/webhook-claims/claim-1"
+	calls := upstream.count()
+	for _, presented := range []string{"", "Bearer "} {
+		if status := callListener(t, claim, presented); status != http.StatusUnauthorized {
+			t.Fatalf("claim with %q: %d, want 401", presented, status)
+		}
+	}
+	if upstream.count() != calls {
+		t.Fatal("a refused claim reached SAM")
+	}
+	if status := callListener(t, claim, "Bearer "+entry["token"].(string)); status != http.StatusOK ||
+		upstream.lastPath() != "/mcp/webhook-claims/claim-1" || upstream.last() != "Bearer "+realToken {
+		t.Fatalf("claim with the stand-in: %d, SAM got %q at %q", status, upstream.last(), upstream.lastPath())
+	}
+}

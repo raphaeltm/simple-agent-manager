@@ -257,7 +257,7 @@ Redeem from the originating workspace/session. No SAM CLI installation is needed
 
 How the request is authenticated depends on where the chat runs:
 
-- **`SAM_MCP_URL` is set**: the agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)). This is the usual case on rented VMs and own machines. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`) with no `Authorization` header. The agent holds no SAM credential to send.
+- **`SAM_MCP_URL` is set**: the agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)). This is the usual case on rented VMs and own machines. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`). The agent holds no SAM credential to send. On an own Mac the local address also asks for the chat's own value, which SAM puts in `SAM_MCP_LOCAL_TOKEN`: send it as `Authorization: Bearer $SAM_MCP_LOCAL_TOKEN`. It is not a SAM credential (SAM refuses it). Elsewhere the variable is not set and no `Authorization` header is needed.
 - **`SAM_MCP_URL` is not set**: the chat has the direct configuration. That is always the case in Instant chats. On a rented VM or own machine it happens when the local address could not be used: the chat's SAM endpoint is not https, the proxy is turned off (rented VMs only), or the workspace runs an agent from before the machine's update. It also happens when SAM withheld its tools from the chat because the local address could not be opened safely; then the chat has no SAM credential at all and cannot redeem. SAM sets `SAM_MCP_TOKEN` only for **Codex** sessions. POST to `claimUrl` with `Authorization: Bearer $SAM_MCP_TOKEN`.
 
 :::caution[Some agents cannot redeem without SAM_MCP_URL]
@@ -275,7 +275,11 @@ set +x
 set -o pipefail
 CLAIM_URL='<webhookClaim.claimUrl>'
 if [ -n "${SAM_MCP_URL:-}" ]; then
-  redeem() { curl --fail --silent --show-error --request POST "$SAM_MCP_URL/webhook-claims/${CLAIM_URL##*/}"; }
+  redeem() {
+    curl --fail --silent --show-error --request POST \
+      --config <(printf 'header = "Authorization: Bearer %s"\n' "${SAM_MCP_LOCAL_TOKEN:-}") \
+      "$SAM_MCP_URL/webhook-claims/${CLAIM_URL##*/}"
+  }
 else
   redeem() {
     curl --fail --silent --show-error --request POST \
