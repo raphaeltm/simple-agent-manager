@@ -40,14 +40,14 @@ mkdir -p "$HOME" /tmp/agent
 
 	// npm decides where global packages go, as in the ordinary install. That install also adds Node
 	// to an image without a recent one, which takes far longer than a copy saves.
-	npmRoot := fmt.Sprintf(`root="$(npm root -g </dev/null)"
-case "$root" in /*/lib/node_modules) ;; *) echo "an unusual npm folder" >&2; exit %d ;; esac
-`, agentCopyNotForContainer)
 	check := agentCopyScriptPrefix + agentCopyPlatformCheck() +
 		`major="$(node -p 'process.versions.node.split(".")[0]' </dev/null 2>/dev/null || echo 0)"
 [ "$major" -ge 22 ] && command -v npm >/dev/null || refuse "no Node 22 with npm"
-` + npmRoot
-	receive := agentCopyScriptPrefix + npmRoot + `mkdir -p "$root"
+root="$(npm root -g </dev/null)"
+case "$root" in /*/lib/node_modules) ;; *) refuse "an unusual npm folder" ;; esac
+`
+	receive := agentCopyScriptPrefix + `root="$(npm root -g </dev/null)"
+mkdir -p "$root"
 rm -rf "$root"/.sam-agent-copy.*
 staging="$(mktemp -d "$root/.sam-agent-copy.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT

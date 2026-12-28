@@ -37,7 +37,7 @@ const (
 	agentCopyCPUShares = "128"
 	// When memory runs out, preparing a copy is the first thing to go.
 	agentCopyOOMScore = "1000"
-	// agentCopyNotForContainer is the exit code of a check script that refuses a container the
+	// agentCopyNotForContainer is the exit code of a receive script that refuses a container the
 	// copy cannot serve. Other failures are faults.
 	agentCopyNotForContainer = 3
 	agentCopyCleanupTimeout  = 30 * time.Second
