@@ -79,6 +79,10 @@ import {
   runtimeResultResponse as resultResponse,
 } from './vm-agent-container-runtime';
 import {
+  handleSamToolsOutboundForContainer,
+  recordSamToolsAuth,
+} from './vm-agent-container-sam-tools-forward';
+import {
   assertStartupSleepAdmission,
   type StartupSleepStopInput,
   stopContainerForStartupSleep,
@@ -514,6 +518,25 @@ export class VmAgentContainer extends Container<Env> {
 
   async renewActiveWorkKeepalive(): Promise<void> {
     await renewActiveWork(this.activeWorkRuntime());
+  }
+
+  /**
+   * Record the real SAM tools token for the session SAM provisioned this container for, so the
+   * outbound interception handler can attach it without the token ever entering the container.
+   * Called by the control plane at initial create and by this object on wake (fresh token).
+   */
+  async recordSamToolsAuth(agentSessionId: string, token: string): Promise<void> {
+    await recordSamToolsAuth(this.ctx.storage, agentSessionId, token);
+  }
+
+  /**
+   * Handle an intercepted Instant SAM tools request (`http://sam-tools.internal/s/<id>/mcp`):
+   * validate the address's session id against the one recorded for this container, attach the
+   * token, and forward to the real control-plane MCP surface. See
+   * `vm-agent-container-sam-tools-forward.ts`.
+   */
+  async handleSamToolsOutbound(request: Request): Promise<Response> {
+    return handleSamToolsOutboundForContainer(request, this.ctx.storage, this.env.BASE_DOMAIN);
   }
 
   override async onStart(): Promise<void> {

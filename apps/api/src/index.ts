@@ -35,6 +35,10 @@ export { ProjectData } from './project-data-wiring';
 // anonymous-trial product, so they must stay exported (see durable-objects/retired-trial.ts).
 export { TrialCounter, TrialEventBus, TrialOrchestrator } from './durable-objects/retired-trial';
 export { VmAgentContainer } from './durable-objects/vm-agent-container';
+// Side effect: registers the Instant SAM tools outbound-HTTP interception handler on
+// VmAgentContainer at module load, before the first container is constructed, so the
+// container intercepts sam-tools.internal from boot. See the module header.
+import './durable-objects/vm-agent-container-sam-tools';
 export type { Env } from './env';
 export { Sandbox as SandboxDO } from '@cloudflare/sandbox';
 
