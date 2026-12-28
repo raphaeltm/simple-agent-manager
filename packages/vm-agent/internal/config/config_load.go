@@ -10,7 +10,19 @@ import (
 	"time"
 )
 
+// maxCallbackTokenBytes bounds what is read from CALLBACK_TOKEN_FD. Callback tokens are JWTs of
+// about a kilobyte and slot secrets are shorter; anything this long is not a token.
+const maxCallbackTokenBytes = 64 << 10
+
+// loadCallbackToken reads the agent's control-plane credential. CALLBACK_TOKEN_FD names a
+// descriptor the launcher handed over (a pipe on a person's Mac), read once and closed, so the
+// credential is not in the environment the kernel recorded at exec time, which other processes of
+// the same user can read on macOS (KERN_PROCARGS2, `ps eww`). CALLBACK_TOKEN_FILE is its path on VM
+// nodes; CALLBACK_TOKEN carries it everywhere else.
 func loadCallbackToken() (string, error) {
+	if fd := strings.TrimSpace(os.Getenv(EnvCallbackTokenFD)); fd != "" {
+		return readCallbackTokenFD(fd)
+	}
 	tokenFile := strings.TrimSpace(os.Getenv("CALLBACK_TOKEN_FILE"))
 	if tokenFile == "" {
 		return getEnv("CALLBACK_TOKEN", ""), nil

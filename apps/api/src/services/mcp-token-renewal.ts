@@ -36,10 +36,9 @@
  *   so a renew route usable from there would let the container extend its own SAM tool
  *   access without bound; the hard lifetime is the bound, and a wake mints a new token.
  *   Tracked by idea 01MAVHBM66HWR2MZ2EZGP0MKH1.
- * - Own machines other than Linux (`nodes.node_class = 'user-owned'` whose enrollment facts
- *   do not say linux), and own Linux machines whose broker did not vouch for the workspace's
- *   slot (`slotSecretShielded`). Own Linux machines renew through the machine's broker.
- *   Tracked by idea 01MAW0S18AH1DVTBHE8R17RNNT.
+ * - Own machines whose enrollment facts say neither linux nor darwin (`nodes.node_class =
+ *   'user-owned'`), and own machines whose broker did not vouch for the workspace's slot
+ *   (`slotSecretShielded`). Own Linux machines and Macs renew through the machine's broker.
  * Those keep the behavior they had before renewal existed: SAM tools end at the hard
  * lifetime.
  *
@@ -92,7 +91,6 @@ import { consumeWorkspaceRenewalQuota } from './workspace-callback-token-renewal
 
 const RENEWAL_UNAVAILABLE_MESSAGES: Record<RenewalUnavailableReason, string> = {
   instant_runtime: 'Instant workspaces get a new SAM MCP token when they wake',
-  own_machine_macos: 'SAM MCP tokens on an own Mac are not renewed',
   own_machine_os_unknown: 'SAM MCP tokens on this own machine are not renewed',
   own_machine_slot_unshielded: 'SAM MCP tokens are not renewed for this workspace on this machine',
 };

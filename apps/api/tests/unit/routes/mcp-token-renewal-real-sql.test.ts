@@ -528,7 +528,7 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
     });
 
     it('reads the enrollment of the hosting machine, not of another one', async () => {
-      // Another machine of the same user is Linux; this one is a Mac.
+      // Another machine of the same user is Linux; this one reports an OS no launcher shields.
       insertNode('node-own-linux', 'vm', 'user-owned');
       sqlite
         .prepare(
@@ -538,13 +538,23 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
              'install-linux', 'node-own-linux', ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z')`
         )
         .run(USER_ID, JSON.stringify({ os: 'linux', arch: 'amd64' }));
-      enroll(JSON.stringify({ hostname: 'mac', os: 'darwin', arch: 'arm64', vcpu: 8 }));
+      enroll(JSON.stringify({ hostname: 'pc', os: 'windows', arch: 'amd64', vcpu: 8 }));
       expectRefusedUntouched(await renewOwn());
     });
 
-    it('an own Mac is refused with the designed status, mints nothing and counts nothing', async () => {
+    it("an own Mac renews through the same route with its broker's shielded marker", async () => {
       enroll(JSON.stringify({ hostname: 'mac', os: 'darwin', arch: 'arm64', vcpu: 8 }));
-      expectRefusedUntouched(await renewOwn());
+      const result = await renewOwn();
+      expect(result.status).toBe(200);
+      expect(result.json.renewed).toBe(true);
+      expect(quotaCount(OWN_WORKSPACE_ID)).toBe(1);
+    });
+
+    it("an own Mac is refused without its broker's shielded marker, minting and counting nothing", async () => {
+      enroll(JSON.stringify({ hostname: 'mac', os: 'darwin', arch: 'arm64', vcpu: 8 }));
+      // A Mac agent from before the pipe hand-over, or a slot it started, sends no marker.
+      expectRefusedUntouched(await renewOwn({}));
+      expectRefusedUntouched(await renewOwn({ slotSecretShielded: false }));
       // The session keeps its token until the hard lifetime, as before renewal existed.
       expect(await validateActiveWorkspaceMcpToken(env, MCP_TOKEN)).not.toBeNull();
     });

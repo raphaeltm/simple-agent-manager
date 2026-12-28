@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 const (
@@ -346,9 +348,48 @@ func (accountLauncher) as(number int, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ShieldsSecret: the start-up protection a Linux slot has is not in place on macOS yet. Tracked by
-// tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md.
-func (accountLauncher) ShieldsSecret() bool { return false }
+// ShieldsSecret: the slot secret never enters the chat agent's environment, which every process of
+// the chat's user can read on macOS (`ps eww`). Start hands it over on a pipe the agent reads once
+// and closes, and the agent then refuses debuggers (childenv.HardenProcess). This does not rely on
+// each chat having its own user: processes of the same user cannot read it either.
+func (accountLauncher) ShieldsSecret() bool { return true }
+
+// secretFD is the descriptor a chat's agent reads its slot secret from: the first one after
+// standard input, output and error, which is ExtraFiles[0].
+const secretFD = 3
+
+// handOverSecret moves the slot secret out of the agent's environment and onto a pipe. It returns
+// the agent's end, which the caller closes once the agent has started. The secret is far shorter
+// than a pipe's buffer, so writing it before the agent reads does not block.
+func handOverSecret(cmd *exec.Cmd, env []string) (*os.File, error) {
+	secret, found := "", false
+	kept := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		name, value, _ := strings.Cut(entry, "=")
+		switch name {
+		case "CALLBACK_TOKEN":
+			secret, found = value, true
+		case config.EnvCallbackTokenFD, "CALLBACK_TOKEN_FILE":
+			// Only this hand-over says where the secret is.
+		default:
+			kept = append(kept, entry)
+		}
+	}
+	if !found || secret == "" {
+		return nil, errors.New("the workspace settings carry no slot secret")
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	_, err = write.WriteString(secret)
+	if err = errors.Join(err, write.Close()); err != nil {
+		return nil, errors.Join(err, read.Close())
+	}
+	cmd.Env = append(kept, config.EnvCallbackTokenFD+"="+strconv.Itoa(secretFD))
+	cmd.ExtraFiles = []*os.File{read}
+	return read, nil
+}
 
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
@@ -370,7 +411,12 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err != nil {
 		return "", err
 	}
-	cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), at.Dir
+	cmd.Dir = at.Dir
+	secret, err := handOverSecret(cmd, strings.Split(strings.TrimSpace(string(env)), "\n"))
+	if err != nil {
+		return "", err
+	}
+	defer secret.Close()
 	a.shareTools(ctx, number)
 	log, err := os.OpenFile(a.layout.SlotLog(spec.WorkspaceID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
