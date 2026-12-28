@@ -44,23 +44,24 @@ func wantsNetworkAudit(env []string) bool {
 
 // The relay runs in the workspace, never on a Docker host. Start it without
 // the adapter's credentials. A missing runtime must not block agent launch.
-func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink networkObserver) func() {
+func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink networkObserver) (func(), <-chan struct{}) {
 	noop := func() {}
 	if sink == nil || !wantsNetworkAudit(cfg.EnvVars) {
-		return noop
+		return noop, nil
 	}
-	unavailable := func() {
+	unavailable := sync.OnceFunc(func() {
 		slog.Warn("Workspace HTTPS audit unavailable")
 		sink.RecordNetworkReport(NetworkReport{Incomplete: true})
-	}
+	})
 	helper, err := launcher.Start(ProcessConfig{ContainerID: cfg.ContainerID, ContainerUser: cfg.ContainerUser, WorkDir: cfg.WorkDir, AcpCommand: "node", AcpArgs: []string{"-e", networkRelay}})
 	if err != nil {
 		unavailable()
-		return noop
+		return noop, nil
 	}
 	stop := sync.OnceFunc(func() { _ = helper.Stop() })
 	go func() { _, _ = io.Copy(io.Discard, helper.Stderr()) }()
 	ready := make(chan string, 1)
+	lost := make(chan struct{})
 	go func() {
 		defer close(ready)
 		scanner := bufio.NewScanner(helper.Stdout())
@@ -80,11 +81,11 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 			var r NetworkReport
 			if json.Unmarshal(scanner.Bytes(), &r) == nil {
 				sink.RecordNetworkReport(r)
+			} else {
+				unavailable()
 			}
 		}
-		if scanner.Err() != nil {
-			unavailable()
-		}
+		close(lost)
 	}()
 	select {
 	case endpoint := <-ready:
@@ -96,26 +97,46 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 				cfg.SecretEnvKeys[key] = true
 				cfg.EnvVars = append(cfg.EnvVars, key+"="+endpoint)
 			}
-			return stop
+			return stop, lost
 		}
 	case <-time.After(relayStartupLimit):
 	}
 	stop()
 	unavailable()
-	return noop
+	return noop, nil
 }
 
-func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, cfg ProcessConfig) (agentProcess, error) {
-	observer, _ := h.config.ToolLifecycleObserver.(networkObserver)
-	if observer == nil || !wantsNetworkAudit(cfg.EnvVars) {
+func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, consent bool, cfg ProcessConfig) (agentProcess, error) {
+	source, ok := h.config.ToolLifecycleObserver.(interface {
+		NetworkCollector() *resourcehistory.Collector
+	})
+	if !consent || !ok || !wantsNetworkAudit(cfg.EnvVars) {
 		return launcher.Start(cfg)
 	}
-	stop := attachNetworkAudit(launcher, &cfg, observer)
+	observer := source.NetworkCollector()
+	if observer == nil {
+		return launcher.Start(cfg)
+	}
+	stop, lost := attachNetworkAudit(launcher, &cfg, observer)
+	if lost == nil {
+		return launcher.Start(cfg)
+	}
 	p, err := launcher.Start(cfg)
 	if err != nil {
 		stop()
 		return nil, err
 	}
-	go func() { <-p.waitDone; stop() }()
+	// Scope both processes to this launch. Losing the proxy would otherwise
+	// strand the adapter with an unusable endpoint. Use normal crash recovery.
+	go func() {
+		defer stop()
+		select {
+		case <-p.waitDone:
+		case <-lost:
+			observer.RecordNetworkReport(NetworkReport{Incomplete: true})
+			slog.Warn("Workspace HTTPS relay exited, restarting adapter")
+			_ = p.Stop()
+		}
+	}()
 	return p, nil
 }

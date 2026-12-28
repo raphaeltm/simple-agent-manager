@@ -8,20 +8,136 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/resourcehistory"
 )
 
+type observerFixture struct {
+	ToolLifecycleObserver
+	collector *resourcehistory.Collector
+}
+
+func (o observerFixture) NetworkCollector() *resourcehistory.Collector { return o.collector }
+
+func prepareNetworkAudit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("requires Node.js")
+	}
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNetworkAuditAgentLaunch(t *testing.T) {
+	prepareNetworkAudit(t)
+	for _, tc := range []struct {
+		consent, measured bool
+		want              string
+	}{{false, true, "off"}, {true, false, "off"}, {true, true, "on"}} {
+		var collector *resourcehistory.Collector
+		if tc.measured {
+			collector = resourcehistory.New(resourcehistory.Config{SpoolDir: t.TempDir()})
+		}
+		h := &SessionHost{}
+		h.config.ProcessLauncher = LocalLauncher{}
+		h.config.ToolLifecycleObserver = observerFixture{collector: collector}
+		p, err := h.startAgentProcess(&agentStartup{networkAudit: tc.consent, envVars: []string{"SAM_NETWORK_AUDIT=1"},
+			info: agentCommandInfo{command: "node", args: []string{"-e", "process.stdout.write(process.env.HTTPS_PROXY ? 'on' : 'off')"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := io.ReadAll(p.Stdout())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = p.Wait(); err != nil || string(out) != tc.want {
+			t.Fatalf("activation %+v output %q, err %v", tc, out, err)
+		}
+	}
+}
+
 type auditSink struct{ reports chan NetworkReport }
+
+type relayLauncher struct {
+	helpers []*AgentProcess
+	missing bool
+}
+
+func (l *relayLauncher) Start(cfg ProcessConfig) (*AgentProcess, error) {
+	if len(cfg.AcpArgs) != 2 || cfg.AcpArgs[1] != networkRelay {
+		return LocalLauncher{}.Start(cfg)
+	}
+	if l.missing {
+		return nil, exec.ErrNotFound
+	}
+	p, err := LocalLauncher{}.Start(cfg)
+	if err == nil {
+		l.helpers = append(l.helpers, p)
+	}
+	return p, err
+}
+
+func TestNetworkAuditRelayLifetime(t *testing.T) {
+	prepareNetworkAudit(t)
+	h := &SessionHost{}
+	l := &relayLauncher{}
+	h.config.ProcessLauncher = l
+	h.config.ToolLifecycleObserver = observerFixture{collector: resourcehistory.New(resourcehistory.Config{SpoolDir: t.TempDir()})}
+	start := func(want string) *AgentProcess {
+		t.Helper()
+		adapter := "console.log(process.env.HTTPS_PROXY ? 'on' : 'off'); process.stdin.resume()"
+		p, err := h.startAgentProcess(&agentStartup{networkAudit: true, envVars: []string{"SAM_NETWORK_AUDIT=1"},
+			info: agentCommandInfo{command: "node", args: []string{"-e", adapter}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = p.Stop() })
+		line, err := bufio.NewReader(p.Stdout()).ReadString('\n')
+		if err != nil || strings.TrimSpace(line) != want {
+			t.Fatalf("proxy state %q, err %v", line, err)
+		}
+		return p.(*AgentProcess)
+	}
+	wait := func(p *AgentProcess) {
+		t.Helper()
+		select {
+		case <-p.waitDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("paired process left running")
+		}
+	}
+	first, second := start("on"), start("on")
+	if len(l.helpers) != 2 {
+		t.Fatal("expected independent relays")
+	}
+	_ = l.helpers[0].Stop()
+	wait(first)
+	select {
+	case <-second.waitDone:
+		t.Fatal("second adapter died with first relay")
+	case <-l.helpers[1].waitDone:
+		t.Fatal("second relay died with first relay")
+	default:
+	}
+	_ = second.Stop()
+	wait(l.helpers[1])
+	l.missing = true
+	start("off")
+}
 
 func (s auditSink) RecordNetworkReport(r NetworkReport) { s.reports <- r }
 
 func TestNetworkAuditLocalTunnel(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("requires Node.js")
-	}
+	prepareNetworkAudit(t)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +152,7 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 	}()
 	sink := auditSink{make(chan NetworkReport, 8)}
 	cfg := ProcessConfig{EnvVars: []string{"SAM_NETWORK_AUDIT=1"}}
-	stop := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
+	stop, _ := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
 	defer stop()
 	endpoint := strings.TrimPrefix(cfg.EnvVars[len(cfg.EnvVars)-1], "https_proxy=")
 	u, err := url.Parse(endpoint)
@@ -100,7 +216,7 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 func TestNetworkAuditPreservesProxy(t *testing.T) {
 	for _, env := range [][]string{nil, {"SAM_NETWORK_AUDIT=0"}, {"SAM_NETWORK_AUDIT=1", "HTTPS_PROXY=http://existing"}, {"SAM_NETWORK_AUDIT=1", "all_proxy=http://existing"}} {
 		cfg := ProcessConfig{EnvVars: env}
-		stop := attachNetworkAudit(nil, &cfg, auditSink{})
+		stop, _ := attachNetworkAudit(nil, &cfg, auditSink{})
 		stop()
 		if len(cfg.EnvVars) != len(env) {
 			t.Fatal("unexpected proxy")

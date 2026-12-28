@@ -132,14 +132,57 @@ func TestWorkspaceNetworkUpload(t *testing.T) {
 		}
 	}
 
-	for _, mode := range []string{"host", "container:neighbor", "none"} {
+	for _, mode := range []string{"host", "container:neighbor", "none", "bridge"} {
 		t.Setenv("mode", mode)
 		t.Setenv("sandbox", pidNS)
+		if mode == "bridge" {
+			// Even a reported private network must pass the namespace check.
+			hostNS := filepath.Join(root, "self/ns/net")
+			if err := os.Remove(hostNS); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(pidNS, hostNS); err != nil {
+				t.Fatal(err)
+			}
+		}
 		c = New(cfg)
 		tick(14, 14)
 		tick(16, 16)
 		if got, _ := json.Marshal(c.samples[1]); bytes.Contains(got, []byte("networkReceivedBytes")) {
 			t.Errorf("%s attributed to workspace: %s", mode, got)
 		}
+	}
+}
+
+func TestMissingDockerInspectionDoesNotDisableNetworkPermanently(t *testing.T) {
+	root := t.TempDir()
+	const id = "0123456789abcdef"
+	writeFile(t, filepath.Join(root, "docker", id, "cpu.stat"), "usage_usec 125000\n")
+	writeFile(t, filepath.Join(root, "docker", id, "memory.current"), "65\n")
+	writeFile(t, filepath.Join(root, "self/ns/net"), "host")
+	sandbox := filepath.Join(root, "42/ns/net")
+	writeFile(t, sandbox, "slot")
+	dev := filepath.Join(root, "42/net/dev")
+	writeFile(t, dev, interfaceLine("eth0", 10, 15))
+	docker := filepath.Join(root, "docker-cli")
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+	t.Setenv("sandbox", sandbox)
+	c := New(Config{CgroupRoot: root, ProcRoot: root, SpoolDir: t.TempDir(),
+		ContainerID: func(context.Context) (string, error) { return id, nil }})
+	c.sample(t.Context())
+	writeFile(t, docker, "#!/bin/sh\necho \"bridge 42 $sandbox\"\n")
+	if err := os.Chmod(docker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.sample(t.Context())
+	if c.samples[1].MemoryBytes != 65 || c.lastCounters.network != nil {
+		t.Fatal("cgroup counters interrupted or inspection retried before next chunk")
+	}
+	c.buildUpload(false)
+	c.sample(t.Context())
+	writeFile(t, dev, interfaceLine("eth0", 14, 18))
+	c.sample(t.Context())
+	if sent := c.samples[1].NetworkSentBytes; sent == nil || *sent != 3 {
+		t.Fatalf("no network after Docker recovered: %+v", c.samples)
 	}
 }

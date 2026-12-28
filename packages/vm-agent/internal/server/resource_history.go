@@ -24,12 +24,11 @@ type resourceHistoryObserver struct {
 	workspaceID string
 }
 
-func (o resourceHistoryObserver) RecordNetworkReport(r resourcehistory.NetworkReport) {
-	if o.server != nil {
-		if c := o.server.resourceHistoryCollector(o.workspaceID); c != nil {
-			c.RecordNetworkReport(r)
-		}
+func (o resourceHistoryObserver) NetworkCollector() *resourcehistory.Collector {
+	if o.server == nil {
+		return nil
 	}
+	return o.server.resourceHistoryCollector(o.workspaceID)
 }
 
 func (o resourceHistoryObserver) RecordACPToolCall(toolCallID string, status string, kind string, toolName string, at time.Time) {

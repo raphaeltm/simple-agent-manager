@@ -38,10 +38,7 @@ func (c *Collector) flush(ctx context.Context, final bool) {
 func (c *Collector) buildUpload(final bool) (uploadBody, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.samples) == 0 && len(c.toolSpans) == 0 && !final {
-		return uploadBody{}, false
-	}
-	if len(c.samples) == 0 && len(c.toolSpans) == 0 {
+	if len(c.samples) == 0 && len(c.toolSpans) == 0 && c.audit == nil {
 		return uploadBody{}, false
 	}
 	started := c.chunkStartedAt

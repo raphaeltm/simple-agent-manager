@@ -105,6 +105,14 @@ func (s *Server) servePortProxy(w http.ResponseWriter, r *http.Request, workspac
 		return
 	}
 
+	// Only the edge annotates opted-in requests. Keep the coarse location out
+	// of application headers and count requests, not unique visitors.
+	if source := r.Header.Get("X-SAM-Preview-Country"); source != "" {
+		r.Header.Del("X-SAM-Preview-Country")
+		if c := s.resourceHistoryCollector(workspaceID); c != nil {
+			c.RecordPreview(source, port)
+		}
+	}
 	proxy := httputil.NewSingleHostReverseProxy(targetURL)
 	// Derive the expected public-facing hostname from config as the trusted value.
 	// If X-Forwarded-Host from the API Worker matches this expected value, use it

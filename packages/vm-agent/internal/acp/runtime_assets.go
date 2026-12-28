@@ -24,8 +24,9 @@ type RuntimeFile struct {
 }
 
 type RuntimeAssets struct {
-	EnvVars []RuntimeEnvVar
-	Files   []RuntimeFile
+	NetworkAudit bool
+	EnvVars      []RuntimeEnvVar
+	Files        []RuntimeFile
 }
 
 type RuntimeAssetsProvider func(context.Context) (RuntimeAssets, error)

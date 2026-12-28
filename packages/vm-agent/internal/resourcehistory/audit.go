@@ -23,8 +23,43 @@ type destination struct {
 	LastSeen  int64 `json:"lastSeen"`
 }
 type auditBatch struct {
+	Previews  []preview     `json:"previews,omitempty"`
 	Rows      []destination `json:"rows"`
 	Truncated bool          `json:"truncated"`
+}
+
+type preview struct {
+	Source   string `json:"source"`
+	Port     int    `json:"port"`
+	Requests int    `json:"requests"`
+	LastSeen int64  `json:"lastSeen"`
+}
+
+var countryPattern = regexp.MustCompile("^[A-Z]{2}$")
+
+func (c *Collector) RecordPreview(source string, port int) {
+	if source != "Unknown" && !countryPattern.MatchString(source) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.audit == nil {
+		c.audit = &auditBatch{Rows: []destination{}}
+	}
+	now := c.cfg.Now().UnixMilli()
+	for i := range c.audit.Previews {
+		p := &c.audit.Previews[i]
+		if p.Source == source && p.Port == port {
+			p.Requests++
+			p.LastSeen = now
+			return
+		}
+	}
+	if len(c.audit.Previews) >= maxDestinations {
+		c.audit.Truncated = true
+		return
+	}
+	c.audit.Previews = append(c.audit.Previews, preview{Source: source, Port: port, Requests: 1, LastSeen: now})
 }
 
 func (c *Collector) RecordNetworkReport(r NetworkReport) {
