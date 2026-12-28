@@ -23,7 +23,7 @@ before it takes a request. Prior art: device-bound approvals such as SSH's `sk-`
 
 ## Checklist
 
-- [x] Machine: `machine lock`, `machine unlock`, check before an update starts, report to SAM (`lock.go`)
+- [x] Machine: `machine lock`, `machine unlock`, check before an update starts, report to SAM (`lock.go`, `lock_setup.go`)
 - [x] SAM: store and show the report, carry a new passkey and the signature (`machine-lock.ts`, migration 0285)
 - [x] SAM refuses early what the machine would refuse, and only the owner in a browser may answer a set-up
 - [x] Page: state of the lock, adding a passkey, signing an update, an unreadable lock
