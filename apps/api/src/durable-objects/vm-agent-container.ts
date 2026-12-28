@@ -541,12 +541,29 @@ export class VmAgentContainer extends Container<Env> {
    * `vm-agent-container-sam-tools-forward.ts`.
    */
   async handleSamToolsOutbound(request: Request): Promise<Response> {
-    return handleSamToolsOutboundForContainer(
+    const startedAt = Date.now();
+    const result = await handleSamToolsOutboundForContainer(
       request,
       this.ctx.storage,
       this.env.BASE_DOMAIN,
       samToolsLoopbackFrom(this.ctx.exports)
     );
+    // Identifiers only: never the token, headers or body.
+    const fields = {
+      containerId: this.ctx.id.toString(),
+      containerName: this.ctx.id.name ?? null,
+      outcome: result.outcome,
+      requestedSessionId: result.requestedSessionId,
+      method: request.method,
+      status: result.response.status,
+      headersMs: Date.now() - startedAt,
+    };
+    if (result.outcome === 'forwarded') {
+      log.info('sam_tools.outbound_forwarded', fields);
+    } else {
+      log.warn('sam_tools.outbound_refused', fields);
+    }
+    return result.response;
   }
 
   override async onStart(): Promise<void> {

@@ -68,6 +68,20 @@ export async function recordSamToolsAuth(
 }
 
 /**
+ * Why an intercepted call was forwarded or refused. Each refusal names one condition so the
+ * Durable Object's log can be aggregated by cause (rule 74).
+ */
+export type SamToolsOutboundOutcome =
+  'forwarded' | 'malformed_address' | 'no_auth_recorded' | 'foreign_session' | 'no_loopback';
+
+export interface SamToolsOutboundResult {
+  response: Response;
+  outcome: SamToolsOutboundOutcome;
+  /** The session id the address named, when it parsed. Not a secret. */
+  requestedSessionId: string | null;
+}
+
+/**
  * Validate an intercepted SAM tools request and forward it to the real MCP surface with the
  * token attached. Returns a non-disclosing 404 when the address is malformed, no auth is
  * recorded, or the address names a session this container does not own — never a pass-through,
@@ -81,20 +95,28 @@ export async function handleSamToolsOutboundForContainer(
   storage: SamToolsAuthStorage,
   baseDomain: string,
   loopback: SamToolsLoopbackFetch | null
-): Promise<Response> {
+): Promise<SamToolsOutboundResult> {
   const parsed = parseSamToolsInternalRequest(request.url);
   if (!parsed) {
-    return samToolsNotFound();
+    return { response: samToolsNotFound(), outcome: 'malformed_address', requestedSessionId: null };
   }
+  const refuse = (outcome: SamToolsOutboundOutcome): SamToolsOutboundResult => ({
+    response: samToolsNotFound(),
+    outcome,
+    requestedSessionId: parsed.agentSessionId,
+  });
 
   const auth = await storage.get<SamToolsAuthEntry>(SAM_TOOLS_AUTH_KEY);
-  if (!auth || auth.agentSessionId !== parsed.agentSessionId) {
-    return samToolsNotFound();
+  if (!auth) {
+    return refuse('no_auth_recorded');
+  }
+  if (auth.agentSessionId !== parsed.agentSessionId) {
+    return refuse('foreign_session');
   }
 
   if (!loopback) {
     // No loopback binding: fail closed rather than forward anywhere without the real pipeline.
-    return samToolsNotFound();
+    return refuse('no_loopback');
   }
 
   // The URL's host routes the loopback request to the API surface; it is never fetched over the
@@ -116,18 +138,25 @@ export async function handleSamToolsOutboundForContainer(
     body,
     redirect: 'manual',
   });
+  const forwarded = (response: Response): SamToolsOutboundResult => ({
+    response,
+    outcome: 'forwarded',
+    requestedSessionId: parsed.agentSessionId,
+  });
   const response = await loopback(upstream);
   // Never hand a cookie the API might set back into the container.
   if (!response.headers.has('set-cookie')) {
-    return response;
+    return forwarded(response);
   }
   const responseHeaders = new Headers(response.headers);
   responseHeaders.delete('set-cookie');
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: responseHeaders,
-  });
+  return forwarded(
+    new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: responseHeaders,
+    })
+  );
 }
 
 /**
@@ -143,7 +172,12 @@ export function samToolsLoopbackFrom(exports: unknown): SamToolsLoopbackFetch | 
     return null;
   }
   const self: unknown = exports.default;
-  if (typeof self !== 'object' || self === null || !('fetch' in self) || typeof self.fetch !== 'function') {
+  if (
+    typeof self !== 'object' ||
+    self === null ||
+    !('fetch' in self) ||
+    typeof self.fetch !== 'function'
+  ) {
     return null;
   }
   const loopbackFetch = self.fetch as (request: Request) => Promise<Response>;

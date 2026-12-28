@@ -46,7 +46,7 @@ function interceptedRequest(path: string, init?: RequestInit): Request {
 describe('handleSamToolsOutboundForContainer', () => {
   it('owner path: forwards to the real MCP surface with the token attached', async () => {
     const fetchImpl = mockFetch();
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
       storageWithAuth(),
       BASE_DOMAIN,
@@ -54,6 +54,7 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(200);
+    expect(outcome).toBe('forwarded');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const forwarded = fetchImpl.mock.calls[0][0];
     expect(forwarded.url).toBe(`https://api.${BASE_DOMAIN}/mcp`);
@@ -66,7 +67,7 @@ describe('handleSamToolsOutboundForContainer', () => {
 
   it('attack: a foreign session id gets a non-disclosing 404 and is never forwarded', async () => {
     const fetchImpl = mockFetch();
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest('/s/01FOREIGNSESSIONBBBBBBBBBBB/mcp'),
       storageWithAuth(), // auth recorded for OWNER_SESSION
       BASE_DOMAIN,
@@ -74,6 +75,7 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(404);
+    expect(outcome).toBe('foreign_session');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -85,13 +87,13 @@ describe('handleSamToolsOutboundForContainer', () => {
     const ownerFetch = mockFetch();
     const attackFetch = mockFetch();
 
-    const owner = await handleSamToolsOutboundForContainer(
+    const { response: owner } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
       storage,
       BASE_DOMAIN,
       ownerFetch
     );
-    const attack = await handleSamToolsOutboundForContainer(
+    const { response: attack, outcome: attackOutcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest('/s/01DIFFERENTSESSIONCCCCCCCCC/mcp'),
       storage,
       BASE_DOMAIN,
@@ -101,12 +103,13 @@ describe('handleSamToolsOutboundForContainer', () => {
     expect(owner.status).toBe(200);
     expect(ownerFetch).toHaveBeenCalledTimes(1);
     expect(attack.status).toBe(404);
+    expect(attackOutcome).toBe('foreign_session');
     expect(attackFetch).not.toHaveBeenCalled();
   });
 
   it('fail closed: no auth recorded yet returns 404 without forwarding', async () => {
     const fetchImpl = mockFetch();
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
       fakeStorage(), // nothing recorded
       BASE_DOMAIN,
@@ -114,12 +117,13 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(404);
+    expect(outcome).toBe('no_auth_recorded');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('rejects a malformed address (wrong host) without forwarding', async () => {
     const fetchImpl = mockFetch();
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       new Request('http://evil.internal/s/' + OWNER_SESSION + '/mcp', { method: 'POST' }),
       storageWithAuth(),
       BASE_DOMAIN,
@@ -127,12 +131,13 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(404);
+    expect(outcome).toBe('malformed_address');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('rejects a crafted non-mcp path without forwarding', async () => {
     const fetchImpl = mockFetch();
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/admin`),
       storageWithAuth(),
       BASE_DOMAIN,
@@ -140,6 +145,7 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(404);
+    expect(outcome).toBe('malformed_address');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -193,7 +199,7 @@ describe('handleSamToolsOutboundForContainer', () => {
           headers: { 'set-cookie': 'session=abc', 'content-type': 'application/json' },
         })
     );
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
       storageWithAuth(),
       BASE_DOMAIN,
@@ -201,13 +207,14 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(202);
+    expect(outcome).toBe('forwarded');
     expect(res.headers.get('set-cookie')).toBeNull();
     expect(res.headers.get('content-type')).toBe('application/json');
     expect(await res.text()).toBe('{"ok":true}');
   });
 
   it('fail closed: no loopback binding returns 404 for an owner request', async () => {
-    const res = await handleSamToolsOutboundForContainer(
+    const { response: res, outcome } = await handleSamToolsOutboundForContainer(
       interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
       storageWithAuth(),
       BASE_DOMAIN,
@@ -215,6 +222,7 @@ describe('handleSamToolsOutboundForContainer', () => {
     );
 
     expect(res.status).toBe(404);
+    expect(outcome).toBe('no_loopback');
   });
 });
 
