@@ -66,7 +66,7 @@ func (f *fakeFilter) pfctl(_ context.Context, args ...string) (string, error) {
 
 func (f *fakeFilter) connection(_ context.Context, user, port int) (bool, error) {
 	f.users = append(f.users, user)
-	if port != samToolsProbePort {
+	if port < samToolsProbePort || port >= samToolsProbePort+samToolsProbeCount {
 		return false, errors.New("a test connection to another port")
 	}
 	if user == probeOwner {
@@ -87,13 +87,15 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 
 	exitCode := func(code int) error { return exec.Command("sh", "-c", "exit "+string(rune('0'+code))).Run() }
 	for name, change := range map[string]func(*fakeFilter){
-		"pfctl fails":             func(f *fakeFilter) { f.pfctlFails = true },
-		"filter off":              func(f *fakeFilter) { f.info = "Status: Disabled\n" },
-		"anchor flushed":          func(f *fakeFilter) { f.anchor = "" },
-		"anchor lost its jump":    func(f *fakeFilter) { f.anchor = strings.ReplaceAll(f.anchor, "anchor \"samtools\"", "pass") },
-		"one account rule gone":   func(f *fakeFilter) { f.accounts = f.accounts[strings.Index(f.accounts, "\n")+1:] },
-		"a block's rules gone":    func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, "40024:40031", "40032:40039") },
-		"guard port rules gone":   func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, "port 48000 ", "port 48001 ") },
+		"pfctl fails":           func(f *fakeFilter) { f.pfctlFails = true },
+		"filter off":            func(f *fakeFilter) { f.info = "Status: Disabled\n" },
+		"anchor flushed":        func(f *fakeFilter) { f.anchor = "" },
+		"anchor lost its jump":  func(f *fakeFilter) { f.anchor = strings.ReplaceAll(f.anchor, "anchor \"samtools\"", "pass") },
+		"one account rule gone": func(f *fakeFilter) { f.accounts = f.accounts[strings.Index(f.accounts, "\n")+1:] },
+		"a block's rules gone":  func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, "40024:40031", "40032:40039") },
+		"guard port rules gone": func(f *fakeFilter) {
+			f.accounts = strings.ReplaceAll(f.accounts, "port 48000:48007 ", "port 48000:48006 ")
+		},
 		"account rules flushed":   func(f *fakeFilter) { f.accounts = "" },
 		"owner refused":           func(f *fakeFilter) { f.owner = func() (bool, error) { return true, nil } },
 		"outsider connects":       func(f *fakeFilter) { f.outsider = func() (bool, error) { return false, nil } },
@@ -122,16 +124,34 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 	}
 }
 
-// pfctl prints a single port as "port = 48000"; that counts as the rule too.
-func TestTheFilterCheckReadsOnePortAsPfctlPrintsIt(t *testing.T) {
-	f := inForce()
-	f.accounts = strings.ReplaceAll(f.accounts, "port 48000 ", "port = 48000 ")
-	if err := guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, f); err != nil {
+// Any of the guard's ports will do, and a rule left for a number freed since only refuses more.
+func TestTheFilterCheckUsesAnyOfItsPortsAndToleratesALeftoverRule(t *testing.T) {
+	if err := guardFilter(t.Context(), samToolsProbePort+5, []int{0, 3}, inForce()); err != nil {
 		t.Fatal(err)
 	}
-	// A rule left for a number freed since only refuses more.
-	f = inForce()
-	if err := guardFilter(t.Context(), samToolsProbePort, []int{3}, f); err != nil {
+	if err := guardFilter(t.Context(), samToolsProbePort+samToolsProbeCount, []int{0, 3}, inForce()); !errors.Is(err, errFilterMissing) {
+		t.Fatalf("a port past the guard's: %v", err)
+	}
+	if err := guardFilter(t.Context(), samToolsProbePort, []int{3}, inForce()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A load that failed is tried again at the next check, so a cause that is gone stops keeping SAM
+// tools off.
+func TestAFailedRulesLoadIsTriedAgainAtTheNextCheck(t *testing.T) {
+	layout := Layout{Root: t.TempDir()}
+	if err := layout.create(); err != nil {
+		t.Fatal(err)
+	}
+	numbering.Lock()
+	defer numbering.Unlock()
+	samToolsRulesErr = errors.New("pfctl failed once")
+	defer func() { samToolsRulesErr = nil }()
+	if err := samToolsRulesLoadedLocked(t.Context(), layout); err != nil {
+		t.Fatalf("still off after a load that works: %v", err)
+	}
+	if rules := loadedSamToolsRules(); portRules(rules, probePorts()) != 2 {
+		t.Fatalf("not loaded again:\n%s", rules)
 	}
 }

@@ -16,7 +16,7 @@ import (
 func (r *rig) workspaceReports(t *testing.T, workspace, reason string) (found []map[string]any) {
 	t.Helper()
 	for _, entry := range r.reports(t, reason) {
-		if entry["workspaceId"] == workspace {
+		if got, _ := entry["workspaceId"].(string); got == workspace {
 			found = append(found, entry)
 		}
 	}
@@ -214,4 +214,51 @@ func TestAMacPortRootCannotHoldIsNotBlamedOnAnotherProgram(t *testing.T) {
 	if _, _, err := l.borrowedConfig("WS1", used); err == nil || !strings.Contains(err.Error(), "another program") {
 		t.Fatalf("a chat on the taken port was told %v", err)
 	}
+}
+
+// One of the guard's ports taken by another program does not stop the check: it tests at another.
+func TestAMacCheckGoesOnWhenOneOfItsPortsIsTaken(t *testing.T) {
+	squat, err := net.Listen("tcp", loopbackPort(samToolsProbePort))
+	if err != nil {
+		t.Skip("the port is in use on this host:", err)
+	}
+	defer squat.Close()
+	r, upstream := macToolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	entry := samEntry(t, got)
+	if entry == nil {
+		t.Fatalf("no SAM tools while one guard port is taken: %v", got)
+	}
+	r.launcher.mu.Lock()
+	probes := slices.Clone(r.launcher.probes)
+	r.launcher.mu.Unlock()
+	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort+1 {
+		t.Fatalf("the filter was checked at %v", probes)
+	}
+	eventually(t, "the taken guard port is recorded", func() bool {
+		found := r.workspaceReports(t, "", "sam_tools_port_taken")
+		return len(found) == 1 && strings.Contains(found[0]["message"].(string), "only while it holds none")
+	})
+}
+
+// When another program listens on a port of every free number, a new workspace still gets one.
+func TestAMacWorkspaceStartsWhenEveryFreeNumberHasATakenPort(t *testing.T) {
+	var squats []net.Listener
+	defer func() {
+		for _, s := range squats {
+			_ = s.Close()
+		}
+	}()
+	for number := range accountLimit {
+		s, err := net.Listen("tcp", loopbackPort(samToolsPortsOf(number)[7]))
+		if err != nil {
+			t.Skip("a port is in use on this host:", err)
+		}
+		squats = append(squats, s)
+	}
+	r, _ := macToolsRig(t)
+	if got := r.block(t, "WS1"); got[0] != samToolsPortsOf(0)[0] {
+		t.Fatalf("the workspace has block %v", got)
+	}
+	eventually(t, "the taken port is recorded", func() bool { return len(r.workspaceReports(t, "WS1", "sam_tools_port_taken")) == 1 })
 }

@@ -68,11 +68,11 @@ type launcher interface {
 	// SamToolsPorts are the only ports the slot's SAM tools listeners may have, or nil for any port
 	// of its own network. Root holds them for as long as the slot exists (portBlock).
 	SamToolsPorts(workspaceID string) ([]int, error)
-	// SamToolsProbe is the port root holds for GuardSamTools's test connections, or 0 where a
+	// SamToolsProbes are the ports root holds for GuardSamTools's test connections, or nil where a
 	// namespace keeps listeners to their slot.
-	SamToolsProbe() int
+	SamToolsProbes() []int
 	// GuardSamTools says whether what keeps a slot's listeners to the slot is in force, testing at
-	// probe (SamToolsProbe, held by root, or 0 if it is not held). Nil where a namespace does it.
+	// probe (one of SamToolsProbes that root holds, or 0 if it holds none). Nil where a namespace does it.
 	GuardSamTools(ctx context.Context, probe int) error
 	// RemoveAll does the same for every slot this machine ever had, and undoes host changes.
 	RemoveAll(ctx context.Context) error

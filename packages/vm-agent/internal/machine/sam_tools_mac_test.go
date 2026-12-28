@@ -73,9 +73,9 @@ func (m *slotManager) releaseAllSamToolsPorts() {
 		m.releaseSamToolsPorts(workspaceID)
 	}
 	m.samTools.mu.Lock()
-	if m.samTools.probe != nil {
-		m.samTools.probe.release()
-		m.samTools.probe = nil
+	for port, h := range m.samTools.probes {
+		h.release()
+		delete(m.samTools.probes, port)
 	}
 	m.samTools.mu.Unlock()
 }
@@ -152,7 +152,7 @@ func TestAMacChatGetsSamToolsOnAPortOfItsOwnBlock(t *testing.T) {
 	r.launcher.mu.Lock()
 	probes := slices.Clone(r.launcher.probes)
 	r.launcher.mu.Unlock()
-	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort || bindable(samToolsProbePort) {
+	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort || bindable(samToolsProbePort) || bindable(samToolsProbePort+samToolsProbeCount-1) {
 		t.Fatalf("the filter was checked at %v", probes)
 	}
 }
@@ -420,7 +420,7 @@ func TestAContainerSlotHoldsNoPorts(t *testing.T) {
 func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 	anchor, rules := filterRules([]int{0, 1, 999})
 	for _, want := range []string{
-		`anchor "samtools" on lo0 proto tcp from any to any port 40000:48000`,
+		`anchor "samtools" on lo0 proto tcp from any to any port 40000:48007`,
 		"block return out quick from any to 169.254.0.0/16 user 5199 >< 6201",
 	} {
 		if !strings.Contains(anchor, want+"\n") {
@@ -435,18 +435,18 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 		"block return in quick on lo0 proto tcp from any to any port 47992:47999 user != 0",
 		"block return out quick on lo0 proto tcp from any to any port 47992:47999 user != 6199",
 		// The guard's own port answers only its own user, which runs nothing else.
-		"block return in quick on lo0 proto tcp from any to any port 48000 user != 0",
-		"block return out quick on lo0 proto tcp from any to any port 48000 user != 6201",
+		"block return in quick on lo0 proto tcp from any to any port 48000:48007 user != 0",
+		"block return out quick on lo0 proto tcp from any to any port 48000:48007 user != 6201",
 	}
 	if got := strings.Split(strings.TrimSpace(rules), "\n"); !slices.Equal(got, want) {
 		t.Errorf("rules:\n%s", rules)
 	}
 	// Numbers no workspace has get no rules: their ports are the Mac owner's.
-	if _, none := filterRules(nil); strings.Contains(none, "40000:40007") || portRules(none, "48000") != 2 {
+	if _, none := filterRules(nil); strings.Contains(none, "40000:40007") || portRules(none, probePorts()) != 2 {
 		t.Errorf("rules with no workspace:\n%s", none)
 	}
 	// The blocks lie between the chats' own ports and the ports macOS hands out for connections.
-	if firstPort+2*accountLimit > firstSamToolsPort || samToolsProbePort != firstSamToolsPort+samToolsBlock*accountLimit || samToolsProbePort >= 49152 {
+	if firstPort+2*accountLimit > firstSamToolsPort || samToolsProbePort != firstSamToolsPort+samToolsBlock*accountLimit || samToolsProbePort+samToolsProbeCount > 49152 {
 		t.Fatal("the SAM tools ports overlap other ports")
 	}
 }

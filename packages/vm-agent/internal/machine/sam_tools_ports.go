@@ -207,7 +207,7 @@ func (m *slotManager) holdSamToolsPorts(workspaceID string) error {
 	if len(taken) > 0 {
 		// Recorded now and tried again at the next check (sam_tools_holder.go). Holding the ports
 		// across a restart of this service is idea 01MAYK04VCJV6MBHG9RT19ZDG7.
-		m.reportTakenSamToolsPorts(context.Background(), workspaceID, taken)
+		go m.reportTakenSamToolsPorts(context.Background(), workspaceID, taken) // lsof is slow: hold the rest first
 	} else {
 		m.resolveTakenSamToolsPorts(workspaceID)
 	}

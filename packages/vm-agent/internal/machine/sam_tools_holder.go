@@ -95,8 +95,8 @@ func (m *slotManager) reportTakenSamToolsPorts(ctx context.Context, workspaceID 
 	message := "SAM tools ports of this workspace are held by others (" + strings.Join(described, "; ") +
 		"); a chat whose address is one of them has no SAM tools until it is free, and SAM takes it back then"
 	if workspaceID == "" {
-		message = "the port of SAM's check of this Mac's SAM tools is held by others (" + strings.Join(described, "; ") +
-			"); SAM tools are off on this Mac until it is free, and SAM takes it back then"
+		message = "ports of SAM's check of this Mac's SAM tools are held by others (" + strings.Join(described, "; ") +
+			"); SAM takes each back once it is free, and SAM tools are off on this Mac only while it holds none of them"
 	}
 	m.reportSamTools(workspaceID, reason, message)
 }

@@ -86,10 +86,13 @@ type samToolsListeners struct {
 	unguarded atomic.Bool
 	// guardEvery is how often watchSamTools runs (samToolsGuardInterval).
 	guardEvery time.Duration
+	// watchOnce starts watchSamTools once per manager; watchDone closes when it has ended.
+	watchOnce sync.Once
+	watchDone chan struct{}
 	// guardMu lets one check run at a time, so an older result cannot replace a newer one.
 	guardMu sync.Mutex
-	// probe is the guard's own port (launcher.SamToolsProbe), held by root once it could be bound.
-	probe     *heldPort
+	// probes are the guard's own ports (launcher.SamToolsProbes) that root holds.
+	probes    map[int]*heldPort
 	reportMu  sync.Mutex
 	reported  map[string]bool
 	config    samtools.Config

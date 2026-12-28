@@ -59,9 +59,8 @@ func (m *slotManager) keep(ctx context.Context) {
 	// Running slots outlived the previous service, but their chats' SAM tools listeners did not.
 	// Reopening them needs no word from SAM, and neither do the checks that keep them safe.
 	m.reopenSamTools(ctx)
-	var watch sync.WaitGroup
-	defer watch.Wait()
-	watch.Go(func() { m.watchSamTools(ctx) })
+	watched := m.startSamToolsWatch(ctx)
+	defer func() { <-watched }()
 	select {
 	case <-m.answered:
 	case <-time.After(firstAnswerTimeout):

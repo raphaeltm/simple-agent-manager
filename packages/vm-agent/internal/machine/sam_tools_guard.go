@@ -57,6 +57,20 @@ func (m *slotManager) watchSamTools(ctx context.Context) {
 	}
 }
 
+// startSamToolsWatch starts watchSamTools, once per manager, and returns a channel closed once it
+// has ended.
+func (m *slotManager) startSamToolsWatch(ctx context.Context) <-chan struct{} {
+	l := m.samTools
+	l.watchOnce.Do(func() {
+		l.watchDone = make(chan struct{})
+		go func() {
+			defer close(l.watchDone)
+			m.watchSamTools(ctx)
+		}()
+	})
+	return l.watchDone
+}
+
 // reopenSamTools opens the listeners a running slot's chats should have and do not: after the
 // service started, or once a port someone else held is free. A machine removed from SAM has none.
 func (m *slotManager) reopenSamTools(ctx context.Context) {
@@ -105,28 +119,40 @@ func (m *slotManager) guardSamTools(ctx context.Context) error {
 	return err
 }
 
-// holdSamToolsProbe holds the guard's own port, once it can, and returns it, or 0 while it is not
-// held (or the launcher has none). Someone else holding it is recorded, naming who.
+// holdSamToolsProbe holds the guard's own ports, those it can, and returns the first it holds, or 0
+// while it holds none (or the launcher has none). Ports someone else holds are recorded, naming who.
 func (m *slotManager) holdSamToolsProbe() int {
-	port := m.launcher.SamToolsProbe()
-	if port == 0 {
+	ports := m.launcher.SamToolsProbes()
+	if len(ports) == 0 {
 		return 0
 	}
 	l := m.samTools
 	l.mu.Lock()
-	held := l.probe != nil
-	if !held {
-		if h, err := holdPort(port); err == nil {
-			l.probe, held = h, true
+	if l.probes == nil {
+		l.probes = map[int]*heldPort{}
+	}
+	var taken []int
+	first := 0
+	for _, port := range ports {
+		if l.probes[port] == nil {
+			h, err := holdPort(port)
+			if err != nil {
+				taken = append(taken, port)
+				continue
+			}
+			l.probes[port] = h
+		}
+		if first == 0 {
+			first = port
 		}
 	}
 	l.mu.Unlock()
-	if !held {
-		m.reportTakenSamToolsPorts(context.Background(), "", []int{port})
-		return 0
+	if len(taken) > 0 {
+		go m.reportTakenSamToolsPorts(context.Background(), "", taken)
+	} else {
+		m.resolveTakenSamToolsPorts("")
 	}
-	m.resolveTakenSamToolsPorts("")
-	return port
+	return first
 }
 
 // holdsSamToolsPorts says whether any slot has held ports, which only a guarded launcher gives.

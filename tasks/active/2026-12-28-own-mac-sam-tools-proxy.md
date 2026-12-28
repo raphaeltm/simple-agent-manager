@@ -23,9 +23,9 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
 ## Design
 
 - Each account number `n` has a block of 8 ports, `40000 + 8n` to `40000 + 8n + 7`. The 1000
-  account numbers fill 40000–47999; port 48000 is the check's own.
+  account numbers fill 40000–47999; ports 48000–48007 are the check's own.
 - pf rules on `lo0` keep a block's port to its account's user (outbound) and to root listeners
-  (inbound), only for blocks a workspace has, plus 48000. They load at start, when a number is given
+  (inbound), only for blocks a workspace has, plus 48000–48007. They load at start, when a number is given
   out (before its account runs anything) and when a workspace is deleted.
 - Root binds every port of a block before the account's user runs anything and holds them while the
   workspace exists, asleep included (a woken workspace adopts the block); listeners borrow a held
@@ -53,7 +53,7 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
 - [x] Review fixes: sleep/wake adoption and hand-back, hold idle and sleeping blocks at start,
       dedicated check port and users, checks serialized and not cancelled by the request, claim skips
       a number whose ports are in use, holder named on both sides, rules only for given-out blocks,
-      could-not-hold recorded apart from held-by-another (tests for each, each guard removed once and
+      could-not-hold recorded apart from held-by-another; second security review: check ports a range, failed load retried at each check, claim falls back to a squatted number, holds before the network, checks start at once, holder lookups after holding (tests for each, each guard removed once and
       its test seen failing)
 - [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
       listeners and restoring it brings them back; restart and stop/resume under a running chat; each
