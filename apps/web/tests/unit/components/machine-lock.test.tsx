@@ -278,6 +278,8 @@ it('says how to repair a lock that the machine cannot read', async () => {
   show();
   expect(await screen.findByText('sudo /opt/sam/bin/vm-agent machine unlock')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /passkey/ })).toBeNull();
+  // The machine would refuse it.
+  expect(screen.queryByRole('button', { name: 'Update Docker' })).toBeNull();
 });
 
 it('shows no lock where SAM updates nothing, or the machine says nothing about one', async () => {

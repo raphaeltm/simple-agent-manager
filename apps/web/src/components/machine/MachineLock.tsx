@@ -16,7 +16,7 @@ import { machineQueryKeys, machinesQueryOptions } from '../../lib/query-options'
 import { describeTwoFactorError } from '../two-factor/SecondFactorForm';
 import { MachineCommand } from './MachineCommand';
 
-const quoted = new Intl.ListFormat('en', { type: 'conjunction' });
+const quoted = new Intl.ListFormat('en', { type: 'disjunction' });
 
 /** Whether updates from here need a passkey that the machine checks itself, and how to change that. */
 export function MachineLock({

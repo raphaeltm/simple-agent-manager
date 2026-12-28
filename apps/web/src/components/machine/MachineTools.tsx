@@ -112,6 +112,7 @@ export function MachineTools({ node, openChats }: { node: NodeResponse; openChat
               online={online}
               progress={progress}
               terms={data.toolUpdates}
+              refusing={machine.lock?.state === 'broken'}
               onUpdate={() => {
                 update.reset();
                 // The passkey signs what the machine said last, which must not be too old.
@@ -175,17 +176,20 @@ function ToolRow({
   online,
   progress,
   terms,
+  refusing,
   onUpdate,
 }: {
   tool: MachineTool;
   online: boolean;
   progress: string | null;
   terms: MachinesResponse['toolUpdates'];
+  /** The machine takes no update until its owner repaired something there. */
+  refusing: boolean;
   onUpdate: () => void;
 }) {
   const name = toolName(tool.id);
   const manual = tool.canUpdate ? null : howToUpdate(tool, !terms.enabled);
-  const allowed = terms.secondFactor && !terms.waitUntil;
+  const allowed = terms.secondFactor && !terms.waitUntil && !refusing;
   const current = tool.canUpdate && !tool.latest;
   return (
     <li className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-border-default py-3 first:border-t-0 first:pt-0 last:pb-0">

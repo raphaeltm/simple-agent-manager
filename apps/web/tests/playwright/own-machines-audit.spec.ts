@@ -3,6 +3,8 @@
  * the compute pool settings. The mocked server is stateful, so the page learns that a machine came
  * online the way it does in production: by asking again.
  */
+import { createHash, createHmac, createPublicKey, verify } from 'node:crypto';
+
 import { expect, type Page, type Route, test } from '@playwright/test';
 
 import {
@@ -64,6 +66,31 @@ const offline = {
 const oldDocker = {
   tools: [{ id: 'docker', version: '27.3.1', latest: '29.1.2', old: true, canUpdate: true }],
 };
+const LOCK_CODE = '0123456789ABCDEF';
+const lockSetupId = createHmac('sha256', LOCK_CODE).update('sam-machine-lock-id-v1').digest('hex');
+const unlocked = { lock: { state: 'off', passkeys: [], nonce: null }, lockSetupId: null };
+const passkey = (id: string, name = 'My phone') => ({
+  id,
+  name,
+  addedAt: new Date(NOW - 60_000).toISOString(),
+});
+
+/** A device with a fingerprint reader that always says yes, so that the real passkey code runs. */
+async function addAuthenticator(page: Page): Promise<void> {
+  const browser = await page.context().newCDPSession(page);
+  await browser.send('WebAuthn.enable');
+  await browser.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+}
+
 const toolUpdate = (overrides: Record<string, unknown> = {}) => ({
   id: 'u-1',
   tool: 'docker',
@@ -468,6 +495,105 @@ for (const viewport of [
         timeout: 10_000,
       });
       await check(page, 'tools-updated');
+    });
+
+    test('its lock: add a passkey, then update with it', async ({ page }) => {
+      const server = await setup(page, {
+        nodes: [ownNode()],
+        machines: [machine({ ...oldDocker, ...unlocked })],
+      });
+      let sent: Record<string, string> = {};
+      let asked: { signature?: Record<string, string> } = {};
+      await page.route('**/api/machines/node-own/lock-setup/answer', (route) => {
+        sent = route.request().postDataJSON() as Record<string, string>;
+        return route.fulfill({ json: { success: true } });
+      });
+      await addAuthenticator(page);
+      await page.goto('/nodes/node-own');
+      await expect(page.getByText('Machine lock')).toBeVisible();
+      await page.getByRole('button', { name: 'Add a passkey' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Code from the machine').fill('0123-4567-89ab-cdef');
+      await dialog.getByLabel('Name of the passkey').fill('My phone');
+      server.machines = [machine({ ...oldDocker, ...unlocked, lockSetupId })];
+      await dialog.getByRole('button', { name: 'Create passkey' }).click();
+      await expect(dialog.getByText(/The machine is checking the passkey/)).toBeVisible();
+      expect(sent).toMatchObject({ setupId: lockSetupId, name: 'My phone' });
+
+      const lock = { state: 'on', passkeys: [passkey(sent.passkeyId!)], nonce: 'nonce-1' };
+      server.machines = [machine({ ...oldDocker, lock, lockSetupId: null })];
+      await expect(dialog.getByText(/Done/)).toBeVisible({ timeout: 10_000 });
+      await dialog.getByRole('button', { name: 'Close' }).click();
+
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && request.url().endsWith('/node-own/tool-updates')) {
+          asked = request.postDataJSON() as typeof asked;
+        }
+      });
+      await page.getByRole('button', { name: 'Update Docker' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Update' }).click();
+      await page.getByRole('dialog').getByRole('textbox').fill('123456');
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(/Waiting for the machine to pick it up/)).toBeVisible();
+
+      // What the machine checks (`openLock` in packages/vm-agent/internal/machine/lock.go).
+      const bytes = (part: string) => Buffer.from(asked.signature![part]!, 'base64url');
+      const clientData = JSON.parse(bytes('clientData').toString()) as Record<string, string>;
+      expect(Buffer.from(clientData.challenge!, 'base64url').toString()).toBe(
+        'sam-machine-update-v1\nnode-own\ndocker\nnonce-1'
+      );
+      const signed = Buffer.concat([
+        bytes('authenticatorData'),
+        createHash('sha256').update(bytes('clientData')).digest(),
+      ]);
+      const key = createPublicKey({
+        key: Buffer.from(sent.publicKey!, 'base64url'),
+        format: 'der',
+        type: 'spki',
+      });
+      expect(verify('sha256', signed, key, bytes('signature'))).toBe(true);
+    });
+
+    for (const theme of ['dark', 'light'] as const) {
+      test(`its lock: how it looks (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        const server = await setup(page, {
+          nodes: [ownNode({ name: LONG_NAME })],
+          machines: [machine({ ...oldDocker, ...unlocked, name: LONG_NAME })],
+        });
+        await page.goto('/nodes/node-own');
+        await expect(page.getByText('Machine lock')).toBeVisible();
+        await expectTheme(page, theme);
+        await check(page, `lock-off-${theme}`);
+        await page.getByRole('button', { name: 'Add a passkey' }).click();
+        const dialog = page.getByRole('dialog');
+        await dialog.getByLabel('Code from the machine').fill('0123-4567-89AB-CDEF');
+        await dialog.getByRole('button', { name: 'Create passkey' }).click();
+        await expect(dialog.getByText(/not waiting for a passkey/)).toBeVisible();
+        await check(page, `lock-add-${theme}`);
+        await page.keyboard.press('Escape');
+
+        const passkeys = Array.from({ length: 5 }, (_, i) =>
+          passkey(`key-${i}`, i === 0 ? 'x'.repeat(64) : `Security key ${i}`)
+        );
+        server.machines = [
+          machine({ ...oldDocker, lock: { state: 'on', passkeys, nonce: 'nonce-1' } }),
+        ];
+        await page.reload();
+        await expect(page.getByText(/“Security key 4”/)).toBeVisible();
+        await expect(page.getByRole('button', { name: /passkey/ })).toHaveCount(0);
+        await check(page, `lock-on-${theme}`);
+      });
+    }
+
+    test('its lock: broken', async ({ page }) => {
+      await setup(page, {
+        nodes: [ownNode()],
+        machines: [machine({ ...oldDocker, lock: { state: 'broken', passkeys: [], nonce: null } })],
+      });
+      await page.goto('/nodes/node-own');
+      await expect(page.getByText(/vm-agent machine unlock/)).toBeVisible();
+      await check(page, 'lock-broken');
     });
 
     for (const theme of ['dark', 'light'] as const) {
