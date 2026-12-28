@@ -49,7 +49,8 @@ func slotSettings(secret string) []string {
 // launcher did before the hand-over.
 func startAgent(t *testing.T, secret string, handOver bool) (*exec.Cmd, string) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSecretHandOverHelper$")
+	// Through the same wrapper Start uses, so the descriptor is shown to survive it.
+	cmd := exec.Command("/bin/sh", "-c", agentWrapper, os.Args[0], "-test.run=^TestSecretHandOverHelper$")
 	env := append(slotSettings(secret), handOverHelperEnv+"=1")
 	if handOver {
 		read, err := handOverSecret(cmd, env)

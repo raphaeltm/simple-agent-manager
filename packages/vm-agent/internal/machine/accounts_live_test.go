@@ -254,9 +254,9 @@ func TestAccountsOnARealMac(t *testing.T) {
 		got, _ := in("LIVE1", "cat a")
 		return err == nil && address != "" && got == "hi"
 	})
-	// The agent that came back got its secret the same way, and a dump of it leaves no copy.
+	// The agent that came back got its secret the same way, and ending it with SIGQUIT leaves no core.
 	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
-	noCopyInADump(t, r.slots, "LIVE1", command)
+	noCoreFromTheAgent(t, r.slots, "LIVE1", command)
 
 	// Asleep: no process is left, not even one that launchd or cron would start again.
 	if _, err := in("LIVE1", "(nohup sleep 9999 >/dev/null 2>&1 &); mkdir -p ~/Library/Caches/big && echo x > ~/Library/Caches/big/x"); err != nil {

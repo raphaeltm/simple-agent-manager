@@ -348,11 +348,16 @@ func (accountLauncher) as(number int, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// ShieldsSecret: the slot secret never enters the chat agent's environment, which every process of
-// the chat's user can read on macOS (`ps eww`). Start hands it over on a pipe the agent reads once
-// and closes, and the agent then refuses debuggers (childenv.HardenProcess). This does not rely on
-// each chat having its own user: processes of the same user cannot read it either.
+// ShieldsSecret: the slot secret never enters the chat agent's start environment, which macOS shows
+// every process of the chat's user (`ps -E`). Start hands it over on a pipe the agent reads once and
+// closes, and the agent refuses debuggers before it reads it (childenv.HardenProcess). Neither
+// relies on each chat having a user of its own. TestAccountsOnARealMac tries every way a process of
+// the chat's user has to the secret, memory reads through the task port included.
 func (accountLauncher) ShieldsSecret() bool { return true }
+
+// agentWrapper starts a chat's agent with a umask that keeps what the chat makes in shared places,
+// such as /tmp, its own. It passes the agent its arguments and descriptors unchanged.
+const agentWrapper = `umask 077 && exec "$0" "$@"`
 
 // secretFD is the descriptor a chat's agent reads its slot secret from: the first one after
 // standard input, output and error, which is ExtraFiles[0].
@@ -362,20 +367,20 @@ const secretFD = 3
 // the agent's end, which the caller closes once the agent has started. The secret is far shorter
 // than a pipe's buffer, so writing it before the agent reads does not block.
 func handOverSecret(cmd *exec.Cmd, env []string) (*os.File, error) {
-	secret, found := "", false
+	secret := ""
 	kept := make([]string, 0, len(env)+1)
 	for _, entry := range env {
 		name, value, _ := strings.Cut(entry, "=")
 		switch name {
 		case "CALLBACK_TOKEN":
-			secret, found = value, true
+			secret = value
 		case config.EnvCallbackTokenFD, "CALLBACK_TOKEN_FILE":
 			// Only this hand-over says where the secret is.
 		default:
 			kept = append(kept, entry)
 		}
 	}
-	if !found || secret == "" {
+	if secret == "" {
 		return nil, errors.New("the workspace settings carry no slot secret")
 	}
 	read, write, err := os.Pipe()
@@ -405,8 +410,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
-	// Agents like to put things in /tmp, which all chats of a Mac share. So what a chat makes is its own.
-	cmd := a.as(number, "/bin/sh", "-c", `umask 077 && exec "$0"`, spec.Binary)
+	cmd := a.as(number, "/bin/sh", "-c", agentWrapper, spec.Binary)
 	env, err := os.ReadFile(spec.EnvFile)
 	if err != nil {
 		return "", err
