@@ -6,7 +6,7 @@
 #   bash scripts/ci/test-machine-tool-update.sh
 set -euo pipefail
 
-if [ "${CI:-}" != "true" ]; then
+if [[ "${CI:-}" != "true" ]]; then
   echo "This changes the Docker of the machine it runs on. Set CI=true to do that." >&2
   exit 1
 fi
@@ -19,8 +19,11 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.
   sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
 sudo apt-get update --quiet
 
-mapfile -t versions < <(apt-cache madison docker-ce | awk '{ print $3 }')
-if [ "${#versions[@]}" -lt 2 ]; then
+# The newest, and the newest of another Docker: a repaired package alone would show nothing.
+mapfile -t versions < <(
+  apt-cache madison docker-ce | awk '{ split($3, v, "-"); if (!(v[1] in seen)) { seen[v[1]] = 1; print $3 } }'
+)
+if [[ "${#versions[@]}" -lt 2 ]]; then
   echo "Docker's package source has no older version" >&2
   exit 1
 fi

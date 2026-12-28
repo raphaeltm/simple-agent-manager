@@ -130,6 +130,8 @@ export const users = sqliteTable('users', {
   suspendedAt: integer('suspended_at', { mode: 'timestamp_ms' }),
   /** At least one confirmed second factor (migration 0273). Read with every session. */
   twoFactorEnabled: integer('two_factor_enabled', { mode: 'boolean' }).notNull().default(false),
+  /** When a second factor or the recovery codes last changed (migration 0284). */
+  twoFactorChangedAt: integer('two_factor_changed_at'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' })
     .notNull()
     .default(sql`(cast(unixepoch() * 1000 as integer))`),

@@ -82,6 +82,7 @@ interface Server {
   sessions: unknown[];
   machines: unknown[];
   registrationEnabled: boolean;
+  toolUpdates: Record<string, unknown>;
   poolProjects: { id: string; name: string }[];
   effectiveScope: string;
   createError?: string;
@@ -99,6 +100,7 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
     sessions: [makeSession({ nodeId: 'node-own', workspaceId: 'ws-1' })],
     machines: [],
     registrationEnabled: true,
+    toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
     poolProjects: [
       { id: 'proj-web', name: 'Website' },
       { id: 'proj-long', name: LONG_PROJECT },
@@ -183,6 +185,7 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
     }
     return json(route, {
       machines: server.machines,
+      toolUpdates: server.toolUpdates,
       registrationEnabled: server.registrationEnabled,
       maxMachines: 5,
       poolProjects: server.poolProjects,
@@ -484,6 +487,7 @@ for (const viewport of [
         await check(page, `tools-refused-${theme}`);
 
         const long = { version: '28.5.1+dfsg-0ubuntu2~26.04.1-very-long', latest: null };
+        server.nodes = [ownNode({ name: LONG_NAME, ...offline })];
         server.machines = [
           machine({
             ...offline,
@@ -501,6 +505,27 @@ for (const viewport of [
         await check(page, `tools-by-hand-${theme}`);
       });
     }
+
+    test('its tools: without a second factor, and with a new one', async ({ page }) => {
+      const server = await setup(page, {
+        nodes: [ownNode()],
+        machines: [machine(oldDocker)],
+        toolUpdates: { enabled: true, secondFactor: false, waitHours: 24, waitUntil: null },
+      });
+      await page.goto('/nodes/node-own');
+      await expect(page.getByRole('link', { name: 'Set it up' })).toBeVisible();
+      await check(page, 'tools-no-second-factor');
+      server.toolUpdates = {
+        enabled: true,
+        secondFactor: true,
+        waitHours: 24,
+        waitUntil: '2026-12-29T10:30:00.000Z',
+      };
+      await page.reload();
+      await expect(page.getByText(/changed a short time ago/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Update Docker' })).toHaveCount(0);
+      await check(page, 'tools-new-second-factor');
+    });
 
     test('in the compute pool settings', async ({ page }) => {
       const server = await setup(page, {

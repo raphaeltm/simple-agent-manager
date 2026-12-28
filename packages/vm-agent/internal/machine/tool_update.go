@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	toolReportInterval = time.Hour
+	toolReportInterval = 10 * time.Minute
 	toolReportTimeout  = 30 * time.Second
 	toolWatchInterval  = 2 * time.Second
+	// A request expires meanwhile, and SAM then says so.
+	toolUpdateWaitsForSlots = 5 * time.Minute
 	// New chats wait for an update, but not for one that hangs.
 	toolUpdateHoldsChats = 30 * time.Minute
 	toolUpdateUnit       = "sam-tool-update"
@@ -35,7 +37,7 @@ type requestedUpdate struct {
 type updateRecord struct {
 	requestedUpdate
 	StartedAt time.Time `json:"startedAt"`
-	// Result is set here only when the update never ran. Otherwise the update writes its own file.
+	// Result is set here only as long as the update has not begun. Then it writes its own file.
 	Result *toolResult `json:"result,omitempty"`
 }
 
@@ -60,14 +62,18 @@ func newToolKeeper() *toolKeeper {
 }
 
 // startToolUpdate runs the update apart from this service. An update of SAM, or a restart of the
-// service, would otherwise stop the package manager in the middle of its work.
+// service, would otherwise stop the package manager in the middle of its work. When the machine shuts
+// down, only SAM's program is told, and gets the time to finish what must not be cut off.
 func startToolUpdate(ctx context.Context, layout Layout, tool string) error {
 	return command(ctx, "systemd-run", "--quiet", "--collect", "--unit", toolUpdateUnit,
+		"--property=KillMode=mixed", "--property=TimeoutStopSec=20min",
 		layout.Binary(), "machine", updateToolCommand, tool)
 }
 
 func toolUpdateRuns(ctx context.Context) bool {
-	return command(ctx, "systemctl", "is-active", "--quiet", toolUpdateUnit) == nil
+	state, err := output(ctx, "systemctl", "show", "--property=ActiveState", "--value", toolUpdateUnit+".service")
+	// Without an answer it may well run, and is asked again.
+	return err != nil || (state != "inactive" && state != "failed")
 }
 
 // updateTool is what that unit runs.
@@ -76,7 +82,11 @@ func updateTool(ctx context.Context, layout Layout, host hostTools, tool string)
 	if update == nil {
 		return fmt.Errorf("SAM has no update for %q on this machine", tool)
 	}
-	return writeJSONFile(layout.updateResult(), update(host, ctx))
+	result := update(host, ctx)
+	if ctx.Err() != nil && result.Status == toolFailed {
+		result.Problem, result.Packages = problemInterrupted, nil
+	}
+	return writeJSONFile(layout.updateResult(), result)
 }
 
 // report returns the tools of this machine, or nil if they are not known. It asks them once in a while.
@@ -121,6 +131,28 @@ func (m *slotManager) holdStarts() (release func(), ok bool) {
 	}), true
 }
 
+// beginRestart announces that a slot which was running before is started again. It fails while an
+// update keeps slots from starting.
+func (m *slotManager) beginRestart() (ended func(), ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.held != nil {
+		return nil, false
+	}
+	m.restarting++
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.restarting--
+	}, true
+}
+
+func (m *slotManager) restartingCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.restarting
+}
+
 // startsHeld returns what a start has to wait for, or nil.
 func (m *slotManager) startsHeld() <-chan struct{} {
 	m.mu.Lock()
@@ -128,46 +160,75 @@ func (m *slotManager) startsHeld() <-chan struct{} {
 	return m.held
 }
 
-// takeToolUpdate accepts an update that this machine's owner asked for. SAM hands each one out once,
-// so nothing happens here before it has confirmed that this machine may have it.
+// takeToolUpdate accepts an update that this machine's owner asked for. It returns at once: slots that
+// are started again right now need Docker, and come first.
 func (m *slotManager) takeToolUpdate(ctx context.Context, wants *requestedUpdate) {
-	if wants == nil || validWorkspaceID(wants.ID) != nil || exists(m.layout.updateRecord()) {
+	if wants == nil || validWorkspaceID(wants.ID) != nil {
+		return
+	}
+	if exists(m.layout.updateRecord()) {
+		slog.Warn("machine: requested update waits, an earlier one has not ended", "tool", wants.Tool)
 		return
 	}
 	release, ok := m.holdStarts()
 	if !ok {
 		return // SAM offers it again
 	}
-	record := updateRecord{requestedUpdate: *wants, StartedAt: time.Now().UTC()}
+	go func() {
+		for wait := time.Now().Add(toolUpdateWaitsForSlots); m.restartingCount() > 0; pause(ctx, m.tools.every) {
+			if ctx.Err() != nil || time.Now().After(wait) {
+				release()
+				return
+			}
+		}
+		m.runToolUpdate(ctx, *wants, release)
+	}()
+}
+
+// runToolUpdate does an update, unless SAM refuses it. SAM hands each one out once, so nothing
+// happens here before it has confirmed that this machine may have it.
+func (m *slotManager) runToolUpdate(ctx context.Context, wants requestedUpdate, release func()) {
+	interrupted := &toolResult{Status: toolFailed, Problem: problemInterrupted}
+	// The record comes first: after a power cut SAM must still hear about this update.
+	record := updateRecord{requestedUpdate: wants, StartedAt: time.Now().UTC(), Result: interrupted}
+	if err := writeJSONFile(m.layout.updateRecord(), record); err != nil {
+		slog.Error("machine: update not recorded, so it does not run", "error", err)
+		release()
+		return
+	}
 	err := m.cp.toolUpdate(ctx, record.ID, "start", struct{}{})
 	var refused *statusError
-	if errors.As(err, &refused) {
+	if errors.As(err, &refused) && refused.status/100 == 4 {
 		slog.Warn("machine: SAM took a requested update back", "tool", wants.Tool, "error", err)
+		m.forgetToolUpdate()
 		release()
 		return
 	}
 	switch {
 	case err != nil: // SAM may believe that it runs
 		slog.Error("machine: requested update not started, SAM did not answer", "tool", wants.Tool, "error", err)
-		record.Result = &toolResult{Status: toolFailed, Problem: problemInterrupted}
 	case toolUpdaters[m.tools.host.system][wants.Tool] == nil:
 		slog.Error("machine: SAM asked for an update that this version does not have", "tool", wants.Tool)
 		record.Result = &toolResult{Status: toolFailed, Problem: problemUnknownTool}
-	}
-	// The record comes first: after a power cut SAM must still hear about this update.
-	_ = os.Remove(m.layout.updateResult())
-	if err := writeJSONFile(m.layout.updateRecord(), record); err != nil {
-		slog.Error("machine: update not recorded, so it does not run", "error", err)
-		record.Result = &toolResult{Status: toolFailed, Problem: problemInterrupted}
-	}
-	if record.Result == nil {
-		slog.Info("machine: its owner asked for an update", "tool", wants.Tool, "id", wants.ID)
-		if err := m.tools.start(ctx, m.layout, wants.Tool); err != nil {
+	default:
+		_ = os.Remove(m.layout.updateResult())
+		record.Result = nil
+		if err = writeJSONFile(m.layout.updateRecord(), record); err == nil {
+			slog.Info("machine: its owner asked for an update", "tool", wants.Tool, "id", wants.ID)
+			err = m.tools.start(ctx, m.layout, wants.Tool)
+		}
+		if err != nil {
 			slog.Error("machine: update not started", "tool", wants.Tool, "error", err)
-			record.Result = &toolResult{Status: toolFailed, Problem: problemInterrupted}
+			record.Result = interrupted
 		}
 	}
-	go m.finishToolUpdate(ctx, record, release)
+	m.finishToolUpdate(ctx, record, release)
+}
+
+func (m *slotManager) forgetToolUpdate() {
+	if err := os.Remove(m.layout.updateRecord()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Error("machine: record of an update not deleted", "error", err)
+	}
 }
 
 // resumeToolUpdate goes on with an update that was under way when this service last ended.
@@ -198,23 +259,29 @@ func (m *slotManager) finishToolUpdate(ctx context.Context, record updateRecord,
 		if time.Since(record.StartedAt) > toolUpdateHoldsChats {
 			release()
 		}
-		if pause(ctx, m.tools.every); ctx.Err() != nil {
+		pause(ctx, m.tools.every)
+		if ctx.Err() != nil {
 			return // the next service goes on
 		}
 	}
-	if ctx.Err() != nil {
-		return
-	}
 	release()
 	m.tools.forgetReport()
+	m.tellToolResult(ctx, record)
+}
+
+// tellToolResult repeats how an update ended until SAM has an answer.
+func (m *slotManager) tellToolResult(ctx context.Context, record updateRecord) {
+	// With the versions of now, or the page would show the old ones beside this result.
+	ending := struct {
+		*toolResult
+		Tools []toolReport `json:"tools,omitempty"`
+	}{record.Result, m.tools.report(ctx)}
 	for delay := time.Second; ctx.Err() == nil; delay = min(2*delay, time.Minute) {
-		err := m.cp.toolUpdate(ctx, record.ID, "finish", record.Result)
+		err := m.cp.toolUpdate(ctx, record.ID, "finish", ending)
 		var refused *statusError
 		if err == nil || (errors.As(err, &refused) && slices.Contains([]int{400, 401, 404, 409, 410}, refused.status)) {
 			slog.Info("machine: update ended", "tool", record.Tool, "status", record.Result.Status, "problem", record.Result.Problem, "error", err)
-			if err := os.Remove(m.layout.updateRecord()); err != nil && !errors.Is(err, os.ErrNotExist) {
-				slog.Error("machine: record of an update not deleted", "error", err)
-			}
+			m.forgetToolUpdate()
 			return
 		}
 		slog.Warn("machine: SAM does not know yet how the update ended", "error", err)

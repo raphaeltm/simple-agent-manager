@@ -1,5 +1,11 @@
 /** The tools on the page of a person's own machine, against a server that behaves like the real one. */
-import type { Machine, MachineTool, MachineToolUpdate } from '@simple-agent-manager/shared';
+import type {
+  Machine,
+  MachinesResponse,
+  MachineTool,
+  MachineToolUpdate,
+  NodeResponse,
+} from '@simple-agent-manager/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -30,6 +36,7 @@ vi.mock('../../../src/lib/api/two-factor', async (importOriginal) => ({
 vi.mock('../../../src/lib/poll-intervals', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/lib/poll-intervals')>()),
   MACHINE_TOOL_UPDATE_POLL_MS: 20,
+  NODE_DETAIL_POLL_MS: 20,
 }));
 
 import { MachineTools } from '../../../src/components/machine/MachineTools';
@@ -57,11 +64,21 @@ const lastUpdate = (overrides: Partial<MachineToolUpdate> = {}): MachineToolUpda
 
 /** What the server knows; `proved` is whether the person just used their second factor. */
 let machine: Machine;
-let account: { hasSecondFactor: boolean; proved: boolean };
+let terms: MachinesResponse['toolUpdates'];
+let proved: boolean;
+let node: NodeResponse;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  account = { hasSecondFactor: true, proved: false };
+  terms = { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null };
+  proved = false;
+  node = {
+    id: 'node-1',
+    status: 'running',
+    healthStatus: 'healthy',
+    nodeClass: 'user-owned',
+    lastHeartbeatAt: new Date().toISOString(),
+  } as NodeResponse;
   machine = {
     id: 'join-1',
     nodeId: 'node-1',
@@ -81,21 +98,19 @@ beforeEach(() => {
   };
   mocks.listMachines.mockImplementation(async () => ({
     machines: [machine],
+    toolUpdates: terms,
     registrationEnabled: true,
     maxMachines: 5,
     poolProjects: [],
   }));
   mocks.verifyTotp.mockImplementation(async () => {
-    account.proved = true;
+    proved = true;
   });
   mocks.requestMachineToolUpdate.mockImplementation(async () => {
-    if (!account.hasSecondFactor) {
-      throw new ApiClientError('SECOND_FACTOR_SETUP_REQUIRED', 'Set it up first', 403);
-    }
-    if (!account.proved) {
+    if (!proved) {
       throw new ApiClientError('SECOND_FACTOR_STEP_UP_REQUIRED', 'Verify again', 403);
     }
-    account.proved = false;
+    proved = false;
     machine = {
       ...machine,
       toolUpdate: lastUpdate({ status: 'requested', toVersion: null, finishedAt: null }),
@@ -106,10 +121,15 @@ beforeEach(() => {
 const show = (openChats = 0) =>
   renderWithQuery(
     <MemoryRouter>
-      <MachineTools nodeId="node-1" openChats={openChats} />
+      <MachineTools node={node} openChats={openChats} />
     </MemoryRouter>
   );
 const updateButton = () => screen.findByRole('button', { name: 'Update Docker' });
+async function prove(user: ReturnType<typeof userEvent.setup>, code?: HTMLElement) {
+  await user.type(code ?? (await screen.findByLabelText(/code/i)), '123456');
+  const verify = screen.queryByRole('button', { name: /verify|confirm|continue/i });
+  if (verify) await user.click(verify);
+}
 async function askAndAccept(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await updateButton());
   const dialog = screen.getByRole('dialog');
@@ -127,16 +147,17 @@ describe('updating a tool', () => {
     await user.click(await updateButton());
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('Update Docker on Attic?');
-    expect(dialog).toHaveTextContent('The 2 chats that are open on this machine are interrupted');
-    expect(dialog).toHaveTextContent('does not protect the machine from the people who run this');
+    expect(dialog).toHaveTextContent('The 2 chats that are open on this machine stop working');
+    expect(dialog).toHaveTextContent('but not from the people who run this SAM installation');
     expect(mocks.requestMachineToolUpdate).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Update' }));
 
-    await user.type(await screen.findByLabelText(/code/i), '123456');
-    const verify = screen.queryByRole('button', { name: /verify|confirm|continue/i });
-    if (verify) await user.click(verify);
+    // The second factor comes before SAM hears of the update, also if it was used a moment ago.
+    const code = await screen.findByLabelText(/code/i);
+    expect(mocks.requestMachineToolUpdate).not.toHaveBeenCalled();
+    await prove(user, code);
     expect(await screen.findByText(/Waiting for the machine to pick it up/)).toBeInTheDocument();
-    expect(mocks.requestMachineToolUpdate).toHaveBeenLastCalledWith('node-1', { tool: 'docker' });
+    expect(mocks.requestMachineToolUpdate.mock.calls).toEqual([['node-1', { tool: 'docker' }]]);
     expect(screen.getByRole('button', { name: 'Updating…' })).toBeDisabled();
 
     machine = { ...machine, toolUpdate: lastUpdate({ status: 'running', finishedAt: null }) };
@@ -159,19 +180,28 @@ describe('updating a tool', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(async () => expect(await updateButton()).toBeEnabled());
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(mocks.requestMachineToolUpdate).toHaveBeenCalledTimes(1);
+    expect(mocks.requestMachineToolUpdate).not.toHaveBeenCalled();
     expect(machine.toolUpdate).toBeNull();
   });
 
   it('sends a person without a second factor to the page that sets it up', async () => {
-    account.hasSecondFactor = false;
-    const user = userEvent.setup();
+    terms = { ...terms, secondFactor: false };
     show();
-    await askAndAccept(user);
     expect(await screen.findByRole('link', { name: 'Set it up' })).toHaveAttribute(
       'href',
       '/settings/security'
     );
+    expect(screen.getByText(/start to work 24 hours later/)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says until when a new second factor cannot be used, and offers the button after that', async () => {
+    terms = { ...terms, waitUntil: '2026-12-29T10:00:00.000Z' };
+    show();
+    expect(await screen.findByText(/changed a short time ago.*Dec 29, 2026/)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    terms = { ...terms, waitUntil: null };
+    expect(await updateButton()).toBeEnabled();
   });
 
   it('shows why the server refused', async () => {
@@ -181,12 +211,23 @@ describe('updating a tool', () => {
     const user = userEvent.setup();
     show();
     await askAndAccept(user);
+    await prove(user);
     expect(await screen.findByText('An update already runs on this machine.')).toBeInTheDocument();
+    // The one it speaks of appears, and says more.
+    machine = {
+      ...machine,
+      toolUpdate: lastUpdate({ status: 'running', toVersion: null, finishedAt: null }),
+    };
+    expect(await screen.findByText(/The machine is updating Docker/)).toBeInTheDocument();
+    expect(screen.queryByText('An update already runs on this machine.')).not.toBeInTheDocument();
   });
 
   it('is not possible while the machine is offline', async () => {
-    machine = { ...machine, healthStatus: 'unhealthy' };
+    node = { ...node, healthStatus: 'unhealthy' };
+    machine = { ...machine, toolUpdate: lastUpdate({ status: 'requested', finishedAt: null }) };
     show();
+    expect(await screen.findByText(/The machine is offline.*expires/)).toBeInTheDocument();
+    machine = { ...machine, toolUpdate: null };
     expect(await screen.findByRole('button', { name: 'Machine is offline' })).toBeDisabled();
   });
 });
@@ -206,20 +247,30 @@ describe('what the page says about tools', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('says so when the installation does not allow updates', async () => {
+    terms = { ...terms, enabled: false };
+    machine = { ...machine, tools: [{ ...docker, canUpdate: false }] };
+    show();
+    expect(await screen.findByText(/turned off on this installation/)).toBeInTheDocument();
+  });
+
   it('shows nothing until the machine has named its tools', async () => {
     machine = { ...machine, tools: null };
     const { container } = show();
-    await waitFor(() => expect(mocks.listMachines).toHaveBeenCalled());
-    await waitFor(() => expect(container.textContent).toBe(''));
+    await waitFor(() => expect(mocks.listMachines.mock.calls.length).toBeGreaterThan(2));
+    expect(container.textContent).toBe('');
+    machine = { ...machine, tools: [docker] };
+    expect(await screen.findByText('Your tools')).toBeInTheDocument();
   });
 
   it.each([
     [{ status: 'current' }, /has the newest Docker/],
+    [{ fromVersion: '29.1.2' }, /with a fix. Its version is still 29.1.2/],
     [{ status: 'expired' }, /did not pick up the update/],
     [{ status: 'lost' }, /never said how it ended/],
     [
       { status: 'failed', problem: 'held', packages: ['docker-ce'] },
-      /fixed the version.*docker-ce/,
+      /set to stay at their version.*docker-ce/,
     ],
     [{ status: 'failed', problem: 'other_packages', packages: ['curl'] }, /do not belong.*curl/],
     [{ status: 'failed', problem: 'unfinished_packages' }, /dpkg --configure -a/],
@@ -227,6 +278,8 @@ describe('what the page says about tools', () => {
     [{ status: 'failed', problem: 'package_manager' }, /journalctl -u sam-tool-update/],
     [{ status: 'failed', problem: 'tool_silent' }, /does not answer/],
     [{ status: 'failed', problem: 'interrupted' }, /cut off/],
+    [{ status: 'failed', problem: 'unknown_tool' }, /cannot update Docker/],
+    [{ status: 'failed', problem: 'not_updatable' }, /cannot update Docker/],
     [{ status: 'failed', problem: 'a_word_from_a_newer_machine' }, /failed on the machine/],
   ] as [Partial<MachineToolUpdate>, RegExp][])('explains %j', async (update, text) => {
     machine = { ...machine, toolUpdate: lastUpdate(update) };

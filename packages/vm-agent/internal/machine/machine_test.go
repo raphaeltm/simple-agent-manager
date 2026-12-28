@@ -47,6 +47,7 @@ type fakeSAM struct {
 	files   map[string]string
 	status  map[string]int
 	drops   string // the path whose calls lose their connection
+	onCall  func(path string)
 }
 
 func (f *fakeSAM) setStatus(path string, status int) {
@@ -73,6 +74,9 @@ func newFakeSAM(t *testing.T) *fakeSAM {
 		f.got = append(f.got, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
 		status := f.status[r.URL.Path]
 		f.mu.Unlock()
+		if f.onCall != nil {
+			f.onCall(r.URL.Path)
+		}
 		if f.drops == r.URL.Path {
 			panic(http.ErrAbortHandler)
 		}

@@ -87,7 +87,9 @@ export async function getTwoFactorStatus(env: Env, userId: string): Promise<TwoF
  * Statements that recompute `users.two_factor_enabled` from the factors that exist and, when that
  * turns it off, drop the recovery codes (they only stand in for a factor). Always run them in the
  * same batch as the write that added or removed a factor, so the flag can never disagree with the
- * factor tables even if the request dies halfway.
+ * factor tables even if the request dies halfway. They also note when that was: an action that needs
+ * a factor its owner has had for a while (`machine-tool-updates.ts`) must see one that was added and
+ * removed again, too.
  */
 function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[] {
   return [
@@ -95,8 +97,8 @@ function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[
       `UPDATE users SET two_factor_enabled = (
          EXISTS (SELECT 1 FROM user_totp_factors WHERE user_id = ? AND confirmed_at IS NOT NULL)
          OR EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = ?)
-       ) WHERE id = ?`
-    ).bind(userId, userId, userId),
+       ), two_factor_changed_at = ? WHERE id = ?`
+    ).bind(userId, userId, Date.now(), userId),
     env.DATABASE.prepare(
       `DELETE FROM user_recovery_codes WHERE user_id = ?
        AND (SELECT two_factor_enabled FROM users WHERE id = ?) = 0`
@@ -145,6 +147,10 @@ export async function issueRecoveryCodes(
       `INSERT INTO user_recovery_codes (id, user_id, code_hash, created_at)
        SELECT column1, column2, column3, column4 FROM (VALUES ${rows}) WHERE ${stillEnabled}`
     ).bind(...values, ...guard),
+    // Someone who has the new codes can prove the second factor, as with a new authenticator.
+    env.DATABASE.prepare(
+      `UPDATE users SET two_factor_changed_at = ? WHERE id = ? AND ${stillEnabled}`
+    ).bind(now, input.userId, ...guard),
   ]);
   if (inserted?.meta.changes !== codes.length) {
     log.warn('two_factor.recovery_codes_refused', {

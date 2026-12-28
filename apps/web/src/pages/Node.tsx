@@ -378,7 +378,7 @@ export function Node() {
 
           {isOwnMachine && (
             <MachineTools
-              nodeId={node.id}
+              node={node}
               openChats={
                 workspaces.filter((ws) => OPEN_WORKSPACE_STATUSES.includes(ws.status)).length
               }

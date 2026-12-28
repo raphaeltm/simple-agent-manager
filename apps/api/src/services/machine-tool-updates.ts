@@ -6,10 +6,13 @@
  * refuses a name it does not have. The machine collects the request with its next token request, so it
  * needs no way in, and takes it once (`takeToolUpdate`).
  *
- * Only the person who added the machine can ask, with a second factor they used for this update: the
- * `confirmation` column is unique, so one proof starts one update.
+ * Only the person who added the machine can ask, with a second factor they used moments ago. The
+ * `confirmation` column is unique, so one proof starts one update. A factor or recovery code that is
+ * new confirms none (`machines.toolUpdateFactorHours`): whoever got into an account could add their
+ * own. The request ends with the session that made it, so signing out or a reset takes it back.
  */
 import {
+  type MachinesResponse,
   type MachineTool,
   type MachineToolUpdate,
   type MachineToolUpdateStatus,
@@ -21,17 +24,19 @@ import * as v from 'valibot';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
-import { errors } from '../middleware/error';
+import { AppError, errors } from '../middleware/error';
 import { stepUpRequiredError } from '../middleware/two-factor';
 import { resolveAdminSetting } from './admin-settings-resolution';
 import { liveMachineSql } from './capacity-pool-precedence';
 import { machineSetting } from './machine-enrollment';
+import { SECOND_FACTOR_TOO_NEW } from './two-factor/session-state';
 
 /**
  * A machine that began and stays silent for this long was switched off or lost its data. It is far
  * longer than an update takes: the machine gives its preparations 15 minutes.
  */
 const LOST_AFTER_MS = 2 * 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
 
 /**
  * The oldest major version that its makers still look after, December 2026: Docker and macOS by
@@ -59,6 +64,8 @@ const ToolsSchema = v.pipe(
 
 /** What a machine says about how an update ended. */
 export const ToolUpdateResultSchema = v.object({
+  /** The versions it has now, so that the page does not show the old ones beside the result. */
+  tools: v.optional(v.unknown()),
   status: v.picklist(['succeeded', 'current', 'failed']),
   problem: v.optional(v.pipe(v.string(), v.regex(/^[a-z_]{1,40}$/))),
   packages: v.optional(
@@ -70,7 +77,7 @@ export const ToolUpdateResultSchema = v.object({
   fromVersion: v.optional(VersionSchema),
   toVersion: v.optional(VersionSchema),
 });
-export type ToolUpdateResult = v.InferOutput<typeof ToolUpdateResultSchema>;
+export type ToolUpdateResult = Omit<v.InferOutput<typeof ToolUpdateResultSchema>, 'tools'>;
 
 function isUpdatable(tool: string): tool is UpdatableMachineTool {
   return (UPDATABLE_MACHINE_TOOLS as readonly string[]).includes(tool);
@@ -98,24 +105,55 @@ export function readMachineTools(toolsJson: string | null): MachineTool[] | null
   }));
 }
 
-/** Keep what a machine says about its tools. An odd report changes nothing. */
-export async function recordMachineTools(env: Env, nodeId: string, report: unknown): Promise<void> {
+/**
+ * Keep what a machine says about its tools. An odd report changes nothing, and neither does the same
+ * one again: a machine sends it with every token request, so that costs no write.
+ */
+export async function recordMachineTools(
+  env: Env,
+  machine: { nodeId: string; tools: string | null },
+  report: unknown
+): Promise<void> {
   if (report === undefined) return;
+  const { nodeId } = machine;
   const parsed = v.safeParse(ToolsSchema, report);
   if (!parsed.success) {
     log.warn('machine_tools.report_refused', { nodeId, issue: parsed.issues[0].message });
     return;
   }
   const tools = JSON.stringify(parsed.output);
-  await env.DATABASE.prepare(
-    `UPDATE machine_enrollments SET tools_json = ?1 WHERE node_id = ?2 AND tools_json IS NOT ?1`
-  )
+  if (tools === machine.tools) return;
+  await env.DATABASE.prepare(`UPDATE machine_enrollments SET tools_json = ? WHERE node_id = ?`)
     .bind(tools, nodeId)
     .run();
 }
 
 export async function toolUpdatesEnabled(env: Env): Promise<boolean> {
   return (await resolveAdminSetting(env, 'machines.toolUpdatesEnabled')) === true;
+}
+
+/** What this person's updates depend on, besides the machine. */
+export async function toolUpdateTerms(
+  env: Env,
+  userId: string
+): Promise<MachinesResponse['toolUpdates']> {
+  const [enabled, waitHours, user] = await Promise.all([
+    toolUpdatesEnabled(env),
+    machineSetting(env, 'machines.toolUpdateFactorHours'),
+    env.DATABASE.prepare(
+      `SELECT two_factor_enabled AS secondFactor, two_factor_changed_at AS changedAt
+         FROM users WHERE id = ?`
+    )
+      .bind(userId)
+      .first<{ secondFactor: number; changedAt: number | null }>(),
+  ]);
+  const until = (user?.changedAt ?? 0) + waitHours * HOUR_MS;
+  return {
+    enabled,
+    secondFactor: user?.secondFactor === 1,
+    waitHours,
+    waitUntil: until > Date.now() ? new Date(until).toISOString() : null,
+  };
 }
 
 /** Ask a machine for an update. The caller has checked the person and their second factor. */
@@ -146,7 +184,10 @@ export async function requestToolUpdate(
 
   const id = ulid();
   const now = Date.now();
-  const minutes = await machineSetting(env, 'machines.toolUpdateRequestMinutes');
+  const [minutes, factorHours] = await Promise.all([
+    machineSetting(env, 'machines.toolUpdateRequestMinutes'),
+    machineSetting(env, 'machines.toolUpdateFactorHours'),
+  ]);
   const confirmation = `${input.proof.sessionId}:${input.proof.provedAtMs}`;
   const [, inserted] = await env.DATABASE.batch([
     closeStaleStatement(env, input.nodeId, now),
@@ -155,7 +196,9 @@ export async function requestToolUpdate(
       `INSERT INTO machine_tool_updates
          (id, user_id, node_id, machine_name, tool, status, confirmation, from_version, requested_at, expires_at)
        SELECT ?, n.user_id, n.id, n.name, ?, 'requested', ?, ?, ?, ?
-         FROM nodes n WHERE n.id = ? AND n.user_id = ? AND ${liveMachineSql('n')}
+         FROM nodes n JOIN users u ON u.id = n.user_id
+        WHERE n.id = ? AND n.user_id = ? AND ${liveMachineSql('n')}
+          AND COALESCE(u.two_factor_changed_at, 0) <= ?
        ON CONFLICT DO NOTHING`
     ).bind(
       id,
@@ -165,10 +208,16 @@ export async function requestToolUpdate(
       new Date(now).toISOString(),
       new Date(now + minutes * 60_000).toISOString(),
       input.nodeId,
-      input.userId
+      input.userId,
+      now - factorHours * HOUR_MS
     ),
   ]);
   if (!inserted?.meta.changes) {
+    const { waitUntil } = await toolUpdateTerms(env, input.userId);
+    if (waitUntil) {
+      log.warn('machine_tools.update_refused_new_factor', { ...idsOf(input), waitUntil });
+      throw tooNewError(Date.parse(waitUntil) - now);
+    }
     const used = await env.DATABASE.prepare(
       `SELECT 1 FROM machine_tool_updates WHERE confirmation = ?`
     )
@@ -179,6 +228,15 @@ export async function requestToolUpdate(
   }
   log.info('machine_tools.update_requested', { ...idsOf(input), updateId: id, tool: input.tool });
   return { id, machineName: machine.name };
+}
+
+function tooNewError(waitMs: number): AppError {
+  const hours = Math.ceil(waitMs / HOUR_MS);
+  return new AppError(
+    403,
+    SECOND_FACTOR_TOO_NEW,
+    `Your two-factor authentication changed a short time ago. To protect your machines, updates from here work again in ${hours === 1 ? 'an hour' : `${hours} hours`}.`
+  );
 }
 
 const idsOf = ({ nodeId, userId }: { nodeId: string; userId: string }) => ({ nodeId, userId });
@@ -197,22 +255,41 @@ export async function waitingToolUpdate(
   env: Env,
   nodeId: string
 ): Promise<{ id: string; tool: string } | null> {
-  const waiting = await env.DATABASE.prepare(
-    `SELECT id, tool FROM machine_tool_updates
-      WHERE node_id = ? AND status = 'requested' AND expires_at > ?`
+  // The condition of the unique index, so there is one row at most.
+  const open = await env.DATABASE.prepare(
+    `SELECT id, tool, status, expires_at AS expiresAt FROM machine_tool_updates
+      WHERE node_id = ? AND status IN ('requested', 'running')`
   )
-    .bind(nodeId, new Date().toISOString())
-    .first<{ id: string; tool: string }>();
-  return waiting && (await toolUpdatesEnabled(env)) ? waiting : null;
+    .bind(nodeId)
+    .first<{ id: string; tool: string; status: string; expiresAt: string }>();
+  if (open?.status !== 'requested' || Date.parse(open.expiresAt) <= Date.now()) return null;
+  if (await toolUpdatesEnabled(env)) return { id: open.id, tool: open.tool };
+  // Turned off since then: it must not run when updates are turned on again.
+  await endOpenToolUpdates(env, nodeId);
+  return null;
+}
+
+/** For a machine that is removed or may not update any more: nothing would end these otherwise. */
+export async function endOpenToolUpdates(env: Env, nodeId: string): Promise<void> {
+  await env.DATABASE.prepare(
+    `UPDATE machine_tool_updates
+        SET status = CASE status WHEN 'requested' THEN 'expired' ELSE 'lost' END, finished_at = ?
+      WHERE node_id = ? AND status IN ('requested', 'running')`
+  )
+    .bind(new Date().toISOString(), nodeId)
+    .run();
 }
 
 /** The machine takes an update. Only the first call for a request that still counts succeeds. */
 export async function takeToolUpdate(env: Env, nodeId: string, id: string): Promise<void> {
   if (!(await toolUpdatesEnabled(env))) throw errors.conflict('Updating tools is turned off');
   const now = new Date().toISOString();
+  // `confirmation` begins with the session that asked. It is gone after signing out or a reset.
   const taken = await env.DATABASE.prepare(
     `UPDATE machine_tool_updates SET status = 'running', started_at = ?1
-      WHERE id = ?2 AND node_id = ?3 AND status = 'requested' AND expires_at > ?1`
+      WHERE id = ?2 AND node_id = ?3 AND status = 'requested' AND expires_at > ?1
+        AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = machine_tool_updates.user_id
+          AND s.id = substr(confirmation, 1, instr(confirmation, ':') - 1))`
   )
     .bind(now, id, nodeId)
     .run();

@@ -1,11 +1,17 @@
-import type { MachineTool, UpdatableMachineTool } from '@simple-agent-manager/shared';
+import type {
+  MachinesResponse,
+  MachineTool,
+  NodeResponse,
+  UpdatableMachineTool,
+} from '@simple-agent-manager/shared';
 import { Alert, Button, Chip } from '@simple-agent-manager/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Wrench } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
+import { ApiClientError } from '../../lib/api/client';
 import { requestMachineToolUpdate } from '../../lib/api/machines';
 import { isSecondFactorSetupRequired } from '../../lib/api/two-factor';
 import {
@@ -16,41 +22,59 @@ import {
   updateNews,
 } from '../../lib/machine-tools';
 import { machineStatus } from '../../lib/own-machine';
-import { MACHINE_TOOL_UPDATE_POLL_MS } from '../../lib/poll-intervals';
+import { MACHINE_TOOL_UPDATE_POLL_MS, NODE_DETAIL_POLL_MS } from '../../lib/poll-intervals';
 import { machineQueryKeys, machinesQueryOptions } from '../../lib/query-options';
-import { timeAgo } from '../../lib/time-utils';
+import { formatDateTime } from '../../lib/time-utils';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Section } from '../node/Section';
 import { SectionHeader } from '../node/SectionHeader';
 import { StepUpCancelledError, useStepUp } from '../two-factor/StepUp';
 
 /** The versions of the owner's tools on their machine, and the button that updates one. */
-export function MachineTools({ nodeId, openChats }: { nodeId: string; openChats: number }) {
+export function MachineTools({ node, openChats }: { node: NodeResponse; openChats: number }) {
+  const nodeId = node.id;
   const queryScope = useQueryScope();
   const queryClient = useQueryClient();
   const { data } = useQuery({
     ...machinesQueryOptions(queryScope),
     refetchInterval: ({ state }) => {
       const machine = state.data?.machines.find((entry) => entry.nodeId === nodeId);
-      return updateIsOpen(machine?.toolUpdate) ? MACHINE_TOOL_UPDATE_POLL_MS : false;
+      return updateIsOpen(machine?.toolUpdate) ? MACHINE_TOOL_UPDATE_POLL_MS : NODE_DETAIL_POLL_MS;
     },
   });
   const machine = data?.machines.find((entry) => entry.nodeId === nodeId);
   const [confirming, setConfirming] = useState<UpdatableMachineTool | null>(null);
   const { withStepUp, stepUpDialog } = useStepUp();
   const update = useMutation({
+    onMutate: () => ({ before: machine?.toolUpdate?.id }),
     mutationFn: (tool: UpdatableMachineTool) =>
-      withStepUp(() => requestMachineToolUpdate(nodeId, { tool })),
+      withStepUp(() => requestMachineToolUpdate(nodeId, { tool }), { always: true }),
     // Also after a refusal: another tab may have started one.
     onSettled: () => queryClient.invalidateQueries({ queryKey: machineQueryKeys.all(queryScope) }),
   });
 
-  if (!machine?.tools?.length) return null;
-  const online = machineStatus(machine)?.label === 'Online';
+  // The button that opened the dialogs is disabled by then, so the keyboard would start over.
+  const content = useRef<HTMLDivElement>(null);
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !update.isPending && document.activeElement === document.body) {
+      content.current?.focus();
+    }
+    wasPending.current = update.isPending;
+  }, [update.isPending]);
+
+  if (!data || !machine?.tools?.length) return null;
+  const online = machineStatus(node)?.label === 'Online';
   const last = machine.toolUpdate;
-  const busy = update.isPending || updateIsOpen(last);
-  const news = last ? updateNews(last) : null;
-  const failed = update.error && !(update.error instanceof StepUpCancelledError);
+  const waiting = updateIsOpen(last) ? 'Updating…' : null;
+  const progress = update.isPending ? 'Confirming…' : waiting;
+  // An update that appeared since then says more: this tab's request got through after all, or
+  // another tab was first.
+  const failed =
+    update.error &&
+    !(update.error instanceof StepUpCancelledError) &&
+    last?.id === update.context?.before;
+  const news = last && !update.isPending ? updateNews(last, online) : null;
 
   return (
     <Section>
@@ -60,50 +84,47 @@ export function MachineTools({ nodeId, openChats }: { nodeId: string; openChats:
         title="Your tools"
         description="Programs of yours on this machine that chats depend on"
       />
-      <ul className="m-0 grid list-none gap-0 p-0">
-        {machine.tools.map((tool) => (
-          <ToolRow
-            key={tool.id}
-            tool={tool}
-            online={online}
-            busy={busy}
-            onUpdate={() => {
-              update.reset();
-              if (isUpdatable(tool.id)) setConfirming(tool.id);
-            }}
-          />
-        ))}
-      </ul>
-      <div className="mt-4 grid gap-3 empty:hidden" aria-live="polite">
-        {failed ? (
-          <Alert variant="error">
-            {isSecondFactorSetupRequired(update.error) ? (
-              <>
-                Updates need two-factor authentication, and your account does not have it yet.{' '}
-                <Link to="/settings/security" className="text-accent">
-                  Set it up
-                </Link>
-                , then come back.
-              </>
-            ) : update.error instanceof Error ? (
-              update.error.message
-            ) : (
-              'Could not start the update.'
-            )}
-          </Alert>
-        ) : (
-          last &&
-          news && (
-            <Alert variant={news.tone}>
-              <span className="[overflow-wrap:anywhere]">
-                {news.text}{' '}
-                <span className="whitespace-nowrap text-fg-muted">
-                  {timeAgo(last.finishedAt ?? last.requestedAt)}
-                </span>
-              </span>
+      <div
+        ref={content}
+        tabIndex={-1}
+        aria-label="Your tools"
+        role="group"
+        className="outline-none"
+      >
+        <ul className="m-0 grid list-none gap-0 p-0">
+          {machine.tools.map((tool) => (
+            <ToolRow
+              key={tool.id}
+              tool={tool}
+              online={online}
+              progress={progress}
+              terms={data.toolUpdates}
+              onUpdate={() => {
+                update.reset();
+                if (isUpdatable(tool.id)) setConfirming(tool.id);
+              }}
+            />
+          ))}
+        </ul>
+        <div className="grid" aria-live="polite">
+          {failed ? (
+            <Alert variant="error" role={null} className="mt-4">
+              <Refusal error={update.error} waitHours={data.toolUpdates.waitHours} />
             </Alert>
-          )
-        )}
+          ) : (
+            last &&
+            news && (
+              <Alert variant={news.tone} role={null} className="mt-4">
+                <span className="[overflow-wrap:anywhere]">
+                  {news.text}{' '}
+                  <span className="whitespace-nowrap text-fg-muted">
+                    {formatDateTime(last.finishedAt ?? last.requestedAt)}
+                  </span>
+                </span>
+              </Alert>
+            )
+          )}
+        </div>
       </div>
       <ConfirmDialog
         isOpen={confirming !== null}
@@ -125,16 +146,20 @@ export function MachineTools({ nodeId, openChats }: { nodeId: string; openChats:
 function ToolRow({
   tool,
   online,
-  busy,
+  progress,
+  terms,
   onUpdate,
 }: {
   tool: MachineTool;
   online: boolean;
-  busy: boolean;
+  progress: string | null;
+  terms: MachinesResponse['toolUpdates'];
   onUpdate: () => void;
 }) {
   const name = toolName(tool.id);
-  const manual = howToUpdate(tool);
+  const manual = tool.canUpdate ? null : howToUpdate(tool, !terms.enabled);
+  const allowed = terms.secondFactor && !terms.waitUntil;
+  const current = tool.canUpdate && !tool.latest;
   return (
     <li className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-border-default py-3 first:border-t-0 first:pt-0 last:pb-0">
       <div className="grid min-w-0 flex-[1_1_16rem] gap-1">
@@ -152,29 +177,71 @@ function ToolRow({
         <p className="m-0 text-sm text-fg-muted [overflow-wrap:anywhere]">
           {tool.old && 'Its makers no longer fix problems in this version. Chats still run here. '}
           {tool.latest && `Version ${tool.latest} is available. `}
-          {!tool.canUpdate && manual.text}
-          {!tool.canUpdate && manual.href && (
+          {manual?.text}
+          {manual?.href && (
             <>
               {' '}
-              <a href={manual.href} target="_blank" rel="noreferrer" className="text-accent">
+              <a
+                href={manual.href}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent underline"
+              >
                 {manual.link}
               </a>
             </>
           )}
-          {tool.canUpdate && !tool.old && !tool.latest && 'The machine knows no newer version.'}
+          {current && 'The machine has found no newer version. '}
+          {tool.canUpdate && !terms.secondFactor && (
+            <SetUpSecondFactor waitHours={terms.waitHours} />
+          )}
+          {tool.canUpdate &&
+            terms.secondFactor &&
+            terms.waitUntil &&
+            `Your two-factor authentication changed a short time ago. To protect your machine, you can update from here again from ${formatDateTime(terms.waitUntil)}.`}
         </p>
       </div>
-      {tool.canUpdate && (
+      {tool.canUpdate && (progress || allowed) && (
         <Button
-          variant={tool.old || tool.latest ? 'primary' : 'secondary'}
-          disabled={!online || busy}
+          variant={tool.latest ? 'primary' : 'secondary'}
+          disabled={!online || progress !== null}
           onClick={onUpdate}
         >
-          {busy ? 'Updating…' : online ? `Update ${name}` : 'Machine is offline'}
+          {progress ?? (online ? `Update ${name}` : 'Machine is offline')}
         </Button>
       )}
     </li>
   );
+}
+
+const inHours = (hours: number) => (hours === 1 ? 'an hour' : `${hours} hours`);
+
+function Refusal({ error, waitHours }: { error: Error | null; waitHours: number }) {
+  if (isSecondFactorSetupRequired(error)) return <SetUpSecondFactor waitHours={waitHours} />;
+  if (error instanceof ApiClientError) return error.message;
+  return 'Could not reach SAM. Check your connection, then try again.';
+}
+
+function SetUpSecondFactor({ waitHours }: { waitHours: number }) {
+  return (
+    <>
+      Updates from here need two-factor authentication, which your account does not have yet.{' '}
+      <Link to="/settings/security" className="text-accent underline">
+        Set it up
+      </Link>
+      {waitHours === 0
+        ? ', then come back.'
+        : `. To protect your machine, updates from here start to work ${inHours(waitHours)} later.`}
+    </>
+  );
+}
+
+function interrupted(openChats: number): string {
+  if (openChats === 0) return 'No chat is open on this machine now.';
+  if (openChats === 1) {
+    return 'The chat that is open on this machine stops working. It comes back, and goes on when you send a message.';
+  }
+  return `The ${openChats} chats that are open on this machine stop working. They come back, and go on when you send a message.`;
 }
 
 /** What the person agrees to before they confirm with their second factor. */
@@ -182,21 +249,15 @@ function UpdateTerms({ tool, openChats }: { tool: string; openChats: number }) {
   return (
     <div className="grid gap-3 [overflow-wrap:anywhere]">
       <p className="m-0">
-        {tool} restarts.{' '}
-        {openChats === 0
-          ? 'No chat is open on this machine now.'
-          : openChats === 1
-            ? 'The chat that is open on this machine is interrupted, and comes back by itself.'
-            : `The ${openChats} chats that are open on this machine are interrupted, and come back by themselves.`}{' '}
-        Containers of your own restart only if you set them up to do so.
+        {tool} restarts. {interrupted(openChats)} Your own containers restart only if you set them
+        up to.
       </p>
       <p className="m-0">
-        Only {tool}&apos;s own packages change, from the package sources that are set up on the
-        machine. If anything else would change, the machine stops and tells you.
+        If anything besides {tool} would change, the machine stops and tells you.
       </p>
       <p className="m-0">
-        Next, you confirm with your second factor. It protects you if someone else gets into your
-        SAM session. It does not protect the machine from the people who run this SAM installation.
+        You confirm with your passkey or authenticator app. That protects you if someone else gets
+        into your account, but not from the people who run this SAM installation.
       </p>
     </div>
   );

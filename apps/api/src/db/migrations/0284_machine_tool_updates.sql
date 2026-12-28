@@ -4,9 +4,19 @@
 -- tools_json is what the machine last said about its owner's tools. One row in machine_tool_updates
 -- is one update that the owner confirmed with a second factor, and its result.
 --
--- Additive: one nullable column and one new table. Removing a machine keeps its rows, as a record
+-- users.two_factor_changed_at (epoch ms) is when a second factor or the recovery codes last changed:
+-- a factor that was added just now confirms no update.
+--
+-- Additive: two nullable columns and one new table. Removing a machine keeps its rows, as a record
 -- of what was asked of it; removing the person deletes them.
 ALTER TABLE machine_enrollments ADD COLUMN tools_json TEXT;
+
+ALTER TABLE users ADD COLUMN two_factor_changed_at INTEGER;
+UPDATE users SET two_factor_changed_at = MAX(
+    COALESCE((SELECT MAX(confirmed_at) FROM user_totp_factors WHERE user_id = users.id), 0),
+    COALESCE((SELECT MAX(created_at) FROM user_passkeys WHERE user_id = users.id), 0),
+    COALESCE((SELECT MAX(created_at) FROM user_recovery_codes WHERE user_id = users.id), 0))
+  WHERE two_factor_enabled = 1;
 
 CREATE TABLE machine_tool_updates (
   id TEXT PRIMARY KEY NOT NULL,

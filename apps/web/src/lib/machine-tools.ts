@@ -18,7 +18,10 @@ export const updateIsOpen = (update: MachineToolUpdate | null | undefined): bool
   update?.status === 'requested' || update?.status === 'running';
 
 /** How to update a tool that SAM does not update on this machine. */
-export function howToUpdate(tool: MachineTool): { text: string; href?: string; link?: string } {
+export function howToUpdate(
+  tool: MachineTool,
+  turnedOff = false
+): { text: string; href?: string; link?: string } {
   switch (tool.id) {
     case 'macos':
       return { text: 'Update it on the Mac, in System Settings, General, Software Update.' };
@@ -28,7 +31,9 @@ export function howToUpdate(tool: MachineTool): { text: string; href?: string; l
       };
     case 'docker':
       return {
-        text: 'SAM cannot update Docker on this machine. Update it there, the way it was installed.',
+        text: turnedOff
+          ? 'Updates from SAM are turned off on this installation. Update it on the machine, the way it was installed.'
+          : 'SAM cannot update Docker on this machine. Update it there, the way it was installed.',
         href: 'https://docs.docker.com/engine/install/',
         link: "Docker's instructions",
       };
@@ -43,25 +48,27 @@ export interface UpdateNews {
 }
 
 /** What the page says about the last update. */
-export function updateNews(update: MachineToolUpdate): UpdateNews {
+export function updateNews(update: MachineToolUpdate, online = true): UpdateNews {
   const tool = toolName(update.tool);
   switch (update.status) {
     case 'requested':
       return {
         tone: 'info',
-        text: 'Waiting for the machine to pick it up. That can take two minutes.',
+        text: online
+          ? 'Waiting for the machine to pick it up. That can take two minutes.'
+          : 'The machine is offline. If it does not come back in a few minutes, the request expires and nothing changes.',
       };
     case 'running':
       return {
         tone: 'info',
-        text: `The machine is updating ${tool}. New chats start there when it is done.`,
+        text: online
+          ? `The machine is updating ${tool}. New chats start there when it is done.`
+          : `The machine went offline while it was updating ${tool}. When it is back, it says how the update ended.`,
       };
     case 'succeeded':
       return {
         tone: 'success',
-        text: update.toVersion
-          ? `${tool} was updated${update.fromVersion ? ` from ${update.fromVersion}` : ''} to ${update.toVersion}.`
-          : `${tool} was updated.`,
+        text: updated(update, tool),
       };
     case 'current':
       return {
@@ -83,6 +90,15 @@ export function updateNews(update: MachineToolUpdate): UpdateNews {
   }
 }
 
+function updated({ fromVersion, toVersion }: MachineToolUpdate, tool: string): string {
+  if (!toVersion) return `${tool} was updated.`;
+  if (toVersion === fromVersion) {
+    return `${tool} was updated with a fix. Its version is still ${toVersion}.`;
+  }
+  const before = fromVersion ? ` from ${fromVersion}` : '';
+  return `${tool} was updated${before} to ${toVersion}.`;
+}
+
 function failure({ problem, packages }: MachineToolUpdate, tool: string): string {
   const named = packages.length > 0 ? `: ${packages.join(', ')}` : '';
   switch (problem) {
@@ -92,15 +108,15 @@ function failure({ problem, packages }: MachineToolUpdate, tool: string): string
     case 'unfinished_packages':
       return 'An earlier installation on the machine is unfinished, so nothing was changed. Run "sudo dpkg --configure -a" there, then try again.';
     case 'held':
-      return `Someone fixed the version of these packages on the machine, so nothing was changed${named}.`;
+      return `Packages on the machine are set to stay at their version, so nothing was changed${named}.`;
     case 'other_packages':
       return `The update would also change packages that do not belong to ${tool}, so nothing was changed${named}. Update it on the machine itself.`;
     case 'sources_unreachable':
-      return 'The machine could not read its package sources, so nothing was changed. Run "sudo apt-get update" there to see why.';
+      return 'The machine could not read all of its package sources, so nothing was changed. Run "sudo apt-get update" there to see why.';
     case 'package_manager':
-      return `Installing the update failed on the machine. Its log says why: "sudo journalctl -u sam-tool-update".`;
+      return `The update did not work on the machine. Its log says why: "sudo journalctl -u sam-tool-update".`;
     case 'tool_silent':
-      return `The update was installed, but ${tool} does not answer. Look at the machine itself: "sudo systemctl status docker".`;
+      return `${tool} does not answer on the machine, so the update did not finish. Look at the machine itself: "sudo systemctl status docker".`;
     case 'interrupted':
       return `The update of ${tool} was cut off, for example by a restart of the machine. Try again.`;
     default:
