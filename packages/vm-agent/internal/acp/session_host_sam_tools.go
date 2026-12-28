@@ -40,6 +40,11 @@ type SamToolsConfig struct {
 	// would sit on the VM's own loopback, reachable by every host process. Empty means it could not
 	// be read, and every start falls back.
 	HostNamespaceID string
+	// OwnNetwork says this standalone agent has a network namespace only its own slot shares: a
+	// Linux slot on a person's own machine (machine.SlotHasOwnNetwork). There the AI route listens on
+	// this process's own loopback, which only the slot's processes reach. Instant and own Macs share
+	// a loopback with other chats or slots, so they stay uncovered. Ignored for devcontainer agents.
+	OwnNetwork bool
 }
 
 // Reasons a start fell back to the direct SAM tools configuration. Each names one condition, so
@@ -196,6 +201,17 @@ func (h *SessionHost) openLocalListener(ctx context.Context, containerID string)
 	proxyCfg := cfg.Proxy
 	proxyCfg.Logger = slog.With("workspace", h.config.WorkspaceID, "session", h.config.SessionID)
 	proxyCfg.AI = h.aiUpstream
+	if containerID == "" {
+		proxy, err := h.samTools.ensureOwn(proxyCfg, h.samToolsUpstream)
+		if err != nil {
+			var fallback *samToolsFallbackError
+			if errors.As(err, &fallback) {
+				return nil, fallback.reason, err
+			}
+			return nil, samToolsFallbackListenerFailed, err
+		}
+		return proxy, "", nil
+	}
 	var reason string
 	var err error
 	for attempt := 1; attempt <= samToolsOpenAttempts; attempt++ {
@@ -258,6 +274,32 @@ func (s *samToolsState) ensure(ctx context.Context, cfg SamToolsConfig, proxyCfg
 	}
 	s.proxy, s.namespace = proxy, ns.ID
 	proxyCfg.Logger.Info("SAM tools proxy listening inside the devcontainer", "port", proxy.Port())
+	return proxy, nil
+}
+
+// ownNamespace keys a listener opened in this process's own network namespace (ensureOwn).
+const ownNamespace = "self"
+
+// ensureOwn opens the listener on this process's own loopback, for a standalone agent whose network
+// namespace only its own slot shares (SamToolsConfig.OwnNetwork). No container to inspect: the coding
+// agent is this process's child, in the same namespace.
+func (s *samToolsState) ensureOwn(proxyCfg samtools.Config, upstream samtools.Upstream) (*samtools.Proxy, error) {
+	if proxyCfg.Transport == nil {
+		return nil, &samToolsFallbackError{reason: samToolsFallbackNotConfigured, err: errors.New("transport missing")}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proxy != nil && s.namespace == ownNamespace {
+		return s.proxy, nil
+	}
+	s.closeLocked()
+	proxy, err := samtools.Open(proxyCfg, samtools.ContainerNamespace{}, upstream)
+	if err != nil {
+		return nil, &samToolsFallbackError{reason: samToolsFallbackListenerFailed, err: err}
+	}
+	s.port.Store(int32(proxy.Port()))
+	s.proxy, s.namespace = proxy, ownNamespace
+	proxyCfg.Logger.Info("Local AI route listening in the slot's own network", "port", proxy.Port())
 	return proxy, nil
 }
 
@@ -434,7 +476,7 @@ func (h *SessionHost) AgentUsesSamToolsProxy() bool {
 	return h.samTools.agentURL.Load() != nil
 }
 
-// SamToolsProxyPort is the port of this host's SAM tools listener inside its container, or 0.
+// SamToolsProxyPort is the port of this host's local listener (inside its container, or in its own slot network), or 0.
 // Paths that relay traffic into a workspace refuse it (server/proxy_guard.go).
 // Lock-free: the caller holds the server-wide session-host lock, and an agent start can hold
 // samTools.mu for a whole container inspection.

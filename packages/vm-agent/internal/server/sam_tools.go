@@ -6,12 +6,15 @@ import (
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/machine"
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
 // samToolsConfig turns the local SAM tools proxy on for devcontainer agents. A standalone agent
 // (Instant, a person's machine) shares its user with the coding agent, and each of those runtimes
-// gets the proxy in its own slice (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+// gets the proxy in its own slice (idea 01MAXAHEFM7GTP8V7VBYKQZ26A). On a person's own Linux machine
+// the machine service already holds SAM tools; a slot with a network of its own also gets the local
+// AI route (OwnNetwork), opened on this process's loopback.
 //
 // HostNamespaceID is this agent's own network namespace, so a devcontainer that shares the VM's
 // network is recognised and refused the proxy: a listener there would be reachable from the host.
@@ -24,8 +27,9 @@ func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
 	}
 	return acp.SamToolsConfig{
 		Enabled: cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode(),
-		// Standalone agents have no container to open the listener in; acp records such starts.
-		AIRoute: cfg.SamAIProxyLocalEnabled,
+		// Standalone agents without a network of their own get no listener; acp records such starts.
+		AIRoute:    cfg.SamAIProxyLocalEnabled,
+		OwnNetwork: cfg.IsStandaloneMode() && machine.SlotHasOwnNetwork(),
 		Proxy: samtools.Config{
 			Transport:         config.NewSamToolsProxyTransport(cfg.SamToolsProxyResponseHeaderTimeout, cfg.SamToolsProxyMaxIdleConnsPerHost),
 			ReadHeaderTimeout: cfg.SamToolsProxyReadHeaderTimeout,

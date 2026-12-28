@@ -1,10 +1,12 @@
 package childenv
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -118,7 +120,97 @@ func TestHardenProcessBlocksSameUserReadsOfEnviron(t *testing.T) {
 	}
 }
 
-// TestHardenProcessHelper is the child process for the test above.
+// The same holds for the process's memory, where a running agent keeps the credentials it was given
+// or fetched: a same-user process finds the credential in a dumpable process's memory
+// (/proc/<pid>/mem), and cannot open a hardened process's memory, or its map, at all. On a person's
+// own Linux machine this is what keeps a coding agent from the slot agent's workspace credential
+// (acp.prepareAIRoute).
+func TestHardenProcessBlocksSameUserReadsOfMemory(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("/proc protections are Linux-only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the dumpable check, so the test cannot observe it")
+	}
+	if scope, err := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); err == nil && strings.TrimSpace(string(scope)) != "0" && strings.TrimSpace(string(scope)) != "1" {
+		t.Skip("Yama forbids reading even a dumpable child's memory, so the control cannot run")
+	}
+	for _, tc := range []struct {
+		name     string
+		harden   bool
+		readable bool
+	}{
+		{name: "dumpable control", harden: false, readable: true},
+		{name: "hardened", harden: true, readable: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ready := filepath.Join(dir, "ready")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHardenProcessHelper$")
+			cmd.Env = append(os.Environ(),
+				"SAM_CHILDENV_HELPER=1",
+				"SAM_CHILDENV_READY="+ready,
+				"SAM_CHILDENV_HARDEN="+map[bool]string{true: "1", false: "0"}[tc.harden],
+				"CALLBACK_TOKEN="+fakeCredential)
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stdin.Close(); _ = cmd.Wait() }()
+			waitForFile(t, ready)
+			proc := filepath.Join("/proc", itoa(cmd.Process.Pid))
+			found, err := stackHolds(proc, fakeCredential)
+			if tc.readable {
+				if err != nil || !found {
+					t.Fatalf("control: expected to find the credential in the dumpable helper's memory, found=%v err=%v", found, err)
+				}
+				return
+			}
+			if found {
+				t.Fatal("hardened helper's memory was readable by the same user")
+			}
+			if err == nil {
+				t.Fatal("hardened helper's memory opened without error")
+			}
+		})
+	}
+}
+
+// stackHolds reads the [stack] mapping of the process at proc through /proc/<pid>/mem and reports
+// whether it contains needle (a process's environment strings sit at the top of its stack).
+func stackHolds(proc, needle string) (bool, error) {
+	maps, err := os.ReadFile(filepath.Join(proc, "maps"))
+	if err != nil {
+		return false, err
+	}
+	var start, end uint64
+	for _, line := range strings.Split(string(maps), "\n") {
+		if strings.HasSuffix(line, "[stack]") {
+			lo, hi, _ := strings.Cut(strings.Fields(line)[0], "-")
+			start, _ = strconv.ParseUint(lo, 16, 64)
+			end, _ = strconv.ParseUint(hi, 16, 64)
+		}
+	}
+	if end <= start {
+		return false, errors.New("no stack mapping listed")
+	}
+	mem, err := os.Open(filepath.Join(proc, "mem"))
+	if err != nil {
+		return false, err
+	}
+	defer mem.Close()
+	buf := make([]byte, end-start)
+	n, err := mem.ReadAt(buf, int64(start))
+	if n == 0 && err != nil {
+		return false, err
+	}
+	return strings.Contains(string(buf[:n]), needle), nil
+}
+
+// TestHardenProcessHelper is the child process for the tests above.
 func TestHardenProcessHelper(t *testing.T) {
 	if os.Getenv("SAM_CHILDENV_HELPER") != "1" {
 		t.Skip("helper process only")

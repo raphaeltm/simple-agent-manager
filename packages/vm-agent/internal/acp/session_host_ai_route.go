@@ -54,9 +54,20 @@ const (
 // Two cases still hand the workspace credential over, and each such start is recorded with its reason:
 //   - the operator turned the route off (SAM_AI_PROXY_LOCAL_ENABLED=false). The switch is temporary;
 //     removing it is tracked by tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md (rule 42).
-//   - no devcontainer: Instant chats and people's own machines, where the coding agent runs as this
-//     process's user and a trusted side outside this process has to hold the credential. Those are
-//     later slices (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+//   - no devcontainer and no network of its own: Instant chats and people's own Macs, where other
+//     chats or slots share this process's loopback. Those are later slices
+//     (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+//
+// A Linux slot on a person's own machine has a network namespace of its own
+// (SamToolsConfig.OwnNetwork), so the listener opens on this process's loopback and the coding agent
+// gets the local address as on a rented VM. What that boundary rests on: the coding agent runs as
+// this process's user and is its child, so it no longer finds the credential in its environment,
+// arguments, configuration or files, but this process still holds it in memory. Reading another
+// process's memory or environment as the same user needs that process to be dumpable or the reader
+// to hold CAP_SYS_PTRACE; the slot agent and slot-init are made non-dumpable (childenv.HardenProcess)
+// and the slot container drops every capability with no-new-privileges. If hardening fails it is
+// logged, and the boundary is the one an own machine had before
+// (tasks/backlog/2026-12-27-agent-hardening-failure-not-reported.md).
 //
 // It closes any earlier route first. Stopping an agent does that too, but two overlapping selections
 // can start one agent over another without a stop between them.
@@ -65,28 +76,32 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	if !usesSamAIProxy(agentType, cred) {
 		return cred, nil
 	}
+	runtime := "devcontainer"
 	if containerID == "" {
-		h.recordDirectAIKey("info", aiRouteRuntimeNotCovered, "standalone")
-		return cred, nil
+		runtime = "standalone"
+		if !h.config.SamTools.OwnNetwork {
+			h.recordDirectAIKey("info", aiRouteRuntimeNotCovered, runtime)
+			return cred, nil
+		}
 	}
 	if !h.config.SamTools.AIRoute {
-		h.recordDirectAIKey("warn", aiRouteSwitchedOff, "devcontainer")
+		h.recordDirectAIKey("warn", aiRouteSwitchedOff, runtime)
 		return cred, nil
 	}
 	base := cred.inferenceConfig.BaseURL
 	if err := h.checkAIEndpoint(base); err != nil {
-		return nil, h.refuseAIRoute(aiRouteEndpointNotSAM, err)
+		return nil, h.refuseAIRoute(aiRouteEndpointNotSAM, runtime, err)
 	}
 	if h.callbackToken() == "" {
-		return nil, h.refuseAIRoute(aiRouteCallbackTokenMissing, errors.New("no workspace callback token"))
+		return nil, h.refuseAIRoute(aiRouteCallbackTokenMissing, runtime, errors.New("no workspace callback token"))
 	}
 	proxy, reason, err := h.openLocalListener(ctx, containerID)
 	if err != nil {
-		return nil, h.refuseAIRoute(reason, err)
+		return nil, h.refuseAIRoute(reason, runtime, err)
 	}
 	localBase, err := proxy.AIBaseURL(base)
 	if err != nil {
-		return nil, h.refuseAIRoute(aiRouteEndpointNotHTTPS, err)
+		return nil, h.refuseAIRoute(aiRouteEndpointNotHTTPS, runtime, err)
 	}
 	h.samTools.ai.Store(&aiRoute{upstreamBase: base, proxy: proxy})
 
@@ -153,7 +168,7 @@ func (h *SessionHost) recordDirectAIKey(level, reason, runtime string) {
 
 // refuseAIRoute records the refusal, closes the listener (no agent will use it) and returns the error
 // the chat shows.
-func (h *SessionHost) refuseAIRoute(reason string, cause error) error {
+func (h *SessionHost) refuseAIRoute(reason, runtime string, cause error) error {
 	h.samTools.ai.Store(nil)
 	h.samTools.dropListener()
 	slog.Error("Agent start refused: no local route to SAM's AI proxy",
@@ -161,7 +176,7 @@ func (h *SessionHost) refuseAIRoute(reason string, cause error) error {
 	h.reportLifecycle("warn", aiRouteRefusedReport, map[string]interface{}{
 		"sessionId": h.config.SessionID,
 		"reason":    reason,
-		"runtime":   "devcontainer",
+		"runtime":   runtime,
 		"outcome":   "refused",
 		"detail":    truncateString(cause.Error(), diagnosticErrorMaxBytes),
 	})
@@ -181,7 +196,7 @@ func aiRouteRefusalMessage(reason string) string {
 	case samToolsFallbackNotConfigured, aiRouteCallbackTokenMissing:
 		return "This machine cannot connect the agent to SAM's AI proxy safely. Start a new chat on a new machine." + otherwise
 	default: // the container stopped, restarted or blocked the listener while the agent was starting
-		return "SAM could not open the devcontainer's connection to SAM's AI proxy because the container changed or blocked it while the agent was starting. " +
+		return "SAM could not open the agent's local connection to SAM's AI proxy because its container or machine changed or blocked it while the agent was starting. " +
 			"Try again; if it keeps failing, start a new chat." + otherwise
 	}
 }

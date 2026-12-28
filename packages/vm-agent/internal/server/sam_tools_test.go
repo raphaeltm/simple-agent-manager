@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -238,6 +239,27 @@ func TestSamToolsConfigFollowsTheRuntimeAndTheSwitches(t *testing.T) {
 			}
 			if got.Proxy.Transport == nil || got.Inspector == nil {
 				t.Fatal("proxy transport or container inspector missing")
+			}
+		})
+	}
+}
+
+// Only a standalone agent in a Linux slot with a network of its own opens the local AI route on its
+// own loopback: Instant and own Macs share theirs, and a rented VM's agents use their devcontainers.
+func TestSamToolsConfigOwnNetworkOnlyForOwnLinuxSlots(t *testing.T) {
+	for _, tc := range []struct {
+		name, role, env string
+		want            bool
+	}{
+		{"own Linux slot", config.RoleStandalone, "true", runtime.GOOS == "linux"},
+		{"Instant or own Mac (no network of its own)", config.RoleStandalone, "", false},
+		{"rented VM, even with the variable set", config.RoleWorkspace, "true", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SAM_SLOT_OWN_NETWORK", tc.env)
+			got := samToolsConfig(&config.Config{SamAIProxyLocalEnabled: true, Role: tc.role})
+			if got.OwnNetwork != tc.want {
+				t.Fatalf("OwnNetwork = %v, want %v", got.OwnNetwork, tc.want)
 			}
 		})
 	}
