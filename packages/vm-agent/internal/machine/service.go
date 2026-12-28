@@ -98,11 +98,7 @@ func renewDefinition(path, definition string) error {
 	if was, err := os.ReadFile(path); err != nil || string(was) == definition {
 		return err
 	}
-	next := path + ".new"
-	if err := os.WriteFile(next, []byte(definition), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(next, path)
+	return replaceFile(path, []byte(definition), 0o644)
 }
 
 func (s launchdService) Start(ctx context.Context) error {
