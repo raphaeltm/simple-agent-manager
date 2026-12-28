@@ -43,7 +43,7 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
 - [x] Uninstall flushes both anchors
 - [x] Tests: block port and stand-in, hold before start, ninth chat withheld with a reason, taken port
       skipped and reclaimed, filter missing closes and recovers, number reuse, service restart, rules text
-- [ ] Bare probe on the Mac: by-user matching on loopback works as the design needs
+- [x] Bare probe on the Mac: by-user matching on loopback works as the design needs (all five checks passed, 2026-12-28 14:33Z)
 - [x] Docs: `security.md` (own-Mac section), `webhook-triggers.md`, `reference/vm-agent.md`
 - [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
       listeners and restoring it brings them back; restart and stop/resume under a running chat; each
