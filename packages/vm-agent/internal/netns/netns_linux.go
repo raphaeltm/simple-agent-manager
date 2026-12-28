@@ -1,0 +1,130 @@
+//go:build linux
+
+package netns
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"runtime"
+
+	"golang.org/x/sys/unix"
+)
+
+// Identify returns the target for the network namespace at path as it is now.
+func Identify(path string) (Target, error) {
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return Target{}, fmt.Errorf("read network namespace %s: %w", path, err)
+	}
+	return Target{Path: path, ID: identity(st)}, nil
+}
+
+func identity(st unix.Stat_t) string { return fmt.Sprintf("%d:%d", st.Dev, st.Ino) }
+
+// DialContext connects to address inside target's namespace. address must be an IP
+// literal and port. It needs CAP_SYS_ADMIN, which the VM agent has as root.
+// The socket keeps the namespace it was created in for its whole life, so reads and
+// writes from any goroutine afterwards stay inside it.
+func DialContext(ctx context.Context, target Target, network, address string) (net.Conn, error) {
+	if err := checkNetwork(network); err != nil {
+		return nil, err
+	}
+	if err := literalAddress(address); err != nil {
+		return nil, err
+	}
+	var conn net.Conn
+	err := inNamespace(target, func() error {
+		// A literal address with one candidate dials on this goroutine, so the
+		// socket is created on this thread, inside the namespace.
+		c, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		conn = c
+		return err
+	}, func() {
+		if conn != nil {
+			_ = conn.Close()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// Listen opens a TCP listener inside target's namespace. address must be an IP
+// literal and port. Only processes in that namespace can connect to it, and the
+// connections it accepts stay there.
+func Listen(target Target, network, address string) (net.Listener, error) {
+	if err := checkNetwork(network); err != nil {
+		return nil, err
+	}
+	if err := literalAddress(address); err != nil {
+		return nil, err
+	}
+	var listener net.Listener
+	err := inNamespace(target, func() error {
+		l, err := net.Listen(network, address)
+		listener = l
+		return err
+	}, func() {
+		if listener != nil {
+			_ = listener.Close()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return listener, nil
+}
+
+// inNamespace runs fn with its thread inside target's namespace. undo releases what
+// fn made if the thread cannot return to the agent's own namespace.
+//
+// setns changes the calling OS thread only, so fn runs on a goroutine of its own,
+// locked to its thread. The namespace descriptor is checked against target.ID before
+// entering it. If switching back fails, that goroutine returns still locked and the
+// Go runtime ends the thread instead of reusing it in the wrong namespace. The
+// caller's thread never moves.
+func inNamespace(target Target, fn func() error, undo func()) error {
+	done := make(chan error, 1)
+	go func() { done <- onLockedThread(target, fn, undo) }()
+	return <-done
+}
+
+// onLockedThread does the switch. It must run on a goroutine that ends when it
+// returns.
+func onLockedThread(target Target, fn func() error, undo func()) error {
+	fd, err := unix.Open(target.Path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open network namespace: %w", err)
+	}
+	defer unix.Close(fd)
+	// Check the namespace this descriptor holds, which is the one setns enters.
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("read network namespace: %w", err)
+	}
+	if got := identity(st); got != target.ID {
+		return fmt.Errorf("%w: resolved %s, found %s", ErrNamespaceChanged, target.ID, got)
+	}
+
+	runtime.LockOSThread()
+	self, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("open own network namespace: %w", err)
+	}
+	defer unix.Close(self)
+	if err := unix.Setns(fd, unix.CLONE_NEWNET); err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("enter network namespace: %w", err)
+	}
+	fnErr := fn()
+	if err := unix.Setns(self, unix.CLONE_NEWNET); err != nil {
+		undo()
+		// Thread stays locked on purpose: the goroutine ends, and the runtime ends the thread.
+		return fmt.Errorf("return to own network namespace: %w", err)
+	}
+	runtime.UnlockOSThread()
+	return fnErr
+}

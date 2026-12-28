@@ -92,30 +92,34 @@ Control plane
       agents stay compatible); handler stores them
 - [x] Placement refuses a node whose recorded mode differs from its applied mode or that reports a
       problem, on every reusable placement path, and records the reason
-- [ ] Tests: switch off/on/unavailable through the real resolver, resumed allocation keeps mode,
+- [x] Tests: switch off/on/unavailable through the real resolver, resumed allocation keeps mode,
       cloud-init rendering, heartbeat storage, divergence refused on each path with controls
 
 VM agent
 
-- [ ] Config field from the cloud-init environment line
-- [ ] `internal/rootlessdocker`: embedded host setup, user/uid lookup, socket path, `DOCKER_HOST`
+- [x] Config field from the cloud-init environment line
+- [x] `internal/rootlessdocker`: embedded host setup, user/uid lookup, socket path, `DOCKER_HOST`
       before `server.New`, owner-matched metadata rule applied and verified at every start
       (fail closed: provisioning fails, node refuses work, problem reported)
-- [ ] `internal/provision` rootless branch: no root daemon install/restart, root daemon stopped and
+- [x] `internal/provision` rootless branch: no root daemon install/restart, root daemon stopped and
       disabled
-- [ ] `internal/netns`: dial and listen inside RootlessKit's network namespace with the fd identity
+- [x] `internal/netns`: dial and listen inside RootlessKit's network namespace with the fd identity
       check before `setns`, thread left locked if switching back fails
-- [ ] Port proxy, local forward and `expose_port` dial through it in rootless mode
-- [ ] Git credential callback listener inside the RootlessKit namespace in rootless mode
+- [x] Port proxy, local forward and `expose_port` dial through it in rootless mode
+- [x] Git credential callback listener inside the RootlessKit namespace in rootless mode
+      (`workspace_network_listener.go`: serves only `GET /git-credential`, follows a daemon
+      restart, closes on server stop; live git push still to prove)
 - [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
 - [ ] Debug package diagnostics for the user daemon
-- [ ] Heartbeat/ready report the applied mode and problem
+- [x] Heartbeat/ready report the applied mode and problem
 - [ ] Tests for each of the above
 
 Docs
 
-- [ ] Admin settings guide, security architecture, self-hosting: what the switch does, what it does
-      not yet do
+- [x] Admin settings guide, security architecture, self-hosting: what the switch does, what it does
+      not yet do (admin-settings.md "Workspace Docker on rented machines" and index row; security.md
+      section of the same name. Self-hosting needs nothing: no deploy-time setup, the switch is an admin
+      setting)
 
 ### Infrastructure (rule 22: merge-blocking)
 
@@ -127,10 +131,10 @@ Docs
 ### Later slices (tracked here, not in this PR)
 
 - [ ] Slice 2: run the devcontainer CLI as the Docker user (initializeCommand and other host-side
-      hooks); list of host hooks in the idea note
+      hooks); list of host hooks in the idea note (posted: note 01MAY46K8MM1X5Z4EBXSCDRC4B)
 - [ ] Move samtools onto `internal/netns` after the proxy owner's PR lands
-- [ ] Backlog note: the switch reads false when settings are unavailable; revisit when the default
-      turns on
+- [x] Backlog note: the switch reads false when settings are unavailable; revisit when the default
+      turns on (`tasks/backlog/2026-12-28-rootless-docker-settings-outage-default.md`)
 
 ## Acceptance criteria
 

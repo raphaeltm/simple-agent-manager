@@ -18,9 +18,12 @@ import (
 //
 // If the Docker user cannot be prepared, provisioning fails with the reason and the
 // node never reports ready: it does not fall back to root's daemon.
-func prepareDockerDaemon(cfg *config.Config) (provision.RootlessDocker, server.DockerModeReporter) {
+//
+// The returned network is where container addresses live, for the port proxy; it is
+// nil when they are in the agent's own namespace.
+func prepareDockerDaemon(cfg *config.Config) (provision.RootlessDocker, server.DockerModeReporter, server.WorkspaceNetwork) {
 	if !cfg.Docker.Rootless() {
-		return nil, rootlessdocker.RootReporter{}
+		return nil, rootlessdocker.RootReporter{}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.SystemProvisioningTimeout)
 	defer cancel()
@@ -28,14 +31,14 @@ func prepareDockerDaemon(cfg *config.Config) (provision.RootlessDocker, server.D
 	if err != nil {
 		slog.Error("rootless docker: cannot prepare the Docker user", "error", err)
 		unavailable := rootlessdocker.Unavailable{Err: err}
-		return unavailable, unavailable
+		return unavailable, unavailable, nil
 	}
 	if err := os.Setenv("DOCKER_HOST", host.DockerHost()); err != nil {
 		slog.Error("rootless docker: cannot set DOCKER_HOST", "error", err)
 		unavailable := rootlessdocker.Unavailable{Err: err}
-		return unavailable, unavailable
+		return unavailable, unavailable, nil
 	}
 	slog.Info("rootless docker: workspaces run on the Docker user's daemon",
 		"user", cfg.Docker.RootlessUser, "uid", host.UID(), "dockerHost", host.DockerHost())
-	return host, host
+	return host, host, host
 }

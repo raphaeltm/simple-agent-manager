@@ -8,7 +8,7 @@ import (
 
 func clearDockerModeEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"SAM_DOCKER_MODE", "SAM_ROOTLESS_DOCKER_USER", "SAM_ROOTLESS_DOCKER_NET", "SAM_WORKLOAD_SLICE", "SAM_ROOTLESS_METADATA_CHECK_TIMEOUT"} {
+	for _, name := range []string{"SAM_DOCKER_MODE", "SAM_ROOTLESS_DOCKER_USER", "SAM_ROOTLESS_DOCKER_NET", "SAM_WORKLOAD_SLICE", "SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", "SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL"} {
 		t.Setenv(name, "")
 	}
 }
@@ -32,7 +32,8 @@ func TestDockerConfigRootlessDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !d.Rootless() || d.RootlessUser != DefaultRootlessDockerUser || d.RootlessNetwork != DefaultRootlessDockerNetwork ||
-		d.WorkloadSlice != DefaultWorkloadSlice || d.MetadataCheckTimeout != DefaultMetadataCheckTimeout {
+		d.WorkloadSlice != DefaultWorkloadSlice || d.MetadataCheckTimeout != DefaultMetadataCheckTimeout ||
+		d.NamespaceCheckInterval != DefaultNamespaceCheckInterval {
 		t.Fatalf("rootless defaults = %+v", d)
 	}
 }
@@ -44,11 +45,13 @@ func TestDockerConfigRootlessOverrides(t *testing.T) {
 	t.Setenv("SAM_ROOTLESS_DOCKER_NET", "pasta")
 	t.Setenv("SAM_WORKLOAD_SLICE", "other.slice")
 	t.Setenv("SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", "2s")
+	t.Setenv("SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL", "3s")
 	d, err := loadDockerConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.RootlessUser != "dockrun" || d.RootlessNetwork != "pasta" || d.WorkloadSlice != "other.slice" || d.MetadataCheckTimeout != 2*time.Second {
+	if d.RootlessUser != "dockrun" || d.RootlessNetwork != "pasta" || d.WorkloadSlice != "other.slice" || d.MetadataCheckTimeout != 2*time.Second ||
+		d.NamespaceCheckInterval != 3*time.Second {
 		t.Fatalf("overrides = %+v", d)
 	}
 }
@@ -62,6 +65,7 @@ func TestDockerConfigRefusesWhatItCannotRun(t *testing.T) {
 		"user starting 0-9":  {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_DOCKER_USER": "1docker"},
 		"slice without type": {"SAM_DOCKER_MODE": "rootless", "SAM_WORKLOAD_SLICE": "sam-workload"},
 		"slice with a path":  {"SAM_DOCKER_MODE": "rootless", "SAM_WORKLOAD_SLICE": "a/b.slice"},
+		"zero ns interval":   {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL": "0s"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

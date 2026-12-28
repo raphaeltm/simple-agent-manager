@@ -237,7 +237,7 @@ func runWorkspaceMode(cfg *config.Config) {
 	reporter := bootlog.NewWithHTTPTimeout(cfg.ControlPlaneURL, cfg.NodeID, cfg.BootLogHTTPTimeout)
 
 	// Point every docker command at the node's daemon before anything can run one.
-	rootless, dockerReporter := prepareDockerDaemon(cfg)
+	rootless, dockerReporter, workspaceNetwork := prepareDockerDaemon(cfg)
 
 	// Create server BEFORE bootstrap so /health and /boot-log/ws are available
 	// while the workspace is still being provisioned.
@@ -247,6 +247,7 @@ func runWorkspaceMode(cfg *config.Config) {
 		os.Exit(1)
 	}
 	srv.SetDockerModeReporter(dockerReporter)
+	srv.SetWorkspaceNetwork(workspaceNetwork)
 
 	// Wire boot-log reporter into ACP gateway for agent error reporting
 	srv.SetBootLog(reporter)

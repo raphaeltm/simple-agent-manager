@@ -64,6 +64,7 @@ type Server struct {
 
 	systemProvisioning     *systemProvisioningBarrier
 	dockerModeReporter     atomic.Pointer[dockerModeReporterBox]
+	workspaceNetwork       atomic.Pointer[workspaceNetworkBox]
 	config                 *config.Config
 	httpServer             *http.Server
 	tunnelServer           *http.Server // loopback Cloudflare Tunnel ingress; nil unless enabled
