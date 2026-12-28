@@ -1083,3 +1083,43 @@ func TestAReportThatArrivesLateNamesNoFinishedTurn(t *testing.T) {
 		t.Errorf("SAM was told: %+v", vm.settled)
 	}
 }
+
+// A VM hosts several workspaces. Each one's chats are kept and forgotten on their own, and a chat whose
+// workspace was evicted or is being deleted does not come back.
+func TestEachWorkspaceKeepsItsOwnChats(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" }, "the chat")
+	for _, ws := range []string{"other", "evicted", "deleting"} {
+		if err := before.store.UpsertWorkspaceMetadata(persistence.WorkspaceMetadata{WorkspaceID: ws, Repository: "owner/repo", Branch: "main", Evicted: ws == "evicted"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := before.writeRememberedSession(rememberedSession{WorkspaceID: ws, SessionID: "chat-of-" + ws, AgentType: "claude-code", Status: agentsessions.StatusRunning}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := before.store.PutWorkspaceDeletion("deleting", "{}"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting one workspace forgets its chats only.
+	before.forgetRememberedSessions("other")
+	if names := before.rememberedSessionNames(); strings.Join(names, " ") != "chat-of-deleting.json chat-of-evicted.json session.json" {
+		t.Fatalf("kept %v", names)
+	}
+
+	after := vm.startAgent("success")
+	resumeAndWait(t, after)
+	if status := vm.listed(after, "session"); status != "ready" {
+		t.Errorf("the chat of the workspace that stays came back as %q", status)
+	}
+	if names := after.rememberedSessionNames(); len(names) != 1 || names[0] != "session.json" {
+		t.Errorf("kept %v", names)
+	}
+	for _, ws := range []string{"evicted", "deleting"} {
+		if _, ok := after.agentSessions.Get(ws, "chat-of-"+ws); ok {
+			t.Errorf("the chat of the %s workspace came back", ws)
+		}
+	}
+}
