@@ -110,9 +110,18 @@ VM agent
       (`workspace_network_listener.go`: serves only `GET /git-credential`, follows a daemon
       restart, closes on server stop; live git push still to prove)
 - [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
+      (2026-12-28 21:20Z: the bounded walk visits system.slice first and stops after 5000 entries,
+      so it could miss scopes under the Docker user's systemd manager. `ResolveCgroupPath` now looks
+      under `user.slice/user-*.slice/user@*.service/user.slice/` directly. Covered by
+      `TestResolveCgroupPathFindsUserDaemonScopeBehindABusySystemSlice`, which fails without the
+      direct lookup. Still to confirm on a live node.)
 - [x] Debug package diagnostics for the user daemon (`debug_package_rootless.go`)
 - [x] Heartbeat/ready report the applied mode and problem
-- [ ] Tests for each of the above
+- [x] Tests for each of the above (`config/docker_mode_test.go`, `netns/netns_test.go`,
+      `netns/netns_linux_test.go`, `provision/provision_rootless_test.go`, `rootlessdocker/host_test.go`,
+      `rootlessdocker/network_linux_test.go`, `server/debug_package_rootless_test.go`,
+      `server/docker_mode_report_test.go`, `server/workspace_network*_test.go`,
+      `server/workspace_network_listener_linux_test.go`, `resourcehistory/collector_test.go`)
 
 Docs
 
