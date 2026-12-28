@@ -80,7 +80,7 @@ func (d macDocker) home() string         { return filepath.Join(d.root(), "home"
 func (d macDocker) run() string          { return filepath.Join(d.root(), "run") }
 func (d macDocker) socket() string       { return filepath.Join(d.run(), "default", "docker.sock") }
 func (d macDocker) settingsFile() string { return filepath.Join(d.layout.State(), "docker.json") }
-func (d macDocker) log() string          { return filepath.Join(d.layout.State(), "docker.log") }
+func (d macDocker) log() string          { return filepath.Join(d.root(), "docker.log") }
 func (macDocker) service() string        { return "/Library/LaunchDaemons/" + dockerServiceName + ".plist" }
 func (d macDocker) on() bool             { return exists(d.settingsFile()) }
 
@@ -260,6 +260,14 @@ func (d macDocker) prepareFolders(ctx context.Context) error {
 			return err
 		}
 	}
+	// launchd opens the log as Docker's user, who cannot put anything else in its place in this folder.
+	log, err := os.OpenFile(d.log(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(log.Chown(id, id), log.Close()); err != nil {
+		return err
+	}
 	// The same entry again would be a second one.
 	return errors.Join(command(ctx, "/bin/chmod", "-N", d.layout.Chats()),
 		command(ctx, "/bin/chmod", "+a", "user:"+accountName(dockerNumber)+" allow "+aclPass, d.layout.Chats()))
@@ -325,6 +333,7 @@ func (d macDocker) ask(ctx context.Context, args ...string) (string, error) {
 	return output(ctx, filepath.Join(d.client(), "docker"), append([]string{"--host", "unix://" + d.socket()}, args...)...)
 }
 
+// await is over once Docker answers and its socket is open to the chats.
 func (d macDocker) await(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, dockerStartTimeout)
 	defer cancel()
@@ -332,8 +341,11 @@ func (d macDocker) await(ctx context.Context) error {
 		answer, stop := context.WithTimeout(ctx, dockerAnswerTimeout)
 		_, err := d.ask(answer, "info")
 		stop()
-		if err == nil || ctx.Err() != nil {
-			return err
+		if ctx.Err() != nil {
+			return errors.Join(ctx.Err(), err)
+		}
+		if socket, unready := os.Stat(d.socket()); err == nil && unready == nil && socket.Mode().Perm()&0o060 == 0o060 {
+			return nil
 		}
 		pause(ctx, dockerPollInterval)
 	}
@@ -358,7 +370,14 @@ func (d macDocker) remove(ctx context.Context) error {
 	if err := d.stop(ctx); err != nil {
 		return err
 	}
-	return errors.Join(unlessAbsent(os.Remove(d.service())), unlessAbsent(os.Remove(d.log())), os.RemoveAll(d.root()))
+	return errors.Join(unlessAbsent(os.Remove(d.service())), os.RemoveAll(d.root()))
+}
+
+// admit has a process of a chat's user start in Docker's group, which no record of the Mac says the
+// user is in. macOS keeps a process's own group in the first place of the list and overwrites it.
+func (macDocker) admit(cmd *exec.Cmd) {
+	as := cmd.SysProcAttr.Credential
+	as.Groups = []uint32{as.Gid, firstUserID + dockerNumber}
 }
 
 // environment is what a chat is told, so that `docker` works as usual there.
@@ -378,19 +397,26 @@ const (
 
 // openToDocker lets Docker's user write in the chat's project folder, and the chat in what containers
 // make there. New files get both rights by themselves; the rest is for a folder from before Docker was
-// on. It also puts Docker's plugins where the client looks for them.
+// on. The folder itself is last, and tells that all of it is done. The temporary folder stays closed to
+// Docker and only hands the rights on, for what the chat moves from there into the project. It also puts
+// Docker's plugins where the client looks for them.
 //
 // It runs as the chat, because a chat can make another name in its folder for a file of root, which root
 // would then open to it.
 const openToDocker = `/bin/mkdir -p "$HOME/.docker/cli-plugins" && /bin/ln -sfn "$4"/docker-* "$HOME/.docker/cli-plugins/"
 case $(/bin/ls -lde "$2") in *" user:$3 "*) exit 0;; esac
-/bin/chmod -N "$1" && /bin/chmod +a "user:$3 allow $5" "$1" &&
-/bin/chmod -R +a "user:$(/usr/bin/id -un) allow $6" "$2" && /bin/chmod -R +a "user:$3 allow $6" "$2"`
+chat=$(/usr/bin/id -un)
+/bin/chmod -N "$1" "$7"
+/bin/chmod +a "user:$3 allow $5" "$1"
+/bin/chmod +a "user:$chat allow $6,only_inherit" "$7"
+/bin/chmod +a "user:$3 allow $6,only_inherit" "$7"
+/usr/bin/find "$2" -mindepth 1 -maxdepth 1 -exec /bin/chmod -R +a "user:$chat allow $6" {} + -exec /bin/chmod -R +a "user:$3 allow $6" {} +
+/bin/chmod +a "user:$chat allow $6" "$2" && /bin/chmod +a "user:$3 allow $6" "$2"`
 
 func (a accountLauncher) openToDocker(at place, number int) error {
 	d := macDocker{a.layout}
 	open := a.as(number, "/bin/sh", "-c", openToDocker, "sh", at.Dir, filepath.Join(at.Dir, "work"),
-		accountName(dockerNumber), filepath.Join(d.tools(), "plugins"), aclPass, aclWork)
+		accountName(dockerNumber), filepath.Join(d.tools(), "plugins"), aclPass, aclWork, filepath.Join(at.Dir, "run"))
 	open.Env = []string{"HOME=" + filepath.Join(at.Dir, "home"), "PATH=/usr/bin:/bin"}
 	return runFor(open, dockerOpenTimeout)
 }

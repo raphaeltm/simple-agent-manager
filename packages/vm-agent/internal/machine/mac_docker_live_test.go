@@ -96,7 +96,7 @@ func TestDockerOnARealMac(t *testing.T) {
 		}
 		cmd := l.as(number, "/bin/bash", "-c", "umask 077; "+script)
 		if d.on() {
-			cmd.SysProcAttr.Credential.Groups = []uint32{firstUserID + dockerNumber}
+			d.admit(cmd)
 		}
 		cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), filepath.Join(layout.Chats(), strconv.Itoa(number), "work")
 		out, err := cmd.CombinedOutput()
@@ -144,6 +144,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	check("EARLY", "files from before Docker", run+`-v "$PWD":/w alpine cat /w/old/file`, "before")
 	check("LATE", "a folder made just now", `mkdir -p a/b && echo deep > a/b/c && `+run+`-v "$PWD/a":/w alpine cat /w/b/c`, "deep")
 	check("LATE", "a file moved in from the chat's temporary folder", `echo moved > "$TMPDIR/m" && mv "$TMPDIR/m" m && `+run+`-v "$PWD":/w alpine cat /w/m`, "moved")
+	check("LATE", "a folder moved in from there", `mkdir "$TMPDIR/d" && echo inside > "$TMPDIR/d/f" && mv "$TMPDIR/d" d && `+run+`-v "$PWD":/w alpine cat /w/d/f`, "inside")
 	check("LATE", "builds an image", `mkdir i && printf 'FROM alpine\nRUN --mount=type=cache,target=/c echo built > /built\nCOPY f /f\n' > i/Dockerfile && echo copied > i/f && docker build -q -t sam-test i >/dev/null && `+run+"sam-test cat /built /f | paste -sd ' ' -", "built copied")
 	check("LATE", "an Intel image", run+"--platform linux/amd64 alpine uname -m", "x86_64")
 	check("LATE", "installs npm packages", `mkdir n && `+run+`-v "$PWD/n":/w -w /w node:22-alpine sh -c 'npm init -y >/dev/null && npm i is-odd >/dev/null 2>&1' && node -p "require('./n/node_modules/is-odd')(3)" && rm -rf n && echo gone`, "gone")
@@ -151,7 +152,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	check("LATE", "Compose with a port", "PORT=18931; "+compose, "LATE")
 	check("EARLY", "the same project in another chat", "PORT=18932; "+compose, "EARLY")
 	check("LATE", "its service goes on", "curl -fsS http://127.0.0.1:18931/ | awk '{print $2}'", "LATE")
-	for name, folder := range map[string]string{"its own home": filepath.Join(late.Dir, "home"), "the other's home": filepath.Join(early.Dir, "home"),
+	for name, folder := range map[string]string{"its own home": filepath.Join(late.Dir, "home"), "its own temporary folder": filepath.Join(late.Dir, "run"), "the other's home": filepath.Join(early.Dir, "home"),
 		"the other's agent": filepath.Join(early.Dir, "run"), "the other's state": filepath.Join(early.Dir, "state")} {
 		check("LATE", "no container sees "+name, run+"-v "+folder+":/o alpine ls -A /o >/dev/null 2>&1 && echo seen || echo closed", "closed")
 	}

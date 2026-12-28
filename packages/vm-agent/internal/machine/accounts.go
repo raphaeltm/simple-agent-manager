@@ -372,7 +372,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), at.Dir
 	a.shareTools(ctx, number)
 	if (macDocker{a.layout}).on() {
-		cmd.SysProcAttr.Credential.Groups = []uint32{firstUserID + dockerNumber}
+		macDocker{a.layout}.admit(cmd)
 		if err := a.openToDocker(at, number); err != nil {
 			slog.Warn("machine: containers cannot use this workspace's files", "workspaceId", spec.WorkspaceID, "error", err)
 		}
