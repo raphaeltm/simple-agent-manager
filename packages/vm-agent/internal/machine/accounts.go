@@ -133,7 +133,7 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	}
 	if docker := (macDocker{a.layout}); docker.on() {
 		at.Path = append(at.Path, docker.client())
-		at.Env = append(at.Env, docker.environment(number)...)
+		at.Env = append(at.Env, docker.environment(filepath.Base(slotDir))...)
 	}
 	return at, nil
 }
@@ -187,7 +187,7 @@ func foreign(number int) bool {
 }
 
 func (a accountLauncher) Tools(ctx context.Context) error {
-	return errors.Join(a.layout.installNode(ctx), a.cacheTools(ctx), macDocker{a.layout}.renew(ctx))
+	return errors.Join(a.layout.installNode(ctx), a.cacheTools(ctx))
 }
 
 // cacheTools has xcrun find what a workspace starts with. Apple's git and compilers ask xcrun first,
@@ -212,7 +212,7 @@ func (a accountLauncher) shareTools(ctx context.Context, number int) {
 	write := a.as(number, "/bin/sh", "-c", "/bin/rm -rf "+userTools+" && /usr/bin/base64 -d > "+userTools)
 	write.Stdin = strings.NewReader(answers)
 	if err == nil {
-		err = runFor(write, shareTimeout)
+		err = runFor(ctx, write, shareTimeout)
 	}
 	if err != nil {
 		slog.Warn("machine: this workspace has to look for Apple's tools itself", "error", err)
@@ -305,9 +305,10 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	}
 	cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), at.Dir
 	a.shareTools(ctx, number)
-	if (macDocker{a.layout}).on() {
-		macDocker{a.layout}.admit(cmd)
-		if err := a.openToDocker(at, number); err != nil {
+	if docker := (macDocker{a.layout}); docker.on() {
+		docker.finish(ctx, number)
+		docker.admit(cmd)
+		if err := a.openToDocker(ctx, at, number); err != nil {
 			slog.Warn("machine: containers cannot use this workspace's files", "workspaceId", spec.WorkspaceID, "error", err)
 		}
 	}
@@ -424,10 +425,10 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
-	macDocker{a.layout}.endContainers(ctx, number)
 	if err := a.kill(ctx, number); err != nil {
 		return err
 	}
+	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
 	if err := a.keepBuilds(ctx, workspaceID, number); err != nil {
 		slog.Warn("machine: what this workspace compiled is not kept for others", "workspaceId", workspaceID, "error", err)
 	}

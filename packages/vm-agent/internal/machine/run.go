@@ -92,6 +92,7 @@ func run(layout Layout) error {
 	go prepare(ctx, l, id.ControlPlaneURL, func() { go slots.keep(ctx) }, func() { close(slots.prepared) })
 	go keepTunnel(ctx, layout, id, unprivileged)
 	go keepAwake(ctx)
+	go macDocker{layout}.keep(ctx)
 	go func() { failed <- stayRegistered(ctx, layout, cp, slots) }()
 
 	select {

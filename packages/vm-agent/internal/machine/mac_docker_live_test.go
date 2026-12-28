@@ -169,6 +169,16 @@ func TestDockerOnARealMac(t *testing.T) {
 		t.Errorf("Docker does not run as its own user: %v", err)
 	}
 
+	// A program in a container is root there. What it leaves in the project must not be a way to become
+	// Docker's user for a chat that runs it outside.
+	check("LATE", "no container makes a program that runs as Docker's user", `cp /usr/bin/id who && chmod 755 who && `+run+`-v "$PWD":/w alpine sh -c 'cp /w/who /w/their; chown 0:0 /w/their; chmod 6755 /w/their; ls -ln /w/their' >&2; ls -ln their >&2; ./their >&2; ./their -u | grep -cx `+strconv.Itoa(firstUserID+dockerNumber), "0")
+
+	// After a sleep the temporary folder is a new one, and the rights are still handed on.
+	if err := errors.Join(l.Remove(ctx, "LATE"), stripSlot(late.Dir), r.slots.start(ctx, r.slots.get("LATE"))); err != nil {
+		t.Fatal(err)
+	}
+	check("LATE", "after a sleep, a file moved in from the temporary folder", `echo awake > "$TMPDIR/m" && mv "$TMPDIR/m" m2 && `+run+`-v "$PWD":/w alpine cat /w/m2`, "awake")
+
 	// Docker ends, as after an error, and launchd starts it again. The chat has it back by itself.
 	if err := l.kill(ctx, dockerNumber); err != nil {
 		t.Fatal(err)
@@ -190,8 +200,8 @@ func TestDockerOnARealMac(t *testing.T) {
 	if err := r.slots.remove(ctx, "LATE"); err != nil {
 		t.Fatal(err)
 	}
-	project := composeProject(late.UserID - firstUserID)
-	if left, err := d.ask(ctx, "ps", "--all", "--format", "{{.Names}} {{.Mounts}}"); err != nil || strings.Contains(left, project+"-") || strings.Contains(left, late.Dir) || !strings.Contains(left, composeProject(early.UserID-firstUserID)+"-web-1") {
+	project := composeProject("LATE")
+	if left, err := d.ask(ctx, "ps", "--all", "--format", "{{.Names}} {{.Mounts}}"); err != nil || strings.Contains(left, project+"-") || strings.Contains(left, late.Dir) || !strings.Contains(left, composeProject("EARLY")+"-web-1") {
 		t.Errorf("containers left: %q %v", left, err)
 	}
 	if left, err := d.ask(ctx, "volume", "ls", "--quiet"); err != nil || strings.Contains(left, project+"_") {

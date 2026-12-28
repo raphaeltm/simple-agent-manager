@@ -162,7 +162,7 @@ func (a accountLauncher) keepBuilds(ctx context.Context, workspaceID string, num
 	}
 	defer func() { _ = removeLocked(context.WithoutCancel(ctx), fresh) }()
 	copied := filepath.Join(fresh, "xcode")
-	if err := runFor(a.as(number, "/bin/cp", "-cR", from, copied), buildCacheTimeout); err != nil {
+	if err := runFor(ctx, a.as(number, "/bin/cp", "-cR", from, copied), buildCacheTimeout); err != nil {
 		return fmt.Errorf("copy: %w", err)
 	}
 	if err := os.Chown(fresh, 0, 0); err != nil {

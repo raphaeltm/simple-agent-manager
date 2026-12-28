@@ -5,9 +5,9 @@ package machine
 // Containers need Linux, so there is one virtual Linux machine for the whole Mac. Colima runs it as a
 // hidden user of its own, without administrator rights and with nobody signed in. All chats share it:
 // one for each chat would take about 2 GB of memory each. The virtual machine gets the chats' project
-// folders and nothing else of the Mac. Whoever may use Docker may put any of those into a container, so
-// a chat can see the projects of the others. It cannot see their homes, where agents keep what they
-// sign in with: those are closed to Docker's user (openToDocker).
+// folders and nothing else of the Mac. The chats' homes are closed to Docker's user (openToDocker). But
+// whoever may use Docker may put any project into a container and change it there, and with it what the
+// other chat runs next. So with Docker on, chats are no longer kept apart from each other.
 
 import (
 	"context"
@@ -18,14 +18,14 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -37,9 +37,7 @@ const (
 	dockerStartTimeout  = 20 * time.Minute
 	dockerStopTimeout   = time.Minute
 	dockerPollInterval  = time.Second
-	dockerOpenTimeout   = 2 * time.Minute
 	dockerAnswerTimeout = 30 * time.Second
-	dockerEndTimeout    = time.Minute
 
 	minDockerCPUs, minDockerMemoryGB, defaultDockerDiskGB = 2, 2, 60
 	// maxDefaultDockerMemoryGB is what an owner gets without asking for more.
@@ -81,7 +79,7 @@ func (d macDocker) run() string          { return filepath.Join(d.root(), "run")
 func (d macDocker) socket() string       { return filepath.Join(d.run(), "default", "docker.sock") }
 func (d macDocker) settingsFile() string { return filepath.Join(d.layout.State(), "docker.json") }
 func (d macDocker) log() string          { return filepath.Join(d.root(), "docker.log") }
-func (macDocker) service() string        { return "/Library/LaunchDaemons/" + dockerServiceName + ".plist" }
+func (d macDocker) service() string      { return filepath.Join(d.root(), "service.plist") }
 func (d macDocker) on() bool             { return exists(d.settingsFile()) }
 
 // tools has a folder for each set of versions, because Docker and running chats keep the one they
@@ -94,7 +92,22 @@ func (d macDocker) tools() string {
 	return filepath.Join(d.root(), "tools", hex.EncodeToString(digest.Sum(nil))[:12])
 }
 
-func (d macDocker) client() string { return filepath.Join(d.tools(), "client") }
+// current is a link to the tools of this version, as soon as they are complete.
+func (d macDocker) current() string { return filepath.Join(d.root(), "current") }
+func (d macDocker) client() string  { return filepath.Join(d.current(), "client") }
+
+// locked keeps the owner's command and SAM's service from changing Docker at the same time.
+func (d macDocker) locked(work func() error) error {
+	lock, err := os.OpenFile(filepath.Join(d.layout.State(), "docker.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return work()
+}
 
 // dockerCommand is `machine docker on|off`, which the owner runs with sudo.
 func dockerCommand(ctx context.Context, layout Layout, args []string) error {
@@ -119,6 +132,8 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run this with sudo: it adds or removes a background service")
 	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	if args[0] == "off" {
 		if err := d.remove(ctx); err != nil {
 			return err
@@ -137,7 +152,7 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	if err != nil {
 		return err
 	}
-	return d.switchOn(ctx, settings)
+	return d.locked(func() error { return d.switchOn(ctx, settings) })
 }
 
 // complete fills in what the owner did not choose.
@@ -162,41 +177,68 @@ func (s dockerSettings) complete(cpus, memoryGB int) (dockerSettings, error) {
 	return s, nil
 }
 
-// switchOn starts Docker, or starts it again with other settings. Chats see it only once it answers.
+// switchOn starts Docker, or starts it again with other settings. Chats see it only once it answers. If
+// it does not, the Mac is as before: without Docker, or with the earlier settings.
 func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error {
 	if foreign(dockerNumber) {
 		return errors.New("another account of this Mac has the user id that SAM runs Docker with")
 	}
-	step := timer()
-	a := accountLauncher{layout: d.layout}
-	if err := d.stop(ctx); err != nil {
-		return err
+	var before dockerSettings
+	if d.on() {
+		if err := readJSON(d.settingsFile(), &before); err != nil {
+			return err
+		}
 	}
+	step := timer()
 	if err := d.install(ctx); err != nil {
 		return fmt.Errorf("fetch Docker: %w", err)
 	}
 	step("programs for Docker ready")
-	if err := a.createAccount(ctx, dockerNumber, noHome); err != nil {
-		return err
-	}
-	if err := errors.Join(d.prepareFolders(ctx), os.WriteFile(d.service(), []byte(d.definition(settings)), 0o644)); err != nil {
-		return err
-	}
-	if err := startDaemon(ctx, dockerServiceName, d.service()); err != nil {
+	if err := (accountLauncher{layout: d.layout}).createAccount(ctx, dockerNumber, noHome); err != nil {
 		return err
 	}
 	fmt.Println("sam: starting Docker. The first time takes a few minutes, because it downloads a small Linux.")
-	if err := d.await(ctx); err != nil {
-		said, _ := os.ReadFile(d.log())
-		return errors.Join(fmt.Errorf("docker did not start: %w\n%s", err, tail(strings.TrimSpace(string(said)), 2000)), d.stop(ctx), os.Remove(d.service()), unlessAbsent(os.Remove(d.settingsFile())))
+	err := d.start(ctx, settings)
+	if err == nil {
+		err = d.await(ctx)
 	}
-	if err := writeJSONFile(d.settingsFile(), settings); err != nil {
-		return err
+	if err == nil {
+		err = writeJSONFile(d.settingsFile(), settings)
+	}
+	if err != nil {
+		said, _ := os.ReadFile(d.log())
+		err = fmt.Errorf("docker did not start: %w\n%s", err, printable(tail(strings.TrimSpace(string(said)), 2000)))
+		ctx := context.WithoutCancel(ctx) // also after Ctrl-C
+		if d.on() {
+			fmt.Println("sam: going back to the earlier settings")
+			return errors.Join(err, d.start(ctx, before))
+		}
+		return errors.Join(err, d.stop(ctx), unlessAbsent(os.Remove(d.service())))
 	}
 	step(fmt.Sprintf("Docker is on, with %d processors and up to %d GB of memory", settings.CPUs, settings.MemoryGB))
-	fmt.Println("sam: chats that start from now on can use it, and open chats after they slept. All of them share one Docker, so each can see the containers and the project folders of the others.")
-	d.deleteOldTools()
+	fmt.Println("sam: chats that start from now on can use it, and open chats after they slept. They all share one Docker. A chat can then reach the containers and change the project folders of the others, so it could also get at what they sign in with.")
+	d.deleteOldTools(ctx)
 	return nil
+}
+
+func (d macDocker) start(ctx context.Context, settings dockerSettings) error {
+	if err := d.stop(ctx); err != nil {
+		return err
+	}
+	if err := errors.Join(d.prepareFolders(ctx), replaceFile(d.service(), []byte(d.definition(settings)), 0o644)); err != nil {
+		return err
+	}
+	return startDaemon(ctx, dockerServiceName, d.service())
+}
+
+// printable is for the owner's terminal, which would obey control characters.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, text)
 }
 
 func unlessAbsent(err error) error {
@@ -208,9 +250,16 @@ func unlessAbsent(err error) error {
 
 // install downloads the programs of this version of SAM, if they are not there yet.
 func (d macDocker) install(ctx context.Context) error {
-	if exists(d.tools()) {
-		return nil
+	if !exists(d.tools()) {
+		if err := d.downloadTools(ctx); err != nil {
+			return err
+		}
 	}
+	link := d.current() + ".new"
+	return errors.Join(unlessAbsent(os.Remove(link)), os.Symlink(d.tools(), link), os.Rename(link, d.current()))
+}
+
+func (d macDocker) downloadTools(ctx context.Context) error {
 	if platform() != "darwin-arm64" {
 		return errors.New("Docker needs a Mac with Apple silicon")
 	}
@@ -242,10 +291,12 @@ func (d macDocker) install(ctx context.Context) error {
 	return os.Rename(fresh, d.tools())
 }
 
-func (d macDocker) deleteOldTools() {
+// deleteOldTools leaves those that Docker still runs with.
+func (d macDocker) deleteOldTools(ctx context.Context) {
 	found, _ := filepath.Glob(filepath.Join(d.root(), "tools", "*"))
 	for _, folder := range found {
-		if folder != d.tools() {
+		running, err := output(ctx, "/bin/ps", "-axo", "command=")
+		if err == nil && folder != d.tools() && !strings.Contains(running, folder+"/") {
 			_ = os.RemoveAll(folder)
 		}
 	}
@@ -312,25 +363,38 @@ func (d macDocker) definition(settings dockerSettings) string {
 `
 }
 
-// renew brings Docker's programs and service to this version of SAM. What runs goes on: launchd reads
-// the definition when the Mac starts again.
+// keep runs Docker again after the Mac started. launchd does not do that by itself, because SAM's
+// service first has to close the cloud metadata network to it. After an update of SAM, keep fetches the
+// new programs meanwhile. Docker takes them when it starts the next time.
+func (d macDocker) keep(ctx context.Context) {
+	for delay := warmRetryMin; ctx.Err() == nil && d.on(); delay = min(2*delay, warmRetryMax) {
+		err := d.locked(func() error { return d.renew(ctx) })
+		if err == nil {
+			return
+		}
+		slog.Warn("machine: Docker is not running or not up to date, trying again", "in", delay, "error", err)
+		pause(ctx, delay)
+	}
+}
+
 func (d macDocker) renew(ctx context.Context) error {
-	if !d.on() {
+	if !d.on() { // switched off while this waited
 		return nil
 	}
 	var settings dockerSettings
 	if err := readJSON(d.settingsFile(), &settings); err != nil {
 		return err
 	}
+	if !daemonRuns(ctx, dockerServiceName) {
+		if err := startDaemon(ctx, dockerServiceName, d.service()); err != nil {
+			return err
+		}
+	}
 	if err := d.install(ctx); err != nil {
 		return fmt.Errorf("fetch Docker: %w", err)
 	}
+	d.deleteOldTools(ctx)
 	return renewDefinition(d.service(), d.definition(settings))
-}
-
-// ask runs the Docker client.
-func (d macDocker) ask(ctx context.Context, args ...string) (string, error) {
-	return output(ctx, filepath.Join(d.client(), "docker"), append([]string{"--host", "unix://" + d.socket()}, args...)...)
 }
 
 // await is over once Docker answers and its socket is open to the chats.
@@ -360,126 +424,17 @@ func (d macDocker) stop(ctx context.Context) error {
 
 // remove takes Docker off the Mac, with everything in it. Its user stays, empty, until SAM goes too.
 func (d macDocker) remove(ctx context.Context) error {
-	if !exists(d.root()) && !exists(d.service()) {
+	if !exists(d.root()) {
 		return nil
 	}
-	// First, so that no chat starts with a Docker that is about to go.
-	if err := unlessAbsent(os.Remove(d.settingsFile())); err != nil {
-		return err
-	}
-	if err := d.stop(ctx); err != nil {
-		return err
-	}
-	return errors.Join(unlessAbsent(os.Remove(d.service())), os.RemoveAll(d.root()))
-}
-
-// admit has a process of a chat's user start in Docker's group, which no record of the Mac says the
-// user is in. macOS keeps a process's own group in the first place of the list and overwrites it.
-func (macDocker) admit(cmd *exec.Cmd) {
-	as := cmd.SysProcAttr.Credential
-	as.Groups = []uint32{as.Gid, firstUserID + dockerNumber}
-}
-
-// environment is what a chat is told, so that `docker` works as usual there.
-func (d macDocker) environment(number int) []string {
-	return []string{"DOCKER_HOST=unix://" + d.socket(), "COMPOSE_PROJECT_NAME=" + composeProject(number)}
-}
-
-// composeProject keeps chats apart that work on the same project. Compose would name both after the
-// folder, and one would replace the containers of the other.
-func composeProject(number int) string { return "chat" + strconv.Itoa(number) }
-
-const (
-	aclPass = "list,search,readattr,readextattr,readsecurity"
-	aclWork = "read,write,execute,append,delete,readattr,writeattr,readextattr,writeextattr,readsecurity," +
-		"list,add_file,search,add_subdirectory,delete_child,file_inherit,directory_inherit"
-)
-
-// openToDocker lets Docker's user write in the chat's project folder, and the chat in what containers
-// make there. New files get both rights by themselves; the rest is for a folder from before Docker was
-// on. The folder itself is last, and tells that all of it is done. The temporary folder stays closed to
-// Docker and only hands the rights on, for what the chat moves from there into the project. It also puts
-// Docker's plugins where the client looks for them.
-//
-// It runs as the chat, because a chat can make another name in its folder for a file of root, which root
-// would then open to it.
-const openToDocker = `/bin/mkdir -p "$HOME/.docker/cli-plugins" && /bin/ln -sfn "$4"/docker-* "$HOME/.docker/cli-plugins/"
-case $(/bin/ls -lde "$2") in *" user:$3 "*) exit 0;; esac
-chat=$(/usr/bin/id -un)
-/bin/chmod -N "$1" "$7"
-/bin/chmod +a "user:$3 allow $5" "$1"
-/bin/chmod +a "user:$chat allow $6,only_inherit" "$7"
-/bin/chmod +a "user:$3 allow $6,only_inherit" "$7"
-/usr/bin/find "$2" -mindepth 1 -maxdepth 1 -exec /bin/chmod -R +a "user:$chat allow $6" {} + -exec /bin/chmod -R +a "user:$3 allow $6" {} +
-/bin/chmod +a "user:$chat allow $6" "$2" && /bin/chmod +a "user:$3 allow $6" "$2"`
-
-func (a accountLauncher) openToDocker(at place, number int) error {
-	d := macDocker{a.layout}
-	open := a.as(number, "/bin/sh", "-c", openToDocker, "sh", at.Dir, filepath.Join(at.Dir, "work"),
-		accountName(dockerNumber), filepath.Join(d.tools(), "plugins"), aclPass, aclWork, filepath.Join(at.Dir, "run"))
-	open.Env = []string{"HOME=" + filepath.Join(at.Dir, "home"), "PATH=/usr/bin:/bin"}
-	return runFor(open, dockerOpenTimeout)
-}
-
-// endContainers deletes the containers, volumes and networks of a chat that ended. What a chat started
-// without Compose and without its folder cannot be told from what others did, and stays.
-func (d macDocker) endContainers(ctx context.Context, number int) {
-	if !d.on() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, dockerEndTimeout)
-	defer cancel()
-	remove := func(ids []string, args ...string) error {
-		if len(ids) == 0 {
-			return nil
+	return d.locked(func() error {
+		// First, so that no chat starts with a Docker that is about to go.
+		if err := unlessAbsent(os.Remove(d.settingsFile())); err != nil {
+			return err
 		}
-		_, err := d.ask(ctx, append(args, ids...)...)
-		return err
-	}
-	all, err := d.ask(ctx, "ps", "--all", "--quiet", "--no-trunc")
-	if ids := strings.Fields(all); err == nil && len(ids) > 0 {
-		var known string
-		known, err = d.ask(ctx, append([]string{"inspect", "--type", "container", "--format", containerFacts}, ids...)...)
-		if err == nil {
-			err = remove(containersOf(known, number, filepath.Join(d.layout.Chats(), strconv.Itoa(number))), "rm", "--force", "--volumes")
+		if err := d.stop(ctx); err != nil {
+			return err
 		}
-	}
-	for _, kind := range []string{"volume", "network"} {
-		ids, listed := d.ask(ctx, kind, "ls", "--quiet", "--filter", "label=com.docker.compose.project="+composeProject(number))
-		err = errors.Join(err, listed)
-		if listed == nil {
-			err = errors.Join(err, remove(strings.Fields(ids), kind, "rm"))
-		}
-	}
-	if err != nil {
-		slog.Warn("machine: containers of a chat that ended may be left in Docker", "error", err)
-	}
-}
-
-const containerFacts = `{{.Id}}|{{index .Config.Labels "com.docker.compose.project"}}{{range .Mounts}}|{{.Source}}{{end}}`
-
-// containersOf picks the chat's containers: those of its Compose project, and those with its folder.
-func containersOf(facts string, number int, folder string) []string {
-	var ids []string
-	for line := range strings.Lines(facts) {
-		fields := strings.Split(strings.TrimSpace(line), "|")
-		if len(fields) < 2 {
-			continue
-		}
-		inside := func(source string) bool { return source == folder || strings.HasPrefix(source, folder+"/") }
-		if fields[1] == composeProject(number) || slices.ContainsFunc(fields[2:], inside) {
-			ids = append(ids, fields[0])
-		}
-	}
-	return ids
-}
-
-// runFor runs a command of a chat's user, which may have put something in its way that takes no end.
-func runFor(cmd *exec.Cmd, limit time.Duration) error {
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	ending := time.AfterFunc(limit, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-	defer ending.Stop()
-	return cmd.Wait()
+		return errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root()))
+	})
 }
