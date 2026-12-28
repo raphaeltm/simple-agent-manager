@@ -1,7 +1,7 @@
 # Supported agent model catalog audit and OpenCode refresh (2026-12-21)
 
 > **Archived 2026-12-28 (weekly reconciliation):** shipped in #3183 (`736634754b48`, merged
-> 2026-12-21, `main` CI green).
+> 2026-12-21, `main` CI green). The last box was ticked for the merge; the completion report to SAM was not checked.
 
 ## Request and final scope
 

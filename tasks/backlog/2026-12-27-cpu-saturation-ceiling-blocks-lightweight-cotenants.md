@@ -1,6 +1,7 @@
 # CPU saturation ceiling keeps lightweight setups off a node whose full build is CPU-bound
 
-> **Reconciliation 2026-12-28:** Raphaël decided on 2026-12-27 to keep the ceiling. The first
+> **Reconciliation 2026-12-28:** Raphaël decided in a SAM chat on 2026-12-27 to keep the
+> ceiling ("it might still cause problems so let's just let it be"). The first
 > criterion is settled and the second does not apply. Only the refusal message remains.
 
 ## Problem

@@ -36,7 +36,8 @@ Check the work-tracking surfaces against what actually shipped, so the queue sho
       open and say why.
 - [x] Remove 12 backlog files (below)
 - [x] Narrow 26 backlog files with a dated note on what shipped and what is left
-- [x] Repoint references to moved and removed files
+- [x] Repoint references to moved and removed files. This includes link-only edits in eight backlog files
+      that are not otherwise changed.
 - [x] Check open PR ages
 - [x] Check the Gitleaks baseline expiry dates
 - [x] SAM memory hygiene (below)
@@ -59,11 +60,11 @@ Merged into another file, with every distinct criterion kept:
 
 Shipped or obsolete:
 
-| Removed                                                 | Why                                                                                                                                                            |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `2026-12-10-installer-staging-smoke-propagation-flakes` | Shipped in #3176: the claim and landing steps retry 404 and 503 within a time limit and log status and `cf-ray` (`apps/installer/tests/staging-smoke.test.ts`) |
-| `2026-02-17-persistent-terminal-sessions`               | Obsolete: #3246 removed terminals                                                                                                                              |
-| `2026-11-22-terminal-replay-before-fit-overwrites-line` | Obsolete: #3246 removed terminals                                                                                                                              |
+| Removed                                                 | Why                                                                                                                                                                                              |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `2026-12-10-installer-staging-smoke-propagation-flakes` | Shipped in #3176: the claim and landing steps retry 404 and 503 (a 500 fails at once, on purpose) within a time limit and log status and `cf-ray` (`apps/installer/tests/staging-smoke.test.ts`) |
+| `2026-02-17-persistent-terminal-sessions`               | Obsolete: #3246 removed terminals                                                                                                                                                                |
+| `2026-11-22-terminal-replay-before-fit-overwrites-line` | Obsolete: #3246 removed terminals                                                                                                                                                                |
 
 ## Memory hygiene
 
@@ -78,8 +79,11 @@ Shipped or obsolete:
 
 - [x] No file in `tasks/active/` belongs to work that already merged
 - [x] Every removed backlog file has a one-line reason, and nothing plausibly open was dropped
-- [x] No link points to a file this change moved or removed, apart from historical weekly ledgers
+- [x] No link points to a file this change moved or removed, apart from historical weekly ledgers and
+      two files that say the target was removed
 
 ## Review
 
-See the PR description for reviewer results.
+The task-completion-validator found nothing CRITICAL or HIGH. Its three MEDIUM findings were valid and
+are fixed: the Mermaid criterion covers every surface again, the installer uninstall box is open again,
+and the orphan sweep note states what the code does. The LOW findings are fixed or answered in the PR.

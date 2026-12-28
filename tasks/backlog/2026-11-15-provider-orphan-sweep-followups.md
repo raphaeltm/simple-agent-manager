@@ -4,8 +4,9 @@
 > (`apps/api/src/scheduled/provider-orphan-failures.ts:49-92`) and part of item 1: a failed platform
 > inventory no longer stamps the interval marker.
 >
-> Still open in item 1: a completed platform inventory is stamped even when a later account fails,
-> and every account's skip reason is kept, with a test. Items 2 to 7 are unchanged.
+> Still open in item 1: when a later account's listing fails, a completed platform inventory is not
+> stamped, and it should be (`provider-orphan-reconciliation.ts:75`). Every account's skip reason
+> should also be kept, with a test. Items 2 to 7 are unchanged.
 
 Found by the security-auditor and cloudflare-specialist reviews of the P1b orphan-sweep fix
 (SAM task 01M7FCKQ6B82AM5SYWEDDYK8ZB, branch `sam/task-p1b-prove-platform-dyk8zb`). All are

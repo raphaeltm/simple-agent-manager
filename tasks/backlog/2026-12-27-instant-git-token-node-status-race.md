@@ -48,3 +48,4 @@ Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
       credentials" error instead of trying an anonymous clone after a 410.
 - [ ] An Instant session on an Artifacts-backed project clones and starts the agent on staging, and a
       regression test covers the Instant clone credentials for an Artifacts remote.
+- [ ] Staging logs confirm that this race caused the Artifacts clone failures, or name the other cause.

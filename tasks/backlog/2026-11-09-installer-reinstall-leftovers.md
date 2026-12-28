@@ -1,10 +1,11 @@
 # Installer: reinstalling over a removed install fails on leftover resources
 
-> **Reconciliation 2026-12-28:** two of three are met: a failed phase stores its error tail
-> (`apps/installer/src/service/builder.ts:468-469`, `builder.test.ts:417-447`), and the self-hosting
-> guide documents a full uninstall (`guides/self-hosting.mdx:892-901`). Still open: the preflight
-> checks only DNS, routes and certificates (`installation-plan.ts`, about lines 115-171), not every
-> leftover.
+> **Reconciliation 2026-12-28:** one of three is met: a failed phase stores its error tail
+> (`apps/installer/src/service/builder.ts:468-469`, `builder.test.ts:417-447`). Still open: the
+> preflight checks only DNS, routes and certificates (`installation-plan.ts`, about lines 115-171), not
+> every leftover. The uninstall steps are also open: `guides/self-hosting.mdx:892-901` covers only the
+> GitHub Actions teardown, and the removal section of `guides/installer.mdx` (lines 695-711) does not
+> mention the Pages project.
 
 ## Problem
 
@@ -31,4 +32,4 @@ after a manual cleanup that missed the route and the Pages project.
       routes, Pages projects or domains, Workers, D1, KV, R2, containers and tokens. It
       offers to adopt or remove them, or names them clearly
 - [x] A failed phase stores its error tail in the job record, so it can be read after the fact
-- [x] The self-hosting guide documents a complete uninstall
+- [ ] The self-hosting guide documents a complete uninstall

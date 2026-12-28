@@ -6,7 +6,8 @@
 >
 > The two staging boxes stay open. According to the evidence in #3307, staging showed
 > `mcp_token.rotated` and working tools after a rebuild, but no replayed exchange and no refusal
-> log. Ordered tests cover those two.
+> log. Ordered tests cover those two. The local validation and reviewer boxes were ticked from the
+> same PR description (11,751 tests passed; all six reviewers PASS or ADDRESSED).
 
 SAM task `01MAV2F9Y8PSKFVH94FN8PYRS2`, branch `sam/keep-long-running-agents-8pyrs2`.
 
