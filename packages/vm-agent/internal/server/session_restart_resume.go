@@ -38,6 +38,13 @@ func (s *Server) ResumeRememberedSessions() {
 	if !s.remembersSessions() {
 		return
 	}
+	workspaces := map[string]bool{}
+	defer func() {
+		for workspaceID := range workspaces {
+			s.resumes.Add(1)
+			go s.endLeftoverAgentsAtStart(workspaceID)
+		}
+	}()
 	for _, name := range s.rememberedSessionNames() {
 		remembered, ok := s.recallSession(name)
 		if !ok || !s.beginResume(remembered) {
@@ -50,17 +57,45 @@ func (s *Server) ResumeRememberedSessions() {
 			}
 			s.upsertWorkspaceRuntime(remembered.WorkspaceID, "", "", "running", "", opts)
 		}
+		workspaces[remembered.WorkspaceID] = true
 		// The turn that was running is cut off now, before anything is served: a turn that starts
 		// from here on is the restarted agent's own, and no later attempt may call it cut off.
 		cutOffNoted := false
 		if _, err := s.registerFromMemory(remembered); err != nil {
 			slog.Warn("Chat not registered yet after a restart", "sessionId", remembered.SessionID, "error", err)
 		} else {
-			s.changeRememberedSession(remembered.SessionID, s.rememberCutOff)
+			if fullRestartRecovery {
+				s.changeRememberedSession(remembered.SessionID, s.rememberCutOff)
+			}
 			cutOffNoted = true
 		}
 		s.resumes.Add(1)
 		go s.resumeUntilOpen(name, remembered, cutOffNoted)
+	}
+}
+
+// endLeftoverAgentsAtStart ends the coding agents a killed run left working in a workspace whose chats
+// this run brings back, also when none of them gets its agent again: one was stopped, or its workspace
+// was evicted. Host setup is waited for without the workspace's lifecycle lock, so that stopping a
+// chat meanwhile is not held up.
+func (s *Server) endLeftoverAgentsAtStart(workspaceID string) {
+	defer s.resumes.Done()
+	if err := s.waitForSystemProvisioning(context.Background()); err != nil {
+		return // nothing can run in the container then; the first agent started there ends them
+	}
+	lifecycle := s.workspaceLifecycleLock(workspaceID)
+	if err := lifecycle.Lock(context.Background()); err != nil {
+		return
+	}
+	defer lifecycle.Unlock()
+	runtime, ok := s.getWorkspaceRuntime(workspaceID)
+	if !ok {
+		return
+	}
+	if err := s.endPreviousAgents(context.Background(), runtime); err != nil {
+		text := restartErrorText(err)
+		slog.Error("A coding agent an earlier run left in the workspace may still work", "workspace", workspaceID, "error", text)
+		s.appendNodeEvent(workspaceID, "error", "agent_session.previous_agent_not_ended", "A coding agent left by an earlier run of the VM agent may still work in the workspace", map[string]interface{}{"error": text})
 	}
 }
 
@@ -126,7 +161,7 @@ func (s *Server) endResume(m rememberedSession) {
 // resumeForPrompt starts the agent of a chat again that could not be brought back, now that someone
 // wrote to it. The chat is looked up by its workspace too: the ids come from a request.
 func (s *Server) resumeForPrompt(workspaceID, sessionID string) {
-	if !s.remembersSessions() {
+	if !s.remembersSessions() || !fullRestartRecovery {
 		return
 	}
 	session, ok := s.agentSessions.Get(workspaceID, sessionID)
@@ -266,7 +301,9 @@ func (s *Server) giveUpResume(m rememberedSession) bool {
 	if s.openSessionHost(m) != nil {
 		return false
 	}
-	s.stopResumableAgentProcess(m.WorkspaceID, m.SessionID)
+	if fullRestartRecovery { // without its next prompt starting it again, what is left may still be used
+		s.stopResumableAgentProcess(m.WorkspaceID, m.SessionID)
+	}
 	return true
 }
 
@@ -321,7 +358,9 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *b
 	}
 	s.agentSessions.ClearError(m.WorkspaceID, m.SessionID)
 	if !*cutOffNoted {
-		s.changeRememberedSession(m.SessionID, s.rememberCutOff)
+		if fullRestartRecovery {
+			s.changeRememberedSession(m.SessionID, s.rememberCutOff)
+		}
 		*cutOffNoted = true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
@@ -346,7 +385,7 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *b
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
 	host.RetryFailedStart(true)
-	if last || session.AcpSessionID == "" {
+	if fullRestartRecovery && (last || session.AcpSessionID == "") {
 		err = startResumedSessionAgent(ctx, host, m.AgentType)
 	} else {
 		err = restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, "")

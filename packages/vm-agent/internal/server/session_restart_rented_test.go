@@ -670,3 +670,106 @@ func TestTellingSAMOfAReturnEnds(t *testing.T) {
 		t.Errorf("the turn %d to report was forgotten: %+v", turn, record)
 	}
 }
+
+// A killed agent leaves its coding agent working in the container. The next agent ends it once host
+// setup is done, also for a chat whose agent is not started again.
+func TestALeftoverAgentEndsAlsoForAChatThatStaysStopped(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
+
+	container, end := previousAgentsContainer, endPreviousContainerAgents
+	defer func() { previousAgentsContainer, endPreviousContainerAgents = container, end }()
+	var mu sync.Mutex
+	var ended []string
+	previousAgentsContainer = func(context.Context, *Server, *WorkspaceRuntime) (string, error) { return "container-of-ws", nil }
+	endPreviousContainerAgents = func(_ context.Context, containerID string) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		ended = append(ended, containerID)
+		return 1, nil
+	}
+	after := vm.startAgent("success")
+	after.config.ContainerMode = true
+	ready := after.BeginSystemProvisioning()
+	after.ResumeRememberedSessions()
+	stopped := make(chan int, 1)
+	go func() {
+		stopped <- nodeManagementPOST(t, after, after.handleStopAgentSession, "ws", "session", "/", nil).Code
+	}()
+	select {
+	case code := <-stopped:
+		if code != http.StatusOK {
+			t.Fatalf("stop: %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		ready(nil)
+		t.Fatal("stopping a chat waits for host setup")
+	}
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	early := len(ended)
+	mu.Unlock()
+	if early != 0 {
+		t.Fatal("agents were ended before host setup, which restarts Docker")
+	}
+	ready(nil)
+	waitForResumes(t, after)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ended) != 1 || ended[0] != "container-of-ws" {
+		t.Errorf("the leftover agent was ended in %v", ended)
+	}
+	after.sessionHostMu.Lock()
+	defer after.sessionHostMu.Unlock()
+	if after.sessionHosts["ws:session"] != nil {
+		t.Error("the stopped chat got its agent back")
+	}
+}
+
+// An own Mac keeps how chats came back before: attempts reopen the conversation and nothing more.
+func TestAMacKeepsTodaysReturnOfAChat(t *testing.T) {
+	full, delay, restore, start := fullRestartRecovery, sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
+	fullRestartRecovery, sessionResumeDelay = false, 0
+	defer func() {
+		fullRestartRecovery, sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent = full, delay, restore, start
+	}()
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+	turn := vm.record(s, "session").TurnStartedAt
+
+	var reopened, fresh atomic.Int32
+	restoreResumedSessionAgent = func(context.Context, *acp.SessionHost, string, string, string) error {
+		reopened.Add(1)
+		return errors.New("the conversation does not open")
+	}
+	startResumedSessionAgent = func(context.Context, *acp.SessionHost, string) error {
+		fresh.Add(1)
+		return nil
+	}
+	after := vm.startAgent("hang")
+	vm.told()
+	resumeAndWait(t, after)
+	if reopened.Load() != sessionResumeAttempts || fresh.Load() != 0 {
+		t.Errorf("%d reopens and %d fresh starts", reopened.Load(), fresh.Load())
+	}
+	vm.mu.Lock()
+	settled := len(vm.settled)
+	vm.mu.Unlock()
+	if told := vm.told(); settled != 0 || strings.Contains(told, "recovering") {
+		t.Errorf("SAM was told of the return: %q, %d reports", told, settled)
+	}
+	if record := vm.record(after, "session"); record.UnreportedCutOff != 0 || record.TurnStartedAt != turn {
+		t.Errorf("a cut-off turn was recorded for SAM to continue: %+v", record)
+	}
+	if code := vm.prompt(after, "session", "later"); code == 0 {
+		t.Fatal("no answer to the prompt")
+	}
+	waitForResumes(t, after)
+	if reopened.Load() != sessionResumeAttempts {
+		t.Error("the prompt started the chat again")
+	}
+}

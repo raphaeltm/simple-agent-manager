@@ -231,12 +231,8 @@ func (s *Server) endPreviousAgents(ctx context.Context, runtime *WorkspaceRuntim
 	if err := s.waitForSystemProvisioning(ctx); err != nil {
 		return err
 	}
-	resolver := s.containerResolverForLabelContext(runtime.ContainerLabelValue)
-	if resolver == nil {
-		return nil
-	}
-	containerID, err := resolver(ctx)
-	if err != nil {
+	containerID, err := previousAgentsContainer(ctx, s, runtime)
+	if err != nil || containerID == "" {
 		return err
 	}
 	ended, err := endPreviousContainerAgents(ctx, containerID)
@@ -248,6 +244,15 @@ func (s *Server) endPreviousAgents(ctx context.Context, runtime *WorkspaceRuntim
 		slog.Info("Ended the coding agent an earlier run left in the workspace", "workspace", runtime.ID, "processes", ended)
 	}
 	return nil
+}
+
+// previousAgentsContainer is the workspace's container, or none when agents do not run in one.
+var previousAgentsContainer = func(ctx context.Context, s *Server, runtime *WorkspaceRuntime) (string, error) {
+	resolver := s.containerResolverForLabelContext(runtime.ContainerLabelValue)
+	if resolver == nil {
+		return "", nil
+	}
+	return resolver(ctx)
 }
 
 var endPreviousContainerAgents = func(ctx context.Context, containerID string) (int, error) {

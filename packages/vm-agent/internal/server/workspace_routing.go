@@ -217,6 +217,7 @@ func (s *Server) upsertWorkspaceRuntime(workspaceID, repository, branch, status,
 			slog.Warn("Failed to read persisted workspace metadata", "workspace", workspaceID, "error", err)
 			metadataUnavailable = true
 			status = "error"
+			previousAgents = s.config.ContainerMode // nothing says this workspace is new
 		} else if meta != nil {
 			slog.Info("Hydrated workspace metadata from SQLite",
 				"workspace", workspaceID, "repository", meta.Repository,
