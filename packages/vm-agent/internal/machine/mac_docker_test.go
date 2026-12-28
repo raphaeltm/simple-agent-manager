@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -59,7 +60,7 @@ func TestAMacChatHasDockerOnlyWhenItIsOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := told()
-	for _, want := range []string{"DOCKER_HOST=unix://" + d.socket(), "COMPOSE_PROJECT_NAME=chat0", ":" + d.client() + ":"} {
+	for _, want := range []string{"DOCKER_HOST=unix://" + d.socket(), "COMPOSE_PROJECT_NAME=chat-ws1", ":" + d.client() + ":"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("Docker is on, and the chat is not told %s:\n%s", want, on)
 		}
@@ -106,20 +107,96 @@ func TestDockersServiceRunsAsItsOwnUserAndSharesOnlyTheChats(t *testing.T) {
 	}
 }
 
+func id(digit string) string { return strings.Repeat(digit, 64) }
+
 func TestTheContainersOfAChatAreFound(t *testing.T) {
 	facts := strings.Join([]string{
-		"own-compose|chat1",
-		"own-compose-volume|chat1|/var/lib/docker/volumes/chat1_data/_data",
-		"own-folder|<no value>|/data|/opt/sam/chats/1/work/site",
-		"whole-folder||/opt/sam/chats/1",
-		"neighbour|chat12|/opt/sam/chats/12/work",
-		"other||/opt/sam/chats/2/work|/opt/sam/chats/10",
-		"unknown|",
-		"", "broken",
+		id("a") + "|chat-ws1|",
+		id("b") + "|chat-ws1|chat-ws1_data",
+		id("c") + "||data,/opt/sam/chats/1/work/site",
+		id("d") + "||/opt/sam/chats/1",
+		id("e") + "|chat-ws12|/opt/sam/chats/12/work",
+		id("f") + "||/opt/sam/chats/2/work,/opt/sam/chats/10",
+		id("0") + "||",
+		"--all|chat-ws1|", "", "broken",
 	}, "\n")
-	got := containersOf(facts, 1, "/opt/sam/chats/1")
-	if want := []string{"own-compose", "own-compose-volume", "own-folder", "whole-folder"}; !slices.Equal(got, want) {
+	got := containersOf(facts, "chat-ws1", "/opt/sam/chats/1")
+	if want := []string{id("a"), id("b"), id("c"), id("d")}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// One step that fails keeps the others from nothing, and is told, so that the next chat tries again.
+func TestWhatAChatLeftInDockerIsDeleted(t *testing.T) {
+	var asked []string
+	fails := ""
+	ask := func(_ context.Context, args ...string) (string, error) {
+		line := strings.Join(args, " ")
+		asked = append(asked, line)
+		switch {
+		case fails != "" && strings.HasPrefix(line, fails):
+			return "", errors.New("no answer")
+		case args[0] == "ps":
+			return id("a") + "|chat-ws1|\n" + id("b") + "|chat-ws2|", nil
+		case strings.HasPrefix(line, "volume ls"):
+			return "chat-ws1_data", nil
+		}
+		return "", nil
+	}
+	listing := "ps --all --no-trunc --format " + containerFacts
+	mine := " ls --quiet --filter label=com.docker.compose.project=chat-ws1"
+	for _, c := range []struct {
+		fails string
+		want  []string
+	}{
+		{"", []string{listing, "rm --force --volumes " + id("a"), "volume" + mine, "volume rm chat-ws1_data", "network" + mine}},
+		{"rm", []string{listing, "rm --force --volumes " + id("a"), "volume" + mine, "volume rm chat-ws1_data", "network" + mine}},
+		{"ps", []string{listing, "volume" + mine, "volume rm chat-ws1_data", "network" + mine}},
+	} {
+		asked, fails = nil, c.fails
+		if err := deleteContainers(t.Context(), ask, "chat-ws1", "/opt/sam/chats/1"); (err != nil) != (c.fails != "") {
+			t.Errorf("%q fails: %v", c.fails, err)
+		}
+		if !slices.Equal(asked, c.want) {
+			t.Errorf("%q fails: asked %q, want %q", c.fails, asked, c.want)
+		}
+	}
+}
+
+// Docker does not run here, so nothing can be deleted, and the note for the next chat stays.
+func TestWhatDockerCouldNotDeleteIsNotForgotten(t *testing.T) {
+	d := macDocker{Layout{Root: t.TempDir()}}
+	if err := d.layout.create(); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(d.unfinished(), "3")
+	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
+	if exists(note) {
+		t.Error("Docker is off, and there is a note")
+	}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
+	d.finish(t.Context(), 3)
+	if project, err := os.ReadFile(note); err != nil || string(project) != "chat-cdefghij" {
+		t.Errorf("the note says %q (%v)", project, err)
+	}
+}
+
+func TestOnlyWhatATerminalMayShowIsPrinted(t *testing.T) {
+	if got := printable("a\x1b[2Jb\r\nc\x07é"); got != "a[2Jb\ncé" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestAnAnswerHasALimit(t *testing.T) {
+	said := capped{limit: 3}
+	if _, err := said.Write([]byte("abc")); err != nil {
+		t.Error(err)
+	}
+	if _, err := said.Write([]byte("d")); err == nil || said.String() != "abc" {
+		t.Errorf("%q %v", said.String(), err)
 	}
 }
 
@@ -149,10 +226,10 @@ func TestACommandThatNeverEndsIsStopped(t *testing.T) {
 	began := time.Now()
 	cmd := accountLauncher{}.as(0, "/bin/sh", "-c", "sleep 60 & wait")
 	cmd.SysProcAttr.Credential = nil
-	if err := runFor(cmd, 100*time.Millisecond); err == nil || time.Since(began) > 10*time.Second {
+	if err := runFor(t.Context(), cmd, 100*time.Millisecond); err == nil || time.Since(began) > 10*time.Second {
 		t.Errorf("%v after %s", err, time.Since(began))
 	}
-	if err := runFor(exec.Command("/bin/sh", "-c", "exit 0"), time.Minute); err != nil {
+	if err := runFor(t.Context(), exec.Command("/bin/sh", "-c", "exit 0"), time.Minute); err != nil {
 		t.Error(err)
 	}
 }

@@ -146,8 +146,11 @@ then on, and open chats after they have slept.
 - **It takes memory for as long as it is on**, about 2 to 4 GB. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
   half of its processors, and at most 60 GB of disk. To choose, add for example `--memory 6 --cpus 4 --disk 100`.
   Running the command again changes these and restarts Docker. The disk can only grow.
-- **All chats share it.** A chat with Docker can see and stop the containers of your other chats, and open their
-  project folders. It cannot open their home folders, where agents keep what they sign in with.
+- **With Docker on, your chats on this Mac are no longer kept apart from each other.** A chat can see and stop the
+  containers of the others, and read and change their project folders. A container cannot open another chat's home
+  folder, where the agent keeps what it signs in with. But a chat could put something into another one's project that
+  this one then runs, and so get at that too. Keep Docker off if you run chats that you would not trust with each other's
+  projects and accounts. The rest of the Mac stays closed to Docker.
 - **When a chat sleeps or ends**, SAM deletes the containers that use its folder or that it started with Compose, and the volumes of
   the latter. Images stay for the next chat.
 
