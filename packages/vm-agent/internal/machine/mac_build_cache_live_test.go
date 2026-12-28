@@ -90,7 +90,8 @@ func TestBuildsOnARealMac(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const xcodebuild = "xcodebuild -scheme Probe -destination 'platform=macOS' COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES "
+	// Without the last setting, Xcode measures the code coverage of a package in every build.
+	const xcodebuild = "xcodebuild -scheme Probe -destination 'platform=macOS' COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES CLANG_COVERAGE_MAPPING=NO "
 	const build = "cd p && " + xcodebuild + "build 2>&1"
 	compiles := func(id string) (hits, misses int) {
 		t.Helper()
@@ -119,7 +120,7 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Errorf("the first chat had %d hits and %d misses", hits, misses)
 	}
 	// The test looks for its own source. With Xcode's fixed names it would not be there.
-	const test = "cd p && " + xcodebuild + "build-for-testing >/dev/null 2>&1; " + `xcrun xctest "$(find ~/Library/Developer/Xcode/DerivedData -name 'ProbeTests.xctest' | head -1)" 2>&1`
+	const test = "cd p && " + xcodebuild + "build-for-testing 2>&1 | grep error: ; " + `xcrun xctest ~/Library/Developer/Xcode/DerivedData/*/Build/Products/Debug/ProbeTests.xctest 2>&1`
 	if out, err := in("FIRST", test); err != nil {
 		t.Errorf("a test that reads a file next to it: %v\n%s", err, tail(out, 1500))
 	}
@@ -132,7 +133,7 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("root"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := in("FIRST", "ln "+secret+" ../cache/xcode/same && ln -s "+secret+" ../cache/xcode/link && chmod +a 'everyone deny read' ../cache/xcode/*"); err != nil {
+	if out, err := in("FIRST", "chmod +a 'everyone deny read' ../cache/xcode/* && ln "+secret+" ../cache/xcode/same && ln -s "+secret+" ../cache/xcode/link"); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
 	sleep("FIRST")
@@ -172,9 +173,11 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Errorf("a chat sees what is kept: %s", out)
 	}
 	// A build folder at the top of the disk: without SAM_ROOT every path would get a fixed name.
-	for setting, want := range map[string]string{"SYMROOT=/tmp/x": "0", `SYMROOT="$TMPDIR/a/b"`: "1", "CLANG_COVERAGE_MAPPING=YES": "0", "": "1"} {
-		if out, err := in("SECOND", "cd p && "+xcodebuild+setting+` -showBuildSettings 2>/dev/null | grep -c '^ *SWIFT_OTHER_PREFIX_MAPPINGS = .*=/^chat' || true`); err != nil || out != want {
-			t.Errorf("fixed names with %q: %q %v, want %s", setting, out, err, want)
+	t.Cleanup(func() { _ = os.RemoveAll("/tmp/sam-test") })
+	for setting, want := range map[string]bool{"SYMROOT=/tmp/sam-test": false, `SYMROOT="$TMPDIR/a/b"`: true, "CLANG_COVERAGE_MAPPING=YES": false, "": true} {
+		out, err := in("SECOND", "cd p && "+xcodebuild+setting+" clean build 2>&1")
+		if fixed := strings.Contains(out, `=/\^chat`); err != nil || fixed != want {
+			t.Errorf("fixed names with %q: %v, want %v (%v)", setting, fixed, want, err)
 		}
 	}
 	// A cache with far too many files is dropped, and does not keep the chat from sleeping.
@@ -197,5 +200,5 @@ var (
 const livePackage = `mkdir -p p/Sources/Probe p/Sources/CProbe/include p/Tests/ProbeTests && cd p &&
 printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Probe", products: [.library(name: "Probe", targets: ["Probe"])], targets: [.target(name: "CProbe"), .target(name: "Probe", dependencies: ["CProbe"]), .testTarget(name: "ProbeTests", dependencies: ["Probe"])])' > Package.swift &&
 echo 'int probe(void);' > Sources/CProbe/include/c.h && printf '#include "c.h"\nint probe(void) { return 1; }\n' > Sources/CProbe/c.c &&
-for i in $(seq 40); do printf 'import CProbe\nimport Foundation\npublic struct P%s: Codable { public var a = [String: Int](); public func f() -> Int { Int(probe()) + a.values.reduce(0, +) } }\n' $i > Sources/Probe/probe$i.swift; done && echo '#warning("look here")' >> Sources/Probe/probe2.swift &&
+for i in $(seq 40); do printf 'import CProbe\nimport Foundation\npublic struct P%s: Codable { public init() {}; public var a = [String: Int](); public func f() -> Int { Int(probe()) + a.values.reduce(0, +) } }\n' $i > Sources/Probe/probe$i.swift; done && echo '#warning("look here")' >> Sources/Probe/probe2.swift &&
 printf 'import XCTest\nimport Probe\nfinal class T: XCTestCase { func testIt() { XCTAssertEqual(P1().f(), 1); XCTAssertTrue(FileManager.default.fileExists(atPath: #filePath)) } }\n' > Tests/ProbeTests/t.swift`

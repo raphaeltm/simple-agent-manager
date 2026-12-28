@@ -38,7 +38,9 @@ const (
 // Xcode finds a result again only if the paths in the command are the same, and every chat has its own
 // folder. So the compilers are told to write the chat's folder and Xcode's build folder as fixed names.
 // Xcode undoes that for warnings and debugging, but not for a test that looks for files next to its own
-// source with #filePath, nor in reports of code coverage. Those are compiled with the real paths. So is
+// source with #filePath, and a report of code coverage would leave those files out. Those are compiled
+// with the real paths. Xcode measures coverage in every build of a Swift package, and of an app whose test
+// plan asks for it, unless the build says CLANG_COVERAGE_MAPPING=NO (MAC_INSTRUCTION tells agents). So is
 // everything if the build folder is so near the top that the whole disk would get a fixed name.
 func xcodeSettings(dir string) string {
 	return `// Written by SAM: lets chats on the same project reuse what Xcode compiled.

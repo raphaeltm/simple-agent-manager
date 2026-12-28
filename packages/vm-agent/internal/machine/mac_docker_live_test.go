@@ -168,6 +168,9 @@ func TestDockerOnARealMac(t *testing.T) {
 	check("LATE", "Compose with a port", "PORT=18931; "+compose, "LATE")
 	check("EARLY", "the same project in another chat", "PORT=18932; "+compose, "EARLY")
 	check("LATE", "its service goes on", "curl -fsS http://127.0.0.1:18931/ | awk '{print $2}'", "LATE")
+	// The help page warns of this, and says how to avoid it.
+	check("LATE", "others on the network reach its port", `curl -fsS -m 5 "http://$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ {print $2}')"):18931/" | awk '{print $2}'`, "LATE")
+	check("LATE", "but not one that is only for the Mac", `docker run -d --quiet -p 127.0.0.1:18933:80 --name local nginx:alpine >/dev/null; sleep 2; curl -fsS -m 5 -o /dev/null http://127.0.0.1:18933/ && ! curl -fsS -m 5 -o /dev/null "http://$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ {print $2}')"):18933/" 2>/dev/null && echo apart; docker rm -f local >/dev/null`, "apart")
 	for name, folder := range map[string]string{"its own home": filepath.Join(late.Dir, "home"), "its own temporary folder": filepath.Join(late.Dir, "run"), "the other's home": filepath.Join(early.Dir, "home"),
 		"the other's agent": filepath.Join(early.Dir, "run"), "the other's state": filepath.Join(early.Dir, "state")} {
 		check("LATE", "no container sees "+name, run+"-v "+folder+":/o alpine ls -A /o >/dev/null 2>&1 && echo seen || echo closed", "closed")
@@ -177,14 +180,22 @@ func TestDockerOnARealMac(t *testing.T) {
 	check("LATE", "a container reaches the internet", run+"alpine wget -qO /dev/null https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt && echo online", "online")
 	ask := run + "alpine wget -qO- -T 3 " + metadata.URL + " 2>/dev/null || echo closed"
 	check("LATE", "a container has no cloud metadata", ask, "closed")
+	// Colima's network refuses such addresses too. SAM's rule covers what else runs as Docker's user.
+	outside := func(want string) {
+		t.Helper()
+		if got, _ := l.as(dockerNumber, "/usr/bin/curl", "-s", "-m", "3", metadata.URL).Output(); string(got) != want {
+			t.Errorf("Docker's user got %q from the metadata service, want %q", got, want)
+		}
+	}
+	outside("")
 	if err := command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "rules"); err != nil {
 		t.Fatal(err)
 	}
-	check("LATE", "a container would reach it without SAM's rule", ask, "credentials")
+	outside("credentials")
 	if _, err := newAccountLauncher(ctx, layout); err != nil {
 		t.Fatal(err)
 	}
-	check("LATE", "a container has no cloud metadata again", ask, "closed")
+	outside("")
 	check("LATE", "the chat is no administrator", "id -Gn | grep -cw admin || true", "0")
 	check("LATE", "is not Docker's user", "touch "+d.home()+"/x 2>/dev/null || echo refused", "refused")
 	if groups, err := output(ctx, "/usr/bin/id", "-Gn", accountName(dockerNumber)); err != nil || slices.Contains(strings.Fields(groups), "admin") {
@@ -221,8 +232,9 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	check("LATE", "after a sleep, a file moved in from the temporary folder", `echo awake > "$TMPDIR/m" && mv "$TMPDIR/m" m2 && `+run+`-v "$PWD":/w alpine cat /w/m2`, "awake")
 
-	// Docker ends, as after an error, and launchd starts it again. The chat has it back by itself.
-	if err := l.kill(ctx, dockerNumber); err != nil {
+	// Only Colima dies, and its virtual machine stays. launchd starts it again, and the chat has Docker back
+	// by itself.
+	if err := command(ctx, "/usr/bin/pkill", "-9", "-x", "-U", strconv.Itoa(firstUserID+dockerNumber), "colima"); err != nil {
 		t.Fatal(err)
 	}
 	began = time.Now()
@@ -233,8 +245,8 @@ func TestDockerOnARealMac(t *testing.T) {
 		return err == nil && got == "ok" && strings.Count(string(log), "keeping Colima in the foreground") == 2
 	})
 	t.Logf("Docker is back after %s", time.Since(began).Round(time.Second))
-	// launchd does not start it by itself after the Mac started. SAM's service does.
-	if err := stopDaemon(ctx, dockerServiceName); err != nil {
+	// The Mac restarts: nothing of Docker runs, and launchd does not start it by itself. SAM's service does.
+	if err := d.stop(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := errors.Join(d.renew(ctx), d.await(ctx)); err != nil {

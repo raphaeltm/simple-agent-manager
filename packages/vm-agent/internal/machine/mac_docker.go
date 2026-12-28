@@ -338,8 +338,9 @@ func (d macDocker) prepareFolders(ctx context.Context) error {
 }
 
 // runDocker starts the virtual machine and stays for as long as it runs. Lima makes Docker's socket
-// for its own user only, and again whenever it connects anew, so a loop opens it to the group.
-const runDocker = `(while :; do [ -S "$0" ] && /bin/chmod 660 "$0"; /bin/sleep 2; done) & exec "$@"`
+// for its own user only, and again whenever it connects anew, so a loop opens it to the group. If only
+// Colima died, its virtual machine still runs, and Colima would leave at once because of that.
+const runDocker = `"$1" stop --force; (while :; do [ -S "$0" ] && /bin/chmod 660 "$0"; /bin/sleep 2; done) & exec "$@"`
 
 // definition has no ProcessType, unlike that of SAM's service: when the Mac is busy, what chats do with
 // Xcode goes first.

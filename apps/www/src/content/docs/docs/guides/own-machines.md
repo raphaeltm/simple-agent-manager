@@ -142,7 +142,8 @@ start with a copy. So the first build of a new chat compiles only what changed.
   After a chat worked on code that you do not trust, delete it and the project's other chats on the Mac, and then run
   `sudo rm -rf /opt/sam/caches` there. Deleting only the chat is not enough once it has slept.
 - Tests, and builds that measure code coverage, are compiled anew in every chat, because they can depend on the
-  folder they are in.
+  folder they are in. Xcode measures coverage in every build of a Swift package, and of an app whose test plan asks
+  for it. `xcodebuild … CLANG_COVERAGE_MAPPING=NO` switches that off for one build, and agents on a Mac are told so.
 - SAM does this with a settings file that `XCODE_XCCONFIG_FILE` names. If a project has trouble with it, set
   that variable to nothing for the build, or in the project's settings in SAM. A file of your own there
   replaces SAM's.
@@ -168,6 +169,8 @@ then on, and open chats after they have slept.
   folder, where the agent keeps what it signs in with. But a chat could put something into another one's project that
   this one then runs, and so get at that too. Keep Docker off if you run chats that you would not trust with each other's
   projects and accounts. The rest of the Mac stays closed to Docker.
+- **A port that a container publishes is open to your network**, as with Docker on other computers. `127.0.0.1:8080:80`
+  in place of `8080:80` keeps it to the Mac.
 - **When a chat sleeps or ends**, SAM deletes the containers that use its folder or that it started with Compose, and the volumes of
   the latter. Images stay for the next chat.
 
