@@ -158,7 +158,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	check("LATE", "no container sees SAM's keys", run+"-v "+layout.State()+":/o alpine sh -c 'ls -A /o | wc -l'", "0")
 	check("LATE", "no container sees the Mac's users", run+"-v /Users:/o alpine sh -c 'ls -A /o | wc -l'", "0")
-	check("LATE", "a container reaches the internet", run+"alpine wget -qO- https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt | head -c 4", "http")
+	check("LATE", "a container reaches the internet", run+"alpine wget -qO- https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt | grep -c https://dl-cdn.alpinelinux.org/", "1")
 	check("LATE", "a container has no cloud metadata", run+"alpine wget -qO- -T 3 "+metadata.URL+" 2>/dev/null || echo closed", "closed")
 	check("LATE", "is not Docker's user", "id -Gn | grep -cw admin; touch "+d.home()+"/x 2>/dev/null || echo refused", "refused")
 	other, err := exec.CommandContext(ctx, "/usr/bin/sudo", "-u", "nobody", filepath.Join(d.client(), "docker"), "--host", "unix://"+d.socket(), "ps").CombinedOutput()
@@ -175,15 +175,17 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	began = time.Now()
 	within(t, 3*time.Minute, "Docker is back", func() bool {
+		// Colima starts the service in the virtual machine once more before it says that it is done.
+		log, _ := os.ReadFile(d.log())
 		got, err := in("LATE", "docker info >/dev/null 2>&1 && echo ok")
-		return err == nil && got == "ok"
+		return err == nil && got == "ok" && strings.Count(string(log), "keeping Colima in the foreground") == 2
 	})
 	t.Logf("Docker is back after %s", time.Since(began).Round(time.Second))
 	check("LATE", "a container writes in the project again", run+`-v "$PWD":/w alpine sh -c 'echo again > /w/again' && cat again`, "again")
 
 	// The chat ends, and with it what it started. The other's stays.
-	if _, err := in("LATE", `docker run -d --quiet -v "$PWD":/w alpine sleep 9999 && docker compose up -d`); err != nil {
-		t.Error(err)
+	if said, err := in("LATE", `docker run -d --quiet -v "$PWD":/w alpine sleep 9999 && docker compose up -d`); err != nil {
+		t.Errorf("%v: %s", err, said)
 	}
 	if err := r.slots.remove(ctx, "LATE"); err != nil {
 		t.Fatal(err)
