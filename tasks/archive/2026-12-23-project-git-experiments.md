@@ -1,5 +1,8 @@
 # Project Git experiments
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3218 (`75be2c46044c`, merged
+> 2026-12-23, `main` CI green).
+
 Let a chat save an experiment from its current working tree to SAM and let another chat fetch the same commit, leaving the external checkout and publication workflow intact.
 
 ## Preflight and acceptance

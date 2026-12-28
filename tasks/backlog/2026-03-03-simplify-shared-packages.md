@@ -1,5 +1,14 @@
 # Simplify Shared Packages
 
+> **Reconciliation 2026-12-28:** the terminal items are obsolete (#3246 deleted
+> `packages/terminal`). Four remain:
+>
+> - Computed fields in `packages/shared/src/types/session.ts:29,31,33`.
+> - The `toolMetadata` mismatch (`vm-agent-contract.ts:218`, `types/session.ts:83`).
+> - The `HETZNER_IMAGE` alias (`constants/hetzner.ts:20-21`).
+> - The positional arguments in `packages/acp-client/src/transport/websocket.ts` (about lines
+>   98-128).
+
 > **Reconciliation 2026-10-26:** Pointer correction only. #2428 (`e75d6e179`) added a `pr` field to
 > `ChatSessionTaskEmbed`, so the `toolMetadata` Record is now
 > `packages/shared/src/types/session.ts:69` (not `:62`). The other 10-05 pointers hold; all four
@@ -64,7 +73,7 @@ The shared packages (`packages/shared/`, `providers/`, `cloud-init/`, `terminal/
 - [ ] Remove computed client-side properties from API response types — move `isIdle`, `isTerminated`, `workspaceUrl` to web-only utility
 - [ ] Fix `toolMetadata` type mismatch between `vm-agent-contract.ts` (Zod string) and `types.ts` (Record)
 - [ ] Remove duplicate constant aliases in `constants.ts`
-- [ ] Fix `useTerminalSessions.ts` type hack — add `serverSessionId` to `TerminalSession` type properly
+- [x] Obsolete (#3246): Fix `useTerminalSessions.ts` type hack — add `serverSessionId` to `TerminalSession` type properly
 - [ ] Extract Tokyo Night base palette in `semantic-tokens.ts` — share across all 3 mode variants
 - [ ] Clean up `acp-client/transport/websocket.ts` — remove backward-compatible positional args overload, use options object only
 - [ ] Remove parallel config objects in `constants.ts` — merge `AGENT_PERMISSION_MODE_LABELS` and `AGENT_PERMISSION_MODE_DESCRIPTIONS` into single Record

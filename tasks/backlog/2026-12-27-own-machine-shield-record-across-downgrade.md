@@ -1,6 +1,6 @@
 # Keep an own machine's slot shield record correct across an agent downgrade
 
-Found by the security review of PR #3322 (`tasks/active/2026-12-27-own-linux-machine-mcp-token-renewal.md`).
+Found by the security review of PR #3322 (`tasks/archive/2026-12-27-own-linux-machine-mcp-token-renewal.md`).
 
 ## Problem
 

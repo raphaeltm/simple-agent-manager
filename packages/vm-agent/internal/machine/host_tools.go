@@ -57,6 +57,7 @@ const (
 	problemPackageManager = "package_manager"
 	problemSilent         = "tool_silent"
 	problemInterrupted    = "interrupted"
+	problemLocked         = "locked"
 
 	// Reading package lists and downloading may be stopped at any moment. Installing may not.
 	preparePackagesTimeout = 15 * time.Minute

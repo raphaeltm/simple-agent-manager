@@ -1,3 +1,21 @@
+> **Reconciliation 2026-12-28:** the `SameSite=Lax` comment item is moot: since #3306 the VM agent's
+> session cookies are host-only and `Strict` (`packages/vm-agent/internal/auth/session.go`).
+>
+> Still open:
+>
+> - A configurable port range guard and parser tests (`apps/api/src/lib/workspace-subdomain.ts`).
+> - Limiting the boot-log exemption to requests without a port, and pathname normalization
+>   (`apps/api/src/routes/workspace-subdomain-proxy.ts`).
+> - The routing cache for the workspace lookup.
+> - A timeout on `readProcNetTCP` (`packages/vm-agent/internal/ports/scanner.go:455-476`).
+> - Enforcing detected ports or documenting that any port works
+>   (`internal/server/ports_proxy.go`), and the workspace ID character check there.
+> - URL parsing in `matchWildcardOrigin` (`internal/server/workspace_websocket_auth.go`).
+> - The `ml-auto` and `aria-hidden` items
+>   (`apps/web/src/components/WorkspaceSidebar.tsx:409-415`).
+> - The real user id in the port-proxy token
+>   (`apps/api/src/routes/workspace-node-token.ts:18,46-50`).
+
 > **Update 2026-11-06 (task `01M6QZBHRCQGW8W36W894Q3XDP`, idea `01M5R2BTGXBWVN8D51CT9GM7HD`):**
 > the vm-agent's own listener is no longer reachable through the port proxy. The vm-agent port
 > proxy and local forward refuse (403) a loopback target on the vm-agent's listen port
@@ -123,7 +141,7 @@ From `2026-03-17-port-proxy-ownership-verification` (removed from the backlog 20
       TTL.
 - [ ] Validate workspace ID characters in the Go port-proxy Director
       (`packages/vm-agent/internal/server/ports_proxy.go`).
-- [ ] Add a comment explaining the `SameSite=Lax` downgrade for cross-subdomain cookies
+- [x] Moot since #3306 (cookies are `Strict`): Add a comment explaining the `SameSite=Lax` downgrade for cross-subdomain cookies
       (`packages/vm-agent/internal/auth/session.go:184-187`).
 
 ## Reconciliation (2026-11-23, weekly queue reconciliation)

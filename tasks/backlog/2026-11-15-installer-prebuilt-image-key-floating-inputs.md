@@ -1,5 +1,9 @@
 # Installer prebuilt images are keyed without their floating inputs
 
+> **Reconciliation 2026-12-28:** the current behaviour is now documented (`guides/self-hosting.mdx`,
+> about lines 722-726; #3286, #3287). Still open: the decision between a full key and an age limit,
+> and the stale-upstream tests (`scripts/deploy/installer-engine-prebuilt.ts`, about lines 254-266).
+
 ## Problem
 
 `imageContextKey()` in `scripts/deploy/installer-engine-prebuilt.ts` keys a published prebuilt

@@ -1,5 +1,13 @@
 # A task fails after three placement refusals instead of provisioning a node
 
+> **Reconciliation 2026-12-28:** narrowed. #2855 gives a task one fallback after refusals on its own
+> node: it releases the node, resets the refusal counter and returns to node selection
+> (`apps/api/src/durable-objects/task-runner/workspace-placement-fallback.ts`, tests in
+> `apps/api/tests/workers/provisioned-node-placement-admission.test.ts:361,408`).
+>
+> Still open: refusals caused by a sibling's reservation still count toward the terminal limit on a
+> reused node, and after that one fallback (same test file, `:772`).
+
 ## Problem
 
 On staging (sammy.party, 2026-11-16 15:15–15:19Z) two tasks were submitted a few seconds apart
@@ -23,7 +31,7 @@ changes). Rules to read first: `.claude/rules/69-aggregate-capacity-at-final-res
 
 ## Acceptance Criteria
 
-- [ ] A task whose own provisioned node is taken by a sibling is re-planned (another node or a new
+- [x] A task whose own provisioned node is taken by a sibling is re-planned (another node or a new
       one) instead of failing after three refusals on that node
 - [ ] The refusal counter does not count refusals caused by a sibling's reservation as terminal
-- [ ] A test reproduces two near-simultaneous submissions in one project with one small node
+- [x] A test reproduces two near-simultaneous submissions in one project with one small node

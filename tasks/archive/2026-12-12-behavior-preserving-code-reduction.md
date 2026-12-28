@@ -1,5 +1,10 @@
 # Reduce code while preserving SAM behavior
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in parts. The umbrella PR #3175 was
+> closed on 2026-12-26 after its work was split into PRs between #3219 and #3243. All of those
+> merged, with green `main` CI. The open staging box and "do not merge" applied to #3175, which
+> never merged, so the box stays open.
+
 Requested implementation of the [optimization audit](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/ideas/01M9NRFEHE40E4BCEZ6TPRB5EB) against 472c847c7. Keep the PR open and unmerged. Use staging 1 only.
 
 ## Preflight

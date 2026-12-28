@@ -55,7 +55,8 @@ in future releases.
 
 [Updating Docker on your own machine](/docs/guides/own-machines/#update-your-tools) is stricter. It needs
 two-factor to be on, asks every time, and by default does not work for 24 hours after your methods or
-recovery codes changed.
+recovery codes changed. You can also [lock the machine](/docs/guides/own-machines/#lock-updates-with-a-passkey-that-the-machine-checks)
+with a passkey of its own.
 
 ## Managing your methods
 

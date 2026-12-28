@@ -1,5 +1,9 @@
 # Sidebar Redesign — Tier 2: Contextual Panels and Agent Activity
 
+> **Reconciliation 2026-12-28:** #3246 removed terminals, so the terminal-tab items are obsolete.
+> Still open: the contextual panel for chat tabs, the activity log, `CollapsibleSection` with saved
+> state, unit tests and the mobile check.
+
 > **Reconciliation 2026-10-26:** Still open: no merge since 10-12 added the contextual panel or the
 > activity log (#2381 only added shared-session access sync to `pages/workspace/`). Pointer fixes:
 > `ToolCallItem` is defined in `packages/acp-client/src/hooks/useAcpMessages.types.ts:55` (there is
@@ -38,12 +42,14 @@ These features require slightly more wiring but still mostly use data already in
 ### Section: Contextual Panel (Changes Per Active Tab)
 
 When a **chat tab** is active, show:
+
 - Agent type and model in use
 - Permission mode (e.g., "plan", "dontAsk")
 - Session duration (time since session started)
 - **Files touched by agent** — extracted from `ToolCallItem.locations` across all messages in the session. Shows a unique list of file paths the agent has read, written, or searched. Clicking a file opens it in the file viewer overlay.
 
 When a **terminal tab** is active, show:
+
 - Terminal session name and connection status
 - Server session ID (for debugging)
 - Working directory (from `MultiTerminalSessionSnapshot.workingDirectory`)
@@ -55,6 +61,7 @@ When a **terminal tab** is active, show:
 A compact, chronological list of what agents have been doing **across all sessions** — file edits, terminal commands, search operations — with timestamps and success/failure indicators. This replaces the infrastructure events log as the primary "what's happening" view.
 
 Each entry shows:
+
 - Icon for tool kind (file edit, terminal command, search, read, etc.)
 - Truncated title/description
 - Relative timestamp ("2m ago", "just now")
@@ -76,15 +83,17 @@ This is a stretch goal — included here for tracking but may warrant its own ta
 ## Implementation Checklist
 
 ### Contextual Panel
+
 - [ ] Add a `ContextualPanel` component that renders different content based on `viewMode` and active tab type
 - [ ] Chat context: extract unique files from `ToolCallItem.locations` across session messages
 - [ ] Chat context: show agent type, model, permission mode, session duration
 - [ ] Chat context: file list entries are clickable (open file viewer overlay)
-- [ ] Terminal context: show session name, status, working directory, server session ID
+- [x] Obsolete (#3246): Terminal context: show session name, status, working directory, server session ID
 - [ ] Wire as a `CollapsibleSection` in `WorkspaceSidebar`
 - [ ] Add `onToolCallsChange` or similar callback from `ChatSession` to lift tool call data
 
 ### Agent Activity Log
+
 - [ ] Add `onActivityChange` callback to `ChatSession` to lift tool call items
 - [ ] Aggregate tool calls across all active sessions in `Workspace.tsx`
 - [ ] Sort by timestamp descending (most recent first)
@@ -96,6 +105,7 @@ This is a stretch goal — included here for tracking but may warrant its own ta
 - [ ] Cap visible entries (e.g., last 50) with "Show more" expansion
 
 ### Port Forwarding (Stretch)
+
 - [ ] Add `GET /ports` endpoint to VM agent (parse `ss -tlnp` output or `/proc/net/tcp`)
 - [ ] Add port listing API call in the web app
 - [ ] Create `PortForwardingPanel` component
@@ -104,6 +114,7 @@ This is a stretch goal — included here for tracking but may warrant its own ta
 - [ ] Wire as a `CollapsibleSection` in `WorkspaceSidebar`
 
 ### Testing
+
 - [ ] Unit tests for `ContextualPanel` (renders correct content per tab type)
 - [ ] Unit tests for file extraction logic (dedup, sort, handle empty)
 - [ ] Unit tests for `AgentActivityLog` (renders entries, handles empty state, caps entries)
@@ -133,7 +144,7 @@ This is a stretch goal — included here for tracking but may warrant its own ta
 
 - [ ] Sidebar shows contextual info that changes based on active tab type
 - [ ] Chat tabs show files touched, model, permission mode, session duration
-- [ ] Terminal tabs show connection details and working directory
+- [x] Obsolete (#3246): Terminal tabs show connection details and working directory
 - [ ] Agent activity log shows structured tool call history across sessions
 - [ ] Activity entries are clickable and navigate to relevant context
 - [ ] All new sections use `CollapsibleSection` with persisted state

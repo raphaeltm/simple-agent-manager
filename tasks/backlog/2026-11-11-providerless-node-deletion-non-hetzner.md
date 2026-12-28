@@ -31,7 +31,7 @@ tunnel and `{nodeId}.vm` CNAME stay journaled as live.
 ## GCP exact-name slice (2026-12-01)
 
 GCP exact unique name/zone recovery is implemented in
-`tasks/active/2026-12-01-gcp-providerless-exact-name-recovery.md`, with pinned-credential
+`tasks/archive/2026-12-01-gcp-providerless-exact-name-recovery.md`, with pinned-credential
 ownership checks and real-SQL cleanup tests. Other adapters use IDs/UUIDs to GET a VM;
 their display name/hostname is not a unique zonal resource key that an exact GET can
 address. They retain fail-closed inventory/attestation behavior. Residual non-GCP

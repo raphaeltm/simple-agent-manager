@@ -97,6 +97,8 @@ beforeEach(() => {
     arch: 'amd64',
     tools: [docker],
     toolUpdate: null,
+    lock: null,
+    lockSetupId: null,
   };
   mocks.listMachines.mockImplementation(async () => ({
     machines: [machine],
@@ -297,6 +299,7 @@ describe('what the page says about tools', () => {
     [{ status: 'failed', problem: 'package_manager' }, /package-manager logs/],
     [{ status: 'failed', problem: 'tool_silent' }, /does not answer/],
     [{ status: 'failed', problem: 'interrupted' }, /cut off/],
+    [{ status: 'failed', problem: 'locked' }, /lock on the machine did not accept/],
     [{ status: 'failed', problem: 'unknown_tool' }, /cannot update Docker/],
     [{ status: 'failed', problem: 'not_updatable' }, /cannot update Docker/],
     [{ status: 'failed', problem: 'a_word_from_a_newer_machine' }, /failed on the machine/],

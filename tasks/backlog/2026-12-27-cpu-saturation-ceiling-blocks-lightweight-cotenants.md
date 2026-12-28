@@ -1,5 +1,9 @@
 # CPU saturation ceiling keeps lightweight setups off a node whose full build is CPU-bound
 
+> **Reconciliation 2026-12-28:** Raphaël decided in a SAM chat on 2026-12-27 to keep the
+> ceiling ("it might still cause problems so let's just let it be"). The first
+> criterion is settled and the second does not apply. Only the refusal message remains.
+
 ## Problem
 
 Since PR #3302 the VM agent starts a lightweight setup immediately, even while a full devcontainer
@@ -27,9 +31,9 @@ rule 74 asks us to avoid.
 
 ## Acceptance Criteria
 
-- [ ] Decide (with Raphaël) whether a lightweight request may ignore CPU saturation caused by a
+- [x] Decided 2026-12-27, the backstop stays: Decide (with Raphaël) whether a lightweight request may ignore CPU saturation caused by a
       `creating` full build on the node, or whether the current backstop stays.
-- [ ] If it changes: a divergence test (node saturated only by a building workspace admits a
+- [x] Not needed, it did not change: If it changes: a divergence test (node saturated only by a building workspace admits a
       lightweight request) and a convergence control (saturation with no build in progress still
       refuses), both through the real admission path and the reservation SQL.
 - [ ] Split the pinned-node refusal message so it names the one condition that refused

@@ -1,5 +1,9 @@
 # Test files are excluded from `pnpm typecheck`, so type-level proofs inside them prove nothing
 
+> **Reconciliation 2026-12-28:** still open. The example to copy, `packages/terminal`, was deleted
+> in #3246. Its approach was a `tsc --project tsconfig.test.json` step in the package's `typecheck`
+> script.
+
 > **Reconciliation 2026-10-26:** The `links.ts` example is out of date. #2431 (`35f14a954`), merged
 > before this file landed, rewrote that comment (`packages/shared/src/types/links.ts:21-39`) to rest
 > the compile-time half on T4's `LINK_RELATION_LABELS`, a `Record<LinkRelation, string>` in a source
