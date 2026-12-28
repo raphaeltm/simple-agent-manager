@@ -2,7 +2,12 @@ package machine
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,5 +143,203 @@ func TestASlotStartedByAnEarlierServiceKeepsTheDirectConfiguration(t *testing.T)
 	_, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", sessionBody(upstream.URL+"/mcp"))
 	if entry := samEntry(t, again); !strings.HasPrefix(entry["token"].(string), standInPrefix) {
 		t.Fatalf("after the slot's start by this service: %v", entry)
+	}
+}
+
+// probeTrip stands in for the transport to the slot's agent.
+type probeTrip func(*http.Request) (*http.Response, error)
+
+func (f probeTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A refusal answered late cannot stop a chat that a later delivery started: deliveries go in order
+// with the workspace's stops and resumes, so the later delivery reaches the slot only after the
+// refusal was applied, and opens the chat's listener again.
+func TestALateRefusalLeavesALaterDeliveryRunning(t *testing.T) {
+	r, upstream := toolsRig(t)
+	token := r.sam.management(t, "NODE1", "WS1", "user1")
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	let := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(let)
+	arrived := make(chan []byte, 1)
+	direct := r.slots.http.Transport
+	r.slots.http.Transport = probeTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/workspaces/WS1/agent-sessions" {
+			return direct.RoundTrip(req)
+		}
+		body, _ := io.ReadAll(req.Body)
+		arrived <- body
+		<-release
+		answer := httptest.NewRecorder()
+		answer.WriteHeader(http.StatusForbidden)
+		return answer.Result(), nil
+	})
+
+	var wg sync.WaitGroup
+	var creation, start int
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		creation = call(r.http, "POST", "/workspaces/WS1/agent-sessions", token, route("WS1"), sessionBody(upstream.URL+"/mcp")).Code
+	}()
+	var sent map[string]any
+	select {
+	case body := <-arrived:
+		if err := json.Unmarshal(body, &sent); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the creation never reached the slot")
+	}
+	url := samEntry(t, sent)["url"].(string)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		start = call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/start", token, route("WS1"), withSamToken(sessionBody(upstream.URL+"/mcp"), "newer-token")).Code
+	}()
+	time.Sleep(200 * time.Millisecond)
+	let()
+	wg.Wait()
+	if creation != http.StatusForbidden || start != http.StatusOK {
+		t.Fatalf("creation %d, start %d", creation, start)
+	}
+	if r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("the started chat is marked stopped")
+	}
+	if status := callListener(t, url, ""); status != http.StatusOK || upstream.last() != "Bearer newer-token" {
+		t.Fatalf("the started chat's listener: %d, sent %q", status, upstream.last())
+	}
+}
+
+// A resume whose caller gave up while it waited for the chat's previous call changes nothing: the
+// stopped chat's listener stays closed, and the resume does not reach the slot.
+func TestAnAbandonedResumeLeavesTheChatStopped(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	token := r.sam.management(t, "NODE1", "WS1", "user1")
+	if code := call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/stop", token, route("WS1"), map[string]any{}).Code; code != http.StatusOK {
+		t.Fatalf("stop: %d", code)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest("POST", "/workspaces/WS1/agent-sessions/S1/resume", strings.NewReader(`{}`)).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+token)
+	for k, v := range route("WS1") {
+		req.Header.Set(k, v)
+	}
+	before := len(r.launcher.hitsCopy())
+	w := httptest.NewRecorder()
+	r.http.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || len(r.launcher.hitsCopy()) != before {
+		t.Fatalf("abandoned resume: %d, reached the slot: %v", w.Code, len(r.launcher.hitsCopy()) != before)
+	}
+	if !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("the abandoned resume marked the chat running")
+	}
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&http.Client{Timeout: time.Second}).Post(url, "application/json", strings.NewReader(`{}`)); err == nil {
+		t.Fatal("the stopped chat's listener is open")
+	}
+}
+
+// launcherHook runs a step whenever the slot's namespace is looked up.
+type launcherHook struct {
+	launcher
+	onNamespace func()
+}
+
+func (h *launcherHook) Namespace(ctx context.Context, id string) (samtools.ContainerNamespace, error) {
+	if h.onNamespace != nil {
+		h.onNamespace()
+	}
+	return h.launcher.Namespace(ctx, id)
+}
+
+// A renewal stored while a repeated delivery opens the chat's listener is not written over by the
+// delivery's older token.
+func TestARenewalDuringARepeatedDeliveryIsKept(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, first := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, first)["url"].(string)
+	var once sync.Once
+	r.slots.launcher = &launcherHook{launcher: r.slots.launcher, onNamespace: func() {
+		once.Do(func() {
+			if stored, err := r.slots.keepRenewedToken("WS1", "S1", realToken, "renewed-token"); !stored || err != nil {
+				t.Errorf("renewal: stored %v, %v", stored, err)
+			}
+		})
+	}}
+	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp")); code != http.StatusOK {
+		t.Fatalf("repeated delivery: %d", code)
+	}
+	if status := callListener(t, url, ""); status != http.StatusOK || upstream.last() != "Bearer renewed-token" {
+		t.Fatalf("listener: %d, sent %q", status, upstream.last())
+	}
+}
+
+// breakRecord puts a directory in place of the slot's record, so every write fails, and returns a
+// step that restores it.
+func breakRecord(t *testing.T, r *rig) func() {
+	t.Helper()
+	file := r.layout.SlotFile("WS1")
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(file), os.Mkdir(file, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := errors.Join(os.Remove(file), os.WriteFile(file, saved, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// listenerOpen: the slot has an open SAM tools listener.
+func listenerOpen(r *rig) bool {
+	r.slots.samTools.mu.Lock()
+	defer r.slots.samTools.mu.Unlock()
+	return r.slots.samTools.slots["WS1"] != nil && len(r.slots.samTools.slots["WS1"].proxies) > 0
+}
+
+// A stop or resume whose record cannot be written leaves memory as the record says: a chat whose stop
+// was not recorded is still running here and its listener reopens at the next check; a chat whose
+// resume was not recorded stays stopped, with its listener closed.
+func TestAnUnrecordedStopOrResumeLeavesMemoryAsTheRecordSays(t *testing.T) {
+	r, upstream := toolsRig(t)
+	r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	token := r.sam.management(t, "NODE1", "WS1", "user1")
+
+	restore := breakRecord(t, r)
+	call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/stop", token, route("WS1"), map[string]any{})
+	if r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("an unrecorded stop marked the chat stopped in memory")
+	}
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if !listenerOpen(r) {
+		t.Fatal("the chat whose stop was not recorded has no listener after the next check")
+	}
+	restore()
+
+	if code := call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/stop", token, route("WS1"), map[string]any{}).Code; code != http.StatusOK || !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatalf("recorded stop: %d", code)
+	}
+	restore = breakRecord(t, r)
+	defer restore()
+	call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/resume", token, route("WS1"), map[string]any{})
+	if !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("an unrecorded resume marked the chat running in memory")
+	}
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if listenerOpen(r) {
+		t.Fatal("the chat whose resume was not recorded has an open listener")
 	}
 }

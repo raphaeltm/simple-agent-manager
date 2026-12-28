@@ -313,19 +313,16 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 	if err != nil {
 		return "", "", err
 	}
-	previous, hadPrevious := slot.SamTools[sessionID]
-	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: previous.StandIn}
-	// SAM repeating a delivery (a call whose answer it lost) after a renewal or rotation replaced the
-	// token: the newer token stays.
-	if hadPrevious && previous.Endpoint == entry.URL && previous.Delivered == chat.Delivered && previous.Token != "" {
-		chat.Token = previous.Token
-	}
+	// The stand-in and port stay; the token is settled when the entry is written, since a renewal or
+	// rotation may store a newer one while the listener opens.
+	recorded := slot.SamTools[sessionID]
+	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: recorded.StandIn}
 	if chat.StandIn == "" {
 		if chat.StandIn, err = m.samTools.newSecret(); err != nil {
 			return "", "", err
 		}
 	}
-	proxy, err := m.sessionListener(workspaceID, sessionID, ns, previous.Port, otherChatPorts(slot.SamTools, sessionID))
+	proxy, err := m.sessionListener(workspaceID, sessionID, ns, recorded.Port, otherChatPorts(slot.SamTools, sessionID))
 	if err != nil {
 		return "", "", err
 	}
@@ -336,9 +333,18 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 		return "", "", fmt.Errorf("the slot's container changed while its listener opened: %v", err)
 	}
 	chat.Port = proxy.Port()
+	var previous SlotSamTools
+	var hadPrevious bool
 	if err := m.change(workspaceID, func(s *Slot) {
 		if s.SamTools == nil {
 			s.SamTools = map[string]SlotSamTools{}
+		}
+		previous, hadPrevious = s.SamTools[sessionID]
+		// SAM repeating a delivery (a call whose answer it lost) after a renewal or rotation replaced
+		// the token: the newer token stays. Decided here, under the lock renewals and rotations
+		// store with, so one stored while the listener opened is not written over.
+		if hadPrevious && previous.Endpoint == chat.Endpoint && previous.Delivered == chat.Delivered && previous.Token != "" {
+			chat.Token = previous.Token
 		}
 		s.SamTools[sessionID] = chat
 	}); err != nil {

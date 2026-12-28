@@ -130,7 +130,8 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 
 // sessionTools keeps a chat's SAM tools token out of its creation or start, then passes the call on.
 // Only SAM's management token for the workspace may get that far: the call opens a listener and
-// writes the slot's record.
+// writes the slot's record. It goes in order with the workspace's chat stops and resumes
+// (chatLifecycleLock).
 func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 	workspaceID := r.PathValue("workspaceId")
 	if s.managed(w, r, workspaceID) == nil {
@@ -151,8 +152,16 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 	}
 	var before SlotSamTools
 	var hadBefore bool
-	if slot := s.slots.get(workspaceID); slot != nil {
-		before, hadBefore = slot.SamTools[sessionID]
+	if sessionID != "" {
+		unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
+		if !ok {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the call was abandoned"})
+			return
+		}
+		defer unlock()
+		if slot := s.slots.get(workspaceID); slot != nil {
+			before, hadBefore = slot.SamTools[sessionID]
+		}
 	}
 	if sessionID != "" {
 		if body, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
@@ -175,14 +184,19 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 
 // stopSession passes a chat's stop on, and once the slot's agent has stopped the chat, closes the
 // chat's SAM tools listener here (stopSessionTools). Only SAM's management token for the workspace
-// gets that far, as at the slot's agent. Stops and resumes of the workspace's chats go one at a time
-// (chatLifecycleLock), as at the slot's agent.
+// gets that far, as at the slot's agent. Deliveries, stops and resumes of the workspace's chats go one
+// at a time (chatLifecycleLock), as at the slot's agent.
 func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
 	if s.managed(w, r, workspaceID) == nil {
 		return
 	}
-	defer s.slots.chatLifecycleLock(workspaceID)()
+	unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
+	if !ok {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the call was abandoned"})
+		return
+	}
+	defer unlock()
 	delivered := s.slots.stoppingSessionTools(workspaceID, sessionID)
 	answer := &statusRecorder{ResponseWriter: w, keep: stopAnswerKept}
 	s.proxy(answer, r, workspaceID)
@@ -204,7 +218,12 @@ func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
 	if s.managed(w, r, workspaceID) == nil {
 		return
 	}
-	defer s.slots.chatLifecycleLock(workspaceID)()
+	unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
+	if !ok {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the call was abandoned"})
+		return
+	}
+	defer unlock()
 	delivered := s.slots.resumeSessionTools(r.Context(), workspaceID, sessionID)
 	answer := &statusRecorder{ResponseWriter: w}
 	s.proxy(answer, r, workspaceID)
