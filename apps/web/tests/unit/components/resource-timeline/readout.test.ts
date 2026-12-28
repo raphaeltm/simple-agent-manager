@@ -6,6 +6,7 @@ import {
   readoutAtCursor,
   readoutForRange,
 } from '../../../../src/components/chat/resource-timeline/readout';
+import { sampleToAggregate } from '../../../../src/components/chat/resource-timeline/resource-source';
 import { buildSeries, withoutDisk } from '../../../../src/components/chat/resource-timeline/series';
 import { buildTimeAxis, toAxis } from '../../../../src/components/chat/resource-timeline/time-axis';
 import type {
@@ -144,6 +145,34 @@ describe('disk', () => {
   it('says nothing about a disk that nobody measured, as on a Mac', () => {
     const mac = SAMPLES.map((one) => ({ ...one, ioWriteBytes: 0 }));
     expect(disk(withoutDisk(mac))).toEqual(['—', '—']);
+  });
+});
+
+describe('workspace network', () => {
+  const axis = buildTimeAxis([run('ws-1', T0, T0 + 10 * SECOND)], 'active');
+  const raw = { t: T0 + 5 * SECOND, intervalMillis: 5 * SECOND };
+  const first = sampleToAggregate({ ...raw, networkSentBytes: 5120, networkReceivedBytes: 0 });
+  const next = { ...raw, t: raw.t + 5 * SECOND };
+
+  it('distinguishes real zero from a gap and only includes measured time in rates', () => {
+    const data = [first, sampleToAggregate(next)];
+    const series = buildSeries(data, axis, axis.min, axis.max, 2, 5 * SECOND);
+    const read = (at: number) => readoutAtCursor(at, series, axis, RUNS, [], 5 * SECOND).network;
+    expect(read(axis.min)).toBe('↑ 1.0 KB/s · ↓ 0 B/s');
+    expect(read(axis.max)).toBe('—');
+    expect(readoutForRange(axis.min, axis.max, axis, data).network).toBe(
+      '↑ 5.0 KB · ↓ 0 B · partial'
+    );
+    expect(buildSeries(data, axis, axis.min, axis.max, 1, 5 * SECOND).sentRate).toEqual([1024]);
+  });
+
+  it('totals both directions only in the selected window, including idle samples', () => {
+    const data = [
+      first,
+      sampleToAggregate({ ...next, networkSentBytes: 0, networkReceivedBytes: 2048 }),
+    ];
+    expect(readoutForRange(axis.min, axis.max, axis, data).network).toBe('↑ 5.0 KB · ↓ 2.0 KB');
+    expect(readoutForRange(axis.min + 5000, axis.max, axis, data).network).toBe('↑ 0 B · ↓ 2.0 KB');
   });
 });
 

@@ -487,6 +487,9 @@ export interface WorkspaceRuntimeFile {
 }
 
 export interface WorkspaceRuntimeAssetsResponse {
+  /** Advertises project audit support. Absent outside projects and on older control planes. */
+  networkAudit?: boolean;
+  networkAuditMaxRows?: number;
   workspaceId: string;
   envVars: WorkspaceRuntimeEnvVar[];
   files: WorkspaceRuntimeFile[];

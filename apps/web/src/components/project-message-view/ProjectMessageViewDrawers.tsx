@@ -79,7 +79,12 @@ export function ProjectMessageViewDrawers({
       )}
 
       {showResources && (
-        <SessionResourceHistoryDrawer source={resourceSource} onClose={onCloseResources} />
+        <SessionResourceHistoryDrawer
+          source={resourceSource}
+          projectId={projectId}
+          sessionId={sessionId}
+          onClose={onCloseResources}
+        />
       )}
 
       {showComments && (
