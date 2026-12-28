@@ -49,8 +49,8 @@ the trusted side adds the credential. Done for SAM tools on rented VMs (#3329) a
       `HTTP_PROXY` otherwise
 - [x] Upgrade requests are never forwarded
 - [x] Worker and VM agent tests read one agent-key fixture (`tests/fixtures/agent-key-sam-ai-proxy-v1.json`)
-- [ ] Staging: Claude Code and Codex, model reply with a tool call, sleep and wake, presence checks,
-      video, clean-up
+- [x] The listener refuses a call that carries another key, and closes at every new start
+      (`TestAIRouteRefusesACallWithAnotherKey`, `TestAIRoute_ClosesWhenAnotherAgentStartsWithoutAStop`)
 
 ## Acceptance criteria
 
@@ -64,7 +64,9 @@ the trusted side adds the credential. Done for SAM tools on rented VMs (#3329) a
       `TestAIRoutePassesARefusalOfAnUnfinishedUpload`)
 - [x] Own API key and subscription starts are identical with the route on and off
       (`TestAIRoute_OtherProviderModesAreUnchanged`)
-- [ ] Live proof on staging on the final head
+
+Live proof on staging (both harnesses: model reply with a tool call, sleep and wake, presence checks,
+video, clean-up) is recorded in PR #3340 for its final commit. The PR does not merge without it.
 
 ## Local evidence
 

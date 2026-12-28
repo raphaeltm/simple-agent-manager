@@ -58,9 +58,10 @@ const (
 //     process's user and a trusted side outside this process has to hold the credential. Those are
 //     later slices (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
 //
-// No route is open when it is called: every start follows stopCurrentAgentLocked or
-// clearCurrentAgentSessionLocked, which close it, and so does a start that fails after this.
+// It closes any earlier route first. Stopping an agent does that too, but two overlapping selections
+// can start one agent over another without a stop between them.
 func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType string, cred *agentCredential) (*agentCredential, error) {
+	h.samTools.ai.Store(nil)
 	if !usesSamAIProxy(agentType, cred) {
 		return cred, nil
 	}

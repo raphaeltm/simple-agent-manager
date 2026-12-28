@@ -8,8 +8,8 @@ import (
 
 // AIStandInKey is what the coding agent is given as its AI key when it uses SAM's AI proxy through
 // this listener. The CLIs refuse to start without some key; this one is a fixed, public string, the
-// same for every chat, and SAM accepts it nowhere. The listener ignores it: who may call is decided
-// by the network namespace, exactly as for SAM tools.
+// same for every chat, and SAM accepts it nowhere. It grants nothing here either: who may call is
+// decided by the network namespace, exactly as for SAM tools.
 const AIStandInKey = "sam-local-ai-route"
 
 // aiPathPrefix starts every path of SAM's AI proxy.
@@ -43,6 +43,11 @@ func aiTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
 	method, known := aiRoutes[r.URL.Path]
 	if !known || method != r.Method {
 		return forwardTarget{}, &refusal{status: http.StatusNotFound, message: "not found"}
+	}
+	// Codex chats in one workspace share config.toml, so a chat on its person's own key can be pointed
+	// at this address for a moment. Its call must fail, not run on SAM's credential and SAM's bill.
+	if auth := r.Header.Get("Authorization"); auth != "" && auth != "Bearer "+AIStandInKey {
+		return forwardTarget{}, &refusal{status: http.StatusUnauthorized, message: "this address is for a chat that uses SAM's AI proxy"}
 	}
 	var base, token string
 	ok := false

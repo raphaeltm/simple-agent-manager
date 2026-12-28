@@ -159,6 +159,27 @@ func TestAIRouteReplacesEveryClientCredential(t *testing.T) {
 	}
 }
 
+// A chat on its person's own AI key that reaches another chat's address gets a refusal: the call must
+// not run on the workspace's credential.
+func TestAIRouteRefusesACallWithAnotherKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		auth string
+		want int
+	}{
+		"a person's own key": {"Bearer own-key-fixture", http.StatusUnauthorized},
+		"control: stand-in":  {"Bearer " + AIStandInKey, http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cp := newFakeControlPlane(t, nil)
+			proxy := openAIProxy(t, cp.Server, "/ai/v1")
+			res, _ := do(t, "POST", localURL(proxy, "/ai/v1/responses"), map[string]string{"Authorization": tc.auth}, nil)
+			if reached := len(cp.seen()) == 1; res.StatusCode != tc.want || reached != (tc.want == http.StatusOK) {
+				t.Fatalf("status = %d, want %d; reached SAM: %v", res.StatusCode, tc.want, reached)
+			}
+		})
+	}
+}
+
 func TestAIRouteRefusesBrowsersAndRelays(t *testing.T) {
 	for name, headers := range map[string]map[string]string{
 		"browser": {"Origin": "https://evil.example"},

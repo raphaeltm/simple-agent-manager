@@ -20,5 +20,5 @@ AI key", `context.reason` `switched_off`).
       show no `refused` start that the switch was needed for
 - [ ] No stored `switched_off` start in the last week on staging or production
 - [ ] `SAM_AI_PROXY_LOCAL_ENABLED`, `SamAIProxyLocalEnabled`, `SamToolsConfig.AIRoute` and the
-      `switched_off` branch are removed, with `TestAIRoute_SwitchedOffHandsTheKeyOverAndRecordsIt`
+      `switched_off` branch are removed, with `TestAIRoute_TemporarySwitchHandsTheKeyOverAndRecordsIt`
 - [ ] The security and VM agent reference docs and the env-reference skill no longer mention the switch

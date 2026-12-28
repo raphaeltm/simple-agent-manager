@@ -205,11 +205,11 @@ func TestAIRoute_RenewedCredentialNeedsNoAgentRestart(t *testing.T) {
 	}
 	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
 	f.cp.accept("fixture-renewed-token")
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusUnauthorized {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusUnauthorized {
 		t.Fatalf("control: status %d before the renewal was delivered, want 401", status)
 	}
 	f.host.SetCallbackToken("fixture-renewed-token")
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK {
 		t.Fatalf("status %d after the renewal, want 200", status)
 	}
 	if f.startCount() != 1 {
@@ -225,7 +225,7 @@ func TestAIRoute_WorksWithTheSamToolsRouteOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK {
 		t.Fatalf("AI call = %d, want 200", status)
 	}
 	if status := callMcp(t, strings.TrimSuffix(base, h.basePath)+"/mcp"); status != http.StatusServiceUnavailable {
@@ -325,7 +325,7 @@ func TestAIRoute_SamToolsUseTheListenerTheAIRouteOpened(t *testing.T) {
 		t.Fatalf("%d container inspections, want the AI route's 2", inspections)
 	}
 	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK {
 		t.Fatalf("AI call = %d, want 200", status)
 	}
 	want := strings.TrimSuffix(base, h.basePath) + "/mcp"
@@ -346,7 +346,7 @@ func TestAIRoute_SurvivesASamToolsFallback(t *testing.T) {
 		t.Fatal("control: SAM tools at a plain http address must fall back")
 	}
 	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK || f.host.SamToolsProxyPort() == 0 {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK || f.host.SamToolsProxyPort() == 0 {
 		t.Fatalf("AI call = %d after the SAM tools fallback, want 200", status)
 	}
 }
@@ -388,7 +388,7 @@ func TestAIRoute_TemporarySwitchHandsTheKeyOverAndRecordsIt(t *testing.T) {
 			if !f.host.AgentUsesSamToolsProxy() {
 				t.Fatal("the AI switch also turned the SAM tools route off")
 			}
-			if status, _ := callAI(t, http.DefaultClient, strings.TrimSuffix(*f.host.samTools.agentURL.Load(), "/mcp")+h.basePath, h.callPath, "x"); status != http.StatusServiceUnavailable {
+			if status, _ := callAI(t, http.DefaultClient, strings.TrimSuffix(*f.host.samTools.agentURL.Load(), "/mcp")+h.basePath, h.callPath, samtools.AIStandInKey); status != http.StatusServiceUnavailable {
 				t.Fatalf("the listener answered an AI call with %d although the route is off, want 503", status)
 			}
 			direct := f.aiReports("direct")
@@ -498,19 +498,19 @@ func TestAIRoute_ClosesForAChatThatChangesProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK {
 		t.Fatalf("control: status %d, want 200", status)
 	}
 	f.host.mu.Lock()
 	f.host.stopCurrentAgentLocked()
 	f.host.mu.Unlock()
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusServiceUnavailable {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusServiceUnavailable {
 		t.Fatalf("status %d with no agent running, want 503", status)
 	}
 	if err := f.startAgentAs(h.agentType, &agentCredential{credential: "own-key", credentialKind: "api-key"}); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusServiceUnavailable {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusServiceUnavailable {
 		t.Fatalf("status %d after the change, want 503", status)
 	}
 	f.host.Stop()

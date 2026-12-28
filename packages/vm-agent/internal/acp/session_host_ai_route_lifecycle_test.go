@@ -53,7 +53,7 @@ func (f *aiRouteFixture) assertRouted(t *testing.T, h aiHarness) string {
 		t.Fatal("the agent's key is not the stand-in")
 	}
 	base := envValue(env, h.baseEnv)
-	if status, body := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK || body != "model reply" {
+	if status, body := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK || body != "model reply" {
 		t.Fatalf("call through the local address = %d %q, want the model's reply", status, body)
 	}
 	return base
@@ -96,8 +96,25 @@ func TestAIRoute_ClosesWhenTheAgentCrashesForGood(t *testing.T) {
 	f.host.mu.RUnlock()
 	_ = process.Stop() // exits at once after starting: SAM does not restart it
 	waitFor(t, 8*time.Second, func() bool { return f.host.Status() == HostError })
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusServiceUnavailable {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusServiceUnavailable {
 		t.Fatalf("status %d after the agent ended, want 503", status)
+	}
+}
+
+// Two overlapping selections can start one agent over another with no stop between them. The first
+// one's route must not stay open next to an agent on its person's own key.
+func TestAIRoute_ClosesWhenAnotherAgentStartsWithoutAStop(t *testing.T) {
+	h := aiHarnesses[0]
+	f := newAIRouteFixture(t, nil)
+	if err := f.startAgentAs(h.agentType, f.samAICredential(h)); err != nil {
+		t.Fatal(err)
+	}
+	base := f.assertRouted(t, h)
+	if err := f.startAgentAs("openai-codex", &agentCredential{credential: "own-key", credentialKind: "api-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusServiceUnavailable {
+		t.Fatalf("status %d after the other agent started, want 503", status)
 	}
 }
 
@@ -109,7 +126,7 @@ func TestAIRoute_ClosesWhenTheStartFails(t *testing.T) {
 	var base string
 	f.host.config.StartProcess = func(startup *agentStartup) (agentProcess, error) {
 		base = envValue(startup.envVars, h.baseEnv)
-		if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK {
+		if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusOK {
 			t.Errorf("control: status %d while starting, want 200", status)
 		}
 		return nil, errors.New("fixture: no process")
@@ -117,7 +134,7 @@ func TestAIRoute_ClosesWhenTheStartFails(t *testing.T) {
 	if err := f.host.startSelectedAgent(context.Background(), h.agentType, f.samAICredential(h), nil, "", false); err == nil {
 		t.Fatal("the start succeeded without a process")
 	}
-	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusServiceUnavailable {
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, samtools.AIStandInKey); status != http.StatusServiceUnavailable {
 		t.Fatalf("status %d after the failed start, want 503", status)
 	}
 }
@@ -171,7 +188,9 @@ func TestAIRoute_LocalCallsBypassAConfiguredProxy(t *testing.T) {
 		{"none configured", "", nil, "127.0.0.1,localhost"},
 		{"container exemptions kept", ".corp.example,10.0.0.0/8\n.lower.example", nil, ".corp.example,10.0.0.0/8,.lower.example,127.0.0.1,localhost"},
 		{"start's own exemptions kept", "", []string{"KEEP=1", "NO_PROXY=a.example, localhost", "no_proxy=b.example"}, "a.example,localhost,b.example,127.0.0.1"},
+		{"this start's list replaces the container's", "wide.example\nlower.example", []string{"KEEP=1", "NO_PROXY=a.example"}, "a.example,lower.example,127.0.0.1,localhost"},
 		{"everything already exempt", "*", nil, "*"},
+		{"a * among others is not widened", "corp.example,*", nil, "corp.example,*,127.0.0.1,localhost"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAIRouteFixture(t, nil)

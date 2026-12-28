@@ -370,8 +370,8 @@ func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 
 // withLocalRoutesUnproxied exempts loopback from an HTTP proxy the repository or a person configured
 // (HTTP_PROXY), when the agent has a local address to call. Without it the agent's clients send those
-// calls to that proxy, which cannot reach the container's own loopback. Existing exemptions, from
-// this start's variables and from the container, are kept: the variables set here replace both.
+// calls to that proxy, which cannot reach the container's own loopback. The exemptions the agent would
+// have had are kept: this start's variables, and the container's where this start sets none.
 func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID string, envVars []string) []string {
 	url := h.samTools.agentURL.Load()
 	if h.samTools.ai.Load() == nil && (url == nil || *url == "") {
@@ -384,23 +384,25 @@ func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID 
 			slog.Warn("Could not read the devcontainer's proxy exemptions; the agent keeps only this start's own",
 				"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "error", err)
 		}
-		lists = strings.Split(out, "\n")
+		upper, lower, _ := strings.Cut(strings.TrimRight(out, "\n"), "\n")
+		lists = []string{upper, lower}
 	}
 	for _, entry := range envVars {
-		if name, value, _ := strings.Cut(entry, "="); strings.EqualFold(name, "NO_PROXY") {
-			lists = append(lists, value)
+		switch name, value, _ := strings.Cut(entry, "="); name {
+		case "NO_PROXY":
+			lists[0] = value
+		case "no_proxy":
+			lists[1] = value
 		}
 	}
 	var exempt []string
 	for _, host := range strings.Split(strings.Join(append(lists, "127.0.0.1", "localhost"), ","), ",") {
-		host = strings.TrimSpace(host)
-		if host == "*" { // everything is exempt; clients read it only when it stands alone
-			exempt = []string{"*"}
-			break
-		}
-		if host != "" && !slices.Contains(exempt, host) {
+		if host = strings.TrimSpace(host); host != "" && !slices.Contains(exempt, host) {
 			exempt = append(exempt, host)
 		}
+	}
+	if strings.TrimSpace(lists[0]) == "*" || strings.TrimSpace(lists[1]) == "*" {
+		exempt = []string{"*"} // everything is exempt already; many clients read "*" only when it stands alone
 	}
 	value := strings.Join(exempt, ",")
 	envVars = removeEnvVar(removeEnvVar(envVars, "NO_PROXY"), "no_proxy")
