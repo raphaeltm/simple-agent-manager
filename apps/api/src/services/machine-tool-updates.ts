@@ -111,7 +111,7 @@ export async function recordMachineTools(env: Env, nodeId: string, report: unkno
     .run();
 }
 
-async function toolUpdatesEnabled(env: Env): Promise<boolean> {
+export async function toolUpdatesEnabled(env: Env): Promise<boolean> {
   return (await resolveAdminSetting(env, 'machines.toolUpdatesEnabled')) === true;
 }
 

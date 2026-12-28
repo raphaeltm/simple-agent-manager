@@ -2,6 +2,7 @@ import type {
   MachineJoinCode,
   MachinePool,
   MachinesResponse,
+  RequestMachineToolUpdate,
   UpdateMachineRequest,
 } from '@simple-agent-manager/shared';
 
@@ -23,5 +24,16 @@ export async function updateMachine(nodeId: string, change: UpdateMachineRequest
   await request<{ success: boolean }>(`/api/machines/${encodeURIComponent(nodeId)}`, {
     method: 'PATCH',
     body: JSON.stringify(change),
+  });
+}
+
+/** Ask a machine to update one of its owner's tools. Needs a second factor used for this update. */
+export async function requestMachineToolUpdate(
+  nodeId: string,
+  update: RequestMachineToolUpdate
+): Promise<void> {
+  await request<{ id: string }>(`/api/machines/${encodeURIComponent(nodeId)}/tool-updates`, {
+    method: 'POST',
+    body: JSON.stringify(update),
   });
 }

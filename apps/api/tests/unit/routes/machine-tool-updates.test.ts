@@ -295,6 +295,7 @@ describe('asking for an update', () => {
     state.settings['machines.toolUpdatesEnabled'] = false;
     expect(await collect(machine)).toBeNull();
     expect(await start(machine, body.id)).toBe(409);
+    expect((await listed(machine)).tools).toMatchObject([{ version: '27.3.1', canUpdate: false }]);
     pass(11 * MINUTE);
     confirm();
     expect((await ask(machine)).status).toBe(403);

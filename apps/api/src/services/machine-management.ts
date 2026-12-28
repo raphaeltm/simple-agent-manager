@@ -18,7 +18,7 @@ import { machinePoolScope, pruneEmptyMachinePoolStatement } from './capacity-poo
 import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { MACHINE_POOL_CAPABILITY, machineSetting, readStoredFacts } from './machine-enrollment';
-import { lastToolUpdates, readMachineTools } from './machine-tool-updates';
+import { lastToolUpdates, readMachineTools, toolUpdatesEnabled } from './machine-tool-updates';
 
 /** This user's machines, the join codes still waiting for one, and what they may add. */
 export async function listMachines(env: Env, userId: string): Promise<MachinesResponse> {
@@ -80,7 +80,11 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
       )
     )
     .orderBy(desc(enrollments.createdAt));
-  const [rows, toolUpdates] = await Promise.all([machineRows, lastToolUpdates(env, userId)]);
+  const [rows, toolUpdates, updatesEnabled] = await Promise.all([
+    machineRows,
+    lastToolUpdates(env, userId),
+    toolUpdatesEnabled(env),
+  ]);
   const now = Date.now();
   return rows.map(
     ({ facts, tools, codeExpiresAt, createdAt, heartbeatStaleAfterSeconds, ...row }) => {
@@ -105,7 +109,11 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
         codeExpiresAt: row.nodeId ? null : codeExpiresAt,
         os: system?.os ?? null,
         arch: system?.arch ?? null,
-        tools: readMachineTools(tools),
+        tools:
+          readMachineTools(tools)?.map((tool) => ({
+            ...tool,
+            canUpdate: tool.canUpdate && updatesEnabled,
+          })) ?? null,
         toolUpdate: (row.nodeId && toolUpdates.get(row.nodeId)) || null,
       };
     }
