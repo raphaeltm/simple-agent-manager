@@ -25,6 +25,23 @@
 /** The one exact host the Instant internal SAM tools address uses. Not a pattern or suffix. */
 export const SAM_TOOLS_INTERNAL_HOST = 'sam-tools.internal';
 
+/**
+ * The non-secret placeholder token delivered in the Instant SAM tools entry. It reuses the
+ * merged `sam-slot-stand-in.` prefix so the vm-agent's existing stand-in handling applies, but
+ * the vm-agent recognises an Instant entry by its HOST, not this value, and strips it before
+ * the agent ever uses it. The real token never enters the container. Cross-reference:
+ *   packages/vm-agent/internal/acp/session_host_sam_tools.go (SamToolsStandInPrefix).
+ */
+export const SAM_TOOLS_INTERNAL_STANDIN_TOKEN = 'sam-slot-stand-in.internal';
+
+/**
+ * The agent-capability flag name the vm-agent advertises when it can treat the internal
+ * `http://sam-tools.internal` host as a local SAM tools entry. The control plane emits the
+ * internal address only for a container whose agent advertises this. Cross-reference:
+ *   packages/vm-agent/internal/server/agent_session_controls.go (agentCapabilities()).
+ */
+export const SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY = 'samToolsLocalAddress';
+
 /** `http://sam-tools.internal` — the origin the outbound interception is registered for. */
 export const SAM_TOOLS_INTERNAL_ORIGIN = `http://${SAM_TOOLS_INTERNAL_HOST}`;
 
