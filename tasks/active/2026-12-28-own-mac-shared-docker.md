@@ -15,6 +15,11 @@ Mac, optional, not run by root, shared by the chats. Idea `01MAX4AMHCEDBXZJECR2Z
 - A chat can give a file of root a second name in its folder, so rights must not be changed there as root.
 - Two chats on the same project get the same Compose project name.
 
+- Colima's virtual machine outlives Colima. A new Colima then says "already running" and leaves, so the service
+  stops what is left before it starts.
+- Colima's network refuses the metadata address by itself. SAM's firewall rule covers the rest of Docker's user.
+- Opening 100,000 files to Docker takes 8.7 s, so the limit of two minutes is enough for about a million.
+
 ## Checklist
 
 - [x] `machine docker on|off` with `--cpus`, `--memory`, `--disk`
@@ -25,14 +30,14 @@ Mac, optional, not run by root, shared by the chats. Idea `01MAX4AMHCEDBXZJECR2Z
 - [x] Uninstall and updates of SAM include Docker
 - [x] The metadata network stays closed to containers
 - [x] Agent instructions, help page, security page
-- [ ] Live test on a real Mac
+- [x] Live test on a real Mac: `TestDockerOnARealMac`
 - [ ] A real SAM chat on staging: Compose service, port link, build next to it
 
 ## Acceptance criteria
 
-- [ ] Off by default: a chat has no `DOCKER_HOST`, and SAM installs nothing
-- [ ] After `machine docker on`, a new chat builds an image, runs Compose with a port, and shares files both ways
-- [ ] No container can open a chat's home, agent socket or state, or SAM's credentials
-- [ ] Docker runs without administrator rights, and other users of the Mac cannot use it
-- [ ] A chat that ends leaves no Compose containers or volumes, and other chats keep theirs
-- [ ] `machine docker off` and `machine uninstall` remove Docker and all that is in it; its hidden user goes with the uninstall
+- [x] Off by default: a chat has no `DOCKER_HOST`, and SAM installs nothing
+- [x] After `machine docker on`, a new chat builds an image, runs Compose with a port, and shares files both ways
+- [x] No container can open a chat's home, agent socket or state, or SAM's credentials
+- [x] Docker runs without administrator rights, and other users of the Mac cannot use it
+- [x] A chat that ends leaves no Compose containers or volumes, and other chats keep theirs
+- [x] `machine docker off` and `machine uninstall` remove Docker and all that is in it; its hidden user goes with the uninstall

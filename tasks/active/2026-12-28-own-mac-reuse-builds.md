@@ -16,6 +16,8 @@ mid-sized app and far more on slower Macs. Raphaël asked for it on 2026-12-28. 
   targets and builds with coverage are left out.
 - `cp -c` makes a copy on Apple's file system without time or space.
 - Everyone on macOS can give a file of root a second name, so root must not take over linked files.
+- With fixed paths a coverage report leaves the app's own files out. Xcode measures coverage in every build of a
+  Swift package, also in a plain one, so nothing is reused there without `CLANG_COVERAGE_MAPPING=NO`.
 - Copying the package cache as well saved only 2.4 s, so it is left out.
 
 ## Checklist
@@ -27,12 +29,12 @@ mid-sized app and far more on slower Macs. Raphaël asked for it on 2026-12-28. 
 - [x] Limits: 10 GB, 100,000 files, a week, full disk
 - [x] Nothing changes on Linux or with an older Xcode
 - [x] Help page, security page, agent instructions
-- [ ] Live test on a real Mac
+- [x] Live test on a real Mac: `TestBuildsOnARealMac`, second chat 94 hits, 0 misses
 - [ ] Two real SAM chats on staging: the second one builds faster
 
 ## Acceptance criteria
 
-- [ ] The first build of a second chat on the same project reuses the results of the first
-- [ ] A chat on another project does not
-- [ ] A chat cannot open or change what is kept, or have root take over a file that is not its own
-- [ ] Tests that read files next to their source pass, and errors name the real file
+- [x] The first build of a second chat on the same project reuses the results of the first
+- [x] A chat on another project does not
+- [x] A chat cannot open or change what is kept, or have root take over a file that is not its own
+- [x] Tests that read files next to their source pass, and errors name the real file
