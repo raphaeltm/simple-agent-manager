@@ -38,6 +38,13 @@ func (a accountLauncher) agentCommand(number int, dir, binary string, settings [
 	return cmd, secret, nil
 }
 
+// startHandedOver starts a command agentCommand built and closes the service's end of the secret's
+// pipe, which the agent now holds, whether or not it started.
+func startHandedOver(cmd *exec.Cmd, secret *os.File) error {
+	err := cmd.Start()
+	return errors.Join(err, secret.Close())
+}
+
 // handOverSecret moves the slot secret out of the agent's environment and onto a pipe. It returns
 // the agent's end, which the caller closes once the agent has started. The secret is far shorter
 // than a pipe's buffer, so writing it before the agent reads does not block.

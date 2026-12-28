@@ -355,19 +355,18 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err != nil {
 		return "", err
 	}
-	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
-	if err != nil {
-		return "", err
-	}
-	defer secret.Close()
 	a.shareTools(ctx, number)
 	log, err := os.OpenFile(a.layout.SlotLog(spec.WorkspaceID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer log.Close()
+	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
+	if err != nil {
+		return "", err
+	}
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
+	if err := startHandedOver(cmd, secret); err != nil {
 		return "", err
 	}
 	go func() { _ = cmd.Wait() }()

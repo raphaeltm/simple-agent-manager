@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -64,7 +65,12 @@ func startAgent(t *testing.T, secret string, handOver bool) (*exec.Cmd, string) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer read.Close()
+		t.Cleanup(func() {
+			// startHandedOver closed the service's end: the agent holds the only one.
+			if err := read.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("the service kept its end of the secret's pipe open: %v", err)
+			}
+		})
 		if c := launched.SysProcAttr.Credential; c == nil || c.Uid != uint32(firstUserID+number) {
 			t.Fatalf("the agent would not run as the chat's user: %+v", c)
 		}
@@ -82,7 +88,11 @@ func startAgent(t *testing.T, secret string, handOver bool) (*exec.Cmd, string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	start := cmd.Start
+	if handOver {
+		start = func() error { return startHandedOver(cmd, cmd.ExtraFiles[0]) }
+	}
+	if err := start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })

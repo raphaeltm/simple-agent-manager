@@ -2,43 +2,12 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
-
-// maxCallbackTokenBytes bounds what is read from CALLBACK_TOKEN_FD. Callback tokens are JWTs of
-// about a kilobyte and slot secrets are shorter; anything this long is not a token.
-const maxCallbackTokenBytes = 64 << 10
-
-// loadCallbackToken reads the agent's control-plane credential. CALLBACK_TOKEN_FD names a
-// descriptor the launcher handed over (a pipe on a person's Mac), read once and closed, so the
-// credential is not in the environment the agent started with. CALLBACK_TOKEN_FILE is its path on
-// VM nodes; CALLBACK_TOKEN carries it everywhere else.
-func loadCallbackToken() (string, error) {
-	if fd := strings.TrimSpace(os.Getenv(EnvCallbackTokenFD)); fd != "" {
-		return readCallbackTokenFD(fd)
-	}
-	tokenFile := strings.TrimSpace(os.Getenv("CALLBACK_TOKEN_FILE"))
-	if tokenFile == "" {
-		return getEnv("CALLBACK_TOKEN", ""), nil
-	}
-
-	data, err := os.ReadFile(tokenFile)
-	if err != nil {
-		return "", fmt.Errorf("read callback token file: %w", err)
-	}
-
-	token := strings.TrimSpace(string(data))
-	if token == "" {
-		return "", errors.New("callback token file is empty")
-	}
-
-	return token, nil
-}
 
 // Load reads configuration from environment variables.
 func Load() (*Config, error) {
