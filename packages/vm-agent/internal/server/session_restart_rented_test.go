@@ -204,8 +204,7 @@ func TestAgentRestartOnARentedVMKeepsItsChats(t *testing.T) {
 	}
 }
 
-// A chat whose conversation cannot be opened is worked in again without its history, and does not
-// hold up the one beside it.
+// A chat whose conversation cannot be opened is worked in again without its history.
 func TestAChatThatCannotBeReopenedStartsAnew(t *testing.T) {
 	delay := sessionResumeDelay
 	sessionResumeDelay = 0
@@ -238,6 +237,57 @@ func TestAChatThatCannotBeReopenedStartsAnew(t *testing.T) {
 		t.Fatalf("prompt: %d", code)
 	}
 	waitUntil(t, vm.answered(after, "session", "next"), "the answer")
+}
+
+// A chat whose coding agent hangs on its way back keeps neither the agent nor the chat beside it
+// waiting: the other chat comes back and answers while the first is still listed as starting.
+func TestAChatThatHangsOnItsWayBackDoesNotHoldUpAnother(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	for _, id := range []string{"first", "second"} { // the hanging chat comes first in the directory
+		vm.startChat(before, id)
+		waitUntil(t, func() bool { return vm.record(before, id).Conversation != "" && vm.listed(before, id) == "ready" }, id)
+	}
+
+	after := vm.startAgent("success")
+	original := restoreResumedSessionAgent
+	release := make(chan struct{})
+	var held atomic.Bool
+	defer func() { restoreResumedSessionAgent = original }()
+	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, conversation, attempt string) error {
+		after.sessionHostMu.Lock()
+		stuck := after.sessionHosts["ws:first"] == host
+		after.sessionHostMu.Unlock()
+		if stuck {
+			held.Store(true)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return original(ctx, host, agentType, conversation, attempt)
+	}
+	// It runs before HTTP is served, so it must return while a chat is still on its way back.
+	returned := make(chan struct{})
+	go func() { after.ResumeRememberedSessions(); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the agent waits for a chat to come back before it serves anything")
+	}
+	waitUntil(t, func() bool { return held.Load() && vm.listed(after, "second") == "ready" }, "the other chat")
+	if code := vm.prompt(after, "second", "next"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, vm.answered(after, "second", "next"), "the other chat's answer")
+	if status := vm.listed(after, "first"); status != "starting" {
+		t.Fatalf("the hanging chat is listed as %q", status)
+	}
+
+	close(release)
+	waitUntil(t, func() bool { return vm.listed(after, "first") == "ready" }, "the hanging chat")
 }
 
 // When every attempt failed SAM may read that the agent is gone, and the next prompt tries again.
