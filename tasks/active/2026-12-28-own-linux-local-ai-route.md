@@ -41,7 +41,11 @@ stopped doing that in #3340.
       one cannot be opened (`TestHardenProcessBlocksSameUserReadsOfMemory`)
 - [x] Docs: security architecture, VM agent reference, CLAUDE.md, env reference
 - [x] Idea recorded: move every workspace callback into the machine service (idea 01MAYZGEJ0NR691BZ6Z01BAYMR)
-- [ ] Reviewers (go-specialist PENDING; security-auditor ADDRESSED: wording narrowed, memory test tightened; task-completion-validator)
+- [x] Reviewers: security-auditor ADDRESSED (wording narrowed, memory test tightened); go-specialist
+      ADDRESSED (realistic machine stand-in fixture, listener closes when the chat leaves SAM mode,
+      permission-error asserts); task-completion-validator WARN, addressed in 42ddf85ef
+      (listener-failure test, docs). Live proof must also check the real agent process's environ,
+      cmdline and HOME files.
 - [ ] Live proof on a staging own Linux machine (or as feasible), video, merge
 
 ## Acceptance Criteria
