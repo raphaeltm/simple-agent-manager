@@ -130,6 +130,35 @@ MemoryMax=${slice_memory_max}
 CPUWeight=${slice_cpu_weight}
 UNIT
 
+# 5b. The metadata block, at boot, before the user's manager (and so any container
+#     a restart policy brings back) starts. The agent adds the same rule again when it
+#     starts and checks it on every heartbeat; this unit covers the seconds between
+#     boot and the agent. The manager requires it, so if the rule cannot be added no
+#     container runs. It orders after netfilter-persistent, whose restore replaces the
+#     filter table.
+metadata_rule="OUTPUT -m owner --uid-owner ${uid} -d 169.254.169.254 -j DROP"
+write_if_changed /etc/systemd/system/sam-docker-metadata-block.service 0644 <<UNIT || true
+[Unit]
+Description=Keep the SAM Docker user's containers away from the cloud metadata service
+DefaultDependencies=no
+After=local-fs.target netfilter-persistent.service
+Before=user@${uid}.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -w -C ${metadata_rule} || iptables -w -I ${metadata_rule%% *} 1 ${metadata_rule#* }'
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -d -m 0755 "/etc/systemd/system/user@${uid}.service.d"
+write_if_changed "/etc/systemd/system/user@${uid}.service.d/40-sam-metadata-block.conf" 0644 <<'UNIT' && manager_changed=1
+[Unit]
+Requires=sam-docker-metadata-block.service
+After=sam-docker-metadata-block.service
+UNIT
+
 # 6. The daemon itself: a user unit only this user starts.
 case "$net" in
   pasta) port_driver=implicit ;;
@@ -181,6 +210,8 @@ chown "$uid:$gid" "$home/.config/docker/daemon.json"
 systemctl disable --now docker.socket docker.service containerd.service >/dev/null 2>&1 || true
 
 systemctl daemon-reload
+systemctl enable sam-docker-metadata-block.service >/dev/null 2>&1
+systemctl restart sam-docker-metadata-block.service
 loginctl enable-linger "$user"
 # Restarting the user's manager or daemon would stop every workspace container
 # on the node, so only do it when its configuration changed.
