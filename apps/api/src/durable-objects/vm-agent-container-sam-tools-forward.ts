@@ -201,19 +201,12 @@ export async function handleSamToolsOutboundForContainer(
  * date >= 2025-11-17). The project declares no `Cloudflare.GlobalProps.mainModule`, so the
  * generated `Cloudflare.Exports` type is empty; the value is checked structurally here instead.
  * On workerd the binding is callable (`ctx.exports.default({ props })`), so its `typeof` is
- * `'function'`, not `'object'`.
+ * `'function'`, not `'object'`. Only the capability used here is checked (a callable `fetch`),
+ * never what kind of value the runtime hands out.
  */
 export function samToolsLoopbackFrom(exports: unknown): SamToolsLoopbackFetch | null {
-  if (typeof exports !== 'object' || exports === null || !('default' in exports)) {
-    return null;
-  }
-  const self: unknown = exports.default;
-  if (
-    (typeof self !== 'object' && typeof self !== 'function') ||
-    self === null ||
-    !('fetch' in self) ||
-    typeof self.fetch !== 'function'
-  ) {
+  const self = (exports as { default?: { fetch?: unknown } | null } | null | undefined)?.default;
+  if (typeof self?.fetch !== 'function') {
     return null;
   }
   const loopbackFetch = self.fetch as (request: Request) => Promise<Response>;

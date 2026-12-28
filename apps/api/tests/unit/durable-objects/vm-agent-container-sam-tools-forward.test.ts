@@ -310,6 +310,8 @@ describe('handleSamToolsOutboundForContainer', () => {
 describe('samToolsLoopbackFrom', () => {
   it('returns null when the runtime gives no default export', () => {
     expect(samToolsLoopbackFrom(undefined)).toBeNull();
+    expect(samToolsLoopbackFrom(null)).toBeNull();
+    expect(samToolsLoopbackFrom({ default: null })).toBeNull();
     expect(samToolsLoopbackFrom({})).toBeNull();
     expect(samToolsLoopbackFrom({ default: {} })).toBeNull();
     expect(samToolsLoopbackFrom({ default: { fetch: 'not-a-function' } })).toBeNull();
@@ -329,6 +331,15 @@ describe('samToolsLoopbackFrom', () => {
 
     expect(await res.text()).toBe('loop');
     expect(fetchSpy).toHaveBeenCalledWith(request);
+  });
+
+  it('accepts an exports value that is itself callable', async () => {
+    const fetchSpy = vi.fn(async (_request: Request) => new Response('loop', { status: 200 }));
+    const loopback = samToolsLoopbackFrom(
+      Object.assign(() => undefined, { default: { fetch: fetchSpy } })
+    );
+
+    expect(await (await loopback!(new Request('https://api.sammy.party/mcp'))).text()).toBe('loop');
   });
 });
 

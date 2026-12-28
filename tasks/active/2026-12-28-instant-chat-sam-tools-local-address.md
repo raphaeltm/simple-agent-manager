@@ -129,3 +129,12 @@ agent receives only a token-less local address.
   (`'function'`); the unit test used a plain object. Fixed, with a test on real workerd.
   Next: repeat the same exercise on the fixed head before any lifecycle or benchmark work. Use an
   exact token comparison for the presence check, and run it in every chat.
+- Two refused calls (`malformed_address`) came from the control chat, where the setting was off.
+  Caller found: that chat's own coding agent ran `curl` twice against the host, after reading its
+  name in the test prompt. The platform's request record shows no credential on either call, and
+  nothing in the image calls the host. The repeat keeps the name out of the control prompt.
+- `samToolsLoopbackFrom` made the same kind of type assumption about `ctx.exports` itself. It now
+  checks only for a callable `fetch`. No other type check on this path depends on what kind of
+  value the runtime hands out.
+- The runtime cannot drop a registered host, so the repeat proves "no registration, no answer" with
+  a throwaway build that differs from the head only by the registration import.
