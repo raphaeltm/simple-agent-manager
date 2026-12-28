@@ -82,7 +82,8 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	if err != nil {
 		return err
 	}
-	if _, err := layout.lockWithRoom(); err != nil {
+	before, err := layout.lockWithRoom()
+	if err != nil {
 		return err
 	}
 	if err := layout.staysLocked(ctx); err != nil {
@@ -135,7 +136,11 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 		if lock, err = layout.lockWithRoom(); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(lock.Passkeys, func(known lockPasskey) bool { return known.ID == key.ID }) {
+		// Whoever took the lock off meanwhile must not find it on again.
+		if len(before.Passkeys) > 0 && !lock.has(before.Passkeys[0].ID) {
+			return errors.New("the lock was removed while this waited. Nothing was changed. Run this again if you want a new lock")
+		}
+		if lock.has(key.ID) {
 			return errors.New("this machine has that passkey already")
 		}
 		lock.Passkeys = append(lock.Passkeys, key)
@@ -145,7 +150,7 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	}
 	fmt.Fprintf(out, "sam: done. An update of your tools from SAM now needs a passkey that this machine checks itself: %s\n", lock.names())
 	fmt.Fprintf(out, "sam: if you lose it, run this here: sudo %s machine %s\n", layout.Binary(), unlockCommand)
-	tellLock(ctx, layout, cp, system, out)
+	tellLock(ctx, layout, cp, system, setup.id(), out)
 	return nil
 }
 
@@ -176,6 +181,10 @@ func lockSetupRefused(err error) error {
 	return fmt.Errorf("SAM did not answer: %w", err)
 }
 
+func (lock *machineLock) has(id string) bool {
+	return slices.ContainsFunc(lock.Passkeys, func(known lockPasskey) bool { return known.ID == id })
+}
+
 func (lock *machineLock) names() string {
 	names := make([]string, 0, len(lock.Passkeys))
 	for _, key := range lock.Passkeys {
@@ -197,15 +206,20 @@ func unlockMachine(ctx context.Context, layout Layout, system string, out io.Wri
 	}
 	fmt.Fprintln(out, "sam: the lock is off. Delete its passkey in your password manager too, it opens nothing any more.")
 	if id, err := layout.loadIdentity(); err == nil {
-		tellLock(ctx, layout, newControlPlane(layout, id), system, out)
+		tellLock(ctx, layout, newControlPlane(layout, id), system, "", out)
 	}
 	return nil
 }
 
 // tellLock only makes the page right at once. The service tells SAM as well, every few minutes.
-func tellLock(ctx context.Context, layout Layout, cp *controlPlane, system string, out io.Writer) {
+// It also ends the set-up in SAM, or every set-up if it names none.
+func tellLock(ctx context.Context, layout Layout, cp *controlPlane, system, setupID string, out io.Writer) {
+	report := map[string]any{"lock": layout.reportLock(system)}
+	if setupID != "" {
+		report["setupId"] = setupID
+	}
 	path := "/api/machines/" + url.PathEscape(cp.id.NodeID) + "/lock"
-	if err := cp.post(ctx, path, cp.id.MachineKey, map[string]any{"lock": layout.reportLock(system)}, nil); err != nil {
+	if err := cp.post(ctx, path, cp.id.MachineKey, report, nil); err != nil {
 		fmt.Fprintln(out, "sam: SAM's page shows this in a few minutes.")
 	}
 }

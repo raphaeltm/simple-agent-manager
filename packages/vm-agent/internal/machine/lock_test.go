@@ -328,6 +328,11 @@ func TestAPersonLocksTheirMachineAndUnlocksIt(t *testing.T) {
 		if !strings.Contains(p.told, `"state":"on"`) || !strings.Contains(p.out.String(), "https://app.sam.test/nodes/NODE1") {
 			t.Errorf("SAM heard %s, the person read %s", p.told, p.out)
 		}
+		// SAM must not end a set-up that somebody started since.
+		setup := lockSetup{strings.ReplaceAll(shownCode.FindStringSubmatch(p.out.String())[1], "-", "")}
+		if !strings.Contains(p.told, `"setupId":"`+setup.id()+`"`) {
+			t.Errorf("SAM does not know which set-up is over: %s", p.told)
+		}
 	}
 	info, err := os.Stat(layout.lock())
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -339,11 +344,35 @@ func TestAPersonLocksTheirMachineAndUnlocksIt(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	p := &page{}
+	before := http.DefaultTransport
+	http.DefaultTransport = p
+	defer func() { http.DefaultTransport = before }()
 	if err := unlockMachine(t.Context(), layout, "linux", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if lock, err := layout.readLock(); lock != nil || err != nil || exists(layout.lockNonces()) {
 		t.Errorf("still there: %+v %v", lock, err)
+	}
+	// Without a set-up: this ends every one.
+	if p.told != `{"lock":{"state":"off"}}` {
+		t.Errorf("SAM heard %s", p.told)
+	}
+}
+
+func TestALockRemovedMeanwhileStaysOff(t *testing.T) {
+	first, spare := newPasskey(t, "first").stored(t), newPasskey(t, "spare").stored(t)
+	layout := lockedLayout(t, first)
+	p := &page{key: spare, code: same, change: func(*lockAnswer) {
+		if err := os.Remove(layout.lock()); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := runLock(t, layout, p); err == nil || !strings.Contains(err.Error(), "was removed while this waited") {
+		t.Errorf("got %v", err)
+	}
+	if exists(layout.lock()) || p.told != "" {
+		t.Errorf("the lock is on again: %v, SAM heard %q", exists(layout.lock()), p.told)
 	}
 }
 
@@ -603,6 +632,14 @@ func TestTheLockNeedsSomethingToLock(t *testing.T) {
 	}
 	if err := lockMachine(context.Background(), lockedLayout(t), "darwin", io.Discard); err == nil {
 		t.Error("a Mac can be locked")
+	}
+}
+
+// The command that adds a machine looks for the lock there, and for an answer of at least 1:
+// apps/api/tests/unit/services/machine-install-script.test.ts.
+func TestLockAgreesWithTheInstallScript(t *testing.T) {
+	if at := (Layout{DefaultRoot}).lock(); at != "/opt/sam/state/lock.json" || lockCheckCommand != "lock-version" || lockVersion < 1 {
+		t.Errorf("the lock is at %s, %s answers %d", at, lockCheckCommand, lockVersion)
 	}
 }
 

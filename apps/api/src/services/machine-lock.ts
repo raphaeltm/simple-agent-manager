@@ -51,7 +51,8 @@ export const MachineSignatureSchema = v.object({
   signature: base64url(1400),
 });
 
-export const LockReportSchema = v.object({ lock: v.unknown() });
+/** `setupId` is the set-up that this ends. Without one, as after `machine unlock`, it ends any. */
+export const LockReportSchema = v.object({ lock: v.unknown(), setupId: v.optional(HexSchema) });
 export const LockSetupSchema = v.object({ id: HexSchema, start: v.optional(v.boolean(), false) });
 export const LockAnswerSchema = v.object({
   setupId: HexSchema,
@@ -159,18 +160,22 @@ export async function machineLockSetup(
   return { expiresAt: setup.expiresAt, answer: setup.answer };
 }
 
-/** The machine says what its lock is now, after its owner changed it there. That ends a set-up. */
+/**
+ * The machine says what its lock is now, after its owner changed it there. That ends the set-up that
+ * did it, but not one that was started since.
+ */
 export async function finishLockSetup(
   env: Env,
   machine: { nodeId: string; lock: string | null },
-  report: unknown
+  { lock, setupId }: v.InferOutput<typeof LockReportSchema>
 ): Promise<void> {
-  await recordMachineLock(env, machine, report);
+  await recordMachineLock(env, machine, lock);
   await env.DATABASE.prepare(
     `UPDATE machine_enrollments SET lock_setup_json = NULL
-      WHERE node_id = ? AND lock_setup_json IS NOT NULL`
+      WHERE node_id = ?1 AND lock_setup_json IS NOT NULL
+        AND (?2 IS NULL OR json_extract(lock_setup_json, '$.idHash') = ?2)`
   )
-    .bind(machine.nodeId)
+    .bind(machine.nodeId, setupId ? await sha256Hex(setupId) : null)
     .run();
   log.info('machine_lock.changed', { nodeId: machine.nodeId });
 }

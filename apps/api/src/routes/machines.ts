@@ -306,6 +306,6 @@ machinesRoutes.post(
 machinesRoutes.post('/:nodeId/lock', tokenRateLimit, jsonValidator(LockReportSchema), async (c) => {
   const key = extractBearerToken(c.req.header('Authorization'));
   const machine = await requireMachine(c.env, c.req.param('nodeId'), key);
-  await finishLockSetup(c.env, machine, c.req.valid('json').lock);
+  await finishLockSetup(c.env, machine, c.req.valid('json'));
   return c.json({ success: true });
 });

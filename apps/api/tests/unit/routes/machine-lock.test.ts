@@ -112,6 +112,8 @@ const setup = (machine: Joined, body: object, key = machine) =>
   send(`/${machine.id}/lock-setup`, body, asMachine(key));
 const answer = (machine: Joined, change: object = {}, headers: Record<string, string> = APP) =>
   send(`/${machine.id}/lock-setup/answer`, { setupId: SETUP, ...PASSKEY, ...change }, headers);
+const finish = (machine: Joined, setupId?: string) =>
+  send(`/${machine.id}/lock`, { lock: LOCKED, setupId }, asMachine(machine));
 const ask = (machine: Joined, signature?: unknown) =>
   send(`/${machine.id}/tool-updates`, { tool: 'docker', signature }, APP);
 const listed = async (machine: Joined): Promise<Body> =>
@@ -185,9 +187,7 @@ describe('a new passkey for a machine', () => {
     // Only the machine says that it has a lock.
     expect((await listed(machine)).lock).toBeNull();
 
-    expect((await send(`/${machine.id}/lock`, { lock: LOCKED }, asMachine(machine))).status).toBe(
-      200
-    );
+    expect((await finish(machine, SETUP)).status).toBe(200);
     expect((await listed(machine)).lock).toEqual(LOCKED);
     // The set-up is over.
     expect((await setup(machine, { id: SETUP })).status).toBe(409);
@@ -204,6 +204,20 @@ describe('a new passkey for a machine', () => {
     expect((await answer(machine)).status).toBe(409);
     expect((await setup(machine, { id: SETUP })).status).toBe(409);
     expect((await answer(machine, { setupId: second })).status).toBe(200);
+  });
+
+  it('ends only its own set-up, and removing the lock ends any', async () => {
+    await setup(machine, { id: SETUP, start: true });
+    const second = 'd4'.repeat(32);
+    await setup(machine, { id: second, start: true });
+    // The first command took its passkey before the second one started, and says so late.
+    expect((await finish(machine, SETUP)).status).toBe(200);
+    expect((await listed(machine)).lock).toEqual(LOCKED);
+    expect((await answer(machine, { setupId: second })).status).toBe(200);
+    expect((await setup(machine, { id: second })).body.answer).toEqual(PASSKEY);
+
+    expect((await finish(machine)).status).toBe(200);
+    expect((await setup(machine, { id: second })).status).toBe(409);
   });
 
   it('is refused after the code ran out', async () => {

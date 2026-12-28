@@ -514,6 +514,13 @@ for (const viewport of [
 
     for (const type of ['wheel', 'keydown', 'pointerdown']) {
       test(`the list stops following the end of a chat after ${type}`, async ({ page }) => {
+        // An ended chat stops settling after three seconds anyway. Here it never does, so that only
+        // the reader's input can end it, however slow this browser is.
+        await page.addInitScript((settleMs) => {
+          const { setTimeout } = window;
+          window.setTimeout = ((run: TimerHandler, ms?: number, ...rest: unknown[]) =>
+            setTimeout(run, ms === settleMs ? 600_000 : ms, ...rest)) as typeof window.setTimeout;
+        }, 3_000);
         const { row, end } = await openChatThatWillEnd(page, TALL);
         const scroller = page
           .getByRole('log', { name: 'Conversation' })
@@ -526,7 +533,7 @@ for (const viewport of [
         const toEnd = page.getByRole('button', { name: 'Scroll to bottom' });
         await expect(toEnd).toBeHidden();
         // The list also scrolls to a new message by itself, and not always at once. That would undo
-        // the scroll below. An ended chat still settles for two seconds after this.
+        // the scroll below. Input right after the end is what the tests of a late reason have.
         await page.waitForTimeout(1_000);
         const top = await scroller.evaluate((el, name) => {
           el.dispatchEvent(new Event(name, { bubbles: true }));

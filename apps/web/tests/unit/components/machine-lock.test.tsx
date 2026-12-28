@@ -248,6 +248,25 @@ describe('adding a passkey', () => {
     expect(dialog.getByLabelText('Code from the machine')).toBeValid();
   });
 
+  it('says when the machine has it, also if the answer of SAM got lost', async () => {
+    const user = userEvent.setup();
+    machine.lockSetupHash = await lockSetupHash('0123456789ABCDEF');
+    mocks.sendLockPasskey.mockRejectedValue(new TypeError('Failed to fetch'));
+    show();
+    const dialog = await create(user, CODE, 'My phone');
+    await dialog.findByText(/Could not reach SAM/);
+    // Another passkey says nothing about this one.
+    const other = { ...ON.passkeys[0]!, id: 'key-0' };
+    machine = { ...machine, lock: { ...ON, passkeys: [other] }, lockSetupHash: null };
+    const asked = mocks.listMachines.mock.calls.length;
+    await waitFor(() => expect(mocks.listMachines.mock.calls.length).toBeGreaterThan(asked + 1));
+    expect(dialog.getByText(/Could not reach SAM/)).toBeInTheDocument();
+    machine = { ...machine, lock: { ...ON, passkeys: [other, ...ON.passkeys] } };
+    expect(await dialog.findByText(/Done\. .*“My phone”/)).toBeInTheDocument();
+    expect(dialog.queryByText(/Could not reach SAM/)).toBeNull();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Close' })).toHaveFocus());
+  });
+
   it('does not wait forever for a machine whose command ended', async () => {
     const user = userEvent.setup();
     mocks.answerMs = 50;

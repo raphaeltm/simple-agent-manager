@@ -49,13 +49,16 @@ export function AddLockPasskey({
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; code: boolean } | null>(null);
-  const [sent, setSent] = useState<{ id: string; name: string } | null>(null);
+  const [made, setMade] = useState<{ id: string; name: string } | null>(null);
+  const [sent, setSent] = useState(false);
   const [late, setLate] = useState(false);
   const id = useId();
   const codeField = useRef<HTMLInputElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const done = !!sent && !!machine.lock?.passkeys.some((passkey) => passkey.id === sent.id);
+  // Only the machine knows, also when SAM's answer to sending the passkey got lost.
+  const done = !!made && !!machine.lock?.passkeys.some((passkey) => passkey.id === made.id);
+  const over = sent || done;
   const label = lockPasskeyLabel(machine);
 
   useEffect(() => {
@@ -73,9 +76,9 @@ export function AddLockPasskey({
   // What had the focus was disabled meanwhile, or is gone.
   useEffect(() => {
     if (busy) return;
-    if (sent) closeButton.current?.focus();
+    if (over) closeButton.current?.focus();
     else if (error) (error.code ? codeField : submitButton).current?.focus();
-  }, [busy, error, sent]);
+  }, [busy, error, over]);
 
   async function add() {
     const secret = readLockCode(code);
@@ -97,8 +100,9 @@ export function AddLockPasskey({
       throw new CodeError('This is not the code that the machine shows now. Check it there.');
     }
     const passkey = await createLockPasskey(now, nodeId, secret, name.trim() || defaultName);
+    setMade({ id: passkey.passkeyId, name: passkey.name });
     await sendLockPasskey(nodeId, passkey);
-    setSent({ id: passkey.passkeyId, name: passkey.name });
+    setSent(true);
   }
 
   async function submit(event: FormEvent) {
@@ -116,7 +120,7 @@ export function AddLockPasskey({
   }
 
   function again() {
-    setSent(null);
+    setSent(false);
     setLate(false);
     setCode('');
   }
@@ -137,9 +141,9 @@ export function AddLockPasskey({
           </h2>
           {/* Always there, so that a screen reader hears what appears in it. */}
           <div aria-live="polite">
-            {sent && done && (
+            {done && (
               <Alert variant="success" role={null} className="mt-4">
-                Done. “{sent.name}” can now approve updates of your tools on this machine.
+                Done. “{made.name}” can now approve updates of your tools on this machine.
               </Alert>
             )}
             {sent && !done && !late && (
@@ -157,7 +161,7 @@ export function AddLockPasskey({
             )}
           </div>
         </div>
-        {sent ? (
+        {over ? (
           <div className="flex flex-wrap justify-end gap-2">
             {late && !done && (
               <Button type="button" variant="accent" onClick={again}>
