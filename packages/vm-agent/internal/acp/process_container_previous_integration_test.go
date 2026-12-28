@@ -78,3 +78,47 @@ func TestEndPreviousContainerAgents(t *testing.T) {
 		t.Error("a container that cannot be looked into was reported clean")
 	}
 }
+
+// Most repositories' devcontainers are neither privileged nor allowed to trace, and run the agent as
+// an ordinary user. Root in such a container cannot read that user's environment, and the agent must
+// still be found.
+func TestEndPreviousContainerAgentsOfAnOrdinaryUser(t *testing.T) {
+	requireDockerAvailable(t)
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(docker, "run", "-d", "--rm", "--init", "--cap-drop", "SYS_PTRACE", "alpine:3", "sleep", "3600").CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker run: %v: %s", err, out)
+	}
+	container := strings.TrimSpace(string(out))
+	t.Cleanup(func() { _ = exec.Command(docker, "rm", "-f", container).Run() })
+
+	agent, err := StartProcess(ProcessConfig{DockerExecutable: docker, ContainerID: container, ContainerUser: "1000:1000",
+		AcpCommand: "sh", AcpArgs: []string{"-c", `echo ready; while :; do sleep 1; done`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(agent.Stdout()).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("the agent did not start: %q %v", line, err)
+	}
+	if err := syscall.Kill(-agent.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = agent.Wait()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	ended, err := EndPreviousContainerAgents(ctx, docker, container, time.Second)
+	if err != nil || ended == 0 {
+		t.Fatalf("ended %d processes of an ordinary user's agent: %v", ended, err)
+	}
+	ps, err := exec.Command(docker, "exec", container, "ps", "-o", "user,args").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(ps), "while :") {
+		t.Errorf("the agent still runs:\n%s", ps)
+	}
+}

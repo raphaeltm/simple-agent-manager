@@ -15,6 +15,11 @@ import (
 // coding agent launch owns, whichever launch it was. It prints the containerSnapshotScript format
 // and, like it, never lets environment contents leave the container. A finished process that was
 // not reaped yet holds no files, so it is left out.
+//
+// The marker is matched as a whole NUL-separated entry, so the value of another variable cannot pose
+// as it. A live process whose environment cannot be read could be an agent, so the list then stays
+// incomplete: the caller may not start another agent. Reading another user's environment needs
+// CAP_SYS_PTRACE, which root in an unprivileged container lacks; the script runs privileged for that.
 const containerPreviousAgentsScript = `
 name=$1
 for path in /proc/[0-9]*; do
@@ -25,8 +30,14 @@ for path in /proc/[0-9]*; do
  parent=$2
  session=$4
  shift 19
+ if ! entries=$(tr '\0\n' '\n\001' 2>/dev/null < "$path/environ"); then
+  [ -e "$path/stat" ] && exit 3
+  continue
+ fi
  owned=0
- if tr '\0' '\n' 2>/dev/null < "$path/environ" | grep -q "^$name="; then owned=1; fi
+ case "
+$entries" in *"
+$name="*) owned=1 ;; esac
  printf '%s %s %s %s %s\n' "${path##*/}" "$parent" "$1" "$owned" "$session"
 done
 printf 'complete\n'
@@ -87,7 +98,7 @@ func EndPreviousContainerAgents(ctx context.Context, dockerExecutable, container
 func (p *AgentProcess) capturePreviousAgents(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.containerCommandTimeout()+DefaultStopGracePeriod)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, p.dockerCommandPath(), "exec", "-u", "0", p.containerID,
+	out, err := exec.CommandContext(ctx, p.dockerCommandPath(), "exec", "--privileged", "-u", "0", p.containerID,
 		"sh", "-c", containerPreviousAgentsScript, "sam-previous-agents", containerOwnerEnv).Output()
 	if err != nil {
 		return 0, fmt.Errorf("look for a previous coding agent: %w", err)
