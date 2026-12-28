@@ -80,7 +80,7 @@ Build a list of:
 
 ### Step 3: Cross-Reference (The Core Analysis)
 
-Run these five checks:
+Run checks A through F.
 
 #### Check A: Research Findings → Checklist Coverage
 
@@ -110,7 +110,9 @@ For every acceptance criterion:
 - If the criterion involves multi-component interaction, is there an integration or E2E test (not just unit tests)?
 - If no automated test exists, is there documented manual verification?
 
-**FAIL condition**: An acceptance criterion has no test and no documented manual verification.
+Independently apply `.claude/rules/05-preflight.md` to the request and actual diff. For stateful work, use `.agent-instructions/reference/correctness.md` even if the task omitted a model. Challenge missing invariants, transitions, failure windows, atomicity and fairness. Compare guards and observable tests with the actions. For TLC inspect the actual config, execution results, bounds, counterexamples and remaining limitations. A diagram or a planned command cannot substantiate a run.
+
+**FAIL condition (HIGH)** — A criterion lacks a test or documented manual verification, required modeling or evidence is missing, or a correctness claim exceeds the evidence.
 
 #### Check D: UI State → Backend Propagation
 
@@ -187,6 +189,7 @@ git diff main...HEAD -- '*.test.*' | grep -E 'make(Project|Node|Workspace|Task|C
 | C: Criteria → Tests | PASS/FAIL | N criteria without test coverage |
 | D: UI → Backend | PASS/FAIL | N UI inputs not propagated |
 | E: Multi-Resource | PASS/FAIL/N/A | N selection functions without discriminator |
+| F: Vertical Slice | PASS/FAIL/N/A | N missing cross-boundary scenarios |
 
 ### Findings
 

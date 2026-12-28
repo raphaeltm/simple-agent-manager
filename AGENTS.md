@@ -8,10 +8,9 @@ Always choose the smallest complete solution that meets the current need and sta
 
 ## Context Loading Policy
 
-Use this file as a compact Codex routing layer. `CLAUDE.md` remains Claude Code's baseline and a shared reference for detailed repo guidance, but Codex should read targeted sections instead of loading it wholesale by default.
-
-- Start with this file, then load the nearest path-specific `AGENTS.md` for the files you will edit. Open exact `CLAUDE.md` sections only when this file does not contain enough detail.
-- Codex does not load `.claude/rules/` by itself. Before editing, open the nearest `AGENTS.md` for the directory you will change and read the rules its generated "Rules for this directory" section lists. `.claude/rules/00-rule-routing.md` indexes every path-scoped rule.
+- Start here. Read only the sections of `CLAUDE.md` needed for missing detail.
+- Before feature design, follow `.claude/rules/05-preflight.md` to choose between behavioral tests, a transition model and bounded TLA+ checks. Reassess when failure paths emerge.
+- Before editing, read the nearest `AGENTS.md` and the rules under "Rules for this directory". Codex needs a hook or manual reads. See `.claude/rules/00-rule-routing.md`.
 - Prefer Codex skills for large references: `$changelog`, `$api-reference`, `$env-reference`, `$doc-sync-validator`, `$task-completion-validator`, and domain specialists.
 - Search narrowly before opening long task archives, specs, docs folders, or historical rules. Read the exact files needed for the current decision.
 - Measure instruction surface with `pnpm quality:agent-context-budget` when changing Codex/Claude steering docs or a rule's `paths` scope; `--check` enforces the size ceilings, including the 32 KiB Codex project-doc cap on this file. For Codex, verify active instruction files from a target path with `codex --cd <path> ...` or session logs.
@@ -40,7 +39,7 @@ Do not raise `project_doc_max_bytes` to hide instruction bloat unless Raphaël e
 | Modular rules        | `.claude/rules/*.md` (path-scoped by `paths` frontmatter)  | Same files (shared)                                |
 | Subagents / skills   | `.claude/agents/*/`                                        | `.agents/skills/*/SKILL.md` + `agents/openai.yaml` |
 | Reference skills     | `.claude/skills/*/SKILL.md`                                | `.agents/skills/*/SKILL.md`                        |
-| Slash commands       | `.claude/commands/*.md`                                    | `.codex/prompts/*.md`                              |
+| Workflow commands    | `.claude/commands/*.md`                                    | `.agents/skills/` wrappers for shared commands      |
 | Project config       | `.claude/settings.json`                                    | `.codex/config.toml`                               |
 | Constitution         | `.specify/memory/constitution.md`                          | Same file                                          |
 | Feature specs        | `specs/`                                                   | Same directory                                     |
@@ -105,7 +104,7 @@ These are Codex-facing reminders for recurring SAM workflow failures. The durabl
 
 ## Prompts
 
-Workflow prompts in `.codex/prompts/` (Codex) and `.claude/commands/` (Claude Code):
+Shared prompts live in `.claude/commands/`. Codex skills point there for `do` and `workflow`. Read the command directly when your harness lacks a wrapper.
 
 - `do` — End-to-end task execution (7-phase workflow)
 - `workflow` — Multi-step workflow orchestration

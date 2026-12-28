@@ -336,4 +336,4 @@ highlight always attached in jsdom. See the retained incident lesson in this rul
 
 ## Integration with /do Workflow
 
-This testing is triggered in **Phase 3 (Implementation)** of the `/do` workflow. See `.codex/prompts/do.md` Phase 3 for the exact integration point. The `/do` workflow will not proceed to Phase 4 if visual audit failures are unresolved.
+This testing is triggered in **Phase 3 (Implementation)** of the `/do` workflow. See `.claude/commands/do.md` Phase 3 for the exact integration point. The `/do` workflow will not proceed to Phase 4 if visual audit failures are unresolved.

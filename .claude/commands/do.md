@@ -66,14 +66,16 @@ Also create `.do-state.md` in the repo root (local-only, snapshot-visible; never
    - Use web search for external library/API docs if needed
    - Identify existing patterns, conventions, and test approaches in the affected areas
 
-3. **Create a task file** in `tasks/backlog/` using the format `YYYY-MM-DD-descriptive-name.md`:
+3. **Choose verification depth before design** under `.claude/rules/05-preflight.md`. Identify the intended behavior, invariants, competing writers and failure cases. Keep ordinary changes in existing criteria and tests. For meaningful state transitions or risky interleavings follow `.agent-instructions/reference/correctness.md` now. Model transitions, run TLC when indicated and resolve counterexamples before implementing that design.
+
+4. **Create a task file** in `tasks/backlog/` using the format `YYYY-MM-DD-descriptive-name.md`:
    - Problem statement (what and why)
    - Research findings (key files, patterns, dependencies discovered)
    - Detailed checklist of implementation steps
-   - Acceptance criteria
+   - Testable acceptance criteria. For modeled work include the property, assumptions, verification result or blocker, and planned enforcement and regression tests.
    - References to relevant docs, specs, or rules
 
-4. **Commit and push the task file directly to `main`:**
+5. **Commit and push the task file directly to `main`:**
    ```
    git add tasks/backlog/<file>.md
    git commit -m "task: add <descriptive-name>"
@@ -117,7 +119,8 @@ Execute the checklist from the task file. Follow these rules:
    - Obey the launch rules plus the path-scoped rules for the changed paths (`.claude/rules/00-rule-routing.md`). If a file edit enters a new app/package, read that directory's rules before continuing.
    - Respect build order: `shared` -> `providers` -> `cloud-init` -> `api` / `web`
    - Update documentation in the same commit as code changes
-   - Write tests that prove the feature works
+   - Enforce invariants at the state owner with types, constraints or atomic operations. Test observable outcomes, including refused transitions and counterexample schedules.
+   - If the implementation exposes new transitions, writers or failure windows, revisit verification depth and recheck the model before proceeding.
    - No hardcoded values (constitution Principle XI)
 
 3. **Push frequently.** After every meaningful unit of work:
@@ -150,7 +153,7 @@ Execute the checklist from the task file. Follow these rules:
    - Assert no horizontal overflow (`scrollWidth <= innerWidth`)
    - Fix any issues found before continuing
 
-6. **Update `.do-state.md`** after every commit — check off completed implementation items and add notes.
+6. **Update `.do-state.md`** after every commit — check off completed implementation items and add notes. For modeled work link the task's current properties, model and evidence. Keep the PR's Validation section current with executed checks, bounds, implementation tests, limitations and open questions. Recover these on resume.
 
 ---
 
@@ -168,7 +171,7 @@ Before marking the PR ready for review, ensure everything is solid:
 
    Fix any failures before proceeding.
 
-2. **Verify documentation sync** — grep for references to anything you changed and update stale docs.
+2. **Verify documentation sync** — grep for references to anything you changed and update stale docs. Compare the final implementation to each modeled action and property. Rerun affected checks. A bounded pass cannot verify the code or replace any gate.
 
 3. **Run the task-completion-validator** (see `.claude/rules/09-task-tracking.md`). This validates that research findings became checklist items, checklist items are in the diff, acceptance criteria have tests, and UI inputs reach the backend. **CRITICAL/HIGH findings block merge — fix them now, do not defer to backlog.** The only exception is explicit human approval.
 
@@ -203,6 +206,8 @@ Run local subagent review based on what the PR touches. **Always include** the t
 | Documentation changes                 | `$doc-sync-validator`        | Docs match code reality                                            |
 | Business logic, config                | `$constitution-validator`    | No hardcoded values                                                |
 | Tests added/changed                   | `$test-engineer`             | Coverage, realism, TDD compliance                                  |
+
+Give reviewers the original intent and evidence. Ask them to independently challenge the chosen depth, missing invariants or schedules, assumptions, correspondence to actual writes and whether the claimed checks ran. Report unresolved questions.
 
 Address every bug or correctness issue raised. Push fixes and re-run quality checks.
 

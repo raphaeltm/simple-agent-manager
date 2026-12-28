@@ -13,11 +13,15 @@ Agents can pass tests for individual operations while missing a bad ordering bet
 
 ## Implementation checklist and acceptance
 
-- [ ] Route preflight, /do, delegated and Spec Kit work through the same escalation criteria. Verify cheap label behavior with existing tests and walk through a stateful example.
-- [ ] Connect implementation, tests, independent review, compaction and completion to property evidence. Reject incomplete checks and overclaims. Inspect the instruction paths and run agent tooling checks.
-- [ ] Model the reservation race. Check safety and conditional progress, introduce a stale decision only in scratch, explain the trace and rerun the original model and relevant Workers tests.
+- [x] Route preflight, /do, delegated and Spec Kit work through the same escalation criteria. Verify cheap label behavior with existing tests and walk through a stateful example.
+- [x] Connect implementation, tests, independent review, compaction and completion to property evidence. Reject incomplete checks and overclaims. Inspect the instruction paths and run agent tooling checks.
+- [x] Model the reservation race. Check safety and conditional progress, introduce a stale decision only in scratch, explain the trace and rerun the original model and relevant Workers tests.
 - [ ] Compare launch budgets, check links and run repository quality checks. Record limitations and leave the PR in draft.
 
 ## Validation notes
 
-Baseline lint and typecheck passed. Launch budgets before editing were 205.1 KiB for Claude and 25.4 KiB for Codex.
+Baseline lint and typecheck passed. Launch budgets before editing were 205.1 KiB for Claude and 25.4 KiB for Codex. The first routing text overflowed the nested Codex budget by 185 bytes at the API. Removed duplicate startup instructions.
+
+- [Decision guide](../../.agent-instructions/reference/correctness.md) exercised with `wakePhaseLabel` (5 tests) and the warm alarm transition table. Adding two competing starts escalated the same case to [TLC](../../.agent-instructions/reference/workspace-admission.md).
+- Ran the documented commands on OpenJDK 17.0.21.1 with the verified v1.8.0 jar. Exit 0, 4 initial, 74 generated, 50 distinct, 0 queued, depth 4. Ignoring existing reservations in scratch produced exit 12 on WithinBudget at 5,000/4,000 mCPU. Rerunning the original passed. Two more scratch controls caught unconditional stop (NoStranding, exit 12) and indefinite waiting without fairness (Resolved, exit 13).
+- The documented Workers file passed 20 tests. These check actual local database effects for selected orders. The bounded result assumes atomic statements and fair decisions and says nothing about eventual provisioning.

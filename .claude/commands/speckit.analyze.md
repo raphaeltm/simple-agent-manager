@@ -102,6 +102,7 @@ Focus on high-signal findings. Limit to 50 findings total; aggregate remainder i
 
 - Requirements with zero associated tasks
 - Tasks with no mapped requirement/story
+- Invariants or failure paths missing from the plan, model assumptions that contradict the spec, and modeled properties without enforcement and test tasks
 - Non-functional requirements not reflected in tasks (e.g., performance, security)
 
 #### F. Inconsistency

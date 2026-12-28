@@ -1,8 +1,6 @@
 # Agent Preflight Behavior
 
-Before writing ANY code, agents MUST complete preflight behavior checks.
-
-This policy is enforced through PR evidence checks in CI.
+Before coding, complete preflight and record PR evidence for CI.
 
 ## Mandatory Preflight Steps (Before Code Edits)
 
@@ -10,10 +8,10 @@ This policy is enforced through PR evidence checks in CI.
    - `external-api-change`, `cross-component-change`, `business-logic-change`, `public-surface-change`
    - `docs-sync-change`, `security-sensitive-change`, `ui-change`, `infra-change`
 2. Gather class-required context before editing files
-3. Record assumptions and impact analysis before implementation
+3. Record assumptions and impact. Before design, put expected behavior, invariants and edge cases in acceptance tests. For stateful decisions, model transitions. For risky interleavings, run bounded TLA+/TLC first. Follow `.agent-instructions/reference/correctness.md` for either. Escalate as risks emerge. Trivial edits need no new artifact.
 4. Plan documentation/spec updates when interfaces or behavior change
 5. Run constitution alignment checks relevant to the change
-6. Verify any suspected environment prerequisites or blockers with direct checks before proceeding or reporting that you are blocked
+6. Verify environment prerequisites and suspected blockers directly
 
 ## Required Behavioral Rules
 
@@ -21,8 +19,8 @@ This policy is enforced through PR evidence checks in CI.
 - **External service integration design review first**: For features integrating with OAuth providers, cloud IAM (GCP WIF, AWS OIDC), or any service requiring out-of-band user configuration, complete the design checks in `19-external-service-integration.md` before writing code. Verify: static callback URIs, scoped IAM bindings, self-hoster setup documented, multi-tenant threat model answered.
 - **Cross-component impact first**: For `cross-component-change`, map dependencies and affected components before edits. Write a data flow trace (see `10-e2e-verification.md`) that cites specific code paths at each system boundary.
 - **Billing entity check first**: For usage, quota, billing, or cost changes, identify the billable resource before editing. If the stored events are more granular than the billed entity (for example workspace events on a shared node), document the aggregation boundary and add overlap tests that prove shared-resource time is counted once.
-- **Assumption verification first**: When a spec, task, or document claims "existing X works" or "X is functional," verify the claim with a test or manual check before building on it. Record what was verified and how. "I read the code and it looks right" is not verification.
-- **Environment verification first**: When you suspect a blocker such as missing GitHub auth, missing dependencies, missing binaries, missing files, or insufficient permissions, verify it with the cheapest direct check before telling the human you are blocked. If the first check fails, also try the obvious repo-documented recovery step when one exists.
+- **Verify assumptions** with a test or manual check before relying on documented behavior. Record what ran and the result. Reading code alone is insufficient.
+- **Verify blockers** such as missing auth, tools, files or permissions with the cheapest direct check. Try documented recovery before reporting a blocker.
 - **Code usage analysis first**: For business logic/contract changes, inspect existing usage and edge cases before implementation.
 - **Docs sync by default**: If behavior or interfaces change, update docs/specs in the same PR or explicitly justify deferral.
 
