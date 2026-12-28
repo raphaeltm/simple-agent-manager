@@ -19,8 +19,8 @@ import { signPortAccessToken, signWorkspaceConnectionToken } from '../../src/ser
 import { verifyWorkspaceConnectionToken } from '../../src/services/jwt-verify';
 import {
   seedInstallation,
-  seedProject,
   seedNode,
+  seedProject,
   seedSignedInUser,
   seedUser,
   seedWorkspace,
