@@ -39,6 +39,7 @@ func (s *Server) ResumeRememberedSessions() {
 		return
 	}
 	s.removeUnfinishedWrites()
+	s.restartBegan.CompareAndSwap(0, time.Now().UnixMilli())
 	workspaces := map[string]bool{}
 	defer func() {
 		for workspaceID := range workspaces {
@@ -224,8 +225,15 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 	release := sync.OnceFunc(func() { s.endResume(remembered) })
 	defer release()
 	began := time.Now()
+	// Every try of this agent to bring the chat back, also one a prompt starts, names the same
+	// return: SAM tells the chat once that it could not be started again, however many prompts
+	// try again. Each prompt is answered by its own delivery.
+	returnBegan := s.restartBegan.Load()
+	if returnBegan == 0 {
+		returnBegan = began.UnixMilli()
+	}
 	report := func(attempt int, err error) agentRestartReport {
-		r := agentRestartReport{StartedAt: began.UnixMilli(), Attempt: attempt, ElapsedMs: time.Since(began).Milliseconds()}
+		r := agentRestartReport{StartedAt: returnBegan, Attempt: attempt, ElapsedMs: time.Since(began).Milliseconds()}
 		if err != nil {
 			r.Error = restartErrorText(err)
 		}

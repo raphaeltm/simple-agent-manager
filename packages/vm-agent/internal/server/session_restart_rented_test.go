@@ -329,6 +329,15 @@ func TestAPromptStartsAChatThatWasGivenUp(t *testing.T) {
 	if told := vm.told(); strings.Contains(told, "error") {
 		t.Errorf("SAM ends a chat that reports an error, and was told %q", told)
 	}
+	// A prompt tries again and fails too. It names the same return, so the chat is told once.
+	attempts.Store(0)
+	after.resumeForPrompt("ws", "session")
+	waitForResumes(t, after)
+	vm.mu.Lock()
+	if len(vm.settled) != 2 || vm.settled[1].Restored || vm.settled[1].StartedAt != vm.settled[0].StartedAt {
+		t.Errorf("two tries that failed name different returns: %+v", vm.settled)
+	}
+	vm.mu.Unlock()
 	// SAM repeats the prompt while the agent starts, and that must not start a second one.
 	attempts.Store(0)
 	release := make(chan struct{})
