@@ -33,7 +33,7 @@ func (p *Proxy) AIBaseURL(base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "http://" + loopbackAddress(p.port) + strings.TrimRight(u.Path, "/"), nil
+	return strings.TrimSuffix(p.URL(), Path) + strings.TrimRight(u.Path, "/"), nil
 }
 
 // aiTarget resolves an AI call to SAM's address and credential, or to the refusal to answer with.

@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
@@ -121,7 +123,10 @@ func runShippedCLI(t *testing.T, h aiHarness, binary string, args []string, opti
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = home
-	cmd.Env = append([]string{"PATH=" + systemPath, "HOME=" + home, "TERM=dumb"}, f.lastStartup(t).envVars...)
+	cmd.WaitDelay = 5 * time.Second // a child that keeps the output open must not hold the test
+	// A devcontainer behind a proxy: the local address must not go through it.
+	cmd.Env = append([]string{"PATH=" + systemPath, "HOME=" + home, "TERM=dumb",
+		"HTTP_PROXY=http://127.0.0.1:1", "http_proxy=http://127.0.0.1:1"}, f.lastStartup(t).envVars...)
 	out, runErr := cmd.CombinedOutput()
 
 	reached := map[string]bool{}
@@ -152,5 +157,83 @@ func runShippedCLI(t *testing.T, h aiHarness, binary string, args []string, opti
 	}
 	if keys == 0 {
 		t.Error("control: the CLI sent no key at all, so nothing was checked")
+	}
+}
+
+// Two Codex chats in one workspace share ~/.codex/config.toml. The first chat's process, started
+// from a file that by then names the second chat, must still call its own listener, for the model
+// and for SAM tools. Through the pinned adapter and CLI, whose merging of CODEX_CONFIG this relies on.
+//
+//	SAM_CODEX_ACP_ADAPTER=$(command -v codex-acp) SAM_CODEX_CLI=$(command -v codex) \
+//	  go test ./internal/acp -run TestShippedCodexAdapterUsesItsOwnChatsRoutes -v
+func TestShippedCodexAdapterUsesItsOwnChatsRoutes(t *testing.T) {
+	adapter, codex := os.Getenv("SAM_CODEX_ACP_ADAPTER"), os.Getenv("SAM_CODEX_CLI")
+	if adapter == "" || codex == "" {
+		if os.Getenv(requireRealClaudeAdapterEnv) == "1" {
+			t.Fatalf("%s=1 but the Codex adapter or CLI is unset", requireRealClaudeAdapterEnv)
+		}
+		t.Skip("set SAM_CODEX_ACP_ADAPTER and SAM_CODEX_CLI to the pinned versions")
+	}
+	systemPath := os.Getenv("PATH")
+	h := aiHarnesses[1]
+	first, second := newAIRouteFixture(t, nil), newAIRouteFixture(t, nil) // both write second's file
+	first.cp.reply = func(w http.ResponseWriter, body []byte) {
+		if strings.Contains(string(body), "probe_tool") && !strings.Contains(string(body), "function_call_output") {
+			writeResponsesTurn(w, 1, map[string]any{"type": "function_call", "call_id": "sam-call",
+				"namespace": "mcp__sam_mcp", "name": "probe_tool", "arguments": "{}"})
+			return
+		}
+		writeResponsesTurn(w, 2, map[string]any{"type": "message", "role": "assistant", "id": "msg-1",
+			"content": []any{map[string]any{"type": "output_text", "text": "Done"}}})
+	}
+	for _, f := range []*aiRouteFixture{first, second} {
+		if err := f.startAgentAs(h.agentType, f.samAICredential(h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := os.ReadFile(second.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(config), envValue(second.lastStartup(t).envVars, h.baseEnv)) {
+		t.Fatal("control: the shared file does not name the second chat")
+	}
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".codex", "config.toml"), config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	host, _ := newInteractionHost(newInteractionRecorder(t, http.StatusCreated))
+	defer host.Stop()
+	command, args := adapterCommand(adapter)
+	t.Setenv("PATH", systemPath)
+	stdin, stdout, stop := startACPAdapterProcess(ctx, t, home,
+		append([]string{"HOME=" + home, "CODEX_HOME=" + filepath.Join(home, ".codex"), "CODEX_PATH=" + codex}, first.lastStartup(t).envVars...), command, args...)
+	defer stop()
+	client := acpsdk.NewClientSideConnection(&sessionHostClient{host: host, interactionGeneration: host.interactionGeneration}, stdin, stdout)
+	host.acpConn = client
+	if _, err := host.initializeACP(ctx, "openai-codex", 20*time.Second); err != nil {
+		t.Fatalf("ACP initialize: %v", err)
+	}
+	session, err := client.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: home, McpServers: []acpsdk.McpServer{}})
+	if err != nil {
+		t.Fatalf("ACP new session: %v", err)
+	}
+	if _, err := client.Prompt(ctx, acpsdk.PromptRequest{SessionId: session.SessionId, Prompt: []acpsdk.ContentBlock{acpsdk.TextBlock("hi")}}); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if first.cp.aiCalls() == 0 || second.cp.aiCalls() != 0 {
+		t.Errorf("model calls: %d on the chat's own route, %d on the other chat's; want some and none", first.cp.aiCalls(), second.cp.aiCalls())
+	}
+	// Before it knows any chat, Codex lists the tools of the servers in the shared file once. Tools a
+	// chat calls go through that chat's own configuration.
+	const call = "tools/call"
+	if own, other := first.endpoint.methods(), second.endpoint.methods(); !slices.Contains(own, call) || slices.Contains(other, call) {
+		t.Errorf("SAM tools: %v on the chat's own route, %v on the other chat's; want the tool call on its own only", own, other)
 	}
 }

@@ -40,10 +40,8 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 		}
 	}
 	h.prepareSamToolsProxy(ctx, startup.containerID)
-	if err := h.confirmAIRoute(startup.containerID); err != nil {
-		return err
-	}
 	startup.envVars = h.withSamToolsURLEnv(startup.envVars)
+	startup.envVars = h.withLocalRoutesUnproxied(ctx, startup.containerID, startup.envVars)
 	if err := h.writeAgentStartupConfig(ctx, agentType, startup.cred, startup); err != nil {
 		return err
 	}

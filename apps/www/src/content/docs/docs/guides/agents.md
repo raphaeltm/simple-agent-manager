@@ -519,6 +519,8 @@ Connecting an account with an API key or a subscription sets which of the first 
 
 In **SAM** mode the proxy serves the models in the platform catalog, which an operator can narrow, and an administrator can limit your account to certain model tiers (low-cost, standard, premium). A model outside either is refused with an error naming the model and what you can use; your own API keys and subscriptions are not affected. A Claude Code profile that names no model runs Claude Sonnet 5.6 (an operator can change this with `AI_PROXY_DEFAULT_ANTHROPIC_MODEL`).
 
+On a rented VM, an agent in **SAM** mode needs a devcontainer with its own network. If yours uses the VM's network (`--network=host` in `runArgs`, or `network_mode: host` in its compose file), the agent does not start and the chat says what to change: give the devcontainer its own network, or pick your own key or subscription for that agent.
+
 ## Agent Profiles
 
 An **agent profile** bundles a connected agent, a model, and settings into a reusable configuration. Profiles are how you choose what runs: pick one when you start a chat ([see below](#choosing-a-profile-for-a-new-chat)), or attach one to a [trigger](/docs/guides/webhook-triggers/) for automated work. Create and manage profiles under a project's **Profiles** page.

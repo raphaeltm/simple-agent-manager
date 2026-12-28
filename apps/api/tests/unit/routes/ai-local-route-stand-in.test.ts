@@ -73,17 +73,19 @@ app.route('/api/workspaces', runtimeRoutes);
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 const apiKey = (token: string) => ({ 'x-api-key': token });
 
-const CALLS: Array<[string, string, (token: string) => Record<string, string>]> = [
-  ['POST', '/ai/anthropic/v1/messages', bearer],
-  ['POST', '/ai/anthropic/v1/messages', apiKey],
-  ['POST', '/ai/anthropic/v1/messages/count_tokens', bearer],
-  ['POST', '/ai/anthropic/v1/messages/count_tokens', apiKey],
-  ['POST', '/ai/v1/responses', bearer],
-  ['POST', '/ai/v1/chat/completions', bearer],
-  ['GET', '/ai/v1/models', bearer],
-  ['POST', '/api/workspaces/ws-1/agent-key', bearer],
-  ['GET', '/api/workspaces/ws-1/runtime-assets', bearer],
-  ['POST', '/api/workspaces/ws-1/git-token', bearer],
+// The last value is the answer of the route's own next step, past authentication, to this empty
+// request: only the exact status shows that the control got there.
+const CALLS: Array<[string, string, (token: string) => Record<string, string>, number]> = [
+  ['POST', '/ai/anthropic/v1/messages', bearer, 400],
+  ['POST', '/ai/anthropic/v1/messages', apiKey, 400],
+  ['POST', '/ai/anthropic/v1/messages/count_tokens', bearer, 400],
+  ['POST', '/ai/anthropic/v1/messages/count_tokens', apiKey, 400],
+  ['POST', '/ai/v1/responses', bearer, 400],
+  ['POST', '/ai/v1/chat/completions', bearer, 400],
+  ['GET', '/ai/v1/models', bearer, 200],
+  ['POST', '/api/workspaces/ws-1/agent-key', bearer, 404],
+  ['GET', '/api/workspaces/ws-1/runtime-assets', bearer, 200],
+  ['POST', '/api/workspaces/ws-1/git-token', bearer, 404],
 ];
 
 async function call(
@@ -111,15 +113,13 @@ describe('the AI key stand-in opens nothing at SAM', () => {
     ).rejects.toMatchObject({ statusCode: 401 });
   });
 
-  it.each(CALLS)('%s %s refuses it and accepts the real credential', async (method, path, as) => {
+  it.each(CALLS)('%s %s refuses it and accepts the real credential', async (method, path, as, next) => {
     const refused = await call(method, path, as(STAND_IN));
     expect(refused.status).toBe(401);
 
     const token = await signCallbackToken('ws-1', env, { callbackGeneration: null });
     const admitted = await call(method, path, as(token));
-    // Past authentication, each route goes on to its own checks of this empty request.
-    expect([401, 403]).not.toContain(admitted.status);
-    expect(admitted.text).not.toBe(refused.text);
+    expect(admitted.status, admitted.text).toBe(next);
   });
 
   it('is refused in the address of a passthrough call, which accepts the real credential', async () => {

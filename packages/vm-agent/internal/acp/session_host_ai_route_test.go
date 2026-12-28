@@ -26,6 +26,9 @@ type aiControlPlane struct {
 	mu    sync.Mutex
 	token string
 	paths []string
+	// agentKey is the agent-key callback's answer; reply, when set, answers an AI call.
+	agentKey string
+	reply    func(w http.ResponseWriter, body []byte)
 }
 
 func newAIControlPlane(t *testing.T) *aiControlPlane {
@@ -38,11 +41,30 @@ func newAIControlPlane(t *testing.T) *aiControlPlane {
 			http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if strings.HasSuffix(r.URL.Path, "/agent-key") {
+				_, _ = io.WriteString(w, cp.agentKey)
+				return
+			}
+			http.NotFound(w, r) // agent settings and activity reports
+			return
+		}
 		cp.paths = append(cp.paths, r.URL.Path)
+		if cp.reply != nil {
+			body, _ := io.ReadAll(r.Body)
+			cp.reply(w, body)
+			return
+		}
 		_, _ = io.WriteString(w, "model reply")
 	}))
 	t.Cleanup(cp.Close)
 	return cp
+}
+
+func (cp *aiControlPlane) aiCalls() int {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return len(cp.paths)
 }
 
 func (cp *aiControlPlane) accept(token string) {
@@ -282,28 +304,77 @@ func TestAIRoute_EveryFailureRefusesTheStart(t *testing.T) {
 	}
 }
 
-// The start decides AI first and SAM tools second, on one listener. A container that ends in between
-// would leave the agent calling an address nobody serves.
-func TestAIRoute_ContainerEndingMidStartIsRefused(t *testing.T) {
+// Both routes of one start share the listener the AI route opened and checked. Whatever the container
+// does afterwards, the SAM tools decision must not take that listener from an agent already
+// configured with it, nor refuse a start whose listener works.
+func TestAIRoute_SamToolsUseTheListenerTheAIRouteOpened(t *testing.T) {
 	h := aiHarnesses[0]
 	inspections := 0
 	f := newAIRouteFixture(t, func(c *SamToolsConfig) {
 		c.Inspector = func(context.Context, string) (int, error) {
-			if inspections++; inspections > 2 { // resolve + confirm of the AI route's open succeed
-				return 0, nil
+			if inspections++; inspections > 2 { // the AI route's own open: resolve, then confirm
+				return 0, errors.New("docker inspect timed out")
 			}
 			return os.Getpid(), nil
 		}
 	})
-	f.assertRefused(t, f.startAgentAs(h.agentType, f.samAICredential(h)), aiRouteListenerClosed, "start a new chat")
-	if inspections < 3 {
-		t.Fatal("control: the SAM tools decision never ran")
+	if err := f.startAgentAs(h.agentType, f.samAICredential(h)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if inspections != 2 {
+		t.Fatalf("%d container inspections, want the AI route's 2", inspections)
+	}
+	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK {
+		t.Fatalf("AI call = %d, want 200", status)
+	}
+	want := strings.TrimSuffix(base, h.basePath) + "/mcp"
+	if got := serverNamed(t, f.agent.last(t), SamMcpServerName)["url"]; got != want || callMcp(t, want) != http.StatusOK {
+		t.Fatalf("SAM tools address = %v, want the same listener %s, answering", got, want)
+	}
+}
+
+// SAM tools that cannot use the listener fall back on their own; the AI route keeps it.
+func TestAIRoute_SurvivesASamToolsFallback(t *testing.T) {
+	h := aiHarnesses[0]
+	f := newAIRouteFixture(t, nil)
+	f.host.SetMcpServers([]McpServerEntry{{Name: SamMcpServerName, URL: "http://api.example.test/mcp", Token: "fixture-sam-token"}})
+	if err := f.startAgentAs(h.agentType, f.samAICredential(h)); err != nil {
+		t.Fatal(err)
+	}
+	if f.host.AgentUsesSamToolsProxy() {
+		t.Fatal("control: SAM tools at a plain http address must fall back")
+	}
+	base := envValue(f.lastStartup(t).envVars, h.baseEnv)
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusOK || f.host.SamToolsProxyPort() == 0 {
+		t.Fatalf("AI call = %d after the SAM tools fallback, want 200", status)
+	}
+}
+
+// A busy machine can time one container inspection out; that must not end a start.
+func TestAIRoute_OneFailedInspectionIsRetried(t *testing.T) {
+	h := aiHarnesses[0]
+	inspections := 0
+	f := newAIRouteFixture(t, func(c *SamToolsConfig) {
+		c.Inspector = func(context.Context, string) (int, error) {
+			if inspections++; inspections == 1 {
+				return 0, context.DeadlineExceeded
+			}
+			return os.Getpid(), nil
+		}
+	})
+	if err := f.startAgentAs(h.agentType, f.samAICredential(h)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if n := len(f.aiReports("refused")); n != 0 || inspections != 3 {
+		t.Fatalf("%d refusals, %d inspections; want 0 and 3", n, inspections)
 	}
 }
 
 // Emergency configuration (rule 69): the switch restores the earlier behaviour and nothing else,
 // and every such start is countable.
-func TestAIRoute_SwitchedOffHandsTheKeyOverAndRecordsIt(t *testing.T) {
+// Temporary, until the switch is removed: tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md.
+func TestAIRoute_TemporarySwitchHandsTheKeyOverAndRecordsIt(t *testing.T) {
 	for _, h := range aiHarnesses {
 		t.Run(h.agentType, func(t *testing.T) {
 			f := newAIRouteFixture(t, func(c *SamToolsConfig) { c.AIRoute = false })
@@ -353,38 +424,41 @@ func TestAIRoute_OtherProviderModesAreUnchanged(t *testing.T) {
 		c.Enabled = false
 		c.Proxy.Listen = func(string, int) (net.Listener, error) { return nil, errors.New("no listener") }
 	}
+	passthrough := func(provider, path string) *agentCredential {
+		return &agentCredential{credential: "own-key", credentialKind: "api-key", inferenceConfig: &inferenceConfig{
+			Provider: provider, BaseURL: "https://api.example.test/ai/proxy/{wstoken}/" + path, APIKeySource: "callback-token"}}
+	}
+	apiKey := &agentCredential{credential: "own-key", credentialKind: "api-key"}
 	for _, tc := range []struct {
-		name, agentType, keyEnv string
-		cred                    func(base string) *agentCredential
+		name, agentType string
+		cred            *agentCredential
+		want            []string // the agent's variables; a value ending in "=" means unset
 	}{
-		{"own key, Claude Code", "claude-code", "ANTHROPIC_API_KEY", func(string) *agentCredential {
-			return &agentCredential{credential: "own-key", credentialKind: "api-key"}
-		}},
-		{"subscription, Claude Code", "claude-code", "CLAUDE_CODE_OAUTH_TOKEN", func(string) *agentCredential {
-			return &agentCredential{credential: "own-key", credentialKind: "oauth-token"}
-		}},
-		{"own key, Codex", "openai-codex", "OPENAI_API_KEY", func(string) *agentCredential {
-			return &agentCredential{credential: "own-key", credentialKind: "api-key"}
-		}},
-		{"subscription, Codex", "openai-codex", "", func(string) *agentCredential {
-			return &agentCredential{credential: "{}", credentialKind: "oauth-token"}
-		}},
-		{"own key at a custom address, Claude Code", "claude-code", "ANTHROPIC_API_KEY", func(base string) *agentCredential {
-			return &agentCredential{credential: "own-key", credentialKind: "api-key", inferenceConfig: &inferenceConfig{
-				Provider: "anthropic-passthrough", BaseURL: base + "/ai/proxy/{wstoken}/anthropic", APIKeySource: "callback-token"}}
-		}},
+		{"own key, Claude Code", "claude-code", apiKey, []string{"ANTHROPIC_API_KEY=own-key", "ANTHROPIC_BASE_URL="}},
+		{"subscription, Claude Code", "claude-code", &agentCredential{credential: "own-key", credentialKind: "oauth-token"},
+			[]string{"CLAUDE_CODE_OAUTH_TOKEN=own-key", "ANTHROPIC_BASE_URL="}},
+		{"own key, Codex", "openai-codex", apiKey, []string{"OPENAI_API_KEY=own-key", "OPENAI_BASE_URL="}},
+		{"subscription, Codex", "openai-codex", &agentCredential{credential: "{}", credentialKind: "oauth-token"},
+			[]string{"OPENAI_API_KEY=", "OPENAI_BASE_URL="}},
+		{"own key at a custom address, Claude Code", "claude-code", passthrough("anthropic-passthrough", "anthropic"),
+			[]string{"ANTHROPIC_API_KEY=" + fixtureCallbackToken, "ANTHROPIC_BASE_URL=https://api.example.test/ai/proxy/" + fixtureCallbackToken + "/anthropic"}},
+		{"own key at a custom address, Codex", "openai-codex", passthrough("openai-passthrough", "openai/v1"),
+			[]string{"OPENAI_API_KEY=" + fixtureCallbackToken, "OPENAI_BASE_URL=https://api.example.test/ai/proxy/" + fixtureCallbackToken + "/openai/v1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			views := map[bool]string{}
 			for _, on := range []bool{true, false} {
 				f := newAIRouteFixture(t, func(c *SamToolsConfig) { broken(c); c.AIRoute = on })
-				if err := f.startAgentAs(tc.agentType, tc.cred("https://api.example.test")); err != nil {
+				if err := f.startAgentAs(tc.agentType, tc.cred); err != nil {
 					t.Fatalf("route on=%v: %v", on, err)
 				}
 				// Each fixture's servers have their own ports, which Codex's configuration names.
 				views[on] = strings.NewReplacer(f.endpoint.URL, "sam-tools", f.cp.URL, "sam-api").Replace(f.agentView(t))
-				if tc.keyEnv != "" && envValue(f.lastStartup(t).envVars, tc.keyEnv) == "" {
-					t.Fatalf("control: %s is not set", tc.keyEnv)
+				for _, want := range tc.want {
+					name, value, _ := strings.Cut(want, "=")
+					if got := envValue(f.lastStartup(t).envVars, name); got != value {
+						t.Fatalf("route on=%v: %s is not what this mode has always had", on, name)
+					}
 				}
 				if f.host.SamToolsProxyPort() != 0 || len(f.aiReports("direct"))+len(f.aiReports("refused")) != 0 {
 					t.Fatal("a mode that is not SAM's AI proxy touched the AI route")
@@ -394,6 +468,25 @@ func TestAIRoute_OtherProviderModesAreUnchanged(t *testing.T) {
 				t.Fatal("the agent process is configured differently with the route on")
 			}
 		})
+	}
+}
+
+// A harness that gains a SAM AI proxy entry must be covered here, and so by the route, before it
+// ships: an uncovered one would start with the workspace credential.
+func TestAIRoute_EverySamAIProxyHarnessIsCovered(t *testing.T) {
+	tested := map[string]bool{}
+	for _, h := range aiHarnesses {
+		tested[proxyEnvDescriptorKey(h.agentType, h.provider)] = true
+	}
+	for key := range proxyEnvDescriptors {
+		agentType, provider, _ := strings.Cut(key, "\x00")
+		if strings.HasSuffix(provider, "-passthrough") {
+			continue // the person's own key; see TestAIRoute_OtherProviderModesAreUnchanged
+		}
+		cred := &agentCredential{inferenceConfig: &inferenceConfig{Provider: provider, APIKeySource: "callback-token"}}
+		if !tested[key] || !usesSamAIProxy(agentType, cred) {
+			t.Errorf("%s with %s is not covered by the local AI route", agentType, provider)
+		}
 	}
 }
 
@@ -411,6 +504,9 @@ func TestAIRoute_ClosesForAChatThatChangesProvider(t *testing.T) {
 	f.host.mu.Lock()
 	f.host.stopCurrentAgentLocked()
 	f.host.mu.Unlock()
+	if status, _ := callAI(t, http.DefaultClient, base, h.callPath, "x"); status != http.StatusServiceUnavailable {
+		t.Fatalf("status %d with no agent running, want 503", status)
+	}
 	if err := f.startAgentAs(h.agentType, &agentCredential{credential: "own-key", credentialKind: "api-key"}); err != nil {
 		t.Fatal(err)
 	}

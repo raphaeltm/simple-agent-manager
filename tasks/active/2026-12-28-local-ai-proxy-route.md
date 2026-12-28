@@ -40,6 +40,15 @@ the trusted side adds the credential. Done for SAM tools on rented VMs (#3329) a
 - [x] Other provider modes unchanged (control test)
 - [x] Benchmark for AI calls next to the SAM tools one
 - [x] Docs: security.md, vm-agent.md, env-reference
+- [x] Codex chats of one workspace share `~/.codex/config.toml`: each process gets its own chat's
+      addresses in `CODEX_CONFIG` (checked against the pinned adapter in CI)
+- [x] The SAM tools decision reuses the AI route's listener and never closes it
+- [x] One failed namespace inspection is retried
+- [x] The AI route closes when the agent stops, crashes for good or fails to start
+- [x] `127.0.0.1,localhost` added to `NO_PROXY`: the pinned CLIs send loopback calls to a configured
+      `HTTP_PROXY` otherwise
+- [x] Upgrade requests are never forwarded
+- [x] Worker and VM agent tests read one agent-key fixture (`tests/fixtures/agent-key-sam-ai-proxy-v1.json`)
 - [ ] Staging: Claude Code and Codex, model reply with a tool call, sleep and wake, presence checks,
       video, clean-up
 
@@ -49,8 +58,10 @@ the trusted side adds the credential. Done for SAM tools on rented VMs (#3329) a
       (`TestAIRoute_AgentHoldsOnlyAStandInAndItsCallsStillReachTheModel`)
 - [x] The stand-in alone is refused and the same call through the listener works (same test, and
       `apps/api/tests/unit/routes/ai-local-route-stand-in.test.ts`)
-- [x] Streaming, long replies, prompts of several MB and cancellation work through the listener
-      (`TestAIRouteStreamsAndCancels`, `TestAIRouteCarriesLargePromptsAndLongReplies`)
+- [x] Streaming, long replies, prompts of several MB and cancellation work through the listener. SAM's own
+      1 MiB request limit still answers 413 to larger prompts, with or without the listener
+      (`TestAIRouteStreamsAndCancels`, `TestAIRouteCarriesLargePromptsAndLongReplies`,
+      `TestAIRoutePassesARefusalOfAnUnfinishedUpload`)
 - [x] Own API key and subscription starts are identical with the route on and off
       (`TestAIRoute_OtherProviderModesAreUnchanged`)
 - [ ] Live proof on staging on the final head

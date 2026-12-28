@@ -217,7 +217,7 @@ func TestSamMcpTokenRenewal_ProxiedAgentIsNeverRestartedOrReported(t *testing.T)
 	}
 }
 
-func TestSamToolsConfigIsOnlyEnabledForDevcontainerAgents(t *testing.T) {
+func TestSamToolsConfigFollowsTheRuntimeAndTheSwitches(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cfg    config.Config
@@ -227,7 +227,9 @@ func TestSamToolsConfigIsOnlyEnabledForDevcontainerAgents(t *testing.T) {
 		{"rented VM", config.Config{SamToolsProxyEnabled: true, SamAIProxyLocalEnabled: true}, true, true},
 		{"SAM tools switched off", config.Config{SamAIProxyLocalEnabled: true}, false, true},
 		{"AI route switched off", config.Config{SamToolsProxyEnabled: true}, true, false},
-		{"standalone (Instant, own machine)", config.Config{SamToolsProxyEnabled: true, Role: config.RoleStandalone}, false, false},
+		// The AI setting is the operator's choice alone: each start finds out that it has no
+		// devcontainer (acp.prepareAIRoute) and records that, not the switch, as its reason.
+		{"standalone (Instant, own machine)", config.Config{SamToolsProxyEnabled: true, SamAIProxyLocalEnabled: true, Role: config.RoleStandalone}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := samToolsConfig(&tc.cfg)

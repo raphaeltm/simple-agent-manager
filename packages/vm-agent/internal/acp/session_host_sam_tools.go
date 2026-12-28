@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	neturl "net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,10 +70,10 @@ var samToolsWithheld = map[string]bool{
 	samToolsFallbackContainerChanged:    true,
 }
 
-// samToolsOpenAttempts bounds how often one start opens a listener: a container that restarted while
+// samToolsOpenAttempts bounds how often one start opens a listener. A container that restarted while
 // the first listener was opening (same container, new first process and namespace) gets one more
-// try in its new namespace before the start goes ahead without SAM tools. A container replaced
-// under a new ID is not retried: the start's container ID no longer exists.
+// try in its new namespace, and so does an inspection that failed, because a busy machine can
+// time one out. Each attempt is bounded by SamToolsConfig.InspectTimeout.
 const samToolsOpenAttempts = 2
 
 // SamToolsURLEnvVar names the local SAM tools address in the agent's environment, set only when the
@@ -124,8 +126,11 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	// A trusted side outside this process already holds the token and listens at SAM's entry (a
 	// person's own Linux machine). The agent is proxied as on a rented VM: it gets that address
 	// with no token and SAM_MCP_URL, and a renewal restarts nothing.
+	aiRoute := h.samTools.ai.Load()
 	if url, ok := h.samToolsLocalEntry(); ok {
-		h.samTools.dropListener()
+		if aiRoute == nil {
+			h.samTools.dropListener()
+		}
 		return &url
 	}
 	cfg := h.config.SamTools
@@ -140,6 +145,12 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	reason := samToolsFallbackEndpointNotHTTPS
 	err := errors.New("the chat's SAM tools endpoint is not an https URL")
 	if samtools.UsableEndpoint(endpoint) {
+		// This start's AI route has just opened and confirmed the listener. Looking the container up
+		// again could only fail a start whose listener works.
+		if aiRoute != nil {
+			url := aiRoute.proxy.URL()
+			return &url
+		}
 		proxy, reason, err = h.openLocalListener(ctx, containerID)
 	}
 	if err == nil {
@@ -147,8 +158,11 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 		return &url
 	}
 	// A listener left from an earlier start would keep serving inside the container although this
-	// process is not proxied; withheld must mean no SAM tools access at all.
-	h.samTools.dropListener()
+	// process is not proxied; withheld must mean no SAM tools access at all. The AI route's own
+	// listener stays: the agent about to start is configured with its address.
+	if aiRoute == nil {
+		h.samTools.dropListener()
+	}
 	if samToolsWithheld[reason] {
 		slog.Error("SAM tools proxy could not be opened safely; agent starts without SAM tools",
 			"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "error", err)
@@ -195,7 +209,7 @@ func (h *SessionHost) openLocalListener(ctx context.Context, containerID string)
 		if errors.As(err, &fallback) {
 			reason = fallback.reason
 		}
-		if reason != samToolsFallbackContainerChanged {
+		if reason != samToolsFallbackContainerChanged && reason != samToolsFallbackNamespaceUnresolved {
 			break
 		}
 	}
@@ -352,6 +366,45 @@ func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 		envVars = append(envVars, SamToolsURLEnvVar+"="+*url)
 	}
 	return envVars
+}
+
+// withLocalRoutesUnproxied exempts loopback from an HTTP proxy the repository or a person configured
+// (HTTP_PROXY), when the agent has a local address to call. Without it the agent's clients send those
+// calls to that proxy, which cannot reach the container's own loopback. Existing exemptions, from
+// this start's variables and from the container, are kept: the variables set here replace both.
+func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID string, envVars []string) []string {
+	url := h.samTools.agentURL.Load()
+	if h.samTools.ai.Load() == nil && (url == nil || *url == "") {
+		return envVars
+	}
+	lists := []string{os.Getenv("NO_PROXY"), os.Getenv("no_proxy")}
+	if containerID != "" {
+		out, _, err := execInContainer(ctx, containerID, h.config.ContainerUser, "", "sh", "-c", `printf '%s\n%s\n' "$NO_PROXY" "$no_proxy"`)
+		if err != nil {
+			slog.Warn("Could not read the devcontainer's proxy exemptions; the agent keeps only this start's own",
+				"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "error", err)
+		}
+		lists = strings.Split(out, "\n")
+	}
+	for _, entry := range envVars {
+		if name, value, _ := strings.Cut(entry, "="); strings.EqualFold(name, "NO_PROXY") {
+			lists = append(lists, value)
+		}
+	}
+	var exempt []string
+	for _, host := range strings.Split(strings.Join(append(lists, "127.0.0.1", "localhost"), ","), ",") {
+		host = strings.TrimSpace(host)
+		if host == "*" { // everything is exempt; clients read it only when it stands alone
+			exempt = []string{"*"}
+			break
+		}
+		if host != "" && !slices.Contains(exempt, host) {
+			exempt = append(exempt, host)
+		}
+	}
+	value := strings.Join(exempt, ",")
+	envVars = removeEnvVar(removeEnvVar(envVars, "NO_PROXY"), "no_proxy")
+	return append(envVars, "NO_PROXY="+value, "no_proxy="+value)
 }
 
 // withSamToolsProxy points SAM's entry at url with no token, or leaves the entry out when url is

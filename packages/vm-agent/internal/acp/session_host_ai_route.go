@@ -25,8 +25,8 @@ const aiRouteKeySource = "local-ai-route"
 
 // aiRoute is one agent start's route through the listener.
 type aiRoute struct {
-	upstreamBase string // the AI proxy base SAM returned with the agent key
-	port         int    // the listener's port written into the agent's configuration
+	upstreamBase string          // the AI proxy base SAM returned with the agent key
+	proxy        *samtools.Proxy // the listener whose address the agent is configured with
 }
 
 // Reasons an agent start in SAM AI proxy mode does not use the local route, besides the listener's
@@ -36,7 +36,6 @@ const (
 	aiRouteRuntimeNotCovered    = "runtime_not_covered"
 	aiRouteEndpointNotHTTPS     = "ai_endpoint_not_https"
 	aiRouteEndpointNotSAM       = "ai_endpoint_not_control_plane"
-	aiRouteListenerClosed       = "listener_closed_during_start"
 	aiRouteCallbackTokenMissing = "workspace_credential_missing"
 )
 
@@ -58,8 +57,10 @@ const (
 //   - no devcontainer: Instant chats and people's own machines, where the coding agent runs as this
 //     process's user and a trusted side outside this process has to hold the credential. Those are
 //     later slices (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+//
+// No route is open when it is called: every start follows stopCurrentAgentLocked or
+// clearCurrentAgentSessionLocked, which close it, and so does a start that fails after this.
 func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType string, cred *agentCredential) (*agentCredential, error) {
-	h.samTools.ai.Store(nil)
 	if !usesSamAIProxy(agentType, cred) {
 		return cred, nil
 	}
@@ -86,7 +87,7 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	if err != nil {
 		return nil, h.refuseAIRoute(aiRouteEndpointNotHTTPS, err)
 	}
-	h.samTools.ai.Store(&aiRoute{upstreamBase: base, port: proxy.Port()})
+	h.samTools.ai.Store(&aiRoute{upstreamBase: base, proxy: proxy})
 
 	local := *cred
 	inference := *cred.inferenceConfig
@@ -95,17 +96,6 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	local.inferenceConfig = &inference
 	local.credential = samtools.AIStandInKey
 	return &local, nil
-}
-
-// confirmAIRoute runs once the start's SAM tools decision is made. Both share the listener, and a
-// container that changed in between moves or closes it; the agent would then call an address nobody
-// serves.
-func (h *SessionHost) confirmAIRoute(containerID string) error {
-	route := h.samTools.ai.Load()
-	if route == nil || h.SamToolsProxyPort() == route.port {
-		return nil
-	}
-	return h.refuseAIRoute(aiRouteListenerClosed, fmt.Errorf("the listener moved while the agent was starting in container %s", containerID))
 }
 
 // usesSamAIProxy reports SAM AI proxy mode: SAM pays for the model and the workspace credential is

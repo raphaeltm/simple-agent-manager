@@ -170,6 +170,10 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream) http
 			// Rewrite starts from a copy of the client's headers; no credential in it may travel upstream.
 			dropClientCredentials(r.Out.Header)
 			r.Out.Header.Set("Authorization", "Bearer "+target.token)
+			// Nothing here needs a protocol upgrade, and an accepted one would be a raw connection
+			// opened with the added credential.
+			r.Out.Header.Del("Connection")
+			r.Out.Header.Del("Upgrade")
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
@@ -180,21 +184,8 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream) http
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !p.localHost(r.Host) {
-			writeError(w, http.StatusForbidden, "unexpected host")
-			return
-		}
-		// A browser always sends Origin on cross-origin and non-GET requests; the coding agent's MCP
-		// client never does. Refusing it keeps a web page (DNS rebinding, a preview the agent opens)
-		// from being steered at this listener.
-		if r.Header.Get("Origin") != "" {
-			writeError(w, http.StatusForbidden, "browser requests are not accepted")
-			return
-		}
-		// The coding agent calls this address directly. A request a relay carried here (the owner's
-		// local forward sets these) is not the chat's own, so it does not get the chat's token.
-		if relayed(r.Header) {
-			writeError(w, http.StatusForbidden, "relayed requests are not accepted")
+		if message := p.refuseCaller(r); message != "" {
+			writeError(w, http.StatusForbidden, message)
 			return
 		}
 		var target forwardTarget
@@ -221,6 +212,25 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream) http
 		ctx := context.WithValue(r.Context(), targetKey{}, target)
 		reverse.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// refuseCaller says why a request did not come from the chat's own agent, or "" when it may have.
+func (p *Proxy) refuseCaller(r *http.Request) string {
+	if !p.localHost(r.Host) {
+		return "unexpected host"
+	}
+	// A browser always sends Origin on cross-origin and non-GET requests; the coding agent's MCP
+	// client never does. Refusing it keeps a web page (DNS rebinding, a preview the agent opens)
+	// from being steered at this listener.
+	if r.Header.Get("Origin") != "" {
+		return "browser requests are not accepted"
+	}
+	// The coding agent calls this address directly. A request a relay carried here (the owner's
+	// local forward sets these) is not the chat's own, so it does not get the chat's token.
+	if relayed(r.Header) {
+		return "relayed requests are not accepted"
+	}
+	return ""
 }
 
 type targetKey struct{}

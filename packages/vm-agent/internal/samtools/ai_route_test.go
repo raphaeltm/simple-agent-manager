@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 const (
@@ -51,6 +53,17 @@ func do(t *testing.T, method, url string, headers map[string]string, body io.Rea
 		t.Fatalf("read answer: %v", err)
 	}
 	return res, string(data)
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call never reached SAM")
+		panic("unreachable")
+	}
 }
 
 // The workspace credential opens far more than AI calls, so the listener forwards an exact list and
@@ -130,7 +143,7 @@ func TestAIRouteReplacesEveryClientCredential(t *testing.T) {
 		"Anthropic-Version": "2023-06-01", "Anthropic-Beta": "control",
 	}
 	do(t, "POST", localURL(proxy, "/ai/anthropic/v1/messages"), client, nil)
-	h := <-got
+	h := receive(t, got)
 	if values := h.Values("Authorization"); len(values) != 1 || values[0] != "Bearer "+testAIToken {
 		t.Fatal("Authorization is not exactly the listener's own")
 	}
@@ -146,7 +159,7 @@ func TestAIRouteReplacesEveryClientCredential(t *testing.T) {
 	}
 }
 
-func TestAIRouteRefusesBrowsersRelaysAndOtherHosts(t *testing.T) {
+func TestAIRouteRefusesBrowsersAndRelays(t *testing.T) {
 	for name, headers := range map[string]map[string]string{
 		"browser": {"Origin": "https://evil.example"},
 		"relay":   {"X-Forwarded-For": "10.0.0.1"},
@@ -216,7 +229,7 @@ func TestAIRouteCarriesLargePromptsAndLongReplies(t *testing.T) {
 	t.Cleanup(sam.Close)
 	proxy := openAIProxy(t, sam, "/ai/anthropic")
 	res, body := do(t, "POST", localURL(proxy, "/ai/anthropic/v1/messages"), nil, strings.NewReader(strings.Repeat("p", promptSize)))
-	if n := <-received; n != promptSize || res.StatusCode != http.StatusOK || len(body) != replySize {
+	if n := receive(t, received); n != promptSize || res.StatusCode != http.StatusOK || len(body) != replySize {
 		t.Fatalf("SAM received %d of %d bytes; status %d; the agent received %d of %d", n, promptSize, res.StatusCode, len(body), replySize)
 	}
 }
@@ -259,5 +272,54 @@ func TestAIRouteStreamsAndCancels(t *testing.T) {
 	case <-ended:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the model call went on after the agent cancelled it")
+	}
+}
+
+// SAM refuses an oversized prompt while it is still arriving. The agent must see that answer (it
+// shortens the conversation and tries again), not a failed connection. Through the transport and
+// protocol production uses.
+func TestAIRoutePassesARefusalOfAnUnfinishedUpload(t *testing.T) {
+	sam := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Errorf("control: SAM was called over %s, want HTTP/2", r.Proto)
+		}
+		_, _ = io.CopyN(io.Discard, r.Body, 64<<10)
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = io.WriteString(w, "too large")
+	}))
+	sam.EnableHTTP2 = true
+	sam.StartTLS()
+	t.Cleanup(sam.Close)
+	transport := config.NewSamToolsProxyTransport(0, 0)
+	transport.TLSClientConfig = sam.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	proxy, err := Open(Config{Transport: transport, AI: func() (string, string, bool) { return sam.URL + "/ai/v1", testAIToken, true }},
+		ContainerNamespace{}, func() (string, string, bool) { return "", "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proxy.Close() })
+	for range 20 {
+		res, body := do(t, "POST", localURL(proxy, "/ai/v1/responses"), nil, strings.NewReader(strings.Repeat("p", 6<<20)))
+		if res.StatusCode != http.StatusRequestEntityTooLarge || body != "too large" {
+			t.Fatalf("status %d %q, want SAM's 413", res.StatusCode, body)
+		}
+	}
+}
+
+// A switched protocol would be a raw connection to SAM, opened with the credential and out of reach
+// of the list of calls.
+func TestProxyNeverAsksForAnUpgrade(t *testing.T) {
+	got := make(chan http.Header, 1)
+	cp := newFakeControlPlane(t, func(w http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() })
+	proxy := openAIProxy(t, cp.Server, "/ai/v1")
+	for _, path := range []string{"/ai/v1/responses", Path} {
+		do(t, "POST", localURL(proxy, path), map[string]string{"Connection": "Upgrade", "Upgrade": "websocket", "X-Control": "kept"}, nil)
+		h := receive(t, got)
+		if h.Get("Upgrade") != "" || h.Get("Connection") != "" {
+			t.Errorf("%s: SAM was asked for an upgrade", path)
+		}
+		if h.Get("X-Control") != "kept" {
+			t.Errorf("%s: control header was lost", path)
+		}
 	}
 }
