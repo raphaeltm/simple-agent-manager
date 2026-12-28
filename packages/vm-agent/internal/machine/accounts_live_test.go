@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/childenv"
-	"github.com/workspace/vm-agent/internal/config"
 )
 
 // TestAccountsOnARealMac proves what the commands only claim. It needs root, Apple's developer tools
@@ -187,7 +186,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 			return false
 		}
 	})
-	secretIsKeptFromTheChat(ctx, t, r.slots, "LIVE1", in)
+	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
 	// So the broker tells SAM the slot is shielded, the marker SAM renews its MCP token with.
 	renew := "/api/workspaces/LIVE1/mcp-token/renew"
 	body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get("LIVE1").Secret, "mcpToken": "mcp-LIVE1"}
@@ -255,6 +254,9 @@ func TestAccountsOnARealMac(t *testing.T) {
 		got, _ := in("LIVE1", "cat a")
 		return err == nil && address != "" && got == "hi"
 	})
+	// The agent that came back got its secret the same way, and a dump of it leaves no copy.
+	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
+	noCopyInADump(t, r.slots, "LIVE1", command)
 
 	// Asleep: no process is left, not even one that launchd or cron would start again.
 	if _, err := in("LIVE1", "(nohup sleep 9999 >/dev/null 2>&1 &); mkdir -p ~/Library/Caches/big && echo x > ~/Library/Caches/big/x"); err != nil {
@@ -307,42 +309,4 @@ type answered struct {
 func (a *answered) WriteHeader(status int) {
 	a.status = status
 	a.ResponseWriter.WriteHeader(status)
-}
-
-// secretIsKeptFromTheChat is the attack a chat could make on its own agent: read the environment
-// the agent started with, which macOS shows every process of the same user (`ps eww`), and attach
-// to the agent to read its memory. The secret was measured readable before the hand-over (idea
-// 01MATRZ4F0CXJC1EDZR7DK17CX).
-func secretIsKeptFromTheChat(ctx context.Context, t *testing.T, slots *slotManager, id string, in func(id, script string) (string, error)) {
-	t.Helper()
-	slot := slots.get(id)
-	if slot == nil || slot.Secret == "" || !slot.SecretShielded {
-		t.Fatalf("%s: no shielded slot secret to look for (%+v)", id, slot)
-	}
-	seen, err := in(id, "ps eww -U $(id -u) -o pid=,command=")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Liveness: the chat sees its agent's start environment, so a miss below is not a blind look.
-	if !strings.Contains(seen, config.EnvCallbackTokenFD+"=3") {
-		t.Fatalf("the chat does not see its agent's environment, so this proves nothing:\n%s", seen)
-	}
-	if strings.Contains(seen, slot.Secret) {
-		t.Error("the chat reads the slot secret from its agent's start environment")
-	}
-	// Root may attach to any process macOS does not protect. The agent refuses even root.
-	agent := ""
-	for _, line := range strings.Split(seen, "\n") {
-		if pid, command, _ := strings.Cut(strings.TrimSpace(line), " "); strings.Contains(command, config.EnvCallbackTokenFD+"=3") {
-			agent = pid
-			break
-		}
-	}
-	if agent == "" {
-		t.Fatalf("no agent process among:\n%s", seen)
-	}
-	attached, _ := exec.CommandContext(ctx, "/usr/bin/lldb", "--batch", "-p", agent, "-o", "process detach").CombinedOutput()
-	if !strings.Contains(string(attached), "attach failed") || strings.Contains(string(attached), "detached") {
-		t.Errorf("a debugger attached to the agent %s, or could not try:\n%s", agent, attached)
-	}
 }
