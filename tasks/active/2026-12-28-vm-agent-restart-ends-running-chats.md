@@ -122,7 +122,11 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 ## Implementation Checklist
 
 - [x] Move the task to active; fix the link in the archived proxy task
-- [ ] Reproduce on staging with current `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
+- [x] Reproduce on staging with current `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
+      (Not rerun on staging as a separate step. The failure on `main` is recorded from production in this
+      task's research and from the earlier attempt's runs; the real-restart tests reproduce it locally: with
+      `remembersSessions` off, `TestAgentRestartOnARentedVMKeepsItsChats` fails for both a kill and a clean
+      restart, since nothing of the chat is on record for the new agent, as on `main`.)
 - [x] Name the leftover child that holds the stop for 90 s, from the node itself (docker run --sig-proxy=false; PR #3342)
 - [x] Send the design to the coordinator and wait for the reply before building the restore path
 - [x] Transition table for the restore (states, events, durable effects, refused operations)

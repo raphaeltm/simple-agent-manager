@@ -905,8 +905,9 @@ func TestNoAgentStartsWhileAnEarlierOneMayStillWork(t *testing.T) {
 	}
 }
 
-// An own Mac keeps how chats came back before: attempts reopen the conversation and nothing more.
-func TestAMacKeepsTodaysReturnOfAChat(t *testing.T) {
+// Temporary, until tasks/backlog/2026-12-28-mac-restart-restore.md: an own Mac keeps how chats came
+// back before, where attempts reopen the conversation and nothing more. That task removes this test.
+func TestAMacTemporarilyKeepsTodaysReturnOfAChat_UntilMacRestore(t *testing.T) {
 	full, delay, restore, start := fullRestartRecovery, sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
 	fullRestartRecovery, sessionResumeDelay = false, 0
 	defer func() {
@@ -1122,4 +1123,103 @@ func TestEachWorkspaceKeepsItsOwnChats(t *testing.T) {
 			t.Errorf("the chat of the %s workspace came back", ws)
 		}
 	}
+}
+
+// SAM sends a chat's start again when it did not get the answer. The repeat changes the chat's
+// settings, never what the record says about its turns: neither the turns a restart cut off nor the
+// turn the coding agent is working on.
+func TestARepeatedStartKeepsWhatTheRecordSaysOfTheTurns(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("hang")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.listed(before, "session") == "prompting" }, "the first turn")
+	first := vm.record(before, "session").TurnStartedAt
+
+	after := vm.startAgent("hang")
+	resumeAndWait(t, after)
+	if cut := vm.record(after, "session").CutOffTurns; len(cut) != 1 || cut[0] != first {
+		t.Fatalf("cut-off turns on record: %v", cut)
+	}
+	if code := vm.prompt(after, "session", "second"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, func() bool { return vm.record(after, "session").TurnStartedAt != 0 }, "the second turn")
+	second := vm.record(after, "session").TurnStartedAt
+
+	nodeManagementPOST(t, after, after.handleStartAgentSession, "ws", "session", "/", map[string]any{"agentType": "claude-code", "initialPrompt": "begin", "model": "repeated"})
+	record := vm.record(after, "session")
+	if record.Profile.Model != "repeated" {
+		t.Fatalf("the repeated start was not taken: %+v", record.Profile)
+	}
+	if len(record.CutOffTurns) != 1 || record.CutOffTurns[0] != first || record.TurnStartedAt != second {
+		t.Errorf("after the repeated start: cut off %v, working since %d (want %d, %d)", record.CutOffTurns, record.TurnStartedAt, first, second)
+	}
+}
+
+// A chat put to sleep in the middle of a turn ended that turn: after its wake, a restart of the VM
+// agent names no turn for SAM to continue.
+func TestASleepEndsTheTurnOnRecord(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+	if w := nodeManagementPOST(t, s, s.handleSuspendAgentSession, "ws", "session", "/", nil); w.Code != http.StatusOK {
+		t.Fatalf("sleep: %d %s", w.Code, w.Body)
+	}
+	if record := vm.record(s, "session"); record.TurnStartedAt != 0 || record.UnreportedCutOff != 0 {
+		t.Fatalf("the slept chat is on record as working: %+v", record)
+	}
+
+	woken := vm.startAgent("success")
+	resumeAndWait(t, woken)
+	if w := nodeManagementPOST(t, woken, woken.handleResumeAgentSession, "ws", "session", "/", map[string]any{"restoreAgent": true}); w.Code != http.StatusOK {
+		t.Fatalf("wake: %d %s", w.Code, w.Body)
+	}
+	waitUntil(t, func() bool { return vm.listed(woken, "session") == "ready" }, "the woken chat")
+	vm.mu.Lock()
+	vm.settled = nil
+	vm.mu.Unlock()
+
+	restarted := vm.startAgent("success")
+	resumeAndWait(t, restarted)
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || vm.settled[0].CutOffTurn != 0 || len(vm.settled[0].CutOffTurns) != 0 {
+		t.Errorf("SAM was told of a cut-off turn: %+v", vm.settled)
+	}
+}
+
+// A workspace evicted while its chat was on its way back, and restored before the next try, leaves
+// the chat marked failed (`evictWorkspace`). The next try brings the chat back, and it answers.
+func TestAChatMarkedFailedComesBackWithItsWorkspace(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool {
+		return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready"
+	}, "the chat")
+
+	after := vm.startAgent("success")
+	after.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	if _, _, err := after.agentSessions.CreateRouted("ws", "session", "", "", "project", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := after.agentSessions.MarkError("ws", "session", "claude-code", "Workspace evicted due to resource pressure"); err != nil {
+		t.Fatal(err)
+	}
+	resumeAndWait(t, after)
+	if session, _ := after.agentSessions.Get("ws", "session"); session.Status != agentsessions.StatusRunning || session.Error != "" {
+		t.Fatalf("the chat came back as %+v", session)
+	}
+	waitUntil(t, func() bool { return vm.listed(after, "session") == "ready" }, "the chat")
+	if code := vm.prompt(after, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, vm.answered(after, "session", "next"), "the answer")
 }

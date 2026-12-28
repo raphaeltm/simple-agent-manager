@@ -27,4 +27,4 @@ Macs kept the behaviour they already had.
 - [ ] Kill the slot agent mid tool call. Only one coding agent works in the worktree afterwards.
 - [ ] A chat whose conversation cannot be reopened starts anew in the same workspace.
 - [ ] A prompt to a chat that was given up starts it again.
-- [ ] `fullRestartRecovery` and its file are removed, along with `TestAMacKeepsTodaysReturnOfAChat`.
+- [ ] `fullRestartRecovery` and its file are removed, along with `TestAMacTemporarilyKeepsTodaysReturnOfAChat_UntilMacRestore`.

@@ -5,11 +5,15 @@
 When the VM agent on a rented VM restarts, it registers again only the workspaces that have a
 remembered chat (`ResumeRememberedSessions` in
 `packages/vm-agent/internal/server/session_restart_resume.go`). A workspace whose chats were all
-stopped has no remembered chat, because stopping a chat deletes its record. Its runtime is then
-rebuilt in memory only when a request for it arrives, so until then it has no status. The research
-for the restore found that such a workspace can neither be put to sleep nor be saved.
+stopped has no remembered chat, because stopping a chat deletes its record. The same holds for a
+workspace whose only running chat is not kept because its model endpoint address carries a
+credential (`urlCarriesCredential` in `session_restart_memory.go`): that chat ends with the agent.
+Such a runtime is then rebuilt in memory only when a request for it arrives, so until then it has
+no status. The research for the restore found that such a workspace can neither be put to sleep nor
+be saved.
 
-This is older than the restore work and loses no chat: no chat of the workspace was running.
+This is older than the restore work. Before it, every chat ended with the agent; the restore does
+not make this case worse.
 
 ## Context
 
