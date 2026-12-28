@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	pathpkg "path"
 	"strings"
@@ -136,6 +137,7 @@ func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool
 func (b *broker) forward(w http.ResponseWriter, r *http.Request, path, authorization string, body []byte) {
 	status, header, answer, err := b.send(r, path, authorization, body)
 	if err != nil {
+		slog.Warn("machine: broker call not answered", "path", path, "error", err)
 		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
 		return
 	}

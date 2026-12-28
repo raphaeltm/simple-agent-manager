@@ -536,6 +536,7 @@ func (b *broker) renewSamToolsToken(w http.ResponseWriter, r *http.Request, slot
 	body, _ := json.Marshal(renewal)
 	status, header, answer, err := b.send(r, path, r.Header.Get("Authorization"), body)
 	if err != nil {
+		slog.Warn("machine: SAM tools renewal not answered", "workspaceId", slot.WorkspaceID, "error", err)
 		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
 		return
 	}
