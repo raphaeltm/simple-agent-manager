@@ -29,9 +29,9 @@ UI variants: (1) longer inline instructions per row; (2) short status per row wi
 - [x] Security-auditor, go-specialist and applicable local /do reviews
 - [x] Coordinator relayed approval for one shared 24-hour Mac and accepted the bounded test plan; coordinator controls rental and handoff, subject to stock
 - [x] Real service/staging verification and mobile/desktop recording on that shared Mac
-- [ ] Annotated Library MP4 publication (final evidence gate tracked in the PR)
+- [x] Annotated Library MP4 publication and downloaded-copy verification
 - [x] Parent and machine-lock squash merges cleared; replay only this task's commits on current main
-- [ ] Final CI, task-completion review and trusted CodeRabbit gates
+- [x] Final CI, task-completion review and trusted CodeRabbit gates
 
 ## Acceptance
 
@@ -105,4 +105,12 @@ The full ready CI run failed twice only in an unchanged legacy project-socket cl
 
 The fixture now retains and adopts its client inside the creating Durable Object I/O context, proves ping/pong before revocation, and observes the specific 4403 close afterward. Existing positive count, exact close count, zero remaining untagged sockets and staying-member liveness assertions remain. An initial attempt to return the raw socket across contexts correctly failed the Workers I/O restriction; the corrected same-context fixture passes all seven cases. Independent security and test-design reviews pass.
 
-A surgical negative control removed only legacy target selection, rebuilt the package consumed by Workers, and made the legacy assertion fail (expected one closure, received zero). Production source was restored and rebuilt immediately afterward. No production authorization, timeout or expected result changes are included. Current-main integration, the final positive run and full required CI remain release gates.
+A surgical negative control removed only legacy target selection, rebuilt the package consumed by Workers, and made the legacy assertion fail (expected one closure, received zero). Production source was restored and rebuilt immediately afterward. No production authorization, timeout or expected result changes are included. Current-main integration and the final positive run passed. Full required PR CI, including the corrected shard and aggregate, passed before merge.
+
+## Completion
+
+PR [#3326](https://github.com/raphaeltm/simple-agent-manager/pull/3326) merged at 17:08 UTC on 2026-12-28 as `49c56ef9a42aea8697786f963db7303fa362e9b0`, after full ready-PR CI [52336992046](https://github.com/raphaeltm/simple-agent-manager/actions/runs/52336992046) passed on `20c89137b`. All local specialist and A–F completion reviews passed. CodeRabbit's trusted request succeeded; its two review notes were resolved with a fix or specialist-supported rationale, and later incremental reviews explicitly skipped. Current-head Codex completed without findings and no review threads remained.
+
+The [51-second annotated Library video](https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MAYH6EJYP5SD7BRJ84NFAF6Z) was downloaded, byte-checked and fully decoded. It separates real Mac/UI footage at `79100b14a` from local lifecycle and Workers controls. The combined final revision was not rerun natively. Fresh integration Go/security reviews, full machine/config race tests (59.226/1.137 seconds), Darwin integration-test cross-build and the final seven-case Workers run passed after replay onto main's startup-pipe hardening (#3328).
+
+The coordinator was notified of merge and released to continue #3339. The shared Mac and staging had already been returned clean; no further access, rental, Apple install, account credential or second-factor change occurred. Main CI is monitored separately for the merge commit. Merged does not mean deployed: the change is expected in the next daily release after green main CI and reaches production only after the owner approves that update.
