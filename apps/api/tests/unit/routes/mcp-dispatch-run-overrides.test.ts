@@ -124,16 +124,16 @@ describe('real dispatch run overrides and SQL persistence', () => {
       );
       const response =
         surface === 'mcp'
-          ? await dispatch({ skillId: 'skill' })
+          ? await dispatch({ skillId: 'Skill' })
           : await samDispatch(
-              { projectId: 'project', description: 'Skill work', skillId: 'skill' },
+              { projectId: 'project', description: 'Skill work', skillId: 'Skill' },
               { env: env as unknown as Record<string, unknown>, userId: 'owner' }
             );
       expect((response as { error?: unknown }).error).toBeUndefined();
       const original = mocks.start.mock.calls.at(-1)![1].taskId;
       const skillFor = (id: string) =>
         sqlite.prepare(`SELECT skill_id AS skill,skill_hint AS hint FROM tasks WHERE id=?`).get(id);
-      expect(skillFor(original)).toEqual({ skill: 'skill', hint: 'skill' });
+      expect(skillFor(original)).toEqual({ skill: 'skill', hint: 'Skill' });
       sqlite.prepare(`UPDATE tasks SET status='failed' WHERE id=?`).run(original);
       const retried =
         surface === 'mcp'
@@ -145,7 +145,7 @@ describe('real dispatch run overrides and SQL persistence', () => {
       expect((retried as { error?: unknown }).error).toBeUndefined();
       const replacement = mocks.start.mock.calls.at(-1)![1].taskId;
       expect(replacement).not.toBe(original);
-      expect(skillFor(replacement)).toEqual({ skill: 'skill', hint: 'skill' });
+      expect(skillFor(replacement)).toEqual({ skill: 'skill', hint: 'Skill' });
       expect(mocks.start).toHaveBeenLastCalledWith(
         env,
         expect.objectContaining({ model: 'claude-opus-5', effort: 'high' })
