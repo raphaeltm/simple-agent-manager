@@ -27,6 +27,17 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
+// withoutGitMaintenance keeps Git from tidying a repository in the background after a fetch. That may
+// go on when the test has ended, and then the test's folder cannot be deleted.
+func withoutGitMaintenance(t *testing.T) {
+	t.Helper()
+	gitConfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gitConfig, []byte("[gc]\n auto = 0\n[maintenance]\n auto = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
+}
+
 // initSnapshotRemoteRepoWithHistory returns a repository whose default-branch
 // history holds a large, incompressible blob that is no longer in HEAD.
 // refs/remotes/origin/HEAD points at origin/main, as it does in a real clone.
@@ -815,6 +826,7 @@ func cloneFullSnapshotRemote(t *testing.T, remote string, extraArgs ...string) s
 // on git fetching missing delta bases and older file versions from origin.
 // During an agent rollout or rollback one side can still be a full clone.
 func TestBasisBundleRestoresIntoPartialClone(t *testing.T) {
+	withoutGitMaintenance(t)
 	cloneKinds := map[string]func(*testing.T, string, ...string) string{
 		"filtered": cloneFilteredSnapshotRemote,
 		"full":     cloneFullSnapshotRemote,
@@ -884,6 +896,7 @@ func TestBasisBundleRestoresIntoPartialClone(t *testing.T) {
 // file versions are missing: the restore must say so, and succeed once origin
 // answers again.
 func TestRestoreIntoPartialCloneWhileOriginIsUnreachable(t *testing.T) {
+	withoutGitMaintenance(t)
 	for _, mainAdvanced := range []bool{false, true} {
 		t.Run(fmt.Sprintf("mainAdvanced=%t", mainAdvanced), func(t *testing.T) {
 			seed, remote, _ := initSnapshotRemoteRepoWithHistory(t, 4096)
