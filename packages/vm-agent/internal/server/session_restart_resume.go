@@ -270,7 +270,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		s.recordResume(remembered, attempt, time.Since(started), err)
 		if err == nil {
 			// The agent may have come up by another route (a browser, a prompt) after an attempt failed.
-			host.RetryFailedStart(false)
+			s.unmarkRetryingFailedStart(host)
 			restored := report(attempt, nil)
 			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
 			release()
@@ -293,7 +293,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		host := s.openSessionHost(remembered)
 		if host != nil {
 			// Before release: a prompt may then mark the host for its own attempt.
-			host.RetryFailedStart(false)
+			s.unmarkRetryingFailedStart(host)
 		}
 		restored := report(sessionResumeAttempts, nil)
 		restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
@@ -315,7 +315,19 @@ func (s *Server) endRetryingFailedStart(m rememberedSession) {
 	s.sessionHostMu.Lock()
 	host := s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
 	s.sessionHostMu.Unlock()
-	if host != nil && !s.agentsAreEnding() {
+	if host != nil {
+		s.unmarkRetryingFailedStart(host)
+	}
+}
+
+// unmarkRetryingFailedStart reports the host's later failed starts as failures again, unless this
+// agent is ending: then every host stays marked, since the next agent brings its chat back. The
+// check and the write share sessionHostMu with beginEndingAgents, which sets the flag before it
+// marks the hosts under that lock, so an unmark can never land after the marking.
+func (s *Server) unmarkRetryingFailedStart(host *acp.SessionHost) {
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	if !s.agentsAreEnding() {
 		host.RetryFailedStart(false)
 	}
 }
@@ -423,7 +435,7 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *b
 	if err != nil {
 		return nil, err
 	}
-	host.RetryFailedStart(false)
+	s.unmarkRetryingFailedStart(host)
 	return host, nil
 }
 

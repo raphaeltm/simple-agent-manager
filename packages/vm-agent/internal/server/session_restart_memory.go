@@ -377,9 +377,12 @@ func (s *Server) beginEndingAgents() {
 	}
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
+	// A start this stop cuts short is not a failure: the next agent brings the chat back. Hosts that
+	// are already stopping (stoppingSessionHosts) were ended on purpose and are left as they are.
 	for _, host := range s.sessionHosts {
-		// A start this stop cuts short is not a failure: the next agent brings the chat back.
-		host.RetryFailedStart(true)
+		if host != nil {
+			host.RetryFailedStart(true)
+		}
 	}
 }
 

@@ -1441,9 +1441,9 @@ func TestARestartDuringSeveralFirstStartsEndsNoChat(t *testing.T) {
 		t.Run(strconv.Itoa(run), func(t *testing.T) {
 			vm := newRentedVM(t)
 			s := vm.startAgent("hangnew")
-			s.acpConfig.NewSessionTimeoutMs = 1500 // the chat the stop may wait for
+			s.acpConfig.NewSessionTimeoutMs = 2500 // the chat the stop may wait for
 			vm.startChat(s, "slow")
-			s.acpConfig.NewSessionTimeoutMs = 300 // the chat whose start fails meanwhile
+			s.acpConfig.NewSessionTimeoutMs = 800 // the chat whose start fails meanwhile
 			vm.startChat(s, "quick")
 			waitUntil(t, func() bool {
 				return vm.record(s, "slow").TurnStartedAt != 0 && vm.record(s, "quick").TurnStartedAt != 0
@@ -1511,5 +1511,43 @@ func TestAStartKeepsItsInteractionSettingsForLaterHosts(t *testing.T) {
 	s.sessionHostMu.Unlock()
 	if kept.PermissionDeadlineMs != 9000 {
 		t.Errorf("later hosts get %+v, not the start's settings", kept)
+	}
+}
+
+// While this agent ends, a host made for a chat (a browser or a prompt arriving during the stop)
+// is marked like the others, and nothing unmarks a host until the next agent: a start cut short
+// then is reported as recovering, never as an error that ends the chat.
+func TestWhileTheAgentEndsNoHostIsUnmarked(t *testing.T) {
+	for name, unmark := range map[string]func(s *Server, host *acp.SessionHost){
+		"host made while ending": func(*Server, *acp.SessionHost) {},
+		"unmarked by a return":   func(s *Server, host *acp.SessionHost) { s.unmarkRetryingFailedStart(host) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := newRentedVM(t)
+			s := vm.startAgent("hangnew")
+			s.acpConfig.NewSessionTimeoutMs = 300
+			s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+			session, _, err := s.agentSessions.CreateRouted("ws", "session", "", "", "project", "chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime, _ := s.getWorkspaceRuntime("ws")
+			s.beginEndingAgents()
+			host := s.getOrCreateSessionHost("ws:session", "ws", "session", session, runtime, "")
+			if host == nil {
+				t.Fatal("no host")
+			}
+			unmark(s, host)
+			vm.told()
+			host.SelectAgent(context.Background(), "claude-code")
+			if host.Status() == acp.HostReady {
+				t.Fatal("the start did not fail; nothing was tested")
+			}
+			time.Sleep(200 * time.Millisecond) // reports travel beside the work
+			told := vm.told()
+			if strings.Contains(told, "error") || !strings.Contains(told, "recovering") {
+				t.Fatalf("SAM was told %q", told)
+			}
+		})
 	}
 }

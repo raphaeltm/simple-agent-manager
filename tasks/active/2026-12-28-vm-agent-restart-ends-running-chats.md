@@ -241,6 +241,17 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - Claude video: Library file `01MAZC9H2MA83P1RT5NR14F63J` (`/pr-evidence/3351/staging.mp4`, 57 s, 10 scenes).
 - Validator re-run at c0875d1d2: FAIL on documentation only (own-machine file readability, PR wording, plan for
   the remaining live rounds); fixed in the docs, the PR body and this file.
+- Coordinator condition 1 (event 84a4b7ea): an own machine already wrote the per-chat file on main, for its own
+  resume. Not writing it would end that resume, so it now writes exactly main's fields there and no turn fields
+  (`TestAnOwnMachineTemporarilyWritesTheRecordAsBefore_UntilOwnMachineRestore`, through the real start
+  handler). The coordinator accepted this (event 2e84cb64). Commit e11a8adb5, with the go-specialist
+  re-review fixes.
+- go-specialist round 3 on e11a8adb5: no critical or high finding. Fixed:
+  - M1: one helper clears the restart mark, and only while the agent is not ending, under `sessionHostMu`.
+  - M2: workspace stop, eviction and degraded restore keep a stopping host's SAM tools port refused.
+  - M3: the new tests drive the six real stop paths, and the host made while ending, with each revert going
+    red in its own case.
+  The LOWs are in the PR's Untested Gaps.
 
 ## Morning turn on staging (coordinator decision 2026-12-28 22:14Z)
 
