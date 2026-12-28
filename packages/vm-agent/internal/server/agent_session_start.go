@@ -294,6 +294,11 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 		host.SelectAgent(ctx, agentType)
 
 		if host.Status() != acp.HostReady {
+			if s.agentsAreEnding() {
+				// The restart cut the start short; the next agent continues the first turn.
+				slog.Info("Agent start cut short by a restart", "workspace", workspaceID, "session", sessionID)
+				return
+			}
 			s.rememberTurnEnded(sessionID, false)
 			errMsg := "Agent failed to start for task-driven session"
 			slog.Error(errMsg, "workspace", workspaceID, "session", sessionID, "status", string(host.Status()))

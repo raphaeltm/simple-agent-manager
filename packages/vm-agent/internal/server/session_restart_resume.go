@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -266,6 +267,8 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		}
 		s.recordResume(remembered, attempt, time.Since(started), err)
 		if err == nil {
+			// The agent may have come up by another route (a browser, a prompt) after an attempt failed.
+			host.RetryFailedStart(false)
 			restored := report(attempt, nil)
 			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
 			release()
@@ -291,6 +294,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		release()
 		s.confirmRestart(name, remembered, restored)
 		if host != nil {
+			host.RetryFailedStart(false)
 			host.ReportCurrentActivity()
 		}
 		return
@@ -450,6 +454,13 @@ func (s *Server) registerFromMemory(m rememberedSession) (agentsessions.Session,
 			s.sessionTaskCtx = make(map[string]taskCallbackContext)
 		}
 		s.sessionTaskCtx[key] = *m.Task
+	}
+	// Every host made for the chat later (a wake, a browser after a give-up) gets them too.
+	if !reflect.DeepEqual(m.Interactions, acp.AcpInteractionRuntimeConfig{}) {
+		if s.sessionManualInteractionConfig == nil {
+			s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
+		}
+		s.sessionManualInteractionConfig[key] = m.Interactions
 	}
 	s.sessionHostMu.Unlock()
 	if _, _, err := s.agentSessions.CreateRouted(m.WorkspaceID, m.SessionID, "", "", m.ProjectID, m.ChatSessionID); err != nil {

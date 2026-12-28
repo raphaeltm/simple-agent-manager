@@ -231,11 +231,22 @@ func TestARestartDuringTheFirstStartReportsTheFirstTurn(t *testing.T) {
 	if status := vm.listed(before, "session"); status == "prompting" || status == "ready" {
 		t.Fatalf("the agent got past its start: %q", status)
 	}
+	vm.told()
 	before.StopAllWorkspacesAndSessions() // the stop of a restart; a kill leaves the same record
 	time.Sleep(time.Second)               // past the old process's failed start
 	if vm.record(before, "session").TurnStartedAt != turn {
 		t.Fatal("the stop took the first turn for finished")
 	}
+	if told := vm.told(); strings.Contains(told, "error") {
+		t.Fatalf("the old process ended the chat on its way out: SAM was told %q", told)
+	}
+	before.eventMu.Lock()
+	for _, event := range before.nodeEvents {
+		if event.Type == "agent_session.start_failed" {
+			t.Errorf("the old process recorded the cut-short start as failed: %+v", event)
+		}
+	}
+	before.eventMu.Unlock()
 
 	after := vm.startAgent("success")
 	resumeAndWait(t, after)
@@ -1080,6 +1091,11 @@ func TestAChatBroughtBackSleepsAndWakes(t *testing.T) {
 	waitUntil(t, func() bool {
 		return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready"
 	}, "the chat")
+	// The chat was started with interaction settings; every later host must keep them.
+	before.changeRememberedSession("session", func(remembered *rememberedSession) bool {
+		remembered.Interactions.Enabled = true
+		return true
+	})
 
 	after := vm.startAgent("success")
 	resumeAndWait(t, after)
@@ -1118,6 +1134,12 @@ func TestAChatBroughtBackSleepsAndWakes(t *testing.T) {
 		t.Fatalf("wake: %d %s", w.Code, w.Body)
 	}
 	waitUntil(t, func() bool { return vm.listed(asleep, "session") == "ready" }, "the woken chat")
+	asleep.sessionHostMu.Lock()
+	woken := asleep.sessionHosts["ws:session"]
+	asleep.sessionHostMu.Unlock()
+	if woken == nil || !woken.AcpInteractionBridgeEnabled() {
+		t.Fatal("the woken chat lost its interaction settings")
+	}
 	if session, _ := asleep.agentSessions.Get("ws", "session"); session.AcpSessionID != "fixture-provider-session" {
 		t.Fatalf("the wake opened another conversation: %+v", session)
 	}

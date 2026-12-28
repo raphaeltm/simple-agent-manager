@@ -373,6 +373,21 @@ func (s *Server) endAgentsUntilNextStart(workspaceID string) {
 	}
 	s.sessionHostMu.Unlock()
 	for _, host := range hosts {
+		if s.fullRestartRecovery() {
+			// A start this stop cuts short is not a failure: the next agent brings the chat back.
+			host.RetryFailedStart(true)
+		}
 		host.Stop()
 	}
+}
+
+// agentsAreEnding says whether this process is shutting its agents down for the next one, on a
+// rented VM, so that what it says now about a chat must not end the chat.
+func (s *Server) agentsAreEnding() bool {
+	if !s.fullRestartRecovery() {
+		return false
+	}
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	return s.agentsEnding
 }

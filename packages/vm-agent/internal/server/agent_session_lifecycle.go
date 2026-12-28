@@ -87,15 +87,19 @@ func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) 
 
 // suspendSessionHost suspends a SessionHost: stops the agent process but
 // preserves the AcpSessionID for later resumption via LoadSession.
+//
+// The caller holds the workspace lifecycle lock, so no host for this chat is made meanwhile. Suspend
+// runs outside sessionHostMu, as a stop does: it waits for an agent start, which may take minutes
+// while a chat comes back after a restart, and every chat on the node needs that lock.
 func (s *Server) suspendSessionHost(workspaceID, sessionID string) (acpSessionID string, agentType string) {
 	hostKey := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
 	existing := s.sessionHosts[hostKey]
+	delete(s.sessionHosts, hostKey)
+	s.sessionHostMu.Unlock()
 	if existing != nil {
 		acpSessionID, agentType = existing.Suspend()
-		delete(s.sessionHosts, hostKey)
 	}
-	s.sessionHostMu.Unlock()
 	return acpSessionID, agentType
 }
 
