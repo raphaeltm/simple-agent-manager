@@ -1,5 +1,9 @@
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
-import { nodeDockerModeRefusal,type NodeDockerModeState } from '../../services/node-docker-mode';
+import {
+  NODE_DOCKER_MODE_COLUMNS_SQL,
+  nodeDockerModeRefusal,
+  type NodeDockerModeState,
+} from '../../services/node-docker-mode';
 import type { TaskRunnerContext } from './types';
 
 /**
@@ -15,8 +19,7 @@ export async function verifyNodeAgentHealthy(
   try {
     const node = await rc.env.DATABASE.prepare(
       `SELECT health_status, last_heartbeat_at, agent_ready_at, agent_version,
-         docker_mode AS dockerMode, docker_mode_applied AS dockerModeApplied,
-         docker_mode_problem AS dockerModeProblem
+         ${NODE_DOCKER_MODE_COLUMNS_SQL}
        FROM nodes WHERE id = ?`
     )
       .bind(nodeId)
