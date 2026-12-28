@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	neturl "net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -282,15 +283,26 @@ const SamToolsStandInPrefix = "sam-slot-stand-in."
 // deciding part: a control plane on a loopback address (local development) delivers a real token,
 // which still goes to the agent directly.
 func SamMcpEntryIsLocal(entry McpServerEntry) bool {
+	return SamMcpEntryLocalPort(entry) > 0
+}
+
+// SamMcpEntryLocalPort is the port of the local listener SAM's entry names (SamMcpEntryIsLocal), or 0.
+func SamMcpEntryLocalPort(entry McpServerEntry) int {
 	if !strings.HasPrefix(strings.TrimSpace(entry.Token), SamToolsStandInPrefix) {
-		return false
+		return 0
 	}
 	u, err := neturl.Parse(strings.TrimSpace(entry.URL))
-	if err != nil || u.Scheme != "http" || u.Port() == "" {
-		return false
+	if err != nil || u.Scheme != "http" {
+		return 0
 	}
-	host := u.Hostname()
-	return host == "127.0.0.1" || host == "localhost"
+	if host := u.Hostname(); host != "127.0.0.1" && host != "localhost" {
+		return 0
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 || port > 65535 {
+		return 0
+	}
+	return port
 }
 
 // agentMcpServers is the MCP server list as the coding agent sees it: the delivered list, with

@@ -332,3 +332,55 @@ func TestRotatedSamMcpTokenReachesTheChatsListenerWithoutARestart(t *testing.T) 
 		t.Fatalf("agent status %s after renewal, want it still running", listener.host.Status())
 	}
 }
+
+// On a person's own Linux machine the machine service holds the chat's listener, and this agent only
+// knows it from SAM's entry: a stand-in at a local address. Both relay paths refuse that port by
+// identity, so no forwarder reaches it, with or without relay headers. A neighbouring dev-server port
+// of the same workspace is the control.
+func TestRelaysRefuseAListenerTheMachineServiceHolds(t *testing.T) {
+	h := newRelayHarness(t)
+	var hits atomic.Int32
+	machineListener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, "listener")
+	}))
+	defer machineListener.Close()
+	port := machineListener.Listener.Addr().(*net.TCPAddr).Port
+	devServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "dev server ok")
+	}))
+	defer devServer.Close()
+	devPort := devServer.Listener.Addr().(*net.TCPAddr).Port
+	h.server.sessionHostMu.Lock()
+	if h.server.sessionMcpServers == nil {
+		h.server.sessionMcpServers = map[string][]acp.McpServerEntry{}
+	}
+	h.server.sessionMcpServers[relayTestWorkspaceID+":chat-1"] = []acp.McpServerEntry{
+		{Name: acp.SamMcpServerName, URL: fmt.Sprintf("http://127.0.0.1:%d/mcp", port), Token: acp.SamToolsStandInPrefix + "fixture"},
+	}
+	h.server.sessionHostMu.Unlock()
+
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+	}{
+		{"workspace port URL", h.apiPortRequest(port, samtools.Path, "", true)},
+		{"local forward", h.localForwardRequest(port, samtools.Path)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doRelayRequest(t, tc.req)
+			if status != http.StatusForbidden || !strings.Contains(body, "reserved for the SAM workspace agent") {
+				t.Fatalf("status = %d body = %q, want 403 reserved-port", status, body)
+			}
+		})
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("refused relays reached the listener %d times", n)
+	}
+	if status, body := doRelayRequest(t, h.localForwardRequest(devPort, "/app")); status != http.StatusOK || body != "dev server ok" {
+		t.Fatalf("neighbouring port: status = %d body = %q", status, body)
+	}
+	if h.server.isSamToolsProxyPort("01KR1000000000000000000099", port) {
+		t.Fatal("another workspace refuses this workspace's listener port")
+	}
+}
