@@ -26,7 +26,7 @@ import (
 // Main runs `vm-agent machine <command>` and returns the exit code.
 func Main(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|run|warm|version")
+		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|lock|unlock|run|warm|version")
 		return 2
 	}
 	flags := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
@@ -56,6 +56,10 @@ func Main(args []string) int {
 		err = updateTool(ending, layout, newHostTools(), flags.Arg(0))
 	case "version":
 		fmt.Println(sysinfo.Version)
+	case lockCommand:
+		err = lockHere(ctx, layout)
+	case unlockCommand:
+		err = unlockHere(ctx, layout)
 	case "uninstall":
 		err = uninstall(ctx, layout)
 	default:

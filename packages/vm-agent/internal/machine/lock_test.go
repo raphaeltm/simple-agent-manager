@@ -1,0 +1,374 @@
+package machine
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// passkey stands in for a person's authenticator, with its private half.
+type passkey struct {
+	id     string
+	signer crypto.Signer
+}
+
+func newPasskey(t *testing.T, id string) passkey {
+	t.Helper()
+	signer, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return passkey{id, signer}
+}
+
+func (p passkey) stored(t *testing.T) lockPasskey {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(p.signer.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	algorithm := algorithmES256
+	if _, ok := p.signer.(*rsa.PrivateKey); ok {
+		algorithm = algorithmRS256
+	}
+	return lockPasskey{ID: p.id, PublicKey: encoded(der), Algorithm: algorithm, Name: "Phone", AddedAt: time.Now().UTC()}
+}
+
+func encoded(raw []byte) string { return base64.RawURLEncoding.EncodeToString(raw) }
+
+// assertion is what a browser fills in. A test changes one part of a good one.
+type assertion struct {
+	kind, origin, site, challenge string
+	cross                         bool
+	flags                         byte
+}
+
+func goodAssertion(challenge string) assertion {
+	return assertion{kind: "webauthn.get", origin: "https://app.sam.test", site: "app.sam.test", challenge: challenge,
+		flags: flagUserPresent | flagUserVerified}
+}
+
+func (p passkey) sign(t *testing.T, a assertion) *lockSignature {
+	t.Helper()
+	site := sha256.Sum256([]byte(a.site))
+	authenticator := append(site[:], a.flags, 0, 0, 0, 0)
+	client, _ := json.Marshal(map[string]any{"type": a.kind, "challenge": encoded([]byte(a.challenge)), "origin": a.origin, "crossOrigin": a.cross})
+	hash := sha256.Sum256(client)
+	digest := sha256.Sum256(append(append([]byte{}, authenticator...), hash[:]...))
+	signature, err := p.signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &lockSignature{PasskeyID: p.id, AuthenticatorData: encoded(authenticator), ClientData: encoded(client), Signature: encoded(signature)}
+}
+
+var lockedID = &Identity{NodeID: "NODE1", MachineKey: "key", ControlPlaneURL: "https://api.sam.test"}
+
+func lockedLayout(t *testing.T, keys ...lockPasskey) Layout {
+	t.Helper()
+	layout := Layout{Root: t.TempDir()}
+	if err := layout.create(); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) > 0 {
+		if err := writeJSONFile(layout.lock(), machineLock{keys}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return layout
+}
+
+func TestOnlyTheRightSignatureOpensTheLock(t *testing.T) {
+	mine, other := newPasskey(t, "mine"), newPasskey(t, "mine") // the same id, another key
+	windows, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		by     passkey
+		change func(*assertion)
+		after  func(*lockSignature)
+		refuse string
+	}{
+		"right":                    {by: mine},
+		"right, with an RSA key":   {by: passkey{"windows", windows}},
+		"another key":              {by: other, refuse: "signature is wrong"},
+		"an unknown passkey":       {by: newPasskey(t, "unknown"), refuse: "does not know"},
+		"for another tool":         {by: mine, change: func(a *assertion) { a.challenge = strings.Replace(a.challenge, "docker", "xcode", 1) }, refuse: "something else"},
+		"for another machine":      {by: mine, change: func(a *assertion) { a.challenge = strings.Replace(a.challenge, "NODE1", "NODE2", 1) }, refuse: "something else"},
+		"for another moment":       {by: mine, change: func(a *assertion) { a.challenge += "x" }, refuse: "something else"},
+		"from another site":        {by: mine, change: func(a *assertion) { a.origin = "https://app.sam.test.evil.example" }, refuse: "another site"},
+		"in a frame elsewhere":     {by: mine, change: func(a *assertion) { a.cross = true }, refuse: "another site"},
+		"a passkey of another one": {by: mine, change: func(a *assertion) { a.site = "sam.test" }, refuse: "another site"},
+		"a registration":           {by: mine, change: func(a *assertion) { a.kind = "webauthn.create" }, refuse: "no signature for an approval"},
+		"nobody checked who it is": {by: mine, change: func(a *assertion) { a.flags = flagUserPresent }, refuse: "did not check who"},
+		"changed afterwards":       {by: mine, after: func(s *lockSignature) { s.AuthenticatorData = s.AuthenticatorData[:len(s.AuthenticatorData)-3] + "BAA" }, refuse: "signature is wrong"},
+		"too short":                {by: mine, after: func(s *lockSignature) { s.AuthenticatorData = "AAAA" }, refuse: "another site"},
+		"no base64":                {by: mine, after: func(s *lockSignature) { s.Signature = "?" }, refuse: "illegal base64"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			layout := lockedLayout(t, mine.stored(t), passkey{"windows", windows}.stored(t))
+			good := goodAssertion(lockChallenge("NODE1", "docker", layout.reportLock("linux").Nonce))
+			if test.change != nil {
+				test.change(&good)
+			}
+			signature := test.by.sign(t, good)
+			if test.after != nil {
+				test.after(signature)
+			}
+			err := layout.openLock(lockedID, "docker", signature)
+			if test.refuse == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = layout.openLock(lockedID, "docker", signature); err == nil {
+					t.Fatal("the same signature counted twice")
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.refuse) {
+				t.Fatalf("got %v, want %q", err, test.refuse)
+			}
+		})
+	}
+}
+
+func TestALockWithoutASignatureOrWithABrokenFileStaysShut(t *testing.T) {
+	mine := newPasskey(t, "mine")
+	if err := lockedLayout(t).openLock(lockedID, "docker", nil); err != nil {
+		t.Errorf("a machine without a lock refuses: %v", err)
+	}
+	if err := lockedLayout(t, mine.stored(t)).openLock(lockedID, "docker", nil); err == nil {
+		t.Error("opened without a signature")
+	}
+	for _, content := range []string{"", "{", "{}", `{"passkeys":[]}`} {
+		layout := lockedLayout(t)
+		if err := os.WriteFile(layout.lock(), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := layout.openLock(lockedID, "docker", nil); !errors.Is(err, errLockBroken) {
+			t.Errorf("%q: %v", content, err)
+		}
+		if report := layout.reportLock("linux"); report.State != "broken" {
+			t.Errorf("%q is reported as %+v", content, report)
+		}
+	}
+}
+
+func TestANonceCountsForAWhile(t *testing.T) {
+	mine := newPasskey(t, "mine")
+	for name, test := range map[string]struct {
+		age   time.Duration
+		opens bool
+	}{
+		"new":                         {0, true},
+		"the one before":              {lockNonceLife + time.Minute, true},
+		"after a long time":           {2*lockNonceLife + time.Minute, false},
+		"with a clock that went back": {-time.Hour, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			layout := lockedLayout(t, mine.stored(t))
+			nonce := layout.reportLock("linux").Nonce
+			signature := mine.sign(t, goodAssertion(lockChallenge("NODE1", "docker", nonce)))
+			if err := writeJSONFile(layout.lockNonces(), lockNonces{Current: nonce, ChangedAt: time.Now().Add(-test.age)}); err != nil {
+				t.Fatal(err)
+			}
+			if again := layout.reportLock("linux").Nonce; (again == nonce) != (test.age == 0) {
+				t.Errorf("nonce kept: %v", again == nonce)
+			}
+			if err := layout.openLock(lockedID, "docker", signature); (err == nil) != test.opens {
+				t.Errorf("opens: %v", err)
+			}
+		})
+	}
+}
+
+// throughSAM sends what goes to https://api.sam.test to the test's SAM.
+func throughSAM(target string) http.RoundTripper {
+	base, _ := url.Parse(target)
+	return roundTrip(func(req *http.Request) (*http.Response, error) {
+		req.URL.Scheme, req.URL.Host = base.Scheme, base.Host
+		return http.DefaultTransport.RoundTrip(req)
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestALockedMachineUpdatesOnlyWithItsPasskey(t *testing.T) {
+	mine := newPasskey(t, "mine")
+	for name, signed := range map[string]bool{"signed": true, "SAM alone asks": false} {
+		t.Run(name, func(t *testing.T) {
+			r, u := newRig(t, &stubLauncher{}), &unit{}
+			u.on(r.slots, ubuntuHost())
+			r.id.ControlPlaneURL = "https://api.sam.test"
+			r.slots.cp.http.Transport = throughSAM(r.sam.URL)
+			if err := writeJSONFile(r.layout.lock(), machineLock{[]lockPasskey{mine.stored(t)}}); err != nil {
+				t.Fatal(err)
+			}
+			r.renew(t)
+			var said struct{ Lock lockReport }
+			if err := json.Unmarshal([]byte(r.sam.calls(tokenPath)[0].body), &said); err != nil || said.Lock.State != "on" || said.Lock.Passkeys[0].Name != "Phone" {
+				t.Fatalf("SAM does not hear of the lock: %+v %v", said, err)
+			}
+			offer := map[string]any{"id": "UPDATE1", "tool": "docker"}
+			if signed {
+				offer["signature"] = mine.sign(t, goodAssertion(lockChallenge("NODE1", "docker", said.Lock.Nonce)))
+			}
+			r.sam.answers = map[string]any{tokenPath: map[string]any{"callbackToken": "fresh", "toolUpdate": offer}}
+			r.renew(t)
+			if signed {
+				eventually(t, "it starts", func() bool { return u.started() == 1 })
+				if raw, _ := os.ReadFile(r.layout.updateRecord()); bytes.Contains(raw, []byte("signature")) {
+					t.Error("the signature is kept")
+				}
+				u.end()
+				r.told(t)
+				return
+			}
+			if result := r.told(t); result.Status != toolFailed || result.Problem != problemLocked {
+				t.Errorf("SAM was told %+v", result)
+			}
+			if u.started() != 0 || len(r.sam.calls(startPath)) != 0 {
+				t.Error("it ran without the passkey")
+			}
+		})
+	}
+}
+
+// page is SAM together with the browser of a person who types the code in.
+type page struct {
+	key    lockPasskey
+	code   func(shown string) string // what the person, or somebody else, signs with
+	change func(*lockAnswer)
+	out    *bytes.Buffer
+	told   string
+	asked  int
+}
+
+var shownCode = regexp.MustCompile(`code there: ([0-9A-Z-]{19})\n`)
+
+func (p *page) RoundTrip(req *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	raw, _ := io.ReadAll(req.Body)
+	switch {
+	case req.URL.Host != "api.sam.test" || req.Header.Get("Authorization") != "Bearer key":
+		w.WriteHeader(http.StatusUnauthorized)
+	case req.URL.Path == "/api/machines/NODE1/lock":
+		p.told = string(raw)
+		_, _ = w.WriteString("{}")
+	case req.URL.Path == "/api/machines/NODE1/lock-setup":
+		reply := map[string]any{"expiresAt": time.Now().Add(time.Minute), "answer": nil}
+		if p.asked++; p.asked > 1 {
+			setup := lockSetup{p.code(strings.ReplaceAll(shownCode.FindStringSubmatch(p.out.String())[1], "-", ""))}
+			answer := lockAnswer{PasskeyID: p.key.ID, PublicKey: p.key.PublicKey, Algorithm: p.key.Algorithm, Name: p.key.Name}
+			answer.MAC = setup.mac("sam-machine-lock-passkey-v1", "NODE1", answer.PasskeyID, answer.PublicKey, fmt.Sprint(answer.Algorithm), answer.Name)
+			if p.change != nil {
+				p.change(&answer)
+			}
+			reply["answer"] = answer
+		}
+		_ = json.NewEncoder(w).Encode(reply)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+	return w.Result(), nil
+}
+
+func runLock(t *testing.T, layout Layout, p *page) error {
+	t.Helper()
+	p.out = &bytes.Buffer{}
+	before := http.DefaultTransport
+	http.DefaultTransport, lockSetupInterval = p, time.Millisecond
+	defer func() { http.DefaultTransport = before }()
+	if err := writeJSONFile(layout.Identity(), lockedID); err != nil {
+		t.Fatal(err)
+	}
+	return lockMachine(t.Context(), layout, "linux", p.out)
+}
+
+func same(shown string) string { return shown }
+
+func TestAPersonLocksTheirMachineAndUnlocksIt(t *testing.T) {
+	first, spare := newPasskey(t, "first"), newPasskey(t, "spare")
+	layout := lockedLayout(t)
+	for _, key := range []passkey{first, spare} {
+		p := &page{key: key.stored(t), code: same}
+		if err := runLock(t, layout, p); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(p.told, `"state":"on"`) || !strings.Contains(p.out.String(), "https://app.sam.test/nodes/NODE1") {
+			t.Errorf("SAM heard %s, the person read %s", p.told, p.out)
+		}
+	}
+	info, err := os.Stat(layout.lock())
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("the lock's file: %v %v", info, err)
+	}
+	for _, key := range []passkey{first, spare} { // each opens it
+		nonce := layout.reportLock("linux").Nonce
+		if err := layout.openLock(lockedID, "docker", key.sign(t, goodAssertion(lockChallenge("NODE1", "docker", nonce)))); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := unlockMachine(t.Context(), layout, "linux", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if lock, err := layout.readLock(); lock != nil || err != nil || exists(layout.lockNonces()) {
+		t.Errorf("still there: %+v %v", lock, err)
+	}
+}
+
+func TestNobodyElseCanAddAPasskey(t *testing.T) {
+	theirs := newPasskey(t, "theirs")
+	for name, p := range map[string]*page{
+		"without the code":     {code: func(string) string { return "0000000000000000" }},
+		"another key":          {code: same, change: func(a *lockAnswer) { a.PublicKey = newPasskey(t, "x").stored(t).PublicKey }},
+		"another id":           {code: same, change: func(a *lockAnswer) { a.PasskeyID = "x" }},
+		"another name":         {code: same, change: func(a *lockAnswer) { a.Name = "Your phone" }},
+		"a kind not supported": {code: same},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p.key = theirs.stored(t)
+			if name == "a kind not supported" {
+				p.key.Algorithm = -8
+			}
+			layout := lockedLayout(t)
+			if err := runLock(t, layout, p); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+				t.Errorf("got %v", err)
+			}
+			if exists(layout.lock()) {
+				t.Error("the machine took it")
+			}
+		})
+	}
+}
+
+func TestTheLockNeedsSomethingToLock(t *testing.T) {
+	if report := lockedLayout(t).reportLock("darwin"); report != nil {
+		t.Errorf("a Mac offers a lock: %+v", report)
+	}
+	if err := lockMachine(context.Background(), lockedLayout(t), "darwin", io.Discard); err == nil {
+		t.Error("a Mac can be locked")
+	}
+}

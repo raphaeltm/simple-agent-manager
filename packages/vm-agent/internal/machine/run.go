@@ -233,7 +233,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	for _, slot := range slots.list() {
 		running = append(running, slot.WorkspaceID)
 	}
-	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)], slots.tools.report(ctx))
+	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)], slots.tools.report(ctx), layout.reportLock(slots.tools.host.system))
 	var status *statusError
 	if errors.As(err, &status) && (status.status == http.StatusUnauthorized || status.status == http.StatusGone) {
 		return errRemoved

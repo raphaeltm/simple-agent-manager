@@ -434,8 +434,8 @@ for (const viewport of [
       await check(page, 'removed');
     });
 
-    test('its tools: ask for an update, confirm it, follow it', async ({ page }) => {
-      const server = await setup(page, { nodes: [ownNode()], machines: [machine(oldDocker)] });
+    test('its tools: ask for an update and confirm it', async ({ page }) => {
+      await setup(page, { nodes: [ownNode()], machines: [machine(oldDocker)] });
       await page.goto('/nodes/node-own');
       await expect(page.getByText('Version 29.1.2 is available.')).toBeVisible();
       await check(page, 'tools-old');
@@ -447,6 +447,15 @@ for (const viewport of [
       await check(page, 'tools-second-factor');
       await page.getByRole('dialog').getByRole('textbox').fill('123456');
       await page.keyboard.press('Enter');
+      await expect(page.getByText(/Waiting for the machine to pick it up/)).toBeVisible();
+    });
+
+    test('its tools: follow an update', async ({ page }) => {
+      const server = await setup(page, {
+        nodes: [ownNode()],
+        machines: [machine({ ...oldDocker, toolUpdate: toolUpdate({ status: 'requested' }) })],
+      });
+      await page.goto('/nodes/node-own');
       await expect(page.getByText(/Waiting for the machine to pick it up/)).toBeVisible();
       await check(page, 'tools-waiting');
       server.machines = [
