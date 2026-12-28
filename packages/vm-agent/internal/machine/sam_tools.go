@@ -413,16 +413,36 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 		return "", "", fmt.Errorf("the slot's container changed while its listener opened: %v", err)
 	}
 	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, StandIn: standIn, Port: proxy.Port()}
+	previous, hadPrevious := slot.SamTools[sessionID]
 	if err := m.change(workspaceID, func(s *Slot) {
 		if s.SamTools == nil {
 			s.SamTools = map[string]SlotSamTools{}
 		}
 		s.SamTools[sessionID] = chat
 	}); err != nil {
+		// change() applied the entry in memory before the write failed. The call never reaches the
+		// slot, so the entry is put back: the next check must not open a listener for it.
+		m.forgetUnwrittenSamTools(workspaceID, sessionID, previous, hadPrevious)
 		m.dropSessionListener(workspaceID, sessionID)
 		return "", "", fmt.Errorf("%w: %v", errRecordNotWritten, err)
 	}
 	return proxy.URL(), standIn, nil
+}
+
+// forgetUnwrittenSamTools puts back, in memory only, the chat's entry from before a record write
+// that failed.
+func (m *slotManager) forgetUnwrittenSamTools(workspaceID, sessionID string, previous SlotSamTools, hadPrevious bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stored := m.slots[workspaceID]
+	if stored == nil || stored.SamTools == nil {
+		return
+	}
+	if hadPrevious {
+		stored.SamTools[sessionID] = previous
+	} else {
+		delete(stored.SamTools, sessionID)
+	}
 }
 
 // sessionListener returns the chat's listener in ns, opening it at port (or any free port when that

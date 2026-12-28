@@ -815,3 +815,51 @@ func TestAFailedDeletionHasAlreadyEndedTheChatsSamTools(t *testing.T) {
 		t.Fatal("the record on disk still holds the chat's token")
 	}
 }
+
+// When the slot's record cannot be written, the chat is not passed on (503), no listener stays open,
+// and nothing is left in memory for the next check to open a listener for. Once the record can be
+// written again, the same delivery works.
+func TestADeliveryWhoseRecordCannotBeWrittenReachesNothing(t *testing.T) {
+	r, upstream := toolsRig(t)
+	file := r.layout.SlotFile("WS1")
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0o700); err != nil { // a directory in the file's place: every write fails
+		t.Fatal(err)
+	}
+	before := len(r.launcher.hitsCopy())
+	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp")); code != http.StatusServiceUnavailable {
+		t.Fatalf("delivery with an unwritable record: %d", code)
+	}
+	if len(r.launcher.hitsCopy()) != before {
+		t.Fatal("the chat reached the slot although its tools were not recorded")
+	}
+	if _, ok := r.slots.get("WS1").SamTools["S1"]; ok {
+		t.Fatal("the unwritten entry stayed in memory")
+	}
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.samTools.mu.Lock()
+	open := r.slots.samTools.slots["WS1"] != nil && len(r.slots.samTools.slots["WS1"].proxies) > 0
+	r.slots.samTools.mu.Unlock()
+	if open {
+		t.Fatal("a listener is open for a chat that was never passed on")
+	}
+
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if code != http.StatusOK || callListener(t, samEntry(t, got)["url"].(string), "") != http.StatusOK {
+		t.Fatalf("delivery once the record is writable: %d", code)
+	}
+}
