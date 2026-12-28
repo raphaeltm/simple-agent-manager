@@ -105,7 +105,7 @@ func TestCodexC2CandidateVMProviderAppliesEnvWithoutChangingMergedFiles(t *testi
 		return RuntimeAssets{Files: []RuntimeFile{{Path: "profile-file", Content: "unchanged"}}, EnvVars: []RuntimeEnvVar{{Key: "OTHER", Value: "value"}}}, nil
 	}})
 	defer host.Stop()
-	env, err := host.applyRuntimeAssets(context.Background(), "vm-devcontainer", []string{"EXISTING=value"}, map[string]bool{})
+	env, _, err := host.applyRuntimeAssets(context.Background(), "vm-devcontainer", []string{"EXISTING=value"}, map[string]bool{})
 	if err != nil || len(env) != 2 || env[0] != "EXISTING=value" || env[1] != "OTHER=value" {
 		t.Fatal("current per-session env overlay missing")
 	}

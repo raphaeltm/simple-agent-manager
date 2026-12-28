@@ -141,6 +141,8 @@ export type AdminSettingName =
   | 'operations.mcpTokenRenewalLimitPerHour'
   | 'operations.mcpTokenRenewalMinAgeSeconds'
   | 'operations.sessionStaleTurnNoWorkMinutes'
+  | 'operations.networkAuditRetentionDays'
+  | 'operations.networkAuditMaxRows'
   | 'operations.projectDataArchiveMinStorageUsagePercent'
   | 'operations.projectDataArchiveStorageTelemetryMaxAgeHours'
   | 'operations.providerLimitResetWindowToleranceMs'

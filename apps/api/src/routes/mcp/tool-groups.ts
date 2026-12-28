@@ -278,7 +278,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       },
       resource_history: {
         tool: 'get_resource_history',
-        summary: 'CPU, memory and disk history for a session, task or workspace',
+        summary:
+          'CPU, memory, disk and workspace network bytes. Set projectNetworkAudit to true for observed project HTTPS destinations instead',
       },
     },
   },

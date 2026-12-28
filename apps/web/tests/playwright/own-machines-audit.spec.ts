@@ -640,7 +640,8 @@ for (const viewport of [
         ];
         await page.reload();
         await expect(page.getByRole('button', { name: 'Machine is offline' })).toBeDisabled();
-        await expect(page.getByText(/System Settings, General/)).toBeVisible();
+        await page.getByText('How to update macOS').click();
+        await expect(page.getByText(/On this Mac, open System Settings/)).toBeVisible();
         await check(page, `tools-by-hand-${theme}`);
       });
     }
@@ -665,6 +666,113 @@ for (const viewport of [
       await expect(page.getByRole('button', { name: 'Update Docker' })).toHaveCount(0);
       await check(page, 'tools-new-second-factor');
     });
+
+    for (const theme of ['dark', 'light'] as const) {
+      test(`Mac updates: versions, owner steps and unknown states (${theme})`, async ({ page }) => {
+        const logStreams: string[] = [];
+        page.on('websocket', (socket) => {
+          if (new URL(socket.url()).pathname.endsWith('/logs/stream')) logStreams.push(socket.url());
+        });
+        await seedTheme(page, theme);
+        const server = await setup(page, {
+          nodes: [ownNode({ name: 'Mac-' + 'long-name'.repeat(28), os: 'darwin' })],
+          machines: [
+            machine({
+              os: 'darwin',
+              tools: [
+                {
+                  id: 'macos',
+                  version: '26.7.4',
+                  latest: null,
+                  old: false,
+                  canUpdate: false,
+                  checkStatus: 'available',
+                  fileVault: 'on',
+                  osUpdates: [
+                    { version: '27.3', restartRequired: true, sizeKB: 9000000 },
+                    { version: '26.7.5' },
+                  ],
+                },
+                {
+                  id: 'xcode',
+                  version: '26.5',
+                  latest: '27.3',
+                  minimumOS: '26.6',
+                  old: false,
+                  canUpdate: false,
+                  checkStatus: 'available',
+                  selection: 'xcode',
+                },
+              ],
+            }),
+          ],
+        });
+        const mutations: string[] = [];
+        page.on('request', (request) => {
+          if (request.url().includes('/api/machines') && request.method() === 'POST')
+            mutations.push(request.url());
+        });
+        await page.goto('/nodes/node-own');
+        await expect(page.getByText(/macOS 27.3 — major upgrade/)).toBeVisible();
+        await expect(page.getByText(/macOS 26.7.5 — update/)).toBeVisible();
+        await expect(page.getByText(/Apple publishes Xcode 27.3/)).toBeVisible();
+        await expect(page.getByText('Docker info unavailable.')).toHaveCount(0);
+        await expect(page.getByText('Logs', { exact: true })).toHaveCount(0);
+        await expect(
+          page.getByRole('button', { name: /Update macOS|Update Xcode|Update Docker/ })
+        ).toHaveCount(0);
+        await expectTheme(page, theme);
+        await check(page, `mac-update-targets-${theme}`);
+        await page.getByText('How to update macOS').click();
+        await expect(page.getByText(/A restart interrupts every chat/)).toBeVisible();
+        await expect(
+          page.getByRole('link', { name: 'Apple’s macOS update instructions' })
+        ).toHaveAttribute('href', 'https://support.apple.com/108382');
+        await page.getByText('How to update Xcode').click();
+        await expect(page.getByText(/download a separate version/)).toBeVisible();
+        await expect(page.getByText(/Full Xcode includes Apple’s iOS SDK/)).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Xcode compatibility' })).toHaveAttribute(
+          'href',
+          'https://developer.apple.com/support/xcode/'
+        );
+        await check(page, `mac-update-steps-${theme}`);
+        expect(mutations).toEqual([]);
+        expect(logStreams).toEqual([]);
+
+        server.machines = [
+          machine({
+            os: 'darwin',
+            ...offline,
+            tools: [
+              {
+                id: 'macos',
+                version: '26.7.4',
+                latest: null,
+                old: false,
+                canUpdate: false,
+                checkStatus: 'failed',
+                fileVault: 'unknown',
+              },
+              {
+                id: 'xcode',
+                version: 'unknown',
+                latest: null,
+                old: false,
+                canUpdate: false,
+                checkStatus: 'failed',
+                selection: 'command_line_tools',
+              },
+            ],
+          }),
+        ];
+        await page.reload();
+        await expect(page.getByText(/Could not check macOS updates/)).toBeVisible();
+        await expect(page.getByText(/Only Command Line Tools are selected/)).toBeVisible();
+        await expect(page.getByText(/Could not check Apple’s Xcode release/)).toBeVisible();
+        await expect(page.getByText(/Apple found no macOS update/)).toHaveCount(0);
+        await check(page, `mac-update-unknown-${theme}`);
+      });
+    }
 
     test('in the compute pool settings', async ({ page }) => {
       const server = await setup(page, {

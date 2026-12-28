@@ -76,7 +76,8 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 }
 
 type agentStartup struct {
-	containerID string
+	networkAudit networkAuditSettings
+	containerID  string
 	// cred is the credential as the agent process gets it: the one SAM returned, or its copy pointed
 	// at the local AI route (prepareAIRoute). Restarts begin from the original again.
 	cred         *agentCredential
@@ -111,7 +112,7 @@ func (h *SessionHost) prepareAgentStartup(ctx context.Context, agentType string,
 	}
 	envVars := h.resolveAgentEnvVars(ctx, containerID)
 	secretEnvKeys := make(map[string]bool)
-	envVars, err = h.applyRuntimeAssets(ctx, containerID, envVars, secretEnvKeys)
+	envVars, audit, err := h.applyRuntimeAssets(ctx, containerID, envVars, secretEnvKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +140,7 @@ func (h *SessionHost) prepareAgentStartup(ctx context.Context, agentType string,
 
 	return &agentStartup{
 		containerID:  containerID,
+		networkAudit: audit,
 		cred:         cred,
 		info:         info,
 		envVars:      envVars,
@@ -147,28 +149,25 @@ func (h *SessionHost) prepareAgentStartup(ctx context.Context, agentType string,
 	}, nil
 }
 
-func (h *SessionHost) applyRuntimeAssets(ctx context.Context, containerID string, envVars []string, secretEnvKeys map[string]bool) ([]string, error) {
+func (h *SessionHost) applyRuntimeAssets(ctx context.Context, containerID string, envVars []string, secretEnvKeys map[string]bool) ([]string, networkAuditSettings, error) {
 	// Fresh processes receive the current per-session ENV overlay, including on
 	// an existing container. VM runtime FILES retain their bootstrap-only behavior.
 	if h.config.RuntimeAssetsProvider == nil {
-		return envVars, nil
+		return envVars, networkAuditSettings{}, nil
 	}
 	assets, err := h.config.RuntimeAssetsProvider(ctx)
 	if err != nil {
 		// Fail closed even in existing containers: their cached env may contain
 		// legacy values or lack the current profile's protected names.
-		return envVars, fmt.Errorf("failed to fetch runtime assets: %w", err)
+		return envVars, networkAuditSettings{}, fmt.Errorf("failed to fetch runtime assets: %w", err)
 	}
 	if containerID == "" {
 		if err := applyStandaloneRuntimeFiles(h.config.ContainerWorkDir, assets.Files); err != nil {
-			return envVars, fmt.Errorf("failed to apply runtime files: %w", err)
+			return envVars, networkAuditSettings{}, fmt.Errorf("failed to apply runtime files: %w", err)
 		}
 	}
 	envVars, err = appendRuntimeEnvVars(envVars, secretEnvKeys, assets.EnvVars)
-	if err != nil {
-		return envVars, err
-	}
-	return envVars, nil
+	return envVars, networkAuditSettings{enabled: assets.NetworkAudit, maxRows: assets.NetworkAuditMaxRows}, err
 }
 
 func (h *SessionHost) trackCredentialInjection(agentType string, info agentCommandInfo, cred *agentCredential) {
@@ -453,7 +452,7 @@ func (h *SessionHost) startAgentProcess(startup *agentStartup) (agentProcess, er
 	if launcher == nil {
 		launcher = DockerExecLauncher{}
 	}
-	return launcher.Start(ProcessConfig{
+	return h.launchObservedProcess(launcher, startup.networkAudit, ProcessConfig{
 		ContainerID:   startup.containerID,
 		ContainerUser: h.config.ContainerUser,
 		AcpCommand:    startup.info.command,

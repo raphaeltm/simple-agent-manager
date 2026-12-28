@@ -86,7 +86,7 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 		return nil, err
 	}
 	// A cloud host's metadata service hands out that host's credentials to anything that asks.
-	rule := fmt.Sprintf("block return out quick from any to %s user %d >< %d\n", metadataNetwork, firstUserID-1, firstUserID+accountLimit+1)
+	rule := fmt.Sprintf("block return out quick from any to %s user %d >< %d\n", metadataNetwork, firstUserID-1, firstUserID+dockerNumber+1)
 	filter := exec.CommandContext(ctx, "/sbin/pfctl", "-a", filterAnchor, "-f", "-")
 	filter.Stdin = strings.NewReader(rule)
 	if out, err := filter.CombinedOutput(); err != nil {
@@ -121,7 +121,7 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	name := accountName(number)
 	dir := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
 	port := firstPort + 2*number
-	return place{Dir: dir, UserID: firstUserID + number,
+	at := place{Dir: dir, UserID: firstUserID + number,
 		Ports: slotPorts{Agent: port, Broker: port + 1},
 		Path:  []string{"/opt/homebrew/bin"},
 		// Tools such as XcodeGen refuse to run without a user name, and CocoaPods without a UTF-8
@@ -129,8 +129,13 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run"),
 			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number),
 			// The Mac's own Git settings ask the keychain for a password before they ask SAM.
-			"GIT_CONFIG_NOSYSTEM=1"},
-	}, nil
+			"GIT_CONFIG_NOSYSTEM=1", "XCODE_XCCONFIG_FILE=" + xcodeSettingsFile(dir)},
+	}
+	if docker := (macDocker{a.layout}); docker.on() {
+		at.Path = append([]string{docker.client()}, at.Path...) // before a client of the owner's
+		at.Env = append(at.Env, docker.environment(filepath.Base(slotDir))...)
+	}
+	return at, nil
 }
 
 // numbering keeps the links in place while someone looks for a free number.
@@ -141,9 +146,26 @@ var numbering sync.Mutex
 func (a accountLauncher) claim(slotDir string) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
-	entries, err := os.ReadDir(a.layout.Slots())
+	taken, err := a.taken()
 	if err != nil {
 		return 0, err
+	}
+	docker := macDocker{a.layout}
+	for number := range accountLimit {
+		if taken[number] || foreign(number) || docker.mayHold(number) {
+			continue
+		}
+		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
+		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
+	}
+	return 0, errors.New("this Mac has no room for another workspace")
+}
+
+// taken are the numbers that chats have. The caller holds numbering.
+func (a accountLauncher) taken() (map[int]bool, error) {
+	entries, err := os.ReadDir(a.layout.Slots())
+	if err != nil {
+		return nil, err
 	}
 	taken := map[int]bool{}
 	for _, entry := range entries {
@@ -152,18 +174,11 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 			continue // deleted since
 		}
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		taken[number] = true
 	}
-	for number := range accountLimit {
-		if taken[number] || foreign(number) {
-			continue
-		}
-		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
-		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
-	}
-	return 0, errors.New("this Mac has no room for another workspace")
+	return taken, nil
 }
 
 // moveSlotDir gives the files of one slot to another.
@@ -207,13 +222,7 @@ func (a accountLauncher) shareTools(ctx context.Context, number int) {
 	write := a.as(number, "/bin/sh", "-c", "/bin/rm -rf "+userTools+" && /usr/bin/base64 -d > "+userTools)
 	write.Stdin = strings.NewReader(answers)
 	if err == nil {
-		err = write.Start()
-	}
-	if err == nil {
-		// The workspace may have put something there that takes no end.
-		limit := time.AfterFunc(shareTimeout, func() { _ = syscall.Kill(-write.Process.Pid, syscall.SIGKILL) })
-		err = write.Wait()
-		limit.Stop()
+		err = runFor(ctx, write, shareTimeout)
 	}
 	if err != nil {
 		slog.Warn("machine: this workspace has to look for Apple's tools itself", "error", err)
@@ -268,75 +277,6 @@ func give(ctx context.Context, owner string, folders ...string) error {
 
 func tail(text string, limit int) string { return text[max(0, len(text)-limit):] }
 
-func dscl(ctx context.Context, args ...string) error {
-	return command(ctx, "/usr/bin/dscl", append([]string{"."}, args...)...)
-}
-
-// record reads what macOS knows of a user or group. One that does not exist has no values.
-func record(ctx context.Context, path string, keys ...string) map[string]string {
-	out, _ := output(ctx, "/usr/bin/dscl", append([]string{".", "-read", path}, keys...)...)
-	values := map[string]string{}
-	for line := range strings.Lines(out) {
-		if key, value, ok := strings.Cut(strings.TrimPrefix(line, "dsAttrTypeNative:"), ": "); ok {
-			values[key] = strings.TrimSpace(value)
-		}
-	}
-	return values
-}
-
-// createAccount makes the hidden user, or completes what is left of an earlier attempt.
-func (a accountLauncher) createAccount(ctx context.Context, number int, home string) error {
-	id, user, group := strconv.Itoa(firstUserID+number), "/Users/"+accountName(number), "/Groups/"+accountName(number)
-	fixed := [][2]string{
-		// macOS names the user's folder in /var/folders after this id, so a number keeps one folder
-		// there. Only a new user can get an id of our choice, so it comes first.
-		{"GeneratedUID", fmt.Sprintf("53414D00-0000-4000-8000-%012X", number)},
-		{"UniqueID", id}, {"NFSHomeDirectory", home},
-	}
-	has := record(ctx, user, "GeneratedUID", "UniqueID", "NFSHomeDirectory")
-	for _, value := range fixed {
-		if was := has[value[0]]; was != "" && was != value[1] { // SAM was installed elsewhere before
-			if err := dscl(ctx, "-delete", user); err != nil {
-				return err
-			}
-			has = nil
-			break
-		}
-	}
-	for _, value := range fixed {
-		// Not even the same value may be written again.
-		if has[value[0]] == "" {
-			if err := dscl(ctx, "-create", user, value[0], value[1]); err != nil {
-				return err
-			}
-		}
-	}
-	for _, record := range [][]string{
-		{group}, {group, "PrimaryGroupID", id}, {group, "Password", "*"},
-		{user, "PrimaryGroupID", id}, {user, "IsHidden", "1"},
-		// Nobody signs in as this user, whatever the workspace writes into its home.
-		{user, "Password", "*"}, {user, "UserShell", "/usr/bin/false"},
-	} {
-		if err := dscl(ctx, append([]string{"-create"}, record...)...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (accountLauncher) deleteAccount(ctx context.Context, number int) error {
-	var failed error
-	for _, kind := range []string{"/Users", "/Groups"} {
-		names, err := output(ctx, "/usr/bin/dscl", ".", "-list", kind)
-		if err != nil {
-			failed = errors.Join(failed, err)
-		} else if slices.Contains(strings.Fields(names), accountName(number)) {
-			failed = errors.Join(failed, dscl(ctx, "-delete", kind+"/"+accountName(number)))
-		}
-	}
-	return failed
-}
-
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
@@ -351,11 +291,23 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
+	if err := a.giveBuilds(ctx, spec.WorkspaceID, at.Dir, number); err != nil {
+		return "", err
+	}
 	settings, err := os.ReadFile(spec.EnvFile)
 	if err != nil {
 		return "", err
 	}
 	a.shareTools(ctx, number)
+	docker := macDocker{a.layout}
+	withDocker := docker.on()
+	if withDocker {
+		docker.finish(ctx, number)
+		go a.finishEarlier(context.WithoutCancel(ctx))
+		if err := a.openToDocker(ctx, at, number); err != nil {
+			slog.Warn("machine: containers cannot use this workspace's files", "workspaceId", spec.WorkspaceID, "error", err)
+		}
+	}
 	log, err := os.OpenFile(a.layout.SlotLog(spec.WorkspaceID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -364,6 +316,9 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
 	if err != nil {
 		return "", err
+	}
+	if withDocker {
+		docker.admit(cmd)
 	}
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := startHandedOver(cmd, secret); err != nil {
@@ -473,6 +428,11 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.kill(ctx, number); err != nil {
+		return err
+	}
+	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
+	a.leaveBuilds(ctx, workspaceID, number)
 	if err := a.clearAccount(ctx, number); err != nil {
 		return err
 	}

@@ -60,7 +60,7 @@ vi.mock('../../../src/services/jwt', () => ({
 
 import { machinesRoutes } from '../../../src/routes/machines';
 import { MACHINE_SETTINGS } from '../../../src/services/admin-settings-machine-definitions';
-import { endOpenToolUpdates } from '../../../src/services/machine-tool-updates';
+import { endOpenToolUpdates, recordMachineTools } from '../../../src/services/machine-tool-updates';
 import {
   completeFactorEnrollment,
   confirmTotpSetup,
@@ -601,6 +601,17 @@ describe('a machine and its update', () => {
     ['text', 'docker'],
     ['markup in a version', [{ ...DOCKER, version: '<script>' }]],
     ['a hundred tools', Array.from({ length: 100 }, () => DOCKER)],
+    ['an invalid Apple check status', [{ ...DOCKER, checkStatus: 'secret' }]],
+    ['an invalid FileVault state', [{ ...DOCKER, fileVault: 'private' }]],
+    [
+      'too many OS offers',
+      [{ ...DOCKER, osUpdates: Array.from({ length: 21 }, () => ({ version: '27.3' })) }],
+    ],
+    ['a negative download size', [{ ...DOCKER, osUpdates: [{ version: '27.3', sizeKB: -1 }] }]],
+    [
+      'an invalid restart flag',
+      [{ ...DOCKER, osUpdates: [{ version: '27.3', restartRequired: 'yes' }] }],
+    ],
   ])('keeps its token and its last report when it reports %s', async (_what, tools) => {
     await collect(machine, tools);
     expect((await listed(machine)).tools).toMatchObject([{ id: 'docker', version: '27.3.1' }]);
@@ -639,6 +650,51 @@ describe('a machine and its update', () => {
 });
 
 describe('what a machine says about its tools', () => {
+  it('round-trips read-only Mac observations and refuses Apple update requests', async () => {
+    const tools = [
+      {
+        id: 'macos',
+        version: '26.7.4',
+        canUpdate: false,
+        checkStatus: 'available',
+        fileVault: 'on',
+        osUpdates: [
+          { version: '27.3', restartRequired: true, sizeKB: 9000000 },
+          { version: '26.7.5' },
+        ],
+      },
+      {
+        id: 'xcode',
+        version: 'unknown',
+        canUpdate: false,
+        checkStatus: 'available',
+        latest: '27.3',
+        minimumOS: '26.6',
+        selection: 'command_line_tools',
+      },
+    ];
+    const mac = await join('Test Mac', tools);
+    expect((await listed(mac)).tools).toMatchObject(tools);
+    const stored = sqlite
+      .prepare('SELECT tools_json FROM machine_enrollments WHERE node_id = ?')
+      .get(mac.id);
+    await collect(mac, tools);
+    expect(
+      sqlite.prepare('SELECT tools_json FROM machine_enrollments WHERE node_id = ?').get(mac.id)
+    ).toEqual(stored);
+    const reportJSON = (stored as { tools_json: string }).tools_json;
+    const prepare = vi.spyOn(env.DATABASE, 'prepare');
+    await recordMachineTools(env, { nodeId: mac.id, tools: reportJSON }, tools);
+    expect(prepare).not.toHaveBeenCalled();
+    prepare.mockRestore();
+    // No volatile timestamps travel in the report.
+    expect(JSON.stringify((await listed(mac)).tools)).not.toContain('checkedAt');
+    confirm();
+    expect((await ask(mac, 'macos')).status).toBe(400);
+    confirm();
+    expect((await ask(mac, 'xcode')).status).toBe(400);
+  });
+
   it.each([
     ['a version its makers dropped', { ...DOCKER, version: '28.5.0' }, true],
     ['a supported version', { ...DOCKER, version: '29.0.0' }, false],
