@@ -22,6 +22,11 @@ When the VM agent needs to make critical HTTP calls to the control plane (e.g., 
 - `systemctl disable` only prevents boot-time auto-start, NOT runtime restarts
 - `systemctl mask` requires `daemon-reload` to take effect on a running service
 - **Solution**: Block forever with `select {}` after requesting shutdown. The VM will be deleted externally.
+- A stop ends only when every process in the unit's cgroup is gone, not when the agent is. The
+  devcontainer CLI leaves an attached `docker run --sig-proxy=false` client there, and that client
+  ignores SIGTERM: until 2026-12-28 every stop and crash waited the full 90 s for it. The unit sets
+  `KillMode=mixed` (`packages/cloud-init/src/template.ts`). Measure a changed unit on a real VM with
+  a running workspace, from the journal's stop and start lines: an idle VM has no such client
 
 ## Defense-in-Depth for Async Operations
 
