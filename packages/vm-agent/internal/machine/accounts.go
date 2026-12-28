@@ -337,19 +337,6 @@ func (accountLauncher) deleteAccount(ctx context.Context, number int) error {
 	return failed
 }
 
-// as is a command that runs as a chat's user. It is not bound to a context: a slot must outlive the
-// call that started it, and the supervisor.
-func (accountLauncher) as(number int, name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
-	id := uint32(firstUserID + number)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: id, Gid: id}}
-	return cmd
-}
-
-// ShieldsSecret: the start-up protection a Linux slot has is not in place on macOS yet. Tracked by
-// tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md.
-func (accountLauncher) ShieldsSecret() bool { return false }
-
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
@@ -364,21 +351,22 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
-	// Agents like to put things in /tmp, which all chats of a Mac share. So what a chat makes is its own.
-	cmd := a.as(number, "/bin/sh", "-c", `umask 077 && exec "$0"`, spec.Binary)
-	env, err := os.ReadFile(spec.EnvFile)
+	settings, err := os.ReadFile(spec.EnvFile)
 	if err != nil {
 		return "", err
 	}
-	cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), at.Dir
 	a.shareTools(ctx, number)
 	log, err := os.OpenFile(a.layout.SlotLog(spec.WorkspaceID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer log.Close()
+	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
+	if err != nil {
+		return "", err
+	}
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
+	if err := startHandedOver(cmd, secret); err != nil {
 		return "", err
 	}
 	go func() { _ = cmd.Wait() }()
