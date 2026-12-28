@@ -248,6 +248,12 @@ function containsControlCharacter(value: string): boolean {
   });
 }
 
+function normalizeToolName(value: unknown, maxBytes: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const name = truncateUtf8(value.trim(), maxBytes);
+  return name && !containsControlCharacter(name) ? name : undefined;
+}
+
 function normalizeResourceToolSpan(
   value: unknown,
   maxToolNameBytes: number
@@ -261,12 +267,8 @@ function normalizeResourceToolSpan(
   if (typeof value.kind === 'string' && RESOURCE_TOOL_KINDS.has(value.kind)) {
     span.kind = value.kind;
   }
-  if (typeof value.toolName === 'string') {
-    const normalizedName = truncateUtf8(value.toolName.trim(), maxToolNameBytes);
-    if (normalizedName && !containsControlCharacter(normalizedName)) {
-      span.toolName = normalizedName;
-    }
-  }
+  const normalizedName = normalizeToolName(value.toolName, maxToolNameBytes);
+  if (normalizedName) span.toolName = normalizedName;
   if (typeof value.endedAt === 'number' && Number.isFinite(value.endedAt)) {
     span.endedAt = value.endedAt;
   }

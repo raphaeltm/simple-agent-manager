@@ -131,21 +131,13 @@ func summarize(samples []Sample, interval time.Duration) summaryPayload {
 			cpuSamples++
 		}
 		totalCPU += s.CPUMillis
-		if s.CPUMillis > peakCPU {
-			peakCPU = s.CPUMillis
-		}
+		peakCPU = max(peakCPU, s.CPUMillis)
 		totalMem += s.MemoryBytes
-		if s.MemoryBytes > peakMem {
-			peakMem = s.MemoryBytes
-		}
-		if s.MemoryPeakBytes > kernelPeak {
-			kernelPeak = s.MemoryPeakBytes
-		}
+		peakMem = max(peakMem, s.MemoryBytes)
+		kernelPeak = max(kernelPeak, s.MemoryPeakBytes)
 		if s.MemoryWorkingSetBytes != nil {
 			totalWorkingSet += *s.MemoryWorkingSetBytes
-			if *s.MemoryWorkingSetBytes > peakWorkingSet {
-				peakWorkingSet = *s.MemoryWorkingSetBytes
-			}
+			peakWorkingSet = max(peakWorkingSet, *s.MemoryWorkingSetBytes)
 			workingSetSamples++
 		}
 		read += s.IOReadBytes

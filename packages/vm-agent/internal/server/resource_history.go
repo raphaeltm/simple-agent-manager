@@ -90,10 +90,7 @@ func (s *Server) ensureResourceHistoryForRuntime(runtime *WorkspaceRuntime) {
 	// telemetry). A stale runtime snapshot must not recreate a stopped collector.
 	s.workspaceMu.RLock()
 	current := s.workspaces[workspaceID]
-	inactive := current == nil
-	if current != nil {
-		inactive = current.Status == "stopped" || current.Status == "evicted" || current.Status == "stopping"
-	}
+	inactive := current == nil || current.Status == "stopped" || current.Status == "evicted" || current.Status == "stopping"
 	s.resourceHistoryMu.Lock()
 	s.workspaceMu.RUnlock()
 	if inactive || s.historyShutdown || s.resourceHistoryStops[workspaceID] != nil {

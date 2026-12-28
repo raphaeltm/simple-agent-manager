@@ -32,14 +32,7 @@ func TestMachineNetworkOnlyForAnIsolatedSlot(t *testing.T) {
 		if measured.MemoryBytes != 123 {
 			t.Fatal("machine usage was lost")
 		}
-		if private {
-			if measured.NetworkReceivedBytes == nil || *measured.NetworkReceivedBytes != 5 ||
-				measured.NetworkSentBytes == nil || *measured.NetworkSentBytes != 10 {
-				t.Errorf("shared network should be counted once: %+v", measured)
-			}
-		} else if measured.NetworkReceivedBytes != nil || measured.NetworkSentBytes != nil {
-			t.Error("collected machine-wide counters")
-		}
+		assertSlotNetworkSample(t, measured, private)
 		for _, line := range []string{
 			interfaceLine("eth1", 900, 999), // same number of interfaces, different identity
 			interfaceLine("eth1", 999, 999) + interfaceLine("eth2", 30, 40),
@@ -50,6 +43,20 @@ func TestMachineNetworkOnlyForAnIsolatedSlot(t *testing.T) {
 				t.Errorf("expected a gap, got %+v", got)
 			}
 		}
+	}
+}
+
+func assertSlotNetworkSample(t *testing.T, measured Sample, private bool) {
+	t.Helper()
+	if !private {
+		if measured.NetworkReceivedBytes != nil || measured.NetworkSentBytes != nil {
+			t.Error("collected machine-wide counters")
+		}
+		return
+	}
+	if measured.NetworkReceivedBytes == nil || *measured.NetworkReceivedBytes != 5 ||
+		measured.NetworkSentBytes == nil || *measured.NetworkSentBytes != 10 {
+		t.Errorf("shared network should be counted once: %+v", measured)
 	}
 }
 

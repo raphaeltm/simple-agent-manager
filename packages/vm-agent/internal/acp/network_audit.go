@@ -42,10 +42,38 @@ func wantsNetworkAudit(env []string) bool {
 	return enabled
 }
 
+func readNetworkReports(out io.Reader, sink networkObserver, ready chan<- string, lost chan<- struct{}, unavailable func()) {
+	defer close(ready)
+	scanner := bufio.NewScanner(out)
+	scanner.Buffer(make([]byte, 1024), 1024)
+	if !scanner.Scan() {
+		return
+	}
+	var hello struct {
+		Port     int
+		Password string
+	}
+	if json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Port < 1 || hello.Port > 65535 || !relayPassword.MatchString(hello.Password) {
+		return
+	}
+	ready <- fmt.Sprintf("http://sam:%s@127.0.0.1:%d", hello.Password, hello.Port)
+	for scanner.Scan() {
+		var r NetworkReport
+		if json.Unmarshal(scanner.Bytes(), &r) == nil {
+			sink.RecordNetworkReport(r)
+		} else {
+			unavailable()
+		}
+	}
+	close(lost)
+}
+
 // The relay runs in the workspace, never on a Docker host. Start it without
 // the adapter's credentials. A missing runtime must not block agent launch.
 func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink networkObserver) (func(), <-chan struct{}) {
-	noop := func() {}
+	noop := func() {
+		// No attached helper to stop.
+	}
 	if sink == nil || !wantsNetworkAudit(cfg.EnvVars) {
 		return noop, nil
 	}
@@ -62,31 +90,7 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 	go func() { _, _ = io.Copy(io.Discard, helper.Stderr()) }()
 	ready := make(chan string, 1)
 	lost := make(chan struct{})
-	go func() {
-		defer close(ready)
-		scanner := bufio.NewScanner(helper.Stdout())
-		scanner.Buffer(make([]byte, 1024), 1024)
-		if !scanner.Scan() {
-			return
-		}
-		var hello struct {
-			Port     int
-			Password string
-		}
-		if json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Port < 1 || hello.Port > 65535 || !relayPassword.MatchString(hello.Password) {
-			return
-		}
-		ready <- fmt.Sprintf("http://sam:%s@127.0.0.1:%d", hello.Password, hello.Port)
-		for scanner.Scan() {
-			var r NetworkReport
-			if json.Unmarshal(scanner.Bytes(), &r) == nil {
-				sink.RecordNetworkReport(r)
-			} else {
-				unavailable()
-			}
-		}
-		close(lost)
-	}()
+	go readNetworkReports(helper.Stdout(), sink, ready, lost, unavailable)
 	select {
 	case endpoint := <-ready:
 		if endpoint != "" {

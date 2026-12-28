@@ -43,28 +43,32 @@ func values(args []string, flag string) (out []string) {
 	return out
 }
 
+func assertContainerIsolation(t *testing.T, layout Layout, name string, args []string) {
+	t.Helper()
+	line := strings.Join(args, " ")
+	for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--network host", "--pid=", "--pid host", "0.0.0.0", layout.State() + ":"} {
+		if strings.Contains(line, forbidden) {
+			t.Errorf("%s has %q: %s", name, forbidden, line)
+		}
+	}
+	for _, mount := range values(args, "--volume") {
+		source, options, _ := strings.Cut(mount, ":")
+		// The slot could replace anything inside its directory with a link to elsewhere.
+		if strings.HasPrefix(source, layout.SlotDir("01WS")+"/") {
+			t.Errorf("%s mounts %s, which the workspace controls", name, source)
+		}
+		if source != layout.SlotDir("01WS") && !strings.HasSuffix(options, ":ro") {
+			t.Errorf("%s can write to %s", name, source)
+		}
+	}
+}
+
 func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	layout := Layout{Root: "/opt/sam"}
 	c := containerLauncher{layout: layout, innerProfile: appArmorProfile}
 	slot, inner := c.slotArgs(testSpec(layout)), c.innerArgs(testSpec(layout))
-	for name, args := range map[string][]string{"workspace": slot, "inner docker": inner} {
-		line := strings.Join(args, " ")
-		for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--network host", "--pid=", "--pid host", "0.0.0.0", layout.State() + ":"} {
-			if strings.Contains(line, forbidden) {
-				t.Errorf("%s has %q: %s", name, forbidden, line)
-			}
-		}
-		for _, mount := range values(args, "--volume") {
-			source, options, _ := strings.Cut(mount, ":")
-			// The slot could replace anything inside its directory with a link to elsewhere.
-			if strings.HasPrefix(source, layout.SlotDir("01WS")+"/") {
-				t.Errorf("%s mounts %s, which the workspace controls", name, source)
-			}
-			if source != layout.SlotDir("01WS") && !strings.HasSuffix(options, ":ro") {
-				t.Errorf("%s can write to %s", name, source)
-			}
-		}
-	}
+	assertContainerIsolation(t, layout, "workspace", slot)
+	assertContainerIsolation(t, layout, "inner docker", inner)
 	// Agents remember absolute paths, so a chat must find its files where they were before it slept.
 	if mounts := values(slot, "--volume"); !slices.Contains(mounts, layout.SlotDir("01WS")+":/workspaces") {
 		t.Errorf("the workspace's files are elsewhere: %v", mounts)
