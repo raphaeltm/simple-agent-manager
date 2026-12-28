@@ -687,6 +687,18 @@ Codex sessions trust the repository's `.codex/` folder the same way: the Codex a
 
 Escaping a devcontainer reaches only the user's own VM, whether the escape comes from repository configuration, user code or an agent. On that VM it can reach the user's other workspaces on the node and the credentials the node holds for them. Opening a repository in SAM trusts its devcontainer the same way opening it in VS Code Dev Containers or GitHub Codespaces does. That repository's code already runs with the user's credentials inside the workspace.
 
+### Chat settings kept for an agent restart
+
+So that a chat survives a restart of its VM agent, the agent keeps one file per chat beside its state
+database (`/var/lib/vm-agent/sessions/<sessionId>.json` on a rented VM), in a `0700` directory with
+`0600` files owned by the agent's user (root on a rented VM), outside every container, so the coding
+agent cannot read it. It holds ids, the chat's settings, its last status and the coding agent's
+conversation id, never a credential: keys are fetched from SAM again when the agent starts. The file
+names are checked through `os.Root`, so a session id from a request cannot point outside the
+directory. A file is removed when its chat is stopped or its workspace ends
+(`packages/vm-agent/internal/server/session_restart_memory.go`); the
+[VM agent reference](/docs/reference/vm-agent/#chats-after-an-agent-restart) has the full lifecycle.
+
 ### Stored devcontainer images
 
 A node keeps built devcontainer images in the installation's R2 bucket through presigned links
