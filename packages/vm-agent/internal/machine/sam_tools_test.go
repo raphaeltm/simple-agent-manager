@@ -449,3 +449,33 @@ func TestDeletingAWorkspaceEndsItsChatsSamTools(t *testing.T) {
 		t.Fatal("the record with the tokens is still there")
 	}
 }
+
+// An answer from SAM longer than a slot may receive is refused whole, on the plain path and the
+// stand-in path alike: a cut-off body must never reach the slot as SAM's answer. The answer just
+// under the limit is the control.
+func TestBrokerRefusesAnAnswerLongerThanASlotMayReceive(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	standIn := samEntry(t, got)["token"].(string)
+	secret := r.slots.get("WS1").Secret
+	const path = "/api/workspaces/WS1/mcp-token/renew"
+	for name, size := range map[string]int{"at the limit": maxControlPlaneBytes, "one byte over": maxControlPlaneBytes + 1} {
+		t.Run(name, func(t *testing.T) {
+			r.sam.mu.Lock()
+			r.sam.files = map[string]string{path: `{"renewed":false,"pad":"` + strings.Repeat("x", size-len(`{"renewed":false,"pad":""}`)) + `"}`}
+			r.sam.mu.Unlock()
+			plain := call(r.broker, "POST", "/slots/WS1"+path, "cb-WS1", nil, renewal("direct-token", secret))
+			viaStandIn := call(r.broker, "POST", "/slots/WS1"+path, "cb-WS1", nil, renewal(standIn, secret))
+			if size > maxControlPlaneBytes {
+				if plain.Code != http.StatusBadGateway || viaStandIn.Code != http.StatusBadGateway {
+					t.Fatalf("oversized answer: plain %d, stand-in %d", plain.Code, viaStandIn.Code)
+				}
+			} else if plain.Code != http.StatusOK || plain.Body.Len() != size {
+				t.Fatalf("answer at the limit: %d, %d bytes", plain.Code, plain.Body.Len())
+			}
+			if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken {
+				t.Fatal("the record changed")
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	pathpkg "path"
@@ -143,7 +144,8 @@ func (b *broker) forward(w http.ResponseWriter, r *http.Request, path, authoriza
 	_, _ = w.Write(answer)
 }
 
-// send passes a slot's call on to SAM and returns SAM's answer, at most maxControlPlaneBytes of it.
+// send passes a slot's call on to SAM and returns SAM's answer. An answer longer than
+// maxControlPlaneBytes is an error: the slot must not take a cut-off body for SAM's answer.
 func (b *broker) send(r *http.Request, path, authorization string, body []byte) (int, http.Header, []byte, error) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, strings.TrimRight(b.cp.id.ControlPlaneURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
@@ -160,12 +162,17 @@ func (b *broker) send(r *http.Request, path, authorization string, body []byte) 
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxControlPlaneBytes))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxControlPlaneBytes+1))
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	if len(answer) > maxControlPlaneBytes {
+		return 0, nil, nil, errAnswerTooLong
+	}
 	return resp.StatusCode, resp.Header, answer, nil
 }
+
+var errAnswerTooLong = errors.New("SAM's answer is longer than a slot may receive")
 
 func reply(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
