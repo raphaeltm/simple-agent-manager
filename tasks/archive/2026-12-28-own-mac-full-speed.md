@@ -11,14 +11,16 @@ the first build of a real iPhone app took 208 seconds in an account started the 
 - `launchdService.Definition` (`packages/vm-agent/internal/machine/service.go`) had no `ProcessType`. Apple's
   `launchd.plist` manual: without it "the system will apply light resource limits to the job, throttling its
   CPU usage and I/O bandwidth". `Interactive` applies none. The limit counts for all that the job starts.
-- Same Mac, same app, new account each time: 208 and 199 seconds without the key, 145 and 139 with it.
+- Same Mac, same app, new account each time, next to a simulator that was just started: 208 and 199 seconds
+  without the key, 145 and 139 with it. Without a simulator: 61 and 61 seconds without the key, 58 and 58 with it.
+  So the limit costs little when a build has the Mac to itself, and much when something else wants the processor.
 - The same build by the signed-in user in a terminal: 75 to 80 seconds. The rest of the difference is not the limit
   but the simulator (below). Measurements: idea `01MAX4AMHCEDBXZJECR2ZBE27C`.
-- The same first build takes 59 seconds when no simulator is running, and 136 next to a simulator that was just
+- The larger part is the order: the same first build takes 59 seconds when no simulator is running, and 136 next to a simulator that was just
   started for the first time: a new one keeps the processor busy for a minute or more. The account and the way
   the chat is started cost nothing. So agents have to know the better order; nothing told them that they work on
   a person's own Mac at all.
-- Two chats building at once take twice as long each. The processor is the limit, not memory.
+- Two chats that build at once take 100 seconds each without simulators. The processor is the limit, not memory.
 - A machine updates only its program (`trial.go`), so Macs that joined earlier keep the old definition.
 - systemd has no such limit for a service, so Linux does not change.
 

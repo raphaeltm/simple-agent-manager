@@ -112,8 +112,9 @@ Because of the shared ports, a chat on a Mac can also reach the servers of other
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
-become slower. Older versions of SAM did not ask macOS for that. If you added your Mac with a version before
-`v2026.12.29`, restart the Mac once after SAM's next update has reached it.
+become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
+such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's
+next update has reached it.
 
 A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
 time takes about twice as long. SAM tells the agents on a Mac to build first and start the simulator after that.

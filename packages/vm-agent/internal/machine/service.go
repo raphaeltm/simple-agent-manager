@@ -77,7 +77,8 @@ func (l Layout) machineLog() string { return filepath.Join(l.State(), "machine.l
 
 // Definition has AbandonProcessGroup so that slots keep running while the supervisor restarts for an
 // update. ProcessType counts for all that the chats start: without it macOS limits the processor and
-// disk time of a service, and the same Xcode build took 208 seconds in place of 145.
+// disk time of a service. A build alone on the Mac hardly notices (61 seconds, 58 with it), but next to
+// a new simulator the same build took 199 to 208 seconds in place of 132 to 145.
 func (launchdService) Definition(layout Layout) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

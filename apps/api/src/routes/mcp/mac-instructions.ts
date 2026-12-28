@@ -3,7 +3,7 @@
  * the agent sees a Mac, but not that other chats use it too, or what costs time there.
  *
  * Measured on an M2 Pro with Xcode 27: a new simulator keeps the processor busy for a minute or more
- * after its first start, and the first build of an app next to it took 136 seconds in place of 59
+ * after its first start, and the first build of an app next to it took 132 to 145 seconds in place of 59
  * (idea 01MAX4AMHCEDBXZJECR2ZBE27C).
  */
 import type { Env } from '../../env';
