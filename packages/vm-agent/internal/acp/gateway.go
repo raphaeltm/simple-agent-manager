@@ -169,6 +169,10 @@ type GatewayConfig struct {
 	RuntimeIdentity string
 	// CallbackToken is the JWT for authenticating with the control plane.
 	CallbackToken string
+	// RequireWorkspaceToken refuses to start an agent while the host has no workspace token, with
+	// a reason the person sees. Set in a workspace slot on someone's own machine, where nothing
+	// may stand in for the workspace's own token (server/slot_workspace_token.go).
+	RequireWorkspaceToken bool
 	// ContainerResolver returns the devcontainer's Docker container ID.
 	ContainerResolver func() (string, error)
 	// ContainerUser is the user to run as inside the container.

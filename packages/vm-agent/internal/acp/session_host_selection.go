@@ -61,6 +61,11 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 		return err
 	}
 
+	if err := h.requireWorkspaceToken(); err != nil {
+		h.failAgentSelection(agentType, workspaceTokenMissingStep, err.Error(), err)
+		return err
+	}
+
 	cred, err := h.fetchAgentKey(ctx, agentType)
 	if err != nil {
 		message := "Agent connection could not be checked"

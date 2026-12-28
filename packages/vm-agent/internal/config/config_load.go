@@ -80,6 +80,7 @@ func Load() (*Config, error) {
 		JWKSEndpoint:    getEnv("JWKS_ENDPOINT", ""),
 
 		NodeControlPlaneURL:     getEnv("NODE_CONTROL_PLANE_URL", controlPlaneURL),
+		MachineSlot:             strings.TrimSpace(os.Getenv(EnvSlotBrokerSocket)) != "",
 		ResumeSessionsOnStart:   getEnvBool("RESUME_SESSIONS_ON_START", false),
 		WorkspaceFilesKept:      getEnvBool("WORKSPACE_FILES_KEPT", false),
 		GitCredentialHelperPath: getEnv("GIT_CREDENTIAL_HELPER_PATH", DefaultGitCredentialHelperPath),

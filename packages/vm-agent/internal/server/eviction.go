@@ -113,8 +113,8 @@ func (s *Server) evictionSessionSnapshotInput(workspaceID string) (*sessionSnaps
 	}
 
 	callbackToken := strings.TrimSpace(runtime.CallbackToken)
-	if callbackToken == "" && s.config != nil {
-		callbackToken = strings.TrimSpace(s.config.CallbackToken)
+	if callbackToken == "" {
+		callbackToken = s.startupTokenAsWorkspaceToken(workspaceID, tokenReaderEviction)
 	}
 	if callbackToken == "" {
 		return nil, fmt.Errorf("workspace %s has no callback token for eviction snapshot", workspaceID)

@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 // slotPorts are what a slot's agent listens on, all of them on loopback: for the agent itself, for
@@ -22,7 +24,7 @@ var containerPorts = slotPorts{Agent: 18100, Tunnel: 18101, Broker: 18099}
 const (
 	// slotIngressPort is where a container lets the machine in, which cannot reach its loopback.
 	slotIngressPort = 18102
-	brokerSocketEnv = "SAM_SLOT_BROKER_SOCKET"
+	brokerSocketEnv = config.EnvSlotBrokerSocket
 	brokerPortEnv   = "SAM_SLOT_BROKER_PORT"
 	// ownNetworkEnv is set for a slot whose network is its own, and not the machine's.
 	ownNetworkEnv = "SAM_SLOT_OWN_NETWORK"

@@ -33,7 +33,7 @@ func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
 			ContainerLabelValue: strings.TrimSpace(cfg.ContainerLabelValue),
 			ContainerWorkDir:    strings.TrimSpace(cfg.ContainerWorkDir),
 			ContainerUser:       strings.TrimSpace(cfg.ContainerUser),
-			CallbackToken:       strings.TrimSpace(cfg.CallbackToken),
+			CallbackToken:       bootWorkspaceStartupToken(cfg),
 			ProjectID:           strings.TrimSpace(cfg.ProjectID),
 			ChatSessionID:       strings.TrimSpace(cfg.ChatSessionID),
 			TaskID:              strings.TrimSpace(cfg.TaskID),
@@ -61,8 +61,9 @@ func (s *Server) initializeBootWorkspace(cfg *config.Config) error {
 			s.workspaces[cfg.WorkspaceID].EvictionGeneration = meta.EvictionGeneration
 			if cfg.ResumeSessionsOnStart {
 				runtime := s.workspaces[cfg.WorkspaceID]
-				// The workspace's own callback token: cfg.CallbackToken is only the node's.
-				runtime.CallbackToken = firstNonEmpty(meta.CallbackToken, cfg.CallbackToken)
+				// The workspace's own callback token, kept from its last run. cfg.CallbackToken is
+				// only the node's (in a slot, the slot secret), so it never stands in for it.
+				runtime.CallbackToken = firstNonEmpty(meta.CallbackToken, bootWorkspaceStartupToken(cfg))
 				// All that SAM's create call said about the repository. The Git credential checks
 				// refuse a workspace that knows only part of it.
 				runtime.RepoProvider, runtime.CloneURL = meta.RepoProvider, meta.CloneURL

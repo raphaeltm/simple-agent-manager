@@ -58,8 +58,10 @@ func (s *Server) UpdateAfterBootstrap(cfg *config.Config) {
 	// state. Do not propagate node-level fallback tokens to reporters.
 	s.setTokenAllReporters()
 
-	// Update ACP gateway config with the callback token.
-	s.acpConfig.CallbackToken = cfg.CallbackToken
+	// Update ACP gateway config with the callback token. In a machine slot the start-up value is
+	// the slot secret, which must never become a session host's token (slot_workspace_token.go).
+	startupToken := bootWorkspaceStartupToken(cfg)
+	s.acpConfig.CallbackToken = startupToken
 
 	// Propagate the detected devcontainer user to the ACP
 	// gateway config. Bootstrap detects the container user (e.g. "node") via
@@ -75,12 +77,16 @@ func (s *Server) UpdateAfterBootstrap(cfg *config.Config) {
 		slog.Info("Propagated bootstrap container user", "user", detectedUser)
 	}
 
-	// Update workspace runtime with the callback token.
-	s.workspaceMu.Lock()
-	if ws, ok := s.workspaces[cfg.WorkspaceID]; ok {
-		ws.CallbackToken = cfg.CallbackToken
+	// Update workspace runtime with the callback token. A slot has no start-up workspace token, and
+	// its runtime may already hold the token kept from its last run (initializeBootWorkspace): this
+	// must not overwrite that one.
+	if startupToken != "" {
+		s.workspaceMu.Lock()
+		if ws, ok := s.workspaces[cfg.WorkspaceID]; ok {
+			ws.CallbackToken = startupToken
+		}
+		s.workspaceMu.Unlock()
 	}
-	s.workspaceMu.Unlock()
 
 	s.bootstrapComplete.Store(true)
 

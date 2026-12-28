@@ -28,7 +28,7 @@ func (s *Server) approvedCommandToken(workspace string) string {
 		}
 	}
 	if workspace == s.config.WorkspaceID {
-		return s.config.CallbackToken
+		return s.startupTokenAsWorkspaceToken(workspace, tokenReaderApprovedCommands)
 	}
 	return ""
 }

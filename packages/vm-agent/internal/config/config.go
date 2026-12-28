@@ -23,6 +23,11 @@ type Config struct {
 	// workspace slot on a registered machine, where it is the machine supervisor's broker:
 	// the slot then never holds the node token (internal/machine/broker.go).
 	NodeControlPlaneURL string
+	// MachineSlot is set when this agent runs a workspace slot on someone's own machine, started
+	// by the machine service (internal/machine). CallbackToken is then the slot secret, which only
+	// that machine's broker accepts: it is never a workspace token, and it must never reach the
+	// coding agent. The slot's workspace token arrives with SAM's create, restart or rebuild call.
+	MachineSlot bool
 	// ResumeSessionsOnStart keeps what a chat needs on disk and resumes it when the agent starts.
 	// Set where a workspace's disk outlives its agent: a slot on someone's own machine.
 	ResumeSessionsOnStart bool
@@ -379,6 +384,11 @@ type Config struct {
 func (c *Config) IsDeploymentMode() bool {
 	return c.Role == RoleDeployment
 }
+
+// EnvSlotBrokerSocket names the machine broker's socket. The machine service sets it for every
+// workspace slot it starts (internal/machine/slots.go), and only then, so its presence is what
+// marks a slot (Config.MachineSlot). Instant containers also run in standalone mode but never get it.
+const EnvSlotBrokerSocket = "SAM_SLOT_BROKER_SOCKET"
 
 // IsStandaloneMode returns true if the agent is running directly inside a
 // single-workspace container without Docker/devcontainer indirection.

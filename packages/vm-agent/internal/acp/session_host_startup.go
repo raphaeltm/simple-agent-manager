@@ -28,6 +28,10 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	if h.preservationFenced {
 		return fmt.Errorf("agent startup is fenced for workspace preservation")
 	}
+	// Crash recovery restarts the agent from here without passing selectAgent.
+	if err := h.requireWorkspaceToken(); err != nil {
+		return err
+	}
 	startup, err := h.prepareAgentStartup(ctx, agentType, cred, settings)
 	if err != nil {
 		return err

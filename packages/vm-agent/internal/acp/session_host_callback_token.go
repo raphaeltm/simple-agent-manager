@@ -1,6 +1,9 @@
 package acp
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // callbackToken returns the workspace callback token for control-plane calls:
 // the latest one delivered through SetCallbackToken, else the token the host was
@@ -15,6 +18,23 @@ func (h *SessionHost) callbackToken() string {
 		return token
 	}
 	return h.config.CallbackToken
+}
+
+// workspaceTokenMissingStep names the refusal in boot logs and machine errors.
+const workspaceTokenMissingStep = "workspace_token"
+
+// errWorkspaceTokenMissing is the reason a slot's agent does not start: the chat sees it, and the
+// machine error SAM stores carries it with the step above. It names the condition and how to leave
+// it, never a token.
+var errWorkspaceTokenMissing = errors.New("This chat has no SAM workspace token on this machine, so its agent cannot start. Restart or rebuild the workspace to get a new one.")
+
+// requireWorkspaceToken refuses an agent start in a host that must have a workspace token of its
+// own (GatewayConfig.RequireWorkspaceToken) and has none.
+func (h *SessionHost) requireWorkspaceToken() error {
+	if h.config.RequireWorkspaceToken && strings.TrimSpace(h.callbackToken()) == "" {
+		return errWorkspaceTokenMissing
+	}
+	return nil
 }
 
 // SetCallbackToken replaces the workspace callback token used by this host's

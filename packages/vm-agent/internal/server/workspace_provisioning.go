@@ -29,7 +29,7 @@ func (s *Server) callbackTokenForWorkspace(workspaceID string) string {
 		return token
 	}
 
-	return strings.TrimSpace(s.config.CallbackToken)
+	return s.startupTokenAsWorkspaceToken(workspaceID, tokenReaderWorkspaceCallbacks)
 }
 
 // Renewal and control-plane delivery replace runtime.CallbackToken while the
@@ -145,7 +145,7 @@ func (s *Server) provisionWorkspaceRuntimeWithLifecycleLockHeld(ctx context.Cont
 
 	callbackToken := s.runtimeCallbackToken(runtime)
 	if callbackToken == "" {
-		callbackToken = strings.TrimSpace(s.config.CallbackToken)
+		callbackToken = s.startupTokenAsWorkspaceToken(runtime.ID, tokenReaderProvisioning)
 	}
 
 	cfg := s.workspaceBootstrapConfig(runtime, callbackToken)

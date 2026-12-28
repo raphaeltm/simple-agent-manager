@@ -122,6 +122,9 @@ type Server struct {
 	callbacksTerminal      atomic.Bool
 	nodeCallbackMu         sync.Mutex // serializes identity transitions, never held over HTTP
 	callbackResumeC        chan struct{}
+	// missingWorkspaceTokens records which (workspace, reader) pairs already reported that a
+	// slot workspace has no token of its own, so a reader that runs often reports once.
+	missingWorkspaceTokens sync.Map
 	nodeRepairLastAt       time.Time
 	nodeRepairNow          func() time.Time
 	// restartCheckedHook runs after a restart passed its unlocked credential check and before the
