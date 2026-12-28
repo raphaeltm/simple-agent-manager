@@ -43,11 +43,27 @@ const (
 	samToolsFallbackEndpointNotHTTPS    = "endpoint_not_https"
 )
 
-// samToolsWithheldListenerFailed is the one failure that withholds SAM tools instead of falling back
-// to the direct configuration: code inside the container can make a listener fail on purpose (take
-// every free port, remove the loopback address), so falling back there would hand the token to
-// exactly what the proxy keeps it from.
-const samToolsWithheldListenerFailed = samToolsFallbackListenerFailed
+// samToolsWithheld lists the failures that withhold SAM tools instead of falling back to the direct
+// configuration: code running inside the container can cause each of them, so falling back there
+// would hand the token to exactly what the proxy keeps it from.
+//   - listener_failed: take every free port or remove the loopback address.
+//   - container_namespace_unresolved: stop the container (kill its PID 1) as the start inspects it.
+//   - container_changed_during_open: restart the container between inspection and confirmation.
+//
+// The remaining reasons fall back for now, because only the node operator or the repository's own
+// devcontainer configuration can cause them: host networking (container_shares_host_network), a
+// non-https control plane URL (endpoint_not_https) and a VM agent built or configured without the
+// proxy's prerequisites (proxy_not_configured).
+var samToolsWithheld = map[string]bool{
+	samToolsFallbackListenerFailed:      true,
+	samToolsFallbackNamespaceUnresolved: true,
+	samToolsFallbackContainerChanged:    true,
+}
+
+// samToolsOpenAttempts bounds how often one start opens a listener: a container replaced while the
+// first listener was opening (a rebuild) gets one more try in its new namespace before the start
+// goes ahead without SAM tools.
+const samToolsOpenAttempts = 2
 
 // SamToolsURLEnvVar names the local SAM tools address in the agent's environment, set only when the
 // agent process is proxied. Shell commands use it for the SAM endpoints an MCP client does not
@@ -81,8 +97,8 @@ type samToolsState struct {
 }
 
 // prepareSamToolsProxy runs before every agent process start and decides how the process about to
-// start gets SAM tools: through a live listener, withheld (the listener failed to open, see
-// samToolsWithheldListenerFailed), or, for every other failure, the direct configuration every chat
+// start gets SAM tools: through a live listener, withheld (a failure code inside the container can
+// cause, see samToolsWithheld), or, for every other failure, the direct configuration every chat
 // had before the proxy. Each non-proxied outcome is reported with one reason. Falling back is
 // temporary: making it fail closed is tracked by
 // tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42).
@@ -103,19 +119,27 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	}
 	proxyCfg := cfg.Proxy
 	proxyCfg.Logger = slog.With("workspace", h.config.WorkspaceID, "session", h.config.SessionID)
-	url, err := h.samTools.ensure(ctx, cfg, proxyCfg, containerID, h.samToolsUpstream)
-	if err == nil {
-		return &url
+	var reason string
+	var err error
+	for attempt := 1; attempt <= samToolsOpenAttempts; attempt++ {
+		var url string
+		url, err = h.samTools.ensure(ctx, cfg, proxyCfg, containerID, h.samToolsUpstream)
+		if err == nil {
+			return &url
+		}
+		reason = samToolsFallbackListenerFailed
+		var fallback *samToolsFallbackError
+		if errors.As(err, &fallback) {
+			reason = fallback.reason
+		}
+		if reason != samToolsFallbackContainerChanged {
+			break
+		}
 	}
-	reason := samToolsFallbackListenerFailed
-	var fallback *samToolsFallbackError
-	if errors.As(err, &fallback) {
-		reason = fallback.reason
-	}
-	if reason == samToolsWithheldListenerFailed {
-		slog.Error("SAM tools proxy could not listen; agent starts without SAM tools",
+	if samToolsWithheld[reason] {
+		slog.Error("SAM tools proxy could not be opened safely; agent starts without SAM tools",
 			"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "error", err)
-		h.reportLifecycle("warn", "SAM tools proxy could not listen; agent started without SAM tools", map[string]interface{}{
+		h.reportLifecycle("warn", "SAM tools proxy could not be opened safely; agent started without SAM tools", map[string]interface{}{
 			"sessionId": h.config.SessionID,
 			"reason":    reason,
 			"runtime":   "devcontainer",

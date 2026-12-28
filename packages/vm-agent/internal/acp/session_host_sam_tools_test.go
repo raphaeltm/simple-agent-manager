@@ -390,9 +390,6 @@ func TestSamToolsProxy_TemporarilyFallsBackToDirectConfig_PendingFailClosed(t *t
 		reason string
 		cfg    func(*SamToolsConfig)
 	}{
-		{samToolsFallbackNamespaceUnresolved, func(c *SamToolsConfig) {
-			c.Inspector = func(context.Context, string) (int, error) { return 0, nil }
-		}},
 		{samToolsFallbackNotConfigured, func(c *SamToolsConfig) { c.Inspector = nil }},
 		{samToolsFallbackNotConfigured + " (own namespace unreadable)", func(c *SamToolsConfig) { c.HostNamespaceID = "" }},
 	} {
@@ -418,15 +415,32 @@ func TestSamToolsProxy_TemporarilyFallsBackToDirectConfig_PendingFailClosed(t *t
 	})
 }
 
-// Code inside the container can make the listener fail on purpose (take every port, drop loopback).
-// Falling back to the token there would hand it to exactly what the proxy keeps it from, so the
-// start goes ahead without SAM tools: no entry, no address variable, no token anywhere.
-func TestSamToolsProxy_ListenerFailureWithholdsSamTools(t *testing.T) {
-	f := newSamToolsFixture(t, func(c *SamToolsConfig) {
-		c.Proxy.Listen = func(string) (net.Listener, error) { return nil, errors.New("listen: address already in use") }
-	})
-	f.start(t, "")
+// Code inside the container can make these fail on purpose: take every port or drop loopback (the
+// listener fails), or stop its own container as the start inspects it (the namespace cannot be
+// found). Falling back to the token there would hand it to exactly what the proxy keeps it from, so
+// the start goes ahead without SAM tools: no entry, no address variable, no token anywhere.
+func TestSamToolsProxy_FailuresTheContainerCanCauseWithholdSamTools(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		cfg    func(*SamToolsConfig)
+	}{
+		{samToolsFallbackListenerFailed, func(c *SamToolsConfig) {
+			c.Proxy.Listen = func(string) (net.Listener, error) { return nil, errors.New("listen: address already in use") }
+		}},
+		{samToolsFallbackNamespaceUnresolved, func(c *SamToolsConfig) {
+			c.Inspector = func(context.Context, string) (int, error) { return 0, nil } // container not running
+		}},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			f := newSamToolsFixture(t, tc.cfg)
+			f.start(t, "")
+			f.assertWithheld(t, tc.reason)
+		})
+	}
+}
 
+func (f *samToolsFixture) assertWithheld(t *testing.T, reason string) {
+	t.Helper()
 	for _, s := range f.agent.last(t) {
 		if s["name"] == SamMcpServerName {
 			t.Fatalf("withheld start still has a SAM tools entry: %v", s)
@@ -448,9 +462,12 @@ func TestSamToolsProxy_ListenerFailureWithholdsSamTools(t *testing.T) {
 		if r.level == "warn" && r.context["outcome"] == "withheld" {
 			withheld = append(withheld, r)
 		}
+		if r.level == "warn" && r.context["outcome"] == "direct" {
+			t.Fatalf("withheld start also reported a direct fallback: %+v", r)
+		}
 	}
-	if len(withheld) != 1 || withheld[0].context["reason"] != samToolsFallbackListenerFailed {
-		t.Fatalf("withheld reports = %+v, want one with reason %q", withheld, samToolsFallbackListenerFailed)
+	if len(withheld) != 1 || withheld[0].context["reason"] != reason || withheld[0].context["runtime"] != "devcontainer" {
+		t.Fatalf("withheld reports = %+v, want one with reason %q", withheld, reason)
 	}
 }
 
@@ -596,32 +613,25 @@ func TestSamToolsProxy_DisabledOrNoSamEntryOpensNothing(t *testing.T) {
 // A restart whose listener cannot be confirmed must not inherit the previous start's proxied state:
 // the new process gets the direct configuration and is reported as not proxied.
 func TestSamToolsProxy_RestartThatFallsBackIsNotReportedAsProxied(t *testing.T) {
-	var running sync.Mutex
-	pid := os.Getpid()
-	f := newSamToolsFixture(t, func(c *SamToolsConfig) {
-		c.Inspector = func(context.Context, string) (int, error) {
-			running.Lock()
-			defer running.Unlock()
-			return pid, nil
-		}
-	})
+	f := newSamToolsFixture(t, nil)
 	f.start(t, "")
 	if !f.host.AgentUsesSamToolsProxy() {
 		t.Fatal("control: first start must be proxied")
 	}
 
-	running.Lock()
-	pid = 0 // the container stopped between the two starts
-	running.Unlock()
+	// Between the two starts the chat's SAM endpoint became one the proxy refuses (a reason only the
+	// operator can cause, so it still falls back rather than withholding).
+	plain := strings.Replace(f.endpoint.URL, "https://", "http://", 1) + "/mcp"
 	f.host.mu.Lock()
 	f.host.stopCurrentAgentLocked()
 	f.host.mu.Unlock()
+	f.host.SetMcpServers([]McpServerEntry{{Name: SamMcpServerName, URL: plain, Token: "fixture-sam-token"}})
 	f.start(t, "fixture-session")
 
 	if f.host.AgentUsesSamToolsProxy() {
 		t.Fatal("fallback restart still reported as proxied")
 	}
-	if serverNamed(t, f.agent.last(t), SamMcpServerName)["url"] != f.endpoint.URL+"/mcp" {
+	if serverNamed(t, f.agent.last(t), SamMcpServerName)["url"] != plain {
 		t.Fatal("fallback restart did not get the direct configuration")
 	}
 }

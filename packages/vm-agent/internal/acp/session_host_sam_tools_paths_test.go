@@ -186,22 +186,36 @@ func TestSamToolsProxy_DockerExecCarriesNoTokenWhenProxied(t *testing.T) {
 }
 
 // The listener opens in the container's namespace and then Confirm checks the container is still the
-// one inspected. A container that changed in between gets its listener closed and is reported as
-// container_changed_during_open; a check that could not run is reported as namespace_unresolved.
+// one inspected. A container that changed in between gets its listener closed. Code inside the
+// container can cause that (restart its own PID 1), so the start never falls back to the token: it
+// tries once more in the new container's namespace (a rebuild mid-open), and withholds SAM tools if
+// that fails too.
 func TestSamToolsProxy_ContainerChangedDuringOpenClosesTheListener(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		after  func(pid *int, fail *bool) // runs once the listener is open
-		reason string
+		name string
+		// after runs once each listener is open; n counts listeners opened so far.
+		after  func(n int, pid *int, fail *bool)
+		reason string // empty: the retry is proxied
 	}{
-		{"another process", func(pid *int, _ *bool) { *pid = os.Getppid() }, samToolsFallbackContainerChanged},
-		{"stopped", func(pid *int, _ *bool) { *pid = 0 }, samToolsFallbackContainerChanged},
-		{"inspect failed", func(_ *int, fail *bool) { *fail = true }, samToolsFallbackNamespaceUnresolved},
+		{"replaced once, reopened in the new container", func(n int, pid *int, _ *bool) {
+			if n == 1 {
+				*pid = os.Getppid()
+			}
+		}, ""},
+		{"replaced on every attempt", func(n int, pid *int, _ *bool) {
+			if n%2 == 1 {
+				*pid = os.Getppid()
+			} else {
+				*pid = os.Getpid()
+			}
+		}, samToolsFallbackContainerChanged},
+		{"stopped", func(_ int, pid *int, _ *bool) { *pid = 0 }, samToolsFallbackNamespaceUnresolved},
+		{"inspect failed", func(_ int, _ *int, fail *bool) { *fail = true }, samToolsFallbackNamespaceUnresolved},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
 			pid, fail := os.Getpid(), false
-			var opened net.Listener
+			var opened []net.Listener
 			f := newSamToolsFixture(t, func(c *SamToolsConfig) {
 				c.Inspector = func(context.Context, string) (int, error) {
 					mu.Lock()
@@ -213,26 +227,40 @@ func TestSamToolsProxy_ContainerChangedDuringOpenClosesTheListener(t *testing.T)
 				}
 				c.Proxy.Listen = func(string) (net.Listener, error) {
 					l, err := net.Listen("tcp", "127.0.0.1:0")
-					opened = l
 					mu.Lock()
-					tc.after(&pid, &fail)
+					opened = append(opened, l)
+					tc.after(len(opened), &pid, &fail)
 					mu.Unlock()
 					return l, err
 				}
 			})
 			f.start(t, "")
 
-			f.assertDirectConfig(t)
-			f.assertFallbackReported(t, tc.reason)
-			if f.host.SamToolsProxyPort() != 0 {
-				t.Fatal("relay guard still names a port for a closed listener")
-			}
-			if opened == nil {
+			if len(opened) == 0 {
 				t.Fatal("control: the listener was never opened, so Confirm was not reached")
 			}
-			if conn, err := net.Dial("tcp", opened.Addr().String()); err == nil {
+			if conn, err := net.Dial("tcp", opened[0].Addr().String()); err == nil {
 				conn.Close()
 				t.Fatal("listener opened in a changed container still accepts connections")
+			}
+			if tc.reason != "" {
+				f.assertWithheld(t, tc.reason)
+				return
+			}
+			if len(opened) != 2 {
+				t.Fatalf("listeners opened = %d, want the first plus one retry", len(opened))
+			}
+			want := "http://" + opened[1].Addr().String() + "/mcp"
+			if got := serverNamed(t, f.agent.last(t), SamMcpServerName)["url"]; got != want {
+				t.Fatalf("agent's SAM tools URL = %v, want the retry's listener %s", got, want)
+			}
+			if f.host.SamToolsProxyPort() != opened[1].Addr().(*net.TCPAddr).Port {
+				t.Fatal("relay guard does not name the retry's listener")
+			}
+			for _, r := range f.reporter.reports {
+				if r.level == "warn" {
+					t.Fatalf("a start proxied on retry reported %+v", r)
+				}
 			}
 		})
 	}
