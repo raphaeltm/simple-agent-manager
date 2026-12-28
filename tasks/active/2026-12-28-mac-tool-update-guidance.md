@@ -28,7 +28,8 @@ UI variants: (1) longer inline instructions per row; (2) short status per row wi
 - [x] Mobile/desktop and both-theme Playwright evidence; docs sync
 - [x] Security-auditor, go-specialist and applicable local /do reviews
 - [x] Coordinator relayed approval for one shared 24-hour Mac and accepted the bounded test plan; coordinator controls rental and handoff, subject to stock
-- [ ] Real service/staging verification and Library MP4 on that shared Mac
+- [x] Real service/staging verification and mobile/desktop recording on that shared Mac
+- [ ] Annotated Library MP4 publication (final evidence gate tracked in the PR)
 - [x] Parent and machine-lock squash merges cleared; replay only this task's commits on current main
 - [ ] Final CI, task-completion review and trusted CodeRabbit gates
 
@@ -70,8 +71,22 @@ Replayed only this task's commits on main `0ad7da7ea` after #3337, with unchange
 
 The actual Mac reports macOS 27.3.1 with no offered update, FileVault off, selected Xcode 27.0, and Apple's published Xcode 27.3 requiring macOS 26.6. Both tools remain read-only. The Mac's own man page confirms the researched options, and the system update tool passes strict signature verification against Apple's trust anchor. No Apple account, OS/Xcode installation or Mac restart was used.
 
-The candidate deployed to staging2, enrolled through the shipped installer in 13.2 seconds, and reported healthy heartbeats with the exact expected agent content release. Its background observations reached the existing report storage after the normal cache interval. SAM service restart recovery and cleanup are being checked separately; final owner-page/video verification remains pending.
+The candidate deployed to staging2, enrolled through the shipped installer in 13.2 seconds, and reported healthy heartbeats with the exact expected agent content release. Its background observations reached the existing report storage after the normal cache interval. After a SAM-only service restart, healthy heartbeats resumed and complete observations published after the normal interval. SAM was uninstalled, the test enrollment removed, and the clean Mac returned. Final owner-page/video verification remained pending.
 
 Two browser findings keep the staging gate open. Both documented staging2 test accounts lack a GitHub connection, so global onboarding returns 403 even on an unchanged page; the coordinator identified the already-connected primary-staging account for the final run. The own-machine page also mounted a host-log viewer whose endpoints deliberately do not exist on own machines. At the coordinator's request, this PR stops mounting that viewer for user-owned machines, preserving the privacy boundary and managed-node logs. No new host-log endpoint is added.
 
 The log regression uses the real hook with API/WebSocket boundaries: own Mac and Linux cases fail without the guard, while the managed-node positive control passes. All 81 related web tests, web typechecking and focused lint pass. The refreshed browser audit passes eight cases across both themes and mobile/desktop (the viewport describes are exercised under two project selections). Six Library screenshots were refreshed and reviewed; no clipping or readability regressions, and no host-log panel or connection. UI and security follow-up reviews pass. The clean primary-staging run, annotated MP4, task-completion review and final ready-PR checks remain required.
+
+## Primary staging verification
+
+Replayed seven own commits onto main `04d9942ec` after #3336; all patches remained identical and conflict-free. Bounded Go integration review, full machine/config race tests and the Darwin integration-test cross-build pass. Product candidate `79100b14a` deployed to primary staging. After the ordinary login rate-limit window reset, login, session and GitHub-connection checks returned 200. No second-factor setting was changed.
+
+Fresh enrollment through the shipped installer completed in 14.7 seconds. The healthy heartbeat reported the exact expected agent release `071c2c6086f67cb2b24e0a9416aacc0225908f15`. Complete macOS/Xcode/FileVault observations arrived through the existing report path after the normal ten-minute interval. Standard staging smoke passed 12 tests, with one optional performance audit skipped.
+
+The real owner page passed at 375px and 1280px: installed and published versions, native owner-step disclosures, exact Apple link targets, no Docker panel, no Mac update buttons and no host-log panel/WebSocket. Both runs observed zero page, console or API errors. The recording helper initially hid its own discovery target with a privacy mask; discovering the hidden target before explicitly asserting visibility corrected that helper without mocking the API or relaxing error assertions.
+
+Live screenshot review caught incomplete mobile element captures: the file extended beyond the actual viewport and did not show the lower instructions. SAM and the first primary enrollment had already been removed, so one bounded fresh enrollment corrected the evidence. Native scrolling, explicit visibility and viewport-coordinate checks now prove the last Xcode step and Apple links are reachable. The corrected mobile/desktop run passes with zero page, console or API errors. The UI reviewer inspected top/lower mobile viewport captures and desktop captures and confirmed no clipping, overflow or privacy issue; rubric scores are all at least four. This corrected a recording-helper gap; no product CSS or assertion was weakened.
+
+Final cleanup at 14:30 UTC uninstalled SAM, deleted only the test enrollment, verified all baseline checks, removed only this task's SSH key and revoked its ordinary test session. Parent keys, test sudoers and parent-owned test files were retained. Primary staging was released and the coordinator, the next Mac user and the queued staging peer were notified. No Apple install, restart, account credentials or second-factor changes occurred.
+
+The task-completion review found no uncovered research or implementation requirements: checks A/B/D/E/F pass. Its remaining C warning concerns publication of the annotated Library MP4 and final PR gates. Those checks execute after this checkpoint and remain explicitly tracked in the PR; do not infer completion from the implementation checklist alone.
