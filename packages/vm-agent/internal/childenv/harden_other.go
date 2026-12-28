@@ -2,10 +2,9 @@
 
 package childenv
 
-// HardenProcess is a no-op outside Linux. The agent also runs on a person's own
-// Mac (own-machine mode), so this start-up protection is Linux-only today; the
-// Mac equivalent is tracked in
-// tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md.
+// HardenProcess is a no-op outside Linux. On a person's own Mac the agent gets its
+// credential on a pipe instead of in its environment (CALLBACK_TOKEN_FD), and SAM
+// does not renew a Mac chat's MCP token (idea 01MAW0S18AH1DVTBHE8R17RNNT).
 func HardenProcess() error { return nil }
 
 // Dumpable reports true outside Linux, where the flag does not exist.

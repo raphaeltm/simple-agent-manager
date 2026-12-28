@@ -15,6 +15,7 @@ import (
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/samtools"
 )
 
 const (
@@ -123,7 +124,7 @@ func (c containerLauncher) Warm(ctx context.Context, controlPlaneURL string) err
 // is not readable by the chat's processes, and the slot's agent hardens itself before it starts any.
 func (containerLauncher) ShieldsSecret() bool { return true }
 
-func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
 	name := slotContainer(spec.WorkspaceID)
@@ -143,13 +144,31 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, 
 	if err != nil {
 		return "", err
 	}
+	if spec.Network != nil {
+		ns, nsErr := startedNamespace(ctx, name, strings.TrimSpace(pid))
+		if nsErr != nil {
+			return "", nsErr
+		}
+		closeNetwork := spec.Network(ns)
+		// err is the result: the deferred close sees what the start returns.
+		defer func() {
+			if err != nil {
+				closeNetwork()
+			}
+		}()
+		// The process inspected above may have ended and its PID gone to another process before its
+		// namespace was read; the listeners would then sit in that process's network.
+		if err := ns.Confirm(ctx, samtools.DockerInspector("docker"), name); err != nil {
+			return "", fmt.Errorf("the workspace container changed while its SAM tools listeners opened: %w", err)
+		}
+	}
 	if err := command(ctx, "nsenter", "--target", pid, "--net", "ip", "route", "add", "unreachable", metadataNetwork); err != nil {
 		return "", err
 	}
 	if err := command(ctx, "docker", c.innerArgs(spec)...); err != nil {
 		return "", err
 	}
-	address, err := c.Address(ctx, spec.WorkspaceID)
+	address, err = c.Address(ctx, spec.WorkspaceID)
 	if err == nil && address == "" {
 		err = errors.New("the workspace container ended right after its start")
 	}

@@ -55,7 +55,27 @@ import { CONNECTOR_DEFAULTS, type ConnectorSettingKey } from './connector-settin
 import { DEFAULT_CAPACITY_POOL_CANDIDATE_PUBLISH_BUDGET_MS } from './default-capacity-pool-candidates-common';
 import { ENV_KEYS, SECRET_KINDS, SETTING_KEYS } from './platform-config-store';
 import { DEFAULT_SESSION_STALE_TURN_NO_WORK_MINUTES } from './session-idleness';
+const DEFAULT_NETWORK_AUDIT_RETENTION_DAYS = 7;
+const DEFAULT_NETWORK_AUDIT_MAX_ROWS = 64;
+// Protocol ceiling shared with resourcehistory/audit.go. Even with 100 uploads
+// and 253-byte hostnames the bulk read stays well below KV's 25 MiB limit.
+export const NETWORK_AUDIT_ROW_CEILING = 128;
+
 export const CORE_SETTINGS: AdminSettingDefinition[] = [
+  integerDefinition(
+    'operations.networkAuditMaxRows',
+    DEFAULT_NETWORK_AUDIT_MAX_ROWS,
+    'Operations',
+    'Maximum recent destinations and preview sources per list. Applies to reports and new uploads. Collectors receive the setting on agent launch.',
+    { min: 1, max: NETWORK_AUDIT_ROW_CEILING }
+  ),
+  integerDefinition(
+    'operations.networkAuditRetentionDays',
+    DEFAULT_NETWORK_AUDIT_RETENTION_DAYS,
+    'Operations',
+    'Days to show network observations for each project. Shortening this window hides older uploads and shortens expiry for new uploads. Existing records keep their original expiry of at most seven days.',
+    { min: 1, max: 7 }
+  ),
   {
     ...integerDefinition(
       'insights.runUsageMaxRowsPerSession',
@@ -151,7 +171,7 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.mcpTokenRenewalMinAgeSeconds',
     DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS,
     'Operations',
-    'Seconds a SAM MCP token must exist before the VM agent may renew it, whatever the lead. Each renewal restarts an idle agent and adds a token to its chain, so this bounds both when the lead is close to the hard lifetime.',
+    'Seconds a SAM MCP token must exist before the VM agent may renew it, whatever the lead. Each renewal adds a token to its chain and restarts an idle agent that holds the token itself (agents on the local SAM tools address are not restarted), so this bounds both when the lead is close to the hard lifetime.',
     { min: 300, max: 43200 }
   ),
   integerDefinition(

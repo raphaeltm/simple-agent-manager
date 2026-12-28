@@ -90,6 +90,15 @@ export async function workspaceSubdomainProxy(
   return scopeWorkspaceSessionCookies(response, c.req.raw.headers, baseDomain);
 }
 
+function annotatePreview(headers: Headers, isProjectPreview: boolean, country: unknown) {
+  headers.delete('x-sam-preview-country');
+  if (!isProjectPreview) return;
+  headers.set(
+    'X-SAM-Preview-Country',
+    typeof country === 'string' && /^[A-Z]{2}$/.test(country) ? country : 'Unknown'
+  );
+}
+
 async function routeWorkspaceSubdomain(
   c: Context<{ Bindings: Env }>,
   url: URL,
@@ -178,6 +187,7 @@ async function routeWorkspaceSubdomain(
     .select({
       nodeId: schema.workspaces.nodeId,
       status: schema.workspaces.status,
+      projectId: schema.workspaces.projectId,
     })
     .from(schema.workspaces)
     .where(and(eq(schema.workspaces.id, workspaceId), eq(schema.workspaces.userId, userId)))
@@ -195,7 +205,11 @@ async function routeWorkspaceSubdomain(
   // One node read, as before; `transport` routes a build-extension node (self-host tunnel).
   const nodeRow = workspace.nodeId
     ? await db
-        .select({ runtime: schema.nodes.runtime, transport: schema.nodes.transport })
+        .select({
+          runtime: schema.nodes.runtime,
+          agentVersion: schema.nodes.agentVersion,
+          transport: schema.nodes.transport,
+        })
         .from(schema.nodes)
         .where(eq(schema.nodes.id, workspace.nodeId))
         .get()
@@ -273,6 +287,7 @@ async function routeWorkspaceSubdomain(
 
     const headers = new Headers(c.req.raw.headers);
     stripNodeRequestCredentials(headers, targetPort);
+    headers.delete('x-sam-preview-country');
     headers.delete('x-sam-node-id');
     headers.delete('x-sam-workspace-id');
     headers.delete('x-forwarded-host');
@@ -412,6 +427,17 @@ async function routeWorkspaceSubdomain(
   headers.delete('x-forwarded-host');
   // The self-host gateway secret authenticates Caddy/frps to the API; it never goes to a node.
   headers.delete('x-sam-gateway-secret');
+  // Only the matching release is known to consume and strip the annotation.
+  // Never send it through a legacy proxy during a rolling upgrade.
+  const release = c.env.VM_AGENT_REQUIRED_VERSION?.trim();
+  annotatePreview(
+    headers,
+    targetPort !== null &&
+      Boolean(workspace.projectId) &&
+      !!release &&
+      nodeRow?.agentVersion === release,
+    c.req.raw.cf?.country
+  );
   headers.set('X-SAM-Node-Id', workspace.nodeId || workspaceId);
   headers.set('X-SAM-Workspace-Id', workspaceId);
 

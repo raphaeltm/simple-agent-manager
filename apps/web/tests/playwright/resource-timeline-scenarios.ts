@@ -389,7 +389,11 @@ function generateRun(
       memoryBytes: Math.round(memory),
       memoryPeakBytes: Math.round(highWater),
       ...(scenario.modernAgent
-        ? { memoryWorkingSetBytes: Math.round(Math.max(0, memory - cache)) }
+        ? {
+            memoryWorkingSetBytes: Math.round(Math.max(0, memory - cache)),
+            networkReceivedBytes: Math.round(ioWrite * 0.6),
+            networkSentBytes: Math.round(ioRead * 0.1),
+          }
         : {}),
       ioReadBytes: Math.round(ioRead),
       ioWriteBytes: Math.round(ioWrite),
@@ -424,6 +428,9 @@ function rollupOf(
     workingSetMaxBytes: [],
     ioReadBytes: [],
     ioWriteBytes: [],
+    networkReceivedBytes: [],
+    networkSentBytes: [],
+    networkSampleCount: [],
     oomKills: [],
     toolCallStarts: [],
   };
@@ -448,6 +455,14 @@ function rollupOf(
     rollup.workingSetMaxBytes.push(maxOf(workingSet));
     rollup.ioReadBytes.push(inside.reduce((sum, s) => sum + (s.ioReadBytes ?? 0), 0));
     rollup.ioWriteBytes.push(inside.reduce((sum, s) => sum + (s.ioWriteBytes ?? 0), 0));
+    const observed = inside.filter((s) => s.networkReceivedBytes != null);
+    rollup.networkSampleCount?.push(observed.length);
+    rollup.networkReceivedBytes?.push(
+      observed.length ? observed.reduce((sum, s) => sum + (s.networkReceivedBytes ?? 0), 0) : null
+    );
+    rollup.networkSentBytes?.push(
+      observed.length ? observed.reduce((sum, s) => sum + (s.networkSentBytes ?? 0), 0) : null
+    );
     rollup.oomKills.push(inside.reduce((sum, s) => sum + (s.oom ?? 0) + (s.oomKill ?? 0), 0));
     rollup.toolCallStarts.push(starts);
   }

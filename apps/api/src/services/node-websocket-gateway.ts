@@ -24,6 +24,7 @@ export const GATEWAY_HEADER = {
   upstreamCookie: 'X-SAM-Upstream-Cookie',
   nodeId: 'X-SAM-Node-Id',
   workspaceId: 'X-SAM-Workspace-Id',
+  previewCountry: 'X-SAM-Preview-Country',
 } as const;
 
 const gatewayRequestNonces = new WeakMap<Request, string>();
@@ -82,6 +83,8 @@ export function gatewayDecisionResponse(
   headers.set(GATEWAY_HEADER.upstreamCookie, upstream.headers.get('cookie') ?? '');
   headers.set(GATEWAY_HEADER.nodeId, upstream.headers.get('x-sam-node-id') ?? '');
   headers.set(GATEWAY_HEADER.workspaceId, upstream.headers.get('x-sam-workspace-id') ?? '');
+  const country = upstream.headers.get(GATEWAY_HEADER.previewCountry);
+  if (country) headers.set(GATEWAY_HEADER.previewCountry, country);
   return new Response(null, { status: 200, headers });
 }
 

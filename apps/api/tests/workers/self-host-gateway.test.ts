@@ -17,7 +17,14 @@ import { withReverseTunnel } from '../../src/selfhost/reverse-tunnel/entry';
 import { ensureReverseTunnelLease } from '../../src/selfhost/reverse-tunnel/leases';
 import { signPortAccessToken, signWorkspaceConnectionToken } from '../../src/services/jwt';
 import { verifyWorkspaceConnectionToken } from '../../src/services/jwt-verify';
-import { seedNode, seedSignedInUser, seedUser, seedWorkspace } from './helpers/seed-d1';
+import {
+  seedInstallation,
+  seedNode,
+  seedProject,
+  seedSignedInUser,
+  seedUser,
+  seedWorkspace,
+} from './helpers/seed-d1';
 
 // Built at runtime so no secret-shaped literal sits in the source (gitleaks).
 const SECRET = ['gateway', 'fixture', 'value', 'for', 'self', 'host', 'tests'].join('-');
@@ -235,16 +242,26 @@ async function seedWorkspaceOn(node: SeededNode, userId: string, label: string) 
 describe('node WebSocket forward_auth', () => {
   it('authorizes a public-port preview socket and returns the loopback upstream, never fetching', async () => {
     await seedUser('rt-ws-pub');
+    await seedInstallation('port-install', 'rt-ws-pub');
+    await seedProject('port-project', 'rt-ws-pub', 'port-install');
     const node = await seedReverseNode('P', 'rt-ws-pub');
+    await env.DATABASE.prepare("UPDATE nodes SET agent_version='current' WHERE id=?")
+      .bind(node.nodeId)
+      .run();
     const workspaceId = await seedWorkspaceOn(node, 'rt-ws-pub', 'PB1');
-    await env.DATABASE.prepare('UPDATE workspaces SET ports_public_enabled = 1 WHERE id = ?')
+    await env.DATABASE.prepare(
+      "UPDATE workspaces SET ports_public_enabled = 1, project_id='port-project' WHERE id = ?"
+    )
       .bind(workspaceId)
       .run();
     const response = await call(
       gatewayCall(`ws-${workspaceId.toLowerCase()}--3000.${env.BASE_DOMAIN}`, '/hmr?revision=2', {
         Cookie: 'sam_port_access=stale; app=1',
-      })
+        'X-SAM-Preview-Country': 'XX',
+      }),
+      { ...testEnv(), VM_AGENT_REQUIRED_VERSION: 'current' }
     );
+    expect(response.headers.get('X-SAM-Preview-Country')).toBe('Unknown');
     expect(response.status).toBe(200);
     expect(response.headers.get('X-SAM-Upstream')).toBe(`127.0.0.1:${node.port}`);
     const uri = new URL(`http://x${response.headers.get('X-SAM-Upstream-Uri')}`);

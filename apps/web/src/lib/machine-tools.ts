@@ -22,24 +22,16 @@ export function howToUpdate(
   tool: MachineTool,
   turnedOff = false
 ): { text: string; href?: string; link?: string } {
-  switch (tool.id) {
-    case 'macos':
-      return { text: 'Update it on the Mac, in System Settings, General, Software Update.' };
-    case 'xcode':
-      return {
-        text: 'Update it on the Mac, in the App Store. Then open Xcode once, so that it can finish.',
-      };
-    case 'docker':
-      return {
-        text: turnedOff
-          ? 'Updates from SAM are turned off on this installation. Update it on the machine, the way it was installed.'
-          : 'SAM cannot update Docker on this machine. Update it there, the way it was installed.',
-        href: 'https://docs.docker.com/engine/install/',
-        link: "Docker's instructions",
-      };
-    default:
-      return { text: 'Update it on the machine itself.' };
+  if (tool.id === 'docker') {
+    return {
+      text: turnedOff
+        ? 'Updates from SAM are turned off on this installation. Update it on the machine, the way it was installed.'
+        : 'SAM cannot update Docker on this machine. Update it there, the way it was installed.',
+      href: 'https://docs.docker.com/engine/install/',
+      link: "Docker's instructions",
+    };
   }
+  return { text: 'Update it on the machine itself.' };
 }
 
 export interface UpdateNews {

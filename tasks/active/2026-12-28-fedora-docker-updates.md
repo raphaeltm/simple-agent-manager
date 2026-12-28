@@ -75,6 +75,9 @@ passkey-lock PR #3332 merged as `e4f09e195a5a51b17a615aa3eb9deabcf98ab198`; inte
 without rewriting published history. Fedora remains behind the same `takeToolUpdate`/`openLock`
 path and preserves `keepsLock`. This task adds no migration or tool name. The inherited chat-scroll
 audit timing fix also comes from #3332; no separate workaround or retry was added here.
+Later main integration includes the Mac tool-check implementation. Its `mac` checks and the Fedora
+`confirmDNF` hook both remain on `hostTools`; the Linux updater and Mac reporting keep their own
+dispatch paths. The only conflict was those neighboring struct fields.
 
 ## Implementation notes
 

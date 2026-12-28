@@ -262,6 +262,10 @@ export interface NodeSystemInfo {
     goRuntime: string;
     goroutines: number;
     heapBytes: number;
+    /** VM agent's total CPU time since it started; absent from agents released before it. */
+    cpuSeconds?: number;
+    /** VM agent's resident memory now; absent from agents released before it. */
+    rssBytes?: number;
   };
 }
 
@@ -483,6 +487,9 @@ export interface WorkspaceRuntimeFile {
 }
 
 export interface WorkspaceRuntimeAssetsResponse {
+  /** Advertises project audit support. Absent outside projects and on older control planes. */
+  networkAudit?: boolean;
+  networkAuditMaxRows?: number;
   workspaceId: string;
   envVars: WorkspaceRuntimeEnvVar[];
   files: WorkspaceRuntimeFile[];

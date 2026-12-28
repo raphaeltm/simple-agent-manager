@@ -61,7 +61,7 @@ export interface ResourceHistoryScope {
 
 /** Notes that tell an agent how to read resource history samples. */
 const RESOURCE_HISTORY_NOTES = [
-  'Samples are workspace-level cgroup observations, not per-process attribution.',
+  'Samples cover the workspace, including tools and background jobs. Network totals cover measured Linux Docker interfaces only.',
   'memoryWorkingSetMeanBytes and memoryWorkingSetPeakBytes estimate memory needed by excluding reclaimable inactive file cache; null means the VM agent did not report them.',
   'memoryMeanBytes, memoryPeakBytes, and memoryKernelPeakBytes include cache and remain available for historical comparison.',
   'Tool spans are timestamp correlation windows and may include an ACP kind and metadata-provided tool name; titles and inputs are never returned.',

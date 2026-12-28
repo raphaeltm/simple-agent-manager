@@ -309,7 +309,8 @@ export const DEFAULT_MCP_TOKEN_RENEWAL_LIMIT_PER_HOUR = 60;
 
 /** Default seconds a SAM MCP token must exist before it can be renewed, whatever the lead.
  * Admin setting `operations.mcpTokenRenewalMinAgeSeconds`. It bounds how often an idle
- * agent is restarted for a renewal when the lead is close to, or above, the hard lifetime. */
+ * agent that holds the token itself is restarted for a renewal (agents on the local SAM tools
+ * address are not) when the lead is close to, or above, the hard lifetime. */
 export const DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS = 5 * 60;
 
 // =============================================================================

@@ -260,7 +260,10 @@ describe('what the page says about tools', () => {
       { id: 'macos', version: '15.1', latest: null, old: false, canUpdate: false },
       /System Settings/,
     ],
-    [{ id: 'xcode', version: '26.1', latest: null, old: false, canUpdate: false }, /App Store/],
+    [
+      { id: 'xcode', version: '26.1', latest: null, old: false, canUpdate: false },
+      /Apple’s latest Xcode release is not known yet/,
+    ],
   ])('says how to update %j by hand, without a button', async (tool, text) => {
     machine = { ...machine, tools: [tool] };
     show();
@@ -308,4 +311,112 @@ describe('what the page says about tools', () => {
     show();
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
+});
+
+describe('Apple updates are information only', () => {
+  it('shows both OS targets and useful FileVault guidance without an update control', async () => {
+    machine = {
+      ...machine,
+      os: 'darwin',
+      tools: [
+        {
+          id: 'macos',
+          version: '26.7.4',
+          latest: null,
+          old: false,
+          canUpdate: true,
+          checkStatus: 'available',
+          fileVault: 'on',
+          osUpdates: [
+            { version: '27.3', restartRequired: true, sizeKB: 9000000 },
+            { version: '26.7.5' },
+          ],
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    show(2);
+    expect(await screen.findByText(/macOS 27.3 — major upgrade/)).toHaveTextContent(
+      'Restart required'
+    );
+    expect(screen.getByText(/macOS 26.7.5 — update/)).toHaveTextContent(
+      'Restart requirement unknown'
+    );
+    expect(screen.getByText(/FileVault is on/)).toHaveTextContent('may stay offline');
+    await user.click(screen.getByText('How to update macOS'));
+    expect(screen.getByText(/Back up your Mac/)).toBeVisible();
+    expect(screen.getByText(/A restart interrupts every chat/)).toBeVisible();
+    expect(
+      screen.getByText(/never asks for or uses your Mac or Apple Account credentials/)
+    ).toBeVisible();
+    expect(screen.getByText(/device management service/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Apple’s macOS update instructions' })).toHaveAttribute(
+      'href',
+      'https://support.apple.com/108382'
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(mocks.requestMachineToolUpdate).not.toHaveBeenCalled();
+  });
+
+  it('shows the published Xcode requirement separately from a machine-specific offer and explains CLT', async () => {
+    machine = {
+      ...machine,
+      os: 'darwin',
+      tools: [
+        {
+          id: 'xcode',
+          version: 'unknown',
+          latest: '27.3',
+          old: false,
+          canUpdate: false,
+          selection: 'command_line_tools',
+          checkStatus: 'available',
+          minimumOS: '26.6',
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    show();
+    expect(await screen.findByText(/Apple publishes Xcode 27.3/)).toHaveTextContent(
+      'requires macOS 26.6 or later'
+    );
+    expect(screen.getByText(/Only Command Line Tools are selected/)).toBeVisible();
+    await user.click(screen.getByText('How to update Xcode'));
+    expect(screen.getByText(/download a separate version/)).toBeVisible();
+    expect(screen.getByText(/Full Xcode includes Apple’s iOS SDK/)).toBeVisible();
+    expect(screen.getByText(/Docker is not required on a Mac/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Xcode compatibility' })).toHaveAttribute(
+      'href',
+      'https://developer.apple.com/support/xcode/'
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it.each(['unknown', 'failed', undefined] as const)(
+    'does not turn a %s Apple scan into current',
+    async (checkStatus) => {
+      machine = {
+        ...machine,
+        tools: [
+          {
+            id: 'macos',
+            version: '26.7.4',
+            latest: null,
+            old: false,
+            canUpdate: false,
+            checkStatus,
+          },
+        ],
+      };
+      show();
+      expect(
+        await screen.findByText(
+          checkStatus === 'failed'
+            ? /Could not check macOS updates/
+            : /Available macOS versions are not known/
+        )
+      ).toBeVisible();
+      expect(screen.queryByText(/Apple found no macOS update/)).not.toBeInTheDocument();
+    }
+  );
 });

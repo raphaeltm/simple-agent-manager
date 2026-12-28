@@ -90,4 +90,4 @@ jobs:
         with:
           mode: walltime
           working-directory: packages/vm-agent
-          run: go test -bench=. ./internal/acp ./internal/messagereport ./internal/resourcehistory
+          run: go test -bench=. ./internal/acp ./internal/messagereport ./internal/resourcehistory ./internal/samtools

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -19,12 +18,18 @@ import (
 type toolReport struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
-	// Latest is what the machine's own package source offers instead, if it is something else.
+	// Latest is a newer package version, or the published stable Xcode release (not machine eligibility).
 	Latest string `json:"latest,omitempty"`
 	// Source is who made the package: "docker", or the "distribution". Empty when this is not known.
 	Source string `json:"source,omitempty"`
 	// CanUpdate says that this program can bring it up to date (toolUpdaters).
 	CanUpdate bool `json:"canUpdate"`
+	// Mac-only observations. Absent means an older reporter, never a successful check.
+	CheckStatus string        `json:"checkStatus,omitempty"`
+	FileVault   string        `json:"fileVault,omitempty"`
+	OSUpdates   *[]macOSOffer `json:"osUpdates,omitempty"`
+	MinimumOS   string        `json:"minimumOS,omitempty"`
+	Selection   string        `json:"selection,omitempty"`
 }
 
 // toolResult is how an update ended. Problem is one of the words below, never output of a program:
@@ -107,10 +112,15 @@ type hostTools struct {
 	run        func(ctx context.Context, name string, args ...string) (string, error)
 	wait       time.Duration
 	confirmDNF func(context.Context, []string, func(string) error) error
+	mac        *macToolChecks
 }
 
 func newHostTools() hostTools {
-	return hostTools{system: runtime.GOOS, run: runHostTool, wait: toolAnswerTimeout}
+	host := hostTools{system: runtime.GOOS, run: runHostTool, wait: toolAnswerTimeout}
+	if host.system == "darwin" {
+		host.mac = newMacToolChecks()
+	}
+	return host
 }
 
 func runHostTool(ctx context.Context, name string, args ...string) (string, error) {
@@ -140,26 +150,17 @@ func (h hostTools) report(ctx context.Context) ([]toolReport, error) {
 		docker, err := h.docker(ctx)
 		return []toolReport{docker}, err
 	}
-	system, err := h.run(ctx, "/usr/bin/sw_vers", "-productVersion")
-	if err != nil {
-		return nil, err
-	}
-	tools := []toolReport{{ID: "macos", Version: system}}
-	// Without Xcode this fails: Apple's smaller command line tools are enough for some work. Its version
-	// is read from its files, because nothing of Xcode needs to run with the rights of this service.
-	developer, err := h.run(ctx, "/usr/bin/xcode-select", "--print-path")
-	if err != nil || !filepath.IsAbs(developer) {
-		return tools, nil
-	}
-	version, err := h.run(ctx, "/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
-		filepath.Join(filepath.Dir(developer), "version.plist"))
-	if err == nil && xcodeVersion.MatchString(version) {
-		tools = append(tools, toolReport{ID: "xcode", Version: version})
-	}
-	return tools, nil
+	return h.macReport(ctx)
 }
 
-var xcodeVersion = regexp.MustCompile(`^\d[\d.]*$`)
+// xcode is the version of the Mac's Xcode, or empty: Apple's smaller command line tools are enough for
+// some work.
+func (h hostTools) xcode(ctx context.Context) string {
+	if _, version, selection := readMacInstalled(ctx, h.run); selection == "xcode" {
+		return version
+	}
+	return ""
+}
 
 func (h hostTools) dockerVersion(ctx context.Context) (string, error) {
 	version, err := h.run(ctx, "docker", "version", "--format", "{{.Server.Version}}")

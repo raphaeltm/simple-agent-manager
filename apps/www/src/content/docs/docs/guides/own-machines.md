@@ -111,15 +111,75 @@ container. Agents can:
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
+Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
+become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
+such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's
+next update has reached it.
+
+A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
+time takes about twice as long. SAM tells the agents on a Mac to build first and start the simulator after that.
+
 Claude Code, Codex and OpenCode work on a Mac. Gemini CLI, Antigravity, Mistral Vibe and Amp install and start
 there, in the same versions as elsewhere, but we have not tried a whole chat with them yet. With
 OpenCode, a message you send while the agent works waits until it has finished.
 
-Agents cannot use Docker there, and nobody can see a simulator's window. Agents take screenshots of it instead.
+Agents can use Docker only after you [switch it on](#docker-on-a-mac). Nobody can see a simulator's window. Agents
+take screenshots of it instead.
 A chat has no desktop, so an app for the Mac itself can be built and its code tested, but not looked at.
 Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
+
+### Faster Xcode builds
+
+Xcode 27 or newer can reuse what it compiled before, also in another folder. SAM switches that on for every
+chat on a Mac. When a chat goes to sleep, SAM keeps what it compiled, and your next chats on the same project
+start with a copy. So the first build of a new chat compiles only what changed.
+
+- Every project has its own, with at most 10 GB. SAM starts a new one every week, and deletes all of them when the
+  disk gets nearly full. A copy takes hardly any extra room on the Mac's file system.
+- What a chat compiled goes into the apps that later chats on the project build, and nobody sees it in a commit.
+  After a chat worked on code that you do not trust, delete it and the project's other chats on the Mac, and then run
+  `sudo rm -rf /opt/sam/caches` there. Deleting only the chat is not enough once it has slept.
+- Tests, and builds that measure code coverage, are compiled anew in every chat, because they can depend on the
+  folder they are in. Xcode measures coverage in every build of a Swift package, and of an app whose test plan asks
+  for it. `xcodebuild … CLANG_COVERAGE_MAPPING=NO` switches that off for one build, and agents on a Mac are told so.
+- SAM does this with a settings file that `XCODE_XCCONFIG_FILE` names. If a project has trouble with it, set
+  that variable to nothing for the build, or in the project's settings in SAM. A file of your own there
+  replaces SAM's.
+
+### Docker on a Mac
+
+Docker is off on a Mac until you switch it on. Run this on the Mac:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine docker on
+```
+
+SAM then installs a small Linux of its own for containers ([Colima](https://github.com/abiosoft/colima)), which runs
+in the background as a hidden user without administrator rights. You do not need Docker Desktop, and SAM does not
+touch one that you have. The first start takes a few minutes. New chats can use `docker` and `docker compose` from
+then on, and open chats after they have slept.
+
+- **It takes memory for as long as it is on**. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
+  half of its processors, and at most 60 GB of disk. To choose, add for example `--memory 6 --cpus 4 --disk 100`.
+  Running the command again changes the ones you name and restarts Docker. The disk can only grow.
+- **With Docker on, your chats on this Mac are no longer kept apart from each other.** A chat can see and stop the
+  containers of the others, and read and change their project folders. A container cannot open another chat's home
+  folder, where the agent keeps what it signs in with. But a chat could put something into another one's project that
+  this one then runs, and so get at that too. Keep Docker off if you run chats that you would not trust with each other's
+  projects and accounts. The rest of the Mac stays closed to Docker.
+- **A port that a container publishes is open to your network**, as with Docker on other computers. `127.0.0.1:8080:80`
+  in place of `8080:80` keeps it to the Mac.
+- **When a chat sleeps or ends**, SAM deletes the containers that use its folder or that it started with Compose, and the volumes of
+  the latter. SAM gives each chat a Compose project name for that. What a chat starts under another name (`-p`), or
+  without Compose and without its folder, stays until someone deletes it. Images stay for the next chat.
+
+To take Docker off the Mac, with all containers, images and volumes in it:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine docker off
+```
 
 ## When a chat sleeps
 
@@ -201,7 +261,41 @@ you installed it from Docker's own packages or from the system's, including Fedo
 Choose **Update Docker** on the machine's page. Machines that use `dnf4`, and Docker installed by other
 means, still need updating by hand. The page says how.
 
-What happens then:
+### macOS and Xcode: check here, update on the Mac
+
+The Mac reports the macOS versions Apple offers to it, including minor updates and major upgrades,
+and whether Apple says each needs a restart. An unknown check stays unknown. The Xcode target is the
+stable release in Apple's US App Store, with its minimum macOS requirement; availability for your
+Mac and account may differ. Command Line Tools are not full Xcode. Full Xcode includes Apple's iOS SDK
+and is needed for iOS apps; Docker is not required on a Mac.
+
+Expand **How to update macOS** or **How to update Xcode** beside the tool for the steps and Apple links.
+SAM has no download or install button for either. It never asks for, stores or uses your Mac or Apple
+Account credentials. Authorize changes directly in Apple's interface on the Mac. Your company's
+existing device management service may handle updates instead; ask its administrator.
+
+Before macOS updates, back up, save work, connect to power and ensure enough free space. Open
+**System Settings → General → Software Update** on the Mac. A restart interrupts all chats there.
+With FileVault on, the Mac may stay offline until someone unlocks it locally; plan access before you
+start. Major upgrades can affect projects and whether an old Xcode still runs.
+
+For Xcode, use **App Store** on the Mac, or get a separate version from
+[Apple Developer Downloads](https://developer.apple.com/xcode/resources/) to install alongside the old
+one. An App Store update replaces its copy. Open the new Xcode to review its license and finish setup.
+Choose its **Settings → Locations → Command Line Tools** entry only when you want to change the default
+for all users. Check [Apple's compatibility table](https://developer.apple.com/support/xcode/) first.
+
+Apple checks start after SAM accepts the Mac's registration and run in the background, normally
+every six hours, apart from SAM's connection refresh. Removing the Mac from SAM stops these checks
+when its service learns that registration was revoked. A temporary connection failure does not stop
+already accepted checks. After a service restart, checks wait for SAM to accept the registration again.
+They do not change automatic update preferences, FileVault or any installed software. Your existing
+automatic updates remain Apple's responsibility and can still prompt you. The implementation is
+\`host_tools_mac.go: watchMacTools/macReport\`; the page uses \`MacToolGuidance.tsx\`.
+
+### Docker updates from SAM
+
+What happens when you choose **Update Docker**:
 
 1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
    your account has none, set it up first. By default, SAM allows updates 24 hours after you set it up, and
