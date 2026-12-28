@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -107,6 +108,9 @@ func (vm *rentedVM) startAgent(agent string) *Server {
 	}
 	s.sessionManager = auth.NewSessionManager("session", false, time.Hour)
 	vm.store, s.store = store, store
+	validator, key := newWorkspaceCreateJWTValidator(vm.t, "node-test")
+	s.jwtValidator, nodeTestKeys[s] = validator, key
+	s.executionRuntimeID = "runtime-" + strconv.FormatInt(time.Now().UnixNano(), 36) // a new one per process, as in production
 	s.config.Role, s.config.PersistenceDBPath, s.config.ControlPlaneURL = config.RoleWorkspace, filepath.Join(vm.dir, "state.db"), vm.control.URL
 	s.acpConfig = acp.GatewayConfig{ControlPlaneURL: vm.control.URL, CallbackToken: "test-token", NodeID: "node-test", ContainerWorkDir: vm.dir,
 		ProcessLauncher: providerLimitFixtureLauncher{json.RawMessage(agent)}, SettingsResolved: true}
@@ -547,6 +551,17 @@ func TestSAMHearsOfTheTurnARestartCutOff(t *testing.T) {
 	if report.CutOffTurn != second || len(report.CutOffTurns) != 2 {
 		t.Fatalf("second turn %d: %+v", second, report)
 	}
+	// SAM continues the work with a prompt of its own. The message the restart cut off is never
+	// given to the new coding agent, however often it is delivered again.
+	if code := vm.prompt(s, "session", "second"); code == http.StatusAccepted {
+		t.Errorf("the cut-off message was taken again: %d", code)
+	}
+	if receipt, err := s.store.GetPromptDelivery("ws", "session", "second", s.executionRuntimeID); err != nil || receipt.State != persistence.PromptReceiptAmbiguous {
+		t.Errorf("the cut-off message: %+v %v", receipt, err)
+	}
+	if vm.record(s, "session").TurnStartedAt != 0 || vm.listed(s, "session") != "ready" {
+		t.Error("the cut-off message started a turn")
+	}
 
 	// The next turn fails by itself: nothing to continue, and the count does not start over.
 	if code := vm.prompt(s, "session", "failing"); code != http.StatusAccepted {
@@ -735,16 +750,30 @@ func TestTellingSAMOfAReturnEnds(t *testing.T) {
 	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
 	turn := vm.record(s, "session").TurnStartedAt
 	vm.deaf = 1000
-	after := vm.startAgent("hang")
+	after := vm.startAgent("success")
 	resumeAndWait(t, after)
 	vm.mu.Lock()
 	left, heard := vm.deaf, len(vm.settled)
+	vm.deaf = 0
 	vm.mu.Unlock()
 	if heard != 0 || left != 1000-restartReportTries {
 		t.Errorf("SAM was asked %d times and heard %d", 1000-left, heard)
 	}
 	if record := vm.record(after, "session"); record.UnreportedCutOff != turn {
 		t.Errorf("the turn %d to report was forgotten: %+v", turn, record)
+	}
+
+	// The person goes on and a turn finishes: the old turn is no longer one to continue.
+	if code := vm.prompt(after, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, vm.answered(after, "session", "next"), "the answer")
+	waitUntil(t, func() bool { return vm.record(after, "session").UnreportedCutOff == 0 }, "the old turn to be dropped")
+	resumeAndWait(t, vm.startAgent("success"))
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || vm.settled[0].CutOffTurn != 0 {
+		t.Errorf("SAM was told of a cut-off turn in an idle chat: %+v", vm.settled)
 	}
 }
 

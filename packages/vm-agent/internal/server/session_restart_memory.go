@@ -179,12 +179,14 @@ func (s *Server) rememberTurnStarted(sessionID string) {
 
 func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
 	s.changeRememberedSession(sessionID, func(remembered *rememberedSession) bool {
-		if remembered.TurnStartedAt == 0 && (!completed || len(remembered.CutOffTurns) == 0) {
+		if remembered.TurnStartedAt == 0 && (!completed || len(remembered.CutOffTurns) == 0 && remembered.UnreportedCutOff == 0) {
 			return false
 		}
 		remembered.TurnStartedAt = 0
 		if completed {
-			remembered.CutOffTurns = nil
+			// A finished turn ends the run of cut-off ones, and a cut-off turn SAM never heard of is
+			// no longer one to continue.
+			remembered.CutOffTurns, remembered.UnreportedCutOff = nil, 0
 		}
 		return true
 	})

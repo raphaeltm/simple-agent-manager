@@ -28,7 +28,7 @@ func TestEndPreviousContainerAgents(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	container := run("run", "-d", "--rm", "--init", "alpine:3", "sleep", "3600")
+	container := startTestContainer(t, docker, "alpine:3", "--init")
 	t.Cleanup(func() { _ = exec.Command(docker, "rm", "-f", container).Run() })
 	running := func(what string) bool {
 		t.Helper()
@@ -88,11 +88,7 @@ func TestEndPreviousContainerAgentsOfAnOrdinaryUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(docker, "run", "-d", "--rm", "--init", "--cap-drop", "SYS_PTRACE", "alpine:3", "sleep", "3600").CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker run: %v: %s", err, out)
-	}
-	container := strings.TrimSpace(string(out))
+	container := startTestContainer(t, docker, "alpine:3", "--init", "--cap-drop", "SYS_PTRACE")
 	t.Cleanup(func() { _ = exec.Command(docker, "rm", "-f", container).Run() })
 
 	agent, err := StartProcess(ProcessConfig{DockerExecutable: docker, ContainerID: container, ContainerUser: "1000:1000",
@@ -121,4 +117,20 @@ func TestEndPreviousContainerAgentsOfAnOrdinaryUser(t *testing.T) {
 	if strings.Contains(string(ps), "while :") {
 		t.Errorf("the agent still runs:\n%s", ps)
 	}
+}
+
+// startTestContainer runs image detached and returns the container's id. The id is read from
+// standard output alone: when the image has to be pulled first, docker writes the progress of the
+// pull to standard error.
+func startTestContainer(t *testing.T, docker, image string, flags ...string) string {
+	t.Helper()
+	args := append(append([]string{"run", "-d", "--rm"}, flags...), image, "sleep", "3600")
+	var stderr strings.Builder
+	cmd := exec.Command(docker, args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("docker run %s: %v: %s", image, err, stderr.String())
+	}
+	return strings.TrimSpace(string(out))
 }

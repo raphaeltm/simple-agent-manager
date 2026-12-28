@@ -77,7 +77,16 @@ func TestAKilledAgentLeavesNoSecondCodingAgent(t *testing.T) {
 		}
 		return string(out)
 	}
-	container := strings.TrimSpace(run("run", "-d", "--rm", "--init", "--label", vm.containerLabel()+"=/workspace/ws", "debian:bookworm-slim", "sleep", "3600"))
+	// The id is read from standard output alone: a pull of the image writes its progress to
+	// standard error.
+	start := exec.Command(docker, "run", "-d", "--rm", "--init", "--label", vm.containerLabel()+"=/workspace/ws", "debian:bookworm-slim", "sleep", "3600")
+	var stderr strings.Builder
+	start.Stderr = &stderr
+	started, err := start.Output()
+	if err != nil {
+		t.Fatalf("docker run: %v: %s", err, stderr.String())
+	}
+	container := strings.TrimSpace(string(started))
 	t.Cleanup(func() { _ = exec.Command(docker, "rm", "-f", container).Run() })
 	run("exec", container, "mkdir", "-p", "/work", "/workspaces/repo")
 	bin := t.TempDir()

@@ -149,6 +149,15 @@ describe('reports after a restart of the VM agent', () => {
       id: `restart-continuation-${chat.agentSessionId}-${cutOffTurn}`,
       content: expect.stringContaining('restarted and cut off your last turn'),
     });
+    // The person reads that the agent restarted, not that the chat woke up.
+    const { messages: stored } = await projectData.getMessages(
+      testEnv,
+      chat.projectId,
+      chat.chatSessionId
+    );
+    const notice = JSON.stringify(stored);
+    expect(notice).toContain('session.agent_restarted');
+    expect(notice).not.toContain('session.resumed');
   });
 
   it('keeps every try and its reason', async () => {
