@@ -22,8 +22,9 @@ import (
 //
 // Standalone agents open no listener of their own: there the coding agent runs as this process's
 // user. On a person's own Linux machine the machine service opens it and delivers SAM's entry with a
-// local address already (SamMcpEntryIsLocal); Instant and own Macs are later slices of the rollout
-// (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+// local address already (SamMcpEntryIsLocal). In an Instant chat the token stays outside the
+// container and SAM delivers the internal address (SamMcpEntryIsInternalHost); own Macs are a later
+// slice of the rollout (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
 type SamToolsConfig struct {
 	Enabled bool
 	// AIRoute sends a devcontainer agent's calls to SAM's AI proxy through the same listener
@@ -322,8 +323,45 @@ const SamToolsStandInPrefix = "sam-slot-stand-in."
 // so this agent must neither hand it to the coding agent nor try to rotate it. The stand-in is the
 // deciding part: a control plane on a loopback address (local development) delivers a real token,
 // which still goes to the agent directly.
+//
+// An Instant chat's entry is local in the same sense (SamMcpEntryIsInternalHost): the trusted side
+// is outside the container and adds the token there.
 func SamMcpEntryIsLocal(entry McpServerEntry) bool {
-	return SamMcpEntryLocalPort(entry) > 0
+	return SamMcpEntryLocalPort(entry) > 0 || SamMcpEntryIsInternalHost(entry)
+}
+
+// SamToolsInternalHost is the one exact host of an Instant (Cloudflare container) chat's SAM tools
+// address, http://sam-tools.internal/s/<agentSessionId>/mcp. It resolves nowhere: the container's
+// outbound interception hands calls to it to the container's Durable Object, outside the container,
+// which checks the session and adds the real token. Not a pattern or a suffix. Keep in sync with
+// SAM_TOOLS_INTERNAL_HOST in apps/api/src/services/sam-tools-internal-address.ts.
+const SamToolsInternalHost = "sam-tools.internal"
+
+// SamToolsLocalAddressSupported is the samToolsLocalAddress agent capability
+// (server/agent_session_controls.go). The same constant gates acceptance of plain http to
+// SamToolsInternalHost (here and in server/mcp_servers.go), so this agent accepts that address
+// exactly when it advertises that it can. The control plane sends the address only to an agent
+// that advertises it (apps/api/src/services/instant-sam-tools-local-address.ts).
+const SamToolsLocalAddressSupported = true
+
+// IsSamToolsInternalURL reports that raw is a plain http URL whose host is exactly
+// SamToolsInternalHost, with no port and no user information, on this agent's capability.
+func IsSamToolsInternalURL(raw string) bool {
+	if !SamToolsLocalAddressSupported {
+		return false
+	}
+	u, err := neturl.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	return u.Hostname() == SamToolsInternalHost && strings.HasPrefix(u.EscapedPath(), "/s/")
+}
+
+// SamMcpEntryIsInternalHost reports that SAM's entry is an Instant chat's internal SAM tools
+// address with a stand-in in the token's place. The stand-in is stripped before the coding agent
+// sees the entry, and is never sent for rotation: the real token never enters the container.
+func SamMcpEntryIsInternalHost(entry McpServerEntry) bool {
+	return strings.HasPrefix(strings.TrimSpace(entry.Token), SamToolsStandInPrefix) && IsSamToolsInternalURL(entry.URL)
 }
 
 // SamMcpEntryLocalPort is the port of the local listener SAM's entry names (SamMcpEntryIsLocal), or 0.
@@ -396,7 +434,13 @@ func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID 
 		}
 	}
 	var exempt []string
-	for _, host := range strings.Split(strings.Join(append(lists, "127.0.0.1", "localhost"), ","), ",") {
+	local := []string{"127.0.0.1", "localhost"}
+	if url != nil && IsSamToolsInternalURL(*url) {
+		// An Instant chat's internal address must reach the container's own outbound interception,
+		// not a configured proxy.
+		local = append(local, SamToolsInternalHost)
+	}
+	for _, host := range strings.Split(strings.Join(append(lists, local...), ","), ",") {
 		if host = strings.TrimSpace(host); host != "" && !slices.Contains(exempt, host) {
 			exempt = append(exempt, host)
 		}

@@ -25,7 +25,10 @@ func normalizeMcpServers(entries []acp.McpServerEntry) ([]acp.McpServerEntry, er
 		// that any project member with task:read (including viewers) can read. So the message
 		// must name the index only, never the value.
 		isLocalhost := strings.HasPrefix(u, "http://localhost:") || strings.HasPrefix(u, "http://127.0.0.1:")
-		if !strings.HasPrefix(u, "https://") && !isLocalhost {
+		// The one non-loopback plain-http host allowed is an Instant chat's internal SAM tools
+		// address, an exact host on this agent's samToolsLocalAddress capability
+		// (acp.IsSamToolsInternalURL). Every other http host is still refused.
+		if !strings.HasPrefix(u, "https://") && !isLocalhost && !acp.IsSamToolsInternalURL(u) {
 			return nil, fmt.Errorf("mcpServers[%d].url must use HTTPS (or http:// on localhost/127.0.0.1 with an explicit port)", i)
 		}
 		// Header values reach TOML files and HTTP requests, so a malformed header fails
