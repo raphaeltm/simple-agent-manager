@@ -152,6 +152,9 @@ type stubLauncher struct {
 	// refuses is a path the slot's agent answers 403; drops is one whose answer it never sends.
 	refuses string
 	drops   string
+	// declines is a stop the slot's agent answers as it does a resume attempt that no longer owns the
+	// chat: 200 with {"stopped":false}. Other stops answer with the chat's record.
+	declines string
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -185,7 +188,17 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 		if drop {
 			panic(http.ErrAbortHandler) // the connection closes with no answer
 		}
-		reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
+		l.mu.Lock()
+		declines := l.declines != "" && l.declines == r.URL.Path
+		l.mu.Unlock()
+		switch {
+		case declines:
+			reply(w, 200, map[string]bool{"stopped": false})
+		case strings.HasSuffix(r.URL.Path, "/stop"):
+			reply(w, 200, map[string]string{"workspaceId": spec.WorkspaceID, "status": "stopped"})
+		default:
+			reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
+		}
 	}))
 	l.mu.Lock()
 	l.starts++

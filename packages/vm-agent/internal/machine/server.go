@@ -178,12 +178,17 @@ func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	standIn := s.slots.stoppingSessionTools(workspaceID, sessionID)
-	answer := &statusRecorder{ResponseWriter: w}
+	answer := &statusRecorder{ResponseWriter: w, keep: stopAnswerKept}
 	s.proxy(answer, r, workspaceID)
-	if answer.status >= 200 && answer.status < 300 {
+	if answer.status >= 200 && answer.status < 300 && !answer.keptStopped() {
 		s.slots.stopSessionTools(workspaceID, sessionID, standIn)
 	}
 }
+
+// stopAnswerKept is how much of a stop's answer stopSession reads. The slot's agent answers a stop
+// it did not carry out (a resume attempt that no longer owns the chat) with a short
+// {"stopped":false}; a stop it did carry out answers with the chat's record, which has no such field.
+const stopAnswerKept = 4 << 10
 
 // resumeSession reopens a stopped chat's SAM tools listener before its resume reaches the slot, whose
 // agent restores the chat with the address it already has. A resume the slot refuses stops it again.
@@ -206,6 +211,17 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status     int
 	unanswered bool
+	// keep is how many bytes of the answer to remember in kept.
+	keep int
+	kept []byte
+}
+
+// keptStopped: the slot's agent answered that it did not stop the chat ({"stopped":false}).
+func (w *statusRecorder) keptStopped() bool {
+	var answer struct {
+		Stopped *bool `json:"stopped"`
+	}
+	return json.Unmarshal(w.kept, &answer) == nil && answer.Stopped != nil && !*answer.Stopped
 }
 
 // refused: the slot's agent itself answered with a failure.
@@ -223,6 +239,9 @@ func (w *statusRecorder) WriteHeader(status int) {
 func (w *statusRecorder) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
+	}
+	if room := w.keep - len(w.kept); room > 0 {
+		w.kept = append(w.kept, b[:min(room, len(b))]...)
 	}
 	return w.ResponseWriter.Write(b)
 }

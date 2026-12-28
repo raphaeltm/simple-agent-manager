@@ -569,6 +569,43 @@ func TestAStoppedChatsSamToolsComeBackWhenItResumes(t *testing.T) {
 	}
 }
 
+// A stop the slot's agent did not carry out (a resume attempt that no longer owns the chat, answered
+// with 200 and {"stopped":false}) leaves the running chat's SAM tools alone. The stop it does carry
+// out still ends them.
+func TestAStopTheSlotDidNotCarryOutLeavesTheChatsSamTools(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	stop := func(body map[string]any) int {
+		return call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/stop", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), body).Code
+	}
+
+	r.launcher.mu.Lock()
+	r.launcher.declines = "/workspaces/WS1/agent-sessions/S1/stop"
+	r.launcher.mu.Unlock()
+	if code := stop(map[string]any{"resumeAttemptId": "an-older-attempt"}); code != http.StatusOK {
+		t.Fatalf("declined stop: %d", code)
+	}
+	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Stopped {
+		t.Fatal("a stop the slot did not carry out marked the chat stopped")
+	}
+	if status := callListener(t, url, ""); status != http.StatusOK || upstream.last() != "Bearer "+realToken {
+		t.Fatalf("the running chat's listener after a declined stop: %d", status)
+	}
+
+	r.launcher.mu.Lock()
+	r.launcher.declines = ""
+	r.launcher.mu.Unlock()
+	if code := stop(map[string]any{}); code != http.StatusOK || !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatalf("stop: %d", code)
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	if res, err := client.Post(url, "application/json", strings.NewReader(`{}`)); err == nil {
+		res.Body.Close()
+		t.Fatal("a stopped chat's listener still answers")
+	}
+}
+
 // A stop that was answered after a new delivery replaced the chat's entry leaves the new entry alone.
 func TestAStopDoesNotEndANewerDelivery(t *testing.T) {
 	r, upstream := toolsRig(t)
