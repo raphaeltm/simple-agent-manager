@@ -174,7 +174,7 @@ func (s *Server) rememberTurnStarted(sessionID string) {
 
 func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
 	s.changeRememberedSession(sessionID, func(remembered *rememberedSession) bool {
-		if remembered.TurnStartedAt == 0 && !(completed && len(remembered.CutOffTurns) > 0) {
+		if remembered.TurnStartedAt == 0 && (!completed || len(remembered.CutOffTurns) == 0) {
 			return false
 		}
 		remembered.TurnStartedAt = 0
@@ -239,7 +239,7 @@ func (s *Server) rememberedSessionNames() []string {
 func (s *Server) removeRememberedSession(name string) {
 	dir, err := os.OpenRoot(s.rememberedSessionsDir())
 	if err == nil {
-		defer dir.Close()
+		defer func() { _ = dir.Close() }()
 		err = dir.Remove(name)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

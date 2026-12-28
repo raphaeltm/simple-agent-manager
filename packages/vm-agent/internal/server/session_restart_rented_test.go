@@ -86,15 +86,15 @@ func newRentedVM(t *testing.T) *rentedVM {
 func (vm *rentedVM) startAgent(agent string) *Server {
 	vm.t.Helper()
 	if vm.store != nil {
-		vm.store.Close()
+		_ = vm.store.Close()
 	}
 	s, _ := newMcpTestServer(vm.t)
-	s.store.Close()
+	_ = s.store.Close()
 	store, err := persistence.Open(filepath.Join(vm.dir, "state.db"))
 	if err != nil {
 		vm.t.Fatal(err)
 	}
-	vm.t.Cleanup(func() { store.Close() })
+	vm.t.Cleanup(func() { _ = store.Close() })
 	if err := store.SetCallbackTokenEncryptionSecret("node-secret"); err != nil {
 		vm.t.Fatal(err)
 	}

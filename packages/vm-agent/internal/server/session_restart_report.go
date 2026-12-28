@@ -72,7 +72,7 @@ func (s *Server) sendRestartReport(m rememberedSession, activity string, report 
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	return response.StatusCode, nil
 }

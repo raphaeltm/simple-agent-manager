@@ -45,7 +45,7 @@ func EndPreviousContainerAgents(ctx context.Context, dockerExecutable, container
 		dockerExecutable = DefaultDockerExecutable
 	}
 	if !filepath.IsAbs(dockerExecutable) {
-		return 0, errors.New("Docker executable must be an absolute path")
+		return 0, errors.New("the Docker executable must be an absolute path")
 	}
 	if containerID == "" {
 		return 0, errors.New("container is required")
