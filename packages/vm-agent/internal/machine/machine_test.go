@@ -1004,12 +1004,13 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 }
 func (l *processLauncher) RemoveAll(context.Context) error { return nil }
 func (l *processLauncher) ShieldsSecret() bool             { return false }
+
 // Namespace: the test's own loopback; nothing here delivers SAM tools.
 func (l *processLauncher) Namespace(context.Context, string) (samtools.ContainerNamespace, error) {
 	return samtools.ContainerNamespace{ID: "process"}, nil
 }
-func (l *processLauncher) SamToolsPorts(string) ([]int, error)           { return nil, nil }
-func (l *processLauncher) GuardSamTools(context.Context, int) error       { return nil }
+func (l *processLauncher) SamToolsPorts(string) ([]int, error)         { return nil, nil }
+func (l *processLauncher) GuardSamTools(context.Context, int) error    { return nil }
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()
