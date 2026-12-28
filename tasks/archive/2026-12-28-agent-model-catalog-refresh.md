@@ -23,8 +23,13 @@ Native additions deferred explicitly to [compatibility follow-up](../backlog/202
 - [x] Refresh OpenCode ID/name pairs and Codex availability labels; preserve compatibility exclusions.
 - [x] Update shared and API failure-fallback expectations for additions/removals/renames.
 - [x] Shared test suite (1044), lint/typecheck/build and focused API contracts (12) pass.
-- [ ] Independent completion, test, constitution and documentation review.
-- [ ] Staging deploy, smoke and live checks with annotated Library MP4.
+- [x] Independent completion, test, constitution and documentation review: PASS A-F for implementation, exact 130 feed pairs; no findings.
+- [x] Staging deploy and live checks: deployment2bb788db134bb9a46fdab651e2c2abbb completed09:16:15UTC on2abcdea32; smoke12pass/1intentional performance skip. All seven catalog endpoints and actual profile picker desktop/mobile pass. Scratch projects and sessions cleaned.
+- [ ] Final bookkeeping head staging deployment and annotated Library MP4.
 - [ ] Green CI, CodeRabbit request/outcome, merge and main CI monitoring.
 
 Production does not deploy on merge. Owner approves installation updates; do not dispatch production workflows.
+
+## Review and validation
+
+CodeRabbit requested via trusted workflow52263058755 at09:08:53UTC; succeeded and review6528247242 APPROVED, no inline findings. Web ModelSelect tests4pass. First live probe lacked a settled page/usable label locator; bounded follow-up selected the agent by its real option value and passed at1280/375. No product code workaround. New OpenCode entries and Codex availability labels verified through real authenticated staging requests. Final head changes only this task record; redeploying it for exact-head evidence. CI and merge gates remain pending explicitly.
