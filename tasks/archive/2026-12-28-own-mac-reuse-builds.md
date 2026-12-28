@@ -30,7 +30,7 @@ mid-sized app and far more on slower Macs. Raphaël asked for it on 2026-12-28. 
 - [x] Nothing changes on Linux or with an older Xcode
 - [x] Help page, security page, agent instructions
 - [x] Live test on a real Mac: `TestBuildsOnARealMac`, second chat 94 hits, 0 misses (also at b7a74808f)
-- [ ] Two real SAM chats on staging: the second one builds faster
+- [x] Two real SAM chats on staging: IceCubesApp for both simulator architectures took 105 s in the first and 48.8 s in the second, with all 1,694 steps reused
 
 ## Acceptance criteria
 

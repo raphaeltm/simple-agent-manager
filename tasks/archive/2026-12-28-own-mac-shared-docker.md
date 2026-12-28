@@ -31,7 +31,7 @@ Mac, optional, not run by root, shared by the chats. Idea `01MAX4AMHCEDBXZJECR2Z
 - [x] The metadata network stays closed to containers
 - [x] Agent instructions, help page, security page
 - [x] Live test on a real Mac: `TestDockerOnARealMac`
-- [ ] A real SAM chat on staging: Compose service, port link, build next to it
+- [x] A real SAM chat on staging: Compose service, port link and an Xcode build next to it. After a real restart of the Mac, Docker and the container were back 17 s after the start with nobody signed in, and a chat that had slept could use Docker again
 
 ## Acceptance criteria
 
