@@ -47,19 +47,18 @@ func (s *Server) isSamToolsProxyPort(workspaceID string, port int) bool {
 	}
 	prefix := workspaceID + ":"
 	s.sessionHostMu.Lock()
-	defer s.sessionHostMu.Unlock()
 	for key, host := range s.sessionHosts {
 		if len(key) > len(prefix) && key[:len(prefix)] == prefix && host != nil && host.SamToolsProxyPort() == port {
+			s.sessionHostMu.Unlock()
 			return true
 		}
 	}
+	s.sessionHostMu.Unlock()
 	// On a person's own Linux machine the machine service holds the listener, and SAM's entry names
 	// it (a stand-in at a local address): every chat's entry is refused by its port, whether or not
-	// the chat's agent is running.
-	for key, servers := range s.sessionMcpServers {
-		if len(key) <= len(prefix) || key[:len(prefix)] != prefix {
-			continue
-		}
+	// the chat's agent is running. Persisted entries count too: after this agent restarts, the
+	// machine service reopens the listeners before any chat is used again.
+	for _, servers := range s.workspaceSessionMcpServers(workspaceID) {
 		for i, name := range acp.ResolveMcpServerNames(servers) {
 			if name == acp.SamMcpServerName && acp.SamMcpEntryLocalPort(servers[i]) == port {
 				return true
