@@ -123,7 +123,7 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	}
 	// The native confirmation is the trial: no package has changed or downloaded yet. Only
 	// after the entire resolved plan passes the guard does the process receive a fixed 'y'.
-	args := slices.Concat(dnfSafety, []string{"upgrade", "--downloadonly"}, installed)
+	args := slices.Concat(dnfSafety, []string{"--refresh", "--setopt=*.skip_if_unavailable=False", "upgrade", "--downloadonly"}, installed)
 	if err := confirm(prepare, args, check); err != nil {
 		return dnfFailure(err, problemSources)
 	}
@@ -286,6 +286,18 @@ func readDNFPlan(text string) (plan []dnfChange, others []string, err error) {
 }
 
 var rpmName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9+._-]*$`)
+
+var dnfExcluded = regexp.MustCompile(`(?m)^Argument '([a-zA-Z0-9+._-]+)' matches only excluded packages\.$`)
+
+func dnfExcludedPackages(text string) []string {
+	var names []string
+	for _, match := range dnfExcluded.FindAllStringSubmatch(text, -1) {
+		if slices.Contains(dockerRPMPackages, match[1]) {
+			names = append(names, match[1])
+		}
+	}
+	return names
+}
 
 func safeRPMPackageName(name string) string {
 	if !rpmName.MatchString(name) {

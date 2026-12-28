@@ -3,7 +3,6 @@ package machine
 import (
 	"context"
 	"os"
-	"slices"
 	"testing"
 )
 
@@ -18,39 +17,36 @@ func TestDNFLivePackageTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, installed := h.rpmDockerEngine(t.Context(), before)
-	if len(installed) == 0 {
-		t.Fatal("fixture has no matching Fedora Docker engine")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), preparePackagesTimeout)
-	defer cancel()
-	var expected []dnfChange
-	check := func(text string) error {
-		plan, others, err := readDNFPlan(text)
-		if err != nil {
-			return err
+	// Only the daemon is stubbed; every RPM/dnf operation uses the production updater.
+	h.run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "docker" {
+			return runHostTool(ctx, "rpm", "-q", "--qf", "%{VERSION}", "moby-engine")
 		}
-		if len(others) != 0 {
-			return dnfRefusal{failedUpdate(problemOtherPackages, others...)}
+		return runHostTool(ctx, name, args...)
+	}
+	result := h.updateDocker(t.Context())
+	want := toolUpdated
+	if os.Getenv("SAM_DNF_LIVE_LOCKED") == "1" {
+		want = toolCurrent
+	}
+	if os.Getenv("SAM_DNF_LIVE_EXCLUDED") == "1" {
+		want = toolFailed
+		if result.Problem != problemHeld {
+			t.Fatalf("excluded result %+v", result)
 		}
-		if expected != nil && !slices.Equal(expected, plan) {
-			return dnfRefusal{failedUpdate(problemPackageManager)}
+	}
+	if os.Getenv("SAM_DNF_LIVE_OFFLINE") == "1" {
+		want = toolFailed
+		if result.Problem != problemSources {
+			t.Fatalf("offline result %+v", result)
 		}
-		expected = plan
-		return nil
 	}
-	if err := runConfirmedDNF(ctx, slices.Concat(dnfSafety, []string{"upgrade", "--downloadonly"}, installed), check); err != nil {
-		t.Fatal(err)
-	}
-	if len(expected) == 0 {
-		t.Fatal("fixture is already current")
-	}
-	if err := runConfirmedDNF(ctx, slices.Concat(dnfSafety, []string{"--cacheonly", "upgrade"}, installed), check); err != nil {
-		t.Fatal(err)
+	if result.Status != want {
+		t.Fatalf("update result: %+v", result)
 	}
 	after, err := h.run(t.Context(), "rpm", "-q", "--qf", "%{VERSION}", "moby-engine")
-	if err != nil || after == before {
+	if err != nil || (after == before) != (want != toolUpdated) {
 		t.Fatalf("before=%s after=%s err=%v", before, after, err)
 	}
-	t.Logf("Real Moby RPM upgrade: %s -> %s; download and cached install plans identical", before, after)
+	t.Logf("Real Moby RPM transaction: %s -> %s; result %s", before, after, result.Status)
 }

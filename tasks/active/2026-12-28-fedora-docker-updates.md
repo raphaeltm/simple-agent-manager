@@ -30,7 +30,7 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - [x] Download after validating trial; compare final cached transaction exactly before confirmation.
 - [x] Preserve native version locks, excludes, repositories and signature policy; no shell or
       untrusted command arguments. Installation ignores cancellation after confirmation.
-- [ ] Recorded real dnf5 fixtures; tests for every refusal, each guard removed once to prove failure.
+- [x] Recorded real dnf5 fixtures; tests for every refusal, each guard removed once to prove failure.
 - [ ] Update Fedora guide and web manual-update text (parent explicitly delegated this text).
 - [ ] Draft PR, push updates, local Go/security/constitution/test/completion reviews.
 - [ ] Real staging Fedora update with older Docker and open chat, one refusal changing nothing,
@@ -49,6 +49,20 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - Real image checks: Fedora 43 uses dnf5 5.2.18.0; Fedora 44 and 45 use dnf5 5.4.6.0.
 - Recorded fixtures are sanitized package tables only, with provenance in testdata/dnf5-fixtures.md.
 - Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3323
+- Native production updater tests in a disposable Fedora 43 container passed: real Moby RPM upgrade
+  28.4.0 → 29.9.3; versionlock leaves 28.4.0 unchanged; excludes return `held` with no changes;
+  disconnected network returns `sources_unreachable` despite cached metadata, with no changes.
+  Only the Docker daemon answer is stubbed to the installed RPM version; all inventory/history,
+  repository refresh, native confirmations, downloads and installation use the production path.
+- Removed 21 guards independently; their targeted tests failed behaviorally, then code was restored:
+  default manager; unique/matching engine; unfinished history; package allowlist; forbidden actions;
+  exact final plan; summary counts; unknown rows; replacement identity; version grammar; downgrade
+  option; metadata refresh; unavailable-source refusal; signature-bypass prevention; health deadline;
+  output budget; cancellation before approval; validation before answering; installation protection;
+  download cancellation. Process tests use real child processes and pipes.
+- `go test ./internal/machine`, `go vet ./internal/machine`, dnf race tests, www build/typecheck and
+  internal links passed. Whole Go module tests and www lint are in progress. Native staging button,
+  chat recovery and genuine second-factor proof still pending; container tests do not replace them.
 
 - https://docs.docker.com/engine/install/fedora/
 - https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html

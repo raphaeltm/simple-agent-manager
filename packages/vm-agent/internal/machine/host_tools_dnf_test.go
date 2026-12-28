@@ -11,6 +11,7 @@ import (
 
 type fakeDNFHost struct {
 	plan, final, history, listed, docker, after string
+	defaultVersion                              string
 	confirmCalls                                [][]string
 	failure                                     map[string]error
 }
@@ -43,12 +44,18 @@ func (f *fakeDNFHost) run(_ context.Context, name string, args ...string) (strin
 	case "rpm":
 		return f.listed, nil
 	case "dnf":
+		if f.defaultVersion != "" {
+			return f.defaultVersion, nil
+		}
 		return "dnf5 version 5.2.18.0", nil
 	case "dnf5":
 		if slices.Contains(args, "--version") {
 			return "dnf5 version 5.2.18.0", nil
 		}
 		if slices.Contains(args, "history") {
+			if err := f.failure["history"]; err != nil {
+				return "", err
+			}
 			return f.history, nil
 		}
 		if slices.Contains(args, "repoquery") {
@@ -94,11 +101,12 @@ func TestDNFUpdateUsesOnlyCompiledNames(t *testing.T) {
 		if i == 1 {
 			mode = "--cacheonly"
 		}
-		options := []string{"upgrade", mode}
+		options := []string{"--refresh", "--setopt=*.skip_if_unavailable=False", "upgrade", mode}
 		if i == 1 {
 			options = []string{mode, "upgrade"}
 		}
-		want := slices.Concat(dnfSafety, options, []string{"containerd", "docker-cli", "moby-engine", "moby-filesystem", "runc"})
+		safety := []string{"--setopt=color=never", "--setopt=assumeyes=False", "--setopt=assumeno=False", "--setopt=defaultyes=False", "--setopt=install_weak_deps=False", "--setopt=allow_downgrade=False"}
+		want := slices.Concat(safety, options, []string{"containerd", "docker-cli", "moby-engine", "moby-filesystem", "runc"})
 		if !slices.Equal(call, want) {
 			t.Fatalf("unexpected command %v", call)
 		}
@@ -114,9 +122,9 @@ func TestDNFUpdateRefusalsChangeNothing(t *testing.T) {
 		"unfinished":                       {func(f *fakeDNFHost) { f.history = "Status : Started\nEnd time :\n" }, problemUnfinished},
 		"failed prior transaction":         {func(f *fakeDNFHost) { f.history = "Status : Error\nEnd time : today\n" }, problemUnfinished},
 		"unreadable history":               {func(f *fakeDNFHost) { f.history = "unexpected output" }, problemUnfinished},
-		"history command fails":            {func(f *fakeDNFHost) { f.failure["dnf5"] = errors.New("failed") }, problemNotUpdatable},
+		"history command fails":            {func(f *fakeDNFHost) { f.failure["history"] = errors.New("failed") }, problemUnfinished},
 		"dnf4 only":                        {func(f *fakeDNFHost) { f.failure["dnf5"] = errors.New("not installed") }, problemNotUpdatable},
-		"dnf4 default with dnf5 installed": {func(f *fakeDNFHost) { f.failure["dnf"] = errors.New("dnf4") }, problemNotUpdatable},
+		"dnf4 default with dnf5 installed": {func(f *fakeDNFHost) { f.defaultVersion = "4.22.0" }, problemNotUpdatable},
 		"mismatched Docker":                {func(f *fakeDNFHost) { f.docker = "27.0.0" }, problemNotUpdatable},
 		"two engines":                      {func(f *fakeDNFHost) { f.listed += "docker-ce 28.4.0-1.fc43\n" }, problemNotUpdatable},
 		"no inventory":                     {func(f *fakeDNFHost) { f.failure["rpm"] = errors.New("failed") }, problemNotUpdatable},
@@ -127,6 +135,10 @@ func TestDNFUpdateRefusalsChangeNothing(t *testing.T) {
 		"repo changed after download":      {func(f *fakeDNFHost) { f.final = strings.ReplaceAll(f.plan, "updates", "another-source") }, problemPackageManager},
 		"new dependency after download":    {func(f *fakeDNFHost) { f.final = dnfFixture(t, "dnf5-fedora43-other-packages") }, problemOtherPackages},
 		"empty install after download":     {func(f *fakeDNFHost) { f.final = "Nothing to do.\n" }, problemPackageManager},
+		"new allowed package after download": {func(f *fakeDNFHost) {
+			f.final = strings.Replace(f.plan, "Transaction Summary:", "Installing dependencies:\n docker-buildx x86_64 0.39.1-1.fc43 updates 69.0 MiB\n\nTransaction Summary:\n Installing: 1 package", 1)
+		}, problemPackageManager},
+		"installation fails": {func(f *fakeDNFHost) { f.failure["install"] = errors.New("RPM failure") }, problemPackageManager},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := fedoraHost(t)
@@ -139,6 +151,24 @@ func TestDNFUpdateRefusalsChangeNothing(t *testing.T) {
 				t.Fatal("changed packages after refusal")
 			}
 		})
+	}
+}
+
+func TestDNFForbiddenActionsReportTheirPackages(t *testing.T) {
+	for _, action := range []string{"Removing", "Downgrading", "Reinstalling"} {
+		for _, name := range []string{"bash", "docker-ce"} {
+			t.Run(action+"/"+name, func(t *testing.T) {
+				f := fedoraHost(t)
+				f.plan = "Package Arch Version Repository Size\n" + action + ":\n " + name + " x86_64 29.9.3-1.fc43 updates 1.0 MiB\n\nTransaction Summary:\n " + action + ": 1 package\n"
+				result := f.tools().updateDocker(t.Context())
+				if result.Problem != problemOtherPackages || !slices.Equal(result.Packages, []string{name}) {
+					t.Fatalf("%+v", result)
+				}
+				if len(f.confirmCalls) != 1 || f.docker != "28.4.0" {
+					t.Fatal("continued after refusal")
+				}
+			})
+		}
 	}
 }
 
@@ -167,6 +197,24 @@ func TestDNFCurrentOrUnavailableAfterInstall(t *testing.T) {
 	f.after = ""
 	if got := f.tools().updateDocker(t.Context()); got.Problem != problemSilent {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestDNFPostInstallHealthHasAnIndependentDeadline(t *testing.T) {
+	f := fedoraHost(t)
+	h := f.tools()
+	checked := false
+	h.run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "docker" && len(f.confirmCalls) == 2 {
+			checked = true
+			if _, bounded := ctx.Deadline(); !bounded {
+				t.Error("Docker health command has no timeout")
+			}
+		}
+		return f.run(ctx, name, args...)
+	}
+	if got := h.updateDocker(t.Context()); got.Status != toolUpdated || !checked {
+		t.Fatalf("%+v checked=%v", got, checked)
 	}
 }
 

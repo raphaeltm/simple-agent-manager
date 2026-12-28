@@ -50,6 +50,12 @@ func runDNFCommand(ctx context.Context, cmd *exec.Cmd, installing bool, check fu
 		return gate.err
 	}
 	if err != nil {
+		if refusal := dnfExcludedPackages(gate.text.String()); len(refusal) > 0 {
+			return dnfRefusal{failedUpdate(problemHeld, refusal...)}
+		}
+		if strings.Contains(gate.text.String(), "Failed to resolve the transaction:") {
+			return dnfRefusal{failedUpdate(problemPackageManager)}
+		}
 		return fmt.Errorf("dnf transaction failed: %w", err)
 	}
 	if !gate.approved {

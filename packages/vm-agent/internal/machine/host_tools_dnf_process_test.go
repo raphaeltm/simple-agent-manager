@@ -102,6 +102,10 @@ func TestDNFProcessHelper(t *testing.T) {
 	if mode == "unexpected-exit" {
 		os.Exit(0)
 	}
+	if mode == "excluded" {
+		fmt.Fprintln(os.Stderr, "Failed to resolve the transaction:\nArgument 'moby-engine' matches only excluded packages.")
+		os.Exit(1)
+	}
 	fmt.Print(dnfFixture(t, "dnf5-fedora43-upgrade"))
 	fmt.Fprint(os.Stderr, dnfConfirmationPrompt)
 	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -122,6 +126,14 @@ func TestDNFProcessHelper(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	os.Exit(0)
+}
+
+func TestDNFProcessReportsOwnerExcludes(t *testing.T) {
+	err := runDNFCommand(t.Context(), dnfHelper(t, "excluded"), false, func(string) error { t.Fatal("should not confirm excludes"); return nil })
+	var refusal dnfRefusal
+	if !errors.As(err, &refusal) || refusal.result.Problem != problemHeld || !slices.Equal(refusal.result.Packages, []string{"moby-engine"}) {
+		t.Fatalf("%v", err)
+	}
 }
 
 func dnfHelper(t *testing.T, mode string) *exec.Cmd {
