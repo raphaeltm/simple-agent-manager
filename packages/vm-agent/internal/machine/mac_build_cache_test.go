@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -159,6 +160,61 @@ func TestTheNextChatGetsTheFullestCacheOfItsProjectAndXcode(t *testing.T) {
 	}
 	if got := files("P@27.1"); got != 5 {
 		t.Errorf("the other Xcode has %d files", got)
+	}
+}
+
+// A chat may leave its copy when the cache that it came from is long gone.
+func TestACopyIsAsOldAsWhatItCameFrom(t *testing.T) {
+	r := newMacRig(t)
+	caches := buildCaches{r.layout}
+	kept := filepath.Join(caches.root(), "P@27.0")
+	now := time.Now().Truncate(time.Second)
+	leaves := func(id string, files int, born time.Time) {
+		t.Helper()
+		r.create(t, id)
+		r.runs(t, id)
+		r.compiled(t, id, files)
+		if err := caches.remember(id, born); err != nil {
+			t.Fatal(err)
+		}
+		r.leaves(t, id, "27.0", true)
+		caches.sort(t.Context(), maxBuildCache)
+		if exists(caches.note(id)) {
+			t.Errorf("the note of %s is left", id)
+		}
+	}
+	leaves("WSOLD", 1, now.Add(-buildCacheAge))
+	if exists(kept) {
+		t.Fatal("a copy that is too old is kept")
+	}
+	for i, days := range []time.Duration{3, 1, 5} { // the oldest counts, whichever comes first
+		leaves("WS"+string(rune('A'+i)), i+1, now.Add(-days*24*time.Hour))
+		want := now.Add(-max(3, days) * 24 * time.Hour)
+		if info, err := os.Stat(kept); err != nil || !info.ModTime().Equal(want) {
+			t.Errorf("after a copy of %d days: %v (%v), want %v", days, info, err, want)
+		}
+	}
+}
+
+func TestAChatDoesNotWaitLongForACache(t *testing.T) {
+	r := newMacRig(t)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	buildCachesInUse.Lock()
+	defer buildCachesInUse.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- (buildCaches{r.layout}).copyTo(ctx, "WS1", "27.0", filepath.Join(t.TempDir(), "xcode"))
+	}()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("the copy was made while the cache was being replaced")
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the chat still waits")
 	}
 }
 

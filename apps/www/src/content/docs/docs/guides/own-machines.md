@@ -172,7 +172,8 @@ then on, and open chats after they have slept.
 - **A port that a container publishes is open to your network**, as with Docker on other computers. `127.0.0.1:8080:80`
   in place of `8080:80` keeps it to the Mac.
 - **When a chat sleeps or ends**, SAM deletes the containers that use its folder or that it started with Compose, and the volumes of
-  the latter. Images stay for the next chat.
+  the latter. SAM gives each chat a Compose project name for that. What a chat starts under another name (`-p`), or
+  without Compose and without its folder, stays until someone deletes it. Images stay for the next chat.
 
 To take Docker off the Mac, with all containers, images and volumes in it:
 

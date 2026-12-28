@@ -125,7 +125,8 @@ func (a accountLauncher) leftNumbers() []int {
 }
 
 // endContainers deletes the containers, volumes and networks of a chat that ended. What a chat started
-// without Compose and without its folder cannot be told from what others did, and stays.
+// without its folder, and without Compose or under a Compose project name of its own, cannot be told from
+// what others did, and stays.
 func (d macDocker) endContainers(ctx context.Context, number int, workspaceID string) {
 	if !d.on() {
 		return

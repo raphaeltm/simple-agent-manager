@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -281,7 +282,11 @@ func TestACommandThatNeverEndsIsStopped(t *testing.T) {
 
 func TestTheOwnerSwitchesDockerOn(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
-	for _, args := range [][]string{nil, {"start"}, {"on", "more"}, {"on", "--cpus", "x"}, {"off"}} {
+	wrong := [][]string{nil, {"start"}, {"on", "more"}, {"on", "--cpus", "x"}, {"off", "more"}}
+	if runtime.GOOS != "darwin" || os.Geteuid() != 0 {
+		wrong = append(wrong, []string{"on"}, []string{"off"})
+	}
+	for _, args := range wrong {
 		if err := dockerCommand(t.Context(), layout, args); err == nil {
 			t.Errorf("%v was accepted", args)
 		}

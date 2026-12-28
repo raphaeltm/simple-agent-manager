@@ -149,18 +149,20 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	if err != nil {
 		return err
 	}
-	if d.on() {
-		var before dockerSettings
-		if err := readJSON(d.settingsFile(), &before); err != nil {
+	return d.locked(func() error {
+		if d.on() {
+			var before dockerSettings
+			if err := readJSON(d.settingsFile(), &before); err != nil {
+				return err
+			}
+			chosen = chosen.or(before)
+		}
+		settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
+		if err != nil {
 			return err
 		}
-		chosen = chosen.or(before)
-	}
-	settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
-	if err != nil {
-		return err
-	}
-	return d.locked(func() error { return d.switchOn(ctx, settings) })
+		return d.switchOn(ctx, settings)
+	})
 }
 
 // or keeps what the owner chose earlier and did not name now.
@@ -207,6 +209,11 @@ func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error 
 		return fmt.Errorf("fetch Docker: %w", err)
 	}
 	step("programs for Docker ready")
+	// This closes the cloud metadata network to Docker's user too. SAM's service did it when it started,
+	// unless an earlier version runs.
+	if _, err := newAccountLauncher(ctx, d.layout); err != nil {
+		return err
+	}
 	if err := (accountLauncher{layout: d.layout}).createAccount(ctx, dockerNumber, noHome); err != nil {
 		return err
 	}

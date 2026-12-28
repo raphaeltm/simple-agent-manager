@@ -93,6 +93,26 @@ func (c buildCaches) of(slot *Slot, xcode string) (string, error) {
 	return filepath.Join(c.root(), slot.ProjectID+"@"+xcode), validWorkspaceID(slot.ProjectID)
 }
 
+// note says when the cache was new that a chat started with a copy of. The kept one may be gone, and with
+// it that time, before the chat leaves its copy.
+func (c buildCaches) note(workspaceID string) string {
+	return filepath.Join(c.layout.Root, "caches", "born", workspaceID)
+}
+
+func (c buildCaches) remember(workspaceID string, born time.Time) error {
+	note := c.note(workspaceID)
+	return errors.Join(os.MkdirAll(filepath.Dir(note), 0o700), os.WriteFile(note, []byte(strconv.FormatInt(born.Unix(), 10)), 0o600))
+}
+
+// bornAt reads the time that a note, or the name of a place in left, starts with.
+func bornAt(text string) time.Time {
+	seconds, _, _ := strings.Cut(text, "-")
+	if born, err := strconv.ParseInt(seconds, 10, 64); err == nil {
+		return time.Unix(born, 0)
+	}
+	return time.Now()
+}
+
 func (c buildCaches) slot(workspaceID string) (*Slot, error) {
 	var slot Slot
 	return &slot, readJSON(c.layout.SlotFile(workspaceID), &slot)
@@ -101,6 +121,8 @@ func (c buildCaches) slot(workspaceID string) (*Slot, error) {
 // leave takes what a chat compiled out of its folder. The chat's processes are gone. Only a chat that
 // sleeps leaves something: whoever deletes a chat may do so because of what it did.
 func (c buildCaches) leave(workspaceID, folder, xcode string) error {
+	note, _ := os.ReadFile(c.note(workspaceID)) // none if the chat started with an empty cache
+	defer os.Remove(c.note(workspaceID))
 	for _, path := range []string{folder, filepath.Join(folder, "xcode")} {
 		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
 			return unlessAbsent(err)
@@ -119,7 +141,7 @@ func (c buildCaches) leave(workspaceID, folder, xcode string) error {
 			return err
 		}
 	}
-	place, err := os.MkdirTemp(c.left(), "")
+	place, err := os.MkdirTemp(c.left(), strconv.FormatInt(bornAt(string(note)).Unix(), 10)+"-*")
 	if err != nil {
 		return err
 	}
@@ -159,6 +181,13 @@ const replaced = "replaced"
 
 func (c buildCaches) keep(ctx context.Context, folder, name string, most buildCacheLimits) error {
 	fresh, kept := filepath.Join(folder, name), filepath.Join(c.root(), name)
+	born := time.Now()
+	if place := filepath.Base(folder); strings.Contains(place, "-") {
+		born = bornAt(place)
+	}
+	if time.Since(born) >= buildCacheAge {
+		return nil
+	}
 	size, err := takeOver(ctx, fresh, os.Getuid(), most)
 	if errors.Is(err, errTooMuch) {
 		return errors.Join(err, c.replace(kept, "", folder))
@@ -178,8 +207,7 @@ func (c buildCaches) keep(ctx context.Context, folder, name string, most buildCa
 	if size <= before {
 		return nil
 	}
-	born := time.Now()
-	if info, err := os.Stat(kept); err == nil {
+	if info, err := os.Stat(kept); err == nil && info.ModTime().Before(born) {
 		born = info.ModTime()
 	}
 	return errors.Join(os.Chtimes(fresh, born, born), c.replace(kept, fresh, folder))
@@ -254,15 +282,21 @@ func (c buildCaches) copyTo(ctx context.Context, workspaceID, xcode, to string) 
 	if err != nil {
 		return err
 	}
-	buildCachesInUse.RLock()
-	defer buildCachesInUse.RUnlock()
-	if !exists(kept) {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, buildCacheTimeout)
 	defer cancel()
-	if err := command(ctx, "/bin/cp", "-cR", kept, to); err != nil {
-		return errors.Join(err, os.RemoveAll(to))
+	// RLock would not end with the context, and one who wants to replace a cache may wait for a slow copy.
+	for !buildCachesInUse.TryRLock() {
+		if pause(ctx, 20*time.Millisecond); ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	defer buildCachesInUse.RUnlock()
+	info, err := os.Stat(kept)
+	if err != nil {
+		return unlessAbsent(err)
+	}
+	if err := errors.Join(c.remember(workspaceID, info.ModTime()), command(ctx, "/bin/cp", "-cR", kept, to)); err != nil {
+		return errors.Join(err, os.RemoveAll(to), unlessAbsent(os.Remove(c.note(workspaceID))))
 	}
 	return nil
 }

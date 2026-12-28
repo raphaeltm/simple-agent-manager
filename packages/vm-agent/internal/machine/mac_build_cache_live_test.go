@@ -162,6 +162,9 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if out, err := in("SECOND", test); err != nil {
 		t.Errorf("a test that reads a file next to it, in the second chat: %v\n%s", err, tail(out, 1500))
 	}
+	if note, err := os.ReadFile((buildCaches{layout}).note("SECOND")); err != nil || time.Since(bornAt(string(note))) > time.Hour {
+		t.Errorf("the age of the second chat's copy: %q %v", note, err)
+	}
 	// Another project starts from nothing, although there is a cache.
 	if start("STRANGER", "Q"); !exists(kept) {
 		t.Fatal("nothing is kept, so this proves nothing")
@@ -173,8 +176,19 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Errorf("a chat sees what is kept: %s", out)
 	}
 	// A build folder at the top of the disk: without SAM_ROOT every path would get a fixed name.
-	t.Cleanup(func() { _ = os.RemoveAll("/tmp/sam-test") })
-	for setting, want := range map[string]bool{"SYMROOT=/tmp/sam-test": false, `SYMROOT="$TMPDIR/a/b"`: true, "CLANG_COVERAGE_MAPPING=YES": false, "": true} {
+	top, err := os.MkdirTemp("/tmp", "sam-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(top) })
+	number, err := l.number(layout.SlotDir("SECOND"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(top, firstUserID+number, -1); err != nil {
+		t.Fatal(err)
+	}
+	for setting, want := range map[string]bool{"SYMROOT=" + top: false, `SYMROOT="$TMPDIR/a/b"`: true, "CLANG_COVERAGE_MAPPING=YES": false, "": true} {
 		out, err := in("SECOND", "cd p && "+xcodebuild+setting+" clean build 2>&1")
 		if fixed := strings.Contains(out, `=/\^chat`); err != nil || fixed != want {
 			t.Errorf("fixed names with %q: %v, want %v (%v)", setting, fixed, want, err)
