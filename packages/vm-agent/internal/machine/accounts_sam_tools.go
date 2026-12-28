@@ -293,17 +293,62 @@ func samToolsBlockFree(number int) bool {
 		// Another failure is the service's own (no file descriptors left, say): holding the block
 		// records it.
 		// The block's rules cover both loopback addresses, so a program on either keeps the number.
-		for _, address := range []string{loopbackPort(port), net.JoinHostPort("::1", strconv.Itoa(port))} {
-			listener, err := net.Listen("tcp", address)
-			if errors.Is(err, syscall.EADDRINUSE) {
+		for _, address := range []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback} {
+			if portHeld(address, port) {
 				return false
-			}
-			if err == nil {
-				_ = listener.Close()
 			}
 		}
 	}
 	return true
+}
+
+// portHeld says whether a program has bound the TCP port on the address. The probe binds without
+// listening, so nobody can connect to it: the block's rules are loaded only once the number is
+// claimed, and a listening probe would complete the handshake of whoever connects in that moment.
+func portHeld(address net.IP, port int) bool {
+	fd, err := bindProbe(address, port)
+	if fd >= 0 {
+		_ = syscall.Close(fd)
+	}
+	return errors.Is(err, syscall.EADDRINUSE)
+}
+
+// bindProbe binds a TCP socket to the address and port with the options holdPort's net.Listen uses
+// (SO_REUSEADDR), but never listens. It returns the socket, or -1, and the bind error. So it answers
+// what matters, whether root can hold the port: a port whose last connections are in TIME_WAIT is
+// free, as for holdPort. macOS also lets it bind next to a program on the port's wildcard address;
+// so does holdPort, and the more specific 127.0.0.1 is then what connections to it reach.
+func bindProbe(address net.IP, port int) (int, error) {
+	family, sockaddr := syscall.AF_INET6, syscall.Sockaddr(nil)
+	if v4 := address.To4(); v4 != nil {
+		s := &syscall.SockaddrInet4{Port: port}
+		copy(s.Addr[:], v4)
+		family, sockaddr = syscall.AF_INET, s
+	} else {
+		s := &syscall.SockaddrInet6{Port: port}
+		copy(s.Addr[:], address.To16())
+		sockaddr = s
+	}
+	syscall.ForkLock.RLock() // no child started meanwhile inherits the socket
+	fd, err := syscall.Socket(family, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		// The service's own failure (no file descriptors left, say): holding the block records it.
+		return -1, err
+	}
+	if err := syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1); err != nil {
+		return fd, err
+	}
+	if family == syscall.AF_INET6 {
+		// Only the IPv6 address, as net.Listen on ::1 does.
+		if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IPV6, syscall.IPV6_V6ONLY, 1); err != nil {
+			return fd, err
+		}
+	}
+	return fd, syscall.Bind(fd, sockaddr)
 }
 
 // SamToolsNeedsStandIn: the listeners share the Mac's loopback with every account.
