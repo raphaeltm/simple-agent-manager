@@ -29,7 +29,8 @@ func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Generation string `json:"evictionGeneration"`
+		Generation    string `json:"evictionGeneration"`
+		CallbackToken string `json:"callbackToken"`
 	}
 	// The slot's agent answers for a body that makes no sense.
 	if json.Unmarshal(body, &req) == nil && len(req.Generation) == generationLength {
@@ -37,6 +38,11 @@ func (s *server) restartWorkspace(w http.ResponseWriter, r *http.Request) {
 			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "restart not recorded: " + err.Error()})
 			return
 		}
+	}
+	// The restart retired the chats' tokens with the workspace's previous run. The slot's agent restarts
+	// the chats' agents once it has the call, so the tokens this service keeps are swapped first.
+	if req.CallbackToken != "" {
+		s.slots.rotateSamTools(r.Context(), workspaceID, req.CallbackToken)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	s.proxy(w, r, workspaceID)

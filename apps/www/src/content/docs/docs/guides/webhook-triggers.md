@@ -257,11 +257,11 @@ Redeem from the originating workspace/session. No SAM CLI installation is needed
 
 How the request is authenticated depends on where the chat runs:
 
-- **Rented VMs**: every agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)), and the shell has it in `SAM_MCP_URL`. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`) with no `Authorization` header. The agent holds no SAM credential to send.
-- **Elsewhere**: SAM sets `SAM_MCP_TOKEN` only for **Codex** sessions. POST to `claimUrl` with `Authorization: Bearer $SAM_MCP_TOKEN`.
+- **`SAM_MCP_URL` is set**: the agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)). This is the usual case on rented VMs and own Linux machines. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`) with no `Authorization` header. The agent holds no SAM credential to send.
+- **`SAM_MCP_URL` is not set**: the chat has the direct configuration. That is always the case in Instant chats and on own Macs. On a rented VM or own Linux machine it happens when the local address could not be used: the chat's SAM endpoint is not https, the proxy is turned off, or the workspace runs an agent from before the machine's update. SAM sets `SAM_MCP_TOKEN` only for **Codex** sessions. POST to `claimUrl` with `Authorization: Bearer $SAM_MCP_TOKEN`.
 
-:::caution[Some agents cannot redeem outside rented VMs]
-Outside rented VMs, **Claude Code**, **OpenCode**, **Gemini CLI**, **Mistral Vibe**, and **Amp**
+:::caution[Some agents cannot redeem without SAM_MCP_URL]
+Without `SAM_MCP_URL` (always in Instant chats and on own Macs), **Claude Code**, **OpenCode**, **Gemini CLI**, **Mistral Vibe**, and **Amp**
 receive their SAM credential another way, so neither variable is set in their shell and redemption
 fails. In that case, open the trigger's page in SAM, select **Get a new token** and confirm, and copy
 the endpoint and token from the **Save your webhook credential** dialog into the sending service

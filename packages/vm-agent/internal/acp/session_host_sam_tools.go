@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	neturl "net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,9 +18,10 @@ import (
 // devcontainer. The coding agent then gets http://127.0.0.1:<port>/mcp with no token, and the
 // proxy, which runs in this process, adds the chat's token to every request.
 //
-// Standalone agents (Instant, a person's machine) are not proxied yet: there the coding agent runs
-// as this process's user, and each of those runtimes is its own slice of the rollout (idea
-// 01MAXAHEFM7GTP8V7VBYKQZ26A).
+// Standalone agents open no listener of their own: there the coding agent runs as this process's
+// user. On a person's own Linux machine the machine service opens it and delivers SAM's entry with a
+// local address already (SamMcpEntryIsLocal); Instant and own Macs are later slices of the rollout
+// (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
 type SamToolsConfig struct {
 	Enabled   bool
 	Proxy     samtools.Config
@@ -112,6 +116,13 @@ func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID stri
 }
 
 func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
+	// A trusted side outside this process already holds the token and listens at SAM's entry (a
+	// person's own Linux machine). The agent is proxied as on a rented VM: it gets that address
+	// with no token and SAM_MCP_URL, and a renewal restarts nothing.
+	if url, ok := h.samToolsLocalEntry(); ok {
+		h.samTools.dropListener()
+		return &url
+	}
 	cfg := h.config.SamTools
 	if !cfg.Enabled || containerID == "" {
 		return nil
@@ -247,6 +258,51 @@ func (h *SessionHost) samToolsUpstream() (string, string, bool) {
 		}
 	}
 	return "", "", false
+}
+
+// samToolsLocalEntry returns SAM's entry's address when it is a local one (SamMcpEntryIsLocal).
+func (h *SessionHost) samToolsLocalEntry() (string, bool) {
+	servers := h.mcpServers()
+	for i, name := range ResolveMcpServerNames(servers) {
+		if name == SamMcpServerName && SamMcpEntryIsLocal(servers[i]) {
+			return strings.TrimSpace(servers[i].URL), true
+		}
+	}
+	return "", false
+}
+
+// SamToolsStandInPrefix marks the stand-in a trusted side outside this agent delivers in place of
+// the chat's real SAM MCP token (internal/machine/sam_tools.go).
+const SamToolsStandInPrefix = "sam-slot-stand-in."
+
+// SamMcpEntryIsLocal reports that SAM's entry points at a SAM tools listener of a trusted side
+// outside this agent: on a person's own Linux machine the machine service keeps the chat's token,
+// holds the listener inside the slot's network, rotates the token after a restart, and gives this
+// agent a stand-in in the token's place (internal/machine/sam_tools.go). SAM refuses the stand-in,
+// so this agent must neither hand it to the coding agent nor try to rotate it. The stand-in is the
+// deciding part: a control plane on a loopback address (local development) delivers a real token,
+// which still goes to the agent directly.
+func SamMcpEntryIsLocal(entry McpServerEntry) bool {
+	return SamMcpEntryLocalPort(entry) > 0
+}
+
+// SamMcpEntryLocalPort is the port of the local listener SAM's entry names (SamMcpEntryIsLocal), or 0.
+func SamMcpEntryLocalPort(entry McpServerEntry) int {
+	if !strings.HasPrefix(strings.TrimSpace(entry.Token), SamToolsStandInPrefix) {
+		return 0
+	}
+	u, err := neturl.Parse(strings.TrimSpace(entry.URL))
+	if err != nil || u.Scheme != "http" {
+		return 0
+	}
+	if host := u.Hostname(); host != "127.0.0.1" && host != "localhost" {
+		return 0
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port <= 0 || port > 65535 {
+		return 0
+	}
+	return port
 }
 
 // agentMcpServers is the MCP server list as the coding agent sees it: the delivered list, with
