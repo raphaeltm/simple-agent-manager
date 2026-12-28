@@ -80,12 +80,12 @@ describe('OpenCode model catalog entries', () => {
   it('keeps changed Models.dev display names in sync', () => {
     const namesById = new Map(getModelsForAgent('opencode').map((model) => [model.id, model.name]));
 
-    expect(namesById.get('opencode/hy4-flash-free')).toBe('Hy4 flash Free');
+    expect(namesById.get('opencode/hy4-flash-free')).toBe('Hy4.1 flash Free');
     expect(namesById.get('opencode/gemini-4-hydrogen')).toBe('Gemini 4 Hydrogen');
     expect(namesById.get('opencode/gemini-4-carbon')).toBe('Gemini 4 Carbon');
     expect(namesById.get('opencode/claude-fable-5-2')).toBe('Claude Fable 5.2');
     expect(namesById.get('opencode/muse-ember-1.0')).toBe('Muse Ember 1.0');
-    expect(namesById.get('opencode-go/hy4-flash')).toBe('Hy4 flash');
+    expect(namesById.get('opencode-go/hy4-flash')).toBe('Hy4.1 flash');
     expect(namesById.get('opencode-go/qwen4-max')).toBe('Qwen4 Max');
     expect(namesById.get('opencode-go/longcat-2.5')).toBe('LongCat-2.5');
     expect(namesById.get('opencode/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash 1214');
