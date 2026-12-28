@@ -10,7 +10,7 @@ import {
   getProjectNetworkAudit,
   type ProjectNetworkAudit,
 } from '../../../lib/api/resource-timeline';
-import { projectChatPath, projectPath } from '../../../lib/project-routes';
+import { projectChatPath } from '../../../lib/project-routes';
 import { projectQueryKeys } from '../../../lib/query-options/projects';
 import { formatBytes, formatDayTime } from './format';
 
@@ -98,7 +98,7 @@ function DestinationDetails({
 }
 
 export default function NetworkAudit(props: Readonly<AuditProps>) {
-  const { projectId, onClose } = props;
+  const { projectId } = props;
   const scope = useQueryScope();
   const [filter, setFilter] = useState<'all' | 'new'>('all');
   const [search, setSearch] = useState('');
@@ -175,25 +175,6 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
               appeared earlier.
             </p>
           )}
-          {!data.enabled && (
-            <div className="sam-well rounded-xl p-3">
-              <p className="font-medium">Destination recording is off</p>
-              <p className="mt-1 text-fg-muted">
-                In Environment Variables, set{' '}
-                <code className="[overflow-wrap:anywhere]">SAM_NETWORK_AUDIT</code> to{' '}
-                <code>1</code> without marking it secret. Recording starts on each agent’s next
-                launch. Past entries can remain for up to {windowLabel} after you turn recording
-                off.
-              </p>
-              <Link
-                to={`${projectPath(projectId)}/settings/runtime`}
-                onClick={onClose}
-                className="inline-flex min-h-11 items-center underline underline-offset-4"
-              >
-                Open runtime settings
-              </Link>
-            </div>
-          )}
           {data.rows.length > 0 ? (
             <>
               <SearchField
@@ -229,12 +210,10 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
               </div>
             </>
           ) : (
-            data.enabled && (
-              <output className="block">
-                No destinations recorded yet. Activity appears after a workspace uploads its
-                samples.
-              </output>
-            )
+            <output className="block">
+              No destinations recorded yet. Supported workspaces report automatically after their
+              next upload.
+            </output>
           )}
         </>
       )}

@@ -73,7 +73,7 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.networkAuditRetentionDays',
     DEFAULT_NETWORK_AUDIT_RETENTION_DAYS,
     'Operations',
-    'Days to show opted-in network observations. Shortening this window hides older uploads and shortens expiry for new uploads. Existing records keep their original expiry of at most seven days.',
+    'Days to show network observations for each project. Shortening this window hides older uploads and shortens expiry for new uploads. Existing records keep their original expiry of at most seven days.',
     { min: 1, max: 7 }
   ),
   {

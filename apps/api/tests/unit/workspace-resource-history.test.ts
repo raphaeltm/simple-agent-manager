@@ -12,6 +12,7 @@ import {
   storeWorkspaceResourceChunk,
   type WorkspaceResourceUploadBody,
 } from '../../src/services/workspace-resource-history';
+import { createAdminSettingsEnv } from '../helpers/admin-settings-env';
 import { base64, gunzipJson, gzipBytes, gzipJson, sha256Hex } from '../helpers/resource-history';
 import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
@@ -150,8 +151,10 @@ function makeEnv(sqlite: Database.Database, r2: R2Bucket): Env {
   } as unknown as Env;
 }
 
-function makePersistedResourceTestEnv({ includeSummary = true } = {}) {
-  const sqlite = new Database(':memory:');
+function makePersistedResourceTestEnv({
+  includeSummary = true,
+  sqlite = new Database(':memory:'),
+} = {}) {
   createSchemaTables(sqlite, [
     schema.workspaces,
     schema.tasks,
@@ -172,8 +175,14 @@ function makePersistedResourceTestEnv({ includeSummary = true } = {}) {
 }
 
 describe('workspace resource history', () => {
-  it('keeps destinations outside resource history after a retry with project auditing off', async () => {
-    const { env, r2, sqlite } = makePersistedResourceTestEnv();
+  it('keeps destinations outside resource history when a failed audit write is retried', async () => {
+    const { env, r2 } = makePersistedResourceTestEnv({ sqlite: createAdminSettingsEnv().sqlite });
+    let attempts = 0;
+    env.KV = {
+      put: async () => {
+        if (++attempts === 1) throw new Error('audit write failed');
+      },
+    } as unknown as KVNamespace;
     const now = Date.now();
     const networkAudit = {
       truncated: false,
@@ -193,10 +202,9 @@ describe('workspace resource history', () => {
     Object.assign(payload.samples[0]!, { networkSentBytes: 143, networkReceivedBytes: 0 });
     const body = await uploadBody({ startedAt: now - 1_000, endedAt: now }, payload);
     const write = () => storeWorkspaceResourceChunk(env, 'proj-1', body, 'node-1');
-    // The audit settings read fails once after the main chunk has committed.
-    await expect(write()).rejects.toThrow('project_runtime_env_vars');
-    createSchemaTables(sqlite, [schema.projectRuntimeEnvVars]);
+    await expect(write()).rejects.toThrow('audit write failed');
     await expect(write()).resolves.toMatchObject({ idempotent: true });
+    expect(attempts).toBe(2);
     expect(r2.objects.size).toBe(1);
     const archived = await gunzipJson([...r2.objects.values()][0]!);
     expect(archived).not.toHaveProperty('networkAudit');

@@ -1,14 +1,8 @@
-import { drizzle } from 'drizzle-orm/d1';
 import { describe, expect, it } from 'vitest';
 
-import { workspaces } from '../../src/db/schema';
 import type { Env } from '../../src/env';
 import { updateAdminSettings } from '../../src/services/admin-settings';
-import {
-  getNetworkAudit,
-  storeNetworkAudit,
-  workspacePreviewAudit,
-} from '../../src/services/network-audit';
+import { getNetworkAudit, storeNetworkAudit } from '../../src/services/network-audit';
 import { createAdminSettingsEnv } from '../helpers/admin-settings-env';
 
 const now = Date.now();
@@ -31,10 +25,7 @@ const meta = {
   endedAt: now,
 };
 function fixture() {
-  const { sqlite: db, env: base } = createAdminSettingsEnv();
-  db.exec(
-    'CREATE TABLE project_runtime_env_vars (project_id TEXT, env_key TEXT, stored_value TEXT, is_secret INTEGER, expires_at INTEGER, updated_at TEXT)'
-  );
+  const { env: base } = createAdminSettingsEnv();
   const kv = new Map<string, string>();
   const expires: number[] = [];
   const env = {
@@ -55,16 +46,11 @@ function fixture() {
       get: async (keys: string[]) => new Map(keys.map((k) => [k, kv.get(k)])),
     },
   } as unknown as Env;
-  const enable = () =>
-    db.exec(
-      "INSERT INTO project_runtime_env_vars VALUES ('one','SAM_NETWORK_AUDIT','1',0,null,'2020-01-01')"
-    );
-  return { env, kv, db, enable, expires, base };
+  return { env, kv, expires, base };
 }
 describe('project HTTPS observations', () => {
   it('honors larger batches and reduces both lists on a later cap change', async () => {
-    const { env, enable, base, kv } = fixture();
-    enable();
+    const { env, base, kv } = fixture();
     const configure = (value: number) =>
       updateAdminSettings(base, {
         actorUserId: 'admin',
@@ -102,8 +88,7 @@ describe('project HTTPS observations', () => {
     expect(stored.truncated).toBe(true);
   });
   it('shortens visibility and expiry when an administrator reduces retention', async () => {
-    const { env, enable, expires, base } = fixture();
-    enable();
+    const { env, expires, base } = fixture();
     const older = now - 2 * 86400000;
     await storeNetworkAudit(
       env,
@@ -127,23 +112,8 @@ describe('project HTTPS observations', () => {
     await storeNetworkAudit(env, meta, { truncated: false, rows: [row] });
     expect(expires[1]).toBe(Math.floor(now / 1000) + 86400);
   });
-  it('correlates preview consent with each outer workspace in the real SQLite projection', async () => {
-    const { db, env, enable } = fixture();
-    enable();
-    db.exec(
-      "CREATE TABLE workspaces(id TEXT PRIMARY KEY,project_id TEXT); INSERT INTO workspaces VALUES ('a','two'),('b','one')"
-    );
-    const rows = await drizzle(env.DATABASE)
-      .select({ id: workspaces.id, auditPreview: workspacePreviewAudit() })
-      .from(workspaces)
-      .orderBy(workspaces.id);
-    expect(rows).toEqual([
-      { id: 'a', auditPreview: 0 },
-      { id: 'b', auditPreview: 1 },
-    ]);
-  });
-  it('requires active non-secret opt-in, scopes reads and discards malformed names and extra data', async () => {
-    const { env, kv, enable, db } = fixture();
+  it('records by default, scopes reads and discards malformed names and extra data', async () => {
+    const { env, kv } = fixture();
     const batch = {
       truncated: false,
       rows: [
@@ -152,27 +122,16 @@ describe('project HTTPS observations', () => {
       ],
     };
     await storeNetworkAudit(env, meta, batch);
-    expect(kv.size).toBe(0);
-    enable();
-    await storeNetworkAudit(env, meta, batch);
     expect(kv.size).toBe(1);
     expect([...kv.values()].join('')).not.toMatch(/private|user@/);
-    expect(await getNetworkAudit(env, 'two')).toMatchObject({ enabled: false, rows: [] });
+    expect(await getNetworkAudit(env, 'two')).toMatchObject({ rows: [] });
     expect(await getNetworkAudit(env, 'one')).toMatchObject({
-      enabled: true,
       truncated: true,
       rows: [{ ...row, sessionIds: ['chat'] }],
     });
-    db.prepare('UPDATE project_runtime_env_vars SET updated_at=?').run(new Date(now).toISOString());
-    await storeNetworkAudit(env, { ...meta, chunkId: 'mixed' }, batch);
-    expect(kv.size).toBe(1);
-    db.exec("UPDATE project_runtime_env_vars SET is_secret=1,updated_at='2020-01-01'");
-    await storeNetworkAudit(env, { ...meta, chunkId: 'late' }, batch);
-    expect(kv.size).toBe(1);
   });
   it('selects the most recent uploads and destinations and discloses both caps', async () => {
-    const { env, enable } = fixture();
-    enable();
+    const { env } = fixture();
     for (let i = 0; i < 101; i++) {
       const at = now - i;
       await storeNetworkAudit(
@@ -192,8 +151,7 @@ describe('project HTTPS observations', () => {
   });
 
   it('counts retries once, merges sessions and isolates corrupt and expired uploads', async () => {
-    const { env, kv, enable } = fixture();
-    enable();
+    const { env, kv } = fixture();
     const batch = {
       truncated: false,
       rows: [row],

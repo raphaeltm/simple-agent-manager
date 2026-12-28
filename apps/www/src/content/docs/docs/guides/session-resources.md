@@ -42,11 +42,8 @@ running outside the workspace network. Native Mac chats have no isolated interfa
 
 ### Find unexpected destinations
 
-In the project’s **Runtime** settings, add a non-secret environment variable named
-`SAM_NETWORK_AUDIT` with value `1`. This is off by default. People and agents with project access
-can see the results, which may include private hostnames. Agents cannot toggle it through
-project environment tools. Remove the variable to stop accepting new reports. The agent’s
-proxy configuration changes on its next launch.
+SAM automatically records network activity for new agents in supported project workspaces.
+People and agents with project access can see the results, which may include private hostnames.
 
 Open **Resources → Project network** and choose **New · 24h** to see destinations first seen in
 the last day of the available history. Search by host or port. Expand a row to see when it
@@ -129,17 +126,18 @@ necessarily mean lost work. What it does not do is change the size for you — s
 
 ### The panels
 
-Four panels share one time axis, so a moment in one lines up with the same moment in the others:
+The panels share one time axis, so a moment in one lines up with the same moment in the others:
 
 | Panel          | What it shows                                                                                                                                                                                     |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **CPU**        | Cores in use. **1.0 means one core fully busy**; 2.0 means two.                                                                                                                                   |
 | **Memory**     | **Used** (the working set the kernel cannot reclaim) as a solid line, and **+ cache** (used plus reclaimable page cache) as a dotted one. Older VM agents report only the total, including cache. |
 | **Disk**       | Write rate above the line and read rate below it.                                                                                                                                                 |
+| **Network**    | Workspace traffic per second with sent bytes above the line and received bytes below it.                                                                                                      |
 | **Tool calls** | When the agent had tool calls running, one mark per call.                                                                                                                                         |
 
 The headline beside each panel describes the range in view: average and peak cores, peak memory,
-bytes written and read, and the number of tool calls.
+bytes written and read, bytes sent and received when available, and the number of tool calls.
 
 A dashed **reserved** line on the CPU and memory panels shows what that workspace reserved. Each
 wake has its own line, because a wake can land on a different size. Usage above the CPU line is
@@ -271,7 +269,9 @@ Session summaries outlive the samples on purpose: the cheap "what did this peak 
 available to agents (see [below](#asking-an-agent-to-read-it)) for six months, while the per-sample
 detail expires first. Once the samples expire, the drawer says the detailed history has expired.
 
-Deleting a project or a workspace deletes its resource history with it.
+Deleting a workspace removes its resource history. Its contributions to the separate
+[project network report](#network-activity) can remain for up to seven days. Deleting a project
+removes access to the report.
 
 Self-hosters set both retentions, the timeline segment cap, the per-minute summary width, and the
 detail-point cap as Worker variables —

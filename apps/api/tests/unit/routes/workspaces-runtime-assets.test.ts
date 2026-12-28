@@ -110,7 +110,7 @@ describe('workspaces runtime-assets callback route', () => {
     );
   });
 
-  it('delivers the configured report limit only on opted-in launches', async () => {
+  it('delivers the configured report limit only for launches with network reporting', async () => {
     mocks.auditLimit.mockResolvedValue(101);
     await requestRuntimeAssets();
     expect(mocks.auditLimit).not.toHaveBeenCalled();

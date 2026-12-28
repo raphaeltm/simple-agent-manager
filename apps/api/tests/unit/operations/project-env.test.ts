@@ -87,15 +87,6 @@ describe('project environment operations on SQLite', () => {
   });
   afterEach(() => sqlite.close());
 
-  it('reserves project network recording consent for project settings', async () => {
-    const key = 'SAM_NETWORK_AUDIT';
-    await expect(set(key, '1')).rejects.toThrow();
-    expect(row(key)).toBeUndefined();
-    seed(key);
-    await expect(remove(key)).rejects.toThrow();
-    expect(row(key)).toMatchObject({ stored_value: 'hidden fixture' });
-  });
-
   it('sets, lists and removes for the owner', async () => {
     await set('SETTING', 'one');
     expect(await samProjectEnvList.run(ctx(), { projectId })).toMatchObject({

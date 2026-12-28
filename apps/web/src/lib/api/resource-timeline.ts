@@ -1,7 +1,6 @@
 import { request } from './client';
 
 export interface ProjectNetworkAudit {
-  enabled: boolean;
   retentionDays: number;
   coverage: string;
   truncated: boolean;

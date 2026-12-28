@@ -54,6 +54,7 @@ describe('workspace runtime asset resolver', () => {
 
     expect(assets).toEqual({
       workspaceId: 'ws-1',
+      networkAudit: true,
       envVars: [
         {
           key: 'API_TOKEN',
@@ -162,43 +163,23 @@ describe('workspace runtime asset resolver', () => {
     ]);
   });
 
-  it.each([true, false])(
-    'requires explicit project consent even with an enabled profile (project %s)',
-    async (granted) => {
-      const workspace = {
-        id: 'ws-1',
-        userId: 'user-1',
-        projectId: 'project-1',
-        agentProfileHint: null,
-      };
-      const flag = { key: 'SAM_NETWORK_AUDIT', storedValue: '1', valueIv: null, isSecret: false };
-      const db = makeDbWithLimitAwareness([
-        [workspace],
-        [workspace],
-        [
-          {
-            id: 'session-1',
-            workspaceId: 'ws-1',
-            userId: 'user-1',
-            profileId: 'profile-1',
-            skillId: null,
-          },
-        ],
-        [{ id: 'profile-1' }],
-        granted ? [flag] : [],
-        [],
-        [flag],
-        [],
-      ]);
-      const assets = await getWorkspaceRuntimeAssets(
-        db as never,
-        { workspaceId: 'ws-1', agentSessionId: 'session-1' },
-        'enc-key'
-      );
-      expect(assets.envVars).toContainEqual({ key: flag.key, value: '1', isSecret: false });
-      expect('networkAudit' in assets && assets.networkAudit === true).toBe(granted);
-    }
-  );
+  it('starts project network collection without runtime variables or a profile', async () => {
+    const workspace = {
+      id: 'ws-1',
+      userId: 'user-1',
+      projectId: 'project-1',
+      agentProfileHint: null,
+    };
+    const db = makeDbWithLimitAwareness([[workspace], [workspace], [], [], []]);
+    const assets = await getWorkspaceRuntimeAssets(db as never, { workspaceId: 'ws-1' }, 'enc-key');
+    expect(assets).toMatchObject({ networkAudit: true, envVars: [], files: [] });
+  });
+
+  it('leaves workspaces outside projects unobserved', async () => {
+    const db = makeDbWithLimitAwareness([[{ id: 'ws-1', userId: 'user-1', projectId: null }]]);
+    const assets = await getWorkspaceRuntimeAssets(db as never, { workspaceId: 'ws-1' }, 'enc-key');
+    expect(assets).toEqual({ workspaceId: 'ws-1', envVars: [], files: [] });
+  });
 
   it('takes the Codex candidate marker only from the validated session profile', async () => {
     const marker = 'SAM_CODEX_C2_CANDIDATE';

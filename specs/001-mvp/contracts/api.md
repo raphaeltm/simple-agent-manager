@@ -37,8 +37,8 @@ Authorization: Bearer {API_TOKEN}
 
 ### Project network activity
 
-`GET /api/projects/:id/network-audit` requires project access. Returns the current `enabled`
-flag, `retentionDays` (1–7), `coverage`, `truncated`, `rows` (host, port, connections, sentBytes, receivedBytes,
+`GET /api/projects/:id/network-audit` requires project access. Collection is automatic for supported project workspaces.
+Returns `retentionDays` (1–7), `coverage`, `truncated`, `rows` (host, port, connections, sentBytes, receivedBytes,
 firstSeen, lastSeen, sessionIds) and `previews` (source country, port, requests, lastSeen).
 Times are epoch milliseconds. Results cover at most 100 newest uploads within seven days
 and 64 recent entries per list by default (configurable from 1 to 128). Resource history samples separately carry optional

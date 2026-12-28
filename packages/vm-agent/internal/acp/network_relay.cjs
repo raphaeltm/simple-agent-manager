@@ -3,7 +3,10 @@
 const http = require('node:http');
 const net = require('node:net');
 const { randomBytes } = require('node:crypto');
-if (Object.keys(process.env).some((k) => /^(https?|all)_proxy$/i.test(k))) process.exit(0);
+if (Object.keys(process.env).some((k) => /^(https?|all)_proxy$/i.test(k))) {
+  require('node:fs').writeSync(1, JSON.stringify({ inheritedProxy: true }) + '\n');
+  process.exit(0);
+}
 const password = randomBytes(24).toString('hex');
 const authorization = 'Basic ' + Buffer.from('sam:' + password).toString('base64');
 const report = (row) => {

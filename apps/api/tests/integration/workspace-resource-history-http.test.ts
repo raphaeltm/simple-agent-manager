@@ -128,11 +128,7 @@ describe('workspace resource history HTTP vertical slice', () => {
     expect(response.status).toBe(404);
   });
 
-  it('records an audit-only final flush once across retries and excludes it from archived history', async () => {
-    createSchemaTables(sqlite, [schema.projectRuntimeEnvVars]);
-    sqlite.exec(`INSERT INTO project_runtime_env_vars
-      (id, project_id, user_id, env_key, stored_value, is_secret,updated_at)
-      VALUES ('opt-in', 'proj-1', 'member-1', 'SAM_NETWORK_AUDIT', '1', 0,'2020-01-01')`);
+  it('records an audit-only final flush by default once across retries and excludes it from archived history', async () => {
     const kv = new Map<string, string>();
     env.KV = {
       put: async (key: string, value: string) => kv.set(key, value),
@@ -196,7 +192,6 @@ describe('workspace resource history HTTP vertical slice', () => {
     expect(audit.status).toBe(200);
     expect(audit.headers.get('Cache-Control')).toContain('no-store');
     expect(await audit.json()).toMatchObject({
-      enabled: true,
       truncated: false,
       rows: [{ ...row, sessionIds: ['session-1'] }],
     });

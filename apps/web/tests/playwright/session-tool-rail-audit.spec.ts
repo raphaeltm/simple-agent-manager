@@ -1138,7 +1138,6 @@ test.describe('Project network', () => {
   });
   const audit = {
     retentionDays: 7,
-    enabled: true,
     coverage: 'Only HTTPS connections through the workspace proxy are included.',
     truncated: false,
     previews: [
@@ -1210,7 +1209,7 @@ test.describe('Project network', () => {
     });
   }
 
-  test('refresh, empty, disabled, long and unusual hosts', async ({ page }) => {
+  test('refresh, empty, long and unusual hosts', async ({ page }) => {
     const dialog = await openResources(page, 'legacy-agent');
     await expect(dialog.getByText('No workspace traffic measurement here.')).toBeVisible();
     await page.route(api, (route) => route.fulfill({ status: 500, json: { error: 'failed' } }));
@@ -1218,16 +1217,13 @@ test.describe('Project network', () => {
     await expect(dialog.getByRole('alert')).toContainText('Could not load destinations');
     await capture(page, 'network-failed');
     const refresh = dialog.getByRole('button', { name: 'Refresh' });
-    await page.route(api, (route) =>
-      route.fulfill({ json: { ...audit, enabled: false, rows: [], previews: [] } })
-    );
+    await page.route(api, (route) => route.fulfill({ json: { ...audit, rows: [], previews: [] } }));
     await refresh.click();
-    await expect(dialog.getByRole('link', { name: 'Open runtime settings' })).toHaveAttribute(
-      'href',
-      `/projects/${PROJECT_ID}/settings/runtime`
-    );
-    await capture(page, 'network-off');
-    await expect(dialog.getByText(/up to 7 days after/)).toBeVisible();
+    await expect(dialog.getByText(/No destinations recorded/)).toBeVisible();
+    await expect(dialog.getByText(/Supported workspaces report automatically/)).toBeVisible();
+    await expect(dialog.getByRole('link', { name: 'Open runtime settings' })).toHaveCount(0);
+    await capture(page, 'network-default');
+
     await page.route(api, (route) =>
       route.fulfill({ json: { ...audit, retentionDays: 1, rows: [] } })
     );

@@ -27,7 +27,7 @@ export const getResourceHistoryDef: AnthropicToolDef = {
       projectNetworkAudit: {
         type: 'boolean',
         description:
-          'True returns project-wide HTTPS destinations observed by the opt-in proxy instead of resource history. Coverage is partial.',
+          'True returns project-wide HTTPS destinations observed by the workspace proxy instead of resource history. Coverage is partial.',
       },
       sessionId: {
         type: 'string',

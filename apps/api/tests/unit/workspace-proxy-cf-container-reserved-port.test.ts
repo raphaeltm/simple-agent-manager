@@ -24,7 +24,7 @@ let workspaceResult: {
   status: string;
   userId?: string;
   portsPublicEnabled?: boolean;
-  auditPreview?: number;
+  projectId?: string | null;
 } | null = null;
 let nodeRuntime: 'vm' | 'cf-container' = 'cf-container';
 const terminalSessionResult = {
@@ -375,18 +375,18 @@ describe('cf-container workspace port routes', () => {
     expect(forwarded.headers.get('authorization')).toBe('Bearer app-own-token');
   });
 
-  it.each([0, 1])(
-    'takes the preview country only from the edge with opt-in %d',
-    async (auditPreview) => {
+  it.each([null, 'project-1'])(
+    'takes preview country only from the edge for project %s',
+    async (projectId) => {
       nodeRuntime = 'vm';
-      workspaceResult!.auditPreview = auditPreview;
+      workspaceResult!.projectId = projectId;
       const request = publicPortRequest(3000);
       request.headers.set('X-SAM-Preview-Country', 'XX');
       Object.defineProperty(request, 'cf', { value: { country: 'FR' } });
       const response = await worker.default.fetch(request, containerEnv());
       expect(response.status).toBe(200);
       expect(forwardedRequest('vm').headers.get('X-SAM-Preview-Country')).toEqual(
-        auditPreview ? 'FR' : null
+        projectId ? 'FR' : null
       );
     }
   );

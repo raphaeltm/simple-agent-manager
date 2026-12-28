@@ -62,19 +62,15 @@ func relayTimers() []string {
 	}
 }
 
-func wantsNetworkAudit(env []string) bool {
-	enabled := false
+func hasConfiguredProxy(env []string) bool {
 	for _, entry := range env {
-		key, value, _ := strings.Cut(entry, "=")
-		if key == "SAM_NETWORK_AUDIT" {
-			enabled = value == "1"
-		}
+		key, _, _ := strings.Cut(entry, "=")
 		switch strings.ToLower(key) {
 		case "http_proxy", "https_proxy", "all_proxy":
-			return false
+			return true
 		}
 	}
-	return enabled
+	return false
 }
 
 func readNetworkReports(out io.Reader, sink networkObserver, ready chan<- string, lost chan<- struct{}, unavailable func()) {
@@ -85,10 +81,18 @@ func readNetworkReports(out io.Reader, sink networkObserver, ready chan<- string
 		return
 	}
 	var hello struct {
-		Port     int
-		Password string
+		Port           int
+		Password       string
+		InheritedProxy bool
 	}
-	if json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Port < 1 || hello.Port > 65535 || !relayPassword.MatchString(hello.Password) {
+	if json.Unmarshal(scanner.Bytes(), &hello) != nil {
+		return
+	}
+	if hello.InheritedProxy {
+		ready <- ""
+		return
+	}
+	if hello.Port < 1 || hello.Port > 65535 || !relayPassword.MatchString(hello.Password) {
 		return
 	}
 	ready <- fmt.Sprintf("http://sam:%s@127.0.0.1:%d", hello.Password, hello.Port)
@@ -109,7 +113,7 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 	noop := func() {
 		// No attached helper to stop.
 	}
-	if sink == nil || !wantsNetworkAudit(cfg.EnvVars) {
+	if sink == nil || hasConfiguredProxy(cfg.EnvVars) {
 		return noop, nil
 	}
 	unavailable := sync.OnceFunc(func() {
@@ -130,7 +134,13 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 	lost := make(chan struct{})
 	go readNetworkReports(helper.Stdout(), sink, ready, lost, unavailable)
 	select {
-	case endpoint := <-ready:
+	case endpoint, ok := <-ready:
+		// An explicit empty endpoint means the workspace already has a proxy.
+		// A closed channel without a handshake still means startup failed.
+		if ok && endpoint == "" {
+			stop()
+			return noop, nil
+		}
 		if endpoint != "" {
 			if cfg.SecretEnvKeys == nil {
 				cfg.SecretEnvKeys = map[string]bool{}

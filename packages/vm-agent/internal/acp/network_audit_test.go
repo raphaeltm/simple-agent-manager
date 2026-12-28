@@ -45,8 +45,8 @@ func prepareNetworkAudit(t *testing.T) {
 func TestNetworkAuditAgentLaunch(t *testing.T) {
 	prepareNetworkAudit(t)
 	for _, tc := range []struct {
-		consent, measured bool
-		want              string
+		supported, measured bool
+		want                string
 	}{{false, true, "off"}, {true, false, "off"}, {true, true, "on"}} {
 		var collector *resourcehistory.Collector
 		if tc.measured {
@@ -55,7 +55,7 @@ func TestNetworkAuditAgentLaunch(t *testing.T) {
 		h := &SessionHost{}
 		h.config.ProcessLauncher = LocalLauncher{}
 		h.config.ToolLifecycleObserver = observerFixture{collector: collector}
-		p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: tc.consent}, envVars: []string{"SAM_NETWORK_AUDIT=1"},
+		p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: tc.supported},
 			info: agentCommandInfo{command: "node", args: []string{"-e", "process.stdout.write(process.env.HTTPS_PROXY ? 'on' : 'off')"}}})
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func TestNetworkAuditLimitAtLaunchWithExistingProxy(t *testing.T) {
 			ToolLifecycleObserver: observerFixture{ToolLifecycleObserver: c, collector: c}},
 		RuntimeAssetsProvider: func(context.Context) (RuntimeAssets, error) {
 			return RuntimeAssets{NetworkAudit: true, NetworkAuditMaxRows: 1, EnvVars: []RuntimeEnvVar{
-				{Key: "SAM_NETWORK_AUDIT", Value: "1"}, {Key: "HTTPS_PROXY", Value: "http://existing"},
+				{Key: "HTTPS_PROXY", Value: "http://existing"},
 			}}, nil
 		},
 	})
@@ -164,7 +164,7 @@ func TestNetworkAuditRelayLifetime(t *testing.T) {
 	start := func(want string) *AgentProcess {
 		t.Helper()
 		adapter := "console.log(process.env.HTTPS_PROXY ? 'on' : 'off'); process.stdin.resume()"
-		p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: true}, envVars: []string{"SAM_NETWORK_AUDIT=1"},
+		p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: true},
 			info: agentCommandInfo{command: "node", args: []string{"-e", adapter}}})
 		if err != nil {
 			t.Fatal(err)
@@ -208,11 +208,11 @@ func (s auditSink) RecordNetworkReport(r NetworkReport) { s.reports <- r }
 func TestNetworkAuditStartupDeadline(t *testing.T) {
 	prepareNetworkAudit(t)
 	t.Setenv("NETWORK_AUDIT_STARTUP_TIMEOUT", "1ns")
-	cfg := ProcessConfig{EnvVars: []string{"SAM_NETWORK_AUDIT=1"}}
+	cfg := ProcessConfig{}
 	sink := auditSink{make(chan NetworkReport, 1)}
 	stop, lost := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
 	defer stop()
-	if lost != nil || len(cfg.EnvVars) != 1 {
+	if lost != nil || len(cfg.EnvVars) != 0 {
 		t.Fatal("late relay attached or left an active watchdog")
 	}
 	select {
@@ -240,9 +240,12 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 		}
 	}()
 	sink := auditSink{make(chan NetworkReport, 8)}
-	cfg := ProcessConfig{EnvVars: []string{"SAM_NETWORK_AUDIT=1"}}
+	cfg := ProcessConfig{}
 	stop, _ := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
 	defer stop()
+	if len(cfg.EnvVars) != 2 {
+		t.Fatal("default launch missing HTTPS proxy")
+	}
 	endpoint := strings.TrimPrefix(cfg.EnvVars[len(cfg.EnvVars)-1], "https_proxy=")
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || u.User == nil {
@@ -302,8 +305,20 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 	}
 }
 
+func TestNetworkAuditPreservesInheritedProxy(t *testing.T) {
+	prepareNetworkAudit(t)
+	t.Setenv("HTTP_PROXY", "http://existing")
+	cfg := ProcessConfig{}
+	sink := auditSink{make(chan NetworkReport, 1)}
+	stop, lost := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
+	stop()
+	if lost != nil || len(cfg.EnvVars) != 0 || len(sink.reports) != 0 {
+		t.Fatal("inherited proxy should skip collection without reporting a failure")
+	}
+}
+
 func TestNetworkAuditPreservesProxy(t *testing.T) {
-	for _, env := range [][]string{nil, {"SAM_NETWORK_AUDIT=0"}, {"SAM_NETWORK_AUDIT=1", "HTTPS_PROXY=http://existing"}, {"SAM_NETWORK_AUDIT=1", "all_proxy=http://existing"}} {
+	for _, env := range [][]string{{"HTTP_PROXY=http://existing"}, {"HTTPS_PROXY=http://existing"}, {"all_proxy=http://existing"}} {
 		cfg := ProcessConfig{EnvVars: env}
 		stop, _ := attachNetworkAudit(nil, &cfg, auditSink{})
 		stop()

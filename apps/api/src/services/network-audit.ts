@@ -1,4 +1,3 @@
-import { sql } from 'drizzle-orm';
 import * as v from 'valibot';
 
 import type { Env } from '../env';
@@ -63,21 +62,6 @@ function prefix(projectId: string) {
   return 'network-audit:' + encodeURIComponent(projectId) + ':';
 }
 
-// The outer select has only one table. Drizzle removes its qualifier from
-// column expressions, which would resolve project_id against the inner table.
-export function workspacePreviewAudit() {
-  return sql<number>`EXISTS(SELECT 1 FROM project_runtime_env_vars e WHERE e.project_id = workspaces.project_id AND e.env_key='SAM_NETWORK_AUDIT' AND e.is_secret=0 AND e.stored_value='1' AND (e.expires_at IS NULL OR e.expires_at>${Date.now()}))`;
-}
-
-async function enabled(env: Env, projectId: string, since = Date.now()) {
-  const row = await env.DATABASE.prepare(
-    "SELECT 1 FROM project_runtime_env_vars WHERE project_id=? AND env_key='SAM_NETWORK_AUDIT' AND is_secret=0 AND stored_value='1' AND (expires_at IS NULL OR expires_at>?) AND julianday(updated_at)<=julianday(?)"
-  )
-    .bind(projectId, Date.now(), new Date(since).toISOString())
-    .first();
-  return row != null;
-}
-
 export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknown) {
   const parsed = v.safeParse(batch, raw);
   if (!parsed.success) return;
@@ -87,8 +71,7 @@ export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknow
     meta.endedAt > now + 60000 ||
     !Number.isSafeInteger(meta.startedAt) ||
     meta.startedAt < 0 ||
-    meta.startedAt > meta.endedAt ||
-    !(await enabled(env, meta.projectId, meta.startedAt))
+    meta.startedAt > meta.endedAt
   )
     return;
   const expiration = Math.floor((meta.endedAt + (await retentionDays(env)) * MS_PER_DAY) / 1000);
@@ -170,8 +153,7 @@ function mergePreviews(previews: Map<string, Preview>, items: unknown[]) {
 }
 
 export async function getNetworkAudit(env: Env, projectId: string) {
-  const [active, days, limit, list] = await Promise.all([
-    enabled(env, projectId),
+  const [days, limit, list] = await Promise.all([
     retentionDays(env),
     networkAuditMaxRows(env),
     env.KV.list({ prefix: prefix(projectId), limit: MAX_UPLOADS }),
@@ -212,7 +194,6 @@ export async function getNetworkAudit(env: Env, projectId: string) {
     }
   }
   return {
-    enabled: active,
     retentionDays: days,
     coverage: `Partial. Incoming requests cover SAM port previews by approximate edge country. Outgoing connections cover successful HTTPS proxy tunnels only. Direct connections, clients ignoring proxy settings and existing proxies are excluded. Bytes include TLS overhead. Up to ${MAX_UPLOADS} newest uploads over ${days} ${days === 1 ? 'day' : 'days'} and ${limit} most recent entries per list.`,
     truncated: truncated || rows.size > limit || previews.size > limit,

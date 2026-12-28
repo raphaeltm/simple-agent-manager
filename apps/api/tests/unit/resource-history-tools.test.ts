@@ -273,7 +273,7 @@ describe('SAM native get_resource_history tool', () => {
     expect(mockGetWorkspaceResourceHistory).not.toHaveBeenCalled();
   });
 
-  it('reads opt-in project observations only after checking ownership', async () => {
+  it('reads project observations only after checking ownership', async () => {
     const { getResourceHistory } =
       await import('../../src/durable-objects/sam-session/tools/get-resource-history');
     const ctx = { env: { DATABASE: mockD1() }, userId: 'user-1' };

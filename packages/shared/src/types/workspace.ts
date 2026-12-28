@@ -483,8 +483,9 @@ export interface WorkspaceRuntimeFile {
 }
 
 export interface WorkspaceRuntimeAssetsResponse {
-  /** Explicit opt-in from the project. Missing on older control planes. */
+  /** Advertises project audit support. Absent outside projects and on older control planes. */
   networkAudit?: boolean;
+  networkAuditMaxRows?: number;
   workspaceId: string;
   envVars: WorkspaceRuntimeEnvVar[];
   files: WorkspaceRuntimeFile[];
