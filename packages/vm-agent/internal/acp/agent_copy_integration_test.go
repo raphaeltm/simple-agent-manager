@@ -4,6 +4,7 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -124,8 +125,8 @@ func TestIntegration_AgentCopy_RealAgents(t *testing.T) {
 				ensureSource(t, copies, copyTarget(third, info, spec, noNetworkInstall), agentSourceCopy)
 			})
 
-			// The copy replaces an older version of its packages, as npm does, and an agent that
-			// updates itself afterwards is left alone.
+			// The copy replaces another version of its packages, as npm does: an older one, or the one
+			// of an agent that updated itself. Later starts then find the pinned version.
 			t.Run("older_version_and_update", func(t *testing.T) {
 				container := start(t, config.DefaultDevcontainerImage)
 				name := info.portablePackages[1][:strings.LastIndex(info.portablePackages[1], "@")]
@@ -134,6 +135,11 @@ func TestIntegration_AgentCopy_RealAgents(t *testing.T) {
 				ensureSource(t, copies, copyTarget(container, info, spec, noNetworkInstall), agentSourceCopy)
 				mustDockerSh(t, container, "root", fmt.Sprintf(`[ ! -e "$(npm root -g)/%s/old-file" ]`, name))
 				mustDockerSh(t, container, "node", "npm ls -g --depth 0 "+name)
+				ensureSource(t, copies, copyTarget(container, info, spec, noNetworkInstall), agentSourcePresent)
+				at := strings.LastIndex(info.portablePackages[0], "@")
+				mustDockerSh(t, container, "root", fmt.Sprintf(`grep -rlF --exclude-dir=node_modules %[2]s "$(npm root -g)/%[1]s" | xargs sed -i 's/%[2]s/999.0.0/g'`,
+					info.portablePackages[0][:at], info.portablePackages[0][at+1:]))
+				ensureSource(t, copies, copyTarget(container, info, spec, noNetworkInstall), agentSourceCopy)
 				ensureSource(t, copies, copyTarget(container, info, spec, noNetworkInstall), agentSourcePresent)
 			})
 
@@ -152,7 +158,11 @@ func TestIntegration_AgentCopy_RealAgents(t *testing.T) {
 			for name, image := range map[string]string{"musl": "node:22-alpine", "no_node": "debian:bookworm-slim", "old_node": "node:18-bookworm-slim"} {
 				t.Run(name, func(t *testing.T) {
 					container := start(t, image)
-					ensureSource(t, copies, copyTarget(container, info, spec, func() error { return nil }), agentSourceNetwork)
+					target := copyTarget(container, info, spec, func() error { return nil })
+					if err := copies.copyInto(context.Background(), copies.find(spec), target); !errors.Is(err, errAgentCopyNotForContainer) {
+						t.Fatalf("copying gave %v, want a refusal", err)
+					}
+					ensureSource(t, copies, target, agentSourceNetwork)
 					if out, err := exec.Command("docker", "diff", container).CombinedOutput(); err != nil || len(out) != 0 {
 						t.Fatalf("the container was changed: %v: %s", err, out)
 					}

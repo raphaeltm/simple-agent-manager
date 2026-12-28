@@ -562,3 +562,57 @@ func checkShell(t *testing.T, spec agentCopySpec) {
 		}
 	}
 }
+
+// The calls a chat start makes, for Codex npm packages and for SAM's Codex runtime: the first
+// container installs from the network, the next one gets this VM's copy, and the session says so.
+func TestEnsureAgentInstalledUsesTheCopy(t *testing.T) {
+	for name, info := range map[string]agentCommandInfo{
+		"npm packages":  {command: "agent", installCmd: "install-from-network", validationCmd: "check-version", portablePackages: []string{"agent@1.0.0"}},
+		"Codex runtime": {command: codexC2ReleaseRoot + "/current/bin/codex-acp", validationCmd: "check-version", verifyOnly: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeDocker(t)
+			t.Setenv("PATH", filepath.Dir(f.path)+":"+os.Getenv("PATH"))
+			f.hook("run", "echo archive; exit 0")
+			// The scripts themselves run in real containers in agent_copy_integration_test.go.
+			f.hook("exec", `while [[ "$1" == -* ]]; do [[ "$1" != -u ]] || shift; shift; done
+cd "`+f.root+`/$1"
+case "$#:$4" in
+  *:*install-from-network*) echo network > agent ;;
+  *:*sam-agent-copy.XXXXXX*) cat > /dev/null; echo /opt/.sam-agent-copy.abcdef ;;
+  6:*) echo copy > agent ;;
+  *:*check-version*) [ -e agent ] ;;
+  *) echo network > agent ;;
+esac
+exit`)
+			for _, container := range []string{"first", "second"} {
+				if err := os.Mkdir(filepath.Join(f.root, container), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				recorder := &recordingErrorReporter{}
+				host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+					ControlPlaneURL: "https://api.example.com", AgentCopies: f.copies, ErrorReporter: recorder,
+					ContainerResolver: func() (string, error) { return container, nil },
+				}})
+				t.Cleanup(host.Stop)
+				if err := host.ensureAgentInstalled(context.Background(), info); err != nil {
+					t.Fatal(err)
+				}
+				f.waitPrepared()
+				want, source := "network", agentSourceNetwork
+				if container == "second" {
+					want, source = "copy", agentSourceCopy
+				}
+				if got := f.agentIn(container); got != want {
+					t.Fatalf("%s container: agent from %q, want %q", container, got, want)
+				}
+				if len(recorder.reports) != 1 || recorder.reports[0].message != "Agent installed" || recorder.reports[0].context["source"] != source {
+					t.Fatalf("%s container: session events %+v, want source %q", container, recorder.reports, source)
+				}
+				if _, ok := recorder.reports[0].context["durationMs"].(int64); !ok {
+					t.Fatalf("no duration in %+v", recorder.reports[0].context)
+				}
+			}
+		})
+	}
+}
