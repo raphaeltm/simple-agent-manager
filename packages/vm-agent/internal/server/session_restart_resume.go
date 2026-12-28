@@ -138,43 +138,75 @@ func (s *Server) resumeForPrompt(workspaceID, sessionID string) {
 // resumeUntilOpen owns the claim of beginResume.
 func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 	defer s.endResume(remembered)
-	if err := s.waitForSystemProvisioning(context.Background()); err != nil {
+	began := time.Now()
+	report := func(attempt int, err error) agentRestartReport {
+		r := agentRestartReport{Attempt: attempt, ElapsedMs: time.Since(began).Milliseconds()}
+		if err != nil {
+			r.Error = restartErrorText(err)
+		}
+		return r
+	}
+	if session, ok := s.agentSessions.Get(remembered.WorkspaceID, remembered.SessionID); ok && session.Status == agentsessions.StatusRunning {
+		s.noteRestart(remembered, "recovering", report(0, nil))
+	}
+	err := s.waitForSystemProvisioning(context.Background())
+	if err != nil {
 		// Host setup restarts Docker, which cuts every agent off. Without it nothing can be opened.
 		s.recordResume(remembered, 0, 0, err)
+		s.noteRestart(remembered, "error", report(0, err))
 		return
 	}
 	for attempt := 1; attempt <= sessionResumeAttempts; attempt++ {
-		started := time.Now()
-		err := s.resumeFromMemory(remembered, attempt == sessionResumeAttempts)
+		started, gone := time.Now(), false
+		var host *acp.SessionHost
+		host, err = s.resumeFromMemory(remembered, attempt == sessionResumeAttempts)
 		if errors.Is(err, errChatNotWanted) {
 			slog.Info("Chat not resumed after a restart", "sessionId", remembered.SessionID, "reason", err)
 			return
 		}
+		if remembered, gone = s.recallAgain(name, remembered); gone {
+			return // the chat ended meanwhile
+		}
 		s.recordResume(remembered, attempt, time.Since(started), err)
 		if err == nil {
+			restored := report(attempt, nil)
+			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
+			s.confirmRestored(name, remembered, restored)
+			host.ReportCurrentActivity() // SAM sends messages from here on
 			return
 		}
+		if attempt == sessionResumeAttempts {
+			break
+		}
+		s.noteRestart(remembered, "recovering", report(attempt, err))
 		select {
 		case <-s.done:
 			return
 		case <-time.After(sessionResumeDelay):
 		}
-		s.rememberedSessionsMu.Lock()
-		latest, err := s.readRememberedSession(name)
-		s.rememberedSessionsMu.Unlock()
-		if errors.Is(err, os.ErrNotExist) {
-			return // the chat ended meanwhile
-		}
-		if err == nil {
-			remembered = latest
-		}
 	}
-	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID)
+	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", err)
+	s.noteRestart(remembered, "error", report(sessionResumeAttempts, err))
 	s.stopResumableAgentProcess(remembered.WorkspaceID, remembered.SessionID) // the next prompt tries again
 }
 
+// recallAgain reads the record again, since a chat goes on changing while it comes back. An
+// unreadable record leaves the known one in place.
+func (s *Server) recallAgain(name string, known rememberedSession) (latest rememberedSession, gone bool) {
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	latest, err := s.readRememberedSession(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return known, true
+	}
+	if err != nil {
+		return known, false
+	}
+	return latest, false
+}
+
 func (s *Server) recordResume(m rememberedSession, attempt int, took time.Duration, err error) {
-	detail := map[string]interface{}{"sessionId": m.SessionID, "attempt": attempt, "ms": took.Milliseconds(), "turnInterrupted": m.TurnStartedAt != 0}
+	detail := map[string]interface{}{"sessionId": m.SessionID, "attempt": attempt, "ms": took.Milliseconds(), "turnInterrupted": m.UnreportedCutOff != 0}
 	if err == nil {
 		slog.Info("Chat resumed after a restart", "sessionId", m.SessionID, "attempt", attempt, "ms", took.Milliseconds())
 		s.appendNodeEvent(m.WorkspaceID, "info", "agent_session.resumed_after_restart", "Chat resumed after a restart of the VM agent", detail)
@@ -188,19 +220,20 @@ func (s *Server) recordResume(m rememberedSession, attempt int, took time.Durati
 // resumeFromMemory opens the chat's conversation again. The last attempt starts the agent in a new
 // conversation if the old one cannot be opened: the files are all there, and a chat that answers
 // without its history is better than one that is gone.
-func (s *Server) resumeFromMemory(m rememberedSession, last bool) error {
+func (s *Server) resumeFromMemory(m rememberedSession, last bool) (*acp.SessionHost, error) {
 	runtime, ok := s.getWorkspaceRuntime(m.WorkspaceID)
 	if !ok {
-		return fmt.Errorf("workspace %s is not on this agent", m.WorkspaceID)
+		return nil, fmt.Errorf("workspace %s is not on this agent", m.WorkspaceID)
 	}
 	session, err := s.registerFromMemory(m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if session.Status == agentsessions.StatusStopped || session.Status == agentsessions.StatusSuspended {
-		return errChatNotWanted // its owner's last word, given before the restart or since
+		return nil, errChatNotWanted // its owner's last word, given before the restart or since
 	}
 	s.agentSessions.ClearError(m.WorkspaceID, m.SessionID)
+	s.changeRememberedSession(m.SessionID, s.rememberCutOff)
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
 	defer cancel()
 	if m.Worktree != "" { // never open the conversation against the main checkout instead
@@ -209,12 +242,12 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool) error {
 			_, err = s.resolveExplicitWorktreeWorkDir(ctx, m.WorkspaceID, containerID, user, mainWorkDir, m.Worktree)
 		}
 		if err != nil {
-			return fmt.Errorf("the chat's worktree is unavailable: %w", err)
+			return nil, fmt.Errorf("the chat's worktree is unavailable: %w", err)
 		}
 	}
 	host := s.getOrCreateSessionHostForRestore(ctx, m.WorkspaceID+":"+m.SessionID, m.WorkspaceID, m.SessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: m.Worktree})
 	if host == nil {
-		return fmt.Errorf("the workspace does not accept a session now")
+		return nil, fmt.Errorf("the workspace does not accept a session now")
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
 	host.RetryFailedStart(!last)
@@ -224,11 +257,10 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool) error {
 		err = restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, "")
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	host.RetryFailedStart(false)
-	host.ReportCurrentActivity() // whatever it was doing ended with the restart: it waits for a message
-	return nil
+	return host, nil
 }
 
 // Like restoreResumedSessionAgent, only the agent's own handshake is replaced in tests.

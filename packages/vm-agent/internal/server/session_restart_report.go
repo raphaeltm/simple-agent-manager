@@ -1,0 +1,111 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/diagredact"
+)
+
+const maxRestartErrorLength = 500
+
+// maxRestartReportDelay bounds the pause between two tries to tell SAM that a chat is back.
+const maxRestartReportDelay = time.Minute
+
+// agentRestartReport tells SAM how a chat is coming back after a restart of this agent. It travels
+// with the chat's activity: "recovering" while tries are left, "idle" when the chat is back, "error"
+// when it was given up. An older SAM reads the activity and ignores the rest.
+type agentRestartReport struct {
+	// Attempt is 0 when the chat is announced, before host setup.
+	Attempt   int    `json:"attempt"`
+	ElapsedMs int64  `json:"elapsedMs"`
+	Restored  bool   `json:"restored"`
+	Error     string `json:"error,omitempty"`
+	// CutOffTurn is when the turn started (Unix ms) that the restart cut off. SAM continues it, once.
+	CutOffTurn int64 `json:"cutOffTurn,omitempty"`
+	// CutOffTurns are all of them since the agent last finished a turn, this one included.
+	CutOffTurns []int64 `json:"cutOffTurns,omitempty"`
+}
+
+func (s *Server) sendRestartReport(m rememberedSession, activity string, report agentRestartReport) (int, error) {
+	if m.ProjectID == "" || s.acpConfig.ControlPlaneURL == "" {
+		return http.StatusNoContent, nil // nobody to tell
+	}
+	body := map[string]any{"activity": activity, "nodeId": s.acpConfig.NodeID, "agentType": m.AgentType, "agentRestart": report}
+	if activity == "error" {
+		body["statusError"] = "The agent could not be started again after a restart of the VM agent: " + report.Error
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return 0, err
+	}
+	timeout := s.acpConfig.ActivityReportTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	target := fmt.Sprintf("%s/api/projects/%s/acp-sessions/%s/activity", strings.TrimRight(s.acpConfig.ControlPlaneURL, "/"), url.PathEscape(m.ProjectID), url.PathEscape(m.SessionID))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(payload))
+	if err != nil {
+		return 0, err
+	}
+	request.Header.Set("Authorization", "Bearer "+s.callbackTokenForWorkspace(m.WorkspaceID))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := s.controlPlaneHTTPClient(timeout).Do(request)
+	if err != nil {
+		return 0, err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return response.StatusCode, nil
+}
+
+// noteRestart is for what SAM can do without: the next report says more.
+func (s *Server) noteRestart(m rememberedSession, activity string, report agentRestartReport) {
+	if status, err := s.sendRestartReport(m, activity, report); err != nil || status >= 300 {
+		slog.Warn("SAM not told about a chat after a restart", "sessionId", m.SessionID, "attempt", report.Attempt, "status", status, "error", err)
+	}
+}
+
+// confirmRestored repeats the report until SAM has it: the turn that was cut off is continued only if
+// it arrives. A refusal is an answer too, SAM no longer has this chat then.
+func (s *Server) confirmRestored(name string, m rememberedSession, report agentRestartReport) {
+	for delay := sessionResumeDelay; ; delay = min(2*delay, maxRestartReportDelay) {
+		status, err := s.sendRestartReport(m, "idle", report)
+		if err == nil && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
+			if status >= 300 {
+				slog.Warn("SAM refused the report about a chat after a restart", "sessionId", m.SessionID, "status", status)
+			}
+			s.changeRememberedSession(m.SessionID, func(remembered *rememberedSession) bool {
+				if remembered.UnreportedCutOff != report.CutOffTurn || report.CutOffTurn == 0 {
+					return false
+				}
+				remembered.UnreportedCutOff = 0
+				return true
+			})
+			return
+		}
+		slog.Warn("SAM not told yet that a chat is back", "sessionId", m.SessionID, "status", status, "error", err)
+		select {
+		case <-s.done:
+			return
+		case <-time.After(delay):
+		}
+		if _, gone := s.recallAgain(name, m); gone {
+			return
+		}
+	}
+}
+
+func restartErrorText(err error) string {
+	return truncateSnapshotText(diagredact.Text(err.Error()), maxRestartErrorLength)
+}

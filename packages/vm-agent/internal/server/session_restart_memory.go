@@ -41,6 +41,8 @@ type rememberedSession struct {
 	// CutOffTurns are the turns a restart cut off since the agent last finished one. SAM stops
 	// continuing by itself when they pile up: the work itself may be what brings the agent down.
 	CutOffTurns []int64 `json:",omitempty"`
+	// UnreportedCutOff is the last of them until SAM has confirmed that it knows.
+	UnreportedCutOff int64 `json:",omitempty"`
 }
 
 // maxCutOffTurns bounds the record. SAM's own limit is far below it.
@@ -73,7 +75,7 @@ func (s *Server) rememberSession(workspaceID, sessionID, agentType string, inter
 	s.rememberedSessionsMu.Lock()
 	defer s.rememberedSessionsMu.Unlock()
 	if known, err := s.readRememberedSession(rememberedSessionName(sessionID)); err == nil {
-		remembered.TurnStartedAt, remembered.CutOffTurns = known.TurnStartedAt, known.CutOffTurns // SAM repeats a start whose answer it did not get
+		remembered.TurnStartedAt, remembered.CutOffTurns, remembered.UnreportedCutOff = known.TurnStartedAt, known.CutOffTurns, known.UnreportedCutOff // SAM repeats a start whose answer it did not get
 	}
 	s.saveRememberedSession(remembered)
 }
@@ -155,7 +157,7 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 	}
 	remembered.Status = session.Status
 	if session.Status != agentsessions.StatusRunning {
-		remembered.TurnStartedAt = 0 // whoever stopped the chat also ended what it was doing
+		remembered.TurnStartedAt, remembered.UnreportedCutOff = 0, 0 // whoever stopped the chat also ended what it was doing
 	}
 	s.saveRememberedSession(remembered)
 }
@@ -181,6 +183,20 @@ func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
 		}
 		return true
 	})
+}
+
+// rememberCutOff turns the turn that was running when the agent ended into one that was cut off.
+func (s *Server) rememberCutOff(remembered *rememberedSession) bool {
+	if remembered.TurnStartedAt == 0 {
+		return false
+	}
+	remembered.UnreportedCutOff = remembered.TurnStartedAt
+	remembered.CutOffTurns = append(remembered.CutOffTurns, remembered.TurnStartedAt)
+	if extra := len(remembered.CutOffTurns) - maxCutOffTurns; extra > 0 {
+		remembered.CutOffTurns = remembered.CutOffTurns[extra:]
+	}
+	remembered.TurnStartedAt = 0
+	return true
 }
 
 // changeRememberedSession saves what change made of the record, if it says so. While this agent shuts

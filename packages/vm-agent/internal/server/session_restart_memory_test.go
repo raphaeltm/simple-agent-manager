@@ -87,13 +87,17 @@ func testChatResumes(t *testing.T, end func(*Server)) {
 		t.Fatalf("asked for %v", asked)
 	}
 	// SAM holds back a chat's messages until it hears that the agent is free again.
-	select {
-	case activity := <-reports:
-		if activity != "idle" || len(reports) != 0 {
-			t.Errorf("reported %q and %d more", activity, len(reports))
+	var told []string
+	waitUntil(t, func() bool {
+		select {
+		case activity := <-reports:
+			told = append(told, activity)
+		default:
 		}
-	case <-time.After(5 * time.Second):
-		t.Error("SAM was not told that the chat is ready")
+		return len(told) == 4
+	}, "SAM to hear that the chat is ready")
+	if want := []string{"recovering", "recovering", "idle", "idle"}; !reflect.DeepEqual(told, want) {
+		t.Errorf("SAM was told %v", told) // announced, one failed try, back, and what it does now
 	}
 	session, ok := s.agentSessions.Get("ws", "session")
 	if !ok || session.Status != agentsessions.StatusRunning || session.RoutedChatSessionID() != "chat" {
@@ -260,7 +264,7 @@ func TestAChatStartedFromTheBrowserResumesInItsWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.resumeFromMemory(remembered, false); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
+	if _, err := s.resumeFromMemory(remembered, false); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
 		t.Errorf("resumed %q: %v", resumed, err)
 	}
 
@@ -268,7 +272,7 @@ func TestAChatStartedFromTheBrowserResumesInItsWorktree(t *testing.T) {
 	loseMemory(s)
 	s.worktreeCache, resumed = map[string]cachedWorktreeList{}, ""
 	runGit(t, repo, "worktree", "remove", worktree)
-	if err := s.resumeFromMemory(remembered, false); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
+	if _, err := s.resumeFromMemory(remembered, false); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
 		t.Errorf("a chat without its worktree was opened elsewhere: %q %v", resumed, err)
 	}
 }

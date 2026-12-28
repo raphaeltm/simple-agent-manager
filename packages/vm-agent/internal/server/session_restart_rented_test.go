@@ -31,6 +31,8 @@ type rentedVM struct {
 
 	mu         sync.Mutex
 	activities []string // what the chat's agent said it was doing
+	restored   []agentRestartReport
+	deaf       int // answers "try later" to this many reports that a chat is back
 }
 
 // told returns what SAM was told since the last call.
@@ -48,11 +50,24 @@ func newRentedVM(t *testing.T) *rentedVM {
 	vm := &rentedVM{t: t, dir: t.TempDir()}
 	vm.control = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		answer := map[string]any{}
-		var report struct{ Activity string }
+		var report struct {
+			Activity     string
+			AgentRestart agentRestartReport
+		}
 		if strings.HasSuffix(r.URL.Path, "/activity") && json.NewDecoder(r.Body).Decode(&report) == nil {
 			vm.mu.Lock()
 			vm.activities = append(vm.activities, report.Activity)
+			deaf := report.AgentRestart.Restored && vm.deaf > 0
+			if deaf {
+				vm.deaf--
+			} else if report.AgentRestart.Restored {
+				vm.restored = append(vm.restored, report.AgentRestart)
+			}
 			vm.mu.Unlock()
+			if deaf {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		if strings.HasSuffix(r.URL.Path, "/agent-key") {
 			answer = map[string]any{"apiKey": "test-only", "credentialKind": "api-key", "credentialSource": "user", "credentialReference": "cc_credentials:provider-1", "credentialGeneration": 1, "credentialProvider": "anthropic", "providerMode": "direct"}
@@ -342,5 +357,68 @@ func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 	session, _ := after.agentSessions.Get("ws", "session")
 	if session.Status != agentsessions.StatusStopped || after.sessionHosts["ws:session"] != nil {
 		t.Errorf("a stopped chat runs again: %+v", session)
+	}
+}
+
+// SAM continues a turn that a restart cut off, so it has to hear of each one, once, and of how many
+// there were since the agent last finished one.
+func TestSAMHearsOfTheTurnARestartCutOff(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	next := func(agent string) (*Server, agentRestartReport) {
+		s := vm.startAgent(agent)
+		resumeAndWait(t, s)
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		if len(vm.restored) != 1 {
+			t.Fatalf("SAM heard %d times that the chat is back", len(vm.restored))
+		}
+		report := vm.restored[0]
+		vm.restored = nil
+		return s, report
+	}
+	turn := func(s *Server, delivery string) int64 {
+		if code := vm.prompt(s, "session", delivery); code != http.StatusAccepted {
+			t.Fatalf("prompt %s: %d", delivery, code)
+		}
+		waitUntil(t, func() bool { return vm.record(s, "session").TurnStartedAt != 0 }, "the turn")
+		return vm.record(s, "session").TurnStartedAt
+	}
+
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the first turn")
+	first := vm.record(s, "session").TurnStartedAt
+	vm.deaf = 2 // SAM is updated at that moment
+	s, report := next("hang")
+	if report.CutOffTurn != first || len(report.CutOffTurns) != 1 {
+		t.Fatalf("first turn %d: %+v", first, report)
+	}
+	if vm.record(s, "session").UnreportedCutOff != 0 {
+		t.Error("a turn SAM knows about is still to be reported")
+	}
+
+	second := turn(s, "second")
+	s, report = next("success")
+	if report.CutOffTurn != second || len(report.CutOffTurns) != 2 {
+		t.Fatalf("second turn %d: %+v", second, report)
+	}
+
+	// Nothing was running now, so there is nothing to continue.
+	s, report = next("success")
+	if report.CutOffTurn != 0 || len(report.CutOffTurns) != 2 {
+		t.Fatalf("an idle chat: %+v", report)
+	}
+
+	// One finished turn and the count starts over.
+	if code := vm.prompt(s, "session", "third"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, vm.answered(s, "session", "third"), "the answer")
+	waitUntil(t, func() bool { return len(vm.record(s, "session").CutOffTurns) == 0 }, "the count to start over")
+	if _, report = next("success"); report.CutOffTurn != 0 || len(report.CutOffTurns) != 0 {
+		t.Fatalf("after a finished turn: %+v", report)
 	}
 }
