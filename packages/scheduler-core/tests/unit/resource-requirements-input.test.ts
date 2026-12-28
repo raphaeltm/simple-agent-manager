@@ -22,6 +22,11 @@ describe('resource requirements input validation', () => {
         layers,
         resolvedReservation,
       });
+      // Older readers reject unknown versions instead of dropping the OS on wake.
+      expect(JSON.parse(resourceRequirementPlanJson).version).toBe(2);
+      expect(readPersistedTaskResourcePlan({ ...ids, resourceRequirementPlanJson }).source).toBe(
+        'plan-v2'
+      );
       for (const stored of [
         { resourceRequirementPlanJson },
         { resolvedReservationJson: JSON.stringify(resolvedReservation) },
@@ -35,6 +40,16 @@ describe('resource requirements input validation', () => {
       }
     }
   );
+
+  it('rejects plans from unsupported readers', () => {
+    const ids = { taskId: 't', projectId: 'p', userId: 'u' };
+    expect(() =>
+      readPersistedTaskResourcePlan({
+        ...ids,
+        resourceRequirementPlanJson: JSON.stringify({ version: 3, intent: {} }),
+      })
+    ).toThrow(/unsupported resourceRequirementPlanJson version/);
+  });
 
   it('rejects invalid OS in stored requirements, reservation and provenance', () => {
     const base = resolveResourceReservation({});

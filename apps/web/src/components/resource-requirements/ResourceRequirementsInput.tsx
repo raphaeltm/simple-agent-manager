@@ -20,6 +20,17 @@ function inputBorderClass(hasError: boolean): string {
   return hasError ? 'border-danger' : 'border-border-default';
 }
 
+function requiredOsHint(instant: boolean, selected?: RequiredOs, inherited?: RequiredOs) {
+  const needsMac = (selected ?? inherited) === 'macos';
+  if (instant) {
+    return needsMac
+      ? 'Instant runs on Linux. Change the runtime or choose Any to clear the macOS requirement.'
+      : 'Instant runs on Linux. For macOS, use a compute pool.';
+  }
+  if (needsMac) return 'Requires an available Mac in your compute pool.';
+  return selected === 'any' ? 'Overrides any inherited OS requirement.' : null;
+}
+
 interface ResourceRequirementsInputProps {
   value: ResourceRequirementsFormState;
   onChange: (next: ResourceRequirementsFormState) => void;
@@ -67,16 +78,7 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
 
   const hasInvalidRaw = value._rawInvalidFields && Object.keys(value._rawInvalidFields).length > 0;
   const hintId = useId();
-  const os = value.requiredOs ?? inheritedOs;
-  const hint = instant
-    ? os === 'macos'
-      ? 'Instant runs on Linux. Change the runtime or choose Any to clear the macOS requirement.'
-      : 'Instant runs on Linux. For macOS, use a compute pool.'
-    : os === 'macos'
-      ? 'Requires an available Mac in your compute pool.'
-      : value.requiredOs === 'any'
-        ? 'Overrides any inherited OS requirement.'
-        : null;
+  const hint = requiredOsHint(instant, value.requiredOs, inheritedOs);
   const osField = (
     <div className="grid min-w-0 gap-1">
       <label className="grid gap-1 text-xs text-fg-muted sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-3">

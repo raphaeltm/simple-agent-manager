@@ -248,7 +248,7 @@ export function ProfileWizardPanel({
               <p id={instantNoteId} className="m-0 text-xs text-fg-muted sm:col-span-2">
                 {profileWizard.instantAvailable === false
                   ? 'Instant is not available on this installation: it needs Cloudflare Containers.'
-                  : 'Checking whether this installation can run Instant…'}
+                  : 'Checking whether this project can run Instant…'}
               </p>
             )}
           </div>

@@ -40,3 +40,14 @@ mission alarm tests now cover profile and skill resolution before first dispatch
 rerun keeps its saved OS even if the profile was removed. Deployment restarts without a
 manifest keep project sizing and ignore task OS. Playwright checked the request bodies
 from chat, project, profile, wizard, skill and trigger editors on phone and desktop.
+
+## Review checks
+
+- When project details load late, quick start waits for the OS. An Instant launch failure
+  retains its original OS and source on both chat and task submission.
+- Mission dispatch saves even shadowed requirements. A permanent profile, plan or OS refusal
+  records failure only if the task is still unclaimed. Test with one slot and valid work
+  behind it. Each refused row exits the existing bounded slice. Transient errors can retry.
+- The previous plan reader rejected all three version 2 OS plans in a compatibility probe.
+  Sizing alone still round-trips through version 1. In-flight alarms also require a compatible
+  runner during recovery. See the rollout guidance in architecture/overview.md.

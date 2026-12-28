@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   listAgents: vi.fn(),
   listAgentProfiles: vi.fn(),
   getInstantRuntimeEnabled: vi.fn().mockResolvedValue(true),
+  getProject: vi.fn(),
   listSkills: vi.fn().mockResolvedValue([]),
   createAgentProfile: vi
     .fn()
@@ -89,6 +90,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   listSkills: mocks.listSkills,
   createAgentProfile: mocks.createAgentProfile,
   getInstantRuntimeEnabled: mocks.getInstantRuntimeEnabled,
+  getProject: mocks.getProject,
   getProfilePickerState: mocks.getProfilePickerState,
   updateProfilePicker: mocks.updateProfilePicker,
   listChatSessions: mocks.listChatSessions,
@@ -211,6 +213,8 @@ vi.mock('../../../src/components/project-message-view', () => ({
 }));
 
 import { prefetchProjectRoute } from '../../../src/lib/project-route-prefetch';
+import { projectQueryKeys } from '../../../src/lib/query-options';
+import { Project } from '../../../src/pages/Project';
 import { ProjectChat } from '../../../src/pages/project-chat';
 import { ProvisioningIndicator } from '../../../src/pages/project-chat/ProvisioningIndicator';
 import { ProjectContext, type ProjectContextValue } from '../../../src/pages/ProjectContext';
@@ -2120,6 +2124,69 @@ describe('ProjectChat profile setup wizard', () => {
     await waitFor(() => expect(composer).toHaveFocus());
   });
 
+  function openSavedProjectChat() {
+    mocks.listAgents.mockResolvedValue(AGENTS_SINGLE);
+    const saved = { id: PROJECT_ID, name: 'Project', repository: 'owner/repo' };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(projectQueryKeys.savedCopy('user-1', PROJECT_ID), saved);
+    let resolve!: (value: object) => void;
+    mocks.getProject.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}/chat`]}>
+          <Routes>
+            <Route path="/projects/:id" element={<Project />}>
+              <Route path="chat" element={<ProjectChat />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    return (requiredOs: 'macos' | 'linux') =>
+      resolve({ ...saved, resourceRequirementsJson: JSON.stringify({ requiredOs }) });
+  }
+
+  it.each([
+    ['macos', 'vm'],
+    ['linux', 'cf-container'],
+  ] as const)(
+    'joins the pending project read before choosing the quick-start runtime for %s',
+    async (os, runtime) => {
+      const loadDefault = openSavedProjectChat();
+      const quickStart = await screen.findByRole('button', {
+        name: /Start chatting with Claude Code/,
+      });
+      await waitFor(() => expect(mocks.getInstantRuntimeEnabled).toHaveBeenCalled());
+      fireEvent.click(quickStart);
+      await screen.findByRole('button', { name: /Creating profile/ });
+      expect(mocks.createAgentProfile).not.toHaveBeenCalled();
+      await act(async () => loadDefault(os));
+      await waitFor(() =>
+        expect(mocks.createAgentProfile).toHaveBeenCalledWith(
+          PROJECT_ID,
+          expect.objectContaining({ runtime })
+        )
+      );
+      expect(mocks.getProject).toHaveBeenCalledTimes(1);
+      expect(mocks.createAgentProfile).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('waits for the project default before offering Instant in the open wizard', async () => {
+    const loadDefault = openSavedProjectChat();
+    await openProfileWizardFromGate();
+    chooseWorkType(/Chat and explore/i);
+    const instant = screen.getByRole('button', { name: /Instant container/i });
+    expect(instant).toBeDisabled();
+    await act(async () => loadDefault('macos'));
+    await waitFor(() => expect(instant).toBeEnabled());
+    expect(instant).toHaveTextContent(/Use Linux instead of the project’s macOS default/);
+  });
+
   it('respects a project Mac requirement in quick start even when Instant is available', async () => {
     mocks.listAgents.mockResolvedValue(AGENTS_SINGLE);
     mocks.getInstantRuntimeEnabled.mockResolvedValue(true);
@@ -2224,9 +2291,7 @@ describe('ProjectChat profile setup wizard', () => {
       chooseWorkType(/Chat and explore/i);
       const instant = screen.getByRole('button', { name: /Instant container/i });
       expect(instant).toBeDisabled();
-      expect(instant).toHaveAccessibleDescription(
-        'Checking whether this installation can run Instant…'
-      );
+      expect(instant).toHaveAccessibleDescription('Checking whether this project can run Instant…');
 
       await act(async () => answer(enabled));
       if (enabled) {

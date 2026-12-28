@@ -1,5 +1,5 @@
 import { DISK_PRESSURE_REASON, STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
-import type { RequiredOs } from '@simple-agent-manager/shared';
+import { formatRequiredOs, type RequiredOs } from '@simple-agent-manager/shared';
 
 import { MACHINE_LOCATION } from '../../services/capacity-pool-machines';
 import { INCOMPATIBLE_AGENT_REASON, OUTSIDE_POOL_REASON } from './node-placement-candidate';
@@ -54,7 +54,7 @@ export function noAvailableMachineError(
   const reasons = [...new Set(reachable.flatMap((host) => host.reasons ?? []))];
   const offline = unreachable || (hosts.length > 0 && reachable.length === 0);
   const short = shortResources(reasons);
-  const os = requiredOs === 'macos' ? 'macOS' : requiredOs === 'linux' ? 'Linux' : null;
+  const os = requiredOs === 'any' ? null : formatRequiredOs(requiredOs);
   let message = os
     ? `No machine in ${pool} can take this run. Turn on or add a machine running ${os}.`
     : `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;

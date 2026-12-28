@@ -1,5 +1,7 @@
 import {
   collectStoredResourceRequirementLayers,
+  createPersistedTaskResourcePlanJson,
+  firstResourceRequirementLayerJson,
   mergeResourceRequirementLayers,
   type PersistedTaskResourcePlanReadResult,
   ResourceRequirementsValidationError,
@@ -67,17 +69,37 @@ export function hasVmResourceOverrides(requirements?: object): boolean {
   return !!requirements && Object.keys(requirements).some((field) => field !== 'requiredOs');
 }
 
-/** Instant has a fixed Linux runtime. Check before writing a task or starting a container. */
-export function validateInstantResources(
-  project: { resourceRequirementsJson: string | null },
-  profile: ResolvedSkillProfile | null,
-  task?: ResourceRequirements
-) {
+/** Freeze the inherited OS before launch so even a failed Instant start can retry its original plan. */
+export function instantTaskResourceFields(input: {
+  project: { id: string; resourceRequirementsJson: string | null };
+  profile: ResolvedSkillProfile | null;
+  task?: ResourceRequirements;
+  taskId: string;
+  userId: string;
+}) {
+  const { project, profile, task, taskId, userId } = input;
   if (hasVmResourceOverrides(task)) {
     throw errors.badRequest(
       'Instant containers cannot use VM resource overrides. Clear the overrides or choose a VM profile.'
     );
   }
-  const { requiredOs } = resolveResourceReservation(taskResourceLayers(project, profile, task));
-  if (requiredOs === 'macos') throw errors.badRequest(INSTANT_MACOS_CONFLICT);
+  const layers = taskResourceLayers(project, profile, task);
+  const resolvedReservation = resolveResourceReservation(layers, {
+    taskId,
+    userId,
+    projectId: project.id,
+    skillId: profile?.skillId ?? undefined,
+    agentProfileId: profile?.profileId ?? undefined,
+  });
+  if (resolvedReservation.requiredOs === 'macos') throw errors.badRequest(INSTANT_MACOS_CONFLICT);
+  if (!resolvedReservation.requiredOs) return {};
+  return {
+    resourceRequirementsJson: firstResourceRequirementLayerJson(layers),
+    resourceRequirementsSource: resolvedReservation.source,
+    resourceRequirementPlanJson: createPersistedTaskResourcePlanJson({
+      layers,
+      resolvedReservation,
+    }),
+    resolvedReservationJson: JSON.stringify(resolvedReservation),
+  };
 }

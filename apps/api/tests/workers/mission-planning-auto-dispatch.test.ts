@@ -1,4 +1,6 @@
 /** Real alarm -> placement -> D1 admission CAS -> real held TaskRunner start. */
+import { readPersistedTaskResourcePlan } from '@simple-agent-manager/scheduler-core';
+import { resolveResourceReservation } from '@simple-agent-manager/shared';
 import { env, runInDurableObject } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
 import { describe, expect, it } from 'vitest';
@@ -124,18 +126,20 @@ describe('mission scheduler initial planning status', () => {
         }
       });
       const row = await env.DATABASE.prepare(
-        `SELECT status,chat_session_id,json_extract(resolved_reservation_json,'$.requiredOs') AS requiredOs,
+        `SELECT status,chat_session_id,resource_requirement_plan_json AS planJson,
+                json_extract(resolved_reservation_json,'$.requiredOs') AS requiredOs,
                 json_extract(resolved_reservation_json,'$.fieldProvenance.requiredOs.sourceId') AS sourceId
          FROM tasks WHERE id=?`
       )
         .bind(task)
         .first<{
           status: string;
+          planJson: string | null;
           chat_session_id: string | null;
           requiredOs: string | null;
           sourceId: string | null;
         }>();
-      expect(row?.status).toBe('queued');
+      expect(row?.status).toBe(expectedOs === 'macos' ? 'failed' : 'queued');
       if (status === 'paused' || expectedOs === 'macos') {
         expect(starts).toBe(0);
         expect(row?.chat_session_id).toBeNull();
@@ -151,6 +155,19 @@ describe('mission scheduler initial planning status', () => {
       } else {
         expect(starts).toBe(1);
         expect(row?.requiredOs).toBe(expectedOs);
+        const plan = readPersistedTaskResourcePlan({
+          taskId: task,
+          projectId: project,
+          userId: owner,
+          resourceRequirementPlanJson: row?.planJson,
+        });
+        expect(plan.source).toBe(expectedOs ? 'plan-v2' : 'plan-v1');
+        expect(plan.resolvedReservation?.requiredOs ?? null).toBe(expectedOs);
+        // Run with resourceRequirements: null clears only the task override.
+        delete plan.layers.task;
+        expect(resolveResourceReservation(plan.layers).requiredOs ?? null).toBe(
+          skillOs ?? profileOs ?? projectOs
+        );
         if (expectedOs) expect(row?.sourceId).toBe(taskOs ? task : (skill ?? profile ?? project));
         expect(row?.chat_session_id).toEqual(expect.any(String));
         expect(await runner.getStatus()).toMatchObject({

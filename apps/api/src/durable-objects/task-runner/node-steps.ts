@@ -6,6 +6,7 @@
  * the DO's step table keeps one import site. See rule 18.
  */
 import { resolveEffectiveNodeHostMemoryReserveMb } from '@simple-agent-manager/scheduler-core';
+import { formatRequiredOs } from '@simple-agent-manager/shared';
 
 import { log } from '../../lib/logger';
 import {
@@ -136,7 +137,8 @@ export async function handleNodeSelection(
       >();
 
     if (!node || !['creating', 'running'].includes(node.status)) {
-      const suffix = macOnly ? ' for macOS' : requiredOs === 'linux' ? ' for Linux' : '';
+      const os = requiredOs === 'any' ? null : formatRequiredOs(requiredOs);
+      const suffix = os ? ` for ${os}` : '';
       throw Object.assign(new Error(`Specified node is not available${suffix}`), {
         permanent: true,
       });

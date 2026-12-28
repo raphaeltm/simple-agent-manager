@@ -7,8 +7,10 @@ import * as schema from '../../src/db/schema';
 import type { ProjectOrchestrator } from '../../src/durable-objects/project-orchestrator';
 import type { StartTaskInput, TaskRunner } from '../../src/durable-objects/task-runner';
 import type { Env } from '../../src/env';
+import * as placement from '../../src/services/placement-resolver';
 import * as projectData from '../../src/services/project-data';
 import { startOrchestration } from '../../src/services/project-orchestrator';
+import * as resources from '../../src/services/task-resource-layers';
 import { ensurePoolsWithStarterMachines } from '../helpers/capacity-pool-picks';
 import { seedInstallation, seedMission, seedProject, seedTask, seedUser } from './helpers/seed-d1';
 
@@ -63,7 +65,7 @@ async function fixture(label: string) {
   const runner = env.TASK_RUNNER.get(
     env.TASK_RUNNER.idFromName(task)
   ) as DurableObjectStub<TaskRunner>;
-  return { project, mission, task, stub, runner };
+  return { project, mission, task, stub, runner, owner };
 }
 
 async function taskRow(task: string) {
@@ -108,6 +110,110 @@ async function withHeldRunner(
 }
 
 describe('mission dispatch session ownership', () => {
+  it.each([
+    ['profile', 'Agent profile not found'],
+    ['skill', 'Skill not found'],
+    ['macos', 'requires macOS'],
+    ['malformed', 'resourceRequirementPlanJson'],
+  ] as const)('frees a single slot after a permanent %s error', async (cause, reason) => {
+    const f = await fixture(cause);
+    await env.DATABASE.prepare('UPDATE missions SET budget_config=? WHERE id=?')
+      .bind(JSON.stringify({ maxActiveTasks: 1 }), f.mission)
+      .run();
+    const bad = `${f.task}-first`;
+    if (cause === 'skill') {
+      await seedUser('other-skill-owner');
+      await env.DATABASE.prepare(
+        "INSERT INTO skills(id,user_id,name) VALUES ('private-skill','other-skill-owner','Private')"
+      ).run();
+    }
+    await seedTask(bad, f.project, f.owner, { status: 'queued' });
+    await env.DATABASE.prepare(
+      `UPDATE tasks SET mission_id=?,priority=99,agent_profile_hint=?,skill_id=?,
+              resource_requirements_json=?,resource_requirements_source='task',
+              resource_requirement_plan_json=? WHERE id=?`
+    )
+      .bind(
+        f.mission,
+        cause === 'profile' ? 'deleted-profile' : null,
+        cause === 'skill' ? 'private-skill' : null,
+        cause === 'macos' ? JSON.stringify({ requiredOs: 'macos' }) : null,
+        cause === 'malformed' ? '{' : null,
+        bad
+      )
+      .run();
+    await withHeldRunner(f, async (instance) => {
+      await instance.alarm();
+      expect(await taskRow(f.task)).toMatchObject({ status: 'queued', chat_session_id: null });
+      await instance.alarm();
+    });
+    expect(await taskRow(f.task)).toMatchObject({ chat_session_id: expect.any(String) });
+    expect(await f.runner.getStatus()).toMatchObject({ currentStep: 'node_selection' });
+    expect(
+      await env.DATABASE.prepare(
+        'SELECT status,scheduler_state,chat_session_id,error_message,completed_at FROM tasks WHERE id=?'
+      )
+        .bind(bad)
+        .first()
+    ).toEqual({
+      status: 'failed',
+      scheduler_state: 'failed',
+      chat_session_id: null,
+      error_message: expect.stringContaining(reason),
+      completed_at: expect.any(String),
+    });
+    expect(
+      await env.DATABASE.prepare(
+        "SELECT count(*) AS failures FROM task_status_events WHERE task_id=? AND to_status='failed'"
+      )
+        .bind(bad)
+        .first()
+    ).toEqual({ failures: 1 });
+  });
+
+  it('leaves a task claimed during profile lookup in its new session', async () => {
+    const f = await fixture('profile-race');
+    await env.DATABASE.prepare("UPDATE tasks SET agent_profile_hint='deleted-profile' WHERE id=?")
+      .bind(f.task)
+      .run();
+    const lookup = resources.resolveUnplannedTaskProfile;
+    vi.spyOn(resources, 'resolveUnplannedTaskProfile').mockImplementationOnce(async (...args) => {
+      await env.DATABASE.prepare("UPDATE tasks SET chat_session_id='claimed' WHERE id=?")
+        .bind(f.task)
+        .run();
+      return lookup(...args);
+    });
+    await withHeldRunner(f, async (instance) => instance.alarm());
+    expect(await taskRow(f.task)).toMatchObject({ status: 'queued', chat_session_id: 'claimed' });
+    expect(
+      await env.DATABASE.prepare(
+        "SELECT count(*) AS failures FROM task_status_events WHERE task_id=? AND to_status='failed'"
+      )
+        .bind(f.task)
+        .first()
+    ).toEqual({ failures: 0 });
+  });
+
+  it('retries transient profile and ordinary capacity failures without failing the task', async () => {
+    const f = await fixture('transient');
+    vi.spyOn(resources, 'resolveUnplannedTaskProfile').mockRejectedValueOnce(
+      new Error('D1 unavailable')
+    );
+    vi.spyOn(placement, 'resolveTaskStartPlacementCredentialAttribution').mockResolvedValueOnce({
+      error: 'Catalog refresh pending',
+      errorKind: 'placement',
+      placementErrorCode: 'no-eligible-capacity-candidate',
+    });
+    await withHeldRunner(f, async (instance) => {
+      for (let tick = 0; tick < 2; tick++) {
+        await instance.alarm();
+        expect(await taskRow(f.task)).toMatchObject({ status: 'queued', chat_session_id: null });
+      }
+      await instance.alarm();
+    });
+    expect(await f.runner.getStatus()).toMatchObject({ currentStep: 'node_selection' });
+  });
+
   it('stops the session when cancellation wins inside createSession', async () => {
     const f = await fixture('create-cancel');
     const entered = deferred<string>();

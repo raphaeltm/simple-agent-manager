@@ -22,8 +22,15 @@ export const RESOURCE_REQUIREMENT_FIELDS = [
   'requiredOs',
 ] as const satisfies readonly ResourceRequirementField[];
 
+const OS_LABELS: Record<RequiredOs, string> = { any: 'Any OS', linux: 'Linux', macos: 'macOS' };
+
 export function isRequiredOs(value: unknown): value is RequiredOs {
-  return REQUIRED_OS_VALUES.some((os) => os === value);
+  const choices: readonly unknown[] = REQUIRED_OS_VALUES;
+  return choices.includes(value);
+}
+
+export function formatRequiredOs(os: unknown): string | null {
+  return isRequiredOs(os) ? OS_LABELS[os] : null;
 }
 
 export type ReservationUnitResourceField = Extract<

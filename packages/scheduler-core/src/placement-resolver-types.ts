@@ -300,6 +300,7 @@ export type PlacementResolutionErrorCode =
   | 'invalid-location'
   | 'invalid-resource-requirements'
   | 'invalid-credential-attribution'
+  | 'no-matching-os'
   | 'no-eligible-capacity-candidate';
 
 /** Preserve the placement producer's cause so wake callers can choose a recovery action. */

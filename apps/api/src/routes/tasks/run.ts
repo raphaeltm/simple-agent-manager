@@ -161,15 +161,6 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
     requestedVmSizeSource,
   } = await (async () => {
     try {
-      let nextTaskResourceRequirements = undefined as
-        ReturnType<typeof normalizeResourceRequirementsInput> | null | undefined;
-      if (resourceRequirementsProvided) {
-        nextTaskResourceRequirements =
-          body.resourceRequirements === null
-            ? null
-            : normalizeResourceRequirementsInput(body.resourceRequirements);
-      }
-
       const storedPlan = readPersistedTaskResourcePlan(
         {
           taskId: task.id,
@@ -200,12 +191,13 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
         storedPlan.source === 'empty'
           ? mergeResourceRequirementLayers(taskResourceLayers(project, profile), storedPlan.layers)
           : { ...storedPlan.layers };
-      if (resourceRequirementsProvided) {
-        if (nextTaskResourceRequirements === null) {
-          delete layers.task;
-        } else {
-          layers.task = nextTaskResourceRequirements;
-        }
+      let persistedResourceRequirementsJson = task.resourceRequirementsJson;
+      if (resourceRequirementsProvided && body.resourceRequirements === null) {
+        delete layers.task;
+        persistedResourceRequirementsJson = null;
+      } else if (resourceRequirementsProvided) {
+        layers.task = normalizeResourceRequirementsInput(body.resourceRequirements);
+        persistedResourceRequirementsJson = JSON.stringify(layers.task);
       }
       const storedRequestedVmSize =
         storedPlan.requestedVmSize ?? parseLegacyVmSize(task.requestedVmSize);
@@ -217,11 +209,7 @@ runRoutes.post('/:taskId/run', requireAuth(), requireApproved(), async (c) => {
       return {
         profile,
         resourceRequirementLayers: layers,
-        persistedResourceRequirementsJson: resourceRequirementsProvided
-          ? nextTaskResourceRequirements === null
-            ? null
-            : JSON.stringify(nextTaskResourceRequirements)
-          : task.resourceRequirementsJson,
+        persistedResourceRequirementsJson,
         taskRunnerResourceRequirements: firstResourceRequirementLayer(layers),
         resolvedReservationOverride:
           resourceRequirementsProvided || body.vmSize ? null : storedPlan.resolvedReservation,

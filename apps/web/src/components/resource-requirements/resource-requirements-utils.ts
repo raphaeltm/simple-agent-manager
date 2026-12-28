@@ -45,24 +45,16 @@ function cleanFieldError(msg: string): string {
   return msg.replace(/^resourceRequirements\./, '');
 }
 
-/**
- * Validate form state through the canonical normalizeResourceRequirements
- * contract, one field at a time so all errors are reported together.
- */
-export function validateResourceState(
-  state: ResourceRequirementsFormState
-): ResourceValidationErrors {
+function storedResourceErrors(state: ResourceRequirementsFormState): ResourceValidationErrors {
   const errors: ResourceValidationErrors = {};
 
   if (state.storedJsonError) {
     errors.form = state.storedJsonError;
   }
 
-  if (state.storedFieldErrors) {
-    for (const [field, msg] of Object.entries(state.storedFieldErrors)) {
-      if (msg && field in errors === false) {
-        (errors as Record<string, string>)[field] = msg;
-      }
+  for (const [field, msg] of Object.entries(state.storedFieldErrors ?? {})) {
+    if (msg && !(field in errors)) {
+      (errors as Record<string, string>)[field] = msg;
     }
   }
 
@@ -71,6 +63,14 @@ export function validateResourceState(
       errors.form ?? 'Some stored fields have invalid types. Clear or fix them before saving.';
   }
 
+  return errors;
+}
+
+/** Validate each field separately so the form can report all errors together. */
+export function validateResourceState(
+  state: ResourceRequirementsFormState
+): ResourceValidationErrors {
+  const errors = storedResourceErrors(state);
   for (const field of NUMERIC_FIELDS) {
     const val = state[field];
     if (val === '') continue;
@@ -117,11 +117,7 @@ export function clearStoredFieldError(
 
 const KNOWN_FIELDS = new Set<string>(RESOURCE_REQUIREMENT_FIELDS);
 
-const OS_LABELS: Record<RequiredOs, string> = { any: 'Any OS', linux: 'Linux', macos: 'macOS' };
-
-export function formatRequiredOs(os: unknown): string | null {
-  return isRequiredOs(os) ? OS_LABELS[os] : null;
-}
+export { formatRequiredOs } from '@simple-agent-manager/shared';
 
 /**
  * Fields SAM used to accept and has since retired. They are dropped on read instead of being

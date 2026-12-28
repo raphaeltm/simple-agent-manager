@@ -17,6 +17,31 @@ import { resolveEffectiveDefaultCapacityPoolSummary } from './default-capacity-p
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
+/** Only a pool with an enrolled Mac can satisfy macOS. Other tasks can use direct placement. */
+function noMacError() {
+  return new PlacementResolutionError(
+    'no-matching-os',
+    'This task requires macOS. Add a Mac you own to the active compute pool or change Required OS.',
+    []
+  );
+}
+
+function checkPoolCapacity(
+  requiredOs: TaskStartPlacement['resolvedReservation']['requiredOs'],
+  machineCount: number,
+  hasCloudCapacity: boolean
+) {
+  if (machineCount) return;
+  if (requiredOs === 'macos') throw noMacError();
+  if (requiredOs === 'linux' && !hasCloudCapacity) {
+    throw new PlacementResolutionError(
+      'no-matching-os',
+      'This task requires Linux. Add a Linux machine or a cloud account to the active compute pool, or change Required OS.',
+      []
+    );
+  }
+}
+
 export async function resolveTaskStartCapacityPoolSelection(
   db: Db,
   placement: TaskStartPlacement,
@@ -25,12 +50,6 @@ export async function resolveTaskStartCapacityPoolSelection(
   if (placement.runtime.isInstantRuntime) return null;
   const requiredOs = placement.resolvedReservation.requiredOs;
   const needsMac = requiredOs === 'macos';
-  const noMac = () =>
-    new PlacementResolutionError(
-      'no-eligible-capacity-candidate',
-      'This task requires macOS. Add a Mac you own to the active compute pool or change Required OS.',
-      []
-    );
 
   try {
     const resolvedSettings = options.env
@@ -46,43 +65,26 @@ export async function resolveTaskStartCapacityPoolSelection(
       workloadRoles: 'all',
       workloadRole: placement.workloadRole,
     });
-    if (!summary) {
-      if (needsMac) throw noMac();
-      return null;
-    }
-
-    const selection = buildCapacityPoolSelection(
-      summary,
-      {
-        ...placement,
-        placementSettings: resolvedSettings?.placementSettings ?? placement.placementSettings,
-      },
-      placement.workloadRole,
-      resolvedSettings?.placementSettings ?? placement.placementSettings ?? undefined,
-      resolveEffectiveNodeHostMemoryReserveMb(options.env ?? {})
-    );
-    if (!selection) {
-      if (needsMac) throw noMac();
+    const placementSettings = resolvedSettings?.placementSettings ?? placement.placementSettings;
+    const selection =
+      summary &&
+      buildCapacityPoolSelection(
+        summary,
+        { ...placement, placementSettings },
+        placement.workloadRole,
+        placementSettings ?? undefined,
+        resolveEffectiveNodeHostMemoryReserveMb(options.env ?? {})
+      );
+    if (!summary || !selection) {
+      if (needsMac) throw noMacError();
       return null;
     }
     const machineCount =
       placement.workloadRole === 'workspace'
         ? await countPoolMachines(db, selection.poolId, placement.userId, requiredOs)
         : 0;
-    if (needsMac && !machineCount) throw noMac();
     const hasCloudAccount = summary.sources.some((source) => source.status === 'active');
-    if (
-      requiredOs === 'linux' &&
-      !machineCount &&
-      !hasCloudAccount &&
-      !selection.candidates.length
-    ) {
-      throw new PlacementResolutionError(
-        'no-eligible-capacity-candidate',
-        'This task requires Linux. Add a Linux machine or a cloud account to the active compute pool, or change Required OS.',
-        []
-      );
-    }
+    checkPoolCapacity(requiredOs, machineCount, hasCloudAccount || selection.candidates.length > 0);
     return {
       ...selection,
       machineCount,

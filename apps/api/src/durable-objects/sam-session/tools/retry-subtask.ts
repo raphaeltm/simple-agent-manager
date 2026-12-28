@@ -86,6 +86,31 @@ async function replacementDeletionError(
   }
 }
 
+function readRetryPlan(
+  original: Parameters<typeof readPersistedTaskResourcePlan>[0] & {
+    projectResourceRequirementsJson: string | null;
+  },
+  profile: Parameters<typeof taskResourceLayers>[1]
+) {
+  try {
+    const plan = readPersistedTaskResourcePlan(original);
+    if (!plan.resolvedReservation) {
+      plan.layers = mergeResourceRequirementLayers(
+        taskResourceLayers(
+          { resourceRequirementsJson: original.projectResourceRequirementsJson },
+          profile
+        ),
+        plan.layers
+      );
+    }
+    return plan;
+  } catch (error) {
+    if (error instanceof ResourceRequirementsValidationError || error instanceof AppError)
+      return { error: error.message };
+    throw error;
+  }
+}
+
 export async function retrySubtask(
   input: { taskId: string; newDescription?: string },
   ctx: ToolContext
@@ -183,23 +208,8 @@ export async function retrySubtask(
   const chatSessionId = crypto.randomUUID();
   // Match workspace MCP retries. A changed project or profile must not silently
   // switch the operating system of a task with a saved reservation.
-  let plan: ReturnType<typeof readPersistedTaskResourcePlan>;
-  try {
-    plan = readPersistedTaskResourcePlan({ ...original, taskId });
-    if (!plan.resolvedReservation) {
-      plan.layers = mergeResourceRequirementLayers(
-        taskResourceLayers(
-          { resourceRequirementsJson: original.projectResourceRequirementsJson },
-          resolvedProfile
-        ),
-        plan.layers
-      );
-    }
-  } catch (error) {
-    if (error instanceof ResourceRequirementsValidationError || error instanceof AppError)
-      return { error: error.message };
-    throw error;
-  }
+  const plan = readRetryPlan({ ...original, taskId }, resolvedProfile);
+  if ('error' in plan) return plan;
 
   const credentialAttributionUserId = original.credentialAttributionUserId ?? original.userId;
   const credentialAttributionSource = (original.credentialAttributionSource ??

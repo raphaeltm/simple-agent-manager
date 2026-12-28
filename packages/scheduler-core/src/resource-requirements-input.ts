@@ -20,7 +20,8 @@ const RESOURCE_LAYER_ORDER = [
 ] as const;
 type StoredResourceLayerName = (typeof RESOURCE_LAYER_ORDER)[number];
 
-export const PERSISTED_TASK_RESOURCE_PLAN_VERSION = 1;
+const CAPACITY_ONLY_PLAN_VERSION = 1;
+export const PERSISTED_TASK_RESOURCE_PLAN_VERSION = 2;
 
 const SOURCE_TO_RESOURCE_LAYER: Partial<
   Record<ResourceRequirementsSource, StoredResourceLayerName>
@@ -54,8 +55,8 @@ interface ResourceRequirementLayerJsonInput {
   user?: string | null | undefined;
 }
 
-export interface PersistedTaskResourcePlanV1 {
-  version: typeof PERSISTED_TASK_RESOURCE_PLAN_VERSION;
+export interface PersistedTaskResourcePlan {
+  version: typeof CAPACITY_ONLY_PLAN_VERSION | typeof PERSISTED_TASK_RESOURCE_PLAN_VERSION;
   intent: Record<StoredResourceLayerName, ResourceRequirements | null>;
   resolvedReservation: ResolvedResourceReservation;
   legacyVmSize?: {
@@ -63,8 +64,6 @@ export interface PersistedTaskResourcePlanV1 {
     source: ResourceRequirementsSource | null;
   };
 }
-
-export type PersistedTaskResourcePlan = PersistedTaskResourcePlanV1;
 
 export interface PersistedTaskResourcePlanReadInput {
   taskId: string;
@@ -104,7 +103,13 @@ export interface PersistedTaskResourcePlanReadResult {
   resolvedReservation: ResolvedResourceReservation | null;
   requestedVmSize: VMSize | null;
   requestedVmSizeSource: ResourceRequirementsSource | null;
-  source: 'plan-v1' | 'reservation-provenance' | 'legacy-source-json' | 'legacy-vm-size' | 'empty';
+  source:
+    | 'plan-v1'
+    | 'plan-v2'
+    | 'reservation-provenance'
+    | 'legacy-source-json'
+    | 'legacy-vm-size'
+    | 'empty';
 }
 
 export class ResourceRequirementsValidationError extends Error {
@@ -223,8 +228,13 @@ export function createPersistedTaskResourcePlanJson(input: {
   requestedVmSizeSource?: ResourceRequirementsSource | null;
 }): string {
   const normalizedLayers = normalizeResourceRequirementLayers(input.layers);
+  // A v1 reader ignores unknown fields. Make it reject OS-bearing plans, including
+  // a hidden default that could become active if a task override is cleared.
+  const includesOs =
+    input.resolvedReservation.requiredOs !== undefined ||
+    Object.values(normalizedLayers).some((layer) => layer?.requiredOs !== undefined);
   const plan: PersistedTaskResourcePlan = {
-    version: PERSISTED_TASK_RESOURCE_PLAN_VERSION,
+    version: includesOs ? PERSISTED_TASK_RESOURCE_PLAN_VERSION : CAPACITY_ONLY_PLAN_VERSION,
     intent: intentFromLayers(normalizedLayers),
     resolvedReservation: input.resolvedReservation,
   };
@@ -263,7 +273,7 @@ export function readPersistedTaskResourcePlan(
       resolvedReservation: plan.resolvedReservation,
       requestedVmSize: plan.legacyVmSize?.value ?? requestedVmSize,
       requestedVmSizeSource: plan.legacyVmSize?.source ?? requestedVmSizeSource,
-      source: 'plan-v1',
+      source: plan.version === CAPACITY_ONLY_PLAN_VERSION ? 'plan-v1' : 'plan-v2',
     };
   }
 
@@ -393,7 +403,10 @@ function normalizePersistedTaskResourcePlan(value: unknown): PersistedTaskResour
   if (!isPlainObject(value)) {
     throw new ResourceRequirementsValidationError('resourceRequirementPlanJson must be an object');
   }
-  if (value.version !== PERSISTED_TASK_RESOURCE_PLAN_VERSION) {
+  if (
+    value.version !== CAPACITY_ONLY_PLAN_VERSION &&
+    value.version !== PERSISTED_TASK_RESOURCE_PLAN_VERSION
+  ) {
     throw new ResourceRequirementsValidationError(
       `unsupported resourceRequirementPlanJson version '${String(value.version)}'`
     );
@@ -409,7 +422,7 @@ function normalizePersistedTaskResourcePlan(value: unknown): PersistedTaskResour
     'resourceRequirementPlanJson.resolvedReservation'
   );
   const plan: PersistedTaskResourcePlan = {
-    version: PERSISTED_TASK_RESOURCE_PLAN_VERSION,
+    version: value.version,
     intent: intentFromUnknown(intentValue),
     resolvedReservation: reservation,
   };
@@ -485,6 +498,16 @@ function normalizeReservationDiagnostics(value: unknown, fieldName: string): str
   });
 }
 
+function reservationFieldValue(
+  field: (typeof RESOURCE_REQUIREMENT_FIELDS)[number],
+  value: unknown,
+  path: string
+): ResourceRequirementFieldProvenance['value'] {
+  if (field === 'requiredOs') return requiredOsField(value, path);
+  if (field === 'exclusiveNode') return booleanField(value, path);
+  return numberField(value, path);
+}
+
 function normalizeReservationFieldProvenance(
   value: unknown,
   fieldName: string
@@ -512,12 +535,7 @@ function normalizeReservationFieldProvenance(
     const fieldProvenance: ResourceRequirementFieldProvenance = {
       source,
       sourceId: stringOrUndefined(raw.sourceId) ?? '',
-      value:
-        field === 'requiredOs'
-          ? requiredOsField(raw.value, path)
-          : field === 'exclusiveNode'
-            ? booleanField(raw.value, path)
-            : numberField(raw.value, path),
+      value: reservationFieldValue(field, raw.value, path),
     };
     // The legacy vm-size adapter records which adapter/version translated which
     // legacy size into this field. Dropping it erased the audit trail on a

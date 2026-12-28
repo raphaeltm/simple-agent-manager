@@ -88,6 +88,7 @@ export function useNewChatComposer() {
   const profileChoice = useProfileChoice({
     projectId,
     projectOs,
+    projectDetailsPending: Boolean(projectContext.isSavedCopy),
     queryScope,
     configuredAgents,
     selectedAgentType,
