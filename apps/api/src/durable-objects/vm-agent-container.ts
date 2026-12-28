@@ -85,6 +85,7 @@ import {
 import {
   handleSamToolsOutboundForContainer,
   recordSamToolsAuth,
+  samToolsLoopbackFrom,
 } from './vm-agent-container-sam-tools-forward';
 import {
   assertStartupSleepAdmission,
@@ -540,7 +541,12 @@ export class VmAgentContainer extends Container<Env> {
    * `vm-agent-container-sam-tools-forward.ts`.
    */
   async handleSamToolsOutbound(request: Request): Promise<Response> {
-    return handleSamToolsOutboundForContainer(request, this.ctx.storage, this.env.BASE_DOMAIN);
+    return handleSamToolsOutboundForContainer(
+      request,
+      this.ctx.storage,
+      this.env.BASE_DOMAIN,
+      samToolsLoopbackFrom(this.ctx.exports)
+    );
   }
 
   override async onStart(): Promise<void> {

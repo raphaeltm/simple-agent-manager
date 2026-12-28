@@ -10,6 +10,12 @@
  * container, attaches the real SAM tools token (which never enters the container), and
  * forwards to the real control-plane MCP surface.
  *
+ * The forward goes through this Worker's own loopback binding (`ctx.exports.default`), never a
+ * network `fetch('https://api.<BASE_DOMAIN>/mcp')`: SAM's API runs on Worker routes, and a route
+ * cannot be the target of a same-zone fetch from a Worker (Cloudflare docs, "Routes > Background").
+ * The loopback runs the real request pipeline (middleware, request-scoped D1, a real execution
+ * context) without leaving the Worker.
+ *
  * This module is pure (no import of the Durable Object class) so the Durable Object can import
  * it without a cycle and it can be unit-tested with a fake storage and fetch.
  */
@@ -30,6 +36,9 @@ export interface SamToolsAuthEntry {
   /** The real SAM tools MCP bearer token. Held only here, outside the container. */
   token: string;
 }
+
+/** Forwards one request into this Worker's own fetch handler. */
+export type SamToolsLoopbackFetch = (request: Request) => Promise<Response>;
 
 /** Narrow structural view of the subset of `DurableObjectStorage` this module uses. */
 export interface SamToolsAuthStorage {
@@ -71,8 +80,7 @@ export async function handleSamToolsOutboundForContainer(
   request: Request,
   storage: SamToolsAuthStorage,
   baseDomain: string,
-  // eslint-disable-next-line sam/no-unguarded-outbound-fetch -- forwards to SAM's own control-plane MCP host (api.<BASE_DOMAIN>, code-fixed); the upstream path is validated to /mcp[...] by parseSamToolsInternalRequest
-  fetchImpl: typeof fetch = fetch
+  loopback: SamToolsLoopbackFetch | null
 ): Promise<Response> {
   const parsed = parseSamToolsInternalRequest(request.url);
   if (!parsed) {
@@ -84,10 +92,18 @@ export async function handleSamToolsOutboundForContainer(
     return samToolsNotFound();
   }
 
+  if (!loopback) {
+    // No loopback binding: fail closed rather than forward anywhere without the real pipeline.
+    return samToolsNotFound();
+  }
+
+  // The URL's host routes the loopback request to the API surface; it is never fetched over the
+  // network.
   const upstreamUrl = `https://api.${baseDomain}${parsed.upstreamPath}`;
   const headers = new Headers(request.headers);
-  // Drop the intercepted host and any client-supplied credential; attach the real token.
+  // Drop the intercepted host and any client-supplied credential or cookie; attach the real token.
   headers.delete('host');
+  headers.delete('cookie');
   headers.set('authorization', `Bearer ${auth.token}`);
 
   const method = request.method.toUpperCase();
@@ -100,7 +116,38 @@ export async function handleSamToolsOutboundForContainer(
     body,
     redirect: 'manual',
   });
-  return fetchImpl(upstream);
+  const response = await loopback(upstream);
+  // Never hand a cookie the API might set back into the container.
+  if (!response.headers.has('set-cookie')) {
+    return response;
+  }
+  const responseHeaders = new Headers(response.headers);
+  responseHeaders.delete('set-cookie');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: responseHeaders,
+  });
+}
+
+/**
+ * The loopback forwarder for a Durable Object's `ctx.exports`, or null when the runtime gives none
+ * (then every intercepted call is refused).
+ *
+ * `ctx.exports.default` is the loopback binding to this Worker's default `fetch` handler (compat
+ * date >= 2025-11-17). The project declares no `Cloudflare.GlobalProps.mainModule`, so the
+ * generated `Cloudflare.Exports` type is empty; the value is checked structurally here instead.
+ */
+export function samToolsLoopbackFrom(exports: unknown): SamToolsLoopbackFetch | null {
+  if (typeof exports !== 'object' || exports === null || !('default' in exports)) {
+    return null;
+  }
+  const self: unknown = exports.default;
+  if (typeof self !== 'object' || self === null || !('fetch' in self) || typeof self.fetch !== 'function') {
+    return null;
+  }
+  const loopbackFetch = self.fetch as (request: Request) => Promise<Response>;
+  return (request) => loopbackFetch.call(self, request);
 }
 
 export { SAM_TOOLS_INTERNAL_HOST };

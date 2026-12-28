@@ -6,6 +6,7 @@ import {
   SAM_TOOLS_AUTH_KEY,
   type SamToolsAuthEntry,
   type SamToolsAuthStorage,
+  samToolsLoopbackFrom,
 } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
 
 const BASE_DOMAIN = 'sammy.party';
@@ -28,11 +29,9 @@ function storageWithAuth(agentSessionId = OWNER_SESSION, token = TOKEN): SamTool
   });
 }
 
-/** A mocked upstream fetch that records the Request it was handed. */
-function mockFetch() {
-  return vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
-    return new Response('upstream-ok', { status: 200 });
-  }) as unknown as typeof fetch;
+/** A mocked loopback that records the Request it was handed. */
+function mockFetch(response: () => Response = () => new Response('upstream-ok', { status: 200 })) {
+  return vi.fn(async (_request: Request) => response());
 }
 
 function interceptedRequest(path: string, init?: RequestInit): Request {
@@ -56,7 +55,7 @@ describe('handleSamToolsOutboundForContainer', () => {
 
     expect(res.status).toBe(200);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    const forwarded = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0] as Request;
+    const forwarded = fetchImpl.mock.calls[0][0];
     expect(forwarded.url).toBe(`https://api.${BASE_DOMAIN}/mcp`);
     expect(forwarded.method).toBe('POST');
     expect(forwarded.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
@@ -153,7 +152,7 @@ describe('handleSamToolsOutboundForContainer', () => {
       fetchImpl
     );
 
-    const forwarded = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0] as Request;
+    const forwarded = fetchImpl.mock.calls[0][0];
     expect(forwarded.url).toBe(`https://api.${BASE_DOMAIN}/mcp/webhook-claims/claim-42?foo=bar`);
   });
 
@@ -168,8 +167,74 @@ describe('handleSamToolsOutboundForContainer', () => {
       fetchImpl
     );
 
-    const forwarded = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0] as Request;
+    const forwarded = fetchImpl.mock.calls[0][0];
     expect(forwarded.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('drops a client-supplied cookie before forwarding', async () => {
+    const fetchImpl = mockFetch();
+    await handleSamToolsOutboundForContainer(
+      interceptedRequest(`/s/${OWNER_SESSION}/mcp`, {
+        headers: { cookie: 'session=someone-else', 'content-type': 'application/json' },
+      }),
+      storageWithAuth(),
+      BASE_DOMAIN,
+      fetchImpl
+    );
+
+    expect(fetchImpl.mock.calls[0][0].headers.get('cookie')).toBeNull();
+  });
+
+  it('strips a set-cookie the API answers with, keeping status and body', async () => {
+    const fetchImpl = mockFetch(
+      () =>
+        new Response('{"ok":true}', {
+          status: 202,
+          headers: { 'set-cookie': 'session=abc', 'content-type': 'application/json' },
+        })
+    );
+    const res = await handleSamToolsOutboundForContainer(
+      interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
+      storageWithAuth(),
+      BASE_DOMAIN,
+      fetchImpl
+    );
+
+    expect(res.status).toBe(202);
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(res.headers.get('content-type')).toBe('application/json');
+    expect(await res.text()).toBe('{"ok":true}');
+  });
+
+  it('fail closed: no loopback binding returns 404 for an owner request', async () => {
+    const res = await handleSamToolsOutboundForContainer(
+      interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
+      storageWithAuth(),
+      BASE_DOMAIN,
+      null
+    );
+
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('samToolsLoopbackFrom', () => {
+  it('returns null when the runtime gives no default export', () => {
+    expect(samToolsLoopbackFrom(undefined)).toBeNull();
+    expect(samToolsLoopbackFrom({})).toBeNull();
+    expect(samToolsLoopbackFrom({ default: {} })).toBeNull();
+    expect(samToolsLoopbackFrom({ default: { fetch: 'not-a-function' } })).toBeNull();
+  });
+
+  it('forwards through the default export fetch', async () => {
+    const fetchSpy = vi.fn(async (_request: Request) => new Response('loop', { status: 200 }));
+    const loopback = samToolsLoopbackFrom({ default: { fetch: fetchSpy } });
+    const request = new Request('https://api.sammy.party/mcp', { method: 'POST' });
+
+    const res = await loopback!(request);
+
+    expect(await res.text()).toBe('loop');
+    expect(fetchSpy).toHaveBeenCalledWith(request);
   });
 });
 
