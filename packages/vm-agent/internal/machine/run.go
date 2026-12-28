@@ -183,11 +183,14 @@ func keepAwake(ctx context.Context) {
 
 // stayRegistered reports to SAM until the machine is removed or needs its new version.
 func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
+	observer := newMacToolObserver(slots.tools.host)
+	defer observer.stop()
 	ready := false
 	var renewed time.Time
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
+			observer.renewed(ctx, err)
 			if err == nil || errors.Is(err, errRemoved) || errors.Is(err, errUpdated) { // SAM answered
 				slots.heard(errors.Is(err, errRemoved))
 			}

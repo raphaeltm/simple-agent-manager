@@ -316,19 +316,29 @@ describe('project sockets close when project access is revoked', () => {
   it('a revocation also closes a socket admitted before sockets carried their user', async () => {
     const stub = testEnv.PROJECT_DATA.get(testEnv.PROJECT_DATA.idFromName(PROJECT_B));
     // Accepted with a session tag only, as the previous release admitted every socket.
-    const legacyOpen = await runInDurableObject(stub, async (_instance, state) => {
+    let legacy: BrowserSocket | undefined;
+    await runInDurableObject(stub, async (_instance, state) => {
       const pair = new WebSocketPair();
       state.acceptWebSocket(pair[1], [`session:${crypto.randomUUID()}`]);
-      return state
-        .getWebSockets()
-        .filter(
-          (ws) =>
-            ws.readyState === WebSocket.OPEN &&
-            !state.getTags(ws).some((tag) => tag.startsWith('actor:'))
-        ).length;
+      // Retain and use the client in its creating Durable Object I/O context.
+      legacy = adopt(pair[0]);
     });
-    expect(legacyOpen).toBeGreaterThan(0);
     const staying = await connect(PROJECT_B, STAYING);
+    await runInDurableObject(stub, async () => {
+      await expectStillServed(legacy!, 'legacy socket before revocation');
+    });
+    const legacyOpen = await runInDurableObject(
+      stub,
+      async (_instance, state) =>
+        state
+          .getWebSockets()
+          .filter(
+            (ws) =>
+              ws.readyState === WebSocket.OPEN &&
+              !state.getTags(ws).some((tag) => tag.startsWith('actor:'))
+          ).length
+    );
+    expect(legacyOpen).toBeGreaterThan(0);
 
     const closed = await projectDataService.closeBrowserSocketsForActor(
       testEnv,
@@ -337,6 +347,10 @@ describe('project sockets close when project access is revoked', () => {
     );
 
     expect(closed).toBe(legacyOpen);
+    await runInDurableObject(stub, async () => {
+      await settle(() => legacy!.closeCode() !== null, 'legacy socket close');
+      expect(legacy!.closeCode()).toBe(ACCESS_REVOKED_CLOSE_CODE);
+    });
     const untaggedStillOpen = await runInDurableObject(
       stub,
       async (_instance, state) =>
