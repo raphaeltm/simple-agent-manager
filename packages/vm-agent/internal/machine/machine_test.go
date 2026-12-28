@@ -149,8 +149,9 @@ type stubLauncher struct {
 	// namespaceErr is what Namespace answers instead, and changeNamespace runs on its every call.
 	namespaceErr    error
 	changeNamespace func(id string)
-	// refuses is a path the slot's agent answers 403.
+	// refuses is a path the slot's agent answers 403; drops is one whose answer it never sends.
 	refuses string
+	drops   string
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -177,6 +178,12 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 		if l.refusesPath(r.URL.Path) {
 			reply(w, http.StatusForbidden, map[string]string{"error": "no"})
 			return
+		}
+		l.mu.Lock()
+		drop := l.drops != "" && l.drops == r.URL.Path
+		l.mu.Unlock()
+		if drop {
+			panic(http.ErrAbortHandler) // the connection closes with no answer
 		}
 		reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
 	}))

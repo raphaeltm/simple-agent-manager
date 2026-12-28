@@ -679,3 +679,50 @@ func TestARetriedDeliveryKeepsItsStandIn(t *testing.T) {
 		t.Fatal("a new token kept the old stand-in")
 	}
 }
+
+// A delivery whose answer was lost (the slot may have made the chat) is not undone: SAM's retry
+// then finds the chat with the stand-in and address the slot already holds.
+func TestADeliveryWhoseAnswerWasLostIsKept(t *testing.T) {
+	r, upstream := toolsRig(t)
+	r.launcher.mu.Lock()
+	r.launcher.drops = "/workspaces/WS1/agent-sessions"
+	r.launcher.mu.Unlock()
+	code, lost := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if code != http.StatusBadGateway {
+		t.Fatalf("lost answer: %d", code)
+	}
+	r.launcher.mu.Lock()
+	r.launcher.drops = ""
+	r.launcher.mu.Unlock()
+	_, retried := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if samEntry(t, lost)["token"] != samEntry(t, retried)["token"] || samEntry(t, lost)["url"] != samEntry(t, retried)["url"] {
+		t.Fatal("the retry after a lost answer got a new stand-in or address")
+	}
+	if status := callListener(t, samEntry(t, lost)["url"].(string), ""); status != http.StatusOK {
+		t.Fatalf("the chat's listener after the retry: %d", status)
+	}
+}
+
+// Stop and resume change this service's state, so they need SAM's management token here, as at the
+// slot's agent. A stop or resume without it reaches nothing.
+func TestStopAndResumeNeedTheWorkspacesManagementToken(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	before := len(r.launcher.hitsCopy())
+	for _, action := range []string{"stop", "resume"} {
+		if code := call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/"+action, "", route("WS1"), map[string]any{}).Code; code != http.StatusUnauthorized {
+			t.Fatalf("%s without a token: %d", action, code)
+		}
+	}
+	if len(r.launcher.hitsCopy()) != before || r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("a tokenless stop or resume reached the slot or changed the chat")
+	}
+	if status := callListener(t, url, ""); status != http.StatusOK {
+		t.Fatalf("listener after tokenless calls: %d", status)
+	}
+	// The same stop with the token is carried out.
+	if code := call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/stop", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), map[string]any{}).Code; code != http.StatusOK || !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatalf("stop with the token: %d", code)
+	}
+}

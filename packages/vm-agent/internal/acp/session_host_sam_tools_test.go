@@ -670,3 +670,31 @@ func TestSamToolsProxy_RestartThatFallsBackIsNotReportedAsProxied(t *testing.T) 
 		t.Fatal("the earlier listener still answers after a restart that fell back")
 	}
 }
+
+// On a person's own Linux machine the machine service holds the token and the listener, and
+// delivers SAM's entry as a local address with a stand-in. The slot's agent opens nothing, but the
+// coding agent is proxied as on a rented VM: the address with no token, SAM_MCP_URL, and a renewal
+// that restarts nothing. A loopback control plane with a real token (local development) stays
+// direct: see the "disabled" case of TestSamToolsProxy_DisabledOrNoSamEntryOpensNothing.
+func TestSamToolsProxy_AnEntryAlreadyProxiedOutsideThisAgentIsUsedAsItIs(t *testing.T) {
+	f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
+	local := "http://127.0.0.1:41234/mcp"
+	f.host.SetMcpServers([]McpServerEntry{
+		{Name: SamMcpServerName, URL: local, Token: SamToolsStandInPrefix + "abc"},
+		{Name: "custom-tools", URL: "https://custom.example/mcp", Token: "third-party"},
+	})
+	f.start(t, "")
+	entry := serverNamed(t, f.agent.last(t), SamMcpServerName)
+	if raw, _ := json.Marshal(entry); entry["url"] != local || strings.Contains(string(raw), SamToolsStandInPrefix) {
+		t.Fatalf("SAM entry the agent got: %s", raw)
+	}
+	if raw, _ := json.Marshal(serverNamed(t, f.agent.last(t), "custom-tools")); !strings.Contains(string(raw), "Bearer third-party") {
+		t.Fatalf("another entry changed: %s", raw)
+	}
+	if !f.host.AgentUsesSamToolsProxy() || f.host.SamToolsProxyPort() != 0 {
+		t.Fatal("the agent must count as proxied, with no listener of this process")
+	}
+	if !slices.Contains(f.lastStartup(t).envVars, SamToolsURLEnvVar+"="+local) {
+		t.Fatalf("%s not set to the local address", SamToolsURLEnvVar)
+	}
+}

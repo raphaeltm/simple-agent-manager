@@ -120,6 +120,9 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Warn("machine: workspace agent did not answer", "workspaceId", workspaceID, "error", err)
+			if recorder, ok := w.(*statusRecorder); ok {
+				recorder.unanswered = true
+			}
 			reply(w, http.StatusBadGateway, map[string]string{"error": "workspace agent unavailable"})
 		},
 	}).ServeHTTP(w, r)
@@ -159,15 +162,21 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("Content-Length")
 	answer := &statusRecorder{ResponseWriter: w}
 	s.proxy(answer, r, workspaceID)
-	if answer.status < 200 || answer.status >= 300 {
+	// Only the slot's own refusal proves it kept nothing. An answer that was lost may follow a chat
+	// the slot did make, which SAM's retry then finds with the stand-in it already holds.
+	if answer.refused() {
 		undo()
 	}
 }
 
 // stopSession passes a chat's stop on, and once the slot's agent has stopped the chat, closes the
-// chat's SAM tools listener here (stopSessionTools). The slot's agent decides who may stop a chat.
+// chat's SAM tools listener here (stopSessionTools). Only SAM's management token for the workspace
+// gets that far, as at the slot's agent.
 func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
+	if s.managed(w, r, workspaceID) == nil {
+		return
+	}
 	standIn := s.slots.stoppingSessionTools(workspaceID, sessionID)
 	answer := &statusRecorder{ResponseWriter: w}
 	s.proxy(answer, r, workspaceID)
@@ -177,22 +186,31 @@ func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // resumeSession reopens a stopped chat's SAM tools listener before its resume reaches the slot, whose
-// agent restores the chat with the address it already has. A refused resume stops it again. The
-// slot's agent decides who may resume a chat.
+// agent restores the chat with the address it already has. A resume the slot refuses stops it again.
+// Only SAM's management token for the workspace gets that far, as at the slot's agent.
 func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
+	if s.managed(w, r, workspaceID) == nil {
+		return
+	}
 	standIn := s.slots.resumeSessionTools(r.Context(), workspaceID, sessionID)
 	answer := &statusRecorder{ResponseWriter: w}
 	s.proxy(answer, r, workspaceID)
-	if standIn != "" && (answer.status < 200 || answer.status >= 300) {
+	if standIn != "" && answer.refused() {
 		s.slots.stopSessionTools(workspaceID, sessionID, standIn)
 	}
 }
 
-// statusRecorder remembers the status an answer was sent with.
+// statusRecorder remembers the status an answer was sent with, and whether the slot's agent sent it.
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status     int
+	unanswered bool
+}
+
+// refused: the slot's agent itself answered with a failure.
+func (w *statusRecorder) refused() bool {
+	return !w.unanswered && w.status != 0 && (w.status < 200 || w.status >= 300)
 }
 
 func (w *statusRecorder) WriteHeader(status int) {

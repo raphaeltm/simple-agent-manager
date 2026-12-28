@@ -36,8 +36,8 @@ import (
 
 const (
 	// standInPrefix marks a stand-in, so the broker can tell it from a real token that a slot started
-	// before this change still holds.
-	standInPrefix = "sam-slot-stand-in."
+	// before this change still holds, and the slot's agent can tell its entry is proxied here.
+	standInPrefix = acp.SamToolsStandInPrefix
 	// samToolsRotationBudget bounds rotating a workspace's tokens before its restart goes on.
 	samToolsRotationBudget = 20 * time.Second
 	// samToolsQueryTimeout bounds finding a slot's network namespace.

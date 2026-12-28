@@ -48,7 +48,7 @@ func TestSamMcpTokenRotation_SkipsATokenHeldOutsideThisAgent(t *testing.T) {
 	}
 }
 
-func TestSamMcpEntryProxiedLocally(t *testing.T) {
+func TestSamMcpEntryIsLocal(t *testing.T) {
 	for url, want := range map[string]bool{
 		"http://127.0.0.1:41234/mcp":   true,
 		"http://localhost:41234/mcp":   true,
@@ -58,10 +58,15 @@ func TestSamMcpEntryProxiedLocally(t *testing.T) {
 		"http://api.example.com/mcp":   false,
 		"http://127.0.0.2:41234/mcp":   false,
 		"http://127.0.0.1.example/mcp": false,
+		"http://127.0.0.1/mcp":         false, // a listener's address always names its port
 		"":                             false,
 	} {
-		if got := samMcpEntryProxiedLocally(acp.McpServerEntry{URL: url}); got != want {
+		if got := acp.SamMcpEntryIsLocal(acp.McpServerEntry{URL: url, Token: heldOutsideStandIn}); got != want {
 			t.Errorf("%q: %v, want %v", url, got, want)
+		}
+		// A control plane on a loopback address (local development) delivers a real token.
+		if acp.SamMcpEntryIsLocal(acp.McpServerEntry{URL: url, Token: "a-real-token"}) {
+			t.Errorf("%q with a real token counted as a local listener", url)
 		}
 	}
 }

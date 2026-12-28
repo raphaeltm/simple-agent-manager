@@ -33,7 +33,6 @@ package server
 import (
 	"context"
 	"log/slog"
-	neturl "net/url"
 	"sort"
 	"strings"
 	"time"
@@ -68,7 +67,7 @@ func (s *Server) rotateWorkspaceSamMcpTokens(workspaceID, callbackToken string) 
 	for _, sessionID := range sessionIDs {
 		entries := sessions[sessionID]
 		index := samMcpServerIndex(entries)
-		if index < 0 || samMcpEntryProxiedLocally(entries[index]) {
+		if index < 0 || acp.SamMcpEntryIsLocal(entries[index]) {
 			continue
 		}
 		previous := entries[index].Token
@@ -85,21 +84,6 @@ func (s *Server) rotateWorkspaceSamMcpTokens(workspaceID, callbackToken string) 
 		slog.Info("Rotated SAM MCP tokens for the new workspace callback generation",
 			"workspace", workspaceID, "sessions", rotated)
 	}
-}
-
-// samMcpEntryProxiedLocally reports that SAM's entry points at a local SAM tools listener of a trusted
-// side outside this agent: on a person's own Linux machine the machine service keeps the chat's
-// token, holds the listener inside the slot's network, rotates the token after a restart, and gives
-// this agent a stand-in in the token's place (internal/machine/sam_tools.go). SAM refuses the
-// stand-in, so this agent must not try to rotate it. The control plane itself only ever sends https
-// endpoints for SAM.
-func samMcpEntryProxiedLocally(entry acp.McpServerEntry) bool {
-	u, err := neturl.Parse(strings.TrimSpace(entry.URL))
-	if err != nil || u.Scheme != "http" {
-		return false
-	}
-	host := u.Hostname()
-	return host == "127.0.0.1" || host == "localhost"
 }
 
 // samMcpServerIndex returns the index of SAM's own MCP server with a token, or
@@ -194,7 +178,7 @@ func positiveDurationOrDefault(value, fallback time.Duration) time.Duration {
 
 // samMcpTokenRenewedOutside is the renewal state after a trusted side outside this agent renewed the
 // session's token there and answered with the stand-in this agent already holds
-// (samMcpEntryProxiedLocally): the running agent already uses the renewed token through the local
+// (acp.SamMcpEntryIsLocal): the running agent already uses the renewed token through the local
 // listener, so nothing is installed and nothing restarts.
 func (s *Server) samMcpTokenRenewedOutside(candidate samMcpTokenRenewalCandidate, answer samMcpTokenRenewalAnswer, now time.Time) samMcpTokenRenewalState {
 	slog.Info("Renewed SAM MCP token held outside this agent",
