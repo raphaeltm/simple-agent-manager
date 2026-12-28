@@ -418,6 +418,9 @@ func (c *Config) Validate() error {
 	if c.DevcontainerCacheMinFreeBytes < 0 {
 		errs = append(errs, fmt.Errorf("DEVCONTAINER_CACHE_MIN_FREE_BYTES must be >= 0"))
 	}
+	if c.AgentCopyMinFreeBytes < 0 {
+		errs = append(errs, fmt.Errorf("AGENT_COPY_MIN_FREE_BYTES must be >= 0"))
+	}
 	if c.ResourceEventBufferSize <= 0 {
 		errs = append(errs, fmt.Errorf("%s must be > 0", EnvDefaultResourceEventBufferSize))
 	}

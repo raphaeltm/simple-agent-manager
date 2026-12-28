@@ -36,7 +36,7 @@ func npmAgentCopy(info agentCommandInfo) (agentCopySpec, bool) {
 mkdir -p "$HOME" /tmp/agent
 { ` + info.installCmd + "\n} >&2\n" +
 		"{ " + agentInstalledCheckScript(info) + "; } >&2 || { echo 'the installed agent failed its version check' >&2; exit 1; }\n" +
-		"tar -c -C /tmp/agent bin " + "lib/node_modules\n"
+		"tar -c -C /tmp/agent bin lib/node_modules\n"
 
 	// npm decides where global packages go, as in the ordinary install. That install also adds Node
 	// to an image without a recent one, which takes far longer than a copy saves.
@@ -93,7 +93,7 @@ func codexRuntimeCopy(controlPlaneURL string, budget, killGrace time.Duration) (
 	receive := agentCopyScriptPrefix + agentCopyPlatformCheck() + `parent=` + parent + `
 [ ! -e "$parent/` + name + `" ] && [ ! -L "$parent/` + name + `" ] || refuse "another runtime is installed"
 mkdir -p "$parent"
-[ ! -L "$parent" ] && [ -z "$(find "$parent" -maxdepth 0 \( ! -user 0 -o -perm /022 \))" ] || refuse "an unprotected $parent"
+[ ! -L "$parent" ] && [ -z "$(find / "$parent" -maxdepth 0 \( ! -user 0 -o -perm /022 \))" ] || refuse "an unprotected $parent"
 rm -rf "$parent"/.sam-agent-copy.*
 staging="$(mktemp -d "$parent/.sam-agent-copy.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT

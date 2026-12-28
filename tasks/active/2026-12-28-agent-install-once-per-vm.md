@@ -67,14 +67,14 @@ stops a chat from starting.
 `ensureAgentInstalled`, the call a chat start makes, in new containers from SAM's default image;
 8 CPUs, local Docker 20.10 with overlay2. Milliseconds.
 
-| Case | Claude before | Claude after | Codex before | Codex after |
-| --- | --- | --- | --- | --- |
-| First container on the VM | 10144 | 10244, 10768 | 19296 | 16677 |
-| Later containers | 10440, 10261, 9894 | 2300, 2267, 2297 | 16442, 13424, 16687 | 3468, 3470, 3509 |
-| No network | fails | 2267 | fails | 3478 |
-| Page cache dropped | | 5402 | | 6091 |
-| Two at once | | 2786, 2867 | | 3893, 3911 |
-| 16 busy loops on 8 CPUs | 53518, 50719 | 17062, 17337 | 20242, 17286 | 16748, 16760 |
+| Case                      | Claude before      | Claude after     | Codex before        | Codex after      |
+| ------------------------- | ------------------ | ---------------- | ------------------- | ---------------- |
+| First container on the VM | 10144              | 10244, 10768     | 19296               | 16677            |
+| Later containers          | 10440, 10261, 9894 | 2300, 2267, 2297 | 16442, 13424, 16687 | 3468, 3470, 3509 |
+| No network                | fails              | 2267             | fails               | 3478             |
+| Page cache dropped        |                    | 5402             |                     | 6091             |
+| Two at once               |                    | 2786, 2867       |                     | 3893, 3911       |
+| 16 busy loops on 8 CPUs   | 53518, 50719       | 17062, 17337     | 20242, 17286        | 16748, 16760     |
 
 Preparing in the background: Claude 27 s, Codex 25 s, at low CPU weight.
 

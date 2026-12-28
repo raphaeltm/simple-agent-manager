@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -73,6 +74,11 @@ type AgentCopies struct {
 }
 
 func NewAgentCopies(cfg AgentCopyConfig) *AgentCopies {
+	// What a VM agent that stopped while preparing left behind; its container ends by itself.
+	unfinished, _ := filepath.Glob(filepath.Join(cfg.Dir, agentCopyTmpPrefix+"*"))
+	for _, path := range unfinished {
+		_ = os.Remove(path)
+	}
 	return &AgentCopies{cfg: cfg, preparing: map[string]bool{}, containers: map[string]chan struct{}{}}
 }
 
@@ -84,7 +90,7 @@ type agentCopySpec struct {
 	activate string // workspace container: moves the unpacked agent ($1) into place
 }
 
-// id changes with everything that decides the content of a copy.
+// id changes with the image name and the pinned install script.
 func (s agentCopySpec) id() string {
 	sum := sha256.Sum256([]byte(config.DefaultDevcontainerImage + "\n" + s.prepare))
 	return s.agent + "-" + hex.EncodeToString(sum[:8])
@@ -119,9 +125,7 @@ func (c *AgentCopies) ensure(ctx context.Context, target agentInstallTarget) (st
 	started := time.Now()
 	stored := c.find(target.spec)
 	if stored != "" {
-		copyCtx, cancel := context.WithTimeout(ctx, c.cfg.InstallTimeout)
-		err := c.copyInto(copyCtx, stored, target)
-		cancel()
+		err := c.copyInto(ctx, stored, target)
 		if err == nil {
 			err = target.installed()
 		}
@@ -189,35 +193,46 @@ func (c *AgentCopies) copyInto(ctx context.Context, stored string, target agentI
 		return err
 	}
 	defer file.Close()
-	digest := sha256.New()
-	receive := exec.CommandContext(ctx, target.dockerPath, "exec", "-i", "-u", "root", target.containerID, "sh", "-c", target.spec.receive)
-	receive.Stdin = io.TeeReader(file, digest)
-	var stderr tailBuffer
-	receive.Stderr = &stderr
-	out, err := receive.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == agentCopyNotForContainer {
-			return fmt.Errorf("%w: %s", errAgentCopyNotForContainer, stderr.String())
-		}
-		return fmt.Errorf("unpack: %w: %s", err, stderr.String())
+	limit := c.cfg.InstallTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2) // the network install must still fit
 	}
-	staging := strings.TrimSpace(string(out))
+	receiveCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	digest := sha256.New()
+	receive := exec.CommandContext(receiveCtx, target.dockerPath, "exec", "-i", "-u", "root", target.containerID, "sh", "-c", target.spec.receive)
+	receive.Stdin = io.TeeReader(file, digest)
+	var stdout, stderr tailBuffer
+	receive.Stdout, receive.Stderr = &stdout, &stderr
+	err = receive.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == agentCopyNotForContainer {
+		return fmt.Errorf("%w: %s", errAgentCopyNotForContainer, stderr.String())
+	}
+	// tar can stop before the end of the file. A damaged file goes whether or not it unpacked, or
+	// it would keep a new copy from being prepared.
+	_, readErr := io.Copy(digest, file)
+	damaged := readErr == nil && hex.EncodeToString(digest.Sum(nil)) != storedDigest(stored)
+	if damaged {
+		_ = os.Remove(stored)
+	}
+	if err != nil {
+		return fmt.Errorf("unpack (stored copy damaged: %t): %w: %s", damaged, err, stderr.String())
+	}
+	staging := stdout.String()
 	if !agentCopyStagingPattern.MatchString(staging) {
 		return errors.New("unpack: unexpected staging directory")
 	}
-	// tar stops at the end-of-archive marker, so read what it left.
-	if _, err := io.Copy(digest, file); err != nil {
-		return fmt.Errorf("read the stored copy: %w", err)
-	}
-	if got := hex.EncodeToString(digest.Sum(nil)); got != storedDigest(stored) {
-		_ = os.Remove(stored)
+	if damaged || readErr != nil {
 		_ = exec.CommandContext(ctx, target.dockerPath, "exec", "-u", "root", target.containerID, "rm", "-rf", staging).Run()
-		return errors.New("the stored copy is damaged; removed it")
+		return errors.Join(errors.New("the stored copy is damaged"), readErr)
 	}
+	// Without the limit for unpacking: ending the docker client does not end the script, which would
+	// then change the same folders as the network install.
 	activate := exec.CommandContext(ctx, target.dockerPath, "exec", "-u", "root", target.containerID, "sh", "-c", target.spec.activate, "sh", staging)
-	if out, err := activate.CombinedOutput(); err != nil {
-		return fmt.Errorf("activate: %w: %s", err, tail(strings.TrimSpace(string(out)), agentCopyErrorBytes))
+	activate.Stdout, activate.Stderr = &stderr, &stderr
+	if err := activate.Run(); err != nil {
+		return fmt.Errorf("activate: %w: %s", err, stderr.String())
 	}
 	return nil
 }
@@ -260,6 +275,10 @@ func (c *AgentCopies) prepare(ctx context.Context, dockerPath string, spec agent
 	if err := c.requireFreeSpace(); err != nil {
 		return 0, err
 	}
+	image, err := pullImageByDigest(ctx, dockerPath, config.DefaultDevcontainerImage)
+	if err != nil {
+		return 0, err
+	}
 	removeContainer := func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentCopyCleanupTimeout)
 		defer cancel()
@@ -276,7 +295,7 @@ func (c *AgentCopies) prepare(ctx context.Context, dockerPath string, spec agent
 	defer file.Close()
 	digest := sha256.New()
 	var stderr tailBuffer
-	run := exec.CommandContext(ctx, dockerPath, agentCopyRunArgs(spec)...)
+	run := exec.CommandContext(ctx, dockerPath, agentCopyRunArgs(spec, image, c.cfg.PrepareTimeout)...)
 	run.Stdout = io.MultiWriter(file, digest)
 	run.Stderr = &stderr
 	if err := run.Run(); err != nil {
@@ -293,14 +312,33 @@ func (c *AgentCopies) prepare(ctx context.Context, dockerPath string, spec agent
 	return info.Size(), os.Rename(file.Name(), final)
 }
 
+var agentCopyDigestPattern = regexp.MustCompile(`(?m)^Digest: (sha256:[0-9a-f]{64})\r?$`)
+
+// pullImageByDigest returns a tagged image by the digest its registry serves now. The local tag is
+// not enough: a workspace that builds images on this VM can put its own image under that name.
+func pullImageByDigest(ctx context.Context, dockerPath, image string) (string, error) {
+	pull := exec.CommandContext(ctx, dockerPath, "pull", image)
+	var out tailBuffer
+	pull.Stdout, pull.Stderr = &out, &out
+	if err := pull.Run(); err != nil {
+		return "", fmt.Errorf("pull %s: %w: %s", image, err, out.String())
+	}
+	digest := agentCopyDigestPattern.FindStringSubmatch(out.String())
+	if digest == nil {
+		return "", fmt.Errorf("pull %s: no digest reported", image)
+	}
+	return image[:strings.LastIndex(image, ":")] + "@" + digest[1], nil
+}
+
 // agentCopyRunArgs runs the packages' own install scripts, so the container gets no mounts, no
-// capabilities and nothing from any workspace. Without a log driver Docker would also write the
-// whole archive to the journal.
-func agentCopyRunArgs(spec agentCopySpec) []string {
+// capabilities and nothing from any workspace. Docker would also write the whole archive to its log
+// if there were one.
+func agentCopyRunArgs(spec agentCopySpec, image string, limit time.Duration) []string {
 	return []string{"run", "--rm", "--name", agentCopyContainer, "--log-driver", "none", "--pull", "never",
 		"--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", agentCopyPidsLimit,
 		"--cpu-shares", agentCopyCPUShares, "--oom-score-adj", agentCopyOOMScore,
-		"--entrypoint", "bash", config.DefaultDevcontainerImage, "-c", spec.prepare}
+		// Its own limit, for when the VM agent stops meanwhile.
+		"--entrypoint", "timeout", image, "--kill-after=10", strconv.FormatFloat(limit.Seconds(), 'f', -1, 64), "bash", "-c", spec.prepare}
 }
 
 // removeStale deletes unfinished files and other versions of this agent. No container uses a
@@ -332,7 +370,7 @@ func (c *AgentCopies) requireFreeSpace() error {
 
 const agentCopyErrorBytes = 400
 
-// tailBuffer keeps the end of a command's output for an error message.
+// tailBuffer keeps the end of a command's output, however much a container writes.
 type tailBuffer struct{ data []byte }
 
 func (b *tailBuffer) Write(p []byte) (int, error) {

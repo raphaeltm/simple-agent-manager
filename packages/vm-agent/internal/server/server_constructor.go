@@ -82,7 +82,7 @@ func New(cfg *config.Config) (*Server, error) {
 			Dir:            cfg.AgentCopyDir,
 			PrepareTimeout: cfg.AgentCopyPrepareTimeout,
 			InstallTimeout: cfg.AgentCopyInstallTimeout,
-			MinFreeBytes:   int64(cfg.AgentCopyMinFreeMB) << 20,
+			MinFreeBytes:   cfg.AgentCopyMinFreeBytes,
 		})
 	}
 

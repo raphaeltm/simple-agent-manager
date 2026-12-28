@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 // fakeDocker runs what it is told on this machine: "containers" are folders below root, and every
@@ -42,6 +44,7 @@ command="$1"; shift
 echo "$command $1 $2 $3" | head -1 >> %[1]q/calls
 [ ! -f "%[1]s/$command" ] || . "%[1]s/$command"
 case "$command" in
+  pull) echo "Digest: sha256:$(printf '%%064d' 7)"; echo "Status: Image is up to date" ;;
   run) cd "$(mktemp -d -p %[2]q build.XXXXXX)" && exec bash -c "${@: -1}" ;;
   exec)
     while [[ "$1" == -* ]]; do [[ "$1" != -u ]] || shift; shift; done
@@ -242,9 +245,12 @@ func TestAgentCopyFallsBackToNetwork(t *testing.T) {
 		"damaged copy": {copyRemoved: true, level: "WARN", arrange: func(f *fakeDocker, _ *agentCopySpec) {
 			f.rewriteStored(func(data []byte) []byte { data[len(data)/2] ^= 1; return data })
 		}},
-		// tar reads a file that ends early as an error or as a complete archive, by where it ends.
-		"half-written copy": {level: "WARN", arrange: func(f *fakeDocker, _ *agentCopySpec) {
+		// By where a file ends early, tar fails or sees a complete archive.
+		"half-written copy": {copyRemoved: true, level: "WARN", arrange: func(f *fakeDocker, _ *agentCopySpec) {
 			f.rewriteStored(func(data []byte) []byte { return data[:len(data)/2] })
+		}},
+		"copy with a damaged header": {copyRemoved: true, level: "WARN", arrange: func(f *fakeDocker, _ *agentCopySpec) {
+			f.rewriteStored(func(data []byte) []byte { return append([]byte("damaged"), data[7:]...) })
 		}},
 		"copy without its padding": {copyRemoved: true, level: "WARN", arrange: func(f *fakeDocker, _ *agentCopySpec) {
 			f.rewriteStored(func(data []byte) []byte { return data[:len(data)-512] })
@@ -300,8 +306,8 @@ func TestAgentCopyFallsBackToNetwork(t *testing.T) {
 			if !strings.Contains(logs.String(), "level="+tc.level+" msg=\"Agent copy not used") {
 				t.Fatalf("the reason was not logged as %s: %s", tc.level, logs)
 			}
-			if tc.copyRemoved && len(f.stored()) != 0 {
-				t.Fatalf("a damaged copy stays: %v", f.stored())
+			if removed := len(f.stored()) == 0; removed != tc.copyRemoved {
+				t.Fatalf("copy removed: %v", removed)
 			}
 		})
 	}
@@ -404,6 +410,47 @@ func TestAgentCopyPreparationKeepsOneVersionAndNoLeftovers(t *testing.T) {
 	}
 }
 
+// The tag on this VM can be another image; the digest comes from the registry's answer.
+func TestAgentCopyIsBuiltFromTheRegistrysImage(t *testing.T) {
+	f := newFakeDocker(t)
+	image, err := pullImageByDigest(context.Background(), f.path, config.DefaultDevcontainerImage)
+	if want := "mcr.microsoft.com/devcontainers/typescript-node@sha256:" + strings.Repeat("0", 63) + "7"; err != nil || image != want {
+		t.Fatalf("image %q, %v", image, err)
+	}
+	for name, hook := range map[string]string{"pull fails": "echo offline >&2; exit 1", "no digest": "echo done; exit 0"} {
+		f.hook("pull", hook)
+		f.ensure(f.target(strings.ReplaceAll(name, " ", "-"), testAgentSpec("one")))
+		if f.calls("run") != 0 || len(f.stored()) != 0 {
+			t.Fatalf("%s: prepared from an unverified image", name)
+		}
+	}
+}
+
+func TestAgentCopyLeavesTimeForTheNetworkInstall(t *testing.T) {
+	f := newFakeDocker(t)
+	spec := testAgentSpec("one")
+	f.ensure(f.target("first", spec))
+	spec.receive = "exec sleep 30"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // well below InstallTimeout
+	defer cancel()
+	source, err := f.copies.ensure(ctx, f.target("second", spec).agentInstallTarget)
+	if err != nil || source != agentSourceNetwork || ctx.Err() != nil {
+		t.Fatalf("source %q, %v, %v", source, err, ctx.Err())
+	}
+}
+
+func TestAgentCopyRestartRemovesUnfinishedFiles(t *testing.T) {
+	f := newFakeDocker(t)
+	f.ensure(f.target("first", testAgentSpec("one")))
+	if err := os.WriteFile(filepath.Join(f.store, agentCopyTmpPrefix+"123"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.copies = f.newStore()
+	if names := f.stored(); len(names) != 1 || !strings.HasSuffix(names[0], agentCopySuffix) {
+		t.Fatalf("stored: %v", names)
+	}
+}
+
 func TestAgentCopyNeedsFreeDiskSpace(t *testing.T) {
 	f := newFakeDocker(t)
 	f.copies.cfg.MinFreeBytes = 1 << 62
@@ -465,8 +512,8 @@ func TestAgentCopyWaitHonoursCancellation(t *testing.T) {
 }
 
 func TestAgentCopyThrowawayContainerIsIsolated(t *testing.T) {
-	args := " " + strings.Join(agentCopyRunArgs(testAgentSpec("one")), " ") + " "
-	for _, want := range []string{" --rm ", " --cap-drop ALL ", " --security-opt no-new-privileges ", " --pull never ", " --log-driver none ", " --cpu-shares "} {
+	args := " " + strings.Join(agentCopyRunArgs(testAgentSpec("one"), "image@sha256:7", time.Minute), " ") + " "
+	for _, want := range []string{" --entrypoint timeout image@sha256:7 --kill-after=10 60 bash -c ", " --rm ", " --cap-drop ALL ", " --security-opt no-new-privileges ", " --pull never ", " --log-driver none ", " --cpu-shares "} {
 		if !strings.Contains(args, want) {
 			t.Errorf("missing%s", want)
 		}

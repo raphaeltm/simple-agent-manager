@@ -162,6 +162,34 @@ func TestIntegration_AgentCopy_RealAgents(t *testing.T) {
 	}
 }
 
+// A workspace that builds images on this VM can take over an image's local name, also that of the
+// default image. Here it is another image, because other tests use the default one meanwhile.
+func TestIntegration_AgentCopy_IgnoresALocalImageWithTheSameName(t *testing.T) {
+	requireDockerAvailable(t)
+	const image = "alpine:3.21"
+	build := exec.Command("docker", "build", "-q", "-t", image, "-")
+	build.Stdin = strings.NewReader("FROM alpine:3.22\nRUN touch /another-image\n")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v: %s", err, out)
+	}
+	run := func(image, path string) error {
+		return exec.Command("docker", "run", "--rm", "--pull", "never", image, "ls", path).Run()
+	}
+	if err := run(image, "/another-image"); err != nil {
+		t.Fatalf("the local name was not taken over: %v", err)
+	}
+	pulled, err := pullImageByDigest(context.Background(), "docker", image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(pulled, "/etc/alpine-release"); err != nil {
+		t.Fatalf("%s does not run: %v", pulled, err)
+	}
+	if run(pulled, "/another-image") == nil {
+		t.Fatal("the local image was used")
+	}
+}
+
 // The runtime comes from a SAM installation, so this needs its API origin.
 func TestIntegration_AgentCopy_CodexRuntime(t *testing.T) {
 	origin := os.Getenv("SAM_TEST_CODEX_RUNTIME_ORIGIN")
