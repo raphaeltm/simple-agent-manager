@@ -185,6 +185,8 @@ write_files:
       OOMScoreAdjust=-900
       {{ vm_agent_exec_start_pre }}
       ExecStart=/usr/local/bin/vm-agent
+      # A docker client left behind ignores SIGTERM: do not wait 90 s for it.
+      KillMode=mixed
       Restart=always
       RestartSec=5
 
