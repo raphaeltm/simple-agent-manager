@@ -28,6 +28,7 @@ vi.mock('../../../src/services/project-data', () => ({
   persistMessage: vi.fn(),
   getActivePolicies: vi.fn(async () => []),
   stopSession: vi.fn(),
+  recordActivityEvent: vi.fn(),
 }));
 vi.mock('../../../src/services/task-runner-do', () => ({ startTaskRunnerDO: mocks.start }));
 vi.mock('../../../src/services/instant-session', () => ({ launchInstantSession: mocks.instant }));
@@ -115,6 +116,42 @@ beforeEach(async () => {
 afterEach(() => sqlite.close());
 
 describe('real dispatch run overrides and SQL persistence', () => {
+  it.each(['mcp', 'sam'])(
+    '%s dispatch and retry persist the selected skill and original hint through real SQL',
+    async (surface) => {
+      sqlite.exec(
+        `INSERT INTO skills (id,project_id,user_id,name,default_profile_id,model,effort) VALUES ('skill','project','owner','Skill','profile','claude-opus-5','high')`
+      );
+      const response =
+        surface === 'mcp'
+          ? await dispatch({ skillId: 'skill' })
+          : await samDispatch(
+              { projectId: 'project', description: 'Skill work', skillId: 'skill' },
+              { env: env as unknown as Record<string, unknown>, userId: 'owner' }
+            );
+      expect((response as { error?: unknown }).error).toBeUndefined();
+      const original = mocks.start.mock.calls.at(-1)![1].taskId;
+      const skillFor = (id: string) =>
+        sqlite.prepare(`SELECT skill_id AS skill,skill_hint AS hint FROM tasks WHERE id=?`).get(id);
+      expect(skillFor(original)).toEqual({ skill: 'skill', hint: 'skill' });
+      sqlite.prepare(`UPDATE tasks SET status='failed' WHERE id=?`).run(original);
+      const retried =
+        surface === 'mcp'
+          ? await handleRetrySubtask(1, { taskId: original }, token, env)
+          : await samRetry(
+              { taskId: original },
+              { env: env as unknown as Record<string, unknown>, userId: 'owner' }
+            );
+      expect((retried as { error?: unknown }).error).toBeUndefined();
+      const replacement = mocks.start.mock.calls.at(-1)![1].taskId;
+      expect(replacement).not.toBe(original);
+      expect(skillFor(replacement)).toEqual({ skill: 'skill', hint: 'skill' });
+      expect(mocks.start).toHaveBeenLastCalledWith(
+        env,
+        expect.objectContaining({ model: 'claude-opus-5', effort: 'high' })
+      );
+    }
+  );
   it('SQL account ownership excludes a foreign member row while the owner control still starts', async () => {
     await account('foreign', 'member');
     const recorded = recordStatements(env.DATABASE);
@@ -799,7 +836,7 @@ describe('real dispatch run overrides and SQL persistence', () => {
   it('lists only the launching user accounts and their visible profile pins, with no credential ids', async () => {
     await account('foreign', 'member');
     sqlite.exec(
-      `INSERT INTO cc_profile_attachments (id, configuration_id, user_id, agent_profile_id, consumer_kind, consumer_target) VALUES ('pin','chosen','owner','profile','agent','claude-code')`
+      `INSERT INTO cc_profile_attachments (id, configuration_id, user_id, agent_profile_id, consumer_kind, consumer_target,is_active) VALUES ('pin','chosen','owner','profile','agent','claude-code',1)`
     );
     const result = await handleListDispatchAccounts(1, {}, token, env);
     const text = JSON.stringify(result);
@@ -810,5 +847,17 @@ describe('real dispatch run overrides and SQL persistence', () => {
     expect(text).not.toContain('fixture-');
     expect(text).not.toContain('encrypted');
     expect(result.error).toBeUndefined();
+    const choices = JSON.parse((result.result as { content: { text: string }[] }).content[0]!.text);
+    expect(
+      choices.accounts.find((entry: { id: string }) => entry.id === 'chosen').profiles
+    ).toEqual([{ id: 'profile', name: 'Profile', agentType: 'claude-code', active: true }]);
+    sqlite.exec(`UPDATE cc_profile_attachments SET is_active=0 WHERE id='pin'`);
+    const paused = await handleListDispatchAccounts(1, {}, token, env);
+    const pausedChoices = JSON.parse(
+      (paused.result as { content: { text: string }[] }).content[0]!.text
+    );
+    expect(
+      pausedChoices.accounts.find((entry: { id: string }) => entry.id === 'chosen').profiles
+    ).toEqual([{ id: 'profile', name: 'Profile', agentType: 'claude-code', active: false }]);
   });
 });

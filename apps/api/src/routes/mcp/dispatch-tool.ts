@@ -134,7 +134,7 @@ export async function handleDispatchTask(
     )
     .limit(1);
 
-  if (!currentTask || currentTask.userId !== tokenData.userId) {
+  if (currentTask?.userId !== tokenData.userId) {
     return jsonRpcError(requestId, INTERNAL_ERROR, 'Current task not found');
   }
 

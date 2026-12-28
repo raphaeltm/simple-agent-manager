@@ -58,7 +58,8 @@ const agentActivityMocks = vi.hoisted(() => ({
   listAgentActivityTasks: vi.fn(),
 }));
 
-vi.mock('../../../src/services/agent-profiles', () => ({
+vi.mock('../../../src/services/agent-profiles', async (original) => ({
+  ...(await original<typeof import('../../../src/services/agent-profiles')>()),
   createProfile: vi.fn(),
   deleteProfile: vi.fn(),
   getProfile: vi.fn(),
@@ -2540,6 +2541,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 3,
           status: 'in_progress',
         },
@@ -2582,6 +2584,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'completed',
         },
@@ -2605,6 +2608,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'failed',
         },
@@ -2627,7 +2631,7 @@ describe('MCP Routes', () => {
     /**
      * Helper to set up sequential D1 mocks for dispatch_task happy path.
      * The handler makes these D1 queries in order:
-     * 1. raw() — current task (id, dispatchDepth, status)
+     * 1. raw() — current task (id, userId, dispatchDepth, status)
      * 2. raw() — child count (advisory pre-check, count(*))
      * 3. raw() — active dispatched count (advisory pre-check, count(*))
      * 4. raw() — project (full select)
@@ -2667,7 +2671,7 @@ describe('MCP Routes', () => {
       mockProjectAllResults(mockProject);
 
       const rawQueue = [
-        [['task-123', 0, 'in_progress']], // current task
+        [['task-123', 'user-789', 0, 'in_progress']], // current task
         [[0]], // child count (advisory)
         [[0]], // active dispatched count (advisory)
         [Object.values(mockProject)], // project (if raw)
@@ -3088,6 +3092,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3111,6 +3116,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3133,7 +3139,7 @@ describe('MCP Routes', () => {
     it('should reject when per-task dispatch limit is reached', async () => {
       // Current task query
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']]) // current task
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']]) // current task
         .mockResolvedValueOnce([[5]]); // child count = 5 (at default limit)
 
       const res = await mcpRequest(
@@ -3153,7 +3159,7 @@ describe('MCP Routes', () => {
 
     it('should reject when per-project active limit is reached', async () => {
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']]) // current task
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']]) // current task
         .mockResolvedValueOnce([[2]]) // child count = 2 (under limit)
         .mockResolvedValueOnce([[10]]); // active dispatched = 10 (at default limit)
 
@@ -3192,7 +3198,7 @@ describe('MCP Routes', () => {
 
       // Chain .raw() Once values for sequential queries before resolveCredentialSource
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']]) // current task
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']]) // current task
         .mockResolvedValueOnce([[0]]) // child count
         .mockResolvedValueOnce([[0]]) // active dispatched count
         .mockResolvedValueOnce([Object.values(noCredProject)]) // project (raw path)
@@ -3230,7 +3236,7 @@ describe('MCP Routes', () => {
       mockD1._stmt.all.mockResolvedValue({ results: [noCredProject] });
       mockD1._stmt.raw.mockResolvedValue([]);
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']])
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']])
         .mockResolvedValueOnce([[0]])
         .mockResolvedValueOnce([[0]])
         .mockResolvedValueOnce([Object.values(noCredProject)])
@@ -3282,7 +3288,7 @@ describe('MCP Routes', () => {
       mockD1._stmt.run.mockResolvedValue({ success: true, meta: { changes: 1 } });
 
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']]) // current task
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']]) // current task
         .mockResolvedValueOnce([[0]]) // child count (advisory)
         .mockResolvedValueOnce([[0]]) // active dispatched count (advisory)
         .mockResolvedValueOnce([Object.values(sessionProject)]) // project (if raw path)
@@ -3329,7 +3335,7 @@ describe('MCP Routes', () => {
     });
 
     it('should reject dispatching from a cancelled task', async () => {
-      mockD1._stmt.raw.mockResolvedValueOnce([['task-123', 0, 'cancelled']]);
+      mockD1._stmt.raw.mockResolvedValueOnce([['task-123', 'user-789', 0, 'cancelled']]);
 
       const res = await mcpRequest(
         app,
@@ -3370,7 +3376,7 @@ describe('MCP Routes', () => {
       mockD1._stmt.run.mockResolvedValue({ success: true, meta: { changes: 1 } });
 
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']]) // current task
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']]) // current task
         .mockResolvedValueOnce([[0]]) // child count
         .mockResolvedValueOnce([[0]]); // active dispatched count
 
@@ -3421,7 +3427,20 @@ describe('MCP Routes', () => {
           const rows = (await next(...(args as []))) as unknown[][];
           if (!replaced && rows[0]?.[0] === 'task-123') {
             replaced = true;
-            return [['task-123', 0, 'in_progress', null, null, null, null, null, chatSessionId]];
+            return [
+              [
+                'task-123',
+                'user-789',
+                0,
+                'in_progress',
+                null,
+                null,
+                null,
+                null,
+                null,
+                chatSessionId,
+              ],
+            ];
           }
           return rows;
         });
@@ -3499,6 +3518,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3523,6 +3543,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3547,6 +3568,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3571,6 +3593,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3611,6 +3634,7 @@ describe('MCP Routes', () => {
       mockD1Results(mockD1._stmt, [
         {
           id: 'task-123',
+          user_id: 'user-789',
           dispatch_depth: 0,
           status: 'in_progress',
         },
@@ -3866,7 +3890,7 @@ describe('MCP Routes', () => {
       const projectWithDefaults = { ...mockProject, defaultVmSize: 'small' };
       mockProjectAllResults(projectWithDefaults);
       const rawQueue = [
-        [['task-123', 0, 'in_progress']], // current task
+        [['task-123', 'user-789', 0, 'in_progress']], // current task
         [[0]], // child count
         [[0]], // active dispatched count
         [['cred-1']], // credential
@@ -3905,7 +3929,7 @@ describe('MCP Routes', () => {
       // Mock current task with missionId set
       mockD1._stmt.all.mockResolvedValue({ results: [mockProject] });
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress', 'mission-parent-1']]) // current task with missionId
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress', 'mission-parent-1']]) // current task with missionId
         .mockResolvedValueOnce([[0]]) // child count
         .mockResolvedValueOnce([[0]]) // active dispatched count
         .mockResolvedValueOnce([Object.values(mockProject)]) // project (if raw)
@@ -3941,7 +3965,7 @@ describe('MCP Routes', () => {
       // Mock current task with missionId set
       mockD1._stmt.all.mockResolvedValue({ results: [mockProject] });
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress', 'mission-parent-1']]) // current task with missionId
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress', 'mission-parent-1']]) // current task with missionId
         .mockResolvedValueOnce([[0]]) // child count
         .mockResolvedValueOnce([[0]]) // active dispatched count
         .mockResolvedValueOnce([Object.values(mockProject)]) // project (if raw)
@@ -4265,7 +4289,7 @@ describe('MCP Routes', () => {
         ],
       });
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']]) // current task
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']]) // current task
         .mockResolvedValueOnce([[0]]) // advisory child count
         .mockResolvedValueOnce([[0]]) // advisory active count
         .mockResolvedValueOnce([['cred-1']]) // credential
@@ -4307,7 +4331,7 @@ describe('MCP Routes', () => {
       };
       mockD1._stmt.all.mockResolvedValue({ results: [raceProject] });
       mockD1._stmt.raw
-        .mockResolvedValueOnce([['task-123', 0, 'in_progress']])
+        .mockResolvedValueOnce([['task-123', 'user-789', 0, 'in_progress']])
         .mockResolvedValueOnce([[4]]) // advisory: under limit (5)
         .mockResolvedValueOnce([[9]]) // advisory: under limit (10)
         .mockResolvedValueOnce([['cred-1']])

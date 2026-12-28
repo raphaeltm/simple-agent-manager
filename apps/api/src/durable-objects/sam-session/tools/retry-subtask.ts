@@ -93,13 +93,9 @@ export async function retrySubtask(
   input: { taskId: string; newDescription?: string; agentProfileId?: string } & TaskRunOverrides,
   ctx: ToolContext
 ): Promise<unknown> {
-  if (!input.taskId?.trim()) {
-    return { error: 'taskId is required.' };
-  }
-
   const env = ctx.env as unknown as Env;
   const db = drizzle(env.DATABASE, { schema });
-  const taskId = input.taskId.trim();
+  const taskId = input.taskId?.trim() ?? '';
 
   const original = await loadSamRetrySource(db, taskId, ctx.userId);
   if ('error' in original) return original;

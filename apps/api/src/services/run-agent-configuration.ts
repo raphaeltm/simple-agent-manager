@@ -68,7 +68,7 @@ export async function resolveRunAgentConfiguration(
   const rows = await loadRunAccountMetadata(db, configurationId, input.userId);
 
   const row = rows[0];
-  if (!row || row.configurationOwnerId !== input.userId || row.consumerKind !== 'agent') {
+  if (row?.configurationOwnerId !== input.userId || row.consumerKind !== 'agent') {
     throw errors.badRequest('That account was not found. Choose another account for this chat.');
   }
   assertRunAccountCompatibility(row, input);

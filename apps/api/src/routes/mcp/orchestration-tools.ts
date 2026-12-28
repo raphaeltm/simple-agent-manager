@@ -104,7 +104,7 @@ export async function handleRetrySubtask(
     .where(and(eq(schema.tasks.id, childTaskId), eq(schema.tasks.projectId, tokenData.projectId)))
     .limit(1);
 
-  if (!childTask || childTask.userId !== tokenData.userId) {
+  if (childTask?.userId !== tokenData.userId) {
     return jsonRpcError(requestId, INVALID_PARAMS, 'Task not found in this project');
   }
 
@@ -412,6 +412,7 @@ export async function handleRetrySubtask(
     agentConfigurationId: retryRun.agentConfigurationId,
     agentRunSettingsJson: JSON.stringify(retryRun.runSettings),
     skillId: childTask.skillId,
+    skillHint: childTask.skillHint ?? childTask.skillId,
     // A replacement remains part of its predecessor's mission and coordination channel.
     missionId: childTask.missionId,
     coordinationChannel: childTask.coordinationChannel,

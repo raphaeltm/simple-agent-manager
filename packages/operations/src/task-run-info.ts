@@ -31,6 +31,10 @@ export async function taskRunInfo(
   // Account names belong only to the launching person; other project members may
   // read task progress without gaining that person's account inventory.
   const own = input.ownerId === input.callerId;
+  const primaryAgentCondition =
+    typeof resolved?.agentType === 'string'
+      ? eq(schema.agentSessions.agentType, resolved.agentType)
+      : undefined;
   const [sessions, configurations] = await Promise.all([
     input.workspaceId
       ? db
@@ -66,9 +70,7 @@ export async function taskRunInfo(
                 json_extract(${schema.agentSessions.runtimeContractJson}, '$.taskContext.taskId') = ${input.taskId}
                 AND json_extract(${schema.agentSessions.runtimeContractJson}, '$.taskContext.projectId') = ${input.projectId}
                 ELSE 0 END`,
-              typeof resolved?.agentType === 'string'
-                ? eq(schema.agentSessions.agentType, resolved.agentType)
-                : undefined
+              primaryAgentCondition
             )
           )
           .orderBy(desc(schema.agentSessions.updatedAt), desc(schema.agentSessions.id))

@@ -71,16 +71,14 @@ export async function listDispatchAccounts(
   return {
     accounts: own.map((account) => {
       const settings = readRunAccountSettings(account.settingsJson);
+      const defaultProvider = isValidAgentType(account.agentType)
+        ? getAgentDefinition(account.agentType)?.provider
+        : null;
       return {
         id: account.id,
         name: account.name,
         agentType: account.agentType,
-        provider:
-          typeof settings?.providerId === 'string'
-            ? settings.providerId
-            : isValidAgentType(account.agentType)
-              ? getAgentDefinition(account.agentType)?.provider
-              : null,
+        provider: typeof settings?.providerId === 'string' ? settings.providerId : defaultProvider,
         kind: account.kind,
         active: account.active && account.credentialActive,
         compatible:
@@ -94,11 +92,18 @@ export async function listDispatchAccounts(
         profiles: profiles
           .filter((profile) =>
             attachments.some(
-              (pin) =>
-                pin.active && pin.configurationId === account.id && pin.profileId === profile.id
+              (pin) => pin.configurationId === account.id && pin.profileId === profile.id
             )
           )
-          .map((profile) => ({ id: profile.id, name: profile.name, agentType: profile.agentType })),
+          .map((profile) => ({
+            id: profile.id,
+            name: profile.name,
+            agentType: profile.agentType,
+            active: attachments.some(
+              (pin) =>
+                pin.active && pin.configurationId === account.id && pin.profileId === profile.id
+            ),
+          })),
       };
     }),
     profiles: profiles.map((profile) => ({

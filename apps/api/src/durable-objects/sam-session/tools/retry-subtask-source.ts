@@ -3,12 +3,13 @@ import { and, eq } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../../db/schema';
-const RETRYABLE_STATUSES = ['failed', 'cancelled'];
+const RETRYABLE_STATUSES = new Set(['failed', 'cancelled']);
 export async function loadSamRetrySource(
   db: ReturnType<typeof drizzle<typeof schema>>,
   taskId: string,
   userId: string
 ) {
+  if (!taskId) return { error: 'taskId is required.' };
   // Look up original task with ownership verification
   const rows = await db
     .select({
@@ -49,11 +50,11 @@ export async function loadSamRetrySource(
     .limit(1);
 
   const original = rows[0];
-  if (!original || original.userId !== userId) {
+  if (original?.userId !== userId) {
     return { error: 'Task not found or not owned by you.' };
   }
 
-  if (!RETRYABLE_STATUSES.includes(original.status)) {
+  if (!RETRYABLE_STATUSES.has(original.status)) {
     return {
       error: `Task is in '${original.status}' status — only failed or cancelled tasks can be retried.`,
     };
