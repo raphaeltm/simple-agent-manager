@@ -649,6 +649,7 @@ func TestSamToolsProxy_RestartThatFallsBackIsNotReportedAsProxied(t *testing.T) 
 	if !f.host.AgentUsesSamToolsProxy() {
 		t.Fatal("control: first start must be proxied")
 	}
+	first := serverNamed(t, f.agent.last(t), SamMcpServerName)["url"].(string)
 
 	// Between the two starts the chat's SAM endpoint became one the proxy refuses (a reason only the
 	// operator can cause, so it still falls back rather than withholding).
@@ -664,5 +665,8 @@ func TestSamToolsProxy_RestartThatFallsBackIsNotReportedAsProxied(t *testing.T) 
 	}
 	if serverNamed(t, f.agent.last(t), SamMcpServerName)["url"] != plain {
 		t.Fatal("fallback restart did not get the direct configuration")
+	}
+	if _, err := http.Post(first, "application/json", strings.NewReader(`{}`)); err == nil {
+		t.Fatal("the earlier listener still answers after a restart that fell back")
 	}
 }

@@ -22,8 +22,9 @@ type SamToolsConfig struct {
 	Enabled   bool
 	Proxy     samtools.Config
 	Inspector samtools.ContainerInspector
-	// InspectTimeout bounds finding the container's namespace and confirming it after the listener
-	// opened, together; zero means no bound beyond the start's own.
+	// InspectTimeout bounds one open attempt's container checks (finding the namespace, then
+	// confirming it after the listener opened), together; a start makes at most
+	// samToolsOpenAttempts attempts. Zero means no bound beyond the start's own.
 	InspectTimeout time.Duration
 	// HostNamespaceID is this process's own network namespace (samtools.NamespaceID of
 	// /proc/self/ns/net). A container that shares it (host networking) gets no listener: one there
@@ -60,9 +61,10 @@ var samToolsWithheld = map[string]bool{
 	samToolsFallbackContainerChanged:    true,
 }
 
-// samToolsOpenAttempts bounds how often one start opens a listener: a container replaced while the
-// first listener was opening (a rebuild) gets one more try in its new namespace before the start
-// goes ahead without SAM tools.
+// samToolsOpenAttempts bounds how often one start opens a listener: a container that restarted while
+// the first listener was opening (same container, new first process and namespace) gets one more
+// try in its new namespace before the start goes ahead without SAM tools. A container replaced
+// under a new ID is not retried: the start's container ID no longer exists.
 const samToolsOpenAttempts = 2
 
 // SamToolsURLEnvVar names the local SAM tools address in the agent's environment, set only when the
