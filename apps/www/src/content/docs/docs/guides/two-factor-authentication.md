@@ -54,8 +54,8 @@ minutes (`security.twoFactorStepUpMaxAgeSeconds`). More sensitive settings will 
 in future releases.
 
 [Updating Docker on your own machine](/docs/guides/own-machines/#update-your-tools) is stricter. It needs
-two-factor to be on, asks every time, and does not work for 24 hours after your methods or recovery codes
-changed.
+two-factor to be on, asks every time, and by default does not work for 24 hours after your methods or
+recovery codes changed.
 
 ## Managing your methods
 

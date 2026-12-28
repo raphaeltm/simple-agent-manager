@@ -55,6 +55,7 @@ vi.mock('../../../src/services/jwt', () => ({
 }));
 
 import { machinesRoutes } from '../../../src/routes/machines';
+import { MACHINE_SETTINGS } from '../../../src/services/admin-settings-machine-definitions';
 import { endOpenToolUpdates } from '../../../src/services/machine-tool-updates';
 import {
   completeFactorEnrollment,
@@ -320,10 +321,28 @@ describe('asking for an update', () => {
       expect((await ask(machine)).status).toBe(202);
     });
 
-    it('waits as long as the administrator says', async () => {
+    it('waits as long as the administrator says, and never less than a day', async () => {
       await addPasskey('new');
-      state.settings['machines.toolUpdateFactorHours'] = 0;
+      state.settings['machines.toolUpdateFactorHours'] = 48;
+      pass(25 * 60 * MINUTE);
+      confirm();
+      expect((await ask(machine)).body.error).toBe('SECOND_FACTOR_TOO_NEW');
+      pass(24 * 60 * MINUTE);
+      confirm();
       expect((await ask(machine)).status).toBe(202);
+      // Whoever holds an administrator's session could shorten it before they add a factor.
+      const setting = MACHINE_SETTINGS.find(
+        ({ name }) => name === 'machines.toolUpdateFactorHours'
+      )!;
+      expect(setting.validate(23)).toBe(false);
+      expect(setting.validate(24)).toBe(true);
+    });
+
+    it('takes back a request that waits when a factor changes', async () => {
+      const { body } = await ask(machine);
+      await addPasskey('new');
+      expect(await start(machine, body.id)).toBe(409);
+      expect(updates()).toMatchObject([{ status: 'requested' }]);
     });
 
     it('knows from the migration when the factors of an existing account changed', () => {
@@ -348,6 +367,10 @@ describe('asking for an update', () => {
   it.each<[string, () => unknown]>([
     ['signs out', () => sqlite.exec("DELETE FROM sessions WHERE id = 's-1'")],
     ['loses their second factor by a reset', () => resetTwoFactor(env, 'user-1')],
+    [
+      'is signed out by time',
+      () => sqlite.prepare('UPDATE sessions SET expires_at = ?').run(Date.now()),
+    ],
   ])('takes a request back when the person %s', async (_what, leave) => {
     const { body } = await ask(machine);
     await leave();
@@ -422,6 +445,13 @@ describe('asking for an update', () => {
     confirm();
     expect((await ask(machine)).status).toBe(403);
     expect(updates()).toHaveLength(1);
+  });
+
+  it('does not start a request that the machine collected before updates were turned off', async () => {
+    const { body } = await ask(machine);
+    expect(await collect(machine)).not.toBeNull();
+    state.settings['machines.toolUpdatesEnabled'] = false;
+    expect(await start(machine, body.id)).toBe(409);
   });
 
   it('does not run a request again that was taken back by turning updates off', async () => {

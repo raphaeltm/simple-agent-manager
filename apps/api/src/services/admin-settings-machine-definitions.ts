@@ -13,6 +13,7 @@ export const DEFAULT_MACHINE_UPDATE_WAIT_MINUTES = 5;
 export const DEFAULT_MACHINE_TOOL_UPDATE_PROOF_SECONDS = 120;
 export const DEFAULT_MACHINE_TOOL_UPDATE_REQUEST_MINUTES = 10;
 export const DEFAULT_MACHINE_TOOL_UPDATE_FACTOR_HOURS = 24;
+export const DEFAULT_MACHINE_TOOL_UPDATE_LOST_MINUTES = 120;
 
 export type MachineLimitName =
   | 'machines.maxPerUser'
@@ -23,7 +24,8 @@ export type MachineLimitName =
   | 'machines.updateWaitMinutes'
   | 'machines.toolUpdateProofSeconds'
   | 'machines.toolUpdateRequestMinutes'
-  | 'machines.toolUpdateFactorHours';
+  | 'machines.toolUpdateFactorHours'
+  | 'machines.toolUpdateLostMinutes';
 export type MachineSettingName =
   'machines.registrationEnabled' | 'machines.toolUpdatesEnabled' | MachineLimitName;
 
@@ -53,7 +55,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.joinAttemptsPerMinute',
     DEFAULT_MACHINE_JOIN_ATTEMPTS_PER_MINUTE,
     'Operations',
-    'Attempts to use a join code allowed per minute from one internet address. Joining is rare, so a low number only slows down guessing.',
+    'Attempts to use a join code allowed per minute from one internet address, and how many codes or updates of a tool one person can ask for per minute. Joining is rare, so a low number only slows down guessing.',
     { min: 1, max: 10_000 }
   ),
   integerDefinition(
@@ -82,7 +84,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.toolUpdatesEnabled',
     true,
     'Operations',
-    "Lets people update Docker on a machine they added from its page. Each update needs two-factor authentication, and the machine only does updates that are built into SAM's own program there. Turning it off also takes back updates that no machine has collected yet.",
+    "Lets people update Docker on a machine they added from its page. Each update needs two-factor authentication, and the machine only does updates that are built into SAM's own program there. While it is off, a machine cannot start an update that already waits for it either.",
     // Software on people's computers changes only when SAM knows that it may.
     { unavailableValue: false }
   ),
@@ -104,7 +106,16 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.toolUpdateFactorHours',
     DEFAULT_MACHINE_TOOL_UPDATE_FACTOR_HOURS,
     'Operations',
-    'Hours a person cannot update tools on their machines after a change to their two-factor authentication. SAM emails them about that change, so they have this long to react when someone else made it. 0 removes the wait.',
-    { min: 0, max: 168 }
+    'Hours a person cannot update tools on their machines after a change to their two-factor authentication. If this installation can send email, SAM tells them about that change, so they have this long to react when someone else made it.',
+    // Someone with a stolen administrator session could shorten it, and then add a factor of their own.
+    { min: 24, max: 168 }
+  ),
+  integerDefinition(
+    'machines.toolUpdateLostMinutes',
+    DEFAULT_MACHINE_TOOL_UPDATE_LOST_MINUTES,
+    'Operations',
+    'Minutes after which an update of a tool that a machine began, and never reported on, counts as lost. After that the person can ask for another one.',
+    // The machine alone may prepare for 15 minutes before it installs.
+    { min: 60, max: 1440 }
   ),
 ];

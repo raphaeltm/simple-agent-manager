@@ -237,7 +237,7 @@ export async function buildSecurityAlertEmail(
   if (alert.kind === 'machine-tool-update') {
     const machine = sanitizeLabel(alert.machine);
     return {
-      subject: `SAM security alert: an update of ${alert.tool} was started on your machine`,
+      subject: `SAM security alert: an update of ${alert.tool} was requested for your machine`,
       text: [
         `An update of ${alert.tool} on your machine "${machine}" was confirmed with your second factor,`,
         `on SAM at ${appUrl}.`,
@@ -246,7 +246,8 @@ export async function buildSecurityAlertEmail(
         `See how it went: ${appUrl}/nodes/${encodeURIComponent(alert.nodeId)}`,
         '',
         'If this was not you, someone is signed in to your account and has your second factor: change',
-        `your second factors at ${appUrl}/settings/security, and revoke unused tokens in Settings > Access.`,
+        `your second factors at ${appUrl}/settings/security, which also takes back an update that has not`,
+        'begun, and revoke unused tokens in Settings > Access.',
       ].join('\n'),
     };
   }
