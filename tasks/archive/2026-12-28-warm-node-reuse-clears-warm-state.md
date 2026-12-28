@@ -61,12 +61,17 @@ NULL AND EXISTS (the placed workspace)`, so the clear is atomic with the placeme
 - [x] TaskRunner claim loop logs refusals and records thrown errors
 - [x] Fix the stale comment in `warm-node-claim.ts`
 - [x] Tests: running-path reuse → workspace leaves → warm window restarts, node survives old
-      deadline; claim-path control; each NodeLifecycle refusal reason; the TaskRunner reasons
+      deadline; claim-path control; the NodeLifecycle refusal reasons `no_lifecycle_state`,
+      `node_active`, `claimed_by_other_task`, `node_destroying`, `task_missing`, `task_terminal`,
+      `node_not_running` and `incumbent_claim` (`source_task_revoked` is asserted as the returned
+      reason in `node-lifecycle-do.test.ts`; `recovery_guard_unmet` and `claim_write_refused` have
+      no case of their own); the TaskRunner reasons
       `claim_threw`, `no_lifecycle_state`, `agent_version_incompatible` and
       `past_lifetime_cutoff`; the restart and attach-precreated writers; each new guard proven by
       deletion. The other TaskRunner reasons (`not_authoritative`, `insufficient_resources`,
       `selection_unresolved`, `startup_backlog`, `node_no_longer_warm`, `no_capacity_after_claim`,
-      `persisted_claim_node_gone`) go through the same recorder and have no case of their own
+      `persisted_claim_node_gone`, `claim_refused_unnamed`) go through the same recorder and have no
+      case of their own
 - [x] Review H1: `releaseClaim` warmed a node another path had placed a workspace on; it now
       decides like `markIdle` and is serialized
 - [x] Review M1: `markIdle` writes the D1 warm mark only while the node is empty, so a placement
@@ -91,8 +96,8 @@ NULL AND EXISTS (the placed workspace)`, so the clear is atomic with the placeme
   `tests/workers/warm-node-claim-release-and-race.test.ts` (`releaseClaim` on an occupied node and
   an empty-node control, the `markIdle` placement race and its control, restart and
   attach-precreated writers),
-  `tests/workers/node-lifecycle-claim-refusals.test.ts` (one case per DO refusal reason plus a
-  control), `workspace-resource-capacity-races.test.ts` (a refused placement keeps the warm mark).
+  `tests/workers/node-lifecycle-claim-refusals.test.ts` (one case for eight of the eleven DO
+  refusal reasons plus a control), `workspace-resource-capacity-races.test.ts` (a refused placement keeps the warm mark).
 - A test fixture showed a claim written a year earlier still blocks the node: the persist
   predicate's incumbent check has no time bound. Production 2026-12-28 has no stale holders (2
   live `in_progress` claims, none older than a day, none on warm nodes), so it is not the live
