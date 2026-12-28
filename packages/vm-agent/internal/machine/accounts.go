@@ -129,7 +129,7 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 		Env: []string{"USER=" + name, "LOGNAME=" + name, "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(dir, "run"),
 			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number),
 			// The Mac's own Git settings ask the keychain for a password before they ask SAM.
-			"GIT_CONFIG_NOSYSTEM=1"},
+			"GIT_CONFIG_NOSYSTEM=1", "XCODE_XCCONFIG_FILE=" + xcodeSettingsFile(dir)},
 	}
 	if docker := (macDocker{a.layout}); docker.on() {
 		at.Path = append(at.Path, docker.client())
@@ -294,6 +294,9 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
+	if err := a.giveBuilds(ctx, spec.WorkspaceID, at.Dir, number); err != nil {
+		return "", err
+	}
 	// Agents like to put things in /tmp, which all chats of a Mac share. So what a chat makes is its own.
 	cmd := a.as(number, "/bin/sh", "-c", `umask 077 && exec "$0"`, spec.Binary)
 	env, err := os.ReadFile(spec.EnvFile)
@@ -422,6 +425,12 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 		return err
 	}
 	macDocker{a.layout}.endContainers(ctx, number)
+	if err := a.kill(ctx, number); err != nil {
+		return err
+	}
+	if err := a.keepBuilds(ctx, workspaceID, number); err != nil {
+		slog.Warn("machine: what this workspace compiled is not kept for others", "workspaceId", workspaceID, "error", err)
+	}
 	if err := a.clearAccount(ctx, number); err != nil {
 		return err
 	}

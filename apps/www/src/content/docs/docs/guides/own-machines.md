@@ -130,6 +130,21 @@ Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
 
+### Faster Xcode builds
+
+Xcode 27 or newer can reuse what it compiled before, also in another folder. SAM switches that on for every
+chat on a Mac. When a chat goes to sleep or ends, SAM keeps a copy of what it compiled, and your next chats on
+the same project start with it. So the first build of a new chat compiles only what changed.
+
+- Every project has its own copy. On the Mac's file system it takes no extra room until a chat changes it.
+  Copies that no chat used for as long as files of sleeping chats stay are deleted, and all of them when the
+  disk gets nearly full.
+- Tests, and builds that measure code coverage, are always compiled anew, because they can depend on the
+  folder they are in.
+- SAM does this with a settings file that `XCODE_XCCONFIG_FILE` names. If a project has trouble with it, set
+  that variable to nothing for the build, or in the project's settings in SAM. A file of your own there
+  replaces SAM's.
+
 ### Docker on a Mac
 
 Docker is off on a Mac until you switch it on. Run this on the Mac:

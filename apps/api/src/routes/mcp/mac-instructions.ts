@@ -12,6 +12,7 @@ import { readStoredFacts } from '../../services/machine-enrollment';
 export const MAC_INSTRUCTION =
   "This chat runs on a person's own Mac, in a hidden Mac account of its own. " +
   'With Xcode, build first, and start a simulator only when the build has finished: a new simulator keeps the processor busy for a minute or more after its first start, and a build at that time takes more than twice as long. After that, leave the simulator running. ' +
+  'Xcode reuses what earlier chats on this project compiled, through the settings file in `XCODE_XCCONFIG_FILE`. If a build fails in a way the code does not explain, run it once with `env -u XCODE_XCCONFIG_FILE`. ' +
   'There is no desktop: to see an app, take a screenshot of the simulator with `xcrun simctl io <device> screenshot <file>`. ' +
   "All chats on this Mac share its network ports, so take another port when one is in use. You cannot use `sudo`. Never look for the owner's own files. " +
   "Docker works here only if the Mac's owner switched it on: if the command `docker` is missing, it is off, and you cannot install it. If it is there, all chats on this Mac share one Docker, so never stop, remove or prune what you did not start. It sees only files in your project folder. Copy files there from your home folder instead of moving them.";

@@ -140,18 +140,26 @@ func (h hostTools) report(ctx context.Context) ([]toolReport, error) {
 		return nil, err
 	}
 	tools := []toolReport{{ID: "macos", Version: system}}
-	// Without Xcode this fails: Apple's smaller command line tools are enough for some work. Its version
-	// is read from its files, because nothing of Xcode needs to run with the rights of this service.
-	developer, err := h.run(ctx, "/usr/bin/xcode-select", "--print-path")
-	if err != nil || !filepath.IsAbs(developer) {
-		return tools, nil
-	}
-	version, err := h.run(ctx, "/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
-		filepath.Join(filepath.Dir(developer), "version.plist"))
-	if err == nil && xcodeVersion.MatchString(version) {
+	if version := h.xcode(ctx); version != "" {
 		tools = append(tools, toolReport{ID: "xcode", Version: version})
 	}
 	return tools, nil
+}
+
+// xcode is the version of the Mac's Xcode. Without Xcode there is none: Apple's smaller command line
+// tools are enough for some work. It is read from Xcode's files, because nothing of Xcode needs to run
+// with the rights of this service.
+func (h hostTools) xcode(ctx context.Context) string {
+	developer, err := h.run(ctx, "/usr/bin/xcode-select", "--print-path")
+	if err != nil || !filepath.IsAbs(developer) {
+		return ""
+	}
+	version, err := h.run(ctx, "/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
+		filepath.Join(filepath.Dir(developer), "version.plist"))
+	if err != nil || !xcodeVersion.MatchString(version) {
+		return ""
+	}
+	return version
 }
 
 var xcodeVersion = regexp.MustCompile(`^\d[\d.]*$`)
