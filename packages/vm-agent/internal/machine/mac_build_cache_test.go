@@ -272,3 +272,16 @@ func TestCachesGoWhenTheyAreOldOrTheDiskIsFull(t *testing.T) {
 		})
 	}
 }
+
+// Another chat may be moving its cache there right now.
+func TestAPlaceThatWasJustMadeIsNotDeleted(t *testing.T) {
+	caches := buildCaches{Layout{Root: t.TempDir()}}
+	fresh, old := filepath.Join(caches.left(), "fresh"), filepath.Join(caches.left(), "old")
+	if err := errors.Join(os.MkdirAll(fresh, 0o700), os.MkdirAll(old, 0o700), os.Chtimes(old, time.Time{}, time.Now().Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	caches.sort(t.Context(), maxBuildCache)
+	if !exists(fresh) || exists(old) {
+		t.Errorf("the new place is there: %v, the old one: %v", exists(fresh), exists(old))
+	}
+}

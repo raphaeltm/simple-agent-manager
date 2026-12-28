@@ -124,7 +124,7 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if out, err := in("FIRST", test); err != nil {
 		t.Errorf("a test that reads a file next to it: %v\n%s", err, tail(out, 1500))
 	}
-	if out, _ := in("FIRST", `cd p && echo 'let broken: Int = "x"' >> Sources/Probe/probe1.swift && xcodebuild build -scheme Probe -destination 'platform=macOS' 2>&1 | grep -m1 'error: '; sed -i '' '$d' Sources/Probe/probe1.swift`); !strings.HasPrefix(out, first+"/work/p/Sources/Probe/probe1.swift:") {
+	if out, _ := in("FIRST", `cd p && echo 'let broken: Int = "x"' >> Sources/Probe/probe1.swift && `+xcodebuild+`build 2>&1 | grep -m1 'error: '; sed -i '' '$d' Sources/Probe/probe1.swift`); !strings.HasPrefix(out, first+"/work/p/Sources/Probe/probe1.swift:") {
 		t.Errorf("a mistake is reported as %q", out)
 	}
 
@@ -186,7 +186,9 @@ func TestBuildsOnARealMac(t *testing.T) {
 	}
 	began := time.Now()
 	sleep("SECOND")
-	t.Logf("a chat with 150000 files in its cache sleeps after %s", time.Since(began).Round(100*time.Millisecond))
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("a chat with 150000 files in its cache sleeps only after %s", took)
+	}
 	within(t, time.Minute, "a cache that is too full is dropped", func() bool { return !exists(kept) })
 }
 

@@ -137,6 +137,9 @@ func (c buildCaches) sort(ctx context.Context, most buildCacheLimits) {
 	for _, place := range places {
 		folder := filepath.Join(c.left(), place.Name())
 		entries, _ := os.ReadDir(folder)
+		if info, err := place.Info(); err == nil && len(entries) == 0 && time.Since(info.ModTime()) < time.Minute {
+			continue // leave made it a moment ago, and is about to move something there
+		}
 		for _, entry := range entries {
 			if entry.Name() == replaced {
 				continue
