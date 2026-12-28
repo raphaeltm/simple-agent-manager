@@ -235,7 +235,7 @@ type WorkspaceRuntime struct {
 	ChatSessionID          string
 	EvictionGeneration     string // Durable fence for callbacks from a previous workspace run.
 	MetadataUnavailable    bool   // Refuse recovery when the durable eviction state could not be read.
-	PreviousAgents         bool   // An earlier run of this agent may have left coding agents in the container. Lifecycle lock.
+	PreviousAgents         bool   // An earlier run of this agent may have left coding agents in the container. workspaceMu; cleared only under the lifecycle lock.
 	TaskID                 string
 	GitUserName            string
 	GitUserEmail           string

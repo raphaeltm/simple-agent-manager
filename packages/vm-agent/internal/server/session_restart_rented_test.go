@@ -990,3 +990,43 @@ func TestAChatBroughtBackSleepsAndWakes(t *testing.T) {
 	}
 	waitUntil(t, vm.answered(asleep, "session", "after-wake"), "the answer after the wake")
 }
+
+// Whether an earlier run may have left agents is read and cleared while other code copies the
+// workspace (sleep, eviction, resource history), so it is guarded like the rest of the workspace.
+func TestEndingLeftoverAgentsRacesNoCopyOfTheWorkspace(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	runtime := s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project"})
+	s.workspaceMu.Lock()
+	runtime.PreviousAgents = true
+	s.workspaceMu.Unlock()
+	container, end := previousAgentsContainer, endPreviousContainerAgents
+	defer func() { previousAgentsContainer, endPreviousContainerAgents = container, end }()
+	previousAgentsContainer = func(context.Context, *Server, *WorkspaceRuntime) (string, error) { return "container-of-ws", nil }
+	var ends atomic.Int32
+	endPreviousContainerAgents = func(context.Context, string) (int, error) { ends.Add(1); return 0, nil }
+
+	copies := make(chan struct{})
+	go func() {
+		defer close(copies)
+		for i := 0; i < 200; i++ {
+			if _, err := s.evictionWorkspaceRuntimeSnapshot("ws"); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	if err := s.endPreviousAgents(context.Background(), runtime); err != nil {
+		t.Fatal(err)
+	}
+	<-copies
+	if ends.Load() != 1 {
+		t.Fatalf("the container was swept %d times", ends.Load())
+	}
+	if copy, _ := s.evictionWorkspaceRuntimeSnapshot("ws"); copy.PreviousAgents {
+		t.Fatal("the workspace still says an earlier run may have left agents")
+	}
+	if err := s.endPreviousAgents(context.Background(), runtime); err != nil || ends.Load() != 1 {
+		t.Fatalf("a second sweep ran: %v, %d", err, ends.Load())
+	}
+}

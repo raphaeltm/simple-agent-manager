@@ -224,7 +224,12 @@ func (s *Server) recoverSessionHostContainer(ctx context.Context, runtime *Works
 // there before it. The caller owns the workspace lifecycle lock, and no agent of this process runs in
 // the container yet. Two agents must never work in the same files, so an error means: not now.
 func (s *Server) endPreviousAgents(ctx context.Context, runtime *WorkspaceRuntime) error {
-	if !runtime.PreviousAgents {
+	// The flag is read and cleared under workspaceMu, because sleep, eviction and resource history
+	// copy the whole workspace under it. The lifecycle lock keeps two sweeps from overlapping.
+	s.workspaceMu.RLock()
+	previous := runtime.PreviousAgents
+	s.workspaceMu.RUnlock()
+	if !previous {
 		return nil
 	}
 	// Host setup restarts Docker, which would cut off both this and the new agent.
@@ -239,7 +244,9 @@ func (s *Server) endPreviousAgents(ctx context.Context, runtime *WorkspaceRuntim
 	if err != nil {
 		return err
 	}
+	s.workspaceMu.Lock()
 	runtime.PreviousAgents = false
+	s.workspaceMu.Unlock()
 	if ended > 0 {
 		slog.Info("Ended the coding agent an earlier run left in the workspace", "workspace", runtime.ID, "processes", ended)
 	}
