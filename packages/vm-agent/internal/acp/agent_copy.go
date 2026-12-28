@@ -102,11 +102,11 @@ type agentInstallTarget struct {
 // ensure puts the agent into the container, from this VM's copy when there is a usable one. A copy
 // that is missing, damaged or incompatible never fails the install: the network install runs.
 func (c *AgentCopies) ensure(ctx context.Context, target agentInstallTarget) (string, error) {
-	if c == nil {
-		return agentSourceNetwork, target.network()
-	}
 	if target.installed() == nil {
 		return agentSourcePresent, nil
+	}
+	if c == nil {
+		return agentSourceNetwork, target.network()
 	}
 	release, err := c.lockContainer(ctx, target.containerID)
 	if err != nil {

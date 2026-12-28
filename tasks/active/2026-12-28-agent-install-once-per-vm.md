@@ -44,12 +44,12 @@ stops a chat from starting.
 - [x] Store, prepare, copy, fallback (`agent_copy.go`), scripts per agent (`agent_copy_specs.go`)
 - [x] Configuration and wiring for rented VMs only
 - [x] Source and duration in logs and the session lifecycle event
-- [ ] Tests with a fake Docker: every fallback, damaged copy, concurrency, stale files, disk limit
-- [ ] Tests with real Docker: Claude, Codex, no Node, old Node, musl, other user, own version,
+- [x] Tests with a fake Docker: every fallback, damaged copy, concurrency, stale files, disk limit
+- [x] Tests with real Docker: Claude, Codex, no Node, old Node, musl, other user, own version,
       isolation between containers
 - [ ] Measurements before and after, and under bad conditions
 - [ ] A real VM does not silently fail to prepare (CPU weight), and logs say so if it does
-- [ ] Docs: env-reference, configuration, `2026-02-20-agent-session-startup-optimization.md` Phase 2
+- [x] Docs: env-reference, configuration, `2026-02-20-agent-session-startup-optimization.md` Phase 2
 - [ ] Local reviews, staging with a start and a wake, video, cleanup
 
 ## Acceptance criteria
@@ -61,3 +61,26 @@ stops a chat from starting.
 - [ ] Copies into different containers do not wait for each other or for a network install
 - [ ] Old versions are removed; no copy is prepared below the free disk limit
 - [ ] An agent restart during preparation leaves nothing that is used or that stays behind
+
+## Local measurements with this code
+
+`ensureAgentInstalled`, the call a chat start makes, in new containers from SAM's default image;
+8 CPUs, local Docker 20.10 with overlay2. Milliseconds.
+
+| Case | Claude before | Claude after | Codex before | Codex after |
+| --- | --- | --- | --- | --- |
+| First container on the VM | 10144 | 10244, 10768 | 19296 | 16677 |
+| Later containers | 10440, 10261, 9894 | 2300, 2267, 2297 | 16442, 13424, 16687 | 3468, 3470, 3509 |
+| No network | fails | 2267 | fails | 3478 |
+| Page cache dropped | | 5402 | | 6091 |
+| Two at once | | 2786, 2867 | | 3893, 3911 |
+| 16 busy loops on 8 CPUs | 53518, 50719 | 17062, 17337 | 20242, 17286 | 16748, 16760 |
+
+Preparing in the background: Claude 27 s, Codex 25 s, at low CPU weight.
+
+- Codex includes its check of every file, about 2.5 s, which stays.
+- On a machine short of CPU Codex gains almost nothing. Copies can take many seconds there, so the
+  time limit for one copy is 2 minutes.
+- Images without Node 22, and Alpine images, keep the ordinary install: adding Node takes about a
+  minute, which a copy cannot shorten. On images without curl and wget that install ends up with
+  Node 18, because `n 22` fails unnoticed. That is so on main as well.

@@ -38,9 +38,11 @@ mkdir -p "$HOME" /tmp/agent
 		"{ " + agentInstalledCheckScript(info) + "; } >&2 || { echo 'the installed agent failed its version check' >&2; exit 1; }\n" +
 		"tar -c -C /tmp/agent bin " + "lib/node_modules\n"
 
-	// npm decides where global packages go, as in the ordinary install, and that needs the same Node.
+	// npm decides where global packages go, as in the ordinary install. That install also adds Node
+	// to an image without a recent one, which takes far longer than a copy saves.
 	receive := agentCopyScriptPrefix + agentCopyPlatformCheck() +
-		"{ " + agentNodePrelude() + `:; } </dev/null >&2
+		`major="$(node -p 'process.versions.node.split(".")[0]' </dev/null 2>/dev/null || echo 0)"
+[ "$major" -ge 22 ] && command -v npm >/dev/null || refuse "no Node 22 with npm"
 root="$(npm root -g </dev/null)"
 case "$root" in /*/lib/node_modules) ;; *) refuse "an unusual npm folder" ;; esac
 mkdir -p "$root"

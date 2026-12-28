@@ -43,7 +43,7 @@ const (
 	DefaultAgentCopyDir            = "/var/lib/vm-agent/agent-copies"
 	DefaultAgentCopyPrepareTimeout = 10 * time.Minute
 	// DefaultAgentCopyInstallTimeout bounds one copy into a container, after which the network
-	// install runs. An image without Node installs Node within it.
+	// install runs. It is for a stuck copy: a slow one on a busy VM still beats the network install.
 	DefaultAgentCopyInstallTimeout = 2 * time.Minute
 	// DefaultAgentCopyMinFreeMB is the free disk space needed before preparing a copy. One needs
 	// about 1.7 GB at its peak and 0.7 GB afterwards.

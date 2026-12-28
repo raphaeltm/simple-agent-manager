@@ -901,6 +901,10 @@ Generated deployments validate and pass these values through cloud-init to newly
 
 - `CODEX_RUNTIME_INSTALL_KILL_GRACE` — Additional grace after the container install deadline before forced termination (default: 5s; nonpositive values use the default).
 - `CODEX_RUNTIME_INSTALL_TIMEOUT` — VM-agent host setting bounding opted-in pinned Codex download/install (default: 5m; nonpositive values use the default). Enforced inside the devcontainer as well as on the host. Instant uses a preinstalled image and never installs as the runtime user.
+- `AGENT_COPY_DIR` — Folder on a rented VM that keeps one copy of each installed coding agent for the VM's next workspace containers (default: `/var/lib/vm-agent/agent-copies`)
+- `AGENT_COPY_PREPARE_TIMEOUT` — Max time to prepare such a copy in the background (default: 10m)
+- `AGENT_COPY_INSTALL_TIMEOUT` — Max time to copy an agent into a container before the network install runs instead (default: 2m)
+- `AGENT_COPY_MIN_FREE_MB` — Free disk space needed before preparing a copy (default: 5120)
 
 - `ACP_MESSAGE_BUFFER_SIZE` — Max buffered messages per SessionHost for late-join replay (default: 5000)
 - `ACP_VIEWER_SEND_BUFFER` — Per-viewer send channel buffer size (default: 256)

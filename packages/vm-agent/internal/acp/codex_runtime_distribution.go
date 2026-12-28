@@ -140,6 +140,10 @@ func (h *SessionHost) ensureCodexRuntimeInContainer(ctx context.Context, contain
 	installed := func() error { return run(false, false) }
 	spec, err := codexRuntimeCopy(h.config.ControlPlaneURL, budget, killGrace)
 	if err != nil {
+		// Without a usable origin nothing can be installed, but the runtime may already be there.
+		if installed() == nil {
+			return nil
+		}
 		return err
 	}
 	return h.installWithCopy(bounded, agentInstallTarget{

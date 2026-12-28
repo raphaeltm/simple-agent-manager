@@ -1,5 +1,11 @@
 # Agent Session Startup Optimization
 
+> **Reconciliation 2026-12-28:** Phase 2 is replaced by a different design in
+> `tasks/active/2026-12-28-agent-install-once-per-vm.md` (draft PR, not merged): a rented VM keeps
+> a copy of Claude Code and Codex after the first install and copies it into later containers. The
+> first container on a VM still installs from the network, because 82 to 87% of installs are later
+> ones and preparing at boot would compete with the first chat.
+
 > **Reconciliation 2026-10-26:** Still open: no merge since 10-12 touched key/settings fetching,
 > pre-install, caching or `SetSessionModel`/`SetSessionMode`. Pointer fixes: the contract
 > resolution is now `apps/api/src/services/agent-session-bootstrap.ts:267-288` (#2337,

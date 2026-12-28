@@ -206,6 +206,11 @@ the publisher and mocked transport both enforce that bound before upload.
 
 ## Opt-in VM bootstrap
 
+A rented VM that installed the runtime once keeps a copy and unpacks it into its
+next containers (`codexRuntimeCopy` in `packages/vm-agent/internal/acp/agent_copy_specs.go`).
+The verification below runs on the copied files too. Everything else in this section
+describes the install from the control plane, which runs when there is no usable copy.
+
 Explicit C2 candidate sessions verify the release as the container user on every
 start. Missing or invalid files enter the same serialized installation gate as
 stock agents; the embedded, reviewed installer downloads only the pinned archive
