@@ -66,25 +66,27 @@ describe('resolveInstantSamToolsLocalAddress', () => {
     await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(false);
   });
 
-  it('fails closed to false when the capability probe throws', async () => {
+  // Only an answer may put a token in the container. "Could not check" never does.
+  it('returns true when the capability probe throws', async () => {
     vi.mocked(resolveAdminSetting).mockResolvedValue(true);
     vi.mocked(nodeAgentRequest).mockRejectedValue(new Error('container unreachable'));
 
-    await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(false);
+    await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(true);
   });
 
-  it('fails closed to false when a malformed (non-object) capability response is returned', async () => {
+  it('returns true when the capability response is malformed (not an object)', async () => {
     vi.mocked(resolveAdminSetting).mockResolvedValue(true);
     vi.mocked(nodeAgentRequest).mockResolvedValue('not-an-object');
 
-    await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(false);
+    await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(true);
   });
 
-  it('fails closed to false when reading the kill switch throws', async () => {
+  it('still asks the agent when reading the kill switch throws', async () => {
     vi.mocked(resolveAdminSetting).mockRejectedValue(new Error('settings unavailable'));
+    vi.mocked(nodeAgentRequest).mockResolvedValue({ samToolsLocalAddress: true });
 
-    await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(false);
-    expect(nodeAgentRequest).not.toHaveBeenCalled();
+    await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(true);
+    expect(nodeAgentRequest).toHaveBeenCalledOnce();
   });
 });
 
@@ -104,7 +106,7 @@ describe('capabilityAdvertisesSamToolsLocalAddress (shared by the wake path)', (
 });
 
 describe('isInstantSamToolsLocalAddressSwitchEnabled (shared by the wake path)', () => {
-  it('reflects the switch value and fails closed on a read error', async () => {
+  it('reflects the switch value, and counts as on when it cannot be read', async () => {
     vi.mocked(resolveAdminSetting).mockResolvedValueOnce(true);
     await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(true);
 
@@ -112,6 +114,6 @@ describe('isInstantSamToolsLocalAddressSwitchEnabled (shared by the wake path)',
     await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(false);
 
     vi.mocked(resolveAdminSetting).mockRejectedValueOnce(new Error('settings unavailable'));
-    await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(false);
+    await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(true);
   });
 });

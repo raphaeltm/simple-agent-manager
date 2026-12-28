@@ -33,7 +33,7 @@ function registeredHandler(): OutboundHandler {
 
 /** One container Durable Object: real `handleSamToolsOutbound`, fake platform context. */
 function containerObject(recorded: { agentSessionId: string; token: string } | null) {
-  const store = new Map<string, unknown>(recorded ? [[SAM_TOOLS_AUTH_KEY, recorded]] : []);
+  const store = new Map<string, unknown>(recorded ? [[SAM_TOOLS_AUTH_KEY, [recorded]]] : []);
   const loopback = vi.fn(
     async (_request: Request) => new Response('{"result":{}}', { status: 200 })
   );

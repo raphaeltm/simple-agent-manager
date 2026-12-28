@@ -532,7 +532,7 @@ export async function continueInstantSessionLaunch(
     });
     // Hold SAM's own tools token OUTSIDE the container when the kill switch is on and this
     // container's agent advertises it can use the token-less internal address. The probe runs
-    // against the just-created workspace; it fails closed to the token-bearing entry.
+    // against the just-created workspace; a probe that fails never delivers the token.
     const samToolsInternalAddress = await resolveInstantSamToolsLocalAddress(env, {
       nodeId,
       workspaceId,

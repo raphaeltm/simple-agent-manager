@@ -17,8 +17,12 @@
  *     live, or an older container reused on wake) cannot hand the agent an address it rejects.
  *
  * The probe runs only when the switch is on, so the default-off configuration pays zero extra
- * I/O on the Instant cold-start path. It fails CLOSED: any probe error, a non-capable agent, or a
- * malformed response falls back to the token-bearing entry, which always works.
+ * I/O on the Instant cold-start path.
+ *
+ * The token-bearing entry is delivered only on positive evidence: the switch reads off, or the
+ * agent answered without the capability. When either cannot be checked the answer is the internal
+ * address. A capable agent then works as usual; an older one refuses the address, so the start
+ * fails or has no SAM tools, but a failure never puts a token in the container.
  */
 import type { Env } from '../env';
 import { log } from '../lib/logger';
@@ -45,8 +49,9 @@ export function capabilityAdvertisesSamToolsLocalAddress(capabilities: unknown):
 }
 
 /**
- * Whether the admin kill switch is on. Fails closed (false) when the setting cannot be read, so a
- * settings outage never forces an Instant chat onto a path the agent may not support.
+ * Whether the admin kill switch is on. During a settings outage `resolveAdminSetting` answers with
+ * the default; should it throw instead, the switch counts as on, because only a switch that reads
+ * off may put a token in the container.
  */
 export async function isInstantSamToolsLocalAddressSwitchEnabled(env: Env): Promise<boolean> {
   try {
@@ -54,18 +59,17 @@ export async function isInstantSamToolsLocalAddressSwitchEnabled(env: Env): Prom
   } catch (error) {
     log.warn('instant_sam_tools.switch_read_failed', {
       error: error instanceof Error ? error.message : String(error),
-      action: 'fallback_token_bearing',
+      action: 'internal_address',
     });
-    return false;
+    return true;
   }
 }
 
 /**
- * Returns true only when the kill switch is on AND the container's agent advertises the
- * `samToolsLocalAddress` capability. Never throws: a failed probe resolves to false so the caller
- * delivers the ordinary token-bearing SAM entry. Used by the Instant initial-create path, which
- * must probe capabilities itself; the wake path uses the two helpers above against the
- * capabilities response it has already fetched.
+ * Returns false only when the kill switch is off or the container's agent answered without the
+ * `samToolsLocalAddress` capability. Never throws: a failed probe resolves to true (see above).
+ * Used by the paths that create a session from the Worker and must probe capabilities themselves;
+ * the wake path uses the two helpers above against the capabilities response it already fetched.
  */
 export async function resolveInstantSamToolsLocalAddress(
   env: Env,
@@ -91,14 +95,15 @@ export async function resolveInstantSamToolsLocalAddress(
         requestTimeoutMs: getSessionSnapshotRequestTimeoutMs(env),
       }
     );
+    if (!maybeJsonRecord(capabilities)) throw new Error('capabilities response is not an object');
     return capabilityAdvertisesSamToolsLocalAddress(capabilities);
   } catch (error) {
     log.warn('instant_sam_tools.capability_probe_failed', {
       nodeId: probe.nodeId,
       workspaceId: probe.workspaceId,
       error: error instanceof Error ? error.message : String(error),
-      action: 'fallback_token_bearing',
+      action: 'internal_address',
     });
-    return false;
+    return true;
   }
 }

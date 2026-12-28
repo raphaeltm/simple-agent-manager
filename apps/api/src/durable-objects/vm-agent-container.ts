@@ -85,6 +85,8 @@ import {
 import {
   handleSamToolsOutboundForContainer,
   recordSamToolsAuth,
+  resetSamToolsAuth,
+  SAM_TOOLS_AUTH_KEY,
   samToolsLoopbackFrom,
 } from './vm-agent-container-sam-tools-forward';
 import {
@@ -184,6 +186,7 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.delete(ACTIVE_WORK_KEY);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
+      await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
       await this.clearKeepaliveSchedule();
 
       try {
@@ -496,6 +499,7 @@ export class VmAgentContainer extends Container<Env> {
       await this.ctx.storage.put('lifecycleStatus', 'stopping' satisfies LifecycleStatus);
       await this.ctx.storage.delete(RECOVERY_STATE_KEY);
       await this.ctx.storage.delete(SOURCE_TASK_WAKE_GUARD_KEY);
+      await this.ctx.storage.delete(SAM_TOOLS_AUTH_KEY);
     });
     await this.destroy();
   }
@@ -526,9 +530,9 @@ export class VmAgentContainer extends Container<Env> {
   }
 
   /**
-   * Record the real SAM tools token for the session SAM provisioned this container for, so the
+   * Record the real SAM tools token of a session SAM is about to create in this container, so the
    * outbound interception handler can attach it without the token ever entering the container.
-   * Called by the control plane at initial create and by this object on wake (fresh token).
+   * Called by the control plane; a wake records its own fresh token (`resetSamToolsAuth`).
    */
   async recordSamToolsAuth(agentSessionId: string, token: string): Promise<void> {
     await recordSamToolsAuth(this.ctx.storage, agentSessionId, token);
@@ -536,7 +540,7 @@ export class VmAgentContainer extends Container<Env> {
 
   /**
    * Handle an intercepted Instant SAM tools request (`http://sam-tools.internal/s/<id>/mcp`):
-   * validate the address's session id against the one recorded for this container, attach the
+   * validate the address's session id against those recorded for this container, attach the
    * token, and forward to the real control-plane MCP surface. See
    * `vm-agent-container-sam-tools-forward.ts`.
    */
@@ -1107,9 +1111,12 @@ export class VmAgentContainer extends Container<Env> {
       // created, so the outbound interception handler can attach it to the token-less internal
       // address the moment the woken agent makes its first SAM tools call. The real token never
       // enters the container.
-      if (samToolsInternalAddress) {
-        await recordSamToolsAuth(this.ctx.storage, context.agentSessionId, restoreMcp.token);
-      }
+      await resetSamToolsAuth(
+        this.ctx.storage,
+        samToolsInternalAddress
+          ? { agentSessionId: context.agentSessionId, token: restoreMcp.token }
+          : null
+      );
       // A fresh Instant process has no session MCP map or SQLite credentials.
       // Reuse authenticated session creation without starting a new agent context.
       await this.assertSourceTaskGuard(sourceTaskGuard);

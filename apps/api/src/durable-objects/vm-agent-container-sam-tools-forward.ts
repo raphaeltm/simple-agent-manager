@@ -6,7 +6,7 @@
  * (`http://sam-tools.internal/s/<agentSessionId>/mcp`, see `services/sam-tools-internal-address.ts`).
  * `@cloudflare/containers` outbound-HTTP interception routes that call to the originating
  * container's Durable Object, which calls `handleSamToolsOutboundForContainer`: it validates
- * the address's client-supplied session id against the session SAM recorded for THIS
+ * the address's client-supplied session id against the sessions SAM recorded for THIS
  * container, attaches the real SAM tools token (which never enters the container), and
  * forwards to the real control-plane MCP surface.
  *
@@ -24,13 +24,13 @@ import {
   SAM_TOOLS_INTERNAL_HOST,
 } from '../services/sam-tools-internal-address';
 
-/** Durable Object storage key holding the current container's SAM tools auth. */
+/** Durable Object storage key holding the auth of every session the current container runs. */
 export const SAM_TOOLS_AUTH_KEY = 'samToolsAuth';
 
 export interface SamToolsAuthEntry {
   /**
-   * The agent session id SAM provisioned this container for. The outbound handler validates
-   * the address's client-supplied session id against this value — the "props SAM set".
+   * An agent session SAM started in this container. The outbound handler validates the
+   * address's client-supplied session id against these values.
    */
   agentSessionId: string;
   /** The real SAM tools MCP bearer token. Held only here, outside the container. */
@@ -46,6 +46,24 @@ export interface SamToolsAuthStorage {
   put(key: string, value: unknown): Promise<void>;
 }
 
+/** Storage that can also run a read-then-write as one unit. */
+export interface SamToolsAuthTransactionalStorage {
+  transaction<T>(closure: (txn: SamToolsAuthStorage) => Promise<T>): Promise<T>;
+}
+
+/**
+ * The only request headers copied from the container. Everything else is dropped, because the
+ * loopback skips Cloudflare's edge: nothing downstream would overwrite a client address,
+ * forwarded host or credential the container made up. MCP needs exactly these.
+ */
+const FORWARDED_REQUEST_HEADERS = [
+  'accept',
+  'content-type',
+  'last-event-id',
+  'mcp-protocol-version',
+  'mcp-session-id',
+] as const;
+
 /**
  * Non-disclosing not-found. Returned identically for "no auth recorded for this container"
  * and "the address names a session this container does not own" (condition 2), so a caller
@@ -56,15 +74,32 @@ function samToolsNotFound(): Response {
 }
 
 /**
- * Record (or replace) the SAM tools auth for this container. Called by the control plane at
- * initial create and by the Durable Object itself on wake, whenever a fresh token is minted.
+ * Record one session's SAM tools auth beside those of the container's other sessions, replacing
+ * an earlier entry for the same session. Called by the control plane before it creates a session.
  */
 export async function recordSamToolsAuth(
-  storage: SamToolsAuthStorage,
+  storage: SamToolsAuthTransactionalStorage,
   agentSessionId: string,
   token: string
 ): Promise<void> {
-  await storage.put(SAM_TOOLS_AUTH_KEY, { agentSessionId, token } satisfies SamToolsAuthEntry);
+  await storage.transaction(async (txn) => {
+    const recorded = (await txn.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY)) ?? [];
+    await txn.put(SAM_TOOLS_AUTH_KEY, [
+      ...recorded.filter((entry) => entry.agentSessionId !== agentSessionId),
+      { agentSessionId, token },
+    ] satisfies SamToolsAuthEntry[]);
+  });
+}
+
+/**
+ * Replace everything recorded with the one session a wake restores (or nothing). The previous
+ * container is gone and its tokens were retired, so none of its entries may answer again.
+ */
+export async function resetSamToolsAuth(
+  storage: SamToolsAuthStorage,
+  restored: SamToolsAuthEntry | null
+): Promise<void> {
+  await storage.put(SAM_TOOLS_AUTH_KEY, (restored ? [restored] : []) satisfies SamToolsAuthEntry[]);
 }
 
 /**
@@ -106,11 +141,12 @@ export async function handleSamToolsOutboundForContainer(
     requestedSessionId: parsed.agentSessionId,
   });
 
-  const auth = await storage.get<SamToolsAuthEntry>(SAM_TOOLS_AUTH_KEY);
-  if (!auth) {
+  const recorded = await storage.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY);
+  if (!recorded?.length) {
     return refuse('no_auth_recorded');
   }
-  if (auth.agentSessionId !== parsed.agentSessionId) {
+  const auth = recorded.find((entry) => entry.agentSessionId === parsed.agentSessionId);
+  if (!auth) {
     return refuse('foreign_session');
   }
 
@@ -122,10 +158,11 @@ export async function handleSamToolsOutboundForContainer(
   // The URL's host routes the loopback request to the API surface; it is never fetched over the
   // network.
   const upstreamUrl = `https://api.${baseDomain}${parsed.upstreamPath}`;
-  const headers = new Headers(request.headers);
-  // Drop the intercepted host and any client-supplied credential or cookie; attach the real token.
-  headers.delete('host');
-  headers.delete('cookie');
+  const headers = new Headers();
+  for (const name of FORWARDED_REQUEST_HEADERS) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
   headers.set('authorization', `Bearer ${auth.token}`);
 
   const method = request.method.toUpperCase();

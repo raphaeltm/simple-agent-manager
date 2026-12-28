@@ -20,6 +20,7 @@ const recoveryMocks = vi.hoisted(() => ({
   prepareRestoreMcp: vi.fn(),
   loadRestoreWorkspace: vi.fn(),
   revokeRestoreMcp: vi.fn(),
+  samToolsSwitch: vi.fn(),
 }));
 
 vi.mock('../../../src/durable-objects/vm-agent-container-recovery', async (importOriginal) => {
@@ -59,6 +60,13 @@ vi.mock('../../../src/services/instant-restore-workspace', () => ({
   loadInstantRestoreWorkspace: recoveryMocks.loadRestoreWorkspace,
 }));
 
+vi.mock('../../../src/services/instant-sam-tools-local-address', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../src/services/instant-sam-tools-local-address')
+  >()),
+  isInstantSamToolsLocalAddressSwitchEnabled: recoveryMocks.samToolsSwitch,
+}));
+
 vi.mock('../../../src/services/session-restore-mcp', () => ({
   prepareSessionRestoreMcp: recoveryMocks.prepareRestoreMcp,
 }));
@@ -87,6 +95,7 @@ import {
   RUNTIME_RECOVERY_DEGRADED_MESSAGE,
   type RuntimeRecoveryState,
 } from '../../../src/durable-objects/vm-agent-container-recovery';
+import { SAM_TOOLS_AUTH_KEY } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
 import type { Env } from '../../../src/env';
 import { buildAcpInteractionRuntimeConfig } from '../../../src/services/acp-interaction-runtime-config';
 import { SessionRecoveryAuthorityRevokedError } from '../../../src/services/session-recovery-authority';
@@ -293,6 +302,7 @@ beforeEach(() => {
   recoveryMocks.signCallbackToken.mockResolvedValue('fresh-workspace-token');
   recoveryMocks.signNodeManagementToken.mockResolvedValue({ token: 'management-token' });
   recoveryMocks.commitWake.mockResolvedValue(undefined);
+  recoveryMocks.samToolsSwitch.mockResolvedValue(true);
   recoveryMocks.revokeRestoreMcp.mockResolvedValue(undefined);
   recoveryMocks.loadRestoreWorkspace.mockResolvedValue({
     workspaceId: 'workspace-1',
@@ -310,10 +320,63 @@ beforeEach(() => {
       { name: 'sam-mcp', url: 'https://api.example.test/mcp', token: 'fresh-restore-mcp-token' },
     ],
     revoke: recoveryMocks.revokeRestoreMcp,
+    token: 'fresh-restore-mcp-token',
   });
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('SAM tools auth on wake', () => {
+  const endedEntry = [{ agentSessionId: 'ended-session', token: 'ended-token' }];
+
+  async function wake(capabilities: Record<string, unknown>) {
+    const { fake, values } = makeRecoveryFake({
+      capabilityResponse: Response.json({
+        sessionRuntimeContract: { supported: true, version: 1 },
+        ...capabilities,
+      }),
+    });
+    values.set(SAM_TOOLS_AUTH_KEY, endedEntry);
+    const recordedAtCreate: unknown[] = [];
+    const containerFetch = fake.containerFetch.getMockImplementation()!;
+    fake.containerFetch.mockImplementation(async (request: Request) => {
+      if (new URL(request.url).pathname.endsWith('/agent-sessions')) {
+        recordedAtCreate.push(values.get(SAM_TOOLS_AUTH_KEY));
+      }
+      return containerFetch(request);
+    });
+    expect(await callEnsureAwake(fake)).toMatchObject({ ok: true, status: 'running' });
+    expect(recordedAtCreate).toHaveLength(1);
+    return recordedAtCreate[0];
+  }
+
+  it('records only the woken session’s fresh token, before the session is created', async () => {
+    expect(await wake({ samToolsLocalAddress: true })).toEqual([
+      { agentSessionId: 'agent-session-1', token: 'fresh-restore-mcp-token' },
+    ]);
+    expect(recoveryMocks.prepareRestoreMcp).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ samToolsInternalAddress: true })
+    );
+  });
+
+  it('an image without the capability keeps the direct entry and records nothing', async () => {
+    expect(await wake({})).toEqual([]);
+    expect(recoveryMocks.prepareRestoreMcp).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ samToolsInternalAddress: false })
+    );
+  });
+
+  it('the setting off keeps the direct entry and records nothing', async () => {
+    recoveryMocks.samToolsSwitch.mockResolvedValue(false);
+    expect(await wake({ samToolsLocalAddress: true })).toEqual([]);
+    expect(recoveryMocks.prepareRestoreMcp).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ samToolsInternalAddress: false })
+    );
+  });
+});
 
 describe('VmAgentContainer snapshot recovery state machine', () => {
   it('signals only the committed Instant incarnation after D1 and lifecycle are running', async () => {

@@ -1,7 +1,7 @@
 # Instant chats: route SAM tools through a local address (no SAM tools token in the container)
 
 Status: active
-Branch: sam/take-over-finish-task-99ccvk (taken over from sam/build-instant-chat-slice-9khmm9 by task 01MAYW1XSKFQAD82RY1H99CCVK; PR #3348)
+Branch: sam/take-over-finish-task-99ccvk (PR #3348; now finished by task 01MAZ06R5Z65NSS9BBK4PN3HED, which also pushes to sam/take-over-finish-draft-pn3hed)
 Idea: 01MAXAHEFM7GTP8V7VBYKQZ26A (private: evidence, platform facts, design detail)
 
 ## Problem
@@ -65,6 +65,13 @@ agent receives only a token-less local address.
 - [ ] Typed admin setting (kill switch); ON by default for new starts/wakes; a
       tracked task to remove the switch; a test in the OFF configuration.
 
+- [x] Copy only an allowlist of request headers from the container; everything that says who
+      is calling or from where comes from the Durable Object.
+- [x] Every path that starts a session in an Instant container uses the address: first start,
+      wake, and a session added to the workspace. The Durable Object holds one entry per session.
+- [x] The token-bearing entry is delivered only when the setting reads off or the agent answers
+      without the capability; a failed check delivers the address.
+
 ### vm-agent
 
 - [x] (8c7b6022f) Accept the internal `http://` host as a local SAM tools entry
@@ -79,8 +86,8 @@ agent receives only a token-less local address.
 - [x] Attack test: a container naming a foreign session gets nothing; owner control
       passes; deleting the check fails the attack test.
 - [ ] Interception registered before any session work; fails closed with no intercept.
-- [ ] Rollout: old agent image (no capability) keeps the current path; new image gets
-      the token-less path. Kill-switch OFF path tested.
+- [x] Rollout: old agent image (no capability) keeps the current path; new image gets
+      the token-less path. Kill-switch OFF path tested (start, added session, wake).
 - [x] vm-agent: internal http host accepted only with the capability; rejected
       otherwise; loopback + own-Linux stand-in branches unchanged.
 

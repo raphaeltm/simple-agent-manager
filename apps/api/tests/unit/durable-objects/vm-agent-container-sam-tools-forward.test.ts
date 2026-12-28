@@ -3,9 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   handleSamToolsOutboundForContainer,
   recordSamToolsAuth,
+  resetSamToolsAuth,
   SAM_TOOLS_AUTH_KEY,
   type SamToolsAuthEntry,
   type SamToolsAuthStorage,
+  type SamToolsAuthTransactionalStorage,
   samToolsLoopbackFrom,
 } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
 
@@ -13,19 +15,31 @@ const BASE_DOMAIN = 'sammy.party';
 const OWNER_SESSION = '01OWNERSESSIONAAAAAAAAAAAAA';
 const TOKEN = 'sam-mcp-token-value-abc123';
 
-function fakeStorage(initial?: Record<string, unknown>): SamToolsAuthStorage {
+type FakeStorage = SamToolsAuthStorage & SamToolsAuthTransactionalStorage;
+
+function fakeStorage(initial?: Record<string, unknown>): FakeStorage {
   const map = new Map<string, unknown>(Object.entries(initial ?? {}));
-  return {
+  const storage: SamToolsAuthStorage = {
     get: async <T>(key: string) => map.get(key) as T | undefined,
     put: async (key: string, value: unknown) => {
       map.set(key, value);
     },
   };
+  // One transaction at a time, as the platform runs them.
+  let chain: Promise<unknown> = Promise.resolve();
+  return {
+    ...storage,
+    transaction: <T>(closure: (txn: SamToolsAuthStorage) => Promise<T>) => {
+      const run = chain.then(() => closure(storage));
+      chain = run.catch(() => undefined);
+      return run;
+    },
+  };
 }
 
-function storageWithAuth(agentSessionId = OWNER_SESSION, token = TOKEN): SamToolsAuthStorage {
+function storageWithAuth(agentSessionId = OWNER_SESSION, token = TOKEN): FakeStorage {
   return fakeStorage({
-    [SAM_TOOLS_AUTH_KEY]: { agentSessionId, token } satisfies SamToolsAuthEntry,
+    [SAM_TOOLS_AUTH_KEY]: [{ agentSessionId, token }] satisfies SamToolsAuthEntry[],
   });
 }
 
@@ -177,18 +191,85 @@ describe('handleSamToolsOutboundForContainer', () => {
     expect(forwarded.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
-  it('drops a client-supplied cookie before forwarding', async () => {
-    const fetchImpl = mockFetch();
-    await handleSamToolsOutboundForContainer(
-      interceptedRequest(`/s/${OWNER_SESSION}/mcp`, {
-        headers: { cookie: 'session=someone-else', 'content-type': 'application/json' },
-      }),
-      storageWithAuth(),
-      BASE_DOMAIN,
-      fetchImpl
-    );
+  it('attack: no header that says who is calling, or from where, reaches the API', async () => {
+    const forged: Record<string, string> = {
+      authorization: 'Bearer forged',
+      'proxy-authorization': 'Bearer forged',
+      'x-api-key': 'forged',
+      cookie: 'session=forged',
+      host: 'forged.example',
+      origin: 'https://app.sammy.party',
+      referer: 'https://app.sammy.party/forged',
+      'sec-fetch-site': 'same-origin',
+      'user-agent': 'forged-agent',
+      forwarded: 'for=203.0.113.7;host=forged.example;proto=https',
+      'x-forwarded-for': '203.0.113.7',
+      'x-forwarded-host': 'forged.example',
+      'x-forwarded-proto': 'http',
+      'x-real-ip': '203.0.113.7',
+      'true-client-ip': '203.0.113.7',
+      'cf-connecting-ip': '203.0.113.7',
+      'cf-connecting-ipv6': '2001:db8::7',
+      'cf-ipcountry': 'XX',
+      'cf-ray': 'forged-ray',
+      'cf-visitor': '{"scheme":"http"}',
+      'cf-worker': 'forged.example',
+      'cf-access-jwt-assertion': 'forged',
+      'x-request-id': 'forged-request',
+      'x-sam-node-id': 'forged-node',
+      'x-sam-workspace-id': 'forged-workspace',
+      'x-not-thought-of-yet': 'forged',
+    };
+    const needed = {
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+      'last-event-id': 'event-7',
+      'mcp-protocol-version': '2025-06-18',
+      'mcp-session-id': 'mcp-session-1',
+    };
+    const request = interceptedRequest(`/s/${OWNER_SESSION}/mcp`, {
+      headers: { ...forged, ...needed },
+    });
+    // Liveness: the forged headers really are on the request the handler receives.
+    expect(Object.keys(forged).filter((name) => !request.headers.has(name))).toEqual([]);
 
-    expect(fetchImpl.mock.calls[0][0].headers.get('cookie')).toBeNull();
+    const fetchImpl = mockFetch();
+    await handleSamToolsOutboundForContainer(request, storageWithAuth(), BASE_DOMAIN, fetchImpl);
+
+    expect(Object.fromEntries(fetchImpl.mock.calls[0][0].headers)).toEqual({
+      ...needed,
+      authorization: `Bearer ${TOKEN}`,
+    });
+  });
+
+  it('answers for each session the container runs with that session’s own token', async () => {
+    const storage = storageWithAuth(OWNER_SESSION, 'token-one');
+    await recordSamToolsAuth(storage, '01SECONDSESSIONDDDDDDDDDDD', 'token-two');
+
+    for (const [session, token] of [
+      [OWNER_SESSION, 'token-one'],
+      ['01SECONDSESSIONDDDDDDDDDDD', 'token-two'],
+    ]) {
+      const fetchImpl = mockFetch();
+      const { outcome } = await handleSamToolsOutboundForContainer(
+        interceptedRequest(`/s/${session}/mcp`),
+        storage,
+        BASE_DOMAIN,
+        fetchImpl
+      );
+      expect(outcome).toBe('forwarded');
+      expect(fetchImpl.mock.calls[0][0].headers.get('authorization')).toBe(`Bearer ${token}`);
+    }
+
+    const attackFetch = mockFetch();
+    const attack = await handleSamToolsOutboundForContainer(
+      interceptedRequest('/s/01FOREIGNSESSIONBBBBBBBBBBB/mcp'),
+      storage,
+      BASE_DOMAIN,
+      attackFetch
+    );
+    expect(attack.outcome).toBe('foreign_session');
+    expect(attackFetch).not.toHaveBeenCalled();
   });
 
   it('strips a set-cookie the API answers with, keeping status and body', async () => {
@@ -247,17 +328,51 @@ describe('samToolsLoopbackFrom', () => {
 });
 
 describe('recordSamToolsAuth', () => {
-  it('stores the agent session id and token under the auth key', async () => {
+  const SECOND_SESSION = '01SECONDSESSIONDDDDDDDDDDD';
+
+  it('records a session, and replaces only that session’s earlier token', async () => {
     const storage = fakeStorage();
-    await recordSamToolsAuth(storage, OWNER_SESSION, TOKEN);
-    const stored = await storage.get<SamToolsAuthEntry>(SAM_TOOLS_AUTH_KEY);
-    expect(stored).toEqual({ agentSessionId: OWNER_SESSION, token: TOKEN });
+    await recordSamToolsAuth(storage, OWNER_SESSION, 'old-token');
+    await recordSamToolsAuth(storage, SECOND_SESSION, 'second-token');
+    await recordSamToolsAuth(storage, OWNER_SESSION, 'new-token');
+
+    expect(await storage.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY)).toEqual([
+      { agentSessionId: SECOND_SESSION, token: 'second-token' },
+      { agentSessionId: OWNER_SESSION, token: 'new-token' },
+    ]);
   });
 
-  it('replaces a prior entry (rotation on wake)', async () => {
-    const storage = storageWithAuth(OWNER_SESSION, 'old-token');
-    await recordSamToolsAuth(storage, OWNER_SESSION, 'new-token');
-    const stored = await storage.get<SamToolsAuthEntry>(SAM_TOOLS_AUTH_KEY);
-    expect(stored).toEqual({ agentSessionId: OWNER_SESSION, token: 'new-token' });
+  it('keeps both sessions when two are recorded at the same time', async () => {
+    const storage = fakeStorage();
+    await Promise.all([
+      recordSamToolsAuth(storage, OWNER_SESSION, TOKEN),
+      recordSamToolsAuth(storage, SECOND_SESSION, 'second-token'),
+    ]);
+
+    expect(await storage.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY)).toHaveLength(2);
+  });
+});
+
+describe('resetSamToolsAuth', () => {
+  it('leaves only the restored session, so an ended container’s entries stop answering', async () => {
+    const storage = storageWithAuth('01ENDEDSESSIONEEEEEEEEEEEE', 'ended-token');
+    await resetSamToolsAuth(storage, { agentSessionId: OWNER_SESSION, token: TOKEN });
+
+    expect(await storage.get<SamToolsAuthEntry[]>(SAM_TOOLS_AUTH_KEY)).toEqual([
+      { agentSessionId: OWNER_SESSION, token: TOKEN },
+    ]);
+  });
+
+  it('leaves nothing when the woken chat gets the direct configuration', async () => {
+    const storage = storageWithAuth();
+    await resetSamToolsAuth(storage, null);
+
+    const { outcome } = await handleSamToolsOutboundForContainer(
+      interceptedRequest(`/s/${OWNER_SESSION}/mcp`),
+      storage,
+      BASE_DOMAIN,
+      mockFetch()
+    );
+    expect(outcome).toBe('no_auth_recorded');
   });
 });
