@@ -175,7 +175,7 @@ func (h hostTools) docker(ctx context.Context) (toolReport, error) {
 		return tool, err
 	}
 	if engine.name == "" {
-		return h.rpmDockerReport(ctx, tool), nil
+		return h.rpmDockerReport(ctx, tool)
 	}
 	tool.CanUpdate = true
 	tool.Source = map[string]string{"docker-ce": "docker", "docker.io": "distribution"}[engine.name]

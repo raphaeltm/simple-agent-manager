@@ -2,8 +2,10 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -18,6 +20,7 @@ const dnfPlanMaxBytes = 1024 * 1024 // Security bound on an unconfirmed package-
 // dnf installs the transaction it just showed, rather than solving again after our check.
 func runConfirmedDNF(ctx context.Context, args []string, check func(string) error) error {
 	cmd := exec.Command("/usr/bin/dnf5", args...)
+	cmd.WaitDelay = toolOutputWait
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LC_ALL=C"}
 	return runDNFCommand(ctx, cmd, !slices.Contains(args, "--downloadonly"), check)
 }
@@ -28,7 +31,7 @@ func runDNFCommand(ctx context.Context, cmd *exec.Cmd, installing bool, check fu
 		return err
 	}
 	defer input.Close()
-	gate := &dnfConfirmation{ctx: ctx, input: input, check: check}
+	gate := &dnfConfirmation{ctx: ctx, input: input, check: check, journal: os.Stderr}
 	// Identical writers give stdout/stderr one shared OS pipe in os/exec. The stdout table
 	// must be consumed before the stderr prompt, even when either is split across writes.
 	cmd.Stdout, cmd.Stderr = gate, gate
@@ -44,25 +47,34 @@ func runDNFCommand(ctx context.Context, cmd *exec.Cmd, installing bool, check fu
 	})
 	defer stop()
 	err = cmd.Wait()
-	gate.mu.Lock()
-	defer gate.mu.Unlock()
-	if gate.err != nil {
-		return gate.err
+	// This only closes inherited output pipes after dnf itself has exited. It never
+	// imposes a time limit on package installation.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	return gate.result(err)
+}
+
+func (g *dnfConfirmation) result(err error) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.err != nil {
+		return g.err
 	}
 	if err != nil {
-		if refusal := dnfExcludedPackages(gate.text.String()); len(refusal) > 0 {
+		if refusal := dnfExcludedPackages(g.text.String()); len(refusal) > 0 {
 			return dnfRefusal{failedUpdate(problemHeld, refusal...)}
 		}
-		if strings.Contains(gate.text.String(), "Failed to resolve the transaction:") {
+		if strings.Contains(g.text.String(), "Failed to resolve the transaction:") {
 			return dnfRefusal{failedUpdate(problemPackageManager)}
 		}
 		return fmt.Errorf("dnf transaction failed: %w", err)
 	}
-	if !gate.approved {
-		if !strings.HasSuffix(strings.TrimSpace(gate.text.String()), "Nothing to do.") {
+	if !g.approved {
+		if !strings.HasSuffix(strings.TrimSpace(g.text.String()), "Nothing to do.") {
 			return fmt.Errorf("dnf exited without a recognized transaction confirmation")
 		}
-		return check(gate.text.String())
+		return g.check(g.text.String())
 	}
 	return nil
 }
@@ -71,6 +83,7 @@ type dnfConfirmation struct {
 	mu                 sync.Mutex
 	ctx                context.Context
 	input              io.WriteCloser
+	journal            io.Writer // only the machine's local journal; never returned to SAM
 	check              func(string) error
 	text               strings.Builder
 	approved, answered bool
@@ -80,6 +93,9 @@ type dnfConfirmation struct {
 func (g *dnfConfirmation) Write(data []byte) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.journal != nil {
+		_, _ = g.journal.Write(data)
+	}
 	if g.answered {
 		return len(data), nil
 	}

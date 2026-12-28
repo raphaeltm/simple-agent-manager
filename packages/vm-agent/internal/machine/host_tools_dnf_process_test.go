@@ -95,6 +95,10 @@ func TestDNFProcessHelper(t *testing.T) {
 		return
 	}
 	mode := os.Getenv("SAM_DNF_HELPER_MODE")
+	if mode == "inherited-pipe" {
+		time.Sleep(2 * time.Second)
+		os.Exit(0)
+	}
 	if mode == "current" {
 		fmt.Println("Nothing to do.")
 		os.Exit(0)
@@ -111,6 +115,14 @@ func TestDNFProcessHelper(t *testing.T) {
 	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	if answer != "y\n" {
 		os.Exit(1)
+	}
+	if mode == "hold-pipe" {
+		child := exec.Command(os.Args[0], "-test.run=^TestDNFProcessHelper$")
+		child.Env = append(os.Environ(), "SAM_DNF_HELPER_MODE=inherited-pipe")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			os.Exit(4)
+		}
 	}
 	if mode == "late-prompt" {
 		fmt.Fprint(os.Stderr, dnfConfirmationPrompt)
@@ -133,6 +145,15 @@ func TestDNFProcessReportsOwnerExcludes(t *testing.T) {
 	var refusal dnfRefusal
 	if !errors.As(err, &refusal) || refusal.result.Problem != problemHeld || !slices.Equal(refusal.result.Packages, []string{"moby-engine"}) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestDNFProcessDoesNotFailForInheritedOutput(t *testing.T) {
+	cmd := dnfHelper(t, "hold-pipe")
+	cmd.WaitDelay = time.Millisecond
+	err := runDNFCommand(t.Context(), cmd, true, func(text string) error { _, _, err := readDNFPlan(text); return err })
+	if err != nil {
+		t.Fatalf("a successful transaction was failed by a leftover output pipe: %v", err)
 	}
 }
 

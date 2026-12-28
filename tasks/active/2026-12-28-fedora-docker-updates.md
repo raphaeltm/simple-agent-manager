@@ -31,7 +31,7 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - [x] Preserve native version locks, excludes, repositories and signature policy; no shell or
       untrusted command arguments. Installation ignores cancellation after confirmation.
 - [x] Recorded real dnf5 fixtures; tests for every refusal, each guard removed once to prove failure.
-- [ ] Update Fedora guide and web manual-update text (parent explicitly delegated this text).
+- [x] Update Fedora guide and web manual-update text (parent explicitly delegated this text).
 - [ ] Draft PR, push updates, local Go/security/constitution/test/completion reviews.
 - [ ] Real staging Fedora update with older Docker and open chat, one refusal changing nothing,
       real second factor, annotated Library MP4. Delete the small rented server the same day.
@@ -63,6 +63,19 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - `go test ./internal/machine`, `go vet ./internal/machine`, dnf race tests, www build/typecheck and
   internal links passed. Whole Go module tests and www lint are in progress. Native staging button,
   chat recovery and genuine second-factor proof still pending; container tests do not replace them.
+- Integrated parent branch `885c37e40`: query failures preserve the previous report; package fixes
+  with unchanged upstream versions report the RPM release. Native Docker CE upgrade on Fedora 45
+  (dnf5 5.4.6.0) passed, 29.10.0 → 29.10.2. Added its real transaction fixture.
+- Final architecture docs describe dnf5's native confirmation and unchanged signature/lock policy.
+  Web failure instructions now work with either package manager. Playwright passed on desktop and
+  mobile, with 200+ character names, special characters, both themes and both changed failure states.
+  Reviewed all four cropped screenshots: no clipping, overflow or readability issues; Library copies
+  are under `/pr-evidence/3323/`. UI rubric: hierarchy 4, clarity 4, mobile 4, accessibility 4,
+  consistency 5. Chose neutral copy over distribution-specific command examples or an extra link;
+  existing components/layout remain suitable.
+- Broad Go tests exposed pre-existing snapshot fixture contamination by the agent's `CODEX_HOME`.
+  The affected snapshot-cache test passes with that override removed. Full module rerun without
+  `CODEX_HOME` is pending; no snapshot implementation was changed.
 
 - https://docs.docker.com/engine/install/fedora/
 - https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html

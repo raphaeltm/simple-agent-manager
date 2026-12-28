@@ -162,20 +162,6 @@ just started has none yet, and the card says so. The chat's **Resources** panel 
 the disk, or whether it ran out of memory. The disk figure is a "—" there, and no out-of-memory warning can
 appear.
 
-## Update Docker on Fedora
-
-On Fedora machines that use dnf5, the machine's page offers **Update** for Docker installed from
-Docker's packages or Fedora's Moby packages. Confirm the update with your second factor. Updating
-Docker interrupts open chats; SAM brings them back afterwards and holds new chats until it finishes.
-
-SAM uses only the package sources you already configured, and respects your signature settings,
-version locks and excludes. It checks the proposed update before downloading anything. If it would
-change or remove a package outside Docker, it stops and lists those packages without changing them.
-It also stops when a previous package transaction has not finished. Resolve that on the machine
-before trying again. SAM never removes packages or downgrades them to complete an update.
-
-Machines that use dnf4, and Docker installed by other means, still need updating by hand.
-
 ## When the machine is off or full
 
 After an update of SAM, each machine updates itself within a few minutes. A chat that needs it in that
@@ -206,9 +192,10 @@ Under **Your tools**, the machine's page shows which version it has of the progr
 depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its makers no longer fix problems
 in that version. It is only a warning, and chats still run there.
 
-SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
-you update on the machine itself, and the page says how.
+SAM can update **Docker on Ubuntu, Debian and Fedora**, and other systems that use `apt` or `dnf5`, if
+you installed it from Docker's own packages or from the system's, including Fedora's Moby packages.
+Choose **Update Docker** on the machine's page. Machines that use `dnf4`, and Docker installed by other
+means, still need updating by hand. The page says how.
 
 What happens then:
 
@@ -218,8 +205,10 @@ What happens then:
    you have that time to react if it was not you.
 2. The machine picks the request up within about two minutes. If it has not after ten minutes, the request
    expires and nothing happens. Signing out of the session that asked takes it back too.
-3. The machine first checks what would change. If anything besides Docker's own packages would be installed,
-   changed or removed, or if you hold a package at its version, it changes nothing and says so.
+3. The machine first checks what would change, using only the sources you already configured and your
+   signature settings, version locks and excludes. If anything besides Docker's own packages would be
+   installed, changed or removed, it changes nothing and lists those packages. It never removes or
+   downgrades packages. An unfinished earlier package transaction must be resolved on the machine first.
 4. Docker restarts. Chats that are open on the machine are interrupted and come back by themselves. New
    ones wait until the update is done. Containers of your own come back only if they have a restart policy.
 5. The page shows the old and the new version, or what went wrong. You also get an email that an update was

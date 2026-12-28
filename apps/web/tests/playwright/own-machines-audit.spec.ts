@@ -506,6 +506,50 @@ for (const viewport of [
       });
     }
 
+    test('Fedora Docker: supported update and package-manager-neutral failures', async ({
+      page,
+    }) => {
+      const name = `Fedora workstation ${'long machine name '.repeat(12)} <example> 🌱`;
+      const server = await setup(page, {
+        nodes: [ownNode({ name })],
+        machines: [
+          machine({
+            name,
+            tools: [
+              {
+                id: 'docker',
+                version: '28.4.0',
+                latest: '29.9.3',
+                source: 'distribution',
+                old: false,
+                canUpdate: true,
+              },
+            ],
+          }),
+        ],
+      });
+      await page.goto('/nodes/node-own');
+      await expect(page.getByRole('button', { name: 'Update Docker' })).toBeVisible();
+      await expect(page.getByText('SAM cannot update Docker on this machine.')).toHaveCount(0);
+      for (const [problem, message, theme] of [
+        ['unfinished_packages', /Finish or repair it with the machine's package manager/, 'dark'],
+        ['sources_unreachable', /Check its package sources and network connection/, 'light'],
+      ] as const) {
+        await seedTheme(page, theme);
+        server.machines = [
+          machine({ name, ...oldDocker, toolUpdate: toolUpdate({ status: 'failed', problem }) }),
+        ];
+        await page.reload();
+        await expect(page.getByText(message)).toBeVisible();
+        await expect(page.getByText(/sudo (apt-get|dpkg)/)).toHaveCount(0);
+        await check(page, `fedora-${problem}-${theme}`);
+        // Keep shareable evidence focused on the changed copy, without account chrome.
+        await page.getByLabel('Your tools', { exact: true }).screenshot({
+          path: `${process.env.PLAYWRIGHT_SCREENSHOT_DIR || '../../.tmp/playwright-screenshots'}/fedora-${problem}-${viewport.width}.png`,
+        });
+      }
+    });
+
     test('its tools: without a second factor, and with a new one', async ({ page }) => {
       const server = await setup(page, {
         nodes: [ownNode()],

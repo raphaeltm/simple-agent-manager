@@ -13,14 +13,18 @@ func TestDNFLivePackageTransaction(t *testing.T) {
 		t.Skip("requires disposable Fedora fixture; changes Docker RPMs")
 	}
 	h := newHostTools()
-	before, err := h.run(t.Context(), "rpm", "-q", "--qf", "%{VERSION}", "moby-engine")
+	engine := "moby-engine"
+	if os.Getenv("SAM_DNF_LIVE_DOCKER_CE") == "1" {
+		engine = "docker-ce"
+	}
+	before, err := h.run(t.Context(), "rpm", "-q", "--qf", "%{VERSION}", engine)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Only the daemon is stubbed; every RPM/dnf operation uses the production updater.
 	h.run = func(ctx context.Context, name string, args ...string) (string, error) {
 		if name == "docker" {
-			return runHostTool(ctx, "rpm", "-q", "--qf", "%{VERSION}", "moby-engine")
+			return runHostTool(ctx, "rpm", "-q", "--qf", "%{VERSION}", engine)
 		}
 		return runHostTool(ctx, name, args...)
 	}
@@ -44,9 +48,9 @@ func TestDNFLivePackageTransaction(t *testing.T) {
 	if result.Status != want {
 		t.Fatalf("update result: %+v", result)
 	}
-	after, err := h.run(t.Context(), "rpm", "-q", "--qf", "%{VERSION}", "moby-engine")
+	after, err := h.run(t.Context(), "rpm", "-q", "--qf", "%{VERSION}", engine)
 	if err != nil || (after == before) != (want != toolUpdated) {
 		t.Fatalf("before=%s after=%s err=%v", before, after, err)
 	}
-	t.Logf("Real Moby RPM transaction: %s -> %s; result %s", before, after, result.Status)
+	t.Logf("Real %s RPM transaction: %s -> %s; result %s", engine, before, after, result.Status)
 }

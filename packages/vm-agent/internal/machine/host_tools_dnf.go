@@ -3,7 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
-	"fmt"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,20 +22,26 @@ var dockerRPMPackages = []string{
 type rpmPackage struct{ name, version string }
 
 // Inventory must identify exactly one engine matching the Docker that actually answers.
-func (h hostTools) rpmDockerEngine(ctx context.Context, version string) (rpmPackage, []string) {
+func (h hostTools) rpmDockerEngine(ctx context.Context, version string) (rpmPackage, []string, error) {
 	// Dnf4 and dnf5 have separate versionlock configurations. An optional dnf5 binary
 	// on a default-dnf4 machine is not permission to bypass its owner's dnf4 locks.
 	defaultManager, err := h.run(ctx, "dnf", "--version")
-	if err != nil || !strings.HasPrefix(defaultManager, "dnf5 version 5.") {
-		return rpmPackage{}, nil
+	if errors.Is(err, exec.ErrNotFound) || (err == nil && !strings.HasPrefix(defaultManager, "dnf5 version 5.")) {
+		return rpmPackage{}, nil, nil
+	}
+	if err != nil {
+		return rpmPackage{}, nil, err
 	}
 	answer, err := h.run(ctx, "dnf5", "--version")
-	if err != nil || !strings.HasPrefix(answer, "dnf5 version 5.") {
-		return rpmPackage{}, nil
+	if errors.Is(err, exec.ErrNotFound) || (err == nil && !strings.HasPrefix(answer, "dnf5 version 5.")) {
+		return rpmPackage{}, nil, nil
+	}
+	if err != nil {
+		return rpmPackage{}, nil, err
 	}
 	listed, err := h.run(ctx, "rpm", "-qa", "--qf", "%{NAME} %{VERSION}-%{RELEASE}\n")
 	if err != nil {
-		return rpmPackage{}, nil
+		return rpmPackage{}, nil, err
 	}
 	var engine rpmPackage
 	var installed []string
@@ -52,32 +58,36 @@ func (h hostTools) rpmDockerEngine(ctx context.Context, version string) (rpmPack
 		}
 	}
 	if engines != 1 || upstreamVersion(engine.version) != version {
-		return rpmPackage{}, nil
+		return rpmPackage{}, nil, nil
 	}
 	slices.Sort(installed)
-	return engine, slices.Compact(installed)
+	return engine, slices.Compact(installed), nil
 }
 
-func (h hostTools) rpmDockerReport(ctx context.Context, tool toolReport) toolReport {
-	engine, _ := h.rpmDockerEngine(ctx, tool.Version)
-	if engine.name == "" {
-		return tool
+func (h hostTools) rpmDockerReport(ctx context.Context, tool toolReport) (toolReport, error) {
+	engine, _, err := h.rpmDockerEngine(ctx, tool.Version)
+	if err != nil || engine.name == "" {
+		return tool, err
 	}
 	tool.CanUpdate = true
 	tool.Source = "distribution"
 	if engine.name == "docker-ce" {
 		tool.Source = "docker"
 	}
-	answer, err := h.run(ctx, "dnf5", "repoquery", "--upgrades", "--latest-limit=1", "--queryformat", "%{version}", engine.name)
-	if err == nil {
-		fields := strings.Fields(answer)
-		slices.Sort(fields)
-		fields = slices.Compact(fields)
-		if len(fields) == 1 && rpmVersion.MatchString(fields[0]) {
-			tool.Latest = upstreamVersion(fields[0])
+	answer, err := h.run(ctx, "dnf5", "repoquery", "--upgrades", "--latest-limit=1", "--queryformat", "%{version}-%{release}\n", engine.name)
+	if err != nil {
+		return tool, err
+	}
+	fields := strings.Fields(answer)
+	slices.Sort(fields)
+	fields = slices.Compact(fields)
+	if len(fields) == 1 && rpmVersion.MatchString(fields[0]) {
+		tool.Latest = upstreamVersion(fields[0])
+		if tool.Latest == tool.Version {
+			tool.Latest = fields[0]
 		}
 	}
-	return tool
+	return tool, nil
 }
 
 // No signature, repository, exclude or versionlock settings are overridden. An explicit false
@@ -90,7 +100,10 @@ type dnfRefusal struct{ result toolResult }
 func (e dnfRefusal) Error() string { return e.result.Problem }
 
 func (h hostTools) installRPMDocker(ctx context.Context, version string) toolResult {
-	_, installed := h.rpmDockerEngine(ctx, version)
+	_, installed, err := h.rpmDockerEngine(ctx, version)
+	if err != nil {
+		return failedUpdate(problemPackageManager)
+	}
 	if len(installed) == 0 {
 		return failedUpdate(problemNotUpdatable)
 	}
@@ -133,12 +146,19 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	// Re-resolve from cache with the owner's current locks/excludes. Reject ANY difference
 	// (including a new allowed Docker dependency) before the install process is confirmed.
 	args = slices.Concat(dnfSafety, []string{"--cacheonly", "upgrade"}, installed)
-	installErr := confirm(prepare, args, check)
+	return h.finishRPMDocker(ctx, confirm(prepare, args, check))
+}
+
+func (h hostTools) finishRPMDocker(ctx context.Context, installErr error) toolResult {
 	answerCtx, answerCancel := context.WithTimeout(context.WithoutCancel(ctx), h.wait)
 	defer answerCancel()
 	now, silent := h.dockerAnswers(answerCtx)
 	if installErr != nil {
 		result := dnfFailure(installErr, problemPackageManager)
+		var refused dnfRefusal
+		if silent != nil && !errors.As(installErr, &refused) {
+			result.Problem = problemSilent
+		}
 		result.To = now
 		return result
 	}
@@ -191,98 +211,122 @@ var (
 	dnfCount       = regexp.MustCompile(`^ (Installing|Upgrading|Replacing|Removing|Downgrading|Reinstalling):\s+([0-9]+) packages?$`)
 )
 
-func readDNFPlan(text string) (plan []dnfChange, others []string, err error) {
-	bad := func() ([]dnfChange, []string, error) { return nil, others, fmt.Errorf("unrecognized dnf transaction") }
-	table, summary := false, false
-	action := ""
-	counts := map[string]int{}
-	reported := map[string]int{}
-	var previous dnfChange
-	current := false
+type dnfPlanReader struct {
+	plan                    []dnfChange
+	others                  []string
+	table, summary, current bool
+	action                  string
+	counts, reported        map[string]int
+	previous                dnfChange
+}
+
+var errDNFPlan = errors.New("unrecognized dnf transaction")
+
+func readDNFPlan(text string) ([]dnfChange, []string, error) {
+	p := dnfPlanReader{counts: map[string]int{}, reported: map[string]int{}}
 	for line := range strings.Lines(text) {
-		line = strings.TrimSuffix(line, "\n")
-		if line == "" {
-			continue
+		if err := p.readLine(strings.TrimSuffix(line, "\n")); err != nil {
+			return nil, p.others, err
 		}
-		if !table {
-			if line == "Nothing to do." {
-				current = true
-			}
-			if dnfHeader.MatchString(line) {
-				table = true
-			}
-			continue
-		}
-		if line == "Transaction Summary:" {
-			if summary {
-				return bad()
-			}
-			summary = true
-			continue
-		}
-		if summary {
-			if m := dnfCount.FindStringSubmatch(line); m != nil {
-				if _, exists := reported[m[1]]; exists {
-					return bad()
-				}
-				reported[m[1]], _ = strconv.Atoi(m[2])
-				continue
-			}
-			// These messages are emitted to stderr between the summary and confirmation.
-			if strings.HasPrefix(line, "Total size of inbound packages is ") || strings.HasPrefix(line, "After this operation, ") || line == "The operation will only download packages for the transaction." {
-				continue
-			}
-			return bad()
-		}
-		switch line {
-		case "Upgrading:":
-			action = "Upgrading"
-			continue
-		case "Installing:", "Installing dependencies:":
-			action = "Installing"
-			continue
-		case "Removing:", "Removing dependent packages:", "Removing unused dependencies:":
-			action = "Removing"
-			continue
-		case "Downgrading:":
-			action = "Downgrading"
-			continue
-		case "Reinstalling:":
-			action = "Reinstalling"
-			continue
-		}
-		if m := dnfReplacement.FindStringSubmatch(line); m != nil {
-			if (previous.action != "Upgrading" && previous.action != "Downgrading" && previous.action != "Reinstalling") || previous.name != m[1] || previous.arch != m[2] || !rpmVersion.MatchString(m[3]) {
-				return bad()
-			}
-			plan = append(plan, dnfChange{"Replacing", m[1], m[2], m[3], m[4]})
-			counts["Replacing"]++
-			previous = dnfChange{}
-			continue
-		}
-		m := dnfRow.FindStringSubmatch(line)
-		if m == nil || action == "" || !rpmVersion.MatchString(m[3]) {
-			return bad()
-		}
-		if !slices.Contains(dockerRPMPackages, m[1]) || action == "Removing" || action == "Downgrading" || action == "Reinstalling" {
-			others = append(others, safeRPMPackageName(m[1]))
-		}
-		previous = dnfChange{action, m[1], m[2], m[3], m[4]}
-		plan = append(plan, previous)
-		counts[action]++
 	}
-	if current && !table {
+	if p.current && !p.table {
 		return []dnfChange{}, nil, nil
 	}
-	if current || !table || !summary || len(plan) == 0 || len(counts) != len(reported) {
-		return bad()
+	if p.current || !p.table || !p.summary || len(p.plan) == 0 || len(p.counts) != len(p.reported) {
+		return nil, p.others, errDNFPlan
 	}
-	for action, count := range counts {
-		if reported[action] != count {
-			return bad()
+	for action, count := range p.counts {
+		if p.reported[action] != count {
+			return nil, p.others, errDNFPlan
 		}
 	}
-	return plan, others, nil
+	return p.plan, p.others, nil
+}
+
+func (p *dnfPlanReader) readLine(line string) error {
+	if line == "" {
+		return nil
+	}
+	if !p.table {
+		if line == "Nothing to do." {
+			p.current = true
+		}
+		if dnfHeader.MatchString(line) {
+			p.table = true
+		}
+		return nil
+	}
+	if line == "Transaction Summary:" {
+		if p.summary {
+			return errDNFPlan
+		}
+		p.summary = true
+		return nil
+	}
+	if p.summary {
+		return p.readSummary(line)
+	}
+	if action := dnfAction(line); action != "" {
+		p.action = action
+		return nil
+	}
+	return p.readPackage(line)
+}
+
+func dnfAction(line string) string {
+	switch line {
+	case "Upgrading:":
+		return "Upgrading"
+	case "Installing:", "Installing dependencies:":
+		return "Installing"
+	case "Removing:", "Removing dependent packages:", "Removing unused dependencies:":
+		return "Removing"
+	case "Downgrading:":
+		return "Downgrading"
+	case "Reinstalling:":
+		return "Reinstalling"
+	}
+	return ""
+}
+
+func (p *dnfPlanReader) readSummary(line string) error {
+	if m := dnfCount.FindStringSubmatch(line); m != nil {
+		if _, exists := p.reported[m[1]]; exists {
+			return errDNFPlan
+		}
+		p.reported[m[1]], _ = strconv.Atoi(m[2])
+		return nil
+	}
+	// dnf emits these informational messages between its table and confirmation.
+	if strings.HasPrefix(line, "Total size of inbound packages is ") || strings.HasPrefix(line, "After this operation, ") || line == "The operation will only download packages for the transaction." {
+		return nil
+	}
+	return errDNFPlan
+}
+
+func (p *dnfPlanReader) readPackage(line string) error {
+	if m := dnfReplacement.FindStringSubmatch(line); m != nil {
+		previous := p.previous
+		if (previous.action != "Upgrading" && previous.action != "Downgrading" && previous.action != "Reinstalling") || previous.name != m[1] || previous.arch != m[2] || !rpmVersion.MatchString(m[3]) {
+			return errDNFPlan
+		}
+		p.plan = append(p.plan, dnfChange{"Replacing", m[1], m[2], m[3], m[4]})
+		p.counts["Replacing"]++
+		p.previous = dnfChange{}
+		return nil
+	}
+	m := dnfRow.FindStringSubmatch(line)
+	action := p.action
+	if m == nil || action == "" || !rpmVersion.MatchString(m[3]) {
+		return errDNFPlan
+	}
+	if !slices.Contains(dockerRPMPackages, m[1]) || action == "Removing" || action == "Downgrading" || action == "Reinstalling" {
+		p.others = append(p.others, safeRPMPackageName(m[1]))
+	}
+	p.previous = dnfChange{action, m[1], m[2], m[3], m[4]}
+	p.plan = append(p.plan, p.previous)
+	p.counts[action]++
+	return nil
 }
 
 var rpmName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9+._-]*$`)
