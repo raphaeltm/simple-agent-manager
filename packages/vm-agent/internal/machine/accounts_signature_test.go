@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -340,5 +341,12 @@ func TestACancelledStartKeepsTheShieldRecord(t *testing.T) {
 	}
 	if r.slots.get("WS1").SecretShielded {
 		t.Error("an unshielded start kept the record")
+	}
+}
+
+// Only a Mac signs a new agent before it installs it; Linux machines have no codesign.
+func TestOnlyAMacSignsItsAgent(t *testing.T) {
+	if signsAgent != (runtime.GOOS == "darwin") {
+		t.Errorf("signsAgent=%t on %s", signsAgent, runtime.GOOS)
 	}
 }

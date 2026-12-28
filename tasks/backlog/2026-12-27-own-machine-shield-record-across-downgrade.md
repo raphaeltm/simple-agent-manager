@@ -17,7 +17,8 @@ This needs a downgrade to a release before #3322 and a slot start during it. It 
 
 The same holds on a Mac, where the protection is the pipe hand-over (`CALLBACK_TOKEN_FD`) and the hardened-runtime
 signature (`agentMemoryProtected` in `packages/vm-agent/internal/machine/accounts_signature.go`): an agent from
-before #3328 starts a slot without either and leaves the record as it found it.
+before #3322 starts a slot without either and leaves the record as it found it. One from between #3322 and #3328
+clears it, because its Mac launcher reports no protection.
 
 ## Acceptance Criteria
 

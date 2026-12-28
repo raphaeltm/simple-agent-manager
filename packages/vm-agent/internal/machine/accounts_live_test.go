@@ -42,6 +42,10 @@ func TestAccountsOnARealMac(t *testing.T) {
 	if err := command(ctx, "/bin/cp", os.Getenv("SAM_AGENT_BINARY"), layout.Binary()); err != nil {
 		t.Fatal(err)
 	}
+	// As Go links it, the agent has no hardened runtime: the service's signing below is what adds it.
+	if err := agentSignatureProtects(ctx, layout.Binary()); err == nil {
+		t.Fatal("the agent is already signed with the hardened runtime, so the signing proves nothing")
+	}
 	made, err := newAccountLauncher(ctx, layout)
 	if err != nil {
 		t.Fatal(err)
