@@ -128,7 +128,8 @@ async function setup(
           CF_ACCOUNT_ID: tunnelCf.accountId,
           CF_ZONE_ID: tunnelCf.zoneId,
         }
-      : {}),
+      : // Unset now means Cloudflare Tunnel; without the tunnel fake, run the public-IP path.
+        { VM_AGENT_TRANSPORT: 'vm-public-dns' }),
   };
   const attempts: Promise<unknown>[] = [];
   const scheduledAlarms: number[] = [];

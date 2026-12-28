@@ -2,7 +2,7 @@
  * Rule 74 pair for deployment nodes on the box's reverse tunnel. The condition is "this
  * installation carries app ingress through the box"; the signal is the installed transport
  * extension plus a node's stored transport. They diverge on a Cloudflare install, where a
- * deployment node must keep today's transport and its public app ingress, whatever the role.
+ * deployment node must keep its configured transport and its public app ingress, whatever the role.
  *
  * Every value goes through the real resolver (`resolveManagedNodeTransport`) and the real
  * release-record writer (`upsertReleaseRouteRecords`); only the DNS write itself is recorded. The
@@ -39,8 +39,9 @@ beforeEach(() => {
 // Runs first: the Cloudflare Worker never installs the reverse-tunnel extension.
 describe('Cloudflare-shaped installation (no extension installed): divergence', () => {
   it.each([
-    [undefined, null],
-    ['', null],
+    // Unset is the default, Cloudflare Tunnel; only an explicit vm-public-dns stays direct.
+    [undefined, 'cloudflare-tunnel'],
+    ['', 'cloudflare-tunnel'],
     ['vm-public-dns', null],
     ['cloudflare-tunnel', 'cloudflare-tunnel'],
   ] as const)('VM_AGENT_TRANSPORT=%j keeps a deployment node on %j', (configured, expected) => {

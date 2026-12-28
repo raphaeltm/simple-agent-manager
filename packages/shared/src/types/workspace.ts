@@ -53,8 +53,9 @@ export type NodeClass = 'managed' | 'user-owned';
 
 /**
  * Node transport — how the control plane and browser reach the node's vm-agent.
- * - 'vm-public-dns' (default for managed cloud VMs): proxied A record → public IP, Origin CA TLS.
- * - 'cloudflare-tunnel': proxied CNAME → {tunnelUUID}.cfargotunnel.com; cloudflared is the sole
+ * - 'vm-public-dns' (deprecated; legacy managed VMs, `VM_AGENT_TRANSPORT=vm-public-dns`, and
+ *   installations whose token cannot create tunnels): proxied A record → public IP, Origin CA TLS.
+ * - 'cloudflare-tunnel' (default for new managed cloud VMs): proxied CNAME → {tunnelUUID}.cfargotunnel.com; cloudflared is the sole
  *   ingress and vm-agent serves plain HTTP on loopback. Tunnel presence ⇒ skip A-record backfill.
  * Null for nodes (e.g. cf-container) where transport is implicit.
  */

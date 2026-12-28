@@ -57,27 +57,28 @@ Fork [simple-agent-manager](https://github.com/raphaeltm/simple-agent-manager) o
 
 In the Cloudflare account from Step 1, enable R2 first if it is not already active. Then open `https://dash.cloudflare.com/<account-id>/api-tokens` → Create Custom Token:
 
-| Permission Type | Resource               | Access |
-| --------------- | ---------------------- | ------ |
-| Account         | Cloudflare Workers: D1 | Edit   |
-| Account         | Workers KV Storage     | Edit   |
-| Account         | Workers R2 Storage     | Edit   |
-| Account         | Workers Scripts        | Edit   |
-| Account         | Workers Observability  | Read   |
-| Account         | Cloudflare Pages       | Edit   |
-| Account         | AI Gateway             | Edit   |
-| Account         | Containers             | Edit   |
-| Account         | SSL and Certificates   | Edit   |
-| Zone            | DNS                    | Edit   |
-| Zone            | Workers Routes         | Edit   |
-| Zone            | SSL and Certificates   | Edit   |
-| Zone            | Zone                   | Read   |
+| Permission Type | Resource                              | Access |
+| --------------- | ------------------------------------- | ------ |
+| Account         | Cloudflare Workers: D1                | Edit   |
+| Account         | Workers KV Storage                    | Edit   |
+| Account         | Workers R2 Storage                    | Edit   |
+| Account         | Workers Scripts                       | Edit   |
+| Account         | Workers Observability                 | Read   |
+| Account         | Cloudflare Pages                      | Edit   |
+| Account         | AI Gateway                            | Edit   |
+| Account         | Containers                            | Edit   |
+| Account         | SSL and Certificates                  | Edit   |
+| Account         | Cloudflare One Connector: cloudflared | Edit   |
+| Zone            | DNS                                   | Edit   |
+| Zone            | Workers Routes                        | Edit   |
+| Zone            | SSL and Certificates                  | Edit   |
+| Zone            | Zone                                  | Read   |
 
 Set **Zone Resources** to your specific domain and **Account Resources** to your account.
 
-The default deploy configures AI Gateway and writes Analytics Engine data, so keep the **AI Gateway** permission and enable **Analytics Engine** even if every user brings their own model keys. SAM also enables the Cloudflare Container instant-session runtime by default, so **Containers: Edit** is required for the default Worker deploy. The same deploy automatically builds and versions the container vm-agent; no prebuilt image, registry credential, or manual vm-agent version is required. The **Account → SSL and Certificates → Edit** permission is required for issuing per-node Origin CA certificates used for VM-agent TLS — without it, new nodes cannot obtain a TLS certificate and will fail to boot.
+The default deploy configures AI Gateway and writes Analytics Engine data, so keep the **AI Gateway** permission and enable **Analytics Engine** even if every user brings their own model keys. SAM also enables the Cloudflare Container instant-session runtime by default, so **Containers: Edit** is required for the default Worker deploy. The same deploy automatically builds and versions the container vm-agent; no prebuilt image, registry credential, or manual vm-agent version is required. The **Account → SSL and Certificates → Edit** permission is required for issuing per-node Origin CA certificates used for VM-agent TLS on the deprecated public-IP transport (including the fallback described below) — without it, such nodes cannot obtain a TLS certificate and will fail to boot.
 
-**Optional — VM Cloudflare Tunnels:** To use outbound-only VM agent connections for newly provisioned workspace and deployment VMs, grant the runtime token **Account → Cloudflare One Connector: cloudflared → Edit** (the API catalog calls this `Cloudflare One Connector: cloudflared Write`) and set the GitHub Environment variable `VM_AGENT_TRANSPORT` to `cloudflare-tunnel`. Manual deployments use `CF_API_TOKEN` for runtime operations, so update that token before enabling the setting. The installer includes this permission in newly created runtime tokens; existing installations need their runtime token permission updated. DNS Edit is also required. No per-machine token setup is needed: SAM creates, configures, and removes the tunnels. [Machines that people add themselves](/docs/architecture/security/#machines-people-add-themselves) always connect through a tunnel, whatever this setting says, so they need the same permission. Existing VMs and instant containers keep their current transport, and deployment VMs keep serving app routes on their public IP. See [VM transport configuration](/docs/reference/configuration/#vm-transport-and-tls).
+**Required — VM Cloudflare Tunnels:** New workspace and deployment VMs connect outbound through a Cloudflare Tunnel by default, so the runtime token needs **Account → Cloudflare One Connector: cloudflared → Edit** (the API catalog calls this `Cloudflare One Connector: cloudflared Write`) along with DNS Edit. Manual deployments use `CF_API_TOKEN` for runtime operations, so grant it on that token. The installer includes this permission in newly created runtime tokens; older installations should add it to their runtime token in the Cloudflare dashboard (no redeploy needed). No per-machine token setup is needed: SAM creates, configures, and removes the tunnels. If the token lacks the permission and `VM_AGENT_TRANSPORT` is unset, SAM still creates VMs, with the deprecated public-IP transport, and shows a warning naming the permission in **Admin → Errors**, as long as the installation has never created a Cloudflare tunnel. Once it has (for a VM or a machine someone added), a token that loses the permission stops new VMs with an error naming it rather than moving them to public addresses. To choose public-IP transport on purpose on a GitHub Actions deployment, set the GitHub Environment variable `VM_AGENT_TRANSPORT` to `vm-public-dns`; that transport is deprecated and will be removed in a later release. The installation service has no setting for it (a SAM moved to the installer keeps the value it already ran with), so on an installer-run installation grant the permission instead. [Machines that people add themselves](/docs/architecture/security/#machines-people-add-themselves) always connect through a tunnel, whatever this setting says. Existing VMs and instant containers keep their current transport, and deployment VMs keep serving app routes on their public IP: the tunnel carries only SAM's own connection to the VM agent. See [VM transport configuration](/docs/reference/configuration/#vm-transport-and-tls).
 
 **Optional — Account Analytics read:** Add **Account → Account Analytics → Read** so superadmins see what the Cloudflare account costs. It powers the Cloudflare card on **Admin → Health & cost** (a daily usage-derived estimate of this month's Cloudflare cost and a projection) and the Analytics Engine charts on **Admin → Analytics**. Without it, the Cloudflare card says the token cannot read account analytics and what to add; the Admin → Analytics charts and the optional daily analytics forward fail with a generic error. Runtime tokens created by the installer do not include this permission yet. You can add it to an existing token in the Cloudflare dashboard; no redeploy is needed. See [Health & cost](/docs/guides/admin-settings/#cloudflare-cost-snapshot).
 
@@ -1022,7 +1023,7 @@ Check that your GitHub App's Callback URL matches your `BASE_DOMAIN` exactly: `h
 
 ### Origin CA Certificate Error (1016)
 
-Your API token is missing the **Account → SSL and Certificates → Edit** permission. New nodes require this permission so the API Worker can sign the node-generated CSR via Cloudflare Origin CA for VM-agent TLS. Edit the token in the Cloudflare dashboard and add it.
+Your API token is missing the **Account → SSL and Certificates → Edit** permission. Nodes on the deprecated public-IP transport (chosen with `VM_AGENT_TRANSPORT=vm-public-dns`, or the fallback when the token cannot create tunnels) require this permission so the API Worker can sign the node-generated CSR via Cloudflare Origin CA for VM-agent TLS. Edit the token in the Cloudflare dashboard and add it.
 
 ### Rotating legacy shared Origin CA certificates
 

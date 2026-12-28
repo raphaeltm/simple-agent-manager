@@ -6,7 +6,12 @@ import { generateCloudInit } from '@simple-agent-manager/cloud-init';
 import { ProviderError } from '@simple-agent-manager/providers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ensureReverseTunnelLease, releaseNonLiveReverseTunnelLeases, releaseUnallocatedReverseTunnelLease, runReverseTunnelLeaseSweep } from '../../../src/selfhost/reverse-tunnel/leases';
+import {
+  ensureReverseTunnelLease,
+  releaseNonLiveReverseTunnelLeases,
+  releaseUnallocatedReverseTunnelLease,
+  runReverseTunnelLeaseSweep,
+} from '../../../src/selfhost/reverse-tunnel/leases';
 import { installReverseTunnelTransport } from '../../../src/selfhost/reverse-tunnel/transport';
 import { buildNodeProviderLabels } from '../../../src/services/node-provider-labels';
 import { releaseTerminatedNodeIngress } from '../../../src/services/node-provisioning-ingress';
@@ -161,7 +166,8 @@ describe('reverse-tunnel provisioning', () => {
     expect(leases(node.id)).toEqual([]);
   });
 
-  it.each([undefined, 'vm-public-dns'])(
+  // An unset setting now means Cloudflare Tunnel (node-transport-default.test.ts covers it).
+  it.each(['vm-public-dns'])(
     'control: with VM_AGENT_TRANSPORT=%j a managed node stays on public DNS with no lease',
     async (transport) => {
       setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
@@ -207,7 +213,8 @@ describe('reverse-tunnel provisioning', () => {
     });
   });
 
-  it.each([undefined, 'vm-public-dns'])(
+  // An unset setting now means Cloudflare Tunnel (node-transport-default.test.ts covers it).
+  it.each(['vm-public-dns'])(
     'control: with VM_AGENT_TRANSPORT=%j a deployment node keeps public ingress and its Origin CA',
     async (transport) => {
       setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
@@ -228,26 +235,45 @@ describe('reverse-tunnel provisioning', () => {
     'durable resume recovers its original reverse lease after transport changes to %j',
     async (transport) => {
       const node = await freshNode();
-      const durable = { createdAt: Date.now(), initialIncarnationId: readNode(node.id)!.incarnation!, incarnationId: crypto.randomUUID() };
-      mocks.createVM.mockRejectedValueOnce(new ProviderError('hetzner', undefined, 'socket hang up'));
-      await expect(provisionNode(node.id, env, undefined, { durableAllocation: durable })).rejects.toThrow();
+      const durable = {
+        createdAt: Date.now(),
+        initialIncarnationId: readNode(node.id)!.incarnation!,
+        incarnationId: crypto.randomUUID(),
+      };
+      mocks.createVM.mockRejectedValueOnce(
+        new ProviderError('hetzner', undefined, 'socket hang up')
+      );
+      await expect(
+        provisionNode(node.id, env, undefined, { durableAllocation: durable })
+      ).rejects.toThrow();
       const before = leases(node.id);
       const firstCredential = mocks.cloudInitVars[0]?.reverseTunnelCredential;
       expect(typeof firstCredential).toBe('string');
       const listVMs = vi.fn().mockImplementation(async (labels) => [{ ...vmFor(), labels }]);
-      mocks.createProvider.mockResolvedValue({ ...provider, provider: { ...provider.provider, listVMs } });
+      mocks.createProvider.mockResolvedValue({
+        ...provider,
+        provider: { ...provider.provider, listVMs },
+      });
       setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
       const statements = vi.spyOn(env.DATABASE, 'prepare');
-      await expect(provisionNode(node.id, env, undefined, { durableAllocation: durable })).resolves.toEqual({ allocationConfirmed: true });
+      await expect(
+        provisionNode(node.id, env, undefined, { durableAllocation: durable })
+      ).resolves.toEqual({ allocationConfirmed: true });
       expect(listVMs).toHaveBeenCalledOnce();
       expect(mocks.createVM).toHaveBeenCalledOnce();
       expect(readNode(node.id)?.transport).toBe('reverse-tunnel');
       expect(leases(node.id)).toEqual(before);
       expect(mocks.cloudInitVars).toHaveLength(2);
       expect(mocks.cloudInitVars[1]?.reverseTunnelCredential).toBe(firstCredential);
-      expect(statements.mock.calls.some(([sql]) => /(?:INSERT INTO|UPDATE) node_reverse_tunnel_leases/i.test(sql))).toBe(false);
+      expect(
+        statements.mock.calls.some(([sql]) =>
+          /(?:INSERT INTO|UPDATE) node_reverse_tunnel_leases/i.test(sql)
+        )
+      ).toBe(false);
       await deleteNodeResourcesStrict(node.id, USER, env);
-      expect(leases(node.id)).toMatchObject([{ status: 'released', releaseReason: 'runtime_terminated' }]);
+      expect(leases(node.id)).toMatchObject([
+        { status: 'released', releaseReason: 'runtime_terminated' },
+      ]);
     }
   );
 
@@ -257,9 +283,19 @@ describe('reverse-tunnel provisioning', () => {
     sqlite.prepare("UPDATE nodes SET transport='reverse-tunnel' WHERE id=?").run(node.id);
     setEnv(reverseEnv({ VM_AGENT_TRANSPORT: 'vm-public-dns' }));
     const statements = vi.spyOn(env.DATABASE, 'prepare');
-    await expect(ensureReverseTunnelLease(env, { nodeId: node.id, userId: USER, runtimeIncarnationId: incarnation })).rejects.toThrow('Reverse tunnel is disabled');
+    await expect(
+      ensureReverseTunnelLease(env, {
+        nodeId: node.id,
+        userId: USER,
+        runtimeIncarnationId: incarnation,
+      })
+    ).rejects.toThrow('Reverse tunnel is disabled');
     expect(leases(node.id)).toEqual([]);
-    expect(statements.mock.calls.some(([sql]) => /(?:INSERT INTO|UPDATE) node_reverse_tunnel_leases/i.test(sql))).toBe(false);
+    expect(
+      statements.mock.calls.some(([sql]) =>
+        /(?:INSERT INTO|UPDATE) node_reverse_tunnel_leases/i.test(sql)
+      )
+    ).toBe(false);
   });
 
   it.each([
@@ -276,7 +312,13 @@ describe('reverse-tunnel provisioning', () => {
     const incarnation = readNode(node.id)!.incarnation!;
     sqlite.prepare(`UPDATE nodes SET ${mutation} WHERE id=?`).run(node.id);
     setEnv(reverseEnv({ VM_AGENT_TRANSPORT: 'vm-public-dns' }));
-    await expect(ensureReverseTunnelLease(env, { nodeId: node.id, userId: USER, runtimeIncarnationId: incarnation })).rejects.toMatchObject({ code });
+    await expect(
+      ensureReverseTunnelLease(env, {
+        nodeId: node.id,
+        userId: USER,
+        runtimeIncarnationId: incarnation,
+      })
+    ).rejects.toMatchObject({ code });
     expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
   });
 
@@ -284,9 +326,17 @@ describe('reverse-tunnel provisioning', () => {
     const node = await freshNode();
     await provisionNode(node.id, env);
     const incarnation = readNode(node.id)!.incarnation!;
-    sqlite.prepare("UPDATE node_reverse_tunnel_leases SET status='released' WHERE node_id=?").run(node.id);
+    sqlite
+      .prepare("UPDATE node_reverse_tunnel_leases SET status='released' WHERE node_id=?")
+      .run(node.id);
     setEnv(reverseEnv({ VM_AGENT_TRANSPORT: 'vm-public-dns' }));
-    await expect(ensureReverseTunnelLease(env, { nodeId: node.id, userId: USER, runtimeIncarnationId: incarnation })).rejects.toMatchObject({ code: 'lease_released' });
+    await expect(
+      ensureReverseTunnelLease(env, {
+        nodeId: node.id,
+        userId: USER,
+        runtimeIncarnationId: incarnation,
+      })
+    ).rejects.toMatchObject({ code: 'lease_released' });
   });
 
   it('a durable resume adopts the same lease and re-derives the same credential', async () => {
@@ -428,100 +478,159 @@ describe('the installed reverse driver owns cleanup across admission changes', (
   it.each([undefined, 'vm-public-dns', 'cloudflare-tunnel'])(
     'sweep after selection changes to %j releases all nonlive owners and preserves live ones',
     async (transport) => {
-      const gone = await freshNode(); const replaced = await freshNode();
-      const terminated = await freshNode(); const live = await freshNode();
+      const gone = await freshNode();
+      const replaced = await freshNode();
+      const terminated = await freshNode();
+      const live = await freshNode();
       const labelledDeleted = await freshNode();
-      for (const node of [gone, replaced, terminated, live, labelledDeleted]) await provisionNode(node.id, env);
+      for (const node of [gone, replaced, terminated, live, labelledDeleted])
+        await provisionNode(node.id, env);
       sqlite.prepare('DELETE FROM nodes WHERE id=?').run(gone.id);
-      sqlite.prepare("UPDATE nodes SET runtime_incarnation_id='replacement' WHERE id=?").run(replaced.id);
-      sqlite.prepare("UPDATE nodes SET runtime_termination_confirmed_at='2026-01-01T00:00:00.000Z' WHERE id=?").run(terminated.id);
+      sqlite
+        .prepare("UPDATE nodes SET runtime_incarnation_id='replacement' WHERE id=?")
+        .run(replaced.id);
+      sqlite
+        .prepare(
+          "UPDATE nodes SET runtime_termination_confirmed_at='2026-01-01T00:00:00.000Z' WHERE id=?"
+        )
+        .run(terminated.id);
       sqlite.prepare("UPDATE nodes SET status='deleted' WHERE id=?").run(labelledDeleted.id);
       setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
       expect(await runReverseTunnelLeaseSweep(env)).toEqual({ released: 3 });
       expect(await runReverseTunnelLeaseSweep(env)).toEqual({ released: 0 });
-      for (const node of [gone, replaced, terminated]) expect(leases(node.id)).toMatchObject([{ status: 'released' }]);
-      for (const node of [live, labelledDeleted]) expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
+      for (const node of [gone, replaced, terminated])
+        expect(leases(node.id)).toMatchObject([{ status: 'released' }]);
+      for (const node of [live, labelledDeleted])
+        expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
     }
   );
 });
 
 describe('F19 release paths', () => {
-  it.each([undefined, 'vm-public-dns', 'cloudflare-tunnel'])('a confirmed direct provider delete releases only its exact incarnation after selection changes to %j', async (transport) => {
+  it.each([undefined, 'vm-public-dns', 'cloudflare-tunnel'])(
+    'a confirmed direct provider delete releases only its exact incarnation after selection changes to %j',
+    async (transport) => {
+      const node = await freshNode();
+      await provisionNode(node.id, env);
+      const sibling = await freshNode();
+      await provisionNode(sibling.id, env);
+      const current = readNode(node.id)!;
+      setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
+      await deleteCreatedProviderVmDirectly({
+        env,
+        provider: provider.provider,
+        providerInstanceId: current.providerInstanceId!,
+        nodeId: node.id,
+        runtimeIncarnationId: current.incarnation,
+      });
+      expect(mocks.deleteVM).toHaveBeenCalledWith(current.providerInstanceId);
+      expect(leases(node.id)).toMatchObject([
+        { status: 'released', releaseReason: 'provider_vm_deleted_directly' },
+      ]);
+      expect(leases(sibling.id)).toMatchObject([{ status: 'active' }]);
+    }
+  );
+  it('a failed direct provider delete does not release a possibly live lease', async () => {
     const node = await freshNode();
     await provisionNode(node.id, env);
-    const sibling = await freshNode(); await provisionNode(sibling.id, env);
-    const current = readNode(node.id)!;
-    setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
-    await deleteCreatedProviderVmDirectly({ env, provider: provider.provider,
-      providerInstanceId: current.providerInstanceId!, nodeId: node.id,
-      runtimeIncarnationId: current.incarnation });
-    expect(mocks.deleteVM).toHaveBeenCalledWith(current.providerInstanceId);
-    expect(leases(node.id)).toMatchObject([{ status: 'released', releaseReason: 'provider_vm_deleted_directly' }]);
-    expect(leases(sibling.id)).toMatchObject([{ status: 'active' }]);
-  });
-  it('a failed direct provider delete does not release a possibly live lease', async () => {
-    const node = await freshNode(); await provisionNode(node.id, env);
     mocks.deleteVM.mockRejectedValueOnce(new Error('provider unreachable'));
     const current = readNode(node.id)!;
-    await deleteCreatedProviderVmDirectly({ env, provider: provider.provider,
-      providerInstanceId: current.providerInstanceId!, nodeId: node.id, runtimeIncarnationId: current.incarnation });
+    await deleteCreatedProviderVmDirectly({
+      env,
+      provider: provider.provider,
+      providerInstanceId: current.providerInstanceId!,
+      nodeId: node.id,
+      runtimeIncarnationId: current.incarnation,
+    });
     expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
   });
   it('the backstop recovers a failed teardown release, then is idempotent and preserves a live sibling', async () => {
-    const node = await freshNode(); const live = await freshNode();
-    await provisionNode(node.id, env); await provisionNode(live.id, env);
+    const node = await freshNode();
+    const live = await freshNode();
+    await provisionNode(node.id, env);
+    await provisionNode(live.id, env);
     const prepare = env.DATABASE.prepare.bind(env.DATABASE);
     let failed = false;
     vi.spyOn(env.DATABASE, 'prepare').mockImplementation((sql) => {
       if (!failed && /UPDATE node_reverse_tunnel_leases/.test(sql)) {
-        failed = true; throw new Error('one failed lease release');
+        failed = true;
+        throw new Error('one failed lease release');
       }
       return prepare(sql);
     });
     await deleteNodeResourcesStrict(node.id, USER, env);
-    expect(failed).toBe(true); expect(readNode(node.id)?.proof).toBeTruthy();
+    expect(failed).toBe(true);
+    expect(readNode(node.id)?.proof).toBeTruthy();
     expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
     expect(await runReverseTunnelLeaseSweep(env)).toEqual({ released: 1 });
     expect(await runReverseTunnelLeaseSweep(env)).toEqual({ released: 0 });
     expect(leases(node.id)).toMatchObject([{ status: 'released' }]);
     expect(leases(live.id)).toMatchObject([{ status: 'active' }]);
   });
-  it.each([true, false])('providerless destroying inventory found=%s releases only on confirmed deletion', async (found) => {
-    const node = await freshNode(); await provisionNode(node.id, env);
-    const current = readNode(node.id)!;
-    const nodeCreatedAt = new Date(Date.now() - 7200000).toISOString();
-    const vm = { ...vmFor(), id: current.providerInstanceId!,
-      labels: buildNodeProviderLabels({ nodeId: node.id, isDeploymentNode: false,
-        runtimeIncarnationId: current.incarnation!, environmentLabel: 'test',
-        installationId: env.SAM_INSTALLATION_ID! }),
-      createdAt: new Date(Date.now() - 3600000).toISOString() };
-    sqlite.prepare(`UPDATE nodes SET status='destroying', provider_instance_id=NULL,
+  it.each([true, false])(
+    'providerless destroying inventory found=%s releases only on confirmed deletion',
+    async (found) => {
+      const node = await freshNode();
+      await provisionNode(node.id, env);
+      const current = readNode(node.id)!;
+      const nodeCreatedAt = new Date(Date.now() - 7200000).toISOString();
+      const vm = {
+        ...vmFor(),
+        id: current.providerInstanceId!,
+        labels: buildNodeProviderLabels({
+          nodeId: node.id,
+          isDeploymentNode: false,
+          runtimeIncarnationId: current.incarnation!,
+          environmentLabel: 'test',
+          installationId: env.SAM_INSTALLATION_ID!,
+        }),
+        createdAt: new Date(Date.now() - 3600000).toISOString(),
+      };
+      sqlite
+        .prepare(
+          `UPDATE nodes SET status='destroying', provider_instance_id=NULL,
       created_at=?, workload_role='workspace', capacity_source_id='source-1',
       placement_credential_source='user', placement_credential_reference='cred-1',
       placement_credential_version=1, placement_credential_fingerprint='fingerprint-1',
       capacity_pool_scope='user', capacity_pool_revision=1, capacity_source_generation=1,
       capacity_pool_id='pool-1', capacity_pool_candidate_id='candidate-1',
-      provider_instance_vcpu_count=4, provider_instance_memory_mb=8192 WHERE id=?`).run(nodeCreatedAt, node.id);
-    mocks.createProvider.mockResolvedValueOnce({ ...provider, provider: { ...provider.provider,
-      listVMs: vi.fn().mockResolvedValue(found ? [vm] : []), getVM: vi.fn().mockResolvedValue(vm) } });
-    const deletion = deleteNodeResourcesStrict(node.id, USER, env);
-    if (found) {
-      await expect(deletion).resolves.toMatchObject({ runtimeTerminationConfirmedAt: expect.any(String) });
-      expect(mocks.deleteVM).toHaveBeenCalled();
-      expect(leases(node.id)).toMatchObject([{ status: 'released' }]);
-    } else {
-      await expect(deletion).rejects.toThrow();
-      expect(mocks.deleteVM).not.toHaveBeenCalled();
-      expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
+      provider_instance_vcpu_count=4, provider_instance_memory_mb=8192 WHERE id=?`
+        )
+        .run(nodeCreatedAt, node.id);
+      mocks.createProvider.mockResolvedValueOnce({
+        ...provider,
+        provider: {
+          ...provider.provider,
+          listVMs: vi.fn().mockResolvedValue(found ? [vm] : []),
+          getVM: vi.fn().mockResolvedValue(vm),
+        },
+      });
+      const deletion = deleteNodeResourcesStrict(node.id, USER, env);
+      if (found) {
+        await expect(deletion).resolves.toMatchObject({
+          runtimeTerminationConfirmedAt: expect.any(String),
+        });
+        expect(mocks.deleteVM).toHaveBeenCalled();
+        expect(leases(node.id)).toMatchObject([{ status: 'released' }]);
+      } else {
+        await expect(deletion).rejects.toThrow();
+        expect(mocks.deleteVM).not.toHaveBeenCalled();
+        expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
+      }
     }
-  });
+  );
 });
 
 describe('lease allocation bounds and C18', () => {
   it('distinguishes full, cooling, reusable and unknown release time at a 20k-port outer bound', async () => {
-    env.REVERSE_TUNNEL_PORT_RANGE_START = '20000'; env.REVERSE_TUNNEL_PORT_RANGE_END = '39999';
+    env.REVERSE_TUNNEL_PORT_RANGE_START = '20000';
+    env.REVERSE_TUNNEL_PORT_RANGE_END = '39999';
     const node = await freshNode();
-    sqlite.prepare("UPDATE nodes SET runtime_incarnation_id='new-incarnation', runtime_termination_confirmed_at=NULL, transport='reverse-tunnel' WHERE id=?").run(node.id);
+    sqlite
+      .prepare(
+        "UPDATE nodes SET runtime_incarnation_id='new-incarnation', runtime_termination_confirmed_at=NULL, transport='reverse-tunnel' WHERE id=?"
+      )
+      .run(node.id);
     // More historical rows than the maximum candidate range, with production indexes.
     sqlite.exec(`WITH RECURSIVE ports(p) AS (SELECT 20000 UNION ALL SELECT p+1 FROM ports WHERE p<39999)
       INSERT INTO node_reverse_tunnel_leases(id,node_id,user_id,runtime_incarnation_id,port,credential_hash,status,created_at,updated_at)
@@ -530,33 +639,62 @@ describe('lease allocation bounds and C18', () => {
       INSERT INTO node_reverse_tunnel_leases(id,node_id,user_id,runtime_incarnation_id,port,credential_hash,status,created_at,updated_at,released_at)
       SELECT 'history-'||n,'old-node-'||n,'user','incarnation',20000,'hash','released','old','old','2000-01-01T00:00:00.000Z' FROM history;`);
     const input = { nodeId: node.id, userId: USER, runtimeIncarnationId: 'new-incarnation' };
-    await expect(ensureReverseTunnelLease(env, input)).rejects.toMatchObject({ code: 'port_range_exhausted' });
+    await expect(ensureReverseTunnelLease(env, input)).rejects.toMatchObject({
+      code: 'port_range_exhausted',
+    });
     const now = Date.now();
-    sqlite.prepare("UPDATE node_reverse_tunnel_leases SET status='released', released_at=? WHERE id='lease-20000'").run(new Date(now).toISOString());
-    await expect(ensureReverseTunnelLease(env, input)).rejects.toMatchObject({ code: 'port_range_cooling_down' });
+    sqlite
+      .prepare(
+        "UPDATE node_reverse_tunnel_leases SET status='released', released_at=? WHERE id='lease-20000'"
+      )
+      .run(new Date(now).toISOString());
+    await expect(ensureReverseTunnelLease(env, input)).rejects.toMatchObject({
+      code: 'port_range_cooling_down',
+    });
     sqlite.exec("UPDATE node_reverse_tunnel_leases SET released_at=NULL WHERE id='lease-20000'");
-    await expect(ensureReverseTunnelLease(env, input)).rejects.toMatchObject({ code: 'port_range_cooling_down' });
-    sqlite.prepare("UPDATE node_reverse_tunnel_leases SET released_at=? WHERE id='lease-20000'").run(new Date(now-181000).toISOString());
+    await expect(ensureReverseTunnelLease(env, input)).rejects.toMatchObject({
+      code: 'port_range_cooling_down',
+    });
+    sqlite
+      .prepare("UPDATE node_reverse_tunnel_leases SET released_at=? WHERE id='lease-20000'")
+      .run(new Date(now - 181000).toISOString());
     await expect(ensureReverseTunnelLease(env, input)).resolves.toMatchObject({ port: 20000 });
-    await expect(ensureReverseTunnelLease(env, { ...input, userId: 'foreign-user' })).rejects.toMatchObject({ code: 'lease_released' });
+    await expect(
+      ensureReverseTunnelLease(env, { ...input, userId: 'foreign-user' })
+    ).rejects.toMatchObject({ code: 'lease_released' });
   });
   it.each([undefined, 'cloudflare-tunnel', 'vm-public-dns', 'reverse-tunnel'])(
     'C18: without an installed reverse driver all releases/sweep issue zero SQL even with selection %j',
     async (transport) => {
-      const node = await freshNode(); await provisionNode(node.id, env);
+      const node = await freshNode();
+      await provisionNode(node.id, env);
       const incarnation = readNode(node.id)!.incarnation!;
       sqlite.prepare('DELETE FROM nodes WHERE id=?').run(node.id);
       setEnv(reverseEnv({ VM_AGENT_TRANSPORT: transport }));
       const prepare = vi.spyOn(env.DATABASE, 'prepare');
-      const installed = vi.spyOn(transportRegistry, 'nodeTransportExtension').mockReturnValue(undefined);
+      const installed = vi
+        .spyOn(transportRegistry, 'nodeTransportExtension')
+        .mockReturnValue(undefined);
       try {
-        expect(await releaseUnallocatedReverseTunnelLease(env, node.id, incarnation, 'control')).toBe(false);
+        expect(
+          await releaseUnallocatedReverseTunnelLease(env, node.id, incarnation, 'control')
+        ).toBe(false);
         expect(await releaseNonLiveReverseTunnelLeases(env, 'control')).toBe(0);
-        expect(await runReverseTunnelLeaseSweep(env)).toEqual({ released: null, skipReason: 'driver_not_installed' });
-        await releaseTerminatedNodeIngress(env, { id: node.id, runtime: 'vm', transport: 'reverse-tunnel' });
+        expect(await runReverseTunnelLeaseSweep(env)).toEqual({
+          released: null,
+          skipReason: 'driver_not_installed',
+        });
+        await releaseTerminatedNodeIngress(env, {
+          id: node.id,
+          runtime: 'vm',
+          transport: 'reverse-tunnel',
+        });
         expect(prepare).not.toHaveBeenCalled();
         expect(leases(node.id)).toMatchObject([{ status: 'active' }]);
-      } finally { installed.mockRestore(); prepare.mockRestore(); }
+      } finally {
+        installed.mockRestore();
+        prepare.mockRestore();
+      }
       // The same releasable row is cleaned when its owning build driver is installed.
       expect(await runReverseTunnelLeaseSweep(env)).toEqual({ released: 1 });
       expect(leases(node.id)).toMatchObject([{ status: 'released' }]);

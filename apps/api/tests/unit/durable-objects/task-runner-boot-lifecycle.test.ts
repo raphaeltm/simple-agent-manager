@@ -88,6 +88,8 @@ it('confirms old provider deletion before allocating one replacement that become
   const env = {
     DATABASE: createSqliteD1(sqlite),
     BASE_DOMAIN: 'example.test',
+    // These tests cover the public-IP path; an unset setting now means Cloudflare Tunnel.
+    VM_AGENT_TRANSPORT: 'vm-public-dns',
     ENVIRONMENT: 'test',
     ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('base64'),
     VM_ADMISSION_CONTROL_MODE: 'off',
