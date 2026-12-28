@@ -247,6 +247,29 @@ describe('follow-ups before first VM placement', () => {
     );
   });
 
+  it('shows no secret that the reason of an expired message quotes', async () => {
+    const f = await startingConversation();
+    await queueFollowup(f);
+    const token = `ghp_${'b'.repeat(36)}`;
+    await runInDurableObject(f.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE session_inbox SET expires_at = 1, last_error = ?`,
+        `fetch https://ws.example/prompt?sig=abc123 failed with ${token}`
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(f.stub);
+    await vi.waitFor(async () => {
+      const shown = (await f.stub.getMessages(f.chatSessionId, 20)).messages
+        .map((message) => String(message.content))
+        .filter((content) => content.includes('did not reach the agent'));
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toContain('https://ws.example/prompt?[REDACTED]');
+      expect(shown[0]).not.toContain(token);
+      expect(shown[0]).not.toContain('abc123');
+    });
+  });
+
   it('says nothing in an awake chat when a wake no person sent expires', async () => {
     const f = await startingConversation();
     // A parent wake is a kind the expiry sweep reports for a sleeping chat; in an awake one no

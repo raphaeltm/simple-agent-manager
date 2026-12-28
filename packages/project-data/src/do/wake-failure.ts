@@ -1,4 +1,8 @@
-import { createModuleLogger, serializeError } from '@simple-agent-manager/worker-core';
+import {
+  createModuleLogger,
+  redactCredentialTokens,
+  serializeError,
+} from '@simple-agent-manager/worker-core';
 
 import * as activity from './activity';
 import { createAttentionMarker } from './attention';
@@ -41,7 +45,14 @@ export function showUndeliveredMessage(
   expired: { targetSessionId: string; deliveryId: string; lastError: string | null },
   broadcastEvent: Broadcast
 ): void {
-  const { targetSessionId: sessionId, deliveryId, lastError } = expired;
+  const { targetSessionId: sessionId, deliveryId } = expired;
+  // The reason can quote what the VM answered or a transport error; it is shown in the chat.
+  const lastError = expired.lastError
+    ? redactCredentialTokens(expired.lastError, '[REDACTED]').replace(
+        /(https?:\/\/[^\s"'<>?#]+)\?[^\s"'<>#]*/gi,
+        '$1?[REDACTED]'
+      )
+    : null;
   const content = `Your last message did not reach the agent in time${lastError ? ` (${lastError})` : ''}. Send it again.`;
   const persisted = persistSystemMessage(sql, sessionId, content);
   if (persisted) announce(sessionId, content, persisted, broadcastEvent);
