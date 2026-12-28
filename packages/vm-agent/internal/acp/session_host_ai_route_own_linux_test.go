@@ -2,6 +2,8 @@ package acp
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -124,6 +126,20 @@ func TestAIRoute_OwnLinuxSlotWithoutAListenerRefusesTheStart(t *testing.T) {
 	f := newOwnLinuxSlotFixture(t, func(c *SamToolsConfig) { c.Proxy.Transport = nil })
 	err := f.startAgentAs(h.agentType, f.samAICredential(h))
 	f.assertRefused(t, err, samToolsFallbackNotConfigured, "Start a new chat on a new machine.")
+	if refused := f.aiReports("refused"); refused[0].context["runtime"] != "standalone" {
+		t.Fatalf("refusal runtime = %v, want standalone", refused[0].context["runtime"])
+	}
+}
+
+// A listener that cannot open on the slot's loopback (every port taken, the loopback address gone)
+// refuses the start too.
+func TestAIRoute_OwnLinuxSlotListenerFailureRefusesTheStart(t *testing.T) {
+	h := aiHarnesses[0]
+	f := newOwnLinuxSlotFixture(t, func(c *SamToolsConfig) {
+		c.Proxy.Listen = func(string, int) (net.Listener, error) { return nil, errors.New("no free port") }
+	})
+	err := f.startAgentAs(h.agentType, f.samAICredential(h))
+	f.assertRefused(t, err, samToolsFallbackListenerFailed, "start a new chat")
 	if refused := f.aiReports("refused"); refused[0].context["runtime"] != "standalone" {
 		t.Fatalf("refusal runtime = %v, want standalone", refused[0].context["runtime"])
 	}
