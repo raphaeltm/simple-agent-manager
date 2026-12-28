@@ -333,7 +333,9 @@ func runMacProbe(ctx context.Context, maxBytes int, name string, args ...string)
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/var/root", "LC_ALL=C"}
 	out := &macProbeBuffer{remaining: maxBytes}
-	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, io.Discard, toolOutputWait
+	// softwareupdate writes its successful "No new software available." result to stderr.
+	// Both streams share one bounded writer; only parsed metadata leaves this probe.
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, out, toolOutputWait
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("Apple check failed: %w", err)
 	}

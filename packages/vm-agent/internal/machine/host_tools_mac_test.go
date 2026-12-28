@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -59,6 +60,31 @@ func TestMacOSOffersNeverMistakeCommandLineToolsForXcode(t *testing.T) {
 	if !ok || noAction[0].RestartRequired != nil {
 		t.Fatalf("an absent action is unknown, not no restart: %+v", noAction)
 	}
+}
+
+func TestMacProbeReadsNoUpdatesFromStandardError(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := runMacProbe(t.Context(), 128, self, "-test.run=^TestMacProbeStandardErrorHelper$", "--", "mac-probe-stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offers, ok := readMacOSOffers(value); !ok || len(offers) != 0 {
+		t.Fatal("successful softwareupdate result on stderr must report no offers")
+	}
+	if _, err := runMacProbe(t.Context(), 8, self, "-test.run=^TestMacProbeStandardErrorHelper$", "--", "mac-probe-stderr"); err == nil {
+		t.Fatal("stderr must share the probe output limit")
+	}
+}
+
+func TestMacProbeStandardErrorHelper(t *testing.T) {
+	if os.Args[len(os.Args)-1] != "mac-probe-stderr" {
+		return
+	}
+	_, _ = os.Stderr.WriteString("No new software available.\n")
+	os.Exit(0)
 }
 
 func TestMacChecksOnlyObserveAndFailIndependently(t *testing.T) {
