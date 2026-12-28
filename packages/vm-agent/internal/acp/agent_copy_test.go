@@ -90,6 +90,7 @@ func testAgentSpec(version string) agentCopySpec {
 	return agentCopySpec{
 		agent:   "agent",
 		prepare: `set -eu; mkdir out; echo ` + version + ` > out/agent; head -c 300000 /dev/zero > out/data; tar -c -C out .`,
+		check:   `true`,
 		receive: `set -eu; staging="$(mktemp -d "$PWD/.sam-agent-copy.XXXXXX")"; trap 'rm -rf "$staging"' EXIT
 tar -x -f - -C "$staging"; trap - EXIT; echo "$staging"`,
 		activate: `set -eu; mv "$1/agent" agent; rm -rf "$1"`,
@@ -261,7 +262,10 @@ func TestAgentCopyFallsBackToNetwork(t *testing.T) {
 			_ = os.Mkdir(path, 0o700)
 		}},
 		"container cannot use it": {level: "INFO", arrange: func(_ *fakeDocker, spec *agentCopySpec) {
-			spec.receive = "echo 'a musl image' >&2; exit 3"
+			spec.check, spec.receive = "echo 'a musl image' >&2; exit 3", "touch receiving; exit 1"
+		}},
+		"the check itself fails": {level: "WARN", arrange: func(_ *fakeDocker, spec *agentCopySpec) {
+			spec.check = "exit 1"
 		}},
 		"unpacking fails": {level: "WARN", arrange: func(_ *fakeDocker, spec *agentCopySpec) {
 			spec.receive = "echo 'no space left' >&2; exit 2"
@@ -305,6 +309,9 @@ func TestAgentCopyFallsBackToNetwork(t *testing.T) {
 			f.noStaging("second")
 			if _, err := os.Stat(filepath.Join(f.root, "second", "activated")); err == nil {
 				t.Fatal("a path the container chose was used")
+			}
+			if _, err := os.Stat(filepath.Join(f.root, "second", "receiving")); err == nil {
+				t.Fatal("the copy was sent to a container that cannot use it")
 			}
 			if !strings.Contains(logs.String(), "level="+tc.level+" msg=\"Agent copy not used") {
 				t.Fatalf("the reason was not logged as %s: %s", tc.level, logs)
@@ -658,7 +665,7 @@ func TestAgentCopyScriptsAndScope(t *testing.T) {
 
 func checkShell(t *testing.T, spec agentCopySpec) {
 	t.Helper()
-	for shell, script := range map[string]string{"bash": spec.prepare, "sh": spec.receive + "\n" + spec.activate} {
+	for shell, script := range map[string]string{"bash": spec.prepare, "sh": spec.check + "\n" + spec.receive + "\n" + spec.activate} {
 		if out, err := exec.Command(shell, "-n", "-c", script).CombinedOutput(); err != nil {
 			t.Errorf("%s: %s script: %v: %s", spec.agent, shell, err, out)
 		}

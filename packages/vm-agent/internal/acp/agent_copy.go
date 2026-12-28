@@ -86,6 +86,7 @@ func NewAgentCopies(cfg AgentCopyConfig) *AgentCopies {
 type agentCopySpec struct {
 	agent    string
 	prepare  string // throwaway container: installs the agent, writes a tar archive to stdout
+	check    string // workspace container: exits agentCopyNotForContainer when it cannot use the copy
 	receive  string // workspace container: unpacks stdin beside the target, prints the directory
 	activate string // workspace container: moves the unpacked agent ($1) into place
 }
@@ -199,16 +200,23 @@ func (c *AgentCopies) copyInto(ctx context.Context, stored string, target agentI
 	}
 	receiveCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	// On its own, without the archive on its stdin: Docker can lose the exit code and the message of
+	// a script that ends while it is still being sent data.
+	var stdout, stderr tailBuffer
+	check := exec.CommandContext(receiveCtx, target.dockerPath, "exec", "-u", "root", target.containerID, "sh", "-c", target.spec.check)
+	check.Stdout, check.Stderr = &stderr, &stderr
+	if err := check.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == agentCopyNotForContainer {
+			return fmt.Errorf("%w: %s", errAgentCopyNotForContainer, stderr.String())
+		}
+		return fmt.Errorf("check: %w: %s", err, stderr.String())
+	}
 	digest := sha256.New()
 	receive := exec.CommandContext(receiveCtx, target.dockerPath, "exec", "-i", "-u", "root", target.containerID, "sh", "-c", target.spec.receive)
 	receive.Stdin = io.TeeReader(file, digest)
-	var stdout, stderr tailBuffer
 	receive.Stdout, receive.Stderr = &stdout, &stderr
 	err = receive.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == agentCopyNotForContainer {
-		return fmt.Errorf("%w: %s", errAgentCopyNotForContainer, stderr.String())
-	}
 	// tar can stop before the end of the file. A damaged file goes whether or not it unpacked, or
 	// it would keep a new copy from being prepared.
 	_, readErr := io.Copy(digest, file)
