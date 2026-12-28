@@ -1,5 +1,5 @@
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
-import { type NodeDockerModeState, nodeDockerModeRefusal } from '../../services/node-docker-mode';
+import { nodeDockerModeRefusal,type NodeDockerModeState } from '../../services/node-docker-mode';
 import type { TaskRunnerContext } from './types';
 
 /**

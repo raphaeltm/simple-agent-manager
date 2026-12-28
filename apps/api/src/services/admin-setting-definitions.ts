@@ -13,7 +13,6 @@ import type { AppRouteDnsSettingName } from './admin-settings-app-route-dns-defi
 import type { ApprovedCommandSettingName } from './admin-settings-approved-commands-definitions';
 import type { DeploymentNodeExistenceSettingName } from './admin-settings-deployment-node-existence-definitions';
 import type { DevcontainerCacheSettingName } from './admin-settings-devcontainer-cache-definitions';
-import type { VmDockerSettingName } from './admin-settings-vm-docker-definitions';
 import { type GcpCatalogSettingName } from './admin-settings-gcp-catalog-definitions';
 import { type InfomaniakSettingName } from './admin-settings-infomaniak-definitions';
 import { type InstructionBudgetSettingName } from './admin-settings-instructions-definitions';
@@ -25,6 +24,7 @@ import { type OutboundSettingName } from './admin-settings-outbound-definitions'
 import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
 import type { TaskRunnerPlacementSettingName } from './admin-settings-task-runner-placement-definitions';
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
+import type { VmDockerSettingName } from './admin-settings-vm-docker-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
 import type { AiProxySettingName } from './ai-proxy-settings';

@@ -9,8 +9,8 @@ import { log } from '../../lib/logger';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
 import {
   NODE_DOCKER_MODE_COLUMNS_SQL,
-  type NodeDockerModeState,
   nodeDockerModeRefusal,
+  type NodeDockerModeState,
 } from '../../services/node-docker-mode';
 import {
   pastLifetimeAdmissionCutoffColumnSql,

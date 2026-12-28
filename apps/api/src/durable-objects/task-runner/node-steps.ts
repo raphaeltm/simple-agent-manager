@@ -13,18 +13,18 @@ import {
   normalizeAgentVersion,
 } from '../../services/node-agent-compatibility';
 import {
+  describeNodeDockerModeRefusal,
+  NODE_DOCKER_MODE_COLUMNS_SQL,
+  nodeDockerModeRefusal,
+  type NodeDockerModeState,
+} from '../../services/node-docker-mode';
+import {
   type CapacityAwareNodePlacementRow,
   capacityPoolNoCandidatesError,
   hasNoCapacityPoolCandidates,
   needsRegisteredMachine,
   resolveReusableNodeCapacitySnapshot,
 } from '../../services/placement-resolver';
-import {
-  describeNodeDockerModeRefusal,
-  NODE_DOCKER_MODE_COLUMNS_SQL,
-  type NodeDockerModeState,
-  nodeDockerModeRefusal,
-} from '../../services/node-docker-mode';
 import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-node-authority';
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
