@@ -106,22 +106,26 @@ func TestRunRootlessUsesTheUserDaemonInsteadOfRoots(t *testing.T) {
 	if status.Phase != "completed" {
 		t.Fatalf("phase = %q", status.Phase)
 	}
-	for _, rootOnly := range []string{"install-root-docker", "restart-root-docker", "root-metadata-service"} {
+	// The rootless setup installs its own pinned plugins; the root plugin steps must not
+	// touch its packages or apt sources.
+	for _, rootOnly := range []string{"install-root-docker", "restart-root-docker", "root-metadata-service", "buildx", "compose", "model-runner"} {
 		if log.has(rootOnly) {
 			t.Fatalf("rootless node ran root daemon step %q: %v", rootOnly, log.steps)
 		}
 	}
-	for _, want := range []string{"rootless-setup", "rootless-metadata-block", "buildx", "compose", "image-prepull", "devcontainer-cli"} {
+	for _, want := range []string{"rootless-setup", "rootless-metadata-block", "image-prepull", "devcontainer-cli"} {
 		if !log.has(want) {
 			t.Fatalf("missing step %q: %v", want, log.steps)
 		}
 	}
 	// Docker commands in later steps need the user's daemon up.
-	if log.index("rootless-setup") > log.index("buildx") || log.index("rootless-setup") > log.index("image-prepull") {
+	if log.index("rootless-setup") > log.index("image-prepull") {
 		t.Fatalf("setup must come before steps that use docker: %v", log.steps)
 	}
-	if got := stepStatus(t, status, "docker-restart"); got != "skipped" {
-		t.Fatalf("docker-restart = %q, want skipped", got)
+	for _, step := range []string{"docker-restart", stepBuildx, stepCompose, stepModelRunner} {
+		if got := stepStatus(t, status, step); got != "skipped" {
+			t.Fatalf("%s = %q, want skipped", step, got)
+		}
 	}
 	if got := stepStatus(t, status, "metadata-block"); got != "completed" {
 		t.Fatalf("metadata-block = %q, want completed", got)
@@ -175,5 +179,18 @@ func TestRunRootDaemonUnchanged(t *testing.T) {
 	}
 	if log.has("rootless-setup") || log.has("rootless-metadata-block") {
 		t.Fatalf("root node ran rootless steps: %v", log.steps)
+	}
+}
+
+// Control: a node on root's daemon still installs root's plugins.
+func TestRunRootDaemonStillRunsThePluginSteps(t *testing.T) {
+	log := &stepLog{}
+	if _, err := run(context.Background(), Config{SkipFirewall: true}, nil, recordingSteps(log, nil)); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, want := range []string{"install-root-docker", "buildx", "compose", "model-runner"} {
+		if !log.has(want) {
+			t.Fatalf("root node missing step %q: %v", want, log.steps)
+		}
 	}
 }

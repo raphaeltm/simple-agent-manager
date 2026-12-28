@@ -431,7 +431,7 @@ workspaces on. It is off by default. [What it changes, and what it does not yet 
   `docker_mode_problem`). Task placement, manual workspace creation and agent session creation
   place nothing on a machine whose report is missing, differs from what it was created with, or
   names a problem, and say why (`nodeDockerModeRefusal()`). A machine that cannot block its Docker
-  user from the cloud metadata service, or whose Docker daemon stops answering, reports that and
+  user from the cloud metadata service, or whose Docker daemon misses three checks in a row (`SAM_ROOTLESS_DAEMON_CHECK_FAILURES`), reports that and
   takes no new workspaces.
 - **Existing machines are not converted.** Remove them, or let them retire, to move a pool over.
 

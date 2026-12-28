@@ -3,6 +3,7 @@ package rootlessdocker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,31 +14,185 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
-// fakeHost models the commands the host runs: the user database and the iptables
-// OUTPUT chain. Each command reads and changes this state, so a test sees what the
+// fakeHost models the commands the host runs: the user database, the daemon, and the
+// iptables OUTPUT chain. The metadata block is the real script setup.sh generates, run
+// against a fake iptables that keeps the chain in a directory, so a test sees what the
 // real sequence of commands leaves behind, not a scripted answer.
 type fakeHost struct {
 	mu              sync.Mutex
 	users           map[string]string
-	rules           map[string]bool
-	failInsert      error
 	failUseradd     error
 	setupErr        error
 	setupArgs       []string
 	setupScript     []byte
-	insertCount     int
 	commandCount    int
-	dockerVersion   string // what `docker version --format {{.Server.Version}}` returns
-	dockerVerErr    error  // when set, that command fails
+	dockerVerErr    error // when set, the daemon does not answer
 	dockerVerArgs   []string
 	dockerVerCalled int
+	blockScript     string // the rendered block script
+	binDir          string // holds the fake iptables and ip6tables
+	iptState        string // the fake OUTPUT chain, one file per rule
 }
 
 func newFakeHost() *fakeHost {
-	return &fakeHost{users: map[string]string{}, rules: map[string]bool{}, dockerVersion: "29.10.2"}
+	return &fakeHost{users: map[string]string{}}
 }
 
-func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+// fakeIptables keeps each rule as a file named after it. -I appends to "inserts" and
+// fails while "fail-insert" exists.
+const fakeIptables = `#!/bin/sh
+fam=$(basename "$0")
+[ "$1" = "-w" ] && shift
+op="$1"; chain="$2"; shift 2
+if [ "$op" = "-I" ]; then shift; fi
+key="$chain $*"
+[ "$fam" = ip6tables ] && key="v6 $key"
+file="$FAKE_IPT_STATE/rule-$(printf '%s' "$key" | tr -c 'A-Za-z0-9.-' '_')"
+case "$op" in
+  -C) [ -e "$file" ] || { echo "iptables: Bad rule" >&2; exit 1; } ;;
+  -I) echo x >> "$FAKE_IPT_STATE/inserts"
+      if [ -e "$FAKE_IPT_STATE/fail-insert" ]; then echo "iptables: permission denied" >&2; exit 4; fi
+      printf '%s' "$key" > "$file" ;;
+  *) exit 9 ;;
+esac
+`
+
+// renderBlockScript runs setup.sh's own lines that derive the subordinate range and
+// generate the block script, with the subuid file and the IPv6 probe pointed at test
+// files, and writes the script to f.blockScript.
+func (f *fakeHost) renderBlockScript(t *testing.T, subuid string, ipv6 bool) error {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	subuidFile := filepath.Join(dir, "subuid")
+	if err := os.WriteFile(subuidFile, []byte(subuid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inet6 := filepath.Join(dir, "if_inet6")
+	if ipv6 {
+		if err := os.WriteFile(inet6, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Split(string(setupScript), "\n")
+	start, end := -1, -1
+	for i, l := range lines {
+		if start < 0 && strings.HasPrefix(l, `subuid_range="$(awk`) {
+			start = i
+		}
+		if start >= 0 && i > start && l == "SCRIPT" {
+			end = i
+			break
+		}
+	}
+	if start < 0 || end < 0 {
+		t.Fatal("block script generation not found in setup.sh")
+	}
+	var body []string
+	sawPath := false
+	for _, l := range lines[start : end+1] {
+		switch {
+		case l == "block_script="+MetadataBlockScript:
+			sawPath = true
+			continue
+		case strings.HasPrefix(l, "install -d"):
+			continue
+		case strings.HasPrefix(l, `write_if_changed "$block_script" 0755 <<SCRIPT`):
+			l = "cat <<SCRIPT"
+		}
+		l = strings.ReplaceAll(l, "/etc/subuid", subuidFile)
+		l = strings.ReplaceAll(l, "/proc/net/if_inet6", inet6)
+		body = append(body, l)
+	}
+	if !sawPath {
+		t.Fatalf("setup.sh does not write the block script to %s", MetadataBlockScript)
+	}
+	script := "set -euo pipefail\nuser=sam-docker\nuid=1002\n" + strings.Join(body, "\n") + "\n"
+	out, err := exec.Command(bash, "-c", script).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("%w: %s", err, exitErr.Stderr)
+		}
+		return err
+	}
+	return os.WriteFile(f.blockScript, out, 0o755)
+}
+
+func (f *fakeHost) installFakeIptables(t *testing.T) {
+	t.Helper()
+	f.binDir = t.TempDir()
+	f.iptState = t.TempDir()
+	f.blockScript = filepath.Join(t.TempDir(), "sam-docker-metadata-block.sh")
+	for _, name := range []string{"iptables", "ip6tables"} {
+		if err := os.WriteFile(filepath.Join(f.binDir, name), []byte(fakeIptables), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// rules lists the rules in the fake OUTPUT chain.
+func (f *fakeHost) rules(t *testing.T) map[string]bool {
+	t.Helper()
+	entries, err := os.ReadDir(f.iptState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := map[string]bool{}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "rule-") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(f.iptState, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules[string(raw)] = true
+	}
+	return rules
+}
+
+func (f *fakeHost) insertCount(t *testing.T) int {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.iptState, "inserts"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(raw), "x")
+}
+
+func (f *fakeHost) setFailInsert(t *testing.T, fail bool) {
+	t.Helper()
+	path := filepath.Join(f.iptState, "fail-insert")
+	if !fail {
+		_ = os.Remove(path)
+		return
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fakeHost) removeAllRules(t *testing.T) {
+	t.Helper()
+	entries, err := os.ReadDir(f.iptState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "rule-") {
+			_ = os.Remove(filepath.Join(f.iptState, e.Name()))
+		}
+	}
+}
+
+func (f *fakeHost) run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.commandCount++
@@ -62,47 +217,21 @@ func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...str
 		}
 		return nil, nil
 	case "docker":
-		// serverVersion: docker -H <host> version --format {{.Server.Version}}
 		f.dockerVerArgs = append([]string(nil), args...)
 		f.dockerVerCalled++
 		if f.dockerVerErr != nil {
 			return []byte("Cannot connect to the Docker daemon"), f.dockerVerErr
 		}
-		return []byte(f.dockerVersion + "\n"), nil
-	case "iptables", "ip6tables":
-		// args: -w -C|-I OUTPUT [1] rule...
-		op := args[1]
-		rule := args[2:]
-		if op == "-I" {
-			rule = append([]string{rule[0]}, rule[2:]...)
-		}
-		key := strings.Join(rule, " ")
-		if name == "ip6tables" {
-			key = "v6 " + key
-		}
-		switch op {
-		case "-C":
-			if f.rules[key] {
-				return nil, nil
-			}
-			return []byte("iptables: Bad rule"), errors.New("exit status 1")
-		case "-I":
-			f.insertCount++
-			if f.failInsert != nil {
-				return []byte("iptables: permission denied"), f.failInsert
-			}
-			f.rules[key] = true
-			return nil, nil
-		}
+		return []byte("29.10.2\n"), nil
+	case f.blockScript:
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Env = append(os.Environ(), "PATH="+f.binDir+":"+os.Getenv("PATH"), "FAKE_IPT_STATE="+f.iptState)
+		return cmd.CombinedOutput()
 	}
 	return nil, errors.New("unexpected command " + name)
 }
 
-func (f *fakeHost) removeAllRules() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.rules = map[string]bool{}
-}
+const testSubuid = "other:100000:65536\nsam-docker:165536:65536\n"
 
 func testSettings() config.DockerConfig {
 	return config.DockerConfig{
@@ -121,12 +250,13 @@ func preparedHost(t *testing.T, fake *fakeHost) *Host {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	dir := t.TempDir()
-	host.subuidFile = filepath.Join(dir, "subuid")
-	if err := os.WriteFile(host.subuidFile, []byte("other:100000:65536\nsam-docker:165536:65536\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if fake.blockScript == "" {
+		fake.installFakeIptables(t)
+		if err := fake.renderBlockScript(t, testSubuid, false); err != nil {
+			t.Fatalf("render block script: %v", err)
+		}
 	}
-	host.inet6File = filepath.Join(dir, "no-ipv6")
+	host.blockScript = fake.blockScript
 	return host
 }
 
@@ -178,62 +308,11 @@ func TestSetupRunsTheEmbeddedScriptWithTheNodeSettings(t *testing.T) {
 	}
 }
 
-func TestSetupCapturesTheServerVersionAndReportIncludesIt(t *testing.T) {
-	fake := newFakeHost()
-	fake.dockerVersion = "29.10.2"
-	host := preparedHost(t, fake)
-	if err := host.Setup(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if fake.dockerVerCalled != 1 {
-		t.Fatalf("server version read %d times, want 1", fake.dockerVerCalled)
-	}
-	// It must ask the node's own rootless socket, not root's daemon.
-	wantArgs := []string{"-H", "unix:///run/user/1002/docker.sock", "version", "--format", "{{.Server.Version}}"}
-	if strings.Join(fake.dockerVerArgs, " ") != strings.Join(wantArgs, " ") {
-		t.Fatalf("docker version args = %v, want %v", fake.dockerVerArgs, wantArgs)
-	}
-	mode, problem, version := host.Report(context.Background())
-	if mode != Mode || problem != "" || version != "29.10.2" {
-		t.Fatalf("Report = (%q, %q, %q), want (%q, \"\", 29.10.2)", mode, problem, version, Mode)
-	}
-}
-
-func TestSetupReportsNoVersionWhenTheDaemonCannotBeRead(t *testing.T) {
-	fake := newFakeHost()
-	fake.dockerVerErr = errors.New("exit status 1")
-	host := preparedHost(t, fake)
-	// A failed version read is not fatal: setup still succeeds (setup.sh already verified
-	// and failed closed on a real version mismatch), the version is just left empty.
-	if err := host.Setup(context.Background()); err != nil {
-		t.Fatalf("setup must not fail on a version-read error: %v", err)
-	}
-	if _, _, version := host.Report(context.Background()); version != "" {
-		t.Fatalf("version = %q, want empty", version)
-	}
-}
-
-func TestSetupFailureReportsNoVersion(t *testing.T) {
-	fake := newFakeHost()
-	fake.setupErr = errors.New("exit status 5")
-	host := preparedHost(t, fake)
-	if err := host.Setup(context.Background()); err == nil {
-		t.Fatal("setup must fail")
-	}
-	// A node whose setup failed (e.g. a pinned version mismatch) must not report a version.
-	if fake.dockerVerCalled != 0 {
-		t.Fatal("a failed setup must not read the server version")
-	}
-	if _, _, version := host.Report(context.Background()); version != "" {
-		t.Fatalf("version = %q, want empty on setup failure", version)
-	}
-}
-
 func TestReportBeforeSetupIsNotReported(t *testing.T) {
 	fake := newFakeHost()
 	host := preparedHost(t, fake)
 	before := fake.commandCount
-	mode, problem, _ := host.Report(context.Background())
+	mode, problem := host.Report(context.Background())
 	if mode != "" || problem != "" {
 		t.Fatalf("Report before setup = (%q, %q), want empty", mode, problem)
 	}
@@ -249,13 +328,13 @@ func TestReportKeepsASetupFailure(t *testing.T) {
 	if err := host.Setup(context.Background()); err == nil {
 		t.Fatal("setup must fail")
 	}
-	mode, problem, _ := host.Report(context.Background())
+	mode, problem := host.Report(context.Background())
 	if mode != Mode || !strings.Contains(problem, "rootless Docker setup failed") || !strings.Contains(problem, "did not answer") {
 		t.Fatalf("Report = (%q, %q)", mode, problem)
 	}
 	// A failed setup stays the reported problem until the agent restarts, so a later
 	// good metadata check cannot hide it.
-	if mode2, problem2, _ := host.Report(context.Background()); mode2 != Mode || problem2 != problem {
+	if mode2, problem2 := host.Report(context.Background()); mode2 != Mode || problem2 != problem {
 		t.Fatalf("second Report = (%q, %q)", mode2, problem2)
 	}
 }
@@ -277,111 +356,153 @@ func TestMetadataBlockIsAddedVerifiedAndRestored(t *testing.T) {
 		"OUTPUT -m owner --uid-owner 165536-231071 -d 169.254.169.254 -j DROP",
 		"OUTPUT -m owner --uid-owner 165536-231071 -d 169.254.42.42 -j DROP",
 	}
+	rules := fake.rules(t)
 	for _, want := range wantRules {
-		if !fake.rules[want] {
-			t.Fatalf("rule %q not added; rules = %v", want, fake.rules)
+		if !rules[want] {
+			t.Fatalf("rule %q not added; rules = %v", want, rules)
 		}
 	}
-	if len(fake.rules) != len(wantRules) {
-		t.Fatalf("rules = %v, want only %v (no IPv6 on this VM)", fake.rules, wantRules)
+	if len(rules) != len(wantRules) {
+		t.Fatalf("rules = %v, want only %v (no IPv6 on this VM)", rules, wantRules)
 	}
-	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
+	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("healthy Report = (%q, %q)", mode, problem)
 	}
 	// Existing rules are not added twice.
-	if fake.insertCount != len(wantRules) {
-		t.Fatalf("insert count = %d, want %d", fake.insertCount, len(wantRules))
+	if got := fake.insertCount(t); got != len(wantRules) {
+		t.Fatalf("insert count = %d, want %d", got, len(wantRules))
 	}
 
 	// Something flushes the chain (a reboot, a firewall reload): the next report
 	// puts the rules back and stays healthy.
-	fake.removeAllRules()
-	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
+	fake.removeAllRules(t)
+	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("Report after flush = (%q, %q)", mode, problem)
 	}
-	if len(fake.rules) != len(wantRules) || fake.insertCount != 2*len(wantRules) {
-		t.Fatalf("rules not restored; rules = %v inserts = %d", fake.rules, fake.insertCount)
+	if got := fake.insertCount(t); len(fake.rules(t)) != len(wantRules) || got != 2*len(wantRules) {
+		t.Fatalf("rules not restored; rules = %v inserts = %d", fake.rules(t), got)
 	}
 }
 
 func TestMetadataBlockCoversIPv6WhenTheVMHasIt(t *testing.T) {
 	fake := newFakeHost()
+	fake.installFakeIptables(t)
+	if err := fake.renderBlockScript(t, testSubuid, true); err != nil {
+		t.Fatal(err)
+	}
 	host := preparedHost(t, fake)
-	host.inet6File = host.subuidFile // any existing file: the VM has IPv6
 	if err := host.EnsureMetadataBlock(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	rules := fake.rules(t)
 	for _, want := range []string{
 		"v6 OUTPUT -m owner --uid-owner 1002 -d fd20:ce::254 -j DROP",
 		"v6 OUTPUT -m owner --uid-owner 165536-231071 -d fd20:ce::254 -j DROP",
 	} {
-		if !fake.rules[want] {
-			t.Fatalf("rule %q not added; rules = %v", want, fake.rules)
+		if !rules[want] {
+			t.Fatalf("rule %q not added; rules = %v", want, rules)
 		}
+	}
+	if len(rules) != 6 {
+		t.Fatalf("rules = %v, want four IPv4 and two IPv6", rules)
 	}
 }
 
 // Without the subordinate range the block would miss ids the Docker user can take, so
-// the node fails closed rather than blocking only the user's own id.
+// setup fails closed (and writes no script) rather than blocking only the user's own id.
 func TestMetadataBlockFailsClosedWithoutASubordinateRange(t *testing.T) {
 	fake := newFakeHost()
-	host := preparedHost(t, fake)
-	if err := os.WriteFile(host.subuidFile, []byte("other:100000:65536\n"), 0o644); err != nil {
-		t.Fatal(err)
+	fake.installFakeIptables(t)
+	err := fake.renderBlockScript(t, "other:100000:65536\n", false)
+	if err == nil || !strings.Contains(err.Error(), "no subordinate uid range for sam-docker") {
+		t.Fatalf("render err = %v, want a subordinate range failure", err)
 	}
-	if err := host.Setup(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	mode, problem, _ := host.Report(context.Background())
-	if mode != Mode || !strings.Contains(problem, "no subordinate uid range") {
-		t.Fatalf("Report = (%q, %q), want a subordinate range problem", mode, problem)
-	}
-	if len(fake.rules) != 0 {
-		t.Fatalf("rules added without the range: %v", fake.rules)
+	if _, statErr := os.Stat(fake.blockScript); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("a block script was written without the range: %v", statErr)
 	}
 }
 
-// A daemon that stops answering after setup (restart limit, lost socket) is reported,
-// so the node takes no work it cannot run.
+// A daemon that stops answering after setup (restart limit, lost socket) is reported
+// once it has missed DaemonCheckFailures checks in a row, so the node takes no work it
+// cannot run, and one slow answer does not take the node out of placement.
 func TestReportNamesADaemonThatStoppedAnswering(t *testing.T) {
 	fake := newFakeHost()
 	host := preparedHost(t, fake)
 	if err := host.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, problem, _ := host.Report(context.Background()); problem != "" {
+	if _, problem := host.Report(context.Background()); problem != "" {
 		t.Fatalf("healthy Report problem = %q", problem)
+	}
+	// It must ask the node's own rootless socket, not root's daemon.
+	wantArgs := []string{"-H", "unix:///run/user/1002/docker.sock", "version", "--format", "{{.Server.Version}}"}
+	if strings.Join(fake.dockerVerArgs, " ") != strings.Join(wantArgs, " ") {
+		t.Fatalf("docker args = %v, want %v", fake.dockerVerArgs, wantArgs)
 	}
 	fake.mu.Lock()
 	fake.dockerVerErr = errors.New("exit status 1")
 	fake.mu.Unlock()
-	mode, problem, version := host.Report(context.Background())
-	if mode != Mode || !strings.Contains(problem, "not answering") {
+	for i := 1; i < config.DefaultDaemonCheckFailures; i++ {
+		if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+			t.Fatalf("Report after %d missed answers = (%q, %q), want no problem yet", i, mode, problem)
+		}
+	}
+	mode, problem := host.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "has not answered 3 checks in a row") {
 		t.Fatalf("Report = (%q, %q), want a daemon problem", mode, problem)
 	}
-	if version != "29.10.2" {
-		t.Fatalf("version = %q, want the version captured at setup", version)
+	// One good answer clears it and starts the count again.
+	fake.mu.Lock()
+	fake.dockerVerErr = nil
+	fake.mu.Unlock()
+	if _, problem := host.Report(context.Background()); problem != "" {
+		t.Fatalf("Report after recovery = %q", problem)
+	}
+	fake.mu.Lock()
+	fake.dockerVerErr = errors.New("exit status 1")
+	fake.mu.Unlock()
+	if _, problem := host.Report(context.Background()); problem != "" {
+		t.Fatalf("one missed answer after recovery reported %q", problem)
 	}
 }
 
 func TestMetadataBlockThatCannotBeAppliedFailsClosed(t *testing.T) {
 	fake := newFakeHost()
-	fake.failInsert = errors.New("exit status 4")
 	host := preparedHost(t, fake)
+	fake.setFailInsert(t, true)
 	if err := host.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := host.EnsureMetadataBlock(context.Background()); err == nil || !strings.Contains(err.Error(), "add metadata block for uid 1002") {
+	if err := host.EnsureMetadataBlock(context.Background()); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("EnsureMetadataBlock err = %v", err)
 	}
-	mode, problem, _ := host.Report(context.Background())
-	if mode != Mode || !strings.Contains(problem, "add metadata block") {
+	// A missing block is reported at once: it is never debounced.
+	mode, problem := host.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "metadata block") {
 		t.Fatalf("Report = (%q, %q), want a metadata problem", mode, problem)
 	}
 	// Once the rule can be applied, the problem clears.
-	fake.failInsert = nil
-	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
+	fake.setFailInsert(t, false)
+	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("Report after recovery = (%q, %q)", mode, problem)
+	}
+}
+
+// An insert that iptables accepts but that does not take (the check still fails) is
+// caught by the script's own check after adding.
+func TestMetadataBlockScriptChecksEveryRuleAfterAddingIt(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	broken := strings.Replace(fakeIptables, `printf '%s' "$key" > "$file" ;;`, `: ;;`, 1)
+	if broken == fakeIptables {
+		t.Fatal("could not break the fake insert")
+	}
+	if err := os.WriteFile(filepath.Join(fake.binDir, "iptables"), []byte(broken), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := host.EnsureMetadataBlock(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "metadata block for uid 1002 to 169.254.169.254 (iptables) is missing after adding it") {
+		t.Fatalf("EnsureMetadataBlock err = %v", err)
 	}
 }
 
@@ -393,7 +514,7 @@ func TestUnavailableHostFailsEveryStepAndReportsWhy(t *testing.T) {
 	if err := u.EnsureMetadataBlock(context.Background()); err == nil {
 		t.Fatal("EnsureMetadataBlock must fail")
 	}
-	mode, problem, _ := u.Report(context.Background())
+	mode, problem := u.Report(context.Background())
 	if mode != Mode || !strings.Contains(problem, "rootless Docker unavailable") {
 		t.Fatalf("Report = (%q, %q)", mode, problem)
 	}
@@ -402,7 +523,7 @@ func TestUnavailableHostFailsEveryStepAndReportsWhy(t *testing.T) {
 func TestProblemIsClippedToTheStoredLength(t *testing.T) {
 	long := strings.Repeat("x", maxProblemLength*3)
 	u := Unavailable{Err: errors.New(long)}
-	if _, problem, _ := u.Report(context.Background()); len(problem) > maxProblemLength {
+	if _, problem := u.Report(context.Background()); len(problem) > maxProblemLength {
 		t.Fatalf("problem length = %d, want <= %d", len(problem), maxProblemLength)
 	}
 }

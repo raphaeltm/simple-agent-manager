@@ -26,7 +26,7 @@ func (s *Server) addRootlessDockerDiagnostics(ctx context.Context, tw *tar.Write
 	}
 	report := map[string]string{"configuredMode": s.config.Docker.Mode, "user": s.config.Docker.RootlessUser}
 	if box := s.dockerModeReporter.Load(); box != nil && box.reporter != nil {
-		report["appliedMode"], report["problem"], report["dockerVersion"] = box.reporter.Report(ctx)
+		report["appliedMode"], report["problem"] = box.reporter.Report(ctx)
 	}
 	addJSONToTar(tw, "rootless-docker-report.json", report)
 
@@ -36,6 +36,7 @@ func (s *Server) addRootlessDockerDiagnostics(ctx context.Context, tw *tar.Write
 	addCommandOutputToTar(ctx, tw, "rootless-docker-status.txt",
 		"systemctl", "--machine", name+"@", "--user", "status", rootlessdocker.DaemonUnit, noPager, "-l")
 	addCommandOutputToTar(ctx, tw, "rootless-docker-firewall.txt", "iptables", "-S", "OUTPUT")
+	addCommandOutputToTar(ctx, tw, "rootless-docker-firewall6.txt", "ip6tables", "-S", "OUTPUT")
 
 	account, err := user.Lookup(name)
 	if err != nil {
@@ -44,6 +45,9 @@ func (s *Server) addRootlessDockerDiagnostics(ctx context.Context, tw *tar.Write
 	}
 	addCommandOutputToTar(ctx, tw, "rootless-docker-units.txt",
 		"systemctl", "status", "sam-docker-metadata-block.service", "user@"+account.Uid+".service", noPager, "-l")
+	// Disk use of the daemon's data root, which lives in the user's home on the node disk.
+	addCommandOutputToTar(ctx, tw, "rootless-docker-disk.txt",
+		"du", "-sh", "--one-file-system", account.HomeDir+"/.local/share/docker")
 	addCommandOutputToTar(ctx, tw, "rootless-docker-journal.log",
 		"journalctl", "_UID="+account.Uid, "-n", rootlessDebugJournalLines, noPager, "-o", "short-iso")
 }

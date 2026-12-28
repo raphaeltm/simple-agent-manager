@@ -12,10 +12,10 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
-type fakeDockerModeReporter struct{ mode, problem, version string }
+type fakeDockerModeReporter struct{ mode, problem string }
 
-func (f fakeDockerModeReporter) Report(context.Context) (string, string, string) {
-	return f.mode, f.problem, f.version
+func (f fakeDockerModeReporter) Report(context.Context) (string, string) {
+	return f.mode, f.problem
 }
 
 // dockerModeCallbackPayloads drives the real ready and heartbeat senders against a fake
@@ -76,7 +76,6 @@ func TestDockerModeReachesReadyAndHeartbeat(t *testing.T) {
 		reporter    DockerModeReporter
 		wantMode    any
 		wantProblem any
-		wantVersion any // nil means the dockerVersion field must be absent
 		wantFields  bool
 	}{
 		// Deployment and standalone agents set no reporter and send no fields, as
@@ -85,17 +84,13 @@ func TestDockerModeReachesReadyAndHeartbeat(t *testing.T) {
 		// Before rootless setup has run the mode is unknown and left out, which the
 		// control plane reads as not reported yet.
 		{name: "mode not known yet", reporter: fakeDockerModeReporter{}, wantFields: false},
-		// A root node reports no version: the root path is unchanged and pins nothing.
-		{name: "root daemon", reporter: fakeDockerModeReporter{mode: "root"}, wantMode: "root", wantProblem: "", wantVersion: nil, wantFields: true},
-		// An empty version (daemon not yet read) is left out so it never clears a stored value.
-		{name: "rootless healthy no version yet", reporter: fakeDockerModeReporter{mode: "rootless"}, wantMode: "rootless", wantProblem: "", wantVersion: nil, wantFields: true},
-		{name: "rootless healthy with version", reporter: fakeDockerModeReporter{mode: "rootless", version: "29.10.2"}, wantMode: "rootless", wantProblem: "", wantVersion: "29.10.2", wantFields: true},
+		{name: "root daemon", reporter: fakeDockerModeReporter{mode: "root"}, wantMode: "root", wantProblem: "", wantFields: true},
+		{name: "rootless healthy", reporter: fakeDockerModeReporter{mode: "rootless"}, wantMode: "rootless", wantProblem: "", wantFields: true},
 		{
 			name:        "rootless with a problem",
-			reporter:    fakeDockerModeReporter{mode: "rootless", problem: "metadata block missing", version: "29.10.2"},
+			reporter:    fakeDockerModeReporter{mode: "rootless", problem: "metadata block missing"},
 			wantMode:    "rootless",
 			wantProblem: "metadata block missing",
-			wantVersion: "29.10.2",
 			wantFields:  true,
 		},
 	}
@@ -108,9 +103,8 @@ func TestDockerModeReachesReadyAndHeartbeat(t *testing.T) {
 				}
 				mode, hasMode := payload["dockerMode"]
 				problem, hasProblem := payload["dockerModeProblem"]
-				version, hasVersion := payload["dockerVersion"]
 				if !tc.wantFields {
-					if hasMode || hasProblem || hasVersion {
+					if hasMode || hasProblem {
 						t.Fatalf("%s payload must leave docker mode out, got %v", callback, payload)
 					}
 					continue
@@ -121,14 +115,6 @@ func TestDockerModeReachesReadyAndHeartbeat(t *testing.T) {
 				// A cleared problem is sent as "" so the control plane clears its record.
 				if !hasProblem || problem != tc.wantProblem {
 					t.Fatalf("%s dockerModeProblem = %v (present=%v), want %q", callback, problem, hasProblem, tc.wantProblem)
-				}
-				// An empty version is left out entirely so it never overwrites a stored one.
-				if tc.wantVersion == nil {
-					if hasVersion {
-						t.Fatalf("%s dockerVersion must be absent, got %v", callback, version)
-					}
-				} else if !hasVersion || version != tc.wantVersion {
-					t.Fatalf("%s dockerVersion = %v (present=%v), want %v", callback, version, hasVersion, tc.wantVersion)
 				}
 			}
 		})

@@ -17,6 +17,10 @@ const (
 	DefaultWorkloadSlice          = "sam-workload.slice"
 	DefaultMetadataCheckTimeout   = 5 * time.Second
 	DefaultNamespaceCheckInterval = 10 * time.Second
+	// DefaultDaemonCheckFailures is how many heartbeats in a row the rootless daemon must
+	// fail to answer before the node reports it as a problem, so one slow answer does
+	// not take the node out of placement (env: SAM_ROOTLESS_DAEMON_CHECK_FAILURES).
+	DefaultDaemonCheckFailures = 3
 	// DefaultRootlessDockerVersion pins the upstream docker-ce / docker-ce-cli /
 	// docker-ce-rootless-extras version the rootless daemon installs from Docker's apt
 	// repository. An unpinned stable channel would let an upstream release change or
@@ -59,6 +63,10 @@ type DockerConfig struct {
 	// listener is still in the daemon's current network namespace, which a daemon restart
 	// replaces (env: SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL, default 10s).
 	NamespaceCheckInterval time.Duration
+	// DaemonCheckFailures is how many checks in a row the daemon must fail to answer
+	// before it is reported as a problem (env: SAM_ROOTLESS_DAEMON_CHECK_FAILURES,
+	// default 3). A missing metadata block is reported at once, never debounced.
+	DaemonCheckFailures int
 }
 
 // Rootless reports whether this node runs workspaces on the user-owned daemon.
@@ -74,6 +82,7 @@ func loadDockerConfig() (DockerConfig, error) {
 		WorkloadSlice:          getEnv("SAM_WORKLOAD_SLICE", DefaultWorkloadSlice),
 		MetadataCheckTimeout:   getEnvDuration("SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", DefaultMetadataCheckTimeout),
 		NamespaceCheckInterval: getEnvDuration("SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL", DefaultNamespaceCheckInterval),
+		DaemonCheckFailures:    getEnvInt("SAM_ROOTLESS_DAEMON_CHECK_FAILURES", DefaultDaemonCheckFailures),
 		DockerVersion:          getEnv("SAM_ROOTLESS_DOCKER_VERSION", DefaultRootlessDockerVersion),
 		ContainerdVersion:      getEnv("SAM_ROOTLESS_CONTAINERD_VERSION", DefaultRootlessContainerdVersion),
 	}

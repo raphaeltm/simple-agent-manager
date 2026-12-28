@@ -304,9 +304,14 @@ func (p *provisionRun) dockerSteps(cfg Config, st hostSteps) error {
 		return err
 	}
 
+	// Steps 2a-2c add to root's Docker install. The rootless setup installs its own pinned
+	// buildx and Compose plugins from Docker's verified repository, and Model Runner is
+	// for deployment nodes, never rootless ones, so a rootless node skips all three.
+	skipPlugins := cfg.SkipDocker || cfg.Rootless != nil
+
 	// Step 2a: The BuildKit builder, for the devcontainer image cache. Without it
 	// devcontainers build with the legacy builder and no cache.
-	p.bestEffort(stepBuildx, cfg.SkipDocker, "Docker buildx plugin install failed, continuing", st.buildx)
+	p.bestEffort(stepBuildx, skipPlugins, "Docker buildx plugin install failed, continuing", st.buildx)
 
 	// Step 2b: Ensure a modern Docker Compose plugin. The Hetzner docker-ce base
 	// image (and the docker.io apt fallback) ship a compose plugin older than
@@ -314,7 +319,7 @@ func (p *provisionRun) dockerSteps(cfg Config, st hostSteps) error {
 	// `docker compose config` — breaking host-side build-and-publish for Model
 	// Runner compose files. A too-old plugin only affects the newer compose
 	// schema, so ordinary deploys still work if this fails.
-	p.bestEffort(stepCompose, cfg.SkipDocker, "Docker Compose plugin upgrade failed, continuing", st.compose)
+	p.bestEffort(stepCompose, skipPlugins, "Docker Compose plugin upgrade failed, continuing", st.compose)
 
 	// Step 2c: Docker Model Runner. Deployment compose files may declare
 	// `provider: {type: model}` services (Docker Model Runner). The runner is a
@@ -322,7 +327,7 @@ func (p *provisionRun) dockerSteps(cfg Config, st hostSteps) error {
 	// inference and is wired into dependent services via auto-injected
 	// {SERVICE}_URL/{SERVICE}_MODEL env vars. App nodes without model services
 	// still deploy normally if this fails.
-	p.bestEffort(stepModelRunner, cfg.SkipDocker, "Docker Model Runner install failed, continuing", st.modelRunner)
+	p.bestEffort(stepModelRunner, skipPlugins, "Docker Model Runner install failed, continuing", st.modelRunner)
 	return nil
 }
 

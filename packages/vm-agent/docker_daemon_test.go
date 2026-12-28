@@ -19,7 +19,7 @@ func TestPrepareDockerDaemonKeepsRootsDaemonWhenNotRootless(t *testing.T) {
 	if rootless != nil || network != nil {
 		t.Fatalf("root node got rootless=%v network=%v", rootless, network)
 	}
-	if mode, problem, _ := reporter.Report(context.Background()); mode != "root" || problem != "" {
+	if mode, problem := reporter.Report(context.Background()); mode != "root" || problem != "" {
 		t.Fatalf("Report = (%q, %q), want root with no problem", mode, problem)
 	}
 	if got := os.Getenv("DOCKER_HOST"); got != "" {
@@ -45,7 +45,7 @@ func TestUnavailableDockerDaemonFailsClosed(t *testing.T) {
 	if err := rootless.Setup(context.Background()); err == nil {
 		t.Fatal("setup must fail")
 	}
-	mode, problem, _ := reporter.Report(context.Background())
+	mode, problem := reporter.Report(context.Background())
 	if mode != rootlessdocker.Mode || !strings.Contains(problem, "cannot lock") {
 		t.Fatalf("Report = (%q, %q), want the preparation error", mode, problem)
 	}

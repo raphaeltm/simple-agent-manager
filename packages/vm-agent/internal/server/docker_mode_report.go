@@ -2,12 +2,11 @@ package server
 
 import "context"
 
-// DockerModeReporter says which Docker daemon this node runs workspaces on, any problem
-// keeping it safe, and the daemon's installed version. An empty mode means "not known
-// yet" and is left out of the callback, which the control plane reads as not reported.
-// An empty version (root nodes, or before the daemon answered) is left out too.
+// DockerModeReporter says which Docker daemon this node runs workspaces on and any
+// problem keeping it safe. An empty mode means "not known yet" and is left out of the
+// callback, which the control plane reads as not reported.
 type DockerModeReporter interface {
-	Report(ctx context.Context) (mode, problem, version string)
+	Report(ctx context.Context) (mode, problem string)
 }
 
 type dockerModeReporterBox struct{ reporter DockerModeReporter }
@@ -24,16 +23,11 @@ func (s *Server) addDockerMode(ctx context.Context, payload map[string]interface
 	if box == nil || box.reporter == nil {
 		return
 	}
-	mode, problem, version := box.reporter.Report(ctx)
+	mode, problem := box.reporter.Report(ctx)
 	if mode == "" {
 		return
 	}
 	payload["dockerMode"] = mode
 	// Always sent with the mode, so a cleared problem reaches the control plane.
 	payload["dockerModeProblem"] = problem
-	// The installed Docker version, when the daemon has reported one. Left out when empty
-	// (root nodes, or before the daemon answered) so it never clears a stored value.
-	if version != "" {
-		payload["dockerVersion"] = version
-	}
 }
