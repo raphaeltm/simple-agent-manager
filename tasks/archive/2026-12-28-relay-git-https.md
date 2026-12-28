@@ -9,7 +9,9 @@ Its unauthorized CONNECT path ends the socket without telling the client it will
 
 - [x] Reproduce with real Git's default negotiation, a trusted local TLS test remote and the embedded relay. Require a known ref and a relay report to rule out direct success.
 - [x] Frame the empty 407 and signal closure. Keep authentication mandatory and count only successful tunnels. No change to TLS, bypasses, report data or existing proxies.
-- [ ] Run the relay tests under the race detector. Verify Git push and fetch on a fresh rented staging VM with the default relay, and attach video evidence to the PR.
+- [x] Run the relay tests under the race detector. ACP and resource history passed, including all 11 network audit checks.
+
+The merge gate on [#3352](https://github.com/raphaeltm/simple-agent-manager/pull/3352) requires a Git push and fetch on a fresh rented staging VM with the default relay and an annotated recording. The PR tracks that result against the final commit.
 
 No new state or concurrency. A rejected CONNECT ends before any upstream connection.
 The client may open a fresh authenticated tunnel. Behavioral checks cover both outcomes.

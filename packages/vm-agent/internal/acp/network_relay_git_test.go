@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
 	"io"
@@ -46,14 +47,22 @@ func TestNetworkAuditGitHTTPS(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", remote.URL+"/repo", "refs/heads/main")
 	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
 	// Isolate Git from user config, credentials and any host loopback bypass.
 	cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0", "GIT_SSL_CAINFO=" + ca,
 	}, cfg.EnvVars...)
 	out, err := cmd.Output()
-	if err != nil || string(out) != ref {
-		t.Fatalf("git ls-remote: %v, expected main ref on stdout", err)
+	if err != nil {
+		// Avoid printing arbitrary Git diagnostics containing the proxy URL.
+		if exit, ok := err.(*exec.ExitError); ok && bytes.Contains(exit.Stderr, []byte("Proxy CONNECT aborted")) {
+			t.Fatal("git ls-remote: Proxy CONNECT aborted")
+		}
+		t.Fatalf("git ls-remote: %v", err)
+	}
+	if string(out) != ref {
+		t.Fatal("git ls-remote did not return the expected main ref")
 	}
 	select {
 	case r := <-sink.reports:
