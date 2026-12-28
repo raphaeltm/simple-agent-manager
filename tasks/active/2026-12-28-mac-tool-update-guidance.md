@@ -27,8 +27,10 @@ UI variants: (1) longer inline instructions per row; (2) short status per row wi
 - [x] Unit and cross-boundary tests; Darwin cross-build
 - [x] Mobile/desktop and both-theme Playwright evidence; docs sync
 - [x] Security-auditor, go-specialist and applicable local /do reviews
-- [ ] Quote one approved Mac rental/test plan when otherwise ready; real service/staging verification and Library MP4
-- [ ] Parent merge clearance, only own commits on current main, CI and CodeRabbit gates
+- [x] Coordinator relayed approval for one shared 24-hour Mac and accepted the bounded test plan; coordinator controls rental and handoff, subject to stock
+- [ ] Real service/staging verification and Library MP4 on that shared Mac
+- [x] Parent and machine-lock squash merges cleared; replay only this task's commits on current main
+- [ ] Final CI, task-completion review and trusted CodeRabbit gates
 
 ## Acceptance
 
@@ -39,3 +41,25 @@ Mac owner can see what to update and how, without SAM receiving account credenti
 Full Go machine/config tests and focused race tests pass; Darwin arm64 cross-build including the opt-in read-only live test passes. API route tests (64), web tools/Node tests (57), and final four Playwright cases (375/1280, both themes, owner disclosures/links and no Docker/update controls) pass. Root lint, typecheck and build pass. Full parallel tests hit twelve installer five-second timeouts; the serial installer run passed 853 tests, and the full web run passed 6,162 tests. The full serial root run reached its 15-minute limit without an API suite result; a bounded two-package retry is pending. Existing runtime-tunables failures are separately tracked. Security and Go review PASS; docs/constitution/test review PASS for local scope. Live Mac, staging MP4, CI and merge gates remain pending.
 
 Readability follow-up: extracted cached-offer filtering and failure assertions, replaced nested UI expressions, and made props read-only after Sonar feedback. Go/UI reviews reconfirmed PASS; focused race/web tests and web typechecking pass; final four-case browser audit passes (33.6s). Full-root test completion, current-head automated analysis, live Mac/staging evidence, task-completion review and merge clearance remain gates.
+
+## Machine-lock replay checkpoint
+
+Replayed four own commits onto main `e4f09e195` after #3332 merged. The sole conflict was in `MachineTools.tsx`: preserved the machine-lock refusal gate, signing before second-factor confirmation, both component imports and the Apple read-only allowlist defense. Three patches were otherwise unchanged. The coordinator cleared proceeding independently of Fedora #3333; whichever PR merges second rebases.
+
+On `58dc9913d`, root build/lint/typecheck, full Go machine/config tests, focused race tests and Darwin arm64 integration-test cross-build pass. API machine/tools/lock route tests pass 123; web tools/lock/Node tests pass 78. Fresh security, Go and UI reviews pass. The 14-case mobile/desktop browser audit passes in both themes, including Mac guidance, Linux second-factor confirmation and machine passkey flows; six current screenshots replaced their Library copies. Restored test dependencies and workspace package builds were refreshed before relying on results.
+
+The full serial root run passed 6,193 web tests but failed two unrelated, unchanged tests; both files passed all 26 tests in isolation. The remaining package run then passed all 37 tasks, including 20,480 API tests (8 skipped). One full web run without concurrent build/lint/browser work passed all 472 files and 6,195 tests (158.82 seconds). All packages are covered across these split runs; the initial single root invocation was not green. Track the timing investigation in [the backlog](../backlog/2026-12-28-web-comment-reader-chat-stop-test-timing.md). No test checks or security gates were weakened.
+
+Draft CI passed after the replay. Sonar's unchanged-main Darwin socket permission finding remains documented with an independent security review; the coordinator confirmed this check is optional. No socket permissions or scanner classifications were changed. No Mac has been rented or accessed by this task, and no actual Apple installation, sign-in or restart is planned for the read-only feature.
+
+### Correctness scope
+
+This replay reuses the unchanged machine-lock operation. The observer has one serial writer and mutex-protected publication/read boundaries. Its meaningful lifecycle orders can be enumerated; use this transition table and behavioral/race tests rather than introducing a TLA+ model for a read-only cache.
+
+| Event                                | Required result                                                         | Existing verification                                           |
+| ------------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Service starts or stops              | Observer follows service cancellation; bounded attempts and tickers end | `TestMacObserverUsesServiceLifetimeAndStops`                    |
+| Renewal during a blocked Apple probe | Read cached observations without waiting for Apple                      | `TestMacVersionReportNeverWaitsForAppleOrRunsXcode`             |
+| One source fails                     | Explicit unknown/failed state; other sources still run                  | `TestMacChecksOnlyObserveAndFailIndependently`                  |
+| Report reads overlap publication     | Coherent snapshot; published slices are not mutated                     | `TestMacObserverPublishesWhileReportsAreRead`, focused race run |
+| An Apple row claims it can update    | No mutation control; server still rejects Apple update requests         | Web tools and API route tests                                   |
