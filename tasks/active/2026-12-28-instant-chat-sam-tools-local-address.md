@@ -91,6 +91,10 @@ agent receives only a token-less local address.
 - [x] vm-agent: internal http host accepted only with the capability; rejected
       otherwise; loopback + own-Linux stand-in branches unchanged.
 
+- [x] The forward runs through the runtime's own loopback binding in a test on real workerd
+      (`tests/workers/sam-tools-loopback-workerd.test.ts`): owner served, foreign session
+      refused, only allowlisted headers arrive. Both cases fail with the old type check.
+
 ### Docs
 
 - [x] Update security docs: state plainly that this removes the SAM tools token from
@@ -115,3 +119,13 @@ agent receives only a token-less local address.
 - [ ] container replacement -> next call works
 - [ ] Durable Object rebuild while the container runs -> next call works
 - [ ] webhook-claim path works under the same address
+
+## Staging log
+
+- 2026-12-28 22:04-22:22Z, `staging`, commit 1dc148c12, first exercise: not passed. Interception
+  reached the right container's Durable Object, and a foreign session was refused, but every
+  permitted call was refused too (`no_loopback`, 404, fail closed). Cause: `samToolsLoopbackFrom`
+  accepted only `typeof 'object'`, while the runtime's `ctx.exports.default` is callable
+  (`'function'`); the unit test used a plain object. Fixed, with a test on real workerd.
+  Next: repeat the same exercise on the fixed head before any lifecycle or benchmark work. Use an
+  exact token comparison for the presence check, and run it in every chat.

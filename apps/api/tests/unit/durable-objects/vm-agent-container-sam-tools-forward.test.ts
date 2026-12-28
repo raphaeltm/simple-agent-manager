@@ -315,9 +315,14 @@ describe('samToolsLoopbackFrom', () => {
     expect(samToolsLoopbackFrom({ default: { fetch: 'not-a-function' } })).toBeNull();
   });
 
-  it('forwards through the default export fetch', async () => {
+  // On workerd the binding is a callable stub, so its `typeof` is 'function'
+  // (`tests/workers/sam-tools-loopback-workerd.test.ts` runs the real one).
+  it.each([
+    ['an object', (fetch: unknown) => ({ fetch })],
+    ['a callable stub', (fetch: unknown) => Object.assign(() => undefined, { fetch })],
+  ])('forwards through the default export fetch when it is %s', async (_shape, bind) => {
     const fetchSpy = vi.fn(async (_request: Request) => new Response('loop', { status: 200 }));
-    const loopback = samToolsLoopbackFrom({ default: { fetch: fetchSpy } });
+    const loopback = samToolsLoopbackFrom({ default: bind(fetchSpy) });
     const request = new Request('https://api.sammy.party/mcp', { method: 'POST' });
 
     const res = await loopback!(request);

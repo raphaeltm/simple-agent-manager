@@ -200,6 +200,8 @@ export async function handleSamToolsOutboundForContainer(
  * `ctx.exports.default` is the loopback binding to this Worker's default `fetch` handler (compat
  * date >= 2025-11-17). The project declares no `Cloudflare.GlobalProps.mainModule`, so the
  * generated `Cloudflare.Exports` type is empty; the value is checked structurally here instead.
+ * On workerd the binding is callable (`ctx.exports.default({ props })`), so its `typeof` is
+ * `'function'`, not `'object'`.
  */
 export function samToolsLoopbackFrom(exports: unknown): SamToolsLoopbackFetch | null {
   if (typeof exports !== 'object' || exports === null || !('default' in exports)) {
@@ -207,7 +209,7 @@ export function samToolsLoopbackFrom(exports: unknown): SamToolsLoopbackFetch | 
   }
   const self: unknown = exports.default;
   if (
-    typeof self !== 'object' ||
+    (typeof self !== 'object' && typeof self !== 'function') ||
     self === null ||
     !('fetch' in self) ||
     typeof self.fetch !== 'function'
