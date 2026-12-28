@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,11 +84,13 @@ type samToolsListeners struct {
 	// unguarded: what keeps listeners to their slot was not in force at the last check
 	// (sam_tools_guard.go). No listener adds a token meanwhile.
 	unguarded atomic.Bool
-	reportMu  sync.Mutex
-	reported  map[string]bool
-	config    samtools.Config
-	rotator   mcptoken.Rotator
-	newSecret func() (string, error)
+	// guardEvery is how often watchSamTools runs (samToolsGuardInterval).
+	guardEvery time.Duration
+	reportMu   sync.Mutex
+	reported   map[string]bool
+	config     samtools.Config
+	rotator    mcptoken.Rotator
+	newSecret  func() (string, error)
 	// open opens a listener; a test chooses the free port the system would offer.
 	open func(samtools.Config, samtools.ContainerNamespace, int, samtools.Upstream) (*samtools.Proxy, error)
 }
@@ -99,9 +102,10 @@ type slotListeners struct {
 
 func newSamToolsListeners(controlPlaneURL string) *samToolsListeners {
 	return &samToolsListeners{
-		slots:    map[string]*slotListeners{},
-		blocks:   map[string]*portBlock{},
-		reported: map[string]bool{},
+		slots:      map[string]*slotListeners{},
+		blocks:     map[string]*portBlock{},
+		reported:   map[string]bool{},
+		guardEvery: samToolsGuardInterval(os.Getenv),
 		config: samtools.Config{
 			Transport:         config.NewSamToolsProxyTransport(config.DefaultSamToolsProxyResponseHeaderTimeout, config.DefaultSamToolsProxyMaxIdleConnsPerHost),
 			ReadHeaderTimeout: config.DefaultSamToolsProxyReadHeaderTimeout,

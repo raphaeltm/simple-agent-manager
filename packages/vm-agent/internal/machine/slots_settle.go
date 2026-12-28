@@ -57,17 +57,11 @@ func (m *slotManager) adopt() error {
 // have been removed while it was off.
 func (m *slotManager) keep(ctx context.Context) {
 	// Running slots outlived the previous service, but their chats' SAM tools listeners did not.
-	// Reopening them needs no word from SAM.
-	for _, slot := range m.list() {
-		busy := m.busyLock(slot.WorkspaceID)
-		if !slot.HandedOver || slot.Deleting || slot.Failure != "" || !busy.TryLock() {
-			continue // settle checks it again
-		}
-		if err := m.ensureSamTools(ctx, slot.WorkspaceID); err != nil {
-			slog.Warn("machine: SAM tools listeners of a running slot not reopened yet", "workspaceId", slot.WorkspaceID, "error", err)
-		}
-		busy.Unlock()
-	}
+	// Reopening them needs no word from SAM, and neither do the checks that keep them safe.
+	m.reopenSamTools(ctx)
+	var watch sync.WaitGroup
+	defer watch.Wait()
+	watch.Go(func() { m.watchSamTools(ctx) })
 	select {
 	case <-m.answered:
 	case <-time.After(firstAnswerTimeout):
@@ -82,10 +76,6 @@ func (m *slotManager) keep(ctx context.Context) {
 // settle makes every slot what its record says: running, or gone, or stopped on a removed machine.
 // Slots outlive the supervisor, so after an update it finds them running; after a reboot it starts them.
 func (m *slotManager) settle(ctx context.Context) {
-	// What keeps the chats' SAM tools listeners to their chat may have been turned off meanwhile.
-	if m.holdsSamToolsPorts() {
-		_ = m.guardSamTools(ctx) // recorded; a failure closes the listeners
-	}
 	var all sync.WaitGroup
 	for _, slot := range m.list() {
 		all.Go(func() {

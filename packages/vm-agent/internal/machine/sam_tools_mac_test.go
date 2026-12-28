@@ -240,21 +240,34 @@ func TestAMacPortThatAnotherProgramHoldsIsSkipped(t *testing.T) {
 	}
 }
 
+// watch runs the manager's SAM tools checks every few milliseconds until the test ends.
+func watch(t *testing.T, m *slotManager) {
+	t.Helper()
+	m.samTools.guardEvery = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.watchSamTools(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func (l *stubLauncher) failGuard(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.guardErr = err
+}
+
 func TestAMacsListenersCloseWhileTheFilterIsMissingAndComeBack(t *testing.T) {
 	r, upstream := macToolsRig(t)
 	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
 	url := samEntry(t, got)["url"].(string)
 	callListener(t, url, "")
-	calls := len(upstream.auths)
+	watch(t, r.slots)
 
-	r.launcher.mu.Lock()
-	r.launcher.guardErr = errFilterMissing
-	r.launcher.mu.Unlock()
-	r.slots.settle(context.Background())
-	if answered(url) {
-		t.Fatal("a listener answered while the filter was missing")
-	}
-	if len(upstream.auths) != calls {
+	r.launcher.failGuard(errFilterMissing)
+	eventually(t, "the listener closes", func() bool { return !answered(url) })
+	calls := upstream.count()
+	time.Sleep(100 * time.Millisecond) // several checks
+	if answered(url) || upstream.count() != calls {
 		t.Fatal("a request reached SAM while the filter was missing")
 	}
 	eventually(t, "the reason is recorded", func() bool { return len(r.reports(t, "sam_tools_filter_missing")) == 1 })
@@ -264,13 +277,41 @@ func TestAMacsListenersCloseWhileTheFilterIsMissingAndComeBack(t *testing.T) {
 		t.Fatal("a chat got SAM tools while the filter was missing")
 	}
 
-	r.launcher.mu.Lock()
-	r.launcher.guardErr = nil
-	r.launcher.mu.Unlock()
-	r.slots.settle(context.Background())
-	if callListener(t, url, ""); upstream.last() != "Bearer "+realToken || len(upstream.auths) != calls+1 {
-		t.Fatalf("the listener did not come back: %q", upstream.last())
+	r.launcher.failGuard(nil)
+	eventually(t, "the listener comes back by itself", func() bool { return answered(url) })
+	if callListener(t, url, ""); upstream.last() != "Bearer "+realToken {
+		t.Fatalf("the listener sent %q", upstream.last())
 	}
+	eventually(t, "the recovery is recorded", func() bool {
+		found := r.reports(t, "sam_tools_filter_missing")
+		return len(found) == 2 && found[1]["level"] == "info"
+	})
+}
+
+func TestTheSamToolsCheckIntervalHasADefaultAndAnOverride(t *testing.T) {
+	for value, want := range map[string]time.Duration{
+		"": defaultSamToolsGuardInterval, "5s": 5 * time.Second, "soon": defaultSamToolsGuardInterval,
+		"-1s": defaultSamToolsGuardInterval, "0": defaultSamToolsGuardInterval,
+	} {
+		lookup := func(name string) string {
+			if name != samToolsGuardIntervalEnv {
+				t.Fatalf("read %s", name)
+			}
+			return value
+		}
+		if got := samToolsGuardInterval(lookup); got != want {
+			t.Errorf("%q: %v", value, got)
+		}
+	}
+	if newSamToolsListeners("https://api.example.test").guardEvery != defaultSamToolsGuardInterval {
+		t.Error("the default is not what a new service uses")
+	}
+}
+
+func (u *mcpUpstream) count() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.auths)
 }
 
 // answered says whether an MCP call to url got an answer.
@@ -379,4 +420,41 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 	if firstPort+2*accountLimit > firstSamToolsPort || firstSamToolsPort+samToolsBlock*accountLimit > 49152 {
 		t.Fatal("the SAM tools ports overlap other ports")
 	}
+}
+
+// While the service restarts its ports are not held; a chat that binds its own listener's port then
+// only loses its own SAM tools, sees why, and gets them back by itself once the port is free.
+func TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	port := entryPort(t, samEntry(t, got))
+	r.slots.releaseSamToolsPorts("WS1") // what the old process took with it
+	squat, err := net.Listen("tcp", loopbackPort(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squat.Close()
+
+	next := newSlotManager(r.layout, r.slots.cp, macLauncher{r.launcher, accountLauncher{r.layout}})
+	next.samTools.config.Transport = upstream.Client().Transport
+	next.samTools.guardEvery = 20 * time.Millisecond
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { next.keep(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done; next.releaseAllSamToolsPorts() })
+
+	eventually(t, "the taken port is recorded", func() bool {
+		found := r.reports(t, "sam_tools_port_taken")
+		return len(found) == 1 && found[0]["level"] == "warn"
+	})
+	_ = squat.Close()
+	eventually(t, "the listener is back", func() bool { return answered(url) && upstream.last() == "Bearer "+realToken })
+	eventually(t, "the recovery is recorded", func() bool {
+		found := r.reports(t, "sam_tools_port_taken")
+		return len(found) == 2 && found[1]["level"] == "info"
+	})
 }

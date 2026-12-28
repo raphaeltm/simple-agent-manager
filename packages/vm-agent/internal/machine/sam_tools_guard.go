@@ -3,15 +3,73 @@ package machine
 // What keeps each slot's SAM tools listeners to that slot must be in force whenever a listener is
 // open. In a container that is its network namespace, and there is nothing to check. On a Mac it is
 // the packet filter (accounts_sam_tools.go), which another program, the owner or an update of macOS
-// can turn off or reload. guardSamTools checks it before a listener opens and on every check of the
-// slots (settle, every slotCheckInterval). When it fails, every listener closes and none adds a token
-// until it passes again; then the next check opens them again at their addresses.
+// can turn off or reload. guardSamTools checks it before a listener opens and on its own timer
+// (watchSamTools, every samToolsGuardInterval). When it fails, every listener closes and none adds a
+// token until it passes again; then the next check opens them again at their addresses.
+//
+// Between two checks, rules that something else running as root removed leave the listeners open for
+// up to one interval. Only root on the machine can remove them, not a chat; the next check closes them.
 
 import (
 	"context"
 	"log/slog"
 	"time"
 )
+
+const (
+	// defaultSamToolsGuardInterval is how often the packet filter rules are checked while any slot
+	// holds SAM tools ports, and how often a chat's missing listener is tried again.
+	defaultSamToolsGuardInterval = 15 * time.Second
+	// samToolsGuardIntervalEnv overrides it in the machine service's environment (a Go duration).
+	samToolsGuardIntervalEnv = "SAM_TOOLS_FILTER_CHECK_INTERVAL"
+)
+
+// samToolsGuardInterval reads the override, keeping the default for a value that is not a positive
+// duration.
+func samToolsGuardInterval(lookup func(string) string) time.Duration {
+	value := lookup(samToolsGuardIntervalEnv)
+	if value == "" {
+		return defaultSamToolsGuardInterval
+	}
+	interval, err := time.ParseDuration(value)
+	if err != nil || interval <= 0 {
+		slog.Warn("machine: SAM tools check interval not used", "env", samToolsGuardIntervalEnv, "value", value, "default", defaultSamToolsGuardInterval)
+		return defaultSamToolsGuardInterval
+	}
+	return interval
+}
+
+// watchSamTools checks the rules and reopens missing listeners until ctx ends. Only slots with held
+// ports (a Mac) have anything to check; containers keep their listeners to themselves.
+func (m *slotManager) watchSamTools(ctx context.Context) {
+	for {
+		pause(ctx, m.samTools.guardEvery)
+		if ctx.Err() != nil {
+			return
+		}
+		if !m.holdsSamToolsPorts() {
+			continue
+		}
+		if m.guardSamTools(ctx) == nil {
+			m.reopenSamTools(ctx)
+		}
+	}
+}
+
+// reopenSamTools opens the listeners a running slot's chats should have and do not: after the service
+// started, or once a port someone else held is free.
+func (m *slotManager) reopenSamTools(ctx context.Context) {
+	for _, slot := range m.list() {
+		busy := m.busyLock(slot.WorkspaceID)
+		if !slot.HandedOver || slot.Deleting || slot.Failure != "" || !busy.TryLock() {
+			continue // settle checks it again
+		}
+		if err := m.ensureSamTools(ctx, slot.WorkspaceID); err != nil {
+			slog.Warn("machine: SAM tools listeners of a running slot not reopened yet", "workspaceId", slot.WorkspaceID, "error", err)
+		}
+		busy.Unlock()
+	}
+}
 
 // samToolsReportTimeout bounds telling SAM about a chat that has no SAM tools.
 const samToolsReportTimeout = 10 * time.Second
@@ -40,7 +98,7 @@ func (m *slotManager) guardSamTools(ctx context.Context) error {
 		m.reportSamTools("", "sam_tools_filter_missing", "SAM tools are off on this machine until its packet filter rules are back: "+err.Error())
 	} else if err == nil && was {
 		slog.Info("machine: SAM tools listeners may open again")
-		m.reportedSamTools("", "sam_tools_filter_missing", false)
+		m.resolveSamTools("", "sam_tools_filter_missing", "the packet filter rules are back; SAM tools listeners open again")
 	}
 	return err
 }
@@ -59,8 +117,23 @@ func (m *slotManager) reportSamTools(workspaceID, reason, message string) {
 		return
 	}
 	slog.Warn("machine: SAM tools unavailable", "workspaceId", workspaceID, "reason", reason, "message", message)
-	entry := map[string]any{"level": "warn", "source": "sam-tools", "message": message,
-		"timestamp": time.Now().UTC().Format(time.RFC3339), "context": map[string]string{"reason": reason}}
+	m.postSamTools("warn", workspaceID, map[string]string{"reason": reason}, message)
+}
+
+// resolveSamTools records that a reported reason no longer holds, if it was reported.
+func (m *slotManager) resolveSamTools(workspaceID, reason, message string) {
+	if !m.reportedSamTools(workspaceID, reason, false) {
+		return
+	}
+	slog.Info("machine: SAM tools available again", "workspaceId", workspaceID, "reason", reason)
+	m.postSamTools("info", workspaceID, map[string]string{"reason": reason, "resolved": "true"}, message)
+}
+
+// postSamTools adds one entry to the node's error log, without waiting for it.
+func (m *slotManager) postSamTools(level, workspaceID string, details map[string]string, message string) {
+	entry := map[string]any{"level": level, "source": "sam-tools", "message": message,
+		"timestamp": time.Now().UTC().Format(time.RFC3339), "context": details}
+	reason := details["reason"]
 	if workspaceID != "" {
 		entry["workspaceId"] = workspaceID
 	}

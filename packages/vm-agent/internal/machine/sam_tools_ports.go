@@ -187,6 +187,8 @@ func (m *slotManager) holdSamToolsPorts(workspaceID string) error {
 	if len(taken) > 0 {
 		m.reportSamTools(workspaceID, "sam_tools_port_taken",
 			fmt.Sprintf("another program holds SAM tools ports %v of this workspace; a chat that needs one has no SAM tools until it is free", taken))
+	} else {
+		m.resolveSamTools(workspaceID, "sam_tools_port_taken", "the SAM tools ports of this workspace are free again; its chats' listeners open at the next check")
 	}
 	return nil
 }
