@@ -19,7 +19,7 @@ unavailable", `context.reason` names the one condition, `context.runtime`).
 
 The same listener serves a Codex subscription's sign-in renewal and an own API key at a custom
 address (`acp/session_host_ai_route.go`, `prepareAIRoute`). A chat of either kind whose route cannot
-be opened starts as before the route, for every reason, and stores "Codex started with the workspace
+be opened starts as before the route and stores "Codex started with the workspace
 credential in its sign-in renewal address" or "Agent started with the workspace credential in its
 custom AI address" with `outcome` `direct` and one `reason`. Refusing those starts now could stop
 daily work, because the listener has not run in production yet and nothing says how often it fails
@@ -33,8 +33,13 @@ to open. SAM AI proxy mode is not part of this: it refuses already.
 - [ ] A withheld start tells the user, in the chat, that SAM tools are unavailable and why
 - [ ] Own sign-ins: over at least 500 Codex subscription chats started in production on a VM agent with
       this route, spanning at least two weeks, the stored `direct` records other than `switched_off`
-      and `runtime_not_covered` are at or near zero (at most 2), and each one is explained
+      and `runtime_not_covered` are at or near zero (at most 2), and each one is explained. Count the
+      chats from `agent_sessions` on managed nodes whose `nodes.agent_version`
+      contains this route, by day, and
+      read the records within the error log's retention (30 days by default)
 - [ ] Then those starts are refused like SAM AI proxy mode (`refuseAIRoute`), with a message that fits
       a subscription or an own key, and `TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed`
       is replaced by a refusal test
+- [ ] Codex's `config.toml` in the container holds no SAM address left by an earlier direct own-key start
+      (`generateCodexProxyProviderConfig`; today only the next Codex start rewrites it)
 - [ ] The temporary fallback test (`TestSamToolsProxy_TemporarilyFallsBackToDirectConfig_PendingFailClosed`) is replaced by a fail-closed test

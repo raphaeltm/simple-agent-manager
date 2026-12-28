@@ -127,6 +127,25 @@ func TestAIRoute_HostNetworkContainerIsRefused(t *testing.T) {
 	f.assertRefused(t, f.startAgentAs(h.agentType, f.samAICredential(h)), samToolsFallbackHostNetwork, "network_mode: host")
 }
 
+// A person's own sign-in in the same container starts as before the route, for now
+// (tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md).
+func TestAIRoute_HostNetworkOwnSignInsTemporarilyFallBack_PendingFailClosed(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	for _, s := range ownSignIns() {
+		t.Run(s.name, func(t *testing.T) {
+			f := newOwnSignInFixture(t, func(c *SamToolsConfig) {
+				c.Proxy.Listen = nil
+				c.HostNamespaceID = own
+			})
+			f.host.SetMcpServers(nil)
+			f.assertFellBack(t, s, f.start(t, s), samToolsFallbackHostNetwork, "warn", "devcontainer")
+		})
+	}
+}
+
 // dialInNetns connects to addr from inside the network namespace of pid.
 func dialInNetns(pid int, addr string) (net.Conn, error) {
 	type result struct {

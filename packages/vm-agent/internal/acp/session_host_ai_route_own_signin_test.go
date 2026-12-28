@@ -88,6 +88,8 @@ type ownSignIn struct {
 	// address and post are the agent's address for the call, from its environment, and the call.
 	address func(env []string) string
 	reply   string
+	// keyEnv is the variable that holds the agent's AI key, "" for a subscription.
+	keyEnv string
 }
 
 func ownSignIns() []ownSignIn {
@@ -100,9 +102,9 @@ func ownSignIns() []ownSignIn {
 	}}
 	for _, h := range ownKeyHarnesses {
 		out = append(out, ownSignIn{
-			name: "own key at a custom address, " + h.agentType, agentType: h.agentType, use: aiRouteOwnKey, reply: "model reply",
+			name: "own key at a custom address, " + h.agentType, agentType: h.agentType, use: aiRouteOwnKey, reply: "model reply", keyEnv: h.keyEnv,
 			cred: func(api string) *agentCredential {
-				return &agentCredential{credential: "fixture-own-key", credentialKind: "api-key", inferenceConfig: &inferenceConfig{
+				return &agentCredential{credential: "__sam_proxy__", credentialKind: "api-key", inferenceConfig: &inferenceConfig{
 					Provider: h.provider, BaseURL: api + h.basePath, Model: "fixture-model", APIKeySource: "callback-token"}}
 			},
 			address: func(env []string) string { return envValue(env, h.baseEnv) + h.callPath },
@@ -172,6 +174,9 @@ func TestAIRoute_OwnSignInsHoldNoWorkspaceCredential(t *testing.T) {
 			if !strings.HasPrefix(address, "http://127.0.0.1:") {
 				t.Fatalf("the agent calls %s, want its local address", address)
 			}
+			if s.keyEnv != "" && envValue(env, s.keyEnv) != samtools.AIStandInKey {
+				t.Fatalf("%s = %q, want the stand-in", s.keyEnv, envValue(env, s.keyEnv))
+			}
 			if status, body := postJSON(t, http.DefaultClient, address); status != http.StatusOK || body != s.reply {
 				t.Fatalf("call through the local address = %d %q, want %q", status, body, s.reply)
 			}
@@ -234,6 +239,9 @@ func TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed(t *testing.T) {
 			{reason: samToolsFallbackNamespaceUnresolved, cfg: func(c *SamToolsConfig) {
 				c.Inspector = func(context.Context, string) (int, error) { return 0, nil }
 			}},
+			{reason: samToolsFallbackContainerChanged, cfg: func(c *SamToolsConfig) {
+				c.Proxy.Listen = func(string, int) (net.Listener, error) { return nil, samtools.ErrNamespaceChanged }
+			}},
 			{reason: samToolsFallbackNotConfigured, cfg: func(c *SamToolsConfig) { c.Inspector = nil }},
 			{reason: aiRouteEndpointNotHTTPS, prepare: func(f *ownSignInFixture) {
 				f.sam.URL = "http://api.example.test"
@@ -268,6 +276,28 @@ func (f *ownSignInFixture) assertFellBack(t *testing.T, s ownSignIn, env []strin
 	}
 	if detail, _ := records[0].context["detail"].(string); strings.Contains(detail, fixtureCallbackToken) {
 		t.Fatal("the stored record shows the workspace credential")
+	}
+}
+
+// An own key's address on another host never gets the workspace credential, and a start without one has
+// nothing to call SAM with: neither goes ahead.
+func TestAIRoute_OwnKeyIsNeverSentElsewhere(t *testing.T) {
+	for _, s := range ownSignIns()[1:] {
+		t.Run(s.name, func(t *testing.T) {
+			f := newOwnSignInFixture(t, nil)
+			cred := s.cred("https://elsewhere.example")
+			f.assertRefused(t, f.startAgentAs(s.agentType, cred), aiRouteEndpointNotSAM, "base domain")
+			if n := len(f.records(s.use.directReport())); n != 0 {
+				t.Fatal("a refused start was also recorded as direct")
+			}
+
+			f = newOwnSignInFixture(t, nil)
+			f.host.renewedCallbackToken.Store("")
+			f.assertRefused(t, f.startAgentAs(s.agentType, s.cred(f.sam.URL)), aiRouteCallbackTokenMissing, "new machine")
+			if n := len(f.records(s.use.directReport())); n != 0 {
+				t.Fatal("a refused start was also recorded as direct")
+			}
+		})
 	}
 }
 

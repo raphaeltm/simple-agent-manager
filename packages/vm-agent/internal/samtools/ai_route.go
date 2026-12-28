@@ -1,6 +1,8 @@
 package samtools
 
 import (
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,7 +42,11 @@ var aiRoutes = map[string]string{
 	"/ai/proxy/" + localPathSegment + "/anthropic/v1/messages":              http.MethodPost,
 	"/ai/proxy/" + localPathSegment + "/anthropic/v1/messages/count_tokens": http.MethodPost,
 	"/ai/proxy/" + localPathSegment + "/openai/v1/responses":                http.MethodPost,
+	"/ai/proxy/" + localPathSegment + "/openai/v1/chat/completions":         http.MethodPost,
 }
+
+// ownKeyPathPrefix starts the local path of every own-key call.
+const ownKeyPathPrefix = aiPathPrefix + "proxy/" + localPathSegment + "/"
 
 // AIBaseURL is the address a coding agent uses in place of base, the AI proxy address SAM returned
 // with the chat's AI key (https://api.<domain>/ai/anthropic, https://api.<domain>/ai/v1, or a
@@ -68,9 +74,11 @@ func aiTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
 	if !known || method != r.Method {
 		return forwardTarget{}, &refusal{status: http.StatusNotFound, message: "not found"}
 	}
-	// Codex chats in one workspace share config.toml, so a chat on its person's own key can be pointed
-	// at this address for a moment. Its call must fail, not run on SAM's credential and SAM's bill.
-	if auth := r.Header.Get("Authorization"); auth != "" && auth != "Bearer "+AIStandInKey {
+	// Codex chats in one workspace share config.toml, so a chat holding its person's own key can be
+	// pointed at this address for a moment. Its call must fail, not run on SAM's credential and SAM's
+	// bill. An own-key call is never on SAM's bill; the caller's key is dropped there like everywhere.
+	if auth := r.Header.Get("Authorization"); auth != "" && auth != "Bearer "+AIStandInKey &&
+		!strings.HasPrefix(r.URL.Path, ownKeyPathPrefix) {
 		return forwardTarget{}, &refusal{status: http.StatusUnauthorized, message: "this address is for a chat that uses SAM's AI proxy"}
 	}
 	var base, token string
@@ -117,6 +125,33 @@ func codexRefreshTarget(r *http.Request, upstream Upstream) (forwardTarget, *ref
 	}
 	endpoint.RawQuery = url.Values{"token": {token}}.Encode()
 	return forwardTarget{url: endpoint}, nil
+}
+
+// withholdForeignAnswer keeps an address that contains the credential from the agent. SAM's own answers
+// never show their address, but something in front of SAM can answer instead: a redirect repeats the
+// address in Location, and an error or challenge page may repeat it in its text. Those become a fixed
+// error with the same status. Answers to calls whose credential is a header pass unchanged.
+func withholdForeignAnswer(res *http.Response) error {
+	target, _ := res.Request.Context().Value(targetKey{}).(forwardTarget)
+	if target.token != "" {
+		return nil
+	}
+	redirect := res.StatusCode >= 300 && res.StatusCode < 400
+	mediaType, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if !redirect && mediaType != "text/html" && res.Header.Get("Cf-Mitigated") == "" {
+		return nil
+	}
+	_ = res.Body.Close()
+	if res.StatusCode < 400 {
+		res.StatusCode = http.StatusBadGateway
+	}
+	const body = "{\"error\":\"SAM's API did not answer this call itself\"}\n"
+	res.Status = ""
+	res.Header = http.Header{"Content-Type": {"application/json"}}
+	res.Trailer = nil
+	res.ContentLength = int64(len(body))
+	res.Body = io.NopCloser(strings.NewReader(body))
+	return nil
 }
 
 // dropClientCredentials removes every credential a client could have put on a request, other than

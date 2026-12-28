@@ -181,6 +181,7 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh 
 			r.Out.Header.Del("Connection")
 			r.Out.Header.Del("Upgrade")
 		},
+		ModifyResponse: withholdForeignAnswer,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return // the agent went away; nobody is listening for the answer

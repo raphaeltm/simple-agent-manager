@@ -15,12 +15,14 @@ which use the same route.
 
 Task `tasks/archive/2026-12-28-local-ai-proxy-route.md`, idea 01MAXAHEFM7GTP8V7VBYKQZ26A. Each start
 with the switch off is stored as a node warning ("Agent started with the workspace credential as its
-AI key", `context.reason` `switched_off`).
+AI key", "Codex started with the workspace credential in its sign-in renewal address" or "Agent started
+with the workspace credential in its custom AI address", all with `context.reason` `switched_off`). Own
+sign-ins are not refused when their route cannot be opened, so for them read the `direct` records.
 
 ## Acceptance Criteria
 
 - [ ] The route has run in production in SAM AI proxy mode for at least a week, and the stored warnings
-      show no `refused` start that the switch was needed for
+      show no `refused` start, and no own sign-in's `direct` start, that the switch was needed for
 - [ ] No stored `switched_off` start in the last week on staging or production
 - [ ] `SAM_AI_PROXY_LOCAL_ENABLED`, `SamAIProxyLocalEnabled`, `SamToolsConfig.AIRoute` and the
       `switched_off` branch are removed, with `TestAIRoute_TemporarySwitchHandsTheKeyOverAndRecordsIt` and the

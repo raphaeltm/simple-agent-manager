@@ -192,6 +192,7 @@ func TestOwnKeyRouteAddsTheCredentialToThePath(t *testing.T) {
 		{base + "anthropic", "POST", "/ai/proxy/chat/anthropic/v1/messages?beta=true", "/ai/proxy/" + testAIToken + "/anthropic/v1/messages"},
 		{base + "anthropic", "POST", "/ai/proxy/chat/anthropic/v1/messages/count_tokens", "/ai/proxy/" + testAIToken + "/anthropic/v1/messages/count_tokens"},
 		{base + "openai/v1", "POST", "/ai/proxy/chat/openai/v1/responses", "/ai/proxy/" + testAIToken + "/openai/v1/responses"},
+		{base + "openai/v1", "POST", "/ai/proxy/chat/openai/v1/chat/completions", "/ai/proxy/" + testAIToken + "/openai/v1/chat/completions"},
 		{base + "anthropic", "POST", "/ai/proxy/chat/openai/v1/responses", ""},
 		{base + "anthropic", "POST", "/ai/anthropic/v1/messages", ""},
 		{base + "anthropic", "POST", "/ai/proxy/other/anthropic/v1/messages", ""},
@@ -203,7 +204,12 @@ func TestOwnKeyRouteAddsTheCredentialToThePath(t *testing.T) {
 			got := make(chan *http.Request, 1)
 			cp := newFakeControlPlane(t, func(w http.ResponseWriter, r *http.Request) { got <- r })
 			proxy := openAIProxy(t, cp.Server, tc.base)
-			res, _ := do(t, tc.method, localURL(proxy, tc.path), map[string]string{"X-Api-Key": AIStandInKey, "Authorization": "Bearer " + AIStandInKey}, nil)
+			// SAM took any key here before the listener, so a second key in the agent's environment passes.
+			auth := AIStandInKey
+			if strings.HasPrefix(tc.path, ownKeyPathPrefix) {
+				auth = "another-key-fixture"
+			}
+			res, _ := do(t, tc.method, localURL(proxy, tc.path), map[string]string{"X-Api-Key": AIStandInKey, "Authorization": "Bearer " + auth}, nil)
 			if tc.upstream == "" {
 				if res.StatusCode != http.StatusNotFound || len(got) != 0 {
 					t.Fatalf("status = %d, %d calls reached SAM; want 404 and none", res.StatusCode, len(got))
@@ -323,6 +329,85 @@ func TestAddressesWithACredentialAreNeverShown(t *testing.T) {
 				t.Fatal("the credential is in the answer or the log")
 			}
 		})
+	}
+}
+
+// Something in front of SAM can answer with the address it was asked for. The agent must not see it; SAM's
+// own answers, its errors included, arrive unchanged.
+func TestAnswersThatCouldShowTheAddressAreWithheld(t *testing.T) {
+	const page = "text/html; charset=UTF-8"
+	for name, tc := range map[string]struct {
+		status  int
+		headers map[string]string
+		want    int // 0: arrives unchanged
+	}{
+		"redirect":                 {302, map[string]string{"Location": "address"}, 502},
+		"error page":               {503, map[string]string{"Content-Type": page}, 503},
+		"page with status 200":     {200, map[string]string{"Content-Type": page}, 502},
+		"challenge":                {403, map[string]string{"Cf-Mitigated": "challenge", "Content-Type": "text/plain"}, 403},
+		"control: SAM's answer":    {200, map[string]string{"Content-Type": "application/json"}, 0},
+		"control: SAM's stream":    {200, map[string]string{"Content-Type": "text/event-stream"}, 0},
+		"control: SAM's own error": {429, map[string]string{"Content-Type": "application/json", "Retry-After": "7"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cp := newFakeControlPlane(t, func(w http.ResponseWriter, r *http.Request) {
+				for k, v := range tc.headers {
+					w.Header().Set(k, strings.Replace(v, "address", r.URL.String(), 1))
+				}
+				w.WriteHeader(tc.status)
+				if tc.want == 0 {
+					_, _ = io.WriteString(w, "fixture answer")
+					return
+				}
+				_, _ = io.WriteString(w, "you asked for "+r.URL.String())
+			})
+			renewal := openRefreshProxy(t, cp.Client().Transport, nil, func() (string, string, bool) {
+				return cp.URL + "/api/auth/codex-refresh", testAIToken, true
+			})
+			ownKey := openAIProxy(t, cp.Server, "/ai/proxy/"+pathCredential+"/anthropic")
+			for _, address := range []string{renewal.CodexRefreshURL(), localURL(ownKey, "/ai/proxy/chat/anthropic/v1/messages")} {
+				// RoundTrip, so that a redirect is seen, not followed.
+				req, _ := http.NewRequest("POST", address, nil)
+				res, err := http.DefaultTransport.RoundTrip(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, _ := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if tc.want == 0 {
+					if res.StatusCode != tc.status || string(body) != "fixture answer" || res.Header.Get("Retry-After") != tc.headers["Retry-After"] {
+						t.Fatalf("SAM's own answer was changed: %d %q", res.StatusCode, body)
+					}
+					continue
+				}
+				if res.StatusCode != tc.want || !strings.Contains(string(body), "did not answer this call itself") {
+					t.Fatalf("answer = %d %q, want the fixed error with %d", res.StatusCode, body, tc.want)
+				}
+				for k, v := range res.Header {
+					if strings.Contains(strings.Join(v, " "), testAIToken) {
+						t.Fatalf("header %s shows the credential", k)
+					}
+				}
+				if strings.Contains(string(body), testAIToken) {
+					t.Fatal("the answer shows the credential")
+				}
+			}
+		})
+	}
+}
+
+// Where the credential travels in a header, an answer cannot repeat it and passes as before.
+func TestAnswersToHeaderCallsPassUnchanged(t *testing.T) {
+	cp := newFakeControlPlane(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, "fixture page")
+	})
+	proxy := openAIProxy(t, cp.Server, "/ai/v1")
+	for _, path := range []string{"/ai/v1/responses", Path} {
+		if res, body := do(t, "POST", localURL(proxy, path), nil, nil); res.StatusCode != http.StatusServiceUnavailable || body != "fixture page" {
+			t.Fatalf("%s = %d %q, want the answer as it came", path, res.StatusCode, body)
+		}
 	}
 }
 

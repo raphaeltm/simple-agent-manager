@@ -42,8 +42,8 @@ const (
 	aiRouteCodexRenewal            // a person's Codex subscription
 )
 
-// Reasons an agent start in SAM AI proxy mode does not use the local route, besides the listener's
-// own (samToolsFallback*). Each names one condition, so stored records can be counted (rule 74).
+// Reasons an agent start that needs the local route does not use it, besides the listener's own
+// (samToolsFallback*). Each names one condition, so stored records can be counted (rule 74).
 const (
 	aiRouteSwitchedOff          = "switched_off"
 	aiRouteRuntimeNotCovered    = "runtime_not_covered"
@@ -83,9 +83,7 @@ func (u aiRouteUse) directReport() string {
 // reason:
 //   - the operator turned the route off (SAM_AI_PROXY_LOCAL_ENABLED=false). The switch is temporary;
 //     removing it is tracked by tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md (rule 42).
-//   - a person's own key or Codex subscription whose route could not be opened. Temporary, until
-//     production shows how often that happens; refusing those starts is tracked by
-//     tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42).
+//   - a person's own key or Codex subscription whose route could not be opened (startsDirect).
 //   - no devcontainer: Instant chats and people's own machines, where the coding agent runs as this
 //     process's user and a trusted side outside this process has to hold the credential. Those are
 //     later slices (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
@@ -110,13 +108,23 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	switch {
 	case err == nil:
 		return local, nil
-	case use == aiRouteSamModels:
+	case !startsDirect(use, reason):
 		return nil, h.refuseAIRoute(reason, err)
-	default:
+	default: // temporary: tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42)
 		h.samTools.dropListener()
 		h.recordDirectAIKey("warn", use, reason, "devcontainer", err)
 		return cred, nil
 	}
+}
+
+// startsDirect reports whether a start whose route could not be opened goes ahead as before the route.
+// SAM AI proxy mode never does. A person's own sign-in does, until production shows how often a
+// listener cannot be opened; refusing those starts too is tracked by
+// tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42). Two reasons are not about the
+// listener and refuse already: an address on another host, where the workspace credential must not go,
+// and no workspace credential, without which SAM answers no call.
+func startsDirect(use aiRouteUse, reason string) bool {
+	return use != aiRouteSamModels && reason != aiRouteEndpointNotSAM && reason != aiRouteCallbackTokenMissing
 }
 
 // openAIRoute opens the listener for one use and returns the agent's own copy of its credential, or
