@@ -10,6 +10,7 @@ package machine
 // other chat runs next. So with Docker on, chats are no longer kept apart from each other.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -148,6 +149,13 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	if err != nil {
 		return err
 	}
+	if d.on() {
+		var before dockerSettings
+		if err := readJSON(d.settingsFile(), &before); err != nil {
+			return err
+		}
+		chosen = chosen.or(before)
+	}
 	settings, err := chosen.complete(info.VCPU, info.MemoryMB/1024)
 	if err != nil {
 		return err
@@ -155,7 +163,12 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 	return d.locked(func() error { return d.switchOn(ctx, settings) })
 }
 
-// complete fills in what the owner did not choose.
+// or keeps what the owner chose earlier and did not name now.
+func (s dockerSettings) or(before dockerSettings) dockerSettings {
+	return dockerSettings{CPUs: cmp.Or(s.CPUs, before.CPUs), MemoryGB: cmp.Or(s.MemoryGB, before.MemoryGB), DiskGB: cmp.Or(s.DiskGB, before.DiskGB)}
+}
+
+// complete fills in what the owner never chose.
 func (s dockerSettings) complete(cpus, memoryGB int) (dockerSettings, error) {
 	if s.CPUs == 0 {
 		s.CPUs = max(minDockerCPUs, cpus/2)

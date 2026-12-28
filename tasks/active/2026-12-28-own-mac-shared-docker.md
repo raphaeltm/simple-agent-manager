@@ -30,9 +30,9 @@ Mac, optional, not run by root, shared by the chats. Idea `01MAX4AMHCEDBXZJECR2Z
 
 ## Acceptance criteria
 
-- [ ] Off by default: a chat has no `docker`, and nothing is installed
+- [ ] Off by default: a chat has no `DOCKER_HOST`, and SAM installs nothing
 - [ ] After `machine docker on`, a new chat builds an image, runs Compose with a port, and shares files both ways
 - [ ] No container can open a chat's home, agent socket or state, or SAM's credentials
 - [ ] Docker runs without administrator rights, and other users of the Mac cannot use it
 - [ ] A chat that ends leaves no Compose containers or volumes, and other chats keep theirs
-- [ ] `machine docker off` and `machine uninstall` remove everything
+- [ ] `machine docker off` and `machine uninstall` remove Docker and all that is in it; its hidden user goes with the uninstall

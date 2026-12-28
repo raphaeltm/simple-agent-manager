@@ -123,7 +123,7 @@ func (m *slotManager) keepFiles(slot *Slot) error {
 
 // stripSlot deletes what belongs to the workspace and not to the chat: its agent's databases, its
 // credential helper, its sockets, the sign-ins SAM wrote for the agent, and what Xcode compiled, of
-// which root has a copy (keepBuilds).
+// which root has a copy (leaveBuilds).
 func stripSlot(dir string) error {
 	// The workspace could have put links here. A root never follows one out of the folder, and only
 	// the folder itself is out of the workspace's reach: "home" is not.

@@ -90,7 +90,8 @@ func TestBuildsOnARealMac(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const build = "cd p && xcodebuild build-for-testing -scheme Probe -destination 'platform=macOS' COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES 2>&1"
+	const xcodebuild = "xcodebuild -scheme Probe -destination 'platform=macOS' COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES "
+	const build = "cd p && " + xcodebuild + "build 2>&1"
 	compiles := func(id string) (hits, misses int) {
 		t.Helper()
 		began := time.Now()
@@ -100,6 +101,16 @@ func TestBuildsOnARealMac(t *testing.T) {
 		}
 		hits, misses = len(cacheHit.FindAllString(out, -1)), len(cacheMiss.FindAllString(out, -1))
 		t.Logf("%s built in %s: %d hits, %d misses", id, time.Since(began).Round(100*time.Millisecond), hits, misses)
+		// Also a warning that comes from the cache names the file in this chat.
+		folder, _ := os.Readlink(layout.SlotDir(id))
+		for _, line := range warning.FindAllString(out, -1) {
+			if !strings.HasPrefix(line, folder+"/work/p/Sources/Probe/probe2.swift:") {
+				t.Errorf("%s: a warning names another file: %s", id, line)
+			}
+		}
+		if !warning.MatchString(out) {
+			t.Errorf("%s: the warning is missing", id)
+		}
 		return hits, misses
 	}
 
@@ -108,7 +119,7 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Errorf("the first chat had %d hits and %d misses", hits, misses)
 	}
 	// The test looks for its own source. With Xcode's fixed names it would not be there.
-	const test = `cd p && xcrun xctest "$(find ~/Library/Developer/Xcode/DerivedData -name 'ProbeTests.xctest' | head -1)" 2>&1`
+	const test = "cd p && " + xcodebuild + "build-for-testing >/dev/null 2>&1; " + `xcrun xctest "$(find ~/Library/Developer/Xcode/DerivedData -name 'ProbeTests.xctest' | head -1)" 2>&1`
 	if out, err := in("FIRST", test); err != nil {
 		t.Errorf("a test that reads a file next to it: %v\n%s", err, tail(out, 1500))
 	}
@@ -147,12 +158,24 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if hits, misses := compiles("SECOND"); misses > 0 || hits == 0 {
 		t.Errorf("the second chat had %d hits and %d misses", hits, misses)
 	}
+	if out, err := in("SECOND", test); err != nil {
+		t.Errorf("a test that reads a file next to it, in the second chat: %v\n%s", err, tail(out, 1500))
+	}
+	// Another project starts from nothing, although there is a cache.
+	if start("STRANGER", "Q"); !exists(kept) {
+		t.Fatal("nothing is kept, so this proves nothing")
+	}
+	if hits, misses := compiles("STRANGER"); hits > misses || misses == 0 {
+		t.Errorf("another project had %d hits and %d misses", hits, misses)
+	}
 	if out, err := in("SECOND", "ls "+filepath.Join(layout.Root, "caches")+" "+buildCaches{layout}.root()+" 2>&1"); err == nil {
 		t.Errorf("a chat sees what is kept: %s", out)
 	}
 	// A build folder at the top of the disk: without SAM_ROOT every path would get a fixed name.
-	if out, err := in("SECOND", `cd p && for d in /tmp/x "$TMPDIR/a/b"; do xcodebuild -showBuildSettings -scheme Probe -destination 'platform=macOS' SYMROOT=$d 2>/dev/null | grep -c '^ *SWIFT_OTHER_PREFIX_MAPPINGS = .*=/^chat' || true; done | paste -sd ' ' -`); err != nil || out != "0 1" {
-		t.Errorf("build folders elsewhere: %q %v", out, err)
+	for setting, want := range map[string]string{"SYMROOT=/tmp/x": "0", `SYMROOT="$TMPDIR/a/b"`: "1", "CLANG_COVERAGE_MAPPING=YES": "0", "": "1"} {
+		if out, err := in("SECOND", "cd p && "+xcodebuild+setting+` -showBuildSettings 2>/dev/null | grep -c '^ *SWIFT_OTHER_PREFIX_MAPPINGS = .*=/^chat' || true`); err != nil || out != want {
+			t.Errorf("fixed names with %q: %q %v, want %s", setting, out, err, want)
+		}
 	}
 	// A cache with far too many files is dropped, and does not keep the chat from sleeping.
 	if out, err := in("SECOND", "cd ../cache/xcode && mkdir many && cd many && jot 150000 | xargs touch"); err != nil {
@@ -162,21 +185,17 @@ func TestBuildsOnARealMac(t *testing.T) {
 	sleep("SECOND")
 	t.Logf("a chat with 150000 files in its cache sleeps after %s", time.Since(began).Round(100*time.Millisecond))
 	within(t, time.Minute, "a cache that is too full is dropped", func() bool { return !exists(kept) })
-	// Another project starts from nothing.
-	start("STRANGER", "Q")
-	if hits, misses := compiles("STRANGER"); hits > misses || misses == 0 {
-		t.Errorf("another project had %d hits and %d misses", hits, misses)
-	}
 }
 
 var (
 	cacheHit  = regexp.MustCompile(`(?i)cache hit`)
 	cacheMiss = regexp.MustCompile(`(?i)cache miss`)
+	warning   = regexp.MustCompile(`(?m)^.*warning: look here`)
 )
 
 // livePackage has enough files for a build to be told apart from none, and a test next to its source.
 const livePackage = `mkdir -p p/Sources/Probe p/Sources/CProbe/include p/Tests/ProbeTests && cd p &&
 printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' 'let package = Package(name: "Probe", products: [.library(name: "Probe", targets: ["Probe"])], targets: [.target(name: "CProbe"), .target(name: "Probe", dependencies: ["CProbe"]), .testTarget(name: "ProbeTests", dependencies: ["Probe"])])' > Package.swift &&
 echo 'int probe(void);' > Sources/CProbe/include/c.h && printf '#include "c.h"\nint probe(void) { return 1; }\n' > Sources/CProbe/c.c &&
-for i in $(seq 40); do printf 'import CProbe\nimport Foundation\npublic struct P%s: Codable { public var a = [String: Int](); public func f() -> Int { Int(probe()) + a.values.reduce(0, +) } }\n' $i > Sources/Probe/probe$i.swift; done &&
+for i in $(seq 40); do printf 'import CProbe\nimport Foundation\npublic struct P%s: Codable { public var a = [String: Int](); public func f() -> Int { Int(probe()) + a.values.reduce(0, +) } }\n' $i > Sources/Probe/probe$i.swift; done && echo '#warning("look here")' >> Sources/Probe/probe2.swift &&
 printf 'import XCTest\nimport Probe\nfinal class T: XCTestCase { func testIt() { XCTAssertEqual(P1().f(), 1); XCTAssertTrue(FileManager.default.fileExists(atPath: #filePath)) } }\n' > Tests/ProbeTests/t.swift`

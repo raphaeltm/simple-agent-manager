@@ -134,15 +134,14 @@ people, ask it to run `umask 022` before it builds, so that they can read the ap
 
 Xcode 27 or newer can reuse what it compiled before, also in another folder. SAM switches that on for every
 chat on a Mac. When a chat goes to sleep, SAM keeps what it compiled, and your next chats on the same project
-start with a copy. So the first build of a new chat compiles only what changed. A chat that you delete leaves
-nothing.
+start with a copy. So the first build of a new chat compiles only what changed.
 
-- Every project has its own, with at most 10 GB. SAM deletes it a week after it last grew, and all of them when
-  the disk gets nearly full. A copy takes hardly any extra room on the Mac's file system.
+- Every project has its own, with at most 10 GB. SAM starts a new one every week, and deletes all of them when the
+  disk gets nearly full. A copy takes hardly any extra room on the Mac's file system.
 - What a chat compiled goes into the apps that later chats on the project build, and nobody sees it in a commit.
-  Delete a chat that worked on code you do not trust, instead of letting it sleep. To throw away everything that
-  was kept, run `sudo rm -rf /opt/sam/caches` on the Mac.
-- Tests, and builds that measure code coverage, are always compiled anew, because they can depend on the
+  After a chat worked on code that you do not trust, delete it and the project's other chats on the Mac, and then run
+  `sudo rm -rf /opt/sam/caches` there. Deleting only the chat is not enough once it has slept.
+- Tests, and builds that measure code coverage, are compiled anew in every chat, because they can depend on the
   folder they are in.
 - SAM does this with a settings file that `XCODE_XCCONFIG_FILE` names. If a project has trouble with it, set
   that variable to nothing for the build, or in the project's settings in SAM. A file of your own there
@@ -161,9 +160,9 @@ in the background as a hidden user without administrator rights. You do not need
 touch one that you have. The first start takes a few minutes. New chats can use `docker` and `docker compose` from
 then on, and open chats after they have slept.
 
-- **It takes memory for as long as it is on**, about 2 to 4 GB. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
+- **It takes memory for as long as it is on**. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
   half of its processors, and at most 60 GB of disk. To choose, add for example `--memory 6 --cpus 4 --disk 100`.
-  Running the command again changes these and restarts Docker. The disk can only grow.
+  Running the command again changes the ones you name and restarts Docker. The disk can only grow.
 - **With Docker on, your chats on this Mac are no longer kept apart from each other.** A chat can see and stop the
   containers of the others, and read and change their project folders. A container cannot open another chat's home
   folder, where the agent keeps what it signs in with. But a chat could put something into another one's project that

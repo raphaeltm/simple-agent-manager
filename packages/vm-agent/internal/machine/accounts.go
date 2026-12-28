@@ -132,7 +132,7 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 			"GIT_CONFIG_NOSYSTEM=1", "XCODE_XCCONFIG_FILE=" + xcodeSettingsFile(dir)},
 	}
 	if docker := (macDocker{a.layout}); docker.on() {
-		at.Path = append(at.Path, docker.client())
+		at.Path = append([]string{docker.client()}, at.Path...) // before a client of the owner's
 		at.Env = append(at.Env, docker.environment(filepath.Base(slotDir))...)
 	}
 	return at, nil

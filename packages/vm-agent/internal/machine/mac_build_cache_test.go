@@ -144,7 +144,20 @@ func TestTheNextChatGetsTheFullestCacheOfItsProjectAndXcode(t *testing.T) {
 			t.Errorf("step %d: %d folders are left over", i, len(left))
 		}
 	}
-	if got := files("P@27.1"); got != 4 {
+	// Growing does not make a cache younger.
+	old := time.Now().Add(-3 * 24 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(filepath.Join(caches.root(), "P@27.1"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	r.create(t, "LAST")
+	r.runs(t, "LAST")
+	r.compiled(t, "LAST", 5)
+	r.leaves(t, "LAST", "27.1", true)
+	caches.sort(t.Context(), maxBuildCache)
+	if info, err := os.Stat(filepath.Join(caches.root(), "P@27.1")); err != nil || !info.ModTime().Equal(old) {
+		t.Errorf("a cache from %s that grew is from %v now (%v)", old, info, err)
+	}
+	if got := files("P@27.1"); got != 5 {
 		t.Errorf("the other Xcode has %d files", got)
 	}
 }

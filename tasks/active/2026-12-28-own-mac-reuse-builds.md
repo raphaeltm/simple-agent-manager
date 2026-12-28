@@ -22,7 +22,7 @@ mid-sized app and far more on slower Macs. Raphaël asked for it on 2026-12-28. 
 
 - [x] A cache and a settings file for each chat, before its agent starts
 - [x] A copy for each project and version of Xcode when a chat sleeps, only root's; none when it is deleted
-- [x] Nothing of it can hold up a chat's start, sleep or deletion: a move when it sleeps, sorting afterwards, 30 s for the copy at the start
+- [x] Its size cannot hold up a chat: a move when it sleeps, sorting afterwards, 30 s for the copy at the start
 - [x] New and woken chats start with it
 - [x] Limits: 10 GB, 100,000 files, a week, full disk
 - [x] Nothing changes on Linux or with an older Xcode

@@ -26,7 +26,8 @@ const (
 	buildCacheTimeout = 30 * time.Second
 	// sortCachesTimeout is for looking through what chats left, which nobody waits for.
 	sortCachesTimeout = 5 * time.Minute
-	// buildCacheAge ends also a cache that is damaged, or that a chat put wrong results in.
+	// buildCacheAge counts from when a cache was new, not from when it last grew. So one that is damaged,
+	// or that a chat put wrong results in, ends too.
 	buildCacheAge = 7 * 24 * time.Hour
 	// firstCachingXcode is the oldest version whose cache was seen to work across folders.
 	firstCachingXcode = 27
@@ -172,8 +173,11 @@ func (c buildCaches) keep(ctx context.Context, folder, name string, most buildCa
 	if size <= before {
 		return nil
 	}
-	now := time.Now()
-	return errors.Join(os.Chtimes(fresh, now, now), c.replace(kept, fresh, folder))
+	born := time.Now()
+	if info, err := os.Stat(kept); err == nil {
+		born = info.ModTime()
+	}
+	return errors.Join(os.Chtimes(fresh, born, born), c.replace(kept, fresh, folder))
 }
 
 // replace puts fresh, or nothing, in the place of a kept cache, which goes to a folder that is deleted.

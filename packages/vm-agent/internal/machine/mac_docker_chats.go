@@ -88,26 +88,30 @@ func (d macDocker) endContainers(ctx context.Context, number int, workspaceID st
 		return
 	}
 	note := filepath.Join(d.unfinished(), strconv.Itoa(number))
-	err := errors.Join(os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(note, []byte(composeProject(workspaceID)), 0o600))
+	// There may still be one of an earlier chat.
+	before, _ := os.ReadFile(note)
+	err := errors.Join(os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(note, append(before, composeProject(workspaceID)+"\n"...), 0o600))
 	d.finish(ctx, number)
 	if err != nil {
 		slog.Warn("machine: what a chat left in Docker is not noted", "error", err)
 	}
 }
 
-// finish deletes what the last chat with this number left in Docker. If Docker does not answer, the next
+// finish deletes what earlier chats with this number left in Docker. If Docker does not answer, the next
 // chat tries again before it starts: a container that comes back would write in its files.
 func (d macDocker) finish(ctx context.Context, number int) {
 	note := filepath.Join(d.unfinished(), strconv.Itoa(number))
-	project, err := os.ReadFile(note)
+	projects, err := os.ReadFile(note)
 	if err != nil || !d.on() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, dockerEndTimeout)
 	defer cancel()
-	if err := deleteContainers(ctx, d.ask, string(project), filepath.Join(d.layout.Chats(), strconv.Itoa(number))); err != nil {
-		slog.Warn("machine: containers of a chat that ended may be left in Docker", "project", string(project), "error", err)
-		return
+	for project := range strings.FieldsSeq(string(projects)) {
+		if err := deleteContainers(ctx, d.ask, project, filepath.Join(d.layout.Chats(), strconv.Itoa(number))); err != nil {
+			slog.Warn("machine: containers of a chat that ended may be left in Docker", "project", project, "error", err)
+			return
+		}
 	}
 	_ = os.Remove(note)
 }

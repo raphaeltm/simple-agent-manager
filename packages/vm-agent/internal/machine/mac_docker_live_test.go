@@ -11,10 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestDockerOnARealMac switches Docker on and has two chats use it: one from before and one from after.
@@ -125,7 +128,10 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 
 	began := time.Now()
-	if err := d.switchOn(ctx, dockerSettings{CPUs: 4, MemoryGB: 4, DiskGB: 60}); err != nil {
+	if err := writeJSONFile(layout.Identity(), r.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := dockerCommand(ctx, layout, []string{"on", "--cpus", "4", "--memory", "4"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Docker is on after %s", time.Since(began).Round(time.Second))
@@ -135,6 +141,16 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	if rights, err := output(ctx, "/bin/ls", "-le", filepath.Join(system, "file")); err != nil || strings.Contains(rights, "allow") {
 		t.Errorf("a file of root was opened: %s %v", rights, err)
+	}
+
+	// The checks below start commands of their own. What the agent starts gets its groups from the agent.
+	agent, err := output(ctx, "/usr/bin/pgrep", "-o", "-U", strconv.Itoa(late.UserID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(agent)
+	if process, err := unix.SysctlKinfoProc("kern.proc.pid", pid); err != nil || !slices.Contains(process.Eproc.Ucred.Groups[:process.Eproc.Ucred.Ngroups], uint32(firstUserID+dockerNumber)) {
+		t.Errorf("the chat's agent is not in Docker's group: %v", err)
 	}
 
 	const run = "docker run --rm --quiet "
@@ -159,14 +175,40 @@ func TestDockerOnARealMac(t *testing.T) {
 	check("LATE", "no container sees SAM's keys", run+"-v "+layout.State()+":/o alpine sh -c 'ls -A /o | wc -l'", "0")
 	check("LATE", "no container sees the Mac's users", run+"-v /Users:/o alpine sh -c 'ls -A /o | wc -l'", "0")
 	check("LATE", "a container reaches the internet", run+"alpine wget -qO /dev/null https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt && echo online", "online")
-	check("LATE", "a container has no cloud metadata", run+"alpine wget -qO- -T 3 "+metadata.URL+" 2>/dev/null || echo closed", "closed")
-	check("LATE", "is not Docker's user", "id -Gn | grep -cw admin; touch "+d.home()+"/x 2>/dev/null || echo refused", "refused")
+	ask := run + "alpine wget -qO- -T 3 " + metadata.URL + " 2>/dev/null || echo closed"
+	check("LATE", "a container has no cloud metadata", ask, "closed")
+	if err := command(ctx, "/sbin/pfctl", "-a", filterAnchor, "-F", "rules"); err != nil {
+		t.Fatal(err)
+	}
+	check("LATE", "a container would reach it without SAM's rule", ask, "credentials")
+	if _, err := newAccountLauncher(ctx, layout); err != nil {
+		t.Fatal(err)
+	}
+	check("LATE", "a container has no cloud metadata again", ask, "closed")
+	check("LATE", "the chat is no administrator", "id -Gn | grep -cw admin || true", "0")
+	check("LATE", "is not Docker's user", "touch "+d.home()+"/x 2>/dev/null || echo refused", "refused")
+	if groups, err := output(ctx, "/usr/bin/id", "-Gn", accountName(dockerNumber)); err != nil || slices.Contains(strings.Fields(groups), "admin") {
+		t.Errorf("Docker's user is an administrator: %q %v", groups, err)
+	}
 	other, err := exec.CommandContext(ctx, "/usr/bin/sudo", "-u", "nobody", filepath.Join(d.client(), "docker"), "--host", "unix://"+d.socket(), "ps").CombinedOutput()
 	if err == nil {
 		t.Errorf("another user of the Mac may use Docker: %s", other)
 	}
-	if owner, err := output(ctx, "/bin/ps", "-axo", "user=,comm="); err != nil || !strings.Contains(owner, accountName(dockerNumber)) {
-		t.Errorf("Docker does not run as its own user: %v", err)
+	processes, err := output(ctx, "/bin/ps", "-axo", "user=,comm=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for line := range strings.Lines(processes) {
+		if strings.Contains(line, "colima") || strings.Contains(line, "lima") {
+			seen++
+			if !strings.HasPrefix(line, accountName(dockerNumber)) {
+				t.Errorf("Docker runs as another user: %s", line)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Errorf("Docker does not run:\n%s", processes)
 	}
 
 	// A program in a container is root there. What it leaves in the project must not be a way to become
@@ -191,6 +233,17 @@ func TestDockerOnARealMac(t *testing.T) {
 		return err == nil && got == "ok" && strings.Count(string(log), "keeping Colima in the foreground") == 2
 	})
 	t.Logf("Docker is back after %s", time.Since(began).Round(time.Second))
+	// launchd does not start it by itself after the Mac started. SAM's service does.
+	if err := stopDaemon(ctx, dockerServiceName); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(d.renew(ctx), d.await(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 3*time.Minute, "Docker is back after a restart", func() bool {
+		log, _ := os.ReadFile(d.log())
+		return strings.Count(string(log), "keeping Colima in the foreground") == 3
+	})
 	check("LATE", "a container writes in the project again", run+`-v "$PWD":/w alpine sh -c 'echo again > /w/again' && cat again`, "again")
 
 	// The chat ends, and with it what it started. The other's stays.
@@ -204,8 +257,10 @@ func TestDockerOnARealMac(t *testing.T) {
 	if left, err := d.ask(ctx, "ps", "--all", "--format", "{{.Names}} {{.Mounts}}"); err != nil || strings.Contains(left, project+"-") || strings.Contains(left, late.Dir) || !strings.Contains(left, composeProject("EARLY")+"-web-1") {
 		t.Errorf("containers left: %q %v", left, err)
 	}
-	if left, err := d.ask(ctx, "volume", "ls", "--quiet"); err != nil || strings.Contains(left, project+"_") {
-		t.Errorf("volumes left: %q %v", left, err)
+	for _, kind := range []string{"volume", "network"} {
+		if left, err := d.ask(ctx, kind, "ls", "--format", "{{.Name}}"); err != nil || strings.Contains(left, project+"_") || !strings.Contains(left, composeProject("EARLY")+"_") {
+			t.Errorf("%ss left: %q %v", kind, left, err)
+		}
 	}
 	// The next chat gets the same number.
 	if next := start("NEXT"); next.Dir != late.Dir {
@@ -213,7 +268,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	check("NEXT", "a container writes in the next chat's project", run+`-v "$PWD":/w alpine sh -c 'echo next > /w/next' && cat next`, "next")
 
-	if err := d.remove(ctx); err != nil {
+	if err := dockerCommand(ctx, layout, []string{"off"}); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := output(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(firstUserID+dockerNumber)); left != "" || exists(d.root()) || exists(d.service()) || d.on() {
@@ -221,5 +276,9 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	if address, err := l.Address(ctx, "EARLY"); err != nil || address == "" {
 		t.Errorf("without Docker the chat ended: %q %v", address, err)
+	}
+	// SAM is uninstalled while Docker is on.
+	if err := dockerCommand(ctx, layout, []string{"on"}); err != nil {
+		t.Fatal(err)
 	}
 }

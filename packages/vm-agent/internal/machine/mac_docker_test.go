@@ -38,6 +38,12 @@ func TestDockerSettings(t *testing.T) {
 	}
 }
 
+func TestWhatTheOwnerDoesNotNameStays(t *testing.T) {
+	if got := (dockerSettings{MemoryGB: 6}).or(dockerSettings{4, 8, 100}); got != (dockerSettings{4, 6, 100}) {
+		t.Errorf("%+v", got)
+	}
+}
+
 // Only the owner's own command switches Docker on, so a chat has nothing of it before.
 func TestAMacChatHasDockerOnlyWhenItIsOn(t *testing.T) {
 	r := newMacRig(t)
@@ -60,7 +66,7 @@ func TestAMacChatHasDockerOnlyWhenItIsOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := told()
-	for _, want := range []string{"DOCKER_HOST=unix://" + d.socket(), "COMPOSE_PROJECT_NAME=chat-ws1", ":" + d.client() + ":"} {
+	for _, want := range []string{"DOCKER_HOST=unix://" + d.socket(), "COMPOSE_PROJECT_NAME=chat-ws1", ":" + d.client() + ":/opt/homebrew/bin:"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("Docker is on, and the chat is not told %s:\n%s", want, on)
 		}
@@ -178,8 +184,9 @@ func TestWhatDockerCouldNotDeleteIsNotForgotten(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
+	d.endContainers(t.Context(), 3, "01KLMNOPQR") // the next chat with this number
 	d.finish(t.Context(), 3)
-	if project, err := os.ReadFile(note); err != nil || string(project) != "chat-cdefghij" {
+	if project, err := os.ReadFile(note); err != nil || string(project) != "chat-cdefghij\nchat-klmnopqr\n" {
 		t.Errorf("the note says %q (%v)", project, err)
 	}
 }
@@ -200,8 +207,7 @@ func TestAnAnswerHasALimit(t *testing.T) {
 	}
 }
 
-// After an update of SAM the definition names the new programs, and keeps what the owner chose.
-func TestAnUpdateRenewsDockersProgramsOnlyWhenItIsOn(t *testing.T) {
+func TestAnUpdateInstallsNothingWhileDockerIsOff(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
 	if err := layout.create(); err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@ export const MAC_INSTRUCTION =
   'Xcode 27 or newer reuses what earlier chats on this project compiled, through the settings file in `XCODE_XCCONFIG_FILE`. If a build fails in a way the code does not explain, run it once with `env -u XCODE_XCCONFIG_FILE`. ' +
   'There is no desktop: to see an app, take a screenshot of the simulator with `xcrun simctl io <device> screenshot <file>`. ' +
   "All chats on this Mac share its network ports, so take another port when one is in use. You cannot use `sudo`. Never look for the owner's own files. " +
-  "Docker works here only if the Mac's owner switched it on: if the command `docker` is missing, it is off, and you cannot install it. If it is there, all chats on this Mac share one Docker, so never stop, remove or prune what you did not start. It sees only files in your project folder. Copy files there from your home folder instead of moving them.";
+  "Docker works here only if the Mac's owner switched it on: if `DOCKER_HOST` is not set, it is off, and you cannot install it. If it is set, all chats on this Mac share one Docker, so never stop, remove or prune what you did not start. It sees only files in your project folder. Copy files there from your home folder or `/tmp` instead of moving them.";
 
 /** One read by primary key and unique node ID, once per `get_instructions` call. */
 export async function buildMacInstructions(
