@@ -128,177 +128,136 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	return run(ctx, cfg, es, hostStepsDefault)
 }
 
-func run(ctx context.Context, cfg Config, es *eventstore.Store, st hostSteps) (*Status, error) {
-	status := &Status{
-		Phase:     "running",
-		StartedAt: time.Now(),
-		Steps: []Step{
-			{Name: "packages", Status: "pending"},
-			{Name: "docker", Status: "pending"},
-			{Name: "buildx-plugin", Status: "pending"},
-			{Name: "compose-plugin", Status: "pending"},
-			{Name: "docker-model-runner", Status: "pending"},
-			{Name: "firewall", Status: "pending"},
-			{Name: "tls-permissions", Status: "pending"},
-			{Name: "nodejs-install", Status: "pending"},
-			{Name: "devcontainer-cli", Status: "pending"},
-			{Name: "image-prepull", Status: "pending"},
-			{Name: "journald-config", Status: "pending"},
-			{Name: "docker-restart", Status: "pending"},
-			{Name: "metadata-block", Status: "pending"},
-		},
+// Provisioning step names, as recorded in Status and the event store.
+const (
+	stepPackages        = "packages"
+	stepDocker          = "docker"
+	stepBuildx          = "buildx-plugin"
+	stepCompose         = "compose-plugin"
+	stepModelRunner     = "docker-model-runner"
+	stepFirewall        = "firewall"
+	stepTLSPermissions  = "tls-permissions"
+	stepNodeJS          = "nodejs-install"
+	stepDevcontainerCLI = "devcontainer-cli"
+	stepImagePrepull    = "image-prepull"
+	stepJournald        = "journald-config"
+	stepDockerRestart   = "docker-restart"
+	stepMetadataBlock   = "metadata-block"
+)
+
+// provisionRun carries one provisioning pass: its status, event store and context.
+type provisionRun struct {
+	ctx    context.Context
+	es     *eventstore.Store
+	status *Status
+}
+
+func (p *provisionRun) logStep(name, stepStatus, msg string, durationMs int64) {
+	slog.Info("provision: "+msg, "step", name, "status", stepStatus)
+	if p.es == nil {
+		return
 	}
-
-	logStep := func(name, stepStatus, msg string, durationMs int64) {
-		slog.Info("provision: "+msg, "step", name, "status", stepStatus)
-		if es != nil {
-			detail := map[string]interface{}{
-				"step":   name,
-				"status": stepStatus,
-			}
-			if durationMs > 0 {
-				detail["durationMs"] = durationMs
-			}
-			es.Append(eventstore.EventRecord{
-				ID:        eventID(),
-				Level:     "info",
-				Type:      "provision." + name,
-				Message:   msg,
-				Detail:    detail,
-				CreatedAt: time.Now().UTC().Format(time.RFC3339),
-			})
-		}
+	detail := map[string]interface{}{
+		"step":   name,
+		"status": stepStatus,
 	}
+	if durationMs > 0 {
+		detail["durationMs"] = durationMs
+	}
+	p.es.Append(eventstore.EventRecord{
+		ID:        eventID(),
+		Level:     "info",
+		Type:      "provision." + name,
+		Message:   msg,
+		Detail:    detail,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+}
 
-	runStep := func(name string, fn func(context.Context) error) error {
-		status.setStep(name, "running")
-		logStep(name, "started", "Starting "+name, 0)
-		start := time.Now()
+func (p *provisionRun) runStep(name string, fn func(context.Context) error) error {
+	p.status.setStep(name, "running")
+	p.logStep(name, "started", "Starting "+name, 0)
+	start := time.Now()
 
-		if err := fn(ctx); err != nil {
-			elapsed := time.Since(start)
-			status.setStep(name, "failed")
-			status.setStepError(name, err.Error())
-			logStep(name, "failed", fmt.Sprintf("%s failed after %s: %s", name, elapsed.Round(time.Millisecond), err), elapsed.Milliseconds())
-			return fmt.Errorf("provision step %s failed: %w", name, err)
-		}
-
+	if err := fn(p.ctx); err != nil {
 		elapsed := time.Since(start)
-		status.setStep(name, "completed")
-		logStep(name, "completed", fmt.Sprintf("%s completed in %s", name, elapsed.Round(time.Millisecond)), elapsed.Milliseconds())
-		return nil
+		p.status.setStep(name, "failed")
+		p.status.setStepError(name, err.Error())
+		p.logStep(name, "failed", fmt.Sprintf("%s failed after %s: %s", name, elapsed.Round(time.Millisecond), err), elapsed.Milliseconds())
+		return fmt.Errorf("provision step %s failed: %w", name, err)
 	}
+
+	elapsed := time.Since(start)
+	p.status.setStep(name, "completed")
+	p.logStep(name, "completed", fmt.Sprintf("%s completed in %s", name, elapsed.Round(time.Millisecond)), elapsed.Milliseconds())
+	return nil
+}
+
+// bestEffort runs a step whose failure is logged and provisioning continues.
+// A skipped step is recorded as skipped.
+func (p *provisionRun) bestEffort(name string, skip bool, warning string, fn func(context.Context) error) {
+	if skip {
+		p.status.setStep(name, "skipped")
+		return
+	}
+	if err := p.runStep(name, fn); err != nil {
+		slog.Warn(warning, "error", err)
+	}
+}
+
+// required runs a step whose failure ends provisioning.
+func (p *provisionRun) required(name string, fn func(context.Context) error) error {
+	if err := p.runStep(name, fn); err != nil {
+		p.status.Phase = "failed"
+		p.status.Error = err.Error()
+		return err
+	}
+	return nil
+}
+
+func run(ctx context.Context, cfg Config, es *eventstore.Store, st hostSteps) (*Status, error) {
+	status := &Status{Phase: "running", StartedAt: time.Now()}
+	for _, name := range []string{
+		stepPackages, stepDocker, stepBuildx, stepCompose, stepModelRunner, stepFirewall,
+		stepTLSPermissions, stepNodeJS, stepDevcontainerCLI, stepImagePrepull, stepJournald,
+		stepDockerRestart, stepMetadataBlock,
+	} {
+		status.Steps = append(status.Steps, Step{Name: name, Status: "pending"})
+	}
+	p := &provisionRun{ctx: ctx, es: es, status: status}
 
 	// Step 1: Install basic packages (git, jq, etc.)
-	if err := runStep("packages", func(ctx context.Context) error {
-		return st.packages(ctx)
-	}); err != nil {
-		slog.Warn("Package installation failed, continuing", "error", err)
-	}
+	p.bestEffort(stepPackages, false, "Package installation failed, continuing", st.packages)
 
-	// Step 2: Docker install + start (needed for devcontainers)
-	if !cfg.SkipDocker {
-		if err := runStep("docker", func(ctx context.Context) error {
-			if cfg.Rootless != nil {
-				return setupRootlessDocker(ctx, cfg.Rootless)
-			}
-			return st.installDocker(ctx)
-		}); err != nil {
-			// Docker failure is fatal — everything depends on it
-			status.Phase = "failed"
-			status.Error = err.Error()
-			return status, err
-		}
-	} else {
-		status.setStep("docker", "skipped")
-	}
-
-	// Step 2a: The BuildKit builder, for the devcontainer image cache. Non-fatal: without it
-	// devcontainers build with the legacy builder and no cache.
-	if !cfg.SkipDocker {
-		if err := runStep("buildx-plugin", func(ctx context.Context) error {
-			return st.buildx(ctx)
-		}); err != nil {
-			slog.Warn("Docker buildx plugin install failed, continuing", "error", err)
-		}
-	} else {
-		status.setStep("buildx-plugin", "skipped")
-	}
-
-	// Step 2b: Ensure a modern Docker Compose plugin. The Hetzner docker-ce base
-	// image (and the docker.io apt fallback) ship a compose plugin older than
-	// v2.35, which rejects Docker Model Runner `provider:` services during
-	// `docker compose config` — breaking host-side build-and-publish for Model
-	// Runner compose files. Upgrade is non-fatal: a too-old plugin only affects
-	// the newer compose schema, so ordinary deploys still work if this fails.
-	if !cfg.SkipDocker {
-		if err := runStep("compose-plugin", func(ctx context.Context) error {
-			return st.compose(ctx)
-		}); err != nil {
-			slog.Warn("Docker Compose plugin upgrade failed, continuing", "error", err)
-		}
-	} else {
-		status.setStep("compose-plugin", "skipped")
-	}
-
-	// Step 2c: Docker Model Runner. Deployment compose files may declare
-	// `provider: {type: model}` services (Docker Model Runner). The runner is a
-	// host-managed daemon + CLI plugin (`docker model`) that serves model
-	// inference and is wired into dependent services via auto-injected
-	// {SERVICE}_URL/{SERVICE}_MODEL env vars. Install is non-fatal: app nodes
-	// without model services still deploy normally if this fails.
-	if !cfg.SkipDocker {
-		if err := runStep("docker-model-runner", func(ctx context.Context) error {
-			return st.modelRunner(ctx)
-		}); err != nil {
-			slog.Warn("Docker Model Runner install failed, continuing", "error", err)
-		}
-	} else {
-		status.setStep("docker-model-runner", "skipped")
+	if err := p.dockerSteps(cfg, st); err != nil {
+		return status, err
 	}
 
 	// Step 3: Firewall (needed for Cloudflare-only access to vm-agent port)
+	p.bestEffort(stepFirewall, cfg.SkipFirewall, "Firewall setup failed, continuing without firewall", func(ctx context.Context) error {
+		return st.firewall(ctx, cfg.VMAgentPort, cfg.CFIPFetchTimeout)
+	})
 	if !cfg.SkipFirewall {
-		if err := runStep("firewall", func(ctx context.Context) error {
-			return st.firewall(ctx, cfg.VMAgentPort, cfg.CFIPFetchTimeout)
-		}); err != nil {
-			slog.Warn("Firewall setup failed, continuing without firewall", "error", err)
-		}
 		// Flush any pooled control-plane sockets: firewall install can break
 		// in-flight connections without closing them, leaving dead sockets
 		// in the Go transport pool for up to IdleConnTimeout (30s post-fix).
 		config.CloseIdleControlPlaneConnections()
-	} else {
-		status.setStep("firewall", "skipped")
 	}
 
 	// Step 4: TLS key permissions
-	if err := runStep("tls-permissions", func(_ context.Context) error {
+	p.bestEffort(stepTLSPermissions, false, "TLS permission hardening failed, continuing", func(context.Context) error {
 		return st.tlsPermissions()
-	}); err != nil {
-		slog.Warn("TLS permission hardening failed, continuing", "error", err)
-	}
+	})
 
-	// Step 5: Node.js install (needed for devcontainer CLI)
-	if !cfg.SkipNodeJS {
-		if err := runStep("nodejs-install", func(ctx context.Context) error {
-			return st.nodeJS(ctx)
-		}); err != nil {
-			// Node.js failure is fatal — devcontainer CLI needs it
-			status.Phase = "failed"
-			status.Error = err.Error()
-			return status, err
-		}
-	} else {
-		status.setStep("nodejs-install", "skipped")
+	// Step 5: Node.js install (needed for devcontainer CLI). Fatal: the CLI needs it.
+	if cfg.SkipNodeJS {
+		status.setStep(stepNodeJS, "skipped")
+	} else if err := p.required(stepNodeJS, st.nodeJS); err != nil {
+		return status, err
 	}
 
 	// Step 6: devcontainer CLI
-	if err := runStep("devcontainer-cli", func(ctx context.Context) error {
-		return st.devcontainerCLI(ctx)
-	}); err != nil {
-		status.Phase = "failed"
-		status.Error = err.Error()
+	if err := p.required(stepDevcontainerCLI, st.devcontainerCLI); err != nil {
 		return status, err
 	}
 
@@ -307,40 +266,89 @@ func run(ctx context.Context, cfg Config, es *eventstore.Store, st hostSteps) (*
 	pullWg.Add(1)
 	go func() {
 		defer pullWg.Done()
-		status.setStep("image-prepull", "running")
-		logStep("image-prepull", "started", "Starting base image pre-pull (background)", 0)
-		start := time.Now()
-		if err := st.pullBaseImage(ctx); err != nil {
-			elapsed := time.Since(start)
-			status.setStep("image-prepull", "failed")
-			status.setStepError("image-prepull", err.Error())
-			logStep("image-prepull", "failed", fmt.Sprintf("Image pre-pull failed after %s: %s", elapsed.Round(time.Millisecond), err), elapsed.Milliseconds())
-		} else {
-			elapsed := time.Since(start)
-			status.setStep("image-prepull", "completed")
-			logStep("image-prepull", "completed", fmt.Sprintf("Image pre-pull completed in %s", elapsed.Round(time.Millisecond)), elapsed.Milliseconds())
-		}
+		p.prepullBaseImage(st)
 	}()
 
 	// Step 8: Journald config
-	if err := runStep("journald-config", func(_ context.Context) error {
+	p.bestEffort(stepJournald, false, "Journald restart failed, continuing", func(context.Context) error {
 		return st.journald()
-	}); err != nil {
-		slog.Warn("Journald restart failed, continuing", "error", err)
-	}
+	})
 
 	// Wait for image pull before Docker restart (restart kills in-progress pulls)
 	pullWg.Wait()
 
+	if err := p.finishDocker(cfg, st); err != nil {
+		return status, err
+	}
+
+	status.Phase = "completed"
+	status.CompletedAt = time.Now()
+	totalElapsed := time.Since(status.StartedAt)
+	p.logStep("all", "completed", fmt.Sprintf("System provisioning completed in %s", totalElapsed.Round(time.Millisecond)), totalElapsed.Milliseconds())
+
+	return status, nil
+}
+
+// dockerSteps installs Docker (step 2, fatal) and its plugins (steps 2a-2c, best effort).
+func (p *provisionRun) dockerSteps(cfg Config, st hostSteps) error {
+	// Step 2: Docker install + start (needed for devcontainers). Fatal: everything
+	// depends on it.
+	if cfg.SkipDocker {
+		p.status.setStep(stepDocker, "skipped")
+	} else if err := p.required(stepDocker, func(ctx context.Context) error {
+		if cfg.Rootless != nil {
+			return setupRootlessDocker(ctx, cfg.Rootless)
+		}
+		return st.installDocker(ctx)
+	}); err != nil {
+		return err
+	}
+
+	// Step 2a: The BuildKit builder, for the devcontainer image cache. Without it
+	// devcontainers build with the legacy builder and no cache.
+	p.bestEffort(stepBuildx, cfg.SkipDocker, "Docker buildx plugin install failed, continuing", st.buildx)
+
+	// Step 2b: Ensure a modern Docker Compose plugin. The Hetzner docker-ce base
+	// image (and the docker.io apt fallback) ship a compose plugin older than
+	// v2.35, which rejects Docker Model Runner `provider:` services during
+	// `docker compose config` — breaking host-side build-and-publish for Model
+	// Runner compose files. A too-old plugin only affects the newer compose
+	// schema, so ordinary deploys still work if this fails.
+	p.bestEffort(stepCompose, cfg.SkipDocker, "Docker Compose plugin upgrade failed, continuing", st.compose)
+
+	// Step 2c: Docker Model Runner. Deployment compose files may declare
+	// `provider: {type: model}` services (Docker Model Runner). The runner is a
+	// host-managed daemon + CLI plugin (`docker model`) that serves model
+	// inference and is wired into dependent services via auto-injected
+	// {SERVICE}_URL/{SERVICE}_MODEL env vars. App nodes without model services
+	// still deploy normally if this fails.
+	p.bestEffort(stepModelRunner, cfg.SkipDocker, "Docker Model Runner install failed, continuing", st.modelRunner)
+	return nil
+}
+
+func (p *provisionRun) prepullBaseImage(st hostSteps) {
+	p.status.setStep(stepImagePrepull, "running")
+	p.logStep(stepImagePrepull, "started", "Starting base image pre-pull (background)", 0)
+	start := time.Now()
+	err := st.pullBaseImage(p.ctx)
+	elapsed := time.Since(start)
+	if err != nil {
+		p.status.setStep(stepImagePrepull, "failed")
+		p.status.setStepError(stepImagePrepull, err.Error())
+		p.logStep(stepImagePrepull, "failed", fmt.Sprintf("Image pre-pull failed after %s: %s", elapsed.Round(time.Millisecond), err), elapsed.Milliseconds())
+		return
+	}
+	p.status.setStep(stepImagePrepull, "completed")
+	p.logStep(stepImagePrepull, "completed", fmt.Sprintf("Image pre-pull completed in %s", elapsed.Round(time.Millisecond)), elapsed.Milliseconds())
+}
+
+// finishDocker restarts root's daemon (step 9) and installs the metadata block
+// (step 10). On the user's daemon the block is fatal: a node that cannot keep
+// containers away from the metadata service must not run workspaces.
+func (p *provisionRun) finishDocker(cfg Config, st hostSteps) error {
 	// Step 9: Docker restart (picks up journald log driver + DNS config). The user's
 	// daemon reads its configuration when setup starts it, and stays up afterwards.
-	if cfg.Rootless != nil {
-		status.setStep("docker-restart", "skipped")
-	} else if err := runStep("docker-restart", func(ctx context.Context) error {
-		return st.restartDocker(ctx)
-	}); err != nil {
-		slog.Warn("Docker restart failed, continuing", "error", err)
-	}
+	p.bestEffort(stepDockerRestart, cfg.Rootless != nil, "Docker restart failed, continuing", st.restartDocker)
 	// Flush any pooled control-plane sockets: Docker restart recreates the
 	// docker0/veth bridges and invalidates nf_conntrack entries, which can
 	// silently break pooled TCP connections to the control plane.
@@ -348,25 +356,12 @@ func run(ctx context.Context, cfg Config, es *eventstore.Store, st hostSteps) (*
 
 	// Step 10: Metadata block service
 	if cfg.Rootless != nil {
-		if err := runStep("metadata-block", func(ctx context.Context) error {
+		return p.required(stepMetadataBlock, func(ctx context.Context) error {
 			return blockRootlessMetadata(ctx, cfg.Rootless)
-		}); err != nil {
-			status.Phase = "failed"
-			status.Error = err.Error()
-			return status, err
-		}
-	} else if err := runStep("metadata-block", func(ctx context.Context) error {
-		return st.metadataBlockService(ctx)
-	}); err != nil {
-		slog.Warn("Metadata block setup failed, continuing", "error", err)
+		})
 	}
-
-	status.Phase = "completed"
-	status.CompletedAt = time.Now()
-	totalElapsed := time.Since(status.StartedAt)
-	logStep("all", "completed", fmt.Sprintf("System provisioning completed in %s", totalElapsed.Round(time.Millisecond)), totalElapsed.Milliseconds())
-
-	return status, nil
+	p.bestEffort(stepMetadataBlock, false, "Metadata block setup failed, continuing", st.metadataBlockService)
+	return nil
 }
 
 // runCommand executes a shell command and returns combined output on failure.

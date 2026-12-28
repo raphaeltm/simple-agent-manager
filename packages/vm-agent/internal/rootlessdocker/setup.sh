@@ -56,7 +56,7 @@ install -d -m 0755 /etc/apt/keyrings
 distro="${ID:-ubuntu}"
 codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-noble}}"
 if [ ! -s /etc/apt/keyrings/docker.asc ]; then
-  curl -fsSL --retry 3 "https://download.docker.com/linux/${distro}/gpg" -o /etc/apt/keyrings/docker.asc
+  curl -fsSL --proto =https --tlsv1.2 --retry 3 "https://download.docker.com/linux/${distro}/gpg" -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
 fi
 repo="deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${distro} ${codename} stable"
@@ -121,8 +121,8 @@ if [ -e "/etc/systemd/system/user@${uid}.service.d/50-sam-workload-slice.conf" ]
 fi
 slice_memory_max="$(systemctl show "$slice" -p MemoryMax --value 2>/dev/null || true)"
 slice_cpu_weight="$(systemctl show "$slice" -p CPUWeight --value 2>/dev/null || true)"
-case "$slice_memory_max" in ''|*[!0-9]*) slice_memory_max=infinity ;; esac
-case "$slice_cpu_weight" in ''|*[!0-9]*) slice_cpu_weight=100 ;; esac
+case "$slice_memory_max" in ''|*[!0-9]*) slice_memory_max=infinity ;; *) ;; esac
+case "$slice_cpu_weight" in ''|*[!0-9]*) slice_cpu_weight=100 ;; *) ;; esac
 write_if_changed "/etc/systemd/system/user-${uid}.slice.d/50-sam-headroom.conf" 0644 <<UNIT || true
 [Slice]
 MemoryAccounting=yes
