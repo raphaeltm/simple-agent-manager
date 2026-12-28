@@ -168,6 +168,12 @@ func TestProxyRefusesWhatAnMcpClientNeverSends(t *testing.T) {
 	}{
 		{"browser origin", proxy.URL(), func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, http.StatusForbidden},
 		{"foreign host (DNS rebinding)", proxy.URL(), func(r *http.Request) { r.Host = "evil.example" }, http.StatusForbidden},
+		{"relayed by the local forward", proxy.URL(), func(r *http.Request) {
+			r.Header.Set("X-Forwarded-Host", r.Host)
+			r.Header.Set("X-Forwarded-For", "127.0.0.1")
+		}, http.StatusForbidden},
+		{"relayed (forwarded-for only)", proxy.URL(), func(r *http.Request) { r.Header.Set("X-Forwarded-For", "10.0.0.1") }, http.StatusForbidden},
+		{"relayed (Forwarded)", proxy.URL(), func(r *http.Request) { r.Header.Set("Forwarded", "for=10.0.0.1") }, http.StatusForbidden},
 		{"path outside /mcp", base + "/api/workspaces/x/agent-key", nil, http.StatusNotFound},
 		{"prefix lookalike", base + "/mcpx", nil, http.StatusNotFound},
 		{"dot segment", base + "/mcp/../api/x", nil, http.StatusNotFound},
@@ -416,5 +422,46 @@ func TestProxyKeepsSendingTheRequestWhileTheAnswerStarts(t *testing.T) {
 	}
 	if n := <-gotBody; n != 2*half {
 		t.Fatalf("SAM received %d request bytes, want %d", n, 2*half)
+	}
+}
+
+// A listener whose address was handed to agents reopens at the same port after its namespace's
+// owner restarted (the machine service after a slot restart), and serves with the token of then.
+func TestOpenAtReopensAtTheRecordedPort(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	tokens := &tokenBox{}
+	tokens.set("fixture-token-a")
+	first := openTestProxy(t, cp, tokens)
+	port, url := first.Port(), first.URL()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tokens.set("fixture-token-b")
+	endpoint := cp.URL + "/mcp"
+	again, err := OpenAt(Config{Transport: cp.Client().Transport, ReadHeaderTimeout: 5 * time.Second}, ContainerNamespace{}, port,
+		func() (string, string, bool) { return endpoint, *tokens.v.Load(), true })
+	if err != nil {
+		t.Fatalf("reopen at port %d: %v", port, err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if again.Port() != port || again.URL() != url {
+		t.Fatalf("reopened at %s, want %s", again.URL(), url)
+	}
+	res, _ := post(t, url, nil)
+	res.Body.Close()
+	seen := cp.seen()
+	if len(seen) != 1 || seen[0].auth != "Bearer fixture-token-b" {
+		t.Fatalf("upstream saw %+v, want one call with the current token", seen)
+	}
+}
+
+func TestOpenAtRefusesAPortOutOfRange(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	for _, port := range []int{-1, 65536} {
+		if _, err := OpenAt(Config{Transport: cp.Client().Transport}, ContainerNamespace{}, port,
+			func() (string, string, bool) { return "", "", false }); err == nil {
+			t.Errorf("port %d accepted", port)
+		}
 	}
 }

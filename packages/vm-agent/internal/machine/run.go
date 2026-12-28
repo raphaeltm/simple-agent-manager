@@ -52,6 +52,11 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" {
+		if err := renewDefinition(launchdService{}.Path(), launchdService{}.Definition(layout)); err != nil {
+			slog.Error("machine: service definition not renewed", "error", err)
+		}
+	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")

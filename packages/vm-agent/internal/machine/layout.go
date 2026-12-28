@@ -131,7 +131,9 @@ func readJSON(path string, into any) error {
 }
 
 // writePrivate replaces a root-only file in one step, so a crash never leaves half of it.
-func writePrivate(path string, content []byte) error {
+func writePrivate(path string, content []byte) error { return replaceFile(path, content, 0o600) }
+
+func replaceFile(path string, content []byte, mode os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // created 0600
 	if err != nil {
 		return err
@@ -141,7 +143,7 @@ func writePrivate(path string, content []byte) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+	if err := errors.Join(tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)

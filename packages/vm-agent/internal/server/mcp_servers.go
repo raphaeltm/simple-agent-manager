@@ -56,6 +56,7 @@ func (s *Server) registerSessionMcpServers(workspaceID, sessionID string, entrie
 	s.sessionHostMu.Unlock()
 
 	s.persistSessionMcpServers(workspaceID, sessionID, entries)
+	s.startSamMcpTokenRenewalOver(workspaceID, sessionID)
 
 	slog.Info("MCP servers registered for agent session",
 		"workspace", workspaceID, "session", sessionID, "count", len(entries))
