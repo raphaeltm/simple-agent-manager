@@ -127,14 +127,15 @@ func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, consent bo
 		return nil, err
 	}
 	// Scope both processes to this launch. Losing the proxy would otherwise
-	// strand the adapter with an unusable endpoint. Use normal crash recovery.
+	// strand the adapter with an unusable endpoint. The host decides whether
+	// it can recover safely. Never replay a prompt here.
 	go func() {
 		defer stop()
 		select {
 		case <-p.waitDone:
 		case <-lost:
 			observer.RecordNetworkReport(NetworkReport{Incomplete: true})
-			slog.Warn("Workspace HTTPS relay exited, restarting adapter")
+			slog.Warn("Workspace HTTPS relay exited, stopping affected adapter")
 			_ = p.Stop()
 		}
 	}()

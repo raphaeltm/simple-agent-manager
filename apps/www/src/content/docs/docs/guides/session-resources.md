@@ -57,7 +57,9 @@ connections. Refresh after the next upload, normally every 15 minutes.
 On Linux and Mac, a local helper uses Node.js to count successful HTTPS proxy tunnels and bytes
 in both directions, including TLS overhead. It leaves HTTPS encrypted. One tunnel can carry many
 requests. Existing proxy settings, tools ignoring the proxy, direct sockets and missing Node.js
-can leave activity out. Instant sessions do not collect these observations. This report is
+can leave activity out. If a running helper exits unexpectedly, the affected agent stops
+and may interrupt a prompt. Check the last action before restarting the agent.
+Instant sessions do not collect these observations. This report is
 partial and does not enforce a network policy or identify what data was sent.
 
 SAM keeps this project report separately for up to seven days, including after a workspace is

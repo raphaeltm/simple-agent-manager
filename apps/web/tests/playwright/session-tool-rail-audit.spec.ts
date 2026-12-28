@@ -1147,6 +1147,27 @@ test.describe('Project network', () => {
     rows: [host('registry.npmjs.org', 4), host('api.example.com', 0), host('github.com', 1)],
   };
   const api = `**/api/projects/${PROJECT_ID}/network-audit`;
+  test('Tab wraps at the last visible destination or its expanded chat links', async ({ page }) => {
+    const dialog = await openResources(page, 'overnight');
+    await page.route(api, (route) => route.fulfill({ json: audit }));
+    await dialog.getByRole('button', { name: 'Project network' }).click();
+    const close = dialog.getByRole('button', { name: 'Close resources' });
+    const last = dialog.locator('summary').filter({ hasText: 'github.com' });
+    await last.click();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('link', { name: 'This chat' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('link', { name: /Chat ·/ })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+
+    await last.click();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(last).toBeFocused();
+  });
+
   for (const theme of ['dark', 'light'] as const) {
     test(`workspace bytes and project destinations on demand (${theme})`, async ({ page }) => {
       await seedTheme(page, theme);
