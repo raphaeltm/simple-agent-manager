@@ -21,7 +21,8 @@ The same listener serves a Codex subscription's sign-in renewal and an own API k
 address (`acp/session_host_ai_route.go`, `prepareAIRoute`). A chat of either kind whose route cannot
 be opened starts as before the route and stores "Codex started with the workspace
 credential in its sign-in renewal address" or "Agent started with the workspace credential in its
-custom AI address" with `outcome` `direct` and one `reason`. Refusing those starts now could stop
+custom AI address" with `outcome` `direct` and one `reason`. (An own key whose address is on another
+host, or without a workspace credential, is refused already.) Refusing those starts now could stop
 daily work, because the listener has not run in production yet and nothing says how often it fails
 to open. SAM AI proxy mode is not part of this: it refuses already.
 
@@ -40,6 +41,6 @@ to open. SAM AI proxy mode is not part of this: it refuses already.
 - [ ] Then those starts are refused like SAM AI proxy mode (`refuseAIRoute`), with a message that fits
       a subscription or an own key, and `TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed`
       is replaced by a refusal test
-- [ ] Codex's `config.toml` in the container holds no SAM address left by an earlier direct own-key start
-      (`generateCodexProxyProviderConfig`; today only the next Codex start rewrites it)
+- [ ] The Codex provider settings of a direct own-key start (`generateCodexProxyProviderConfig`) go away with
+      that start
 - [ ] The temporary fallback test (`TestSamToolsProxy_TemporarilyFallsBackToDirectConfig_PendingFailClosed`) is replaced by a fail-closed test

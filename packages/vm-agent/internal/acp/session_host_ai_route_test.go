@@ -150,7 +150,7 @@ func callAI(t *testing.T, client *http.Client, base, path, key string) (int, str
 func (f *aiRouteFixture) aiReports(outcome string) []lifecycleReport {
 	var out []lifecycleReport
 	for _, r := range f.reporter.reports {
-		if (r.message == aiRouteDirectReport || r.message == aiRouteRefusedReport) && r.context["outcome"] == outcome {
+		if slices.Contains([]string{aiRouteDirectReport, aiRouteRefusedReport, aiRouteOwnKeyRefuseReport}, r.message) && r.context["outcome"] == outcome {
 			out = append(out, r)
 		}
 	}

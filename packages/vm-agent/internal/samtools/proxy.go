@@ -173,7 +173,7 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh 
 			// Rewrite starts from a copy of the client's headers; no credential in it may travel upstream.
 			dropClientCredentials(r.Out.Header)
 			r.Out.Header.Del("Authorization")
-			if target.token != "" {
+			if !target.tokenInURL {
 				r.Out.Header.Set("Authorization", "Bearer "+target.token)
 			}
 			// Nothing here needs a protocol upgrade, and an accepted one would be a raw connection
@@ -181,7 +181,7 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh 
 			r.Out.Header.Del("Connection")
 			r.Out.Header.Del("Upgrade")
 		},
-		ModifyResponse: withholdForeignAnswer,
+		ModifyResponse: p.withholdForeignAnswer,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return // the agent went away; nobody is listening for the answer
@@ -245,11 +245,12 @@ func (p *Proxy) refuseCaller(r *http.Request) string {
 
 type targetKey struct{}
 
-// forwardTarget is where a request goes. token is the bearer credential to add; it is empty when SAM's
-// address itself carries the credential, so url must never be logged.
+// forwardTarget is where a request goes and the credential it goes with: a bearer header, or part of
+// SAM's address when tokenInURL is set, so url must never be logged.
 type forwardTarget struct {
-	url   *url.URL
-	token string
+	url        *url.URL
+	token      string
+	tokenInURL bool
 }
 
 // refusal is the answer to a request that is not forwarded. err, when set, is logged.

@@ -344,7 +344,9 @@ func TestAnswersThatCouldShowTheAddressAreWithheld(t *testing.T) {
 		"redirect":                 {302, map[string]string{"Location": "address"}, 502},
 		"error page":               {503, map[string]string{"Content-Type": page}, 503},
 		"page with status 200":     {200, map[string]string{"Content-Type": page}, 502},
-		"challenge":                {403, map[string]string{"Cf-Mitigated": "challenge", "Content-Type": "text/plain"}, 403},
+		"challenge":                {403, map[string]string{"Cf-Mitigated": "challenge", "Content-Type": "application/json"}, 403},
+		"plain text error":         {429, map[string]string{"Content-Type": "text/plain", "Retry-After": "7"}, 429},
+		"header with the address":  {200, map[string]string{"Content-Type": "application/json", "X-Asked": "address"}, 0},
 		"control: SAM's answer":    {200, map[string]string{"Content-Type": "application/json"}, 0},
 		"control: SAM's stream":    {200, map[string]string{"Content-Type": "text/event-stream"}, 0},
 		"control: SAM's own error": {429, map[string]string{"Content-Type": "application/json", "Retry-After": "7"}, 0},
@@ -374,6 +376,9 @@ func TestAnswersThatCouldShowTheAddressAreWithheld(t *testing.T) {
 				}
 				body, _ := io.ReadAll(res.Body)
 				_ = res.Body.Close()
+				if len(res.Header.Values("X-Asked")) != 0 {
+					t.Fatal("a header that shows the credential arrived")
+				}
 				if tc.want == 0 {
 					if res.StatusCode != tc.status || string(body) != "fixture answer" || res.Header.Get("Retry-After") != tc.headers["Retry-After"] {
 						t.Fatalf("SAM's own answer was changed: %d %q", res.StatusCode, body)
@@ -382,6 +387,9 @@ func TestAnswersThatCouldShowTheAddressAreWithheld(t *testing.T) {
 				}
 				if res.StatusCode != tc.want || !strings.Contains(string(body), "did not answer this call itself") {
 					t.Fatalf("answer = %d %q, want the fixed error with %d", res.StatusCode, body, tc.want)
+				}
+				if res.Header.Get("Retry-After") != tc.headers["Retry-After"] {
+					t.Fatal("the back-off time was lost")
 				}
 				for k, v := range res.Header {
 					if strings.Contains(strings.Join(v, " "), testAIToken) {

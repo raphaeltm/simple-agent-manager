@@ -55,6 +55,7 @@ const (
 // Messages of the stored records, one per outcome.
 const (
 	aiRouteRefusedReport      = "Agent not started: no local route to SAM's AI proxy"
+	aiRouteOwnKeyRefuseReport = "Agent not started: no local route to its custom AI address"
 	aiRouteDirectReport       = "Agent started with the workspace credential as its AI key"
 	aiRouteDirectRenewReport  = "Codex started with the workspace credential in its sign-in renewal address"
 	aiRouteDirectOwnKeyReport = "Agent started with the workspace credential in its custom AI address"
@@ -109,7 +110,7 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	case err == nil:
 		return local, nil
 	case !startsDirect(use, reason):
-		return nil, h.refuseAIRoute(reason, err)
+		return nil, h.refuseAIRoute(use, reason, err)
 	default: // temporary: tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42)
 		h.recordDirectAIKey("warn", use, reason, "devcontainer", err)
 		return cred, nil
@@ -240,19 +241,33 @@ func (h *SessionHost) recordDirectAIKey(level string, use aiRouteUse, reason, ru
 
 // refuseAIRoute records the refusal, closes the listener (no agent will use it) and returns the error
 // the chat shows.
-func (h *SessionHost) refuseAIRoute(reason string, cause error) error {
+func (h *SessionHost) refuseAIRoute(use aiRouteUse, reason string, cause error) error {
+	report, message := aiRouteRefusedReport, aiRouteRefusalMessage(reason)
+	if use == aiRouteOwnKey {
+		report, message = aiRouteOwnKeyRefuseReport, ownKeyRefusalMessage(reason)
+	}
 	h.samTools.ai.Store(nil)
 	h.samTools.dropListener()
-	slog.Error("Agent start refused: no local route to SAM's AI proxy",
+	slog.Error(report,
 		"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "error", cause)
-	h.reportLifecycle("warn", aiRouteRefusedReport, map[string]interface{}{
+	h.reportLifecycle("warn", report, map[string]interface{}{
 		"sessionId": h.config.SessionID,
 		"reason":    reason,
 		"runtime":   "devcontainer",
 		"outcome":   "refused",
 		"detail":    truncateString(cause.Error(), diagnosticErrorMaxBytes),
 	})
-	return fmt.Errorf("%s (%s)", aiRouteRefusalMessage(reason), reason)
+	return fmt.Errorf("%s (%s)", message, reason)
+}
+
+// ownKeyRefusalMessage is aiRouteRefusalMessage for a person's own key at a custom address, which is
+// refused for two reasons only (startsDirect).
+func ownKeyRefusalMessage(reason string) string {
+	if reason == aiRouteEndpointNotSAM {
+		return "SAM did not start the agent, because the address it would use for your custom AI endpoint is not on this installation's own API domain. " +
+			"Ask the person who runs this installation to check its base domain."
+	}
+	return "This machine cannot connect the agent to your custom AI endpoint. Start a new chat on a new machine."
 }
 
 // aiRouteRefusalMessage tells the person what stopped the start and what to change.

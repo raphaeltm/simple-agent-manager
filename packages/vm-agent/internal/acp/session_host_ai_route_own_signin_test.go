@@ -336,6 +336,9 @@ func TestAIRoute_OwnKeyIsNeverSentElsewhere(t *testing.T) {
 			f = newOwnSignInFixture(t, nil)
 			f.host.renewedCallbackToken.Store("")
 			f.assertRefused(t, f.startAgentAs(s.agentType, s.cred(f.sam.URL)), aiRouteCallbackTokenMissing, "new machine")
+			if n := len(f.records(aiRouteOwnKeyRefuseReport)); n != 1 {
+				t.Fatalf("%d own-key refusals stored, want 1", n)
+			}
 			if n := len(f.records(s.use.directReport())); n != 0 {
 				t.Fatal("a refused start was also recorded as direct")
 			}

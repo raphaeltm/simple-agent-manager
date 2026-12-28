@@ -17,7 +17,7 @@ Task `tasks/archive/2026-12-28-local-ai-proxy-route.md`, idea 01MAXAHEFM7GTP8V7V
 with the switch off is stored as a node warning ("Agent started with the workspace credential as its
 AI key", "Codex started with the workspace credential in its sign-in renewal address" or "Agent started
 with the workspace credential in its custom AI address", all with `context.reason` `switched_off`). Own
-sign-ins are not refused when their route cannot be opened, so for them read the `direct` records.
+sign-ins are not refused when a listener cannot be opened, so for them read the `direct` records.
 
 ## Acceptance Criteria
 
