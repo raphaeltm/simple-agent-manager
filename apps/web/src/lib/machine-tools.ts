@@ -112,9 +112,9 @@ function failure({ problem, packages }: MachineToolUpdate, tool: string): string
     case 'other_packages':
       return `The update would also change packages that do not belong to ${tool}, so nothing was changed${named}. Update it on the machine itself.`;
     case 'sources_unreachable':
-      return 'The machine could not read all of its package sources, so nothing was changed. Check its package sources and network connection. Its update log says why: "sudo journalctl -u sam-tool-update".';
+      return 'The machine could not read all of its package sources, so nothing was changed. Check its package sources, network connection and package-manager logs, then try again.';
     case 'package_manager':
-      return `The update did not work on the machine. Its log says why: "sudo journalctl -u sam-tool-update".`;
+      return 'The update did not work on the machine. Check its package-manager logs before trying again.';
     case 'tool_silent':
       return `${tool} does not answer on the machine, so the update did not finish. Look at the machine itself: "sudo systemctl status docker".`;
     case 'interrupted':

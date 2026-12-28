@@ -533,7 +533,8 @@ for (const viewport of [
       await expect(page.getByText('SAM cannot update Docker on this machine.')).toHaveCount(0);
       for (const [problem, message, theme] of [
         ['unfinished_packages', /Finish or repair it with the machine's package manager/, 'dark'],
-        ['sources_unreachable', /Check its package sources and network connection/, 'light'],
+        ['sources_unreachable', /Check its package sources, network connection and package-manager logs/, 'light'],
+        ['package_manager', /Check its package-manager logs before trying again/, 'dark'],
       ] as const) {
         await seedTheme(page, theme);
         server.machines = [

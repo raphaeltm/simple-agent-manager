@@ -32,7 +32,9 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
       untrusted command arguments. Installation ignores cancellation after confirmation.
 - [x] Recorded real dnf5 fixtures; tests for every refusal, each guard removed once to prove failure.
 - [x] Update Fedora guide and web manual-update text (parent explicitly delegated this text).
-- [ ] Draft PR, push updates, local Go/security/constitution/test/completion reviews.
+- [x] Draft PR and push updates; Go/security/constitution/test/UI reviews passed.
+- [x] Final documentation-sync and task-completion review after integrated changes: no implementation
+      gaps; completion review retains explicit release gates below.
 - [ ] Real staging Fedora update with older Docker and open chat, one refusal changing nothing,
       real second factor, annotated Library MP4. Delete the small rented server the same day.
 - [ ] Parent merge notification, reapply own commits on main, full CI/CodeRabbit, merge/main CI.
@@ -60,22 +62,28 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
   option; metadata refresh; unavailable-source refusal; signature-bypass prevention; health deadline;
   output budget; cancellation before approval; validation before answering; installation protection;
   download cancellation. Process tests use real child processes and pipes.
-- `go test ./internal/machine`, `go vet ./internal/machine`, dnf race tests, www build/typecheck and
-  internal links passed. Whole Go module tests and www lint are in progress. Native staging button,
+- `go test ./internal/machine`, `go vet ./internal/machine`, dnf race tests, www build/typecheck/lint and
+  internal links passed. Whole Go module tests passed with `CODEX_HOME` unset. Native staging button,
   chat recovery and genuine second-factor proof still pending; container tests do not replace them.
 - Integrated parent branch `885c37e40`: query failures preserve the previous report; package fixes
   with unchanged upstream versions report the RPM release. Native Docker CE upgrade on Fedora 45
   (dnf5 5.4.6.0) passed, 29.10.0 → 29.10.2. Added its real transaction fixture.
 - Final architecture docs describe dnf5's native confirmation and unchanged signature/lock policy.
   Web failure instructions now work with either package manager. Playwright passed on desktop and
-  mobile, with 200+ character names, special characters, both themes and both changed failure states.
+  mobile, with 200+ character names, special characters, both themes and package-manager failure states.
   Reviewed all four cropped screenshots: no clipping, overflow or readability issues; Library copies
   are under `/pr-evidence/3323/`. UI rubric: hierarchy 4, clarity 4, mobile 4, accessibility 4,
   consistency 5. Chose neutral copy over distribution-specific command examples or an extra link;
   existing components/layout remain suitable.
 - Broad Go tests exposed pre-existing snapshot fixture contamination by the agent's `CODEX_HOME`.
-  The affected snapshot-cache test passes with that override removed. Full module rerun without
-  `CODEX_HOME` is pending; no snapshot implementation was changed.
+  Full module rerun without `CODEX_HOME` passed; no snapshot implementation was changed.
+- Final Go review found that synchronously forwarding dnf output to the journal could block the
+  confirmation mutex and defeat bounded output draining. Removed the forwarding rather than adding
+  an asynchronous sink. Dnf's native logs remain local; guide and shared failure guidance now point
+  there. Go re-review and race tests pass. No installation timeout was introduced.
+- Coordinator proposes a disposable GitHub runner with a Fedora Cloud VM for the live own-machine
+  test; prepare this without platform credentials or rental. Parent merge and smoke-user factor
+  release remain prerequisites. No rented server or external test VM has been created yet.
 
 - https://docs.docker.com/engine/install/fedora/
 - https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html

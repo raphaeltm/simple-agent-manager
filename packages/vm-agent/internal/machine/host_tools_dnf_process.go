@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -31,7 +30,7 @@ func runDNFCommand(ctx context.Context, cmd *exec.Cmd, installing bool, check fu
 		return err
 	}
 	defer input.Close()
-	gate := &dnfConfirmation{ctx: ctx, input: input, check: check, journal: os.Stderr}
+	gate := &dnfConfirmation{ctx: ctx, input: input, check: check}
 	// Identical writers give stdout/stderr one shared OS pipe in os/exec. The stdout table
 	// must be consumed before the stderr prompt, even when either is split across writes.
 	cmd.Stdout, cmd.Stderr = gate, gate
@@ -83,7 +82,6 @@ type dnfConfirmation struct {
 	mu                 sync.Mutex
 	ctx                context.Context
 	input              io.WriteCloser
-	journal            io.Writer // only the machine's local journal; never returned to SAM
 	check              func(string) error
 	text               strings.Builder
 	approved, answered bool
@@ -93,9 +91,6 @@ type dnfConfirmation struct {
 func (g *dnfConfirmation) Write(data []byte) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.journal != nil {
-		_, _ = g.journal.Write(data)
-	}
 	if g.answered {
 		return len(data), nil
 	}

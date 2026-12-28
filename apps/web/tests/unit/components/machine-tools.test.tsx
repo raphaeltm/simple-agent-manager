@@ -275,7 +275,7 @@ describe('what the page says about tools', () => {
     [{ status: 'failed', problem: 'other_packages', packages: ['curl'] }, /do not belong.*curl/],
     [{ status: 'failed', problem: 'unfinished_packages' }, /machine's package manager/],
     [{ status: 'failed', problem: 'sources_unreachable' }, /package sources/],
-    [{ status: 'failed', problem: 'package_manager' }, /journalctl -u sam-tool-update/],
+    [{ status: 'failed', problem: 'package_manager' }, /package-manager logs/],
     [{ status: 'failed', problem: 'tool_silent' }, /does not answer/],
     [{ status: 'failed', problem: 'interrupted' }, /cut off/],
     [{ status: 'failed', problem: 'unknown_tool' }, /cannot update Docker/],

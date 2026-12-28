@@ -221,7 +221,9 @@ can only name one of them. Nobody can use the button to run something else. Some
 account needs your second factor too, and one that they add themselves does not work for a day. It does not protect the machine from the people who run your SAM installation: they
 could change that program itself.
 
-If an update fails, its log is on the machine:
+If an update fails, check the machine's package-manager logs. On Fedora, dnf5 keeps
+them in `/var/log/dnf5.log`. SAM's update service journal also records lifecycle
+details:
 
 ```bash
 sudo journalctl -u sam-tool-update
