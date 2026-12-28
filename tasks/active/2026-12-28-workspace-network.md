@@ -10,7 +10,7 @@ Cross-component, public surface, security-sensitive, UI. Node sysinfo counts a h
 - [x] Record by default without project setup. Count only successful HTTPS tunnels through a workspace-local helper. Preserve existing proxies. Never intercept TLS or log content. Exclude direct sockets and distinguish incoming replies from unsolicited connections.
 - [x] Project-scoped bounded summary, chat links, coverage and first-seen filter. No per-event remote writes. UI and agent access use the same query.
 - [x] Test real launches, callback and UI, verify docs and review. First staging pass covered 28be4d14d. No firewall changes.
-- [ ] Repeat staging on a fresh project without runtime variables. Keep current verification and walkthrough on PR #3330.
+- [x] Verified automatic reporting on staging2 at bac5832b3. A fresh GCP chat with zero project variables uploaded 23 samples, four HTTPS destinations and a preview request on port 4333. See PR #3330 for the walkthrough.
 
 ## Lifecycle checks (level 2)
 
