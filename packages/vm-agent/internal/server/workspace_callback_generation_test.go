@@ -503,37 +503,6 @@ func TestWorkspaceRestartRotationSurvivesRequestContextCancellation(t *testing.T
 	waitForRestartProvisionFailure(t, s)
 }
 
-func TestClassifySamMcpTokenRotation(t *testing.T) {
-	for _, tt := range []struct {
-		status     int
-		token      string
-		samRefusal bool
-		err        error
-		want       mcpTokenRotationOutcome
-	}{
-		{http.StatusOK, "new", false, nil, mcpTokenRotated},
-		{http.StatusOK, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusOK, "", false, errors.New("bad json"), mcpTokenRotationTransientFailure},
-		{http.StatusBadRequest, "", true, nil, mcpTokenRotationRefused},
-		{http.StatusUnauthorized, "", true, nil, mcpTokenRotationRefused},
-		{http.StatusForbidden, "", true, nil, mcpTokenRotationRefused},
-		{http.StatusNotFound, "", true, nil, mcpTokenRotationRefused},
-		{http.StatusGone, "", true, nil, mcpTokenRotationRefused},
-		// The same statuses from something that is not SAM are retried.
-		{http.StatusBadRequest, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusUnauthorized, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusForbidden, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusNotFound, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusGone, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusTooManyRequests, "", false, nil, mcpTokenRotationTransientFailure},
-		{http.StatusBadGateway, "", false, nil, mcpTokenRotationTransientFailure},
-	} {
-		if got := classifySamMcpTokenRotation(tt.status, tt.token, tt.samRefusal, tt.err); got != tt.want {
-			t.Errorf("status %d token %q samRefusal %v: got %v, want %v", tt.status, tt.token, tt.samRefusal, got, tt.want)
-		}
-	}
-}
-
 // Transient failures stop at the attempt limit (rule 54.13).
 func TestSamMcpTokenRotationStopsAfterMaxAttempts(t *testing.T) {
 	current := generationTestToken(t, generationTestWorkspace, "workspace", "gen-b", time.Hour)

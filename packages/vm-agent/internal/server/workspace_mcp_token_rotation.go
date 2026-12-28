@@ -31,30 +31,15 @@ package server
 // not a retired-runtime process.
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
-	"net/http"
-	neturl "net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
-	"github.com/workspace/vm-agent/internal/callbackresponse"
 	"github.com/workspace/vm-agent/internal/config"
-)
-
-// mcpTokenRotationResponseMaxBytes bounds how much of a rotation response is read.
-const mcpTokenRotationResponseMaxBytes = 16 * 1024
-
-type mcpTokenRotationOutcome int
-
-const (
-	mcpTokenRotated mcpTokenRotationOutcome = iota
-	mcpTokenRotationRefused
-	mcpTokenRotationTransientFailure
+	"github.com/workspace/vm-agent/internal/mcptoken"
 )
 
 // rotateWorkspaceSamMcpTokens rotates every sam-mcp token of the workspace's
@@ -82,11 +67,11 @@ func (s *Server) rotateWorkspaceSamMcpTokens(workspaceID, callbackToken string) 
 	for _, sessionID := range sessionIDs {
 		entries := sessions[sessionID]
 		index := samMcpServerIndex(entries)
-		if index < 0 {
+		if index < 0 || acp.SamMcpEntryIsLocal(entries[index]) {
 			continue
 		}
 		previous := entries[index].Token
-		token, ok := s.rotateSamMcpToken(ctx, workspaceID, sessionID, callbackToken, previous)
+		token, ok := s.samMcpTokenRotator().Rotate(ctx, workspaceID, sessionID, callbackToken, previous)
 		if !ok {
 			continue
 		}
@@ -167,114 +152,18 @@ func (s *Server) installRotatedSessionMcpServers(workspaceID, sessionID, previou
 	return true
 }
 
-// rotateSamMcpToken asks the control plane for a new-generation sam-mcp token,
-// retrying transient failures with a doubling delay within the attempt limit and
-// the pass's budget. Logs never contain token values.
-func (s *Server) rotateSamMcpToken(ctx context.Context, workspaceID, sessionID, callbackToken, mcpToken string) (string, bool) {
-	delay := positiveDurationOrDefault(s.config.McpTokenRotationRetryDelay, config.DefaultMcpTokenRotationRetryDelay)
+// samMcpTokenRotator is the shared rotation client (internal/mcptoken) configured from this agent.
+func (s *Server) samMcpTokenRotator() mcptoken.Rotator {
 	maxAttempts := s.config.McpTokenRotationMaxAttempts
 	if maxAttempts < 1 {
 		maxAttempts = config.DefaultMcpTokenRotationMaxAttempts
 	}
-	for attempt := 1; ; attempt++ {
-		if ctx.Err() != nil {
-			slog.Warn("SAM MCP token rotation budget exhausted; session keeps its revoked token",
-				"workspace", workspaceID, "session", sessionID)
-			return "", false
-		}
-		outcome, token, detail := s.requestSamMcpTokenRotation(ctx, workspaceID, callbackToken, mcpToken)
-		switch outcome {
-		case mcpTokenRotated:
-			return token, true
-		case mcpTokenRotationRefused:
-			slog.Warn("Control plane refused SAM MCP token rotation",
-				"workspace", workspaceID, "session", sessionID, "detail", detail)
-			return "", false
-		}
-		if attempt >= maxAttempts {
-			slog.Warn("SAM MCP token rotation failed; attempts exhausted",
-				"workspace", workspaceID, "session", sessionID, "attempts", attempt, "detail", detail)
-			return "", false
-		}
-		slog.Warn("SAM MCP token rotation failed; will retry",
-			"workspace", workspaceID, "session", sessionID, "attempt", attempt, "detail", detail, "retryIn", delay.String())
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-		case <-timer.C:
-		}
-		delay *= 2
-	}
-}
-
-// requestSamMcpTokenRotation performs one rotation request. detail is a
-// status/code summary for logs and never contains a token.
-func (s *Server) requestSamMcpTokenRotation(ctx context.Context, workspaceID, callbackToken, mcpToken string) (outcome mcpTokenRotationOutcome, token string, detail string) {
-	endpoint := strings.TrimRight(s.config.ControlPlaneURL, "/") +
-		"/api/workspaces/" + neturl.PathEscape(workspaceID) + "/mcp-token/rotate"
-	body, err := json.Marshal(map[string]string{"mcpToken": mcpToken})
-	if err != nil {
-		return mcpTokenRotationTransientFailure, "", "marshal request: " + err.Error()
-	}
-	timeout := positiveDurationOrDefault(s.config.McpTokenRotationTimeout, config.DefaultMcpTokenRotationTimeout)
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return mcpTokenRotationTransientFailure, "", "build request: " + err.Error()
-	}
-	req.Header.Set("Authorization", "Bearer "+callbackToken)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.controlPlaneHTTPClient(timeout).Do(req)
-	if err != nil {
-		return mcpTokenRotationTransientFailure, "", "request failed: " + err.Error()
-	}
-	defer resp.Body.Close()
-	answer, readErr := callbackresponse.ReadAnswer(resp, mcpTokenRotationResponseMaxBytes)
-	if readErr != nil {
-		return mcpTokenRotationTransientFailure, "", "status " + resp.Status + ": read response: " + readErr.Error()
-	}
-
-	var parsed struct {
-		Token string `json:"token"`
-		Error string `json:"error"`
-	}
-	parseErr := json.Unmarshal(answer.Body, &parsed)
-	detail = "status " + resp.Status
-	switch {
-	case answer.SAMRefusal:
-		detail += " " + parsed.Error
-	case resp.StatusCode >= 400 && resp.StatusCode < 500 &&
-		resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusRequestTimeout:
-		// Never log the body: an intermediary's page may reflect request data.
-		detail += " (answer not recognised as SAM's)"
-	}
-	token = strings.TrimSpace(parsed.Token)
-	return classifySamMcpTokenRotation(resp.StatusCode, token, answer.SAMRefusal, parseErr), token, detail
-}
-
-// classifySamMcpTokenRotation maps one rotation answer to an outcome. samRefusal
-// is callbackresponse.ReadAnswer's verdict that SAM itself refused the request;
-// a 4xx without it came from something in front of SAM and is retried within
-// the rotation's attempt and time budget.
-func classifySamMcpTokenRotation(status int, token string, samRefusal bool, parseErr error) mcpTokenRotationOutcome {
-	switch {
-	case status == http.StatusOK && parseErr == nil && token != "":
-		return mcpTokenRotated
-	case status == http.StatusOK:
-		return mcpTokenRotationTransientFailure // malformed success body
-	case status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500:
-		return mcpTokenRotationTransientFailure
-	case status >= 400 && samRefusal:
-		// SAM refused (400/401/403/404/410): the callback token or MCP token was
-		// refused, the session is gone, or the request can never succeed. Stop
-		// (rule 54.13).
-		return mcpTokenRotationRefused
-	default:
-		// Includes a 4xx that is not SAM's answer: retry.
-		return mcpTokenRotationTransientFailure
+	return mcptoken.Rotator{
+		ControlPlaneURL: s.config.ControlPlaneURL,
+		Client:          s.controlPlaneHTTPClient,
+		Timeout:         positiveDurationOrDefault(s.config.McpTokenRotationTimeout, config.DefaultMcpTokenRotationTimeout),
+		MaxAttempts:     maxAttempts,
+		RetryDelay:      positiveDurationOrDefault(s.config.McpTokenRotationRetryDelay, config.DefaultMcpTokenRotationRetryDelay),
 	}
 }
 
@@ -285,4 +174,19 @@ func positiveDurationOrDefault(value, fallback time.Duration) time.Duration {
 		return value
 	}
 	return fallback
+}
+
+// samMcpTokenRenewedOutside is the renewal state after a trusted side outside this agent renewed the
+// session's token there and answered with the stand-in this agent already holds
+// (acp.SamMcpEntryIsLocal): the running agent already uses the renewed token through the local
+// listener, so nothing is installed and nothing restarts.
+func (s *Server) samMcpTokenRenewedOutside(candidate samMcpTokenRenewalCandidate, answer samMcpTokenRenewalAnswer, now time.Time) samMcpTokenRenewalState {
+	slog.Info("Renewed SAM MCP token held outside this agent",
+		"workspace", candidate.workspaceID, "session", candidate.sessionID,
+		"expiresAt", answer.expiresAt.UTC().Format(time.RFC3339))
+	return samMcpTokenRenewalState{
+		token:       candidate.token(),
+		expiresAt:   answer.expiresAt,
+		nextAttempt: now.Add(s.samMcpTokenNextCheck(answer.nextCheck)),
+	}
 }

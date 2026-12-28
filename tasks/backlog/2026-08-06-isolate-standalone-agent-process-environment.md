@@ -1,5 +1,13 @@
 # Isolate standalone agent process environments
 
+> **Reconciliation 2026-12-28:** narrowed. #3304 removes the control-plane credentials
+> `CALLBACK_TOKEN`, `CALLBACK_TOKEN_FILE` and `BOOTSTRAP_TOKEN` from every child process
+> (`packages/vm-agent/internal/childenv/childenv.go`, used in `internal/acp/process_local.go:26`).
+> That is a denylist: everything else in the VM agent's environment is still inherited.
+>
+> Still open: the inventory of ambient variables each agent needs, an allowlist in place of the
+> denylist, canary and precedence tests, and the staging Instant check.
+
 > **Reconciliation 2026-10-26:** Still open. Pointer correction: `os.Environ()` is passed in at
 > `packages/vm-agent/internal/acp/process.go:415`, and `mergeProcessEnv` is `:499-527`. #2332
 > (`faaf861ba`) added `protectManagedSecretEnv` for selected secret env vars; ambient inheritance

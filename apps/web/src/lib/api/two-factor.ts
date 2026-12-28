@@ -3,6 +3,7 @@ import { ApiClientError, request } from './client';
 /** API error codes (apps/api/src/services/two-factor/). */
 export const SECOND_FACTOR_REQUIRED = 'SECOND_FACTOR_REQUIRED';
 export const SECOND_FACTOR_STEP_UP_REQUIRED = 'SECOND_FACTOR_STEP_UP_REQUIRED';
+export const SECOND_FACTOR_SETUP_REQUIRED = 'SECOND_FACTOR_SETUP_REQUIRED';
 
 export interface PasskeySummary {
   id: string;
@@ -32,6 +33,11 @@ export function isStepUpRequired(error: unknown): boolean {
   return error instanceof ApiClientError && error.code === SECOND_FACTOR_STEP_UP_REQUIRED;
 }
 
+/** The action needs a second factor, and this account has none yet. */
+export function isSecondFactorSetupRequired(error: unknown): boolean {
+  return error instanceof ApiClientError && error.code === SECOND_FACTOR_SETUP_REQUIRED;
+}
+
 const post = <T>(path: string, body?: unknown) =>
   request<T>(path, {
     method: 'POST',
@@ -47,10 +53,21 @@ export const verifyTotp = (code: string) => post('/api/two-factor/verify/totp', 
 export const verifyRecoveryCode = (code: string) =>
   post('/api/two-factor/verify/recovery-code', { code });
 
+/**
+ * SAM asks a passkey to sign 32 random bytes. Somebody's own machine takes a longer text as approval of
+ * an update (`updateChallenge` in ../machine-lock), so a prompt to sign in must never ask for one.
+ */
+const SIGN_IN_CHALLENGE = /^[\w-]{43}$/;
+
 export async function verifyWithPasskey(): Promise<void> {
   const { options } = await post<{ options: CeremonyOptions }>(
     '/api/two-factor/verify/passkey/options'
   );
+  if (!SIGN_IN_CHALLENGE.test(options.challenge)) {
+    throw new Error(
+      'SAM asked your passkey for something else than a sign-in, so it was not used.'
+    );
+  }
   // Loaded only when a passkey is used, so it stays out of the main bundle.
   const { startAuthentication } = await import('@simplewebauthn/browser');
   const response = await startAuthentication({

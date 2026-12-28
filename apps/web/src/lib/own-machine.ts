@@ -4,6 +4,8 @@ import type { ChipTone } from '@simple-agent-manager/ui';
 
 /** Run on the machine itself; removing it in SAM cannot reach the files there. */
 export const MACHINE_UNINSTALL_COMMAND = 'sudo /opt/sam/bin/vm-agent machine uninstall';
+export const MACHINE_LOCK_COMMAND = 'sudo /opt/sam/bin/vm-agent machine lock';
+export const MACHINE_UNLOCK_COMMAND = 'sudo /opt/sam/bin/vm-agent machine unlock';
 
 export const ADD_MACHINE_PARAM = 'machine';
 

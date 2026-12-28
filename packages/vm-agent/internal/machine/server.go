@@ -55,6 +55,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /events", s.node(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, map[string]any{"events": []any{}, "nextCursor": nil})
 	}))
+	// The two calls that deliver a chat's SAM tools token, which stays with this service (sam_tools.go).
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions", s.sessionTools)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/start", s.sessionTools)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/stop", s.stopSession)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/resume", s.resumeSession)
 	mux.HandleFunc("/workspaces/{workspaceId}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		s.proxy(w, r, r.PathValue("workspaceId"))
 	})
@@ -115,10 +120,173 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Warn("machine: workspace agent did not answer", "workspaceId", workspaceID, "error", err)
+			if recorder, ok := w.(*statusRecorder); ok {
+				recorder.unanswered = true
+			}
 			reply(w, http.StatusBadGateway, map[string]string{"error": "workspace agent unavailable"})
 		},
 	}).ServeHTTP(w, r)
 }
+
+// sessionTools keeps a chat's SAM tools token out of its creation or start, then passes the call on.
+// Only SAM's management token for the workspace may get that far: the call opens a listener and
+// writes the slot's record. It goes in order with the workspace's chat stops and resumes
+// (chatLifecycleLock).
+func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
+	workspaceID := r.PathValue("workspaceId")
+	if s.managed(w, r, workspaceID) == nil {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCreateBody))
+	if err != nil {
+		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+		return
+	}
+	sessionID := r.PathValue("sessionId")
+	if sessionID == "" {
+		var req struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(body, &req)
+		sessionID = strings.TrimSpace(req.SessionID)
+	}
+	var before SlotSamTools
+	var hadBefore bool
+	if sessionID != "" {
+		unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
+		if !ok {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the call was abandoned"})
+			return
+		}
+		defer unlock()
+		if slot := s.slots.get(workspaceID); slot != nil {
+			before, hadBefore = slot.SamTools[sessionID]
+		}
+	}
+	if sessionID != "" {
+		if body, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
+			slog.Error("machine: chat not passed on: its SAM tools could not be recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the chat's tools could not be recorded"})
+			return
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.Header.Del("Content-Length")
+	answer := &statusRecorder{ResponseWriter: w}
+	s.proxy(answer, r, workspaceID)
+	// A lost answer may follow a chat the slot did make, which SAM's retry then finds with the
+	// stand-in it already holds; only the slot's own refusal says the chat is not running.
+	if sessionID != "" && answer.refused() {
+		s.slots.refusedSessionTools(workspaceID, sessionID, before, hadBefore)
+	}
+}
+
+// stopSession passes a chat's stop on, and once the slot's agent has stopped the chat, closes the
+// chat's SAM tools listener here (stopSessionTools). Only SAM's management token for the workspace
+// gets that far, as at the slot's agent. Deliveries, stops and resumes of the workspace's chats go one
+// at a time (chatLifecycleLock), as at the slot's agent.
+func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
+	if s.managed(w, r, workspaceID) == nil || !readBodyFirst(w, r) {
+		return
+	}
+	unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
+	if !ok {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the call was abandoned"})
+		return
+	}
+	defer unlock()
+	delivered := s.slots.stoppingSessionTools(workspaceID, sessionID)
+	answer := &statusRecorder{ResponseWriter: w, keep: stopAnswerKept}
+	s.proxy(answer, r, workspaceID)
+	if answer.status >= 200 && answer.status < 300 && !answer.keptStopped() {
+		s.slots.stopSessionTools(workspaceID, sessionID, delivered)
+	}
+}
+
+// stopAnswerKept is how much of a stop's answer stopSession reads. The slot's agent answers a stop
+// it did not carry out (a resume attempt that no longer owns the chat) with a short
+// {"stopped":false}; a stop it did carry out answers with the chat's record, which has no such field.
+const stopAnswerKept = 4 << 10
+
+// resumeSession reopens a stopped chat's SAM tools listener before its resume reaches the slot, whose
+// agent restores the chat with the address it already has. A resume the slot refuses stops it again.
+// Only SAM's management token for the workspace gets that far, as at the slot's agent.
+func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
+	if s.managed(w, r, workspaceID) == nil || !readBodyFirst(w, r) {
+		return
+	}
+	unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
+	if !ok {
+		reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the call was abandoned"})
+		return
+	}
+	defer unlock()
+	delivered := s.slots.resumeSessionTools(r.Context(), workspaceID, sessionID)
+	answer := &statusRecorder{ResponseWriter: w}
+	s.proxy(answer, r, workspaceID)
+	if delivered != "" && answer.refused() {
+		s.slots.stopSessionTools(workspaceID, sessionID, delivered)
+	}
+}
+
+// readBodyFirst reads a stop's or resume's body before the call waits for the chat's previous call
+// (chatLifecycleLock). Go's server notices a caller that hung up only once the body has been read, so
+// a call SAM abandoned while it waited would otherwise still go through.
+func readBodyFirst(w http.ResponseWriter, r *http.Request) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCreateBody))
+	if err != nil {
+		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	return true
+}
+
+// statusRecorder remembers the status an answer was sent with, and whether the slot's agent sent it.
+type statusRecorder struct {
+	http.ResponseWriter
+	status     int
+	unanswered bool
+	// keep is how many bytes of the answer to remember in kept.
+	keep int
+	kept []byte
+}
+
+// keptStopped: the slot's agent answered that it did not stop the chat ({"stopped":false}).
+func (w *statusRecorder) keptStopped() bool {
+	var answer struct {
+		Stopped *bool `json:"stopped"`
+	}
+	return json.Unmarshal(w.kept, &answer) == nil && answer.Stopped != nil && !*answer.Stopped
+}
+
+// refused: the slot's agent itself answered with a failure.
+func (w *statusRecorder) refused() bool {
+	return !w.unanswered && w.status != 0 && (w.status < 200 || w.status >= 300)
+}
+
+func (w *statusRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if room := w.keep - len(w.kept); room > 0 {
+		w.kept = append(w.kept, b[:min(room, len(b))]...)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCreateBody))
@@ -160,6 +328,12 @@ func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header 
 	case <-s.slots.prepared:
 	case <-time.After(preparedTimeout):
 	case <-ctx.Done():
+	}
+	if held := s.slots.startsHeld(); held != nil { // Docker may be away for a moment
+		select {
+		case <-held:
+		case <-ctx.Done():
+		}
 	}
 	err := ctx.Err()
 	if err == nil {

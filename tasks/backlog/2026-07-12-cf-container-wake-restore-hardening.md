@@ -1,5 +1,15 @@
 # cf-container wake/restore hardening follow-ups
 
+> **Reconciliation 2026-12-28:** four items remain. `skipOversizedUntracked` was deleted in #3288,
+> so passing `ctx` into it is moot.
+>
+> - A deadline on the Durable Object's `/restore` `containerFetch`
+>   (`apps/api/src/durable-objects/vm-agent-container.ts:1094-1112`).
+> - `NODE_MANAGEMENT_TOKEN_EXPIRY_MS` (`apps/api/src/services/jwt.ts:254`).
+> - A hostname check in `absoluteControlPlaneURL`
+>   (`packages/vm-agent/internal/server/session_snapshot.go:405-410`).
+> - The circular import between `node-agent.ts:792-796` and `node-agent-session-snapshots.ts:7`.
+
 > **Reconciliation 2026-10-26:** all five items are still open. #2382 (`fde7d0f24`) added a
 > transcript-fallback branch that calls `/start` with an `AbortSignal.timeout`
 > (`apps/api/src/durable-objects/vm-agent-container.ts:997-1033`); the `/restore` `containerFetch`
@@ -46,10 +56,12 @@ reporter-prime invariants) were fixed in #1562 itself. These remaining LOW /
 pre-existing items are tracked here.
 
 ## Context
+
 - Origin: PR #1562 specialist review (go-specialist, cloudflare-specialist, security-auditor, test-engineer).
 - Feature files: `apps/api/src/durable-objects/vm-agent-container.ts`, `packages/vm-agent/internal/server/session_snapshot.go`, `.../session_snapshot_archive.go`, `apps/api/src/services/session-snapshots.ts`.
 
 ## Acceptance Criteria
+
 - [ ] **Bound the DO-internal restore call with a wall-clock budget.** `wakeFromSnapshot`'s `containerFetch` to `/restore` is not bounded by an `AbortSignal`/timeout inside the DO (the Worker request carries `getCfContainerWakeTimeoutMs`, but a hung restore inside the DO can still block). Add an env-configurable deadline (`.claude/rules/47`).
 - [ ] **Decouple restore agent-start from the HTTP request context.** `restoreSessionSnapshot` passes the request `ctx` into `SelectAgent`; a proxy timeout / client disconnect could abort a cold agent install mid-flight. Use a job-owned `context.WithTimeout(context.Background(), <configurable>)` (`.claude/rules/43`).
 - [ ] **Add a decompression size limit** (`io.LimitReader` with configurable max) around the tar stream in `downloadAndExtractTar` to prevent decompression bombs.
@@ -62,4 +74,5 @@ pre-existing items are tracked here.
 - [ ] **Add an HTTP-level Go test** for `sessionSnapshotHandlerInput` (with a valid node-management JWT) asserting a restore request with `workspaceCallbackToken` in the body persists it — complements the invariant-level test added in #1562.
 
 ## Notes
+
 - The security review's checklist (token scopes, no-leak, restore-endpoint auth, no scope escalation, TTLs) all PASSED for #1562; these are additive defense-in-depth.

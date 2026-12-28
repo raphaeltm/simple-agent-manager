@@ -361,19 +361,27 @@ export function cloudflaredDownload(
   };
 }
 
-/** A fresh callback token for a machine that was offline longer than a callback token lives. */
-export async function refreshMachineToken(
+/**
+ * The machine that holds this key. Refuses it once its owner is suspended or removed the machine.
+ */
+export async function requireMachine(
   env: Env,
   nodeId: string,
   machineKey: string
 ): Promise<{
-  callbackToken: string;
-  agentRelease: string | null;
-  cloudflared: EnrolledMachine['cloudflared'] | null;
+  nodeId: string;
+  facts: string | null;
+  tools: string | null;
+  lock: string | null;
 }> {
   const { machineEnrollments: enrollments, nodes } = schema;
   const [match] = await drizzle(env.DATABASE, { schema })
-    .select({ nodeId: nodes.id, facts: enrollments.factsJson })
+    .select({
+      nodeId: nodes.id,
+      facts: enrollments.factsJson,
+      tools: enrollments.toolsJson,
+      lock: enrollments.lockJson,
+    })
     .from(enrollments)
     .innerJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
     .innerJoin(schema.users, eq(schema.users.id, nodes.userId))
@@ -389,9 +397,21 @@ export async function refreshMachineToken(
     )
     .limit(1);
   if (!match) throw errors.unauthorized('This machine is no longer registered');
-  const facts = readStoredFacts(match.facts);
+  return match;
+}
+
+/** A fresh callback token for a machine that was offline longer than a callback token lives. */
+export async function refreshMachineToken(
+  env: Env,
+  machine: { nodeId: string; facts: string | null }
+): Promise<{
+  callbackToken: string;
+  agentRelease: string | null;
+  cloudflared: EnrolledMachine['cloudflared'] | null;
+}> {
+  const facts = readStoredFacts(machine.facts);
   return {
-    callbackToken: await signCurrentNodeCallbackToken(nodeId, env),
+    callbackToken: await signCurrentNodeCallbackToken(machine.nodeId, env),
     agentRelease: env.VM_AGENT_REQUIRED_VERSION?.trim() || null,
     // The machine follows this installation's pinned tunnel connector, as rented machines do.
     cloudflared: facts ? cloudflaredDownload(env, facts) : null,

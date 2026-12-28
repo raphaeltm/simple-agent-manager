@@ -17,9 +17,18 @@ import type { Env } from '../env';
 import { resolveStepUpMaxAgeMs } from '../services/two-factor/config';
 import {
   hasRecentSecondFactor,
+  SECOND_FACTOR_SETUP_REQUIRED,
   SECOND_FACTOR_STEP_UP_REQUIRED,
 } from '../services/two-factor/session-state';
 import { AppError, errors } from './error';
+
+export function stepUpRequiredError(): AppError {
+  return new AppError(
+    403,
+    SECOND_FACTOR_STEP_UP_REQUIRED,
+    'Verify your second factor again to continue'
+  );
+}
 
 export function requireRecentSecondFactor(): MiddlewareHandler<{ Bindings: Env }> {
   return async (c: Context<{ Bindings: Env }>, next: Next) => {
@@ -28,13 +37,34 @@ export function requireRecentSecondFactor(): MiddlewareHandler<{ Bindings: Env }
     if (auth.user.twoFactorEnabled) {
       const maxAgeMs = await resolveStepUpMaxAgeMs(c.env);
       if (!hasRecentSecondFactor(true, auth.session.secondFactor, maxAgeMs)) {
-        throw new AppError(
-          403,
-          SECOND_FACTOR_STEP_UP_REQUIRED,
-          'Verify your second factor again to continue'
-        );
+        throw stepUpRequiredError();
       }
     }
     await next();
   };
+}
+
+/**
+ * For an action that no one may take without a second factor. Unlike `requireRecentSecondFactor` it
+ * refuses an account that has none: 403 SECOND_FACTOR_SETUP_REQUIRED. Returns when this session
+ * proved its factor, so that the caller can let one proof count once.
+ */
+export function assertSecondFactorProved(
+  c: Context<{ Bindings: Env }>,
+  maxAgeMs: number
+): { provedAtMs: number } {
+  const auth = c.get('auth');
+  if (!auth) throw errors.unauthorized('Authentication required');
+  if (!auth.user.twoFactorEnabled) {
+    throw new AppError(
+      403,
+      SECOND_FACTOR_SETUP_REQUIRED,
+      'Set up two-factor authentication first, under Settings, Security'
+    );
+  }
+  const proof = auth.session.secondFactor;
+  if (!hasRecentSecondFactor(true, proof, maxAgeMs) || proof.verifiedAtMs === null) {
+    throw stepUpRequiredError();
+  }
+  return { provedAtMs: proof.verifiedAtMs };
 }

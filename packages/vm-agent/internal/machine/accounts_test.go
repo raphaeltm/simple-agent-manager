@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/workspace/vm-agent/internal/samtools"
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
@@ -33,6 +34,10 @@ func (l macLauncher) Prepare(dir string) (place, error) {
 	at, err := l.accounts.Prepare(dir)
 	at.UserID = os.Getuid() // a test cannot give files away
 	return at, err
+}
+
+func (l macLauncher) Namespace(ctx context.Context, id string) (samtools.ContainerNamespace, error) {
+	return l.accounts.Namespace(ctx, id)
 }
 
 func newMacRig(t *testing.T) *rig {

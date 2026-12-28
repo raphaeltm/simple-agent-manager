@@ -1,0 +1,441 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/persistence"
+	"github.com/workspace/vm-agent/internal/samtools"
+)
+
+// samToolsListener is a chat whose SAM tools listener the session host really opened, through
+// the production start path, with a control plane behind it that counts what reaches it. Whatever
+// reaches the listener acts as the chat.
+type samToolsListener struct {
+	host     *acp.SessionHost
+	hits     atomic.Int32
+	lastAuth atomic.Pointer[string]
+	samURL   string
+}
+
+func (l *samToolsListener) port() int { return l.host.SamToolsProxyPort() }
+
+func (l *samToolsListener) url() string {
+	return fmt.Sprintf("http://127.0.0.1:%d%s", l.port(), samtools.Path)
+}
+
+// startChatWithSamToolsListener starts a chat of workspaceID on s the way a devcontainer chat
+// starts on a rented VM, and registers its session host where the relays look. The agent is the
+// local ACP fixture process and the "container" is this test process: creating a network namespace
+// needs root, so the listener opens on loopback (the namespace listener is covered by
+// internal/samtools/netns_linux_test.go).
+func startChatWithSamToolsListener(t *testing.T, s *Server, workspaceID, sessionID string) *samToolsListener {
+	t.Helper()
+	l := &samToolsListener{}
+	sam := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.hits.Add(1)
+		auth := r.Header.Get("Authorization")
+		l.lastAuth.Store(&auth)
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(sam.Close)
+	l.samURL = sam.URL + "/mcp"
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/agent-key") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"apiKey": "test-only", "credentialKind": "api-key", "credentialSource": "user", "credentialProvider": "anthropic", "providerMode": "direct"})
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(control.Close)
+	bin := t.TempDir()
+	installACPAdapterFixtureShims(t, bin)
+	// Startup config writes into the container go through docker; answer them without a container.
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\ncase \" $* \" in *\" printenv HOME \"*) printf '/home/testuser\\n' ;; esac\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host := acp.NewSessionHost(acp.SessionHostConfig{GatewayConfig: acp.GatewayConfig{
+		WorkspaceID:       workspaceID,
+		SessionID:         sessionID,
+		ControlPlaneURL:   control.URL,
+		CallbackToken:     "test-token",
+		NodeID:            "node-123",
+		ProcessLauncher:   providerLimitFixtureLauncher{json.RawMessage(`"success"`)},
+		ContainerWorkDir:  bin,
+		ContainerResolver: func() (string, error) { return "container-1", nil },
+		SettingsResolved:  true,
+		SamTools: acp.SamToolsConfig{
+			Enabled: true,
+			Proxy: samtools.Config{
+				Transport: sam.Client().Transport,
+				Listen:    func(string, int) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
+			},
+			Inspector:       func(context.Context, string) (int, error) { return os.Getpid(), nil },
+			InspectTimeout:  5 * time.Second,
+			HostNamespaceID: "fixture-host-namespace",
+		},
+	}})
+	t.Cleanup(host.Stop)
+	host.SetMcpServers([]acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: sam.URL + "/mcp", Token: "fixture-sam-token"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	host.SelectAgent(ctx, "claude-code")
+	if host.Status() != acp.HostReady {
+		t.Fatalf("fixture agent did not start: %s", host.Status())
+	}
+	l.host = host
+	if l.port() == 0 {
+		t.Fatal("the chat's start opened no SAM tools listener")
+	}
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	if s.sessionHosts == nil {
+		s.sessionHosts = map[string]*acp.SessionHost{}
+	}
+	s.sessionHosts[workspaceID+":"+sessionID] = host
+	return l
+}
+
+func (h *relayHarness) localForwardRequest(port int, path string) *http.Request {
+	h.t.Helper()
+	token := h.sign(auth.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{Subject: "user-1", Audience: jwt.ClaimStrings{"local-forward"}},
+		Workspace:        relayTestWorkspaceID,
+		Node:             "node-123",
+		Type:             "local-forward",
+		UserID:           "user-1",
+		RemotePort:       port,
+		Mode:             "http",
+		LocalAuthority:   fmt.Sprintf("127.0.0.1:%d", port),
+	})
+	req, err := http.NewRequest(http.MethodPost,
+		fmt.Sprintf("%s/workspaces/%s/local-forward/%d%s", h.agentURL, relayTestWorkspaceID, port, path), strings.NewReader(`{}`))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	req.Header.Set("X-SAM-VM-Forward-Token", token)
+	return req
+}
+
+// Attack: a workspace port URL, an expose_port link or a local forward aimed at a chat's SAM tools
+// listener would let anyone holding that link call SAM tools as the chat. Both relay paths must
+// refuse the port by identity, before anything reaches the listener.
+func TestRelaysRefuseAChatsSamToolsListener(t *testing.T) {
+	h := newRelayHarness(t)
+	listener := startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
+
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+	}{
+		{"workspace port URL", h.apiPortRequest(listener.port(), samtools.Path, "", true)},
+		{"local forward", h.localForwardRequest(listener.port(), samtools.Path)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doRelayRequest(t, tc.req)
+			if status != http.StatusForbidden || !strings.Contains(body, "reserved for the SAM workspace agent") {
+				t.Fatalf("status = %d body = %q, want 403 reserved-port", status, body)
+			}
+		})
+	}
+	if n := listener.hits.Load(); n != 0 {
+		t.Fatalf("refused relays reached SAM %d times", n)
+	}
+	// Liveness: the listener itself works for a caller inside the container.
+	res, err := http.Post(listener.url(), "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || listener.hits.Load() != 1 {
+		t.Fatalf("direct call status %d, hits %d", res.StatusCode, listener.hits.Load())
+	}
+}
+
+// Controls: an ordinary dev-server port of the same workspace is still relayed while a chat has a
+// listener, and another workspace's listener counts as a listener only for that workspace.
+func TestRelaysStillServeOrdinaryPortsWhileAChatHasASamToolsListener(t *testing.T) {
+	h := newRelayHarness(t)
+	devServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "dev server ok")
+	}))
+	defer devServer.Close()
+	devPort := devServer.Listener.Addr().(*net.TCPAddr).Port
+	const otherWorkspace = "01KR1000000000000000000099"
+	startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
+	other := startChatWithSamToolsListener(t, h.server, otherWorkspace, "chat-2")
+
+	if status, body := doRelayRequest(t, h.apiPortRequest(devPort, "/app", "", true)); status != http.StatusOK || body != "dev server ok" {
+		t.Fatalf("port URL: status = %d body = %q", status, body)
+	}
+	if status, body := doRelayRequest(t, h.localForwardRequest(devPort, "/app")); status != http.StatusOK || body != "dev server ok" {
+		t.Fatalf("local forward: status = %d body = %q", status, body)
+	}
+	if h.server.isSamToolsProxyPort(relayTestWorkspaceID, other.port()) {
+		t.Fatal("another workspace's listener port is refused in this workspace")
+	}
+	if !h.server.isSamToolsProxyPort(otherWorkspace, other.port()) {
+		t.Fatal("a workspace's own listener port is not recognised")
+	}
+}
+
+// A proxied agent holds no SAM token, so a renewal needs no restart and the previous token's
+// lifetime is not a hard stop for it, even while it stays busy past that lifetime. The busy
+// non-proxied control is TestSamMcpTokenRenewal_WaitsForIdleAndRecordsANeverIdleSessionOnce.
+func TestSamMcpTokenRenewal_ProxiedAgentIsNeverRestartedOrReported(t *testing.T) {
+	h := newMcpRenewalHarness(t, "mcp-a")
+	h.host = &fakeRenewalHost{outcome: acp.IdleCredentialRestartBusy, running: true, proxied: true}
+	previousExpiry := mcpRenewalEpoch.Add(time.Hour)
+	h.cp.answer(renewedReply("mcp-b", previousExpiry), notDueReply(previousExpiry.Add(18*time.Hour), 3600))
+
+	h.pass(0)
+	if got := h.installedToken(); got != "mcp-b" {
+		t.Fatalf("installed token = %q, want the renewed one", got)
+	}
+	if h.host.restartCount() != 0 || h.state().restartPending {
+		t.Fatalf("restarts = %d, pending = %v; a proxied agent needs neither", h.host.restartCount(), h.state().restartPending)
+	}
+	h.pass(2 * time.Hour) // past the previous token's lifetime, agent still busy
+	if h.host.restartCount() != 0 || h.state().reported {
+		t.Fatalf("restarts = %d, reported = %v after the lifetime passed", h.host.restartCount(), h.state().reported)
+	}
+}
+
+func TestSamToolsConfigIsOnlyEnabledForDevcontainerAgents(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{"rented VM", config.Config{SamToolsProxyEnabled: true}, true},
+		{"switched off", config.Config{SamToolsProxyEnabled: false}, false},
+		{"standalone (Instant, own machine)", config.Config{SamToolsProxyEnabled: true, Role: config.RoleStandalone}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := samToolsConfig(&tc.cfg)
+			if got.Enabled != tc.want {
+				t.Fatalf("Enabled = %v, want %v", got.Enabled, tc.want)
+			}
+			if got.Proxy.Transport == nil || got.Inspector == nil {
+				t.Fatal("proxy transport or container inspector missing")
+			}
+		})
+	}
+}
+
+// Without its own namespace identity the agent could not tell a host-network container apart, so
+// the real config must carry it, read from this process.
+func TestSamToolsConfigCarriesTheAgentsOwnNamespaceAndTunables(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	got := samToolsConfig(&config.Config{
+		SamToolsProxyEnabled:        true,
+		SamToolsProxyInspectTimeout: 7 * time.Second,
+		SamToolsProxyIdleTimeout:    9 * time.Second,
+	})
+	if got.HostNamespaceID == "" || got.HostNamespaceID != own {
+		t.Fatalf("HostNamespaceID = %q, want this process's %q", got.HostNamespaceID, own)
+	}
+	if got.InspectTimeout != 7*time.Second || got.Proxy.IdleTimeout != 9*time.Second {
+		t.Fatalf("inspect %v / idle %v not taken from config", got.InspectTimeout, got.Proxy.IdleTimeout)
+	}
+}
+
+// The proxy reaches chats only if the server built by New hands its config to every session host.
+func TestNewServerWiresTheSamToolsProxyIntoSessionHosts(t *testing.T) {
+	_, jwksURL := startWorkspaceCreateJWKSServer(t)
+	dir := t.TempDir()
+	srv, err := New(&config.Config{
+		NodeID:                      "node-sam-tools",
+		ControlPlaneURL:             "https://api.example.com",
+		JWKSEndpoint:                jwksURL,
+		JWTIssuer:                   "test-issuer",
+		JWTAudience:                 "workspace-terminal",
+		CookieName:                  "vm_session",
+		SessionTTL:                  time.Hour,
+		SessionCleanupInterval:      time.Hour,
+		SessionMaxCount:             10,
+		WorkspaceDir:                dir,
+		PersistenceDBPath:           filepath.Join(dir, "persistence.db"),
+		ErrorReportDBPath:           filepath.Join(dir, "errors.db"),
+		ErrorReportSpoolDir:         filepath.Join(dir, "error-spool"),
+		EventStoreDBPath:            filepath.Join(dir, "events.db"),
+		MetricsDBPath:               filepath.Join(dir, "metrics.db"),
+		MetricsInterval:             time.Hour,
+		HTTPCallbackTimeout:         time.Second,
+		WorkspaceBuildQueueDepth:    1,
+		SamToolsProxyEnabled:        true,
+		SamToolsProxyInspectTimeout: 7 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	t.Cleanup(func() {
+		if srv.resourceMonitor != nil {
+			_ = srv.resourceMonitor.Close()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Stop(ctx)
+	})
+	got := srv.acpConfig.SamTools
+	if !got.Enabled || got.Inspector == nil || got.Proxy.Transport == nil || got.InspectTimeout != 7*time.Second {
+		t.Fatalf("session hosts get SAM tools config enabled=%v inspector=%v transport=%v inspect=%v",
+			got.Enabled, got.Inspector != nil, got.Proxy.Transport != nil, got.InspectTimeout)
+	}
+	if own, err := samtools.NamespaceID("/proc/self/ns/net"); err == nil && got.HostNamespaceID != own {
+		t.Fatalf("HostNamespaceID = %q, want this process's %q", got.HostNamespaceID, own)
+	}
+}
+
+// A renewal installed by the server reaches the chat's listener: the next call carries the new
+// token, and the agent keeps running (it holds no token, so nothing in it needs replacing).
+func TestRotatedSamMcpTokenReachesTheChatsListenerWithoutARestart(t *testing.T) {
+	h := newRelayHarness(t)
+	listener := startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
+	h.server.sessionHostMu.Lock()
+	h.server.sessionMcpServers = map[string][]acp.McpServerEntry{
+		relayTestWorkspaceID + ":chat-1": {{Name: acp.SamMcpServerName, URL: listener.samURL, Token: "fixture-sam-token"}},
+	}
+	h.server.sessionHostMu.Unlock()
+
+	if !h.server.installRotatedSessionMcpServers(relayTestWorkspaceID, "chat-1", "fixture-sam-token",
+		[]acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: listener.samURL, Token: "fixture-renewed-token"}}) {
+		t.Fatal("the renewed token was not installed")
+	}
+	res, err := http.Post(listener.url(), "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := listener.lastAuth.Load(); res.StatusCode != http.StatusOK || got == nil || *got != "Bearer fixture-renewed-token" {
+		t.Fatalf("status %d; the call after renewal did not carry the renewed token", res.StatusCode)
+	}
+	if listener.host.Status() != acp.HostReady {
+		t.Fatalf("agent status %s after renewal, want it still running", listener.host.Status())
+	}
+}
+
+// On a person's own Linux machine the machine service holds the chat's listener, and this agent only
+// knows it from SAM's entry: a stand-in at a local address. Both relay paths refuse that port by
+// identity, so no forwarder reaches it, with or without relay headers. A neighbouring dev-server port
+// of the same workspace is the control.
+func TestRelaysRefuseAListenerTheMachineServiceHolds(t *testing.T) {
+	h := newRelayHarness(t)
+	var hits atomic.Int32
+	machineListener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, "listener")
+	}))
+	defer machineListener.Close()
+	port := machineListener.Listener.Addr().(*net.TCPAddr).Port
+	devServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "dev server ok")
+	}))
+	defer devServer.Close()
+	devPort := devServer.Listener.Addr().(*net.TCPAddr).Port
+	h.server.sessionHostMu.Lock()
+	if h.server.sessionMcpServers == nil {
+		h.server.sessionMcpServers = map[string][]acp.McpServerEntry{}
+	}
+	h.server.sessionMcpServers[relayTestWorkspaceID+":chat-1"] = []acp.McpServerEntry{
+		{Name: acp.SamMcpServerName, URL: fmt.Sprintf("http://127.0.0.1:%d/mcp", port), Token: acp.SamToolsStandInPrefix + "fixture"},
+	}
+	h.server.sessionHostMu.Unlock()
+
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+	}{
+		{"workspace port URL", h.apiPortRequest(port, samtools.Path, "", true)},
+		{"local forward", h.localForwardRequest(port, samtools.Path)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doRelayRequest(t, tc.req)
+			if status != http.StatusForbidden || !strings.Contains(body, "reserved for the SAM workspace agent") {
+				t.Fatalf("status = %d body = %q, want 403 reserved-port", status, body)
+			}
+		})
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("refused relays reached the listener %d times", n)
+	}
+	if status, body := doRelayRequest(t, h.localForwardRequest(devPort, "/app")); status != http.StatusOK || body != "dev server ok" {
+		t.Fatalf("neighbouring port: status = %d body = %q", status, body)
+	}
+	if h.server.isSamToolsProxyPort("01KR1000000000000000000099", port) {
+		t.Fatal("another workspace refuses this workspace's listener port")
+	}
+}
+
+// After the workspace's agent restarts, no chat is in memory until it is used again, while the
+// machine service has already reopened the listeners: the persisted entry must still be refused.
+func TestRelaysRefuseAMachineListenerAfterTheAgentRestarts(t *testing.T) {
+	h := newRelayHarness(t)
+	store, err := persistence.Open(filepath.Join(t.TempDir(), "vm-agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	h.server.store = store
+	var hits atomic.Int32
+	machineListener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, "listener")
+	}))
+	defer machineListener.Close()
+	port := machineListener.Listener.Addr().(*net.TCPAddr).Port
+	devServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "dev server ok")
+	}))
+	defer devServer.Close()
+	devPort := devServer.Listener.Addr().(*net.TCPAddr).Port
+	entries := []acp.McpServerEntry{
+		{Name: acp.SamMcpServerName, URL: fmt.Sprintf("http://127.0.0.1:%d/mcp", port), Token: acp.SamToolsStandInPrefix + "fixture"},
+	}
+	if err := store.UpsertSessionMcpServers(relayTestWorkspaceID, "chat-1", toPersistedMcpServers(entries)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+	}{
+		{"workspace port URL", h.apiPortRequest(port, samtools.Path, "", true)},
+		{"local forward", h.localForwardRequest(port, samtools.Path)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doRelayRequest(t, tc.req)
+			if status != http.StatusForbidden || !strings.Contains(body, "reserved for the SAM workspace agent") {
+				t.Fatalf("status = %d body = %q, want 403 reserved-port", status, body)
+			}
+		})
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("refused relays reached the listener %d times", n)
+	}
+	if status, body := doRelayRequest(t, h.localForwardRequest(devPort, "/app")); status != http.StatusOK || body != "dev server ok" {
+		t.Fatalf("neighbouring port: status = %d body = %q", status, body)
+	}
+	if h.server.isSamToolsProxyPort("01KR1000000000000000000099", port) {
+		t.Fatal("another workspace refuses this workspace's listener port")
+	}
+}

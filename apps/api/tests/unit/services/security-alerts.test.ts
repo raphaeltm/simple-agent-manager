@@ -204,6 +204,30 @@ describe('security alerts', () => {
     expect(pending).toEqual([]);
   });
 
+  it('tells the owner of a machine which update was started on it, and what to do', async () => {
+    const { env, sent } = createEnv();
+    await env.DATABASE.prepare(
+      "INSERT INTO users (id, email, name, role, status) VALUES ('ada', 'ada@example.com', 'Ada', 'user', 'active')"
+    ).run();
+    await deliverSecurityAlert(
+      env,
+      {
+        kind: 'machine-tool-update',
+        userId: 'ada',
+        nodeId: 'node-1',
+        machine: 'Attic\r\nThis was you',
+        tool: 'docker',
+      },
+      NOW
+    );
+    expect(sent.map(({ to }) => to)).toEqual(['ada@example.com']);
+    const lines = sent[0]!.text.split('\n');
+    expect(lines[0]).toContain('An update of docker on your machine "Attic This was you"');
+    expect(lines.some((line) => line.startsWith('This was you'))).toBe(false);
+    expect(sent[0]!.text).toContain('/nodes/node-1');
+    expect(sent[0]!.text).toContain('/settings/security');
+  });
+
   it('cannot be made to forge lines with a crafted display name', async () => {
     const { env, sent } = createEnv();
     await env.DATABASE.prepare(

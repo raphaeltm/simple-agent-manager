@@ -846,7 +846,13 @@ The agent renews each workspace callback token after a successful node heartbeat
 - `MCP_TOKEN_RENEWAL_TIMEOUT` — Timeout for one SAM MCP token renewal request, made after a successful heartbeat (default: `10s`)
 - `MCP_TOKEN_RENEWAL_RETRY_DELAY` — First delay before retrying a failed renewal; doubles per failure (default: `1m`)
 - `MCP_TOKEN_RENEWAL_MAX_RETRY_DELAY` — Longest delay between renewal checks or retries (default: `1h`)
-- `MCP_TOKEN_RENEWAL_SETTLING_WINDOW` — How long after the last harness background work or agent output a session still counts as busy, so a renewal restart waits (default: `5m`)
+- `MCP_TOKEN_RENEWAL_SETTLING_WINDOW` — How long after the last harness background work or agent output a session still counts as busy, so a renewal restart waits; agents on a local SAM tools address (rented VMs, own Linux machines) are never restarted for renewal (default: `5m`)
+- `SAM_TOOLS_PROXY_ENABLED` — Give devcontainer agents (rented VMs) a local SAM tools address with no token; the VM agent adds the chat's token and forwards. `false` restores the direct configuration. On own Linux machines the machine service opens the listener and these settings do not apply (default: `true`)
+- `SAM_TOOLS_PROXY_RESPONSE_HEADER_TIMEOUT` — How long the SAM tools proxy waits for the control plane's response headers; streamed bodies are not limited (default: `10m`)
+- `SAM_TOOLS_PROXY_READ_HEADER_TIMEOUT` — How long the SAM tools proxy waits for an agent's request headers (default: `30s`)
+- `SAM_TOOLS_PROXY_MAX_IDLE_CONNS_PER_HOST` — Idle connections the SAM tools proxy keeps open to the control plane (default: `16`)
+- `SAM_TOOLS_PROXY_INSPECT_TIMEOUT` — How long an agent start may spend finding the devcontainer's network namespace and confirming it after the listener opened (default: `15s`)
+- `SAM_TOOLS_PROXY_IDLE_TIMEOUT` — How long the SAM tools proxy keeps an agent's idle keep-alive connection open; requests in flight are not limited (default: `2m`)
 - `MSG_AUTH_RENEWAL_WAIT` — How long chat-message delivery may stay paused on a rejected (401) workspace token before the pause is reported as an error (default: `15m`). Held messages are kept either way.
 
 ### File Operations

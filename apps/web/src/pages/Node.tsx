@@ -6,6 +6,7 @@ import { Rocket } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 
+import { MachineTools } from '../components/machine/MachineTools';
 import { OwnMachineActions } from '../components/machine/OwnMachineActions';
 import { DockerSection } from '../components/node/DockerSection';
 import { LogsSection } from '../components/node/LogsSection';
@@ -34,6 +35,9 @@ import { NODE_DETAIL_POLL_MS, NODE_EVENTS_POLL_MS } from '../lib/poll-intervals'
 
 /** Statuses SAM leaves a node in after its own teardown attempt failed. */
 const MANUAL_DELETION_NODE_STATUSES: readonly string[] = ['destroying', 'deleting', 'error'];
+
+/** A chat is open in these: its agent stops when the machine's Docker restarts. */
+const OPEN_WORKSPACE_STATUSES: readonly string[] = ['creating', 'running', 'recovery'];
 
 export function Node() {
   const navigate = useNavigate();
@@ -371,6 +375,15 @@ export function Node() {
           )}
 
           <NodeOverviewSection node={node} systemInfo={systemInfo} catalogs={catalogs} />
+
+          {isOwnMachine && (
+            <MachineTools
+              node={node}
+              openChats={
+                workspaces.filter((ws) => OPEN_WORKSPACE_STATUSES.includes(ws.status)).length
+              }
+            />
+          )}
 
           {node.status === 'running' && (
             <>

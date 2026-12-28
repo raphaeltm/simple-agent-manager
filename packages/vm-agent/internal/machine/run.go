@@ -52,6 +52,11 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" {
+		if err := renewDefinition(launchdService{}.Path(), launchdService{}.Definition(layout)); err != nil {
+			slog.Error("machine: service definition not renewed", "error", err)
+		}
+	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")
@@ -73,6 +78,7 @@ func run(layout Layout) error {
 	if err := slots.adopt(); err != nil {
 		return err
 	}
+	slots.resumeToolUpdate(ctx)
 	brokerListener, err := listenForSlots(layout.BrokerSocket())
 	if err != nil {
 		return err
@@ -232,7 +238,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	for _, slot := range slots.list() {
 		running = append(running, slot.WorkspaceID)
 	}
-	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)])
+	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)], slots.tools.report(ctx), layout.reportLock(slots.tools.host.system))
 	var status *statusError
 	if errors.As(err, &status) && (status.status == http.StatusUnauthorized || status.status == http.StatusGone) {
 		return errRemoved
@@ -243,8 +249,9 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	trimLog(layout.machineLog()) // nothing on a Mac does that for a service
 	layout.passTrial()           // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
-	// Not while a workspace is being created: that would not survive the restart.
-	if slots.startingCount() > 0 {
+	// Not while a workspace is being created: that would not survive the restart. And not while a tool
+	// is updated, so that only one thing at a time changes here.
+	if slots.startingCount() > 0 || slots.startsHeld() != nil {
 		return nil
 	}
 	updated, err := update(ctx, layout, cp, want)
@@ -254,6 +261,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	if updated {
 		return errUpdated
 	}
+	slots.takeToolUpdate(ctx, want.ToolUpdate)
 	return nil
 }
 
@@ -286,7 +294,15 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if version != want.AgentRelease {
 		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
 	}
-	if err := layout.replaceBinary(next, want.AgentRelease); err != nil {
+	// Nobody can add a lock between the two steps.
+	if err := layout.changeLock(func() error {
+		if err := layout.keepsLock(ctx, next); err != nil {
+			// Counts as tried, so that it is not downloaded again every few minutes.
+			_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
+			return fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+		}
+		return layout.replaceBinary(next, want.AgentRelease)
+	}); err != nil {
 		return updated, err
 	}
 	slog.Info("machine: updated", "from", sysinfo.Version, "to", want.AgentRelease)

@@ -15,7 +15,9 @@ package server
 // never leaves the machine, and tells SAM whether the workspace's slot qualifies.
 //
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the
-// session's MCP list is replaced, persisted and handed to its live SessionHost. A running
+// session's MCP list is replaced, persisted and handed to its live SessionHost. An agent
+// started against the local SAM tools proxy holds no token: the proxy reads the session's
+// token per request, so the renewal is complete once installed. Otherwise a running
 // agent process keeps the token it started with, so the host's agent is then restarted in
 // place, but only while the session is idle
 // (acp.SessionHost.RestartIdleAgentProcessForCredentialRenewal): never in the middle of a
@@ -72,15 +74,20 @@ const (
 type samMcpTokenRenewal struct {
 	running sync.Mutex // one pass at a time (TryLock from the heartbeat)
 	mu      sync.Mutex
-	state   map[string]samMcpTokenRenewalState      // keyed by workspaceID + ":" + sessionID
-	now     func() time.Time                        // test clock; nil means time.Now
-	hostFor func(key string) samMcpTokenRenewalHost // test seam; nil means s.sessionHosts
+	state   map[string]samMcpTokenRenewalState // keyed by workspaceID + ":" + sessionID
+	// deliveries counts the deliveries registered per session (startSamMcpTokenRenewalOver).
+	deliveries map[string]uint64
+	now        func() time.Time                        // test clock; nil means time.Now
+	hostFor    func(key string) samMcpTokenRenewalHost // test seam; nil means s.sessionHosts
 }
 
 // samMcpTokenRenewalHost is what the pass needs from a session's live SessionHost.
 type samMcpTokenRenewalHost interface {
 	RestartIdleAgentProcessForCredentialRenewal(settlingWindow time.Duration) acp.IdleCredentialRestartOutcome
 	SecretExecutionContext() (containerID, user, workDir string, active bool)
+	// AgentUsesSamToolsProxy: the running agent reaches SAM tools through the local proxy, which
+	// reads the session's token per request, so the installed token is already in use.
+	AgentUsesSamToolsProxy() bool
 }
 
 // samMcpTokenRenewalState describes the session's installed SAM MCP token. When that
@@ -197,44 +204,10 @@ func (s *Server) samMcpTokenRenewalCandidates() []samMcpTokenRenewalCandidate {
 	return candidates
 }
 
-// forgetStaleSamMcpTokenRenewals drops state for sessions that are gone.
-func (s *Server) forgetStaleSamMcpTokenRenewals(candidates []samMcpTokenRenewalCandidate) {
-	live := make(map[string]bool, len(candidates))
-	for _, candidate := range candidates {
-		live[candidate.key()] = true
-	}
-	s.mcpTokenRenewal.mu.Lock()
-	defer s.mcpTokenRenewal.mu.Unlock()
-	for key := range s.mcpTokenRenewal.state {
-		if !live[key] {
-			delete(s.mcpTokenRenewal.state, key)
-		}
-	}
-}
-
-func (s *Server) samMcpTokenRenewalState(candidate samMcpTokenRenewalCandidate) samMcpTokenRenewalState {
-	s.mcpTokenRenewal.mu.Lock()
-	defer s.mcpTokenRenewal.mu.Unlock()
-	state := s.mcpTokenRenewal.state[candidate.key()]
-	if state.token != candidate.token() {
-		return samMcpTokenRenewalState{token: candidate.token()}
-	}
-	return state
-}
-
-func (s *Server) setSamMcpTokenRenewalState(key string, state samMcpTokenRenewalState) {
-	s.mcpTokenRenewal.mu.Lock()
-	defer s.mcpTokenRenewal.mu.Unlock()
-	if s.mcpTokenRenewal.state == nil {
-		s.mcpTokenRenewal.state = make(map[string]samMcpTokenRenewalState)
-	}
-	s.mcpTokenRenewal.state[key] = state
-}
-
 func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate, nodeToken string) {
 	now := s.samMcpTokenRenewalNow()
-	state := s.samMcpTokenRenewalState(candidate)
-	defer func() { s.setSamMcpTokenRenewalState(candidate.key(), state) }()
+	state, delivery := s.samMcpTokenRenewalState(candidate)
+	defer func() { s.setSamMcpTokenRenewalState(candidate.key(), delivery, state) }()
 
 	if state.restartPending {
 		s.restartIdleAgentForRenewedToken(candidate, &state, now)
@@ -263,6 +236,10 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 		state.nextAttempt = now.Add(s.samMcpTokenNextCheck(answer.nextCheck))
 	case samMcpTokenRenewed:
 		previous := candidate.token()
+		if answer.token == previous { // renewed outside this agent; nothing to install or restart
+			state = s.samMcpTokenRenewedOutside(candidate, answer, now)
+			return
+		}
 		entries := append([]acp.McpServerEntry(nil), candidate.entries...)
 		entries[candidate.index].Token = answer.token
 		if !s.installRotatedSessionMcpServers(candidate.workspaceID, candidate.sessionID, previous, entries) {
@@ -326,6 +303,12 @@ func (s *Server) restartIdleAgentForRenewedToken(candidate samMcpTokenRenewalCan
 	host := s.samMcpTokenRenewalHost(candidate.key())
 	if host == nil {
 		state.restartPending = false // no live host: its next start reads the new token
+		return
+	}
+	if host.AgentUsesSamToolsProxy() {
+		// The proxy sends the renewed token from the next request on. No restart, and no hard stop
+		// to record: the running agent never depended on the previous token's lifetime.
+		state.restartPending = false
 		return
 	}
 	settlingWindow := positiveDurationOrDefault(s.config.McpTokenRenewalSettlingWindow, config.DefaultMcpTokenRenewalSettlingWindow)

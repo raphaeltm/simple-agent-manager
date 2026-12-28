@@ -50,7 +50,7 @@ Still open, partly shipped. Operator removal for stranded nodes shipped; the aut
 
 ## GCP exact-name slice (2026-12-01)
 
-Implemented in `tasks/active/2026-12-01-gcp-providerless-exact-name-recovery.md`:
+Implemented in `tasks/archive/2026-12-01-gcp-providerless-exact-name-recovery.md`:
 GCP exact name/zone lookup can recover a live VM or retire an authoritatively absent
 allocation, after the create recovery window. Stored lifecycle decisions report
 presence and absence. Never retire an allocation from repeated empty filtered lists
@@ -64,13 +64,13 @@ generic escalation policy. This file must not be archived as wholly resolved by 
 During PR #3138, live workspace-create DO diagnostics and primary staging D1 distinguished
 the original four proof exceptions. The Nov19 row has strict host-deletion proof but was later rebound by the staging harness; it is now an identity exception:
 
-| Workspace                    | Original node                | Missing strict proof                               |
-| ---------------------------- | ---------------------------- | -------------------------------------------------- |
-| `01M6J4ZSW767BF322X7Y0NDAJG` | `01M6J4ZSE7XJEZGMXXEWJ8CYDJ` | Only `owner_attested_manual_deletion` audit, Nov7  |
-| `01M73GH6JMCM9TZGNKMT4J2K4J` | `01M73GH65N0542PA0ZV13AW6GN` | Only `owner_attested_manual_deletion` audit, Nov10 |
-| `01M73GRE2TCGNZZWAGK9BM4EGG` | `01M73GRDNT3TF4S3Y8T6110ENW` | Only `owner_attested_manual_deletion` audit, Nov10 |
+| Workspace                    | Original node                | Missing strict proof                                                                                         |
+| ---------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `01M6J4ZSW767BF322X7Y0NDAJG` | `01M6J4ZSE7XJEZGMXXEWJ8CYDJ` | Only `owner_attested_manual_deletion` audit, Nov7                                                            |
+| `01M73GH6JMCM9TZGNKMT4J2K4J` | `01M73GH65N0542PA0ZV13AW6GN` | Only `owner_attested_manual_deletion` audit, Nov10                                                           |
+| `01M73GRE2TCGNZZWAGK9BM4EGG` | `01M73GRDNT3TF4S3Y8T6110ENW` | Only `owner_attested_manual_deletion` audit, Nov10                                                           |
 | `01M7RMD7HA25QMYFMACB8Q2788` | `01M7RMD7ADHMD443V4QAEQ7S1N` | Saved scope differs from harness-recreated project; live refusal `provisioning_identity_mismatch:project_id` |
-| `01M2CX7BFQ64E1KY2E91148Y5C` | `01M2CX7B90KKPSJFPWJGX0JP6M` | No owner-deletion audit remains                    |
+| `01M2CX7BFQ64E1KY2E91148Y5C` | `01M2CX7B90KKPSJFPWJGX0JP6M` | No owner-deletion audit remains                                                                              |
 
 The Nov10 intents are sealed complete; Sep13 and Nov4 are unresolved. None has live
 provisioning or a scheduled provisioning retry. Absence of the node row or an empty provider

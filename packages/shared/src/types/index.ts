@@ -496,10 +496,19 @@ export type { ActivityActorType, ActivityEvent, ActivityEventType } from './acti
 export type {
   Machine,
   MachineJoinCode,
+  MachineLock,
+  MachineLockAnswer,
   MachinePool,
+  MachineSignature,
   MachinesResponse,
+  MachineTool,
+  MachineToolUpdate,
+  MachineToolUpdateStatus,
+  RequestMachineToolUpdate,
+  UpdatableMachineTool,
   UpdateMachineRequest,
 } from './machine';
+export { UPDATABLE_MACHINE_TOOLS } from './machine';
 
 // Notification
 export type {

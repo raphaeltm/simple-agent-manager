@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -25,7 +26,7 @@ import (
 // Main runs `vm-agent machine <command>` and returns the exit code.
 func Main(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|run|warm|version")
+		fmt.Fprintln(os.Stderr, "usage: vm-agent machine install|uninstall|lock|unlock|run|warm|version")
 		return 2
 	}
 	flags := flag.NewFlagSet("machine "+args[0], flag.ContinueOnError)
@@ -48,8 +49,19 @@ func Main(args []string) int {
 		}
 	case "warm": // only as launcher.Warm starts it
 		err = warm(ctx, *controlPlaneURL)
+	case updateToolCommand: // only as startToolUpdate starts it
+		// A shutdown of the machine stops what may be stopped halfway. An installation may not.
+		ending, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+		defer stop()
+		err = updateTool(ending, layout, newHostTools(), flags.Arg(0))
 	case "version":
 		fmt.Println(sysinfo.Version)
+	case lockCheckCommand:
+		fmt.Println(lockVersion)
+	case lockCommand:
+		err = lockHere(ctx, layout)
+	case unlockCommand:
+		err = unlockHere(ctx, layout)
 	case "uninstall":
 		err = uninstall(ctx, layout)
 	default:

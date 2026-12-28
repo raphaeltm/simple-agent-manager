@@ -189,7 +189,7 @@ func (h *SessionHost) tryLoadPreviousACPSession(
 	loadResp, loadErr := h.acpConn.LoadSession(loadCtx, acpsdk.LoadSessionRequest{
 		SessionId:  acpsdk.SessionId(previousAcpSessionID),
 		Cwd:        h.config.ContainerWorkDir,
-		McpServers: buildAcpMcpServers(h.mcpServers()),
+		McpServers: buildAcpMcpServers(h.agentMcpServers()),
 		Meta:       sessionMeta,
 	})
 	cancel()
@@ -236,7 +236,7 @@ func (h *SessionHost) startNewACPSession(ctx context.Context, agentType string, 
 	}
 	sessResp, err := h.acpConn.NewSession(newCtx, acpsdk.NewSessionRequest{
 		Cwd:        h.config.ContainerWorkDir,
-		McpServers: buildAcpMcpServers(h.mcpServers()),
+		McpServers: buildAcpMcpServers(h.agentMcpServers()),
 		Meta:       sessionMeta,
 	})
 	if err != nil {

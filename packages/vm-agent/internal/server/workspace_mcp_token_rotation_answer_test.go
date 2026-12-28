@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/mcptoken"
 )
 
 func rotationAnswerServer(t *testing.T, answer controlPlaneAnswer, answerAttempts int) (*Server, *generationControlPlane, string) {
@@ -32,7 +33,7 @@ func rotationAnswerServer(t *testing.T, answer controlPlaneAnswer, answerAttempt
 // retried within the rotation's attempt budget and the exchange completes once
 // SAM answers. Driven through the real rotation pass.
 func TestSamMcpTokenRotation_AnswerNotFromSAMIsRetried(t *testing.T) {
-	for _, answer := range intermediaryAnswers(mcpTokenRotationResponseMaxBytes) {
+	for _, answer := range intermediaryAnswers(mcptoken.ResponseMaxBytes) {
 		t.Run(answer.name, func(t *testing.T) {
 			s, cp, current := rotationAnswerServer(t, answer, 1)
 			s.rotateWorkspaceSamMcpTokens(generationTestWorkspace, current)
@@ -65,7 +66,7 @@ func TestSamMcpTokenRotation_SAMRefusalStops(t *testing.T) {
 
 // An intermediary that never clears is still bounded by the attempt limit.
 func TestSamMcpTokenRotation_PersistentIntermediaryStopsAtAttemptLimit(t *testing.T) {
-	answer := intermediaryAnswers(mcpTokenRotationResponseMaxBytes)[0]
+	answer := intermediaryAnswers(mcptoken.ResponseMaxBytes)[0]
 	s, cp, current := rotationAnswerServer(t, answer, 1<<30)
 	s.rotateWorkspaceSamMcpTokens(generationTestWorkspace, current)
 	if got := len(cp.rotationRequests()); got != s.config.McpTokenRotationMaxAttempts {

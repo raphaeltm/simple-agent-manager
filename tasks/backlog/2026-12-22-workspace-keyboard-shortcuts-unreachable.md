@@ -1,11 +1,15 @@
 # Several workspace keyboard shortcuts cannot fire
 
+> **Reconciliation 2026-12-28:** the new-terminal shortcut went away with terminals (#3246). Still
+> open: ⌘+Shift+/ on macOS, Ctrl+Shift+/ elsewhere (`apps/web/src/lib/keyboard-shortcuts.ts:163-169,202-206`), Ctrl+Tab and
+> Ctrl+Shift+Tab (`:121-134`), and the Playwright test.
+
 ## Problem
 
 `apps/web/src/lib/keyboard-shortcuts.ts` defines shortcuts the page cannot receive or match:
 
-- **Show keyboard shortcuts** is `key: '/'` with Shift. `matchesShortcut` compares `e.key`, which
-  is `?` for Shift+/ on a US layout, so it never matches there.
+- **Show keyboard shortcuts** (⌘/Ctrl+Shift+/) is `key: '/'` with `meta` and `shift`. `matchesShortcut`
+  compares `e.key`, which is `?` when Shift is held on a US layout, so it never matches there.
 - **New terminal tab** (⌘/Ctrl+Shift+T) and **Next/Previous tab** (Ctrl+Tab, Ctrl+Shift+Tab) are
   reserved by Chrome (reopen closed tab, switch browser tab); pages do not receive them.
 

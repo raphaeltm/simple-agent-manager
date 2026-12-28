@@ -223,6 +223,11 @@ func TestServiceOnARealMac(t *testing.T) {
 		return found
 	}
 	before := slotProcess()
+	// The update also renews the definition that an earlier version left.
+	current := launchdService{}.Definition(layout)
+	if err := os.WriteFile(launchdService{}.Path(), []byte(strings.Replace(current, "Interactive", "Standard", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	answer(newVersion, week)
 	within(t, 2*renewInterval, "the new version reports", func() bool {
 		calls := sam.calls("/api/nodes/NODE1/heartbeat")
@@ -231,6 +236,9 @@ func TestServiceOnARealMac(t *testing.T) {
 	oneOfEach("updated")
 	if after := slotProcess(); before == "" || after != before {
 		t.Errorf("the update replaced the workspace's process %q by %q", before, after)
+	}
+	if got, _ := os.ReadFile(launchdService{}.Path()); string(got) != current {
+		t.Errorf("the update left the definition as it was:\n%s", got)
 	}
 	answers := func() bool {
 		status, _ := ask("GET", "/workspaces/LIVE1/files/raw?path=top.txt", viewer, "", nil)
@@ -412,7 +420,7 @@ func runAsService(ctx context.Context, t *testing.T, script, dir string, env []s
 		`<key>UserName</key>` + escape(accountName(0)) + `<key>GroupName</key>` + escape(accountName(0)) +
 		`<key>WorkingDirectory</key>` + escape(dir) + `<key>EnvironmentVariables</key><dict>` + environment.String() + `</dict>` +
 		`<key>StandardOutPath</key>` + escape(files[0]) + `<key>StandardErrorPath</key>` + escape(files[1]) +
-		`<key>RunAtLoad</key><true/><key>AbandonProcessGroup</key><true/></dict></plist>`
+		`<key>RunAtLoad</key><true/><key>AbandonProcessGroup</key><true/><key>ProcessType</key><string>Interactive</string></dict></plist>`
 	path := "/Library/LaunchDaemons/" + label + ".plist"
 	if err := os.WriteFile(path, []byte(definition), 0o644); err != nil {
 		t.Fatal(err)

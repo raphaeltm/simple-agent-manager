@@ -31,6 +31,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/samtools"
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
@@ -48,6 +49,8 @@ type fakeSAM struct {
 	answers map[string]any
 	files   map[string]string
 	status  map[string]int
+	drops   string // the path whose calls lose their connection
+	onCall  func(path string)
 }
 
 func (f *fakeSAM) setStatus(path string, status int) {
@@ -74,6 +77,12 @@ func newFakeSAM(t *testing.T) *fakeSAM {
 		f.got = append(f.got, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
 		status := f.status[r.URL.Path]
 		f.mu.Unlock()
+		if f.onCall != nil {
+			f.onCall(r.URL.Path)
+		}
+		if f.drops == r.URL.Path {
+			panic(http.ErrAbortHandler)
+		}
 		if status != 0 {
 			reply(w, status, map[string]string{"error": "no"})
 			return
@@ -134,6 +143,21 @@ type stubLauncher struct {
 	hits    []seen
 	uses    map[string][]usedPart
 	hangs   string // the workspace that gives no answer when it is measured
+	// namespaces is each running slot's network namespace identity; a start gives it a new one.
+	// Listeners open on the test's own loopback (Path is empty).
+	namespaces map[string]string
+	// namespaceErr is what Namespace answers instead, and changeNamespace runs on its every call.
+	namespaceErr    error
+	changeNamespace func(id string)
+	// refuses is a path the slot's agent answers 403; drops is one whose answer it never sends.
+	refuses string
+	drops   string
+	// declines is a stop the slot's agent answers as it does a resume attempt that no longer owns the
+	// chat: 200 with {"stopped":false}. Other stops answer with the chat's record.
+	declines string
+	// holds is a path whose answer waits until release is closed.
+	holds   string
+	release chan struct{}
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -157,13 +181,67 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 			l.hits = append(l.hits, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
 			l.mu.Unlock()
 		}
-		reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
+		if l.refusesPath(r.URL.Path) {
+			reply(w, http.StatusForbidden, map[string]string{"error": "no"})
+			return
+		}
+		l.mu.Lock()
+		drop := l.drops != "" && l.drops == r.URL.Path
+		l.mu.Unlock()
+		if drop {
+			panic(http.ErrAbortHandler) // the connection closes with no answer
+		}
+		l.mu.Lock()
+		declines := l.declines != "" && l.declines == r.URL.Path
+		held := l.holds != "" && l.holds == r.URL.Path
+		release := l.release
+		l.mu.Unlock()
+		if held {
+			<-release
+		}
+		switch {
+		case declines:
+			reply(w, 200, map[string]bool{"stopped": false})
+		case strings.HasSuffix(r.URL.Path, "/stop"):
+			reply(w, 200, map[string]string{"workspaceId": spec.WorkspaceID, "status": "stopped"})
+		default:
+			reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
+		}
 	}))
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.starts++
 	l.servers[spec.WorkspaceID] = server
+	if l.namespaces == nil {
+		l.namespaces = map[string]string{}
+	}
+	ns := samtools.ContainerNamespace{ID: fmt.Sprintf("ns-%d", l.starts)}
+	l.namespaces[spec.WorkspaceID] = ns.ID
+	l.mu.Unlock()
+	if spec.Network != nil {
+		spec.Network(ns)
+	}
 	return server.Listener.Addr().String(), nil
+}
+
+func (l *stubLauncher) refusesPath(path string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.refuses != "" && l.refuses == path
+}
+
+func (l *stubLauncher) Namespace(_ context.Context, id string) (samtools.ContainerNamespace, error) {
+	if l.changeNamespace != nil {
+		l.changeNamespace(id)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.namespaceErr != nil {
+		return samtools.ContainerNamespace{}, l.namespaceErr
+	}
+	if l.servers[id] == nil {
+		return samtools.ContainerNamespace{}, errNotRunning
+	}
+	return samtools.ContainerNamespace{ID: l.namespaces[id]}, nil
 }
 
 func (l *stubLauncher) Tools(context.Context) error        { return nil }
@@ -262,6 +340,9 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
+	if stub != nil { // no test asks the machine it runs on
+		slots.tools.host = (&fakeHost{}).tools()
+	}
 	close(slots.prepared)
 	validator, err := auth.NewJWTValidator(sam.URL+"/.well-known/jwks.json", id.NodeID, sam.URL, "workspace-terminal")
 	if err != nil {
@@ -901,8 +982,11 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 	}
 	return processUsage(out)
 }
-func (l *processLauncher) RemoveAll(context.Context) error             { return nil }
-func (l *processLauncher) ShieldsSecret() bool                         { return false }
+func (l *processLauncher) RemoveAll(context.Context) error { return nil }
+func (l *processLauncher) ShieldsSecret() bool             { return false }
+func (l *processLauncher) Namespace(context.Context, string) (samtools.ContainerNamespace, error) {
+	return samtools.ContainerNamespace{}, errNoSlotNetwork
+}
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

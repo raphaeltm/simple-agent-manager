@@ -130,6 +130,8 @@ export const users = sqliteTable('users', {
   suspendedAt: integer('suspended_at', { mode: 'timestamp_ms' }),
   /** At least one confirmed second factor (migration 0273). Read with every session. */
   twoFactorEnabled: integer('two_factor_enabled', { mode: 'boolean' }).notNull().default(false),
+  /** When a second factor or the recovery codes last changed (migration 0284). */
+  twoFactorChangedAt: integer('two_factor_changed_at'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' })
     .notNull()
     .default(sql`(cast(unixepoch() * 1000 as integer))`),
@@ -2174,12 +2176,53 @@ export const machineEnrollments = sqliteTable(
     /** SHA-256 of the machine's lasting key, which only buys fresh node callback tokens. */
     machineKeyHash: text('machine_key_hash'),
     factsJson: text('facts_json'),
+    /** What the machine last said about its owner's tools (migration 0284). */
+    toolsJson: text('tools_json'),
+    /** What the machine last said about its lock (migration 0285). The machine has the keys. */
+    lockJson: text('lock_json'),
+    /** A new passkey on its way from the browser to the machine. */
+    lockSetupJson: text('lock_setup_json'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => ({
     userIdx: index('idx_machine_enrollments_user').on(table.userId, table.createdAt),
     poolProjectIdx: index('idx_machine_enrollments_pool_project').on(table.poolProjectId),
+  })
+);
+
+/** Updates of a tool on a person's own machine, each confirmed with a second factor (0284). */
+export const machineToolUpdates = sqliteTable(
+  'machine_tool_updates',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    nodeId: text('node_id').references((): AnySQLiteColumn => nodes.id, { onDelete: 'set null' }),
+    machineName: text('machine_name').notNull(),
+    /** A name from the list built into the program on the machine. Never a command. */
+    tool: text('tool').notNull(),
+    status: text('status').notNull(),
+    /** Session and moment of the second factor. One confirmation starts one update. */
+    confirmation: text('confirmation').notNull().unique(),
+    /** For a machine with a lock: what its passkey signed for this update. */
+    signatureJson: text('signature_json'),
+    fromVersion: text('from_version'),
+    toVersion: text('to_version'),
+    problem: text('problem'),
+    packagesJson: text('packages_json'),
+    requestedAt: text('requested_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+    startedAt: text('started_at'),
+    finishedAt: text('finished_at'),
+  },
+  (table) => ({
+    nodeIdx: index('idx_machine_tool_updates_node').on(table.nodeId, table.requestedAt),
+    userIdx: index('idx_machine_tool_updates_user').on(table.userId, table.requestedAt),
+    openIdx: uniqueIndex('idx_machine_tool_updates_open')
+      .on(table.nodeId)
+      .where(sql`status IN ('requested', 'running')`),
   })
 );
 
