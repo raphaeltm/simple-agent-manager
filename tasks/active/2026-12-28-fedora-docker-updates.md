@@ -1,0 +1,130 @@
+# Update Docker on own Fedora machines
+
+## Problem
+
+Extend the own-machine Docker Update button to Fedora using dnf5, preserving the owner’s
+repositories, signature policy, excludes and version locks. Build on the unmerged own-machine
+update branch; merge only after its squash merge, with only Fedora commits atop current main.
+
+## Research
+
+- `hostTools` in `internal/machine/host_tools.go` is the package-manager seam. The existing
+  `tool_update.go` owns request consumption, systemd isolation, chat admission and restart recovery.
+- Docker currently documents Fedora 43, 44 and 45. A real Fedora 43 container has dnf5 5.2.18.0.
+- Fedora’s engine packages include moby-engine, docker-cli, moby-filesystem and
+  moby-engine-rootless-extras; containerd and runc are separate packages.
+- Dnf5 `upgrade --store` downloads before publishing its structured transaction. Replay creates
+  stored repositories. Prefer native confirmation with validation before answering it: the same
+  process then downloads/installs its resolved transaction, avoiding a solver race.
+- Installation accepts Linux generically. Scope here is dnf5 on current Fedora; dnf4 remains
+  unsupported and must be documented rather than silently treated as dnf5.
+- Package operations run once per owner update; heartbeat reporting uses read-only inventory
+  queries. No API, lifecycle, migration or new dependency is required.
+
+## Checklist and acceptance
+
+- [x] Choose apt/dnf5 from installed package ownership and tools, never distribution names.
+- [x] Fixed RPM allowlist for Docker CE and Fedora Moby, matched to responding Docker version.
+- [x] Reject unfinished transactions and unknown history state without changing packages.
+- [x] Parse native English dnf5 plan strictly; refuse outside packages/removal/downgrade/unknown rows.
+- [x] Download after validating trial; compare final cached transaction exactly before confirmation.
+- [x] Preserve native version locks, excludes, repositories and signature policy; no shell or
+      untrusted command arguments. Installation ignores cancellation after confirmation.
+- [x] Recorded real dnf5 fixtures; tests for every refusal, each guard removed once to prove failure.
+- [x] Update Fedora guide and web manual-update text (parent explicitly delegated this text).
+- [x] Draft PR and push updates; Go/security/constitution/test/UI reviews passed.
+- [x] Final documentation-sync and task-completion review after integrated changes: no implementation
+      gaps; completion review retains explicit release gates below.
+- [ ] Real staging Fedora update with older Docker and open chat, one refusal changing nothing,
+      real second factor, annotated Library MP4. Delete the small rented server the same day.
+- [ ] Parent merge notification, reapply own commits on main, full CI/CodeRabbit, merge/main CI.
+
+## References
+
+## Verification depth and transition contract
+
+The Fedora path reuses the existing update request/lifecycle and the compiled `docker` tool name.
+Package selection and native confirmation are checked through recorded-output, real-process and
+native-package-manager tests. The confirmation/cancellation interleavings are finite and serialized
+by `dnfConfirmation.mu`; use a level-2 transition table rather than claim a formal verification.
+No TLA+/TLC run is claimed. Parent lifecycle and passkey-lock protocols remain their owners' scope.
+
+| State/event | Guard and state owner | Result and regression |
+| --- | --- | --- |
+| Trial plan arrives | Whole plan passes strict parser/allowlist before fixed answer | Other packages/actions/unknown output refuse before download; per-refusal tests and mutations |
+| Download completes; cached plan arrives | Every action/name/architecture/version/source matches the trial | Any drift refuses before installation; exact-plan refusal tests |
+| Cancellation before or during validation | Context checked before and after validation under confirmation mutex | No affirmative answer; cancellation-before-confirmation and during-check tests |
+| Cancellation races approval | Approval transition and cancellation callback share mutex | Only an approved install is protected; real child-process tests cover both modes |
+| Cancellation after download approval | Callback also checks download-only mode | Download process is killed; real process cancellation control |
+| Cancellation after install approval | Callback observes approved installation | Installation finishes and Docker is checked with independent timeout; real process and health tests |
+| Later prompt/output after first answer | Input closed after one fixed answer; no global yes | Later prompt receives EOF; split-prompt and late-prompt process tests |
+
+Assumptions: the owner's installed dnf5 executable and package-manager configuration are trusted;
+its English transaction format matches a recognized grammar. Unknown formats fail closed. The
+mutex is the atomic boundary; parsing/validation does no blocking external I/O. Package-manager
+behavior, daemon recovery and machine restart still require the real staging proof below.
+
+## Integration after the parent merge
+
+Parent #3324 was squash-merged as `a07309d72bd172270bf0f95871677fa67def2df7`.
+Ported only the 16 Fedora files from the last integrated parent base onto current main, on
+`sam/fedora-dnf-updates-main`, preserving the old branch without a forced rewrite. The optional
+passkey-lock PR #3332 is still open; after it lands, keep the Fedora updater behind the same
+`takeToolUpdate`/`openLock` path and preserve `keepsLock`. This task adds no migration or tool name.
+
+## Implementation notes
+
+- `TestDNF*` passes with the race detector. Real child-process tests prove cancellation kills
+  downloads after confirmation but cannot kill confirmed installation; later prompts receive EOF.
+- Initial security/Go reviews found default-dnf4 lock bypass, unbounded downloads, missing names
+  for forbidden actions, multi-version Latest reporting and unbounded post-install Docker probe.
+  All addressed in code; final delta reviews remain pending.
+- Real image checks: Fedora 43 uses dnf5 5.2.18.0; Fedora 44 and 45 use dnf5 5.4.6.0.
+- Recorded fixtures are sanitized package tables only, with provenance in testdata/dnf5-fixtures.md.
+- Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3323
+- Native production updater tests in a disposable Fedora 43 container passed: real Moby RPM upgrade
+  28.4.0 → 29.9.3; versionlock leaves 28.4.0 unchanged; excludes return `held` with no changes;
+  disconnected network returns `sources_unreachable` despite cached metadata, with no changes.
+  Only the Docker daemon answer is stubbed to the installed RPM version; all inventory/history,
+  repository refresh, native confirmations, downloads and installation use the production path.
+- Removed 22 guards independently; their targeted tests failed behaviorally, then code was restored:
+  default manager; unique/matching engine; unfinished history; package allowlist; forbidden actions;
+  exact final plan; summary counts; unknown rows; replacement identity; version grammar; downgrade
+  option; metadata refresh; unavailable-source refusal; signature-bypass prevention; health deadline;
+  output budget; cancellation before approval; validation before answering; installation protection;
+  download cancellation; one shared preparation deadline across package-manager selection.
+  Process tests use real child processes and pipes.
+- `go test ./internal/machine`, `go vet ./internal/machine`, dnf race tests, www build/typecheck/lint and
+  internal links passed. Whole Go module tests passed with `CODEX_HOME` unset. Native staging button,
+  chat recovery and genuine second-factor proof still pending; container tests do not replace them.
+- Integrated parent branch `885c37e40`: query failures preserve the previous report; package fixes
+  with unchanged upstream versions report the RPM release. Native Docker CE upgrade on Fedora 45
+  (dnf5 5.4.6.0) passed, 29.10.0 → 29.10.2. Added its real transaction fixture.
+- Final architecture docs describe dnf5's native confirmation and unchanged signature/lock policy.
+  Web failure instructions now work with either package manager. Playwright passed on desktop and
+  mobile, with 200+ character names, special characters, both themes and package-manager failure states.
+  Reviewed all four cropped screenshots: no clipping, overflow or readability issues; Library copies
+  are under `/pr-evidence/3323/`. UI rubric: hierarchy 4, clarity 4, mobile 4, accessibility 4,
+  consistency 5. Chose neutral copy over distribution-specific command examples or an extra link;
+  existing components/layout remain suitable.
+- Broad Go tests exposed pre-existing snapshot fixture contamination by the agent's `CODEX_HOME`.
+  Full module rerun without `CODEX_HOME` passed; no snapshot implementation was changed.
+- Final Go review found that synchronously forwarding dnf output to the journal could block the
+  confirmation mutex and defeat bounded output draining. Removed the forwarding rather than adding
+  an asynchronous sink. Dnf's native logs remain local; guide and shared failure guidance now point
+  there. Go re-review and race tests pass. No installation timeout was introduced.
+- Coordinator proposes a disposable GitHub runner with a Fedora Cloud VM for the live own-machine
+  test; prepare this without platform credentials or rental. Parent merge and smoke-user factor
+  release remain prerequisites. No rented server or external test VM has been created yet.
+- Integrated parent `47a703a63`, preserving its factor/session checks and corrected chat-resumption
+  documentation. Fedora now shares the parent's preparation deadline across inventory, history and
+  both confirmations, and uses the canonical bounded Docker health probe after installation. New
+  deadline regression and all 22 guard mutations pass their expected checks. Go/security delta
+  re-reviews pass; the lifecycle remains inherited without independent changes.
+
+- https://docs.docker.com/engine/install/fedora/
+- https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html
+- https://dnf5.readthedocs.io/en/latest/commands/replay.8.html
+- https://dnf5.readthedocs.io/en/latest/commands/versionlock.8.html
+- https://dnf5.readthedocs.io/en/latest/commands/history.8.html
+- https://packages.fedoraproject.org/pkgs/moby-engine/

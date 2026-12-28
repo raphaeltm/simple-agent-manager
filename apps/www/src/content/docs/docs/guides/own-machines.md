@@ -196,9 +196,10 @@ depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its mak
 in that version. Docker that came with your system is never marked, because the system repairs it. It is only
 a warning, and chats still run there.
 
-SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
-you update on the machine itself, and the page says how.
+SAM can update **Docker on Ubuntu, Debian and Fedora**, and other systems that use `apt` or `dnf5`, if
+you installed it from Docker's own packages or from the system's, including Fedora's Moby packages.
+Choose **Update Docker** on the machine's page. Machines that use `dnf4`, and Docker installed by other
+means, still need updating by hand. The page says how.
 
 What happens then:
 
@@ -209,8 +210,10 @@ What happens then:
 2. The machine picks the request up within about two minutes. If it has not after ten minutes, unless an
    administrator set another time, the request expires and nothing happens. Signing out of the session that asked, or changing a second factor, takes it
    back too.
-3. The machine first checks what would change. If anything besides Docker's own packages would be installed,
-   changed or removed, or if you hold one of Docker's packages at its version, it changes nothing and says so.
+3. The machine first checks what would change, using only the sources you already configured and your
+   signature settings, version locks and excludes. If anything besides Docker's own packages would be
+   installed, changed or removed, it changes nothing and lists those packages. It never removes or
+   downgrades packages. An unfinished earlier package transaction must be resolved on the machine first.
 4. Docker restarts. Agents that are working on the machine stop. Their chats come back, and go on when you
    send a message. New ones wait until the update is done, for up to 30 minutes. Containers of your own come back only if they have a restart policy.
 5. The page shows the old and the new version, or what went wrong. You also get an email that an update was
@@ -225,7 +228,9 @@ can only name one of them. Nobody can use the button to run something else. Some
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails, its log is on the machine:
+If an update fails, check the machine's package-manager logs. On Fedora, dnf5 keeps
+them in `/var/log/dnf5.log`. SAM's update service journal also records lifecycle
+details:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine

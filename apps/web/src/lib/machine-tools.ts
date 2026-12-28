@@ -106,15 +106,15 @@ function failure({ problem, packages }: MachineToolUpdate, tool: string): string
     case 'not_updatable':
       return `SAM cannot update ${tool} on this machine. Nothing was changed.`;
     case 'unfinished_packages':
-      return 'An earlier installation on the machine is unfinished, so nothing was changed. Run "sudo dpkg --configure -a" there, then try again.';
+      return "An earlier installation on the machine is unfinished, so nothing was changed. Finish or repair it with the machine's package manager, then try again.";
     case 'held':
       return `Packages on the machine are set to stay at their version, so nothing was changed${named}.`;
     case 'other_packages':
       return `The update would also change packages that do not belong to ${tool}, so nothing was changed${named}. Update it on the machine itself.`;
     case 'sources_unreachable':
-      return 'The machine could not read all of its package sources, so nothing was changed. Run "sudo apt-get update" there to see why.';
+      return 'The machine could not read all of its package sources, so nothing was changed. Check its package sources, network connection and package-manager logs, then try again.';
     case 'package_manager':
-      return `The update did not work on the machine. Its log says why: "sudo journalctl -u sam-tool-update".`;
+      return 'The update did not work on the machine. Check its package-manager logs before trying again.';
     case 'tool_silent':
       return `${tool} does not answer on the machine, so the update did not finish. Look at the machine itself: "sudo systemctl status docker".`;
     case 'interrupted':
