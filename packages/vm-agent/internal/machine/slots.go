@@ -63,6 +63,13 @@ type Slot struct {
 	// Generation is the newest run of the workspace SAM restarted. A deletion meant for an older one
 	// must not take this one's files.
 	Generation string `json:"generation,omitempty"`
+	// SecretShielded says the slot secret has been kept from the chat's processes since the slot was
+	// created: allocate sets it when the launcher shields the secret (launcher.ShieldsSecret), and a
+	// start by this agent without that protection clears it for good. An agent from before this field
+	// does not clear it (tasks/backlog/2026-12-27-own-machine-shield-record-across-downgrade.md). It is never set later, because the secret
+	// lives as long as the slot and an earlier agent's start did not shield it; a record written before
+	// this field existed therefore stays without it until a new slot replaces it.
+	SecretShielded bool `json:"secretShielded,omitempty"`
 }
 
 // createRequest is the part of SAM's create call the supervisor needs. The whole call goes to the
@@ -246,7 +253,8 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 		return nil, false, err
 	}
 	slot = &Slot{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, Repository: req.Repository,
-		Branch: req.Branch, CallbackToken: req.CallbackToken, Continues: req.Continues, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC()}
+		Branch: req.Branch, CallbackToken: req.CallbackToken, Continues: req.Continues, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC(),
+		SecretShielded: m.launcher.ShieldsSecret()}
 	if err := writeJSONFile(m.layout.SlotFile(slot.WorkspaceID), slot); err != nil {
 		return nil, false, err
 	}
@@ -340,6 +348,13 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	}
 	spec := launchSpec{WorkspaceID: slot.WorkspaceID, Binary: m.layout.Binary(),
 		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir}
+	// Before the start: a start without the protection exposes the secret even if it then fails.
+	// No launcher today both shields some slots and not others; this keeps the record right if one does.
+	if !m.launcher.ShieldsSecret() {
+		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = false }); err != nil {
+			return err
+		}
+	}
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {
 		return err
@@ -456,107 +471,4 @@ func (m *slotManager) giveUp(ctx context.Context, slot *Slot) error {
 		return fmt.Errorf("failure not reported yet: %w", err)
 	}
 	return m.remove(ctx, slot.WorkspaceID)
-}
-
-// heard records what SAM said about this machine. That it was removed is kept on disk: after a
-// reboot its workspaces must not start again before SAM answers.
-func (m *slotManager) heard(removed bool) {
-	was := m.removed.Swap(removed)
-	m.once.Do(func() { close(m.answered) })
-	var err error
-	if removed {
-		err = writePrivate(m.layout.Removed(), nil)
-	} else if was {
-		err = os.Remove(m.layout.Removed())
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Error("machine: removal not recorded", "removed", removed, "error", err)
-	}
-}
-
-// adopt reads the slots of the previous supervisor.
-func (m *slotManager) adopt() error {
-	_, err := os.Lstat(m.layout.Removed())
-	m.removed.Store(err == nil)
-	files, err := filepath.Glob(filepath.Join(m.layout.State(), "slots", "*.json"))
-	if err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, file := range files {
-		slot := &Slot{}
-		if err := readJSON(file, slot); err != nil || validWorkspaceID(slot.WorkspaceID) != nil {
-			slog.Error("machine: unreadable slot record", "file", filepath.Base(file), "error", err)
-			continue
-		}
-		if !slot.HandedOver && slot.Failure == "" && slot.KeptAt.IsZero() {
-			slot.Failure = "SAM's service on it restarted at that moment"
-		}
-		m.slots[slot.WorkspaceID] = slot
-	}
-	return nil
-}
-
-// keep holds the machine to its slot records until ctx ends. It lets SAM speak first: the machine may
-// have been removed while it was off.
-func (m *slotManager) keep(ctx context.Context) {
-	select {
-	case <-m.answered:
-	case <-time.After(firstAnswerTimeout):
-	case <-ctx.Done():
-	}
-	for ctx.Err() == nil {
-		m.settle(ctx)
-		pause(ctx, slotCheckInterval)
-	}
-}
-
-// settle makes every slot what its record says: running, or gone, or stopped on a removed machine.
-// Slots outlive the supervisor, so after an update it finds them running; after a reboot it starts them.
-func (m *slotManager) settle(ctx context.Context) {
-	var all sync.WaitGroup
-	for _, slot := range m.list() {
-		all.Go(func() {
-			busy := m.busyLock(slot.WorkspaceID)
-			if !busy.TryLock() {
-				return // being created or deleted right now
-			}
-			defer busy.Unlock()
-			if err := m.settleSlot(ctx, slot.WorkspaceID); err != nil && ctx.Err() == nil {
-				slog.Error("machine: slot not as it should be", "workspaceId", slot.WorkspaceID, "error", err)
-			}
-		})
-	}
-	all.Wait()
-}
-
-func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error {
-	slot := m.get(workspaceID)
-	if slot == nil {
-		return nil
-	}
-	if slot.Deleting {
-		return m.remove(ctx, workspaceID)
-	}
-	if slot.Failure != "" {
-		return m.giveUp(ctx, slot)
-	}
-	if !slot.HandedOver {
-		return nil // about to be created
-	}
-	if m.removed.Load() {
-		m.setAddress(workspaceID, "")
-		return m.launcher.Stop(ctx, workspaceID)
-	}
-	address, err := m.launcher.Address(ctx, workspaceID)
-	if err != nil {
-		return err
-	}
-	if address != "" {
-		m.setAddress(workspaceID, address)
-		return nil
-	}
-	slog.Info("machine: starting a slot that is not running", "workspaceId", workspaceID)
-	return m.start(ctx, slot)
 }

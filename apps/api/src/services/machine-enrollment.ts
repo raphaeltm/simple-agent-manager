@@ -290,9 +290,13 @@ async function claimMachine(
       limit
     ),
     env.DATABASE.prepare(
+      // A retry by the same install keeps the operating system it joined with: which machines
+      // renew SAM MCP tokens is decided from it (mcp-token-renewal-runtime-gate.ts).
       `UPDATE machine_enrollments
           SET node_id = COALESCE(node_id, ?1), install_id = ?2, machine_key_hash = ?3,
-              facts_json = ?4, updated_at = ?5
+              facts_json = CASE WHEN node_id IS NULL THEN ?4
+                                ELSE json_set(?4, '$.os', json_extract(facts_json, '$.os')) END,
+              updated_at = ?5
         WHERE code_hash = ?6 AND expires_at > ?5
           AND ((node_id IS NULL AND EXISTS (SELECT 1 FROM nodes WHERE id = ?1))
             OR (node_id IS NOT NULL AND install_id = ?2))`

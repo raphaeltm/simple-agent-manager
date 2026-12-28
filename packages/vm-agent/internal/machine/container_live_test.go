@@ -142,6 +142,23 @@ func TestContainersOnRealDocker(t *testing.T) {
 			}
 		})
 	}
+	// No process the chat could read, and no file in the workspace, holds the slot secret's value.
+	// The probe gets the value on its input, so it is in no environment or argument list while the
+	// scan runs; the scan skips its own shell, which docker exec gave the container's environment,
+	// as a chat never gets it. A process started with a known variable proves the scan reads.
+	probe := exec.CommandContext(ctx, "docker", "exec", "-i", slotContainer("LIVE1"), "bash", "-c", `read -r secret
+(env -i SAM_PROBE=1 sleep 30 >/dev/null 2>&1 &)
+for i in $(seq 100); do grep -qsx SAM_PROBE=1 --null-data /proc/[0-9]*/environ && break; sleep 0.1; done
+for p in /proc/[0-9]*; do
+  case ${p#/proc/} in $$) continue;; esac
+  tr '\0' '\n' 2>/dev/null <$p/environ; tr '\0' '\n' 2>/dev/null <$p/cmdline
+done > /tmp/scan
+echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/scan) $(grep -rlsF -- "$secret" `+slotInside+` | wc -l)"`)
+	probe.Stdin = strings.NewReader(r.slots.get("LIVE1").Secret + "\n")
+	// Only counts come back, never the value.
+	if got, err := probe.Output(); err != nil || strings.TrimSpace(string(got)) != "64 0 1 0" {
+		t.Errorf("secret length, processes with it, the probe, files with it: %q %v (want 64 0 1 0)", got, err)
+	}
 	select {
 	case path := <-brokered:
 		if !strings.HasPrefix(path, "/slots/LIVE") {
@@ -149,6 +166,33 @@ func TestContainersOnRealDocker(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Error("the agent never reached the broker")
+	}
+
+	// The broker tells SAM a slot is shielded (the marker SAM renews an own machine's MCP token
+	// with) only when its secret has been kept from the chat since the slot was created. A slot
+	// from an earlier agent (Docker's --init as process 1) has no such record, which clearing it
+	// stands for; its restart below does not change that, and only the new slot that continues it
+	// gets the marker.
+	shielded := func(id string) bool {
+		path := "/api/workspaces/" + id + "/mcp-token/renew"
+		body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get(id).Secret, "mcpToken": "mcp-" + id}
+		if got := call(r.broker, "POST", "/slots/"+id+path, "workspace-token", nil, body).Code; got != http.StatusOK {
+			t.Errorf("renewal for %s was not passed on: %d", id, got)
+		}
+		calls := r.sam.calls(path)
+		return len(calls) > 0 && strings.Contains(calls[len(calls)-1].body, `"slotSecretShielded":true`)
+	}
+	if !r.slots.get("LIVE1").SecretShielded {
+		t.Error("a container slot is not recorded as keeping its secret from the chat")
+	}
+	if !shielded("LIVE1") {
+		t.Error("SAM was not told a container slot is shielded")
+	}
+	if err := r.slots.change("LIVE1", func(s *Slot) { s.SecretShielded = false }); err != nil {
+		t.Fatal(err)
+	}
+	if shielded("LIVE1") {
+		t.Error("SAM was told a slot from an earlier agent is shielded")
 	}
 
 	// A reboot, or Docker's own update, ends the containers. Files and inner images stay.
@@ -160,6 +204,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 		got, err := in("LIVE1", "cat a && docker images -q alpine | wc -l && (curl -s -m 3 http://169.254.169.254/ || echo closed)")
 		return err == nil && got == "hi\n1\nclosed"
 	})
+	if shielded("LIVE1") {
+		t.Error("a restart made SAM count the earlier slot as shielded")
+	}
 	// Asleep, and awake under a new id: the same folder, the same path, and nothing of Docker stays.
 	if err := errors.Join(r.slots.markDeleting("LIVE1", "", true), r.slots.remove(ctx, "LIVE1")); err != nil {
 		t.Fatal(err)
@@ -185,6 +232,9 @@ func TestContainersOnRealDocker(t *testing.T) {
 	t.Logf("a sleeping workspace answers after %s", time.Since(began).Round(time.Millisecond))
 	if got, err := in("LIVE3", "cat a && pwd && touch new && echo $WORKSPACE_FILES_KEPT"); err != nil || got != "hi\n/workspaces/work\ntrue" {
 		t.Errorf("the woken workspace: %q %v", got, err)
+	}
+	if !shielded("LIVE3") {
+		t.Error("SAM was not told the new slot that continues the earlier one is shielded")
 	}
 	if err := r.slots.remove(ctx, "LIVE3"); err != nil {
 		t.Fatal(err)

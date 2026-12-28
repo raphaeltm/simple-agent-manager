@@ -178,6 +178,27 @@ describe('joining', () => {
     expect(count('nodes')).toBe(1);
   });
 
+  it('keeps the operating system a machine joined with when the same install retries', async () => {
+    const { code } = (await create()).body;
+    const installId = crypto.randomUUID();
+    const first = await post('/enroll', {
+      code,
+      installId,
+      facts: { ...facts, os: 'darwin', arch: 'arm64' },
+    });
+    const retry = await post('/enroll', {
+      code,
+      installId,
+      facts: { ...facts, os: 'linux', vcpu: 8 },
+    });
+    expect(retry.body.nodeId).toBe(first.body.nodeId);
+    const stored = sqlite.prepare('SELECT facts_json AS f FROM machine_enrollments').get() as {
+      f: string;
+    };
+    // The retry's other facts are taken; the operating system is not.
+    expect(JSON.parse(stored.f)).toMatchObject({ os: 'darwin', vcpu: 8 });
+  });
+
   it('gives the same machine to a retry after its tunnel could not be made', async () => {
     const { code } = (await create()).body;
     const installId = crypto.randomUUID();

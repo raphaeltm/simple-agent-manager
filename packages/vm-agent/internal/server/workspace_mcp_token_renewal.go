@@ -9,9 +9,10 @@ package server
 // (POST /api/workspaces/:id/mcp-token/renew, apps/api/src/services/mcp-token-renewal.ts).
 // The request carries the workspace callback token, this node's token and the MCP token.
 // On a rented VM the coding agent holds only the last, so it cannot renew its own access.
-// Instant and own machines are refused with a designed answer (see below); on an own
-// machine the request goes through the machine's broker (nodeControlPlaneURL), which
-// swaps the slot secret for the node's token, so that secret never leaves the machine.
+// Instant workspaces, own Macs and some own-machine workspaces are refused with a designed
+// answer (see below). On an own machine the request goes through the machine's broker
+// (nodeControlPlaneURL), which swaps the slot secret for the node's token, so that secret
+// never leaves the machine, and tells SAM whether the workspace's slot qualifies.
 //
 // A renewed token is installed like a rotated one (installRotatedSessionMcpServers): the
 // session's MCP list is replaced, persisted and handed to its live SessionHost. A running
@@ -33,9 +34,10 @@ package server
 //   - "renewed_restart_unsupported": a renewed token was installed, but the session's agent
 //     is never restarted for a renewal (see acp.IdleCredentialRestartUnsupported);
 //   - "renewal_unavailable_lifetime_passed": renewal is unavailable on this runtime
-//     (Instant or an own machine, MCP_TOKEN_RENEWAL_UNAVAILABLE), so the agent stayed
-//     awake past the lifetime without a sleep. Lifting that refusal is tracked by ideas
-//     01MAVHBM66HWR2MZ2EZGP0MKH1 (Instant) and 01MAW0S18AH1DVTBHE8R17RNNT (own machines);
+//     (Instant, an own Mac, or an own-machine workspace that does not qualify;
+//     MCP_TOKEN_RENEWAL_UNAVAILABLE), so the agent stayed awake past the lifetime without a
+//     sleep. Lifting that refusal is tracked by ideas 01MAVHBM66HWR2MZ2EZGP0MKH1 (Instant)
+//     and 01MAW0S18AH1DVTBHE8R17RNNT (own Macs);
 //   - "renewal_refused_lifetime_passed" and "renewal_failed_lifetime_passed": the control
 //     plane refused the token, or every attempt failed, before its lifetime passed.
 
@@ -89,7 +91,7 @@ type samMcpTokenRenewalState struct {
 	failures    int
 	// refused: the control plane refused this token; never present it again.
 	refused bool
-	// unavailable: renewal is unavailable on this runtime (Instant or an own machine).
+	// unavailable: renewal is unavailable for this workspace (MCP_TOKEN_RENEWAL_UNAVAILABLE).
 	unavailable bool
 	// expiresAt: the hard lifetime of the token the running agent may still be using.
 	expiresAt time.Time
