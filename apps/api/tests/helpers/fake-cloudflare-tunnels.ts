@@ -26,6 +26,8 @@ export interface FakeDnsRecord {
 
 export type FakeFault =
   | { kind: 'status'; status: number; code?: number }
+  /** A non-Cloudflare answer (edge block page, HTML error): this status, no API envelope. */
+  | { kind: 'raw'; status: number; body: string }
   | { kind: 'network' }
   | { kind: 'lost-after-commit' }
   | { kind: 'commit-later' }
@@ -40,6 +42,8 @@ export interface FakeCall {
 }
 
 const BASE = 'https://api.cloudflare.com/client/v4';
+/** Mirrors TUNNEL_PERMISSION_PROBE_ID; a literal so this fake does not import production code. */
+const PERMISSION_PROBE_ID = '00000000-0000-4000-8000-000000000000';
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -127,6 +131,12 @@ export class FakeCloudflare {
     if (fault?.kind === 'status') {
       return fail(fault.status, fault.code ?? 10000, `injected ${op} failure`);
     }
+    if (fault?.kind === 'raw') {
+      return new Response(fault.body, {
+        status: fault.status,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
     if (fault?.kind === 'commit-later') {
       this.delayed.push(() => {
         this.handle(op, method, path, url, body);
@@ -143,6 +153,9 @@ export class FakeCloudflare {
     const dnsBase = `/zones/${this.zoneId}/dns_records`;
     if (path === tunnelBase) return method === 'POST' ? 'tunnel.create' : 'tunnel.list';
     if (path.startsWith(`${tunnelBase}/`)) {
+      // The permission probe asks for a reserved tunnel id that never exists
+      // (TUNNEL_PERMISSION_PROBE_ID); its own op lets tests fault it alone.
+      if (path === `${tunnelBase}/${PERMISSION_PROBE_ID}/token`) return 'tunnel.permission_probe';
       if (path.endsWith('/token')) return 'tunnel.token';
       if (path.endsWith('/configurations')) return 'tunnel.configure';
       if (path.endsWith('/connections')) return 'tunnel.connections_delete';
@@ -189,9 +202,12 @@ export class FakeCloudflare {
         this.tunnels.set(id, tunnel);
         return ok({ id, name: tunnel.name, config_src: body.config_src, token: tunnel.token });
       }
+      case 'tunnel.permission_probe':
       case 'tunnel.token': {
         const tunnel = this.tunnels.get(lastSegment(1));
-        if (!tunnel || tunnel.deleted) return fail(404, 1003, 'tunnel not found');
+        // Cloudflare's real answer for a token holding the tunnel permission, recorded on staging
+        // for the reserved probe id on 2026-12-27: HTTP 404 with error code 1054.
+        if (!tunnel || tunnel.deleted) return fail(404, 1054, 'tunnel not found');
         return ok(tunnel.token);
       }
       case 'tunnel.configure': {

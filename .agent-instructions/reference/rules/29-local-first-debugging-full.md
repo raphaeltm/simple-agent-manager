@@ -35,7 +35,7 @@ These genuinely require staging (or at least a real VM + real Cloudflare infrast
 
 - Real OAuth callbacks (GitHub, Google, Codex) — callback URLs must resolve publicly
 - Real DNS record propagation (`ws-*.sammy.party` subdomains)
-- Real TLS termination at the Cloudflare edge + Origin CA certificate handshake with the VM agent
+- Real TLS termination at the Cloudflare edge and the tunnel connection to the VM agent (Origin CA handshake on public-IP nodes)
 - Real Hetzner / Scaleway VM provisioning and cloud-init execution
 - Real Durable Object alarms firing against persistent storage
 - Cross-service interactions that traverse the Cloudflare edge (Worker → Worker, Tail Worker consumption)
