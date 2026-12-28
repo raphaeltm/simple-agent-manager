@@ -23,12 +23,12 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 
 ## Checklist and acceptance
 
-- [ ] Choose apt/dnf5 from installed package ownership and tools, never distribution names.
-- [ ] Fixed RPM allowlist for Docker CE and Fedora Moby, matched to responding Docker version.
-- [ ] Reject unfinished transactions and unknown history state without changing packages.
-- [ ] Parse native English dnf5 plan strictly; refuse outside packages/removal/downgrade/unknown rows.
-- [ ] Download after validating trial; compare final cached transaction exactly before confirmation.
-- [ ] Preserve native version locks, excludes, repositories and signature policy; no shell or
+- [x] Choose apt/dnf5 from installed package ownership and tools, never distribution names.
+- [x] Fixed RPM allowlist for Docker CE and Fedora Moby, matched to responding Docker version.
+- [x] Reject unfinished transactions and unknown history state without changing packages.
+- [x] Parse native English dnf5 plan strictly; refuse outside packages/removal/downgrade/unknown rows.
+- [x] Download after validating trial; compare final cached transaction exactly before confirmation.
+- [x] Preserve native version locks, excludes, repositories and signature policy; no shell or
       untrusted command arguments. Installation ignores cancellation after confirmation.
 - [ ] Recorded real dnf5 fixtures; tests for every refusal, each guard removed once to prove failure.
 - [ ] Update Fedora guide and web manual-update text (parent explicitly delegated this text).
@@ -38,6 +38,17 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - [ ] Parent merge notification, reapply own commits on main, full CI/CodeRabbit, merge/main CI.
 
 ## References
+
+## Implementation notes
+
+- `TestDNF*` passes with the race detector. Real child-process tests prove cancellation kills
+  downloads after confirmation but cannot kill confirmed installation; later prompts receive EOF.
+- Initial security/Go reviews found default-dnf4 lock bypass, unbounded downloads, missing names
+  for forbidden actions, multi-version Latest reporting and unbounded post-install Docker probe.
+  All addressed in code; final delta reviews remain pending.
+- Real image checks: Fedora 43 uses dnf5 5.2.18.0; Fedora 44 and 45 use dnf5 5.4.6.0.
+- Recorded fixtures are sanitized package tables only, with provenance in testdata/dnf5-fixtures.md.
+- Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3323
 
 - https://docs.docker.com/engine/install/fedora/
 - https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html

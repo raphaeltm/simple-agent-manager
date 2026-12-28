@@ -162,6 +162,20 @@ just started has none yet, and the card says so. The chat's **Resources** panel 
 the disk, or whether it ran out of memory. The disk figure is a "—" there, and no out-of-memory warning can
 appear.
 
+## Update Docker on Fedora
+
+On Fedora machines that use dnf5, the machine's page offers **Update** for Docker installed from
+Docker's packages or Fedora's Moby packages. Confirm the update with your second factor. Updating
+Docker interrupts open chats; SAM brings them back afterwards and holds new chats until it finishes.
+
+SAM uses only the package sources you already configured, and respects your signature settings,
+version locks and excludes. It checks the proposed update before downloading anything. If it would
+change or remove a package outside Docker, it stops and lists those packages without changing them.
+It also stops when a previous package transaction has not finished. Resolve that on the machine
+before trying again. SAM never removes packages or downgrades them to complete an update.
+
+Machines that use dnf4, and Docker installed by other means, still need updating by hand.
+
 ## When the machine is off or full
 
 After an update of SAM, each machine updates itself within a few minutes. A chat that needs it in that

@@ -90,8 +90,9 @@ var aptSafety = []string{
 type hostTools struct {
 	system string
 	// run starts a program directly, without a shell. A test sets its own.
-	run  func(ctx context.Context, name string, args ...string) (string, error)
-	wait time.Duration
+	run        func(ctx context.Context, name string, args ...string) (string, error)
+	wait       time.Duration
+	confirmDNF func(context.Context, []string, func(string) error) error
 }
 
 func newHostTools() hostTools {
@@ -152,7 +153,7 @@ func (h hostTools) docker(ctx context.Context) (toolReport, error) {
 	tool := toolReport{ID: "docker", Version: version}
 	engine, _ := h.dockerEngine(ctx, version)
 	if engine.name == "" {
-		return tool, nil
+		return h.rpmDockerReport(ctx, tool), nil
 	}
 	tool.CanUpdate = true
 	tool.Source = map[string]string{"docker-ce": "docker", "docker.io": "distribution"}[engine.name]
@@ -232,7 +233,7 @@ func (h hostTools) updateDocker(ctx context.Context) toolResult {
 func (h hostTools) installDocker(ctx context.Context, version string) toolResult {
 	engine, installed := h.dockerEngine(ctx, version)
 	if engine.name == "" {
-		return failedUpdate(problemNotUpdatable)
+		return h.installRPMDocker(ctx, version)
 	}
 	if unfinished, err := h.run(ctx, "dpkg", "--audit"); err != nil || unfinished != "" {
 		slog.Error("machine: this machine has packages that are not completely installed", "packages", unfinished, "error", err)
