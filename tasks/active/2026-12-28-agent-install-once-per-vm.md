@@ -46,21 +46,32 @@ stops a chat from starting.
 - [x] Source and duration in logs and the session lifecycle event
 - [x] Tests with a fake Docker: every fallback, damaged copy, concurrency, stale files, disk limit
 - [x] Tests with real Docker: Claude, Codex, no Node, old Node, musl, other user, own version,
-      isolation between containers
-- [ ] Measurements before and after, and under bad conditions
+      isolation between containers, an updated agent, a workspace image with the default one's name
+- [x] SAM's Codex runtime copied in real Docker with files from a real installation (2026-12-28).
+      CI only checks its scripts, because it has no installation to download from
+- [x] A chat start really uses the copy, and only rented VMs keep copies
+      (`TestEnsureAgentInstalledUsesTheCopy`, `TestNewServerKeepsAgentCopiesOnRentedVMsOnly`)
+- [x] Measurements before and after, and under bad conditions (local; a real VM below)
 - [ ] A real VM does not silently fail to prepare (CPU weight), and logs say so if it does
 - [x] Docs: env-reference, configuration, `2026-02-20-agent-session-startup-optimization.md` Phase 2
 - [ ] Local reviews, staging with a start and a wake, video, cleanup
 
 ## Acceptance criteria
 
-- [ ] A later container on the same VM gets Claude or Codex without network access
-- [ ] With a missing, damaged, half-written or incompatible copy the network install still runs
-- [ ] A change to the agent in one container is not visible in another, nor in the stored copy
-- [ ] An image with its own agent keeps it, exactly as with the network install
-- [ ] Copies into different containers do not wait for each other or for a network install
-- [ ] Old versions are removed; no copy is prepared below the free disk limit
-- [ ] An agent restart during preparation leaves nothing that is used or that stays behind
+- [x] A later container on the same VM gets Claude or Codex without network access:
+      `TestIntegration_AgentCopy_RealAgents/*/offline_*`, `TestIntegration_AgentCopy_CodexRuntime`
+- [x] With a missing, damaged, half-written or incompatible copy the network install still runs:
+      `TestAgentCopyFallsBackToNetwork`, `TestAgentCopyLeavesTimeForTheNetworkInstall`, the musl and Node cases
+- [x] A change to the agent in one container is not visible in another, nor in the stored copy:
+      `containers_do_not_share_files`
+- [x] An image with its own agent keeps it, exactly as with the network install:
+      `command_of_the_repository_is_kept`
+- [x] Copies into different containers do not wait for each other or for a network install:
+      `TestAgentCopyConcurrentContainers`
+- [x] Old versions are removed; no copy is prepared below the free disk limit:
+      `TestAgentCopyPreparationKeepsOneVersionAndNoLeftovers`, `TestAgentCopyNeedsFreeDiskSpace`
+- [x] An agent restart during preparation leaves nothing that is used or that stays behind:
+      `TestAgentCopyRestartRemovesUnfinishedFiles`, `TestAgentCopyPreparationTimesOut`
 
 ## Local measurements with this code
 
@@ -72,8 +83,8 @@ stops a chat from starting.
 | First container on the VM | 10144              | 10244, 10768     | 19296               | 16677            |
 | Later containers          | 10440, 10261, 9894 | 2300, 2267, 2297 | 16442, 13424, 16687 | 3468, 3470, 3509 |
 | No network                | fails              | 2267             | fails               | 3478             |
-| Page cache dropped        |                    | 5402             |                     | 6091             |
-| Two at once               |                    | 2786, 2867       |                     | 3893, 3911       |
+| Page cache dropped        | not measured       | 5402             | not measured        | 6091             |
+| Two at once               | not measured       | 2786, 2867       | not measured        | 3893, 3911       |
 | 16 busy loops on 8 CPUs   | 53518, 50719       | 17062, 17337     | 20242, 17286        | 16748, 16760     |
 
 Preparing in the background: Claude 27 s, Codex 25 s, at low CPU weight.
@@ -83,4 +94,5 @@ Preparing in the background: Claude 27 s, Codex 25 s, at low CPU weight.
   time limit for one copy is 2 minutes.
 - Images without Node 22, and Alpine images, keep the ordinary install: adding Node takes about a
   minute, which a copy cannot shorten. On images without curl and wget that install ends up with
-  Node 18, because `n 22` fails unnoticed. That is so on main as well.
+  Node 18, because `n 22` fails unnoticed. That is so on main as well; idea
+  `01MAYV12QZ4VXVN8YZ0GT6SM4V`.
