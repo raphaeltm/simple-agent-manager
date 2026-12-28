@@ -188,7 +188,7 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 // at a time (chatLifecycleLock), as at the slot's agent.
 func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
-	if s.managed(w, r, workspaceID) == nil {
+	if s.managed(w, r, workspaceID) == nil || !readBodyFirst(w, r) {
 		return
 	}
 	unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
@@ -215,7 +215,7 @@ const stopAnswerKept = 4 << 10
 // Only SAM's management token for the workspace gets that far, as at the slot's agent.
 func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
-	if s.managed(w, r, workspaceID) == nil {
+	if s.managed(w, r, workspaceID) == nil || !readBodyFirst(w, r) {
 		return
 	}
 	unlock, ok := s.slots.chatLifecycleLock(r.Context(), workspaceID)
@@ -230,6 +230,20 @@ func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
 	if delivered != "" && answer.refused() {
 		s.slots.stopSessionTools(workspaceID, sessionID, delivered)
 	}
+}
+
+// readBodyFirst reads a stop's or resume's body before the call waits for the chat's previous call
+// (chatLifecycleLock). Go's server notices a caller that hung up only once the body has been read, so
+// a call SAM abandoned while it waited would otherwise still go through.
+func readBodyFirst(w http.ResponseWriter, r *http.Request) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCreateBody))
+	if err != nil {
+		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	return true
 }
 
 // statusRecorder remembers the status an answer was sent with, and whether the slot's agent sent it.

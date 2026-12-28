@@ -343,3 +343,82 @@ func TestAnUnrecordedStopOrResumeLeavesMemoryAsTheRecordSays(t *testing.T) {
 		t.Fatal("the chat whose resume was not recorded has an open listener")
 	}
 }
+
+// A resume with a body that SAM abandons while it waits for the stop before it changes nothing. Go's
+// server notices a caller that hung up only once the body has been read, so the body is read before
+// the wait.
+func TestAnAbandonedResumeWithABodyLeavesTheChatStopped(t *testing.T) {
+	r, upstream := toolsRig(t)
+	r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	token := r.sam.management(t, "NODE1", "WS1", "user1")
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	let := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(let)
+	r.launcher.mu.Lock()
+	r.launcher.holds, r.launcher.release = "/workspaces/WS1/agent-sessions/S1/stop", release
+	r.launcher.mu.Unlock()
+	server := httptest.NewServer(r.http)
+	defer server.Close()
+	send := func(ctx context.Context, action, body string) (int, error) {
+		req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/workspaces/WS1/agent-sessions/S1/"+action, strings.NewReader(body))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range route("WS1") {
+			req.Header.Set(k, v)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		res.Body.Close()
+		return res.StatusCode, nil
+	}
+	stopped := make(chan int, 1)
+	go func() {
+		code, _ := send(context.Background(), "stop", `{}`)
+		stopped <- code
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if hitPath(r, "/workspaces/WS1/agent-sessions/S1/stop") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the stop never reached the slot")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	resumed := make(chan struct{})
+	go func() {
+		defer close(resumed)
+		_, _ = send(ctx, "resume", `{"restore":{"agentType":"claude-code"}}`)
+	}()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-resumed
+	time.Sleep(100 * time.Millisecond)
+	let()
+	if code := <-stopped; code != http.StatusOK {
+		t.Fatalf("stop: %d", code)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if hitPath(r, "/workspaces/WS1/agent-sessions/S1/resume") {
+		t.Fatal("the abandoned resume reached the slot")
+	}
+	if !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("the abandoned resume marked the chat running")
+	}
+}
+
+// hitPath: the slot's agent got a call at path.
+func hitPath(r *rig, path string) bool {
+	for _, hit := range r.launcher.hitsCopy() {
+		if hit.path == path {
+			return true
+		}
+	}
+	return false
+}
