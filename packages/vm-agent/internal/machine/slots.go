@@ -345,6 +345,10 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	if err != nil {
 		return err
 	}
+	// Before the slot's user runs anything: its SAM tools ports must be root's (sam_tools_ports.go).
+	if err := m.holdSamToolsPorts(slot.WorkspaceID); err != nil {
+		return err
+	}
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		return err
 	}
@@ -478,8 +482,9 @@ func (m *slotManager) forget(workspaceID string) error {
 	}
 	delete(m.slots, workspaceID)
 	delete(m.addresses, workspaceID)
-	m.closeSamTools(workspaceID)
 	delete(m.meters, workspaceID)
+	m.releaseSamToolsPorts(workspaceID)
+	m.forgetSamToolsReports(workspaceID)
 	return nil
 }
 

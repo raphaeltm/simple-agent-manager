@@ -40,6 +40,8 @@ func (l macLauncher) Namespace(ctx context.Context, id string) (samtools.Contain
 	return l.accounts.Namespace(ctx, id)
 }
 
+func (l macLauncher) SamToolsPorts(id string) ([]int, error) { return l.accounts.SamToolsPorts(id) }
+
 func newMacRig(t *testing.T) *rig {
 	layout := Layout{Root: t.TempDir()}
 	if err := errors.Join(layout.create(), os.Mkdir(layout.Chats(), 0o711)); err != nil {

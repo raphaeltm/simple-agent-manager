@@ -158,9 +158,18 @@ type stubLauncher struct {
 	// holds is a path whose answer waits until release is closed.
 	holds   string
 	release chan struct{}
+	// guardErr is what GuardSamTools answers, and guards counts its calls with a probe port.
+	guardErr error
+	guards   int
+	probes   []int
+	// beforeStart runs as Start begins, before anything of the slot runs.
+	beforeStart func(id string)
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+	if l.beforeStart != nil {
+		l.beforeStart(spec.WorkspaceID)
+	}
 	if l.hang || l.late {
 		l.mu.Lock()
 		l.starts++
@@ -300,6 +309,16 @@ func (l *stubLauncher) Usage(ctx context.Context, id string) ([]usedPart, error)
 }
 
 func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
+
+func (l *stubLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
+
+func (l *stubLauncher) GuardSamTools(_ context.Context, probe int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.guards++
+	l.probes = append(l.probes, probe)
+	return l.guardErr
+}
 func (l *stubLauncher) ShieldsSecret() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -356,6 +375,7 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 		for _, slot := range slots.list() {
 			_ = l.Remove(context.Background(), slot.WorkspaceID)
 		}
+		slots.releaseAllSamToolsPorts()
 	})
 	return &rig{sam: sam, launcher: stub, slots: slots, layout: layout, id: id,
 		broker: &broker{cp: cp, slots: slots},
@@ -984,9 +1004,12 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 }
 func (l *processLauncher) RemoveAll(context.Context) error { return nil }
 func (l *processLauncher) ShieldsSecret() bool             { return false }
+// Namespace: the test's own loopback; nothing here delivers SAM tools.
 func (l *processLauncher) Namespace(context.Context, string) (samtools.ContainerNamespace, error) {
-	return samtools.ContainerNamespace{}, errNoSlotNetwork
+	return samtools.ContainerNamespace{ID: "process"}, nil
 }
+func (l *processLauncher) SamToolsPorts(string) ([]int, error)           { return nil, nil }
+func (l *processLauncher) GuardSamTools(context.Context, int) error       { return nil }
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

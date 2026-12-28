@@ -82,6 +82,10 @@ func (m *slotManager) keep(ctx context.Context) {
 // settle makes every slot what its record says: running, or gone, or stopped on a removed machine.
 // Slots outlive the supervisor, so after an update it finds them running; after a reboot it starts them.
 func (m *slotManager) settle(ctx context.Context) {
+	// What keeps the chats' SAM tools listeners to their chat may have been turned off meanwhile.
+	if m.holdsSamToolsPorts() {
+		_ = m.guardSamTools(ctx) // recorded; a failure closes the listeners
+	}
 	var all sync.WaitGroup
 	for _, slot := range m.list() {
 		all.Go(func() {

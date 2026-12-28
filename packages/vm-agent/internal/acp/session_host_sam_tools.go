@@ -20,7 +20,7 @@ import (
 //
 // Standalone agents open no listener of their own: there the coding agent runs as this process's
 // user. On a person's own Linux machine the machine service opens it and delivers SAM's entry with a
-// local address already (SamMcpEntryIsLocal); Instant and own Macs are later slices of the rollout
+// local address already (SamMcpEntryIsLocal), on Linux and on a Mac alike; Instant is a later slice of the rollout
 // (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
 type SamToolsConfig struct {
 	Enabled   bool

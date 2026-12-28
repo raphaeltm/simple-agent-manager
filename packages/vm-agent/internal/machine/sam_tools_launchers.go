@@ -14,10 +14,11 @@ func (containerLauncher) Namespace(ctx context.Context, workspaceID string) (sam
 	return samtools.ResolveContainerNamespace(ctx, samtools.DockerInspector("docker"), slotContainer(workspaceID))
 }
 
-// Namespace: a slot on a Mac is a user account on the machine's own network.
-func (accountLauncher) Namespace(context.Context, string) (samtools.ContainerNamespace, error) {
-	return samtools.ContainerNamespace{}, errNoSlotNetwork
-}
+// SamToolsPorts: any free port of the container's own network is the slot's alone.
+func (containerLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
+
+// GuardSamTools: the container's namespace keeps its listeners to it.
+func (containerLauncher) GuardSamTools(context.Context, int) error { return nil }
 
 // startedNamespace is the namespace of a slot container that Start has just run, as process pid.
 func startedNamespace(ctx context.Context, name, pid string) (samtools.ContainerNamespace, error) {

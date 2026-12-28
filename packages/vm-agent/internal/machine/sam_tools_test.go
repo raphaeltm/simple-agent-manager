@@ -197,22 +197,13 @@ func TestSessionToolsNeedTheWorkspacesManagementToken(t *testing.T) {
 	}
 }
 
-func TestSessionToolsStayDirectWhereNoListenerCanBeSafe(t *testing.T) {
-	t.Run("an own Mac", func(t *testing.T) {
-		r, upstream := toolsRig(t)
-		r.launcher.namespaceErr = errNoSlotNetwork
-		_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-		if entry := samEntry(t, got); entry["token"] != realToken || entry["url"] != upstream.URL+"/mcp" {
-			t.Fatalf("entry %v", entry)
-		}
-	})
-	t.Run("an endpoint that is not https", func(t *testing.T) {
-		r, _ := toolsRig(t)
-		_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody("http://api.example.test/mcp"))
-		if entry := samEntry(t, got); entry["token"] != realToken {
-			t.Fatalf("entry %v", entry)
-		}
-	})
+// No listener forwards to an endpoint that is not https (as on rented VMs).
+func TestSessionToolsStayDirectForAnEndpointThatIsNotHTTPS(t *testing.T) {
+	r, _ := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody("http://api.example.test/mcp"))
+	if entry := samEntry(t, got); entry["token"] != realToken {
+		t.Fatalf("entry %v", entry)
+	}
 }
 
 // Code in the slot can stop its container or swap it while the listener opens. The chat then gets no

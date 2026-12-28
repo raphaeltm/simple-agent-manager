@@ -1,0 +1,382 @@
+package machine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// macToolsRig is a running slot WS1 on a Mac: its listeners are on this machine's loopback, in the
+// block of ports its account number gives it.
+func macToolsRig(t *testing.T) (*rig, *mcpUpstream) {
+	t.Helper()
+	layout := Layout{Root: t.TempDir()}
+	if err := errors.Join(layout.create(), os.Mkdir(layout.Chats(), 0o711)); err != nil {
+		t.Fatal(err)
+	}
+	stub := &stubLauncher{servers: map[string]*httptest.Server{}}
+	r := newRigAt(t, macLauncher{stub, accountLauncher{layout}}, layout)
+	r.launcher = stub
+	upstream := newMCPUpstream(t)
+	r.slots.samTools.config.Transport = upstream.Client().Transport
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	r.runs(t, "WS1")
+	return r, upstream
+}
+
+func (r *rig) block(t *testing.T, workspace string) []int {
+	t.Helper()
+	ports, err := accountLauncher{r.layout}.SamToolsPorts(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ports
+}
+
+// deliverTo sends SAM's session creation to workspace and returns what its agent received.
+func (r *rig) deliverTo(t *testing.T, workspace string, body any) (int, map[string]any) {
+	t.Helper()
+	before := len(r.launcher.hitsCopy())
+	w := call(r.http, "POST", "/workspaces/"+workspace+"/agent-sessions", r.sam.management(t, "NODE1", workspace, "user1"), route(workspace), body)
+	hits := r.launcher.hitsCopy()
+	if len(hits) == before {
+		return w.Code, nil
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(hits[len(hits)-1].body), &got); err != nil {
+		t.Fatalf("slot got %q: %v", hits[len(hits)-1].body, err)
+	}
+	return w.Code, got
+}
+
+// releaseAllSamToolsPorts frees every block the manager holds, as the end of its process does.
+func (m *slotManager) releaseAllSamToolsPorts() {
+	m.samTools.mu.Lock()
+	workspaces := make([]string, 0, len(m.samTools.blocks))
+	for workspaceID := range m.samTools.blocks {
+		workspaces = append(workspaces, workspaceID)
+	}
+	m.samTools.mu.Unlock()
+	for _, workspaceID := range workspaces {
+		m.releaseSamToolsPorts(workspaceID)
+	}
+}
+
+func sessionBodyFor(sessionID, endpoint string) map[string]any {
+	body := sessionBody(endpoint)
+	body["sessionId"] = sessionID
+	return body
+}
+
+func entryPort(t *testing.T, entry map[string]any) int {
+	t.Helper()
+	url, _ := entry["url"].(string)
+	rest, ok := strings.CutPrefix(url, "http://127.0.0.1:")
+	port, err := strconv.Atoi(strings.TrimSuffix(rest, "/mcp"))
+	if !ok || err != nil {
+		t.Fatalf("entry %v is not a local address", entry)
+	}
+	return port
+}
+
+// bindable says whether this process could take the port: false while someone holds it.
+func bindable(port int) bool {
+	listener, err := net.Listen("tcp", loopbackPort(port))
+	if err != nil {
+		return false
+	}
+	_ = listener.Close()
+	return true
+}
+
+func (r *rig) reports(t *testing.T, reason string) []map[string]any {
+	t.Helper()
+	var found []map[string]any
+	for _, call := range r.sam.calls("/api/nodes/NODE1/errors") {
+		var body struct {
+			Errors []map[string]any `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(call.body), &body); err != nil {
+			t.Fatalf("error report %q: %v", call.body, err)
+		}
+		for _, entry := range body.Errors {
+			details, _ := entry["context"].(map[string]any)
+			if got, _ := details["reason"].(string); strings.HasPrefix(got, reason) {
+				found = append(found, entry)
+			}
+		}
+	}
+	return found
+}
+
+func TestAMacChatGetsSamToolsOnAPortOfItsOwnBlock(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	code, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	raw, _ := json.Marshal(got)
+	entry := samEntry(t, got)
+	if code != http.StatusOK || entry == nil || strings.Contains(string(raw), realToken) {
+		t.Fatalf("%d, slot got %s", code, raw)
+	}
+	if token, _ := entry["token"].(string); !strings.HasPrefix(token, standInPrefix) {
+		t.Fatalf("the slot holds %q, not a stand-in", token)
+	}
+	port := entryPort(t, entry)
+	if !slices.Contains(r.block(t, "WS1"), port) {
+		t.Fatalf("port %d is not in the chat's block %v", port, r.block(t, "WS1"))
+	}
+	if callListener(t, entry["url"].(string), ""); upstream.last() != "Bearer "+realToken {
+		t.Fatalf("the listener sent %q", upstream.last())
+	}
+	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken || chat.Port != port {
+		t.Fatalf("record %+v", chat)
+	}
+	// The filter was checked at a port root holds before the listener opened.
+	r.launcher.mu.Lock()
+	probes := slices.Clone(r.launcher.probes)
+	r.launcher.mu.Unlock()
+	if len(probes) == 0 || !slices.Contains(r.block(t, "WS1"), probes[len(probes)-1]) {
+		t.Fatalf("the filter was checked at %v", probes)
+	}
+}
+
+// Root binds the whole block before the chat's user runs anything, and a port no listener has
+// answers nothing.
+func TestAMacChatsBlockIsRootsBeforeItsUserRunsAnything(t *testing.T) {
+	layout := Layout{Root: t.TempDir()}
+	if err := errors.Join(layout.create(), os.Mkdir(layout.Chats(), 0o711)); err != nil {
+		t.Fatal(err)
+	}
+	stub := &stubLauncher{servers: map[string]*httptest.Server{}}
+	free := map[int]bool{}
+	stub.beforeStart = func(id string) {
+		ports, err := accountLauncher{layout}.SamToolsPorts(id)
+		if err != nil {
+			t.Error(err)
+		}
+		for _, port := range ports {
+			free[port] = bindable(port)
+		}
+	}
+	r := newRigAt(t, macLauncher{stub, accountLauncher{layout}}, layout)
+	r.launcher = stub
+	if w := r.create(t, "WS1"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d", w.Code)
+	}
+	r.runs(t, "WS1")
+	if len(free) != samToolsBlock {
+		t.Fatalf("checked %d ports", len(free))
+	}
+	for port, ok := range free {
+		if ok {
+			t.Errorf("port %d could be taken when the slot started", port)
+		}
+	}
+	conn, err := net.DialTimeout("tcp", loopbackPort(r.block(t, "WS1")[0]), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("a held port answered: %d %v", n, err)
+	}
+}
+
+func TestAMacChatsNinthSessionHasNoSamToolsAndARecordedReason(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	ports := map[int]bool{}
+	for i := 1; i <= samToolsBlock; i++ {
+		_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBodyFor("S"+strconv.Itoa(i), upstream.URL+"/mcp"))
+		ports[entryPort(t, samEntry(t, got))] = true
+	}
+	if len(ports) != samToolsBlock {
+		t.Fatalf("%d chats share %d ports", samToolsBlock, len(ports))
+	}
+	code, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBodyFor("S9", upstream.URL+"/mcp"))
+	raw, _ := json.Marshal(got)
+	if code != http.StatusOK || samEntry(t, got) != nil || strings.Contains(string(raw), realToken) || !strings.Contains(string(raw), "composio") {
+		t.Fatalf("%d, the ninth chat's slot got %s", code, raw)
+	}
+	eventually(t, "the reason is recorded", func() bool {
+		found := r.reports(t, "sam_tools_withheld:S9")
+		return len(found) == 1 && found[0]["workspaceId"] == "WS1" && strings.Contains(found[0]["message"].(string), "none of the workspace's 8")
+	})
+}
+
+// A port another program bound first is skipped, and taken once it is free again.
+func TestAMacPortThatAnotherProgramHoldsIsSkipped(t *testing.T) {
+	squat, err := net.Listen("tcp", loopbackPort(samToolsPortsOf(0)[0])) // a fresh machine's first chat is number 0
+	if err != nil {
+		t.Skip("the port is in use on this host:", err)
+	}
+	r, upstream := macToolsRig(t)
+	if r.block(t, "WS1")[0] != samToolsPortsOf(0)[0] {
+		_ = squat.Close()
+		t.Fatalf("the first chat has block %v", r.block(t, "WS1"))
+	}
+	eventually(t, "the taken port is recorded", func() bool { return len(r.reports(t, "sam_tools_port_taken")) == 1 })
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if port := entryPort(t, samEntry(t, got)); port == samToolsPortsOf(0)[0] || !slices.Contains(r.block(t, "WS1"), port) {
+		t.Fatalf("the chat got port %d", port)
+	}
+	_ = squat.Close()
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if bindable(samToolsPortsOf(0)[0]) {
+		t.Fatal("the freed port was not taken back")
+	}
+}
+
+func TestAMacsListenersCloseWhileTheFilterIsMissingAndComeBack(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	callListener(t, url, "")
+	calls := len(upstream.auths)
+
+	r.launcher.mu.Lock()
+	r.launcher.guardErr = errFilterMissing
+	r.launcher.mu.Unlock()
+	r.slots.settle(context.Background())
+	if answered(url) {
+		t.Fatal("a listener answered while the filter was missing")
+	}
+	if len(upstream.auths) != calls {
+		t.Fatal("a request reached SAM while the filter was missing")
+	}
+	eventually(t, "the reason is recorded", func() bool { return len(r.reports(t, "sam_tools_filter_missing")) == 1 })
+	// A chat that starts meanwhile gets no SAM tools at all.
+	_, got = r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBodyFor("S2", upstream.URL+"/mcp"))
+	if samEntry(t, got) != nil {
+		t.Fatal("a chat got SAM tools while the filter was missing")
+	}
+
+	r.launcher.mu.Lock()
+	r.launcher.guardErr = nil
+	r.launcher.mu.Unlock()
+	r.slots.settle(context.Background())
+	if callListener(t, url, ""); upstream.last() != "Bearer "+realToken || len(upstream.auths) != calls+1 {
+		t.Fatalf("the listener did not come back: %q", upstream.last())
+	}
+}
+
+// answered says whether an MCP call to url got an answer.
+func answered(url string) bool {
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{}`))
+	res, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return true
+}
+
+// The next chat with the number gets the user and the block, and nothing of the chat before it.
+func TestAMacNumberUsedAgainKeepsNothingOfTheChatBefore(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	block := r.block(t, "WS1")
+	if status := r.remove(t, "WS1"); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	if answered(url) {
+		t.Fatal("the deleted chat's listener answered")
+	}
+	for _, port := range block {
+		if !bindable(port) {
+			t.Fatalf("port %d is still held after the chat is gone", port)
+		}
+	}
+	r.create(t, "WS2")
+	r.runs(t, "WS2")
+	if !slices.Equal(r.block(t, "WS2"), block) {
+		t.Fatalf("the number was not used again: %v", r.block(t, "WS2"))
+	}
+	if answered(url) {
+		t.Fatal("the next chat inherited a listener")
+	}
+	_, got = r.deliverTo(t, "WS2", sessionBody(upstream.URL+"/mcp"))
+	if callListener(t, samEntry(t, got)["url"].(string), ""); upstream.last() != "Bearer "+realToken {
+		t.Fatalf("the next chat's listener sent %q", upstream.last())
+	}
+}
+
+// After the service restarts, a running Mac chat gets its block back and its listener at its address.
+func TestAMacListenerComesBackAfterTheServiceRestarts(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	r.slots.releaseSamToolsPorts("WS1") // what the old process took with it
+
+	next := newSlotManager(r.layout, r.slots.cp, macLauncher{r.launcher, accountLauncher{r.layout}})
+	next.samTools.config.Transport = upstream.Client().Transport
+	if err := next.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { next.keep(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done; next.releaseAllSamToolsPorts() })
+	eventually(t, "the listener is back", func() bool { return answered(url) && upstream.last() == "Bearer "+realToken })
+	for _, port := range r.block(t, "WS1") {
+		if bindable(port) {
+			t.Fatalf("port %d is not held again", port)
+		}
+	}
+}
+
+// A container's listeners need no held ports: its namespace keeps them to it.
+func TestAContainerSlotHoldsNoPorts(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if samEntry(t, got) == nil {
+		t.Fatal("no entry")
+	}
+	if r.slots.holdsSamToolsPorts() {
+		t.Fatal("a container slot holds ports")
+	}
+}
+
+func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
+	anchor, rules := filterRules()
+	for _, want := range []string{
+		"block return in quick on lo0 proto tcp from any to any port 40000:47999 user != 0",
+		`anchor "samtools" out on lo0 proto tcp from any to any port 40000:47999`,
+		"block return out quick from any to 169.254.0.0/16 user 5199 >< 6201",
+	} {
+		if !strings.Contains(anchor, want+"\n") {
+			t.Errorf("the anchor lacks %q:\n%s", want, anchor)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(rules), "\n")
+	if len(lines) != accountLimit {
+		t.Fatalf("%d account rules", len(lines))
+	}
+	for number, want := range map[int]string{
+		0:   "block return out quick on lo0 proto tcp from any to any port 40000:40007 user != 5200",
+		1:   "block return out quick on lo0 proto tcp from any to any port 40008:40015 user != 5201",
+		999: "block return out quick on lo0 proto tcp from any to any port 47992:47999 user != 6199",
+	} {
+		if lines[number] != want {
+			t.Errorf("account %d: %q", number, lines[number])
+		}
+	}
+	// The blocks lie between the chats' own ports and the ports macOS hands out for connections.
+	if firstPort+2*accountLimit > firstSamToolsPort || firstSamToolsPort+samToolsBlock*accountLimit > 49152 {
+		t.Fatal("the SAM tools ports overlap other ports")
+	}
+}

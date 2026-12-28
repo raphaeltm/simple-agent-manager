@@ -85,14 +85,8 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	if err := errors.Join(os.MkdirAll(layout.Chats(), 0o711), os.Chmod(layout.Chats(), 0o711)); err != nil {
 		return nil, err
 	}
-	// A cloud host's metadata service hands out that host's credentials to anything that asks.
-	rule := fmt.Sprintf("block return out quick from any to %s user %d >< %d\n", metadataNetwork, firstUserID-1, firstUserID+accountLimit+1)
-	filter := exec.CommandContext(ctx, "/sbin/pfctl", "-a", filterAnchor, "-f", "-")
-	filter.Stdin = strings.NewReader(rule)
-	if out, err := filter.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("close the metadata network to workspaces: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return accountLauncher{layout}, command(ctx, "/sbin/pfctl", "-E")
+	// The metadata network, and the SAM tools ports of each chat (accounts_sam_tools.go).
+	return accountLauncher{layout}, loadFilter(ctx)
 }
 
 func accountName(number int) string { return accountPrefix + strconv.Itoa(number) }
