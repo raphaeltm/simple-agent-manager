@@ -279,6 +279,13 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if err := download(ctx, agentDownloadURL(cp.id.ControlPlaneURL, want.AgentRelease), "", next, 0o755); err != nil {
 		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
+	// On a Mac the binary in place is always signed, so a slot that starts while this replaces it
+	// runs what its shield check saw (accountLauncher.ShieldsSecret).
+	if signsAgent {
+		if err := signAgentWithHardenedRuntime(ctx, next); err != nil {
+			return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+		}
+	}
 	version, err := output(ctx, next, "machine", "version")
 	if err != nil {
 		return updated, fmt.Errorf("agent %s does not run here: %w", want.AgentRelease, err)

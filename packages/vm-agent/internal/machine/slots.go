@@ -351,6 +351,10 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	// Before the start: a start without the protection exposes the secret even if it then fails.
 	// On a Mac the answer depends on the binary this start runs (accountLauncher.ShieldsSecret).
 	if !m.launcher.ShieldsSecret(ctx, spec.Binary) {
+		// A check cut short says nothing about the binary, and no agent starts after it.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = false }); err != nil {
 			return err
 		}

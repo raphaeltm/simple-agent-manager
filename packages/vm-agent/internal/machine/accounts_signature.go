@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,9 +27,16 @@ import (
 // Updates are matched by the version the binary reports (`machine version`), never by its bytes, so
 // signing it again changes nothing SAM checks.
 
-const (
+// Tests replace these: a test's files are not root's, and Linux has no codesign.
+var (
 	codesignPath = "/usr/bin/codesign"
 	csrutilPath  = "/usr/bin/csrutil"
+	binaryLstat  = os.Lstat
+	// signsAgent is whether update signs a new agent before it replaces the running one.
+	signsAgent = runtime.GOOS == "darwin"
+)
+
+const (
 	// csRuntime is the code directory flag of the hardened runtime (CS_RUNTIME in XNU's cs_blobs.h).
 	csRuntime = 0x10000
 	// sipEnabled is the whole of `csrutil status` when System Integrity Protection is fully on. A
@@ -38,12 +46,19 @@ const (
 )
 
 // signAgentWithHardenedRuntime makes sure the agent binary carries the hardened runtime. It signs a
-// copy and puts it in place in one rename, so a slot's agent that runs the binary is never changed
-// under it. The supervisor calls it before any slot starts; when it fails, slots still start, and
-// agentMemoryProtected tells the broker not to vouch for them.
+// copy, checks that the copy still runs and reports the same version, and puts it in place in one
+// rename, so a slot's agent that runs the binary is never changed under it. The supervisor calls it
+// before any slot starts, and update before a new agent replaces the running one, so the binary a
+// slot starts from is signed whenever signing works. When it fails at start-up, slots still start
+// and agentMemoryProtected tells the broker not to vouch for them; a new agent that cannot be signed
+// is not installed.
 func signAgentWithHardenedRuntime(ctx context.Context, binary string) error {
 	if agentSignatureProtects(ctx, binary) == nil {
 		return nil
+	}
+	version, err := output(ctx, binary, "machine", "version")
+	if err != nil {
+		return fmt.Errorf("the agent to sign does not run: %w", err)
 	}
 	next := binary + ".signing"
 	defer os.Remove(next)
@@ -55,6 +70,9 @@ func signAgentWithHardenedRuntime(ctx context.Context, binary string) error {
 	}
 	if err := agentSignatureProtects(ctx, next); err != nil {
 		return fmt.Errorf("the signed agent: %w", err)
+	}
+	if signed, err := output(ctx, next, "machine", "version"); err != nil || signed != version {
+		return fmt.Errorf("the signed agent does not run as %s: %q, %v", version, signed, err)
 	}
 	return os.Rename(next, binary)
 }
@@ -84,7 +102,7 @@ func agentMemoryProtected(ctx context.Context, binary string) error {
 	if err := checkSIP(status); err != nil {
 		return err
 	}
-	if err := onlyRootCanChange(binary, os.Lstat); err != nil {
+	if err := onlyRootCanChange(binary, binaryLstat); err != nil {
 		return err
 	}
 	return agentSignatureProtects(ctx, binary)

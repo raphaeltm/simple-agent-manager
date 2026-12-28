@@ -35,6 +35,20 @@ const agentWrapper = `umask 077 && exec "$0" "$@"`
 // standard input, output and error, which is ExtraFiles[0].
 const secretFD = 3
 
+// agentCommand is how Start runs a chat's agent: as the chat's user, from dir, through
+// agentWrapper, with the slot secret from the settings file handed over on a pipe rather than in
+// its environment. It returns the agent's end of the pipe, which the caller closes once the agent
+// has started.
+func (a accountLauncher) agentCommand(number int, dir, binary string, settings []byte) (*exec.Cmd, *os.File, error) {
+	cmd := a.as(number, "/bin/sh", "-c", agentWrapper, binary)
+	cmd.Dir = dir
+	secret, err := handOverSecret(cmd, strings.Split(strings.TrimSpace(string(settings)), "\n"))
+	if err != nil {
+		return nil, nil, err
+	}
+	return cmd, secret, nil
+}
+
 // handOverSecret moves the slot secret out of the agent's environment and onto a pipe. It returns
 // the agent's end, which the caller closes once the agent has started. The secret is far shorter
 // than a pipe's buffer, so writing it before the agent reads does not block.

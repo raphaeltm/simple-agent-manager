@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -135,5 +136,209 @@ func TestTheAgentCountsAsShieldedOnlyWhenOnlyRootCanReplaceIt(t *testing.T) {
 		if err := onlyRootCanChange(binary, os.Lstat); err == nil || !strings.Contains(err.Error(), "root") {
 			t.Errorf("a user's binary counted as root-only: %v", err)
 		}
+	}
+}
+
+// fakeMacTools stands in for codesign and csrutil. Signing appends a line to the binary, a shell
+// script here, and the display shows the hardened runtime only for a binary that has it. Each
+// setting is a file in the returned folder: sip (what csrutil prints), verify and sign ("ok" or
+// not), signed-adds (what signing appends before its mark), entitlements.
+func fakeMacTools(t *testing.T) (dir string, set func(name, value string)) {
+	t.Helper()
+	dir = t.TempDir()
+	set = func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	codesign := `#!/bin/sh
+dir=$(dirname "$0")
+for last; do :; done
+case "$1" in
+--verify) [ "$(cat "$dir/verify")" = ok ] ;;
+--force) [ "$(cat "$dir/sign")" = ok ] && cat "$dir/signed-adds" >> "$last" && echo '# signed' >> "$last" ;;
+--display)
+	if [ "$2" = "--verbose=2" ]; then
+		if grep -qx '# signed' "$last"; then flags='0x10002(adhoc,runtime)'; else flags='0x20002(adhoc,linker-signed)'; fi
+		echo "CodeDirectory v=20500 size=1 flags=$flags hashes=1+0 location=embedded" >&2
+	else
+		cat "$dir/entitlements"
+	fi ;;
+*) exit 1 ;;
+esac
+`
+	for name, script := range map[string]string{"codesign": codesign, "csrutil": "#!/bin/sh\ncat \"$(dirname \"$0\")/sip\"\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("sip", sipEnabled+"\n")
+	set("verify", "ok")
+	set("sign", "ok")
+	set("signed-adds", "")
+	set("entitlements", "")
+	savedCodesign, savedCsrutil, savedLstat := codesignPath, csrutilPath, binaryLstat
+	t.Cleanup(func() { codesignPath, csrutilPath, binaryLstat = savedCodesign, savedCsrutil, savedLstat })
+	codesignPath, csrutilPath = filepath.Join(dir, "codesign"), filepath.Join(dir, "csrutil")
+	// The test's files are its user's; root's in every other respect.
+	binaryLstat = func(path string) (os.FileInfo, error) {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		return fakeInfo{mode: info.Mode() &^ 0o022}, nil
+	}
+	return dir, set
+}
+
+// agentScript is an agent binary that reports version when asked, as `machine version` does.
+func agentScript(t *testing.T, version string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "vm-agent")
+	script := "#!/bin/sh\n[ \"$1 $2\" = \"machine version\" ] && echo " + version + "\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The launcher's own answer, through every check it makes, with one all-passing control.
+func TestTheMacLauncherShieldsOnlyWhenEveryCheckPasses(t *testing.T) {
+	ctx := context.Background()
+	_, set := fakeMacTools(t)
+	binary := agentScript(t, "v1")
+	if err := signAgentWithHardenedRuntime(ctx, binary); err != nil {
+		t.Fatal(err)
+	}
+	if !(accountLauncher{}).ShieldsSecret(ctx, binary) {
+		t.Fatal("a signed agent on a protected Mac is not shielded")
+	}
+	for name, c := range map[string]struct{ file, value string }{
+		"SIP off":           {"sip", "System Integrity Protection status: disabled.\n"},
+		"SIP custom":        {"sip", "System Integrity Protection status: enabled (Custom Configuration).\n"},
+		"signature invalid": {"verify", "no"},
+		"get-task-allow":    {"entitlements", "<plist><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>"},
+		"a loosening right": {"entitlements", "<plist><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>"},
+	} {
+		set(c.file, c.value)
+		if (accountLauncher{}).ShieldsSecret(ctx, binary) {
+			t.Errorf("%s: shielded", name)
+		}
+		set("sip", sipEnabled+"\n")
+		set("verify", "ok")
+		set("entitlements", "")
+	}
+	if !(accountLauncher{}).ShieldsSecret(ctx, binary) {
+		t.Fatal("the control did not come back")
+	}
+	if (accountLauncher{}).ShieldsSecret(ctx, agentScript(t, "v1")) {
+		t.Error("an unsigned agent is shielded")
+	}
+	saved := binaryLstat
+	binaryLstat = os.Lstat
+	if os.Geteuid() != 0 && (accountLauncher{}).ShieldsSecret(ctx, binary) {
+		t.Error("an agent its user can replace is shielded")
+	}
+	binaryLstat = saved
+	csrutilPath = filepath.Join(t.TempDir(), "missing")
+	if (accountLauncher{}).ShieldsSecret(ctx, binary) {
+		t.Error("shielded although SIP could not be read")
+	}
+}
+
+func TestSigningPutsOnlyARunningSignedAgentInPlace(t *testing.T) {
+	ctx := context.Background()
+	_, set := fakeMacTools(t)
+	read := func(path string) string { raw, _ := os.ReadFile(path); return string(raw) }
+
+	binary := agentScript(t, "v1")
+	if err := signAgentWithHardenedRuntime(ctx, binary); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentSignatureProtects(ctx, binary); err != nil {
+		t.Fatalf("not signed in place: %v", err)
+	}
+	if _, err := os.Stat(binary + ".signing"); !os.IsNotExist(err) {
+		t.Errorf("the copy was left behind: %v", err)
+	}
+	signed := read(binary)
+	if err := signAgentWithHardenedRuntime(ctx, binary); err != nil || read(binary) != signed {
+		t.Errorf("a signed agent was signed again: %v", err)
+	}
+
+	for name, c := range map[string]struct{ file, value string }{
+		"signing fails":            {"sign", "no"},
+		"the signed copy fails":    {"signed-adds", "exit 3\n"},
+		"the signed copy is other": {"signed-adds", "echo v2; exit 0\n"},
+	} {
+		binary := agentScript(t, "v1")
+		before := read(binary)
+		set(c.file, c.value)
+		if err := signAgentWithHardenedRuntime(ctx, binary); err == nil || read(binary) != before {
+			t.Errorf("%s: err=%v, replaced=%t", name, err, read(binary) != before)
+		}
+		set("sign", "ok")
+		set("signed-adds", "")
+	}
+}
+
+// On a Mac a new agent is signed before it replaces the running one, so the binary a slot starts
+// from is always the signed one; one that cannot be signed is not installed.
+func TestAMacUpdateInstallsOnlyASignedAgent(t *testing.T) {
+	_, set := fakeMacTools(t)
+	saved := signsAgent
+	t.Cleanup(func() { signsAgent = saved })
+	signsAgent = true
+	r := newRig(t, &stubLauncher{})
+	ctx := context.Background()
+	if err := os.WriteFile(r.layout.Binary(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string { raw, _ := os.ReadFile(r.layout.Binary()); return string(raw) }
+	r.sam.files = map[string]string{"/api/agent/download": "#!/bin/sh\n[ \"$1 $2\" = \"machine version\" ] && echo new\n"}
+
+	set("sign", "no")
+	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); updated || err == nil || read() != "old" {
+		t.Errorf("an agent that could not be signed: updated=%v err=%v", updated, err)
+	}
+	set("sign", "ok")
+	if updated, err := update(ctx, r.layout, r.slots.cp, wanted{AgentRelease: "new"}); !updated || err != nil {
+		t.Fatalf("updated=%v err=%v", updated, err)
+	}
+	if err := agentSignatureProtects(ctx, r.layout.Binary()); err != nil {
+		t.Errorf("the agent in place is not signed: %v", err)
+	}
+}
+
+// A shield check cut short by a cancelled start says nothing about the binary: the slot keeps its
+// record and no agent starts.
+func TestACancelledStartKeepsTheShieldRecord(t *testing.T) {
+	stub := &stubLauncher{}
+	r := newRig(t, stub)
+	slot, _, err := r.slots.allocate(createRequest{WorkspaceID: "WS1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.slots.start(cancelled, slot); err == nil {
+		t.Fatal("a cancelled start went on")
+	}
+	if !r.slots.get("WS1").SecretShielded {
+		t.Error("a cancelled check cleared the record")
+	}
+	stub.mu.Lock()
+	starts := stub.starts
+	stub.mu.Unlock()
+	if starts != 0 {
+		t.Errorf("an agent started: %d", starts)
+	}
+	// The same unshielded answer on a live start does clear it.
+	if err := r.slots.start(context.Background(), slot); err != nil {
+		t.Fatal(err)
+	}
+	if r.slots.get("WS1").SecretShielded {
+		t.Error("an unshielded start kept the record")
 	}
 }

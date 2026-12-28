@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -45,20 +46,32 @@ func slotSettings(secret string) []string {
 	}
 }
 
-// startAgent starts the helper with the settings as Start gives them, or, for the control, as the
-// launcher did before the hand-over.
+// startAgent starts the helper the way the Mac launcher's Start does (agentCommand), or, for the
+// control, as that launcher did before the hand-over. Only the switch to the chat's user is left
+// out, which needs root; the agent binary is a script that runs this test's helper.
 func startAgent(t *testing.T, secret string, handOver bool) (*exec.Cmd, string) {
 	t.Helper()
-	// Through the same wrapper Start uses, so the descriptor is shown to survive it.
-	cmd := exec.Command("/bin/sh", "-c", agentWrapper, os.Args[0], "-test.run=^TestSecretHandOverHelper$")
+	agent := filepath.Join(t.TempDir(), "vm-agent")
+	script := "#!/bin/sh\nexec '" + os.Args[0] + "' '-test.run=^TestSecretHandOverHelper$'\n"
+	if err := os.WriteFile(agent, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	env := append(slotSettings(secret), handOverHelperEnv+"=1")
+	var cmd *exec.Cmd
 	if handOver {
-		read, err := handOverSecret(cmd, env)
+		const number = 7
+		launched, read, err := accountLauncher{}.agentCommand(number, t.TempDir(), agent, []byte(strings.Join(env, "\n")+"\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer read.Close()
+		if c := launched.SysProcAttr.Credential; c == nil || c.Uid != uint32(firstUserID+number) {
+			t.Fatalf("the agent would not run as the chat's user: %+v", c)
+		}
+		launched.SysProcAttr.Credential = nil
+		cmd = launched
 	} else {
+		cmd = exec.Command("/bin/sh", "-c", agentWrapper, agent)
 		cmd.Env = env
 	}
 	stdin, err := cmd.StdinPipe()

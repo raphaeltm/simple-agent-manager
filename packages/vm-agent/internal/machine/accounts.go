@@ -355,13 +355,11 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	if err := a.createAccount(ctx, number, filepath.Join(at.Dir, "home")); err != nil {
 		return "", err
 	}
-	cmd := a.as(number, "/bin/sh", "-c", agentWrapper, spec.Binary)
-	env, err := os.ReadFile(spec.EnvFile)
+	settings, err := os.ReadFile(spec.EnvFile)
 	if err != nil {
 		return "", err
 	}
-	cmd.Dir = at.Dir
-	secret, err := handOverSecret(cmd, strings.Split(strings.TrimSpace(string(env)), "\n"))
+	cmd, secret, err := a.agentCommand(number, at.Dir, spec.Binary, settings)
 	if err != nil {
 		return "", err
 	}

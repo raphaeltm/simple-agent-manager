@@ -23,12 +23,14 @@ A documentation change does not close this task.
       outlives the hand-off (`handOverSecret` in `internal/machine/accounts.go`; the agent reads
       `CALLBACK_TOKEN_FD` once and closes it, `internal/config/callback_token_fd.go`)
 - [x] A test fails against today's launcher and passes with the fix
-      (`TestTheSlotSecretReachesTheAgentOutsideItsEnvironment` fails with the secret put back in the
-      agent's environment; `TestTheStartEnvironmentShowsASecretPassedInIt` is its control)
+      (`TestTheSlotSecretReachesTheAgentOutsideItsEnvironment` starts the agent through the Mac
+      launcher's own `agentCommand` and fails with the secret put back in its environment there;
+      `TestTheStartEnvironmentShowsASecretPassedInIt` is its control)
 - [ ] Verified on a real Mac enrolled in a staging installation: a chat starts, works, and its agent
       reports to the control plane
-- [x] `apps/www/src/content/docs/docs/architecture/security.md` and the `harden_other.go` comment are
-      updated to say the protection now holds on a Mac
+- [ ] `apps/www/src/content/docs/docs/architecture/security.md` and the `harden_other.go` comment
+      describe the Mac protection; the wording is rewritten from what the real-Mac run measures before
+      merge (draft wording in place)
 
 ## Also in this change (coordinator, 2026-12-28)
 
@@ -41,7 +43,7 @@ A documentation change does not close this task.
       an old Mac agent sends no marker and stays refused; unknown operating systems stay refused
 - [x] Real-SQL route tests: a Mac renews with the marker, is refused without it; proven
       discriminating against the old gate
-- [x] `TestAccountsOnARealMac` checks, as the chat's own user, that the agent's start environment
+- [x] `TestAccountsOnARealMac` (written, not yet run on a Mac) checks, as the chat's own user, that the agent's start environment
       holds no slot secret (with a liveness check that the agent's environment is visible), that a
       debugger cannot attach, that the broker accepts the agent's secret, and that the broker sends
       the shielded marker
@@ -70,6 +72,11 @@ A documentation change does not close this task.
       switches `SAM_TEST_AGENT_AS_BUILT` and `SAM_TEST_DEVELOPER_TOOLS_OPEN` for the four-way table
 - [ ] The four-way table measured on a real Mac and sent to the coordinator; if the signed agent is readable by
       the chat's user in either state, Macs stay refused and the lift is removed from this PR
+- [x] Task-completion review fixes: the Mac launcher's command is built by `agentCommand`, which the
+      hand-over test drives; the shield check and signing are tested end to end with stand-in `codesign` and
+      `csrutil` (each check, and the run check on the signed copy, proven red by removing it); `update` signs a
+      new agent on a Mac before it replaces the running one, and does not install one it cannot sign; a
+      cancelled start keeps the slot's record; the own-machines guide says SIP must stay on
 - [x] Follow-ups filed: `tasks/backlog/2026-12-28-own-machine-slot-workspace-token-source.md`; the downgrade task
       now covers Macs
 

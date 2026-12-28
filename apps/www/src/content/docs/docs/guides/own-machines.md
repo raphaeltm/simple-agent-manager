@@ -37,6 +37,8 @@ before you add one that holds something private.
 - **Close the home folders of the people who use it.** On a new Mac they are closed to other users. That of
   an older account can be open, and then chats can look into it too. The command that adds the Mac names
   such a folder and says how to close it.
+- **Keep System Integrity Protection on**, as Macs ship. SAM renews a chat's SAM tool access only while it
+  is fully on; without it, chats still work, and their SAM tools end after a day.
 - **Leave it on mains power.** SAM keeps such a Mac awake, but not one that runs on its battery or whose
   lid is closed.
 - **Turn on starting up after a power failure** in System Settings, under Energy. If FileVault is on, a
