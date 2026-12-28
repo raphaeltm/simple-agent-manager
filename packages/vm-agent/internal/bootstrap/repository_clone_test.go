@@ -39,7 +39,9 @@ type privateGitServer struct {
 	fetches   atomic.Int32
 	failFetch atomic.Int32
 	workspace atomic.Value
-	// resume, when set, makes the file download stop halfway until it is closed.
+	// pause, when set, makes the file download stop halfway until resume is closed. The channels are
+	// made with the server, before it can take a request, so a test only flips pause.
+	pause   atomic.Bool
 	resume  chan struct{}
 	resumed chan struct{}
 }
@@ -78,7 +80,7 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 		runCheckoutBranchGit(t, bare, "config", "uploadpack.allowAnySHA1InWant", "true")
 	}
 
-	remote := &privateGitServer{bare: bare, filter: config.DefaultStandaloneCloneFilter}
+	remote := &privateGitServer{bare: bare, filter: config.DefaultStandaloneCloneFilter, resume: make(chan struct{}), resumed: make(chan struct{})}
 	remote.answerFor("gitlab.com", "gitlab", "oauth2")
 	backend := &cgi.Handler{Path: gitBinaryPath, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,7 +102,7 @@ func newPrivateGitServer(t *testing.T, allowFilter bool) *privateGitServer {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		if remote.resume != nil && remote.fetches.Load() == 2 && bytes.Contains(body, []byte("command=fetch")) {
+		if remote.pause.Load() && remote.fetches.Load() == 2 && bytes.Contains(body, []byte("command=fetch")) {
 			whole := httptest.NewRecorder()
 			backend.ServeHTTP(whole, r)
 			for name, values := range whole.Header() {
@@ -308,7 +310,7 @@ func TestVMCloneRetriesAfterFileDownloadFails(t *testing.T) {
 // clone may write into the cleared directory: a new .git would make the next attempt skip the clone.
 func TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind(t *testing.T) {
 	remote := newPrivateGitServer(t, true)
-	remote.resume, remote.resumed = make(chan struct{}), make(chan struct{})
+	remote.pause.Store(true)
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -341,7 +343,7 @@ func TestVMCloneStartsAgainAfterTheAgentWasKilledDuringIt(t *testing.T) {
 		return
 	}
 	remote := newPrivateGitServer(t, true)
-	remote.resume, remote.resumed = make(chan struct{}), make(chan struct{})
+	remote.pause.Store(true)
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	agent := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
 	agent.Env = append(os.Environ(), repoEnv+"="+remote.repo, workspaceEnv+"="+workspace)
