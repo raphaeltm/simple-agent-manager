@@ -142,7 +142,7 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
       visible with its reason
 - [ ] Own Linux machines included, with a live proof; Macs only if a test turn is available, else unchanged
       with a tracked follow-up
-- [ ] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
+- [x] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
       coding agent, one failing chat beside a healthy one); each new guard removed once to see its test fail
 - [x] Docs in the same commits as behaviour changes
 - [ ] Live proof on the final head (Claude and Codex), staging MP4, cleanup
@@ -173,4 +173,14 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
     return (`TestAPromptStartsAChatThatWasGivenUp`).
   - Full race run of `internal/server` and `internal/acp`: green except three tests that read this workspace's
     `CODEX_HOME`; they pass with it unset.
-- Open: sleep and wake after a restore (local test + live), Codex local test, staging proof, GCP own-Linux proof.
+- Sleep and wake after a restore: `TestAChatBroughtBackSleepsAndWakes` (the sleep keeps the conversation, a restart
+  leaves a sleeping chat asleep, the wake reopens the conversation and answers); red when the suspended status is not
+  restored. `WorkspaceRuntime.PreviousAgents` is now read and cleared under `workspaceMu`
+  (`TestEndingLeftoverAgentsRacesNoCopyOfTheWorkspace` reports a data race without it).
+- First live run, staging2, commit e8c7a035b, Claude chat on a GCP node (20:10–20:26Z): SIGTERM and SIGKILL during a
+  `sleep 90` tool call both came back with the restart notice, without the cut-off command run again; one coding agent
+  in the container after the kill; sleep then wake after the restore answered with the conversation remembered. Test
+  node deleted.
+- PR #3342 main CI green (run for 97081d2). Restore PR opened as draft #3351.
+- Open: final live proof on the final head (Claude and Codex, mid-reply, SAM tools listener), staging video, GCP
+  own-Linux proof, validator and go-specialist re-runs, CodeRabbit. Staging2 turn from 21:10Z.
