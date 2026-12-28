@@ -506,28 +506,42 @@ func TestAChatWhoseEndpointAddressCarriesAKeyIsNotKept(t *testing.T) {
 	}
 }
 
-// The owner stops the chat while it is on its way back.
+// The owner stops the chat, or puts it to sleep, while it is on its way back. It stays as the owner
+// left it.
 func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
-	vm := newRentedVM(t)
-	before := vm.startAgent("success")
-	vm.startChat(before, "session")
-	waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
+	for name, c := range map[string]struct {
+		handler func(*Server) http.HandlerFunc
+		want    agentsessions.Status
+	}{
+		"stopped":      {func(s *Server) http.HandlerFunc { return s.handleStopAgentSession }, agentsessions.StatusStopped},
+		"put to sleep": {func(s *Server) http.HandlerFunc { return s.handleSuspendAgentSession }, agentsessions.StatusSuspended},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := newRentedVM(t)
+			before := vm.startAgent("success")
+			vm.startChat(before, "session")
+			waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
 
-	after := vm.startAgent("success")
-	ready := after.BeginSystemProvisioning()
-	after.ResumeRememberedSessions()
-	if w := nodeManagementPOST(t, after, after.handleStopAgentSession, "ws", "session", "/", nil); w.Code != http.StatusOK {
-		t.Fatalf("stop: %d %s", w.Code, w.Body)
-	}
-	ready(nil)
-	waitUntil(t, func() bool {
-		after.sessionHostMu.Lock()
-		defer after.sessionHostMu.Unlock()
-		return len(after.resumingSessions) == 0
-	}, "the chat to be settled")
-	session, _ := after.agentSessions.Get("ws", "session")
-	if session.Status != agentsessions.StatusStopped || after.sessionHosts["ws:session"] != nil {
-		t.Errorf("a stopped chat runs again: %+v", session)
+			after := vm.startAgent("success")
+			ready := after.BeginSystemProvisioning()
+			after.ResumeRememberedSessions()
+			if w := nodeManagementPOST(t, after, c.handler(after), "ws", "session", "/", nil); w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+			}
+			ready(nil)
+			waitUntil(t, func() bool {
+				after.sessionHostMu.Lock()
+				defer after.sessionHostMu.Unlock()
+				return len(after.resumingSessions) == 0
+			}, "the chat to be settled")
+			session, _ := after.agentSessions.Get("ws", "session")
+			if session.Status != c.want || after.sessionHosts["ws:session"] != nil {
+				t.Errorf("the chat runs again: %+v", session)
+			}
+			if c.want == agentsessions.StatusSuspended && vm.record(after, "session").Status != c.want {
+				t.Errorf("on record as %q", vm.record(after, "session").Status)
+			}
+		})
 	}
 }
 
