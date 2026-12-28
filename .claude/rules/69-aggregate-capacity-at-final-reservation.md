@@ -48,6 +48,9 @@ subtracted active reservations. Three whole-node requests therefore passed a thr
 
 ## References
 
+When changing workspace CPU admission or the warm shutdown guard, update and rerun the
+[bounded race example](../../.agent-instructions/reference/workspace-admission.md) alongside the database tests.
+
 - `apps/api/src/services/workspace-placement.ts`
 - `packages/scheduler-core/src/workspace-resource-capacity.ts`
 - `tasks/archive/2026-09-04-aggregate-workspace-resource-reservations.md`

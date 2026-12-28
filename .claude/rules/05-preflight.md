@@ -8,7 +8,7 @@ Before coding, complete preflight and record PR evidence for CI.
    - `external-api-change`, `cross-component-change`, `business-logic-change`, `public-surface-change`
    - `docs-sync-change`, `security-sensitive-change`, `ui-change`, `infra-change`
 2. Gather class-required context before editing files
-3. Record assumptions and impact. Before design, put expected behavior, invariants and edge cases in acceptance tests. For stateful decisions, model transitions. For risky interleavings, run bounded TLA+/TLC first. Follow `.agent-instructions/reference/correctness.md` for either. Escalate as risks emerge. Trivial edits need no new artifact.
+3. Record assumptions and impact. Before design, identify invariants, edge cases and how to test them in existing acceptance criteria. For stateful decisions, model transitions. For risky interleavings, run bounded TLA+/TLC first. Follow `.agent-instructions/reference/correctness.md` for either. Escalate as risks emerge. Trivial edits need no new artifact.
 4. Plan documentation/spec updates when interfaces or behavior change
 5. Run constitution alignment checks relevant to the change
 6. Verify environment prerequisites and suspected blockers directly

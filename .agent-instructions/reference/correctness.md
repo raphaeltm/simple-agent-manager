@@ -27,7 +27,9 @@ For example, isolate one expired warm alarm in `NodeLifecycle.alarm` and `handof
 
 Add concurrent starts and the decision depends on both sides' final writes. Escalate to the [executable level 3 example](workspace-admission.md). Do not assume a Durable Object serializes other writers across I/O.
 
-## Check the design
+**Another escalation trigger is a wake during restore.** A chat reading its own event can mark a batch delivered mid-handoff. That must neither revoke its live VM wake nor authorize a fresh wake. Cancellation must still win when checked. Compare `acceptConsumedByTarget` in `apps/api/src/durable-objects/task-runner/recovery-authority.ts` with `validateProjectEventWakeRecoveryAuthority` in `packages/project-data/src/do/project-events-wake-delivery.ts`. If changing this protocol, model the D1 attempt and ProjectData batch separately. Interleave read, cancellation and supersession with restore. Replay those orders using the held restore in `apps/api/tests/workers/vm-wake-event-delivery-handoff.test.ts`.
+
+## Check the design at level 3
 
 1. Bound the smallest instance that can exhibit the failure. Keep competing actors, old and new generations, duplicate delivery, retry and crash points where relevant. Collapse payloads to equivalence classes and clocks to before/after expiry. Say what is omitted and why it cannot decide the property in scope.
 2. Write `Init`, named actions with guards, primed updates and `UNCHANGED`, then `Next` as their disjunction. An atomic action needs a matching atomic boundary in code. Keep terminal states explicit. Enable deadlock checking. Do not paper over a stuck state with a universal no-op.

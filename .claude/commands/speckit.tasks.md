@@ -29,7 +29,7 @@ You **MUST** consider the user input before proceeding (if not empty).
    - Note: Not all projects have all documents. Generate tasks based on what's available.
 
 3. **Execute task generation workflow**:
-   - Load plan.md and extract tech stack, libraries, project structure
+   - Load plan.md and extract tech stack, libraries, project structure and invariants. Follow model links for the transitions, assumptions and regression scenarios that need tasks.
    - Load spec.md and extract user stories with their priorities (P1, P2, P3, etc.)
    - If data-model.md exists: Extract entities and map to user stories
    - If contracts/ exists: Map endpoints to user stories
@@ -68,7 +68,7 @@ The tasks.md should be immediately executable - each task must be specific enoug
 
 **CRITICAL**: Tasks MUST be organized by user story to enable independent implementation and testing.
 
-**Tests** — Include tests required by SAM quality gates or requested by the user or spec. The template's optional examples never waive these. Map planned invariants, invalid transitions and feasible counterexamples to enforcement and test tasks. Put outstanding model checks before dependent code.
+**Tests** — Include tests required by SAM quality gates or requested by the user or spec. Remove the template's optional-test wording from generated tasks where tests are required. Map planned invariants, invalid transitions and feasible counterexamples to enforcement and test tasks. Put outstanding model checks before dependent code.
 
 ### Checklist Format (REQUIRED)
 

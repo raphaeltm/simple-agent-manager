@@ -49,6 +49,7 @@ Load only the minimal necessary context from each artifact:
 
 - Architecture/stack choices
 - Data Model references
+- Invariants, assumptions and relevant sections of linked transition models or TLC results
 - Phases
 - Technical constraints
 
