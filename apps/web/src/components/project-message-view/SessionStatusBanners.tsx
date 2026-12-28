@@ -185,7 +185,8 @@ export function SessionStatusBanners({
 
 /**
  * Transient states as capsules floating over the top of the conversation: the chat socket's
- * connection, an Instant session resuming, and a slept session waking. Renders nothing when
+ * connection, an Instant session resuming, an agent restarting, and a slept session waking.
+ * Renders nothing when
  * none applies.
  */
 export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycleResult }>) {
@@ -206,7 +207,10 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
   const providerHeld = Boolean(lc.taskEmbed?.providerLimitReason);
   const showWake =
     !providerHeld && lc.sessionState === 'sleeping' && (lc.isWaking || lc.agentActivity !== 'idle');
-  if (!showConnection && !lc.isResuming && !showWake) return null;
+  // Its VM agent restarted, or the agent process did: the workspace is there and the chat comes back.
+  const showRestart =
+    !lc.isResuming && lc.sessionState === 'active' && lc.agentActivity === 'recovering';
+  if (!showConnection && !lc.isResuming && !showWake && !showRestart) return null;
 
   return (
     <StatusCapsuleSlot>
@@ -221,6 +225,16 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
           <span role="status" aria-label="Agent resume status">
             Waking and restoring Instant session...
           </span>
+        </StatusCapsule>
+      )}
+      {showRestart && (
+        <StatusCapsule
+          tone="progress"
+          trailing={
+            lc.promptStartedAt != null ? <ElapsedTime startedAt={lc.promptStartedAt} /> : undefined
+          }
+        >
+          <span role="status">Agent restarting. Messages will wait.</span>
         </StatusCapsule>
       )}
       {showWake && (

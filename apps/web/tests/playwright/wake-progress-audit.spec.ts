@@ -115,6 +115,8 @@ async function setupApiMocks(
     recoveryStatus?: string;
     waitReason?: string;
     waitRetryAt?: string;
+    /** An awake chat with this activity, as after a restart of its VM agent. */
+    awake?: 'recovering' | 'prompting';
   } = { wakePhase: null }
 ) {
   const recoveryStatus = options.recoveryStatus ?? 'waking';
@@ -125,11 +127,11 @@ async function setupApiMocks(
   // ProvisioningIndicator for a sleeping session even though its task is
   // `queued`, or both progress blocks render at once. An empty `{}` here
   // fakes an undefined-status task — a mock artifact, not real UI.
-  const restored = recoveryStatus !== 'waking';
+  const restored = Boolean(options.awake) || recoveryStatus !== 'waking';
   await setupSleepingChatMocks(page, {
     user: MOCK_USER,
     project: MOCK_PROJECT,
-    session: makeSleepingSession(),
+    session: makeSleepingSession(options.awake ? { status: 'active' } : {}),
     messages: MESSAGES,
     // Session detail state — the shape wake-state.ts produces mid-wake.
     state: makeIdleSessionState({
@@ -137,6 +139,9 @@ async function setupApiMocks(
       wakePhase: options.wakePhase,
       waitReason: options.waitReason ?? null,
       waitRetryAt: options.waitRetryAt ?? null,
+      ...(options.awake
+        ? { recoveryStatus: null, activity: options.awake, promptStartedAt: Date.now() - 42_000 }
+        : {}),
     }),
     ownTask: {
       id: 'task-session-1',
@@ -236,6 +241,20 @@ for (const viewport of [
       );
       await assertNoOverflow(page);
     });
+
+    for (const awake of ['recovering', 'prompting'] as const) {
+      test(`says that the agent restarts only while it does: ${awake}`, async ({ page }) => {
+        await dismissOnboarding(page);
+        await setupApiMocks(page, { wakePhase: null, awake });
+        await page.goto('/projects/proj-test-1/chat/session-1');
+        await expect(page.getByText('Looking into it now.')).toBeVisible();
+        await expect(page.getByText('Agent restarting. Messages will wait.')).toHaveCount(
+          awake === 'recovering' ? 1 : 0
+        );
+        await assertNoOverflow(page);
+        await screenshot(page, `agent-${awake}-${viewport.name.toLowerCase()}`);
+      });
+    }
 
     test('hides the banner once the wake is restored', async ({ page }) => {
       // Discriminating control: proves the banner is driven by the wake signal
