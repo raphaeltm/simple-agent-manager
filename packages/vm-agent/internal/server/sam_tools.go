@@ -12,17 +12,29 @@ import (
 // samToolsConfig turns the local SAM tools proxy on for devcontainer agents. A standalone agent
 // (Instant, a person's machine) shares its user with the coding agent, and each of those runtimes
 // gets the proxy in its own slice (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
+//
+// HostNamespaceID is this agent's own network namespace, so a devcontainer that shares the VM's
+// network is recognised and refused the proxy: a listener there would be reachable from the host.
+// If it cannot be read it stays empty, and every start falls back to the direct configuration.
 func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
+	hostNamespace, err := samtools.NamespaceID(ownNetworkNamespacePath)
+	if err != nil && cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode() {
+		slog.Warn("SAM tools proxy off: own network namespace unreadable", "error", err)
+	}
 	return acp.SamToolsConfig{
 		Enabled: cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode(),
 		Proxy: samtools.Config{
 			Transport:         config.NewSamToolsProxyTransport(cfg.SamToolsProxyResponseHeaderTimeout, cfg.SamToolsProxyMaxIdleConnsPerHost),
 			ReadHeaderTimeout: cfg.SamToolsProxyReadHeaderTimeout,
+			IdleTimeout:       cfg.SamToolsProxyIdleTimeout,
 		},
-		Inspector:      samtools.DockerInspector(acp.DefaultDockerExecutable),
-		InspectTimeout: config.DefaultSamToolsProxyInspectTimeout,
+		Inspector:       samtools.DockerInspector(acp.DefaultDockerExecutable),
+		InspectTimeout:  cfg.SamToolsProxyInspectTimeout,
+		HostNamespaceID: hostNamespace,
 	}
 }
+
+const ownNetworkNamespacePath = "/proc/self/ns/net"
 
 // isSamToolsProxyPort reports whether port is the SAM tools listener of any chat in the workspace.
 // That listener takes no credential (whatever reaches it acts as the chat), so no path that relays

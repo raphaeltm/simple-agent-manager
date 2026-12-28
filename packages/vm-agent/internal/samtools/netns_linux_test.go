@@ -25,11 +25,11 @@ import (
 func fakeContainer(t *testing.T) *exec.Cmd {
 	t.Helper()
 	if os.Geteuid() != 0 {
-		t.Skip("needs root to create a network namespace (go test -exec sudo)")
+		skipUnlessRequired(t, "needs root to create a network namespace (go test -exec sudo)")
 	}
 	cmd := exec.Command("unshare", "--net", "sh", "-c", "ip link set lo up && exec sleep 300")
 	if err := cmd.Start(); err != nil {
-		t.Skipf("unshare unavailable: %v", err)
+		skipUnlessRequired(t, "unshare unavailable: "+err.Error())
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
@@ -91,7 +91,7 @@ func TestListenerInContainerNamespaceIsReachableOnlyFromInsideIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := Open(Config{Transport: cp.Client().Transport}, ns.Path, func() (string, string, bool) {
+	proxy, err := Open(Config{Transport: cp.Client().Transport}, ns, func() (string, string, bool) {
 		return cp.URL + "/mcp", "fixture-token-a", true
 	})
 	if err != nil {
@@ -155,4 +155,40 @@ func TestConfirmNoticesTheContainerWasReplaced(t *testing.T) {
 	if err := ns.Confirm(context.Background(), inspect, "c1"); err == nil {
 		t.Fatal("Confirm accepted a stopped container")
 	}
+}
+
+// The namespace entered must be the one resolved. The check reads the descriptor that setns would
+// use, so it runs before entering and needs no privilege: open this process's own namespace with a
+// stale identity and the listener must refuse with ErrNamespaceChanged.
+func TestOpenRefusesANamespaceWhoseIdentityChanged(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	upstream := func() (string, string, bool) { return cp.URL + "/mcp", "fixture-token-a", true }
+	own, err := NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = Open(Config{Transport: cp.Client().Transport}, ContainerNamespace{Path: "/proc/self/ns/net", ID: "0:0"}, upstream)
+	if !errors.Is(err, ErrNamespaceChanged) {
+		t.Fatalf("Open with a stale identity: %v, want ErrNamespaceChanged", err)
+	}
+	if _, err := Open(Config{Transport: cp.Client().Transport}, ContainerNamespace{Path: "/proc/self/ns/net"}, upstream); err == nil {
+		t.Fatal("Open accepted a namespace path with no identity")
+	}
+
+	// Control: the matching identity passes the check (entering then needs root).
+	_, err = Open(Config{Transport: cp.Client().Transport}, ContainerNamespace{Path: "/proc/self/ns/net", ID: own}, upstream)
+	if errors.Is(err, ErrNamespaceChanged) {
+		t.Fatalf("matching identity refused: %v", err)
+	}
+}
+
+// skipUnlessRequired skips a test that needs root and unshare, except in CI's root step
+// (SAM_REQUIRE_ROOT_TESTS=1), where a missing prerequisite must fail rather than pass silently.
+func skipUnlessRequired(t *testing.T, reason string) {
+	t.Helper()
+	if os.Getenv("SAM_REQUIRE_ROOT_TESTS") == "1" {
+		t.Fatal(reason)
+	}
+	t.Skip(reason)
 }

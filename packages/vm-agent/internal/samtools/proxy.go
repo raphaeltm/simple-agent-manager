@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -43,29 +42,41 @@ type Config struct {
 	Transport http.RoundTripper
 	// ReadHeaderTimeout bounds how long a local client may take to send request headers.
 	ReadHeaderTimeout time.Duration
+	// IdleTimeout closes a keep-alive connection that sends no new request for this long. Zero
+	// leaves idle connections open.
+	IdleTimeout time.Duration
 	// Listen opens the listener for a namespace path. Nil uses the real namespace listener; tests
 	// that cannot enter a namespace (no CAP_SYS_ADMIN) supply a loopback one.
 	Listen func(namespacePath string) (net.Listener, error)
+	// Logger carries the chat's identity on every line this proxy logs. Nil uses slog's default.
+	Logger *slog.Logger
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
 type Proxy struct {
-	listener  net.Listener
 	server    *http.Server
 	port      int
-	namespace string
-	requests  atomic.Int64
+	log       *slog.Logger
 	closeOnce sync.Once
 }
 
-// Open starts a proxy on 127.0.0.1 inside the network namespace at namespacePath (a path such as
-// /proc/<pid>/ns/net), or in this process's own namespace when namespacePath is empty.
-func Open(cfg Config, namespacePath string, upstream Upstream) (*Proxy, error) {
+// ErrNamespaceChanged means the namespace found at a container's namespace path is no longer the
+// one that was resolved for it: the container ended and its PID now belongs to another process.
+var ErrNamespaceChanged = errors.New("samtools: container network namespace changed")
+
+// Open starts a proxy on 127.0.0.1 inside the container network namespace ns, or in this process's
+// own namespace when ns.Path is empty. The namespace actually entered must still have ns.ID, so a
+// container that ended after it was resolved cannot leave the listener in another process's
+// namespace (ErrNamespaceChanged).
+func Open(cfg Config, ns ContainerNamespace, upstream Upstream) (*Proxy, error) {
 	if upstream == nil {
 		return nil, errors.New("samtools: upstream is required")
 	}
 	if cfg.Transport == nil {
 		return nil, errors.New("samtools: transport is required")
+	}
+	if ns.Path != "" && ns.ID == "" {
+		return nil, errors.New("samtools: namespace identity is required")
 	}
 	var (
 		listener net.Listener
@@ -73,26 +84,31 @@ func Open(cfg Config, namespacePath string, upstream Upstream) (*Proxy, error) {
 	)
 	switch {
 	case cfg.Listen != nil:
-		listener, err = cfg.Listen(namespacePath)
-	case namespacePath == "":
+		listener, err = cfg.Listen(ns.Path)
+	case ns.Path == "":
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
 	default:
-		listener, err = listenInNamespace(namespacePath)
+		listener, err = listenInNamespace(ns.Path, ns.ID)
 	}
 	if err != nil {
 		return nil, err
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
-	p := &Proxy{listener: listener, port: port, namespace: namespacePath}
+	log := cfg.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	p := &Proxy{port: port, log: log}
 	p.server = &http.Server{
 		Handler:           p.handler(cfg.Transport, upstream),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-		// No read, write or idle timeout: a tool call may stream for as long as the control plane
-		// lets it, and the coding agent's own timeouts and cancellation end it.
+		IdleTimeout:       cfg.IdleTimeout,
+		// No read or write timeout: a tool call may stream for as long as the control plane lets
+		// it, and the coding agent's own timeouts and cancellation end it.
 	}
 	go func() {
 		if err := p.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Warn("samtools: proxy stopped serving", "port", port, "error", err)
+			log.Warn("samtools: proxy stopped serving", "port", port, "error", err)
 		}
 	}()
 	return p, nil
@@ -104,23 +120,10 @@ func (p *Proxy) URL() string { return "http://127.0.0.1:" + strconv.Itoa(p.port)
 // Port is the listener's port inside its namespace.
 func (p *Proxy) Port() int { return p.port }
 
-// Namespace is the namespace path the listener was opened in; empty means this process's own.
-func (p *Proxy) Namespace() string { return p.namespace }
-
-// Requests counts the requests this proxy forwarded or refused.
-func (p *Proxy) Requests() int64 { return p.requests.Load() }
-
 // Close stops the listener and ends in-flight requests.
 func (p *Proxy) Close() error {
 	var err error
 	p.closeOnce.Do(func() { err = p.server.Close() })
-	return err
-}
-
-// Shutdown stops accepting and waits for in-flight requests until ctx ends.
-func (p *Proxy) Shutdown(ctx context.Context) error {
-	var err error
-	p.closeOnce.Do(func() { err = p.server.Shutdown(ctx) })
 	return err
 }
 
@@ -143,12 +146,11 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 			if errors.Is(err, context.Canceled) {
 				return // the agent went away; nobody is listening for the answer
 			}
-			slog.Warn("samtools: control plane did not answer", "port", p.port, "error", err)
+			p.log.Warn("samtools: control plane did not answer", "port", p.port, "error", err)
 			writeError(w, http.StatusBadGateway, "SAM could not be reached")
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.requests.Add(1)
 		if !p.localHost(r.Host) {
 			writeError(w, http.StatusForbidden, "unexpected host")
 			return
@@ -172,7 +174,7 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 		}
 		target, err := upstreamURL(endpoint, rest, r.URL.RawQuery)
 		if err != nil {
-			slog.Error("samtools: chat's SAM tools endpoint is unusable", "port", p.port, "error", err)
+			p.log.Error("samtools: chat's SAM tools endpoint is unusable", "port", p.port, "error", err)
 			writeError(w, http.StatusServiceUnavailable, "this chat's SAM tools endpoint is unusable")
 			return
 		}
@@ -213,14 +215,29 @@ func forwardedPath(path string) (string, bool) {
 	return rest, true
 }
 
-// upstreamURL joins the chat's endpoint (https://api.<domain>/mcp) with the path below Path.
-func upstreamURL(endpoint, rest, rawQuery string) (*url.URL, error) {
+// UsableEndpoint reports whether endpoint is one the proxy will forward to: an https URL with a
+// host and no credentials in it.
+func UsableEndpoint(endpoint string) bool {
+	_, err := parseEndpoint(endpoint)
+	return err == nil
+}
+
+func parseEndpoint(endpoint string) (*url.URL, error) {
 	base, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, err
 	}
 	if base.Scheme != "https" || base.Host == "" || base.User != nil {
 		return nil, fmt.Errorf("endpoint must be an https URL without credentials")
+	}
+	return base, nil
+}
+
+// upstreamURL joins the chat's endpoint (https://api.<domain>/mcp) with the path below Path.
+func upstreamURL(endpoint, rest, rawQuery string) (*url.URL, error) {
+	base, err := parseEndpoint(endpoint)
+	if err != nil {
+		return nil, err
 	}
 	target := *base
 	if rest != "" {

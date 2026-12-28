@@ -314,6 +314,8 @@ func Load() (*Config, error) {
 		SamToolsProxyResponseHeaderTimeout: positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_RESPONSE_HEADER_TIMEOUT", DefaultSamToolsProxyResponseHeaderTimeout), DefaultSamToolsProxyResponseHeaderTimeout),
 		SamToolsProxyReadHeaderTimeout:     positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_READ_HEADER_TIMEOUT", DefaultSamToolsProxyReadHeaderTimeout), DefaultSamToolsProxyReadHeaderTimeout),
 		SamToolsProxyMaxIdleConnsPerHost:   getEnvInt("SAM_TOOLS_PROXY_MAX_IDLE_CONNS_PER_HOST", DefaultSamToolsProxyMaxIdleConnsPerHost),
+		SamToolsProxyInspectTimeout:        positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_INSPECT_TIMEOUT", DefaultSamToolsProxyInspectTimeout), DefaultSamToolsProxyInspectTimeout),
+		SamToolsProxyIdleTimeout:           positiveDurationOr(getEnvDuration("SAM_TOOLS_PROXY_IDLE_TIMEOUT", DefaultSamToolsProxyIdleTimeout), DefaultSamToolsProxyIdleTimeout),
 
 		// Error reporting settings - configurable per constitution principle XI
 		ErrorReportFlushInterval:  getEnvDuration("ERROR_REPORT_FLUSH_INTERVAL", 30*time.Second),

@@ -40,6 +40,7 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 		}
 	}
 	h.prepareSamToolsProxy(ctx, startup.containerID)
+	startup.envVars = h.withSamToolsURLEnv(startup.envVars)
 	if err := h.writeAgentStartupConfig(ctx, agentType, cred, startup); err != nil {
 		return err
 	}

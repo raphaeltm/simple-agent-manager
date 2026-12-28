@@ -22,8 +22,14 @@ type SamToolsConfig struct {
 	Enabled   bool
 	Proxy     samtools.Config
 	Inspector samtools.ContainerInspector
-	// InspectTimeout bounds each container inspection; zero means no bound beyond the start's own.
+	// InspectTimeout bounds finding the container's namespace and confirming it after the listener
+	// opened, together; zero means no bound beyond the start's own.
 	InspectTimeout time.Duration
+	// HostNamespaceID is this process's own network namespace (samtools.NamespaceID of
+	// /proc/self/ns/net). A container that shares it (host networking) gets no listener: one there
+	// would sit on the VM's own loopback, reachable by every host process. Empty means it could not
+	// be read, and every start falls back.
+	HostNamespaceID string
 }
 
 // Reasons a start fell back to the direct SAM tools configuration. Each names one condition, so
@@ -33,7 +39,21 @@ const (
 	samToolsFallbackListenerFailed      = "listener_failed"
 	samToolsFallbackContainerChanged    = "container_changed_during_open"
 	samToolsFallbackNotConfigured       = "proxy_not_configured"
+	samToolsFallbackHostNetwork         = "container_shares_host_network"
+	samToolsFallbackEndpointNotHTTPS    = "endpoint_not_https"
 )
+
+// samToolsWithheldListenerFailed is the one failure that withholds SAM tools instead of falling back
+// to the direct configuration: code inside the container can make a listener fail on purpose (take
+// every free port, remove the loopback address), so falling back there would hand the token to
+// exactly what the proxy keeps it from.
+const samToolsWithheldListenerFailed = samToolsFallbackListenerFailed
+
+// SamToolsURLEnvVar names the local SAM tools address in the agent's environment, set only when the
+// agent process is proxied. Shell commands use it for the SAM endpoints an MCP client does not
+// cover, such as redeeming a webhook claim (POST $SAM_MCP_URL/webhook-claims/<id>); the proxy adds
+// the credential. Not a secret: the address carries none.
+const SamToolsURLEnvVar = "SAM_MCP_URL"
 
 type samToolsFallbackError struct {
 	reason string
@@ -50,58 +70,91 @@ type samToolsState struct {
 	mu        sync.Mutex
 	proxy     *samtools.Proxy
 	namespace string
-	// agentURL is the local address the current (or last started) agent process was configured with.
-	// nil means that process got the direct configuration, token included. Lock-free: startup paths
-	// read it while h.mu is held elsewhere.
+	// port mirrors proxy's port without taking mu, which is held across a container inspection.
+	// The relay guard reads it while holding the server-wide session-host lock.
+	port atomic.Int32
+	// agentURL is what the current (or last started) agent process was configured with for SAM
+	// tools: a local address, an empty string when SAM tools were withheld (no entry at all), or nil
+	// for the direct configuration, token included. Lock-free: startup paths read it while h.mu is
+	// held elsewhere.
 	agentURL atomic.Pointer[string]
 }
 
-// prepareSamToolsProxy runs before every agent process start. It leaves agentURL set only if the
-// process about to start will be configured against a live listener. When the listener cannot be
-// opened, the start falls back to the direct configuration, as every chat had before the proxy,
-// and records why: a chat without SAM tools is broken. Making this fail closed is tracked by
+// prepareSamToolsProxy runs before every agent process start and decides how the process about to
+// start gets SAM tools: through a live listener, withheld (the listener failed to open, see
+// samToolsWithheldListenerFailed), or, for every other failure, the direct configuration every chat
+// had before the proxy. Each non-proxied outcome is reported with one reason. Falling back is
+// temporary: making it fail closed is tracked by
 // tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42).
+//
+// agentURL is stored once, when the decision is made, so a token renewal never sees a half-prepared
+// start as "not proxied" and restarts the new process for nothing.
 func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID string) {
-	h.samTools.agentURL.Store(nil)
+	h.samTools.agentURL.Store(h.decideSamToolsProxy(ctx, containerID))
+}
+
+func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
 	cfg := h.config.SamTools
 	if !cfg.Enabled || containerID == "" {
-		return
+		return nil
 	}
 	if _, _, ok := h.samToolsUpstream(); !ok {
-		return // no SAM tools entry: nothing to proxy
+		return nil // no SAM tools entry: nothing to proxy
 	}
-	url, err := h.samTools.ensure(ctx, cfg, containerID, h.samToolsUpstream)
-	if err != nil {
-		reason := samToolsFallbackListenerFailed
-		var fallback *samToolsFallbackError
-		if errors.As(err, &fallback) {
-			reason = fallback.reason
-		}
-		slog.Error("SAM tools proxy unavailable; agent starts with the direct SAM tools configuration",
+	proxyCfg := cfg.Proxy
+	proxyCfg.Logger = slog.With("workspace", h.config.WorkspaceID, "session", h.config.SessionID)
+	url, err := h.samTools.ensure(ctx, cfg, proxyCfg, containerID, h.samToolsUpstream)
+	if err == nil {
+		return &url
+	}
+	reason := samToolsFallbackListenerFailed
+	var fallback *samToolsFallbackError
+	if errors.As(err, &fallback) {
+		reason = fallback.reason
+	}
+	if reason == samToolsWithheldListenerFailed {
+		slog.Error("SAM tools proxy could not listen; agent starts without SAM tools",
 			"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "error", err)
-		h.reportLifecycle("warn", "SAM tools proxy unavailable; agent started with direct SAM tools configuration", map[string]interface{}{
+		h.reportLifecycle("warn", "SAM tools proxy could not listen; agent started without SAM tools", map[string]interface{}{
 			"sessionId": h.config.SessionID,
 			"reason":    reason,
 			"runtime":   "devcontainer",
+			"outcome":   "withheld",
 			"detail":    truncateString(err.Error(), diagnosticErrorMaxBytes),
 		})
-		return
+		withheld := ""
+		return &withheld
 	}
-	h.samTools.agentURL.Store(&url)
+	slog.Error("SAM tools proxy unavailable; agent starts with the direct SAM tools configuration",
+		"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "error", err)
+	h.reportLifecycle("warn", "SAM tools proxy unavailable; agent started with direct SAM tools configuration", map[string]interface{}{
+		"sessionId": h.config.SessionID,
+		"reason":    reason,
+		"runtime":   "devcontainer",
+		"outcome":   "direct",
+		"detail":    truncateString(err.Error(), diagnosticErrorMaxBytes),
+	})
+	return nil
 }
 
-func (s *samToolsState) ensure(ctx context.Context, cfg SamToolsConfig, containerID string, upstream samtools.Upstream) (string, error) {
-	if cfg.Inspector == nil || cfg.Proxy.Transport == nil {
-		return "", &samToolsFallbackError{reason: samToolsFallbackNotConfigured, err: errors.New("inspector or transport missing")}
+func (s *samToolsState) ensure(ctx context.Context, cfg SamToolsConfig, proxyCfg samtools.Config, containerID string, upstream samtools.Upstream) (string, error) {
+	if cfg.Inspector == nil || cfg.Proxy.Transport == nil || cfg.HostNamespaceID == "" {
+		return "", &samToolsFallbackError{reason: samToolsFallbackNotConfigured, err: errors.New("inspector, transport or own network namespace missing")}
 	}
 	if cfg.InspectTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.InspectTimeout)
 		defer cancel()
 	}
+	if endpoint, _, _ := upstream(); !samtools.UsableEndpoint(endpoint) {
+		return "", &samToolsFallbackError{reason: samToolsFallbackEndpointNotHTTPS, err: errors.New("the chat's SAM tools endpoint is not an https URL")}
+	}
 	ns, err := samtools.ResolveContainerNamespace(ctx, cfg.Inspector, containerID)
 	if err != nil {
 		return "", &samToolsFallbackError{reason: samToolsFallbackNamespaceUnresolved, err: err}
+	}
+	if ns.ID == cfg.HostNamespaceID {
+		return "", &samToolsFallbackError{reason: samToolsFallbackHostNetwork, err: errors.New("the devcontainer uses the VM's own network")}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,16 +162,22 @@ func (s *samToolsState) ensure(ctx context.Context, cfg SamToolsConfig, containe
 		return s.proxy.URL(), nil
 	}
 	s.closeLocked()
-	proxy, err := samtools.Open(cfg.Proxy, ns.Path, upstream)
+	proxy, err := samtools.Open(proxyCfg, ns, upstream)
 	if err != nil {
+		if errors.Is(err, samtools.ErrNamespaceChanged) {
+			return "", &samToolsFallbackError{reason: samToolsFallbackContainerChanged, err: err}
+		}
 		return "", &samToolsFallbackError{reason: samToolsFallbackListenerFailed, err: err}
 	}
+	// The listener serves from here on, so the relay guard must know its port before Confirm runs.
+	s.port.Store(int32(proxy.Port()))
 	if err := ns.Confirm(ctx, cfg.Inspector, containerID); err != nil {
 		_ = proxy.Close()
+		s.port.Store(0)
 		return "", &samToolsFallbackError{reason: samToolsFallbackContainerChanged, err: err}
 	}
 	s.proxy, s.namespace = proxy, ns.ID
-	slog.Info("SAM tools proxy listening inside the devcontainer", "port", proxy.Port())
+	proxyCfg.Logger.Info("SAM tools proxy listening inside the devcontainer", "port", proxy.Port())
 	return proxy.URL(), nil
 }
 
@@ -134,6 +193,7 @@ func (s *samToolsState) closeLocked() {
 		_ = s.proxy.Close()
 	}
 	s.proxy, s.namespace = nil, ""
+	s.port.Store(0)
 }
 
 // samToolsUpstream returns the chat's SAM tools endpoint and token as delivered now, so a renewed
@@ -162,32 +222,45 @@ func (h *SessionHost) agentMcpServers() []McpServerEntry {
 	return withSamToolsProxy(servers, *url)
 }
 
+// withSamToolsURLEnv sets SamToolsURLEnvVar in an agent's environment when its process is proxied,
+// and removes any inherited value otherwise, so the variable never names an address that is not live.
+func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
+	envVars = removeEnvVar(envVars, SamToolsURLEnvVar)
+	if url := h.samTools.agentURL.Load(); url != nil && *url != "" {
+		envVars = append(envVars, SamToolsURLEnvVar+"="+*url)
+	}
+	return envVars
+}
+
+// withSamToolsProxy points SAM's entry at url with no token, or leaves the entry out when url is
+// empty (SAM tools withheld).
 func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 	names := ResolveMcpServerNames(servers)
-	out := append([]McpServerEntry(nil), servers...)
-	for i := range out {
+	out := make([]McpServerEntry, 0, len(servers))
+	for i, server := range servers {
 		if names[i] == SamMcpServerName {
-			out[i].URL = url
-			out[i].Token = ""
+			if url == "" {
+				continue
+			}
+			server.URL = url
+			server.Token = ""
 		}
+		out = append(out, server)
 	}
 	return out
 }
 
-// AgentUsesSamToolsProxy reports whether this host's current agent process was configured against
-// the local SAM tools proxy. Such a process holds no SAM tools token, so a renewed token needs no
-// restart. A process started on the direct fallback reports false.
+// AgentUsesSamToolsProxy reports whether this host's current agent process holds no SAM tools
+// token: it was configured against the local proxy, or SAM tools were withheld. Either way a renewed
+// token needs no restart. A process started on the direct fallback reports false.
 func (h *SessionHost) AgentUsesSamToolsProxy() bool {
 	return h.samTools.agentURL.Load() != nil
 }
 
 // SamToolsProxyPort is the port of this host's SAM tools listener inside its container, or 0.
 // Paths that relay traffic into a workspace refuse it (server/proxy_guard.go).
+// Lock-free: the caller holds the server-wide session-host lock, and an agent start can hold
+// samTools.mu for a whole container inspection.
 func (h *SessionHost) SamToolsProxyPort() int {
-	h.samTools.mu.Lock()
-	defer h.samTools.mu.Unlock()
-	if h.samTools.proxy == nil {
-		return 0
-	}
-	return h.samTools.proxy.Port()
+	return int(h.samTools.port.Load())
 }

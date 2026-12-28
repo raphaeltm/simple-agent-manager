@@ -4,11 +4,17 @@ package acp
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/workspace/vm-agent/internal/samtools"
 )
@@ -18,11 +24,11 @@ import (
 func startNetnsProcess(t *testing.T) int {
 	t.Helper()
 	if os.Geteuid() != 0 {
-		t.Skip("needs root to create a network namespace (go test -exec sudo)")
+		skipUnlessRequired(t, "needs root to create a network namespace (go test -exec sudo)")
 	}
 	cmd := exec.Command("unshare", "--net", "sh", "-c", "ip link set lo up && exec sleep 300")
 	if err := cmd.Start(); err != nil {
-		t.Skipf("unshare unavailable: %v", err)
+		skipUnlessRequired(t, "unshare unavailable: "+err.Error())
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
@@ -71,7 +77,73 @@ func TestSamToolsProxy_ReplacedContainerGetsANewListener(t *testing.T) {
 	if newProxy == nil || newProxy == oldProxy || newNamespace == oldNamespace || !f.host.AgentUsesSamToolsProxy() {
 		t.Fatal("rebuilt container did not get its own listener")
 	}
-	if err := oldProxy.Shutdown(context.Background()); err != nil {
-		t.Fatalf("old listener was not closed cleanly: %v", err)
+	// The old listener is gone from the first container's namespace, not just forgotten.
+	oldAddr := "127.0.0.1:" + strconv.Itoa(oldProxy.Port())
+	if conn, err := dialInNetns(first, oldAddr); err == nil {
+		conn.Close()
+		t.Fatal("old listener still accepts connections in the first container")
+	} else if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("dial old listener: %v, want connection refused", err)
 	}
+	// Control: the new listener does accept in the second container.
+	conn, err := dialInNetns(second, "127.0.0.1:"+strconv.Itoa(newProxy.Port()))
+	if err != nil {
+		t.Fatalf("control: new listener unreachable in the second container: %v", err)
+	}
+	conn.Close()
+}
+
+// A devcontainer started with the VM's own network: a listener there would be reachable from the
+// host, so the start falls back with its own reason. The real own namespace and the real Open.
+func TestSamToolsProxy_HostNetworkContainerIsRefused(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	f := newSamToolsFixture(t, func(c *SamToolsConfig) {
+		c.Proxy.Listen = nil
+		c.HostNamespaceID = own // the inspector reports this process, which is on the host network
+	})
+	f.start(t, "")
+	if f.host.AgentUsesSamToolsProxy() || f.host.SamToolsProxyPort() != 0 {
+		t.Fatal("a host-network container got the proxy")
+	}
+	f.assertDirectConfig(t)
+	f.assertFallbackReported(t, samToolsFallbackHostNetwork)
+}
+
+// dialInNetns connects to addr from inside the network namespace of pid.
+func dialInNetns(pid int, addr string) (net.Conn, error) {
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		target, err := unix.Open("/proc/"+strconv.Itoa(pid)+"/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			done <- result{nil, err}
+			return
+		}
+		defer unix.Close(target)
+		runtime.LockOSThread() // never unlocked: the goroutine ends and the runtime drops the thread
+		if err := unix.Setns(target, unix.CLONE_NEWNET); err != nil {
+			done <- result{nil, err}
+			return
+		}
+		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+		done <- result{conn, err}
+	}()
+	r := <-done
+	return r.conn, r.err
+}
+
+// skipUnlessRequired skips a test that needs root and unshare, except in CI's root step
+// (SAM_REQUIRE_ROOT_TESTS=1), where a missing prerequisite must fail rather than pass silently.
+func skipUnlessRequired(t *testing.T, reason string) {
+	t.Helper()
+	if os.Getenv("SAM_REQUIRE_ROOT_TESTS") == "1" {
+		t.Fatal(reason)
+	}
+	t.Skip(reason)
 }

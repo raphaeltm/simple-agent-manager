@@ -9,7 +9,7 @@ import (
 
 var errNamespacesUnsupported = errors.New("samtools: network namespaces exist only on Linux")
 
-func listenInNamespace(string) (net.Listener, error) { return nil, errNamespacesUnsupported }
+func listenInNamespace(string, string) (net.Listener, error) { return nil, errNamespacesUnsupported }
 
 // NamespaceID is unsupported outside Linux.
 func NamespaceID(string) (string, error) { return "", errNamespacesUnsupported }

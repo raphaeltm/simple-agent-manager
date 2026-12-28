@@ -22,9 +22,13 @@ const (
 	// DefaultSamToolsProxyMaxIdleConnsPerHost keeps warm TLS connections to the control plane for
 	// several chats calling tools at once on one node.
 	DefaultSamToolsProxyMaxIdleConnsPerHost = 16
-	// DefaultSamToolsProxyInspectTimeout bounds each `docker inspect` that finds a devcontainer's
-	// network namespace before an agent start.
+	// DefaultSamToolsProxyInspectTimeout (SAM_TOOLS_PROXY_INSPECT_TIMEOUT) bounds finding a
+	// devcontainer's network namespace and confirming it after the listener opened (two
+	// `docker inspect` calls), before an agent start.
 	DefaultSamToolsProxyInspectTimeout = 15 * time.Second
+	// DefaultSamToolsProxyIdleTimeout (SAM_TOOLS_PROXY_IDLE_TIMEOUT) closes a local keep-alive
+	// connection that has sent no new request for this long. It never ends a request in flight.
+	DefaultSamToolsProxyIdleTimeout = 2 * time.Minute
 )
 
 // NewSamToolsProxyTransport returns the transport every SAM tools proxy on this agent shares. It is
@@ -50,5 +54,8 @@ func NewSamToolsProxyTransport(responseHeaderTimeout time.Duration, maxIdleConns
 		ResponseHeaderTimeout: responseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
 		ForceAttemptHTTP2:     true,
+		// Ping an idle HTTP/2 connection before reusing it, so a connection the network dropped
+		// silently fails fast instead of holding a tool call until TCP keepalive notices.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
 	}
 }

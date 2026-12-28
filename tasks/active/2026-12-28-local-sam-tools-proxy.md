@@ -55,6 +55,16 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - [x] Port guard: workspace port proxy and local forward refuse a SAM tools listener port by identity
 - [x] Kill switch config field (default on), env-configurable
 - [x] Docs: security.md token model; what the proxy does and does not protect
+- [x] Review fixes (go-specialist, security-auditor, doc-sync): listener failure withholds SAM tools instead of
+      handing over the token; host-network container refused (`container_shares_host_network`, own namespace
+      read once at startup); namespace identity checked on the descriptor setns enters (`ErrNamespaceChanged`);
+      endpoint checked before listening (`endpoint_not_https`); Suspend closes the listener; relay guard reads
+      the port without the start lock; setns on a dedicated goroutine; HTTP/2 pings; idle and inspect timeouts
+      env-configurable (`SAM_TOOLS_PROXY_IDLE_TIMEOUT`, `SAM_TOOLS_PROXY_INSPECT_TIMEOUT`); proxy logs carry
+      workspace and session
+- [x] `SAM_MCP_URL` in the agent's environment when proxied; webhook claim instructions (API text, tool
+      description, docs) redeem through it with no Authorization header
+- [x] CI runs the namespace tests as root (`SAM_REQUIRE_ROOT_TESTS=1` fails instead of skipping)
 - [ ] Benchmark harness + before/after numbers on a staging rented VM
 
 ## Local test evidence (2026-12-28)
@@ -77,6 +87,13 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - Lifecycle: every agent start (first start, crash recovery, credential rotation, renewal restart, wake,
   VM agent restart restoring sessions) goes through `startAgentWithSessionMode`, the only caller of
   `startAgentProcess`, which calls `prepareSamToolsProxy` first.
+
+- Review-fix round: withheld start (no entry, no address variable, no token), `SAM_MCP_URL` only when
+  proxied, Suspend closes the listener, port getter does not wait for a start, host network refused,
+  endpoint_not_https and unreadable own namespace fall back with their reasons, stale namespace identity
+  refused before setns (non-root), config tunables load. Root tests (sudo): old listener refuses
+  connections in the first container after a rebuild, new one accepts in the second. Mutation run
+  (`.tmp/mutate-samtools.py`): each of 10 new guards removed once, its test went red.
 
 ## Acceptance criteria
 

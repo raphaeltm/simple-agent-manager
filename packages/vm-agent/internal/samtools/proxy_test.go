@@ -56,7 +56,7 @@ func (b *tokenBox) set(token string) { b.v.Store(&token) }
 func openTestProxy(t *testing.T, cp *fakeControlPlane, tokens *tokenBox) *Proxy {
 	t.Helper()
 	endpoint := cp.URL + "/mcp"
-	proxy, err := Open(Config{Transport: cp.Client().Transport, ReadHeaderTimeout: 5 * time.Second}, "", func() (string, string, bool) {
+	proxy, err := Open(Config{Transport: cp.Client().Transport, ReadHeaderTimeout: 5 * time.Second}, ContainerNamespace{}, func() (string, string, bool) {
 		token := tokens.v.Load()
 		if token == nil {
 			return "", "", false
@@ -217,7 +217,7 @@ func TestProxyAnswers503WhenTheChatsTokenIsEmpty(t *testing.T) {
 
 func TestProxyRefusesANonHTTPSEndpoint(t *testing.T) {
 	cp := newFakeControlPlane(t, nil)
-	proxy, err := Open(Config{Transport: cp.Client().Transport}, "", func() (string, string, bool) {
+	proxy, err := Open(Config{Transport: cp.Client().Transport}, ContainerNamespace{}, func() (string, string, bool) {
 		return strings.Replace(cp.URL, "https://", "http://", 1) + "/mcp", "fixture-token-a", true
 	})
 	if err != nil {
@@ -235,6 +235,9 @@ func TestProxyRefusesANonHTTPSEndpoint(t *testing.T) {
 // A streamed (SSE) answer must reach the agent as each event is written, not when the call ends.
 func TestProxyStreamsServerSentEventsAsTheyArrive(t *testing.T) {
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseNow() // a failed assertion must not leave the handler blocked
 	cp := newFakeControlPlane(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: first\n\n")
@@ -266,7 +269,7 @@ func TestProxyStreamsServerSentEventsAsTheyArrive(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("first event did not arrive before the call finished: the proxy buffers")
 	}
-	close(release)
+	releaseNow()
 	rest, _ := io.ReadAll(reader)
 	if !strings.Contains(string(rest), "data: second") {
 		t.Fatalf("rest = %q", rest)
@@ -322,5 +325,20 @@ func TestProxyCloseStopsTheListener(t *testing.T) {
 	if res, err := http.DefaultClient.Do(req); err == nil {
 		res.Body.Close()
 		t.Fatal("closed proxy still answers")
+	}
+}
+
+func TestUsableEndpoint(t *testing.T) {
+	for endpoint, want := range map[string]bool{
+		"https://api.example.test/mcp":         true,
+		"http://api.example.test/mcp":          false,
+		"https://user:pw@api.example.test/mcp": false,
+		"https:///mcp":                         false,
+		"::not a url":                          false,
+		"":                                     false,
+	} {
+		if got := UsableEndpoint(endpoint); got != want {
+			t.Errorf("UsableEndpoint(%q) = %v, want %v", endpoint, got, want)
+		}
 	}
 }

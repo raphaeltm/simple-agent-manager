@@ -284,6 +284,8 @@ type Config struct {
 	SamToolsProxyResponseHeaderTimeout time.Duration
 	SamToolsProxyReadHeaderTimeout     time.Duration
 	SamToolsProxyMaxIdleConnsPerHost   int
+	SamToolsProxyInspectTimeout        time.Duration
+	SamToolsProxyIdleTimeout           time.Duration
 
 	// Error reporting settings - configurable per constitution principle XI
 	ErrorReportFlushInterval  time.Duration // Background flush interval (default: 30s)

@@ -33,7 +33,7 @@ func newSamToolsListener(t *testing.T) *samToolsListener {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	t.Cleanup(controlPlane.Close)
-	proxy, err := samtools.Open(samtools.Config{Transport: controlPlane.Client().Transport}, "", func() (string, string, bool) {
+	proxy, err := samtools.Open(samtools.Config{Transport: controlPlane.Client().Transport}, samtools.ContainerNamespace{}, func() (string, string, bool) {
 		return controlPlane.URL + "/mcp", "fixture-sam-token", true
 	})
 	if err != nil {
@@ -186,5 +186,25 @@ func TestSamToolsConfigIsOnlyEnabledForDevcontainerAgents(t *testing.T) {
 				t.Fatal("proxy transport or container inspector missing")
 			}
 		})
+	}
+}
+
+// Without its own namespace identity the agent could not tell a host-network container apart, so
+// the real config must carry it, read from this process.
+func TestSamToolsConfigCarriesTheAgentsOwnNamespaceAndTunables(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	got := samToolsConfig(&config.Config{
+		SamToolsProxyEnabled:        true,
+		SamToolsProxyInspectTimeout: 7 * time.Second,
+		SamToolsProxyIdleTimeout:    9 * time.Second,
+	})
+	if got.HostNamespaceID == "" || got.HostNamespaceID != own {
+		t.Fatalf("HostNamespaceID = %q, want this process's %q", got.HostNamespaceID, own)
+	}
+	if got.InspectTimeout != 7*time.Second || got.Proxy.IdleTimeout != 9*time.Second {
+		t.Fatalf("inspect %v / idle %v not taken from config", got.InspectTimeout, got.Proxy.IdleTimeout)
 	}
 }

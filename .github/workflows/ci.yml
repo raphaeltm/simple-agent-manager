@@ -1334,6 +1334,18 @@ jobs:
         working-directory: packages/vm-agent
         run: go test -race ./...
 
+      # The SAM tools listener opens inside a container's network namespace, which needs root.
+      # These tests skip as an ordinary user; here they run as root and fail on a missing prerequisite.
+      - name: Run VM Agent network namespace tests as root
+        working-directory: packages/vm-agent
+        env:
+          SAM_REQUIRE_ROOT_TESTS: '1'
+        run: |
+          go test -c -race -o "$RUNNER_TEMP/samtools.test" ./internal/samtools
+          go test -c -race -o "$RUNNER_TEMP/acp.test" ./internal/acp
+          sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/samtools.test" -test.count=1 -test.v -test.run 'Namespace|Confirm'
+          (cd internal/acp && sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/acp.test" -test.count=1 -test.v -test.run 'TestSamToolsProxy_(ReplacedContainer|HostNetwork)')
+
       # The Claude ACP adapter and Claude Code CLI pinned in the install manifest, for the
       # real-adapter Claude tests: steering, the genuine-stop control and the companion CLI
       # the adapter runs. They talk to a local fake model server and need no credentials.
