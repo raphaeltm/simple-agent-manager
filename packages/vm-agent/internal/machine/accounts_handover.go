@@ -12,9 +12,8 @@ import (
 )
 
 // ShieldsSecret: Start hands the slot secret over on a pipe, so it is not in the chat agent's start
-// environment, which macOS shows every process of the chat's user. The agent still runs as the
-// chat's user, and its memory is not kept from that user, so SAM does not renew a Mac chat's MCP
-// token (idea 01MAW0S18AH1DVTBHE8R17RNNT).
+// environment, which macOS shows every process of the chat's user. SAM does not renew a Mac chat's
+// MCP token (idea 01MAW0S18AH1DVTBHE8R17RNNT), so no Mac slot is reported shielded.
 func (accountLauncher) ShieldsSecret() bool { return false }
 
 // agentWrapper starts a chat's agent with a umask that keeps what the chat makes in shared places,

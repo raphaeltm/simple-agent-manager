@@ -168,3 +168,11 @@ func TestHandOverSecretDropsOtherSecretSources(t *testing.T) {
 		t.Fatalf("ExtraFiles = %v, want the pipe as descriptor 3", cmd.ExtraFiles)
 	}
 }
+
+// A Mac slot is never reported shielded: SAM does not renew a Mac chat's MCP token
+// (idea 01MAW0S18AH1DVTBHE8R17RNNT), and the broker sends the marker only for a shielded slot.
+func TestAMacSlotIsNotShielded(t *testing.T) {
+	if (accountLauncher{}).ShieldsSecret() {
+		t.Fatal("the Mac launcher reports its slots shielded")
+	}
+}

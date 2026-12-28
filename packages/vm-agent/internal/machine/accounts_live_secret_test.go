@@ -5,6 +5,7 @@ package machine
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -13,11 +14,9 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
-// These are the places outside the agent where a chat could find its own agent's slot secret on a
-// Mac, each tried as the chat's own user: the start environment of every process it can see, the
-// service's record of the slot, any file it can read, and a core of the agent. SAM does not renew a
-// Mac chat's MCP token (idea 01MAW0S18AH1DVTBHE8R17RNNT); these keep the secret from the chat's
-// files and process listings.
+// These are the places a chat could find its own agent's slot secret on a Mac, each tried as the
+// chat's own user: the start environment of every process it can see, the service's record of the
+// slot, the places a chat can write and the service's folder, and a core of the agent.
 
 // chatRun runs a script as the chat's user, optionally with input, and says whether it succeeded.
 type chatRun func(script, input string) (string, bool)
@@ -69,8 +68,12 @@ func secretIsKeptFromTheChat(t *testing.T, slots *slotManager, id string, comman
 	agentProcess(t, seen, user)
 	report(t, "start environments and arguments (ps -E)", user, !strings.Contains(seen, slot.Secret))
 
-	// 2. What the service keeps of the slot, and any file the user can read.
+	// 2. What the service keeps of the slot, and the places the user can write. Each file is there,
+	//    or a refused read proves nothing.
 	for _, path := range []string{slots.layout.SlotEnv(id), slots.layout.SlotFile(id), slots.layout.SlotLog(id)} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s is not there, so a refused read proves nothing: %v", path, err)
+		}
 		_, read := run("cat "+path+" >/dev/null", "")
 		report(t, "read "+path, user, !read)
 	}

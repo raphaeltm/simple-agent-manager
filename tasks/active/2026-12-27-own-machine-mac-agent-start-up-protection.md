@@ -40,15 +40,15 @@ A documentation change does not close this task.
       `internal/machine/accounts_handover.go`); the agent reads `CALLBACK_TOKEN_FD` once and closes it; `childenv`
       keeps `CALLBACK_TOKEN_FD` from every child. A run with the secret also put in the start environment showed
       this is what keeps it out of the chat's process listings.
-- [x] Macs stay refused for MCP token renewal: the agent runs as the chat's own user, and its memory is not kept
-      from that user. `accountLauncher.ShieldsSecret()` stays false and the server gate keeps refusing `darwin`.
+- [x] Macs stay refused for MCP token renewal (idea `01MAW0S18AH1DVTBHE8R17RNNT`). `accountLauncher.ShieldsSecret()`
+      stays false, a unit test keeps it so, and the server gate keeps refusing `darwin`.
       A future Mac renewal would key on the slot holding only a stand-in token (SAM tools proxy, idea
       `01MAXAHEFM7GTP8V7VBYKQZ26A`), not on a signature.
 - [x] Removed after the measurements: re-signing the agent, the per-start signature check and the Mac debugger
-      refusal. Their only measured effect was against root, which is out of scope.
+      refusal, which had no measured effect within this task's scope.
 - [x] `TestAccountsOnARealMac` checks, as the chat's own user, the start environments of every visible process
-      (with a liveness check that the agent's own is visible), the service's slot files, a search of every
-      readable file, and a core after SIGQUIT; that the broker accepts the agent's handed-over secret; and that
+      (with a liveness check that the agent's own is visible), the service's slot files (each shown to exist first), a search of the places a chat can write
+      and the service's folder, and a core after SIGQUIT; that the broker accepts the agent's handed-over secret; and that
       the broker sends no shielded marker for a Mac slot
 - [x] Follow-up filed: `tasks/backlog/2026-12-28-own-machine-slot-workspace-token-source.md`
 
