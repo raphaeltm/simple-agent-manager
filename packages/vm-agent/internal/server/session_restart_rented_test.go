@@ -843,6 +843,52 @@ func TestALeftoverAgentEndsAlsoForAChatThatStaysStopped(t *testing.T) {
 	}
 }
 
+// While the coding agent an earlier run left in the container cannot be ended, no other one starts
+// there: the chat waits for its next attempt.
+func TestNoAgentStartsWhileAnEarlierOneMayStillWork(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 10 * time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
+
+	container, end := previousAgentsContainer, endPreviousContainerAgents
+	defer func() { previousAgentsContainer, endPreviousContainerAgents = container, end }()
+	const failures = 3
+	var calls atomic.Int32
+	var after *Server
+	var startedBeside atomic.Bool
+	previousAgentsContainer = func(context.Context, *Server, *WorkspaceRuntime) (string, error) { return "container-of-ws", nil }
+	endPreviousContainerAgents = func(context.Context, string) (int, error) {
+		after.sessionHostMu.Lock()
+		if after.sessionHosts["ws:session"] != nil {
+			startedBeside.Store(true)
+		}
+		after.sessionHostMu.Unlock()
+		if calls.Add(1) <= failures {
+			return 0, errors.New("docker exec: connection refused")
+		}
+		return 1, nil
+	}
+	after = vm.startAgent("success")
+	// The workspace was there before this agent, in a container. The fixture agent itself runs
+	// outside one.
+	ready := after.BeginSystemProvisioning()
+	after.config.ContainerMode = true
+	after.ResumeRememberedSessions()
+	after.config.ContainerMode = false
+	ready(nil)
+	waitForResumes(t, after)
+	if got := vm.listed(after, "session"); got != "ready" {
+		t.Fatalf("the chat is %q", got)
+	}
+	if calls.Load() != failures+1 || startedBeside.Load() {
+		t.Errorf("%d tries to end the earlier agent; an agent started beside it: %v", calls.Load(), startedBeside.Load())
+	}
+}
+
 // An own Mac keeps how chats came back before: attempts reopen the conversation and nothing more.
 func TestAMacKeepsTodaysReturnOfAChat(t *testing.T) {
 	full, delay, restore, start := fullRestartRecovery, sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
