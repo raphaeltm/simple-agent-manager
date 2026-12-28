@@ -194,20 +194,8 @@ func (h hostTools) macReport(ctx context.Context) ([]toolReport, error) {
 	if state.Selection == "" {
 		state.Selection = "unknown"
 	}
+	state = filterMacOffers(state)
 	system := state.SystemVersion
-	// The owner may have updated since the background scan. Never suggest the cached older OS.
-	if state.Offers != nil {
-		offers := make([]macOSOffer, 0, len(*state.Offers))
-		for _, offer := range *state.Offers {
-			if system == "unknown" || compareAppleVersions(offer.Version, system) > 0 {
-				offers = append(offers, offer)
-			}
-		}
-		state.Offers = &offers
-		if len(offers) == 0 {
-			state.OSStatus = "current"
-		}
-	}
 	os := toolReport{ID: "macos", Version: system, CheckStatus: state.OSStatus, OSUpdates: state.Offers, FileVault: state.FileVault}
 	xcode := toolReport{ID: "xcode", Version: state.SelectedVersion, Selection: state.Selection, CheckStatus: state.XcodeStatus}
 	if state.XcodeStatus == "known" {
@@ -217,6 +205,23 @@ func (h hostTools) macReport(ctx context.Context) ([]toolReport, error) {
 		}
 	}
 	return []toolReport{os, xcode}, nil
+}
+
+func filterMacOffers(state macUpdateSnapshot) macUpdateSnapshot {
+	// The owner may have updated since the background scan. Never suggest the cached older OS.
+	if state.Offers != nil {
+		offers := make([]macOSOffer, 0, len(*state.Offers))
+		for _, offer := range *state.Offers {
+			if state.SystemVersion == "unknown" || compareAppleVersions(offer.Version, state.SystemVersion) > 0 {
+				offers = append(offers, offer)
+			}
+		}
+		state.Offers = &offers
+		if len(offers) == 0 {
+			state.OSStatus = "current"
+		}
+	}
+	return state
 }
 
 var macOfferLine = regexp.MustCompile(`^Title: macOS [^,]+, Version: ([0-9.]+), Size: ([0-9]+)Ki?B?, Recommended: (?:YES|NO)(?:, Action: ([a-z]+))?,?$`)

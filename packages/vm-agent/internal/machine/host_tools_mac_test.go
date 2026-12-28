@@ -65,50 +65,64 @@ func TestMacChecksOnlyObserveAndFailIndependently(t *testing.T) {
 	for _, failing := range []string{"", "/usr/bin/fdesetup", "/usr/sbin/softwareupdate", "catalog"} {
 		t.Run(failing, func(t *testing.T) {
 			checker := &macToolChecks{settings: config.MacToolChecks{Timeout: time.Second, MaxBytes: 4096}, client: macTestClient(t, appleTestXcode)}
-			checker.run = func(ctx context.Context, name string, args ...string) (string, error) {
-				if _, ok := ctx.Deadline(); !ok {
-					t.Fatal("unbounded Apple check")
-				}
-				if name == failing {
-					return "private output", errors.New("private error")
-				}
-				switch name + " " + strings.Join(args, " ") {
-				case "/usr/bin/fdesetup status":
-					return "FileVault is On.", nil
-				case "/usr/sbin/softwareupdate --list":
-					return appleTestOS, nil
-				default:
-					t.Fatalf("not a read-only fixed operation: %s %v", name, args)
-					return "", nil
-				}
-			}
+			checker.run = macFailureProbe(t, failing)
 			if failing == "catalog" {
 				checker.client = macTestClient(t, "invalid private output")
 			}
 			checker.refresh(t.Context())
-			state := checker.snapshot()
-			if failing == "/usr/sbin/softwareupdate" {
-				if state.OSStatus != "failed" || state.Offers != nil {
-					t.Fatal(state)
-				}
-			} else if state.OSStatus != "available" || len(*state.Offers) != 2 {
-				t.Fatal(state)
-			}
-			if failing == "catalog" {
-				if state.XcodeStatus != "failed" || state.XcodeVersion != "" {
-					t.Fatal(state)
-				}
-			} else if state.XcodeStatus != "known" || state.XcodeVersion != "27.3" || state.MinimumOS != "26.6" {
-				t.Fatal(state)
-			}
-			if failing == "/usr/bin/fdesetup" {
-				if state.FileVault != "unknown" {
-					t.Fatal(state)
-				}
-			} else if state.FileVault != "on" {
-				t.Fatal(state)
-			}
+			assertMacFailureSnapshot(t, failing, checker.snapshot())
 		})
+	}
+}
+
+func macFailureProbe(t *testing.T, failing string) func(context.Context, string, ...string) (string, error) {
+	t.Helper()
+	return func(ctx context.Context, name string, args ...string) (string, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("unbounded Apple check")
+		}
+		if name == failing {
+			return "private output", errors.New("private error")
+		}
+		switch name + " " + strings.Join(args, " ") {
+		case "/usr/bin/fdesetup status":
+			return "FileVault is On.", nil
+		case "/usr/sbin/softwareupdate --list":
+			return appleTestOS, nil
+		default:
+			t.Fatalf("not a read-only fixed operation: %s %v", name, args)
+			return "", nil
+		}
+	}
+}
+
+func assertMacFailureSnapshot(t *testing.T, failing string, state macUpdateSnapshot) {
+	t.Helper()
+	assertMacOSFailureSnapshot(t, failing, state)
+	if failing == "catalog" {
+		if state.XcodeStatus != "failed" || state.XcodeVersion != "" {
+			t.Fatal(state)
+		}
+	} else if state.XcodeStatus != "known" || state.XcodeVersion != "27.3" || state.MinimumOS != "26.6" {
+		t.Fatal(state)
+	}
+	if failing == "/usr/bin/fdesetup" {
+		if state.FileVault != "unknown" {
+			t.Fatal(state)
+		}
+	} else if state.FileVault != "on" {
+		t.Fatal(state)
+	}
+}
+
+func assertMacOSFailureSnapshot(t *testing.T, failing string, state macUpdateSnapshot) {
+	t.Helper()
+	if failing == "/usr/sbin/softwareupdate" {
+		if state.OSStatus != "failed" || state.Offers != nil {
+			t.Fatal(state)
+		}
+	} else if state.OSStatus != "available" || len(*state.Offers) != 2 {
+		t.Fatal(state)
 	}
 }
 

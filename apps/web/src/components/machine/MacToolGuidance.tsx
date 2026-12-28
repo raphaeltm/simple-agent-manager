@@ -3,7 +3,7 @@ import type { MachineTool } from '@simple-agent-manager/shared';
 import { toolName } from '../../lib/machine-tools';
 
 /** Apple update information is guidance only. No account credentials or update action enter SAM. */
-export function MacToolGuidance({ tool }: { tool: MachineTool }) {
+export function MacToolGuidance({ tool }: Readonly<{ tool: MachineTool }>) {
   const macOS = tool.id === 'macos';
   const name = toolName(tool.id);
   return (
@@ -107,25 +107,41 @@ export function MacToolGuidance({ tool }: { tool: MachineTool }) {
   );
 }
 
-function MacOSOffers({ tool }: { tool: MachineTool }) {
+function macOSCheckText(status: MachineTool['checkStatus']): string {
+  if (status === 'current') return 'Apple found no macOS update offered to this Mac.';
+  if (status === 'failed')
+    return 'Could not check macOS updates. Check Software Update on the Mac.';
+  return 'Available macOS versions are not known yet. Check Software Update on the Mac.';
+}
+
+function macOSOfferKind(version: string, installed: string): string {
+  if (installed === 'unknown') return 'available version';
+  if (Number.parseInt(version, 10) > Number.parseInt(installed, 10)) return 'major upgrade';
+  return 'update';
+}
+
+function restartText(required: boolean | undefined): string {
+  if (required === true) return 'Restart required.';
+  if (required === false) return 'No restart reported for this update.';
+  return 'Restart requirement unknown.';
+}
+
+const fileVaultMessages = {
+  on: 'FileVault is on. After a restart, this Mac may stay offline until someone unlocks it on the Mac.',
+  off: 'FileVault is off.',
+  unknown:
+    'FileVault status is unknown. Make sure someone can unlock this Mac if it needs it after restart.',
+};
+
+function MacOSOffers({ tool }: Readonly<{ tool: MachineTool }>) {
   return (
     <>
       {tool.checkStatus === 'available' && tool.osUpdates?.length ? (
         <ul className="m-0 grid list-none gap-1 p-0" aria-label="Available macOS versions">
           {tool.osUpdates.map((offer) => (
             <li key={offer.version}>
-              macOS {offer.version} —{' '}
-              {tool.version === 'unknown'
-                ? 'available version'
-                : Number.parseInt(offer.version, 10) > Number.parseInt(tool.version, 10)
-                  ? 'major upgrade'
-                  : 'update'}
-              .{' '}
-              {offer.restartRequired === true
-                ? 'Restart required.'
-                : offer.restartRequired === false
-                  ? 'No restart reported for this update.'
-                  : 'Restart requirement unknown.'}
+              macOS {offer.version} — {macOSOfferKind(offer.version, tool.version)}.{' '}
+              {restartText(offer.restartRequired)}
               {offer.sizeKB
                 ? ` Download: ${(offer.sizeKB / 1024 / 1024).toFixed(1)} GB; installation needs additional free space.`
                 : ''}
@@ -133,26 +149,24 @@ function MacOSOffers({ tool }: { tool: MachineTool }) {
           ))}
         </ul>
       ) : (
-        <p className="m-0">
-          {tool.checkStatus === 'current'
-            ? 'Apple found no macOS update offered to this Mac.'
-            : tool.checkStatus === 'failed'
-              ? 'Could not check macOS updates. Check Software Update on the Mac.'
-              : 'Available macOS versions are not known yet. Check Software Update on the Mac.'}
-        </p>
+        <p className="m-0">{macOSCheckText(tool.checkStatus)}</p>
       )}
-      <p className="m-0">
-        {tool.fileVault === 'on'
-          ? 'FileVault is on. After a restart, this Mac may stay offline until someone unlocks it on the Mac.'
-          : tool.fileVault === 'off'
-            ? 'FileVault is off.'
-            : 'FileVault status is unknown. Make sure someone can unlock this Mac if it needs it after restart.'}
-      </p>
+      <p className="m-0">{fileVaultMessages[tool.fileVault ?? 'unknown']}</p>
     </>
   );
 }
 
-function XcodeRelease({ tool }: { tool: MachineTool }) {
+function XcodeRelease({ tool }: Readonly<{ tool: MachineTool }>) {
+  let releaseText =
+    'Apple’s latest Xcode release is not known yet. Check the App Store on the Mac.';
+  if (tool.latest) {
+    const requirements = tool.minimumOS ? `, which requires macOS ${tool.minimumOS} or later` : '';
+    releaseText = `Apple publishes Xcode ${tool.latest}${requirements}. Check compatibility before updating. This is the US App Store release; availability on your Mac may differ.`;
+  } else if (tool.checkStatus === 'current') {
+    releaseText = 'No newer stable Xcode release found in Apple’s US App Store.';
+  } else if (tool.checkStatus === 'failed') {
+    releaseText = 'Could not check Apple’s Xcode release. Check the App Store on the Mac.';
+  }
   return (
     <>
       {tool.selection === 'command_line_tools' && (
@@ -167,15 +181,7 @@ function XcodeRelease({ tool }: { tool: MachineTool }) {
           selection on the Mac.
         </p>
       )}
-      <p className="m-0">
-        {tool.latest
-          ? `Apple publishes Xcode ${tool.latest}${tool.minimumOS ? `, which requires macOS ${tool.minimumOS} or later` : ''}. Check compatibility before updating. This is the US App Store release; availability on your Mac may differ.`
-          : tool.checkStatus === 'current'
-            ? 'No newer stable Xcode release found in Apple’s US App Store.'
-            : tool.checkStatus === 'failed'
-              ? 'Could not check Apple’s Xcode release. Check the App Store on the Mac.'
-              : 'Apple’s latest Xcode release is not known yet. Check the App Store on the Mac.'}
-      </p>
+      <p className="m-0">{releaseText}</p>
     </>
   );
 }
