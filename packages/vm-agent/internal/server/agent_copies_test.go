@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -26,7 +28,7 @@ func TestNewServerKeepsAgentCopiesOnRentedVMsOnly(t *testing.T) {
 			EventStoreDBPath:    filepath.Join(dir, "events.db"),
 			MetricsDBPath:       filepath.Join(dir, "metrics.db"),
 			MetricsInterval:     time.Hour, HTTPCallbackTimeout: time.Second, WorkspaceBuildQueueDepth: 1,
-			AgentCopyDir: filepath.Join(dir, "agent-copies"),
+			AgentCopyDir: filepath.Join(dir, "agent-copies"), AgentCopyPrepareTimeout: 3, AgentCopyInstallTimeout: 2, AgentCopyMinFreeBytes: 1,
 		})
 		if err != nil {
 			t.Fatalf("role %q: %v", role, err)
@@ -41,6 +43,12 @@ func TestNewServerKeepsAgentCopiesOnRentedVMsOnly(t *testing.T) {
 		})
 		if got := srv.acpConfig.AgentCopies != nil; got != want {
 			t.Errorf("role %q: keeps copies = %v, want %v", role, got, want)
+		}
+		if want {
+			settings := fmt.Sprintf("%+v", reflect.ValueOf(srv.acpConfig.AgentCopies).Elem().FieldByName("cfg"))
+			if expected := fmt.Sprintf("{Dir:%s/agent-copies PrepareTimeout:3 InstallTimeout:2 MinFreeBytes:1}", dir); settings != expected {
+				t.Errorf("settings %s, want %s", settings, expected)
+			}
 		}
 	}
 }

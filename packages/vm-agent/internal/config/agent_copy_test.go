@@ -31,12 +31,12 @@ func TestAgentCopySettings(t *testing.T) {
 	if cfg.AgentCopyDir != "/data/copies" || cfg.AgentCopyPrepareTimeout != 3*time.Minute || cfg.AgentCopyInstallTimeout != 20*time.Second || cfg.AgentCopyMinFreeBytes != 100 {
 		t.Fatal("configured values ignored")
 	}
-	cfg, err = load("", "", "-1s", "-1")
+	cfg, err = load("", "-1s", "-1s", "-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = cfg.Validate()
-	for _, key := range []string{"AGENT_COPY_INSTALL_TIMEOUT", "AGENT_COPY_MIN_FREE_BYTES"} {
+	for _, key := range keys[1:] {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Fatalf("accepted a negative %s: %v", key, err)
 		}

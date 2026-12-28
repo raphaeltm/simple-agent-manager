@@ -200,22 +200,27 @@ func TestIntegration_AgentCopy_IgnoresALocalImageWithTheSameName(t *testing.T) {
 	}
 }
 
-// The runtime comes from a SAM installation, so this needs its API origin.
+// The runtime comes from a SAM installation. Without its API origin, a stand-in of one file goes
+// through the same scripts for the workspace container.
 func TestIntegration_AgentCopy_CodexRuntime(t *testing.T) {
-	origin := os.Getenv("SAM_TEST_CODEX_RUNTIME_ORIGIN")
-	if origin == "" {
-		t.Skip("set SAM_TEST_CODEX_RUNTIME_ORIGIN to a SAM API origin")
-	}
 	t.Parallel()
+	origin, check := os.Getenv("SAM_TEST_CODEX_RUNTIME_ORIGIN"), codexC2CandidateCheck
+	standIn := origin == ""
+	if standIn {
+		origin, check = "https://api.example.com", "[ -f "+codexC2ReleaseRoot+"/marker ]"
+	}
 	spec, err := codexRuntimeCopy(origin, config.DefaultCodexRuntimeInstallTimeout, config.DefaultCodexRuntimeInstallKillGrace)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if standIn {
+		spec.prepare = "set -eu; mkdir -p " + codexC2ReleaseRoot + "; touch " + codexC2ReleaseRoot + "/marker; tar -c -C /opt " + filepath.Base(codexC2ReleaseRoot)
 	}
 	copies := preparedCopies(t, spec)
 	target := func(container string, network func() error) agentInstallTarget {
 		return agentInstallTarget{dockerPath: "docker", containerID: container, spec: spec, network: network,
 			installed: func() error {
-				return exec.Command("docker", "exec", container, "bash", "-c", codexC2CandidateCheck).Run()
+				return exec.Command("docker", "exec", container, "bash", "-c", check).Run()
 			}}
 	}
 	for _, user := range []string{"node", "root"} {

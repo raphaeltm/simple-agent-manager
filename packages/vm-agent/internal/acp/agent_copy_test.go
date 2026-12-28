@@ -267,7 +267,7 @@ func TestAgentCopyFallsBackToNetwork(t *testing.T) {
 			spec.receive = "echo 'no space left' >&2; exit 2"
 		}},
 		"container answers with another path": {level: "WARN", arrange: func(_ *fakeDocker, spec *agentCopySpec) {
-			spec.receive = "cat >/dev/null; echo /etc"
+			spec.receive, spec.activate = "cat >/dev/null; echo /etc", "touch activated"
 		}},
 		"activation fails": {level: "WARN", arrange: func(_ *fakeDocker, spec *agentCopySpec) {
 			spec.activate = "rm -rf \"$1\"; echo 'belongs to something else' >&2; exit 1"
@@ -303,6 +303,9 @@ func TestAgentCopyFallsBackToNetwork(t *testing.T) {
 				t.Fatalf("second container runs %q", got)
 			}
 			f.noStaging("second")
+			if _, err := os.Stat(filepath.Join(f.root, "second", "activated")); err == nil {
+				t.Fatal("a path the container chose was used")
+			}
 			if !strings.Contains(logs.String(), "level="+tc.level+" msg=\"Agent copy not used") {
 				t.Fatalf("the reason was not logged as %s: %s", tc.level, logs)
 			}
@@ -375,12 +378,12 @@ func TestAgentCopyPreparationIsNotTiedToTheRequest(t *testing.T) {
 
 func TestAgentCopyPreparationTimesOut(t *testing.T) {
 	f := newFakeDocker(t)
-	f.copies.cfg.PrepareTimeout = 200 * time.Millisecond
+	f.copies.cfg.PrepareTimeout = 2 * time.Second
 	f.hook("run", "exec sleep 30")
 	started := time.Now()
 	f.ensure(f.target("first", testAgentSpec("one")))
-	if time.Since(started) > 5*time.Second || len(f.stored()) != 0 {
-		t.Fatalf("took %v, stored %v", time.Since(started), f.stored())
+	if time.Since(started) > 10*time.Second || len(f.stored()) != 0 || f.calls("run") != 1 {
+		t.Fatalf("took %v, stored %v, %d runs", time.Since(started), f.stored(), f.calls("run"))
 	}
 	if f.calls("rm --force "+agentCopyContainer) != 2 {
 		t.Fatal("the throwaway container was not removed")
@@ -423,6 +426,105 @@ func TestAgentCopyIsBuiltFromTheRegistrysImage(t *testing.T) {
 		if f.calls("run") != 0 || len(f.stored()) != 0 {
 			t.Fatalf("%s: prepared from an unverified image", name)
 		}
+	}
+	f.hook("pull", "")
+	f.hook("run", `printf '%s\n' "$@" > "`+f.hooks+`/run-args"`)
+	f.ensure(f.target("pulled", testAgentSpec("one")))
+	args, err := os.ReadFile(filepath.Join(f.hooks, "run-args"))
+	if err != nil || !strings.Contains(string(args), "\n"+image+"\n") || strings.Contains(string(args), config.DefaultDevcontainerImage) {
+		t.Fatalf("ran %s, %v", args, err)
+	}
+}
+
+// Every preparation uses the same container name, and one copy per agent is enough.
+func TestAgentCopyPreparesOneAtATime(t *testing.T) {
+	f := newFakeDocker(t)
+	lock := filepath.Join(f.hooks, "lock")
+	f.hook("run", `mkdir "`+lock+`" || exit 1; sleep 0.3; rmdir "`+lock+`"`)
+	other := testAgentSpec("one")
+	other.agent = "other"
+	for name, spec := range map[string]agentCopySpec{"a": testAgentSpec("one"), "b": testAgentSpec("one"), "c": other} {
+		if _, err := f.copies.ensure(context.Background(), f.target(name, spec).agentInstallTarget); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.waitPrepared()
+	if len(f.stored()) != 2 || f.calls("run") != 2 {
+		t.Fatalf("stored %v in %d runs", f.stored(), f.calls("run"))
+	}
+}
+
+func TestAgentCopyOfAnAgentThatFailsItsCheckIsNotKept(t *testing.T) {
+	f := newFakeDocker(t)
+	logs := captureLogs(t)
+	spec, _ := npmAgentCopy(agentCommandInfo{command: "sh", installCmd: "true", validationCmd: "false", portablePackages: []string{"sh@1"}})
+	f.ensure(f.target("first", spec))
+	if len(f.stored()) != 0 || !strings.Contains(logs.String(), "failed its version check") {
+		t.Fatalf("stored %v, logs %s", f.stored(), logs)
+	}
+}
+
+func TestAgentCopyStopsWithItsChat(t *testing.T) {
+	f := newFakeDocker(t)
+	spec := testAgentSpec("one")
+	f.ensure(f.target("first", spec))
+	spec.receive = "touch ../receiving; exec sleep 30"
+	target := f.target("second", spec)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(f.root, "receiving")); err == nil {
+				cancel()
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if _, err := f.copies.ensure(ctx, target.agentInstallTarget); !errors.Is(err, context.Canceled) || *target.networkInstalls != 0 {
+		t.Fatalf("%v, %d network installs", err, *target.networkInstalls)
+	}
+}
+
+// Ending the docker client would not end the script, which then changes the network install's folders.
+func TestAgentCopyActivationIsNotCutShort(t *testing.T) {
+	f := newFakeDocker(t)
+	spec := testAgentSpec("one")
+	f.ensure(f.target("first", spec))
+	f.copies.cfg.InstallTimeout = 2 * time.Second
+	spec.activate = "sleep 2.5; " + spec.activate
+	if source := f.ensure(f.target("second", spec)); source != agentSourceCopy {
+		t.Fatalf("source %s", source)
+	}
+}
+
+func TestAgentCopyKeepsTheEndOfLongOutput(t *testing.T) {
+	var out tailBuffer
+	for range 100 {
+		_, _ = out.Write([]byte(strings.Repeat("x", 100)))
+	}
+	_, _ = out.Write([]byte("the reason"))
+	if len(out.data) != agentCopyErrorBytes || !strings.HasSuffix(out.String(), "the reason") {
+		t.Fatalf("%d bytes: %s", len(out.data), out.String())
+	}
+}
+
+// Without a usable origin nothing can be installed, but a runtime that is there still starts.
+func TestCodexRuntimeAlreadyInstalledNeedsNoOrigin(t *testing.T) {
+	f := newFakeDocker(t)
+	t.Setenv("PATH", filepath.Dir(f.path)+":"+os.Getenv("PATH"))
+	host := NewSessionHost(SessionHostConfig{GatewayConfig: GatewayConfig{
+		ControlPlaneURL: "http://api.example.com", AgentCopies: f.copies,
+		ContainerResolver: func() (string, error) { return "one", nil },
+	}})
+	t.Cleanup(host.Stop)
+	info := agentCommandInfo{command: codexC2ReleaseRoot + "/current/bin/codex-acp", validationCmd: "check-version", verifyOnly: true}
+	f.hook("exec", "exit 1")
+	if err := host.ensureAgentInstalled(context.Background(), info); err == nil {
+		t.Fatal("a missing runtime was accepted")
+	}
+	f.hook("exec", "exit 0")
+	if err := host.ensureAgentInstalled(context.Background(), info); err != nil {
+		t.Fatal(err)
 	}
 }
 
