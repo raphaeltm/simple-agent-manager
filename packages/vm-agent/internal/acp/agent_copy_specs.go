@@ -40,19 +40,16 @@ mkdir -p "$HOME" /tmp/agent
 
 	// npm decides where global packages go, as in the ordinary install. That install also adds Node
 	// to an image without a recent one, which takes far longer than a copy saves.
-	check := agentCopyScriptPrefix + agentCopyPlatformCheck() +
+	receive := agentCopyScriptPrefix + agentCopyPlatformCheck() +
 		`major="$(node -p 'process.versions.node.split(".")[0]' </dev/null 2>/dev/null || echo 0)"
 [ "$major" -ge 22 ] && command -v npm >/dev/null || refuse "no Node 22 with npm"
 root="$(npm root -g </dev/null)"
 case "$root" in /*/lib/node_modules) ;; *) refuse "an unusual npm folder" ;; esac
-`
-	receive := agentCopyScriptPrefix + `root="$(npm root -g </dev/null)"
 mkdir -p "$root"
 rm -rf "$root"/.sam-agent-copy.*
 staging="$(mktemp -d "$root/.sam-agent-copy.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 tar -x -o -f - -C "$staging"
-cat >/dev/null
 trap - EXIT
 echo "$staging"
 `
@@ -78,7 +75,7 @@ for package in ` + packages + `; do
 done
 for link in "$staging"/bin/*; do ln -sfn "$(readlink "$link")" "$bin/$(basename "$link")"; done
 `
-	return agentCopySpec{agent: info.command, prepare: prepare, check: check, receive: receive, activate: activate}, true
+	return agentCopySpec{agent: info.command, prepare: prepare, receive: receive, activate: activate}, true
 }
 
 // codexRuntimeCopy copies SAM's Codex runtime. The caller's check still compares every file with
@@ -93,17 +90,14 @@ func codexRuntimeCopy(controlPlaneURL string, budget, killGrace time.Duration) (
 		"tar -c -C " + parent + " " + name + "\n"
 	// The installer handles an earlier runtime; the copy serves only containers without one. The
 	// folder must be root's own, or another user of the container could replace the runtime.
-	check := agentCopyScriptPrefix + agentCopyPlatformCheck() + `parent=` + parent + `
+	receive := agentCopyScriptPrefix + agentCopyPlatformCheck() + `parent=` + parent + `
 [ ! -e "$parent/` + name + `" ] && [ ! -L "$parent/` + name + `" ] || refuse "another runtime is installed"
 mkdir -p "$parent"
 [ ! -L "$parent" ] && open="$(find / "$parent" -maxdepth 0 \( ! -user 0 -o -perm /022 \))" && [ -z "$open" ] || refuse "an unprotected $parent"
-`
-	receive := agentCopyScriptPrefix + `parent=` + parent + `
 rm -rf "$parent"/.sam-agent-copy.*
 staging="$(mktemp -d "$parent/.sam-agent-copy.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 tar -x -o -f - -C "$staging"
-cat >/dev/null
 trap - EXIT
 echo "$staging"
 `
@@ -111,5 +105,5 @@ echo "$staging"
 [ ! -e "` + codexC2ReleaseRoot + `" ]
 mv "$1/` + name + `" "` + codexC2ReleaseRoot + `"
 `
-	return agentCopySpec{agent: "sam-codex-runtime", prepare: prepare, check: check, receive: receive, activate: activate}, nil
+	return agentCopySpec{agent: "sam-codex-runtime", prepare: prepare, receive: receive, activate: activate}, nil
 }
