@@ -22,8 +22,10 @@ const server = http.createServer({ headersTimeout, requestTimeout: headersTimeou
 server.on('connect', (req, downstream, head) => {
   downstream.on('error', () => downstream.destroy());
   if (req.headers['proxy-authorization'] !== authorization) {
+    // Git negotiates proxy auth. Tell it to retry on a new socket after the empty challenge.
     downstream.end(
-      'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="workspace"\r\n\r\n'
+      'HTTP/1.1 407 Proxy Authentication Required\r\n' +
+        'Proxy-Authenticate: Basic realm="workspace"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
     );
     return;
   }
