@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -75,7 +76,9 @@ func (launchdService) Path() string { return "/Library/LaunchDaemons/" + launchd
 func (l Layout) machineLog() string { return filepath.Join(l.State(), "machine.log") }
 
 // Definition has AbandonProcessGroup so that slots keep running while the supervisor restarts for an
-// update.
+// update. ProcessType counts for all that the chats start: without it macOS limits the processor and
+// disk time of a service. A build alone on the Mac hardly notices (61 seconds, 58 with it), but next to
+// a new simulator the same build took 199 to 208 seconds in place of 132 to 145.
 func (launchdService) Definition(layout Layout) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -83,11 +86,20 @@ func (launchdService) Definition(layout Layout) string {
 <key>Label</key><string>` + launchdName + `</string>
 <key>ProgramArguments</key><array><string>` + layout.Binary() + `</string><string>machine</string><string>run</string></array>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>AbandonProcessGroup</key><true/>
-<key>ThrottleInterval</key><integer>2</integer>
+<key>ThrottleInterval</key><integer>2</integer><key>ProcessType</key><string>Interactive</string>
 <key>StandardOutPath</key><string>` + layout.machineLog() + `</string>
 <key>StandardErrorPath</key><string>` + layout.machineLog() + `</string>
 </dict></plist>
 `
+}
+
+// renewDefinition brings the definition of an earlier version up to date, because an update replaces
+// only the program. launchd reads it when the Mac starts again.
+func renewDefinition(path, definition string) error {
+	if was, err := os.ReadFile(path); err != nil || string(was) == definition {
+		return err
+	}
+	return replaceFile(path, []byte(definition), 0o644)
 }
 
 func (s launchdService) Start(ctx context.Context) error {

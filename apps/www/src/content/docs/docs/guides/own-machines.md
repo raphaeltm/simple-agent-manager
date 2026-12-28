@@ -111,6 +111,14 @@ container. Agents can:
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
+Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
+become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
+such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's
+next update has reached it.
+
+A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
+time takes about twice as long. SAM tells the agents on a Mac to build first and start the simulator after that.
+
 Claude Code, Codex and OpenCode work on a Mac. Gemini CLI, Antigravity, Mistral Vibe and Amp install and start
 there, in the same versions as elsewhere, but we have not tried a whole chat with them yet. With
 OpenCode, a message you send while the agent works waits until it has finished.
