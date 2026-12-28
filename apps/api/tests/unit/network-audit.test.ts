@@ -1,15 +1,15 @@
-import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { describe, expect, it } from 'vitest';
 
 import { workspaces } from '../../src/db/schema';
 import type { Env } from '../../src/env';
+import { updateAdminSettings } from '../../src/services/admin-settings';
 import {
   getNetworkAudit,
   storeNetworkAudit,
   workspacePreviewAudit,
 } from '../../src/services/network-audit';
-import { createSqliteD1 } from '../helpers/sqlite-d1';
+import { createAdminSettingsEnv } from '../helpers/admin-settings-env';
 
 const now = Date.now();
 const row = {
@@ -31,16 +31,18 @@ const meta = {
   endedAt: now,
 };
 function fixture() {
-  const db = new Database(':memory:');
+  const { sqlite: db, env: base } = createAdminSettingsEnv();
   db.exec(
     'CREATE TABLE project_runtime_env_vars (project_id TEXT, env_key TEXT, stored_value TEXT, is_secret INTEGER, expires_at INTEGER, updated_at TEXT)'
   );
   const kv = new Map<string, string>();
+  const expires: number[] = [];
   const env = {
-    DATABASE: createSqliteD1(db),
+    ...base,
     KV: {
       put: async (k: string, value: string, opts: { expiration: number }) => {
         expect(opts.expiration).toBeLessThanOrEqual(now / 1000 + 7 * 86400);
+        expires.push(opts.expiration);
         kv.set(k, value);
       },
       list: async ({ prefix, limit }: { prefix: string; limit: number }) => {
@@ -57,9 +59,35 @@ function fixture() {
     db.exec(
       "INSERT INTO project_runtime_env_vars VALUES ('one','SAM_NETWORK_AUDIT','1',0,null,'2020-01-01')"
     );
-  return { env, kv, db, enable };
+  return { env, kv, db, enable, expires, base };
 }
 describe('project HTTPS observations', () => {
+  it('shortens visibility and expiry when an administrator reduces retention', async () => {
+    const { env, enable, expires, base } = fixture();
+    enable();
+    const older = now - 2 * 86400000;
+    await storeNetworkAudit(
+      env,
+      { ...meta, startedAt: older, endedAt: older },
+      {
+        truncated: false,
+        rows: [{ ...row, firstSeen: older, lastSeen: older }],
+      }
+    );
+    expect(expires).toEqual([Math.floor(older / 1000) + 7 * 86400]);
+    expect((await getNetworkAudit(env, 'one')).rows).toHaveLength(1);
+    await updateAdminSettings(base, {
+      actorUserId: 'admin',
+      changes: [{ name: 'operations.networkAuditRetentionDays', value: 1 }],
+    });
+    expect(await getNetworkAudit(env, 'one')).toMatchObject({
+      retentionDays: 1,
+      rows: [],
+      coverage: expect.stringContaining('1 day '),
+    });
+    await storeNetworkAudit(env, meta, { truncated: false, rows: [row] });
+    expect(expires[1]).toBe(Math.floor(now / 1000) + 86400);
+  });
   it('correlates preview consent with each outer workspace in the real SQLite projection', async () => {
     const { db, env, enable } = fixture();
     enable();

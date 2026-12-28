@@ -42,3 +42,56 @@ func TestNetworkFinalAuditOnlyFlush(t *testing.T) {
 		t.Fatal("repeated report")
 	}
 }
+
+func TestAuditKeepsMostRecentTuples(t *testing.T) {
+	for _, step := range []time.Duration{time.Second, 0} {
+		t.Run(step.String(), func(t *testing.T) { checkAuditRecency(t, step) })
+	}
+}
+
+func checkAuditRecency(t *testing.T, step time.Duration) {
+	t.Helper()
+	now := time.Unix(1000, 0)
+	c := New(Config{Now: func() time.Time { return now }})
+	record := func(port int) {
+		c.RecordNetworkReport(NetworkReport{Host: "example.org", Port: port, Connections: 1, SentBytes: 7})
+		c.RecordPreview("FR", port)
+		now = now.Add(step)
+	}
+	first := now.UnixMilli()
+	for port := 1; port <= 64; port++ {
+		record(port)
+	}
+	refreshed := now.UnixMilli()
+	record(1)
+	if c.audit.Truncated {
+		t.Fatal("refreshing an existing tuple at capacity lost data")
+	}
+	record(65)
+	record(66)
+	a := c.audit
+	if !a.Truncated || len(a.Rows) != 64 || len(a.Previews) != 64 {
+		t.Fatalf("overflow: %d rows, %d previews, truncated=%t", len(a.Rows), len(a.Previews), a.Truncated)
+	}
+	for i, port := range map[int]int{0: 4, 61: 1, 62: 65, 63: 66} {
+		if a.Rows[i].Port != port || a.Previews[i].Port != port {
+			t.Errorf("position %d: want port %d, got %d and %d", i, port, a.Rows[i].Port, a.Previews[i].Port)
+		}
+	}
+	row, preview := a.Rows[61], a.Previews[61]
+	if row.Connections != 2 || row.SentBytes != 14 || preview.Requests != 2 ||
+		row.FirstSeen != first || row.LastSeen != refreshed || preview.LastSeen != refreshed {
+		t.Errorf("refresh lost history: %+v %+v", row, preview)
+	}
+}
+
+func TestAuditOverflowFlagForEachList(t *testing.T) {
+	outgoing, incoming := New(Config{}), New(Config{})
+	for port := 1; port <= 65; port++ {
+		outgoing.RecordNetworkReport(NetworkReport{Host: "example.org", Port: port, Connections: 1})
+		incoming.RecordPreview("FR", port)
+	}
+	if !outgoing.audit.Truncated || !incoming.audit.Truncated {
+		t.Fatal("either list overflowing should mark the batch truncated")
+	}
+}

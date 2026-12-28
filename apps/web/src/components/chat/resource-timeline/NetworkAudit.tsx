@@ -126,12 +126,13 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
   const isNew = (row: Destination) => row.firstSeen >= query.dataUpdatedAt - DAY_MS;
   const recent = rows.filter(isNew);
   const visible = filter === 'new' ? recent : rows;
+  const windowLabel = data?.retentionDays === 1 ? '1 day' : `${data?.retentionDays} days`;
   return (
     <section className="space-y-3 text-sm text-fg-primary" aria-label="Project destinations">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="m-0 font-semibold">Network activity</h3>
-          <p className="text-xs text-fg-muted">Project chats · Last 7 days</p>
+          <p className="text-xs text-fg-muted">Project chats{data && ` · Last ${windowLabel}`}</p>
         </div>
         <Button
           size="sm"
@@ -182,7 +183,8 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
                 In Environment Variables, set{' '}
                 <code className="[overflow-wrap:anywhere]">SAM_NETWORK_AUDIT</code> to{' '}
                 <code>1</code> without marking it secret. Recording starts on each agent’s next
-                launch. Past entries can remain for up to 7 days after you turn recording off.
+                launch. Past entries can remain for up to {windowLabel} after you turn recording
+                off.
               </p>
               <Link
                 to={`${projectPath(projectId)}/settings/runtime`}

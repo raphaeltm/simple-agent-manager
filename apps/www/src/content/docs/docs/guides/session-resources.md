@@ -63,7 +63,10 @@ Instant sessions do not collect these observations. This report is
 partial and does not enforce a network policy or identify what data was sent.
 
 SAM keeps this project report separately for up to seven days, including after a workspace is
-removed. It stores no URL paths, headers, request bodies or visitor IPs. The view covers up to
+removed. In Admin settings, `operations.networkAuditRetentionDays` sets the window to 1–7 days.
+Shortening the window hides older uploads and shortens storage for future uploads. Existing
+uploads keep their original expiry. SAM stores no URL paths, headers, request bodies or visitor IPs
+in this report. The view covers up to
 100 latest uploads with observations and 64 entries per list. Check the partial-results warning
 before interpreting a new host. Agents can use `sessions_read` with
 `{"method":"resource_history","projectNetworkAudit":true}` for the same project report.

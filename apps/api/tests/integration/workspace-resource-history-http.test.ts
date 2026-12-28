@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +10,8 @@ import { projectResourceHistoryRoutes } from '../../src/routes/projects/workspac
 import { workspaceResourceHistoryCallbackRoute } from '../../src/routes/projects/workspace-resource-history-callback';
 import { verifyCallbackToken } from '../../src/services/jwt';
 import { base64, gunzipJson, gzipJson, sha256Hex } from '../helpers/resource-history';
-import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
+import { createAdminSettingsEnv } from '../helpers/admin-settings-env';
+import { createSchemaTables } from '../helpers/sqlite-d1';
 
 vi.mock('../../src/services/jwt', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/services/jwt')>()),
@@ -72,7 +73,8 @@ describe('workspace resource history HTTP vertical slice', () => {
       scope: 'node',
     });
 
-    sqlite = new Database(':memory:');
+    const base = createAdminSettingsEnv();
+    sqlite = base.sqlite;
     createSchemaTables(sqlite, [
       schema.projects,
       schema.projectMembers,
@@ -103,7 +105,7 @@ describe('workspace resource history HTTP vertical slice', () => {
 
     r2 = makeR2();
     env = {
-      DATABASE: createSqliteD1(sqlite),
+      ...base.env,
       PROJECT_DATA_ARCHIVE_R2: r2.binding,
     } as unknown as Env;
     app = new Hono<{ Bindings: Env }>();

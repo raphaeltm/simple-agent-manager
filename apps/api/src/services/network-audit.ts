@@ -3,12 +3,16 @@ import * as v from 'valibot';
 
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { resolveAdminSetting } from './admin-settings';
+import { MS_PER_DAY } from './workspace-resource-retention';
 
 // One KV bulk read supports 100 keys. At 15 minutes per upload that's up to
 // 25 workspace-hours. Expiration is independent of resource sample retention.
 const MAX_UPLOADS = 100;
 const MAX_ROWS = 64;
-const RETENTION_SECONDS = 7 * 86400;
+async function retentionDays(env: Env) {
+  return Number(await resolveAdminSetting(env, 'operations.networkAuditRetentionDays'));
+}
 const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const destination = v.object({
   host: v.union([
@@ -68,10 +72,9 @@ async function enabled(env: Env, projectId: string, since = Date.now()) {
 export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknown) {
   const parsed = v.safeParse(batch, raw);
   if (!parsed.success) return;
-  const expiration = Math.floor(meta.endedAt / 1000) + RETENTION_SECONDS;
   const now = Date.now();
   if (
-    expiration <= now / 1000 + 60 ||
+    !Number.isSafeInteger(meta.endedAt) ||
     meta.endedAt > now + 60000 ||
     !Number.isSafeInteger(meta.startedAt) ||
     meta.startedAt < 0 ||
@@ -79,6 +82,8 @@ export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknow
     !(await enabled(env, meta.projectId, meta.startedAt))
   )
     return;
+  const expiration = Math.floor((meta.endedAt + (await retentionDays(env)) * MS_PER_DAY) / 1000);
+  if (expiration <= now / 1000 + 60) return;
   let truncated = parsed.output.truncated;
   const rows: Row[] = [];
   for (const item of parsed.output.rows) {
@@ -132,11 +137,17 @@ function merge(
 }
 
 export async function getNetworkAudit(env: Env, projectId: string) {
-  const [active, list] = await Promise.all([
+  const [active, days, list] = await Promise.all([
     enabled(env, projectId),
+    retentionDays(env),
     env.KV.list({ prefix: prefix(projectId), limit: MAX_UPLOADS }),
   ]);
-  const keys = list.keys.map((k) => k.name);
+  // Apply a shortened window to uploads already stored with a longer TTL.
+  const cutoff = Date.now() - days * MS_PER_DAY;
+  const offset = prefix(projectId).length;
+  const keys = list.keys
+    .map((k) => k.name)
+    .filter((key) => Number.MAX_SAFE_INTEGER - Number(key.slice(offset, offset + 16)) > cutoff);
   const chunks = keys.length ? await env.KV.get(keys, 'text') : new Map<string, string>();
   let truncated = !list.list_complete;
   const rows = new Map<string, Row & { sessionIds: string[] }>();
@@ -180,14 +191,18 @@ export async function getNetworkAudit(env: Env, projectId: string) {
     }
   }
   const sorted = [...rows.values()].sort(
-    (a, b) => b.lastSeen - a.lastSeen || a.host.localeCompare(b.host)
+    (a, b) => b.lastSeen - a.lastSeen || a.host.localeCompare(b.host) || a.port - b.port
   );
   return {
     enabled: active,
-    coverage:
-      'Partial. Incoming requests cover SAM port previews by approximate edge country. Outgoing connections cover successful HTTPS proxy tunnels only. Direct connections, clients ignoring proxy settings and existing proxies are excluded. Bytes include TLS overhead. Up to 100 newest uploads over 7 days and 64 most recent entries per list.',
+    retentionDays: days,
+    coverage: `Partial. Incoming requests cover SAM port previews by approximate edge country. Outgoing connections cover successful HTTPS proxy tunnels only. Direct connections, clients ignoring proxy settings and existing proxies are excluded. Bytes include TLS overhead. Up to 100 newest uploads over ${days} ${days === 1 ? 'day' : 'days'} and 64 most recent entries per list.`,
     truncated: truncated || sorted.length > MAX_ROWS || previews.size > MAX_ROWS,
-    previews: [...previews.values()].sort((a, b) => b.lastSeen - a.lastSeen).slice(0, MAX_ROWS),
+    previews: [...previews.values()]
+      .sort(
+        (a, b) => b.lastSeen - a.lastSeen || a.source.localeCompare(b.source) || a.port - b.port
+      )
+      .slice(0, MAX_ROWS),
     rows: sorted.slice(0, MAX_ROWS),
   };
 }

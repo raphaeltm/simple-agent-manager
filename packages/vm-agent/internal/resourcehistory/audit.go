@@ -3,6 +3,7 @@ package resourcehistory
 import (
 	"net"
 	"regexp"
+	"slices"
 )
 
 const maxDestinations = 64
@@ -37,6 +38,13 @@ type preview struct {
 
 var countryPattern = regexp.MustCompile("^[A-Z]{2}$")
 
+// Keep the oldest tuple first. Observation order breaks ties within a millisecond.
+func markNewest[T any](entries []T, index int) {
+	entry := entries[index]
+	copy(entries[index:], entries[index+1:])
+	entries[len(entries)-1] = entry
+}
+
 func (c *Collector) RecordPreview(source string, port int) {
 	if source != "Unknown" && !countryPattern.MatchString(source) {
 		return
@@ -52,12 +60,13 @@ func (c *Collector) RecordPreview(source string, port int) {
 		if p.Source == source && p.Port == port {
 			p.Requests++
 			p.LastSeen = now
+			markNewest(c.audit.Previews, i)
 			return
 		}
 	}
 	if len(c.audit.Previews) >= maxDestinations {
 		c.audit.Truncated = true
-		return
+		c.audit.Previews = slices.Delete(c.audit.Previews, 0, 1)
 	}
 	c.audit.Previews = append(c.audit.Previews, preview{Source: source, Port: port, Requests: 1, LastSeen: now})
 }
@@ -80,12 +89,13 @@ func (c *Collector) RecordNetworkReport(r NetworkReport) {
 			d.ReceivedBytes += r.ReceivedBytes
 			d.Connections += r.Connections
 			d.LastSeen = now
+			markNewest(c.audit.Rows, i)
 			return
 		}
 	}
 	if len(c.audit.Rows) >= maxDestinations {
 		c.audit.Truncated = true
-		return
+		c.audit.Rows = slices.Delete(c.audit.Rows, 0, 1)
 	}
 	c.audit.Rows = append(c.audit.Rows, destination{NetworkReport: r, FirstSeen: now, LastSeen: now})
 }

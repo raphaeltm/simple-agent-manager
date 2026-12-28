@@ -55,7 +55,16 @@ import { CONNECTOR_DEFAULTS, type ConnectorSettingKey } from './connector-settin
 import { DEFAULT_CAPACITY_POOL_CANDIDATE_PUBLISH_BUDGET_MS } from './default-capacity-pool-candidates-common';
 import { ENV_KEYS, SECRET_KINDS, SETTING_KEYS } from './platform-config-store';
 import { DEFAULT_SESSION_STALE_TURN_NO_WORK_MINUTES } from './session-idleness';
+const DEFAULT_NETWORK_AUDIT_RETENTION_DAYS = 7;
+
 export const CORE_SETTINGS: AdminSettingDefinition[] = [
+  integerDefinition(
+    'operations.networkAuditRetentionDays',
+    DEFAULT_NETWORK_AUDIT_RETENTION_DAYS,
+    'Operations',
+    'Days to show opted-in network observations. Shortening this window hides older uploads and shortens expiry for new uploads. Existing records keep their original expiry of at most seven days.',
+    { min: 1, max: 7 }
+  ),
   {
     ...integerDefinition(
       'insights.runUsageMaxRowsPerSession',

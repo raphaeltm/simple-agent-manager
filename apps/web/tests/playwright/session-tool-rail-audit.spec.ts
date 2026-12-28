@@ -1137,6 +1137,7 @@ test.describe('Project network', () => {
     sessionIds: [SESSION_ID, 'another-chat'],
   });
   const audit = {
+    retentionDays: 7,
     enabled: true,
     coverage: 'Only HTTPS connections through the workspace proxy are included.',
     truncated: false,
@@ -1227,9 +1228,12 @@ test.describe('Project network', () => {
     );
     await capture(page, 'network-off');
     await expect(dialog.getByText(/up to 7 days after/)).toBeVisible();
-    await page.route(api, (route) => route.fulfill({ json: { ...audit, rows: [] } }));
+    await page.route(api, (route) =>
+      route.fulfill({ json: { ...audit, retentionDays: 1, rows: [] } })
+    );
     await refresh.click();
     await expect(dialog.getByText(/No destinations recorded/)).toBeVisible();
+    await expect(dialog.getByText('Project chats · Last 1 day')).toBeVisible();
     await capture(page, 'network-empty');
     const rows = [
       host('x', 0),

@@ -522,7 +522,7 @@ Samples cover a whole workspace (its cgroup, or all processes of the chat on a p
 Linux workspace samples can include `networkReceivedBytes` and `networkSentBytes`. Missing values
 mean unmeasured intervals. Totals cover measured intervals only.
 
-`GET /api/projects/:id/network-audit` requires project access and returns `enabled`, `coverage`,
+`GET /api/projects/:id/network-audit` requires project access and returns `enabled`, `retentionDays`, `coverage`,
 `truncated`, `rows` (HTTPS destinations) and `previews` (incoming web preview counts). Timestamps
 are epoch milliseconds. See [Network activity](/docs/guides/session-resources/#network-activity)
 for activation, scope and retention.
