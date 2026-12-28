@@ -2,7 +2,9 @@ package samtools
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -26,6 +28,10 @@ func DockerInspector(dockerExecutable string) ContainerInspector {
 		return pid, nil
 	}
 }
+
+// ErrContainerChanged means the container stopped, or now runs as a different process or namespace,
+// after its listener was opened. Other Confirm errors mean the check itself could not run.
+var ErrContainerChanged = errors.New("container changed while its SAM tools listener was opened")
 
 // ContainerNamespace is a running container's network namespace.
 type ContainerNamespace struct {
@@ -55,12 +61,23 @@ func ResolveContainerNamespace(ctx context.Context, inspect ContainerInspector, 
 // same process with the same namespace. A container that ended in between could have had its PID
 // reused by another process, and the listener would then sit in that process's namespace.
 func (ns ContainerNamespace) Confirm(ctx context.Context, inspect ContainerInspector, containerID string) error {
-	again, err := ResolveContainerNamespace(ctx, inspect, containerID)
+	pid, err := inspect(ctx, containerID)
 	if err != nil {
 		return err
 	}
-	if again.pid != ns.pid || again.ID != ns.ID {
-		return fmt.Errorf("container changed while its SAM tools listener was opened")
+	if pid != ns.pid {
+		return ErrContainerChanged
+	}
+	id, err := NamespaceID(ns.Path)
+	if err != nil {
+		// The process ended between the inspection and this read.
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrContainerChanged
+		}
+		return fmt.Errorf("read container network namespace: %w", err)
+	}
+	if id != ns.ID {
+		return ErrContainerChanged
 	}
 	return nil
 }

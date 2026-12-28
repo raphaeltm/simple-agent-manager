@@ -148,11 +148,11 @@ func TestConfirmNoticesTheContainerWasReplaced(t *testing.T) {
 		t.Fatalf("control: unchanged container must confirm: %v", err)
 	}
 	pid = second.Process.Pid
-	if err := ns.Confirm(context.Background(), inspect, "c1"); err == nil {
+	if err := ns.Confirm(context.Background(), inspect, "c1"); !errors.Is(err, ErrContainerChanged) {
 		t.Fatal("Confirm accepted a different container")
 	}
 	pid = 0
-	if err := ns.Confirm(context.Background(), inspect, "c1"); err == nil {
+	if err := ns.Confirm(context.Background(), inspect, "c1"); !errors.Is(err, ErrContainerChanged) {
 		t.Fatal("Confirm accepted a stopped container")
 	}
 }
@@ -180,6 +180,39 @@ func TestOpenRefusesANamespaceWhoseIdentityChanged(t *testing.T) {
 	_, err = Open(Config{Transport: cp.Client().Transport}, ContainerNamespace{Path: "/proc/self/ns/net", ID: own}, upstream)
 	if errors.Is(err, ErrNamespaceChanged) {
 		t.Fatalf("matching identity refused: %v", err)
+	}
+}
+
+// Confirm tells a container that changed apart from a check that could not run, so the stored
+// fallback reason names one condition. Uses this process as the container; needs no privilege.
+func TestConfirmSeparatesAChangedContainerFromAFailedCheck(t *testing.T) {
+	own, err := NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns := ContainerNamespace{Path: "/proc/self/ns/net", ID: own, pid: os.Getpid()}
+	inspectReturns := func(pid int, err error) ContainerInspector {
+		return func(context.Context, string) (int, error) { return pid, err }
+	}
+	if err := ns.Confirm(context.Background(), inspectReturns(os.Getpid(), nil), "c1"); err != nil {
+		t.Fatalf("control: unchanged container must confirm: %v", err)
+	}
+	for name, inspect := range map[string]ContainerInspector{
+		"other process": inspectReturns(os.Getpid()+1, nil),
+		"stopped":       inspectReturns(0, nil),
+	} {
+		if err := ns.Confirm(context.Background(), inspect, "c1"); !errors.Is(err, ErrContainerChanged) {
+			t.Fatalf("%s: %v, want ErrContainerChanged", name, err)
+		}
+	}
+	stale := ns
+	stale.ID = "0:0"
+	if err := stale.Confirm(context.Background(), inspectReturns(os.Getpid(), nil), "c1"); !errors.Is(err, ErrContainerChanged) {
+		t.Fatalf("other namespace: %v, want ErrContainerChanged", err)
+	}
+	err = ns.Confirm(context.Background(), inspectReturns(0, context.DeadlineExceeded), "c1")
+	if err == nil || errors.Is(err, ErrContainerChanged) {
+		t.Fatalf("inspect failure: %v, want an error that is not ErrContainerChanged", err)
 	}
 }
 

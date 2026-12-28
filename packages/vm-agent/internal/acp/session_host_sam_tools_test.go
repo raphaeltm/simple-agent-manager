@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -105,7 +107,25 @@ type samToolsFixture struct {
 	agent    *mcpCapturingAgent
 	endpoint *samEndpoint
 	reporter *recordingErrorReporter
-	startups []*agentStartup
+	// startups is appended by StartProcess, which a crash restart calls from the monitor goroutine.
+	startupsMu sync.Mutex
+	startups   []*agentStartup
+}
+
+func (f *samToolsFixture) startCount() int {
+	f.startupsMu.Lock()
+	defer f.startupsMu.Unlock()
+	return len(f.startups)
+}
+
+func (f *samToolsFixture) lastStartup(t *testing.T) *agentStartup {
+	t.Helper()
+	f.startupsMu.Lock()
+	defer f.startupsMu.Unlock()
+	if len(f.startups) == 0 {
+		t.Fatal("no agent process was started")
+	}
+	return f.startups[len(f.startups)-1]
 }
 
 // newSamToolsFixture builds a SessionHost for a devcontainer chat, the way server.go configures it
@@ -145,7 +165,9 @@ func newSamToolsFixture(t *testing.T, cfg func(*SamToolsConfig)) *samToolsFixtur
 			SamTools:             samCfg,
 		},
 		StartProcess: func(startup *agentStartup) (agentProcess, error) {
+			f.startupsMu.Lock()
 			f.startups = append(f.startups, startup)
+			f.startupsMu.Unlock()
 			process, agentStdin, agentStdout := newFakeAgentProcess(time.Now(), true)
 			t.Cleanup(func() {
 				_ = process.Stop()
@@ -197,6 +219,20 @@ func headerValues(server map[string]any) []string {
 	return out
 }
 
+// urlPort is the port of a local SAM tools address.
+func urlPort(t *testing.T, raw string) int {
+	t.Helper()
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %q: %v", raw, err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port == 0 {
+		t.Fatalf("no port in %q", raw)
+	}
+	return port
+}
+
 func callMcp(t *testing.T, url string) int {
 	t.Helper()
 	res, err := http.Post(url, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
@@ -222,6 +258,10 @@ func TestSamToolsProxy_AgentGetsLocalAddressAndNoTokenAndCallsStillReachSAM(t *t
 			if !strings.HasPrefix(url, "http://127.0.0.1:") || !strings.HasSuffix(url, samtools.Path) {
 				t.Fatalf("SAM tools URL = %q, want the local proxy", url)
 			}
+			// The relay guard refuses SamToolsProxyPort(); it must be the port the agent calls.
+			if got := urlPort(t, url); got != f.host.SamToolsProxyPort() {
+				t.Fatalf("agent calls port %d, relay guard refuses port %d", got, f.host.SamToolsProxyPort())
+			}
 			if got := headerValues(sam); len(got) != 0 {
 				t.Fatalf("SAM tools entry carries %d header(s); the agent must hold no credential", len(got))
 			}
@@ -234,7 +274,7 @@ func TestSamToolsProxy_AgentGetsLocalAddressAndNoTokenAndCallsStillReachSAM(t *t
 				t.Fatal("host does not report its agent as proxied")
 			}
 			// Nothing the agent process receives carries the token.
-			for _, env := range f.startups[len(f.startups)-1].envVars {
+			for _, env := range f.lastStartup(t).envVars {
 				if strings.Contains(env, "fixture-sam-token") {
 					t.Fatal("agent environment contains the SAM token")
 				}
@@ -263,8 +303,8 @@ func TestSamToolsProxy_RenewedTokenIsUsedWithoutRestartingTheAgent(t *testing.T)
 	if seen := f.endpoint.seen(); len(seen) != 1 || seen[0] != "Bearer fixture-renewed-token" {
 		t.Fatal("call after renewal did not carry the renewed token")
 	}
-	if len(f.startups) != 1 {
-		t.Fatalf("agent started %d times, want 1", len(f.startups))
+	if n := f.startCount(); n != 1 {
+		t.Fatalf("agent started %d times, want 1", n)
 	}
 }
 
@@ -391,7 +431,7 @@ func TestSamToolsProxy_ListenerFailureWithholdsSamTools(t *testing.T) {
 	if custom := serverNamed(t, f.agent.last(t), "custom-tools"); custom["url"] != "https://custom.example/mcp" {
 		t.Fatal("control: the user's own MCP server must be kept")
 	}
-	for _, env := range f.startups[len(f.startups)-1].envVars {
+	for _, env := range f.lastStartup(t).envVars {
 		if strings.Contains(env, "fixture-sam-token") || strings.HasPrefix(env, SamToolsURLEnvVar+"=") || strings.HasPrefix(env, "SAM_MCP_TOKEN=") {
 			t.Fatalf("withheld start leaked SAM tools access through env: %q", strings.SplitN(env, "=", 2)[0])
 		}
@@ -427,14 +467,14 @@ func TestSamToolsProxy_AddressVariableOnlyWhenProxied(t *testing.T) {
 		f := newSamToolsFixture(t, nil)
 		f.start(t, "")
 		url := serverNamed(t, f.agent.last(t), SamMcpServerName)["url"].(string)
-		if got, n := envValue(f.startups[0].envVars); n != 1 || got != url {
+		if got, n := envValue(f.lastStartup(t).envVars); n != 1 || got != url {
 			t.Fatalf("%s = %q (%d entries), want the local address %q", SamToolsURLEnvVar, got, n, url)
 		}
 	})
 	t.Run("direct", func(t *testing.T) {
 		f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
 		f.start(t, "")
-		if _, n := envValue(f.startups[0].envVars); n != 0 {
+		if _, n := envValue(f.lastStartup(t).envVars); n != 0 {
 			t.Fatal("direct agent got a local SAM tools address")
 		}
 	})

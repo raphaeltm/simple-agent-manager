@@ -174,7 +174,11 @@ func (s *samToolsState) ensure(ctx context.Context, cfg SamToolsConfig, proxyCfg
 	if err := ns.Confirm(ctx, cfg.Inspector, containerID); err != nil {
 		_ = proxy.Close()
 		s.port.Store(0)
-		return "", &samToolsFallbackError{reason: samToolsFallbackContainerChanged, err: err}
+		reason := samToolsFallbackNamespaceUnresolved // the check itself failed, e.g. an inspect timeout
+		if errors.Is(err, samtools.ErrContainerChanged) {
+			reason = samToolsFallbackContainerChanged
+		}
+		return "", &samToolsFallbackError{reason: reason, err: err}
 	}
 	s.proxy, s.namespace = proxy, ns.ID
 	proxyCfg.Logger.Info("SAM tools proxy listening inside the devcontainer", "port", proxy.Port())

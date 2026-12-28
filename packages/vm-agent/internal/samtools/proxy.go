@@ -1,12 +1,13 @@
 // Package samtools serves one chat's SAM tools (the sam-mcp server) on an address only that
 // chat's coding agent can reach, and adds the chat's SAM tools token to every request it
 // forwards to the control plane. The coding agent is configured with the local address and no
-// token, so nothing it can print, or be talked into sending, carries a SAM credential.
+// token, so nothing it can print, or be talked into sending, carries the SAM tools token.
 //
 // Who may call is decided by the kernel, not by anything in the request: on a rented VM the
 // listener is opened inside the devcontainer's network namespace (listenInNamespace), so only
-// processes in that container can connect to it. The request carries no credential; whatever
-// can reach the listener acts as the chat. Every path that could relay traffic to a port inside
+// processes in that namespace can connect to it: the container, and any sidecar a compose file
+// joins to the container's network. The request carries no credential; whatever can reach the
+// listener acts as the chat. Every path that could relay traffic to a port inside
 // the container (workspace port URLs, local forward) refuses this listener's port by identity
 // (server/proxy_guard.go).
 package samtools

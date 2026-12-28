@@ -48,8 +48,9 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - [x] SessionHost: open the chat's listener at agent start; agent-facing MCP list replaces the sam-mcp
       URL with the local URL and an empty token; close on host stop; reopen when the container changes
 - [x] Codex/Vibe/ACP consume the agent-facing list; Codex no longer requires a sam-mcp bearer token when proxied
-- [x] Fallback: if the listener cannot open, use today's direct config, record a stored warning naming the
-      one condition (node error reporter), and treat the chat as not proxied everywhere (renewal restart path).
+- [x] Fallback: if the listener cannot open, start without SAM tools (withheld); for every other failure use
+      today's direct config. Either way record a warning naming the one condition through the node error
+      reporter (platform_errors), and never treat a direct-config chat as proxied (renewal restart path).
       Rule 42: backlog task to switch to fail-closed, referenced next to the branch; test named as temporary
 - [x] Renewal: proxied running agent -> no restart after a renewal
 - [x] Port guard: workspace port proxy and local forward refuse a SAM tools listener port by identity
@@ -77,10 +78,17 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - `internal/acp/session_host_sam_tools_test.go`: through `startSelectedAgent` with a fake devcontainer
   (fake docker) and a fake TLS SAM endpoint: agent gets local URL, no header, no token in env; call reaches
   SAM with token; renewal without restart; restart keeps listener, Stop closes it; Codex config without
-  token (direct control); fallback per reason recorded via the error reporter (stored in platform_errors);
+  token (direct control); fallback per reason recorded via the error reporter (a recording reporter in the
+  test; production's reporter writes platform_errors);
   fallback restart not proxied; disabled / no SAM entry opens nothing. Root-only
   `session_host_sam_tools_linux_test.go`: rebuilt container (new namespace) gets a new listener.
-  Each wiring change reverted once: its test went red.
+  `session_host_sam_tools_paths_test.go`: RestoreAgent (wake, VM agent restart) and the monitor restart after
+  a stop both keep a live listener at the configured port, and the relay guard's port equals the agent's;
+  Vibe config and the real `docker exec` arguments and env file carry no token (direct controls); a
+  container that changed during open closes the listener (`container_changed_during_open`), a failed check
+  is `container_namespace_unresolved`.
+  Each wiring change reverted once: its test went red (validator round 2: port+1, Vibe list, Confirm call,
+  reason classification, address variable at start).
 - `internal/server/sam_tools_test.go`: port URL and local forward refuse a chat's listener port (no request
   reaches SAM), with dev-port and other-workspace controls; proxied renewal never restarts or reports;
   standalone runtimes are not enabled. Each guard deleted once: its test went red.
@@ -101,7 +109,7 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - [ ] SAM tool calls work through the proxy end to end on a staging rented VM (Claude Code and Codex)
 - [x] Renewal swaps the token without restarting a proxied agent (local tests)
 - [x] A port-exposure request for the proxy port is refused; an ordinary port still works (local tests)
-- [ ] Listener comes back after agent process restart and VM agent restart; config names the live port
+- [x] Listener comes back after agent process restart and VM agent restart; config names the live port (local tests; live check on staging pending)
 - [x] Fallback is recorded in stored data and the chat is never treated as proxied (local tests)
 - [ ] Benchmark numbers (p50/p95/p99 small calls, large payloads, parallel chats, VM agent CPU/memory) in PR and idea
 
