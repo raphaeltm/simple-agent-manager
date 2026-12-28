@@ -228,7 +228,7 @@ describe('deterministic quality-program CI wiring', () => {
     expect(workflow.jobs['vm-agent'].steps.at(-1).with).toMatchObject({
       mode: 'walltime',
       'working-directory': 'packages/vm-agent',
-      run: 'go test -bench=. ./internal/acp ./internal/messagereport ./internal/resourcehistory',
+      run: 'go test -bench=. ./internal/acp ./internal/messagereport ./internal/resourcehistory ./internal/samtools',
     });
   });
 });

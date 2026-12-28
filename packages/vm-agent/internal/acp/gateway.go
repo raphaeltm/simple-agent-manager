@@ -296,6 +296,8 @@ type GatewayConfig struct {
 	// When non-empty, these are converted to acpsdk.McpServer entries
 	// and passed in NewSession/LoadSession requests.
 	McpServers []McpServerEntry
+	// SamTools configures the local SAM tools proxy (session_host_sam_tools.go).
+	SamTools SamToolsConfig
 	// ModelOverride, if non-empty, overrides the model fetched from user agent settings.
 	// Set by the control plane when an agent profile specifies a model.
 	SettingsResolved bool

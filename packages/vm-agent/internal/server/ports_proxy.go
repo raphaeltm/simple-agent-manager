@@ -72,6 +72,9 @@ func (s *Server) handleWorkspacePortProxy(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusForbidden, reservedAgentPortMessage(port))
 		return
 	}
+	if s.refuseSamToolsProxyPort(w, workspaceID, port, "port_proxy") {
+		return
+	}
 
 	targetURLStr := fmt.Sprintf("http://%s:%d", targetHost, port)
 

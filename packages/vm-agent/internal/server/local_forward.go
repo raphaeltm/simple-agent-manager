@@ -60,6 +60,9 @@ func (s *Server) handleWorkspaceLocalForward(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusForbidden, reservedAgentPortMessage(port))
 		return
 	}
+	if s.refuseSamToolsProxyPort(w, workspaceID, port, "local_forward") {
+		return
+	}
 
 	escapedForwardPath := localForwardEscapedPath(r, workspaceID, portValue)
 
