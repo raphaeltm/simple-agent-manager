@@ -139,7 +139,8 @@ async function claimWarmNodeCandidate(
     projectId: state.projectId,
     selections: [selection],
   });
-  if (!eligible.has(nodeId)) return { claimed: false, reason: 'not_authoritative', recorded: false };
+  if (!eligible.has(nodeId))
+    return { claimed: false, reason: 'not_authoritative', recorded: false };
   const doId = rc.env.NODE_LIFECYCLE.idFromName(nodeId);
   const stub = rc.env.NODE_LIFECYCLE.get(doId) as DurableObjectStub<NodeLifecycle>;
   await rc.assertRecoveryAuthority(state);

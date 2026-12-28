@@ -44,7 +44,7 @@ returned not claimed with no decision row and no log. Every refusal branch is si
 - Condition: "a workspace now occupies this node". Signal used by handoff: `nodes.warm_since`. They
   diverged because placement never cleared the signal. Fix the signal at the writer: each placement
   write runs in one D1 batch with `UPDATE nodes SET warm_since = NULL ... WHERE warm_since IS NOT
-  NULL AND EXISTS (the placed workspace)`, so the clear is atomic with the placement and costs no
+NULL AND EXISTS (the placed workspace)`, so the clear is atomic with the placement and costs no
   extra round trip.
 - When that clear changed a row, retire the DO warm timer with `markActive` (best effort; one DO
   RPC only on a warm node). `markActive` becomes serialized and only moves `warm → active` while

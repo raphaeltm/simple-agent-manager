@@ -3,12 +3,12 @@
  * claim/release transitions. One conditional write both proves live recovery
  * authority and records the exact node claim.
  */
+import { log } from '../lib/logger';
 import {
   isSessionRecoveryTaskAuthorized,
   type SessionRecoverySourceTaskGuard,
   sourceProjectMemberAuthoritySql,
 } from '../services/session-recovery-authority';
-import { log } from '../lib/logger';
 import type { NodeLifecycleEnv, WarmNodeClaimRefusalReason } from './node-lifecycle-types';
 
 const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled']);
