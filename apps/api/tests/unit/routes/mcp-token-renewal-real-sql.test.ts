@@ -9,6 +9,8 @@
  * only) and KV honours TTLs and prefix listing, so hard lifetimes and the revocation chain
  * expire the way they do in production without real-time waits.
  */
+import { readFileSync } from 'node:fs';
+
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { exportPKCS8, exportSPKI, generateKeyPair } from 'jose';
@@ -450,12 +452,30 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
     });
   });
 
-  describe('own-machine gate, from the stored node class', () => {
-    it('refuses an own machine with the designed status, mints nothing and counts nothing', async () => {
+  describe('own-machine gate, from the stored node class and enrollment facts', () => {
+    function enroll(factsJson: string | null): void {
+      sqlite
+        .prepare(
+          `INSERT INTO machine_enrollments (id, user_id, name, pool_scope, code_hash, expires_at,
+             install_id, node_id, facts_json, created_at, updated_at)
+           VALUES ('enrollment-own', ?, 'My machine', 'user', 'code-hash-own', '2026-12-26T00:00:00.000Z',
+             'install-own', ?, ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z')`
+        )
+        .run(USER_ID, OWN_NODE_ID, factsJson);
+    }
+
+    /** As the machine's broker sends it: with its shielded marker unless `extra` says otherwise. */
+    async function renewOwn(
+      extra: Record<string, unknown> = { slotSecretShielded: true }
+    ): Promise<{ status: number; json: Record<string, unknown> }> {
       await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS, { workspaceId: OWN_WORKSPACE_ID });
-      const result = await renew(await nodeBody(MCP_TOKEN, OWN_NODE_ID), {
-        workspaceId: OWN_WORKSPACE_ID,
-      });
+      return renew(
+        { ...(await nodeBody(MCP_TOKEN, OWN_NODE_ID)), ...extra },
+        { workspaceId: OWN_WORKSPACE_ID }
+      );
+    }
+
+    function expectRefusedUntouched(result: { status: number; json: Record<string, unknown> }) {
       expect(result.status).toBe(403);
       expect(result.json.error).toBe('MCP_TOKEN_RENEWAL_UNAVAILABLE');
       expect((result.json.details as { expiresAt: string }).expiresAt).toBe(
@@ -464,16 +484,87 @@ describe('MCP token renewal — real route, real SQL, real JWTs', () => {
       expect(kv.tokenCount()).toBe(1);
       expect(kv.raw(`mcp-renewed:${MCP_TOKEN}`)).toBeNull();
       expect(quotaCount(OWN_WORKSPACE_ID)).toBe(0);
+    }
+
+    it('an own Linux machine renews through the same route', async () => {
+      enroll(JSON.stringify({ hostname: 'box', os: 'linux', arch: 'amd64', vcpu: 4 }));
+      const result = await renewOwn();
+      expect(result.status).toBe(200);
+      expect(result.json.renewed).toBe(true);
+      expect(quotaCount(OWN_WORKSPACE_ID)).toBe(1);
+    });
+
+    it("accepts the body an own machine's broker forwards, field for field", async () => {
+      // The same file the broker's Go test checks its forwarded fields against.
+      const forwarded = JSON.parse(
+        readFileSync(
+          new URL(
+            '../../../../../packages/vm-agent/internal/machine/testdata/mcp-token-renewal-forwarded.json',
+            import.meta.url
+          ),
+          'utf8'
+        )
+      ) as Record<string, unknown>;
+      enroll(JSON.stringify({ hostname: 'box', os: 'linux', arch: 'amd64', vcpu: 4 }));
+      const real = await nodeBody(MCP_TOKEN, OWN_NODE_ID);
+      const body = Object.fromEntries(
+        Object.entries(forwarded).map(([key, value]) => [
+          key,
+          key in real ? real[key as keyof typeof real] : value,
+        ])
+      );
+      await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS, { workspaceId: OWN_WORKSPACE_ID });
+      const result = await renew(body, { workspaceId: OWN_WORKSPACE_ID });
+      expect(result.status).toBe(200);
+      expect(result.json.renewed).toBe(true);
+    });
+
+    it("an own Linux machine is refused without its broker's shielded marker", async () => {
+      enroll(JSON.stringify({ hostname: 'box', os: 'linux', arch: 'amd64', vcpu: 4 }));
+      // A broker from before the check sends no marker; a false one is the same.
+      expectRefusedUntouched(await renewOwn({}));
+      expectRefusedUntouched(await renewOwn({ slotSecretShielded: false }));
+      expect(await validateActiveWorkspaceMcpToken(env, MCP_TOKEN)).not.toBeNull();
+    });
+
+    it('reads the enrollment of the hosting machine, not of another one', async () => {
+      // Another machine of the same user is Linux; this one is a Mac.
+      insertNode('node-own-linux', 'vm', 'user-owned');
+      sqlite
+        .prepare(
+          `INSERT INTO machine_enrollments (id, user_id, name, pool_scope, code_hash, expires_at,
+             install_id, node_id, facts_json, created_at, updated_at)
+           VALUES ('enrollment-linux', ?, 'Other', 'user', 'code-hash-linux', '2026-12-26T00:00:00.000Z',
+             'install-linux', 'node-own-linux', ?, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z')`
+        )
+        .run(USER_ID, JSON.stringify({ os: 'linux', arch: 'amd64' }));
+      enroll(JSON.stringify({ hostname: 'mac', os: 'darwin', arch: 'arm64', vcpu: 8 }));
+      expectRefusedUntouched(await renewOwn());
+    });
+
+    it('an own Mac is refused with the designed status, mints nothing and counts nothing', async () => {
+      enroll(JSON.stringify({ hostname: 'mac', os: 'darwin', arch: 'arm64', vcpu: 8 }));
+      expectRefusedUntouched(await renewOwn());
       // The session keeps its token until the hard lifetime, as before renewal existed.
       expect(await validateActiveWorkspaceMcpToken(env, MCP_TOKEN)).not.toBeNull();
     });
 
-    it('the same workspace on a managed VM is renewed (control)', async () => {
+    it('an own machine with no enrollment record is refused (fails closed)', async () => {
+      expectRefusedUntouched(await renewOwn());
+    });
+
+    it('an own machine whose facts are unreadable or name another OS is refused (fails closed)', async () => {
+      enroll('{not json');
+      expectRefusedUntouched(await renewOwn());
+      sqlite
+        .prepare('UPDATE machine_enrollments SET facts_json = ? WHERE node_id = ?')
+        .run(JSON.stringify({ os: 'windows', arch: 'amd64' }), OWN_NODE_ID);
+      expectRefusedUntouched(await renewOwn());
+    });
+
+    it('the same workspace on a managed VM is renewed without enrollment facts (control)', async () => {
       sqlite.prepare("UPDATE nodes SET node_class = 'managed' WHERE id = ?").run(OWN_NODE_ID);
-      await storeSessionToken(MCP_TOKEN, 20 * HOUR_MS, { workspaceId: OWN_WORKSPACE_ID });
-      const result = await renew(await nodeBody(MCP_TOKEN, OWN_NODE_ID), {
-        workspaceId: OWN_WORKSPACE_ID,
-      });
+      const result = await renewOwn();
       expect(result.status).toBe(200);
       expect(result.json.renewed).toBe(true);
     });

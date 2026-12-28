@@ -30,16 +30,17 @@
  * successor, and the chain index (`recordMcpTokenSuccessor`) lets revoking any token of the
  * chain reach every successor (`revokeMcpToken`).
  *
- * Two runtimes do not renew and get the designed refusal MCP_TOKEN_RENEWAL_UNAVAILABLE,
- * decided from the node row D1 binds the workspace to:
+ * Some runtimes do not renew and get the designed refusal MCP_TOKEN_RENEWAL_UNAVAILABLE,
+ * decided from stored data (`renewalUnavailableReason`):
  * - Instant (cf-container): the standalone agent and the coding agent share one container,
  *   so a renew route usable from there would let the container extend its own SAM tool
  *   access without bound; the hard lifetime is the bound, and a wake mints a new token.
  *   Tracked by idea 01MAVHBM66HWR2MZ2EZGP0MKH1.
- * - Own machines (`nodes.node_class = 'user-owned'`): the separation between the slot
- *   agent and the coding agent has not been verified there. Tracked by idea
- *   01MAW0S18AH1DVTBHE8R17RNNT.
- * Both keep the behavior they had before renewal existed: SAM tools end at the hard
+ * - Own machines other than Linux (`nodes.node_class = 'user-owned'` whose enrollment facts
+ *   do not say linux), and own Linux machines whose broker did not vouch for the workspace's
+ *   slot (`slotSecretShielded`). Own Linux machines renew through the machine's broker.
+ *   Tracked by idea 01MAW0S18AH1DVTBHE8R17RNNT.
+ * Those keep the behavior they had before renewal existed: SAM tools end at the hard
  * lifetime.
  *
  * Attempts are rate limited per workspace with one atomic D1 upsert
@@ -49,7 +50,6 @@ import {
   DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS,
   DEFAULT_MCP_TOKEN_RENEWAL_LIMIT_PER_HOUR,
   DEFAULT_MCP_TOKEN_RENEWAL_MIN_AGE_SECONDS,
-  isUserOwnedNodeClass,
 } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
@@ -79,13 +79,23 @@ import {
 } from './mcp-token';
 import { readMcpTokenWorkspaceAuthority } from './mcp-token-lifecycle';
 import {
-  isInstantRuntimeBinding,
+  type RenewalUnavailableReason,
+  renewalUnavailableReason,
+} from './mcp-token-renewal-runtime-gate';
+import {
   loadWorkspaceCallbackTokenBinding,
   workspaceBoundToNode,
   type WorkspaceCallbackTokenBinding,
 } from './workspace-callback-token-binding';
 import { verifyRenewalNodeCredential } from './workspace-callback-token-renewal';
 import { consumeWorkspaceRenewalQuota } from './workspace-callback-token-renewal-rate-limit';
+
+const RENEWAL_UNAVAILABLE_MESSAGES: Record<RenewalUnavailableReason, string> = {
+  instant_runtime: 'Instant workspaces get a new SAM MCP token when they wake',
+  own_machine_macos: 'SAM MCP tokens on an own Mac are not renewed',
+  own_machine_os_unknown: 'SAM MCP tokens on this own machine are not renewed',
+  own_machine_slot_unshielded: 'SAM MCP tokens are not renewed for this workspace on this machine',
+};
 
 /** Designed refusal for a runtime that does not renew. Not a credential error. */
 export const MCP_TOKEN_RENEWAL_UNAVAILABLE = 'MCP_TOKEN_RENEWAL_UNAVAILABLE';
@@ -189,16 +199,6 @@ function belongsToWorkspace(
   );
 }
 
-/** Why this runtime does not renew, or null when it does (rule 51: stored data only). */
-function renewalUnavailableReason(binding: WorkspaceCallbackTokenBinding | null): string | null {
-  if (!binding) return null;
-  // Tracked placeholder (rule 42): idea 01MAVHBM66HWR2MZ2EZGP0MKH1.
-  if (isInstantRuntimeBinding(binding)) return 'instant_runtime';
-  // Tracked placeholder (rule 42): idea 01MAW0S18AH1DVTBHE8R17RNNT.
-  if (isUserOwnedNodeClass(binding.nodeClass)) return 'own_machine';
-  return null;
-}
-
 export async function renewWorkspaceMcpToken(
   env: Env,
   input: {
@@ -207,6 +207,8 @@ export async function renewWorkspaceMcpToken(
     nodeId: string;
     nodeToken: string;
     mcpToken: string;
+    /** An own machine's broker says the workspace's slot secret is shielded. */
+    slotSecretShielded?: boolean;
   },
   nowMs = Date.now()
 ): Promise<McpTokenRenewalResult> {
@@ -268,7 +270,8 @@ export async function renewWorkspaceMcpToken(
   // The same user, membership and workspace verdict every tool call applies. A permanent
   // verdict ends renewal for this token. A recoverable one (a suspended user or membership,
   // a workspace or node that is not running) only holds it: the agent keeps the token and
-  // asks again, so restoring access restores renewal before the hard lifetime.
+  // asks again, so restoring access restores renewal before the hard lifetime, provided the
+  // token has not idled out (MCP_TOKEN_TTL_SECONDS) meanwhile.
   const authority = await readMcpTokenWorkspaceAuthority(env, data);
   if (authority.verdict?.revoke) {
     return refuseRenewal(workspaceId, mcpToken, authority.verdict.reason);
@@ -280,7 +283,9 @@ export async function renewWorkspaceMcpToken(
   const expiresAt = new Date(hardExpiryMs).toISOString();
 
   // Not counted against the quota: the agent stops asking about this token on this answer.
-  const unavailable = renewalUnavailableReason(binding);
+  const unavailable = await renewalUnavailableReason(env, binding, {
+    slotSecretShielded: input.slotSecretShielded === true,
+  });
   if (unavailable) {
     log.info('mcp_token.renewal_unavailable', {
       workspaceId,
@@ -292,9 +297,7 @@ export async function renewWorkspaceMcpToken(
     throw new AppError(
       403,
       MCP_TOKEN_RENEWAL_UNAVAILABLE,
-      unavailable === 'instant_runtime'
-        ? 'Instant workspaces get a new SAM MCP token when they wake'
-        : 'SAM MCP tokens on own machines are not renewed',
+      RENEWAL_UNAVAILABLE_MESSAGES[unavailable],
       { expiresAt }
     );
   }
