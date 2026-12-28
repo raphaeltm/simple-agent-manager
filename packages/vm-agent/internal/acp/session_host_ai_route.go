@@ -111,7 +111,6 @@ func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType
 	case !startsDirect(use, reason):
 		return nil, h.refuseAIRoute(reason, err)
 	default: // temporary: tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42)
-		h.samTools.dropListener()
 		h.recordDirectAIKey("warn", use, reason, "devcontainer", err)
 		return cred, nil
 	}
@@ -188,8 +187,7 @@ func (h *SessionHost) aiRouteUseOf(agentType string, cred *agentCredential) aiRo
 }
 
 // checkAIEndpoint refuses an AI proxy address on another host than SAM's API: the workspace
-// credential must not travel there. That the address is https is the listener's own check
-// (samtools.Proxy.AIBaseURL).
+// credential must not travel there. That the address is https is samtools.UsableEndpoint's check.
 func (h *SessionHost) checkAIEndpoint(base string) error {
 	endpoint, err := neturl.Parse(base)
 	if err != nil {

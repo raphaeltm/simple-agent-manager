@@ -120,7 +120,9 @@ type samToolsState struct {
 // agentURL is stored once, when the decision is made, so a token renewal never sees a half-prepared
 // start as "not proxied" and restarts the new process for nothing.
 func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID string) {
-	h.samTools.agentURL.Store(h.decideSamToolsProxy(ctx, containerID))
+	agentURL := h.decideSamToolsProxy(ctx, containerID)
+	h.samTools.agentURL.Store(agentURL)
+	h.samTools.closeUnused(agentURL)
 }
 
 func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
@@ -129,9 +131,6 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	// with no token and SAM_MCP_URL, and a renewal restarts nothing.
 	aiRoute := h.samTools.ai.Load()
 	if url, ok := h.samToolsLocalEntry(); ok {
-		if aiRoute == nil {
-			h.samTools.dropListener()
-		}
 		return &url
 	}
 	cfg := h.config.SamTools
@@ -157,12 +156,6 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	if err == nil {
 		url := proxy.URL()
 		return &url
-	}
-	// A listener left from an earlier start would keep serving inside the container although this
-	// process is not proxied; withheld must mean no SAM tools access at all. The AI route's own
-	// listener stays: the agent about to start is configured with its address.
-	if aiRoute == nil {
-		h.samTools.dropListener()
 	}
 	if samToolsWithheld[reason] {
 		slog.Error("SAM tools proxy could not be opened safely; agent starts without SAM tools",
@@ -269,6 +262,20 @@ func (s *samToolsState) close() {
 	s.closeLocked()
 	s.agentURL.Store(nil)
 	s.ai.Store(nil)
+}
+
+// closeUnused closes a listener left from an earlier start when the agent about to start uses it for
+// neither its AI route nor SAM tools (agentURL). It would keep serving inside the container although
+// this process is not proxied; withheld must mean no SAM tools access at all.
+func (s *samToolsState) closeUnused(agentURL *string) {
+	if s.ai.Load() != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proxy != nil && (agentURL == nil || *agentURL != s.proxy.URL()) {
+		s.closeLocked()
+	}
 }
 
 // dropListener closes the listener without touching agentURL, which the caller is about to set.

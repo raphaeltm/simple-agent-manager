@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -85,7 +86,7 @@ type ownSignIn struct {
 	name, agentType string
 	use             aiRouteUse
 	cred            func(api string) *agentCredential
-	// address and post are the agent's address for the call, from its environment, and the call.
+	// address is the agent's address for the call, from its environment; reply is SAM's answer.
 	address func(env []string) string
 	reply   string
 	// keyEnv is the variable that holds the agent's AI key, "" for a subscription.
@@ -256,6 +257,47 @@ func TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed(t *testing.T) {
 					tc.prepare(f)
 				}
 				f.assertFellBack(t, s, f.start(t, s), tc.reason, "warn", "devcontainer")
+			})
+		}
+	}
+}
+
+// A fallback after a routed start: SAM tools keep the listener they share with the route, at the same
+// address, and it no longer answers for the sign-in. Without SAM tools nothing uses it, so it closes.
+func TestAIRoute_FallbackKeepsTheListenerOnlyForSamTools(t *testing.T) {
+	for _, s := range ownSignIns() {
+		for _, samTools := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, SAM tools %v", s.name, samTools), func(t *testing.T) {
+				f := newOwnSignInFixture(t, nil)
+				if !samTools {
+					f.host.SetMcpServers(nil)
+				}
+				address := s.address(f.start(t, s))
+				port := f.host.SamToolsProxyPort()
+				if port == 0 || port != urlPort(t, address) {
+					t.Fatal("control: the first start is not routed")
+				}
+				f.sam.URL = "http://api.example.test"
+				f.host.config.ControlPlaneURL = f.sam.URL
+				f.start(t, s)
+				if n := len(f.records(s.use.directReport())); n != 1 {
+					t.Fatalf("%d records of the fallback, want 1", n)
+				}
+				if f.host.AgentUsesSamToolsProxy() != samTools {
+					t.Fatalf("SAM tools through the listener = %v, want %v", !samTools, samTools)
+				}
+				if !samTools {
+					if f.host.SamToolsProxyPort() != 0 {
+						t.Fatal("a listener nothing uses is still open")
+					}
+					return
+				}
+				if f.host.SamToolsProxyPort() != port {
+					t.Fatal("SAM tools lost the listener they were using")
+				}
+				if status, _ := postJSON(t, http.DefaultClient, address); status != http.StatusServiceUnavailable {
+					t.Fatalf("the closed route answered %d, want 503", status)
+				}
 			})
 		}
 	}
