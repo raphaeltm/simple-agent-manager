@@ -126,7 +126,7 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - [x] Name the leftover child that holds the stop for 90 s, from the node itself (docker run --sig-proxy=false; PR #3342)
 - [x] Send the design to the coordinator and wait for the reply before building the restore path
 - [x] Transition table for the restore (states, events, durable effects, refused operations)
-- [ ] Fix the slow stop (own first PR)
+- [x] Fix the slow stop (own first PR): #3342, merged 97081d2
 - [x] Keep one file per chat on rented VMs too; delete it when the chat or workspace ends; skip and record a
       malformed file; at start remove files of workspaces that no longer exist
 - [x] At start: bring back workspaces as running, list remembered chats as `starting` before HTTP is served,
@@ -158,3 +158,19 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
   dropping the "running" upsert turns `TestAgentRestartOnARentedVMKeepsItsChats/killed` red.
 - After every attempt fails (including the fresh start) the VM lists no host and the existing verdict applies; the
   next prompt starts the agent (`resumeForPrompt`).
+- Review fixes (2026-12-28 evening), each guard reverted once and its test red:
+  - security: no chat kept whose endpoint address carries a credential (`TestAChatWhoseEndpointAddressCarriesAKeyIsNotKept`);
+    a stopped chat's unreadable record and unfinished writes removed (`TestNothingOfAStoppedChatStays`, three guards);
+    SAM redacts the reported reason (`shows and keeps no secret ...`). M3 (the continuation count comes from the
+    agent) is kept by design: only the agent knows when a turn finished normally, and a caller holding the workspace
+    callback token can already make the chat's agent work; reasoned in `agent-restart-report.ts`.
+  - validator: a finished turn drops an unreported cut-off (`TestTellingSAMOfAReturnEnds`); the cut-off message is
+    refused by the restarted agent (`TestSAMHearsOfTheTurnARestartCutOff`, test agents now get a runtime id per
+    process); the restart notice is asserted; container tests read the id from stdout (pull-safe, run with
+    `alpine:3` removed); main wiring pinned (`main_resume_test.go`, red when resume moves after serving); a given-up
+    chat with an open task is told its task ends (the sweep's dead-runtime path ends it after the mismatch grace,
+    checked in the real sweep), without a task it is told a message restarts it; give-up messages bounded to one per
+    return (`TestAPromptStartsAChatThatWasGivenUp`).
+  - Full race run of `internal/server` and `internal/acp`: green except three tests that read this workspace's
+    `CODEX_HOME`; they pass with it unset.
+- Open: sleep and wake after a restore (local test + live), Codex local test, staging proof, GCP own-Linux proof.
