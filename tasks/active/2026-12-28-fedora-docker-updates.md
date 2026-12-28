@@ -56,12 +56,13 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
   disconnected network returns `sources_unreachable` despite cached metadata, with no changes.
   Only the Docker daemon answer is stubbed to the installed RPM version; all inventory/history,
   repository refresh, native confirmations, downloads and installation use the production path.
-- Removed 21 guards independently; their targeted tests failed behaviorally, then code was restored:
+- Removed 22 guards independently; their targeted tests failed behaviorally, then code was restored:
   default manager; unique/matching engine; unfinished history; package allowlist; forbidden actions;
   exact final plan; summary counts; unknown rows; replacement identity; version grammar; downgrade
   option; metadata refresh; unavailable-source refusal; signature-bypass prevention; health deadline;
   output budget; cancellation before approval; validation before answering; installation protection;
-  download cancellation. Process tests use real child processes and pipes.
+  download cancellation; one shared preparation deadline across package-manager selection.
+  Process tests use real child processes and pipes.
 - `go test ./internal/machine`, `go vet ./internal/machine`, dnf race tests, www build/typecheck/lint and
   internal links passed. Whole Go module tests passed with `CODEX_HOME` unset. Native staging button,
   chat recovery and genuine second-factor proof still pending; container tests do not replace them.
@@ -84,6 +85,11 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - Coordinator proposes a disposable GitHub runner with a Fedora Cloud VM for the live own-machine
   test; prepare this without platform credentials or rental. Parent merge and smoke-user factor
   release remain prerequisites. No rented server or external test VM has been created yet.
+- Integrated parent `47a703a63`, preserving its factor/session checks and corrected chat-resumption
+  documentation. Fedora now shares the parent's preparation deadline across inventory, history and
+  both confirmations, and uses the canonical bounded Docker health probe after installation. New
+  deadline regression and all 22 guard mutations pass their expected checks. Go/security delta
+  re-reviews pass; the lifecycle remains inherited without independent changes.
 
 - https://docs.docker.com/engine/install/fedora/
 - https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html

@@ -29,7 +29,7 @@ type toolReport struct {
 
 // toolResult is how an update ended. Problem is one of the words below, never output of a program:
 // that could hold an address with a password in it. What programs said about errors is in the machine's
-// journal.
+// package-manager or service logs.
 type toolResult struct {
 	Status  string `json:"status"`
 	Problem string `json:"problem,omitempty"`

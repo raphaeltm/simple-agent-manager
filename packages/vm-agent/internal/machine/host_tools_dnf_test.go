@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeDNFHost struct {
@@ -244,6 +245,39 @@ func TestDNFPostInstallHealthHasAnIndependentDeadline(t *testing.T) {
 	}
 	if got := h.updateDocker(t.Context()); got.Status != toolUpdated || !checked {
 		t.Fatalf("%+v checked=%v", got, checked)
+	}
+}
+
+func TestDNFPreparationKeepsOneDeadline(t *testing.T) {
+	f := fedoraHost(t)
+	h := f.tools()
+	var first time.Time
+	checked := 0
+	check := func(ctx context.Context) {
+		t.Helper()
+		deadline, bounded := ctx.Deadline()
+		if !bounded {
+			t.Fatal("package preparation command has no timeout")
+		}
+		if first.IsZero() {
+			first = deadline
+		} else if !deadline.Equal(first) {
+			t.Fatal("switching package managers reset the preparation deadline")
+		}
+		checked++
+	}
+	h.run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if name != "docker" {
+			check(ctx)
+		}
+		return f.run(ctx, name, args...)
+	}
+	h.confirmDNF = func(ctx context.Context, args []string, validate func(string) error) error {
+		check(ctx)
+		return f.confirm(ctx, args, validate)
+	}
+	if got := h.updateDocker(t.Context()); got.Status != toolUpdated || checked != 7 {
+		t.Fatalf("%+v checked=%d", got, checked)
 	}
 }
 
