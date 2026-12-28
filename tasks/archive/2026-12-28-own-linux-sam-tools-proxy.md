@@ -70,7 +70,7 @@ Macs follow in their own PRs.
       leaves the others alone; reopen paths re-check the namespace; the broker logs unanswered calls
 - [x] Slot agent: a stand-in at a local address gets the address with no token and `SAM_MCP_URL`,
       counts as proxied (no renewal restart); a loopback control plane with a real token stays direct
-- [ ] Live proof on the GCP test machine (staging): chat uses SAM tools with no token in the slot;
+- [x] Live proof on the GCP test machine (staging): chat uses SAM tools with no token in the slot;
       machine service restart and slot restart under a running chat keep SAM tools working
 
 ## Conditions from the #3328 owner and the coordinator (2026-12-28)
@@ -87,12 +87,12 @@ Macs follow in their own PRs.
       the live proof).
 - [x] The renewal reply to the slot carries only the chat's stand-in, never a real token; the successor
       stays in the private record. PR states what a chat gains by calling the broker's renewal itself.
-- [ ] The slot record file is root-only and outside every directory a slot container mounts; nothing the
+- [x] The slot record file is root-only and outside every directory a slot container mounts; nothing the
       machine sends to a slot echoes the new field (checked on the real machine in the live proof).
 - [x] A record written by an older service (no new field) means "not proxied, behave as today" and is
       never wiped (rule 73): tests with and without the field.
 - [x] A renewal through the broker that carries a real (pre-update) token works exactly as today.
-- [ ] Live proof: after a machine-service restart and after a slot restart the chat's next SAM tool call
+- [x] Live proof: after a machine-service restart and after a slot restart the chat's next SAM tool call
       works unattended; no real token in the slot's state.db, environment or agent config (presence only).
 
 ## Evidence
@@ -120,6 +120,32 @@ Macs follow in their own PRs.
 - Old slot agents accept `http://127.0.0.1:<port>` entries (`normalizeMcpServers`, unchanged); an
   old agent restarts an idle agent once on a same-stand-in renewal and gets SAM's refusal when it tries
   to rotate a stand-in after a restart; both are harmless because the machine service already rotated.
+
+- Validator re-run MEDIUM: the slot agent's relay refusal read only in-memory chat entries, empty after
+  the agent restarts until a chat is used, while the machine service has already reopened the listener.
+  `isSamToolsProxyPort` now reads persisted entries too (6b397c351);
+  `TestRelaysRefuseAMachineListenerAfterTheAgentRestarts` goes red when persisted entries are ignored.
+- Live proof (staging `sammy.party`, a GCP test VM joined as an own machine, Claude chats pinned to it;
+  runs on 626bfa88a and 6b397c351):
+  - The chat called get_instructions successfully; `SAM_MCP_URL=http://127.0.0.1:<port>/mcp`, and
+    `SAM_MCP_TOKEN` is absent from its environment.
+  - `/opt/sam/state` 700, `slots` 700, the record 600, all root; not mounted into the slot or its
+    inner Docker.
+  - Real token (presence only, by length and hash prefix): 0 matches in the ~58,600 files the slot
+    sees (its whole root including mounts, so its state.db and agent config), 0 in mount sources, 0
+    in process environments and 0 in command lines of the slot's processes. The stand-in appears only
+    in the slot agent's state.db and in no process environment.
+  - Stand-in presented straight to SAM: 401. tools/list through the listener inside the slot: 200.
+    Nothing listens on the port in the machine's own network.
+  - Real port-forward route (`port-access` then `ws-<id>--<port>`): 403 "reserved" for the listener
+    port; 200 for a control server on port 3000 in the same slot. Again after the slot restarted,
+    before the chat was used again.
+  - `systemctl restart sam-machine.service` and `docker restart` of the slot under the running chat:
+    the listener is back at its port, and the next get_instructions succeeds unattended.
+  - Not exercised live: a SAM workspace restart or rebuild (token rotation) and a broker renewal;
+    both are covered by machine tests (`TestARestartRotatesTheKeptTokensBeforeTheSlotHearsOfIt`,
+    `TestBrokerRenewsAStandInWithTheRealTokenAndKeepsTheRenewedOne`). An owner-run tunnel that
+    forwards to the port by hand is out of reach of any SAM-side check (documented).
 
 ## Acceptance criteria
 
