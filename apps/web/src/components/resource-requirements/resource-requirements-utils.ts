@@ -1,5 +1,10 @@
-import type { ResourceRequirements } from '@simple-agent-manager/shared';
-import { normalizeResourceRequirements } from '@simple-agent-manager/shared';
+import {
+  isRequiredOs,
+  normalizeResourceRequirements,
+  type RequiredOs,
+  RESOURCE_REQUIREMENT_FIELDS,
+  type ResourceRequirements,
+} from '@simple-agent-manager/shared';
 
 import { expectJsonRecord } from '../../lib/runtime-validation';
 
@@ -8,6 +13,7 @@ export interface ResourceRequirementsFormState {
   minMemoryGb: string;
   minDiskGb: string;
   exclusiveNode: boolean | undefined;
+  requiredOs?: RequiredOs;
   /** Set when stored JSON could not be parsed or validated; prevents accidental overwrite on save. */
   storedJsonError?: string;
   /** Per-field stored errors — only cleared when that specific field is edited. */
@@ -26,6 +32,7 @@ export const EMPTY_RESOURCE_STATE: ResourceRequirementsFormState = {
 };
 
 export interface ResourceValidationErrors {
+  requiredOs?: string;
   minVcpu?: string;
   minMemoryGb?: string;
   minDiskGb?: string;
@@ -106,12 +113,19 @@ export function clearStoredFieldError(
 }
 
 
-const KNOWN_FIELDS = new Set(['minVcpu', 'minMemoryGb', 'minDiskGb', 'exclusiveNode']);
+const KNOWN_FIELDS = new Set<string>(RESOURCE_REQUIREMENT_FIELDS);
+
+const OS_LABELS: Record<RequiredOs, string> = { any: 'Any OS', linux: 'Linux', macos: 'macOS' };
+
+export function formatRequiredOs(os: unknown): string | null {
+  return isRequiredOs(os) ? OS_LABELS[os] : null;
+}
+
 /**
  * Fields SAM used to accept and has since retired. They are dropped on read instead of being
  * preserved as opaque fields, so a stale stored value is not written back on the next save.
  * `maxCoTenants` was a per-node co-tenant count cap; placement is decided by CPU/memory/disk
- * reservations and `exclusiveNode` only.
+ * reservations and `exclusiveNode`.
  */
 const RETIRED_FIELDS = new Set(['maxCoTenants']);
 
@@ -138,12 +152,16 @@ export function deserializeResourceRequirements(
   const rawInvalidFields: Record<string, unknown> = {};
   const storedFieldErrors: Record<string, string> = {};
 
-  const state: ResourceRequirementsFormState = {
-    minVcpu: '',
-    minMemoryGb: '',
-    minDiskGb: '',
-    exclusiveNode: undefined,
-  };
+  const state = { ...EMPTY_RESOURCE_STATE };
+
+  if (req.requiredOs !== undefined) {
+    if (isRequiredOs(req.requiredOs)) {
+      state.requiredOs = req.requiredOs;
+    } else {
+      rawInvalidFields.requiredOs = req.requiredOs;
+      storedFieldErrors.requiredOs = 'Choose a supported operating system.';
+    }
+  }
 
   for (const field of NUMERIC_FIELDS) {
     const v = req[field];
@@ -206,6 +224,7 @@ function buildRawRequirements(state: ResourceRequirementsFormState): Record<stri
   if (state.minMemoryGb !== '') raw.minMemoryGb = Number(state.minMemoryGb);
   if (state.minDiskGb !== '') raw.minDiskGb = Number(state.minDiskGb);
   if (state.exclusiveNode !== undefined) raw.exclusiveNode = state.exclusiveNode;
+  if (state.requiredOs !== undefined) raw.requiredOs = state.requiredOs;
   return raw;
 }
 
@@ -215,6 +234,7 @@ export function hasAnyResourceValue(state: ResourceRequirementsFormState): boole
     state.minMemoryGb ||
     state.minDiskGb ||
     state.exclusiveNode !== undefined ||
+    state.requiredOs !== undefined ||
     (state._opaqueFields && Object.keys(state._opaqueFields).length > 0) ||
     (state._rawInvalidFields && Object.keys(state._rawInvalidFields).length > 0)
   );

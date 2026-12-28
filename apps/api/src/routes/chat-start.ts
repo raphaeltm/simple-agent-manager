@@ -21,6 +21,7 @@ import { enrichMessageWithMentions } from '../services/mention-enrichment';
 import { validateRunAgentConfiguration } from '../services/run-agent-configuration';
 import { resolveSkillProfile } from '../services/skills';
 import { markTaskFailedIfNonTerminal } from '../services/task-failure';
+import { validateInstantResources } from '../services/task-resource-layers';
 import { truncateTitle } from '../services/task-title';
 import { resolveWorkspaceRuntime } from '../services/workspace-runtime';
 import { requireRepositoryUserAccess } from './projects/_helpers';
@@ -151,6 +152,7 @@ chatStartRoutes.post(
       );
     }
 
+    validateInstantResources(project, resolvedProfile, body.resourceRequirements);
     const { enrichedMessage } = await enrichMessageWithMentions(
       message,
       db,
@@ -203,6 +205,10 @@ chatStartRoutes.post(
       executionStep: 'instant_persistence',
       priority: 0,
       agentProfileHint: resolvedProfile?.profileId ?? null,
+      resourceRequirementsJson: body.resourceRequirements?.requiredOs
+        ? JSON.stringify(body.resourceRequirements)
+        : null,
+      resourceRequirementsSource: body.resourceRequirements?.requiredOs ? 'task' : null,
       skillId: resolvedProfile?.skillId ?? null,
       skillHint: body.skillId ?? null,
       agentConfigurationId,

@@ -398,7 +398,7 @@ describe('submitTriggeredTask capacity-pool integration', () => {
       runtime: null,
       devcontainerConfigName: null,
       taskMode: null,
-      resourceRequirementsJson: JSON.stringify({ minMemoryGb: 12 }),
+      resourceRequirementsJson: JSON.stringify({ minMemoryGb: 12, requiredOs: 'macos' }),
       agentProfileResourceRequirementsJson: JSON.stringify({ minDiskGb: 0 }),
     });
     await seedProjectDefaultPool(env);
@@ -414,7 +414,7 @@ describe('submitTriggeredTask capacity-pool integration', () => {
       skillId: 'skill-1',
       taskMode: 'task',
       vmSizeOverride: null,
-      resourceRequirementsJson: JSON.stringify({ minVcpu: 4 }),
+      resourceRequirementsJson: JSON.stringify({ minVcpu: 4, requiredOs: 'linux' }),
       triggerName: 'Scheduled Capacity',
     });
 
@@ -431,14 +431,17 @@ describe('submitTriggeredTask capacity-pool integration', () => {
       resource_requirements_source: string | null;
       resolved_reservation_json: string;
     };
-    expect(JSON.parse(taskRow.resource_requirements_json ?? '{}')).toEqual({ minVcpu: 4 });
+    expect(JSON.parse(taskRow.resource_requirements_json ?? '{}')).toEqual({
+      minVcpu: 4,
+      requiredOs: 'linux',
+    });
     expect(taskRow.resource_requirements_source).toBe('trigger');
     const plan = JSON.parse(taskRow.resource_requirement_plan_json) as {
       intent: Record<string, unknown>;
     };
     expect(plan.intent).toMatchObject({
-      trigger: { minVcpu: 4 },
-      skill: { minMemoryGb: 12 },
+      trigger: { minVcpu: 4, requiredOs: 'linux' },
+      skill: { minMemoryGb: 12, requiredOs: 'macos' },
       agentProfile: { minDiskGb: 0 },
       project: { exclusiveNode: false },
     });
@@ -452,6 +455,7 @@ describe('submitTriggeredTask capacity-pool integration', () => {
     expect(reservation).toMatchObject({
       cpuMillis: 4000,
       memoryMb: 12 * 1024,
+      requiredOs: 'linux',
       diskMb: 0,
       exclusiveNode: false,
     });

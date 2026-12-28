@@ -11,7 +11,7 @@ import type {
   DefaultCapacityPoolEffectiveState,
   PlacementRolloutDiagnostic,
   ResolvedResourceReservation,
-  ResourceRequirements,
+  ResourceDefaults,
   ResourceRequirementsSource,
   ResourceResolutionInput,
   TaskMode,
@@ -122,8 +122,8 @@ export interface TaskStartPlacementInput {
   workloadRole?: CapacityWorkloadRole;
   resolvedReservationOverride?: ResolvedResourceReservation | null;
   placementSettings?: CapacityPoolPlacementSettings | null;
-  platformDefaults?: Required<ResourceRequirements>;
-  legacyWorkloadMapping?: Record<VMSize, Required<ResourceRequirements>>;
+  platformDefaults?: ResourceDefaults;
+  legacyWorkloadMapping?: Record<VMSize, ResourceDefaults>;
   validateLocation?: boolean;
   runtimeDecision?: WorkspaceRuntimeDecision | null;
 }

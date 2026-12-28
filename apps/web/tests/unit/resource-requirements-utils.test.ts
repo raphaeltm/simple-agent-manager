@@ -13,6 +13,22 @@ import {
 } from '../../src/components/resource-requirements';
 
 describe('deserializeResourceRequirements', () => {
+  it.each(['any', 'macos', 'linux'])('round trips %s and lets only the OS inherit again', (requiredOs) => {
+    const state = deserializeResourceRequirements(JSON.stringify({ requiredOs }));
+    expect(state.requiredOs).toBe(requiredOs);
+    expect(hasAnyResourceValue(state)).toBe(true);
+    expect(toResourceRequirements(state)).toEqual({ requiredOs });
+    expect(serializeResourceRequirements(state)).toEqual(JSON.stringify({ requiredOs }));
+    expect(serializeResourceRequirements({ ...state, minVcpu: '2', requiredOs: undefined }))
+      .toEqual('{"minVcpu":2}');
+  });
+
+  it('keeps an unsupported OS visible as an error until corrected', () => {
+    const state = deserializeResourceRequirements('{"requiredOs":"windows"}');
+    expect(validateResourceState(state).requiredOs).toBeTruthy();
+    expect(() => serializeResourceRequirements(state)).toThrow();
+  });
+
   it('returns empty state for null input', () => {
     expect(deserializeResourceRequirements(null)).toEqual(EMPTY_RESOURCE_STATE);
   });

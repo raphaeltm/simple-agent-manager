@@ -3,7 +3,7 @@
 // =============================================================================
 
 import type { ProviderInstanceCatalogSource } from './provider';
-import type { ResourceRequirements } from './resource';
+import type { ResourceDefaults } from './resource';
 import type { CredentialProvider } from './user';
 import type { VMSize } from './workspace';
 
@@ -249,8 +249,8 @@ export interface SafeCapacityPoolPlacementSettingsSummary {
     selection: 'persisted' | 'environment' | 'default';
   };
   resourceDefaults: {
-    legacyWorkloadMapping: Record<VMSize, Required<ResourceRequirements>>;
-    platformDefaults: Required<ResourceRequirements>;
+    legacyWorkloadMapping: Record<VMSize, ResourceDefaults>;
+    platformDefaults: ResourceDefaults;
   };
   /**
    * Memory (MB) each node keeps for its host before placing any workspace, as this installation

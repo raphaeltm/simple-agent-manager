@@ -1,3 +1,7 @@
+import {
+  mergeResourceRequirementLayers,
+  readPersistedTaskResourcePlan,
+} from '@simple-agent-manager/scheduler-core';
 import type { OrchestratorConfig, VMSize } from '@simple-agent-manager/shared';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -12,6 +16,10 @@ import {
 } from '../../services/capacity-placement-snapshot';
 import { resolveTaskStartPlacementCredentialAttribution } from '../../services/placement-resolver';
 import * as projectDataService from '../../services/project-data';
+import {
+  resolveUnplannedTaskProfile,
+  taskResourceLayers,
+} from '../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { logDecision } from './decision-log';
 
@@ -23,8 +31,13 @@ interface DispatchableTaskRow {
   project_id: string;
   output_branch: string | null;
   agent_profile_hint: string | null;
+  skillId: string | null;
   dispatch_depth: number;
   priority: number;
+  resourceRequirementPlanJson: string | null;
+  resourceRequirementsJson: string | null;
+  resourceRequirementsSource: string | null;
+  resolvedReservationJson: string | null;
 }
 
 /**
@@ -41,7 +54,11 @@ export async function autoDispatchSchedulableTasks(
 ): Promise<void> {
   // Re-read task states from D1 (fresh after recompute)
   const schedulableResult = await env.DATABASE.prepare(
-    `SELECT id, title, description, user_id, project_id, output_branch, agent_profile_hint, dispatch_depth, priority
+    `SELECT id, title, description, user_id, project_id, output_branch, agent_profile_hint, dispatch_depth, priority,
+            skill_id AS skillId, resource_requirement_plan_json AS resourceRequirementPlanJson,
+            resource_requirements_json AS resourceRequirementsJson,
+            resource_requirements_source AS resourceRequirementsSource,
+            resolved_reservation_json AS resolvedReservationJson
      FROM tasks
      WHERE mission_id = ?
        AND scheduler_state = 'schedulable'
@@ -121,7 +138,7 @@ export async function autoDispatchSchedulableTasks(
 
   // Fetch project info (needed for startTaskRunnerDO)
   const projectRow = await env.DATABASE.prepare(
-    `SELECT repository, installation_id, default_branch, default_vm_size,
+    `SELECT repository, installation_id, default_branch, default_vm_size, resource_requirements_json,
             default_agent_type, default_workspace_profile, default_devcontainer_config_name,
             task_execution_timeout_ms, node_cpu_threshold_percent,
             node_memory_threshold_percent, warm_node_timeout_ms
@@ -133,6 +150,7 @@ export async function autoDispatchSchedulableTasks(
       installation_id: string;
       default_branch: string;
       default_vm_size: string | null;
+      resource_requirements_json: string | null;
       default_agent_type: string | null;
       default_workspace_profile: string | null;
       default_devcontainer_config_name: string | null;
@@ -148,6 +166,14 @@ export async function autoDispatchSchedulableTasks(
   }
 
   const db = drizzle(env.DATABASE, { schema });
+  const project = {
+    id: projectId,
+    defaultVmSize: projectRow.default_vm_size,
+    resourceRequirementsJson: projectRow.resource_requirements_json,
+    defaultWorkspaceProfile: projectRow.default_workspace_profile,
+    defaultDevcontainerConfigName: projectRow.default_devcontainer_config_name,
+    defaultAgentType: projectRow.default_agent_type,
+  };
   const toDispatch = schedulable.slice(0, Math.min(slotsAvailable, config.maxDispatchesPerCycle));
   let dispatched = 0;
 
@@ -163,6 +189,23 @@ export async function autoDispatchSchedulableTasks(
         .bind(task.user_id)
         .first<{ name: string | null; email: string | null; github_id: string | null }>();
 
+      const plan = readPersistedTaskResourcePlan({
+        ...task,
+        taskId: task.id,
+        projectId,
+        userId: task.user_id,
+      });
+      const profile = await resolveUnplannedTaskProfile(
+        db,
+        env,
+        {
+          projectId,
+          userId: task.user_id,
+          agentProfileHint: task.agent_profile_hint,
+          skillId: task.skillId,
+        },
+        plan
+      );
       const placementResolution = await resolveTaskStartPlacementCredentialAttribution(
         db,
         {
@@ -170,17 +213,14 @@ export async function autoDispatchSchedulableTasks(
           taskId: task.id,
           projectId,
           userId: task.user_id,
-          project: {
-            id: projectId,
-            defaultVmSize: projectRow.default_vm_size,
-            defaultWorkspaceProfile: projectRow.default_workspace_profile,
-            defaultDevcontainerConfigName: projectRow.default_devcontainer_config_name,
-            defaultAgentType: projectRow.default_agent_type,
-          },
-          profile: null,
+          project,
+          profile: profile && { profileId: profile.profileId, skillId: profile.skillId },
           credentialProjectPolicy: 'current-project',
           taskModeDefault: 'task',
-          resourceRequirements: {},
+          resourceRequirements: profile
+            ? mergeResourceRequirementLayers(taskResourceLayers(project, profile), plan.layers)
+            : plan.layers,
+          resolvedReservationOverride: plan.resolvedReservation,
         },
         { env }
       );

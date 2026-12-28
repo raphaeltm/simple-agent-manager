@@ -1,5 +1,6 @@
 import type { NodeResponse, WorkspaceResponse } from '@simple-agent-manager/shared';
 
+import { formatRequiredOs } from '../resource-requirements';
 import { PlacementDecisionSummary } from './PlacementDecisionSummary';
 
 export type Hardware = Pick<
@@ -123,7 +124,7 @@ function record(raw: string | null | undefined): Record<string, unknown> | null 
   }
 }
 
-/** Only numeric reservation fields are displayed; raw plan JSON and identity references stay private. */
+/** Only known resource values are displayed. Raw plan JSON and identity references stay private. */
 export function requestedResources(
   workspace: Pick<WorkspaceResponse, 'resolvedReservationJson' | 'resourceRequirementsJson'>
 ): string {
@@ -151,6 +152,8 @@ export function requestedResources(
     }
   });
   const policy = resolved ?? requested;
+  const os = formatRequiredOs(policy?.requiredOs);
+  if (os) parts.push(os);
   if (policy?.exclusiveNode === true) parts.push('exclusive node');
   else if (policy?.exclusiveNode === false) parts.push('node sharing allowed');
   return parts.length ? parts.join(' · ') : 'Unknown — no saved resource request';

@@ -2,9 +2,10 @@
  * Declared workspace reservation usage on a node, and the parsers that read persisted
  * reservation snapshots. Pure: the worker's D1 loader fills the usage shape.
  */
-import type {
-  ResolvedResourceReservation,
-  ResourceRequirementsSource,
+import {
+  isRequiredOs,
+  type ResolvedResourceReservation,
+  type ResourceRequirementsSource,
 } from '@simple-agent-manager/shared';
 
 /**
@@ -52,6 +53,7 @@ export function isResolvedResourceReservation(
     positiveInteger(record.memoryMb) !== null &&
     nonNegativeInteger(record.diskMb) !== null &&
     typeof record.exclusiveNode === 'boolean' &&
+    (record.requiredOs === undefined || isRequiredOs(record.requiredOs)) &&
     typeof record.source === 'string' &&
     (RESOURCE_REQUIREMENTS_SOURCES as readonly string[]).includes(record.source)
   );
@@ -68,7 +70,10 @@ export function aggregateWorkspaceReservationRows(
   return usage;
 }
 
-export function addReservationUsage(usage: ActiveWorkspaceReservationUsage, value: string | null): void {
+export function addReservationUsage(
+  usage: ActiveWorkspaceReservationUsage,
+  value: string | null
+): void {
   const reservation = parseResolvedResourceReservation(value);
   if (!reservation) {
     usage.invalidCount += 1;

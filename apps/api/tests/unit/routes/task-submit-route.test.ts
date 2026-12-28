@@ -863,6 +863,107 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
     }
   });
 
+  it('saves a skill’s macOS requirement and excludes cloud offers before starting the runner', async () => {
+    const { sqlite, env } = await createEnv();
+    try {
+      sqlite.exec(`
+        INSERT INTO nodes (id, user_id, name, status, runtime, vm_size, vm_location,
+          node_role, node_class, capacity_pool_id, created_at, updated_at)
+        SELECT 'mac', 'user-1', 'Builder', 'running', 'vm', 'medium', 'own-machine',
+          'workspace', 'user-owned', id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        FROM capacity_pools WHERE owner_project_id = 'project-1' AND is_default = 1;
+        INSERT INTO machine_enrollments (id, user_id, name, pool_scope, pool_project_id, code_hash,
+          expires_at, node_id, facts_json, created_at, updated_at)
+        VALUES ('joined', 'user-1', 'Builder', 'project', 'project-1', 'used',
+          CURRENT_TIMESTAMP, 'mac', '{"os":"darwin"}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        INSERT INTO skills (id, user_id, name, project_id, resource_requirements_json, is_builtin,
+          created_at, updated_at)
+        VALUES ('ios', 'user-1', 'Build app', 'project-1', '{"requiredOs":"macos"}', 0,
+          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        UPDATE projects SET resource_requirements_json = '{"requiredOs":"linux"}';
+      `);
+      const response = await submit(createApp(), env, {
+        message: 'Build',
+        skillId: 'ios',
+        resourceRequirements: { minVcpu: 1 },
+      });
+      expect(response.status).toBe(202);
+      const runner = mocks.startTaskRunnerDO.mock.calls[0]?.[1];
+      expect(runner).toMatchObject({
+        resolvedReservation: {
+          requiredOs: 'macos',
+          cpuMillis: 1000,
+          fieldProvenance: { requiredOs: { source: 'skill', sourceId: 'ios' } },
+        },
+        capacityPoolSelection: { candidates: [], machineCount: 1 },
+        credentialAttributionSource: 'self-hosted',
+      });
+      const saved = sqlite
+        .prepare('SELECT resolved_reservation_json AS reservation FROM tasks WHERE id = ?')
+        .get(runner.taskId) as { reservation: string };
+      expect(JSON.parse(saved.reservation)).toEqual(runner.resolvedReservation);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('refuses macOS in a cloud-only pool and honors an explicit Any override', async () => {
+    const { sqlite, env } = await createEnv();
+    try {
+      sqlite.exec(`UPDATE projects SET resource_requirements_json = '{"requiredOs":"macos"}'`);
+      const app = createApp();
+      const blocked = await submit(app, env, {
+        message: 'Build',
+        resourceRequirements: { minVcpu: 1 },
+      });
+      expect(blocked.status).toBe(400);
+      expect(await blocked.text()).toContain('macOS');
+      expect(mocks.startTaskRunnerDO).not.toHaveBeenCalled();
+      expect(mocks.acceptInstantSession).not.toHaveBeenCalled();
+      const allowed = await submit(app, env, {
+        message: 'Build',
+        resourceRequirements: { requiredOs: 'any' },
+      });
+      expect(allowed.status).toBe(202);
+      expect(mocks.startTaskRunnerDO).toHaveBeenCalledOnce();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('checks the inherited OS before creating an Instant task and allows a Linux override', async () => {
+    const { sqlite, env } = await createEnv();
+    try {
+      sqlite.exec(`UPDATE projects SET resource_requirements_json = '{"requiredOs":"macos"}';
+        INSERT INTO agent_profiles (id, project_id, user_id, name, agent_type, runtime,
+          task_mode, is_builtin, created_at, updated_at)
+        VALUES ('instant', 'project-1', 'user-1', 'Chat', 'claude-code',
+          'cf-container', 'conversation', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
+      const app = createApp();
+      const body = { message: 'Instant chat', agentProfileId: 'instant' };
+      const blocked = await submit(app, env, body);
+      expect(blocked.status).toBe(400);
+      expect(await blocked.text()).toContain('macOS');
+      expect(mocks.acceptInstantSession).not.toHaveBeenCalled();
+      expect(
+        sqlite.prepare("SELECT id FROM tasks WHERE agent_profile_hint = 'instant'").get()
+      ).toBeUndefined();
+      mocks.acceptInstantSession.mockResolvedValue({
+        taskId: 'task-instant',
+        chatSessionId: 'session-instant',
+      });
+      mocks.continueInstantSessionLaunch.mockResolvedValue(undefined);
+      const allowed = await submit(app, env, {
+        ...body,
+        resourceRequirements: { requiredOs: 'linux' },
+      });
+      expect(allowed.status).toBe(202);
+      expect(mocks.acceptInstantSession).toHaveBeenCalledOnce();
+    } finally {
+      sqlite.close();
+    }
+  });
+
   // The Instant branch records the link inside `acceptInstantSession`, which is covered
   // by instant-session-idea-link.test.ts. What the route owes it is the validated id.
   it('passes the validated idea to the Instant branch', async () => {

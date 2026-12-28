@@ -43,6 +43,7 @@ import {
   validateSamDispatchReservation,
 } from './sam-dispatch-reservation';
 import { submitVmTask } from './submit-vm-task';
+import { hasVmResourceOverrides, validateInstantResources } from './task-resource-layers';
 import { requireTaskSubmitProjectCapability } from './task-submit-authorization';
 import { getInitialTaskTitle, schedulePostSubmitWork } from './task-submit-title';
 
@@ -253,7 +254,7 @@ export async function submitTaskImplementation(
     body.provider ||
     body.workspaceProfile === 'full' ||
     body.devcontainerConfigName ||
-    (taskResourceRequirements && Object.keys(taskResourceRequirements).length > 0)
+    hasVmResourceOverrides(taskResourceRequirements)
   );
   setOperation('runtime_resolution');
   const runtime = await resolveWorkspaceRuntime(db, env, {
@@ -270,6 +271,7 @@ export async function submitTaskImplementation(
         'Instant containers cannot use VM resource overrides. Clear the overrides or choose a VM profile.'
       );
     }
+    validateInstantResources(project, resolvedProfile, taskResourceRequirements);
     setOperation('instant_submission');
     const instantAttribution = inheritedCredentialAttributionForCaller(
       {
@@ -294,6 +296,7 @@ export async function submitTaskImplementation(
       message,
       historicalContext: fork?.context,
       profile: resolvedProfile,
+      requiredOs: taskResourceRequirements?.requiredOs,
       parentTaskId: body.parentTaskId,
       contextSummary: body.contextSummary,
       taskMode: body.taskMode,

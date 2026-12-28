@@ -1,4 +1,5 @@
 import {
+  isRequiredOs,
   normalizeResourceRequirements,
   type ResolvedResourceReservation,
   RESOURCE_REQUIREMENT_FIELDS,
@@ -455,6 +456,9 @@ function normalizeResolvedReservation(
     sourceId: stringOrUndefined(value.sourceId) ?? '',
     fieldProvenance: normalizeReservationFieldProvenance(value.fieldProvenance, fieldName),
   };
+  if (value.requiredOs !== undefined) {
+    reservation.requiredOs = requiredOsField(value.requiredOs, `${fieldName}.requiredOs`);
+  }
   // `diagnostics` is semantic reservation state produced by
   // `resolveResourceReservation` (legacy vm-size adapter notes). Dropping it here
   // erased it on any no-op retry/run roundtrip, so it is preserved — including the
@@ -504,13 +508,16 @@ function normalizeReservationFieldProvenance(
         `${fieldName}.fieldProvenance.${field}.source is invalid`
       );
     }
+    const path = `${fieldName}.fieldProvenance.${field}.value`;
     const fieldProvenance: ResourceRequirementFieldProvenance = {
       source,
       sourceId: stringOrUndefined(raw.sourceId) ?? '',
       value:
-        field === 'exclusiveNode'
-          ? booleanField(raw.value, `${fieldName}.fieldProvenance.${field}.value`)
-          : numberField(raw.value, `${fieldName}.fieldProvenance.${field}.value`),
+        field === 'requiredOs'
+          ? requiredOsField(raw.value, path)
+          : field === 'exclusiveNode'
+            ? booleanField(raw.value, path)
+            : numberField(raw.value, path),
     };
     // The legacy vm-size adapter records which adapter/version translated which
     // legacy size into this field. Dropping it erased the audit trail on a
@@ -570,16 +577,7 @@ function layersFromReservationProvenance(
     if (!fieldProvenance || fieldProvenance.compatibility) continue;
     const layer = SOURCE_TO_RESOURCE_LAYER[fieldProvenance.source];
     if (!layer) continue;
-    const nextLayer = (layers[layer] ?? {}) as ResourceRequirements;
-    if (field === 'exclusiveNode') {
-      nextLayer.exclusiveNode = fieldProvenance.value as boolean;
-    } else if (field === 'minVcpu') {
-      nextLayer.minVcpu = fieldProvenance.value as number;
-    } else if (field === 'minMemoryGb') {
-      nextLayer.minMemoryGb = fieldProvenance.value as number;
-    } else if (field === 'minDiskGb') {
-      nextLayer.minDiskGb = fieldProvenance.value as number;
-    }
+    const nextLayer = { ...layers[layer], [field]: fieldProvenance.value };
     layers[layer] = normalizeResourceRequirementsInput(nextLayer, `${layer}.resourceRequirements`);
   }
 
@@ -657,6 +655,13 @@ function stringOrUndefined(value: unknown): string | undefined {
 function numberField(value: unknown, fieldName: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new ResourceRequirementsValidationError(`${fieldName} must be a number`);
+  }
+  return value;
+}
+
+function requiredOsField(value: unknown, fieldName: string) {
+  if (!isRequiredOs(value)) {
+    throw new ResourceRequirementsValidationError(`${fieldName} is invalid`);
   }
   return value;
 }

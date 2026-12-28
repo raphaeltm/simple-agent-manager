@@ -1,6 +1,7 @@
 import type {
   AgentEffort,
   CredentialSource,
+  RequiredOs,
   TaskAttachment,
   TaskMode,
 } from '@simple-agent-manager/shared';
@@ -44,6 +45,7 @@ export async function submitInstantTask(input: {
   branchName: string;
   message: string;
   profile: Awaited<ReturnType<typeof resolveSkillProfile>> | null;
+  requiredOs?: RequiredOs;
   parentTaskId?: string;
   contextSummary?: string;
   historicalContext?: string;
@@ -105,6 +107,10 @@ export async function submitInstantTask(input: {
     priority: 0,
     parentTaskId: input.parentTaskId ?? null,
     agentProfileHint: profile?.profileId ?? null,
+    resourceRequirementsJson: input.requiredOs
+      ? JSON.stringify({ requiredOs: input.requiredOs })
+      : null,
+    resourceRequirementsSource: input.requiredOs ? 'task' : null,
     skillId: profile?.skillId ?? null,
     skillHint: profile?.skillId ?? null,
     agentConfigurationId,

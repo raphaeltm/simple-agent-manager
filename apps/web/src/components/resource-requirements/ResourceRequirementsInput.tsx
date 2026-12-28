@@ -1,10 +1,12 @@
-import type { FC } from 'react';
+import { isRequiredOs, REQUIRED_OS_VALUES, type RequiredOs } from '@simple-agent-manager/shared';
+import { type FC, useId } from 'react';
 
 import type { ResourceRequirementsFormState, ResourceValidationErrors } from './resource-requirements-utils';
 import {
   clearStoredFieldError,
   EMPTY_RESOURCE_STATE,
   formatLegacyVmSize,
+  formatRequiredOs,
   hasAnyResourceValue,
 } from './resource-requirements-utils';
 
@@ -26,6 +28,9 @@ interface ResourceRequirementsInputProps {
   hideDisk?: boolean;
   errors?: ResourceValidationErrors;
   compact?: boolean;
+  inheritedOs?: RequiredOs;
+  instant?: boolean;
+  osOnly?: boolean;
 }
 
 export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
@@ -39,6 +44,9 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
   hideDisk = false,
   errors,
   compact = false,
+  inheritedOs,
+  instant = false,
+  osOnly = false,
 }) => {
   const legacyLabel = formatLegacyVmSize(legacyVmSize);
   const hasValues = hasAnyResourceValue(value);
@@ -55,6 +63,49 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
   };
 
   const hasInvalidRaw = value._rawInvalidFields && Object.keys(value._rawInvalidFields).length > 0;
+  const hintId = useId();
+  const os = value.requiredOs ?? inheritedOs;
+  const hint = instant
+    ? os === 'macos'
+      ? 'Instant runs on Linux. Change the runtime or choose Any to clear the macOS requirement.'
+      : 'Instant runs on Linux. For macOS, use a compute pool.'
+    : os === 'macos'
+      ? 'Requires an available Mac in your compute pool.'
+      : value.requiredOs === 'any'
+        ? 'Overrides any inherited OS requirement.'
+        : null;
+  const osField = (
+    <div className="grid min-w-0 gap-1">
+      <label className="grid gap-1 text-xs text-fg-muted sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-3">
+        <span>Required OS</span>
+        <select
+          className="sam-well min-h-11 min-w-0 rounded-[var(--sam-radius-control)] px-3 text-base text-fg-primary sm:text-sm"
+          value={value.requiredOs ?? ''}
+          disabled={disabled}
+          aria-invalid={!!errors?.requiredOs}
+          aria-describedby={hint || errors?.requiredOs ? hintId : undefined}
+          onChange={(event) => {
+            const next = event.target.value;
+            update({ requiredOs: isRequiredOs(next) ? next : undefined }, 'requiredOs');
+          }}
+        >
+          <option value="">{inheritedOs ? `Inherit (${formatRequiredOs(inheritedOs)})` : 'Inherit'}</option>
+          {REQUIRED_OS_VALUES.map((choice) => (
+            <option key={choice} value={choice} disabled={instant && choice === 'macos'}>
+              {choice === 'any' ? 'Any' : formatRequiredOs(choice)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {(errors?.requiredOs || hint) && (
+        <span id={hintId} className={errors?.requiredOs ? 'text-xs text-danger' : 'text-xs text-fg-muted'}>
+          {errors?.requiredOs || hint}
+        </span>
+      )}
+    </div>
+  );
+
+  if (osOnly) return osField;
 
   if (compact) {
     return (
@@ -69,6 +120,7 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
             Invalid stored fields: {Object.keys(value._rawInvalidFields ?? {}).join(', ')}. Clear to fix.
           </div>
         )}
+        {osField}
         <div className="flex flex-wrap items-end gap-2">
           <label className="grid gap-0.5 min-w-[68px]">
             <span className="text-[11px] text-fg-muted">vCPU</span>
@@ -180,6 +232,7 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
         </div>
       )}
 
+      {osField}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <label className="grid gap-0.5">
           <span className="text-xs text-fg-muted">vCPU</span>
