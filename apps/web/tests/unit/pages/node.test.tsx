@@ -397,6 +397,22 @@ describe('Node page', () => {
       expect(label?.nextElementSibling?.textContent ?? null).toBe(text);
     });
 
+    it.each(['darwin', 'linux'])(
+      'shows Docker information only for a Linux machine: %s',
+      async (os) => {
+        const node = await mocks.getNode();
+        mocks.getNode.mockResolvedValue({ ...node, status: 'running' });
+        const listed = await mocks.listMachines();
+        mocks.listMachines.mockResolvedValue({ ...listed, machines: [{ ...machine, os }] });
+        renderNode('/nodes/node-1');
+        expect(await screen.findByText('All your chats')).toBeInTheDocument();
+        await waitFor(() => expect(mocks.listMachines).toHaveBeenCalled());
+        if (os === 'linux')
+          expect(await screen.findByText('Docker info unavailable.')).toBeInTheDocument();
+        else expect(screen.queryByText('Docker info unavailable.')).not.toBeInTheDocument();
+      }
+    );
+
     it('says how many open chats an update of Docker interrupts', async () => {
       const node = await mocks.getNode();
       mocks.getNode.mockResolvedValue({

@@ -23,12 +23,6 @@ export function howToUpdate(
   turnedOff = false
 ): { text: string; href?: string; link?: string } {
   switch (tool.id) {
-    case 'macos':
-      return { text: 'Update it on the Mac, in System Settings, General, Software Update.' };
-    case 'xcode':
-      return {
-        text: 'Update it on the Mac, in the App Store. Then open Xcode once, so that it can finish.',
-      };
     case 'docker':
       return {
         text: turnedOff

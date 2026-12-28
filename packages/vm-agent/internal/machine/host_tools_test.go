@@ -250,14 +250,14 @@ func TestMachinesReportTheToolsOfTheirOwner(t *testing.T) {
 }
 
 func TestMacsReportTheirSystemAndXcode(t *testing.T) {
-	system := toolReport{ID: "macos", Version: "26.7.5"}
+	system := toolReport{ID: "macos", Version: "26.7.5", CheckStatus: "unknown", FileVault: "unknown"}
 	for name, test := range map[string]struct {
 		developer string
 		want      []toolReport
 	}{
-		"with Xcode":                  {"/Applications/Xcode.app/Contents/Developer", []toolReport{system, {ID: "xcode", Version: "26.5"}}},
-		"with the command line tools": {"/Library/Developer/CommandLineTools", []toolReport{system}},
-		"with neither":                {"", []toolReport{system}},
+		"with Xcode":                  {"/Applications/Xcode.app/Contents/Developer", []toolReport{system, {ID: "xcode", Version: "26.5", Selection: "xcode", CheckStatus: "unknown"}}},
+		"with the command line tools": {"/Library/Developer/CommandLineTools", []toolReport{system, {ID: "xcode", Version: "unknown", Selection: "command_line_tools", CheckStatus: "unknown"}}},
+		"with neither":                {"", []toolReport{system, {ID: "xcode", Version: "unknown", Selection: "unknown", CheckStatus: "unknown"}}},
 	} {
 		mac := hostTools{system: "darwin", run: func(_ context.Context, name string, args ...string) (string, error) {
 			switch call := name + " " + strings.Join(args, " "); call {

@@ -59,6 +59,10 @@ func run(layout Layout) error {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
+	// Read-only Apple discovery follows this service lifetime, apart from token renewal.
+	if slots.tools.host.mac != nil {
+		go slots.tools.host.watchMacTools(ctx)
+	}
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")
 	unprivileged, err := nobody()
 	if err != nil {

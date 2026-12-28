@@ -2,6 +2,7 @@ import '../styles/workspace-chrome.css';
 
 import type { Event, NodeResponse, WorkspaceResponse } from '@simple-agent-manager/shared';
 import { Alert, Button, PageLayout, Skeleton } from '@simple-agent-manager/ui';
+import { useQuery } from '@tanstack/react-query';
 import { Rocket } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
@@ -32,6 +33,7 @@ import {
   stopWorkspace,
 } from '../lib/api';
 import { NODE_DETAIL_POLL_MS, NODE_EVENTS_POLL_MS } from '../lib/poll-intervals';
+import { machinesQueryOptions } from '../lib/query-options';
 
 /** Statuses SAM leaves a node in after its own teardown attempt failed. */
 const MANUAL_DELETION_NODE_STATUSES: readonly string[] = ['destroying', 'deleting', 'error'];
@@ -57,6 +59,14 @@ export function Node() {
 
   const { systemInfo, loading: sysInfoLoading } = useNodeSystemInfo(id, node?.status);
   const isOwnMachine = node?.nodeClass === 'user-owned';
+  // Shares the owner-scoped query with MachineTools/OwnMachineActions; no separate request.
+  const { data: machines } = useQuery({
+    ...machinesQueryOptions(queryScope),
+    enabled: isOwnMachine,
+  });
+  const ownMachine = machines?.machines.find((machine) => machine.nodeId === id);
+  // Docker is a Linux requirement. Do not show a missing-Docker panel while a Mac is loading.
+  const showDocker = !isOwnMachine || ownMachine?.os === 'linux';
   const isDeploymentNode = node?.nodeRole === 'deployment';
   // SAM's own teardown already failed for these. The API makes the final call.
   const canConfirmManualDeletion =
@@ -392,7 +402,7 @@ export function Node() {
                 fallbackMetrics={node.lastMetrics}
                 loading={sysInfoLoading}
               />
-              <DockerSection docker={systemInfo?.docker} loading={sysInfoLoading} />
+              {showDocker && <DockerSection docker={systemInfo?.docker} loading={sysInfoLoading} />}
               <SoftwareSection
                 software={systemInfo?.software}
                 agent={systemInfo?.agent}

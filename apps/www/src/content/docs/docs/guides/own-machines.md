@@ -208,7 +208,38 @@ SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if
 Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
 you update on the machine itself, and the page says how.
 
-What happens then:
+### macOS and Xcode: check here, update on the Mac
+
+The Mac reports the macOS versions Apple offers to it, including minor updates and major upgrades,
+and whether Apple says each needs a restart. An unknown check stays unknown. The Xcode target is the
+stable release in Apple's US App Store, with its minimum macOS requirement; availability for your
+Mac and account may differ. Command Line Tools are not full Xcode. Full Xcode includes Apple's iOS SDK
+and is needed for iOS apps; Docker is not required on a Mac.
+
+Expand **How to update macOS** or **How to update Xcode** beside the tool for the steps and Apple links.
+SAM has no download or install button for either. It never asks for, stores or uses your Mac or Apple
+Account credentials. Authorize changes directly in Apple's interface on the Mac. Your company's
+existing device management service may handle updates instead; ask its administrator.
+
+Before macOS updates, back up, save work, connect to power and ensure enough free space. Open
+**System Settings → General → Software Update** on the Mac. A restart interrupts all chats there.
+With FileVault on, the Mac may stay offline until someone unlocks it locally; plan access before you
+start. Major upgrades can affect projects and whether an old Xcode still runs.
+
+For Xcode, use **App Store** on the Mac, or get a separate version from
+[Apple Developer Downloads](https://developer.apple.com/xcode/resources/) to install alongside the old
+one. An App Store update replaces its copy. Open the new Xcode to review its license and finish setup.
+Choose its **Settings → Locations → Command Line Tools** entry only when you want to change the default
+for all users. Check [Apple's compatibility table](https://developer.apple.com/support/xcode/) first.
+
+Apple checks run in the background, normally every six hours, apart from SAM's connection refresh.
+They do not change automatic update preferences, FileVault or any installed software. Your existing
+automatic updates remain Apple's responsibility and can still prompt you. The implementation is
+\`host_tools_mac.go: watchMacTools/macReport\`; the page uses \`MacToolGuidance.tsx\`.
+
+### Docker updates from SAM
+
+What happens when you choose **Update Docker**:
 
 1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
    your account has none, set it up first. By default, SAM allows updates 24 hours after you set it up, and
