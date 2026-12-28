@@ -106,60 +106,65 @@ func TestMacServiceRequiresAcceptedRenewalBeforeDiscovery(t *testing.T) {
 		{"persisted-removal-accepted", 0, true, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			r := newRig(t, &stubLauncher{})
-			if test.removed {
-				if err := writePrivate(r.layout.Removed(), nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := r.slots.adopt(); err != nil {
-				t.Fatal(err)
-			}
-			started := make(chan context.Context, 1)
-			finished := make(chan struct{}, 1)
-			checker := &macToolChecks{
-				settings: config.MacToolChecks{Interval: time.Hour, Timeout: time.Hour, MaxBytes: 4096},
-				client: &http.Client{Transport: macTestTransport(func(*http.Request) (*http.Response, error) {
-					t.Error("an Apple request ran after service cancellation")
-					return nil, context.Canceled
-				})},
-				run: func(ctx context.Context, _ string, _ ...string) (string, error) {
-					if ctx.Err() != nil {
-						return "", ctx.Err()
-					}
-					started <- ctx
-					<-ctx.Done()
-					finished <- struct{}{}
-					return "", ctx.Err()
-				},
-			}
-			r.slots.tools.host = hostTools{system: "darwin", mac: checker}
-			const token = "/api/machines/NODE1/token"
-			r.sam.setStatus(token, test.status)
-			service, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			ended := make(chan error, 1)
-			go func() { ended <- stayRegistered(service, r.layout, r.slots.cp, r.slots) }()
-			eventually(t, "the service renews its registration", func() bool { return len(r.sam.calls(token)) > 0 })
-			if test.wantRun {
-				probe := receiveMacEvent(t, started)
-				if probe.Err() != nil {
-					t.Fatal("the observer received an already-canceled registration attempt")
-				}
-				cancel()
-				receiveMacEvent(t, finished)
-			} else {
-				noMacEvent(t, started)
-				cancel()
-			}
-			if err := receiveMacEvent(t, ended); err != nil {
-				t.Fatal(err)
-			}
-			if test.removed && !test.wantRun {
-				if _, err := os.Stat(r.layout.Removed()); err != nil {
-					t.Fatal("an outage lost the persisted removal state")
-				}
-			}
+			checkMacServiceRegistration(t, test.status, test.removed, test.wantRun)
 		})
+	}
+}
+
+func checkMacServiceRegistration(t *testing.T, status int, removed, wantRun bool) {
+	t.Helper()
+	r := newRig(t, &stubLauncher{})
+	if removed {
+		if err := writePrivate(r.layout.Removed(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.slots.adopt(); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan context.Context, 1)
+	finished := make(chan struct{}, 1)
+	checker := &macToolChecks{
+		settings: config.MacToolChecks{Interval: time.Hour, Timeout: time.Hour, MaxBytes: 4096},
+		client: &http.Client{Transport: macTestTransport(func(*http.Request) (*http.Response, error) {
+			t.Error("an Apple request ran after service cancellation")
+			return nil, context.Canceled
+		})},
+		run: func(ctx context.Context, _ string, _ ...string) (string, error) {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			started <- ctx
+			<-ctx.Done()
+			finished <- struct{}{}
+			return "", ctx.Err()
+		},
+	}
+	r.slots.tools.host = hostTools{system: "darwin", mac: checker}
+	const token = "/api/machines/NODE1/token"
+	r.sam.setStatus(token, status)
+	service, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() { ended <- stayRegistered(service, r.layout, r.slots.cp, r.slots) }()
+	eventually(t, "the service renews its registration", func() bool { return len(r.sam.calls(token)) > 0 })
+	if wantRun {
+		probe := receiveMacEvent(t, started)
+		if probe.Err() != nil {
+			t.Fatal("the observer received an already-canceled registration attempt")
+		}
+		cancel()
+		receiveMacEvent(t, finished)
+	} else {
+		noMacEvent(t, started)
+		cancel()
+	}
+	if err := receiveMacEvent(t, ended); err != nil {
+		t.Fatal(err)
+	}
+	if removed && !wantRun {
+		if _, err := os.Stat(r.layout.Removed()); err != nil {
+			t.Fatal("an outage lost the persisted removal state")
+		}
 	}
 }
