@@ -38,12 +38,20 @@ type agentRestartReport struct {
 	CutOffTurns []int64 `json:"cutOffTurns,omitempty"`
 }
 
+// restartReportBody is pinned for both sides by
+// packages/shared/tests/fixtures/agent-restart-report-contract.json.
+type restartReportBody struct {
+	Activity     string             `json:"activity"`
+	NodeID       string             `json:"nodeId"`
+	AgentType    string             `json:"agentType"`
+	AgentRestart agentRestartReport `json:"agentRestart"`
+}
+
 func (s *Server) sendRestartReport(m rememberedSession, activity string, report agentRestartReport) (int, error) {
 	if m.ProjectID == "" || s.acpConfig.ControlPlaneURL == "" {
 		return http.StatusNoContent, nil // nobody to tell
 	}
-	body := map[string]any{"activity": activity, "nodeId": s.acpConfig.NodeID, "agentType": m.AgentType, "agentRestart": report}
-	payload, err := json.Marshal(body)
+	payload, err := json.Marshal(restartReportBody{Activity: activity, NodeID: s.acpConfig.NodeID, AgentType: m.AgentType, AgentRestart: report})
 	if err != nil {
 		return 0, err
 	}

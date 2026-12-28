@@ -1,14 +1,17 @@
 /**
  * What SAM makes of a VM agent's reports after that agent restarted: the real callback route with a
  * real signed token, the ProjectData Durable Object and D1. The report's shape is the one
- * `session_restart_report.go` sends; `agent-restart-report.contract.json` pins it for both sides.
+ * `session_restart_report.go` sends; `agent-restart-report-contract.json` pins it for both sides.
  */
 import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
+import * as v from 'valibot';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import contract from '../../../../packages/shared/tests/fixtures/agent-restart-report-contract.json';
 import type { Env } from '../../src/env';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
+import { AcpSessionActivityReportSchema } from '../../src/schemas/acp-sessions';
 import { resetAcpActivityAdmissionForTests } from '../../src/services/acp-activity-admission';
 import type { AgentRestartReport } from '../../src/services/agent-restart-report';
 import { signCallbackToken } from '../../src/services/jwt';
@@ -125,6 +128,10 @@ async function seedChat(taskStatus: string | null) {
 }
 
 describe('reports after a restart of the VM agent', () => {
+  it.each(['tryFailed', 'back'] as const)('reads all of what the agent sends: %s', (name) => {
+    expect(v.parse(AcpSessionActivityReportSchema, contract[name])).toEqual(contract[name]);
+  });
+
   beforeEach(() => resetAcpActivityAdmissionForTests());
 
   it('continues a cut-off turn once, however often the report is repeated', async () => {
