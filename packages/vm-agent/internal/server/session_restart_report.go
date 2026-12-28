@@ -127,8 +127,12 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 			return
 		case <-time.After(delay):
 		}
-		if _, gone := s.recallAgain(name, m); gone {
+		latest, gone := s.recallAgain(name, m)
+		if gone {
 			return
+		}
+		if report.CutOffTurn != 0 && latest.UnreportedCutOff != report.CutOffTurn {
+			report.CutOffTurn, report.CutOffTurns = 0, nil // a turn finished or the chat stopped since: nothing to continue
 		}
 	}
 }

@@ -73,6 +73,10 @@ func (s *Server) rememberSession(workspaceID, sessionID, agentType string, inter
 	remembered := s.sessionToRememberLocked(session, runtime)
 	s.sessionHostMu.Unlock()
 	remembered.AgentType, remembered.Interactions = agentType, interactions
+	if urlCarriesCredential(remembered.Profile.OpencodeBaseURL) {
+		// Shown on the node page, so the owner can see why this chat ends with the agent.
+		s.appendNodeEvent(workspaceID, "warn", "agent_session.not_kept", "This chat will not come back after a restart of the VM agent: its model endpoint address carries a credential", map[string]interface{}{"sessionId": sessionID})
+	}
 	s.rememberedSessionsMu.Lock()
 	defer s.rememberedSessionsMu.Unlock()
 	if known, err := s.readRememberedSession(rememberedSessionName(sessionID)); err == nil {

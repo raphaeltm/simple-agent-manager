@@ -434,7 +434,7 @@ worktree if not the main checkout), its last requested status, the coding agent'
 and when the current turn began. It holds no credential: the agent fetches the chat's keys from SAM
 when it starts the coding agent, as it does for any start. A chat whose model endpoint address
 carries a user name, password or query is not kept at all, and ends with the agent as before
-(`urlCarriesCredential`). On a rented VM a file is deleted when its chat is stopped, also when it
+(`urlCarriesCredential`); the node page shows an `agent_session.not_kept` event for it. On a rented VM a file is deleted when its chat is stopped, also when it
 cannot be read (`saveRememberedSession`, `rememberSessionStatus`), and when its workspace is deleted
 (`forgetRememberedSessions`); at start, files whose workspace was evicted, put to sleep or deleted
 are removed (`recallSession`), and so are writes the previous agent left unfinished
@@ -474,7 +474,8 @@ Messages will wait.** The final report is `idle`, whether the chat came back or 
 because SAM ends a chat whose agent reports an error, and this one can still be started. The agent
 repeats the final report, 10 times over about 7 minutes (`restartReportTries`); if SAM never accepts
 it, the node event `agent_session.restart_unreported` records that, and a cut-off turn stays to be
-reported after the next restart, unless a later turn finishes first. SAM redacts the reported reason
+reported after the next restart, unless a later turn finishes first. A repeat sent after a turn
+finished, or after the chat was stopped, names no cut-off turn (`confirmRestart`). SAM redacts the reported reason
 again before it shows and stores it. SAM keeps every report as an `agent.restart` activity
 event (`apps/api/src/services/agent-restart-report.ts`), so a stuck restore can be found from data.
 

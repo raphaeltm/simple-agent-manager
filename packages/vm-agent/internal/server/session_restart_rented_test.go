@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -487,6 +488,21 @@ func TestAChatWhoseEndpointAddressCarriesAKeyIsNotKept(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join(s.rememberedSessionsDir(), "plain.json"))
 	if err != nil || strings.Contains(string(body), "secret") {
 		t.Errorf("record: %v %s", err, body)
+	}
+	// The owner can see why, and the event quotes no credential.
+	notKept := map[string]bool{}
+	s.eventMu.Lock()
+	for _, event := range s.nodeEvents {
+		if event.Type == "agent_session.not_kept" {
+			notKept[fmt.Sprint(event.Detail["sessionId"])] = true
+			if strings.Contains(event.Message+fmt.Sprint(event.Detail), "secret") {
+				t.Errorf("the event quotes the credential: %+v", event)
+			}
+		}
+	}
+	s.eventMu.Unlock()
+	if len(notKept) != 2 || !notKept["password"] || !notKept["query"] {
+		t.Errorf("chats shown as not kept: %v", notKept)
 	}
 }
 
@@ -1028,5 +1044,42 @@ func TestEndingLeftoverAgentsRacesNoCopyOfTheWorkspace(t *testing.T) {
 	}
 	if err := s.endPreviousAgents(context.Background(), runtime); err != nil || ends.Load() != 1 {
 		t.Fatalf("a second sweep ran: %v, %d", err, ends.Load())
+	}
+}
+
+// While SAM cannot be told how a chat came back, the person goes on and a turn finishes. The report
+// that finally arrives names no cut-off turn: there is nothing left to continue.
+func TestAReportThatArrivesLateNamesNoFinishedTurn(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 100 * time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+	vm.mu.Lock()
+	vm.deaf = 1000
+	vm.mu.Unlock()
+
+	after := vm.startAgent("success")
+	after.ResumeRememberedSessions()
+	waitUntil(t, func() bool { return vm.listed(after, "session") == "ready" }, "the chat")
+	if code := vm.prompt(after, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, vm.answered(after, "session", "next"), "the answer")
+	waitUntil(t, func() bool { return vm.record(after, "session").UnreportedCutOff == 0 }, "the old turn to be dropped")
+	vm.mu.Lock()
+	asked := 1000 - vm.deaf
+	vm.deaf = 0
+	vm.mu.Unlock()
+	if asked == 0 {
+		t.Fatal("SAM was not asked while it could not answer")
+	}
+	waitForResumes(t, after)
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || !vm.settled[0].Restored || vm.settled[0].CutOffTurn != 0 || len(vm.settled[0].CutOffTurns) != 0 {
+		t.Errorf("SAM was told: %+v", vm.settled)
 	}
 }

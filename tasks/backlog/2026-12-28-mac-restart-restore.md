@@ -16,8 +16,8 @@ nothing. The switch is `fullRestartRecovery` in
 ## Context
 
 Found while doing task `2026-12-28-vm-agent-restart-ends-running-chats.md` (PR for branch
-`sam/vm-agent-restart-rented-4jmz8h`). The restore was proven live on staging VMs and a GCP own Linux
-machine. No Mac was free to prove it on without displacing the SAM tools proxy work for own Macs, so
+`sam/vm-agent-restart-rented-4jmz8h`). The restore is proven live on staging VMs (and, as planned before
+merge, on a GCP own Linux machine). No Mac was free to prove it on without displacing the SAM tools proxy work for own Macs, so
 Macs kept the behaviour they already had.
 
 ## Acceptance Criteria
