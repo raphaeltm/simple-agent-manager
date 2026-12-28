@@ -556,7 +556,7 @@ func TestALockAddedDuringAnUpdateHolds(t *testing.T) {
 
 // Right after an update the version before it can come back, and that one may not know the lock.
 func TestNoNewLockWhileAnOlderAgentMayComeBack(t *testing.T) {
-	older := "#!/bin/sh\n[ $2 = version ] && echo before\n"
+	older := "#!/bin/sh\necho before\n" // also without an error
 	for name, at := range map[string]string{"from the start": "start", "while it waited": "wait", "it knows the lock": "never"} {
 		t.Run(name, func(t *testing.T) {
 			layout := lockedLayout(t)
