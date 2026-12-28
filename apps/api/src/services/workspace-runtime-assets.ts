@@ -365,6 +365,12 @@ export async function getWorkspaceRuntimeAssets(
 
   return {
     workspaceId: workspace.id,
+    // A profile, skill or container ENV value cannot consent for the project.
+    ...(projectAssets.envVars.some(
+      (item) => item.key === 'SAM_NETWORK_AUDIT' && !item.isSecret && item.value === '1'
+    )
+      ? { networkAudit: true }
+      : {}),
     envVars: [
       ...mergedAssets.envVars.filter((item) => item.key !== codexC2CandidateEnv),
       ...(profileCandidate ? [profileCandidate] : []),

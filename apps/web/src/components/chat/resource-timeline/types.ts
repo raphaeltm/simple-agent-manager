@@ -45,6 +45,10 @@ export interface ResourceAggregate {
   /** Bytes moved during the window (not rates). */
   ioReadBytes: number | null;
   ioWriteBytes: number | null;
+  /** A missing pair is unobserved, distinct from a measured idle network. */
+  networkReceivedBytes?: number | null;
+  networkSentBytes?: number | null;
+  networkCoverage?: number;
   oomKills: number;
   /** Tool calls that started inside the window. */
   toolCallStarts: number;

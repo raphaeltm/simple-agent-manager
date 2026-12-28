@@ -190,6 +190,34 @@ describe('disk totals of a workspace', () => {
 });
 
 describe('computeWorkspaceResourceRollup', () => {
+  it('retains measured idle traffic and makes unmeasured minutes explicit', () => {
+    const idle = { networkReceivedBytes: 0, networkSentBytes: 0 };
+    const transfer = { networkReceivedBytes: 23, networkSentBytes: 19 };
+    const rollup = computeWorkspaceResourceRollup(
+      {
+        samples: [
+          { t: T0 + 5_000 },
+          { t: T0 + 10_000, ...idle },
+          { t: T0 + MINUTE + 5_000, ...transfer, gap: true },
+          { t: T0 + MINUTE + 10_000 },
+          { t: T0 + 2 * MINUTE + 5_000, ...transfer },
+          { t: T0 + 2 * MINUTE + 10_000, ...transfer },
+        ],
+      },
+      { startedAt: T0, endedAt: T0 + 3 * MINUTE },
+      CONFIG
+    );
+    expect(rollup.networkReceivedBytes).toEqual([0, null, 46]);
+    expect(rollup.networkSentBytes).toEqual([0, null, 38]);
+    expect(rollup.networkSampleCount).toEqual([1, 0, 2]);
+    expect(parseWorkspaceResourceRollup(JSON.stringify(rollup))).toEqual(rollup);
+    const broken = parseWorkspaceResourceRollup(
+      JSON.stringify({ ...rollup, networkSampleCount: [1] })
+    );
+    expect(broken?.samples).toEqual([2, 1, 2]);
+    expect(broken?.networkSentBytes).toBeUndefined();
+  });
+
   it('buckets samples per minute with CPU in cores, memory mean/max and summed I/O', () => {
     const rollup = computeWorkspaceResourceRollup(
       chunkPayload(T0),

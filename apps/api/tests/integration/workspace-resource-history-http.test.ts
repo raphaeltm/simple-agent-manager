@@ -9,7 +9,7 @@ import type { AuthContext } from '../../src/middleware/auth';
 import { projectResourceHistoryRoutes } from '../../src/routes/projects/workspace-resource-history';
 import { workspaceResourceHistoryCallbackRoute } from '../../src/routes/projects/workspace-resource-history-callback';
 import { verifyCallbackToken } from '../../src/services/jwt';
-import { base64, gzipJson, sha256Hex } from '../helpers/resource-history';
+import { base64, gunzipJson, gzipJson, sha256Hex } from '../helpers/resource-history';
 import { createSchemaTables, createSqliteD1 } from '../helpers/sqlite-d1';
 
 vi.mock('../../src/services/jwt', async (importOriginal) => ({
@@ -77,6 +77,7 @@ describe('workspace resource history HTTP vertical slice', () => {
       schema.projects,
       schema.projectMembers,
       schema.workspaces,
+      schema.nodes,
       schema.tasks,
       schema.agentSessions,
       schema.agentProfiles,
@@ -117,12 +118,106 @@ describe('workspace resource history HTTP vertical slice', () => {
 
   afterEach(() => sqlite.close());
 
-  it('uploads and reads working-set summaries and raw samples through real routes', async () => {
+  it('refuses another project before loading any audit data', async () => {
+    sqlite
+      .prepare("INSERT INTO projects (id,user_id,name) VALUES ('other','someone','Other')")
+      .run();
+    const response = await app.request('/api/projects/other/network-audit', {}, env);
+    expect(response.status).toBe(404);
+  });
+
+  it('records an audit-only final flush once across retries and excludes it from archived history', async () => {
+    createSchemaTables(sqlite, [schema.projectRuntimeEnvVars]);
+    sqlite.exec(`INSERT INTO project_runtime_env_vars
+      (id, project_id, user_id, env_key, stored_value, is_secret,updated_at)
+      VALUES ('opt-in', 'proj-1', 'member-1', 'SAM_NETWORK_AUDIT', '1', 0,'2020-01-01')`);
+    const kv = new Map<string, string>();
+    env.KV = {
+      put: async (key: string, value: string) => kv.set(key, value),
+      list: async ({ prefix }: { prefix: string }) => ({
+        keys: [...kv.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })),
+        list_complete: true,
+      }),
+      get: async (keys: string[]) => new Map(keys.map((key) => [key, kv.get(key)])),
+    } as unknown as KVNamespace;
+    const now = Date.now();
+    const row = {
+      host: 'example.com',
+      port: 443,
+      connections: 1,
+      sentBytes: 2,
+      receivedBytes: 3,
+      firstSeen: now - 50,
+      lastSeen: now,
+    };
+    const payload = {
+      version: 1,
+      samples: null,
+      toolSpans: null,
+      networkAudit: { truncated: false, rows: [row] },
+    };
+    const compressed = await gzipJson(payload);
+    const body = {
+      workspaceId: 'ws-1',
+      nodeId: 'node-1',
+      sessionId: 'session-1',
+      sourceVersion: 1,
+      chunkSequence: 0,
+      startedAt: now - 1_000,
+      endedAt: now,
+      sampleCount: 0,
+      compressedBase64: base64(compressed),
+      compressedBytes: compressed.byteLength,
+      uncompressedBytes: JSON.stringify(payload).length,
+      sha256: await sha256Hex(compressed),
+      completeness: { status: 'complete', finalFlush: true },
+      summary: {},
+    };
+    for (const idempotent of [false, true]) {
+      // Only the original chunk's end time can determine the key and expiration.
+      const upload = await app.request(
+        '/api/projects/proj-1/workspace-resource-history',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, endedAt: idempotent ? now + 1 : now }),
+        },
+        env
+      );
+      expect(upload.status).toBe(200);
+      expect(await upload.json()).toMatchObject({ idempotent });
+    }
+    expect(r2.objects.size).toBe(1);
+    expect(await gunzipJson([...r2.objects.values()][0]!)).toEqual({ version: 1 });
+    expect(kv.size).toBe(1);
+    const audit = await app.request('/api/projects/proj-1/network-audit', {}, env);
+    expect(audit.status).toBe(200);
+    expect(audit.headers.get('Cache-Control')).toContain('no-store');
+    expect(await audit.json()).toMatchObject({
+      enabled: true,
+      truncated: false,
+      rows: [{ ...row, sessionIds: ['session-1'] }],
+    });
+  });
+
+  it('carries working set and measured network intervals through the callback, timeline and detail', async () => {
     const payload = {
       samples: [
         { t: 1_000, memoryBytes: 1024, memoryWorkingSetBytes: 512 },
-        { t: 1_500, memoryBytes: 4096, memoryWorkingSetBytes: 1024 },
-        { t: 2_000, memoryBytes: 2048, memoryWorkingSetBytes: 768 },
+        {
+          t: 1_500,
+          memoryBytes: 4096,
+          memoryWorkingSetBytes: 1024,
+          networkReceivedBytes: 5,
+          networkSentBytes: 0,
+        },
+        {
+          t: 2_000,
+          memoryBytes: 2048,
+          memoryWorkingSetBytes: 768,
+          networkReceivedBytes: 11,
+          networkSentBytes: 8,
+        },
       ],
       toolSpans: [],
       gaps: [],
@@ -179,12 +274,35 @@ describe('workspace resource history HTTP vertical slice', () => {
       detail: { samples: Array<Record<string, unknown>> };
     };
     expect(history.summary).toMatchObject({
+      networkReceivedBytes: 16,
+      networkSentBytes: 8,
+      networkSampleCount: 2,
       memoryPeakBytes: 4096,
       memoryKernelPeakBytes: 8192,
       memoryWorkingSetMeanBytes: 768,
       memoryWorkingSetPeakBytes: 1024,
     });
     expect(history.detail.samples.map((sample) => sample.memoryBytes)).toEqual([1024, 4096, 2048]);
+    expect(history.detail.samples.map((sample) => sample.networkSentBytes)).toEqual([
+      undefined,
+      0,
+      8,
+    ]);
+    expect(history).toMatchObject({ networkCoverage: expect.stringContaining('workspace') });
+    const timeline = await app.request(
+      '/api/projects/proj-1/sessions/session-1/resource-timeline',
+      {},
+      env
+    );
+    expect(timeline.status).toBe(200);
+    expect(await timeline.json()).toMatchObject({
+      chunks: [
+        {
+          summary: { networkReceivedBytes: 16, networkSentBytes: 8, networkSampleCount: 2 },
+          rollup: { networkReceivedBytes: [16], networkSentBytes: [8], networkSampleCount: [2] },
+        },
+      ],
+    });
     expect(history.detail.samples.map((sample) => sample.memoryWorkingSetBytes)).toEqual([
       512, 1024, 768,
     ]);

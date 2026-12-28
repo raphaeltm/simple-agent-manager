@@ -1,5 +1,31 @@
 import { request } from './client';
 
+export interface ProjectNetworkAudit {
+  enabled: boolean;
+  coverage: string;
+  truncated: boolean;
+  previews?: Array<{ source: string; port: number; requests: number; lastSeen: number }>;
+  rows: Array<{
+    host: string;
+    port: number;
+    connections: number;
+    sentBytes: number;
+    receivedBytes: number;
+    firstSeen: number;
+    lastSeen: number;
+    sessionIds: string[];
+  }>;
+}
+
+export function getProjectNetworkAudit(projectId: string, signal: AbortSignal) {
+  return request<ProjectNetworkAudit>(
+    `/api/projects/${encodeURIComponent(projectId)}/network-audit`,
+    {
+      signal,
+    }
+  );
+}
+
 /** One raw 5-second cgroup sample, as the VM agent records it. */
 export interface WorkspaceResourceSample {
   t: number;
@@ -11,6 +37,8 @@ export interface WorkspaceResourceSample {
   memoryWorkingSetBytes?: number;
   ioReadBytes?: number;
   ioWriteBytes?: number;
+  networkReceivedBytes?: number;
+  networkSentBytes?: number;
   oom?: number;
   oomKill?: number;
   pidsCurrent?: number;
@@ -45,6 +73,9 @@ export interface ResourceTimelineRollup {
   workingSetMaxBytes: Array<number | null>;
   ioReadBytes: Array<number | null>;
   ioWriteBytes: Array<number | null>;
+  networkReceivedBytes?: Array<number | null>;
+  networkSentBytes?: Array<number | null>;
+  networkSampleCount?: number[];
   oomKills: number[];
   toolCallStarts: number[];
 }

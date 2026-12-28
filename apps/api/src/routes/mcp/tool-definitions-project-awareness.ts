@@ -170,7 +170,7 @@ export const PROJECT_AWARENESS_TOOLS = [
   {
     name: 'get_resource_history',
     description:
-      'Inspect bounded workspace resource history for the current project. By default, MCP callers read their current session/task/workspace summary, including server-resolved agentProfileId, skillId, and agentType, plus the chunk index. Pass sessionId, taskId, or workspaceId to inspect a related scope. Pass chunkId to lazily load downsampled raw samples and tool-span correlation for that chunk, including ACP kind and metadata-provided tool name when available. Working-set memory is the sizing figure; total memory includes reclaimable file cache. This reports correlation, not causal per-process attribution, and never includes titles, prompts, commands, tool args/output, file paths, env, or secrets.',
+      'Inspect CPU, memory, disk and network history for the current project. Defaults to the caller session/task/workspace. Supply sessionId, taskId or workspaceId for another scope. Returns a workspace summary, agentProfileId, skillId, agentType and chunk index. Set chunkId for downsampled samples and tool-span correlation with ACP kind and tool name. Working-set memory excludes reclaimable cache. Network bytes cover measured workspace intervals across all processes. Missing means unmeasured. Set projectNetworkAudit to true for observed project HTTPS destinations instead.',
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -190,6 +190,11 @@ export const PROJECT_AWARENESS_TOOLS = [
           type: 'string',
           description:
             'Optional resource chunk ID to load detailed downsampled samples/tool spans.',
+        },
+        projectNetworkAudit: {
+          type: 'boolean',
+          description:
+            'True returns project-wide HTTPS destinations observed by the opt-in proxy instead of resource history. Coverage is partial.',
         },
       },
       additionalProperties: false,

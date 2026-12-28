@@ -172,6 +172,105 @@ function makePersistedResourceTestEnv({ includeSummary = true } = {}) {
 }
 
 describe('workspace resource history', () => {
+  it('keeps destinations outside resource history after a retry with project auditing off', async () => {
+    const { env, r2, sqlite } = makePersistedResourceTestEnv();
+    const now = Date.now();
+    const networkAudit = {
+      truncated: false,
+      rows: [
+        {
+          host: 'example.com',
+          port: 443,
+          connections: 1,
+          sentBytes: 2,
+          receivedBytes: 3,
+          firstSeen: now - 50,
+          lastSeen: now,
+        },
+      ],
+    };
+    const payload = { ...samplePayload(), networkAudit };
+    Object.assign(payload.samples[0]!, { networkSentBytes: 143, networkReceivedBytes: 0 });
+    const body = await uploadBody({ startedAt: now - 1_000, endedAt: now }, payload);
+    const write = () => storeWorkspaceResourceChunk(env, 'proj-1', body, 'node-1');
+    // The audit settings read fails once after the main chunk has committed.
+    await expect(write()).rejects.toThrow('project_runtime_env_vars');
+    createSchemaTables(sqlite, [schema.projectRuntimeEnvVars]);
+    await expect(write()).resolves.toMatchObject({ idempotent: true });
+    expect(r2.objects.size).toBe(1);
+    const archived = await gunzipJson([...r2.objects.values()][0]!);
+    expect(archived).not.toHaveProperty('networkAudit');
+    const history = await getWorkspaceResourceHistory(env, {
+      projectId: 'proj-1',
+      workspaceId: 'ws-1',
+    });
+    expect(history.summary).toMatchObject({
+      networkSentBytes: 143,
+      networkReceivedBytes: 0,
+      networkSampleCount: 1,
+    });
+    expect(JSON.stringify(history)).not.toContain('example.com');
+  });
+
+  it('keeps network totals idempotent across retries and older agents on both sides', async () => {
+    const { env } = makePersistedResourceTestEnv();
+    const scope = { projectId: 'proj-1', workspaceId: 'ws-1' };
+    const upload = (body: WorkspaceResourceUploadBody) =>
+      storeWorkspaceResourceChunk(env, scope.projectId, body, 'node-1');
+    await upload(await uploadBody());
+    const initial = await getWorkspaceResourceHistory(env, scope);
+    expect(initial.summary).not.toHaveProperty('networkSentBytes');
+    const payload = samplePayload();
+    Object.assign(payload.samples[0]!, { networkSentBytes: 0, networkReceivedBytes: 0 });
+    Object.assign(payload.samples[1]!, { networkSentBytes: 1024, networkReceivedBytes: 22 });
+    const measured = await uploadBody(
+      { chunkSequence: 1, startedAt: 2_001, endedAt: 3_000 },
+      payload
+    );
+    await upload(measured);
+    expect((await upload(measured)).idempotent).toBe(true);
+    await upload({ ...measured, chunkSequence: 2, startedAt: 3_001, endedAt: 4_000 });
+    await upload(await uploadBody({ chunkSequence: 3, startedAt: 4_001, endedAt: 5_000 }));
+    const history = await getWorkspaceResourceHistory(env, scope);
+    expect(history.summary).toMatchObject({
+      networkSentBytes: 2048,
+      networkReceivedBytes: 44,
+      networkSampleCount: 4,
+      sampleCount: 12,
+    });
+    expect(history.chunks[0]?.summary).not.toHaveProperty('networkReceivedBytes');
+    expect(history.chunks[1]?.summary).toMatchObject({
+      networkSentBytes: 1024,
+      networkReceivedBytes: 22,
+      networkSampleCount: 2,
+    });
+  });
+
+  it('drops both counters on incomplete or invalid sample pairs and ignores forged summary counters', async () => {
+    const { env } = makePersistedResourceTestEnv();
+    const payload = samplePayload();
+    Object.assign(payload.samples[0]!, { networkSentBytes: 1 });
+    Object.assign(payload.samples[1]!, { networkSentBytes: -1, networkReceivedBytes: 22 });
+    Object.assign(payload.samples[2]!, { networkSentBytes: 3, networkReceivedBytes: '1' });
+    const body = await uploadBody(
+      { summary: { networkSentBytes: 1, networkReceivedBytes: 2, networkSampleCount: 3 } },
+      payload
+    );
+    const { chunkId } = await storeWorkspaceResourceChunk(env, 'proj-1', body, 'node-1');
+    const result = await getWorkspaceResourceHistory(env, {
+      projectId: 'proj-1',
+      workspaceId: 'ws-1',
+      detailChunkId: chunkId,
+    });
+    expect(result.summary).not.toHaveProperty('networkSentBytes');
+    expect(result.chunks[0]?.summary).not.toHaveProperty('networkSampleCount');
+    expect(result.detail?.samples).toHaveLength(3);
+    for (const sample of result.detail!.samples) {
+      expect(sample).not.toHaveProperty('networkSentBytes');
+      expect(sample).not.toHaveProperty('networkReceivedBytes');
+    }
+  });
+
   it('bounds detail points while preserving first, last, gaps, and spikes', () => {
     const samples: ResourceSamplePoint[] = Array.from({ length: 20 }, (_, index) => ({
       t: index,

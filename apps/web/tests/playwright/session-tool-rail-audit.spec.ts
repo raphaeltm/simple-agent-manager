@@ -1122,6 +1122,130 @@ async function openResources(page: Page, resourceScenario: ResourceScenarioId) {
   return dialog;
 }
 
+test.describe('Project network', () => {
+  // Four full-page captures per path, including the 2× desktop viewport.
+  test.describe.configure({ timeout: 30_000 });
+  const day = 86_400_000;
+  const host = (name: string, age: number) => ({
+    host: name,
+    port: 443,
+    connections: age + 1,
+    sentBytes: (age + 1) * 2048,
+    receivedBytes: (age + 1) * 1024 ** 2,
+    firstSeen: NOW - age * day - 60_000,
+    lastSeen: NOW,
+    sessionIds: [SESSION_ID, 'another-chat'],
+  });
+  const audit = {
+    enabled: true,
+    coverage: 'Only HTTPS connections through the workspace proxy are included.',
+    truncated: false,
+    previews: [
+      { source: 'FR', port: 3000, requests: 3, lastSeen: NOW },
+      { source: 'Unknown', port: 4173, requests: 1, lastSeen: NOW },
+    ],
+    rows: [host('registry.npmjs.org', 4), host('api.example.com', 0), host('github.com', 1)],
+  };
+  const api = `**/api/projects/${PROJECT_ID}/network-audit`;
+  for (const theme of ['dark', 'light'] as const) {
+    test(`workspace bytes and project destinations on demand (${theme})`, async ({ page }) => {
+      await seedTheme(page, theme);
+      const requests: string[] = [];
+      page.on('request', (req) => {
+        if (req.url().endsWith('/network-audit')) requests.push(req.url());
+      });
+      const dialog = await openResources(page, 'overnight');
+      await expectTheme(page, theme);
+      await expect(dialog.getByRole('slider')).toHaveAttribute('aria-valuetext', /network sent \d/);
+      await expect(dialog.getByRole('region', { name: /^Network: ↑/ })).toBeVisible();
+      await dialog.getByText('Tool calls', { exact: true }).first().scrollIntoViewIfNeeded();
+      await capture(page, `workspace-network-${theme}`);
+      await expect(dialog.getByRole('heading', { name: 'HTTPS destinations' })).toHaveCount(0);
+      expect(requests).toHaveLength(0);
+      await page.route(api, (route) => route.fulfill({ json: audit }));
+      await dialog.getByRole('button', { name: 'Project network' }).click();
+      await expect(dialog.getByText('registry.npmjs.org')).toBeVisible();
+      await expect(dialog.getByText(/other proxy settings/)).toBeVisible();
+      expect(requests).toHaveLength(1);
+      await capture(page, `project-network-${theme}`);
+      await dialog.getByText('Incoming preview requests').click();
+      await expect(dialog.getByText('FR · port 3000 · 3 requests')).toBeVisible();
+      await expect(dialog.getByText('Unknown · port 4173 · 1 request')).toBeVisible();
+      await capture(page, `network-previews-${theme}`);
+      await dialog.getByText('Incoming preview requests').click();
+      await dialog.getByText(/other proxy settings/).click();
+      await expect(dialog.getByText(audit.coverage)).toBeVisible();
+      await dialog.getByText(/other proxy settings/).click();
+      await dialog.getByRole('button', { name: /New · 24h/ }).click();
+      await expect(dialog.getByText('registry.npmjs.org')).toHaveCount(0);
+      await dialog.getByText('api.example.com').click();
+      const other = dialog.getByRole('link', { name: /Chat ·/ });
+      await expect(other).toHaveAttribute('href', `/projects/${PROJECT_ID}/chat/another-chat`);
+      await expect(other).toBeVisible();
+      await capture(page, `destination-details-${theme}`);
+      await dialog.getByRole('link', { name: 'This chat' }).click();
+      await expect(dialog).toHaveCount(0);
+    });
+  }
+
+  test('refresh, empty, disabled, long and unusual hosts', async ({ page }) => {
+    const dialog = await openResources(page, 'legacy-agent');
+    await expect(dialog.getByText('No workspace traffic measurement here.')).toBeVisible();
+    await page.route(api, (route) => route.fulfill({ status: 500, json: { error: 'failed' } }));
+    await dialog.getByRole('button', { name: 'Project network' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('Could not load destinations');
+    await capture(page, 'network-failed');
+    const refresh = dialog.getByRole('button', { name: 'Refresh' });
+    await page.route(api, (route) =>
+      route.fulfill({ json: { ...audit, enabled: false, rows: [], previews: [] } })
+    );
+    await refresh.click();
+    await expect(dialog.getByRole('link', { name: 'Open runtime settings' })).toHaveAttribute(
+      'href',
+      `/projects/${PROJECT_ID}/settings/runtime`
+    );
+    await capture(page, 'network-off');
+    await expect(dialog.getByText(/up to 7 days after/)).toBeVisible();
+    await page.route(api, (route) => route.fulfill({ json: { ...audit, rows: [] } }));
+    await refresh.click();
+    await expect(dialog.getByText(/No destinations recorded/)).toBeVisible();
+    await capture(page, 'network-empty');
+    const rows = [
+      host('x', 0),
+      host('<script>🐧 & Ω</script>', 1),
+      host(`https://${'x'.repeat(220)}.example.com`, 2),
+      ...Array.from({ length: 32 }, (_, i) => host(`host${i}.example.com`, 3)),
+    ];
+    await page.route(api, (route) => route.fulfill({ json: { ...audit, truncated: true, rows } }));
+    await refresh.click();
+    await expect(dialog.getByText(/Partial results/)).toBeVisible();
+    await expect(dialog.getByText('<script>🐧 & Ω</script>')).toBeVisible();
+    await dialog.getByText(/https:\/\/xxxx/).scrollIntoViewIfNeeded();
+    await capture(page, 'network-long');
+    const search = dialog.getByRole('textbox', { name: 'Find a host or port' });
+    await search.fill('HOST31');
+    await expect(dialog.getByText('host31.example.com')).toBeVisible();
+    await expect(dialog.getByText('host30.example.com')).toHaveCount(0);
+    await search.fill('no-such-host');
+    await expect(dialog.getByText('No matching destinations.')).toBeVisible();
+    await assertNoOverflow(page);
+    await search.fill('host31');
+    const lastHost = dialog.getByText('host31.example.com');
+    await page.route(api, (route) => route.fulfill({ status: 500, json: { error: 'failed' } }));
+    await refresh.click();
+    await expect(dialog.getByRole('alert')).toContainText('Showing the previous results');
+    await expect(lastHost).toBeVisible();
+    await page.route(api, (route) => route.fulfill({ status: 403, json: { error: 'denied' } }));
+    await refresh.click();
+    await expect(dialog.getByRole('alert')).toContainText('unavailable to this account');
+    await expect(lastHost).toHaveCount(0);
+    await page.route(api, (route) => route.fulfill({ status: 500, json: { error: 'failed' } }));
+    await refresh.click();
+    await expect(dialog.getByRole('alert')).toContainText('Could not load destinations');
+    await expect(lastHost).toHaveCount(0);
+  });
+});
+
 test.describe('Session resource timeline scenarios', () => {
   test('zooming in fetches full detail only for the visible chunks, each once', async ({
     page,

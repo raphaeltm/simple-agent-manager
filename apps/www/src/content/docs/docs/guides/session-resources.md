@@ -31,6 +31,41 @@ warning first so the answer is above the fold.
 
 ![The same Resources panel on a phone, filling the screen: the session summary, the Whole session card with its out-of-memory warning, the four stacked panels, the overview strip and the range buttons.](/images/docs/session-resources-drawer-mobile.png)
 
+## Network activity
+
+Open **Resources → This chat** and scroll below Disk. The Network chart shows sent and received
+bytes for the selected time range. It includes tools, background jobs and SAM traffic crossing
+the Linux workspace’s Docker interfaces. A download adds received bytes even when your agent
+initiated the connection. A gap means SAM lacks comparable samples, for example after a restart.
+SAM counts a shared Docker helper once. It leaves out loopback traffic, host networking, and work
+running outside the workspace network. Native Mac chats have no isolated interface totals.
+
+### Find unexpected destinations
+
+In the project’s **Runtime** settings, add a non-secret environment variable named
+`SAM_NETWORK_AUDIT` with value `1`. This is off by default. People and agents with project access
+can see the results, which may include private hostnames. Agents cannot toggle it through
+project environment tools. Remove the variable to stop accepting new reports. The agent’s
+proxy configuration changes on its next launch.
+
+Open **Resources → Project network** and choose **New · 24h** to see destinations first seen in
+the last day of the available history. Search by host or port. Expand a row to see when it
+appeared and open the chats that contacted it. **Incoming preview requests** groups SAM web
+preview requests by port and approximate country when available. It excludes direct inbound
+connections. Refresh after the next upload, normally every 15 minutes.
+
+On Linux and Mac, a local helper uses Node.js to count successful HTTPS proxy tunnels and bytes
+in both directions, including TLS overhead. It leaves HTTPS encrypted. One tunnel can carry many
+requests. Existing proxy settings, tools ignoring the proxy, direct sockets and missing Node.js
+can leave activity out. Instant sessions do not collect these observations. This report is
+partial and does not enforce a network policy or identify what data was sent.
+
+SAM keeps this project report separately for up to seven days, including after a workspace is
+removed. It stores no URL paths, headers, request bodies or visitor IPs. The view covers up to
+100 latest uploads with observations and 64 entries per list. Check the partial-results warning
+before interpreting a new host. Agents can use `sessions_read` with
+`{"method":"resource_history","projectNetworkAudit":true}` for the same project report.
+
 ## Where resource history exists — and where it doesn't
 
 | Runtime                                                                        | Resource history |

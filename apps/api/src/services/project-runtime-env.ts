@@ -135,6 +135,7 @@ export async function upsertProjectRuntimeEnvVar(
 ): Promise<{ replaced: boolean }> {
   const { envKey, stored, existing } = await prepareProjectRuntimeEnvWrite(db, env, input);
   if (input.nonSecretOnly) {
+    assertAgentManagedKey(envKey);
     if (input.isSecret || input.secretRequestId !== null) throw protectedProjectEnvError();
     return writeNonSecretProjectEnv(db, env, input, envKey, existing);
   }
@@ -205,6 +206,11 @@ async function writeNonSecretProjectEnv(
   return { replaced: Boolean(existing) };
 }
 
+function assertAgentManagedKey(key: string) {
+  if (key === 'SAM_NETWORK_AUDIT')
+    throw errors.forbidden('Change network recording in project runtime settings.');
+}
+
 /** Idempotent delete; secret/provenance checks are evaluated by SQLite in the DELETE itself. */
 export async function removeNonSecretProjectRuntimeEnvVar(
   db: Db,
@@ -212,6 +218,7 @@ export async function removeNonSecretProjectRuntimeEnvVar(
   key: string
 ): Promise<void> {
   const envKey = assertProjectRuntimeEnvKey(key);
+  assertAgentManagedKey(envKey);
   const result = await db.run(sql`DELETE FROM project_runtime_env_vars
     WHERE project_id = ${projectId} AND env_key = ${envKey}
       AND is_secret = 0 AND secret_request_id IS NULL`);

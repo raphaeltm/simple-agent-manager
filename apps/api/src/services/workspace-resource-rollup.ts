@@ -11,6 +11,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import type { ResourceSamplePoint, ResourceToolSpan } from './workspace-resource-history';
+import { hasNetworkBytes, isCounter } from './workspace-resource-network';
 
 export const WORKSPACE_RESOURCE_ROLLUP_VERSION = 1;
 const DEFAULT_ROLLUP_BUCKET_MS = 60_000;
@@ -33,6 +34,9 @@ export interface WorkspaceResourceRollup {
   workingSetMaxBytes: Array<number | null>;
   ioReadBytes: Array<number | null>;
   ioWriteBytes: Array<number | null>;
+  networkReceivedBytes?: Array<number | null>;
+  networkSentBytes?: Array<number | null>;
+  networkSampleCount?: number[];
   oomKills: number[];
   toolCallStarts: number[];
 }
@@ -66,6 +70,9 @@ interface Accumulator {
   workingSetMax: number | null;
   ioRead: number | null;
   ioWrite: number | null;
+  networkReceived: number;
+  networkSent: number;
+  networkSamples: number;
   oomKills: number;
   toolCallStarts: number;
 }
@@ -89,6 +96,9 @@ function emptyAccumulator(start: number): Accumulator {
     workingSetMax: null,
     ioRead: null,
     ioWrite: null,
+    networkReceived: 0,
+    networkSent: 0,
+    networkSamples: 0,
     oomKills: 0,
     toolCallStarts: 0,
   };
@@ -165,6 +175,11 @@ export function computeWorkspaceResourceRollup(
     if (ioRead != null) bucket.ioRead = (bucket.ioRead ?? 0) + ioRead;
     const ioWrite = finiteNonNegative(sample.ioWriteBytes);
     if (ioWrite != null) bucket.ioWrite = (bucket.ioWrite ?? 0) + ioWrite;
+    if (hasNetworkBytes(sample)) {
+      bucket.networkReceived += sample.networkReceivedBytes;
+      bucket.networkSent += sample.networkSentBytes;
+      bucket.networkSamples++;
+    }
 
     // Same accounting as the collector's chunk summary: oom + oom_kill deltas.
     bucket.oomKills +=
@@ -197,6 +212,11 @@ export function computeWorkspaceResourceRollup(
     workingSetMaxBytes: ordered.map((b) => b.workingSetMax),
     ioReadBytes: ordered.map((b) => b.ioRead),
     ioWriteBytes: ordered.map((b) => b.ioWrite),
+    ...(ordered.some((b) => b.networkSamples > 0) && {
+      networkReceivedBytes: ordered.map((b) => (b.networkSamples ? b.networkReceived : null)),
+      networkSentBytes: ordered.map((b) => (b.networkSamples ? b.networkSent : null)),
+      networkSampleCount: ordered.map((b) => b.networkSamples),
+    }),
     oomKills: ordered.map((b) => b.oomKills),
     toolCallStarts: ordered.map((b) => b.toolCallStarts),
   };
@@ -247,6 +267,25 @@ export function parseWorkspaceResourceRollup(raw: string | null): WorkspaceResou
     ) {
       return null;
     }
+  }
+  // Keep the other metrics even for older or malformed optional columns.
+  const { networkReceivedBytes: rx, networkSentBytes: tx, networkSampleCount: count } = record;
+  if (
+    !Array.isArray(rx) ||
+    !Array.isArray(tx) ||
+    !Array.isArray(count) ||
+    rx.length !== starts.length ||
+    tx.length !== starts.length ||
+    count.length !== starts.length ||
+    !count.every((n, i) =>
+      n === 0
+        ? rx[i] === null && tx[i] === null
+        : isCounter(n) && isCounter(rx[i]) && isCounter(tx[i])
+    )
+  ) {
+    delete record.networkReceivedBytes;
+    delete record.networkSentBytes;
+    delete record.networkSampleCount;
   }
   return value as WorkspaceResourceRollup;
 }

@@ -1,0 +1,193 @@
+import { sql } from 'drizzle-orm';
+import * as v from 'valibot';
+
+import type { Env } from '../env';
+import { log } from '../lib/logger';
+
+// One KV bulk read supports 100 keys. At 15 minutes per upload that's up to
+// 25 workspace-hours. Expiration is independent of resource sample retention.
+const MAX_UPLOADS = 100;
+const MAX_ROWS = 64;
+const RETENTION_SECONDS = 7 * 86400;
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+const destination = v.object({
+  host: v.union([
+    v.pipe(v.string(), v.maxLength(253), v.regex(/^[a-z0-9][a-z0-9.-]*$/)),
+    v.pipe(v.string(), v.ipv6()),
+  ]),
+  port: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535)),
+  connections: count,
+  sentBytes: count,
+  receivedBytes: count,
+  firstSeen: count,
+  lastSeen: count,
+});
+const preview = v.object({
+  port: destination.entries.port,
+  source: v.pipe(v.string(), v.regex(/^(?:[A-Z]{2}|Unknown)$/)),
+  requests: count,
+  lastSeen: count,
+});
+type Preview = v.InferOutput<typeof preview>;
+const batch = v.object({
+  previews: v.optional(v.pipe(v.array(v.unknown()), v.maxLength(MAX_ROWS))),
+  truncated: v.boolean(),
+  rows: v.pipe(v.array(v.unknown()), v.maxLength(MAX_ROWS)),
+});
+const stored = v.object({ ...batch.entries, sessionId: v.nullable(v.string()) });
+type Row = v.InferOutput<typeof destination>;
+interface Attribution {
+  projectId: string;
+  workspaceId: string;
+  sessionId: string | null;
+  taskId: string | null;
+  chunkId: string;
+  startedAt: number;
+  endedAt: number;
+}
+
+function prefix(projectId: string) {
+  return 'network-audit:' + encodeURIComponent(projectId) + ':';
+}
+
+// The outer select has only one table. Drizzle removes its qualifier from
+// column expressions, which would resolve project_id against the inner table.
+export function workspacePreviewAudit() {
+  return sql<number>`EXISTS(SELECT 1 FROM project_runtime_env_vars e WHERE e.project_id = workspaces.project_id AND e.env_key='SAM_NETWORK_AUDIT' AND e.is_secret=0 AND e.stored_value='1' AND (e.expires_at IS NULL OR e.expires_at>${Date.now()}))`;
+}
+
+async function enabled(env: Env, projectId: string, since = Date.now()) {
+  const row = await env.DATABASE.prepare(
+    "SELECT 1 FROM project_runtime_env_vars WHERE project_id=? AND env_key='SAM_NETWORK_AUDIT' AND is_secret=0 AND stored_value='1' AND (expires_at IS NULL OR expires_at>?) AND julianday(updated_at)<=julianday(?)"
+  )
+    .bind(projectId, Date.now(), new Date(since).toISOString())
+    .first();
+  return row != null;
+}
+
+export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknown) {
+  const parsed = v.safeParse(batch, raw);
+  if (!parsed.success) return;
+  const expiration = Math.floor(meta.endedAt / 1000) + RETENTION_SECONDS;
+  const now = Date.now();
+  if (
+    expiration <= now / 1000 + 60 ||
+    meta.endedAt > now + 60000 ||
+    !Number.isSafeInteger(meta.startedAt) ||
+    meta.startedAt < 0 ||
+    meta.startedAt > meta.endedAt ||
+    !(await enabled(env, meta.projectId, meta.startedAt))
+  )
+    return;
+  let truncated = parsed.output.truncated;
+  const rows: Row[] = [];
+  for (const item of parsed.output.rows) {
+    const row = v.safeParse(destination, item);
+    if (
+      !row.success ||
+      row.output.lastSeen > meta.endedAt ||
+      row.output.firstSeen < meta.startedAt ||
+      row.output.firstSeen > row.output.lastSeen
+    ) {
+      truncated = true;
+      continue;
+    }
+    rows.push(row.output);
+  }
+  const previews: Preview[] = [];
+  for (const item of parsed.output.previews ?? []) {
+    const p = v.safeParse(preview, item);
+    if (!p.success || p.output.lastSeen < meta.startedAt || p.output.lastSeen > meta.endedAt) {
+      truncated = true;
+      continue;
+    }
+    previews.push(p.output);
+  }
+  // Only persist whitelisted fields. Never include a URL, credentials or message data.
+  const order = String(Number.MAX_SAFE_INTEGER - meta.endedAt).padStart(16, '0');
+  const key = prefix(meta.projectId) + order + ':' + meta.chunkId;
+  await env.KV.put(key, JSON.stringify({ sessionId: meta.sessionId, truncated, rows, previews }), {
+    expiration,
+  });
+}
+
+function merge(
+  rows: Map<string, Row & { sessionIds: string[] }>,
+  row: Row,
+  sessionId: string | null
+) {
+  const key = row.host + ':' + row.port;
+  let current = rows.get(key);
+  if (!current) {
+    current = { ...row, sessionIds: [] };
+    rows.set(key, current);
+  } else {
+    current.sentBytes += row.sentBytes;
+    current.receivedBytes += row.receivedBytes;
+    current.connections += row.connections;
+    current.firstSeen = Math.min(current.firstSeen, row.firstSeen);
+    current.lastSeen = Math.max(current.lastSeen, row.lastSeen);
+  }
+  if (sessionId && !current.sessionIds.includes(sessionId)) current.sessionIds.push(sessionId);
+}
+
+export async function getNetworkAudit(env: Env, projectId: string) {
+  const [active, list] = await Promise.all([
+    enabled(env, projectId),
+    env.KV.list({ prefix: prefix(projectId), limit: MAX_UPLOADS }),
+  ]);
+  const keys = list.keys.map((k) => k.name);
+  const chunks = keys.length ? await env.KV.get(keys, 'text') : new Map<string, string>();
+  let truncated = !list.list_complete;
+  const rows = new Map<string, Row & { sessionIds: string[] }>();
+  const previews = new Map<string, Preview>();
+  for (const key of keys) {
+    const raw = chunks.get(key);
+    let value: unknown;
+    try {
+      value = raw ? JSON.parse(raw) : null;
+    } catch {
+      value = null;
+    }
+    const parsed = v.safeParse(stored, value);
+    if (!parsed.success) {
+      truncated = true;
+      log.warn('network_audit.invalid_batch', { projectId, position: keys.indexOf(key) });
+      continue;
+    }
+    truncated ||= parsed.output.truncated;
+    for (const item of parsed.output.previews ?? []) {
+      const p = v.safeParse(preview, item);
+      if (!p.success) {
+        truncated = true;
+        continue;
+      }
+      const id = p.output.source + ':' + p.output.port;
+      const previous = previews.get(id);
+      previews.set(id, {
+        ...p.output,
+        requests: p.output.requests + (previous?.requests ?? 0),
+        lastSeen: Math.max(p.output.lastSeen, previous?.lastSeen ?? 0),
+      });
+    }
+    for (const item of parsed.output.rows) {
+      const row = v.safeParse(destination, item);
+      if (!row.success) {
+        truncated = true;
+        continue;
+      }
+      merge(rows, row.output, parsed.output.sessionId);
+    }
+  }
+  const sorted = [...rows.values()].sort(
+    (a, b) => b.lastSeen - a.lastSeen || a.host.localeCompare(b.host)
+  );
+  return {
+    enabled: active,
+    coverage:
+      'Partial. Incoming requests cover SAM port previews by approximate edge country. Outgoing connections cover successful HTTPS proxy tunnels only. Direct connections, clients ignoring proxy settings and existing proxies are excluded. Bytes include TLS overhead. Up to 100 newest uploads over 7 days and 64 most recent entries per list.',
+    truncated: truncated || sorted.length > MAX_ROWS || previews.size > MAX_ROWS,
+    previews: [...previews.values()].sort((a, b) => b.lastSeen - a.lastSeen).slice(0, MAX_ROWS),
+    rows: sorted.slice(0, MAX_ROWS),
+  };
+}

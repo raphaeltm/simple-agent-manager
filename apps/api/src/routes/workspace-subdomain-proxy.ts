@@ -25,6 +25,7 @@ import {
   verifyWorkspaceConnectionToken,
   type WorkspaceConnectionTokenPayload,
 } from '../services/jwt';
+import { workspacePreviewAudit } from '../services/network-audit';
 import { getNodeBackendBaseUrl } from '../services/node-agent-readiness';
 import {
   type NodeAgentRoute,
@@ -178,6 +179,12 @@ async function routeWorkspaceSubdomain(
     .select({
       nodeId: schema.workspaces.nodeId,
       status: schema.workspaces.status,
+      // One indexed project/key lookup in the existing port routing query.
+      ...(targetPort !== null
+        ? {
+            auditPreview: workspacePreviewAudit(),
+          }
+        : {}),
     })
     .from(schema.workspaces)
     .where(and(eq(schema.workspaces.id, workspaceId), eq(schema.workspaces.userId, userId)))
@@ -273,6 +280,7 @@ async function routeWorkspaceSubdomain(
 
     const headers = new Headers(c.req.raw.headers);
     stripNodeRequestCredentials(headers, targetPort);
+    headers.delete('x-sam-preview-country');
     headers.delete('x-sam-node-id');
     headers.delete('x-sam-workspace-id');
     headers.delete('x-forwarded-host');
@@ -412,6 +420,14 @@ async function routeWorkspaceSubdomain(
   headers.delete('x-forwarded-host');
   // The self-host gateway secret authenticates Caddy/frps to the API; it never goes to a node.
   headers.delete('x-sam-gateway-secret');
+  headers.delete('x-sam-preview-country');
+  if (targetPort !== null && workspace.auditPreview === 1) {
+    const country = c.req.raw.cf?.country;
+    headers.set(
+      'X-SAM-Preview-Country',
+      typeof country === 'string' && /^[A-Z]{2}$/.test(country) ? country : 'Unknown'
+    );
+  }
   headers.set('X-SAM-Node-Id', workspace.nodeId || workspaceId);
   headers.set('X-SAM-Workspace-Id', workspaceId);
 

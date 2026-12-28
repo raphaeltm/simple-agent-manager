@@ -5,6 +5,7 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
+import { storeNetworkAudit } from './network-audit';
 import {
   assertFiniteInteger,
   assertFiniteMetric,
@@ -15,6 +16,7 @@ import {
   WORKSPACE_RESOURCE_STORAGE_FORMAT,
   type WorkspaceResourceUploadBody,
 } from './workspace-resource-codec';
+import { chunkSummary, mergeNetworkSummary } from './workspace-resource-network';
 import { MS_PER_DAY, retentionDays } from './workspace-resource-retention';
 import { buildStoredRollupJson } from './workspace-resource-rollup';
 import {
@@ -72,7 +74,7 @@ export async function storeWorkspaceResourceChunk(
   );
   const nodeId = validateWorkspaceUploadIdentity(workspace, body, uploadedByNodeId);
   assertWorkspaceResourceUploadMetadata(body);
-  const { bytes, actualSha, compressedBytes, uncompressedBytes, payload } =
+  const { bytes, actualSha, compressedBytes, uncompressedBytes, payload, networkAudit } =
     await validateWorkspaceResourceChunkBytes(env, body);
 
   const db = drizzle(env.DATABASE, { schema });
@@ -84,6 +86,24 @@ export async function storeWorkspaceResourceChunk(
   const summaryId = summaryIdFor({ projectId, workspaceId, sessionId, taskId });
   const chunkScope = scopeKey.replaceAll('/', ':');
   const chunkId = `wrchunk:${projectId}:${workspaceId}:${chunkScope}:${body.sourceVersion}:${body.chunkSequence}`;
+  // The audit has independent retention. If its write failed after the resource
+  // commit, retry it for the same chunk without applying the byte delta twice.
+  const saveAudit = async ({ startedAt, endedAt }: { startedAt: number; endedAt: number }) => {
+    if (networkAudit == null) return;
+    await storeNetworkAudit(
+      env,
+      {
+        projectId,
+        workspaceId,
+        sessionId,
+        taskId,
+        chunkId,
+        startedAt,
+        endedAt,
+      },
+      networkAudit
+    );
+  };
   const r2Key = `${buildR2Key({
     projectId,
     workspaceId,
@@ -94,6 +114,8 @@ export async function storeWorkspaceResourceChunk(
   const existing = await db
     .select({
       id: schema.workspaceResourceChunks.id,
+      startedAt: schema.workspaceResourceChunks.startedAt,
+      endedAt: schema.workspaceResourceChunks.endedAt,
       sha256: schema.workspaceResourceChunks.sha256,
       summaryId: schema.workspaceResourceChunks.summaryId,
     })
@@ -106,6 +128,7 @@ export async function storeWorkspaceResourceChunk(
         'Resource history chunk identity already exists with a different checksum'
       );
     }
+    await saveAudit(existing);
     return {
       summaryId: existing.summaryId ?? summaryId,
       chunkId: existing.id,
@@ -128,12 +151,14 @@ export async function storeWorkspaceResourceChunk(
   let batchCompleted = false;
   try {
     const maxMetadataBytes = metadataMaxBytes(env);
-    const completenessJson = boundedJsonStringify(
-      body.completeness ?? {},
-      'completeness',
+    const completeness = { ...body.completeness };
+    delete completeness.networkAudit;
+    const completenessJson = boundedJsonStringify(completeness, 'completeness', maxMetadataBytes);
+    const summaryJson = boundedJsonStringify(
+      chunkSummary(body.summary, payload.samples),
+      'summary',
       maxMetadataBytes
     );
-    const summaryJson = boundedJsonStringify(body.summary ?? {}, 'summary', maxMetadataBytes);
     const agentProfileId = workspace.agent_profile_id;
     const skillId = workspace.skill_id;
     const agentType = workspace.agent_type;
@@ -273,7 +298,7 @@ export async function storeWorkspaceResourceChunk(
           oomCount: sql`${schema.workspaceResourceSummaries.oomCount} + ${values.oomCount}`,
           toolSpanCount: sql`${schema.workspaceResourceSummaries.toolSpanCount} + ${body.toolSpanCount ?? 0}`,
           completenessJson,
-          summaryJson,
+          summaryJson: mergeNetworkSummary(),
           latestChunkId: chunkId,
           updatedAt: now,
         },
@@ -329,9 +354,11 @@ export async function storeWorkspaceResourceChunk(
           'Resource history chunk identity already exists with a different checksum'
         );
       }
+      await saveAudit(committed);
       return { summaryId: committed.summaryId ?? summaryId, chunkId, idempotent: true };
     }
     r2ObjectIndexed = true;
+    await saveAudit(body);
     return { summaryId, chunkId, idempotent: false };
   } finally {
     // A thrown batch may still be in flight. Retain its attempt object until

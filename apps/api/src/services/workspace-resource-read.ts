@@ -14,11 +14,13 @@ import {
   toolNameMaxBytes,
   uncompressedMaxBytes,
 } from './workspace-resource-codec';
+import { type NetworkSummary, readNetworkSummary } from './workspace-resource-network';
 
 const DEFAULT_DETAIL_MAX_POINTS = 720;
 const DEFAULT_LIST_LIMIT = 24;
 
 export interface WorkspaceResourceHistoryResponse {
+  networkCoverage: string;
   summary: PublicWorkspaceResourceSummary | null;
   chunks: PublicWorkspaceResourceChunk[];
   detail?: {
@@ -32,7 +34,7 @@ export interface WorkspaceResourceHistoryResponse {
   };
 }
 
-export interface PublicWorkspaceResourceSummary {
+export interface PublicWorkspaceResourceSummary extends Partial<NetworkSummary> {
   id: string;
   projectId: string;
   workspaceId: string;
@@ -104,6 +106,7 @@ function jsonParseOrNull(value: string): unknown {
 }
 
 function publicSummary(row: schema.WorkspaceResourceSummaryRow): PublicWorkspaceResourceSummary {
+  const summary = jsonParseOrNull(row.summaryJson);
   return {
     id: row.id,
     projectId: row.projectId,
@@ -132,7 +135,8 @@ function publicSummary(row: schema.WorkspaceResourceSummaryRow): PublicWorkspace
     ioWriteBytes: row.ioWriteBytes,
     oomCount: row.oomCount,
     completeness: jsonParseOrNull(row.completenessJson),
-    summary: jsonParseOrNull(row.summaryJson),
+    ...readNetworkSummary(summary),
+    summary,
     firstChunkId: row.firstChunkId,
     latestChunkId: row.latestChunkId,
   };
@@ -292,6 +296,8 @@ export async function getWorkspaceResourceHistory(
     : null;
 
   return {
+    networkCoverage:
+      'Network bytes cover measured Linux workspace interface intervals only, including tools and background traffic. The summary describes its workspace. Compare networkSampleCount with sampleCount. Missing means unmeasured. Use summaries for totals, as detail may be downsampled.',
     summary: summary ? publicSummary(summary) : null,
     chunks: chunks.map(publicChunk),
     ...(selectedChunk ? { detail: await readChunkPayload(env, selectedChunk) } : {}),

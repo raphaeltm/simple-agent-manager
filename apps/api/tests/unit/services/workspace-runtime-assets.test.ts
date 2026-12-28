@@ -162,6 +162,44 @@ describe('workspace runtime asset resolver', () => {
     ]);
   });
 
+  it.each([true, false])(
+    'requires explicit project consent even with an enabled profile (project %s)',
+    async (granted) => {
+      const workspace = {
+        id: 'ws-1',
+        userId: 'user-1',
+        projectId: 'project-1',
+        agentProfileHint: null,
+      };
+      const flag = { key: 'SAM_NETWORK_AUDIT', storedValue: '1', valueIv: null, isSecret: false };
+      const db = makeDbWithLimitAwareness([
+        [workspace],
+        [workspace],
+        [
+          {
+            id: 'session-1',
+            workspaceId: 'ws-1',
+            userId: 'user-1',
+            profileId: 'profile-1',
+            skillId: null,
+          },
+        ],
+        [{ id: 'profile-1' }],
+        granted ? [flag] : [],
+        [],
+        [flag],
+        [],
+      ]);
+      const assets = await getWorkspaceRuntimeAssets(
+        db as never,
+        { workspaceId: 'ws-1', agentSessionId: 'session-1' },
+        'enc-key'
+      );
+      expect(assets.envVars).toContainEqual({ key: flag.key, value: '1', isSecret: false });
+      expect('networkAudit' in assets && assets.networkAudit === true).toBe(granted);
+    }
+  );
+
   it('takes the Codex candidate marker only from the validated session profile', async () => {
     const marker = 'SAM_CODEX_C2_CANDIDATE';
     const db = makeDbWithLimitAwareness([

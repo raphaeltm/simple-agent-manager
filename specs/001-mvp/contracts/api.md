@@ -35,6 +35,15 @@ Authorization: Bearer {API_TOKEN}
 
 ## Endpoints
 
+### Project network activity
+
+`GET /api/projects/:id/network-audit` requires project access. Returns the current `enabled`
+flag, `coverage`, `truncated`, `rows` (host, port, connections, sentBytes, receivedBytes,
+firstSeen, lastSeen, sessionIds) and `previews` (source country, port, requests, lastSeen).
+Times are epoch milliseconds. Results cover at most 100 newest uploads within seven days
+and 64 recent entries per list. Resource history samples separately carry optional
+`networkSentBytes` and `networkReceivedBytes` deltas from isolated Linux workspaces.
+
 ### ACP interaction foundation and runtime permission bridge
 
 These routes exist for the durable ACP interaction foundation. New interaction creation remains

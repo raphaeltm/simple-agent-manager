@@ -77,6 +77,8 @@ export function sampleToAggregate(sample: WorkspaceResourceSample): ResourceAggr
     workingSetMaxBytes: workingSet,
     ioReadBytes: measured ? (sample.ioReadBytes ?? 0) : null,
     ioWriteBytes: measured ? (sample.ioWriteBytes ?? 0) : null,
+    networkReceivedBytes: measured ? (sample.networkReceivedBytes ?? null) : null,
+    networkSentBytes: measured ? (sample.networkSentBytes ?? null) : null,
     oomKills: (sample.oom ?? 0) + (sample.oomKill ?? 0),
     toolCallStarts: 0,
     exact: true,
@@ -130,10 +132,18 @@ function summaryOverview(chunk: ResourceTimelineChunkEntry): ResourceAggregate {
     workingSetMaxBytes: numberField(summary, 'memoryWorkingSetPeakBytes'),
     ioReadBytes: numberField(summary, 'ioReadBytes'),
     ioWriteBytes: numberField(summary, 'ioWriteBytes'),
+    networkReceivedBytes: numberField(summary, 'networkReceivedBytes'),
+    networkSentBytes: numberField(summary, 'networkSentBytes'),
+    networkCoverage: coverage(numberField(summary, 'networkSampleCount'), chunk.sampleCount),
     oomKills: numberField(summary, 'oomCount') ?? 0,
     toolCallStarts: chunk.toolSpanCount,
     exact: false,
   };
+}
+
+/** Estimate measured time for an overview bucket built from fixed-cadence samples. */
+function coverage(measured: number | null | undefined, total: number | undefined) {
+  return measured != null && total ? Math.min(1, measured / total) : undefined;
 }
 
 export function rollupOverview(rollup: ResourceTimelineRollup): ResourceAggregate[] {
@@ -148,6 +158,9 @@ export function rollupOverview(rollup: ResourceTimelineRollup): ResourceAggregat
     workingSetMaxBytes: rollup.workingSetMaxBytes[i] ?? null,
     ioReadBytes: rollup.ioReadBytes[i] ?? null,
     ioWriteBytes: rollup.ioWriteBytes[i] ?? null,
+    networkReceivedBytes: rollup.networkReceivedBytes?.[i] ?? null,
+    networkSentBytes: rollup.networkSentBytes?.[i] ?? null,
+    networkCoverage: coverage(rollup.networkSampleCount?.[i], rollup.samples[i]),
     oomKills: rollup.oomKills[i] ?? 0,
     toolCallStarts: rollup.toolCallStarts[i] ?? 0,
     exact: false,
@@ -231,7 +244,12 @@ function coverThinnedSamples(
     const previous = samples[i - 1];
     if (!previous || raw[i]?.gap || previous.end >= sample.start) return sample;
     // One kept sample now stands for a wider window: a reading, not a full-resolution measurement of it.
-    return { ...sample, start: previous.end, exact: false };
+    return {
+      ...sample,
+      start: previous.end,
+      networkCoverage: (sample.end - sample.start) / (sample.end - previous.end),
+      exact: false,
+    };
   });
 }
 

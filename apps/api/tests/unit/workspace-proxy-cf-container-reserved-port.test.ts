@@ -24,6 +24,7 @@ let workspaceResult: {
   status: string;
   userId?: string;
   portsPublicEnabled?: boolean;
+  auditPreview?: number;
 } | null = null;
 let nodeRuntime: 'vm' | 'cf-container' = 'cf-container';
 const terminalSessionResult = {
@@ -373,6 +374,22 @@ describe('cf-container workspace port routes', () => {
     const [forwarded] = proxyHttp.mock.calls[0] as [Request, number];
     expect(forwarded.headers.get('authorization')).toBe('Bearer app-own-token');
   });
+
+  it.each([0, 1])(
+    'takes the preview country only from the edge with opt-in %d',
+    async (auditPreview) => {
+      nodeRuntime = 'vm';
+      workspaceResult!.auditPreview = auditPreview;
+      const request = publicPortRequest(3000);
+      request.headers.set('X-SAM-Preview-Country', 'XX');
+      Object.defineProperty(request, 'cf', { value: { country: 'FR' } });
+      const response = await worker.default.fetch(request, containerEnv());
+      expect(response.status).toBe(200);
+      expect(forwardedRequest('vm').headers.get('X-SAM-Preview-Country')).toEqual(
+        auditPreview ? 'FR' : null
+      );
+    }
+  );
 
   it('leaves VM runtime port routing unchanged for the same port number', async () => {
     nodeRuntime = 'vm';

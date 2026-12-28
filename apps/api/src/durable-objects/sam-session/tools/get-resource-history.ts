@@ -5,6 +5,7 @@ import { readResourceHistory } from '@simple-agent-manager/operations';
 
 import type { Env } from '../../../env';
 import { operationDeps } from '../../../operation-ports';
+import { getNetworkAudit } from '../../../services/network-audit';
 import type { AnthropicToolDef, ToolContext } from '../types';
 import { resolveProjectWithOwnership } from './helpers';
 
@@ -14,6 +15,7 @@ export const getResourceHistoryDef: AnthropicToolDef = {
     'Inspect bounded workspace resource history for a project session, task, or workspace. ' +
     'Returns a cheap summary with server-resolved agentProfileId, skillId, and agentType plus a chunk index by default. Pass chunkId to load bounded downsampled samples and tool-span correlation for one chunk. ' +
     'Working-set memory is the sizing figure; total memory includes reclaimable file cache. ' +
+    'Network bytes cover measured workspace intervals across all processes. Missing means unmeasured. ' +
     'Tool spans include the ACP kind and metadata-provided tool name when available. They are correlation windows, not causal per-process attribution, and stored payloads omit titles, prompts, commands, tool args/output, file paths, env, and secrets.',
   input_schema: {
     type: 'object',
@@ -21,6 +23,11 @@ export const getResourceHistoryDef: AnthropicToolDef = {
       projectId: {
         type: 'string',
         description: 'The project ID that owns the resource history.',
+      },
+      projectNetworkAudit: {
+        type: 'boolean',
+        description:
+          'True returns project-wide HTTPS destinations observed by the opt-in proxy instead of resource history. Coverage is partial.',
       },
       sessionId: {
         type: 'string',
@@ -50,6 +57,7 @@ function trimOptional(value: unknown): string | null {
 export async function getResourceHistory(
   input: {
     projectId: string;
+    projectNetworkAudit?: boolean;
     sessionId?: string;
     taskId?: string;
     workspaceId?: string;
@@ -64,7 +72,7 @@ export async function getResourceHistory(
   const sessionId = trimOptional(input.sessionId);
   const taskId = trimOptional(input.taskId);
   const workspaceId = trimOptional(input.workspaceId);
-  if (!sessionId && !taskId && !workspaceId) {
+  if (input.projectNetworkAudit !== true && !sessionId && !taskId && !workspaceId) {
     return { error: 'Provide sessionId, taskId, or workspaceId.' };
   }
 
@@ -73,6 +81,7 @@ export async function getResourceHistory(
   if (!project) {
     return { error: 'Project not found or not owned by you.' };
   }
+  if (input.projectNetworkAudit === true) return getNetworkAudit(env, project.id);
 
   return readResourceHistory(operationDeps(env), {
     projectId: project.id,

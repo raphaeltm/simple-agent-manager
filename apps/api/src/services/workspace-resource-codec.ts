@@ -2,6 +2,7 @@ import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { parseJsonRecord } from '../lib/runtime-validation';
 import { AppError, errors } from '../middleware/error';
+import { hasNetworkBytes, type NetworkBytes } from './workspace-resource-network';
 
 export const WORKSPACE_RESOURCE_STORAGE_FORMAT = 'resource-history-gzip-json-v1';
 const DEFAULT_UPLOAD_MAX_BYTES = 2 * 1024 * 1024;
@@ -72,7 +73,7 @@ export interface WorkspaceResourceChunkPayload {
   [key: string]: unknown;
 }
 
-export interface ResourceSamplePoint {
+export interface ResourceSamplePoint extends Partial<NetworkBytes> {
   t: number;
   cpuMillis?: number;
   memoryBytes?: number;
@@ -292,6 +293,13 @@ function normalizeChunkPayload(
   payload.samples = Array.isArray(record.samples)
     ? record.samples.filter(isResourceSamplePoint)
     : undefined;
+  for (const sample of payload.samples ?? []) {
+    if (sample.gap || sample.unsupported || !hasNetworkBytes(sample)) {
+      delete sample.networkReceivedBytes;
+      delete sample.networkSentBytes;
+    }
+    delete sample.networkAudit;
+  }
   payload.toolSpans = Array.isArray(record.toolSpans)
     ? record.toolSpans
         .map((span) => normalizeResourceToolSpan(span, maxToolNameBytes))
@@ -328,6 +336,7 @@ export async function validateWorkspaceResourceChunkBytes(
   compressedBytes: number;
   uncompressedBytes: number;
   payload: WorkspaceResourceChunkPayload;
+  networkAudit: unknown;
 }> {
   const bytes = decodeBase64(body.compressedBase64);
   if (bytes.byteLength !== body.compressedBytes) {
@@ -356,7 +365,9 @@ export async function validateWorkspaceResourceChunkBytes(
 
   // Archive the allowlisted representation. This prevents an authenticated but
   // buggy agent from retaining tool titles, inputs, or uncapped metadata in R2.
-  const sanitized = await gzipJson(decodedChunk.value);
+  // Destination observations have a shorter lifetime and separate authorization.
+  const { networkAudit, ...payload } = decodedChunk.value;
+  const sanitized = await gzipJson(payload);
   if (sanitized.uncompressedBytes > uncompressedMaxBytes(env)) {
     throw errors.badRequest(
       'Normalized resource history chunk exceeds configured uncompressed limit'
@@ -370,6 +381,7 @@ export async function validateWorkspaceResourceChunkBytes(
     actualSha: await sha256Hex(sanitized.bytes),
     compressedBytes: sanitized.bytes.byteLength,
     uncompressedBytes: sanitized.uncompressedBytes,
-    payload: decodedChunk.value,
+    payload,
+    networkAudit,
   };
 }

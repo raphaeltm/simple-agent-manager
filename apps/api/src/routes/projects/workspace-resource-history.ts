@@ -6,6 +6,7 @@ import type { Env } from '../../env';
 import { getUserId } from '../../middleware/auth';
 import { errors } from '../../middleware/error';
 import { requireProjectAccess } from '../../middleware/project-auth';
+import { getNetworkAudit } from '../../services/network-audit';
 import { getWorkspaceResourceHistory } from '../../services/workspace-resource-history';
 import {
   getSessionResourceTimeline,
@@ -13,6 +14,13 @@ import {
 } from '../../services/workspace-resource-timeline';
 
 const projectResourceHistoryRoutes = new Hono<{ Bindings: Env }>();
+
+projectResourceHistoryRoutes.get('/:id/network-audit', async (c) => {
+  const projectId = c.req.param('id');
+  await requireAccess(c.env, projectId, getUserId(c));
+  c.header('Cache-Control', 'private, no-store');
+  return c.json(await getNetworkAudit(c.env, projectId));
+});
 
 function optionalDetailChunkId(value: string | undefined): string | null {
   if (!value) return null;

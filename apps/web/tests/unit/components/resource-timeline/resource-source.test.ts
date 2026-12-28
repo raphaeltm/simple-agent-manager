@@ -105,6 +105,21 @@ function rollup(start: number, minutes: number): ResourceTimelineRollup {
   };
 }
 
+describe('network rollups', () => {
+  it('distinguishes partial buckets, quiet intervals, and unobserved samples', () => {
+    const roll = {
+      ...rollup(T0, 3),
+      networkSampleCount: [6, 12, 0],
+      networkSentBytes: [2048, 0, null],
+      networkReceivedBytes: [1024, 0, null],
+    };
+    const { chunks } = indexFromApi(response([chunk('c', 'ws', T0, { rollup: roll })], []));
+    expect(chunks[0]?.overview.map((sample) => [
+      sample.networkCoverage, sample.networkSentBytes, sample.networkReceivedBytes,
+    ])).toEqual([[0.5, 2048, 1024], [1, 0, 0], [0, null, null]]);
+  });
+});
+
 describe('a disk that a machine could not measure', () => {
   it('is unknown in its own chunk, and known in the chunk of another machine', () => {
     const { chunks } = indexFromApi(
