@@ -169,11 +169,15 @@ func TestSessionCreationReachesTheSlotWithoutTheToken(t *testing.T) {
 		t.Fatalf("record %+v", chat)
 	}
 
-	// A start of the same chat with a new token keeps its address; the stand-in is new.
+	// A start of the same chat with a new token keeps its address and stand-in; the listener sends
+	// the new token.
 	code, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "token-of-the-next-start"))
 	restarted := samEntry(t, again)
-	if code != http.StatusOK || restarted["url"] != url || restarted["token"] == standIn {
+	if code != http.StatusOK || restarted["url"] != url || restarted["token"] != standIn {
 		t.Fatalf("start: %d, entry %v", code, restarted)
+	}
+	if callListener(t, url, ""); upstream.last() != "Bearer token-of-the-next-start" {
+		t.Fatalf("listener sends %q after a new delivery", upstream.last())
 	}
 }
 
@@ -350,6 +354,37 @@ func TestARestartRotatesTheKeptTokensBeforeTheSlotHearsOfIt(t *testing.T) {
 	}
 	if hits := r.launcher.hitsCopy(); hits[len(hits)-1].path != "/workspaces/WS1/restart" || strings.Contains(hits[len(hits)-1].body, "rotated-1") {
 		t.Fatalf("the slot got %+v", hits[len(hits)-1])
+	}
+	callListener(t, url, "")
+	if upstream.last() != "Bearer rotated-1" {
+		t.Fatalf("listener sends %q after the restart", upstream.last())
+	}
+}
+
+// A renewal that stores a newer token of the old generation while the restart's exchange is under way
+// does not leave the chat with it: the exchange's result is not stored over the renewal's, and the
+// renewed token is exchanged in turn.
+func TestARestartRotatesATokenRenewedDuringItsExchange(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	r.sam.answers = map[string]any{"/api/workspaces/WS1/mcp-token/rotate": map[string]string{"token": "rotated-1"}}
+	renewedDuring := false
+	r.sam.onCall = func(path string) {
+		if path == "/api/workspaces/WS1/mcp-token/rotate" && !renewedDuring {
+			renewedDuring = true
+			if stored, err := r.slots.keepRenewedToken("WS1", "S1", realToken, "renewed-old-generation"); err != nil || !stored {
+				t.Errorf("renewal during the exchange: stored %v, %v", stored, err)
+			}
+		}
+	}
+	if w := call(r.http, "POST", "/workspaces/WS1/restart", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"),
+		map[string]string{"callbackToken": "cb-new"}); w.Code != http.StatusOK {
+		t.Fatalf("restart: %d %s", w.Code, w.Body)
+	}
+	calls := r.sam.calls("/api/workspaces/WS1/mcp-token/rotate")
+	if len(calls) != 2 || !strings.Contains(calls[0].body, realToken) || !strings.Contains(calls[1].body, "renewed-old-generation") {
+		t.Fatalf("exchanges: %+v", calls)
 	}
 	callListener(t, url, "")
 	if upstream.last() != "Bearer rotated-1" {
@@ -664,41 +699,52 @@ func withSamToken(body map[string]any, token string) map[string]any {
 	return body
 }
 
-// A delivery the slot's agent refuses leaves the chat as it was: a refused creation records nothing
-// and closes its listener, a refused start keeps the token the chat already had.
-func TestARefusedDeliveryLeavesTheChatAsItWas(t *testing.T) {
+// A refused delivery needs no undo: the slot's agent is handed the chat's own address and stand-in
+// whether it takes the delivery or not (it may have kept the entry and failed later). A chat that was
+// not running before is not running after the refusal, so its listener closes as a stopped chat's
+// does; a running chat keeps its listener.
+func TestARefusedDeliveryKeepsTheChatsEntry(t *testing.T) {
 	r, upstream := toolsRig(t)
 	refuse := func(path string) {
 		r.launcher.mu.Lock()
 		r.launcher.refuses = path
 		r.launcher.mu.Unlock()
 	}
+	listening := func() bool {
+		r.slots.samTools.mu.Lock()
+		defer r.slots.samTools.mu.Unlock()
+		return r.slots.samTools.slots["WS1"] != nil && r.slots.samTools.slots["WS1"].proxies["S1"] != nil
+	}
 
 	refuse("/workspaces/WS1/agent-sessions")
-	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp")); code != http.StatusForbidden {
+	code, refused := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if code != http.StatusForbidden {
 		t.Fatalf("refused creation: %d", code)
 	}
-	if _, ok := r.slots.get("WS1").SamTools["S1"]; ok {
-		t.Fatal("a refused creation stayed recorded")
-	}
-	r.slots.samTools.mu.Lock()
-	open := r.slots.samTools.slots["WS1"] != nil && r.slots.samTools.slots["WS1"].proxies["S1"] != nil
-	r.slots.samTools.mu.Unlock()
-	if open {
-		t.Fatal("a refused creation's listener stayed open")
+	if chat := r.slots.get("WS1").SamTools["S1"]; !chat.Stopped || listening() {
+		t.Fatalf("a refused creation's chat: stopped %v, listening %v", chat.Stopped, listening())
 	}
 
 	refuse("")
 	_, created := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-	url := samEntry(t, created)["url"].(string)
+	entry := samEntry(t, created)
+	if entry["url"] != samEntry(t, refused)["url"] || entry["token"] != samEntry(t, refused)["token"] || !listening() {
+		t.Fatalf("the accepted creation after a refused one: %v, listening %v", entry, listening())
+	}
+
 	refuse("/workspaces/WS1/agent-sessions/S1/start")
-	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "token-of-a-refused-start")); code != http.StatusForbidden {
+	code, refusedStart := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "token-of-a-refused-start"))
+	if code != http.StatusForbidden {
 		t.Fatalf("refused start: %d", code)
 	}
-	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken || chat.StandIn != samEntry(t, created)["token"] {
-		t.Fatal("a refused start replaced the chat's token or stand-in")
+	again := samEntry(t, refusedStart)
+	if again["url"] != entry["url"] || again["token"] != entry["token"] {
+		t.Fatalf("a refused start handed the slot another entry: %v, before %v", again, entry)
 	}
-	if status := callListener(t, url, ""); status != http.StatusOK || upstream.last() != "Bearer "+realToken {
+	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Stopped || chat.StandIn != entry["token"] {
+		t.Fatalf("a running chat after a refused start: %+v", chat)
+	}
+	if status := callListener(t, entry["url"].(string), ""); status != http.StatusOK {
 		t.Fatalf("the chat after a refused start: %d", status)
 	}
 }
@@ -711,9 +757,27 @@ func TestARetriedDeliveryKeepsItsStandIn(t *testing.T) {
 	if samEntry(t, first)["token"] != samEntry(t, retried)["token"] || samEntry(t, first)["url"] != samEntry(t, retried)["url"] {
 		t.Fatal("a retried delivery changed the chat's stand-in or address")
 	}
-	_, renewed := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "a-new-token"))
-	if samEntry(t, renewed)["token"] == samEntry(t, first)["token"] {
-		t.Fatal("a new token kept the old stand-in")
+}
+
+// SAM repeating a delivery after a renewal replaced the chat's token keeps the renewed token: the
+// delivered one may already be retired. A delivery of a new token replaces it.
+func TestARepeatedDeliveryAfterARenewalKeepsTheRenewedToken(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, first := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, first)["url"].(string)
+	if stored, err := r.slots.keepRenewedToken("WS1", "S1", realToken, "renewed"); err != nil || !stored {
+		t.Fatalf("renewal: stored %v, %v", stored, err)
+	}
+	_, repeated := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if samEntry(t, repeated)["token"] != samEntry(t, first)["token"] {
+		t.Fatal("a repeated delivery changed the stand-in")
+	}
+	if callListener(t, url, ""); upstream.last() != "Bearer renewed" {
+		t.Fatalf("listener sends %q after a repeated delivery", upstream.last())
+	}
+	r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "a-new-token"))
+	if callListener(t, url, ""); upstream.last() != "Bearer a-new-token" {
+		t.Fatalf("listener sends %q after a new delivery", upstream.last())
 	}
 }
 

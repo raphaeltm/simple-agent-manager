@@ -19,8 +19,9 @@ type launchSpec struct {
 	EnvFile     string // the agent's environment as KEY=value lines, readable only by the supervisor
 	Dir         string // the slot's own directory, the only one it may write
 	// Network, when set, runs once the slot's network namespace exists and before the slot's agent
-	// runs anything in it. Launchers whose slots share the machine's network never call it.
-	Network func(ns samtools.ContainerNamespace)
+	// runs anything in it, and returns what closes what it opened there; a start that fails after it
+	// calls that. Launchers whose slots share the machine's network never call it.
+	Network func(ns samtools.ContainerNamespace) (closeNetwork func())
 }
 
 // place is a slot as the slot itself sees it.

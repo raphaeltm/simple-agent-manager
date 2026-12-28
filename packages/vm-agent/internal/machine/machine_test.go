@@ -155,6 +155,9 @@ type stubLauncher struct {
 	// declines is a stop the slot's agent answers as it does a resume attempt that no longer owns the
 	// chat: 200 with {"stopped":false}. Other stops answer with the chat's record.
 	declines string
+	// holds is a path whose answer waits until release is closed.
+	holds   string
+	release chan struct{}
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -190,7 +193,12 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 		}
 		l.mu.Lock()
 		declines := l.declines != "" && l.declines == r.URL.Path
+		held := l.holds != "" && l.holds == r.URL.Path
+		release := l.release
 		l.mu.Unlock()
+		if held {
+			<-release
+		}
 		switch {
 		case declines:
 			reply(w, 200, map[string]bool{"stopped": false})

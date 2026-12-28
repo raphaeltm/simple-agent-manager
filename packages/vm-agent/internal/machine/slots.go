@@ -75,6 +75,11 @@ type Slot struct {
 	// inside the slot's network. Absent (a record from an earlier service, or a chat delivered before
 	// it) means the chat holds its token itself, as before.
 	SamTools map[string]SlotSamTools `json:"samTools,omitempty"`
+	// LocalSamTools: the slot's agent was started by this service from its own binary (start), so it
+	// takes SAM tools at a local address with a stand-in. A slot whose agent an earlier service
+	// started, still running after an update, keeps the direct configuration until its next start.
+	// An earlier service does not know the field and drops it when it writes the record.
+	LocalSamTools bool `json:"localSamTools,omitempty"`
 }
 
 // createRequest is the part of SAM's create call the supervisor needs. The whole call goes to the
@@ -114,6 +119,9 @@ type slotManager struct {
 	addresses map[string]string
 	// busy serializes work on one workspace without holding mu across process starts.
 	busy map[string]*sync.Mutex
+	// chatLifecycle serializes the stops and resumes of a workspace's chats across their call to the
+	// slot's agent, which serializes them the same way (sam_tools.go, chatLifecycleLock).
+	chatLifecycle map[string]*sync.Mutex
 	// starting holds how to stop each workspace that is being created right now.
 	starting map[string]context.CancelFunc
 	// deleted holds the workspaces SAM deleted since the service started. Their create call may
@@ -140,7 +148,7 @@ func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
 	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) { return l.Dial(ctx, address) }
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
-		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
+		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{}, chatLifecycle: map[string]*sync.Mutex{},
 		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, tools: newToolKeeper(), samTools: newSamToolsListeners(cp.id.ControlPlaneURL), diskPercent: diskPercent}
 }
 
@@ -368,6 +376,10 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = false }); err != nil {
 			return err
 		}
+	}
+	// The agent about to start is spec.Binary, this service's own.
+	if err := m.change(slot.WorkspaceID, func(s *Slot) { s.LocalSamTools = true }); err != nil {
+		return err
 	}
 	address, err := m.launcher.Start(ctx, spec)
 	if err != nil {

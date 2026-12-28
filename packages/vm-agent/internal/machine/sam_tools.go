@@ -17,7 +17,9 @@ package machine
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,12 +49,19 @@ const (
 // configuration until they get a transport of their own.
 var errNoSlotNetwork = errors.New("slots of this machine share its network")
 
-// SlotSamTools is one chat's SAM tools as this service keeps them.
+// SlotSamTools is one chat's SAM tools as this service keeps them. The address (Port) and the
+// stand-in stay the chat's for as long as it is recorded, whatever SAM delivers: the slot's agent then
+// holds the same entry whether or not it took a delivery, and nothing here needs undoing when it
+// refuses one.
 type SlotSamTools struct {
 	Endpoint string `json:"endpoint"`
 	Token    string `json:"token"`
 	StandIn  string `json:"standIn"`
 	Port     int    `json:"port"`
+	// Delivered names the delivery the chat's token came from (deliveryOf the token SAM sent). A
+	// renewal or rotation replaces Token but not Delivered, so SAM repeating that delivery keeps the
+	// newer token, and a stop or resume applies to the delivery it was answered for only.
+	Delivered string `json:"delivered,omitempty"`
 	// Stopped: the chat was stopped. Its listener stays closed until the chat resumes from the slot's
 	// own copy of the address (resumeSessionTools) or is started again with a new delivery.
 	Stopped bool `json:"stopped,omitempty"`
@@ -76,6 +85,8 @@ type samToolsListeners struct {
 	config    samtools.Config
 	rotator   mcptoken.Rotator
 	newSecret func() (string, error)
+	// open opens a listener; a test chooses the free port the system would offer.
+	open func(samtools.Config, samtools.ContainerNamespace, int, samtools.Upstream) (*samtools.Proxy, error)
 }
 
 type slotListeners struct {
@@ -99,7 +110,14 @@ func newSamToolsListeners(controlPlaneURL string) *samToolsListeners {
 			RetryDelay:      config.DefaultMcpTokenRotationRetryDelay,
 		},
 		newSecret: newStandIn,
+		open:      samtools.OpenAt,
 	}
+}
+
+// deliveryOf names a delivery by its token, without keeping a second copy of the token.
+func deliveryOf(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 func newStandIn() (string, error) {
@@ -157,7 +175,7 @@ func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerName
 		if open.proxies[sessionID] != nil {
 			continue
 		}
-		proxy, err := samtools.OpenAt(l.config, ns, chat.Port, m.samToolsUpstream(workspaceID, sessionID))
+		proxy, err := l.open(l.config, ns, chat.Port, m.samToolsUpstream(workspaceID, sessionID))
 		if err != nil {
 			slog.Error("machine: SAM tools listener did not open; the chat has no SAM tools until it does",
 				"workspaceId", workspaceID, "sessionId", sessionID, "port", chat.Port, "error", err)
@@ -208,69 +226,6 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	return nil
 }
 
-// stoppingSessionTools returns the stand-in a chat has before its stop is passed on, so the stop can
-// be applied to that delivery only (stopSessionTools).
-func (m *slotManager) stoppingSessionTools(workspaceID, sessionID string) string {
-	slot := m.get(workspaceID)
-	if slot == nil {
-		return ""
-	}
-	return slot.SamTools[sessionID].StandIn
-}
-
-// stopSessionTools closes a stopped chat's listener and marks it stopped, unless a new delivery has
-// replaced the entry since (its stand-in then differs). The token stays: a stopped chat can resume
-// from the slot's own copy of its address, with no new delivery (resumeSessionTools). A suspended
-// chat keeps its listener open.
-func (m *slotManager) stopSessionTools(workspaceID, sessionID, standIn string) {
-	if standIn == "" {
-		return
-	}
-	defer m.lock(workspaceID)()
-	slot := m.get(workspaceID)
-	if slot == nil || slot.SamTools[sessionID].StandIn != standIn {
-		return
-	}
-	m.dropSessionListener(workspaceID, sessionID)
-	if err := m.change(workspaceID, func(s *Slot) {
-		if chat, ok := s.SamTools[sessionID]; ok && chat.StandIn == standIn {
-			chat.Stopped = true
-			s.SamTools[sessionID] = chat
-		}
-	}); err != nil {
-		slog.Error("machine: a stopped chat is not marked stopped; its listener reopens at the next check",
-			"workspaceId", workspaceID, "sessionId", sessionID, "error", err)
-	}
-}
-
-// resumeSessionTools reopens a stopped chat's listener at the address its agent already has, before
-// the resume reaches the slot. It returns the stand-in it resumed ("" when the chat was not stopped
-// here), so a refused resume can stop it again.
-func (m *slotManager) resumeSessionTools(ctx context.Context, workspaceID, sessionID string) string {
-	defer m.lock(workspaceID)()
-	slot := m.get(workspaceID)
-	if slot == nil || slot.Deleting {
-		return ""
-	}
-	chat, ok := slot.SamTools[sessionID]
-	if !ok || !chat.Stopped {
-		return ""
-	}
-	if err := m.change(workspaceID, func(s *Slot) {
-		if c, ok := s.SamTools[sessionID]; ok && c.StandIn == chat.StandIn {
-			c.Stopped = false
-			s.SamTools[sessionID] = c
-		}
-	}); err != nil {
-		slog.Error("machine: a resumed chat's SAM tools stay stopped", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
-		return ""
-	}
-	if err := m.ensureSamTools(ctx, workspaceID); err != nil {
-		slog.Error("machine: a resumed chat's SAM tools listener is not open yet", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
-	}
-	return chat.StandIn
-}
-
 func (m *slotManager) closeSamTools(workspaceID string) {
 	m.samTools.mu.Lock()
 	defer m.samTools.mu.Unlock()
@@ -287,19 +242,19 @@ func (l *samToolsListeners) closeLocked(workspaceID string) {
 }
 
 // proxySessionTools takes the real SAM MCP token out of a session's creation or start before it
-// reaches the slot. It returns the body to pass on, and an undo to call when the slot's agent refuses
-// the call (the chat then keeps what it had). An error means the slot's record could not be written;
-// the call must then not reach the slot at all.
-func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessionID string, body []byte) ([]byte, func(), error) {
-	unchanged := func() {}
+// reaches the slot, and returns the body to pass on. An error means the slot's record could not be
+// written; the call must then not reach the slot at all. The chat's address and stand-in do not
+// change with a delivery (SlotSamTools), so the slot's agent holds the right entry whether or not it
+// takes this one; refusedSessionTools handles a chat that is not running after a refusal.
+func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessionID string, body []byte) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil || len(fields["mcpServers"]) == 0 {
-		return body, unchanged, nil // the slot's agent answers for a body it cannot read
+		return body, nil // the slot's agent answers for a body it cannot read
 	}
 	var raw []json.RawMessage
 	var entries []acp.McpServerEntry
 	if json.Unmarshal(fields["mcpServers"], &raw) != nil || json.Unmarshal(fields["mcpServers"], &entries) != nil || len(raw) != len(entries) {
-		return body, unchanged, nil
+		return body, nil
 	}
 	index := -1
 	for i, name := range acp.ResolveMcpServerNames(entries) {
@@ -308,25 +263,18 @@ func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessio
 		}
 	}
 	if index < 0 || !samtools.UsableEndpoint(entries[index].URL) {
-		return body, unchanged, nil // nothing to keep, or an endpoint no listener forwards to (as on rented VMs)
+		return body, nil // nothing to keep, or an endpoint no listener forwards to (as on rented VMs)
 	}
 	defer m.lock(workspaceID)()
-	var previous *SlotSamTools
-	if slot := m.get(workspaceID); slot != nil {
-		if chat, ok := slot.SamTools[sessionID]; ok {
-			previous = &chat
-		}
+	if slot := m.get(workspaceID); slot == nil || !slot.LocalSamTools {
+		return body, nil // the slot's agent predates SAM tools at a local address (Slot.LocalSamTools)
 	}
 	url, standIn, err := m.openSessionTools(ctx, workspaceID, sessionID, entries[index])
-	undo := unchanged
-	if err == nil && (previous == nil || previous.Stopped || previous.StandIn != standIn) {
-		undo = func() { m.undoSessionTools(workspaceID, sessionID, standIn, previous) }
-	}
 	switch {
 	case errors.Is(err, errNoSlotNetwork):
-		return body, unchanged, nil
+		return body, nil
 	case errors.Is(err, errRecordNotWritten):
-		return nil, unchanged, err
+		return nil, err
 	case err != nil:
 		// Code in the slot can cause each of these (stop its container, take the port), so the chat
 		// goes without SAM tools rather than with the token.
@@ -336,48 +284,18 @@ func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessio
 	default:
 		var entry map[string]json.RawMessage
 		if err := json.Unmarshal(raw[index], &entry); err != nil {
-			undo()
-			return nil, unchanged, err
+			return nil, err
 		}
 		entry["url"], _ = json.Marshal(url)
 		entry["token"], _ = json.Marshal(standIn)
 		if raw[index], err = json.Marshal(entry); err != nil {
-			undo()
-			return nil, unchanged, err
+			return nil, err
 		}
 	}
 	if fields["mcpServers"], err = json.Marshal(raw); err != nil {
-		undo()
-		return nil, unchanged, err
+		return nil, err
 	}
-	out, err := json.Marshal(fields)
-	if err != nil {
-		undo()
-		return nil, unchanged, err
-	}
-	return out, undo, nil
-}
-
-// undoSessionTools puts back the chat's entry from before a delivery the slot's agent refused, unless
-// another delivery has replaced it since.
-func (m *slotManager) undoSessionTools(workspaceID, sessionID, standIn string, previous *SlotSamTools) {
-	defer m.lock(workspaceID)()
-	slot := m.get(workspaceID)
-	if slot == nil || slot.SamTools[sessionID].StandIn != standIn {
-		return
-	}
-	if previous == nil || previous.Stopped || previous.Port != slot.SamTools[sessionID].Port {
-		m.dropSessionListener(workspaceID, sessionID) // the next check opens the previous one, if any
-	}
-	if err := m.change(workspaceID, func(s *Slot) {
-		if previous == nil {
-			delete(s.SamTools, sessionID)
-		} else {
-			s.SamTools[sessionID] = *previous
-		}
-	}); err != nil {
-		slog.Error("machine: a refused delivery's SAM tools stay recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
-	}
+	return json.Marshal(fields)
 }
 
 var errRecordNotWritten = errors.New("the slot's record could not be written")
@@ -395,14 +313,19 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 	if err != nil {
 		return "", "", err
 	}
-	// A delivery of the same token again (SAM retrying a call whose answer it lost) keeps the
-	// stand-in: the slot's agent may already hold it and answer the retry with the chat it made.
-	if kept, ok := slot.SamTools[sessionID]; ok && kept.Endpoint == entry.URL && kept.Token == entry.Token && kept.StandIn != "" {
-		standIn = kept.StandIn
-	} else if standIn, err = m.samTools.newSecret(); err != nil {
-		return "", "", err
+	previous, hadPrevious := slot.SamTools[sessionID]
+	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, Delivered: deliveryOf(entry.Token), StandIn: previous.StandIn}
+	// SAM repeating a delivery (a call whose answer it lost) after a renewal or rotation replaced the
+	// token: the newer token stays.
+	if hadPrevious && previous.Endpoint == entry.URL && previous.Delivered == chat.Delivered && previous.Token != "" {
+		chat.Token = previous.Token
 	}
-	proxy, err := m.sessionListener(workspaceID, sessionID, ns, slot.SamTools[sessionID].Port)
+	if chat.StandIn == "" {
+		if chat.StandIn, err = m.samTools.newSecret(); err != nil {
+			return "", "", err
+		}
+	}
+	proxy, err := m.sessionListener(workspaceID, sessionID, ns, previous.Port, otherChatPorts(slot.SamTools, sessionID))
 	if err != nil {
 		return "", "", err
 	}
@@ -412,8 +335,7 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 		m.dropSessionListener(workspaceID, sessionID)
 		return "", "", fmt.Errorf("the slot's container changed while its listener opened: %v", err)
 	}
-	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, StandIn: standIn, Port: proxy.Port()}
-	previous, hadPrevious := slot.SamTools[sessionID]
+	chat.Port = proxy.Port()
 	if err := m.change(workspaceID, func(s *Slot) {
 		if s.SamTools == nil {
 			s.SamTools = map[string]SlotSamTools{}
@@ -423,10 +345,24 @@ func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, session
 		// change() applied the entry in memory before the write failed. The call never reaches the
 		// slot, so the entry is put back: the next check must not open a listener for it.
 		m.forgetUnwrittenSamTools(workspaceID, sessionID, previous, hadPrevious)
-		m.dropSessionListener(workspaceID, sessionID)
+		if !hadPrevious || previous.Stopped || previous.Port != chat.Port {
+			m.dropSessionListener(workspaceID, sessionID)
+		}
 		return "", "", fmt.Errorf("%w: %v", errRecordNotWritten, err)
 	}
-	return proxy.URL(), standIn, nil
+	return proxy.URL(), chat.StandIn, nil
+}
+
+// otherChatPorts are the ports recorded for the slot's other chats, open or not: a stopped chat's
+// agent still has its address, and resumes with it.
+func otherChatPorts(chats map[string]SlotSamTools, sessionID string) map[int]bool {
+	ports := map[int]bool{}
+	for id, chat := range chats {
+		if id != sessionID && chat.Port != 0 {
+			ports[chat.Port] = true
+		}
+	}
+	return ports
 }
 
 // forgetUnwrittenSamTools puts back, in memory only, the chat's entry from before a record write
@@ -445,9 +381,14 @@ func (m *slotManager) forgetUnwrittenSamTools(workspaceID, sessionID string, pre
 	}
 }
 
-// sessionListener returns the chat's listener in ns, opening it at port (or any free port when that
-// one is taken or none was recorded).
-func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int) (*samtools.Proxy, error) {
+// samToolsPortTries bounds how often a new listener asks for another free port when the one it got
+// belongs to another chat of the slot.
+const samToolsPortTries = 16
+
+// sessionListener returns the chat's listener in ns, opening it at port, or at a free port when that
+// one is taken or none was recorded. A free port must not be one recorded for another chat (taken):
+// that chat's agent would reach this chat's listener with its own address.
+func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int, taken map[int]bool) (*samtools.Proxy, error) {
 	l := m.samTools
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -464,15 +405,32 @@ func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools
 		return proxy, nil
 	}
 	upstream := m.samToolsUpstream(workspaceID, sessionID)
-	proxy, err := samtools.OpenAt(l.config, ns, port, upstream)
-	if err != nil && port != 0 {
-		proxy, err = samtools.OpenAt(l.config, ns, 0, upstream)
+	if port != 0 && !taken[port] {
+		if proxy, err := l.open(l.config, ns, port, upstream); err == nil {
+			open.proxies[sessionID] = proxy
+			return proxy, nil
+		}
 	}
-	if err != nil {
-		return nil, err
+	// Ports refused are held open until a good one is found, so the next ask cannot return them.
+	var refused []*samtools.Proxy
+	defer func() {
+		for _, proxy := range refused {
+			_ = proxy.Close()
+		}
+	}()
+	for range samToolsPortTries {
+		proxy, err := l.open(l.config, ns, 0, upstream)
+		if err != nil {
+			return nil, err
+		}
+		if taken[proxy.Port()] {
+			refused = append(refused, proxy)
+			continue
+		}
+		open.proxies[sessionID] = proxy
+		return proxy, nil
 	}
-	open.proxies[sessionID] = proxy
-	return proxy, nil
+	return nil, errors.New("no free port that no other chat of the slot has")
 }
 
 func (m *slotManager) dropSessionListener(workspaceID, sessionID string) {

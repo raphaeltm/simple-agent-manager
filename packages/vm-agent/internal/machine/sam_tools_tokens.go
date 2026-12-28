@@ -27,15 +27,21 @@ func (s *Slot) samToolsByStandIn(standIn string) (string, SlotSamTools, bool) {
 }
 
 // keepRenewedToken stores a renewed token, unless the chat's token changed meanwhile (a new
-// delivery or a rotation), whose token then stays.
-func (m *slotManager) keepRenewedToken(workspaceID, sessionID, previous, renewed string) error {
-	return m.change(workspaceID, func(s *Slot) {
+// delivery, a renewal or a rotation), whose token then stays. stored says which happened.
+func (m *slotManager) keepRenewedToken(workspaceID, sessionID, previous, renewed string) (stored bool, err error) {
+	err = m.change(workspaceID, func(s *Slot) {
 		if chat, ok := s.SamTools[sessionID]; ok && chat.Token == previous {
 			chat.Token = renewed
 			s.SamTools[sessionID] = chat
+			stored = true
 		}
 	})
+	return stored && err == nil, err
 }
+
+// samToolsRotationRounds bounds how often a chat's rotation starts over with a token that a renewal
+// stored while the previous exchange was under way.
+const samToolsRotationRounds = 3
 
 // rotateSamTools swaps every chat's token of the workspace for one of its new callback generation,
 // before the restart reaches the slot, whose agent then restarts the chats' agents.
@@ -48,18 +54,45 @@ func (m *slotManager) rotateSamTools(ctx context.Context, workspaceID, callbackT
 	defer cancel()
 	rotated := 0
 	for sessionID, chat := range slot.SamTools {
-		token, ok := m.samTools.rotator.Rotate(ctx, workspaceID, sessionID, callbackToken, chat.Token)
-		if !ok {
-			continue
+		if m.rotateChatSamTools(ctx, workspaceID, sessionID, callbackToken, chat) {
+			rotated++
 		}
-		if err := m.keepRenewedToken(workspaceID, sessionID, chat.Token, token); err != nil {
-			slog.Error("machine: rotated SAM MCP token not recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
-			continue
-		}
-		rotated++
 	}
 	slog.Info("machine: rotated the SAM MCP tokens of a restarted workspace", "workspaceId", workspaceID,
 		"rotated", rotated, "chats", len(slot.SamTools))
+}
+
+// rotateChatSamTools exchanges one chat's token. When a renewal stored a newer token of the old
+// generation while the exchange was under way, the result is not stored over it, and that token is
+// exchanged in turn: otherwise the listener would go on with a token SAM retires. A new delivery
+// meanwhile ends it, because SAM delivers tokens of the new generation.
+func (m *slotManager) rotateChatSamTools(ctx context.Context, workspaceID, sessionID, callbackToken string, chat SlotSamTools) bool {
+	for range samToolsRotationRounds {
+		token, ok := m.samTools.rotator.Rotate(ctx, workspaceID, sessionID, callbackToken, chat.Token)
+		if !ok {
+			return false
+		}
+		stored, err := m.keepRenewedToken(workspaceID, sessionID, chat.Token, token)
+		if err != nil {
+			slog.Error("machine: rotated SAM MCP token not recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+			return false
+		}
+		if stored {
+			return true
+		}
+		slot := m.get(workspaceID)
+		if slot == nil {
+			return false
+		}
+		now, ok := slot.SamTools[sessionID]
+		if !ok || now.Delivered != chat.Delivered || now.Token == chat.Token {
+			return false
+		}
+		chat = now
+	}
+	slog.Warn("machine: a chat's SAM MCP token kept changing while it was rotated; it is rotated at the next restart",
+		"workspaceId", workspaceID, "sessionId", sessionID)
+	return false
 }
 
 func cloneSamTools(chats map[string]SlotSamTools) map[string]SlotSamTools {
@@ -92,7 +125,7 @@ func (b *broker) renewSamToolsToken(w http.ResponseWriter, r *http.Request, slot
 	}
 	if status == http.StatusOK && json.Unmarshal(answer, &parsed) == nil && json.Unmarshal(answer, &renewed) == nil &&
 		strings.TrimSpace(renewed.Token) != "" {
-		if err := b.slots.keepRenewedToken(slot.WorkspaceID, sessionID, chat.Token, strings.TrimSpace(renewed.Token)); err != nil {
+		if _, err := b.slots.keepRenewedToken(slot.WorkspaceID, sessionID, chat.Token, strings.TrimSpace(renewed.Token)); err != nil {
 			slog.Error("machine: renewed SAM MCP token not recorded", "workspaceId", slot.WorkspaceID, "sessionId", sessionID, "error", err)
 			reply(w, http.StatusBadGateway, map[string]string{"error": "renewal not recorded"})
 			return

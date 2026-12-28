@@ -30,10 +30,11 @@ func startedNamespace(ctx context.Context, name, pid string) (samtools.Container
 
 // slotNetwork opens the slot's SAM tools listeners in the network of a container just started,
 // before the slot's agent can run anything there (it waits for the metadata route that comes next).
-func (m *slotManager) slotNetwork(workspaceID string) func(samtools.ContainerNamespace) {
-	return func(ns samtools.ContainerNamespace) {
+func (m *slotManager) slotNetwork(workspaceID string) func(samtools.ContainerNamespace) func() {
+	return func(ns samtools.ContainerNamespace) func() {
 		if slot := m.get(workspaceID); slot != nil {
 			m.openSamTools(workspaceID, ns, activeSamTools(slot.SamTools))
 		}
+		return func() { m.closeSamTools(workspaceID) }
 	}
 }

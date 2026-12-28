@@ -149,9 +149,13 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &req)
 		sessionID = strings.TrimSpace(req.SessionID)
 	}
-	undo := func() {}
+	var before SlotSamTools
+	var hadBefore bool
+	if slot := s.slots.get(workspaceID); slot != nil {
+		before, hadBefore = slot.SamTools[sessionID]
+	}
 	if sessionID != "" {
-		if body, undo, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
+		if body, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
 			slog.Error("machine: chat not passed on: its SAM tools could not be recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
 			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the chat's tools could not be recorded"})
 			return
@@ -162,26 +166,28 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("Content-Length")
 	answer := &statusRecorder{ResponseWriter: w}
 	s.proxy(answer, r, workspaceID)
-	// Only the slot's own refusal proves it kept nothing. An answer that was lost may follow a chat
-	// the slot did make, which SAM's retry then finds with the stand-in it already holds.
-	if answer.refused() {
-		undo()
+	// A lost answer may follow a chat the slot did make, which SAM's retry then finds with the
+	// stand-in it already holds; only the slot's own refusal says the chat is not running.
+	if sessionID != "" && answer.refused() {
+		s.slots.refusedSessionTools(workspaceID, sessionID, before, hadBefore)
 	}
 }
 
 // stopSession passes a chat's stop on, and once the slot's agent has stopped the chat, closes the
 // chat's SAM tools listener here (stopSessionTools). Only SAM's management token for the workspace
-// gets that far, as at the slot's agent.
+// gets that far, as at the slot's agent. Stops and resumes of the workspace's chats go one at a time
+// (chatLifecycleLock), as at the slot's agent.
 func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
 	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
 	if s.managed(w, r, workspaceID) == nil {
 		return
 	}
-	standIn := s.slots.stoppingSessionTools(workspaceID, sessionID)
+	defer s.slots.chatLifecycleLock(workspaceID)()
+	delivered := s.slots.stoppingSessionTools(workspaceID, sessionID)
 	answer := &statusRecorder{ResponseWriter: w, keep: stopAnswerKept}
 	s.proxy(answer, r, workspaceID)
 	if answer.status >= 200 && answer.status < 300 && !answer.keptStopped() {
-		s.slots.stopSessionTools(workspaceID, sessionID, standIn)
+		s.slots.stopSessionTools(workspaceID, sessionID, delivered)
 	}
 }
 
@@ -198,11 +204,12 @@ func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
 	if s.managed(w, r, workspaceID) == nil {
 		return
 	}
-	standIn := s.slots.resumeSessionTools(r.Context(), workspaceID, sessionID)
+	defer s.slots.chatLifecycleLock(workspaceID)()
+	delivered := s.slots.resumeSessionTools(r.Context(), workspaceID, sessionID)
 	answer := &statusRecorder{ResponseWriter: w}
 	s.proxy(answer, r, workspaceID)
-	if standIn != "" && answer.refused() {
-		s.slots.stopSessionTools(workspaceID, sessionID, standIn)
+	if delivered != "" && answer.refused() {
+		s.slots.stopSessionTools(workspaceID, sessionID, delivered)
 	}
 }
 
