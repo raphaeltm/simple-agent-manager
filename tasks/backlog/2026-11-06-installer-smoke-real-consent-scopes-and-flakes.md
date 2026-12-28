@@ -29,6 +29,9 @@ added in `a7586a0a0`.
       created and deleted by the smoke), so a container declaration or any new permission need
       fails the deploy. This needs a CI credential allowed to create account API tokens; the
       managed staging `CF_TOKEN` returns 9109 on `/tokens`.
+- [ ] A 500 on the claim or landing that comes from an edge or Durable Object that is not ready yet is
+      retried within the time limit, without hiding a real service failure; or failing at once is
+      confirmed as the intended behavior, with the reason recorded.
 
 ## Reconciliation (2026-12-14)
 
@@ -37,4 +40,14 @@ only on propagation responses, explain `health=500` on a fresh upload) moved to
 `2026-12-10-installer-staging-smoke-propagation-flakes.md`, which tracks the same edge-propagation
 class with newer evidence. The readiness loop in `apps/installer/scripts/staging-smoke.ts` now logs
 the status and `cf-ray` and retries only 401/404/503. The claim and landing steps still do not.
-(2026-12-28: that file was removed as shipped. #3176 made the claim and landing steps retry too.)
+
+## Reconciliation (2026-12-28)
+
+The propagation-flakes file was merged back into this one. #3176 made the claim and landing steps
+retry 404 and 503 inside a time limit and log the status and `cf-ray`. The `health=500` seen in
+run 42205126502 is explained by a later run with the same symptom (46657022290, recorded in
+`apps/installer/scripts/staging-smoke.ts:69-73`): a new Worker answers through its Durable Object,
+which can return 500 for the first seconds after an upload. The readiness loop now waits that out and
+still fails on a 500 that lasts. Still open: a 500 on the claim or landing
+fails at once (`settled`, same file, lines 164-182), while the merged file asked for retries on
+Cloudflare's own 5xx responses there too. See the second criterion above.

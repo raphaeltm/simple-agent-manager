@@ -60,11 +60,11 @@ Merged into another file, with every distinct criterion kept:
 
 Shipped or obsolete:
 
-| Removed                                                 | Why                                                                                                                                                                                              |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `2026-12-10-installer-staging-smoke-propagation-flakes` | Shipped in #3176: the claim and landing steps retry 404 and 503 (a 500 fails at once, on purpose) within a time limit and log status and `cf-ray` (`apps/installer/tests/staging-smoke.test.ts`) |
-| `2026-02-17-persistent-terminal-sessions`               | Obsolete: #3246 removed terminals                                                                                                                                                                |
-| `2026-11-22-terminal-replay-before-fit-overwrites-line` | Obsolete: #3246 removed terminals                                                                                                                                                                |
+| Removed                                                 | Why                                                                                                                                                                                                                                       |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `2026-12-10-installer-staging-smoke-propagation-flakes` | Mostly shipped in #3176: the claim and landing steps retry 404 and 503 within a time limit and log status and `cf-ray`. Whether they should also wait out a 500 stays open in `2026-11-06-installer-smoke-real-consent-scopes-and-flakes` |
+| `2026-02-17-persistent-terminal-sessions`               | Obsolete: #3246 removed terminals                                                                                                                                                                                                         |
+| `2026-11-22-terminal-replay-before-fit-overwrites-line` | Obsolete: #3246 removed terminals                                                                                                                                                                                                         |
 
 ## Memory hygiene
 

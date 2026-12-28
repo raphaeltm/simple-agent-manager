@@ -8,7 +8,7 @@ Three vm-agent tests fail when the process running `go test` has `CODEX_HOME` se
 - `TestSnapshotCaptureSkipsRegenerableHomeCaches` (`internal/server/session_snapshot_sleep_loop_test.go`)
 - `TestHibernateDegradesForLinksToOutsideDataInBothRuntimes`: the running agent's own SQLite, WAL and transcript files show up as extra degradation entries
 
-The capture collects state roots beyond `HOME`. The tests replace `HOME` with a fixture but leave the other roots pointing at the real environment, so the host's Codex files (`$CODEX_STATE/hooks/rule-context.mjs`, `rule-scopes.json`) are saved or skipped along with the fixture. Existing archive tests already isolate `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME`.
+The capture collects state roots beyond `HOME`: `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `opencode` under `XDG_DATA_HOME` (`externalSnapshotRootCandidates` in `packages/vm-agent/internal/server/session_snapshot_archive.go`). The tests replace `HOME` with a fixture but leave the other roots pointing at the real environment, so the host's Codex files (`$CODEX_STATE/hooks/rule-context.mjs`, `rule-scopes.json`) are saved or skipped along with the fixture. Existing archive tests already isolate `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME`.
 
 ## Context
 
