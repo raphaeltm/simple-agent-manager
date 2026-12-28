@@ -48,7 +48,7 @@ This task extends renewal to own Linux machines. Own Macs stay refused (see belo
 - [x] Docs: `security.md`, api-reference skill; deferred-renewal wording notes the idle TTL
 - [x] Narrow idea `01MAW0S18AH1DVTBHE8R17RNNT` to Macs (retitled "Renew SAM MCP tokens on own Macs";
       widen it back if this PR closes unmerged)
-- [ ] Staging proof on a Linux machine: not available (see below)
+- [x] Staging proof on a Linux machine (see below)
 - [x] Security review fixes: the record is set at slot creation and only cleared later; the broker adds
       `slotSecretShielded` and the Worker requires it for own machines (a broker from before the check
       gets the refusal); a retry by the same install keeps the enrolled OS; test for a second machine's row
@@ -62,20 +62,33 @@ This task extends renewal to own Linux machines. Own Macs stay refused (see belo
 
 ## Staging Proof
 
-Not shown live. No physical or rented Linux machine is available to agents. A systemd container inside the agent
-workspace was tried and stopped before enrolling: the workspace runs on a host kernel that restricts unprivileged user
-namespaces, so the agent would load an AppArmor profile, which Debian 12's parser cannot read
-(`tasks/backlog/2026-12-27-own-machine-debian12-apparmor-abi.md`), and loading it with a newer parser would change the
-host kernel's policy. The coordinator declined that variant.
+Shown live on staging at `b20afab18` (2026-12-28), with Raphaël's approval: a GCP e2-standard-2 VM (Ubuntu 24.04.5,
+kernel 7.0.0-1022-gcp, unprivileged user namespaces restricted, Docker 29.10.2 from get.docker.com) joined Test
+Project 1's pool through the unmodified install command from "Add a machine" (online in 1m53s). The VM was resized
+from e2-medium because placement needs about 8 GB for a default chat.
 
-- [ ] Live proof on a Linux machine enrolled in staging, if one is provided (decision pending with Raphaël)
+1. Lead set to 86340 s (`operations.mcpTokenRenewalLeadSeconds`), so each token is due once it is 5 minutes old.
+2. A conversation chat (Claude Code) started on the machine; the agent answered at 00:18:34.
+3. 00:24:06 the workspace agent renewed its SAM MCP token through SAM; again at 00:29:07 and 00:34:06.
+4. 00:29:07 the idle agent process restarted to take the renewed token.
+5. 00:32:36 the same chat called `get_instructions` (16076 bytes, its workspace in the context) and answered
+   with the project name; the conversation resumed with its memory.
+
+Cleanup: chat closed, machine removed (workspace deleted 00:36:05), lead reset to its default (21600 s), VM,
+router and network deleted and the instance list checked, staging released. Video:
+https://app.simple-agent-manager.org/projects/01KHRJGANBBWGDY1NZ0KVF0D4J/library?preview=01MAX35QAR7W2B0PXFS5RKEJNB
+
+Tests only: every refusal (an own Mac, missing or unreadable facts, a slot without the shield record, a broker
+without `slotSecretShielded`, the designed 403), and renewal after a sleep and wake.
+
+- [x] Live proof on a Linux machine enrolled in staging
 
 ## Acceptance Criteria
 
-- [ ] An own Linux machine's chat gets a renewed SAM MCP token and keeps its SAM tools (tests only:
-      real-SQL route test and the real-Docker broker test; not shown live)
+- [x] An own Linux machine's chat gets a renewed SAM MCP token and keeps its SAM tools (real-SQL route
+      test, real-Docker broker test, and shown live on staging)
 - [x] An own Mac, or an own machine with missing or unreadable facts, is refused, token untouched (real-SQL
       tests)
 - [x] A workspace whose slot was created by an earlier agent is refused (the broker sends no marker),
       also after a restart; the new slot a sleep and wake creates renews (Go unit and real-Docker tests)
-- [ ] Not merged without the coordinator's go
+- [x] Not merged without the coordinator's go (approved live proofs; merge when every gate passes)
