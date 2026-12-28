@@ -235,7 +235,8 @@ sudo journalctl -u sam-tool-update -u sam-machine
 
 You can add a lock on top. An update from SAM then also needs a passkey that is only for this machine, and the
 machine checks it itself. Someone who takes over your SAM account, or who changes data in SAM, cannot start an
-update without it. The lock is off until you add a passkey.
+update without it. The lock is off until you add a passkey. It is for Linux machines, the only ones whose tools
+SAM can update.
 
 1. Run this on the machine. It shows a code and waits:
 
@@ -252,11 +253,13 @@ From then on you use this passkey first and then confirm with your second factor
 five passkeys, for example one on your phone and one on a security key. Add a second one, so that you have a spare.
 
 If you lose one, take the lock off on the machine and add the others again. This needs its administrator
-password, not SAM. Removing SAM from the machine takes the lock off as well:
+password, not SAM:
 
 ```bash
 sudo /opt/sam/bin/vm-agent machine unlock
 ```
+
+The lock also goes when you take SAM off the machine.
 
 The lock does not protect the machine from the people who run your SAM installation: they provide the page that
 makes the passkey, and SAM's program on the machine. Someone with administrator rights on the machine itself can

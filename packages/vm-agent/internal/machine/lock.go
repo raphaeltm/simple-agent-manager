@@ -31,8 +31,9 @@ const (
 	lockCommand   = "lock"
 	unlockCommand = "unlock"
 	// lockCheckCommand answers lockVersion. A version of this program that does not would ignore the lock.
+	// A later one that still reads this lock may answer more.
 	lockCheckCommand = "lock-version"
-	lockVersion      = "1"
+	lockVersion      = 1
 
 	maxLockPasskeys = 5
 	maxPasskeyName  = 64

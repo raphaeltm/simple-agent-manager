@@ -16,6 +16,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,6 +85,9 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	if _, err := layout.lockWithRoom(); err != nil {
 		return err
 	}
+	if err := layout.staysLocked(ctx); err != nil {
+		return err
+	}
 	setup, err := newLockSetup()
 	if err != nil {
 		return err
@@ -124,7 +128,10 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	}
 	var lock *machineLock
 	if err := layout.changeLock(func() (err error) {
-		// Read again: the lock may have changed while this waited.
+		// Look again: both may have changed while this waited.
+		if err := layout.staysLocked(ctx); err != nil {
+			return err
+		}
 		if lock, err = layout.lockWithRoom(); err != nil {
 			return err
 		}
@@ -205,11 +212,25 @@ func tellLock(ctx context.Context, layout Layout, cp *controlPlane, system strin
 
 // keepsLock refuses a version of this program that does not know the lock, and so would open it.
 func (l Layout) keepsLock(ctx context.Context, next string) error {
-	if !exists(l.lock()) {
+	if !exists(l.lock()) || knowsLock(ctx, next) {
 		return nil
 	}
-	if version, err := output(ctx, next, "machine", lockCheckCommand); err != nil || version != lockVersion {
-		return errors.New("it does not know the lock of this machine")
+	return errors.New("it does not know the lock of this machine")
+}
+
+func knowsLock(ctx context.Context, program string) bool {
+	answer, err := output(ctx, program, "machine", lockCheckCommand)
+	version, _ := strconv.Atoi(answer)
+	return err == nil && version >= lockVersion
+}
+
+// staysLocked refuses a new lock while the service may still turn into a version that would ignore it:
+// right after an update the version before it can come back (undoUpdate).
+func (l Layout) staysLocked(ctx context.Context) error {
+	for _, program := range []string{l.Binary(), l.previousBinary()} {
+		if exists(program) && !knowsLock(ctx, program) {
+			return errors.New("SAM's program on this machine is being updated. Try again in 10 minutes")
+		}
 	}
 	return nil
 }

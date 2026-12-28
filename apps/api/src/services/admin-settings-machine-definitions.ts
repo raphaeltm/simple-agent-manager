@@ -55,14 +55,14 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.joinAttemptsPerMinute',
     DEFAULT_MACHINE_JOIN_ATTEMPTS_PER_MINUTE,
     'Operations',
-    'Attempts to use a join code allowed per minute from one internet address, and how many codes or updates of a tool one person can ask for per minute. Joining is rare, so a low number only slows down guessing.',
+    'Attempts to use a join code allowed per minute from one internet address, and how many codes, updates of a tool or new passkeys for a lock one person can send per minute. Joining is rare, so a low number only slows down guessing.',
     { min: 1, max: 10_000 }
   ),
   integerDefinition(
     'machines.keyRequestsPerMinute',
     DEFAULT_MACHINE_KEY_REQUESTS_PER_MINUTE,
     'Operations',
-    'Access renewals allowed per minute from one internet address. Every machine asks about every two minutes, so raise this when very many share one address.',
+    'Access renewals allowed per minute from one internet address. Every machine asks about every two minutes, and every three seconds while `machine lock` waits for a passkey there, so raise this when very many share one address.',
     { min: 1, max: 100_000 }
   ),
   integerDefinition(

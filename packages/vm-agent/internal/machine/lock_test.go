@@ -515,8 +515,82 @@ func TestAnAgentThatIgnoresTheLockIsNotInstalled(t *testing.T) {
 	if raw, _ := os.ReadFile(r.layout.Binary()); string(raw) != "old" || !r.layout.failedLately("before") {
 		t.Errorf("the agent is %q now, tried again soon: %v", raw, !r.layout.failedLately("before"))
 	}
-	if updated, err := offer("next", "#!/bin/sh\ncase $2 in version) echo next;; lock-version) echo 1;; esac\n"); !updated || err != nil {
-		t.Errorf("updated=%v err=%v", updated, err)
+	// This version of the lock, and a later one that still reads it.
+	for version, content := range map[string]string{"next": knowsTheLock("next", 1), "later": knowsTheLock("later", 2)} {
+		if updated, err := offer(version, content); !updated || err != nil {
+			t.Errorf("%s: updated=%v err=%v", version, updated, err)
+		}
+	}
+}
+
+func knowsTheLock(version string, lock int) string {
+	return fmt.Sprintf("#!/bin/sh\ncase $2 in version) echo %s;; lock-version) echo %d;; esac\n", version, lock)
+}
+
+// The agent is replaced while `machine lock` ends. One of the two has to come first.
+func TestALockAddedDuringAnUpdateHolds(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if err := os.WriteFile(r.layout.Binary(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.sam.files = map[string]string{"/api/agent/download": "#!/bin/sh\n[ $2 = version ] && echo before\n"}
+	done := make(chan error, 1)
+	if err := r.layout.changeLock(func() error {
+		go func() {
+			_, err := update(t.Context(), r.layout, r.slots.cp, wanted{AgentRelease: "before"})
+			done <- err
+		}()
+		eventually(t, "the download is here", func() bool { return exists(r.layout.Binary() + ".next") })
+		time.Sleep(200 * time.Millisecond) // it would be in place by then
+		return writeJSONFile(r.layout.lock(), machineLock{[]lockPasskey{newPasskey(t, "mine").stored(t)}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "does not know the lock") {
+		t.Errorf("got %v", err)
+	}
+	if raw, _ := os.ReadFile(r.layout.Binary()); string(raw) != "old" {
+		t.Errorf("the agent is %q now", raw)
+	}
+}
+
+// Right after an update the version before it can come back, and that one may not know the lock.
+func TestNoNewLockWhileAnOlderAgentMayComeBack(t *testing.T) {
+	older := "#!/bin/sh\n[ $2 = version ] && echo before\n"
+	for name, at := range map[string]string{"from the start": "start", "while it waited": "wait", "it knows the lock": "never"} {
+		t.Run(name, func(t *testing.T) {
+			layout := lockedLayout(t)
+			put := func(file, content string) {
+				if err := os.WriteFile(file, []byte(content), 0o755); err != nil {
+					t.Error(err)
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(layout.Binary()), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			put(layout.Binary(), knowsTheLock("now", 1))
+			put(layout.previousBinary(), knowsTheLock("before", 1))
+			p := &page{key: newPasskey(t, "mine").stored(t), code: same}
+			switch at {
+			case "start":
+				put(layout.previousBinary(), older)
+			case "wait":
+				p.change = func(*lockAnswer) { put(layout.previousBinary(), older) }
+			}
+			err := runLock(t, layout, p)
+			if at == "never" {
+				if err != nil || !exists(layout.lock()) {
+					t.Errorf("not locked: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "being updated") || exists(layout.lock()) {
+				t.Errorf("got %v, locked: %v", err, exists(layout.lock()))
+			}
+			if at == "start" && p.asked != 0 {
+				t.Error("it showed a code first")
+			}
+		})
 	}
 }
 
