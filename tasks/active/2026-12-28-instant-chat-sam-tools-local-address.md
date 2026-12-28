@@ -40,6 +40,7 @@ agent receives only a token-less local address.
 ## Checklist
 
 ### Platform / spike first
+
 - [x] Platform facts recorded (idea): availability, limits (plain-HTTP only at our
       compat date, 100 MiB outbound body), cost per call. (done on idea)
 - [ ] Minimal kill-switched interception deployed to staging and verified on one real
@@ -47,6 +48,7 @@ agent receives only a token-less local address.
       no intercept) BEFORE building the MCP routing on top. Report result.
 
 ### Control plane
+
 - [x] Instant MCP entry resolution emits the token-less local address and omits the
       token from the session body for these chats (capability + switch on).
 - [x] Outbound handler -> container Durable Object: token from DO storage, attach
@@ -64,6 +66,7 @@ agent receives only a token-less local address.
       tracked task to remove the switch; a test in the OFF configuration.
 
 ### vm-agent
+
 - [x] (8c7b6022f) Accept the internal `http://` host as a local SAM tools entry
       (`normalizeMcpServers`, `acp.SamMcpEntryIsLocal`) behind a new
       `agentCapabilities()` flag. Old images without the flag keep the current path.
@@ -72,6 +75,7 @@ agent receives only a token-less local address.
       onto main when #3340 merges.
 
 ### Tests
+
 - [x] Attack test: a container naming a foreign session gets nothing; owner control
       passes; deleting the check fails the attack test.
 - [ ] Interception registered before any session work; fails closed with no intercept.
@@ -81,6 +85,7 @@ agent receives only a token-less local address.
       otherwise; loopback + own-Linux stand-in branches unchanged.
 
 ### Docs
+
 - [x] Update security docs: state plainly that this removes the SAM tools token from
       the Instant container, and that the coding agent can still read its own state
       (which holds the workspace callback token) — so one credential is removed, not
