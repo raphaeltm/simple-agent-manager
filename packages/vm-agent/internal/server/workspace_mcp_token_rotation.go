@@ -191,3 +191,18 @@ func positiveDurationOrDefault(value, fallback time.Duration) time.Duration {
 	}
 	return fallback
 }
+
+// samMcpTokenRenewedOutside is the renewal state after a trusted side outside this agent renewed the
+// session's token there and answered with the stand-in this agent already holds
+// (samMcpEntryProxiedLocally): the running agent already uses the renewed token through the local
+// listener, so nothing is installed and nothing restarts.
+func (s *Server) samMcpTokenRenewedOutside(candidate samMcpTokenRenewalCandidate, answer samMcpTokenRenewalAnswer, now time.Time) samMcpTokenRenewalState {
+	slog.Info("Renewed SAM MCP token held outside this agent",
+		"workspace", candidate.workspaceID, "session", candidate.sessionID,
+		"expiresAt", answer.expiresAt.UTC().Format(time.RFC3339))
+	return samMcpTokenRenewalState{
+		token:       candidate.token(),
+		expiresAt:   answer.expiresAt,
+		nextAttempt: now.Add(s.samMcpTokenNextCheck(answer.nextCheck)),
+	}
+}
