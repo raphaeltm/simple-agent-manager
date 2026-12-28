@@ -64,6 +64,16 @@ SessionHost was lost.
   (`stuck_task.preserved_sleeping`), because an idle chat already has a sleep scheduled. A prompt cancels
   that sleep, so it is the user's own next prompt that exposes the chat to the verdict. A chat that is
   mid-reply has no such shield.
+- **The workspace comes back without a status.** After the restart the same chat's planned sleep failed
+  ("workspace is not running/recovery (status: )"): the agent rebuilds the workspace from its database
+  with an empty status, so it can neither sleep nor be saved.
+- **A turn cut off by a restart is lost silently.** Crash recovery of the coding agent ends the turn as
+  `recovered`; an own machine reports idle after a restart; a clean stop closes the turn as `cancelled`.
+  None continues it. Eviction does: the VM agent reports `interruptedWork` and SAM queues one durable
+  continuation prompt (`queueRestoredSessionPrompt`, `services/restored-session-prompt.ts`).
+- **A prompt outlives the restore.** SAM retries a prompt that finds no agent for 60 minutes
+  (`DEFAULT_PROMPT_DELIVERY_TTL_MS`), at most 5 minutes apart. Host setup is limited to 15 minutes
+  (`DefaultSystemProvisioningTimeout`), so the worst case is 15 + 31.5 = 46.5 minutes.
 - **The verdict reads what the node lists** (`probeTaskAgentHost`): `starting`, `ready` and
   `prompting` are live, a missing entry or a session without a host is conclusive death, and an
   unreachable node is inconclusive. A restarted agent serves HTTP at once and lists nothing.
@@ -79,7 +89,7 @@ SessionHost was lost.
   the old coding agent may still run in the workspace; it must be ended before a new one opens the
   same conversation. Every such process carries `SAM_ACP_PROCESS_OWNER` (`process_container.go`).
 
-## Restore: Transition Table (proposed design, awaiting the coordinator's reply)
+## Restore: Transition Table (design agreed 2026-12-28)
 
 One record per chat on the VM (`rememberedSession`), written by the agent only. "Listed" is what
 `handleListAgentSessions` answers, which is what the control plane's verdict reads.
@@ -114,11 +124,25 @@ Bound (rule 81): host setup, then 10 attempts of at most 3 minutes, 10 seconds a
 - [x] Move the task to active; fix the link in the archived proxy task
 - [ ] Reproduce on staging with current `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
 - [ ] Name the leftover child that holds the stop for 90 s, from the node itself
-- [ ] Send the design to the coordinator and wait for the reply before building the restore path
-- [ ] Transition table for the restore (states, events, durable effects, refused operations)
-- [ ] Fix the slow stop
-- [ ] Build the agreed restore, the liveness bound and the start on the next prompt
-- [ ] Remove anything stored for a chat when the chat or workspace ends
-- [ ] Real-restart tests, each new guard removed once to see its test fail
+- [x] Send the design to the coordinator and wait for the reply before building the restore path
+- [x] Transition table for the restore (states, events, durable effects, refused operations)
+- [ ] Fix the slow stop (own first PR)
+- [ ] Keep one file per chat on rented VMs too; delete it when the chat or workspace ends; skip and record a
+      malformed file; at start remove files of workspaces that no longer exist
+- [ ] At start: bring back workspaces as running, list remembered chats as `starting` before HTTP is served,
+      open them after host setup; no chat delays the node's readiness or another chat
+- [ ] End the previous coding agent in the container before opening the conversation again
+- [ ] Last attempt starts the agent fresh; a prompt that finds no agent starts it too
+- [ ] Report the restored chat with "turn cut off" yes or no; SAM queues the existing continuation once,
+      with a restart notice
+- [ ] Cap automatic continuations per chat (count in a time window, reset by a turn that completes); at the
+      cap, stop and show why
+- [ ] Visible "agent restarting" state; each restore attempt and its reason stored for later queries
+- [ ] Refusals: "agent could not be started again" instead of "snapshot missing"; the 60-minute expiry is
+      visible with its reason
+- [ ] Own Linux machines included, with a live proof; Macs only if a test turn is available, else unchanged
+      with a tracked follow-up
+- [ ] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
+      coding agent, one failing chat beside a healthy one); each new guard removed once to see its test fail
 - [ ] Docs in the same commits as behaviour changes
 - [ ] Live proof on the final head (Claude and Codex), staging MP4, cleanup
