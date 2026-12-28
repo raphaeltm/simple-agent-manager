@@ -5,7 +5,7 @@
  * `DELETE /api/nodes/:id`.
  * Asking for an update of a tool also needs a second factor used for it.
  * Machines (no session): `/install.sh`, `/enroll` (join code), `/:nodeId/token` and
- * `/:nodeId/tool-updates/:id/*` (machine key).
+ * `/:nodeId/tool-updates/:id/*`, `/:nodeId/lock-setup` and `/:nodeId/lock` (machine key).
  * Auth is per route on purpose: a wildcard would put session auth in front of the machine routes.
  */
 import { type MachinePool, UPDATABLE_MACHINE_TOOLS } from '@simple-agent-manager/shared';
@@ -40,6 +40,16 @@ import {
 } from '../services/machine-enrollment';
 import { buildMachineInstallScript } from '../services/machine-install-script';
 import { keptFilesRules, KeptFilesSchema } from '../services/machine-kept-files';
+import {
+  answerLockSetup,
+  finishLockSetup,
+  LockAnswerSchema,
+  LockReportSchema,
+  LockSetupSchema,
+  machineLockSetup,
+  MachineSignatureSchema,
+  recordMachineLock,
+} from '../services/machine-lock';
 import { listMachines, updateMachine } from '../services/machine-management';
 import {
   finishToolUpdate,
@@ -94,7 +104,10 @@ async function requireMayUsePool(env: Env, userId: string, pool: MachinePool | u
 const positiveInt = (max: number) =>
   v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max));
 
-const ToolUpdateSchema = v.object({ tool: v.picklist(UPDATABLE_MACHINE_TOOLS) });
+const ToolUpdateSchema = v.object({
+  tool: v.picklist(UPDATABLE_MACHINE_TOOLS),
+  signature: v.optional(MachineSignatureSchema),
+});
 
 const EnrollSchema = v.object({
   code: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
@@ -174,7 +187,7 @@ machinesRoutes.post(
   jsonValidator(ToolUpdateSchema),
   async (c) => {
     const { user, session } = getAuth(c);
-    const { tool } = c.req.valid('json');
+    const { tool, signature } = c.req.valid('json');
     const nodeId = c.req.param('nodeId');
     if (!session.id) throw errors.unauthorized('Session not found');
     const maxAgeMs = (await machineSetting(c.env, 'machines.toolUpdateProofSeconds')) * 1000;
@@ -184,6 +197,7 @@ machinesRoutes.post(
       nodeId,
       tool,
       proof: { sessionId: session.id, provedAtMs },
+      signature,
     });
     scheduleSecurityAlert(c.env, requestWaitUntil(c), {
       kind: 'machine-tool-update',
@@ -193,6 +207,28 @@ machinesRoutes.post(
       tool,
     });
     return c.json({ id: update.id }, 202);
+  }
+);
+
+/** The new passkey of a person who runs `machine lock` on their machine and typed its code in. */
+machinesRoutes.post(
+  '/:nodeId/lock-setup/answer',
+  requireAuth(),
+  requireApproved(),
+  rejectAgentSignInSession(),
+  async (c, next) => {
+    requireExactBrowserOrigin(c, 'machine lock');
+    await next();
+  },
+  toolRateLimit,
+  jsonValidator(LockAnswerSchema),
+  async (c) => {
+    await answerLockSetup(c.env, {
+      userId: getAuth(c).user.id,
+      nodeId: c.req.param('nodeId'),
+      answer: c.req.valid('json'),
+    });
+    return c.json({ success: true });
   }
 );
 
@@ -218,7 +254,11 @@ machinesRoutes.post('/:nodeId/token', tokenRateLimit, jsonValidator(KeptFilesSch
     log.error('machines.kept_files_rules_failed', { nodeId, ...serializeError(err) });
     return null;
   });
-  const toolUpdate = await recordMachineTools(c.env, machine, c.req.valid('json').tools)
+  const { tools, lock } = c.req.valid('json');
+  await recordMachineLock(c.env, machine, lock).catch((err: unknown) => {
+    log.error('machines.lock_not_recorded', { nodeId, ...serializeError(err) });
+  });
+  const toolUpdate = await recordMachineTools(c.env, machine, tools)
     .then(() => waitingToolUpdate(c.env, nodeId))
     .catch((err: unknown) => {
       log.error('machines.tool_updates_failed', { nodeId, ...serializeError(err) });
@@ -242,9 +282,29 @@ machinesRoutes.post(
     const nodeId = c.req.param('nodeId');
     const key = extractBearerToken(c.req.header('Authorization'));
     const machine = await requireMachine(c.env, nodeId, key);
-    const { tools, ...result } = c.req.valid('json');
+    const { tools, lock, ...result } = c.req.valid('json');
     await recordMachineTools(c.env, machine, tools);
+    await recordMachineLock(c.env, machine, lock);
     await finishToolUpdate(c.env, nodeId, c.req.param('id'), result);
     return c.json({ success: true });
   }
 );
+
+machinesRoutes.post(
+  '/:nodeId/lock-setup',
+  tokenRateLimit,
+  jsonValidator(LockSetupSchema),
+  async (c) => {
+    const nodeId = c.req.param('nodeId');
+    await requireMachine(c.env, nodeId, extractBearerToken(c.req.header('Authorization')));
+    const setup = await machineLockSetup(c.env, nodeId, c.req.valid('json'));
+    return c.json(setup, 200, { 'Cache-Control': 'no-store' });
+  }
+);
+
+machinesRoutes.post('/:nodeId/lock', tokenRateLimit, jsonValidator(LockReportSchema), async (c) => {
+  const key = extractBearerToken(c.req.header('Authorization'));
+  const machine = await requireMachine(c.env, c.req.param('nodeId'), key);
+  await finishLockSetup(c.env, machine, c.req.valid('json').lock);
+  return c.json({ success: true });
+});

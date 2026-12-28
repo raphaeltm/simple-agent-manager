@@ -366,15 +366,15 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	}
 	cp := newControlPlane(layout, id)
 	path := "/api/machines/" + url.PathEscape(id.NodeID) + "/lock-setup"
-	ask := func() (answer *lockAnswer, expiresAt time.Time, err error) {
+	ask := func(start bool) (answer *lockAnswer, expiresAt time.Time, err error) {
 		var reply struct {
 			ExpiresAt time.Time   `json:"expiresAt"`
 			Answer    *lockAnswer `json:"answer"`
 		}
-		err = cp.post(ctx, path, id.MachineKey, map[string]string{"id": setup.id()}, &reply)
+		err = cp.post(ctx, path, id.MachineKey, map[string]any{"id": setup.id(), "start": start}, &reply)
 		return reply.Answer, reply.ExpiresAt, err
 	}
-	answer, expiresAt, err := ask()
+	answer, expiresAt, err := ask(true)
 	if err != nil {
 		return fmt.Errorf("SAM did not answer: %w", err)
 	}
@@ -385,7 +385,7 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		next, _, err := ask()
+		next, _, err := ask(false)
 		var refused *statusError
 		if errors.As(err, &refused) && refused.status/100 == 4 && refused.status != 429 {
 			return errors.New("the code ran out, or this command was started again. Nothing was changed")

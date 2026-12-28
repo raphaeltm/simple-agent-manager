@@ -13,6 +13,7 @@
  * or a changed factor takes it back.
  */
 import {
+  type MachineSignature,
   type MachinesResponse,
   type MachineTool,
   type MachineToolUpdate,
@@ -30,6 +31,7 @@ import { stepUpRequiredError } from '../middleware/two-factor';
 import { resolveAdminSetting, resolveAdminSettingDetailsMany } from './admin-settings-resolution';
 import { liveMachineSql } from './capacity-pool-precedence';
 import { machineSetting } from './machine-enrollment';
+import { assertMayAskLockedMachine, MachineSignatureSchema, readMachineLock } from './machine-lock';
 import { SECOND_FACTOR_TOO_NEW } from './two-factor/session-state';
 
 const MINUTE_MS = 60_000;
@@ -64,6 +66,8 @@ const ToolsSchema = v.pipe(
 export const ToolUpdateResultSchema = v.object({
   /** The versions it has now, so that the page does not show the old ones beside the result. */
   tools: v.optional(v.unknown()),
+  /** And its lock, whose nonce is used up by then. */
+  lock: v.optional(v.unknown()),
   status: v.picklist(['succeeded', 'current', 'failed']),
   problem: v.optional(v.pipe(v.string(), v.regex(/^[a-z_]{1,40}$/))),
   packages: v.optional(
@@ -75,7 +79,7 @@ export const ToolUpdateResultSchema = v.object({
   fromVersion: v.optional(VersionSchema),
   toVersion: v.optional(VersionSchema),
 });
-export type ToolUpdateResult = Omit<v.InferOutput<typeof ToolUpdateResultSchema>, 'tools'>;
+export type ToolUpdateResult = Omit<v.InferOutput<typeof ToolUpdateResultSchema>, 'tools' | 'lock'>;
 
 function isUpdatable(tool: string): tool is UpdatableMachineTool {
   return (UPDATABLE_MACHINE_TOOLS as readonly string[]).includes(tool);
@@ -162,23 +166,25 @@ export async function requestToolUpdate(
     nodeId: string;
     tool: UpdatableMachineTool;
     proof: { sessionId: string; provedAtMs: number };
+    signature?: MachineSignature;
   }
 ): Promise<{ id: string; machineName: string }> {
   if (!(await toolUpdatesEnabled(env))) {
     throw errors.forbidden('Updating tools is turned off on this SAM installation');
   }
   const machine = await env.DATABASE.prepare(
-    `SELECT n.name, e.tools_json AS toolsJson
+    `SELECT n.name, e.tools_json AS toolsJson, e.lock_json AS lockJson
        FROM nodes n JOIN machine_enrollments e ON e.node_id = n.id AND e.user_id = n.user_id
       WHERE n.id = ? AND n.user_id = ? AND ${liveMachineSql('n')}`
   )
     .bind(input.nodeId, input.userId)
-    .first<{ name: string; toolsJson: string | null }>();
+    .first<{ name: string; toolsJson: string | null; lockJson: string | null }>();
   if (!machine) throw errors.notFound('Machine');
   const tool = readMachineTools(machine.toolsJson)?.find((entry) => entry.id === input.tool);
   if (!tool?.canUpdate) {
     throw errors.conflict('SAM cannot update this tool on this machine. Update it there yourself.');
   }
+  assertMayAskLockedMachine(readMachineLock(machine.lockJson), input.signature !== undefined);
 
   const id = ulid();
   const now = Date.now();
@@ -193,8 +199,8 @@ export async function requestToolUpdate(
     // Both conditions are unique indexes: one open update per machine, one update per confirmation.
     env.DATABASE.prepare(
       `INSERT INTO machine_tool_updates
-         (id, user_id, node_id, machine_name, tool, status, confirmation, from_version, requested_at, expires_at)
-       SELECT ?, n.user_id, n.id, n.name, ?, 'requested', ?, ?, ?, ?
+         (id, user_id, node_id, machine_name, tool, status, confirmation, signature_json, from_version, requested_at, expires_at)
+       SELECT ?, n.user_id, n.id, n.name, ?, 'requested', ?, ?, ?, ?, ?
          FROM nodes n JOIN users u ON u.id = n.user_id
         WHERE n.id = ? AND n.user_id = ? AND ${liveMachineSql('n')}
           AND COALESCE(u.two_factor_changed_at, 0) <= ?
@@ -203,6 +209,7 @@ export async function requestToolUpdate(
       id,
       input.tool,
       confirmation,
+      input.signature ? JSON.stringify(input.signature) : null,
       tool.version,
       new Date(now).toISOString(),
       new Date(now + minutes * MINUTE_MS).toISOString(),
@@ -258,16 +265,28 @@ function closeStaleStatement(
 export async function waitingToolUpdate(
   env: Env,
   nodeId: string
-): Promise<{ id: string; tool: string } | null> {
+): Promise<{ id: string; tool: string; signature?: MachineSignature } | null> {
   // The condition of the unique index, so there is one row at most.
   const open = await env.DATABASE.prepare(
-    `SELECT id, tool, status, expires_at AS expiresAt FROM machine_tool_updates
+    `SELECT id, tool, status, signature_json AS signatureJson, expires_at AS expiresAt
+       FROM machine_tool_updates
       WHERE node_id = ? AND status IN ('requested', 'running')`
   )
     .bind(nodeId)
-    .first<{ id: string; tool: string; status: string; expiresAt: string }>();
+    .first<{
+      id: string;
+      tool: string;
+      status: string;
+      signatureJson: string | null;
+      expiresAt: string;
+    }>();
   if (open?.status !== 'requested' || Date.parse(open.expiresAt) <= Date.now()) return null;
-  if (await toolUpdatesEnabled(env)) return { id: open.id, tool: open.tool };
+  if (await toolUpdatesEnabled(env)) {
+    const { id, tool, signatureJson } = open;
+    return signatureJson
+      ? { id, tool, signature: v.parse(MachineSignatureSchema, JSON.parse(signatureJson)) }
+      : { id, tool };
+  }
   // Turned off since then: it must not run when updates are turned on again.
   await endOpenToolUpdates(env, nodeId);
   return null;

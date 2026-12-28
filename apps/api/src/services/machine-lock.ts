@@ -1,0 +1,192 @@
+/**
+ * The lock of a person's own machine: updates of a tool there also need a passkey that the machine
+ * checks itself (`packages/vm-agent/internal/machine/lock.go`).
+ *
+ * SAM is only the messenger. It shows what the machine said about its lock, carries a new passkey from
+ * the browser to the machine, and passes signatures on. It cannot add a passkey, because the browser
+ * signs a new one with a code that only the machine's terminal shows and that never comes here. It
+ * cannot turn the lock off either: that needs an administrator on the machine.
+ */
+import type { MachineLock, MachineLockAnswer } from '@simple-agent-manager/shared';
+import * as v from 'valibot';
+
+import type { Env } from '../env';
+import { log } from '../lib/logger';
+import { AppError, errors } from '../middleware/error';
+import { liveMachineSql } from './capacity-pool-precedence';
+import { machineSetting } from './machine-enrollment';
+
+const base64url = (max: number) =>
+  v.pipe(v.string(), v.minLength(1), v.maxLength(max), v.regex(/^[A-Za-z0-9_-]+$/));
+const HexSchema = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
+// WebAuthn allows 1023 bytes for the id of a passkey.
+const PasskeyIdSchema = base64url(1400);
+const PasskeyNameSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(64));
+
+const LockSchema = v.object({
+  state: v.picklist(['off', 'on', 'broken']),
+  passkeys: v.optional(
+    v.pipe(
+      v.array(
+        v.object({
+          id: PasskeyIdSchema,
+          name: v.pipe(v.string(), v.maxLength(64)),
+          addedAt: v.pipe(v.string(), v.maxLength(40)),
+        })
+      ),
+      v.maxLength(20)
+    ),
+    []
+  ),
+  nonce: v.optional(v.nullable(base64url(100)), null),
+});
+
+/** What a passkey signed. SAM looks at the form only; whether it counts, the machine decides. */
+export const MachineSignatureSchema = v.object({
+  passkeyId: PasskeyIdSchema,
+  authenticatorData: base64url(4000),
+  clientData: base64url(4000),
+  signature: base64url(1400),
+});
+
+export const LockReportSchema = v.object({ lock: v.unknown() });
+export const LockSetupSchema = v.object({ id: HexSchema, start: v.optional(v.boolean(), false) });
+export const LockAnswerSchema = v.object({
+  setupId: HexSchema,
+  passkeyId: PasskeyIdSchema,
+  publicKey: base64url(4000),
+  algorithm: v.picklist([-7, -257]),
+  name: PasskeyNameSchema,
+  mac: HexSchema,
+});
+
+/** The lock as the machine described it, or null when it has not, or when that is unreadable. */
+export function readMachineLock(lockJson: string | null): MachineLock | null {
+  if (!lockJson) return null;
+  try {
+    const parsed = v.safeParse(LockSchema, JSON.parse(lockJson));
+    return parsed.success ? parsed.output : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep what a machine says about its lock. An odd report changes nothing, nor does the same again. */
+export async function recordMachineLock(
+  env: Env,
+  machine: { nodeId: string; lock: string | null },
+  report: unknown
+): Promise<void> {
+  if (report === undefined || report === null) return;
+  const parsed = v.safeParse(LockSchema, report);
+  if (!parsed.success) {
+    log.warn('machine_lock.report_refused', {
+      nodeId: machine.nodeId,
+      issue: parsed.issues[0].message,
+    });
+    return;
+  }
+  const lock = JSON.stringify(parsed.output);
+  if (lock === machine.lock) return;
+  await env.DATABASE.prepare(`UPDATE machine_enrollments SET lock_json = ? WHERE node_id = ?`)
+    .bind(lock, machine.nodeId)
+    .run();
+}
+
+const SetupSchema = v.object({
+  id: HexSchema,
+  expiresAt: v.string(),
+  answer: v.optional(v.nullable(v.unknown()), null),
+});
+
+/**
+ * `machine lock` runs on the machine. It starts with `start`, then asks for the person's passkey until
+ * it is here. `id` comes from the code in its terminal, and does not give the code away.
+ */
+export async function machineLockSetup(
+  env: Env,
+  nodeId: string,
+  { id, start }: v.InferOutput<typeof LockSetupSchema>
+): Promise<{ expiresAt: string; answer: unknown }> {
+  if (start) {
+    const minutes = await machineSetting(env, 'machines.joinCodeMinutes');
+    const expiresAt = new Date(Date.now() + minutes * 60_000).toISOString();
+    await env.DATABASE.prepare(
+      `UPDATE machine_enrollments SET lock_setup_json = ? WHERE node_id = ?`
+    )
+      .bind(JSON.stringify({ id, expiresAt }), nodeId)
+      .run();
+    log.info('machine_lock.setup_started', { nodeId });
+    return { expiresAt, answer: null };
+  }
+  const row = await env.DATABASE.prepare(
+    `SELECT lock_setup_json AS setup FROM machine_enrollments WHERE node_id = ?`
+  )
+    .bind(nodeId)
+    .first<{ setup: string | null }>();
+  const setup = v.safeParse(SetupSchema, JSON.parse(row?.setup ?? 'null'));
+  if (!setup.success || setup.output.id !== id) {
+    throw errors.conflict('This set-up is over, or was started again');
+  }
+  if (Date.parse(setup.output.expiresAt) <= Date.now()) {
+    throw new AppError(410, 'EXPIRED', 'The code ran out');
+  }
+  return { expiresAt: setup.output.expiresAt, answer: setup.output.answer };
+}
+
+/** The machine says what its lock is now, after its owner changed it there. That ends a set-up. */
+export async function finishLockSetup(
+  env: Env,
+  machine: { nodeId: string; lock: string | null },
+  report: unknown
+): Promise<void> {
+  await recordMachineLock(env, machine, report);
+  await env.DATABASE.prepare(
+    `UPDATE machine_enrollments SET lock_setup_json = NULL
+      WHERE node_id = ? AND lock_setup_json IS NOT NULL`
+  )
+    .bind(machine.nodeId)
+    .run();
+  log.info('machine_lock.changed', { nodeId: machine.nodeId });
+}
+
+/**
+ * The person's new passkey, for their machine to collect. Only who has the code knows `setupId`, and
+ * the first answer stays: a second one cannot replace it.
+ */
+export async function answerLockSetup(
+  env: Env,
+  input: { userId: string; nodeId: string; answer: MachineLockAnswer }
+): Promise<void> {
+  const { setupId, ...answer } = input.answer;
+  const written = await env.DATABASE.prepare(
+    `UPDATE machine_enrollments SET lock_setup_json = json_set(lock_setup_json, '$.answer', json(?1))
+      WHERE node_id = ?2 AND user_id = ?3
+        AND json_extract(lock_setup_json, '$.id') = ?4
+        AND json_extract(lock_setup_json, '$.expiresAt') > ?5
+        AND json_extract(lock_setup_json, '$.answer') IS NULL
+        AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = ?2 AND n.user_id = ?3 AND ${liveMachineSql('n')})`
+  )
+    .bind(JSON.stringify(answer), input.nodeId, input.userId, setupId, new Date().toISOString())
+    .run();
+  if (!written.meta.changes) {
+    throw errors.conflict(
+      'This code is wrong, was used or ran out. Run the command on the machine again for a new one.'
+    );
+  }
+  log.info('machine_lock.setup_answered', { nodeId: input.nodeId, userId: input.userId });
+}
+
+/** Refuse at once what the machine would refuse later. */
+export function assertMayAskLockedMachine(lock: MachineLock | null, signed: boolean): void {
+  if (lock?.state === 'broken') {
+    throw errors.conflict(
+      'The lock of this machine cannot be read, so it takes no updates. Remove the lock there, then set it up again.'
+    );
+  }
+  if (lock?.state === 'on' && !signed) {
+    throw errors.conflict(
+      'This machine asks for its own passkey. Reload this page, then try again.'
+    );
+  }
+}

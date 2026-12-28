@@ -18,6 +18,7 @@ import { machinePoolScope, pruneEmptyMachinePoolStatement } from './capacity-poo
 import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { MACHINE_POOL_CAPABILITY, machineSetting, readStoredFacts } from './machine-enrollment';
+import { readMachineLock } from './machine-lock';
 import { lastToolUpdates, readMachineTools, toolUpdateTerms } from './machine-tool-updates';
 
 /** This user's machines, the join codes still waiting for one, and what they may add. */
@@ -43,6 +44,7 @@ export async function listMachines(env: Env, userId: string): Promise<MachinesRe
 const withoutToolUpdates = (machine: Machine): Machine => ({
   ...machine,
   tools: machine.tools?.map((tool) => ({ ...tool, canUpdate: false })) ?? null,
+  lock: null,
 });
 
 async function readMachines(env: Env, userId: string): Promise<Machine[]> {
@@ -70,6 +72,7 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
       agentVersion: nodes.agentVersion,
       facts: enrollments.factsJson,
       tools: enrollments.toolsJson,
+      lock: enrollments.lockJson,
     })
     .from(enrollments)
     .leftJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
@@ -92,7 +95,7 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
   const [rows, toolUpdates] = await Promise.all([machineRows, lastToolUpdates(env, userId)]);
   const now = Date.now();
   return rows.map(
-    ({ facts, tools, codeExpiresAt, createdAt, heartbeatStaleAfterSeconds, ...row }) => {
+    ({ facts, tools, lock, codeExpiresAt, createdAt, heartbeatStaleAfterSeconds, ...row }) => {
       // What the machine said it is when it joined. An unreadable value must not hide the machine.
       const system = readStoredFacts(facts);
       return {
@@ -115,6 +118,7 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
         os: system?.os ?? null,
         arch: system?.arch ?? null,
         tools: readMachineTools(tools),
+        lock: readMachineLock(lock),
         toolUpdate: (row.nodeId && toolUpdates.get(row.nodeId)) || null,
       };
     }

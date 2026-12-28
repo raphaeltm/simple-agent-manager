@@ -23,6 +23,8 @@ export interface Machine {
   tools: MachineTool[] | null;
   /** The last update of one of them that was asked for. */
   toolUpdate: MachineToolUpdate | null;
+  /** Null where nothing can be locked: the machine updates no tool, or is of an earlier release. */
+  lock: MachineLock | null;
 }
 
 /** Tools that a machine can update itself. The machine has the same list, and its list decides. */
@@ -67,6 +69,36 @@ export interface MachineToolUpdate {
 
 export interface RequestMachineToolUpdate {
   tool: UpdatableMachineTool;
+  /** For a machine with a lock. */
+  signature?: MachineSignature;
+}
+
+/** What a machine says about its lock. It checks the passkeys itself; SAM only shows this. */
+export interface MachineLock {
+  /** `broken`: the machine cannot read its lock, and refuses every update until that is repaired. */
+  state: 'off' | 'on' | 'broken';
+  passkeys: { id: string; name: string; addedAt: string }[];
+  /** The machine wants this in the next signature. It counts once. */
+  nonce: string | null;
+}
+
+/** An assertion of a passkey, each part base64url. */
+export interface MachineSignature {
+  passkeyId: string;
+  authenticatorData: string;
+  clientData: string;
+  signature: string;
+}
+
+/** A new passkey for a machine, signed with the code that the machine's terminal shows. */
+export interface MachineLockAnswer {
+  /** Made from the code, without giving it away. */
+  setupId: string;
+  passkeyId: string;
+  publicKey: string;
+  algorithm: -7 | -257;
+  name: string;
+  mac: string;
 }
 
 export interface MachinesResponse {

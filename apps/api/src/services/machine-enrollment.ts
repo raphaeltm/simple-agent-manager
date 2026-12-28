@@ -368,13 +368,19 @@ export async function requireMachine(
   env: Env,
   nodeId: string,
   machineKey: string
-): Promise<{ nodeId: string; facts: string | null; tools: string | null }> {
+): Promise<{
+  nodeId: string;
+  facts: string | null;
+  tools: string | null;
+  lock: string | null;
+}> {
   const { machineEnrollments: enrollments, nodes } = schema;
   const [match] = await drizzle(env.DATABASE, { schema })
     .select({
       nodeId: nodes.id,
       facts: enrollments.factsJson,
       tools: enrollments.toolsJson,
+      lock: enrollments.lockJson,
     })
     .from(enrollments)
     .innerJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
