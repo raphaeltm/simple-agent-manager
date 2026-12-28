@@ -116,7 +116,8 @@ export function buildCapacityPoolSelection(
     (pool.sourceOrder ?? []).map((sourceId, index) => [sourceId, index + 1] as const)
   );
   const candidates =
-    effectiveState === 'configured-ready'
+    // Managed offerings are Linux. Registered machines are counted separately.
+    effectiveState === 'configured-ready' && placement.resolvedReservation.requiredOs !== 'macos'
       ? classifyCandidatePriceComparability(
           summary.candidates.flatMap((candidate) => {
             const source = sourceById.get(candidate.capacitySourceId);

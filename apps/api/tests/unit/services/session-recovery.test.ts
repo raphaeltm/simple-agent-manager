@@ -557,7 +557,7 @@ describe('session recovery consumes the canonical persisted resource plan', () =
     defaultAgentType: null,
     defaultProvider: null,
     // A project-layer requirement added AFTER the session went to sleep.
-    resourceRequirementsJson: JSON.stringify({ minVcpu: 8, minMemoryGb: 16 }),
+    resourceRequirementsJson: JSON.stringify({ minVcpu: 8, minMemoryGb: 16, requiredOs: 'macos' }),
     taskExecutionTimeoutMs: null,
     nodeCpuThresholdPercent: null,
     nodeMemoryThresholdPercent: null,
@@ -921,18 +921,28 @@ describe('session recovery consumes the canonical persisted resource plan', () =
     });
   });
 
-  it('control: a well-formed plan still wakes normally', async () => {
+  it('wakes on the saved Linux plan after the project changes to macOS', async () => {
+    const placement = await import('../../../src/services/placement-resolver');
+    const actual = await vi.importActual<typeof placement>(
+      '../../../src/services/placement-resolver'
+    );
+    vi.mocked(placement.resolveTaskStartPlacement).mockImplementationOnce(
+      actual.resolveTaskStartPlacement
+    );
+    const requiredOs = { source: 'project', sourceId: 'project-1', value: 'linux' };
     // Absence assertions above are also satisfied by wake being broken outright
     // (`.claude/rules/62`). This proves the happy path still reaches the runner.
     queueWake({
       resourceRequirementPlanJson: JSON.stringify({
         version: 1,
-        intent: { task: { minVcpu: 2 } },
+        intent: { task: { minVcpu: 2 }, project: { requiredOs: 'linux' } },
         resolvedReservation: {
           version: 1,
           cpuMillis: 1500,
           memoryMb: 3072,
           diskMb: 0,
+          requiredOs: 'linux',
+          fieldProvenance: { requiredOs },
           exclusiveNode: false,
           source: 'task',
           sourceId: 'source-task-1',
@@ -958,5 +968,8 @@ describe('session recovery consumes the canonical persisted resource plan', () =
 
     expect(result).toEqual({ status: 'waking', taskId: 'source-task-1' });
     expect(startTaskRunnerDOMock).toHaveBeenCalledTimes(1);
+    expect(startTaskRunnerDOMock.mock.calls[0]?.[1]).toMatchObject({
+      resolvedReservation: { requiredOs: 'linux', fieldProvenance: { requiredOs } },
+    });
   });
 });

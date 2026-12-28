@@ -1,13 +1,10 @@
 /** VM submission after shared input validation and runtime resolution. */
 import { type requireOpenIdeaForWorkStart } from '@simple-agent-manager/operations';
 import {
-  collectStoredResourceRequirementLayers,
   createPersistedTaskResourcePlanJson,
   firstResourceRequirementLayer,
   firstResourceRequirementLayerJson,
-  mergeResourceRequirementLayers,
   type normalizeResourceRequirementsInput,
-  ResourceRequirementsValidationError,
 } from '@simple-agent-manager/scheduler-core';
 import type { SubmitTaskResponse, VMSize } from '@simple-agent-manager/shared';
 import { eq } from 'drizzle-orm';
@@ -43,6 +40,7 @@ import {
   linkVmTaskSourceIdea,
   persistVmTaskSession,
 } from './submit-vm-task-effects';
+import { taskResourceLayers } from './task-resource-layers';
 import { getInitialTaskTitle, schedulePostSubmitWork } from './task-submit-title';
 
 export type SubmitVmTaskInput = {
@@ -102,36 +100,14 @@ export async function submitVmTask(input: SubmitVmTaskInput): Promise<SubmitTask
   } = input;
   const userId = user.id;
   const db = drizzle(env.DATABASE, { schema });
-  const {
-    resourceRequirementLayers,
-    persistedResourceRequirementsJson,
-    taskRunnerResourceRequirements,
-  } = (() => {
-    try {
-      const layers = mergeResourceRequirementLayers(
-        collectStoredResourceRequirementLayers({
-          skill: resolvedProfile?.skillId ? resolvedProfile.resourceRequirementsJson : null,
-          agentProfile:
-            resolvedProfile?.agentProfileResourceRequirementsJson ??
-            (resolvedProfile?.skillId ? null : resolvedProfile?.resourceRequirementsJson),
-          project: project.resourceRequirementsJson,
-        }),
-        {
-          task: taskResourceRequirements,
-        }
-      );
-      return {
-        resourceRequirementLayers: layers,
-        persistedResourceRequirementsJson: firstResourceRequirementLayerJson(layers),
-        taskRunnerResourceRequirements: firstResourceRequirementLayer(layers),
-      };
-    } catch (err) {
-      if (err instanceof ResourceRequirementsValidationError) {
-        throw errors.badRequest(err.message);
-      }
-      throw err;
-    }
-  })();
+  const resourceRequirementLayers = taskResourceLayers(
+    project,
+    resolvedProfile,
+    taskResourceRequirements
+  );
+  const persistedResourceRequirementsJson =
+    firstResourceRequirementLayerJson(resourceRequirementLayers);
+  const taskRunnerResourceRequirements = firstResourceRequirementLayer(resourceRequirementLayers);
   const placement = (() => {
     try {
       return resolveTaskStartPlacement({

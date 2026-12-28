@@ -4,10 +4,13 @@ import type { VMSize } from './workspace';
 // Resource Requirements (user/admin-facing)
 // =============================================================================
 
+export const REQUIRED_OS_VALUES = ['any', 'linux', 'macos'] as const;
+export type RequiredOs = (typeof REQUIRED_OS_VALUES)[number];
+
 /**
  * User-facing resource requirements. All fields are optional to support
  * inheritance — unset fields inherit from the next level in the precedence
- * chain (task > trigger > agent-profile > project > platform).
+ * chain (task > trigger > skill > agent-profile > project > user > platform).
  */
 export interface ResourceRequirements {
   /** Minimum vCPU count (maps to VM size). */
@@ -18,7 +21,12 @@ export interface ResourceRequirements {
   minDiskGb?: number;
   /** If true, the task must have a node to itself (no co-tenants). */
   exclusiveNode?: boolean;
+  /** Omit to inherit. Explicit "any" clears an inherited operating system requirement. */
+  requiredOs?: RequiredOs;
 }
+
+/** Platform defaults and legacy VM sizes only describe capacity. */
+export type ResourceDefaults = Required<Omit<ResourceRequirements, 'requiredOs'>>;
 
 export type ResourceRequirementField = keyof ResourceRequirements;
 
@@ -33,7 +41,7 @@ export type ResourceRequirementsSource =
 export interface ResourceRequirementFieldProvenance {
   source: ResourceRequirementsSource;
   sourceId: string;
-  value: number | boolean;
+  value: number | boolean | RequiredOs;
   compatibility?: {
     adapter: string;
     version: number;
@@ -50,8 +58,8 @@ export type ResourceRequirementProvenance = Partial<
 // =============================================================================
 
 /**
- * Scheduler-facing resolved reservation. All fields are concrete (no optionals)
- * and use integer units to avoid float math in DB queries.
+ * Scheduler-facing reservation. Capacity fields use integer units to avoid
+ * float math in DB queries.
  */
 export interface ResolvedResourceReservation {
   /** CPU reservation in millicores (1000 = 1 vCPU). */
@@ -62,6 +70,8 @@ export interface ResolvedResourceReservation {
   diskMb: number;
   /** Whether this task requires exclusive node access. */
   exclusiveNode: boolean;
+  /** Absent on legacy and unrestricted reservations unless "any" was explicit. */
+  requiredOs?: RequiredOs;
   /** Which level in the precedence chain provided the requirements. */
   source: ResourceRequirementsSource;
   /** ID of the source entity (profile ID, project ID, 'platform', etc.). */

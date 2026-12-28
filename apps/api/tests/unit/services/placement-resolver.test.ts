@@ -129,6 +129,24 @@ const PROFILE: PlacementProfileDefaults = {
 };
 
 describe('placement resolver parity', () => {
+  it('keeps project sizing but ignores the task OS when restarting a legacy deployment', () => {
+    const { resolvedReservation } = resolveTaskStartPlacement({
+      entryPoint: 'deployment-provisioning',
+      taskId: 'legacy-deploy',
+      projectId: PROJECT.id,
+      userId: 'submit-user',
+      project: {
+        ...PROJECT,
+        resourceRequirementsJson: JSON.stringify({ minMemoryGb: 16, requiredOs: 'macos' }),
+      },
+      workloadRole: 'deployment',
+      credentialProjectPolicy: 'current-project',
+      taskModeDefault: 'task',
+    });
+    expect(resolvedReservation.memoryMb).toBe(16384);
+    expect(resolvedReservation.requiredOs).toBeUndefined();
+  });
+
   it.each([true, false])('persists direct-placement location provenance (%s)', (explicit) => {
     const snapshot = directPlacementAuditSnapshot({ explicitVmLocation: explicit });
     expect(snapshot.capacityPoolId).toBeNull();

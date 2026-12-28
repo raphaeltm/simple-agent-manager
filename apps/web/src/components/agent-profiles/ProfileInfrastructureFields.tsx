@@ -54,19 +54,19 @@ export function ProfileInfrastructureFields({
         disabled={disabled}
       />
 
-      {!isInstantRuntime && (
-        <div className="sm:col-span-2">
-          <ResourceRequirementsInput
-            value={resourceReqs}
-            onChange={onResourceReqsChange}
-            onClearLegacy={onClearLegacyVmSize}
-            disabled={disabled}
-            legacyVmSize={vmSizeOverride}
-            inheritLabel="default"
-            errors={resourceErrors}
-          />
-        </div>
-      )}
+      <div className="sm:col-span-2">
+        <ResourceRequirementsInput
+          value={resourceReqs}
+          instant={isInstantRuntime}
+          osOnly={isInstantRuntime}
+          onChange={onResourceReqsChange}
+          onClearLegacy={onClearLegacyVmSize}
+          disabled={disabled}
+          legacyVmSize={vmSizeOverride}
+          inheritLabel="default"
+          errors={resourceErrors}
+        />
+      </div>
 
       <SelectField
         label="Workspace Profile"

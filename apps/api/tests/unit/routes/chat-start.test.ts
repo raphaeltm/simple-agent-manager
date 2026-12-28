@@ -168,6 +168,28 @@ describe('chatStartRoutes', () => {
     });
   });
 
+  it('refuses a macOS skill before writing an Instant chat', async () => {
+    mocks.skills.resolveSkillProfile.mockResolvedValueOnce({
+      skillId: 'ios',
+      runtime: 'cf-container',
+      resourceRequirementsJson: JSON.stringify({ requiredOs: 'macos' }),
+      agentProfileResourceRequirementsJson: JSON.stringify({ requiredOs: 'linux' }),
+    });
+    const response = await makeApp().request(
+      `${BASE_URL}${REQUEST_PATH}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Build', skillId: 'ios' }),
+      },
+      makeEnv()
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain('macOS');
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(mocks.instant.acceptInstantSession).not.toHaveBeenCalled();
+  });
+
   it('launches a cf-container instant session for a matching profile runtime', async () => {
     const app = makeApp();
     const res = await app.request(

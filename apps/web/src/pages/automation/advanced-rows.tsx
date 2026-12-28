@@ -22,6 +22,7 @@ import type { ReactNode } from 'react';
 import {
   deserializeResourceRequirements,
   formatLegacyVmSize,
+  formatRequiredOs,
 } from '../../components/resource-requirements';
 import { formatSpanWords } from '../../lib/time-utils';
 import type { AutomationLookups } from './data';
@@ -75,8 +76,9 @@ export function describeMachine(trigger: TriggerResponse): string {
     state.minMemoryGb ? `${state.minMemoryGb} GB` : null,
   ].filter(Boolean);
   const exclusive = state.exclusiveNode ? 'its own machine' : null;
-  if (parts.length || exclusive)
-    return [parts.length ? `At least ${parts.join(' · ')}` : null, exclusive]
+  const os = formatRequiredOs(state.requiredOs);
+  if (parts.length || exclusive || os)
+    return [os, parts.length ? `At least ${parts.join(' · ')}` : null, exclusive]
       .filter(Boolean)
       .join(' · ');
   return formatLegacyVmSize(trigger.vmSizeOverride) ?? 'The agent profile’s default';

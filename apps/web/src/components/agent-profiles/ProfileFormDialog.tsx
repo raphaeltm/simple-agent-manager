@@ -50,12 +50,19 @@ interface ProfileFormDialogProps {
 }
 
 /** Opening an Instant profile and choosing Instant apply the same VM resets. */
-function runtimeFields(runtime: string) {
+function runtimeFields(runtime: string, resources: ResourceRequirementsFormState) {
   if (runtime !== 'cf-container') return { runtime };
   return {
     runtime,
     vmSizeOverride: '',
-    resourceReqs: { ...EMPTY_RESOURCE_STATE },
+    resourceReqs: {
+      ...EMPTY_RESOURCE_STATE,
+      requiredOs: resources.requiredOs,
+      ...(resources.storedFieldErrors?.requiredOs && {
+        storedFieldErrors: { requiredOs: resources.storedFieldErrors.requiredOs },
+        _rawInvalidFields: { requiredOs: resources._rawInvalidFields?.requiredOs },
+      }),
+    },
     workspaceProfile: 'lightweight',
     devcontainerConfigName: '',
     taskMode: 'conversation',
@@ -63,6 +70,7 @@ function runtimeFields(runtime: string) {
 }
 
 function profileDraft(profile?: AgentProfile | null) {
+  const resourceReqs = deserializeResourceRequirements(profile?.resourceRequirementsJson);
   return {
     name: profile?.name ?? '',
     description: profile?.description ?? '',
@@ -74,13 +82,13 @@ function profileDraft(profile?: AgentProfile | null) {
     maxTurns: profile?.maxTurns?.toString() ?? '',
     timeoutMinutes: profile?.timeoutMinutes?.toString() ?? '',
     vmSizeOverride: profile?.vmSizeOverride ?? '',
-    resourceReqs: deserializeResourceRequirements(profile?.resourceRequirementsJson),
+    resourceReqs,
     workspaceProfile: profile?.workspaceProfile ?? '',
     devcontainerConfigName: profile?.devcontainerConfigName ?? '',
     taskMode: profile?.taskMode ?? '',
     githubCliPolicy: profile?.githubCliPolicy ?? DEFAULT_GITHUB_CLI_POLICY,
     agentModels: profile?.agentModels ?? null,
-    ...runtimeFields(profile?.runtime ?? ''),
+    ...runtimeFields(profile?.runtime ?? '', resourceReqs),
   };
 }
 
@@ -146,9 +154,12 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
     }
 
     const resErrors = validateResourceState(resourceReqs);
+    if (runtime === 'cf-container' && resourceReqs.requiredOs === 'macos') {
+      resErrors.requiredOs = 'Instant runs on Linux. Change the runtime or the required OS.';
+    }
     setResourceErrors(resErrors);
     if (hasValidationErrors(resErrors)) {
-      setError('Fix resource requirement errors before saving');
+      setError(resErrors.requiredOs ?? 'Fix resource requirement errors before saving');
       return;
     }
 
@@ -347,7 +358,10 @@ export const ProfileFormDialog: FC<ProfileFormDialogProps> = ({
         >
           <ProfileInfrastructureFields
             runtime={runtime}
-            onRuntimeChange={(value) => update(runtimeFields(value))}
+            onRuntimeChange={(value) => {
+              update(runtimeFields(value, resourceReqs));
+              setResourceErrors({});
+            }}
             vmSizeOverride={vmSizeOverride}
             onClearLegacyVmSize={() => update({ vmSizeOverride: '' })}
             resourceReqs={resourceReqs}

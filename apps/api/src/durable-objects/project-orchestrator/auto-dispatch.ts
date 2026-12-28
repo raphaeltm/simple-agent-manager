@@ -1,3 +1,10 @@
+import {
+  createPersistedTaskResourcePlanJson,
+  mergeResourceRequirementLayers,
+  type PlacementProjectDefaults,
+  readPersistedTaskResourcePlan,
+  ResourceRequirementsValidationError,
+} from '@simple-agent-manager/scheduler-core';
 import type { OrchestratorConfig, VMSize } from '@simple-agent-manager/shared';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -6,12 +13,17 @@ import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { expectJsonRecord } from '../../lib/runtime-validation';
 import { ulid } from '../../lib/ulid';
+import { AppError } from '../../middleware/error';
 import {
   CAPACITY_PLACEMENT_SNAPSHOT_SQL_ASSIGNMENTS,
   capacityPlacementSnapshotSqlValues,
 } from '../../services/capacity-placement-snapshot';
 import { resolveTaskStartPlacementCredentialAttribution } from '../../services/placement-resolver';
 import * as projectDataService from '../../services/project-data';
+import {
+  resolveUnplannedTaskProfile,
+  taskResourceLayers,
+} from '../../services/task-resource-layers';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { logDecision } from './decision-log';
 
@@ -20,11 +32,115 @@ interface DispatchableTaskRow {
   title: string;
   description: string | null;
   user_id: string;
-  project_id: string;
   output_branch: string | null;
   agent_profile_hint: string | null;
-  dispatch_depth: number;
-  priority: number;
+  skillId: string | null;
+  updated_at: string;
+  resourceRequirementPlanJson: string | null;
+  resourceRequirementsJson: string | null;
+  resourceRequirementsSource: string | null;
+  resolvedReservationJson: string | null;
+}
+
+const ACTIVE_ADMISSION = `EXISTS (
+  SELECT 1 FROM vm_task_admissions WHERE vm_task_admissions.task_id = tasks.id
+    AND vm_task_admissions.state IN ('queued','waiting','provisioning_granted','provisioning','node_ready')
+)`;
+const UNCLAIMED = `scheduler_state = 'schedulable' AND status = 'queued'
+  AND chat_session_id IS NULL AND NOT ${ACTIVE_ADMISSION}`;
+
+function isMissionActive(sql: SqlStorage, missionId: string) {
+  return (
+    sql
+      .exec("SELECT 1 FROM orchestrator_missions WHERE mission_id=? AND status='active'", missionId)
+      .toArray().length > 0
+  );
+}
+
+// Only an unchanged, unclaimed task can fail here. Record its reason and status together.
+async function failUnclaimedTask(
+  sql: SqlStorage,
+  db: D1Database,
+  task: DispatchableTaskRow,
+  projectId: string,
+  missionId: string,
+  reason: string
+) {
+  if (!isMissionActive(sql, missionId)) return;
+  const at = new Date().toISOString();
+  const guard = `id=? AND project_id=? AND mission_id=? AND updated_at=? AND ${UNCLAIMED}
+    AND EXISTS (SELECT 1 FROM missions WHERE id=tasks.mission_id AND project_id=tasks.project_id
+                AND status IN ('planning','active'))`;
+  const args = [task.id, projectId, missionId, task.updated_at];
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO task_status_events (id,task_id,from_status,to_status,actor_type,reason,created_at)
+      SELECT ?,id,status,'failed','system',?,? FROM tasks WHERE ${guard}`
+      )
+      .bind(ulid(), reason, at, ...args),
+    db
+      .prepare(
+        `UPDATE tasks SET status='failed', scheduler_state='failed', error_message=?,
+      completed_at=?, updated_at=? WHERE ${guard}`
+      )
+      .bind(reason, at, at, ...args),
+  ]);
+}
+
+async function resolveDispatchPlacement(
+  db: ReturnType<typeof drizzle<typeof schema>>,
+  env: Env,
+  project: PlacementProjectDefaults & { resourceRequirementsJson: string | null },
+  task: DispatchableTaskRow
+) {
+  const identity = { projectId: project.id, userId: task.user_id, taskId: task.id };
+  let resources;
+  try {
+    const plan = readPersistedTaskResourcePlan({ ...task, ...identity });
+    const profile = await resolveUnplannedTaskProfile(
+      db,
+      env,
+      {
+        ...identity,
+        agentProfileHint: task.agent_profile_hint,
+        skillId: task.skillId,
+      },
+      plan
+    );
+    resources = {
+      profile: profile && { profileId: profile.profileId, skillId: profile.skillId },
+      resourceRequirements: plan.resolvedReservation
+        ? plan.layers
+        : mergeResourceRequirementLayers(taskResourceLayers(project, profile), plan.layers),
+      resolvedReservationOverride: plan.resolvedReservation,
+    };
+  } catch (error) {
+    if (
+      error instanceof ResourceRequirementsValidationError ||
+      (error instanceof AppError && [400, 404].includes(error.statusCode))
+    ) {
+      return { error: error.message, permanent: true };
+    }
+    throw error;
+  }
+
+  const result = await resolveTaskStartPlacementCredentialAttribution(
+    db,
+    {
+      entryPoint: 'orchestrator-dispatch',
+      ...identity,
+      project,
+      ...resources,
+      credentialProjectPolicy: 'current-project',
+      taskModeDefault: 'task',
+    },
+    { env }
+  );
+  if ('error' in result) {
+    return { error: result.error, permanent: result.placementErrorCode === 'no-matching-os' };
+  }
+  return { ...result, layers: resources.resourceRequirements };
 }
 
 /**
@@ -41,20 +157,13 @@ export async function autoDispatchSchedulableTasks(
 ): Promise<void> {
   // Re-read task states from D1 (fresh after recompute)
   const schedulableResult = await env.DATABASE.prepare(
-    `SELECT id, title, description, user_id, project_id, output_branch, agent_profile_hint, dispatch_depth, priority
+    `SELECT id, title, description, user_id, output_branch, agent_profile_hint, updated_at,
+            skill_id AS skillId, resource_requirement_plan_json AS resourceRequirementPlanJson,
+            resource_requirements_json AS resourceRequirementsJson,
+            resource_requirements_source AS resourceRequirementsSource,
+            resolved_reservation_json AS resolvedReservationJson
      FROM tasks
-     WHERE mission_id = ?
-       AND scheduler_state = 'schedulable'
-       AND status = 'queued'
-       AND chat_session_id IS NULL
-       AND NOT EXISTS (
-         SELECT 1
-         FROM vm_task_admissions
-         WHERE vm_task_admissions.task_id = tasks.id
-           AND vm_task_admissions.state IN (
-             'queued', 'waiting', 'provisioning_granted', 'provisioning', 'node_ready'
-           )
-       )
+     WHERE mission_id = ? AND ${UNCLAIMED}
      ORDER BY priority DESC, created_at ASC
      LIMIT ?`
   )
@@ -71,14 +180,7 @@ export async function autoDispatchSchedulableTasks(
        AND (
          status IN ('in_progress', 'delegated')
          OR (status = 'queued' AND chat_session_id IS NOT NULL)
-         OR EXISTS (
-           SELECT 1
-           FROM vm_task_admissions
-           WHERE vm_task_admissions.task_id = tasks.id
-             AND vm_task_admissions.state IN (
-               'queued', 'waiting', 'provisioning_granted', 'provisioning', 'node_ready'
-             )
-         )
+         OR ${ACTIVE_ADMISSION}
        )`
   )
     .bind(missionId)
@@ -121,7 +223,7 @@ export async function autoDispatchSchedulableTasks(
 
   // Fetch project info (needed for startTaskRunnerDO)
   const projectRow = await env.DATABASE.prepare(
-    `SELECT repository, installation_id, default_branch, default_vm_size,
+    `SELECT repository, installation_id, default_branch, default_vm_size, resource_requirements_json,
             default_agent_type, default_workspace_profile, default_devcontainer_config_name,
             task_execution_timeout_ms, node_cpu_threshold_percent,
             node_memory_threshold_percent, warm_node_timeout_ms
@@ -133,6 +235,7 @@ export async function autoDispatchSchedulableTasks(
       installation_id: string;
       default_branch: string;
       default_vm_size: string | null;
+      resource_requirements_json: string | null;
       default_agent_type: string | null;
       default_workspace_profile: string | null;
       default_devcontainer_config_name: string | null;
@@ -148,6 +251,14 @@ export async function autoDispatchSchedulableTasks(
   }
 
   const db = drizzle(env.DATABASE, { schema });
+  const project = {
+    id: projectId,
+    defaultVmSize: projectRow.default_vm_size,
+    resourceRequirementsJson: projectRow.resource_requirements_json,
+    defaultWorkspaceProfile: projectRow.default_workspace_profile,
+    defaultDevcontainerConfigName: projectRow.default_devcontainer_config_name,
+    defaultAgentType: projectRow.default_agent_type,
+  };
   const toDispatch = schedulable.slice(0, Math.min(slotsAvailable, config.maxDispatchesPerCycle));
   let dispatched = 0;
 
@@ -163,29 +274,12 @@ export async function autoDispatchSchedulableTasks(
         .bind(task.user_id)
         .first<{ name: string | null; email: string | null; github_id: string | null }>();
 
-      const placementResolution = await resolveTaskStartPlacementCredentialAttribution(
-        db,
-        {
-          entryPoint: 'orchestrator-dispatch',
-          taskId: task.id,
-          projectId,
-          userId: task.user_id,
-          project: {
-            id: projectId,
-            defaultVmSize: projectRow.default_vm_size,
-            defaultWorkspaceProfile: projectRow.default_workspace_profile,
-            defaultDevcontainerConfigName: projectRow.default_devcontainer_config_name,
-            defaultAgentType: projectRow.default_agent_type,
-          },
-          profile: null,
-          credentialProjectPolicy: 'current-project',
-          taskModeDefault: 'task',
-          resourceRequirements: {},
-        },
-        { env }
-      );
-      if ('error' in placementResolution) {
-        logDecision(sql, missionId, task.id, 'skip', placementResolution.error, now);
+      const placementResolution = await resolveDispatchPlacement(db, env, project, task);
+      if (placementResolution.error !== undefined) {
+        const { permanent, error } = placementResolution;
+        if (permanent)
+          await failUnclaimedTask(sql, env.DATABASE, task, projectId, missionId, error);
+        logDecision(sql, missionId, task.id, 'skip', error, now);
         continue;
       }
       const {
@@ -230,15 +324,7 @@ export async function autoDispatchSchedulableTasks(
         );
       }
 
-      if (
-        !sql
-          .exec(
-            "SELECT 1 FROM orchestrator_missions WHERE mission_id=? AND status='active'",
-            missionId
-          )
-          .toArray().length
-      )
-        return;
+      if (!isMissionActive(sql, missionId)) return;
       // Transition task to queued → provisioning via status update
       const dispatchTransition = await env.DATABASE.prepare(
         `UPDATE tasks
@@ -248,6 +334,7 @@ export async function autoDispatchSchedulableTasks(
              requested_vm_size = ?,
              requested_vm_size_source = ?,
              resource_requirements_source = ?,
+             resource_requirement_plan_json = ?,
              resolved_reservation_json = ?,
              credential_attribution_user_id = ?,
              credential_attribution_project_id = ?,
@@ -262,6 +349,12 @@ export async function autoDispatchSchedulableTasks(
           resolvedVmSize,
           vmSizeSource,
           resolvedReservation.source,
+          createPersistedTaskResourcePlanJson({
+            layers: placementResolution.layers,
+            resolvedReservation,
+            requestedVmSize: resolvedVmSize,
+            requestedVmSizeSource: vmSizeSource,
+          }),
           JSON.stringify(resolvedReservation),
           credentialAttributionUserId,
           credentialAttributionProjectId,
@@ -277,15 +370,7 @@ export async function autoDispatchSchedulableTasks(
       }
 
       // The cancellation marker can appear while the placement CAS is awaited.
-      if (
-        !sql
-          .exec(
-            "SELECT 1 FROM orchestrator_missions WHERE mission_id=? AND status='active'",
-            missionId
-          )
-          .toArray().length
-      )
-        return;
+      if (!isMissionActive(sql, missionId)) return;
       // Start the TaskRunner DO
       await startTaskRunnerDO(env, {
         taskId: task.id,
