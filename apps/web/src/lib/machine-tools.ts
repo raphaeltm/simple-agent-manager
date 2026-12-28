@@ -106,7 +106,7 @@ function failure({ problem, packages }: MachineToolUpdate, tool: string): string
     case 'not_updatable':
       return `SAM cannot update ${tool} on this machine. Nothing was changed.`;
     case 'locked':
-      return 'The machine did not accept the passkey, so nothing was changed. Try again.';
+      return 'The lock on the machine did not accept this update, so nothing was changed. Reload this page, then try again.';
     case 'unfinished_packages':
       return 'An earlier installation on the machine is unfinished, so nothing was changed. Run "sudo dpkg --configure -a" there, then try again.';
     case 'held':
