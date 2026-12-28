@@ -35,27 +35,43 @@ export interface InstantSamToolsLocalAddressProbe {
 }
 
 /**
- * Returns true only when the kill switch is on AND the container's agent advertises the
- * `samToolsLocalAddress` capability. Never throws: a failed probe resolves to false so the caller
- * delivers the ordinary token-bearing SAM entry.
+ * Whether the container's agent-capabilities response advertises the `samToolsLocalAddress`
+ * capability. Pure, so both the initial-create path (which probes capabilities itself) and the
+ * wake path (which already holds a capabilities response) share one definition of the condition.
+ * A malformed or non-object response is treated as not capable.
  */
-export async function resolveInstantSamToolsLocalAddress(
-  env: Env,
-  probe: InstantSamToolsLocalAddressProbe
-): Promise<boolean> {
-  let enabled: boolean;
+export function capabilityAdvertisesSamToolsLocalAddress(capabilities: unknown): boolean {
+  return maybeJsonRecord(capabilities)?.[SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY] === true;
+}
+
+/**
+ * Whether the admin kill switch is on. Fails closed (false) when the setting cannot be read, so a
+ * settings outage never forces an Instant chat onto a path the agent may not support.
+ */
+export async function isInstantSamToolsLocalAddressSwitchEnabled(env: Env): Promise<boolean> {
   try {
-    enabled = (await resolveAdminSetting(env, 'chat.instantSamToolsLocalAddressEnabled')) === true;
+    return (await resolveAdminSetting(env, 'chat.instantSamToolsLocalAddressEnabled')) === true;
   } catch (error) {
     log.warn('instant_sam_tools.switch_read_failed', {
-      nodeId: probe.nodeId,
-      workspaceId: probe.workspaceId,
       error: error instanceof Error ? error.message : String(error),
       action: 'fallback_token_bearing',
     });
     return false;
   }
-  if (!enabled) {
+}
+
+/**
+ * Returns true only when the kill switch is on AND the container's agent advertises the
+ * `samToolsLocalAddress` capability. Never throws: a failed probe resolves to false so the caller
+ * delivers the ordinary token-bearing SAM entry. Used by the Instant initial-create path, which
+ * must probe capabilities itself; the wake path uses the two helpers above against the
+ * capabilities response it has already fetched.
+ */
+export async function resolveInstantSamToolsLocalAddress(
+  env: Env,
+  probe: InstantSamToolsLocalAddressProbe
+): Promise<boolean> {
+  if (!(await isInstantSamToolsLocalAddressSwitchEnabled(env))) {
     return false;
   }
 
@@ -75,8 +91,7 @@ export async function resolveInstantSamToolsLocalAddress(
         requestTimeoutMs: getSessionSnapshotRequestTimeoutMs(env),
       }
     );
-    const record = maybeJsonRecord(capabilities);
-    return record?.[SAM_TOOLS_LOCAL_ADDRESS_CAPABILITY] === true;
+    return capabilityAdvertisesSamToolsLocalAddress(capabilities);
   } catch (error) {
     log.warn('instant_sam_tools.capability_probe_failed', {
       nodeId: probe.nodeId,

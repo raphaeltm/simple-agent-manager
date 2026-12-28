@@ -13,6 +13,10 @@ import {
 import { commitContainerWakeFromSleep } from '../services/container-wake-commit';
 import { loadInstantRestoreWorkspace } from '../services/instant-restore-workspace';
 import {
+  capabilityAdvertisesSamToolsLocalAddress,
+  isInstantSamToolsLocalAddressSwitchEnabled,
+} from '../services/instant-sam-tools-local-address';
+import {
   instantFailedRestoreStart,
   instantRecoveryPointStart,
   instantTranscriptFallbackStart,
@@ -1026,7 +1030,14 @@ export class VmAgentContainer extends Container<Env> {
       if (!capabilityResponse.ok) {
         return this.degradeRecovery(restoring, 'restore_http', target, capabilityResponse.status);
       }
-      assertSessionRuntimeContractCapability(await capabilityResponse.json());
+      const capabilities = await capabilityResponse.json();
+      assertSessionRuntimeContractCapability(capabilities);
+      // Wake the SAM tools through the token-less internal address only when the kill switch is on
+      // AND this live container (which may predate the capability during a rollout) advertises it.
+      // Both halves are re-evaluated here against this exact container, never assumed from a deploy.
+      const samToolsInternalAddress =
+        capabilityAdvertisesSamToolsLocalAddress(capabilities) &&
+        (await isInstantSamToolsLocalAddressSwitchEnabled(this.env));
       await this.assertSourceTaskGuard(sourceTaskGuard);
       const restoreWorkspace = await loadInstantRestoreWorkspace(this.env, {
         workspaceId: config.workspaceId,
@@ -1067,7 +1078,15 @@ export class VmAgentContainer extends Container<Env> {
         agentSessionId: context.agentSessionId,
         runtimeContract: context.runtimeContract,
         callbackGeneration: context.workspaceCallbackGeneration,
+        samToolsInternalAddress,
       });
+      // Record the fresh token to this container's own DO storage BEFORE the agent session is
+      // created, so the outbound interception handler can attach it to the token-less internal
+      // address the moment the woken agent makes its first SAM tools call. The real token never
+      // enters the container.
+      if (samToolsInternalAddress) {
+        await recordSamToolsAuth(this.ctx.storage, context.agentSessionId, restoreMcp.token);
+      }
       // A fresh Instant process has no session MCP map or SQLite credentials.
       // Reuse authenticated session creation without starting a new agent context.
       await this.assertSourceTaskGuard(sourceTaskGuard);

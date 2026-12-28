@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 import { resolveAdminSetting } from '../../../src/services/admin-settings-resolution';
-import { resolveInstantSamToolsLocalAddress } from '../../../src/services/instant-sam-tools-local-address';
+import {
+  capabilityAdvertisesSamToolsLocalAddress,
+  isInstantSamToolsLocalAddressSwitchEnabled,
+  resolveInstantSamToolsLocalAddress,
+} from '../../../src/services/instant-sam-tools-local-address';
 import { nodeAgentRequest } from '../../../src/services/node-agent';
 
 vi.mock('../../../src/services/admin-settings-resolution', () => ({
@@ -81,5 +85,33 @@ describe('resolveInstantSamToolsLocalAddress', () => {
 
     await expect(resolveInstantSamToolsLocalAddress(env, probe)).resolves.toBe(false);
     expect(nodeAgentRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('capabilityAdvertisesSamToolsLocalAddress (shared by the wake path)', () => {
+  it('is true only when the flag is exactly true', () => {
+    expect(capabilityAdvertisesSamToolsLocalAddress({ samToolsLocalAddress: true })).toBe(true);
+    expect(capabilityAdvertisesSamToolsLocalAddress({ samToolsLocalAddress: false })).toBe(false);
+    expect(capabilityAdvertisesSamToolsLocalAddress({ samToolsLocalAddress: 'yes' })).toBe(false);
+    expect(capabilityAdvertisesSamToolsLocalAddress({})).toBe(false);
+  });
+
+  it('treats a malformed/non-object response as not capable', () => {
+    expect(capabilityAdvertisesSamToolsLocalAddress('not-an-object')).toBe(false);
+    expect(capabilityAdvertisesSamToolsLocalAddress(null)).toBe(false);
+    expect(capabilityAdvertisesSamToolsLocalAddress(undefined)).toBe(false);
+  });
+});
+
+describe('isInstantSamToolsLocalAddressSwitchEnabled (shared by the wake path)', () => {
+  it('reflects the switch value and fails closed on a read error', async () => {
+    vi.mocked(resolveAdminSetting).mockResolvedValueOnce(true);
+    await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(true);
+
+    vi.mocked(resolveAdminSetting).mockResolvedValueOnce(false);
+    await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(false);
+
+    vi.mocked(resolveAdminSetting).mockRejectedValueOnce(new Error('settings unavailable'));
+    await expect(isInstantSamToolsLocalAddressSwitchEnabled(env)).resolves.toBe(false);
   });
 });
