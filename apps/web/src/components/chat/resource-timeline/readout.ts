@@ -25,12 +25,23 @@ export interface Readout {
   cpu: string;
   memory: string;
   disk: string;
+  network: string;
   tools: string;
   /** Out-of-memory kills in scope, called out separately because they are the one causal event. */
   oomKills: number;
 }
 
 const DASH = '—';
+
+function networkText(
+  sent: number | null | undefined,
+  received: number | null | undefined,
+  partial: boolean | undefined,
+  format: typeof formatBytes
+) {
+  if (sent == null || received == null) return DASH;
+  return `↑ ${format(sent)} · ↓ ${format(received)}${partial ? ' · partial' : ''}`;
+}
 
 /** Index of the bucket whose centre is nearest to `x`. */
 export function nearestBucket(series: TimelineSeries, x: number): number {
@@ -110,6 +121,7 @@ export function readoutAtCursor(
       cpu: DASH,
       memory: DASH,
       disk: DASH,
+      network: DASH,
       tools: DASH,
       oomKills: 0,
     };
@@ -142,6 +154,12 @@ export function readoutAtCursor(
       write == null && read == null
         ? DASH
         : `↑ ${formatRate(write)} write · ↓ ${formatRate(read)} read`,
+    network: networkText(
+      series.sentRate[i],
+      series.receivedRate[i],
+      series.networkPartial[i],
+      formatRate
+    ),
     tools:
       activeToolsText(toolSpans, from, to, t) ??
       (overview > 0
@@ -157,11 +175,13 @@ export function readoutForRange(
   axis: TimeAxis,
   aggregates: readonly ResourceAggregate[],
   /** Older history exists that the index left out, so "everything shown" is not the whole session. */
-  truncated = false
+  truncated = false,
+  networkTotals?: readonly ResourceAggregate[]
 ): Readout {
   const from = toReal(axis, viewMin);
   const to = toReal(axis, viewMax);
   const usage = summarizeUsage(aggregates, from, to);
+  const network = networkTotals ? summarizeUsage(networkTotals, from, to) : usage;
   const whole = viewMin <= axis.min && viewMax >= axis.max;
   const scope = whole
     ? truncated
@@ -189,6 +209,12 @@ export function readoutForRange(
       usage.ioWriteBytes == null || usage.ioReadBytes == null
         ? DASH
         : `${formatBytes(usage.ioWriteBytes)} written · ${formatBytes(usage.ioReadBytes)} read`,
+    network: networkText(
+      network.networkSentBytes,
+      network.networkReceivedBytes,
+      network.networkPartial,
+      formatBytes
+    ),
     tools: `${usage.toolCallStarts} tool call${usage.toolCallStarts === 1 ? '' : 's'}`,
     oomKills: usage.oomKills,
   };

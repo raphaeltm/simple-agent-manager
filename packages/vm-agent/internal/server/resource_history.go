@@ -13,14 +13,23 @@ import (
 
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/container"
+	"github.com/workspace/vm-agent/internal/machine"
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 )
 
 const maxMachineUsageBytes = 4 << 10
 
 type resourceHistoryObserver struct {
-	server      *Server
-	workspaceID string
+	server        *Server
+	workspaceID   string
+	chatSessionID string
+}
+
+func (o resourceHistoryObserver) NetworkCollector() (*resourcehistory.Collector, string) {
+	if o.server == nil {
+		return nil, ""
+	}
+	return o.server.resourceHistoryCollector(o.workspaceID), o.chatSessionID
 }
 
 func (o resourceHistoryObserver) RecordACPToolCall(toolCallID string, status string, kind string, toolName string, at time.Time) {
@@ -39,10 +48,6 @@ func (o resourceHistoryObserver) ReconcileACPToolCalls(at time.Time) {
 	if collector := o.server.resourceHistoryCollector(o.workspaceID); collector != nil {
 		collector.ReconcileACPToolCalls(at)
 	}
-}
-
-func (s *Server) resourceHistoryObserverForWorkspace(workspaceID string) resourceHistoryObserver {
-	return resourceHistoryObserver{server: s, workspaceID: strings.TrimSpace(workspaceID)}
 }
 
 func (s *Server) resourceHistoryCollector(workspaceID string) *resourcehistory.Collector {
@@ -82,10 +87,7 @@ func (s *Server) ensureResourceHistoryForRuntime(runtime *WorkspaceRuntime) {
 	// telemetry). A stale runtime snapshot must not recreate a stopped collector.
 	s.workspaceMu.RLock()
 	current := s.workspaces[workspaceID]
-	inactive := current == nil
-	if current != nil {
-		inactive = current.Status == "stopped" || current.Status == "evicted" || current.Status == "stopping"
-	}
+	inactive := current == nil || current.Status == "stopped" || current.Status == "evicted" || current.Status == "stopping"
 	s.resourceHistoryMu.Lock()
 	s.workspaceMu.RUnlock()
 	if inactive || s.historyShutdown || s.resourceHistoryStops[workspaceID] != nil {
@@ -121,6 +123,7 @@ func (s *Server) ensureResourceHistoryForRuntime(runtime *WorkspaceRuntime) {
 		MaxSamples:      s.config.ResourceHistoryMaxSamples,
 		ContainerID:     s.resourceHistoryContainerResolver(runtime.ContainerLabelValue),
 		ReadCounters:    s.machineUsageReader(),
+		OwnNetwork:      s.config.ResourceUsageURL != "" && machine.SlotHasOwnNetwork(),
 		CallbackToken: func() string {
 			return s.callbackTokenForWorkspace(workspaceID)
 		},

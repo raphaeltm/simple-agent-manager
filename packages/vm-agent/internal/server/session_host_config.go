@@ -56,6 +56,9 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 			r.PauseNodeCallbacks()
 		}
 		boundChat, bindErr := r.BindProducer(sessionID, chatSessionID)
+		// A restored tab can still belong to an older chat. Keep its relay
+		// bound to the same persisted identity as its messages.
+		chatSessionID = boundChat
 		cfg.MessageReporter = &messageReporterAdapter{r: r, chatSessionID: boundChat, bindingError: bindErr}
 	}
 	s.messageReportersMu.Unlock()
@@ -66,7 +69,9 @@ func (s *Server) sessionHostGatewayConfig(workspaceID, sessionID string, session
 	cfg.SessionLastPromptManager = s.agentSessions
 	cfg.EventAppender = &serverEventAppender{server: s}
 	cfg.CredentialSyncer = s
-	cfg.ToolLifecycleObserver = s.resourceHistoryObserverForWorkspace(workspaceID)
+	cfg.ToolLifecycleObserver = resourceHistoryObserver{
+		server: s, workspaceID: strings.TrimSpace(workspaceID), chatSessionID: strings.TrimSpace(chatSessionID),
+	}
 	// Disable auto-suspend for both conversation and task mode. Viewer presence
 	// is not the right lifecycle signal — the correct shutdown mechanisms are:
 	// 1. 15-min DO alarm after last agent activity (control-plane side)

@@ -1916,6 +1916,20 @@ describe('validateCloudInitVariables', () => {
       ).not.toThrow();
     });
 
+    // The devcontainer CLI leaves its attached `docker run --sig-proxy=false` client in the agent's
+    // cgroup, and that client ignores SIGTERM. With systemd's default KillMode every stop and every
+    // crash of the agent waited 90 s for it before the next agent started.
+    it.each(['workspace', 'deployment'])(
+      'does not wait for leftovers of a stopped %s agent',
+      (role) => {
+        const { content } = getWriteFile('/etc/systemd/system/vm-agent.service', { role });
+        const service = content.split('[Service]')[1]!.split('[Install]')[0]!;
+        expect(service.split('\n').filter((line) => line.startsWith('KillMode='))).toEqual([
+          'KillMode=mixed',
+        ]);
+      }
+    );
+
     it('renders configured workspace build queue depth into the VM Agent service', () => {
       const unitFile = getWriteFile('/etc/systemd/system/vm-agent.service', {
         workspaceBuildQueueDepth: '2',

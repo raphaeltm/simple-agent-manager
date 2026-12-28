@@ -7,11 +7,15 @@ import { workspacesRoutes } from '../../../src/routes/workspaces';
 import { createRouteTestApp } from './route-test-app';
 
 const mocks = vi.hoisted(() => ({
+  auditLimit: vi.fn(),
   getWorkspaceRuntimeAssets: vi.fn(),
   verifyCallbackToken: vi.fn(),
 }));
 
 vi.mock('drizzle-orm/d1');
+vi.mock('../../../src/services/network-audit', () => ({
+  networkAuditMaxRows: mocks.auditLimit,
+}));
 vi.mock('../../../src/middleware/auth', () => ({
   requireAuth: () => vi.fn((c: any, next: any) => next()),
   requireApproved: () => vi.fn((c: any, next: any) => next()),
@@ -104,6 +108,18 @@ describe('workspaces runtime-assets callback route', () => {
       { workspaceId: 'WS_1', agentSessionId: null },
       'enc-key'
     );
+  });
+
+  it('delivers the configured report limit only for launches with network reporting', async () => {
+    mocks.auditLimit.mockResolvedValue(101);
+    await requestRuntimeAssets();
+    expect(mocks.auditLimit).not.toHaveBeenCalled();
+    mocks.getWorkspaceRuntimeAssets.mockResolvedValueOnce({
+      workspaceId: 'WS_1',
+      networkAudit: true,
+    });
+    const res = await requestRuntimeAssets();
+    expect(await res.json()).toMatchObject({ networkAudit: true, networkAuditMaxRows: 101 });
   });
 
   it('passes taskless agent session context to the resolver', async () => {

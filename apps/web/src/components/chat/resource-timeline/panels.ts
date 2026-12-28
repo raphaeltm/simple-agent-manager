@@ -16,7 +16,7 @@ import type { TimelineSeries } from './series';
 import { axisTicks, sleeps, tickStepMs, type TimeAxis, toAxis, toReal } from './time-axis';
 import type { ResourceRun, ResourceToolSpan } from './types';
 
-export type PanelKind = 'cpu' | 'memory' | 'disk' | 'tools';
+export type PanelKind = 'cpu' | 'memory' | 'disk' | 'network' | 'tools';
 
 export interface PanelState {
   axis: TimeAxis;
@@ -288,7 +288,7 @@ function commonOptions(
   return {
     height,
     legend: { show: false },
-    padding: [kind === 'tools' ? 2 : 8, PLOT_RIGHT_PADDING_PX, 0, 0],
+    padding: [kind === 'tools' ? 2 : 8, PLOT_RIGHT_PADDING_PX, kind === 'tools' ? 0 : 6, 0],
     select: { show: true, left: 0, top: 0, width: 0, height: 0 },
     cursor: {
       y: false,
@@ -418,6 +418,7 @@ export function panelOptions(
         ],
         bands: [{ series: [2, 3], fill: withAlpha(theme.memory, 0.3) }],
       };
+    case 'network':
     case 'disk':
       return {
         ...base,
@@ -427,8 +428,10 @@ export function panelOptions(
           y: {
             range: () => {
               const { series } = stateRef.current;
-              const write = Math.max(1024 ** 2, peak(series.ioWriteRate));
-              const read = Math.max(1024 ** 2, peak(series.ioReadRate));
+              const network = kind === 'network';
+              const floor = network ? 1024 : 1024 ** 2;
+              const write = Math.max(floor, peak(network ? series.sentRate : series.ioWriteRate));
+              const read = Math.max(floor, peak(network ? series.receivedRate : series.ioReadRate));
               return [-read * 1.1, write * 1.1];
             },
           },
@@ -441,18 +444,12 @@ export function panelOptions(
         ],
         series: [
           {},
-          {
-            stroke: theme.ioWrite,
+          ...[kind === 'network' ? theme.cpu : theme.ioWrite, theme.ioRead].map((stroke) => ({
+            stroke,
             width: 1.25,
-            fill: withAlpha(theme.ioWrite, 0.2),
+            fill: withAlpha(stroke, 0.2),
             points: { show: false },
-          },
-          {
-            stroke: theme.ioRead,
-            width: 1.25,
-            fill: withAlpha(theme.ioRead, 0.2),
-            points: { show: false },
-          },
+          })),
         ],
       };
     case 'tools':
@@ -489,12 +486,12 @@ export function panelData(kind: PanelKind, state: PanelState): uPlot.AlignedData
       const withCache = hasWorkingSet ? series.memoryMean : series.x.map(() => null);
       return [series.x, withCache, primaryMax, primaryMean];
     }
-    case 'disk':
-      return [
-        series.x,
-        series.ioWriteRate,
-        series.ioReadRate.map((value) => (value == null ? null : -value)),
-      ];
+    case 'network':
+    case 'disk': {
+      const up = kind === 'network' ? series.sentRate : series.ioWriteRate;
+      const down = kind === 'network' ? series.receivedRate : series.ioReadRate;
+      return [series.x, up, down.map((value) => (value == null ? null : -value))];
+    }
     case 'tools':
       return [series.x];
   }

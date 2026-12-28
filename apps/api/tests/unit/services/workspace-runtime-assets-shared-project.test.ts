@@ -152,6 +152,7 @@ describe('workspace runtime assets shared project access', () => {
 
     expect(assets).toEqual({
       workspaceId: 'ws-member',
+      networkAudit: true,
       envVars: [
         { key: 'PROJECT_ONLY', value: 'project-value', isSecret: false },
         { key: 'PROFILE_ONLY', value: 'profile-value', isSecret: false },

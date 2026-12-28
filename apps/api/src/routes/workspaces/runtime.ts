@@ -14,6 +14,7 @@ import { requireApproved, requireAuth } from '../../middleware/auth';
 import { AgentTypeBodySchema, BootLogEntrySchema, jsonValidator } from '../../schemas';
 import { appendBootLog } from '../../services/boot-log';
 import { registerBootstrapTokenConsume } from '../../services/bootstrap';
+import { networkAuditMaxRows } from '../../services/network-audit';
 import { resolveProjectAgentDefault } from '../../services/project-agent-defaults';
 import { getWorkspaceRuntimeAssets } from '../../services/workspace-runtime-assets';
 import {
@@ -126,8 +127,12 @@ runtimeRoutes.get('/:id/runtime-assets', async (c) => {
     { workspaceId, agentSessionId },
     getCredentialEncryptionKey(c.env)
   );
+  const result =
+    'networkAudit' in assets && assets.networkAudit
+      ? { ...assets, networkAuditMaxRows: await networkAuditMaxRows(c.env) }
+      : assets;
   await assertWorkspaceCallbackIdentityCurrent(c.env, workspace, 'runtime_assets');
-  return c.json(assets);
+  return c.json(result);
 });
 
 runtimeRoutes.post('/:id/boot-log', jsonValidator(BootLogEntrySchema), async (c) => {

@@ -62,6 +62,9 @@ func TestPortProxyForwardsHostHeader(t *testing.T) {
 			var gotHost string
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotHost = r.Host
+				if r.Header.Get("X-SAM-Preview-Country") != "" {
+					t.Error("preview country leaked upstream")
+				}
 				w.WriteHeader(http.StatusOK)
 				io.WriteString(w, "ok")
 			}))
@@ -78,6 +81,7 @@ func TestPortProxyForwardsHostHeader(t *testing.T) {
 			// We bypass auth and bridge IP resolution by calling the proxy builder directly.
 			rr := httptest.NewRecorder()
 			req := httptest.NewRequest("GET", backend.URL+"/test-path", nil)
+			req.Header.Set("X-SAM-Preview-Country", "FR")
 			if tc.forwardedHost != "" {
 				req.Header.Set("X-Forwarded-Host", tc.forwardedHost)
 			}

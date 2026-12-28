@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -274,7 +274,9 @@ describe('useStepUp', () => {
       .fn<() => Promise<string>>()
       .mockRejectedValue(new ApiClientError('SECOND_FACTOR_STEP_UP_REQUIRED', 'Verify', 403));
     renderApp(<StepUpHarness action={action} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove passkey' }));
+    const trigger = await screen.findByRole('button', { name: 'Remove passkey' });
+    // The rejected action opens the dialog asynchronously. Flush its Escape-listener effect too.
+    await act(async () => fireEvent.click(trigger));
     await screen.findByRole('heading', { name: 'Confirm it’s you' });
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(await screen.findByText('result: error:StepUpCancelledError')).toBeInTheDocument();
