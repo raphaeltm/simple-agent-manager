@@ -41,22 +41,22 @@ func (r *rig) chatAction(t *testing.T, session, action string) int {
 func TestAMacNewChatAvoidsAStoppedChatsPort(t *testing.T) {
 	r, upstream := macToolsRig(t)
 	_, first := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-	firstURL, firstPort := samEntry(t, first)["url"].(string), entryPort(t, samEntry(t, first))
+	firstPort := entryPort(t, samEntry(t, first))
 	if code := r.chatAction(t, "S1", "stop"); code != http.StatusOK {
 		t.Fatalf("stop: %d", code)
 	}
 	_, second := r.deliver(t, "/workspaces/WS1/agent-sessions", withSamToken(sessionBodyFor("S2", upstream.URL+"/mcp"), "token-of-the-second-chat"))
-	secondURL, secondPort := samEntry(t, second)["url"].(string), entryPort(t, samEntry(t, second))
+	secondPort := entryPort(t, samEntry(t, second))
 	if secondPort == firstPort || !slices.Contains(r.block(t, "WS1"), secondPort) {
 		t.Fatalf("the second chat got port %d; the stopped chat has %d", secondPort, firstPort)
 	}
 	if code := r.chatAction(t, "S1", "resume"); code != http.StatusOK {
 		t.Fatalf("resume: %d", code)
 	}
-	if callListener(t, firstURL, ""); upstream.last() != "Bearer "+realToken {
+	if callAsChat(t, samEntry(t, first)); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the first chat's address sends %q", upstream.last())
 	}
-	if callListener(t, secondURL, ""); upstream.last() != "Bearer token-of-the-second-chat" {
+	if callAsChat(t, samEntry(t, second)); upstream.last() != "Bearer token-of-the-second-chat" {
 		t.Fatalf("the second chat's address sends %q", upstream.last())
 	}
 }
@@ -90,7 +90,7 @@ func TestAMacChatKeepsItsAddressWhenItStartsAgain(t *testing.T) {
 	if entry := samEntry(t, again); entry == nil || entry["url"] != url {
 		t.Fatalf("the chat started again at %v, not %s", entry, url)
 	}
-	if callListener(t, url, ""); upstream.last() != "Bearer "+realToken {
+	if callAsChat(t, samEntry(t, again)); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the chat's address sends %q", upstream.last())
 	}
 }

@@ -68,6 +68,16 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       process the service starts as an account runs with that account's group alone (unit test at
       `as`, and a source check that nothing else chooses a process's user); each guard removed once
       and its test seen failing
+- [x] Chat stand-in check: on a Mac each chat's listener refuses (401, nothing forwarded) a request
+      whose bearer value is not that chat's own stand-in, compared in constant time, and records the
+      first refusal of each kind; the coding agent presents the stand-in (no SAM credential); an own
+      Linux machine's listener is unchanged (the namespace decides). No chat used the Mac listener
+      before this, so there is no older configuration to keep working. Tests: missing, empty, other
+      scheme, another chat's, made-up, real token and longer value refused, own served; container
+      control; each guard removed once and its test seen failing
+- [ ] Live: the stand-in check with the account rules removed (another account reaches the port
+      and is refused without and with a wrong stand-in, reason recorded); another account cannot
+      read the chat's stand-in (file owner and mode)
 - [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
       listeners and restoring it brings them back; restart and stop/resume under a running chat; each
       root forwarding path refuses the SAM tools port, with a neighbouring-port control; a port taken
@@ -83,5 +93,6 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       machine service (unit test + live presence check)
 - [ ] No listener is open while the filter rules are not in force (unit test + live)
 - [ ] Another account cannot reach a chat's listener (live)
+- [ ] A Mac chat's listener serves only that chat's own stand-in (unit test + live control)
 - [ ] A chat that cannot get SAM tools safely starts without them and the reason is recorded (unit test)
 - [ ] Restart and stop/resume keep SAM tools working (unit test + live)

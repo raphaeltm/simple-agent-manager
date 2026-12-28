@@ -68,6 +68,11 @@ type launcher interface {
 	// SamToolsPorts are the only ports the slot's SAM tools listeners may have, or nil for any port
 	// of its own network. Root holds them for as long as the slot exists (portBlock).
 	SamToolsPorts(workspaceID string) ([]int, error)
+	// SamToolsNeedsStandIn says whether a caller of the slot's SAM tools listeners must also present
+	// the chat's stand-in: true where the listeners sit on an address other accounts' processes can
+	// reach too (a Mac's loopback, where only the packet filter keeps them to the slot). Where the
+	// slot's own network namespace holds them, the namespace alone decides.
+	SamToolsNeedsStandIn() bool
 	// SamToolsProbes are the ports root holds for GuardSamTools's test connections, or nil where a
 	// namespace keeps listeners to their slot.
 	SamToolsProbes() []int

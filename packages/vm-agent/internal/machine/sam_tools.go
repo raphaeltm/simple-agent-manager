@@ -9,7 +9,8 @@ package machine
 // listener adds the real token to every request (internal/samtools).
 //
 // The stand-in is no credential: SAM refuses it, and the listener replaces whatever a client sends.
-// It only lets the broker recognise the session when the slot's agent renews the token
+// On a Mac, whose loopback every account shares, the listener first refuses a caller that does not
+// present the chat's own stand-in (sam_tools_caller.go). Otherwise it only lets the broker recognise the session when the slot's agent renews the token
 // (renewSamToolsToken): the broker swaps it for the real token and keeps the renewed one. After a
 // restart or rebuild this service rotates the real tokens itself (rotateSamTools). Token handling is
 // in sam_tools_tokens.go.
@@ -197,7 +198,7 @@ func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerName
 		if open.proxies[sessionID] != nil {
 			continue
 		}
-		proxy, err := l.openAt(workspaceID, ns, chat.Port, m.samToolsUpstream(workspaceID, sessionID))
+		proxy, err := l.openAt(workspaceID, ns, chat.Port, m.samToolsChat(workspaceID, sessionID))
 		if err != nil {
 			slog.Error("machine: SAM tools listener did not open; the chat has no SAM tools until it does",
 				"workspaceId", workspaceID, "sessionId", sessionID, "port", chat.Port, "error", err)
@@ -449,12 +450,12 @@ func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools
 	if proxy := open.proxies[sessionID]; proxy != nil {
 		return proxy, nil
 	}
-	upstream := m.samToolsUpstream(workspaceID, sessionID)
+	chat := m.samToolsChat(workspaceID, sessionID)
 	if allowed != nil {
-		return l.openAmong(workspaceID, sessionID, ns, port, taken, allowed, upstream)
+		return l.openAmong(workspaceID, sessionID, ns, port, taken, allowed, chat)
 	}
 	if port != 0 && !taken[port] {
-		if proxy, err := l.open(l.config, ns, port, upstream); err == nil {
+		if proxy, err := l.openChat(l.config, ns, port, chat); err == nil {
 			open.proxies[sessionID] = proxy
 			return proxy, nil
 		}
@@ -467,7 +468,7 @@ func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools
 		}
 	}()
 	for range samToolsPortTries {
-		proxy, err := l.open(l.config, ns, 0, upstream)
+		proxy, err := l.openChat(l.config, ns, 0, chat)
 		if err != nil {
 			return nil, err
 		}

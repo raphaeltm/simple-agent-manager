@@ -55,7 +55,7 @@ func TestAMacChatThatWakesKeepsItsSamToolsBlock(t *testing.T) {
 	if port := entryPort(t, entry); !slices.Contains(block, port) {
 		t.Fatalf("port %d is outside the block %v", port, block)
 	}
-	if callListener(t, entry["url"].(string), ""); upstream.last() != "Bearer "+realToken {
+	if callAsChat(t, entry); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the listener sent %q", upstream.last())
 	}
 	if taken := r.reports(t, "sam_tools_port_taken"); len(taken) != 0 {

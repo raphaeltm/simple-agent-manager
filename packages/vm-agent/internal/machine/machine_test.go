@@ -319,6 +319,7 @@ func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
 
 func (l *stubLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
 func (l *stubLauncher) SamToolsProbes() []int               { return nil }
+func (l *stubLauncher) SamToolsNeedsStandIn() bool          { return false }
 
 func (l *stubLauncher) GuardSamTools(ctx context.Context, probe int) error {
 	l.mu.Lock()
@@ -1027,6 +1028,7 @@ func (l *processLauncher) Namespace(context.Context, string) (samtools.Container
 func (l *processLauncher) SamToolsPorts(string) ([]int, error)         { return nil, nil }
 func (l *processLauncher) GuardSamTools(context.Context, int) error    { return nil }
 func (l *processLauncher) SamToolsProbes() []int                       { return nil }
+func (l *processLauncher) SamToolsNeedsStandIn() bool                  { return false }
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

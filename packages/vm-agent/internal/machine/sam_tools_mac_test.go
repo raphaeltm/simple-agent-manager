@@ -142,7 +142,7 @@ func TestAMacChatGetsSamToolsOnAPortOfItsOwnBlock(t *testing.T) {
 	if !slices.Contains(r.block(t, "WS1"), port) {
 		t.Fatalf("port %d is not in the chat's block %v", port, r.block(t, "WS1"))
 	}
-	if callListener(t, entry["url"].(string), ""); upstream.last() != "Bearer "+realToken {
+	if callAsChat(t, entry); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the listener sent %q", upstream.last())
 	}
 	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken || chat.Port != port {
@@ -284,8 +284,9 @@ func (l *stubLauncher) failGuard(err error) {
 func TestAMacsListenersCloseWhileTheFilterIsMissingAndComeBack(t *testing.T) {
 	r, upstream := macToolsRig(t)
 	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-	url := samEntry(t, got)["url"].(string)
-	callListener(t, url, "")
+	entry := samEntry(t, got)
+	url := entry["url"].(string)
+	callAsChat(t, entry)
 	watch(t, r.slots)
 
 	r.launcher.failGuard(errFilterMissing)
@@ -304,7 +305,7 @@ func TestAMacsListenersCloseWhileTheFilterIsMissingAndComeBack(t *testing.T) {
 
 	r.launcher.failGuard(nil)
 	eventually(t, "the listener comes back by itself", func() bool { return answered(url) })
-	if callListener(t, url, ""); upstream.last() != "Bearer "+realToken {
+	if callAsChat(t, entry); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the listener sent %q", upstream.last())
 	}
 	eventually(t, "the recovery is recorded", func() bool {
@@ -340,6 +341,24 @@ func (u *mcpUpstream) count() int {
 }
 
 // answered says whether an MCP call to url got an answer.
+// callAsChat calls a chat's listener as its coding agent does: presenting the stand-in its slot got.
+func callAsChat(t *testing.T, entry map[string]any) int {
+	t.Helper()
+	return callListener(t, entry["url"].(string), "Bearer "+entry["token"].(string))
+}
+
+// servesChat says whether the chat's listener forwards a call its coding agent makes.
+func servesChat(entry map[string]any) bool {
+	req, _ := http.NewRequest(http.MethodPost, entry["url"].(string), strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+entry["token"].(string))
+	res, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
 func answered(url string) bool {
 	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(`{}`))
 	res, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
@@ -376,7 +395,7 @@ func TestAMacNumberUsedAgainKeepsNothingOfTheChatBefore(t *testing.T) {
 		t.Fatal("the next chat inherited a listener")
 	}
 	_, got = r.deliverTo(t, "WS2", sessionBody(upstream.URL+"/mcp"))
-	if callListener(t, samEntry(t, got)["url"].(string), ""); upstream.last() != "Bearer "+realToken {
+	if callAsChat(t, samEntry(t, got)); upstream.last() != "Bearer "+realToken {
 		t.Fatalf("the next chat's listener sent %q", upstream.last())
 	}
 }
@@ -385,7 +404,7 @@ func TestAMacNumberUsedAgainKeepsNothingOfTheChatBefore(t *testing.T) {
 func TestAMacListenerComesBackAfterTheServiceRestarts(t *testing.T) {
 	r, upstream := macToolsRig(t)
 	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-	url := samEntry(t, got)["url"].(string)
+	entry := samEntry(t, got)
 	r.slots.releaseSamToolsPorts("WS1") // what the old process took with it
 
 	next := newSlotManager(r.layout, r.slots.cp, macLauncher{r.launcher, accountLauncher{r.layout}})
@@ -397,7 +416,7 @@ func TestAMacListenerComesBackAfterTheServiceRestarts(t *testing.T) {
 	done := make(chan struct{})
 	go func() { next.keep(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; next.releaseAllSamToolsPorts() })
-	eventually(t, "the listener is back", func() bool { return answered(url) && upstream.last() == "Bearer "+realToken })
+	eventually(t, "the listener is back", func() bool { return servesChat(entry) && upstream.last() == "Bearer "+realToken })
 	for _, port := range r.block(t, "WS1") {
 		if bindable(port) {
 			t.Fatalf("port %d is not held again", port)
@@ -490,8 +509,8 @@ func TestAMacBlockHasRulesOnlyWhileAWorkspaceHasIt(t *testing.T) {
 func TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself(t *testing.T) {
 	r, upstream := macToolsRig(t)
 	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-	url := samEntry(t, got)["url"].(string)
-	port := entryPort(t, samEntry(t, got))
+	entry := samEntry(t, got)
+	port := entryPort(t, entry)
 	r.slots.releaseAllSamToolsPorts() // what the old process took with it
 	squat, err := net.Listen("tcp", loopbackPort(port))
 	if err != nil {
@@ -515,7 +534,7 @@ func TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself(t *testi
 		return len(found) == 1 && found[0]["level"] == "warn"
 	})
 	_ = squat.Close()
-	eventually(t, "the listener is back", func() bool { return answered(url) && upstream.last() == "Bearer "+realToken })
+	eventually(t, "the listener is back", func() bool { return servesChat(entry) && upstream.last() == "Bearer "+realToken })
 	eventually(t, "the recovery is recorded", func() bool {
 		found := r.workspaceReports(t, "WS1", "sam_tools_port_taken")
 		return len(found) == 2 && found[1]["level"] == "info"

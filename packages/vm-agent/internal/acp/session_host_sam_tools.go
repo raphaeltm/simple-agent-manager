@@ -118,7 +118,7 @@ func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID stri
 func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
 	// A trusted side outside this process already holds the token and listens at SAM's entry (a
 	// person's own Linux machine or Mac). The agent is proxied as on a rented VM: it gets that address
-	// with no token and SAM_MCP_URL, and a renewal restarts nothing.
+	// with the stand-in (no SAM credential) and SAM_MCP_URL, and a renewal restarts nothing.
 	if url, ok := h.samToolsLocalEntry(); ok {
 		h.samTools.dropListener()
 		return &url
@@ -279,7 +279,8 @@ const SamToolsStandInPrefix = "sam-slot-stand-in."
 // outside this agent: on a person's own Linux machine or Mac the machine service keeps the chat's token,
 // holds the listener inside the slot's network, rotates the token after a restart, and gives this
 // agent a stand-in in the token's place (internal/machine/sam_tools.go). SAM refuses the stand-in,
-// so this agent must neither hand it to the coding agent nor try to rotate it. The stand-in is the
+// so this agent must not try to rotate it. The coding agent presents it to the listener, which on a
+// Mac refuses a caller without the chat's own stand-in (internal/machine/sam_tools_caller.go). The stand-in is the
 // deciding part: a control plane on a loopback address (local development) delivers a real token,
 // which still goes to the agent directly.
 func SamMcpEntryIsLocal(entry McpServerEntry) bool {
@@ -307,7 +308,7 @@ func SamMcpEntryLocalPort(entry McpServerEntry) int {
 
 // agentMcpServers is the MCP server list as the coding agent sees it: the delivered list, with
 // SAM's own entry pointed at the local proxy and stripped of its token when the agent process is
-// proxied. Every agent-facing consumer (ACP session requests, Codex and Vibe config files) reads
+// proxied by this process, or left as delivered when it already names a listener outside it. Every agent-facing consumer (ACP session requests, Codex and Vibe config files) reads
 // this, never mcpServers() directly.
 func (h *SessionHost) agentMcpServers() []McpServerEntry {
 	servers := h.mcpServers()
@@ -329,7 +330,8 @@ func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 }
 
 // withSamToolsProxy points SAM's entry at url with no token, or leaves the entry out when url is
-// empty (SAM tools withheld).
+// empty (SAM tools withheld). An entry that already names a listener outside this process keeps its
+// stand-in: that listener checks it, and SAM refuses it.
 func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 	names := ResolveMcpServerNames(servers)
 	out := make([]McpServerEntry, 0, len(servers))
@@ -338,8 +340,10 @@ func withSamToolsProxy(servers []McpServerEntry, url string) []McpServerEntry {
 			if url == "" {
 				continue
 			}
-			server.URL = url
-			server.Token = ""
+			if !SamMcpEntryIsLocal(server) {
+				server.URL = url
+				server.Token = ""
+			}
 		}
 		out = append(out, server)
 	}

@@ -266,9 +266,9 @@ func (l *samToolsListeners) borrowedConfig(workspaceID string, port int) (cfgLis
 
 // openAt opens a listener at port, borrowing the port from the slot's block when it has one. The
 // caller holds l.mu.
-func (l *samToolsListeners) openAt(workspaceID string, ns samtools.ContainerNamespace, port int, upstream samtools.Upstream) (*samtools.Proxy, error) {
+func (l *samToolsListeners) openAt(workspaceID string, ns samtools.ContainerNamespace, port int, chat samToolsChat) (*samtools.Proxy, error) {
 	if l.blocks[workspaceID] == nil {
-		return l.open(l.config, ns, port, upstream)
+		return l.openChat(l.config, ns, port, chat)
 	}
 	listen, giveBack, err := l.borrowedConfig(workspaceID, port)
 	if err != nil {
@@ -276,7 +276,7 @@ func (l *samToolsListeners) openAt(workspaceID string, ns samtools.ContainerName
 	}
 	cfg := l.config
 	cfg.Listen = listen
-	proxy, err := l.open(cfg, ns, port, upstream)
+	proxy, err := l.openChat(cfg, ns, port, chat)
 	if err != nil {
 		giveBack()
 	}
@@ -285,7 +285,7 @@ func (l *samToolsListeners) openAt(workspaceID string, ns samtools.ContainerName
 
 // openAmong opens the chat's listener at its recorded port, or at the first port of allowed that no
 // other chat of the slot has. The caller holds l.mu and has made the slot's entry in l.slots.
-func (l *samToolsListeners) openAmong(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int, taken map[int]bool, allowed []int, upstream samtools.Upstream) (*samtools.Proxy, error) {
+func (l *samToolsListeners) openAmong(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int, taken map[int]bool, allowed []int, chat samToolsChat) (*samtools.Proxy, error) {
 	candidates := allowed
 	if slices.Contains(allowed, port) {
 		candidates = append([]int{port}, allowed...)
@@ -298,7 +298,7 @@ func (l *samToolsListeners) openAmong(workspaceID, sessionID string, ns samtools
 		if block := l.blocks[workspaceID]; block != nil && block.held[candidate] != nil && block.held[candidate].lentNow() {
 			continue
 		}
-		proxy, err := l.openAt(workspaceID, ns, candidate, upstream)
+		proxy, err := l.openAt(workspaceID, ns, candidate, chat)
 		if err != nil {
 			failed = append(failed, err)
 			continue

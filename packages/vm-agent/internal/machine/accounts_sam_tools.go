@@ -306,6 +306,9 @@ func samToolsBlockFree(number int) bool {
 	return true
 }
 
+// SamToolsNeedsStandIn: the listeners share the Mac's loopback with every account.
+func (accountLauncher) SamToolsNeedsStandIn() bool { return true }
+
 // SamToolsProbes are the ports root holds for GuardSamTools.
 func (accountLauncher) SamToolsProbes() []int {
 	ports := make([]int, samToolsProbeCount)

@@ -17,6 +17,9 @@ func (containerLauncher) Namespace(ctx context.Context, workspaceID string) (sam
 // SamToolsPorts: any free port of the container's own network is the slot's alone.
 func (containerLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
 
+// SamToolsNeedsStandIn: the container's namespace decides who reaches its listeners.
+func (containerLauncher) SamToolsNeedsStandIn() bool { return false }
+
 // SamToolsProbes: nothing to test where a namespace keeps listeners to their slot.
 func (containerLauncher) SamToolsProbes() []int { return nil }
 
