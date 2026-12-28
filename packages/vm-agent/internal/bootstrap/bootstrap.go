@@ -792,11 +792,17 @@ func ensureRepositoryReady(ctx context.Context, cfg *config.Config, state *boots
 	// Always clone to the host filesystem. The devcontainer CLI needs the project
 	// on the host to discover .devcontainer/ configs and resolve Dockerfile paths.
 	gitDir := filepath.Join(cfg.WorkspaceDir, ".git")
-	if _, err := os.Stat(gitDir); err == nil {
+	unfinished := unfinishedCloneFile(cfg.WorkspaceDir)
+	_, gitErr := os.Stat(gitDir)
+	_, unfinishedErr := os.Lstat(unfinished)
+	if gitErr == nil && os.IsNotExist(unfinishedErr) {
 		slog.Info("Repository already present, skipping clone", "workspaceDir", cfg.WorkspaceDir)
 	} else {
 		if err := os.MkdirAll(filepath.Dir(cfg.WorkspaceDir), 0o755); err != nil {
 			return fmt.Errorf("failed to create workspace parent directory: %w", err)
+		}
+		if err := os.WriteFile(unfinished, nil, 0o600); err != nil {
+			return fmt.Errorf("failed to note that the clone has begun: %w", err)
 		}
 
 		if err := clearWorkspaceDirForClone(cfg.WorkspaceDir); err != nil {
@@ -812,6 +818,10 @@ func ensureRepositoryReady(ctx context.Context, cfg *config.Config, state *boots
 				slog.Warn("Failed to clear workspace directory after clone failure", "workspaceDir", cfg.WorkspaceDir, "error", clearErr)
 			}
 			return err
+		}
+		// Left behind, it would have the next start clone over the work done until then.
+		if err := os.Remove(unfinished); err != nil {
+			return fmt.Errorf("failed to note that the clone has finished: %w", err)
 		}
 
 		// Initialize same-org GitHub submodules using the multi-repo scoped token.
