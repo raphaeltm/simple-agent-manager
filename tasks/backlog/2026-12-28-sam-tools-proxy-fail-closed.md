@@ -13,7 +13,7 @@ proxy exists to remove.
 
 ## Context
 
-Added with the local SAM tools proxy (task `tasks/active/2026-12-28-local-sam-tools-proxy.md`,
+Added with the local SAM tools proxy (task `tasks/archive/2026-12-28-local-sam-tools-proxy.md`,
 idea 01MAXAHEFM7GTP8V7VBYKQZ26A). Each fallback is stored as a node warning ("SAM tools proxy
 unavailable", `context.reason` names the one condition, `context.runtime`).
 
