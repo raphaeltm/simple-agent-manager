@@ -196,6 +196,9 @@ func installSelf(to string) error {
 	if err := errors.Join(copyErr, out.Chmod(0o755), out.Close()); err != nil {
 		return err
 	}
+	if err := hardenBinary(context.Background(), tmp); err != nil {
+		return errors.Join(err, os.Remove(tmp))
+	}
 	return os.Rename(tmp, to)
 }
 

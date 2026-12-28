@@ -52,6 +52,10 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
+	if err := hardenInstalled(ctx, layout); err != nil {
+		// Chats then do not start (accountLauncher.Start), each with this reason; the service stays to report it.
+		slog.Error("machine: SAM's program could not be signed with the hardened runtime", "error", err)
+	}
 	if runtime.GOOS == "darwin" {
 		if err := renewDefinition(launchdService{}.Path(), launchdService{}.Definition(layout)); err != nil {
 			slog.Error("machine: service definition not renewed", "error", err)
@@ -298,6 +302,11 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	}
 	if version != want.AgentRelease {
 		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
+	}
+	if err := hardenBinary(ctx, next); err != nil {
+		// Counts as tried, so that it is not downloaded again every few minutes.
+		_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
+		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
 	}
 	// Nobody can add a lock between the two steps.
 	if err := layout.changeLock(func() error {

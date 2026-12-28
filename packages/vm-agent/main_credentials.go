@@ -18,7 +18,9 @@ func loadAgentConfig() (*config.Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validate configuration: %w", err)
 	}
-	protectControlPlaneCredentials(cfg)
+	if err := protectControlPlaneCredentials(cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -35,12 +37,21 @@ func loadAgentConfig() (*config.Config, error) {
 // start-up continues: children still inherit no credential, but the agent's own
 // /proc/<pid>/environ then stays readable to processes of its user. Refusing to
 // start would take every Instant chat down on a kernel that rejects the call.
-func protectControlPlaneCredentials(cfg *config.Config) {
+//
+// On a person's own Mac the protection is the hardened runtime the program is
+// signed with (internal/machine/hardened.go), and a process without it does not
+// start: the error says why, and the agent's log records it
+// (childenv.HardeningRequired).
+func protectControlPlaneCredentials(cfg *config.Config) error {
 	childenv.ClearProcessEnv()
 	if !cfg.IsStandaloneMode() {
-		return
+		return nil
 	}
 	if err := childenv.HardenProcess(); err != nil {
+		if childenv.HardeningRequired {
+			return fmt.Errorf("refusing to start: %w", err)
+		}
 		slog.Error("Failed to mark the agent process non-dumpable", "error", err)
 	}
+	return nil
 }

@@ -278,6 +278,10 @@ func give(ctx context.Context, owner string, folders ...string) error {
 func tail(text string, limit int) string { return text[max(0, len(text)-limit):] }
 
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
+	// The chat's own account must not be able to debug its agent (hardened.go).
+	if err := checkHardenedFile(spec.Binary); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
 	at, err := a.Prepare(a.layout.SlotDir(spec.WorkspaceID))
