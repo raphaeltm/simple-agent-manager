@@ -6,7 +6,6 @@ import {
   DEFAULT_WORKSPACE_PROFILE,
   type ResolvedResourceReservation,
 } from '@simple-agent-manager/shared';
-import { and, count, eq, inArray, ne } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import { type Hono } from 'hono';
 
@@ -28,11 +27,6 @@ import { capacityPlacementSnapshotDbValues } from '../../services/capacity-place
 import { toCapacityPlacementSnapshot } from '../../services/capacity-pools';
 import { scheduleDirectProvisioning } from '../../services/direct-provisioning';
 import { getRuntimeLimits } from '../../services/limits';
-import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
-import {
-  describeNodeDockerModeRefusal,
-  nodeDockerModeRefusal,
-} from '../../services/node-docker-mode';
 import {
   isNodePastLifetimeAdmissionCutoff,
   LIFETIME_ADMISSION_CUTOFF_REASON,
@@ -50,6 +44,12 @@ import { reserveWorkspacePlacement } from '../../services/workspace-placement';
 import { requireRepositoryUserAccess } from '../projects/_helpers';
 import { getOwnedNode, getOwnedWorkspace } from './_helpers';
 import {
+  assertPlatformComputeQuota,
+  assertSafeBranchName,
+  assertSelectedNodeEligible,
+  countActiveRentedWorkspaceNodes,
+  countActiveWorkspacesOnNode,
+  linkWorkspaceChatSession,
   normalizeCredentialSource,
   optionalPositiveInteger,
   optionalTrimmedString,
@@ -211,76 +211,20 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
         workspaceProviderInstanceArchitecture = allocation.providerInstanceArchitecture;
       }
 
-      // Validate branch name — reject shell metacharacters to prevent command injection.
-      // Git branch names allow: alphanumeric, hyphens, underscores, slashes, dots.
-      // See INJ-VULN-02 in Shannon security assessment.
-      const SAFE_BRANCH_PATTERN = /^[a-zA-Z0-9._\-/]+$/;
-      if (!SAFE_BRANCH_PATTERN.test(resolvedBranch)) {
-        throw errors.badRequest(
-          'branch contains invalid characters. Only alphanumeric, hyphens, underscores, slashes, and dots are allowed.'
-        );
-      }
-      const branch = resolvedBranch;
+      const branch = assertSafeBranchName(resolvedBranch);
 
-      // Use COUNT instead of fetching all node IDs (P1 fix).
-      // Exclude deleted/stopped nodes — only active ones count toward the limit.
-      const [userNodeCount] = await db
-        .select({ count: count() })
-        .from(schema.nodes)
-        .where(
-          and(
-            eq(schema.nodes.userId, userId),
-            inArray(schema.nodes.status, ['running', 'creating', 'recovery']),
-            eq(schema.nodes.nodeRole, 'workspace'),
-            // The limit is about rented machines. People's own have a limit of their own.
-            ne(schema.nodes.nodeClass, 'user-owned')
-          )
-        );
-      const userNodeCountVal = userNodeCount?.count ?? 0;
+      const userNodeCountVal = await countActiveRentedWorkspaceNodes(db, userId);
 
       if (nodeId) {
         const node = await getOwnedNode(db, nodeId, userId);
-        if (node.status !== 'running' || node.healthStatus === 'unhealthy') {
-          throw errors.badRequest('Selected node is not ready for workspace creation');
-        }
-        if (
-          node.runtime !== 'vm' ||
-          node.nodeRole !== 'workspace' ||
-          (node.workloadRole ?? 'workspace') !== 'workspace'
-        ) {
-          throw errors.badRequest('Selected node is not eligible for workspace creation');
-        }
-        if (!isNodeAgentVersionCompatible(node.agentVersion, c.env.VM_AGENT_REQUIRED_VERSION)) {
-          throw errors.badRequest('Selected node is running an incompatible VM agent build');
-        }
-        const dockerModeRefusal = nodeDockerModeRefusal(node);
-        if (dockerModeRefusal) {
-          throw errors.badRequest(describeNodeDockerModeRefusal(dockerModeRefusal));
-        }
-        if (body.provider && node.cloudProvider !== body.provider) {
-          throw errors.badRequest('Selected node does not match the requested provider');
-        }
-        if (body.vmLocation && node.vmLocation !== vmLocation) {
-          throw errors.badRequest('Selected node does not match the requested VM location');
-        }
-        if (providerInstanceType && node.providerInstanceType !== providerInstanceType) {
-          throw errors.badRequest('Selected node does not match the requested native offering');
-        }
-        if (
-          providerInstanceBootDiskSizeGb !== undefined &&
-          node.providerInstanceBootDiskSizeGb !== providerInstanceBootDiskSizeGb
-        ) {
-          throw errors.badRequest('Selected node does not match the requested boot disk size');
-        }
-        if (providerInstanceImage && node.providerInstanceImage !== providerInstanceImage) {
-          throw errors.badRequest('Selected node does not match the requested image');
-        }
-        if (
-          providerInstanceArchitecture &&
-          node.providerInstanceArchitecture !== providerInstanceArchitecture
-        ) {
-          throw errors.badRequest('Selected node does not match the requested architecture');
-        }
+        assertSelectedNodeEligible(node, c.env.VM_AGENT_REQUIRED_VERSION, {
+          provider: body.provider,
+          vmLocation: body.vmLocation ? vmLocation : undefined,
+          providerInstanceType,
+          providerInstanceBootDiskSizeGb,
+          providerInstanceImage,
+          providerInstanceArchitecture,
+        });
         authorityNodeClass = node.nodeClass === 'user-owned' ? 'user-owned' : 'managed';
         if (authorityNodeClass === 'managed') {
           await assertPinnedNodeAllocationPlanCurrent(c.env, nodeId, userId, linkedProject.id);
@@ -311,19 +255,7 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
         if (userNodeCountVal >= limits.maxNodesPerUser) {
           throw errors.badRequest(`Maximum ${limits.maxNodesPerUser} nodes allowed`);
         }
-        if (
-          allocation.quotaCredentialSource === 'platform' &&
-          c.env.COMPUTE_QUOTA_ENFORCEMENT_ENABLED !== 'false'
-        ) {
-          const { checkQuotaForUser } = await import('../../services/compute-quotas');
-          const quotaCheck = await checkQuotaForUser(db, userId);
-          if (!quotaCheck.allowed) {
-            throw errors.forbidden(
-              `Monthly compute quota exceeded. You've used ${quotaCheck.used} of ${quotaCheck.limit} vCPU-hours this month. ` +
-                'Add your own cloud provider credentials in Settings or contact your admin to increase your quota.'
-            );
-          }
-        }
+        await assertPlatformComputeQuota(c.env, db, userId, allocation.quotaCredentialSource);
 
         const createdNode = await createNodeRecord(c.env, {
           userId,
@@ -350,19 +282,7 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
         throw errors.internal('Failed to determine target node');
       }
 
-      // Count active workspaces on this node (for telemetry — no hard count limit,
-      // resource thresholds handle capacity in the task runner path).
-      const [nodeWorkspaceCount] = await db
-        .select({ count: count() })
-        .from(schema.workspaces)
-        .where(
-          and(
-            eq(schema.workspaces.userId, userId),
-            eq(schema.workspaces.nodeId, targetNodeId),
-            inArray(schema.workspaces.status, ['running', 'creating', 'recovery'])
-          )
-        );
-      const nodeWorkspaceCountVal = nodeWorkspaceCount?.count ?? 0;
+      const nodeWorkspaceCountVal = await countActiveWorkspacesOnNode(db, userId, targetNodeId);
 
       const uniqueName = await resolveUniqueWorkspaceDisplayName(db, targetNodeId, workspaceName);
 
@@ -461,37 +381,14 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
         updatedAt: now,
       });
 
-      // Create chat session in ProjectData DO (workspace always linked to project)
-      let chatSessionId: string | null = null;
-      try {
-        chatSessionId = await projectDataService.createSession(
-          c.env,
-          linkedProject.id,
-          workspaceId,
-          workspaceName,
-          chatTaskId,
-          userId
-        );
-        await db
-          .update(schema.workspaces)
-          .set({ chatSessionId, updatedAt: now })
-          .where(eq(schema.workspaces.id, workspaceId));
-        await db
-          .update(schema.tasks)
-          .set({
-            chatSessionId,
-            status: 'in_progress',
-            executionStep: 'workspace_ready',
-            updatedAt: now,
-          })
-          .where(eq(schema.tasks.id, chatTaskId));
-      } catch (err) {
-        // Best-effort: session creation failure should not block workspace creation
-        log.error('workspace.chat_session_create_failed', {
-          workspaceId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      const chatSessionId = await linkWorkspaceChatSession(c.env, db, {
+        projectId: linkedProject.id,
+        workspaceId,
+        workspaceName,
+        chatTaskId,
+        userId,
+        now,
+      });
 
       const nodeCountForUser = userNodeCountVal + (mustProvisionNode ? 1 : 0);
       const reusedExistingNode = !mustProvisionNode;
