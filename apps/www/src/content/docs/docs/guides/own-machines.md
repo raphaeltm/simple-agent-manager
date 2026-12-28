@@ -109,7 +109,7 @@ container. Agents can:
   another one.
 
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
-`localhost` yourself. Give a database there a password. On Linux each chat has a network of its own.
+`localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
 Claude Code, Codex and OpenCode work on a Mac. Gemini CLI, Antigravity, Mistral Vibe and Amp install and start
 there, in the same versions as elsewhere, but we have not tried a whole chat with them yet. With

@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -556,6 +558,39 @@ func TestMcpExposePort_WithoutAScannerThePortIsTried(t *testing.T) {
 	server.Close()
 	if got := ask(0); got != want {
 		t.Errorf("no server: got %+v, want %+v", got, want)
+	}
+}
+
+// On a machine with containers, the port has to answer in the workspace's own container.
+func TestMcpExposePort_TriesTheWorkspacesContainer(t *testing.T) {
+	docker := filepath.Join(t.TempDir(), "docker")
+	script := `#!/bin/sh
+case "$1" in
+ ps) printf 'container\t2026-01-01 00:00:00 +0000 UTC\n' ;;
+ inspect) case "$3" in *State.Running*) printf 'true\n';; *) printf '127.0.0.2\n';; esac ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+
+	for host, want := range map[string]bool{"127.0.0.2": true, "127.0.0.1": false} {
+		listener, err := net.Listen("tcp", host+":0")
+		if err != nil {
+			t.Skipf("this system has no address %s: %v", host, err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		s := mcpTestServer(t, "https://api.example.com")
+		s.config.ContainerMode = true
+		s.workspaces["ws-001"] = &WorkspaceRuntime{ID: "ws-001", Status: "running", ContainerLabelValue: "/workspace/repo"}
+		rec := mcpPOST(t, s, "/workspaces/ws-001/mcp/expose-port", "ws-001", true,
+			McpExposePortRequest{Port: listener.Addr().(*net.TCPAddr).Port}, s.handleMcpExposePort)
+		var resp McpExposePortResponse
+		decodeJSON(t, rec, &resp)
+		if rec.Code != http.StatusOK || resp.Listening != want {
+			t.Errorf("a server on %s: status %d, listening %v, want %v", host, rec.Code, resp.Listening, want)
+		}
 	}
 }
 

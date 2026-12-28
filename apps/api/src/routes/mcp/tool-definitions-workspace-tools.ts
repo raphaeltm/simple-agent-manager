@@ -54,7 +54,7 @@ export const WORKSPACE_TOOLS = [
   {
     name: 'expose_port',
     description:
-      'Register a port and get a time-limited external URL. Use after starting a dev server. Present the URL to the user using markdown link syntax for readability: `[Open port {port}](url)`. The URL is valid for a limited time; call again for a fresh link if it expires.',
+      "Register a port and get a time-limited external URL. Use after starting a dev server. Present the URL to the user using markdown link syntax for readability: `[Open port {port}](url)`. The URL is valid for a limited time; call again for a fresh link if it expires. `listening` says whether something answers on the port. On a person's own Mac all chats share the ports, so it can be another chat's server.",
     inputSchema: {
       type: 'object' as const,
       properties: {

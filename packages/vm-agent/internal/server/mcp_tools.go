@@ -306,7 +306,8 @@ func (s *Server) workspacePortAnswers(ctx context.Context, workspaceID string, p
 	if err != nil || s.isOwnListenerTarget(host, port) {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.config.MCPShortCommandTimeout)
+	// The address is on this machine. The link must not get lost with a slow answer.
+	ctx, cancel := context.WithTimeout(ctx, s.config.MCPShortCommandTimeout/5)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
