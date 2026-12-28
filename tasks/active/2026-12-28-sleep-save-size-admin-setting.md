@@ -86,43 +86,49 @@ Restore has no measurement above 40 MB. Staging must measure a wake of a save la
 
 Control plane (`apps/api`):
 
-- [ ] A1. Admin setting `sessionSnapshots.keepDays` (default 7, 1 to 365), next to
+- [x] A1. Admin setting `sessionSnapshots.keepDays` (default 7, 1 to 365), next to
       `sessionSnapshots.uncompressedMaxMb`, with `SESSION_SNAPSHOT_TTL_DAYS` as the fallback when
       no value is saved.
-- [ ] A2. Admin setting `sessionSnapshots.saveMaxMb` (default 1024, 256 to 2048). One resolver
+- [x] A2. Admin setting `sessionSnapshots.saveMaxMb` (default 1024, 256 to 2048). One resolver
       returns the save limit, the per-file limit and the retention: a saved setting wins, then the
       environment variable, then the default. The per-file limit follows the save limit unless
       `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES` is set. The limit is capped at what the upload path
       accepts on a keyless self-hosted box. A settings read failure falls back to the environment
       and the default and is logged.
-- [ ] A3. Every consumer in finding 7 reads the resolver; `getSessionSnapshotConfig` keeps only
+- [x] A3. Every consumer in finding 7 reads the resolver; `getSessionSnapshotConfig` keeps only
       the values that stay environment-only.
-- [ ] A4. The restore response sends a budget of at least the stored artifact sizes.
-- [ ] A5. Owner export does not refuse a stored WIP bundle because the limit was lowered.
+- [x] A4. The restore response sends a budget of at least the stored artifact sizes.
+- [x] A5. Owner export does not refuse a stored WIP bundle because the limit was lowered.
 
 VM agent (`packages/vm-agent`):
 
-- [ ] G1. The current conversation's files, with their parent folder entries, are saved before
+- [x] G1. The current conversation's files, with their parent folder entries, are saved before
       the other required state. Unrecognized conversations keep today's order.
-- [ ] G2. The restore download is bounded by the snapshot operation timeout and the idle reader,
+- [x] G2. The restore download is bounded by the snapshot operation timeout and the idle reader,
       not by the 30 s callback timeout.
 
 Tests:
 
-- [ ] T1. Go, both runtimes, through `hibernateSessionSnapshot` and a real restore: required state
+- [x] T1. Go, both runtimes, through `hibernateSessionSnapshot` and a real restore: required state
       larger than the budget, conversation larger than one chunk; the conversation and its
       subagent files come back. Red before G1.
-- [ ] T2. Go: plan order for a recognized conversation, including parent folders, and unchanged
+- [x] T2. Go: plan order for a recognized conversation, including parent folders, and unchanged
       order for an unrecognized one.
-- [ ] T3. Go: a restore whose download takes longer than `HTTP_CALLBACK_TIMEOUT` succeeds, and a
+- [x] T3. Go: a restore whose download takes longer than `HTTP_CALLBACK_TIMEOUT` succeeds, and a
       stalled one still fails. Red before G2.
-- [ ] T4. API: resolver precedence (saved setting, environment, default, D1 failure, box cap),
+- [x] T4. API: resolver precedence (saved setting, environment, default, D1 failure, box cap),
       on a real SQL engine through the admin settings store.
-- [ ] T5. API routes: a 300 MiB artifact is accepted at upload URL and completion with defaults;
+- [x] T5. API routes: a 300 MiB artifact is accepted at upload URL and completion with defaults;
       one over the limit is refused; `expires_at` follows the retention setting.
-- [ ] T6. API: restore response after the limit is lowered still admits the stored save; owner
+- [x] T6. API: restore response after the limit is lowered still admits the stored save; owner
       export likewise.
-- [ ] T7. Existing tests that pin 256 MiB or read the old config are updated.
+- [x] T7. Existing tests that pin 256 MiB or read the old config are updated.
+
+- [x] A6. Found while checking rule 81: the owner export hashed the whole stored bundle inside one
+      idle window (30 s in all), which a 1 GiB bundle needs 34 MiB/s to pass. The hash check now
+      stops only when no bytes arrive for one idle window (`streamMatchesHash`), with a
+      slow-but-steady test next to the existing stalled test.
+- [x] Docs, comments, rule 78 and the product changes page are updated in the same PR.
 
 Docs (same PR): `guides/admin-settings.md`, `guides/instant-sessions.md`,
 `guides/session-troubleshooting.md`, `reference/configuration.md`, other pages that state
@@ -139,6 +145,21 @@ and rule 78 if its text names the fixed budget.
 - A save made under a larger limit still wakes after the limit is lowered (T6).
 - An installation that sets the existing variables and saves no setting behaves as before (T4).
 - `pnpm quality:runtime-tunables` passes with no new baseline entry.
+
+## Discoveries during implementation
+
+- Proof that each test can fail (rule 62). Agent: putting the conversation back in size order turns
+  both round-trip tests red with the production message ("snapshot budget exhausted"); leaving its
+  folders out of the first group turns the round-trip tests red on the folder mode (0755, want
+  0700) and the plan test red; the old 30 s callback client turns the slow-download test red on
+  both runtimes. API: dropping the stored-size floor, the box cap, the saved-only precedence, the
+  old export limit and the total export timer each turn their own test red.
+- `pnpm quality:runtime-tunables` reports nothing for this change. In this workspace it lists
+  eight `ARTIFACTS_BROWSE_*` names once the packages are built, and passes in CI where they are
+  not: filed as `tasks/backlog/2026-12-28-runtime-tunables-check-depends-on-built-packages.md`.
+- Two agent tests read the real `/workspaces/.private` folder and fail in a SAM workspace that has
+  an attached file: filed as `tasks/backlog/2026-12-28-vm-agent-snapshot-tests-read-host-private-folder.md`.
+- Kept saves: ten per chat at the new 1 GiB limit bound a chat at 10 GiB (was 2.5 GiB).
 
 ## References
 

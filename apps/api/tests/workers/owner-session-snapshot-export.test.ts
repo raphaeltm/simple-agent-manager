@@ -230,32 +230,37 @@ describe('human owner retained snapshot export across route/DO/D1/R2', () => {
     await unavailable(await app().request(f.url(), {}, bindings));
   });
 
-  it.each([
-    'expired',
-    'deleted',
-    'missing-wip',
-    'corrupt-wip',
-    'corrupt-manifest',
-    'oversize',
-    'wrong-length',
-  ])('fails closed for %s', async (scenario) => {
+  it.each(['expired', 'deleted', 'missing-wip', 'corrupt-wip', 'corrupt-manifest', 'wrong-length'])(
+    'fails closed for %s',
+    async (scenario) => {
+      const f = await fixture();
+      if (scenario === 'expired')
+        await update(f.id, { expiresAt: new Date(Date.now() - 1).toISOString() });
+      if (scenario === 'deleted')
+        await env.DATABASE.prepare('DELETE FROM session_snapshots WHERE id=?').bind(f.id).run();
+      if (scenario === 'missing-wip') await env.R2.delete(f.wipKey);
+      if (scenario === 'corrupt-wip')
+        await env.R2.put(f.wipKey, new Uint8Array([1, 255, 1, 128, 10, 0, 42]));
+      if (scenario === 'corrupt-manifest') await env.R2.put(f.manifestKey, '{}');
+      if (scenario === 'wrong-length') await env.R2.put(f.wipKey, new Uint8Array([1]));
+      await unavailable(
+        await app().request(
+          f.url(scenario === 'corrupt-manifest' ? 'manifest' : 'wip'),
+          {},
+          bindings
+        )
+      );
+    }
+  );
+
+  it('still exports a stored bundle after the save limit was lowered below its size', async () => {
+    // The limit applies to new saves. An owner must not lose a download they already have
+    // because an admin lowered it (rule 71).
     const f = await fixture();
-    if (scenario === 'expired')
-      await update(f.id, { expiresAt: new Date(Date.now() - 1).toISOString() });
-    if (scenario === 'deleted')
-      await env.DATABASE.prepare('DELETE FROM session_snapshots WHERE id=?').bind(f.id).run();
-    if (scenario === 'missing-wip') await env.R2.delete(f.wipKey);
-    if (scenario === 'corrupt-wip')
-      await env.R2.put(f.wipKey, new Uint8Array([1, 255, 1, 128, 10, 0, 42]));
-    if (scenario === 'corrupt-manifest') await env.R2.put(f.manifestKey, '{}');
-    if (scenario === 'wrong-length') await env.R2.put(f.wipKey, new Uint8Array([1]));
-    const e =
-      scenario === 'oversize'
-        ? { ...bindings, SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1' }
-        : bindings;
-    await unavailable(
-      await app().request(f.url(scenario === 'corrupt-manifest' ? 'manifest' : 'wip'), {}, e)
-    );
+    const lowered = { ...bindings, SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1' };
+    const response = await app().request(f.url(), {}, lowered);
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   });
 
   it('exports only manifest and wip and rejects supplied snapshot/key selectors', async () => {
@@ -494,6 +499,52 @@ describe('human owner retained snapshot export across route/DO/D1/R2', () => {
       )
     );
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('exports a bundle whose check takes longer than one idle window while bytes keep arriving', async () => {
+    const f = await fixture();
+    const pauseMs = 40;
+    const parts = 8;
+    let slowed = false;
+    const bucket = new Proxy(env.R2, {
+      get(target, prop) {
+        if (prop === 'get')
+          return async (...args: Parameters<R2Bucket['get']>) => {
+            const object = await target.get(...args);
+            if (slowed || args[0] !== f.wipKey || !object || !('body' in object)) return object;
+            slowed = true;
+            const stored = new Uint8Array(await object.arrayBuffer());
+            const step = Math.ceil(stored.byteLength / parts);
+            let offset = 0;
+            const body = new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                await new Promise((resolve) => setTimeout(resolve, pauseMs));
+                if (offset >= stored.byteLength) return controller.close();
+                controller.enqueue(stored.slice(offset, offset + step));
+                offset += step;
+              },
+            });
+            return new Proxy(object, {
+              get(value, field) {
+                return field === 'body' ? body : Reflect.get(value, field);
+              },
+            });
+          };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const idleMs = 150;
+    // The whole check outlasts the idle window, and no single wait does.
+    expect(pauseMs * (parts + 1)).toBeGreaterThan(idleMs);
+    const response = await app().request(
+      f.url(),
+      {},
+      { ...bindings, R2: bucket, SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS: String(idleMs) }
+    );
+    expect(slowed).toBe(true);
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   });
 
   it('bounds a stalled primary snapshot query without returning private storage errors', async () => {

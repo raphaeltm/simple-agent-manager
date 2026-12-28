@@ -427,7 +427,7 @@ The existing configurable budgets are unchanged: hibernate acknowledgement uses
 `SESSION_SNAPSHOT_PROGRESS_IDLE_TIMEOUT_MS` (default 2 minutes), with polling controlled by
 `SESSION_SNAPSHOT_POLL_INTERVAL_MS` (default 1 second). Each has a `DEFAULT_*` code constant
 in `node-agent.ts` or `session-sleep-snapshot-wait.ts`. The progress window measures silence,
-not total capture time. At the default 256 MiB snapshot size limit, an upload at 1 MiB/s
+not total capture time. At the default 1 GiB snapshot size limit, an upload at 4 MiB/s
 needs 256 seconds before capture/verification overhead; a 5-second acknowledgement timeout
 cannot prove that capture failed. The route therefore reports a retryable result rather than
 calling a slow capture an internal fault. Episode failure limits and automatic cleanup remain

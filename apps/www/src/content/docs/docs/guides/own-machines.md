@@ -151,7 +151,7 @@ move from a Mac to Linux. The chat then says so, and the agent reads the convers
 The files of a sleeping chat are deleted:
 
 - when you archive or delete the chat;
-- after seven days asleep, when the backup expires too, so commit and push what you want to keep. An admin
+- after seven days asleep by default, when the backup expires too, so commit and push what you want to keep. An admin
   can [make that shorter](/docs/guides/admin-settings/#peoples-own-machines);
 - when the disk gets nearly full, by default 80%. SAM then deletes download caches of sleeping chats first, on
   a Mac also simulators and what Xcode built, and after that the files of the chats that slept longest, until

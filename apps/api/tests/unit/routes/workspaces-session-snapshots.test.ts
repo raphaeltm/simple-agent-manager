@@ -475,6 +475,31 @@ describe('workspaces session snapshot callback routes', () => {
     );
   });
 
+  it('authorizes a 300 MiB artifact under the default save limit and refuses one over it', async () => {
+    // No variable and no saved setting: the 1 GiB default decides. 300 MiB was refused when
+    // the default was 256 MiB.
+    const defaults = { ...runtimeBindings, SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: undefined } as Env;
+    const request = (sizeBytes: number) =>
+      app.request(
+        '/api/workspaces/WS_1/session-snapshot/artifacts/home/upload-url?chatSessionId=chat-1&generation=generation-1',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sizeBytes, sha256: HOME_SHA256, checksumHeader: true }),
+        },
+        defaults
+      );
+
+    expect((await request(300 * 1024 * 1024)).status).toBe(200);
+    expect((await request(1024 * 1024 * 1024)).status).toBe(200);
+    expect(mocks.generateSessionSnapshotDirectUploadUrl).toHaveBeenCalledTimes(2);
+
+    const tooLarge = await request(1024 * 1024 * 1024 + 1);
+    expect(tooLarge.status).toBe(400);
+    expect(mocks.generateSessionSnapshotDirectUploadUrl).toHaveBeenCalledTimes(2);
+    expect(mocks.recordSessionSnapshotArtifactAuthorization).toHaveBeenCalledTimes(2);
+  });
+
   it('verifies the current relay node independently from the workspace bearer', async () => {
     const res = await app.request(
       '/api/workspaces/WS_1/session-snapshot/artifacts/home/upload-url?chatSessionId=chat-1&generation=generation-1',

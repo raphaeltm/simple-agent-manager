@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -11,7 +12,10 @@ import (
 // (tasks: 2026-12-25-sleep-keeps-what-matters).
 //
 // Required: the agent's conversation and small harness files; also large ones when nothing names
-// the current conversation. If any of it cannot be saved the snapshot is degraded.
+// the current conversation. If any of it cannot be saved the snapshot is degraded. When a file
+// names the current conversation it is saved before all other required files, so that what does
+// not fit is a helper's log and not the conversation
+// (tasks: 2026-12-28-sleep-save-size-admin-setting).
 //
 // Optional, in this order: ~/keep, files attached to the chat, large harness files that are not
 // this conversation (older conversations, logs), then the rest of HOME. Optional files that do
@@ -40,7 +44,8 @@ var snapshotHarnessPaths = []string{
 
 // snapshotRequiredChunkBytes splits required state into groups that are saved or dropped one by
 // one, so a huge log that does not fit cannot take the rest of the conversation state with it.
-// Files at least this large are a group of their own and go last. It is also the size from which a
+// Files at least this large are a group of their own and go last, except the current conversation,
+// which goes first whatever its size. It is also the size from which a
 // harness file is optional when another file is known to be the current conversation.
 const snapshotRequiredChunkBytes int64 = 8 * 1024 * 1024
 
@@ -146,16 +151,31 @@ type snapshotRequiredPlan struct {
 	tooBig  bool                   // a skipped entry is over the per-file limit
 }
 
-// planRequiredSnapshotGroups turns harness entries into groups. conversation tells large files
-// that a wake needs from ones it does not; nil means they cannot be told apart, so all are needed.
-func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInventoryEntry, fileLimit int64, conversation func(string) bool) snapshotRequiredPlan {
+// planRequiredSnapshotGroups turns harness entries into groups, in the order they are saved.
+// conversation tells large files that a wake needs from ones it does not; nil means they cannot be
+// told apart, so all are needed and the order is that of the listing.
+//
+// With a conversation the order is: the folders the conversation file is in, the conversation file,
+// the small files, then the large files of its helpers. A save that runs out of room drops groups
+// from the end, and a wake without the conversation file starts an empty chat.
+func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInventoryEntry, fileLimit int64, conversation *snapshotConversation) snapshotRequiredPlan {
 	var plan snapshotRequiredPlan
-	var large []*snapshotHomeGroup
+	var first, large []*snapshotHomeGroup
+	folders := conversationFolders(entries, conversation)
+	var leading *snapshotHomeGroup
 	var current *snapshotHomeGroup
 	for _, entry := range entries {
 		display := snapshotDisplayPath(root.logicalName, entry.rel)
-		needed := conversation == nil || conversation(entry.rel)
+		needed := conversation == nil || conversation.owns(entry.rel)
+		isConversation := conversation != nil && entry.kind == "f" && conversation.file(entry.rel)
 		switch {
+		case entry.kind == "d" && folders[entry.rel]:
+			// Before the file, or a restore would create the folder itself and lose its mode.
+			if leading == nil {
+				leading = &snapshotHomeGroup{label: display}
+			}
+			leading.add(entry)
+			continue
 		case entry.kind == "d":
 		case entry.kind != "f":
 			lost := nonRegularSnapshotEntry(display, snapshotOmittedKindForFindType(entry.kind), root.path, entry.rel, entry.linkTarget)
@@ -172,11 +192,14 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 			plan.tooBig = true
 			plan.skipped = append(plan.skipped, snapshotSkippedEntry{Path: display, Reason: "entry exceeds size threshold", SizeBytes: entry.size})
 			continue
-		case entry.size >= snapshotRequiredChunkBytes:
+		case isConversation || entry.size >= snapshotRequiredChunkBytes:
 			group := &snapshotHomeGroup{label: display, entries: []snapshotInventoryEntry{entry}, bytes: entry.size, files: 1}
-			if needed {
+			switch {
+			case isConversation:
+				first = append(first, group)
+			case needed:
 				large = append(large, group)
-			} else {
+			default:
 				plan.others = append(plan.others, group)
 			}
 			continue
@@ -187,10 +210,31 @@ func planRequiredSnapshotGroups(root snapshotArchiveRoot, entries []snapshotInve
 		}
 		current.add(entry)
 	}
+	smallestFirst(first)
 	smallestFirst(large)
 	smallestFirst(plan.others)
-	plan.groups = append(plan.groups, large...)
+	if leading != nil {
+		first = append([]*snapshotHomeGroup{leading}, first...)
+	}
+	plan.groups = slices.Concat(first, plan.groups, large)
 	return plan
+}
+
+// conversationFolders returns the folders that hold the current conversation file, up to the root.
+func conversationFolders(entries []snapshotInventoryEntry, conversation *snapshotConversation) map[string]bool {
+	if conversation == nil {
+		return nil
+	}
+	folders := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.kind != "f" || !conversation.file(entry.rel) {
+			continue
+		}
+		for dir := path.Dir(entry.rel); dir != "." && dir != "/" && !folders[dir]; dir = path.Dir(dir) {
+			folders[dir] = true
+		}
+	}
+	return folders
 }
 
 func smallestFirst(groups []*snapshotHomeGroup) {

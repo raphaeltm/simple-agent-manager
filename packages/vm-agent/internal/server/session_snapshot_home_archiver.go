@@ -67,7 +67,7 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 	}
 	a.roots = roots
 	inventories := make([][]snapshotInventoryEntry, len(roots))
-	var conversation func(string) bool
+	var conversation *snapshotConversation
 	for index, root := range roots {
 		if root.logicalName == snapshotRootAttachments {
 			continue
@@ -84,7 +84,7 @@ func (a *snapshotHomeArchiver) captureRequired(ctx context.Context) error {
 		if slices.ContainsFunc(entries, func(entry snapshotInventoryEntry) bool {
 			return entry.kind == "f" && a.conversation.file(entry.rel)
 		}) {
-			conversation = a.conversation.owns
+			conversation = &a.conversation
 		}
 	}
 	for index, root := range roots {

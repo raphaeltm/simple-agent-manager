@@ -198,6 +198,7 @@ export async function handleGetInstructions(
     ideaSliceResult,
     playbookResult,
     macResult,
+    sleepResult,
   ] = await Promise.allSettled([
     projectDataService.getAllHighConfidenceKnowledge(
       env,
@@ -214,6 +215,8 @@ export async function handleGetInstructions(
     resolveOperationsPlaybook(env, tokenData.projectId),
     // Only a hint: without it the agent works as before.
     buildMacInstructions(env, tokenData.projectId, tokenData.workspaceId),
+    // The save size and retention it quotes are admin settings; a failed read uses the defaults.
+    tokenData.workspaceId ? buildSleepInstruction(env) : null,
   ]);
   const operationsPlaybook = playbookResult.status === 'fulfilled' ? playbookResult.value : null;
 
@@ -381,7 +384,7 @@ export async function handleGetInstructions(
             'For external delivery, push your changes to the output branch before calling the SAM MCP `complete_task` tool.',
             'If you encounter blockers, report them via the SAM MCP `update_task_status` tool with a clear description.',
           ]),
-      ...(tokenData.workspaceId ? [buildSleepInstruction(env)] : []),
+      ...(sleepResult.status === 'fulfilled' && sleepResult.value ? [sleepResult.value] : []),
       ...(macResult.status === 'fulfilled' ? macResult.value : []),
       // Event tools need a task-backed agent token.
       ...(tokenData.taskId

@@ -12,6 +12,7 @@ import {
   sessionSnapshotDirectUploadAvailable,
 } from '../../services/session-snapshot-direct-upload';
 import { reportSessionSnapshotCaptureFailure } from '../../services/session-snapshot-failure-report';
+import { resolveSessionSnapshotLimits } from '../../services/session-snapshot-limits';
 import { sessionSnapshotRestoreResponse } from '../../services/session-snapshot-restore-response';
 import {
   ensureSessionSnapshotUploadRelay,
@@ -23,7 +24,6 @@ import {
 import {
   buildSessionSnapshotR2Key,
   getRestorableSessionSnapshot,
-  getSessionSnapshotConfig,
   prepareSessionSnapshot,
   recordSessionSnapshotArtifactAuthorization,
   recordSessionSnapshotCaptureFailure,
@@ -177,7 +177,7 @@ sessionSnapshotRoutes.post('/:id/session-snapshot/artifacts/:artifact/upload-url
     typeof sizeBytes !== 'number' ||
     !Number.isSafeInteger(sizeBytes) ||
     sizeBytes < 0 ||
-    sizeBytes > getSessionSnapshotConfig(c.env).totalBudgetBytes
+    sizeBytes > (await resolveSessionSnapshotLimits(c.env)).totalBudgetBytes
   ) {
     throw errors.badRequest('Snapshot artifact size is invalid');
   }
@@ -218,7 +218,7 @@ sessionSnapshotRoutes.put('/:id/session-snapshot/artifacts/:artifact', async (c)
   {
     const parsed = Number.parseInt(contentLength, 10);
     if (!Number.isFinite(parsed) || parsed < 0) throw errors.badRequest('Invalid Content-Length');
-    if (parsed > getSessionSnapshotConfig(c.env).totalBudgetBytes) {
+    if (parsed > (await resolveSessionSnapshotLimits(c.env)).totalBudgetBytes) {
       throw errors.badRequest('Snapshot artifact exceeds configured total budget');
     }
   }

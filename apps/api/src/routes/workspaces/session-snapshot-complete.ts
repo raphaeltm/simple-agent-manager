@@ -13,11 +13,11 @@ import { errors } from '../../middleware/error';
 import { isValidGitRefName } from '../../services/branch-name';
 import { loadInstantStartupFailureAgent } from '../../services/instant-startup-preservation';
 import { reportDegradedSessionSnapshot } from '../../services/session-snapshot-failure-report';
+import { resolveSessionSnapshotLimits } from '../../services/session-snapshot-limits';
 import { sanitizeSessionSnapshotManifest } from '../../services/session-snapshot-manifest-hygiene';
 import {
   buildSessionSnapshotR2Key,
   completeSessionSnapshot,
-  getSessionSnapshotConfig,
   type SessionSnapshotDegradation,
   type SessionSnapshotManifest,
   type SessionSnapshotStatus,
@@ -272,7 +272,7 @@ export function registerSessionSnapshotCompleteRoute(routes: Hono<{ Bindings: En
         'Fresh harness snapshot requires complete filesystem recovery artifacts'
       );
     }
-    if (totalArtifactBytes > getSessionSnapshotConfig(c.env).totalBudgetBytes) {
+    if (totalArtifactBytes > (await resolveSessionSnapshotLimits(c.env)).totalBudgetBytes) {
       throw errors.badRequest('Snapshot artifacts exceed configured total budget');
     }
     if (

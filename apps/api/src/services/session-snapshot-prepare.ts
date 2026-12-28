@@ -8,15 +8,18 @@ import { errors } from '../middleware/error';
 import { startupFailureSleepSnapshotOwnershipSql } from './instant-startup-sleep-ownership';
 import {
   buildSessionSnapshotR2Key,
-  getSessionSnapshotConfig,
   type PrepareSessionSnapshotInput,
   type SessionSnapshotArtifact,
-  type SessionSnapshotConfig,
 } from './session-snapshot-artifacts';
 import {
   deleteAbandonedSessionSnapshotObjects,
   sessionSnapshotCaptureKeys,
 } from './session-snapshot-capture-cleanup';
+import {
+  resolveSessionSnapshotConfig,
+  resolveSessionSnapshotLimits,
+  type SessionSnapshotConfig,
+} from './session-snapshot-limits';
 import { ensureUnhealthyNodeSleepPlaceholder } from './session-snapshot-unhealthy-guard';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
@@ -37,7 +40,7 @@ export async function prepareSessionSnapshot(
   config: SessionSnapshotConfig;
 }> {
   const runtimeContractJson = await snapshotRuntimeContract(db, input);
-  const config = getSessionSnapshotConfig(env);
+  const config = await resolveSessionSnapshotConfig(env);
   const now = new Date();
   const expiresAt = snapshotExpiry(now, config.ttlDays);
   const generation = ulid();
@@ -275,7 +278,7 @@ export async function ensureSessionSnapshotForSleep(
       placeholderGeneration,
       'manifest'
     ),
-    expiresAt: snapshotExpiry(now, getSessionSnapshotConfig(env).ttlDays),
+    expiresAt: snapshotExpiry(now, (await resolveSessionSnapshotLimits(env)).ttlDays),
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };

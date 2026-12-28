@@ -390,7 +390,7 @@ func (s *Server) snapshotDownload(ctx context.Context, downloadPath, token strin
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := s.controlPlaneHTTPClient(0).Do(req)
+	res, err := s.snapshotDownloadClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +400,14 @@ func (s *Server) snapshotDownload(ctx context.Context, downloadPath, token strin
 		return nil, fmt.Errorf("artifact download failed HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return res, nil
+}
+
+// snapshotDownloadClient is the client a wake downloads a save with. http.Client.Timeout also
+// covers reading the body, so the callback timeout (30s) would cut off any save that takes longer
+// to download, however steadily it arrives. The whole download gets the snapshot operation
+// timeout instead, like the upload, and idleReader stops one that stalls.
+func (s *Server) snapshotDownloadClient() *http.Client {
+	return s.controlPlaneHTTPClient(s.sessionSnapshotOperationTimeout())
 }
 
 func absoluteControlPlaneURL(base, path string) string {

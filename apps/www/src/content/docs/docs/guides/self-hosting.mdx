@@ -469,8 +469,9 @@ Before publishing final API Worker code, the workflow reads its applied Durable 
 Pulumi also creates or updates the assets bucket lifecycle resource on every deploy.
 The defaults are `sessionSnapshotTtlDays=7`, `diagnosticIncidentTtlDays=7`,
 `tempUploadTtlDays=1`, `ttsTtlDays=30`, and `devcontainerCacheTtlDays=30`; each accepts a
-positive-integer Pulumi config override. The scheduled Worker owns session expiry at seven days of
-actual sleep, including chat terminalization and R2 deletion. Session objects deliberately have no
+positive-integer Pulumi config override. `sessionSnapshotTtlDays` applies until an admin saves
+`sessionSnapshots.keepDays` in Admin → Settings, which then decides. The scheduled Worker owns session
+expiry after that many days of actual sleep, including chat terminalization and R2 deletion. Session objects deliberately have no
 age-only R2 lifecycle because their object age begins before sleep and must never shorten
 the restore window. There is likewise no age-only rule for ProjectData archived tool
 payloads, durable `library/` data, or release-referenced `compose-image-artifacts/`.

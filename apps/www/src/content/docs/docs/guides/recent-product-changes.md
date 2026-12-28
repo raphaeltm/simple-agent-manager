@@ -22,6 +22,14 @@ settings or database migrations.
   `VM_AGENT_TRANSPORT=vm-public-dns`; that transport is deprecated and will be removed in a later
   release.
   → [VM transport and TLS](/docs/reference/configuration/#vm-transport-and-tls)
+- **A sleeping chat can save 1 GiB, and admins set the limit.** One sleep save could hold 256 MiB;
+  the default is now 1 GiB, and the agent's current conversation is saved before its other files,
+  so a chat with a lot of agent state no longer loses the conversation. Two new settings in
+  **Admin → Settings**, `sessionSnapshots.saveMaxMb` (256 to 2,048) and `sessionSnapshots.keepDays`
+  (1 to 365, default 7), replace the variables `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` and
+  `SESSION_SNAPSHOT_TTL_DAYS` once saved. Stored saves can take up to four times the space they
+  did. The VM agent changed, so running VMs are replaced as they become idle.
+  → [Sleep snapshots](/docs/guides/admin-settings/#sleep-snapshots)
 
 ## This cycle: 15 – 22 December 2026
 

@@ -1,0 +1,215 @@
+import type Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { Env } from '../../../src/env';
+import { buildSleepInstruction } from '../../../src/routes/mcp/sleep-instructions';
+import { updateAdminSettings } from '../../../src/services/admin-settings';
+import { findAdminSetting } from '../../../src/services/admin-settings-registry';
+import { installBoxObjectUrlSigner } from '../../../src/services/r2-s3-client';
+import {
+  resolveSessionSnapshotConfig,
+  resolveSessionSnapshotLimits,
+  resolveSessionSnapshotRestoreConfig,
+} from '../../../src/services/session-snapshot-limits';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+let sqlite: Database.Database;
+let env: Env;
+
+function freshEnv(overrides: Partial<Env> = {}): Env {
+  sqlite?.close();
+  ({ sqlite, env } = createAdminSettingsEnv(overrides));
+  return env;
+}
+
+async function save(changes: Array<{ name: string; value: number }>): Promise<void> {
+  await updateAdminSettings(env, { changes: changes as never, actorUserId: 'admin' });
+}
+
+function manifestJson(homeBytes?: number, wipBytes?: number): string {
+  return JSON.stringify({
+    version: 1,
+    artifacts: {
+      ...(homeBytes === undefined ? {} : { home: { sizeBytes: homeBytes } }),
+      ...(wipBytes === undefined ? {} : { wip: { sizeBytes: wipBytes } }),
+    },
+  });
+}
+
+beforeEach(() => {
+  freshEnv();
+});
+afterEach(() => {
+  installBoxObjectUrlSigner(null);
+  sqlite.close();
+});
+
+describe('sleep save limits', () => {
+  it('defaults to a 1 GiB save, a per-file limit that follows it, and 7 days', async () => {
+    expect(await resolveSessionSnapshotLimits(env)).toEqual({
+      ttlDays: 7,
+      totalBudgetBytes: GB,
+      entryThresholdBytes: GB,
+    });
+  });
+
+  it('uses the older variables on an installation that has saved nothing', async () => {
+    freshEnv({
+      SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
+      SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES: String(50 * MB),
+      SESSION_SNAPSHOT_TTL_DAYS: '3',
+    });
+    expect(await resolveSessionSnapshotLimits(env)).toEqual({
+      ttlDays: 3,
+      totalBudgetBytes: 300 * MB,
+      entryThresholdBytes: 50 * MB,
+    });
+  });
+
+  it('keeps a variable the setting itself would refuse, as before', async () => {
+    // 1234 bytes and 400 days are outside the settings' ranges. The variables always took any
+    // positive number, so an installation that set them keeps what it had.
+    freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: '1234', SESSION_SNAPSHOT_TTL_DAYS: '400' });
+    expect(await resolveSessionSnapshotLimits(env)).toEqual({
+      ttlDays: 400,
+      totalBudgetBytes: 1234,
+      entryThresholdBytes: 1234,
+    });
+  });
+
+  it('lets a saved setting win over the variable, without a deploy', async () => {
+    freshEnv({
+      SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
+      SESSION_SNAPSHOT_TTL_DAYS: '3',
+    });
+    await save([
+      { name: 'sessionSnapshots.saveMaxMb', value: 2048 },
+      { name: 'sessionSnapshots.keepDays', value: 30 },
+    ]);
+    expect(await resolveSessionSnapshotLimits(env)).toEqual({
+      ttlDays: 30,
+      totalBudgetBytes: 2 * GB,
+      entryThresholdBytes: 2 * GB,
+    });
+  });
+
+  it('resolves each value on its own', async () => {
+    freshEnv({ SESSION_SNAPSHOT_TTL_DAYS: '3' });
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 512 }]);
+    expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+      ttlDays: 3,
+      totalBudgetBytes: 512 * MB,
+    });
+  });
+
+  it('keeps an explicit per-file variable under a saved save size', async () => {
+    freshEnv({ SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES: String(50 * MB) });
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 2048 }]);
+    expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+      totalBudgetBytes: 2 * GB,
+      entryThresholdBytes: 50 * MB,
+    });
+  });
+
+  it('refuses a save size or retention outside the range', async () => {
+    for (const [name, value] of [
+      ['sessionSnapshots.saveMaxMb', 255],
+      ['sessionSnapshots.saveMaxMb', 2049],
+      ['sessionSnapshots.keepDays', 0],
+      ['sessionSnapshots.keepDays', 366],
+    ] as const) {
+      expect(findAdminSetting(name)?.validate(value)).toBe(false);
+      await expect(save([{ name, value }])).rejects.toThrow();
+    }
+    expect(findAdminSetting('sessionSnapshots.saveMaxMb')?.validate(256)).toBe(true);
+    expect(findAdminSetting('sessionSnapshots.saveMaxMb')?.validate(2048)).toBe(true);
+    expect(findAdminSetting('sessionSnapshots.keepDays')?.validate(365)).toBe(true);
+    // Nothing was saved, so the defaults still apply.
+    expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+      ttlDays: 7,
+      totalBudgetBytes: GB,
+    });
+  });
+
+  it('falls back to the variable or the default when the settings cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const broken = {
+      DATABASE: {},
+      SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB),
+    } as unknown as Env;
+    expect(await resolveSessionSnapshotLimits(broken)).toEqual({
+      ttlDays: 7,
+      totalBudgetBytes: 300 * MB,
+      entryThresholdBytes: 300 * MB,
+    });
+    warn.mockRestore();
+  });
+
+  it('never offers more than a box without its own store key can take in one upload', async () => {
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 2048 }]);
+    installBoxObjectUrlSigner(() => ({ maxPutBytes: GB }) as never);
+    expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+      totalBudgetBytes: GB,
+      entryThresholdBytes: GB,
+    });
+    // Control: the same setting, on a store that takes any size.
+    installBoxObjectUrlSigner(null);
+    expect(await resolveSessionSnapshotLimits(env)).toMatchObject({ totalBudgetBytes: 2 * GB });
+  });
+
+  it('adds the limits to the values only the environment sets', async () => {
+    freshEnv({ SESSION_SNAPSHOT_R2_PREFIX: 'saves' });
+    expect(await resolveSessionSnapshotConfig(env)).toEqual({
+      ttlDays: 7,
+      totalBudgetBytes: GB,
+      entryThresholdBytes: GB,
+      transferIdleTimeoutMs: 30_000,
+      jsonBodyMaxBytes: 256 * 1024,
+      r2Prefix: 'saves',
+    });
+  });
+});
+
+describe('restoring a save after the limit was lowered', () => {
+  it('offers a stored save at its own size', async () => {
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 256 }]);
+    const restore = await resolveSessionSnapshotRestoreConfig(env, {
+      manifestJson: manifestJson(900 * MB, 40 * MB),
+    });
+    expect(restore.totalBudgetBytes).toBe(900 * MB);
+    expect(restore.entryThresholdBytes).toBe(900 * MB);
+  });
+
+  it('counts the repository bundle when it is the larger artifact', async () => {
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 256 }]);
+    const restore = await resolveSessionSnapshotRestoreConfig(env, {
+      manifestJson: manifestJson(10 * MB, 700 * MB),
+    });
+    expect(restore.totalBudgetBytes).toBe(700 * MB);
+  });
+
+  it('keeps the current limit for a save that fits it, or records no sizes', async () => {
+    await save([{ name: 'sessionSnapshots.saveMaxMb', value: 256 }]);
+    for (const json of [manifestJson(10 * MB, 5 * MB), manifestJson(), null, 'not json']) {
+      const restore = await resolveSessionSnapshotRestoreConfig(env, { manifestJson: json });
+      expect(restore.totalBudgetBytes).toBe(256 * MB);
+      expect(restore.entryThresholdBytes).toBe(256 * MB);
+    }
+  });
+});
+
+describe('what an agent is told about sleep', () => {
+  it('quotes the saved settings', async () => {
+    expect(await buildSleepInstruction(env)).toContain('about 1024 MB after compression');
+    expect(await buildSleepInstruction(env)).toContain('kept for 7 days');
+    await save([
+      { name: 'sessionSnapshots.saveMaxMb', value: 512 },
+      { name: 'sessionSnapshots.keepDays', value: 14 },
+    ]);
+    const text = await buildSleepInstruction(env);
+    expect(text).toContain('about 512 MB after compression');
+    expect(text).toContain('kept for 14 days');
+  });
+});

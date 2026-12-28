@@ -7,12 +7,12 @@
  * project, so it stays one short paragraph and names no project's own conventions.
  */
 import type { Env } from '../../env';
-import { getSessionSnapshotConfig } from '../../services/session-snapshot-artifacts';
+import { resolveSessionSnapshotLimits } from '../../services/session-snapshot-limits';
 
 export const SLEEP_KEEP_FOLDER = '~/keep';
 
-export function buildSleepInstruction(env: Env): string {
-  const { totalBudgetBytes, ttlDays } = getSessionSnapshotConfig(env);
+export async function buildSleepInstruction(env: Env): Promise<string> {
+  const { totalBudgetBytes, ttlDays } = await resolveSessionSnapshotLimits(env);
   const limitMb = Math.floor(totalBudgetBytes / (1024 * 1024));
   return (
     'When this chat is idle, SAM can put it to sleep: it saves your files, deletes this machine, and restores them on a new one when you are needed again. ' +
