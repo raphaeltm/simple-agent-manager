@@ -5,7 +5,7 @@
  */
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 import { handleAppError } from '../../../src/middleware/app-error-handler';
@@ -141,11 +141,19 @@ const updates = () =>
 const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
 const MINUTE = 60_000;
 
+/** All shipped migrations, applied once and copied for each test. */
+let migrated: Buffer;
+beforeAll(() => {
+  const template = new Database(':memory:');
+  applyAllMigrations(template);
+  migrated = template.serialize();
+  template.close();
+});
+
 let machine: Joined;
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
-  sqlite = new Database(':memory:');
-  applyAllMigrations(sqlite);
+  sqlite = new Database(migrated);
   sqlite.pragma('foreign_keys = ON');
   sqlite.exec(`
     INSERT INTO users (id, email, name, role, status, created_at, updated_at) VALUES

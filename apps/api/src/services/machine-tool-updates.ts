@@ -33,7 +33,10 @@ import { machineSetting } from './machine-enrollment';
  */
 const LOST_AFTER_MS = 2 * 60 * 60_000;
 
-/** The oldest major version that its makers still look after, December 2026 (endoflife.date). */
+/**
+ * The oldest major version that its makers still look after, December 2026: Docker and macOS by
+ * endoflife.date, Xcode by what Apple's App Store accepts.
+ */
 const OLDEST_SUPPORTED_MAJOR: Record<string, number> = { docker: 29, macos: 15, xcode: 26 };
 
 const VersionSchema = v.pipe(
