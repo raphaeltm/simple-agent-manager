@@ -44,15 +44,11 @@ func (s *Server) isSamToolsProxyPort(workspaceID string, port int) bool {
 	if port <= 0 {
 		return false
 	}
-	portOf := (*acp.SessionHost).SamToolsProxyPort
-	if s.samToolsPortOfForTest != nil {
-		portOf = s.samToolsPortOfForTest
-	}
 	prefix := workspaceID + ":"
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
 	for key, host := range s.sessionHosts {
-		if len(key) > len(prefix) && key[:len(prefix)] == prefix && host != nil && portOf(host) == port {
+		if len(key) > len(prefix) && key[:len(prefix)] == prefix && host != nil && host.SamToolsProxyPort() == port {
 			return true
 		}
 	}

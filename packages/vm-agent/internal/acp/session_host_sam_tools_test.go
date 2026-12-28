@@ -348,11 +348,15 @@ func TestSamToolsProxy_CodexConfigHasNoTokenWhenProxied(t *testing.T) {
 			installStatefulFakeDocker(t, dir, configPath)
 			f.host.SetMcpServers([]McpServerEntry{{Name: SamMcpServerName, URL: f.endpoint.URL + "/mcp", Token: "fixture-sam-token"}})
 
-			f.host.prepareSamToolsProxy(context.Background(), "container-1")
-			startup := &agentStartup{containerID: "container-1", settings: &agentSettingsPayload{}}
-			if err := f.host.writeAgentStartupConfig(context.Background(), "openai-codex", nil, startup); err != nil {
-				t.Fatalf("write Codex config: %v", err)
+			// The real start path: the proxy must be open, and its address in place, before the
+			// startup config is written and the process environment is built.
+			f.host.agentType = "openai-codex"
+			if err := f.host.startSelectedAgent(context.Background(), "openai-codex",
+				&agentCredential{credential: "fixture-api-key", credentialKind: "api-key"},
+				&agentSettingsPayload{}, "", false); err != nil {
+				t.Fatalf("Codex start failed: %v", err)
 			}
+			startup := f.lastStartup(t)
 			data, err := os.ReadFile(configPath)
 			if err != nil {
 				t.Fatal(err)

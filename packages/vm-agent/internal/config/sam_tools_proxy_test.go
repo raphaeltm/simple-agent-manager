@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -26,6 +27,36 @@ func TestLoadSamToolsProxyTunables(t *testing.T) {
 			}
 			if cfg.SamToolsProxyInspectTimeout != tc.wantInspect || cfg.SamToolsProxyIdleTimeout != tc.wantIdle {
 				t.Fatalf("inspect %v idle %v, want %v %v", cfg.SamToolsProxyInspectTimeout, cfg.SamToolsProxyIdleTimeout, tc.wantInspect, tc.wantIdle)
+			}
+		})
+	}
+}
+
+// The proxy is on unless switched off: a default that flipped to off would silently hand every
+// coding agent its SAM token again.
+func TestLoadSamToolsProxyEnabled(t *testing.T) {
+	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
+	t.Setenv("WORKSPACE_ID", "test-workspace")
+	for _, tc := range []struct {
+		name, value string
+		unset       bool
+		want        bool
+	}{
+		{name: "unset", unset: true, want: true},
+		{name: "false", value: "false", want: false},
+		{name: "true", value: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("SAM_TOOLS_PROXY_ENABLED", tc.value)
+			if tc.unset {
+				os.Unsetenv("SAM_TOOLS_PROXY_ENABLED")
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load(): %v", err)
+			}
+			if cfg.SamToolsProxyEnabled != tc.want {
+				t.Fatalf("SamToolsProxyEnabled = %v, want %v", cfg.SamToolsProxyEnabled, tc.want)
 			}
 		})
 	}

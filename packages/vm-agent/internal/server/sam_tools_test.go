@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,53 +22,93 @@ import (
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
-// samToolsListener is a chat's SAM tools listener as the session host opens it, with a control
-// plane behind it that counts what reaches it. Whatever reaches the listener acts as the chat.
+// samToolsListener is a chat whose SAM tools listener the session host really opened, through
+// the production start path, with a control plane behind it that counts what reaches it. Whatever
+// reaches the listener acts as the chat.
 type samToolsListener struct {
-	proxy *samtools.Proxy
-	hits  atomic.Int32
+	host     *acp.SessionHost
+	hits     atomic.Int32
+	lastAuth atomic.Pointer[string]
+	samURL   string
 }
 
-func newSamToolsListener(t *testing.T) *samToolsListener {
+func (l *samToolsListener) port() int { return l.host.SamToolsProxyPort() }
+
+func (l *samToolsListener) url() string {
+	return fmt.Sprintf("http://127.0.0.1:%d%s", l.port(), samtools.Path)
+}
+
+// startChatWithSamToolsListener starts a chat of workspaceID on s the way a devcontainer chat
+// starts on a rented VM, and registers its session host where the relays look. The agent is the
+// local ACP fixture process and the "container" is this test process: creating a network namespace
+// needs root, so the listener opens on loopback (the namespace listener is covered by
+// internal/samtools/netns_linux_test.go).
+func startChatWithSamToolsListener(t *testing.T, s *Server, workspaceID, sessionID string) *samToolsListener {
 	t.Helper()
 	l := &samToolsListener{}
-	controlPlane := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sam := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l.hits.Add(1)
+		auth := r.Header.Get("Authorization")
+		l.lastAuth.Store(&auth)
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
-	t.Cleanup(controlPlane.Close)
-	proxy, err := samtools.Open(samtools.Config{Transport: controlPlane.Client().Transport}, samtools.ContainerNamespace{}, func() (string, string, bool) {
-		return controlPlane.URL + "/mcp", "fixture-sam-token", true
-	})
-	if err != nil {
+	t.Cleanup(sam.Close)
+	l.samURL = sam.URL + "/mcp"
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/agent-key") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"apiKey": "test-only", "credentialKind": "api-key", "credentialSource": "user", "credentialProvider": "anthropic", "providerMode": "direct"})
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(control.Close)
+	bin := t.TempDir()
+	installACPAdapterFixtureShims(t, bin)
+	// Startup config writes into the container go through docker; answer them without a container.
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\ncase \" $* \" in *\" printenv HOME \"*) printf '/home/testuser\\n' ;; esac\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = proxy.Close() })
-	l.proxy = proxy
-	return l
-}
-
-// registerChatWithListener adds a session host for a chat of workspaceID whose SAM tools listener
-// is on port. Opening a real listener needs a container's namespace, so the port getter is
-// replaced; the lookup over the workspace's session hosts is the production one.
-func registerChatWithListener(s *Server, workspaceID, sessionID string, port int) {
-	host := acp.NewSessionHost(acp.SessionHostConfig{GatewayConfig: acp.GatewayConfig{WorkspaceID: workspaceID, SessionID: sessionID}})
+	host := acp.NewSessionHost(acp.SessionHostConfig{GatewayConfig: acp.GatewayConfig{
+		WorkspaceID:       workspaceID,
+		SessionID:         sessionID,
+		ControlPlaneURL:   control.URL,
+		CallbackToken:     "test-token",
+		NodeID:            "node-123",
+		ProcessLauncher:   providerLimitFixtureLauncher{json.RawMessage(`"success"`)},
+		ContainerWorkDir:  bin,
+		ContainerResolver: func() (string, error) { return "container-1", nil },
+		SettingsResolved:  true,
+		SamTools: acp.SamToolsConfig{
+			Enabled: true,
+			Proxy: samtools.Config{
+				Transport: sam.Client().Transport,
+				Listen:    func(string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
+			},
+			Inspector:       func(context.Context, string) (int, error) { return os.Getpid(), nil },
+			InspectTimeout:  5 * time.Second,
+			HostNamespaceID: "fixture-host-namespace",
+		},
+	}})
+	t.Cleanup(host.Stop)
+	host.SetMcpServers([]acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: sam.URL + "/mcp", Token: "fixture-sam-token"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	host.SelectAgent(ctx, "claude-code")
+	if host.Status() != acp.HostReady {
+		t.Fatalf("fixture agent did not start: %s", host.Status())
+	}
+	l.host = host
+	if l.port() == 0 {
+		t.Fatal("the chat's start opened no SAM tools listener")
+	}
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()
 	if s.sessionHosts == nil {
 		s.sessionHosts = map[string]*acp.SessionHost{}
 	}
 	s.sessionHosts[workspaceID+":"+sessionID] = host
-	previous := s.samToolsPortOfForTest
-	s.samToolsPortOfForTest = func(h *acp.SessionHost) int {
-		if h == host {
-			return port
-		}
-		if previous != nil {
-			return previous(h)
-		}
-		return 0
-	}
+	return l
 }
 
 func (h *relayHarness) localForwardRequest(port int, path string) *http.Request {
@@ -93,15 +137,14 @@ func (h *relayHarness) localForwardRequest(port int, path string) *http.Request 
 // refuse the port by identity, before anything reaches the listener.
 func TestRelaysRefuseAChatsSamToolsListener(t *testing.T) {
 	h := newRelayHarness(t)
-	listener := newSamToolsListener(t)
-	registerChatWithListener(h.server, relayTestWorkspaceID, "chat-1", listener.proxy.Port())
+	listener := startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
 
 	for _, tc := range []struct {
 		name string
 		req  *http.Request
 	}{
-		{"workspace port URL", h.apiPortRequest(listener.proxy.Port(), samtools.Path, "", true)},
-		{"local forward", h.localForwardRequest(listener.proxy.Port(), samtools.Path)},
+		{"workspace port URL", h.apiPortRequest(listener.port(), samtools.Path, "", true)},
+		{"local forward", h.localForwardRequest(listener.port(), samtools.Path)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := doRelayRequest(t, tc.req)
@@ -114,7 +157,7 @@ func TestRelaysRefuseAChatsSamToolsListener(t *testing.T) {
 		t.Fatalf("refused relays reached SAM %d times", n)
 	}
 	// Liveness: the listener itself works for a caller inside the container.
-	res, err := http.Post(listener.proxy.URL(), "application/json", strings.NewReader(`{}`))
+	res, err := http.Post(listener.url(), "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +168,7 @@ func TestRelaysRefuseAChatsSamToolsListener(t *testing.T) {
 }
 
 // Controls: an ordinary dev-server port of the same workspace is still relayed while a chat has a
-// listener, and another workspace's listener port does not block this workspace's relay.
+// listener, and another workspace's listener counts as a listener only for that workspace.
 func TestRelaysStillServeOrdinaryPortsWhileAChatHasASamToolsListener(t *testing.T) {
 	h := newRelayHarness(t)
 	devServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,15 +176,21 @@ func TestRelaysStillServeOrdinaryPortsWhileAChatHasASamToolsListener(t *testing.
 	}))
 	defer devServer.Close()
 	devPort := devServer.Listener.Addr().(*net.TCPAddr).Port
-	listener := newSamToolsListener(t)
-	registerChatWithListener(h.server, relayTestWorkspaceID, "chat-1", listener.proxy.Port())
-	registerChatWithListener(h.server, "01KR1000000000000000000099", "chat-2", devPort)
+	const otherWorkspace = "01KR1000000000000000000099"
+	startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
+	other := startChatWithSamToolsListener(t, h.server, otherWorkspace, "chat-2")
 
 	if status, body := doRelayRequest(t, h.apiPortRequest(devPort, "/app", "", true)); status != http.StatusOK || body != "dev server ok" {
 		t.Fatalf("port URL: status = %d body = %q", status, body)
 	}
 	if status, body := doRelayRequest(t, h.localForwardRequest(devPort, "/app")); status != http.StatusOK || body != "dev server ok" {
 		t.Fatalf("local forward: status = %d body = %q", status, body)
+	}
+	if h.server.isSamToolsProxyPort(relayTestWorkspaceID, other.port()) {
+		t.Fatal("another workspace's listener port is refused in this workspace")
+	}
+	if !h.server.isSamToolsProxyPort(otherWorkspace, other.port()) {
+		t.Fatal("a workspace's own listener port is not recognised")
 	}
 }
 
@@ -206,5 +255,80 @@ func TestSamToolsConfigCarriesTheAgentsOwnNamespaceAndTunables(t *testing.T) {
 	}
 	if got.InspectTimeout != 7*time.Second || got.Proxy.IdleTimeout != 9*time.Second {
 		t.Fatalf("inspect %v / idle %v not taken from config", got.InspectTimeout, got.Proxy.IdleTimeout)
+	}
+}
+
+// The proxy reaches chats only if the server built by New hands its config to every session host.
+func TestNewServerWiresTheSamToolsProxyIntoSessionHosts(t *testing.T) {
+	_, jwksURL := startWorkspaceCreateJWKSServer(t)
+	dir := t.TempDir()
+	srv, err := New(&config.Config{
+		NodeID:                      "node-sam-tools",
+		ControlPlaneURL:             "https://api.example.com",
+		JWKSEndpoint:                jwksURL,
+		JWTIssuer:                   "test-issuer",
+		JWTAudience:                 "workspace-terminal",
+		CookieName:                  "vm_session",
+		SessionTTL:                  time.Hour,
+		SessionCleanupInterval:      time.Hour,
+		SessionMaxCount:             10,
+		WorkspaceDir:                dir,
+		PersistenceDBPath:           filepath.Join(dir, "persistence.db"),
+		ErrorReportDBPath:           filepath.Join(dir, "errors.db"),
+		ErrorReportSpoolDir:         filepath.Join(dir, "error-spool"),
+		EventStoreDBPath:            filepath.Join(dir, "events.db"),
+		MetricsDBPath:               filepath.Join(dir, "metrics.db"),
+		MetricsInterval:             time.Hour,
+		HTTPCallbackTimeout:         time.Second,
+		WorkspaceBuildQueueDepth:    1,
+		SamToolsProxyEnabled:        true,
+		SamToolsProxyInspectTimeout: 7 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	t.Cleanup(func() {
+		if srv.resourceMonitor != nil {
+			_ = srv.resourceMonitor.Close()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Stop(ctx)
+	})
+	got := srv.acpConfig.SamTools
+	if !got.Enabled || got.Inspector == nil || got.Proxy.Transport == nil || got.InspectTimeout != 7*time.Second {
+		t.Fatalf("session hosts get SAM tools config enabled=%v inspector=%v transport=%v inspect=%v",
+			got.Enabled, got.Inspector != nil, got.Proxy.Transport != nil, got.InspectTimeout)
+	}
+	if own, err := samtools.NamespaceID("/proc/self/ns/net"); err == nil && got.HostNamespaceID != own {
+		t.Fatalf("HostNamespaceID = %q, want this process's %q", got.HostNamespaceID, own)
+	}
+}
+
+// A renewal installed by the server reaches the chat's listener: the next call carries the new
+// token, and the agent keeps running (it holds no token, so nothing in it needs replacing).
+func TestRotatedSamMcpTokenReachesTheChatsListenerWithoutARestart(t *testing.T) {
+	h := newRelayHarness(t)
+	listener := startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
+	h.server.sessionHostMu.Lock()
+	h.server.sessionMcpServers = map[string][]acp.McpServerEntry{
+		relayTestWorkspaceID + ":chat-1": {{Name: acp.SamMcpServerName, URL: listener.samURL, Token: "fixture-sam-token"}},
+	}
+	h.server.sessionHostMu.Unlock()
+
+	if !h.server.installRotatedSessionMcpServers(relayTestWorkspaceID, "chat-1", "fixture-sam-token",
+		[]acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: listener.samURL, Token: "fixture-renewed-token"}}) {
+		t.Fatal("the renewed token was not installed")
+	}
+	res, err := http.Post(listener.url(), "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got := listener.lastAuth.Load(); res.StatusCode != http.StatusOK || got == nil || *got != "Bearer fixture-renewed-token" {
+		t.Fatalf("status %d; the call after renewal did not carry the renewed token", res.StatusCode)
+	}
+	if listener.host.Status() != acp.HostReady {
+		t.Fatalf("agent status %s after renewal, want it still running", listener.host.Status())
 	}
 }

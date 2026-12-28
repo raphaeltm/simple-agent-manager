@@ -90,42 +90,40 @@ type Server struct {
 	agentSessions          *agentsessions.Manager
 	acpConfig              acp.GatewayConfig
 	sessionHostMu          sync.Mutex
-	// samToolsPortOfForTest replaces SessionHost.SamToolsProxyPort in isSamToolsProxyPort (tests only).
-	samToolsPortOfForTest func(*acp.SessionHost) int
-	sessionHosts          map[string]*acp.SessionHost
-	sessionRestores       map[string]*sessionRestoreAttempt // guarded by sessionHostMu
-	sessionCreations      map[string]chan struct{}          // guarded by sessionHostMu
-	rememberedSessionsMu  sync.Mutex                        // the files of session_restart_memory.go
-	sessionMcpServers     map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
-	sessionProfileOvr     map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
-	sessionTaskCtx        map[string]taskCallbackContext    // hostKey → task callback ownership context
-	store                 *persistence.Store
-	executionRuntimeID    string
-	errorReporter         *errorreport.Reporter
-	messageReportersMu    sync.RWMutex
-	messageReporters      map[string]*messagereport.Reporter // keyed by workspaceID
-	worktreeCacheMu       sync.RWMutex
-	worktreeCache         map[string]cachedWorktreeList
-	logReader             *logreader.Reader
-	bootLogBroadcasters   *BootLogBroadcasterManager
-	containerDiscovery    *container.Discovery
-	gitHubCLIMu           sync.Mutex
-	gitHubCLIInstalls     map[string]*gitHubCLIInstall // background GitHub CLI installs by workspace (github_cli_install.go)
-	portScannerMu         sync.RWMutex
-	portScanners          map[string]*ports.Scanner
-	portDiscoveries       map[string]*container.Discovery // per-workspace container discovery
-	bootstrapComplete     atomic.Bool
-	selfRestartRequested  atomic.Bool // set once an Operations-approved restart is pending
-	callbackTokenMu       sync.RWMutex
-	callbackToken         string
-	devcontainerCache     *cache.Store          // Stored devcontainer images; nil when the cache is off.
-	tokenRenewal          workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
-	mcpTokenRenewal       samMcpTokenRenewal    // SAM MCP token renewal (workspace_mcp_token_renewal.go)
-	callbacksTerminal     atomic.Bool
-	nodeCallbackMu        sync.Mutex // serializes identity transitions, never held over HTTP
-	callbackResumeC       chan struct{}
-	nodeRepairLastAt      time.Time
-	nodeRepairNow         func() time.Time
+	sessionHosts           map[string]*acp.SessionHost
+	sessionRestores        map[string]*sessionRestoreAttempt // guarded by sessionHostMu
+	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
+	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go
+	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
+	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
+	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context
+	store                  *persistence.Store
+	executionRuntimeID     string
+	errorReporter          *errorreport.Reporter
+	messageReportersMu     sync.RWMutex
+	messageReporters       map[string]*messagereport.Reporter // keyed by workspaceID
+	worktreeCacheMu        sync.RWMutex
+	worktreeCache          map[string]cachedWorktreeList
+	logReader              *logreader.Reader
+	bootLogBroadcasters    *BootLogBroadcasterManager
+	containerDiscovery     *container.Discovery
+	gitHubCLIMu            sync.Mutex
+	gitHubCLIInstalls      map[string]*gitHubCLIInstall // background GitHub CLI installs by workspace (github_cli_install.go)
+	portScannerMu          sync.RWMutex
+	portScanners           map[string]*ports.Scanner
+	portDiscoveries        map[string]*container.Discovery // per-workspace container discovery
+	bootstrapComplete      atomic.Bool
+	selfRestartRequested   atomic.Bool // set once an Operations-approved restart is pending
+	callbackTokenMu        sync.RWMutex
+	callbackToken          string
+	devcontainerCache      *cache.Store          // Stored devcontainer images; nil when the cache is off.
+	tokenRenewal           workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
+	mcpTokenRenewal        samMcpTokenRenewal    // SAM MCP token renewal (workspace_mcp_token_renewal.go)
+	callbacksTerminal      atomic.Bool
+	nodeCallbackMu         sync.Mutex // serializes identity transitions, never held over HTTP
+	callbackResumeC        chan struct{}
+	nodeRepairLastAt       time.Time
+	nodeRepairNow          func() time.Time
 	// restartCheckedHook runs after a restart passed its unlocked credential check and before the
 	// claim re-reads under nodeCallbackMu. Tests only: it lets a write land in that gap.
 	restartCheckedHook     func()
