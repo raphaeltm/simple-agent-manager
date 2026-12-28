@@ -123,6 +123,7 @@ func New(cfg *config.Config) (*Server, error) {
 		EvictionParkTimeout:              cfg.ACPEvictionParkTimeout,
 		RestartDecayWindow:               cfg.ACPRestartDecayWindow,
 		HTTPClient:                       config.NewControlPlaneClient(cfg.HTTPCallbackTimeout),
+		SamTools:                         samToolsConfig(cfg),
 	}
 
 	store, err := openServerPersistence(cfg, errorReporter)

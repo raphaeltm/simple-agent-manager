@@ -1,0 +1,75 @@
+# Local SAM tools proxy: the coding agent holds no SAM tools token (slice a: rented VMs)
+
+SAM task: 01MAXAJDX71BN0KBAC5SD3SJ5V. Idea: 01MAXAHEFM7GTP8V7VBYKQZ26A (decision, design note, history).
+
+## Problem
+
+The VM agent writes the SAM tools (sam-mcp) token into the coding agent's MCP configuration
+(`packages/vm-agent/internal/acp/mcp_servers.go`, `httpHeaders()`; Codex also gets it as
+`SAM_MCP_TOKEN` in its environment). Anything that can get the coding agent to print its
+configuration or environment can carry the token off the machine. Renewal (#3319, #3322) also has
+to restart the idle coding agent so it loads the successor.
+
+Decision (Raphaël, 2026-12-28): the coding agent calls a local address for SAM tools and holds no
+SAM tools credential. The trusted side holds the token, adds it to each request and forwards to
+the control plane. Same design on every runtime, shipped in slices: (a) rented VMs, (b) own Linux,
+(c) Instant, (d) own Macs. This file covers slice (a).
+
+## Research findings
+
+- Control plane builds the sam-mcp entry in one place (`apps/api/src/services/mcp-connection-resolution.ts`,
+  `buildSamMcpEntry`) and sends it in the agent-session body. No control-plane change is needed for (a).
+- VM agent: `server/mcp_servers.go` normalizes, persists (root-only SQLite) and registers entries;
+  every agent-facing consumer reads `acp.SessionHost.mcpServers()`: ACP NewSession/LoadSession
+  (`session_host_handshake.go`), Codex config.toml + env (`session_host_agent_config.go`,
+  `codex_config.go`), Vibe config.toml.
+- SAM `/mcp` is POST-only JSON; GET/DELETE answer 405 (`apps/api/src/routes/mcp/index.ts`). Webhook
+  claims are under `/mcp/webhook-claims/:id`. A reverse proxy with FlushInterval -1 and request
+  context cancellation covers streamed responses and cancellation.
+- A root process can open a listener inside another network namespace (setns, listen, setns back);
+  only that namespace can reach it. Verified locally with a prototype (inside: 200, host: refused).
+- Port exposure: workspace port URLs, `expose_port` and local-forward all go through
+  `server/ports_proxy.go` / `server/local_forward.go`, which call `isOwnListenerTarget`
+  (`server/proxy_guard.go`). In container mode they target the container bridge IP, which a
+  127.0.0.1-bound socket never accepts; in standalone mode they target 127.0.0.1. Extend the guard
+  to refuse the proxy's listener ports by identity.
+- Renewal (`server/workspace_mcp_token_renewal.go`, `restartIdleAgentForRenewedToken`) restarts the
+  idle agent after installing a renewed token; a proxied agent does not need that.
+- SAM's default devcontainer is privileged (`bootstrap.go`). A privileged container can deliberately
+  escape to the host. The proxy removes the token from everything the agent can print or be talked
+  into sending; it does not stop a deliberate escape. Not changed here (coordinator takes it to Raphaël).
+- Out of scope: Codex in SAM provider mode receives the workspace callback token as its AI-proxy key.
+
+## Implementation checklist
+
+- [ ] `internal/samtools`: reverse proxy (adds Authorization from a per-request token lookup,
+      forwards `/mcp` and `/mcp/*` only, Host check, refuses requests with an Origin header,
+      upstream keepalive transport) and listener opening inside a container netns (Linux) or on loopback
+- [ ] SessionHost: open the chat's listener at agent start; agent-facing MCP list replaces the sam-mcp
+      URL with the local URL and an empty token; close on host stop; reopen when the container changes
+- [ ] Codex/Vibe/ACP consume the agent-facing list; Codex no longer requires a sam-mcp bearer token when proxied
+- [ ] Fallback: if the listener cannot open, use today's direct config, record a stored warning naming the
+      one condition (node error reporter), and treat the chat as not proxied everywhere (renewal restart path).
+      Rule 42: backlog task to switch to fail-closed, referenced next to the branch; test named as temporary
+- [ ] Renewal: proxied running agent -> no restart after a renewal
+- [ ] Port guard: workspace port proxy and local forward refuse a SAM tools listener port by identity
+- [ ] Kill switch config field (default on), env-configurable
+- [ ] Docs: security.md token model; what the proxy does and does not protect
+- [ ] Benchmark harness + before/after numbers on a staging rented VM
+
+## Acceptance criteria
+
+- [ ] Agent config, environment and process arguments contain no sam-mcp token on a rented VM (presence test, never the value)
+- [ ] SAM tool calls work through the proxy end to end on a staging rented VM (Claude Code and Codex)
+- [ ] Renewal swaps the token without restarting a proxied agent
+- [ ] A port-exposure request for the proxy port is refused; an ordinary port still works
+- [ ] Listener comes back after agent process restart and VM agent restart; config names the live port
+- [ ] Fallback is recorded in stored data and the chat is never treated as proxied
+- [ ] Benchmark numbers (p50/p95/p99 small calls, large payloads, parallel chats, VM agent CPU/memory) in PR and idea
+
+## References
+
+- `.claude/rules/54-vm-agent-rollout-compatibility.md`, `.claude/rules/61-guards-must-cover-every-runtime.md`,
+  `.claude/rules/42-no-untracked-degrading-placeholders.md`, `.claude/rules/74-proxy-signals-must-match-the-condition.md`
+- `tasks/archive/2026-03-07-agent-platform-awareness-mcp.md`
+- PRs #3319, #3322, #3328

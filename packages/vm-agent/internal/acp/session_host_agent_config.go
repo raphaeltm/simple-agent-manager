@@ -83,7 +83,8 @@ func (h *SessionHost) writeCodexStartupConfig(ctx context.Context, cred *agentCr
 	// carry the credential in the URL itself — and generateCodexMcpConfig already omits
 	// bearer_token_env_var for those. Failing closed on all of them would mean one no-auth
 	// connection blocks every Codex session for that user.
-	mcpServers := h.mcpServers() // one snapshot: validated, written and logged together
+	mcpServers := h.agentMcpServers() // one snapshot: validated, written and logged together
+	proxied := h.AgentUsesSamToolsProxy()
 	names := ResolveMcpServerNames(mcpServers)
 	for i, server := range mcpServers {
 		switch {
@@ -91,7 +92,7 @@ func (h *SessionHost) writeCodexStartupConfig(ctx context.Context, cred *agentCr
 			return fmt.Errorf("cannot start Codex with SAM MCP enabled: mcp server %d has a blank URL", i)
 		case strings.ContainsAny(server.URL, "\r\n"):
 			return fmt.Errorf("cannot start Codex with SAM MCP enabled: mcp server %d URL contains CR/LF characters", i)
-		case names[i] == SamMcpServerName && strings.TrimSpace(server.Token) == "":
+		case names[i] == SamMcpServerName && !proxied && strings.TrimSpace(server.Token) == "":
 			return fmt.Errorf("cannot start Codex with SAM MCP enabled: mcp server %d is missing its bearer token (SAM_MCP_TOKEN)", i)
 		case strings.ContainsAny(server.Token, "\r\n"):
 			return fmt.Errorf("cannot start Codex with SAM MCP enabled: mcp server %d bearer token contains CR/LF characters", i)
@@ -164,7 +165,7 @@ func (h *SessionHost) writeOpenCodeStartupConfig(ctx context.Context, cred *agen
 
 func (h *SessionHost) writeVibeStartupConfig(ctx context.Context, startup *agentStartup) {
 	activeModel := resolveVibeActiveModel(startup.settings)
-	mcpServers := h.mcpServers()
+	mcpServers := h.agentMcpServers()
 	err := writeVibeConfigToContainer(ctx, startup.containerID, h.config.ContainerUser, activeModel, mcpServers)
 	if err != nil {
 		slog.Warn("Failed to write Vibe config.toml",

@@ -279,6 +279,11 @@ type Config struct {
 	McpTokenRenewalRetryDelay     time.Duration
 	McpTokenRenewalMaxRetryDelay  time.Duration
 	McpTokenRenewalSettlingWindow time.Duration
+	// Local SAM tools proxy (sam_tools_proxy.go).
+	SamToolsProxyEnabled               bool
+	SamToolsProxyResponseHeaderTimeout time.Duration
+	SamToolsProxyReadHeaderTimeout     time.Duration
+	SamToolsProxyMaxIdleConnsPerHost   int
 
 	// Error reporting settings - configurable per constitution principle XI
 	ErrorReportFlushInterval  time.Duration // Background flush interval (default: 30s)
