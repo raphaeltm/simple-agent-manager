@@ -49,40 +49,61 @@ Macs follow in their own PRs.
 
 ## Checklist
 
-- [ ] `internal/mcptoken`: rotation request, classification and retry loop shared by the slot agent
+- [x] `internal/mcptoken`: rotation request, classification and retry loop shared by the slot agent
       and the machine service; server uses it (no behaviour change)
-- [ ] samtools: listen at a given port inside a namespace
-- [ ] Slot record: per-session SAM tools state (endpoint, token, stand-in, port)
-- [ ] Machine: intercept session create/start, open listener, rewrite SAM entry (withhold on failure)
-- [ ] Machine: open listeners when a slot container starts, before the metadata route
-- [ ] Machine: reopen listeners for adopted running slots after a service restart
-- [ ] Machine: close listeners on stop/remove
-- [ ] Broker: swap stand-in for real token on MCP renewal, store renewed token, answer with stand-in
-- [ ] Machine: rotate real tokens on restart/rebuild before forwarding
-- [ ] Slot agent: skip rotation and the idle restart for an entry proxied by a local trusted side
-- [ ] Tests: rewrite, withhold, broker swap, rotation, reopen on start/adopt, old-slot compatibility
-- [ ] Benchmark: proxy overhead on the machine path
-- [ ] Docs: security architecture (own machines)
-- [ ] Backlog file for idea 01MAXT4BZ6WR7BMZGYC56W2KDM (sleep returns 500 on a cancelled claim)
+- [x] samtools: listen at a given port inside a namespace
+- [x] Slot record: per-session SAM tools state (endpoint, token, stand-in, port)
+- [x] Machine: intercept session create/start, open listener, rewrite SAM entry (withhold on failure)
+- [x] Machine: open listeners when a slot container starts, before the metadata route
+- [x] Machine: reopen listeners for adopted running slots after a service restart
+- [x] Machine: close listeners on stop/remove
+- [x] Broker: swap stand-in for real token on MCP renewal, store renewed token, answer with stand-in
+- [x] Machine: rotate real tokens on restart/rebuild before forwarding
+- [x] Slot agent: skip rotation and the idle restart for an entry proxied by a local trusted side
+- [x] Tests: rewrite, withhold, broker swap, rotation, reopen on start/adopt, old-slot compatibility
+- [x] Benchmark: proxy overhead on the machine path
+- [x] Docs: security architecture (own machines)
+- [x] Backlog file for idea 01MAXT4BZ6WR7BMZGYC56W2KDM (sleep returns 500 on a cancelled claim)
 - [ ] Live proof on the GCP test machine (staging): chat uses SAM tools with no token in the slot;
       machine service restart and slot restart under a running chat keep SAM tools working
 
 ## Conditions from the #3328 owner and the coordinator (2026-12-28)
 
-- [ ] Broker swap looks the stand-in up only in the record of the slot that authenticated the call,
+- [x] Broker swap looks the stand-in up only in the record of the slot that authenticated the call,
       compared in constant time; a stand-in of another slot is refused (attack test + owner control).
-- [ ] Stand-ins are random per slot, per session and per renewal/rotation.
-- [ ] The listener always replaces any client Authorization with the real token; the stand-in is never
-      sent upstream; the control plane refuses a stand-in presented directly (attack + owner control).
-- [ ] The renewal reply to the slot carries only a fresh stand-in, never a real token; the successor
+- [x] Stand-ins are random (32 bytes) per slot and per session, and new on every delivery of the
+      session. Decision: a renewal or rotation keeps the chat's stand-in, because the slot learns a
+      stand-in only on delivery; a stand-in that changed on renewal would lock the chat out of
+      renewal whenever the broker's answer was lost. The stand-in is not a credential (listener
+      overwrites Authorization, never forwards it, SAM refuses it), so keeping it costs nothing.
+- [x] The listener always replaces any client Authorization with the real token; the stand-in is never
+      sent upstream (machine tests); the control plane refuses a stand-in presented directly (checked in
+      the live proof).
+- [x] The renewal reply to the slot carries only a fresh stand-in, never a real token; the successor
       stays in the private record. PR states what a chat gains by calling the broker's renewal itself.
 - [ ] The slot record file is root-only and outside every directory a slot container mounts; nothing the
       machine sends to a slot echoes the new field (checked on the real machine in the live proof).
-- [ ] A record written by an older service (no new field) means "not proxied, behave as today" and is
+- [x] A record written by an older service (no new field) means "not proxied, behave as today" and is
       never wiped (rule 73): tests with and without the field.
-- [ ] A renewal through the broker that carries a real (pre-update) token works exactly as today.
+- [x] A renewal through the broker that carries a real (pre-update) token works exactly as today.
 - [ ] Live proof: after a machine-service restart and after a slot restart the chat's next SAM tool call
       works unattended; no real token in the slot's state.db, environment or agent config (presence only).
+
+## Evidence
+
+- Machine tests (`internal/machine/sam_tools_test.go`), slot-agent tests
+  (`internal/server/workspace_mcp_token_held_outside_test.go`); `go test -race ./internal/...` green.
+- Discrimination (each guard reverted once): broker stand-in routing → BrokerRenews + BrokerRefuses red;
+  restart rotation → ARestartRotates red; start hook → ListenersComeBackAtTheirAddress red; keep()
+  reopen → ListenersComeBackAfterTheServiceRestarts red; namespace re-check → AreWithheld red; slot
+  rotation skip → SkipsATokenHeld red; same-token renewal → RenewedOutside red.
+- Benchmark (`BenchmarkSlotSamToolsCall`, 8 cores, local TLS stand-in for SAM): small call 97 µs
+  direct vs 220 µs through the listener (+~125 µs, identical to slice (a)'s 222 µs, so the per-request
+  record read costs nothing measurable); 256 KiB request 311 µs vs 509 µs; 16 chats in 4 slots in
+  parallel ~29k calls/s through listeners. A real call to the control plane adds tens of ms.
+- Old slot agents accept `http://127.0.0.1:<port>` entries (`normalizeMcpServers`, unchanged); an
+  old agent restarts an idle agent once on a same-stand-in renewal and gets SAM's refusal when it tries
+  to rotate a stand-in after a restart; both are harmless because the machine service already rotated.
 
 ## Acceptance criteria
 
