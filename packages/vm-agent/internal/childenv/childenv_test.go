@@ -120,9 +120,10 @@ func TestHardenProcessBlocksSameUserReadsOfEnviron(t *testing.T) {
 	}
 }
 
-// The same holds for the process's memory, where a running agent keeps the credentials it was given
-// or fetched: a same-user process finds the credential in a dumpable process's memory
-// (/proc/<pid>/mem), and cannot open a hardened process's memory, or its map, at all. On a person's
+// The same holds for the process's memory: a same-user process finds the credential the process was
+// started with in a dumpable process's memory (/proc/<pid>/mem), and can open neither a hardened
+// process's memory nor its map. The protection is the process's dumpable flag, whichever process
+// reads, so it covers what the process holds anywhere in its memory. On a person's
 // own Linux machine this is what keeps a coding agent from the slot agent's workspace credential
 // (acp.prepareAIRoute).
 func TestHardenProcessBlocksSameUserReadsOfMemory(t *testing.T) {
@@ -174,6 +175,13 @@ func TestHardenProcessBlocksSameUserReadsOfMemory(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatal("hardened helper's memory opened without error")
+			}
+			// Each file separately: the map read failing must not hide an open memory file.
+			for _, name := range []string{"maps", "mem"} {
+				if f, openErr := os.Open(filepath.Join(proc, name)); openErr == nil {
+					_ = f.Close()
+					t.Fatalf("hardened helper's %s opened for the same user", name)
+				}
 			}
 		})
 	}

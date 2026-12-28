@@ -61,8 +61,9 @@ const (
 // A Linux slot on a person's own machine has a network namespace of its own
 // (SamToolsConfig.OwnNetwork), so the listener opens on this process's loopback and the coding agent
 // gets the local address as on a rented VM. What that boundary rests on: the coding agent runs as
-// this process's user and is its child, so it no longer finds the credential in its environment,
-// arguments, configuration or files, but this process still holds it in memory. Reading another
+// this process's user and is its child. What a SAM AI proxy chat is itself configured with (its
+// environment, arguments and configuration) no longer holds the credential; chats in other provider
+// modes are configured as before. This process still holds it in memory. Reading another
 // process's memory or environment as the same user needs that process to be dumpable or the reader
 // to hold CAP_SYS_PTRACE; the slot agent and slot-init are made non-dumpable (childenv.HardenProcess)
 // and the slot container drops every capability with no-new-privileges. If hardening fails it is
