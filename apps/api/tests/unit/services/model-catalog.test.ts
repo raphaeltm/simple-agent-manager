@@ -175,7 +175,10 @@ describe('model catalog service', () => {
         .some((model) => model.id === 'opencode-go/glm-5.4')
     ).toBe(true);
     const fallbackIds = catalog.groups.flatMap((group) => group.models).map((model) => model.id);
-    expect(fallbackIds).toHaveLength(125);
+    expect(fallbackIds).toHaveLength(130);
+    expect(fallbackIds).toContain('opencode/claude-sonnet-5-6');
+    expect(fallbackIds).toContain('opencode-go/kimi-k3.2-flash');
+    expect(fallbackIds).not.toContain('opencode/subq-savant-1.4-free');
     expect(catalog.groups.flatMap((group) => group.models)).toContainEqual({
       id: 'opencode/deepseek-v4.1-flash',
       name: 'DeepSeek V4.1 Flash 1214',

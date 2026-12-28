@@ -74,8 +74,10 @@ describe('model-catalog', () => {
       expect(namesById.get('gpt-5.5')).toBe('GPT-5.5 (API key only)');
       expect(namesById.get('gpt-5.2')).toContain('Deprecated for ChatGPT sign-in');
       expect(namesById.get('gpt-5.4-mini')).toContain('API key only');
-      expect(namesById.get('gpt-5.6-sol')).toContain('Retiring from Codex 2026-12-23');
-      expect(namesById.get('gpt-5.6-terra')).toContain('Retiring from Codex 2026-12-23');
+      expect(namesById.get('gpt-5.6-sol')).toContain('Legacy; API key or eligible workspace only');
+      expect(namesById.get('gpt-5.6-terra')).toContain(
+        'Legacy; API key or eligible workspace only'
+      );
       // The coordinated CLI/adapter upgrade also supports GPT-6.2.
       expect(namesById.has('gpt-6.2-astra')).toBe(true);
       expect(namesById.has('gpt-6.2-sol')).toBe(true);
@@ -211,9 +213,15 @@ describe('model-catalog', () => {
       const groups = getModelGroupsForAgent('opencode');
       expect(groups.length).toBeGreaterThanOrEqual(2);
       const allModels = groups.flatMap((g) => g.models);
-      expect(allModels).toHaveLength(125);
+      expect(allModels).toHaveLength(130);
       for (const [id, name] of [
         ['opencode/gemini-helium', 'Gemini Helium'],
+        ['opencode/claude-sonnet-5-6', 'Claude Sonnet 5.6'],
+        ['opencode/claude-opus-5-6', 'Claude Opus 5.6'],
+        ['opencode/subq-savant-1.5', 'SubQ Savant 1.5'],
+        ['opencode-go/subq-savant-1.5', 'SubQ Savant 1.5'],
+        ['opencode-go/kimi-k3.2-flash', 'Kimi K3.2 Flash'],
+        ['opencode/hy4-flash-free', 'Hy4.1 flash Free'],
         ['opencode/muse-ember-1.1', 'Muse Ember 1.1'],
         ['opencode/deepseek-v4.1-flash-fast', 'DeepSeek V4.1 Flash 1214 Fast'],
         ['opencode/minimax-m3.1-flash', 'MiniMax M3.1 Flash'],
@@ -237,11 +245,11 @@ describe('model-catalog', () => {
         ['opencode/qwen3.8-omni-flash', 'Qwen3.8 Omni Flash'],
         ['opencode/gpt-6.2-astra', 'GPT-6.2 Astra'],
         ['opencode/gpt-6.2-sol', 'GPT-6.2 Sol'],
-        ['opencode/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
+        ['opencode/subq-savant-1.4', 'SubQ Savant 1.4'],
         ['opencode/kimi-k3.1-pro', 'Kimi K3.1 Pro'],
         ['opencode-go/step-5', 'Step 5'],
-        ['opencode-go/hy4-flash', 'Hy4 flash'],
-        ['opencode-go/subq-savant-1.4-free', 'SubQ Savant 1.4 Free'],
+        ['opencode-go/hy4-flash', 'Hy4.1 flash'],
+        ['opencode-go/subq-savant-1.4', 'SubQ Savant 1.4'],
         ['opencode-go/glm-5.4', 'GLM-5.4'],
         ['opencode-go/beam-contributor', 'Beam Contributor'],
         ['opencode-go/minimax-m4', 'MiniMax M4'],
@@ -250,6 +258,8 @@ describe('model-catalog', () => {
         expect(allModels.find((model) => model.id === id)?.name, id).toBe(name);
       }
       for (const id of [
+        'opencode/subq-savant-1.4-free',
+        'opencode-go/subq-savant-1.4-free',
         'opencode/tidepool-alpha-free',
         'opencode-go/muse-ember-1.1-free',
         'opencode-go/muse-spark-1.2-contributor',
