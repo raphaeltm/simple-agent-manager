@@ -2,8 +2,10 @@ package samtools
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -175,6 +177,150 @@ func TestAIRouteRefusesACallWithAnotherKey(t *testing.T) {
 			res, _ := do(t, "POST", localURL(proxy, "/ai/v1/responses"), map[string]string{"Authorization": tc.auth}, nil)
 			if reached := len(cp.seen()) == 1; res.StatusCode != tc.want || reached != (tc.want == http.StatusOK) {
 				t.Fatalf("status = %d, want %d; reached SAM: %v", res.StatusCode, tc.want, reached)
+			}
+		})
+	}
+}
+
+// SAM's own-key address takes the workspace credential in its path. The agent's address names none, only
+// the listed calls are forwarded, and no other credential travels with them.
+func TestOwnKeyRouteAddsTheCredentialToThePath(t *testing.T) {
+	const base = "/ai/proxy/" + pathCredential + "/"
+	for _, tc := range []struct {
+		base, method, path, upstream string
+	}{
+		{base + "anthropic", "POST", "/ai/proxy/chat/anthropic/v1/messages?beta=true", "/ai/proxy/" + testAIToken + "/anthropic/v1/messages"},
+		{base + "anthropic", "POST", "/ai/proxy/chat/anthropic/v1/messages/count_tokens", "/ai/proxy/" + testAIToken + "/anthropic/v1/messages/count_tokens"},
+		{base + "openai/v1", "POST", "/ai/proxy/chat/openai/v1/responses", "/ai/proxy/" + testAIToken + "/openai/v1/responses"},
+		{base + "anthropic", "POST", "/ai/proxy/chat/openai/v1/responses", ""},
+		{base + "anthropic", "POST", "/ai/anthropic/v1/messages", ""},
+		{base + "anthropic", "POST", "/ai/proxy/other/anthropic/v1/messages", ""},
+		{base + "anthropic", "POST", "/ai/proxy/chat/anthropic/v1/messages/../../../../../api/workspaces/w/agent-key", ""},
+		{base + "anthropic", "GET", "/ai/proxy/chat/anthropic/v1/messages", ""},
+		{"/ai/anthropic", "POST", "/ai/proxy/chat/anthropic/v1/messages", ""}, // a chat in SAM AI proxy mode
+	} {
+		t.Run(tc.base+" "+tc.method+" "+tc.path, func(t *testing.T) {
+			got := make(chan *http.Request, 1)
+			cp := newFakeControlPlane(t, func(w http.ResponseWriter, r *http.Request) { got <- r })
+			proxy := openAIProxy(t, cp.Server, tc.base)
+			res, _ := do(t, tc.method, localURL(proxy, tc.path), map[string]string{"X-Api-Key": AIStandInKey, "Authorization": "Bearer " + AIStandInKey}, nil)
+			if tc.upstream == "" {
+				if res.StatusCode != http.StatusNotFound || len(got) != 0 {
+					t.Fatalf("status = %d, %d calls reached SAM; want 404 and none", res.StatusCode, len(got))
+				}
+				return
+			}
+			r := receive(t, got)
+			_, query, _ := strings.Cut(tc.path, "?")
+			if r.URL.Path != tc.upstream || r.URL.RawQuery != query {
+				t.Fatal("SAM did not get the call at its own-key address")
+			}
+			if len(r.Header.Values("Authorization")) != 0 || r.Header.Get("X-Api-Key") != "" {
+				t.Fatal("a credential header travelled with the call")
+			}
+		})
+	}
+	cp := newFakeControlPlane(t, nil)
+	proxy := openAIProxy(t, cp.Server, base+"anthropic")
+	if got, err := proxy.AIBaseURL(cp.URL + base + "anthropic"); err != nil || got != localURL(proxy, "/ai/proxy/chat/anthropic") {
+		t.Fatalf("AIBaseURL = %q, %v", got, err)
+	}
+}
+
+func openRefreshProxy(t *testing.T, transport http.RoundTripper, logger *slog.Logger, refresh Upstream) *Proxy {
+	t.Helper()
+	proxy, err := Open(Config{Transport: transport, Logger: logger, CodexRefresh: refresh}, ContainerNamespace{},
+		func() (string, string, bool) { return "", "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proxy.Close() })
+	return proxy
+}
+
+// A Codex sign-in renewal reaches SAM's one renewal address with the listener's credential, whatever
+// query, header or path the caller tries.
+func TestCodexRefreshRoute(t *testing.T) {
+	const endpoint = "/api/auth/codex-refresh"
+	for _, tc := range []struct {
+		name, method, path string
+		up                 Upstream
+		want               int
+	}{
+		{name: "renewal", method: "POST", path: CodexRefreshPath, want: 200},
+		{name: "another credential in the query", method: "POST", path: CodexRefreshPath + "?token=client-value&x=1", want: 200},
+		{name: "GET", method: "GET", path: CodexRefreshPath, want: 404},
+		{name: "below it", method: "POST", path: CodexRefreshPath + "/x", want: 404},
+		{name: "SAM's own path", method: "POST", path: endpoint, want: 404},
+		{name: "a chat without a subscription", method: "POST", path: CodexRefreshPath, want: 503,
+			up: func() (string, string, bool) { return "", "", false }},
+		{name: "no credential", method: "POST", path: CodexRefreshPath, want: 503,
+			up: func() (string, string, bool) { return "https://api.example.test" + endpoint, "", true }},
+		{name: "plain http", method: "POST", path: CodexRefreshPath, want: 503,
+			up: func() (string, string, bool) { return "http://api.example.test" + endpoint, testAIToken, true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := make(chan *http.Request, 1)
+			cp := newFakeControlPlane(t, func(w http.ResponseWriter, r *http.Request) { got <- r })
+			up := tc.up
+			if up == nil {
+				up = func() (string, string, bool) { return cp.URL + endpoint, testAIToken, true }
+			}
+			proxy := openRefreshProxy(t, cp.Client().Transport, nil, up)
+			if proxy.CodexRefreshURL() != localURL(proxy, CodexRefreshPath) {
+				t.Fatal("the address given to Codex is not the renewal path")
+			}
+			res, _ := do(t, tc.method, localURL(proxy, tc.path), map[string]string{"Authorization": "Bearer client-value"}, nil)
+			if res.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", res.StatusCode, tc.want)
+			}
+			if tc.want != 200 {
+				if len(got) != 0 {
+					t.Fatal("a refused renewal reached SAM")
+				}
+				return
+			}
+			r := receive(t, got)
+			if r.URL.Path != endpoint || r.URL.RawQuery != "token="+testAIToken || r.Header.Get("Authorization") != "" {
+				t.Fatal("SAM did not get exactly its renewal address with the listener's credential")
+			}
+		})
+	}
+}
+
+// The credential is part of these two addresses, so neither a failure nor its log may show one.
+func TestAddressesWithACredentialAreNeverShown(t *testing.T) {
+	var logged bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	down := httptest.NewTLSServer(http.NotFoundHandler())
+	transport := down.Client().Transport
+	down.Close()
+	for name, call := range map[string]func() (*Proxy, string){
+		"renewal": func() (*Proxy, string) {
+			return openRefreshProxy(t, transport, logger, func() (string, string, bool) {
+				return down.URL + "/api/auth/codex-refresh", testAIToken, true
+			}), CodexRefreshPath
+		},
+		"own key": func() (*Proxy, string) {
+			proxy, err := Open(Config{Transport: transport, Logger: logger, AI: func() (string, string, bool) {
+				return down.URL + "/ai/proxy/" + pathCredential + "/anthropic", testAIToken, true
+			}}, ContainerNamespace{}, func() (string, string, bool) { return "", "", false })
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = proxy.Close() })
+			return proxy, "/ai/proxy/chat/anthropic/v1/messages"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logged.Reset()
+			proxy, path := call()
+			res, body := do(t, "POST", localURL(proxy, path), nil, nil)
+			if res.StatusCode != http.StatusBadGateway || !strings.Contains(logged.String(), "did not answer") {
+				t.Fatalf("control: status %d, logged %q", res.StatusCode, logged.String())
+			}
+			if strings.Contains(body+logged.String(), testAIToken) {
+				t.Fatal("the credential is in the answer or the log")
 			}
 		})
 	}

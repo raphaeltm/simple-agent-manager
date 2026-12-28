@@ -16,8 +16,10 @@ import (
 // key is a fixed stand-in SAM accepts nowhere, and the listener adds the token, read for every
 // request, so a renewal needs no agent restart.
 //
-// Only SAM AI proxy mode is covered. A person's own API key or subscription is not SAM's credential
-// and keeps its configuration.
+// Two of a person's own sign-ins need the workspace credential as well, and use the same listener: an
+// own key at a custom address, which SAM adds on its side (the *-passthrough providers), and a Codex
+// subscription, whose renewals SAM serializes. Every other own key or subscription keeps its
+// configuration: nothing in it is SAM's.
 
 // aiRouteKeySource marks a credential this process pointed at the local AI route. It never comes
 // from the control plane.
@@ -25,9 +27,20 @@ const aiRouteKeySource = "local-ai-route"
 
 // aiRoute is one agent start's route through the listener.
 type aiRoute struct {
-	upstreamBase string          // the AI proxy base SAM returned with the agent key
+	upstreamBase string          // the AI proxy base SAM returned with the agent key, "" for a renewal route
+	refresh      string          // SAM's Codex renewal address, "" for a model route
 	proxy        *samtools.Proxy // the listener whose address the agent is configured with
 }
+
+// aiRouteUse is why an agent start needs the workspace credential, or aiRouteUnused.
+type aiRouteUse int
+
+const (
+	aiRouteUnused       aiRouteUse = iota
+	aiRouteSamModels               // SAM AI proxy mode: SAM pays for the model
+	aiRouteOwnKey                  // a person's own key at a custom address
+	aiRouteCodexRenewal            // a person's Codex subscription
+)
 
 // Reasons an agent start in SAM AI proxy mode does not use the local route, besides the listener's
 // own (samToolsFallback*). Each names one condition, so stored records can be counted (rule 74).
@@ -41,19 +54,38 @@ const (
 
 // Messages of the stored records, one per outcome.
 const (
-	aiRouteRefusedReport = "Agent not started: no local route to SAM's AI proxy"
-	aiRouteDirectReport  = "Agent started with the workspace credential as its AI key"
+	aiRouteRefusedReport      = "Agent not started: no local route to SAM's AI proxy"
+	aiRouteDirectReport       = "Agent started with the workspace credential as its AI key"
+	aiRouteDirectRenewReport  = "Codex started with the workspace credential in its sign-in renewal address"
+	aiRouteDirectOwnKeyReport = "Agent started with the workspace credential in its custom AI address"
 )
 
-// prepareAIRoute decides, for one agent start, how an agent in SAM AI proxy mode reaches the proxy.
-// It returns the credential the agent process gets: cred itself in every other mode, or a copy with
-// a local address and the stand-in. If the route cannot be opened the start fails: every condition
-// is either one code inside the container can cause, or one its devcontainer or the installation
-// must fix, and an agent without an AI key could not answer anyway.
+func (u aiRouteUse) directReport() string {
+	switch u {
+	case aiRouteCodexRenewal:
+		return aiRouteDirectRenewReport
+	case aiRouteOwnKey:
+		return aiRouteDirectOwnKeyReport
+	default:
+		return aiRouteDirectReport
+	}
+}
+
+// prepareAIRoute decides, for one agent start, how an agent whose AI access needs the workspace
+// credential gets it. It returns the credential the agent process gets: cred itself in every other
+// mode, or a copy with a local address and, for model calls, the stand-in.
 //
-// Two cases still hand the workspace credential over, and each such start is recorded with its reason:
+// In SAM AI proxy mode a route that cannot be opened fails the start: every condition is either one
+// code inside the container can cause, or one its devcontainer or the installation must fix, and an
+// agent without an AI key could not answer anyway.
+//
+// These cases still hand the workspace credential over, and each such start is recorded with its
+// reason:
 //   - the operator turned the route off (SAM_AI_PROXY_LOCAL_ENABLED=false). The switch is temporary;
 //     removing it is tracked by tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md (rule 42).
+//   - a person's own key or Codex subscription whose route could not be opened. Temporary, until
+//     production shows how often that happens; refusing those starts is tracked by
+//     tasks/backlog/2026-12-28-sam-tools-proxy-fail-closed.md (rule 42).
 //   - no devcontainer: Instant chats and people's own machines, where the coding agent runs as this
 //     process's user and a trusted side outside this process has to hold the credential. Those are
 //     later slices (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
@@ -62,55 +94,89 @@ const (
 // can start one agent over another without a stop between them.
 func (h *SessionHost) prepareAIRoute(ctx context.Context, containerID, agentType string, cred *agentCredential) (*agentCredential, error) {
 	h.samTools.ai.Store(nil)
-	if !usesSamAIProxy(agentType, cred) {
+	use := h.aiRouteUseOf(agentType, cred)
+	if use == aiRouteUnused {
 		return cred, nil
 	}
 	if containerID == "" {
-		h.recordDirectAIKey("info", aiRouteRuntimeNotCovered, "standalone")
+		h.recordDirectAIKey("info", use, aiRouteRuntimeNotCovered, "standalone", nil)
 		return cred, nil
 	}
 	if !h.config.SamTools.AIRoute {
-		h.recordDirectAIKey("warn", aiRouteSwitchedOff, "devcontainer")
+		h.recordDirectAIKey("warn", use, aiRouteSwitchedOff, "devcontainer", nil)
 		return cred, nil
 	}
-	base := cred.inferenceConfig.BaseURL
-	if err := h.checkAIEndpoint(base); err != nil {
-		return nil, h.refuseAIRoute(aiRouteEndpointNotSAM, err)
+	local, reason, err := h.openAIRoute(ctx, containerID, use, cred)
+	switch {
+	case err == nil:
+		return local, nil
+	case use == aiRouteSamModels:
+		return nil, h.refuseAIRoute(reason, err)
+	default:
+		h.samTools.dropListener()
+		h.recordDirectAIKey("warn", use, reason, "devcontainer", err)
+		return cred, nil
+	}
+}
+
+// openAIRoute opens the listener for one use and returns the agent's own copy of its credential, or
+// the one condition that stopped it.
+func (h *SessionHost) openAIRoute(ctx context.Context, containerID string, use aiRouteUse, cred *agentCredential) (*agentCredential, string, error) {
+	upstream := h.codexRefreshEndpoint()
+	if use != aiRouteCodexRenewal {
+		upstream = cred.inferenceConfig.BaseURL
+		if err := h.checkAIEndpoint(upstream); err != nil {
+			return nil, aiRouteEndpointNotSAM, err
+		}
 	}
 	if h.callbackToken() == "" {
-		return nil, h.refuseAIRoute(aiRouteCallbackTokenMissing, errors.New("no workspace callback token"))
+		return nil, aiRouteCallbackTokenMissing, errors.New("no workspace callback token")
+	}
+	if !samtools.UsableEndpoint(upstream) {
+		return nil, aiRouteEndpointNotHTTPS, errors.New("SAM's address is not an https URL")
 	}
 	proxy, reason, err := h.openLocalListener(ctx, containerID)
 	if err != nil {
-		return nil, h.refuseAIRoute(reason, err)
+		return nil, reason, err
 	}
-	localBase, err := proxy.AIBaseURL(base)
-	if err != nil {
-		return nil, h.refuseAIRoute(aiRouteEndpointNotHTTPS, err)
-	}
-	h.samTools.ai.Store(&aiRoute{upstreamBase: base, proxy: proxy})
-
 	local := *cred
+	if use == aiRouteCodexRenewal {
+		h.samTools.ai.Store(&aiRoute{refresh: upstream, proxy: proxy})
+		local.codexRefreshURL = proxy.CodexRefreshURL()
+		return &local, "", nil
+	}
+	localBase, err := proxy.AIBaseURL(upstream)
+	if err != nil {
+		return nil, aiRouteEndpointNotHTTPS, err
+	}
+	h.samTools.ai.Store(&aiRoute{upstreamBase: upstream, proxy: proxy})
 	inference := *cred.inferenceConfig
 	inference.BaseURL = localBase
 	inference.APIKeySource = aiRouteKeySource
 	local.inferenceConfig = &inference
 	local.credential = samtools.AIStandInKey
-	return &local, nil
+	return &local, "", nil
 }
 
-// usesSamAIProxy reports SAM AI proxy mode: SAM pays for the model and the workspace credential is
-// the key. The same key source also serves a person's own key with a custom address (the
-// *-passthrough providers), which this route does not handle.
-func usesSamAIProxy(agentType string, cred *agentCredential) bool {
-	if cred == nil || cred.inferenceConfig == nil || cred.inferenceConfig.APIKeySource != "callback-token" {
-		return false
+// aiRouteUseOf reports why this start would be given the workspace credential for its AI access.
+func (h *SessionHost) aiRouteUseOf(agentType string, cred *agentCredential) aiRouteUse {
+	if cred == nil {
+		return aiRouteUnused
+	}
+	if _, renews := h.codexRefreshProxyEnv(agentType, cred); renews {
+		return aiRouteCodexRenewal
+	}
+	if cred.inferenceConfig == nil || cred.inferenceConfig.APIKeySource != "callback-token" {
+		return aiRouteUnused
 	}
 	provider := cred.inferenceConfig.Provider
 	if _, supported := proxyEnvDescriptorFor(agentType, provider); !supported {
-		return false // injectProxyCredential refuses the start
+		return aiRouteUnused // injectProxyCredential refuses the start
 	}
-	return provider == "anthropic-proxy" || provider == "openai-proxy"
+	if strings.HasSuffix(provider, "-passthrough") {
+		return aiRouteOwnKey
+	}
+	return aiRouteSamModels
 }
 
 // checkAIEndpoint refuses an AI proxy address on another host than SAM's API: the workspace
@@ -134,21 +200,36 @@ func (h *SessionHost) checkAIEndpoint(base string) error {
 // aiUpstream is the AI proxy base and the workspace credential as they are now.
 func (h *SessionHost) aiUpstream() (string, string, bool) {
 	route := h.samTools.ai.Load()
-	if route == nil {
+	if route == nil || route.upstreamBase == "" {
 		return "", "", false
 	}
 	return route.upstreamBase, h.callbackToken(), true
 }
 
-func (h *SessionHost) recordDirectAIKey(level, reason, runtime string) {
-	slog.Warn("Agent gets the workspace credential as its AI key",
-		"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "runtime", runtime)
-	h.reportLifecycle(level, aiRouteDirectReport, map[string]interface{}{
+// codexRefreshUpstream is SAM's Codex renewal address and the workspace credential as they are now.
+func (h *SessionHost) codexRefreshUpstream() (string, string, bool) {
+	route := h.samTools.ai.Load()
+	if route == nil || route.refresh == "" {
+		return "", "", false
+	}
+	return route.refresh, h.callbackToken(), true
+}
+
+// recordDirectAIKey stores that a start got the workspace credential, and why. cause is nil when no
+// failure led to it.
+func (h *SessionHost) recordDirectAIKey(level string, use aiRouteUse, reason, runtime string, cause error) {
+	record := map[string]interface{}{
 		"sessionId": h.config.SessionID,
 		"reason":    reason,
 		"runtime":   runtime,
 		"outcome":   "direct",
-	})
+	}
+	if cause != nil {
+		record["detail"] = truncateString(cause.Error(), diagnosticErrorMaxBytes)
+	}
+	slog.Warn(use.directReport(),
+		"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "runtime", runtime, "error", cause)
+	h.reportLifecycle(level, use.directReport(), record)
 }
 
 // refuseAIRoute records the refusal, closes the listener (no agent will use it) and returns the error

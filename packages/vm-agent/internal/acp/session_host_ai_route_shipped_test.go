@@ -3,6 +3,8 @@ package acp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -158,6 +160,94 @@ func runShippedCLI(t *testing.T, h aiHarness, binary string, args []string, opti
 	if keys == 0 {
 		t.Error("control: the CLI sent no key at all, so nothing was checked")
 	}
+}
+
+// The pinned Codex, on a subscription whose sign-in has expired, renews it at the local address a real
+// chat start gives it, even in a devcontainer behind an HTTP proxy, and keeps the renewed sign-in.
+//
+//	SAM_STEER_CODEX=$(command -v codex) go test ./internal/acp -run TestShippedCodexRenewsItsSignInLocally -v
+func TestShippedCodexRenewsItsSignInLocally(t *testing.T) {
+	codex := os.Getenv("SAM_STEER_CODEX")
+	if codex == "" {
+		if os.Getenv(requireRealClaudeAdapterEnv) == "1" {
+			t.Fatalf("%s=1 but SAM_STEER_CODEX is unset", requireRealClaudeAdapterEnv)
+		}
+		t.Skip("set SAM_STEER_CODEX to the pinned CLI")
+	}
+	systemPath := os.Getenv("PATH")
+	jwt := func(name string, expires time.Time) string {
+		part := func(v any) string {
+			data, _ := json.Marshal(v)
+			return base64.RawURLEncoding.EncodeToString(data)
+		}
+		return part(map[string]string{"alg": "none"}) + "." + part(map[string]any{"exp": expires.Unix(), "sub": name,
+			"https://api.openai.com/auth": map[string]string{"chatgpt_account_id": "fixture-account", "chatgpt_plan_type": "pro"}}) + ".x"
+	}
+	signIn := func(name string, expires time.Time) map[string]string {
+		return map[string]string{"id_token": jwt(name, expires), "access_token": jwt(name, expires), "refresh_token": name + "-refresh"}
+	}
+	renewed := make(chan string, 10)
+	sam := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path != codexSignInPath || r.URL.Query().Get("token") != fixtureCallbackToken {
+			t.Errorf("SAM got %s %s without the workspace credential", r.Method, r.URL.Path)
+		}
+		renewed <- string(body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(signIn("renewed", time.Now().Add(24*time.Hour)))
+	}))
+	t.Cleanup(sam.Close)
+	f := newAIRouteFixture(t, func(c *SamToolsConfig) { c.Proxy.Transport = sam.Client().Transport })
+	f.host.config.ControlPlaneURL = sam.URL
+	f.host.SetMcpServers(nil)
+	tokens := signIn("expired", time.Now().Add(-time.Hour))
+	tokens["account_id"] = "fixture-account"
+	auth, _ := json.Marshal(map[string]any{"OPENAI_API_KEY": nil, "tokens": tokens, "last_refresh": "2026-01-01T00:00:00Z"})
+	if err := f.startAgentAs("openai-codex", &agentCredential{credential: string(auth), credentialKind: "oauth-token"}); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	authPath := filepath.Join(home, ".codex", "auth.json")
+	if err := os.MkdirAll(filepath.Dir(authPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(authPath, auth, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, codex, "exec", "--skip-git-repo-check", "hi")
+	cmd.Dir = home
+	cmd.WaitDelay = 5 * time.Second
+	const dead = "http://127.0.0.1:1" // the devcontainer's proxy; it also keeps the model call off the internet
+	cmd.Env = append([]string{"PATH=" + systemPath, "HOME=" + home, "TERM=dumb", "HTTP_PROXY=" + dead, "http_proxy=" + dead,
+		"HTTPS_PROXY=" + dead, "https_proxy=" + dead}, f.lastStartup(t).envVars...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	select {
+	case body := <-renewed:
+		if !strings.Contains(body, "expired-refresh") {
+			t.Fatal("the renewal did not carry the chat's own sign-in")
+		}
+	case <-exited:
+		t.Fatalf("Codex ended without renewing its sign-in\n%s", out.String())
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if saved, _ := os.ReadFile(authPath); strings.Contains(string(saved), "renewed-refresh") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Codex did not keep the renewed sign-in")
+		}
+	}
+	cancel()
+	<-exited
 }
 
 // Two Codex chats in one workspace share ~/.codex/config.toml. The first chat's process, started

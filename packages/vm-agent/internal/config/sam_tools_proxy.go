@@ -15,7 +15,7 @@ const (
 	DefaultSamToolsProxyEnabled = true
 	// DefaultSamAIProxyLocalEnabled: SAM_AI_PROXY_LOCAL_ENABLED=false gives every new agent start in
 	// SAM AI proxy mode the workspace credential as its AI key, as before the local route, and
-	// records each such start. Temporary, for rolling back the route alone; removing it is tracked by
+	// records each such start. The same goes for own sign-ins that use the route. Temporary, for rolling back the route alone; removing it is tracked by
 	// tasks/backlog/2026-12-28-remove-ai-proxy-local-switch.md.
 	DefaultSamAIProxyLocalEnabled = true
 	// DefaultSamToolsProxyResponseHeaderTimeout bounds the wait for the control plane's response

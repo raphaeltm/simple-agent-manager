@@ -13,7 +13,7 @@
 //
 // The same listener carries the chat's AI calls when the chat uses SAM's AI proxy (ai_route.go):
 // the agent then holds a worthless stand-in for its AI key, and the workspace credential the AI
-// proxy expects is added here.
+// proxy expects is added here. So does a Codex chat's sign-in renewal on its person's subscription.
 package samtools
 
 import (
@@ -57,6 +57,9 @@ type Config struct {
 	// AI is the chat's SAM AI proxy base URL and credential, read for every request like Upstream.
 	// Nil, or ok false, means the chat's AI calls do not go through this listener.
 	AI Upstream
+	// CodexRefresh is SAM's address for renewing the chat's Codex sign-in, and its credential, read
+	// for every request. Nil, or ok false, means the chat has none to renew.
+	CodexRefresh Upstream
 	// Logger carries the chat's identity on every line this proxy logs. Nil uses slog's default.
 	Logger *slog.Logger
 }
@@ -123,7 +126,7 @@ func OpenAt(cfg Config, ns ContainerNamespace, port int, upstream Upstream) (*Pr
 	}
 	p := &Proxy{port: port, log: log, listener: listener}
 	p.server = &http.Server{
-		Handler:           p.handler(cfg.Transport, upstream, cfg.AI),
+		Handler:           p.handler(cfg.Transport, upstream, cfg.AI, cfg.CodexRefresh),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 		// No read or write timeout: a tool call may stream for as long as the control plane lets
@@ -157,7 +160,7 @@ func (p *Proxy) Close() error {
 	return err
 }
 
-func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream) http.Handler {
+func (p *Proxy) handler(transport http.RoundTripper, upstream, ai, codexRefresh Upstream) http.Handler {
 	reverse := &httputil.ReverseProxy{
 		Transport: transport,
 		// -1 flushes every write at once, so a streamed answer reaches the agent as it arrives.
@@ -169,7 +172,10 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream) http
 			r.Out.Host = target.url.Host
 			// Rewrite starts from a copy of the client's headers; no credential in it may travel upstream.
 			dropClientCredentials(r.Out.Header)
-			r.Out.Header.Set("Authorization", "Bearer "+target.token)
+			r.Out.Header.Del("Authorization")
+			if target.token != "" {
+				r.Out.Header.Set("Authorization", "Bearer "+target.token)
+			}
 			// Nothing here needs a protocol upgrade, and an accepted one would be a raw connection
 			// opened with the added credential.
 			r.Out.Header.Del("Connection")
@@ -190,9 +196,12 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream, ai Upstream) http
 		}
 		var target forwardTarget
 		var refused *refusal
-		if strings.HasPrefix(r.URL.Path, aiPathPrefix) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, aiPathPrefix):
 			target, refused = aiTarget(r, ai)
-		} else {
+		case r.URL.Path == CodexRefreshPath:
+			target, refused = codexRefreshTarget(r, codexRefresh)
+		default:
 			target, refused = samToolsTarget(r, upstream)
 		}
 		if refused != nil {
@@ -235,6 +244,8 @@ func (p *Proxy) refuseCaller(r *http.Request) string {
 
 type targetKey struct{}
 
+// forwardTarget is where a request goes. token is the bearer credential to add; it is empty when SAM's
+// address itself carries the credential, so url must never be logged.
 type forwardTarget struct {
 	url   *url.URL
 	token string

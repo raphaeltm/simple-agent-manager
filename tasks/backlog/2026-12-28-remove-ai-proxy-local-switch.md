@@ -8,6 +8,9 @@ restores the earlier direct configuration. The switch exists only so that the ro
 off by itself while it is new (`DefaultSamAIProxyLocalEnabled` in
 `packages/vm-agent/internal/config/sam_tools_proxy.go`; the branch is in `prepareAIRoute`).
 
+The switch also covers a Codex subscription's sign-in renewal and an own API key at a custom address,
+which use the same route.
+
 ## Context
 
 Task `tasks/archive/2026-12-28-local-ai-proxy-route.md`, idea 01MAXAHEFM7GTP8V7VBYKQZ26A. Each start
@@ -20,5 +23,6 @@ AI key", `context.reason` `switched_off`).
       show no `refused` start that the switch was needed for
 - [ ] No stored `switched_off` start in the last week on staging or production
 - [ ] `SAM_AI_PROXY_LOCAL_ENABLED`, `SamAIProxyLocalEnabled`, `SamToolsConfig.AIRoute` and the
-      `switched_off` branch are removed, with `TestAIRoute_TemporarySwitchHandsTheKeyOverAndRecordsIt`
+      `switched_off` branch are removed, with `TestAIRoute_TemporarySwitchHandsTheKeyOverAndRecordsIt` and the
+      `switched_off` case of `TestAIRoute_OwnSignInsTemporarilyFallBack_PendingFailClosed`
 - [ ] The security and VM agent reference docs and the env-reference skill no longer mention the switch

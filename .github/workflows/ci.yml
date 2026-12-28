@@ -1354,7 +1354,8 @@ jobs:
       # the adapter runs. They talk to a local fake model server and need no credentials. The
       # pinned Codex adapter and CLI join them for the local AI route tests, which fail when an
       # update sends its AI key another way, calls a path the route does not forward, or stops
-      # letting a chat's own addresses win over the shared Codex config file.
+      # letting a chat's own addresses win over the shared Codex config file or renewing its sign-in
+      # at the address SAM gives it.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -1377,7 +1378,7 @@ jobs:
           SAM_STEER_CLAUDE_ACP="$(command -v claude-agent-acp)" SAM_STEER_CLAUDE_CODE="$(command -v claude)" \
           SAM_STEER_CODEX="$(command -v codex)" \
           SAM_CODEX_ACP_ADAPTER="$(command -v codex-acp)" SAM_CODEX_CLI="$(command -v codex)" \
-            go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude|TestShippedCLIs|TestShippedCodexAdapterUses'
+            go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude|TestShippedCLIs|TestShippedCodexAdapterUses|TestShippedCodexRenews'
 
   vm-agent-reproducible-build:
     name: VM Agent Reproducible Build

@@ -26,8 +26,8 @@ import (
 // (idea 01MAXAHEFM7GTP8V7VBYKQZ26A).
 type SamToolsConfig struct {
 	Enabled bool
-	// AIRoute sends a devcontainer agent's calls to SAM's AI proxy through the same listener
-	// (session_host_ai_route.go). Independent of Enabled: either one alone opens the listener.
+	// AIRoute sends a devcontainer agent's calls to SAM's AI proxy, and its Codex sign-in renewal,
+	// through the same listener (session_host_ai_route.go). Independent of Enabled: either one alone opens the listener.
 	AIRoute   bool
 	Proxy     samtools.Config
 	Inspector samtools.ContainerInspector
@@ -105,7 +105,8 @@ type samToolsState struct {
 	// for the direct configuration, token included. Lock-free: startup paths read it while h.mu is
 	// held elsewhere.
 	agentURL atomic.Pointer[string]
-	// ai is the chat's SAM AI proxy route through this listener, nil when its AI calls do not use it.
+	// ai is the chat's route through this listener for its model calls or its Codex sign-in renewal,
+	// nil when neither uses it.
 	ai atomic.Pointer[aiRoute]
 }
 
@@ -196,6 +197,7 @@ func (h *SessionHost) openLocalListener(ctx context.Context, containerID string)
 	proxyCfg := cfg.Proxy
 	proxyCfg.Logger = slog.With("workspace", h.config.WorkspaceID, "session", h.config.SessionID)
 	proxyCfg.AI = h.aiUpstream
+	proxyCfg.CodexRefresh = h.codexRefreshUpstream
 	var reason string
 	var err error
 	for attempt := 1; attempt <= samToolsOpenAttempts; attempt++ {

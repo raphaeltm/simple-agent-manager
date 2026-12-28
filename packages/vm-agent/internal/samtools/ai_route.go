@@ -15,6 +15,18 @@ const AIStandInKey = "sam-local-ai-route"
 // aiPathPrefix starts every path of SAM's AI proxy.
 const aiPathPrefix = "/ai/"
 
+// SAM's address for a chat on its person's own key at a custom endpoint carries the workspace
+// credential in its path (https://api.<domain>/ai/proxy/{wstoken}/anthropic); SAM adds the person's
+// key on its side. The agent's address has localPathSegment in that place.
+const (
+	pathCredential   = "{wstoken}"
+	localPathSegment = "chat"
+)
+
+// CodexRefreshPath is where a Codex chat on its person's subscription renews its sign-in. Codex can
+// send no header there, so SAM's endpoint takes the workspace credential in the query.
+const CodexRefreshPath = "/codex-refresh"
+
 // aiRoutes is every call the listener forwards to SAM's AI proxy, by path. The credential it adds is
 // the workspace's, not one for AI calls alone, so nothing is forwarded by prefix: a path the
 // harnesses do not need is not reachable through here.
@@ -24,16 +36,28 @@ var aiRoutes = map[string]string{
 	"/ai/v1/responses":                       http.MethodPost,
 	"/ai/v1/chat/completions":                http.MethodPost,
 	"/ai/v1/models":                          http.MethodGet,
+
+	"/ai/proxy/" + localPathSegment + "/anthropic/v1/messages":              http.MethodPost,
+	"/ai/proxy/" + localPathSegment + "/anthropic/v1/messages/count_tokens": http.MethodPost,
+	"/ai/proxy/" + localPathSegment + "/openai/v1/responses":                http.MethodPost,
 }
 
 // AIBaseURL is the address a coding agent uses in place of base, the AI proxy address SAM returned
-// with the chat's AI key (https://api.<domain>/ai/anthropic, https://api.<domain>/ai/v1).
+// with the chat's AI key (https://api.<domain>/ai/anthropic, https://api.<domain>/ai/v1, or a
+// pathCredential address).
 func (p *Proxy) AIBaseURL(base string) (string, error) {
 	u, err := parseEndpoint(base)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSuffix(p.URL(), Path) + strings.TrimRight(u.Path, "/"), nil
+	return strings.TrimSuffix(p.URL(), Path) + localAIPath(u.Path), nil
+}
+
+// CodexRefreshURL is the address Codex uses in place of SAM's refresh endpoint.
+func (p *Proxy) CodexRefreshURL() string { return strings.TrimSuffix(p.URL(), Path) + CodexRefreshPath }
+
+func localAIPath(upstreamPath string) string {
+	return strings.ReplaceAll(strings.TrimRight(upstreamPath, "/"), pathCredential, localPathSegment)
 }
 
 // aiTarget resolves an AI call to SAM's address and credential, or to the refusal to answer with.
@@ -61,17 +85,42 @@ func aiTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
 	if err != nil {
 		return forwardTarget{}, &refusal{status: http.StatusServiceUnavailable, message: "this chat's AI proxy address is unusable", err: err}
 	}
-	if !strings.HasPrefix(r.URL.Path, strings.TrimRight(endpoint.Path, "/")+"/") {
+	call, below := strings.CutPrefix(r.URL.Path, localAIPath(endpoint.Path)+"/")
+	if !below {
 		return forwardTarget{}, &refusal{status: http.StatusNotFound, message: "not found"}
 	}
-	return forwardTarget{
-		url:   &url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: r.URL.Path, RawQuery: r.URL.RawQuery},
-		token: token,
-	}, nil
+	target := url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, RawQuery: r.URL.RawQuery,
+		Path: strings.ReplaceAll(strings.TrimRight(endpoint.Path, "/"), pathCredential, token) + "/" + call}
+	if strings.Contains(endpoint.Path, pathCredential) {
+		return forwardTarget{url: &target}, nil
+	}
+	return forwardTarget{url: &target, token: token}, nil
+}
+
+// codexRefreshTarget resolves a Codex sign-in renewal to SAM's endpoint with the credential in the
+// query. The client's own query is dropped: Codex sends none, and SAM reads the credential there.
+func codexRefreshTarget(r *http.Request, upstream Upstream) (forwardTarget, *refusal) {
+	if r.Method != http.MethodPost {
+		return forwardTarget{}, &refusal{status: http.StatusNotFound, message: "not found"}
+	}
+	var address, token string
+	ok := false
+	if upstream != nil {
+		address, token, ok = upstream()
+	}
+	if !ok || token == "" {
+		return forwardTarget{}, &refusal{status: http.StatusServiceUnavailable, message: "this chat does not renew a Codex sign-in"}
+	}
+	endpoint, err := parseEndpoint(address)
+	if err != nil {
+		return forwardTarget{}, &refusal{status: http.StatusServiceUnavailable, message: "this chat's Codex renewal address is unusable", err: err}
+	}
+	endpoint.RawQuery = url.Values{"token": {token}}.Encode()
+	return forwardTarget{url: endpoint}, nil
 }
 
 // dropClientCredentials removes every credential a client could have put on a request, other than
-// Authorization, which the listener always replaces with its own.
+// Authorization, which the listener replaces with its own or removes.
 func dropClientCredentials(h http.Header) {
 	for name := range h {
 		switch lower := strings.ToLower(name); {

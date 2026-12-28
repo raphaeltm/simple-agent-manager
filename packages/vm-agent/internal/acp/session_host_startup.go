@@ -264,12 +264,21 @@ func (h *SessionHost) injectAuthFileCredential(
 	return envVars, nil
 }
 
+// codexRefreshEndpoint is SAM's address for renewing a Codex subscription sign-in. SAM keeps one
+// shared sign-in per person and serializes its renewals there.
+func (h *SessionHost) codexRefreshEndpoint() string {
+	return strings.TrimSuffix(h.config.ControlPlaneURL, "/") + "/api/auth/codex-refresh"
+}
+
 func (h *SessionHost) codexRefreshProxyEnv(agentType string, cred *agentCredential) (string, bool) {
 	if agentType != "openai-codex" || cred.credentialKind != "oauth-token" ||
 		h.config.ControlPlaneURL == "" || h.callbackToken() == "" {
 		return "", false
 	}
-	u, err := url.Parse(strings.TrimSuffix(h.config.ControlPlaneURL, "/") + "/api/auth/codex-refresh")
+	if cred.codexRefreshURL != "" {
+		return "CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + cred.codexRefreshURL, true
+	}
+	u, err := url.Parse(h.codexRefreshEndpoint())
 	if err != nil {
 		slog.Warn("Invalid ControlPlaneURL for Codex refresh proxy",
 			"error", err, "workspaceId", h.config.WorkspaceID)

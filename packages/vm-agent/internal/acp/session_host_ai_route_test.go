@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -417,16 +418,12 @@ func TestAIRoute_StandaloneStartIsRecordedAsNotCovered(t *testing.T) {
 	}
 }
 
-// Control: a person's own key and subscription start exactly the same with the route on as with it
-// off, and cannot be stopped by a listener that fails.
+// Control: own keys and subscriptions that need nothing of SAM's start exactly the same with the route
+// on as with it off, and cannot be stopped by a listener that fails.
 func TestAIRoute_OtherProviderModesAreUnchanged(t *testing.T) {
 	broken := func(c *SamToolsConfig) {
 		c.Enabled = false
 		c.Proxy.Listen = func(string, int) (net.Listener, error) { return nil, errors.New("no listener") }
-	}
-	passthrough := func(provider, path string) *agentCredential {
-		return &agentCredential{credential: "own-key", credentialKind: "api-key", inferenceConfig: &inferenceConfig{
-			Provider: provider, BaseURL: "https://api.example.test/ai/proxy/{wstoken}/" + path, APIKeySource: "callback-token"}}
 	}
 	apiKey := &agentCredential{credential: "own-key", credentialKind: "api-key"}
 	for _, tc := range []struct {
@@ -438,12 +435,6 @@ func TestAIRoute_OtherProviderModesAreUnchanged(t *testing.T) {
 		{"subscription, Claude Code", "claude-code", &agentCredential{credential: "own-key", credentialKind: "oauth-token"},
 			[]string{"CLAUDE_CODE_OAUTH_TOKEN=own-key", "ANTHROPIC_BASE_URL="}},
 		{"own key, Codex", "openai-codex", apiKey, []string{"OPENAI_API_KEY=own-key", "OPENAI_BASE_URL="}},
-		{"subscription, Codex", "openai-codex", &agentCredential{credential: "{}", credentialKind: "oauth-token"},
-			[]string{"OPENAI_API_KEY=", "OPENAI_BASE_URL="}},
-		{"own key at a custom address, Claude Code", "claude-code", passthrough("anthropic-passthrough", "anthropic"),
-			[]string{"ANTHROPIC_API_KEY=" + fixtureCallbackToken, "ANTHROPIC_BASE_URL=https://api.example.test/ai/proxy/" + fixtureCallbackToken + "/anthropic"}},
-		{"own key at a custom address, Codex", "openai-codex", passthrough("openai-passthrough", "openai/v1"),
-			[]string{"OPENAI_API_KEY=" + fixtureCallbackToken, "OPENAI_BASE_URL=https://api.example.test/ai/proxy/" + fixtureCallbackToken + "/openai/v1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			views := map[bool]string{}
@@ -461,7 +452,7 @@ func TestAIRoute_OtherProviderModesAreUnchanged(t *testing.T) {
 					}
 				}
 				if f.host.SamToolsProxyPort() != 0 || len(f.aiReports("direct"))+len(f.aiReports("refused")) != 0 {
-					t.Fatal("a mode that is not SAM's AI proxy touched the AI route")
+					t.Fatal("a mode that needs no workspace credential touched the AI route")
 				}
 			}
 			if views[true] != views[false] {
@@ -471,20 +462,18 @@ func TestAIRoute_OtherProviderModesAreUnchanged(t *testing.T) {
 	}
 }
 
-// A harness that gains a SAM AI proxy entry must be covered here, and so by the route, before it
-// ships: an uncovered one would start with the workspace credential.
-func TestAIRoute_EverySamAIProxyHarnessIsCovered(t *testing.T) {
+// A harness that gains an AI proxy entry must be covered here, and so by the route, before it ships:
+// an uncovered one would start with the workspace credential.
+func TestAIRoute_EveryAIProxyHarnessIsCovered(t *testing.T) {
+	host := &SessionHost{}
 	tested := map[string]bool{}
-	for _, h := range aiHarnesses {
+	for _, h := range append(slices.Clone(aiHarnesses), ownKeyHarnesses...) {
 		tested[proxyEnvDescriptorKey(h.agentType, h.provider)] = true
 	}
 	for key := range proxyEnvDescriptors {
 		agentType, provider, _ := strings.Cut(key, "\x00")
-		if strings.HasSuffix(provider, "-passthrough") {
-			continue // the person's own key; see TestAIRoute_OtherProviderModesAreUnchanged
-		}
 		cred := &agentCredential{inferenceConfig: &inferenceConfig{Provider: provider, APIKeySource: "callback-token"}}
-		if !tested[key] || !usesSamAIProxy(agentType, cred) {
+		if !tested[key] || host.aiRouteUseOf(agentType, cred) == aiRouteUnused {
 			t.Errorf("%s with %s is not covered by the local AI route", agentType, provider)
 		}
 	}
