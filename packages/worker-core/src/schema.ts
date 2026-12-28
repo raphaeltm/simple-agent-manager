@@ -2178,6 +2178,10 @@ export const machineEnrollments = sqliteTable(
     factsJson: text('facts_json'),
     /** What the machine last said about its owner's tools (migration 0284). */
     toolsJson: text('tools_json'),
+    /** What the machine last said about its lock (migration 0285). The machine has the keys. */
+    lockJson: text('lock_json'),
+    /** A new passkey on its way from the browser to the machine. */
+    lockSetupJson: text('lock_setup_json'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -2202,6 +2206,8 @@ export const machineToolUpdates = sqliteTable(
     status: text('status').notNull(),
     /** Session and moment of the second factor. One confirmation starts one update. */
     confirmation: text('confirmation').notNull().unique(),
+    /** For a machine with a lock: what its passkey signed for this update. */
+    signatureJson: text('signature_json'),
     fromVersion: text('from_version'),
     toVersion: text('to_version'),
     problem: text('problem'),

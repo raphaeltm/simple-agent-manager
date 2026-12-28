@@ -99,9 +99,9 @@ type wanted struct {
 
 // renew exchanges the machine key for a fresh node token. The key is the machine's lasting
 // identity: the owner revokes it by removing the machine. It tells SAM which workspaces run here,
-// which files of sleeping chats are kept and, if known, the versions of the owner's tools, and
-// returns what SAM wants of this machine.
-func (c *controlPlane) renew(ctx context.Context, kept []keptFiles, running []string, tools []toolReport) (wanted, error) {
+// which files of sleeping chats are kept, whether its owner locked it and, if known, the versions of
+// their tools, and returns what SAM wants of this machine.
+func (c *controlPlane) renew(ctx context.Context, kept []keptFiles, running []string, tools []toolReport, lock *lockReport) (wanted, error) {
 	var reply struct {
 		CallbackToken string `json:"callbackToken"`
 		wanted
@@ -110,6 +110,9 @@ func (c *controlPlane) renew(ctx context.Context, kept []keptFiles, running []st
 	body := map[string]any{"kept": kept, "running": running}
 	if tools != nil {
 		body["tools"] = tools
+	}
+	if lock != nil {
+		body["lock"] = lock
 	}
 	if err := c.post(ctx, path, c.id.MachineKey, body, &reply); err != nil {
 		return wanted{}, err

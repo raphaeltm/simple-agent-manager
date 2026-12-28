@@ -521,13 +521,20 @@ for (const viewport of [
         await page.waitForTimeout(1_000);
         await end();
         await assertReasonInView(page, row);
+        // The button from before the end can still be there. Only a new one says that the list knows
+        // of the scroll below.
+        const toEnd = page.getByRole('button', { name: 'Scroll to bottom' });
+        await expect(toEnd).toBeHidden();
+        // The list also scrolls to a new message by itself, and not always at once. That would undo
+        // the scroll below. An ended chat still settles for two seconds after this.
+        await page.waitForTimeout(1_000);
         const top = await scroller.evaluate((el, name) => {
           el.dispatchEvent(new Event(name, { bubbles: true }));
           el.scrollBy(0, -300);
           return el.scrollTop;
         }, type);
         // The list itself stays at its end on a resize, until it knows that it was scrolled away.
-        await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible();
+        await expect(toEnd).toBeVisible();
         // The room for the conversation changes again, as when a pane of the ended chat appears.
         await page.setViewportSize({ width: viewport.width, height: viewport.height - 40 });
         await page.waitForTimeout(1_000);
