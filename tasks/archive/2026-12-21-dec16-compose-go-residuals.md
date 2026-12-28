@@ -1,5 +1,8 @@
 # December16 compose-go continuation
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3185 (`3d4d3400b777`, merged
+> 2026-12-21, `main` CI green).
+
 Continue the existing December16 cohort (#3147–3163); this candidate replaces the unmerged #3151 after the Git history restart. The other three closed originals remain owned, unshipped work. Original branches and Library evidence stay preserved. Cohort progress remains 13/17 finalized.
 
 ## Problem and research

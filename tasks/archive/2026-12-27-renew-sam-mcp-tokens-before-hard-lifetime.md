@@ -1,7 +1,7 @@
 # Renew SAM MCP tokens before their hard lifetime
 
 SAM task `01MAVEV77R0N29HVDES5TD332Y`, branch `sam/mcp-token-renewal-td332y`. Follow-up to PR #3307
-(`tasks/active/2026-12-27-keep-long-running-agents-sam-tools.md`).
+(`tasks/archive/2026-12-27-keep-long-running-agents-sam-tools.md`).
 
 ## Problem
 

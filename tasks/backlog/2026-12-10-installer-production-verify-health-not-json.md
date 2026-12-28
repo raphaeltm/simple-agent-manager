@@ -1,5 +1,10 @@
 # Installer production "Verify deployed version" fails with a non-JSON /health
 
+> **Reconciliation 2026-12-28:** #3176 made the check detect a security challenge, log the status,
+> content type and `cf-ray`, and use a configurable deadline
+> (`apps/installer/scripts/check-live.mjs:57-128,142`). Still open: logging the first bytes of the
+> body, and a production push deploy that passes without a manual run.
+
 ## Problem
 
 The "Verify deployed version" step of `.github/workflows/deploy-installer.yml` polls
@@ -25,7 +30,7 @@ live. The step records only the error name, so what the runner actually received
 
 - [ ] On a non-JSON or non-OK response the step logs status, content type, `cf-ray` and the first
       bytes of the body (the endpoint is public and carries no secrets), so the cause is visible.
-- [ ] The cause is identified (for example bot protection on the production zone for runner IPs,
+- [x] The cause is identified (for example bot protection on the production zone for runner IPs,
       or propagation) and fixed at its source, or the step retries for a justified, configurable
       deadline.
 - [ ] A production push deploy passes without a manual re-dispatch.

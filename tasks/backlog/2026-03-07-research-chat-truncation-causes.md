@@ -1,10 +1,17 @@
 # Research: Chat Messages Appear Truncated While Agent Still Working
 
+> **Reconciliation 2026-12-28:** B1 is fixed (#3135), and the message reporter now retries a 401 or
+> 403 that comes from a proxy (#3312, part of B2). Still open: a 403 from SAM's own scope check
+> still clears the outbox (`packages/vm-agent/internal/messagereport/reporter.go:436-443`), token
+> renewal on Instant, B5 (`scanner.Err()` in `ordered_reader.go`), another look at B3, B4 and C3,
+> and optionally C1.
+
 > **Reconciliation 2026-10-26:** No merge since 10-12 touched B2, B5 or C1, and the 10-05 pointers
 > hold (`makeTaskCompletionCallback` is `server/server.go:1449-1533`). In the 09-30 block, the A1
 > socket gate and fallback poll moved to `useSessionLifecycle.ts:148,324` (#2381, #2359).
 
 > **Reconciliation 2026-10-05:** #2224 (4f223d6fa) fixed B2's 401 case. A rejected token no longer deletes the outbox: the reporter holds rows until a renewed or re-delivered token arrives, and reports a pause longer than `MSG_AUTH_RENEWAL_WAIT` (default 15 min) (`packages/vm-agent/internal/messagereport/credential.go`, `sender.go:143-145,214-221`). VM workspace callback tokens are now renewed before they expire. Still open:
+>
 > - **B2, 403 case:** a node-scoped or other-workspace token gets 403 "Insufficient token scope" (`apps/api/src/routes/workspaces/_helpers.ts:338-376`). That is still terminal and clears the session outbox (`sender.go:217-221`, `messagereport/reporter.go:411-417`). See `2026-10-04-update-after-bootstrap-workspace-token-writer.md`.
 > - **B2, Instant case:** Instant tokens are not renewed (`2026-10-04-instant-generation-aware-callback-token-renewal.md`). Held rows are lost if the runtime is torn down.
 > - **B5:** `acp/ordered_reader.go:103-168` still never checks `scanner.Err()`.
@@ -57,6 +64,7 @@ There are **multiple independent failure modes** that can cause this symptom. Th
 **If the agent continues working after signaling `awaiting_followup`** (e.g., it sends the callback between turns but then processes more tool calls), those messages are persisted to the DO but the UI never polls for them.
 
 **Key code paths:**
+
 - Callback handler: `apps/api/src/routes/tasks.ts:727-748`
 - DO broadcast: `apps/api/src/durable-objects/project-data.ts:markAgentCompleted()`
 - UI gate: `apps/web/src/components/chat/ProjectMessageView.tsx:356` (`session.status !== 'active'`)
@@ -125,6 +133,7 @@ If the agent outputs a single line >10MB, the `bufio.Scanner` in `orderedPipe` s
 The agent sends its last tokens, they enter the outbox, then the agent calls the `awaiting_followup` callback. The control plane schedules idle cleanup. If the outbox flush interval hasn't fired, the last batch of messages may arrive after the session transitions. The messages ARE still persisted (the DO doesn't reject messages for stopped sessions), but the UI may have already disconnected.
 
 **Key code paths:**
+
 - Reporter flush: `packages/vm-agent/internal/messagereport/reporter.go:flushLoop()`
 - Callback: `apps/api/src/routes/tasks.ts:727`
 - DO alarm: `apps/api/src/durable-objects/project-data.ts:alarm()`

@@ -1,4 +1,9 @@
-# Terminal tab names are hidden by the branch badge
+# Workspace chat tab names are hidden by the branch badge
+
+> **Reconciliation 2026-12-28:** retitled. #3246 removed terminals and the unread `VITE_*`
+> variables, but chat tabs have the same badge
+> (`apps/web/src/pages/workspace/useWorkspaceTabs.ts:175`), which still does not shrink
+> (`WorkspaceTabStrip.tsx:432-447`). Read "terminal tab" below as "chat tab".
 
 ## Problem
 
@@ -27,7 +32,7 @@ session cap is a hard-coded 10 in `packages/terminal/src/MultiTerminal.tsx`).
 
 ## Acceptance Criteria
 
-- [ ] A terminal tab's name stays readable at 375px and 1280px with a long branch name
+- [ ] A chat tab's name stays readable at 375px and 1280px with a long branch name
 - [ ] The badge is omitted, or yields space to the name, when it adds no information (single worktree)
 - [ ] Playwright audit at both viewports with a long branch name and a renamed tab
-- [ ] The unread `VITE_*` terminal variables are removed from `.env.example` or wired up
+- [x] Removed in #3246: The unread `VITE_*` terminal variables are removed from `.env.example` or wired up

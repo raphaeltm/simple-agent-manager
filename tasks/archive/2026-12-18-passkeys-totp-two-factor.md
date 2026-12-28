@@ -1,5 +1,9 @@
 # Passkeys and TOTP two-factor authentication
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3173 (`2ed5adbde40c`, merged
+> 2026-12-22, `main` CI green). The "do not ship" constraint below describes the start of
+> the work, not the outcome.
+
 SAM task: `01MA5GWHCPRY4G78RKQDA2HYZ2`. Branch: `sam/wanna-add-passkeys-totp-a2hyz2`.
 
 ## Constraint

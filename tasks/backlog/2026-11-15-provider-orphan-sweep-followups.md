@@ -1,5 +1,13 @@
 # Provider orphan sweep: follow-ups deferred from P1b review
 
+> **Reconciliation 2026-12-28:** #3195 met item 8
+> (`apps/api/src/scheduled/provider-orphan-failures.ts:49-92`) and part of item 1: a failed platform
+> inventory no longer stamps the interval marker.
+>
+> Still open in item 1: when a later account's listing fails, a completed platform inventory is not
+> stamped, and it should be (`provider-orphan-reconciliation.ts:75`). Every account's skip reason
+> should also be kept, with a test. Items 2 to 7 are unchanged.
+
 Found by the security-auditor and cloudflare-specialist reviews of the P1b orphan-sweep fix
 (SAM task 01M7FCKQ6B82AM5SYWEDDYK8ZB, branch `sam/task-p1b-prove-platform-dyk8zb`). All are
 MEDIUM/LOW, pre-existing or outside that change's scope; none lets a foreign, young or claimed VM
@@ -57,4 +65,4 @@ reach a provider delete.
 - [ ] The ownership re-read uses the listed zone when known.
 - [ ] A pass where every attempted account failed (for example a platform-wide WIF
       misconfiguration) raises an error-level signal.
-- [ ] Account-scoped failure logs carry the non-secret credential id and provider.
+- [x] Account-scoped failure logs carry the non-secret credential id and provider.
