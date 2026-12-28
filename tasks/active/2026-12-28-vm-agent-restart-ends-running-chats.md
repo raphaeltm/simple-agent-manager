@@ -50,3 +50,39 @@ SessionHost was lost.
       holding the unit for 90 seconds).
 - [ ] A test drives a real agent restart with a running chat and asserts the chat answers the
       next prompt.
+- [ ] Both restart kinds are covered: a clean restart (SIGTERM) and a killed process (SIGKILL), for a
+      Claude chat and a Codex chat, idle and mid-reply, live on staging.
+
+## Research Findings
+
+- **The verdict has no grace after a restart.** `scheduled/stuck-tasks.ts` counts its 5 minutes
+  (`DEFAULT_TASK_DO_MISMATCH_GRACE_MS`) from the task's `started_at`, not from the moment the host
+  went missing. A task older than 5 minutes can be failed by the first sweep after the restart.
+- **The verdict reads what the node lists** (`probeTaskAgentHost`): `starting`, `ready` and
+  `prompting` are live, a missing entry or a session without a host is conclusive death, and an
+  unreachable node is inconclusive. A restarted agent serves HTTP at once and lists nothing.
+- **Nothing on a rented VM restores the host.** `ResumeRememberedSessions()`
+  (`session_restart_memory.go`) runs only in standalone mode and only with
+  `RESUME_SESSIONS_ON_START`, which only own-machine slots set.
+- **Host setup repeats on every agent start** (`provision.Run`), including `systemctl restart docker`.
+  Containers survive it (`live-restore`), `docker exec` streams do not, so an agent restored before
+  setup finishes would be cut off. A restore must wait for `waitForSystemProvisioning`.
+- **A prompt for a chat without a host is refused** (`handleSendPrompt`, 404), although the
+  workspace, the MCP servers (state database) and the coding agent's own history are on the VM.
+- **Ending a `docker exec` client does not end its process in the container.** After a killed agent
+  the old coding agent may still run in the workspace; it must be ended before a new one opens the
+  same conversation. Every such process carries `SAM_ACP_PROCESS_OWNER` (`process_container.go`).
+
+## Implementation Checklist
+
+- [x] Move the task to active; fix the link in the archived proxy task
+- [ ] Reproduce on staging with current `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
+- [ ] Name the leftover child that holds the stop for 90 s, from the node itself
+- [ ] Send the design to the coordinator and wait for the reply before building the restore path
+- [ ] Transition table for the restore (states, events, durable effects, refused operations)
+- [ ] Fix the slow stop
+- [ ] Build the agreed restore, the liveness bound and the start on the next prompt
+- [ ] Remove anything stored for a chat when the chat or workspace ends
+- [ ] Real-restart tests, each new guard removed once to see its test fail
+- [ ] Docs in the same commits as behaviour changes
+- [ ] Live proof on the final head (Claude and Codex), staging MP4, cleanup
