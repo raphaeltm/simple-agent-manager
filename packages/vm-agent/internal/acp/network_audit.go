@@ -110,17 +110,24 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 	return noop, nil
 }
 
-func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, consent bool, cfg ProcessConfig) (agentProcess, error) {
+type networkAuditSettings struct {
+	enabled bool
+	maxRows int
+}
+
+func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, audit networkAuditSettings, cfg ProcessConfig) (agentProcess, error) {
 	source, ok := h.config.ToolLifecycleObserver.(interface {
 		NetworkCollector() *resourcehistory.Collector
 	})
-	if !consent || !ok || !wantsNetworkAudit(cfg.EnvVars) {
+	if !audit.enabled || !ok {
 		return launcher.Start(cfg)
 	}
 	observer := source.NetworkCollector()
 	if observer == nil {
 		return launcher.Start(cfg)
 	}
+	// Preview requests still count when an existing proxy rules out attaching a relay.
+	observer.SetNetworkAuditMaxRows(audit.maxRows)
 	stop, lost := attachNetworkAudit(launcher, &cfg, observer)
 	if lost == nil {
 		return launcher.Start(cfg)

@@ -28,7 +28,7 @@ export function SessionResourceHistoryDrawer({
   projectId,
   sessionId,
   onClose,
-}: SessionResourceHistoryDrawerProps) {
+}: Readonly<SessionResourceHistoryDrawerProps>) {
   const [view, setView] = useState<'session' | 'project'>('session');
   const panelRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);

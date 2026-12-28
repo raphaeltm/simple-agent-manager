@@ -120,6 +120,9 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
   });
   const { data } = query;
   const denied = query.isSuccess && data === null;
+  const loadFailure = data
+    ? 'Refresh failed. Showing the previous results.'
+    : 'Could not load destinations. Tap Refresh to retry.';
   const needle = search.trim().toLowerCase();
   const rows =
     data?.rows.filter((row) => `${row.host}:${row.port}`.toLowerCase().includes(needle)) ?? [];
@@ -152,11 +155,7 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
       {query.isPending && <Spinner size="sm" />}
       {(query.isError || denied) && (
         <p role="alert" className="text-danger-fg">
-          {denied
-            ? 'Project network history is unavailable to this account.'
-            : data
-              ? 'Refresh failed. Showing the previous results.'
-              : 'Could not load destinations. Tap Refresh to retry.'}
+          {denied ? 'Project network history is unavailable to this account.' : loadFailure}
         </p>
       )}
       {data && (
@@ -217,7 +216,7 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
               <p className="text-xs text-fg-muted">
                 New means first seen here in the last 24 hours.
               </p>
-              {visible.length === 0 && <p role="status">No matching destinations.</p>}
+              {visible.length === 0 && <output className="block">No matching destinations.</output>}
               <div className="divide-y divide-border-default">
                 {visible.map((row) => (
                   <DestinationDetails
@@ -231,10 +230,10 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
             </>
           ) : (
             data.enabled && (
-              <p role="status">
+              <output className="block">
                 No destinations recorded yet. Activity appears after a workspace uploads its
                 samples.
-              </p>
+              </output>
             )
           )}
         </>

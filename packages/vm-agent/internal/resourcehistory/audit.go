@@ -6,7 +6,33 @@ import (
 	"slices"
 )
 
-const maxDestinations = 64
+// Match the runtime asset contract. Older control planes omit the limit.
+const (
+	defaultAuditMaxRows = 64
+	maxAuditRows        = 128
+)
+
+// SetNetworkAuditMaxRows also applies a reduced limit to a chunk already in progress.
+func (c *Collector) SetNetworkAuditMaxRows(limit int) {
+	if limit < 1 || limit > maxAuditRows {
+		limit = defaultAuditMaxRows
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.auditMaxRows = limit
+	a := c.audit
+	if a == nil {
+		return
+	}
+	if extra := len(a.Rows) - limit; extra > 0 {
+		a.Rows = slices.Delete(a.Rows, 0, extra)
+		a.Truncated = true
+	}
+	if extra := len(a.Previews) - limit; extra > 0 {
+		a.Previews = slices.Delete(a.Previews, 0, extra)
+		a.Truncated = true
+	}
+}
 
 var namePattern = regexp.MustCompile("^[a-z0-9][a-z0-9.-]{0,252}$")
 
@@ -64,7 +90,7 @@ func (c *Collector) RecordPreview(source string, port int) {
 			return
 		}
 	}
-	if len(c.audit.Previews) >= maxDestinations {
+	if len(c.audit.Previews) >= c.auditMaxRows {
 		c.audit.Truncated = true
 		c.audit.Previews = slices.Delete(c.audit.Previews, 0, 1)
 	}
@@ -93,7 +119,7 @@ func (c *Collector) RecordNetworkReport(r NetworkReport) {
 			return
 		}
 	}
-	if len(c.audit.Rows) >= maxDestinations {
+	if len(c.audit.Rows) >= c.auditMaxRows {
 		c.audit.Truncated = true
 		c.audit.Rows = slices.Delete(c.audit.Rows, 0, 1)
 	}

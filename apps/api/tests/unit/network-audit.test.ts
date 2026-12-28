@@ -62,6 +62,45 @@ function fixture() {
   return { env, kv, db, enable, expires, base };
 }
 describe('project HTTPS observations', () => {
+  it('honors larger batches and reduces both lists on a later cap change', async () => {
+    const { env, enable, base, kv } = fixture();
+    enable();
+    const configure = (value: number) =>
+      updateAdminSettings(base, {
+        actorUserId: 'admin',
+        changes: [{ name: 'operations.networkAuditMaxRows', value }],
+      });
+    const rows = Array.from({ length: 70 }, (_, i) => ({
+      ...row,
+      host: 'h' + i,
+      firstSeen: now - i,
+      lastSeen: now - i,
+    }));
+    const previews = rows.map((r, i) => ({
+      source: 'DE',
+      port: 4000 + i,
+      requests: 1,
+      lastSeen: r.lastSeen,
+    }));
+    const data = { truncated: false, rows, previews };
+    await configure(80);
+    await storeNetworkAudit(env, meta, data);
+    const full = await getNetworkAudit(env, 'one');
+    expect(full.rows).toHaveLength(70);
+    expect(full.previews).toHaveLength(70);
+    expect(full.truncated).toBe(false);
+    await configure(2);
+    const report = await getNetworkAudit(env, 'one');
+    expect(report.rows.map((r) => r.host)).toEqual(['h0', 'h1']);
+    expect(report.previews.map((r) => r.port)).toEqual([4000, 4001]);
+    expect(report.truncated).toBe(true);
+    expect(report.coverage).toContain('2 most recent');
+    await storeNetworkAudit(env, { ...meta, chunkId: 'changed' }, data);
+    const stored = JSON.parse([...kv.values()][1]!);
+    expect(stored.rows).toHaveLength(2);
+    expect(stored.previews).toHaveLength(2);
+    expect(stored.truncated).toBe(true);
+  });
   it('shortens visibility and expiry when an administrator reduces retention', async () => {
     const { env, enable, expires, base } = fixture();
     enable();

@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 )
@@ -93,5 +94,70 @@ func TestAuditOverflowFlagForEachList(t *testing.T) {
 	}
 	if !outgoing.audit.Truncated || !incoming.audit.Truncated {
 		t.Fatal("either list overflowing should mark the batch truncated")
+	}
+}
+
+func TestNetworkAuditMaxRows(t *testing.T) {
+	c := New(Config{})
+	record := func(port int) {
+		c.RecordNetworkReport(NetworkReport{Host: "example.org", Port: port, Connections: 1})
+		c.RecordPreview("FR", port)
+	}
+	c.SetNetworkAuditMaxRows(128)
+	for port := 1; port <= 128; port++ {
+		record(port)
+	}
+	if c.audit.Truncated || len(c.audit.Rows) != 128 || len(c.audit.Previews) != 128 {
+		t.Fatal("collector retained the default limit after raising it")
+	}
+	record(1)
+	c.SetNetworkAuditMaxRows(2)
+	if !c.audit.Truncated || len(c.audit.Rows) != 2 || len(c.audit.Previews) != 2 {
+		t.Fatal("lowering the limit must trim the current batch immediately")
+	}
+	for i, port := range []int{128, 1} {
+		if c.audit.Rows[i].Port != port || c.audit.Previews[i].Port != port {
+			t.Errorf("lost recent port %d", port)
+		}
+	}
+	c.SetNetworkAuditMaxRows(1)
+	record(2)
+	if len(c.audit.Rows) != 1 || len(c.audit.Previews) != 1 || c.audit.Rows[0].Port != 2 || c.audit.Previews[0].Port != 2 {
+		t.Fatal("new observations must still respect the reduced limit")
+	}
+}
+
+func TestNetworkAuditInvalidLimitsUseDefault(t *testing.T) {
+	c := New(Config{})
+	for _, invalid := range []int{0, -1, 129} {
+		c.SetNetworkAuditMaxRows(1)
+		c.SetNetworkAuditMaxRows(invalid)
+		for port := 1; port <= 65; port++ {
+			c.RecordNetworkReport(NetworkReport{Host: "example.org", Port: port})
+			c.RecordPreview("FR", port)
+		}
+		if len(c.audit.Rows) != 64 || len(c.audit.Previews) != 64 {
+			t.Errorf("limit %d did not fall back to 64", invalid)
+		}
+	}
+}
+
+func TestNetworkAuditConcurrentLimits(t *testing.T) {
+	c := New(Config{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 500 {
+			c.SetNetworkAuditMaxRows(1 + i%128)
+		}
+	})
+	for port := 1; port <= 500; port++ {
+		c.RecordNetworkReport(NetworkReport{Host: "example.org", Port: port})
+		c.RecordPreview("FR", port)
+	}
+	wg.Wait()
+	c.SetNetworkAuditMaxRows(1)
+	if !c.audit.Truncated || len(c.audit.Rows) != 1 || len(c.audit.Previews) != 1 ||
+		c.audit.Rows[0].Port != 500 || c.audit.Previews[0].Port != 500 {
+		t.Fatal("lost the final observations across concurrent changes")
 	}
 }

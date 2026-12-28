@@ -64,8 +64,9 @@ type Attribution struct {
 }
 
 type Collector struct {
-	audit *auditBatch
-	cfg   Config
+	audit        *auditBatch
+	auditMaxRows int
+	cfg          Config
 
 	mu             sync.Mutex
 	started        bool
@@ -217,6 +218,7 @@ func New(cfg Config) *Collector {
 	}
 	return &Collector{
 		cfg:            cfg,
+		auditMaxRows:   defaultAuditMaxRows,
 		activeTools:    make(map[string]time.Time),
 		activeToolKind: make(map[string]string),
 		activeToolName: make(map[string]string),

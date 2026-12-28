@@ -2,11 +2,16 @@ package acp
 
 import (
 	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -50,7 +55,7 @@ func TestNetworkAuditAgentLaunch(t *testing.T) {
 		h := &SessionHost{}
 		h.config.ProcessLauncher = LocalLauncher{}
 		h.config.ToolLifecycleObserver = observerFixture{collector: collector}
-		p, err := h.startAgentProcess(&agentStartup{networkAudit: tc.consent, envVars: []string{"SAM_NETWORK_AUDIT=1"},
+		p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: tc.consent}, envVars: []string{"SAM_NETWORK_AUDIT=1"},
 			info: agentCommandInfo{command: "node", args: []string{"-e", "process.stdout.write(process.env.HTTPS_PROXY ? 'on' : 'off')"}}})
 		if err != nil {
 			t.Fatal(err)
@@ -66,6 +71,70 @@ func TestNetworkAuditAgentLaunch(t *testing.T) {
 }
 
 type auditSink struct{ reports chan NetworkReport }
+
+func TestNetworkAuditLimitAtLaunchWithExistingProxy(t *testing.T) {
+	uploads := make(chan []byte, 1)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ CompressedBase64 []byte }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		uploads <- body.CompressedBase64
+	}))
+	defer api.Close()
+	c := resourcehistory.New(resourcehistory.Config{
+		ControlPlaneURL: api.URL, ProjectID: "project", WorkspaceID: "workspace",
+		SpoolDir: t.TempDir(), CallbackToken: func() string { return "test" },
+	})
+	c.RecordPreview("FR", 3000)
+	h := NewSessionHost(SessionHostConfig{
+		GatewayConfig: GatewayConfig{ContainerWorkDir: t.TempDir(), ProcessLauncher: LocalLauncher{},
+			ToolLifecycleObserver: observerFixture{ToolLifecycleObserver: c, collector: c}},
+		RuntimeAssetsProvider: func(context.Context) (RuntimeAssets, error) {
+			return RuntimeAssets{NetworkAudit: true, NetworkAuditMaxRows: 1, EnvVars: []RuntimeEnvVar{
+				{Key: "SAM_NETWORK_AUDIT", Value: "1"}, {Key: "HTTPS_PROXY", Value: "http://existing"},
+			}}, nil
+		},
+	})
+	defer h.Stop()
+	startup, err := h.prepareAgentStartup(t.Context(), "claude-code", &agentCredential{credential: "test", credentialKind: "api-key"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup.info = agentCommandInfo{command: "/bin/sh", args: []string{"-c", `test "$HTTPS_PROXY" = http://existing`}}
+	p, err := h.startAgentProcess(startup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	c.RecordPreview("DE", 3001)
+	c.Stop(t.Context())
+	select {
+	case data := <-uploads:
+		reader, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		var chunk struct {
+			NetworkAudit struct {
+				Previews  []struct{ Port int }
+				Truncated bool
+			}
+		}
+		if err := json.NewDecoder(reader).Decode(&chunk); err != nil {
+			t.Fatal(err)
+		}
+		audit := chunk.NetworkAudit
+		if !audit.Truncated || len(audit.Previews) != 1 || audit.Previews[0].Port != 3001 {
+			t.Fatalf("runtime limit not applied: %+v", audit)
+		}
+	default:
+		t.Fatal("collector did not upload")
+	}
+}
 
 type relayLauncher struct {
 	helpers []*AgentProcess
@@ -95,7 +164,7 @@ func TestNetworkAuditRelayLifetime(t *testing.T) {
 	start := func(want string) *AgentProcess {
 		t.Helper()
 		adapter := "console.log(process.env.HTTPS_PROXY ? 'on' : 'off'); process.stdin.resume()"
-		p, err := h.startAgentProcess(&agentStartup{networkAudit: true, envVars: []string{"SAM_NETWORK_AUDIT=1"},
+		p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: true}, envVars: []string{"SAM_NETWORK_AUDIT=1"},
 			info: agentCommandInfo{command: "node", args: []string{"-e", adapter}}})
 		if err != nil {
 			t.Fatal(err)

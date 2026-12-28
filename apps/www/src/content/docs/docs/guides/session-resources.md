@@ -66,8 +66,9 @@ SAM keeps this project report separately for up to seven days, including after a
 removed. In Admin settings, `operations.networkAuditRetentionDays` sets the window to 1–7 days.
 Shortening the window hides older uploads and shortens storage for future uploads. Existing
 uploads keep their original expiry. SAM stores no URL paths, headers, request bodies or visitor IPs
-in this report. The view covers up to
-100 latest uploads with observations and 64 entries per list. Check the partial-results warning
+in this report. The view covers the latest 100 uploads with observations and 64 recent entries
+per list by default. Admins can set `operations.networkAuditMaxRows` to 1–128. New uploads
+and reports use this limit. Restart agents to update their collection limit. Check the partial-results warning
 before interpreting a new host. Agents can use `sessions_read` with
 `{"method":"resource_history","projectNetworkAudit":true}` for the same project report.
 

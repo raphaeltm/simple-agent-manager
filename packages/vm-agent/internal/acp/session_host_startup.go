@@ -73,7 +73,7 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 }
 
 type agentStartup struct {
-	networkAudit bool
+	networkAudit networkAuditSettings
 	containerID  string
 	info         agentCommandInfo
 	envVars      []string
@@ -137,25 +137,25 @@ func (h *SessionHost) prepareAgentStartup(ctx context.Context, agentType string,
 	}, nil
 }
 
-func (h *SessionHost) applyRuntimeAssets(ctx context.Context, containerID string, envVars []string, secretEnvKeys map[string]bool) ([]string, bool, error) {
+func (h *SessionHost) applyRuntimeAssets(ctx context.Context, containerID string, envVars []string, secretEnvKeys map[string]bool) ([]string, networkAuditSettings, error) {
 	// Fresh processes receive the current per-session ENV overlay, including on
 	// an existing container. VM runtime FILES retain their bootstrap-only behavior.
 	if h.config.RuntimeAssetsProvider == nil {
-		return envVars, false, nil
+		return envVars, networkAuditSettings{}, nil
 	}
 	assets, err := h.config.RuntimeAssetsProvider(ctx)
 	if err != nil {
 		// Fail closed even in existing containers: their cached env may contain
 		// legacy values or lack the current profile's protected names.
-		return envVars, false, fmt.Errorf("failed to fetch runtime assets: %w", err)
+		return envVars, networkAuditSettings{}, fmt.Errorf("failed to fetch runtime assets: %w", err)
 	}
 	if containerID == "" {
 		if err := applyStandaloneRuntimeFiles(h.config.ContainerWorkDir, assets.Files); err != nil {
-			return envVars, false, fmt.Errorf("failed to apply runtime files: %w", err)
+			return envVars, networkAuditSettings{}, fmt.Errorf("failed to apply runtime files: %w", err)
 		}
 	}
 	envVars, err = appendRuntimeEnvVars(envVars, secretEnvKeys, assets.EnvVars)
-	return envVars, assets.NetworkAudit, err
+	return envVars, networkAuditSettings{enabled: assets.NetworkAudit, maxRows: assets.NetworkAuditMaxRows}, err
 }
 
 func (h *SessionHost) trackCredentialInjection(agentType string, info agentCommandInfo, cred *agentCredential) {

@@ -91,6 +91,20 @@ export async function workspaceSubdomainProxy(
   return scopeWorkspaceSessionCookies(response, c.req.raw.headers, baseDomain);
 }
 
+// One indexed project/key lookup in the existing port routing query.
+function previewFields(targetPort: number | null) {
+  return targetPort === null ? {} : { auditPreview: workspacePreviewAudit() };
+}
+
+function annotatePreview(headers: Headers, consent: number | undefined, country: unknown) {
+  headers.delete('x-sam-preview-country');
+  if (consent !== 1) return;
+  headers.set(
+    'X-SAM-Preview-Country',
+    typeof country === 'string' && /^[A-Z]{2}$/.test(country) ? country : 'Unknown'
+  );
+}
+
 async function routeWorkspaceSubdomain(
   c: Context<{ Bindings: Env }>,
   url: URL,
@@ -179,12 +193,7 @@ async function routeWorkspaceSubdomain(
     .select({
       nodeId: schema.workspaces.nodeId,
       status: schema.workspaces.status,
-      // One indexed project/key lookup in the existing port routing query.
-      ...(targetPort !== null
-        ? {
-            auditPreview: workspacePreviewAudit(),
-          }
-        : {}),
+      ...previewFields(targetPort),
     })
     .from(schema.workspaces)
     .where(and(eq(schema.workspaces.id, workspaceId), eq(schema.workspaces.userId, userId)))
@@ -420,14 +429,7 @@ async function routeWorkspaceSubdomain(
   headers.delete('x-forwarded-host');
   // The self-host gateway secret authenticates Caddy/frps to the API; it never goes to a node.
   headers.delete('x-sam-gateway-secret');
-  headers.delete('x-sam-preview-country');
-  if (targetPort !== null && workspace.auditPreview === 1) {
-    const country = c.req.raw.cf?.country;
-    headers.set(
-      'X-SAM-Preview-Country',
-      typeof country === 'string' && /^[A-Z]{2}$/.test(country) ? country : 'Unknown'
-    );
-  }
+  annotatePreview(headers, workspace.auditPreview, c.req.raw.cf?.country);
   headers.set('X-SAM-Node-Id', workspace.nodeId || workspaceId);
   headers.set('X-SAM-Workspace-Id', workspaceId);
 
