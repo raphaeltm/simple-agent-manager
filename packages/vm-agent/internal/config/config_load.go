@@ -126,6 +126,10 @@ func Load() (*Config, error) {
 
 		// ACP settings - configurable per constitution principle XI
 		CodexRuntimeInstallTimeout:        getEnvDuration("CODEX_RUNTIME_INSTALL_TIMEOUT", DefaultCodexRuntimeInstallTimeout),
+		AgentCopyDir:                      getEnv("AGENT_COPY_DIR", DefaultAgentCopyDir),
+		AgentCopyPrepareTimeout:           getEnvDuration("AGENT_COPY_PREPARE_TIMEOUT", DefaultAgentCopyPrepareTimeout),
+		AgentCopyInstallTimeout:           getEnvDuration("AGENT_COPY_INSTALL_TIMEOUT", DefaultAgentCopyInstallTimeout),
+		AgentCopyMinFreeMB:                getEnvInt("AGENT_COPY_MIN_FREE_MB", DefaultAgentCopyMinFreeMB),
 		GitHubCLIInstallTimeout:           getEnvDuration("GH_CLI_INSTALL_TIMEOUT", DefaultGitHubCLIInstallTimeout),
 		CodexRuntimeInstallKillGrace:      getEnvDuration("CODEX_RUNTIME_INSTALL_KILL_GRACE", DefaultCodexRuntimeInstallKillGrace),
 		ACPInitTimeoutMs:                  getEnvInt("ACP_INIT_TIMEOUT_MS", 30000),

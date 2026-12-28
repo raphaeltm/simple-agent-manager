@@ -385,6 +385,8 @@ func (c *Config) Validate() error {
 		{"MCP_SHORT_COMMAND_TIMEOUT", c.MCPShortCommandTimeout},
 		{"MCP_DIFF_COMMAND_TIMEOUT", c.MCPDiffCommandTimeout},
 		{"MCP_BUILD_PREPARE_TIMEOUT", c.MCPBuildPrepareTimeout},
+		{"AGENT_COPY_PREPARE_TIMEOUT", c.AgentCopyPrepareTimeout},
+		{"AGENT_COPY_INSTALL_TIMEOUT", c.AgentCopyInstallTimeout},
 		{"DEPLOY_PREFLIGHT_COMMAND_TIMEOUT", c.DeployPreflightCommandTimeout},
 		{"LOG_STREAM_PING_WRITE_TIMEOUT", c.LogStreamPingWriteTimeout},
 		{"DEVCONTAINER_CACHE_DOWNLOAD_TIMEOUT", c.DevcontainerCacheDownloadTimeout},

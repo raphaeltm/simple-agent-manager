@@ -119,25 +119,32 @@ func (h *SessionHost) ensureCodexRuntimeInContainer(ctx context.Context, contain
 		args = append(args, containerID, "sh", "-c", script)
 		return exec.CommandContext(bounded, dockerPath, args...).Run()
 	}
-	if err := run(false, false); err == nil {
+	network := func() error {
+		// Share the global installation gate with stock agent installers.
+		release, err := acquireAgentInstall(bounded)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := run(false, false); err == nil {
+			return nil
+		}
+		if err := run(true, true); err != nil {
+			return fmt.Errorf("Codex runtime installation failed: %w", err)
+		}
+		if err := run(false, false); err != nil {
+			return fmt.Errorf("installed Codex runtime verification failed: %w", err)
+		}
 		return nil
 	}
-	// Share the global installation gate with stock agent installers.
-	release, err := acquireAgentInstall(bounded)
+	installed := func() error { return run(false, false) }
+	spec, err := codexRuntimeCopy(h.config.ControlPlaneURL, budget, killGrace)
 	if err != nil {
 		return err
 	}
-	defer release()
-	if err := run(false, false); err == nil {
-		return nil
-	}
-	if err := run(true, true); err != nil {
-		return fmt.Errorf("Codex runtime installation failed: %w", err)
-	}
-	if err := run(false, false); err != nil {
-		return fmt.Errorf("installed Codex runtime verification failed: %w", err)
-	}
-	return nil
+	return h.installWithCopy(bounded, agentInstallTarget{
+		dockerPath: dockerPath, containerID: containerID, spec: spec, installed: installed, network: network,
+	})
 }
 
 // Resolve once before execution, then reject a PATH shadow whose bytes or parent

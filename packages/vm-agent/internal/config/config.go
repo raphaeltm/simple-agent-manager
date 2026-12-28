@@ -108,6 +108,10 @@ type Config struct {
 
 	// ACP settings - configurable per constitution principle XI
 	CodexRuntimeInstallTimeout        time.Duration // CODEX_RUNTIME_INSTALL_TIMEOUT, default 5m
+	AgentCopyDir                      string        // AGENT_COPY_DIR, default /var/lib/vm-agent/agent-copies
+	AgentCopyPrepareTimeout           time.Duration // AGENT_COPY_PREPARE_TIMEOUT, default 10m
+	AgentCopyInstallTimeout           time.Duration // AGENT_COPY_INSTALL_TIMEOUT, default 2m
+	AgentCopyMinFreeMB                int           // AGENT_COPY_MIN_FREE_MB, default 5120
 	GitHubCLIInstallTimeout           time.Duration // GH_CLI_INSTALL_TIMEOUT, default 5m: one background GitHub CLI install attempt
 	CodexRuntimeInstallKillGrace      time.Duration // CODEX_RUNTIME_INSTALL_KILL_GRACE, default 5s
 	ACPInitTimeoutMs                  int           // Fallback timeout for all ACP init phases (default: 30000ms)
