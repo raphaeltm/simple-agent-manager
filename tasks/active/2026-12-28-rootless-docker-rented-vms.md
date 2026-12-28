@@ -110,7 +110,7 @@ VM agent
       (`workspace_network_listener.go`: serves only `GET /git-credential`, follows a daemon
       restart, closes on server stop; live git push still to prove)
 - [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
-- [ ] Debug package diagnostics for the user daemon
+- [x] Debug package diagnostics for the user daemon (`debug_package_rootless.go`)
 - [x] Heartbeat/ready report the applied mode and problem
 - [ ] Tests for each of the above
 
