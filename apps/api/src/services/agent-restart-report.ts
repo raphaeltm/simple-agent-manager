@@ -1,0 +1,203 @@
+/**
+ * What SAM does when a VM agent says how a chat came back after a restart of that agent.
+ *
+ * The VM agent opens the chats of its VM again by itself (`session_restart_resume.go` in
+ * `packages/vm-agent`) and reports each try with the chat's activity. SAM keeps every try as an
+ * `agent.restart` activity event, continues a turn the restart cut off, and says in the chat what a
+ * person would otherwise have to guess: that the agent could not be started, or why SAM did not
+ * continue the work.
+ */
+import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
+import { and, eq, notInArray } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/d1';
+
+import * as schema from '../db/schema';
+import type { Env } from '../env';
+import { log } from '../lib/logger';
+import { resolveAdminSettingDetailsMany } from './admin-settings';
+import {
+  DEFAULT_RESTART_CONTINUATION_LIMIT,
+  DEFAULT_RESTART_CONTINUATION_WINDOW_MINUTES,
+} from './agent-restart-settings';
+import * as projectDataService from './project-data';
+import { queueRestoredSessionPrompt } from './restored-session-prompt';
+import { agentRestartNotice, safeNotice } from './sam-notice-builders';
+import { AGENT_RESTART_CONTINUE_PROMPT } from './session-sleep-fallback-messages';
+
+export const AGENT_RESTART_EVENT_TYPE = 'agent.restart';
+
+export interface AgentRestartReport {
+  /** When the new agent began to bring the chat back (Unix ms); names one return of the chat. */
+  startedAt: number;
+  /** 0 announces the chat, before the machine's own setup has finished. */
+  attempt: number;
+  elapsedMs: number;
+  restored: boolean;
+  /** Why the last try failed. */
+  error?: string;
+  /** When the turn began that the restart cut off, until SAM has acknowledged it. */
+  cutOffTurn?: number;
+  /** All turns that restarts cut off since the chat last finished one. */
+  cutOffTurns?: number[];
+}
+
+export interface AgentRestartReportInput {
+  projectId: string;
+  agentSessionId: string;
+  chatSessionId: string;
+  workspaceId: string | null;
+  nodeId: string;
+  /** `idle` settles the return: the chat is back, or was given up. */
+  activity: string;
+  report: AgentRestartReport;
+}
+
+async function continuationLimits(env: Env): Promise<{ limit: number; windowMinutes: number }> {
+  const [limit, windowMinutes] = await resolveAdminSettingDetailsMany(env, [
+    'chat.restartContinuationLimit',
+    'chat.restartContinuationWindowMinutes',
+  ]);
+  return {
+    limit: typeof limit?.value === 'number' ? limit.value : DEFAULT_RESTART_CONTINUATION_LIMIT,
+    windowMinutes:
+      typeof windowMinutes?.value === 'number'
+        ? windowMinutes.value
+        : DEFAULT_RESTART_CONTINUATION_WINDOW_MINUTES,
+  };
+}
+
+/** The message id is fixed per event, so a report the agent repeats shows once. */
+async function tell(input: AgentRestartReportInput, env: Env, id: string, text: string) {
+  await projectDataService.persistMessage(
+    env,
+    input.projectId,
+    input.chatSessionId,
+    'system',
+    text,
+    null,
+    id
+  );
+}
+
+type Outcome = 'returning' | 'back' | 'given_up' | 'continued' | 'not_continued' | 'no_task';
+
+async function continueCutOffTurn(
+  env: Env,
+  input: AgentRestartReportInput,
+  cutOffTurn: number
+): Promise<Outcome> {
+  const deliveryId = `restart-continuation-${input.agentSessionId}-${cutOffTurn}`;
+  const db = drizzle(env.DATABASE, { schema });
+  const task = await db
+    .select({ id: schema.tasks.id })
+    .from(schema.tasks)
+    .where(
+      and(
+        eq(schema.tasks.projectId, input.projectId),
+        eq(schema.tasks.chatSessionId, input.chatSessionId),
+        notInArray(schema.tasks.status, [...TASK_TERMINAL_STATUSES])
+      )
+    )
+    .get();
+  if (!task) {
+    await tell(
+      input,
+      env,
+      `${deliveryId}-stopped`,
+      'The SAM agent on this machine restarted and cut off the work in this chat. The workspace and its files are unchanged. Send a message to continue.'
+    );
+    return 'no_task';
+  }
+
+  const { limit, windowMinutes } = await continuationLimits(env);
+  const since = Date.now() - windowMinutes * 60_000;
+  // This turn always counts, however long ago it began.
+  const earlier = new Set((input.report.cutOffTurns ?? []).filter((t) => t > since));
+  earlier.delete(cutOffTurn);
+  const count = earlier.size + 1;
+  if (count > limit) {
+    await tell(
+      input,
+      env,
+      `${deliveryId}-stopped`,
+      limit === 0
+        ? 'The SAM agent on this machine restarted and cut off the work in this chat. This installation does not continue such work by itself. The workspace and its files are unchanged. Send a message to continue.'
+        : `The SAM agent on this machine restarted and cut off the work in this chat ${count} times within ${windowMinutes} minutes, so SAM did not continue it again. The work itself may be what stops the agent, for example by using up the machine's memory. The workspace and its files are unchanged. Send a message to continue.`
+    );
+    return 'not_continued';
+  }
+
+  await queueRestoredSessionPrompt(env, {
+    projectId: input.projectId,
+    chatSessionId: input.chatSessionId,
+    taskId: task.id,
+    agentSessionId: input.agentSessionId,
+    prompt: AGENT_RESTART_CONTINUE_PROMPT,
+    deliveryId,
+    notice: safeNotice(agentRestartNotice, { chatSessionId: input.chatSessionId }),
+    undeliverable:
+      'The SAM agent on this machine restarted and cut off the work in this chat. SAM could not tell the agent to continue: durable prompt delivery is disabled on this installation. Send a message to continue.',
+  });
+  return 'continued';
+}
+
+/**
+ * Throws when a cut-off turn or the reason of a failure could not be stored: the VM agent repeats
+ * its last report until SAM has it.
+ */
+export async function handleAgentRestartReport(
+  env: Env,
+  input: AgentRestartReportInput
+): Promise<void> {
+  const { report } = input;
+  let outcome: Outcome = 'returning';
+  if (input.activity === 'idle') {
+    if (!report.restored) {
+      outcome = 'given_up';
+      await tell(
+        input,
+        env,
+        `agent-restart-${input.agentSessionId}-${report.startedAt}`,
+        `The SAM agent on this machine restarted, and this chat's agent could not be started again${report.error ? `: ${report.error}` : ''}. The workspace and its files are unchanged. Send a message to try again.`
+      );
+    } else if (report.cutOffTurn) {
+      outcome = await continueCutOffTurn(env, input, report.cutOffTurn);
+    } else {
+      outcome = 'back';
+    }
+  }
+
+  const detail = {
+    agentSessionId: input.agentSessionId,
+    nodeId: input.nodeId,
+    outcome,
+    ...report,
+    cutOffTurns: report.cutOffTurns?.length ?? 0,
+  };
+  log.info('agent_restart.reported', {
+    projectId: input.projectId,
+    chatSessionId: input.chatSessionId,
+    workspaceId: input.workspaceId,
+    ...detail,
+  });
+  try {
+    await projectDataService.recordActivityEvent(
+      env,
+      input.projectId,
+      AGENT_RESTART_EVENT_TYPE,
+      'vm-agent',
+      input.nodeId,
+      input.workspaceId,
+      input.chatSessionId,
+      null,
+      detail
+    );
+  } catch (error) {
+    // The record is for later questions. Losing it must not hold up the chat.
+    log.warn('agent_restart.event_not_recorded', {
+      projectId: input.projectId,
+      chatSessionId: input.chatSessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}

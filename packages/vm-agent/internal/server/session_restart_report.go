@@ -25,6 +25,8 @@ const maxRestartReportDelay = time.Minute
 // when it was given up. SAM ends a chat whose agent reports an error, and this one still has its
 // files: the next message starts its agent again. An older SAM reads the activity and ignores the rest.
 type agentRestartReport struct {
+	// StartedAt (Unix ms) names this return of the chat, so that a repeated report is one event.
+	StartedAt int64 `json:"startedAt"`
 	// Attempt is 0 when the chat is announced, before host setup.
 	Attempt   int    `json:"attempt"`
 	ElapsedMs int64  `json:"elapsedMs"`

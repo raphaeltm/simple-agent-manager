@@ -140,7 +140,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 	defer s.endResume(remembered)
 	began := time.Now()
 	report := func(attempt int, err error) agentRestartReport {
-		r := agentRestartReport{Attempt: attempt, ElapsedMs: time.Since(began).Milliseconds()}
+		r := agentRestartReport{StartedAt: began.UnixMilli(), Attempt: attempt, ElapsedMs: time.Since(began).Milliseconds()}
 		if err != nil {
 			r.Error = restartErrorText(err)
 		}

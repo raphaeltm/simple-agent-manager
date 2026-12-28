@@ -1,0 +1,215 @@
+/**
+ * What SAM makes of a VM agent's reports after that agent restarted: the real callback route with a
+ * real signed token, the ProjectData Durable Object and D1. The report's shape is the one
+ * `session_restart_report.go` sends; `agent-restart-report.contract.json` pins it for both sides.
+ */
+import { env } from 'cloudflare:test';
+import { Hono } from 'hono';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import type { Env } from '../../src/env';
+import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
+import { resetAcpActivityAdmissionForTests } from '../../src/services/acp-activity-admission';
+import type { AgentRestartReport } from '../../src/services/agent-restart-report';
+import { signCallbackToken } from '../../src/services/jwt';
+import * as projectData from '../../src/services/project-data';
+import {
+  seedAgentSession,
+  seedInstallation,
+  seedNode,
+  seedProject,
+  seedTask,
+  seedUser,
+  seedWorkspace,
+} from './helpers/seed-d1';
+
+const testEnv = env as unknown as Env;
+const app = new Hono<{ Bindings: Env }>().route('/api/projects', agentActivityCallbackRoute);
+const MINUTE = 60_000;
+
+async function seedChat(taskStatus: string | null) {
+  const id = crypto.randomUUID();
+  const chat = {
+    projectId: `project-${id}`,
+    userId: `user-${id}`,
+    nodeId: `node-${id}`,
+    workspaceId: `workspace-${id}`,
+    agentSessionId: `agent-${id}`,
+    taskId: `task-${id}`,
+  };
+  await seedUser(chat.userId);
+  await seedInstallation(`installation-${id}`, chat.userId, { installationIdValue: `ext-${id}` });
+  await seedProject(chat.projectId, chat.userId, `installation-${id}`);
+  await seedNode(chat.nodeId, chat.userId);
+  const chatSessionId = await projectData.createSession(
+    testEnv,
+    chat.projectId,
+    chat.workspaceId,
+    'Restarted'
+  );
+  if (taskStatus) {
+    await seedTask(chat.taskId, chat.projectId, chat.userId, { chatSessionId, status: taskStatus });
+  }
+  await seedWorkspace(chat.workspaceId, chat.nodeId, chat.userId, {
+    projectId: chat.projectId,
+    chatSessionId,
+    status: 'running',
+  });
+  await seedAgentSession(chat.agentSessionId, chat.workspaceId, chat.userId, {
+    status: 'running',
+    agentType: 'claude-code',
+  });
+  await projectData.createAcpSession(
+    testEnv,
+    chat.projectId,
+    chatSessionId,
+    'Work',
+    'claude-code',
+    null,
+    0,
+    chat.agentSessionId
+  );
+  for (const status of ['assigned', 'running'] as const) {
+    await projectData.transitionAcpSession(testEnv, chat.projectId, chat.agentSessionId, status, {
+      actorType: 'system',
+      workspaceId: chat.workspaceId,
+      nodeId: chat.nodeId,
+    });
+  }
+  const token = await signCallbackToken(chat.workspaceId, testEnv, { callbackGeneration: null });
+
+  return {
+    ...chat,
+    chatSessionId,
+    async report(activity: string, agentRestart: Partial<AgentRestartReport>) {
+      const response = await app.request(
+        `/api/projects/${chat.projectId}/acp-sessions/${chat.agentSessionId}/activity`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            activity,
+            nodeId: chat.nodeId,
+            agentType: 'claude-code',
+            agentRestart: {
+              startedAt: 1_000,
+              attempt: 1,
+              elapsedMs: 4_000,
+              restored: activity === 'idle',
+              ...agentRestart,
+            },
+          }),
+        },
+        testEnv
+      );
+      expect(response.status).toBe(204);
+    },
+    async messages() {
+      const { messages } = await projectData.getMessages(testEnv, chat.projectId, chatSessionId);
+      return messages.map((m) => ({ id: String(m.id), role: m.role, content: String(m.content) }));
+    },
+    async events() {
+      const { events } = await projectData.listActivityEvents(
+        testEnv,
+        chat.projectId,
+        'agent.restart',
+        50,
+        null,
+        chatSessionId
+      );
+      return events.map((e) => JSON.parse(JSON.stringify(e.payload ?? null))).reverse();
+    },
+    state: () => projectData.getSessionState(testEnv, chat.projectId, chat.agentSessionId),
+    session: () => projectData.getSession(testEnv, chat.projectId, chatSessionId),
+  };
+}
+
+describe('reports after a restart of the VM agent', () => {
+  beforeEach(() => resetAcpActivityAdmissionForTests());
+
+  it('continues a cut-off turn once, however often the report is repeated', async () => {
+    const chat = await seedChat('in_progress');
+    const cutOffTurn = Date.now() - MINUTE;
+    await chat.report('recovering', { attempt: 0, elapsedMs: 0 });
+    expect(await chat.state()).toMatchObject({ activity: 'recovering' });
+    expect(await chat.messages()).toEqual([]);
+
+    await chat.report('idle', { cutOffTurn, cutOffTurns: [cutOffTurn] });
+    await chat.report('idle', { cutOffTurn, cutOffTurns: [cutOffTurn] });
+    const messages = await chat.messages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      id: `restart-continuation-${chat.agentSessionId}-${cutOffTurn}`,
+      content: expect.stringContaining('restarted and cut off your last turn'),
+    });
+  });
+
+  it('keeps every try and its reason', async () => {
+    const chat = await seedChat('in_progress');
+    await chat.report('recovering', { attempt: 0, elapsedMs: 0 });
+    await chat.report('recovering', { attempt: 1, error: 'container is not running' });
+    await chat.report('idle', { attempt: 2, elapsedMs: 21_000 });
+    expect(await chat.events()).toMatchObject([
+      { attempt: 0, outcome: 'returning' },
+      { attempt: 1, outcome: 'returning', error: 'container is not running' },
+      { attempt: 2, outcome: 'back', elapsedMs: 21_000 },
+    ]);
+    // Nothing was cut off, so nobody has to read about it.
+    expect(await chat.messages()).toEqual([]);
+  });
+
+  it('stops continuing work that keeps being cut off, says why, and starts over after a finished turn', async () => {
+    const chat = await seedChat('in_progress');
+    const now = Date.now();
+    const turns = [50, 30, 20, 10].map((minutes) => now - minutes * MINUTE);
+    await chat.report('idle', {
+      startedAt: 1,
+      cutOffTurn: turns[2],
+      cutOffTurns: turns.slice(0, 3),
+    });
+    await chat.report('idle', { startedAt: 2, cutOffTurn: turns[3], cutOffTurns: turns });
+    const [third, fourth] = await chat.messages();
+    expect(third?.content).toContain('Continue from where you were cut off');
+    expect(fourth).toMatchObject({
+      role: 'system',
+      content: expect.stringContaining('4 times within 60 minutes'),
+    });
+    expect((await chat.events()).map((e) => e.outcome)).toEqual(['continued', 'not_continued']);
+
+    // The agent forgets the list when it finishes a turn.
+    await chat.report('idle', { startedAt: 3, cutOffTurn: now, cutOffTurns: [now] });
+    expect((await chat.events()).at(-1)?.outcome).toBe('continued');
+  });
+
+  it('does not count turns that were cut off long ago', async () => {
+    const chat = await seedChat('in_progress');
+    const now = Date.now();
+    const old = [300, 200, 100].map((minutes) => now - minutes * MINUTE);
+    await chat.report('idle', { cutOffTurn: now, cutOffTurns: [...old, now] });
+    expect((await chat.events()).at(-1)?.outcome).toBe('continued');
+  });
+
+  it('leaves a chat open whose agent could not be started, with the reason', async () => {
+    const chat = await seedChat('in_progress');
+    const lost = { attempt: 10, restored: false, error: 'the credential was refused' };
+    await chat.report('idle', lost);
+    await chat.report('idle', lost);
+    const messages = await chat.messages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      role: 'system',
+      content: expect.stringContaining('the credential was refused'),
+    });
+    expect(await chat.session()).toMatchObject({ status: 'active' });
+  });
+
+  it.each([null, 'completed'])('continues nothing for a chat whose task is %s', async (status) => {
+    const chat = await seedChat(status);
+    const cutOffTurn = Date.now();
+    await chat.report('idle', { cutOffTurn, cutOffTurns: [cutOffTurn] });
+    const messages = await chat.messages();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.content).toContain('Send a message to continue');
+    expect((await chat.events()).at(-1)?.outcome).toBe('no_task');
+  });
+});

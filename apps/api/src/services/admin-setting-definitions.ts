@@ -26,6 +26,7 @@ import type { TaskRunnerPlacementSettingName } from './admin-settings-task-runne
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
+import type { AgentRestartSettingName } from './agent-restart-settings';
 import type { AiProxySettingName } from './ai-proxy-settings';
 import type { RepositorySettingName } from './artifacts/settings';
 import { type ConnectorReadSettingName } from './connector-read-settings-definition';
@@ -48,6 +49,7 @@ export type AdminSettingValue = boolean | number | string | readonly string[] | 
 export type AdminSettingType = 'boolean' | 'integer' | 'string' | 'string-list' | 'enum';
 
 export type AdminSettingName =
+  | AgentRestartSettingName
   | KeptSaveSettingName
   | 'operations.providerOrphanListMaxAttempts'
   | 'operations.githubWebhookD1Attempts'

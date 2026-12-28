@@ -40,6 +40,7 @@ import {
 } from './acp-activity-callback-flush';
 import { normalizeAgentActivityErrorMessage } from './acp-activity-error-message';
 import { markTerminalContainerWorkEnded } from './acp-activity-idle-snapshot';
+import { handleAgentRestartReport } from './agent-restart-report';
 import { isRetryableForIdempotentDurableObjectOperation } from './durable-object-retry';
 import { type CallbackTokenPayload, verifyCallbackToken } from './jwt';
 import { callbackTokenMatchesNode, callbackTokenMatchesWorkspace } from './node-callback-auth';
@@ -605,6 +606,19 @@ export async function handleAcpActivityCallback(
     observedAt,
   });
   if (staleGenerationResponse) return staleGenerationResponse;
+
+  if (body.agentRestart) {
+    // Before the activity: `idle` makes SAM deliver what is queued, and the continuation comes first.
+    await handleAgentRestartReport(c.env, {
+      projectId,
+      agentSessionId: sessionId,
+      chatSessionId: existing.chatSessionId,
+      workspaceId: existing.workspaceId,
+      nodeId: body.nodeId,
+      activity: body.activity,
+      report: body.agentRestart,
+    });
+  }
 
   const activityApplied = await persistCriticalActivity({
     c,
