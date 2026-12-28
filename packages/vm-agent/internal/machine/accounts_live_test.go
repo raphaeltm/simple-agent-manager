@@ -15,13 +15,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/childenv"
 )
 
 // TestAccountsOnARealMac proves what the commands only claim. It needs root, Apple's developer tools
 // and an agent binary, and makes and deletes hidden users on the Mac it runs on:
 //
 //	GOOS=darwin GOARCH=arm64 go test -tags integration -c -o mac.test ./internal/machine
-//	sudo SAM_AGENT_BINARY=$PWD/vm-agent-darwin-arm64 ./mac.test -test.run RealMac -test.v
+//	sudo SAM_AGENT_BINARY=$PWD/vm-agent-darwin-arm64 ./mac.test -test.run "^TestAccountsOnARealMac$" -test.v
 func TestAccountsOnARealMac(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Fatal("run this as root")
@@ -86,14 +88,16 @@ func TestAccountsOnARealMac(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// What the broker answered: a call it accepts carries the slot's secret, so the agent has it.
 	brokered := make(chan string, 100)
 	go func() {
 		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			answer := &answered{ResponseWriter: w, status: http.StatusOK}
+			r.broker.ServeHTTP(answer, req)
 			select {
-			case brokered <- req.URL.Path:
+			case brokered <- req.URL.Path + " " + strconv.Itoa(answer.status):
 			default:
 			}
-			r.broker.ServeHTTP(w, req)
 		}))
 	}()
 	start := func(slot *Slot, err error) {
@@ -125,7 +129,9 @@ func TestAccountsOnARealMac(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := l.as(number, "/bin/bash", "-c", script)
-		cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), filepath.Join(layout.Chats(), strconv.Itoa(number), "work")
+		// As the agent starts a chat's programs: without the agent's own credential.
+		cmd.Env = childenv.Filter(strings.Split(strings.TrimSpace(string(env)), "\n"))
+		cmd.Dir = filepath.Join(layout.Chats(), strconv.Itoa(number), "work")
 		return cmd
 	}
 	in := func(id, script string) (string, error) {
@@ -169,13 +175,25 @@ func TestAccountsOnARealMac(t *testing.T) {
 		})
 	}
 	measuresUsage(t, r, "LIVE1", in)
-	select {
-	case path := <-brokered:
-		if !strings.HasPrefix(path, "/slots/LIVE") {
-			t.Errorf("the broker got %s", path)
+	within(t, 30*time.Second, "the agent's secret is accepted by the broker", func() bool {
+		select {
+		case call := <-brokered:
+			if !strings.HasPrefix(call, "/slots/LIVE") {
+				t.Errorf("the broker got %s", call)
+			}
+			return strings.HasSuffix(call, " 200")
+		default:
+			return false
 		}
-	case <-time.After(30 * time.Second):
-		t.Error("the agent never reached the broker")
+	})
+	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
+	// The broker passes a renewal on without the shielded marker: SAM does not renew a Mac's MCP token.
+	renew := "/api/workspaces/LIVE1/mcp-token/renew"
+	body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get("LIVE1").Secret, "mcpToken": "mcp-LIVE1"}
+	if got := call(r.broker, "POST", "/slots/LIVE1"+renew, "workspace-token", nil, body).Code; got != http.StatusOK {
+		t.Errorf("renewal was not passed on: %d", got)
+	} else if calls := r.sam.calls(renew); len(calls) == 0 || strings.Contains(calls[len(calls)-1].body, "slotSecretShielded") {
+		t.Errorf("SAM was told a Mac slot is shielded: %v", calls)
 	}
 
 	// Its agent ends, and it puts others in the agent's place: a program of root's, and its neighbour.
@@ -236,6 +254,9 @@ func TestAccountsOnARealMac(t *testing.T) {
 		got, _ := in("LIVE1", "cat a")
 		return err == nil && address != "" && got == "hi"
 	})
+	// The agent that came back got its secret the same way, and ending it with SIGQUIT leaves no core.
+	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
+	noCoreFromTheAgent(t, r.slots, "LIVE1", command)
 
 	// Asleep: no process is left, not even one that launchd or cron would start again.
 	if _, err := in("LIVE1", "(nohup sleep 9999 >/dev/null 2>&1 &); mkdir -p ~/Library/Caches/big && echo x > ~/Library/Caches/big/x"); err != nil {
@@ -278,4 +299,14 @@ func TestAccountsOnARealMac(t *testing.T) {
 	if err := l.RemoveAll(ctx); err != nil {
 		t.Error(err)
 	}
+}
+
+type answered struct {
+	http.ResponseWriter
+	status int
+}
+
+func (a *answered) WriteHeader(status int) {
+	a.status = status
+	a.ResponseWriter.WriteHeader(status)
 }
