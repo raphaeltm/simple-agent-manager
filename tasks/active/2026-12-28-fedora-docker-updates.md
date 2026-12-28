@@ -36,8 +36,10 @@ update branch; merge only after its squash merge, with only Fedora commits atop 
 - [x] Final documentation-sync and task-completion review after integrated changes: no implementation
       gaps; completion review retains explicit release gates below.
 - [ ] Real staging Fedora update with older Docker and open chat, one refusal changing nothing,
-      real second factor, annotated Library MP4. Delete the small rented server the same day.
-- [ ] Parent merge notification, reapply own commits on main, full CI/CodeRabbit, merge/main CI.
+      real second factor aged for the full required day, and a machine-locked signed update with
+      the lock still on afterward; annotated Library MP4. Delete the disposable machine the same day.
+- [x] Parent merges received; own-only port on main and optional machine-lock integration retained.
+- [ ] Full CI/CodeRabbit, final live proof, merge/main CI.
 
 ## References
 
@@ -69,8 +71,10 @@ behavior, daemon recovery and machine restart still require the real staging pro
 Parent #3324 was squash-merged as `a07309d72bd172270bf0f95871677fa67def2df7`.
 Ported only the 16 Fedora files from the last integrated parent base onto current main, on
 `sam/fedora-dnf-updates-main`, preserving the old branch without a forced rewrite. The optional
-passkey-lock PR #3332 is still open; after it lands, keep the Fedora updater behind the same
-`takeToolUpdate`/`openLock` path and preserve `keepsLock`. This task adds no migration or tool name.
+passkey-lock PR #3332 merged as `e4f09e195a5a51b17a615aa3eb9deabcf98ab198`; integrated current main
+without rewriting published history. Fedora remains behind the same `takeToolUpdate`/`openLock`
+path and preserves `keepsLock`. This task adds no migration or tool name. The inherited chat-scroll
+audit timing fix also comes from #3332; no separate workaround or retry was added here.
 
 ## Implementation notes
 
@@ -81,7 +85,7 @@ passkey-lock PR #3332 is still open; after it lands, keep the Fedora updater beh
   All addressed in code; final delta reviews remain pending.
 - Real image checks: Fedora 43 uses dnf5 5.2.18.0; Fedora 44 and 45 use dnf5 5.4.6.0.
 - Recorded fixtures are sanitized package tables only, with provenance in testdata/dnf5-fixtures.md.
-- Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3323
+- PR: https://github.com/raphaeltm/simple-agent-manager/pull/3333 (supersedes draft #3323)
 - Native production updater tests in a disposable Fedora 43 container passed: real Moby RPM upgrade
   28.4.0 → 29.9.3; versionlock leaves 28.4.0 unchanged; excludes return `held` with no changes;
   disconnected network returns `sources_unreachable` despite cached metadata, with no changes.
