@@ -1237,3 +1237,29 @@ func TestAChatMarkedFailedComesBackWithItsWorkspace(t *testing.T) {
 	}
 	waitUntil(t, vm.answered(after, "session", "next"), "the answer")
 }
+
+// Host setup restarts Docker, so without it no coding agent can run. A chat whose agent restarted on
+// a VM whose setup failed is not left starting: SAM hears it was not brought back, and why.
+func TestAChatIsNotLeftStartingWhenHostSetupFails(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
+
+	after := vm.startAgent("success")
+	ready := after.BeginSystemProvisioning()
+	after.ResumeRememberedSessions()
+	ready(errors.New("docker did not come back"))
+	waitForResumes(t, after)
+	if after.sessionHosts["ws:session"] != nil {
+		t.Fatal("a coding agent was started without host setup")
+	}
+	if status := vm.listed(after, "session"); status == "starting" {
+		t.Errorf("the chat is still listed as %q", status)
+	}
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || vm.settled[0].Restored || !strings.Contains(vm.settled[0].Error, "docker did not come back") {
+		t.Errorf("SAM was told %+v", vm.settled)
+	}
+}
