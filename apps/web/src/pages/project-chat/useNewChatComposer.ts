@@ -99,7 +99,9 @@ export function useNewChatComposer() {
     profilePicker: { picker: profilePickerInput, refresh: refreshProfilePicker },
   } = profileChoice;
   const { skills, selectedSkillId, setSelectedSkillId } = useProjectSkills(projectId);
-  const profileJson = agentProfiles.find((p) => p.id === selectedProfileId)?.resourceRequirementsJson;
+  const profileJson = agentProfiles.find(
+    (p) => p.id === selectedProfileId
+  )?.resourceRequirementsJson;
   const skillJson = skills.find((s) => s.id === selectedSkillId)?.resourceRequirementsJson;
   // Preview only. The server resolves the current defaults at submission.
   const inheritedOs = useMemo(() => {

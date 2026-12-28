@@ -24,10 +24,6 @@ function getWizardSteps(skipAgent: boolean, runtime: AgentProfileRuntime | null)
   });
 }
 
-function getWizardStepNumber(step: ProfileWizardStep, visibleSteps: ProfileWizardStep[]) {
-  return Math.max(1, visibleSteps.indexOf(step) + 1);
-}
-
 function getWizardNextStep(step: ProfileWizardStep, visibleSteps: ProfileWizardStep[]) {
   const index = visibleSteps.indexOf(step);
   if (index < 0 || index >= visibleSteps.length - 1) return null;
@@ -103,7 +99,7 @@ export function ProfileWizardPanel({
   const selectedWizardAgent =
     agents.find((agent) => agent.id === profileWizard.selectedAgentType) ?? agents[0] ?? null;
   const visibleWizardSteps = getWizardSteps(skipAgentStep, profileWizard.runtime);
-  const stepNumber = getWizardStepNumber(profileWizard.step, visibleWizardSteps);
+  const stepNumber = Math.max(1, visibleWizardSteps.indexOf(profileWizard.step) + 1);
   const totalSteps = visibleWizardSteps.length;
 
   const updateWizardStep = (step: ProfileWizardStep) => onUpdateProfileWizard({ step });
@@ -221,14 +217,19 @@ export function ProfileWizardPanel({
               selected={profileWizard.runtime === 'cf-container'}
               icon={<Zap size={20} />}
               title="Instant container"
-              description={macDefault
-                ? 'Use Linux instead of the project’s macOS default.'
-                : 'Start a Linux chat in a Cloudflare Container.'}
+              description={
+                macDefault
+                  ? 'Use Linux instead of the project’s macOS default.'
+                  : 'Start a Linux chat in a Cloudflare Container.'
+              }
               describedBy={profileWizard.instantAvailable === true ? undefined : instantNoteId}
               onClick={() =>
                 onUpdateProfileWizard({
                   runtime: 'cf-container',
-                  resourceReqs: { ...EMPTY_RESOURCE_STATE, requiredOs: macDefault ? 'linux' : undefined },
+                  resourceReqs: {
+                    ...EMPTY_RESOURCE_STATE,
+                    requiredOs: macDefault ? 'linux' : undefined,
+                  },
                   workType: 'conversation',
                 })
               }

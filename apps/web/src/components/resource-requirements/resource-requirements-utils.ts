@@ -49,7 +49,9 @@ function cleanFieldError(msg: string): string {
  * Validate form state through the canonical normalizeResourceRequirements
  * contract, one field at a time so all errors are reported together.
  */
-export function validateResourceState(state: ResourceRequirementsFormState): ResourceValidationErrors {
+export function validateResourceState(
+  state: ResourceRequirementsFormState
+): ResourceValidationErrors {
   const errors: ResourceValidationErrors = {};
 
   if (state.storedJsonError) {
@@ -65,7 +67,8 @@ export function validateResourceState(state: ResourceRequirementsFormState): Res
   }
 
   if (state._rawInvalidFields && Object.keys(state._rawInvalidFields).length > 0) {
-    errors.form = errors.form ?? 'Some stored fields have invalid types. Clear or fix them before saving.';
+    errors.form =
+      errors.form ?? 'Some stored fields have invalid types. Clear or fix them before saving.';
   }
 
   for (const field of NUMERIC_FIELDS) {
@@ -111,7 +114,6 @@ export function clearStoredFieldError(
   }
   return patch;
 }
-
 
 const KNOWN_FIELDS = new Set<string>(RESOURCE_REQUIREMENT_FIELDS);
 
@@ -171,7 +173,9 @@ export function deserializeResourceRequirements(
       try {
         normalizeResourceRequirements({ [field]: v });
       } catch (err) {
-        storedFieldErrors[field] = cleanFieldError(err instanceof Error ? err.message : 'Invalid value');
+        storedFieldErrors[field] = cleanFieldError(
+          err instanceof Error ? err.message : 'Invalid value'
+        );
       }
     } else {
       rawInvalidFields[field] = v;
@@ -195,11 +199,11 @@ export function deserializeResourceRequirements(
   return state;
 }
 
-export function serializeResourceRequirements(
-  state: ResourceRequirementsFormState
-): string | null {
+export function serializeResourceRequirements(state: ResourceRequirementsFormState): string | null {
   if (state._rawInvalidFields && Object.keys(state._rawInvalidFields).length > 0) {
-    throw new Error('Cannot save: some stored fields have invalid types. Clear the resource requirements first.');
+    throw new Error(
+      'Cannot save: some stored fields have invalid types. Clear the resource requirements first.'
+    );
   }
   const raw = buildRawRequirements(state);
   const opaque = state._opaqueFields ?? {};

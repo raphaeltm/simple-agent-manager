@@ -261,14 +261,15 @@ function renderProjectChat(
 ) {
   const contextValue: ProjectContextValue = {
     projectId: PROJECT_ID,
-    project: multiplayer || resourceRequirementsJson
-      ? ({
-          id: PROJECT_ID,
-          name: 'Project',
-          multiplayerActive: multiplayer,
-          resourceRequirementsJson,
-        } as NonNullable<ProjectContextValue['project']>)
-      : null,
+    project:
+      multiplayer || resourceRequirementsJson
+        ? ({
+            id: PROJECT_ID,
+            name: 'Project',
+            multiplayerActive: multiplayer,
+            resourceRequirementsJson,
+          } as NonNullable<ProjectContextValue['project']>)
+        : null,
     installations: [],
     reload: vi.fn(),
   };
@@ -2126,10 +2127,12 @@ describe('ProjectChat profile setup wizard', () => {
 
     await screen.findByText(/that runs in your compute pool/);
     fireEvent.click(screen.getByRole('button', { name: /Start chatting with Claude Code/ }));
-    await waitFor(() => expect(mocks.createAgentProfile).toHaveBeenCalledWith(
-      PROJECT_ID,
-      expect.objectContaining({ runtime: 'vm' })
-    ));
+    await waitFor(() =>
+      expect(mocks.createAgentProfile).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ runtime: 'vm' })
+      )
+    );
   });
 
   it('makes an explicit Instant choice override a Mac default, but only on Instant', async () => {
@@ -2148,7 +2151,10 @@ describe('ProjectChat profile setup wizard', () => {
     await createProfileFromWizard({
       defaultName: 'Claude Code Chat',
       profileName: 'Linux chat',
-      expectedPayload: { runtime: 'cf-container', resourceRequirementsJson: '{"requiredOs":"linux"}' },
+      expectedPayload: {
+        runtime: 'cf-container',
+        resourceRequirementsJson: '{"requiredOs":"linux"}',
+      },
     });
   });
 

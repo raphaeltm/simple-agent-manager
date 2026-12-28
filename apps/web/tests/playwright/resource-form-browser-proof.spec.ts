@@ -845,7 +845,8 @@ test.describe('Required OS', () => {
 
   async function checkSave(page: Page, path: string, button: string, expected: object) {
     const sent = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === `/api${base}${path}` && request.method() !== 'GET'
+      (request) =>
+        new URL(request.url()).pathname === `/api${base}${path}` && request.method() !== 'GET'
     );
     await page.getByRole('button', { name: button, exact: true }).first().click();
     expect(JSON.parse((await sent).postDataJSON().resourceRequirementsJson)).toEqual(expected);
@@ -868,7 +869,9 @@ test.describe('Required OS', () => {
     await checkControl(page, 'chat');
     const sent = page.waitForRequest('**/api/projects/*/tasks/submit');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    expect((await sent).postDataJSON()).toMatchObject({ resourceRequirements: { requiredOs: 'macos' } });
+    expect((await sent).postDataJSON()).toMatchObject({
+      resourceRequirements: { requiredOs: 'macos' },
+    });
     await expect(page.getByText('No Mac is available in this pool.')).toBeVisible();
     await expect(os).toHaveValue('macos');
     await checkControl(page, 'chat-error');

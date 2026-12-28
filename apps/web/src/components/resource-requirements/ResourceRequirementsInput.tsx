@@ -1,7 +1,10 @@
 import { isRequiredOs, REQUIRED_OS_VALUES, type RequiredOs } from '@simple-agent-manager/shared';
 import { type FC, useId } from 'react';
 
-import type { ResourceRequirementsFormState, ResourceValidationErrors } from './resource-requirements-utils';
+import type {
+  ResourceRequirementsFormState,
+  ResourceValidationErrors,
+} from './resource-requirements-utils';
 import {
   clearStoredFieldError,
   EMPTY_RESOURCE_STATE,
@@ -89,7 +92,9 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
             update({ requiredOs: isRequiredOs(next) ? next : undefined }, 'requiredOs');
           }}
         >
-          <option value="">{inheritedOs ? `Inherit (${formatRequiredOs(inheritedOs)})` : 'Inherit'}</option>
+          <option value="">
+            {inheritedOs ? `Inherit (${formatRequiredOs(inheritedOs)})` : 'Inherit'}
+          </option>
           {REQUIRED_OS_VALUES.map((choice) => (
             <option key={choice} value={choice} disabled={instant && choice === 'macos'}>
               {choice === 'any' ? 'Any' : formatRequiredOs(choice)}
@@ -98,7 +103,10 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
         </select>
       </label>
       {(errors?.requiredOs || hint) && (
-        <span id={hintId} className={errors?.requiredOs ? 'text-xs text-danger' : 'text-xs text-fg-muted'}>
+        <span
+          id={hintId}
+          className={errors?.requiredOs ? 'text-xs text-danger' : 'text-xs text-fg-muted'}
+        >
           {errors?.requiredOs || hint}
         </span>
       )}
@@ -117,7 +125,8 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
         )}
         {hasInvalidRaw && !value.storedJsonError && (
           <div role="alert" className="rounded-sm bg-danger-tint px-2 py-1 text-[10px] text-danger">
-            Invalid stored fields: {Object.keys(value._rawInvalidFields ?? {}).join(', ')}. Clear to fix.
+            Invalid stored fields: {Object.keys(value._rawInvalidFields ?? {}).join(', ')}. Clear to
+            fix.
           </div>
         )}
         {osField}
@@ -150,7 +159,9 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
               className={`${INPUT_CLASSES} ${inputBorderClass(!!errors?.minMemoryGb)} w-[68px]`}
               aria-invalid={!!errors?.minMemoryGb}
             />
-            {errors?.minMemoryGb && <span className="text-[10px] text-danger">{errors.minMemoryGb}</span>}
+            {errors?.minMemoryGb && (
+              <span className="text-[10px] text-danger">{errors.minMemoryGb}</span>
+            )}
           </label>
           {!hideDisk && (
             <label className="grid gap-0.5 min-w-[68px]">
@@ -166,7 +177,9 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
                 className={`${INPUT_CLASSES} ${inputBorderClass(!!errors?.minDiskGb)} w-[68px]`}
                 aria-invalid={!!errors?.minDiskGb}
               />
-              {errors?.minDiskGb && <span className="text-[10px] text-danger">{errors.minDiskGb}</span>}
+              {errors?.minDiskGb && (
+                <span className="text-[10px] text-danger">{errors.minDiskGb}</span>
+              )}
             </label>
           )}
           <label className="flex items-center gap-1.5 pb-1">
@@ -228,7 +241,8 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
       )}
       {hasInvalidRaw && !value.storedJsonError && (
         <div role="alert" className="rounded-sm bg-danger-tint px-2.5 py-1.5 text-xs text-danger">
-          Invalid stored fields: {Object.keys(value._rawInvalidFields ?? {}).join(', ')}. Clear to fix.
+          Invalid stored fields: {Object.keys(value._rawInvalidFields ?? {}).join(', ')}. Clear to
+          fix.
         </div>
       )}
 
@@ -262,7 +276,9 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
             className={`${INPUT_CLASSES} ${inputBorderClass(!!errors?.minMemoryGb)}`}
             aria-invalid={!!errors?.minMemoryGb}
           />
-          {errors?.minMemoryGb && <span className="text-[10px] text-danger">{errors.minMemoryGb}</span>}
+          {errors?.minMemoryGb && (
+            <span className="text-[10px] text-danger">{errors.minMemoryGb}</span>
+          )}
         </label>
         {!hideDisk && (
           <label className="grid gap-0.5">
@@ -278,7 +294,9 @@ export const ResourceRequirementsInput: FC<ResourceRequirementsInputProps> = ({
               className={`${INPUT_CLASSES} ${inputBorderClass(!!errors?.minDiskGb)}`}
               aria-invalid={!!errors?.minDiskGb}
             />
-            {errors?.minDiskGb && <span className="text-[10px] text-danger">{errors.minDiskGb}</span>}
+            {errors?.minDiskGb && (
+              <span className="text-[10px] text-danger">{errors.minDiskGb}</span>
+            )}
           </label>
         )}
       </div>

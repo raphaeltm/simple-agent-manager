@@ -158,7 +158,9 @@ export function useProfileChoice({
     setProfileWizard((current) => ({
       ...current,
       // Discard the Instant-specific Linux override when leaving that runtime.
-      ...(current.runtime === 'cf-container' && patch.runtime !== undefined && patch.runtime !== current.runtime
+      ...(current.runtime === 'cf-container' &&
+      patch.runtime !== undefined &&
+      patch.runtime !== current.runtime
         ? { resourceReqs: { ...EMPTY_RESOURCE_STATE } }
         : {}),
       ...patch,
@@ -188,10 +190,10 @@ export function useProfileChoice({
     if (!soleAgent) return null;
     const instantEnabled =
       projectOs !== 'macos' &&
-      await queryClient.fetchQuery({
+      (await queryClient.fetchQuery({
         ...instantRuntimeEnabledQueryOptions(queryScope),
         staleTime: 0,
-      });
+      }));
     const runtime = resolveWizardRuntime('conversation', null, instantEnabled);
     return createProfile({
       name: suggestProfileName(soleAgent.id, 'conversation'),
