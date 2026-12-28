@@ -193,11 +193,20 @@ func reloadSamToolsRulesLocked(ctx context.Context, layout Layout) {
 	defer cancel()
 	samToolsRulesErr = func() error {
 		for _, id := range []int{probeOwner, probeOutsider} {
-			if found, err := lookupUserID(strconv.Itoa(id)); err == nil {
+			found, err := lookupUserID(strconv.Itoa(id))
+			if err == nil {
 				return fmt.Errorf("account %q of this Mac has user id %d, which SAM keeps for checking its packet filter: give that account another user id, then restart SAM's service on this Mac", found.Username, id)
 			}
+			// Only a clear "no such account" lets the rules load; a lookup that failed checked nothing.
+			if !errors.As(err, new(user.UnknownUserIdError)) {
+				return fmt.Errorf("could not check that no account of this Mac has user id %d: %w", id, err)
+			}
 		}
-		if found, err := lookupGroupID(strconv.Itoa(samToolsGroup)); err == nil {
+		found, err := lookupGroupID(strconv.Itoa(samToolsGroup))
+		if err != nil && !errors.As(err, new(user.UnknownGroupIdError)) {
+			return fmt.Errorf("could not check that no group of this Mac has group id %d: %w", samToolsGroup, err)
+		}
+		if err == nil {
 			return fmt.Errorf("group %q of this Mac has group id %d, which SAM keeps for its SAM tools listeners: give that group another group id, then restart SAM's service on this Mac", found.Name, samToolsGroup)
 		}
 		numbers, err := givenOut(layout)

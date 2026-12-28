@@ -73,8 +73,8 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       root forwarding path refuses the SAM tools port, with a neighbouring-port control; a port taken
       during a service restart (own and another account's) is recorded and comes back; the owner's
       listener on an unallocated port of the range stays reachable before and after a chat starts;
-      a listener an account obtains on another workspace's port during a restart is refused, with
-      the control (group rule removed) connecting; `id` and an account's socket show no group 6203
+      the group requirement proven live, with a control; an account's processes and sockets show no
+      group 6203
 - [ ] Mac left clean (no SAM accounts, files, launch daemon or enrolment)
 
 ## Acceptance criteria

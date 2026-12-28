@@ -187,9 +187,8 @@ func (m *slotManager) forgetRemoved(ctx context.Context, workspaceID string) err
 	return nil
 }
 
-// begin takes over the slots an earlier service left, then, before anything slow (the network
-// included), holds their SAM tools ports and starts the checks: while no service holds them, any
-// chat could bind those ports.
+// begin takes over the slots an earlier service left, then holds their SAM tools ports and starts
+// the checks, before anything slow (the network included).
 func (m *slotManager) begin(ctx context.Context) error {
 	if err := m.adopt(); err != nil {
 		return err
