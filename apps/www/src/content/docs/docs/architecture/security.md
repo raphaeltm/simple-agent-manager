@@ -663,6 +663,22 @@ The VM agent runs as root (`packages/cloud-init/src/template.ts`). It forwards t
 
 Instant workspaces run in Cloudflare Containers and do not use repository devcontainers, so this section is about VM workspaces.
 
+### Workspace Docker on rented machines
+
+An administrator can have new rented workspace machines run workspaces on a Docker daemon owned by an ordinary machine user instead of root (`vmWorkspaces.rootlessDocker`, off by default; see [the setting](/docs/guides/admin-settings/#workspace-docker-on-rented-machines)). Docker, Compose, builds, nested Docker and Testcontainers keep working, and repository devcontainer settings are still applied as written.
+
+What it changes on such a machine:
+
+- **Containers started through Docker run as that user.** Workspace containers, the containers they start, and privileged containers among them run inside the user's namespace. Root inside them is the Docker user on the machine, not root. The root Docker daemon is stopped and disabled (`packages/vm-agent/internal/rootlessdocker/setup.sh`, run by `setupRootlessDocker` in `packages/vm-agent/internal/provision/provision_rootless.go`).
+- **The Docker user cannot reach the cloud metadata service.** A firewall rule matched on that user drops its traffic to `169.254.169.254`. A boot unit adds it before the user's session starts, the agent adds it again at start and checks it on every heartbeat (`EnsureMetadataBlock` and `Report` in `packages/vm-agent/internal/rootlessdocker/host.go`). If the rule cannot be added or checked, the machine reports the problem and the control plane places no workspace on it (`nodeDockerModeRefusal` in `apps/api/src/services/node-docker-mode.ts`).
+- **The agent reaches containers inside the daemon's network namespace.** Port forwarding, port previews, the `expose_port` check and the Git credential listener for containers work there (`packages/vm-agent/internal/netns`, `packages/vm-agent/internal/server/workspace_network.go`). The agent checks that the namespace belongs to the Docker user's daemon before it enters it (`NetworkNamespace` in `packages/vm-agent/internal/rootlessdocker/network_linux.go`).
+
+What it does not change yet:
+
+- **The devcontainer tooling still runs as root on the machine.** A repository's `initializeCommand` runs there as root, and files a devcontainer build or Compose file names on the machine are read with root's permissions. Moving this tooling to the Docker user is the next step of this work; until then, a repository that is opened in a workspace can still reach root on its machine.
+- **Workspaces on one machine share the Docker user.** Each can see and manage the others' containers through the daemon, as with the root daemon. The machine is still one user's, so the boundary in [One node belongs to one user](#one-node-belongs-to-one-user) is unchanged.
+- **Existing machines keep the root daemon.** The choice is recorded on each machine when it is created (`nodes.docker_mode`).
+
 ### One node belongs to one user
 
 - Every node has a required owner (`nodes.user_id` in `packages/worker-core/src/schema.ts`).
@@ -709,7 +725,7 @@ A node keeps built devcontainer images in the installation's R2 bucket through p
 - **Credential scoping.** A node must never receive another user's credentials or installation-wide secrets.
 - **App deployments.** Deployment nodes run internet-facing apps unattended and can host several environments belonging to the same user. Their Compose subset denies host-authority fields such as `privileged`, `network_mode` and `use_api_socket` (`DENIED_SERVICE_FIELDS` in `packages/shared/src/compose-parser/constants.ts`).
 
-Ways to run nested containers without `privileged`, such as a user-namespaced container runtime, are welcome improvements, provided Docker, Compose and Testcontainers keep working inside workspaces.
+Ways to run nested containers without `privileged`, such as a user-namespaced container runtime, are welcome improvements, provided Docker, Compose and Testcontainers keep working inside workspaces. A Docker daemon owned by an ordinary machine user is one, available on rented machines behind `vmWorkspaces.rootlessDocker` ([Workspace Docker on rented machines](#workspace-docker-on-rented-machines)).
 
 ## Application Build Executor
 
