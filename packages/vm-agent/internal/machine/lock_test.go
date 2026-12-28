@@ -486,6 +486,9 @@ func TestABrowsersSignatureOpensTheLock(t *testing.T) {
 	if err := readJSON("testdata/lock-browser-signature.json", &made); err != nil {
 		t.Fatal(err)
 	}
+	// What Chrome put in front: the site, a present and verified person, its second signature.
+	site := sha256.Sum256([]byte("app.sam.test"))
+	made.Signature.AuthenticatorData = encoded(append(site[:], flagUserPresent|flagUserVerified, 0, 0, 0, 2))
 	for tool, opens := range map[string]bool{"podman": false, "docker": true} {
 		layout := lockedLayout(t, made.Passkey)
 		if err := writeJSONFile(layout.lockNonces(), lockNonces{Current: made.Nonce, ChangedAt: time.Now()}); err != nil {

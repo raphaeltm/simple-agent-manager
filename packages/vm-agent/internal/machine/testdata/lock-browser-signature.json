@@ -9,7 +9,6 @@
   },
   "signature": {
     "passkeyId": "Bp4pohxDPiInEFBfnz-eL-A6kzDb3INBqUGZeurNUF8",
-    "authenticatorData": "FuvrBqpZSmff-dxDlcEGyzd8wLfDJh7ELcujzk8Z6foFAAAAAg",
     "clientData": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYzJGdExXMWhZMmhwYm1VdGRYQmtZWFJsTFhZeENrNVBSRVV4Q21SdlkydGxjZ3A0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDQiLCJvcmlnaW4iOiJodHRwczovL2FwcC5zYW0udGVzdCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
     "signature": "MEUCIQDp3z_vuCqJH0udo5LzT3fMJ5sWp_3iX5C0cBt7Uzz5GQIgTotZcM9Uk1hezi7kv0TY8v4HD3wzi3Zq9F6gyZY4OMg"
   }
