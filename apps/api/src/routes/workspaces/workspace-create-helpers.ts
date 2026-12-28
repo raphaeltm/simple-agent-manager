@@ -149,6 +149,14 @@ export function assertSelectedNodeEligible(
   if (dockerModeRefusal) {
     throw errors.badRequest(describeNodeDockerModeRefusal(dockerModeRefusal));
   }
+  assertSelectedNodeMatchesRequest(node, requested);
+}
+
+/** Refuses a selected node whose hardware differs from what the request named. */
+function assertSelectedNodeMatchesRequest(
+  node: typeof schema.nodes.$inferSelect,
+  requested: SelectedNodeRequest
+): void {
   if (requested.provider && node.cloudProvider !== requested.provider) {
     throw errors.badRequest('Selected node does not match the requested provider');
   }

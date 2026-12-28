@@ -130,6 +130,7 @@ if [ "$need_install" = 1 ]; then
           echo "$v"
           break
           ;;
+        *) ;; # another version of the package: keep looking
       esac
     done
   }

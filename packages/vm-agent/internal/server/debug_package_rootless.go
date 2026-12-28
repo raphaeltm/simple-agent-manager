@@ -4,11 +4,16 @@ import (
 	"archive/tar"
 	"context"
 	"os/user"
+
+	"github.com/workspace/vm-agent/internal/rootlessdocker"
 )
 
 // rootlessDebugJournalLines bounds the Docker user's journal in a debug package, like the
 // system journal's own line limit above it.
 const rootlessDebugJournalLines = "5000"
+
+// noPager keeps systemctl and journalctl from waiting on a pager when their output is captured.
+const noPager = "--no-pager"
 
 // addRootlessDockerDiagnostics adds what a debug package needs to explain a node that runs
 // workspaces on the user-owned Docker daemon: the mode the agent reports, the daemon's user
@@ -29,7 +34,7 @@ func (s *Server) addRootlessDockerDiagnostics(ctx context.Context, tw *tar.Write
 	// never through a shell.
 	name := s.config.Docker.RootlessUser
 	addCommandOutputToTar(ctx, tw, "rootless-docker-status.txt",
-		"systemctl", "--machine", name+"@", "--user", "status", "docker", "--no-pager", "-l")
+		"systemctl", "--machine", name+"@", "--user", "status", rootlessdocker.DaemonUnit, noPager, "-l")
 	addCommandOutputToTar(ctx, tw, "rootless-docker-firewall.txt", "iptables", "-S", "OUTPUT")
 
 	account, err := user.Lookup(name)
@@ -38,7 +43,7 @@ func (s *Server) addRootlessDockerDiagnostics(ctx context.Context, tw *tar.Write
 		return
 	}
 	addCommandOutputToTar(ctx, tw, "rootless-docker-units.txt",
-		"systemctl", "status", "sam-docker-metadata-block.service", "user@"+account.Uid+".service", "--no-pager", "-l")
+		"systemctl", "status", "sam-docker-metadata-block.service", "user@"+account.Uid+".service", noPager, "-l")
 	addCommandOutputToTar(ctx, tw, "rootless-docker-journal.log",
-		"journalctl", "_UID="+account.Uid, "-n", rootlessDebugJournalLines, "--no-pager", "-o", "short-iso")
+		"journalctl", "_UID="+account.Uid, "-n", rootlessDebugJournalLines, noPager, "-o", "short-iso")
 }

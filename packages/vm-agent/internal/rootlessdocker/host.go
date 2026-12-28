@@ -28,9 +28,14 @@ var setupScript []byte
 // Mode is the Docker mode this package reports once setup has run.
 const Mode = config.DockerModeRootless
 
+// DaemonUnit is the systemd user unit setup.sh installs for the Docker user's daemon
+// (/etc/systemd/user/sam-docker.service). TestSetupScriptInstallsTheDaemonUnit keeps the two in step.
+const DaemonUnit = "sam-docker.service"
+
 // metadataAddress is the cloud metadata service that holds node credentials on every
-// supported provider. Containers of the Docker user must never reach it.
-const metadataAddress = "169.254.169.254"
+// supported provider. Containers of the Docker user must never reach it. It is the
+// destination the firewall blocks, not an address this package connects to.
+const metadataAddress = "169.254.169.254" // NOSONAR: blocked destination, never dialled
 
 // maxProblemLength keeps a reported problem within what the control plane stores.
 const maxProblemLength = 400

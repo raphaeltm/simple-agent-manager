@@ -427,3 +427,15 @@ func TestSetupInstalledMatchesPredicate(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupScriptInstallsTheDaemonUnit(t *testing.T) {
+	script := string(setupScript)
+	for _, want := range []string{
+		"/etc/systemd/user/" + DaemonUnit + " ",
+		"userctl enable " + DaemonUnit,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("setup.sh does not contain %q; DaemonUnit and the script disagree", want)
+		}
+	}
+}

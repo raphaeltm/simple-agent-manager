@@ -116,10 +116,10 @@ describe('reading an agent report', () => {
     expect(
       readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: long }).version
     ).toHaveLength(MAX_DOCKER_VERSION_LENGTH);
-    expect(readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: '   ' }).version).toBe(
-      null
-    );
-    expect(readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: 7 }).version).toBe(null);
+    expect(
+      readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: '   ' }).version
+    ).toBeNull();
+    expect(readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: 7 }).version).toBeNull();
   });
 
   it('writes nothing when the agent sends no mode, and the whole report when it does', () => {
