@@ -8,7 +8,6 @@ import { normalizePlacementHostSignals } from '@simple-agent-manager/scheduler-c
 import { log } from '../../lib/logger';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
 import {
-  lifetimeAdmissionCutoffSql,
   pastLifetimeAdmissionCutoffColumnSql,
   resolvePlacementAdmissionPolicy,
 } from '../../services/node-lifetime-admission';
@@ -20,6 +19,7 @@ import {
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { loadActiveWorkspaceReservationUsage } from '../../services/workspace-reservation-usage';
 import type { NodeLifecycle } from '../node-lifecycle';
+import type { TaskRunnerWarmRefusalReason } from '../node-lifecycle-types';
 import {
   currentReusableNodeIds,
   getTaskReservation,
@@ -33,6 +33,7 @@ import { updatePlacementDiagnostics } from './placement-diagnostics';
 import { revokeRecoveryAuthority } from './recovery-revocation';
 import { compareReusableHosts } from './task-placement-strategy';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
+import { noteWarmClaimRefused, type WarmClaimOutcome } from './warm-claim-refusals';
 
 function recoverySourceTaskGuard(
   state: TaskRunnerState
@@ -96,7 +97,7 @@ async function claimWarmNodeCandidate(
   state: TaskRunnerState,
   rc: TaskRunnerContext,
   selection: ReusableNodeSelection
-): Promise<boolean> {
+): Promise<WarmClaimOutcome> {
   const nodeId = selection.nodeId;
   const eligible = await filterReusableNodesByCurrentAuthority(rc.env.DATABASE, {
     requestingTaskId: state.taskId,
@@ -104,7 +105,8 @@ async function claimWarmNodeCandidate(
     projectId: state.projectId,
     selections: [selection],
   });
-  if (!eligible.has(nodeId)) return false;
+  if (!eligible.has(nodeId))
+    return { claimed: false, reason: 'not_authoritative', recorded: false };
   const doId = rc.env.NODE_LIFECYCLE.idFromName(nodeId);
   const stub = rc.env.NODE_LIFECYCLE.get(doId) as DurableObjectStub<NodeLifecycle>;
   await rc.assertRecoveryAuthority(state);
@@ -119,7 +121,10 @@ async function claimWarmNodeCandidate(
       'task_runner.warm_node_claim'
     );
   }
-  if (!result.claimed) return false;
+  if (!result.claimed) {
+    const reason = result.reason ?? 'claim_refused_unnamed';
+    return { claimed: false, reason, recorded: reason !== 'no_lifecycle_state' && !!result.reason };
+  }
 
   // The DO persisted tasks.claimed_warm_node_id before cancelling its alarm.
   // Mirror the claim into TaskRunner storage immediately for ordinary cleanup.
@@ -134,7 +139,7 @@ async function claimWarmNodeCandidate(
     await releaseClaimedWarmNode(state, rc, nodeId).catch(() => undefined);
     throw error;
   }
-  return true;
+  return { claimed: true };
 }
 
 export async function tryClaimWarmNode(
@@ -203,9 +208,26 @@ export async function tryClaimWarmNode(
       persistedClaim.id && persistedClaim.pastLifetimeAdmissionCutoff !== 1
         ? resolveReusableNodeSelection(state, persistedClaim)
         : null;
-    if (selection && (await claimWarmNodeCandidate(state, rc, selection))) {
-      if (await hasReusableNodeReservationCapacity(rc, state, persistedClaim)) {
-        return warmSelection(selection);
+    if (!selection) {
+      let reason: TaskRunnerWarmRefusalReason = 'selection_unresolved';
+      if (!persistedClaim.id) reason = 'persisted_claim_node_gone';
+      else if (persistedClaim.pastLifetimeAdmissionCutoff === 1) reason = 'past_lifetime_cutoff';
+      await noteWarmClaimRefused(state, rc, persistedClaim.claimedWarmNodeId, {
+        reason,
+        recorded: false,
+      });
+    } else {
+      const outcome = await claimWarmNodeCandidate(state, rc, selection);
+      if (outcome.claimed) {
+        if (await hasReusableNodeReservationCapacity(rc, state, persistedClaim)) {
+          return warmSelection(selection);
+        }
+        await noteWarmClaimRefused(state, rc, selection.nodeId, {
+          reason: 'no_capacity_after_claim',
+          recorded: false,
+        });
+      } else {
+        await noteWarmClaimRefused(state, rc, selection.nodeId, outcome);
       }
     }
     // The persisted warm claim can no longer be used: either the referenced
@@ -213,8 +235,7 @@ export async function tryClaimWarmNode(
     await relinquishWarmClaim(state, rc, persistedClaim.claimedWarmNodeId);
   }
 
-  // A hint only: the final reservation repeats the cutoff (`workspace-admission-sql.ts`).
-  const warmLifetimeCutoff = lifetimeAdmissionCutoffSql(
+  const warmLifetimeCutoff = pastLifetimeAdmissionCutoffColumnSql(
     'nodes',
     warmPolicy.lifetimeAdmissionCutoffAgeMs,
     now
@@ -250,14 +271,16 @@ export async function tryClaimWarmNode(
        placement_explanation_json AS placementExplanationJson,
        last_metrics AS lastMetrics,
        last_heartbeat_at AS lastHeartbeatAt,
-       agent_version AS agentVersion
+       agent_version AS agentVersion,
+       ${warmLifetimeCutoff.sql}
      FROM nodes
      WHERE user_id = ? AND status = 'running' AND warm_since IS NOT NULL AND node_role = 'workspace'
-       AND (runtime IS NULL OR runtime != 'cf-container')
-       ${warmLifetimeCutoff.sql}`
+       AND (runtime IS NULL OR runtime != 'cf-container')`
   )
-    .bind(state.userId, ...warmLifetimeCutoff.binds)
-    .all<NodePlacementFields & { agentVersion: string | null }>();
+    .bind(...warmLifetimeCutoff.binds, state.userId)
+    .all<
+      NodePlacementFields & { agentVersion: string | null; pastLifetimeAdmissionCutoff: number }
+    >();
 
   if (!warmNodes.results.length) return null;
 
@@ -270,15 +293,23 @@ export async function tryClaimWarmNode(
     warmNodes.results.map((node) => node.id)
   );
   const authoritativeWarmNodes = await currentReusableNodeIds(state, rc, warmNodes.results);
+  // A warm node dropped here never reaches `tryClaim`, so it is recorded with its reason too.
+  const dropped: Array<{ nodeId: string; reason: TaskRunnerWarmRefusalReason }> = [];
   const sorted = warmNodes.results
-    .filter((node) => authoritativeWarmNodes.has(node.id))
-    .filter((node) =>
-      isNodeAgentVersionCompatible(node.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION)
-    )
-    .filter((node) => nodeSatisfiesTaskResources(node, state))
     .flatMap((node) => {
+      const drop = (reason: TaskRunnerWarmRefusalReason) => {
+        dropped.push({ nodeId: node.id, reason });
+        return [];
+      };
+      // A hint only: the final reservation repeats the cutoff (`workspace-admission-sql.ts`).
+      if (node.pastLifetimeAdmissionCutoff === 1) return drop('past_lifetime_cutoff');
+      if (!authoritativeWarmNodes.has(node.id)) return drop('not_authoritative');
+      if (!isNodeAgentVersionCompatible(node.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION)) {
+        return drop('agent_version_incompatible');
+      }
+      if (!nodeSatisfiesTaskResources(node, state)) return drop('insufficient_resources');
       const selection = resolveReusableNodeSelection(state, node);
-      if (!selection) return [];
+      if (!selection) return drop('selection_unresolved');
       const signals = normalizePlacementHostSignals({
         node,
         usage: warmUsage.get(node.id),
@@ -286,15 +317,20 @@ export async function tryClaimWarmNode(
         policy: warmPolicy,
       });
       // The warm shortcut runs before occupied ranking on the premise that a warm node is
-      // empty. `warm_since` is cleared by NodeLifecycle after a placement lands, so an
-      // ordinary placement can already have a workspace starting here. Leave such a node
+      // empty. A placement clears `warm_since` in its own write (`node-warm-placement.ts`), but
+      // a node listed above can still take one before this loop reaches it. Leave such a node
       // to the occupied ranking, which weighs its queue against the alternatives. A lightweight
       // setup in progress is not counted: it holds no build slot, so a run here waits behind
       // nothing, and the final reservation still enforces capacity.
-      if (signals.startupBacklog > 0) return [];
+      if (signals.startupBacklog > 0) return drop('startup_backlog');
       return [{ ...node, selection, signals }];
     })
     .sort((a, b) => compareReusableHosts(state, a, b));
+  await Promise.all(
+    dropped.map(({ nodeId, reason }) =>
+      noteWarmClaimRefused(state, rc, nodeId, { reason, recorded: false })
+    )
+  );
 
   for (const warmNode of sorted) {
     try {
@@ -345,49 +381,65 @@ export async function tryClaimWarmNode(
           | null
         >();
 
-      if (
-        !fresh ||
-        !isNodeAgentVersionCompatible(fresh.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION)
-      ) {
+      const compatible =
+        fresh && isNodeAgentVersionCompatible(fresh.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION);
+      const selection = fresh && compatible ? resolveReusableNodeSelection(state, fresh) : null;
+      if (!fresh || !selection) {
+        let reason: TaskRunnerWarmRefusalReason = 'selection_unresolved';
+        if (!fresh) reason = 'node_no_longer_warm';
+        else if (!compatible) reason = 'agent_version_incompatible';
+        await noteWarmClaimRefused(state, rc, warmNode.id, { reason, recorded: false });
         continue;
       }
-      const selection = resolveReusableNodeSelection(state, fresh);
-      if (!selection) continue;
 
-      if (await claimWarmNodeCandidate(state, rc, selection)) {
-        if (!(await hasReusableNodeReservationCapacity(rc, state, fresh))) {
-          await releaseClaimedWarmNode(state, rc, warmNode.id);
-          continue;
-        }
-        log.info('task_runner_do.warm_node_claimed', {
-          taskId: state.taskId,
-          nodeId: warmNode.id,
-          capacityPoolId: selection.capacityPlacementSnapshot?.capacityPoolId ?? null,
-          capacitySourceId: selection.capacityPlacementSnapshot?.capacitySourceId ?? null,
-          capacityPoolCandidateId:
-            selection.capacityPlacementSnapshot?.capacityPoolCandidateId ?? null,
-        });
-        updatePlacementDiagnostics(state, {
-          selectedNodeId: warmNode.id,
-          hosts: [
-            {
-              signals: warmNode.signals,
-              outcome: 'selected',
-              reasons: [],
-              provider: warmNode.cloudProvider,
-              location: warmNode.vmLocation,
-              providerInstanceType: warmNode.providerInstanceType,
-            },
-          ],
-        });
-        return warmSelection(selection);
+      const outcome = await claimWarmNodeCandidate(state, rc, selection);
+      if (!outcome.claimed) {
+        await noteWarmClaimRefused(state, rc, warmNode.id, outcome);
+        continue;
       }
+      if (!(await hasReusableNodeReservationCapacity(rc, state, fresh))) {
+        await releaseClaimedWarmNode(state, rc, warmNode.id);
+        await noteWarmClaimRefused(state, rc, warmNode.id, {
+          reason: 'no_capacity_after_claim',
+          recorded: false,
+        });
+        continue;
+      }
+      log.info('task_runner_do.warm_node_claimed', {
+        taskId: state.taskId,
+        nodeId: warmNode.id,
+        capacityPoolId: selection.capacityPlacementSnapshot?.capacityPoolId ?? null,
+        capacitySourceId: selection.capacityPlacementSnapshot?.capacitySourceId ?? null,
+        capacityPoolCandidateId:
+          selection.capacityPlacementSnapshot?.capacityPoolCandidateId ?? null,
+      });
+      updatePlacementDiagnostics(state, {
+        selectedNodeId: warmNode.id,
+        hosts: [
+          {
+            signals: warmNode.signals,
+            outcome: 'selected',
+            reasons: [],
+            provider: warmNode.cloudProvider,
+            location: warmNode.vmLocation,
+            providerInstanceType: warmNode.providerInstanceType,
+          },
+        ],
+      });
+      return warmSelection(selection);
     } catch (error) {
       if (error instanceof SessionRecoveryAuthorityRevokedError) throw error;
       if (state.stepResults.claimedWarmNodeId === warmNode.id) {
         await releaseClaimedWarmNode(state, rc, warmNode.id).catch(() => undefined);
       }
-      // Claim failed — try next
+      // Try the next candidate, but say why this one failed.
+      await noteWarmClaimRefused(
+        state,
+        rc,
+        warmNode.id,
+        { reason: 'claim_threw', recorded: false },
+        { error: error instanceof Error ? error.message : String(error) }
+      );
     }
   }
 

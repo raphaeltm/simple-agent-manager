@@ -665,12 +665,14 @@ describe('TaskRunner snapshot restore retry deadline', () => {
           if (!/INSERT INTO workspaces/.test(query)) return statement;
           const bind = statement.bind.bind(statement);
           statement.bind = (...values: unknown[]) => {
-            const bound = bind(...values);
-            const run = bound.run.bind(bound);
-            bound.run = async () => {
+            const bound = bind(...values) as typeof statement & { runSync: () => unknown };
+            // The INSERT runs inside the placement batch (`runPlacementEndingWarmWindow`),
+            // which executes each statement through `runSync`.
+            const runSync = bound.runSync.bind(bound);
+            bound.runSync = () => {
               raced = true;
               sqlite.exec("UPDATE session_snapshots SET recovery_attempt_id = 'attempt-3'");
-              return run();
+              return runSync();
             };
             return bound;
           };

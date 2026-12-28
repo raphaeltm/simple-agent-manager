@@ -17,6 +17,7 @@ import {
   CAPACITY_PLACEMENT_SNAPSHOT_SQL_PLACEHOLDERS,
   capacityPlacementSnapshotSqlValues,
 } from './capacity-placement-snapshot';
+import { runPlacementEndingWarmWindow } from './node-warm-placement';
 import type { PlacementAuthorityNodeClass } from './placement-authority';
 import { recoveryWorkspaceWriteFence } from './session-recovery-workspace-binding';
 import {
@@ -82,7 +83,8 @@ export interface WorkspacePlacementTaskLifecycleGuard {
 export async function reserveWorkspacePlacement(
   database: D1Database,
   input: WorkspacePlacementInput,
-  policy: PlacementAdmissionPolicy
+  policy: PlacementAdmissionPolicy,
+  nodeLifecycle?: DurableObjectNamespace
 ): Promise<boolean> {
   if (
     input.resolvedReservation !== undefined &&
@@ -94,7 +96,7 @@ export async function reserveWorkspacePlacement(
   const taskLifecyclePredicate = buildTaskLifecyclePlacementPredicate(input.taskLifecycleGuard);
   // Bind the first VM runtime before dispatch signs the workspace token and
   // agent bootstrap issues its MCP token. Restarts rotate this value separately.
-  const result = await database
+  const placement = database
     .prepare(
       `${admission.sql}
        INSERT INTO workspaces
@@ -144,10 +146,14 @@ export async function reserveWorkspacePlacement(
       input.maxStartupBacklog ?? null,
       input.maxStartupBacklog ?? null,
       ...taskLifecyclePredicate.binds
-    )
-    .run();
-
-  return (result.meta.changes ?? 0) > 0;
+    );
+  const changes = await runPlacementEndingWarmWindow(
+    database,
+    placement,
+    { nodeId: input.nodeId, workspaceId: input.id, path: 'reserve' },
+    nodeLifecycle
+  );
+  return changes > 0;
 }
 
 /**
@@ -161,7 +167,8 @@ export async function reserveWorkspacePlacement(
 export async function attachPrecreatedWorkspacePlacement(
   database: D1Database,
   input: WorkspacePlacementInput,
-  policy: PlacementAdmissionPolicy
+  policy: PlacementAdmissionPolicy,
+  nodeLifecycle?: DurableObjectNamespace
 ): Promise<boolean> {
   if (
     input.resolvedReservation !== undefined &&
@@ -170,7 +177,7 @@ export async function attachPrecreatedWorkspacePlacement(
     return false;
   }
   const admission = buildWorkspaceAdmissionSql(input, policy, policy.lifetimeAdmissionCutoffAgeMs);
-  const result = await database
+  const placement = database
     .prepare(
       `${admission.sql},
        eligible AS (
@@ -217,10 +224,14 @@ export async function attachPrecreatedWorkspacePlacement(
       input.id,
       input.userId,
       input.projectId
-    )
-    .run();
-
-  return (result.meta.changes ?? 0) > 0;
+    );
+  const changes = await runPlacementEndingWarmWindow(
+    database,
+    placement,
+    { nodeId: input.nodeId, workspaceId: input.id, path: 'attach_precreated' },
+    nodeLifecycle
+  );
+  return changes > 0;
 }
 
 export type WorkspaceRestartPlacementInput = Pick<
@@ -243,7 +254,8 @@ export type WorkspaceRestartPlacementInput = Pick<
 export async function reserveWorkspaceRestart(
   database: D1Database,
   input: WorkspaceRestartPlacementInput,
-  policy: WorkspaceAdmissionPolicy
+  policy: WorkspaceAdmissionPolicy,
+  nodeLifecycle?: DurableObjectNamespace
 ): Promise<boolean> {
   if (!isResolvedResourceReservation(input.resolvedReservation)) return false;
   const admission = buildWorkspaceAdmissionSql(
@@ -252,7 +264,7 @@ export async function reserveWorkspaceRestart(
     // A restart keeps the workspace on its own node; refusing it would strand the workspace.
     null
   );
-  const result = await database
+  const placement = database
     .prepare(
       `${admission.sql}, eligible AS (
        SELECT 1 FROM node_scope n, requested_reservation requested,
@@ -287,9 +299,14 @@ export async function reserveWorkspaceRestart(
       input.expectedStatus ?? 'evicted',
       input.expectedEvictionGeneration,
       admission.requestedReservationJson
-    )
-    .run();
-  return (result.meta.changes ?? 0) === 1;
+    );
+  const changes = await runPlacementEndingWarmWindow(
+    database,
+    placement,
+    { nodeId: input.nodeId, workspaceId: input.id, path: 'restart' },
+    nodeLifecycle
+  );
+  return changes === 1;
 }
 
 /** Shared admission reads and parameter ordering for atomic workspace mutations. */

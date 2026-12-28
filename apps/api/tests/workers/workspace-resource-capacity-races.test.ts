@@ -859,6 +859,50 @@ describe('workspace resource capacity final reservation CAS', () => {
       )
     ).resolves.toBe(false);
   });
+
+  it('ends a warm window only for a placement that lands (`node-warm-placement.ts`)', async () => {
+    const nodeId = 'node-wrc-warm-window';
+    await makeReadyNode(nodeId);
+    const snapshot = await seedCurrentAuthorityForNode({
+      nodeId,
+      userId: USER_ID,
+      projectId: PROJECT_ID,
+      label: 'warm-window',
+    });
+    const warmSince = new Date(Date.now() - 60_000).toISOString();
+    await env.DATABASE.prepare('UPDATE nodes SET warm_since = ? WHERE id = ?')
+      .bind(warmSince, nodeId)
+      .run();
+    const warmSinceNow = () =>
+      env.DATABASE.prepare('SELECT warm_since FROM nodes WHERE id = ?')
+        .bind(nodeId)
+        .first<string | null>('warm_since');
+
+    // Refused for capacity: the node stays warm.
+    await expect(
+      reserveWorkspacePlacement(
+        env.DATABASE,
+        placement('workspace-wrc-warm-refused', nodeId, {
+          capacityPlacementSnapshot: snapshot,
+          resolvedReservation: reservation({ cpuMillis: 64_000 }),
+        }),
+        admissionPolicy(),
+        env.NODE_LIFECYCLE
+      )
+    ).resolves.toBe(false);
+    expect(await warmSinceNow()).toBe(warmSince);
+
+    // Owner control: the same node admits a fitting placement, which ends the window.
+    await expect(
+      reserveWorkspacePlacement(
+        env.DATABASE,
+        placement('workspace-wrc-warm-placed', nodeId, { capacityPlacementSnapshot: snapshot }),
+        admissionPolicy(),
+        env.NODE_LIFECYCLE
+      )
+    ).resolves.toBe(true);
+    expect(await warmSinceNow()).toBeNull();
+  });
 });
 
 describe('workspace resource capacity advisory selection', () => {
@@ -960,12 +1004,22 @@ function interceptDatabase(
   return {
     prepare(sql: string) {
       statements.push(sql);
-      const statement = env.DATABASE.prepare(options.transformSql?.(sql) ?? sql);
+      // Mutations target the admission statement, not the warm-mark clear batched after it.
+      const admission = !sql.startsWith('UPDATE nodes SET warm_since = NULL');
+      const statement = env.DATABASE.prepare(
+        (admission ? options.transformSql?.(sql) : undefined) ?? sql
+      );
       return {
         bind(...values: unknown[]) {
           return statement.bind(...(options.transformBinds?.(values) ?? values));
         },
       } as D1PreparedStatement;
+    },
+    // Placement writes run as one batch with their warm-mark clear (`node-warm-placement.ts`):
+    // record the batch so a test can assert one round trip, not one statement.
+    batch(batched: D1PreparedStatement[]) {
+      statements.push(`batch:${batched.length}`);
+      return env.DATABASE.batch(batched);
     },
   } as D1Database;
 }
@@ -1030,8 +1084,11 @@ describe('native final reservation mutation calibration', () => {
         admissionPolicy()
       )
     ).resolves.toBe(true);
-    expect(statements).toHaveLength(1);
+    // One round trip: the INSERT plus the warm-mark clear in a single batch.
+    expect(statements).toHaveLength(3);
     expect(statements[0]).toContain('INSERT INTO workspaces');
+    expect(statements[1]).toContain('UPDATE nodes SET warm_since = NULL');
+    expect(statements[2]).toBe('batch:2');
     const row = await env.DATABASE.prepare(
       `SELECT capacity_pool_id, capacity_pool_revision,
       capacity_source_id, placement_credential_reference, placement_credential_version,
@@ -1122,7 +1179,9 @@ describe('native final reservation mutation calibration', () => {
         admissionPolicy()
       )
     ).resolves.toBe(true);
-    expect(statements).toHaveLength(1);
+    // The mutated INSERT, the warm-mark clear, and the one batch that ran them.
+    expect(statements).toHaveLength(3);
+    expect(statements[2]).toBe('batch:2');
     const rows = await env.DATABASE.prepare(
       `SELECT resolved_reservation_json AS resolvedReservationJson
       FROM workspaces WHERE node_id = ? AND status IN ('running', 'creating', 'recovery')`

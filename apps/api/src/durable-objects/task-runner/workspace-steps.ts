@@ -234,7 +234,8 @@ async function createAndProvisionWorkspace(
       maxStartupBacklog,
       createdAt: now,
     },
-    admissionPolicy
+    admissionPolicy,
+    rc.env.NODE_LIFECYCLE
   );
 
   if (!placementReserved) {

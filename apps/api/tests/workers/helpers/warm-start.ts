@@ -138,8 +138,16 @@ export async function warmFreshStart(): Promise<Fixture> {
   return { taskId, nodeId, projectId, chatSessionId, branch, stub };
 }
 
-/** The VM agent and GitHub. Every other fetch passes through. */
-export function installRemotes(counter: RoundTripCounter, nodeId: string): void {
+/**
+ * The VM agent and GitHub. Every other fetch passes through, unless `offline`: then every other
+ * host is refused with a 403, so a start that falls back to provisioning a new node makes no
+ * real network call (cloud provider, Cloudflare API).
+ */
+export function installRemotes(
+  counter: RoundTripCounter,
+  nodeId: string,
+  options: { offline?: boolean } = {}
+): void {
   const vmBase = getNodeBackendBaseUrl(nodeId, testEnv);
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const request = input instanceof Request ? input : new Request(String(input), init);
@@ -176,6 +184,9 @@ export function installRemotes(counter: RoundTripCounter, nodeId: string): void 
         return Response.json({ default_branch: 'main' });
       });
     }
+    if (options.offline) {
+      return Response.json({ error: 'offline test: no real network' }, { status: 403 });
+    }
     return passthroughFetch(input, init);
   });
 }
@@ -189,10 +200,11 @@ export const LATENCY_MS = 40;
  * does. Each alarm's critical-path trips are attributed to the step it started in.
  */
 export async function runWarmStart(
-  f: Fixture
+  f: Fixture,
+  options: { offline?: boolean } = {}
 ): Promise<{ counter: RoundTripCounter; phases: Map<string, RoundTrip[]> }> {
   const counter = new RoundTripCounter(LATENCY_MS);
-  installRemotes(counter, f.nodeId);
+  installRemotes(counter, f.nodeId, options);
   const phases = new Map<string, RoundTrip[]>();
   await runInDurableObject(f.stub, async (instance) => {
     instance.env = counter.wrapEnv(instance.env);

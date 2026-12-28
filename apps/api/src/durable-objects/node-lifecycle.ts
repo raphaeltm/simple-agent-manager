@@ -8,9 +8,11 @@
  *
  * State transitions:
  *   markIdle()    → sets `warm`, schedules alarm, updates D1 warm_since
- *   markActive()  → sets `active`, cancels alarm, clears D1 warm_since
+ *   markActive()  → on `warm` with a workspace placed: sets `active`, cancels alarm, clears
+ *                   D1 warm_since (called by placement writes, `node-warm-placement.ts`)
+ *                 → otherwise: no-op
  *   tryClaim()    → on `warm`: sets `active` + claimedByTask, cancels alarm
- *                 → on `active`/`destroying`: returns false
+ *                 → on `active`/`destroying`: returns false with a named `reason`
  *   alarm()       → on `warm`: sets `destroying`, updates D1, cron handles teardown
  *                 → on `active`: no-op (was claimed between schedule and fire)
  *
