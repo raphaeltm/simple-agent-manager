@@ -186,7 +186,7 @@ export function ConfirmDialog({
                 />
               </svg>
             </div>
-            <div className="ml-4 flex-1">
+            <div className="ml-4 min-w-0 flex-1 [overflow-wrap:anywhere]">
               <h3 className="text-base font-semibold text-fg-primary" id="modal-title">
                 {title}
               </h3>

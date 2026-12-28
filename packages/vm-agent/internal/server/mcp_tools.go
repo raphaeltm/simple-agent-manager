@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -272,7 +273,8 @@ func (s *Server) handleMcpExposePort(w http.ResponseWriter, r *http.Request) {
 	baseDomain := config.DeriveBaseDomain(s.config.ControlPlaneURL)
 	externalURL := fmt.Sprintf("https://ws-%s--%d.%s", workspaceID, req.Port, baseDomain)
 
-	// Check if port is actually listening via port scanner
+	// The scanner is off on a person's own machine and runs only now and then elsewhere, so a port it
+	// does not know is tried once.
 	listening := false
 	s.portScannerMu.RLock()
 	scanner := s.portScanners[workspaceID]
@@ -285,6 +287,9 @@ func (s *Server) handleMcpExposePort(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if !listening {
+		listening = s.workspacePortAnswers(r.Context(), workspaceID, req.Port)
+	}
 
 	writeJSON(w, http.StatusOK, McpExposePortResponse{
 		Port:        req.Port,
@@ -292,6 +297,24 @@ func (s *Server) handleMcpExposePort(w http.ResponseWriter, r *http.Request) {
 		Listening:   listening,
 		Label:       req.Label,
 	})
+}
+
+// workspacePortAnswers connects to a port at the address its link leads to (handleWorkspacePortProxy).
+// Chats on one Mac share its ports, so there the answer can come from another chat's server.
+func (s *Server) workspacePortAnswers(ctx context.Context, workspaceID string, port int) bool {
+	host, err := s.resolveWorkspaceBridgeIP(workspaceID)
+	if err != nil || s.isOwnListenerTarget(host, port) {
+		return false
+	}
+	// The address is on this machine. The link must not get lost with a slow answer.
+	ctx, cancel := context.WithTimeout(ctx, s.config.MCPShortCommandTimeout/5)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // handleMcpDiffSummary returns a summary of all changes since workspace creation.

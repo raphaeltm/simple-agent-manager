@@ -1,6 +1,6 @@
 ---
 title: Your Own Machines
-description: Run your chats on a Linux computer or a Mac you already have. How to add it, what agents can do there, and how to rename, move or remove it.
+description: Run your chats on a Linux computer or a Mac you already have. How to add it, what agents can do there, and how to update, rename, move or remove it.
 ---
 
 A Linux computer or a Mac you already have, at home, at the office or rented, can run your SAM chats.
@@ -110,6 +110,9 @@ container. Agents can:
 - open ports. All chats share the Mac's ports, so when two of them want port 3000, the second has to take
   another one.
 
+Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
+`localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
+
 Claude Code, Codex and OpenCode work on a Mac. Gemini CLI, Antigravity, Mistral Vibe and Amp install and start
 there, in the same versions as elsewhere, but we have not tried a whole chat with them yet. With
 OpenCode, a message you send while the agent works waits until it has finished.
@@ -187,6 +190,48 @@ In a pool that also has cloud accounts, SAM rents a cloud machine instead.
 
 After a restart the machine comes back online by itself. An agent that was working then stops; write to
 it, and it goes on. If the power is cut, a file that was written in the last half minute may be empty. Commit and push work that you cannot lose.
+
+## Update your tools
+
+Under **Your tools**, the machine's page shows which version it has of the programs of yours that chats
+depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its makers no longer fix problems
+in that version. Docker that came with your system is never marked, because the system repairs it. It is only
+a warning, and chats still run there.
+
+SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
+Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
+you update on the machine itself, and the page says how.
+
+What happens then:
+
+1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
+   your account has none, set it up first. By default, SAM allows updates 24 hours after you set it up, and
+   again 24 hours after you add or remove a method or generate new recovery codes. If your installation can
+   send email, you get one about such a change, so you have that time to react if it was not you.
+2. The machine picks the request up within about two minutes. If it has not after ten minutes, unless an
+   administrator set another time, the request expires and nothing happens. Signing out of the session that asked, or changing a second factor, takes it
+   back too.
+3. The machine first checks what would change. If anything besides Docker's own packages would be installed,
+   changed or removed, or if you hold one of Docker's packages at its version, it changes nothing and says so.
+4. Docker restarts. Agents that are working on the machine stop. Their chats come back, and go on when you
+   send a message. New ones wait until the update is done, for up to 30 minutes. Containers of your own come back only if they have a restart policy.
+5. The page shows the old and the new version, or what went wrong. You also get an email that an update was
+   requested, if your installation can send email.
+
+Only you can do this. Agents cannot, and neither can an API token on its own: every update takes your second
+factor. An administrator can [turn these updates off](/docs/guides/admin-settings/#peoples-own-machines) or
+change how long the waits are.
+
+**What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
+can only name one of them. Nobody can use the button to run something else. Someone who gets into your
+account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
+people who run your SAM installation: they could change that program itself.
+
+If an update fails, its log is on the machine:
+
+```bash
+sudo journalctl -u sam-tool-update -u sam-machine
+```
 
 ## Rename or move a machine
 

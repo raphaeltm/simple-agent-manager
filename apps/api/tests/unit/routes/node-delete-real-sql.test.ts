@@ -327,6 +327,24 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
       ]);
     });
 
+    it('ends an update of a tool that it was asked for', async () => {
+      const add =
+        sqlite.prepare(`INSERT INTO machine_tool_updates (id, user_id, node_id, machine_name,
+          tool, status, confirmation, requested_at, expires_at)
+        VALUES (?1, 'user-1', ?2, 'one', 'docker', ?3, ?1, '', '')`);
+      add.run({ 1: 'done', 2: 'm-1', 3: 'succeeded' });
+      add.run({ 1: 'open', 2: 'm-1', 3: 'running' });
+      add.run({ 1: 'other', 2: 'm-2', 3: 'requested' });
+      await remove('m-1');
+      expect(
+        sqlite.prepare('SELECT id, status FROM machine_tool_updates ORDER BY id').all()
+      ).toEqual([
+        { id: 'done', status: 'succeeded' },
+        { id: 'open', status: 'lost' },
+        { id: 'other', status: 'requested' },
+      ]);
+    });
+
     it('takes the pool its owner moved it to while it was being removed', async () => {
       sqlite.exec(`
         DELETE FROM nodes WHERE id = 'm-2';

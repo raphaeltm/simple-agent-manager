@@ -412,7 +412,8 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
             resolvedReservation,
             createdAt: now,
           },
-          admissionPolicy
+          admissionPolicy,
+          c.env.NODE_LIFECYCLE
         );
         if (!placementReserved) {
           throw errors.conflict(

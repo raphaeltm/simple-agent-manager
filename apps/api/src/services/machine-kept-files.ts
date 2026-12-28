@@ -19,6 +19,8 @@ export const KeptFilesSchema = v.object({
     v.pipe(v.array(v.object({ workspaceId: WorkspaceIdSchema })), v.maxLength(REPORT_LIMIT))
   ),
   running: v.optional(v.pipe(v.array(WorkspaceIdSchema), v.maxLength(REPORT_LIMIT)), []),
+  /** Read by `recordMachineTools`: an odd value there must not cost the machine its token. */
+  tools: v.optional(v.unknown()),
 });
 export type KeptFilesReport = v.InferOutput<typeof KeptFilesSchema>;
 

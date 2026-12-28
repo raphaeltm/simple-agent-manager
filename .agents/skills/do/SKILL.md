@@ -27,7 +27,7 @@ Never use `[skip ci]`, `[ci skip]`, `[skip actions]`, `[no ci]`, `[actions skip]
 
 ## Quick Summary
 
-1. **Research** — understand the request, search the codebase, read related docs
+1. **Research** — understand the request, search the codebase, read related docs and apply `.claude/rules/05-preflight.md` before design. Model stateful changes and run TLC for risky interleavings as directed in Phase 1.
    - If the user explicitly asks for local subagent critique before implementation, gather bounded local subagent reviews and reconcile them before editing.
 2. **Task file** — create in `tasks/backlog/`, commit to main
 3. **Worktree** — create feature branch and worktree

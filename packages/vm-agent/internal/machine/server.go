@@ -161,6 +161,12 @@ func (s *server) provision(ctx context.Context, slot *Slot, body []byte, header 
 	case <-time.After(preparedTimeout):
 	case <-ctx.Done():
 	}
+	if held := s.slots.startsHeld(); held != nil { // Docker may be away for a moment
+		select {
+		case <-held:
+		case <-ctx.Done():
+		}
+	}
 	err := ctx.Err()
 	if err == nil {
 		slot, err = s.slots.continueFiles(ctx, slot)

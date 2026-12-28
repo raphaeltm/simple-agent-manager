@@ -25,8 +25,44 @@ export interface StoredState {
   destroyingSince?: number;
 }
 
+/**
+ * Why a warm claim was refused, one value per refusal branch of `tryClaim`, so refusals can be
+ * aggregated from `node_lifecycle_decisions` (`claim_refused`). The first four come from the DO's
+ * own state; the rest explain a refused claim write (`explainWarmNodeClaimRefusal`).
+ */
+export type WarmNodeClaimRefusalReason =
+  | 'no_lifecycle_state'
+  | 'node_active'
+  | 'node_destroying'
+  | 'claimed_by_other_task'
+  | 'source_task_revoked'
+  | 'task_missing'
+  | 'task_terminal'
+  | 'node_not_running'
+  | 'incumbent_claim'
+  | 'recovery_guard_unmet'
+  | 'claim_write_refused';
+
+/**
+ * Why the TaskRunner passed over a warm node without NodeLifecycle refusing it: a filter before
+ * `tryClaim`, a check after it, or a failed call. Recorded with source `task_runner`.
+ */
+export type TaskRunnerWarmRefusalReason =
+  | 'not_authoritative'
+  | 'agent_version_incompatible'
+  | 'insufficient_resources'
+  | 'selection_unresolved'
+  | 'startup_backlog'
+  | 'past_lifetime_cutoff'
+  | 'persisted_claim_node_gone'
+  | 'node_no_longer_warm'
+  | 'no_capacity_after_claim'
+  | 'claim_threw'
+  | 'claim_refused_unnamed';
+
 export interface WarmNodeClaimResult {
   claimed: boolean;
   state: NodeLifecycleState;
-  reason?: 'source_task_revoked';
+  /** Set on every refusal. */
+  reason?: WarmNodeClaimRefusalReason;
 }

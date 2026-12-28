@@ -80,7 +80,7 @@ Build a list of:
 
 ### Step 3: Cross-Reference (The Core Analysis)
 
-Run these five checks:
+Run checks A through F.
 
 #### Check A: Research Findings → Checklist Coverage
 
@@ -110,7 +110,11 @@ For every acceptance criterion:
 - If the criterion involves multi-component interaction, is there an integration or E2E test (not just unit tests)?
 - If no automated test exists, is there documented manual verification?
 
-**FAIL condition**: An acceptance criterion has no test and no documented manual verification.
+Independently apply `.claude/rules/05-preflight.md` to the request and actual diff. For stateful work, use `.agent-instructions/reference/correctness.md` even if the task omitted a model. Challenge missing invariants, transitions, failure windows, atomicity and fairness. Compare guards and observable tests with the actions. For TLC inspect the actual config, execution results, bounds, counterexamples and remaining limitations. A diagram or a planned command cannot substantiate a run.
+
+**Advisory during the trial** — If the only concern is whether a deeper model would help, name the order of events worth checking and suggest it without failing the task. Assess concrete bugs and explicit requirements independently.
+
+**FAIL condition (HIGH)** — A criterion lacks a test or documented manual verification, a claimed check lacks execution evidence, or a correctness claim exceeds the evidence.
 
 #### Check D: UI State → Backend Propagation
 
@@ -187,6 +191,7 @@ git diff main...HEAD -- '*.test.*' | grep -E 'make(Project|Node|Workspace|Task|C
 | C: Criteria → Tests | PASS/FAIL | N criteria without test coverage |
 | D: UI → Backend | PASS/FAIL | N UI inputs not propagated |
 | E: Multi-Resource | PASS/FAIL/N/A | N selection functions without discriminator |
+| F: Vertical Slice | PASS/FAIL/N/A | N missing cross-boundary scenarios |
 
 ### Findings
 
@@ -232,7 +237,7 @@ git diff main...HEAD -- '*.test.*' | grep -E 'make(Project|Node|Workspace|Task|C
 ## Severity Guidelines
 
 - **CRITICAL**: Research finding identified a required change that was never implemented and has no deferral. This is the exact failure mode this agent exists to catch.
-- **HIGH**: Acceptance criterion has no test coverage and no manual verification evidence.
+- **HIGH**: An acceptance criterion lacks verification or a correctness claim is unsupported.
 - **HIGH**: UI input collected but never sent to backend (cosmetic dropdown problem).
 - **MEDIUM**: Checklist item checked off but diff shows only superficial changes to the referenced file.
 - **MEDIUM**: Multi-resource selection without discriminator parameter.

@@ -266,6 +266,13 @@ export const MACHINE_JOIN_POLL_MS = resolveIntervalMs(
   DEFAULT_MACHINE_JOIN_POLL_MS
 );
 
+/** Follows the update of a tool on a machine of your own, only while one waits or runs. */
+export const DEFAULT_MACHINE_TOOL_UPDATE_POLL_MS = 5_000;
+export const MACHINE_TOOL_UPDATE_POLL_MS = resolveIntervalMs(
+  import.meta.env.VITE_MACHINE_TOOL_UPDATE_POLL_MS,
+  DEFAULT_MACHINE_TOOL_UPDATE_POLL_MS
+);
+
 /**
  * Per-session CPU and memory history on the `/nodes` page. History arrives from VM agents
  * in 15-minute batches and live memory rides on the node list poll, so this can be slow.

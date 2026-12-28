@@ -48,6 +48,8 @@ type fakeSAM struct {
 	answers map[string]any
 	files   map[string]string
 	status  map[string]int
+	drops   string // the path whose calls lose their connection
+	onCall  func(path string)
 }
 
 func (f *fakeSAM) setStatus(path string, status int) {
@@ -74,6 +76,12 @@ func newFakeSAM(t *testing.T) *fakeSAM {
 		f.got = append(f.got, seen{r.Method, r.URL.Path, r.Header.Get("Authorization"), string(body)})
 		status := f.status[r.URL.Path]
 		f.mu.Unlock()
+		if f.onCall != nil {
+			f.onCall(r.URL.Path)
+		}
+		if f.drops == r.URL.Path {
+			panic(http.ErrAbortHandler)
+		}
 		if status != 0 {
 			reply(w, status, map[string]string{"error": "no"})
 			return
@@ -264,6 +272,9 @@ func newRigAt(t *testing.T, l launcher, layout Layout) *rig {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
+	if stub != nil { // no test asks the machine it runs on
+		slots.tools.host = (&fakeHost{}).tools()
+	}
 	close(slots.prepared)
 	validator, err := auth.NewJWTValidator(sam.URL+"/.well-known/jwks.json", id.NodeID, sam.URL, "workspace-terminal")
 	if err != nil {
