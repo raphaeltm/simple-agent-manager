@@ -122,7 +122,8 @@ func (m *slotManager) keepFiles(slot *Slot) error {
 }
 
 // stripSlot deletes what belongs to the workspace and not to the chat: its agent's databases, its
-// credential helper, its sockets, and the sign-ins SAM wrote for the agent.
+// credential helper, its sockets, the sign-ins SAM wrote for the agent, and what Xcode compiled, of
+// which root has a copy (leaveBuilds).
 func stripSlot(dir string) error {
 	// The workspace could have put links here. A root never follows one out of the folder, and only
 	// the folder itself is out of the workspace's reach: "home" is not.
@@ -136,7 +137,7 @@ func stripSlot(dir string) error {
 			slog.Error("machine: sign-in of a sleeping chat not deleted", "file", name, "error", err)
 		}
 	}
-	return errors.Join(root.RemoveAll("state"), root.RemoveAll("run"), root.RemoveAll("bin"))
+	return errors.Join(root.RemoveAll("state"), root.RemoveAll("run"), root.RemoveAll("bin"), root.RemoveAll("cache"))
 }
 
 // continueFiles moves the files of the chat's last workspace into its new one, if they are here.
@@ -225,6 +226,7 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 		}
 	}
 	oldest := time.Now().AddDate(0, 0, -rules.Days)
+	buildCaches{m.layout}.tidy(ctx, func() bool { return m.crowded(rules.DiskPercent) })
 	for _, slot := range m.allSleeping() {
 		switch {
 		case ctx.Err() != nil:

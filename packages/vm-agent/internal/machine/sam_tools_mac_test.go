@@ -422,7 +422,7 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 	anchor, rules := filterRules([]int{0, 1, 999})
 	for _, want := range []string{
 		`anchor "samtools" on lo0 proto tcp from any to any port 40000:48007`,
-		"block return out quick from any to 169.254.0.0/16 user 5199 >< 6201",
+		"block return out quick from any to 169.254.0.0/16 user 5199 >< 6202",
 	} {
 		if !strings.Contains(anchor, want+"\n") {
 			t.Errorf("the anchor lacks %q:\n%s", want, anchor)
@@ -430,18 +430,18 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 	}
 	want := []string{
 		"block return in quick on lo0 proto tcp from any to any port 40000:40007 user != 0",
-		"block return in quick on lo0 proto tcp from any to any port 40000:40007 group != 6203",
+		"block return in quick on lo0 proto tcp from any to any port 40000:40007 group != 6204",
 		"block return out quick on lo0 proto tcp from any to any port 40000:40007 user != 5200",
 		"block return in quick on lo0 proto tcp from any to any port 40008:40015 user != 0",
-		"block return in quick on lo0 proto tcp from any to any port 40008:40015 group != 6203",
+		"block return in quick on lo0 proto tcp from any to any port 40008:40015 group != 6204",
 		"block return out quick on lo0 proto tcp from any to any port 40008:40015 user != 5201",
 		"block return in quick on lo0 proto tcp from any to any port 47992:47999 user != 0",
-		"block return in quick on lo0 proto tcp from any to any port 47992:47999 group != 6203",
+		"block return in quick on lo0 proto tcp from any to any port 47992:47999 group != 6204",
 		"block return out quick on lo0 proto tcp from any to any port 47992:47999 user != 6199",
 		// The guard's own port answers only its own user, which runs nothing else.
 		"block return in quick on lo0 proto tcp from any to any port 48000:48007 user != 0",
-		"block return in quick on lo0 proto tcp from any to any port 48000:48007 group != 6203",
-		"block return out quick on lo0 proto tcp from any to any port 48000:48007 user != 6201",
+		"block return in quick on lo0 proto tcp from any to any port 48000:48007 group != 6204",
+		"block return out quick on lo0 proto tcp from any to any port 48000:48007 user != 6202",
 	}
 	if got := strings.Split(strings.TrimSpace(rules), "\n"); !slices.Equal(got, want) {
 		t.Errorf("rules:\n%s", rules)

@@ -1,10 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { useRef } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { useDialogFocusTrap } from '../../../src/components/chat/useDialogFocusTrap';
 
-function Dialog({ player }: { player: boolean }) {
+function Dialog({ player, children }: { player: boolean; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(ref, vi.fn());
   return (
@@ -16,6 +16,7 @@ function Dialog({ player }: { player: boolean }) {
           // eslint-disable-next-line jsx-a11y/media-has-caption -- a stand-in for the viewer's player
           <video controls data-testid="player" />
         )}
+        {children}
       </div>
       <button type="button">Behind</button>
     </>
@@ -27,6 +28,47 @@ const tabTaken = (shiftKey = false) =>
   !fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey });
 
 describe('useDialogFocusTrap', () => {
+  it('skips hidden sections and wraps at a disclosure even without any inner links', () => {
+    render(
+      <Dialog player={false}>
+        <details>
+          <summary>Destination</summary>
+          <p>Unattributed connection</p>
+        </details>
+        <div hidden>
+          <button type="button">Hidden</button>
+        </div>
+      </Dialog>
+    );
+    screen.getByRole('button', { name: 'Close' }).focus();
+    expect(tabTaken()).toBe(false);
+    const first = screen.getByRole('button', { name: 'Download' });
+    first.focus();
+    expect(tabTaken(true)).toBe(true);
+    expect(screen.getByText('Destination')).toHaveFocus();
+    expect(tabTaken()).toBe(true);
+    expect(first).toHaveFocus();
+  });
+
+  it('includes a link in the tab order only while its disclosure is open', () => {
+    render(
+      <Dialog player={false}>
+        <details>
+          <summary>Destination</summary>
+          <a href="/chat">Linked chat</a>
+        </details>
+      </Dialog>
+    );
+    const summary = screen.getByText('Destination');
+    expect(tabTaken(true)).toBe(true);
+    expect(summary).toHaveFocus();
+    fireEvent.click(summary);
+    expect(tabTaken()).toBe(false);
+    screen.getByRole('button', { name: 'Download' }).focus();
+    expect(tabTaken(true)).toBe(true);
+    expect(screen.getByRole('link', { name: 'Linked chat' })).toHaveFocus();
+  });
+
   it('wraps from the last control to the first', () => {
     render(<Dialog player={false} />);
     screen.getByRole('button', { name: 'Close' }).focus();

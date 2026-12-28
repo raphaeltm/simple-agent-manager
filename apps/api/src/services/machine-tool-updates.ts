@@ -57,6 +57,24 @@ const ToolsSchema = v.pipe(
       latest: v.optional(VersionSchema),
       source: v.optional(v.picklist(['docker', 'distribution'])),
       canUpdate: v.boolean(),
+      checkStatus: v.optional(v.picklist(['unknown', 'current', 'available', 'failed'])),
+      fileVault: v.optional(v.picklist(['on', 'off', 'unknown'])),
+      osUpdates: v.optional(
+        v.pipe(
+          v.array(
+            v.object({
+              version: VersionSchema,
+              restartRequired: v.optional(v.boolean()),
+              sizeKB: v.optional(
+                v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER))
+              ),
+            })
+          ),
+          v.maxLength(20)
+        )
+      ),
+      minimumOS: v.optional(VersionSchema),
+      selection: v.optional(v.picklist(['xcode', 'command_line_tools', 'unknown'])),
     })
   ),
   v.maxLength(20)

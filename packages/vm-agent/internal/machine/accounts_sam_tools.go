@@ -30,8 +30,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
-	"os"
 	"os/exec"
 	"os/user"
 	"slices"
@@ -55,9 +55,10 @@ const (
 	// the guard tests at any one of them, so one taken port does not stop it.
 	samToolsProbeCount = 8
 	// probeOwner may connect to the guard's ports and probeOutsider may not. Neither has an account
-	// or runs anything but the guard's test connections, so no chat can signal them (the installer's
-	// user is firstUserID+installerNumber, the one before).
-	probeOwner    = firstUserID + accountLimit + 1
+	// or runs anything but the guard's test connections, so no chat can signal them. They come after
+	// the last of SAM's own users, Docker's (firstUserID+dockerNumber), so no account SAM makes has
+	// their ids.
+	probeOwner    = firstUserID + dockerNumber + 1
 	probeOutsider = probeOwner + 1
 	// samToolsGroup is the machine service's effective group on a Mac, so every socket it opens,
 	// the listeners' included, has it, and the filter requires it. Only root can give a process or a
@@ -102,7 +103,7 @@ func samToolsPortsOf(number int) []int {
 func filterRules(numbers []int) (anchor, samTools string) {
 	anchor = strings.Join([]string{
 		// A cloud host's metadata service hands out that host's credentials to anything that asks.
-		fmt.Sprintf("block return out quick from any to %s user %d >< %d", metadataNetwork, firstUserID-1, firstUserID+accountLimit+1),
+		fmt.Sprintf("block return out quick from any to %s user %d >< %d", metadataNetwork, firstUserID-1, firstUserID+dockerNumber+1),
 		fmt.Sprintf("anchor %q on lo0 proto tcp from any to any port %s", samToolsSubAnchor, samToolsRange()),
 	}, "\n") + "\n"
 	var rules strings.Builder
@@ -237,23 +238,11 @@ func samToolsRulesLoadedLocked(ctx context.Context, layout Layout) error {
 // givenOut lists the numbers that workspaces have, from the links to their folders. The caller holds
 // numbering.
 func givenOut(layout Layout) ([]int, error) {
-	entries, err := os.ReadDir(layout.Slots())
+	taken, err := (accountLauncher{layout}).taken()
 	if err != nil {
 		return nil, err
 	}
-	var numbers []int
-	for _, entry := range entries {
-		number, err := (accountLauncher{layout}).number(layout.SlotDir(entry.Name()))
-		if errors.Is(err, os.ErrNotExist) {
-			continue // deleted since
-		}
-		if err != nil {
-			return nil, err
-		}
-		numbers = append(numbers, number)
-	}
-	slices.Sort(numbers)
-	return slices.Compact(numbers), nil
+	return slices.Sorted(maps.Keys(taken)), nil
 }
 
 // Namespace: a slot on a Mac is a user account on the machine's own network. Its listeners are on the
@@ -274,13 +263,14 @@ func (a accountLauncher) SamToolsPorts(workspaceID string) ([]int, error) {
 	return samToolsPortsOf(number), nil
 }
 
-// freeNumber is the lowest number that is neither taken nor somebody else's, or -1. A number whose
+// freeNumber is the lowest number that is neither taken, nor somebody else's, nor unavailable (Docker
+// may still hold what its last chat left), or -1. A number whose
 // block another program listens on comes last: its workspace would have fewer SAM tools ports, but
 // one program must not stop every new workspace either.
-func freeNumber(taken map[int]bool) int {
+func freeNumber(taken map[int]bool, unavailable func(int) bool) int {
 	squatted := -1
 	for candidate := range accountLimit {
-		if taken[candidate] || foreign(candidate) {
+		if taken[candidate] || foreign(candidate) || unavailable(candidate) {
 			continue
 		}
 		if samToolsBlockFree(candidate) {

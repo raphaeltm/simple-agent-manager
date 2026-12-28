@@ -45,6 +45,10 @@ export interface ResourceAggregate {
   /** Bytes moved during the window (not rates). */
   ioReadBytes: number | null;
   ioWriteBytes: number | null;
+  /** A missing pair is unobserved, distinct from a measured idle network. */
+  networkReceivedBytes?: number | null;
+  networkSentBytes?: number | null;
+  networkCoverage?: number;
   oomKills: number;
   /** Tool calls that started inside the window. */
   toolCallStarts: number;
@@ -120,9 +124,10 @@ export interface ResourceToolSpan {
   approximateEnd: boolean;
 }
 
-/** One downloaded chunk at full 5-second resolution. */
+/** One downloaded chunk, possibly thinned by the server's detail point limit. */
 export interface ResourceChunkDetail {
   chunkId: string;
+  downsampled: boolean;
   samples: ResourceAggregate[];
   toolSpans: ResourceToolSpan[];
   /** Instants where the sampler fell behind and no data exists. */

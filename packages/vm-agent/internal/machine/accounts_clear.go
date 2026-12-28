@@ -92,6 +92,9 @@ const deleteFromLocked = `locks=$(/usr/bin/stat -f %Of .) || exit
 
 // RemoveAll also deletes the users, which macOS allows only a person's own terminal.
 func (a accountLauncher) RemoveAll(ctx context.Context) error {
+	if err := (macDocker{a.layout}).remove(ctx); err != nil {
+		return err
+	}
 	names, err := output(ctx, "/usr/bin/dscl", ".", "-list", "/Users")
 	if err != nil {
 		return err
@@ -102,7 +105,7 @@ func (a accountLauncher) RemoveAll(ctx context.Context) error {
 			continue
 		}
 		number, err := strconv.Atoi(match[1])
-		if err != nil || number > installerNumber {
+		if err != nil || number > dockerNumber {
 			continue
 		}
 		if err := a.clearAccount(ctx, number); err != nil {

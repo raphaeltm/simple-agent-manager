@@ -67,6 +67,17 @@ const PANELS: PanelSpec[] = [
     ],
   },
   {
+    kind: 'network',
+    title: 'Network',
+    height: 60,
+    value: (readout) => readout.network,
+    wrapValue: true,
+    legend: (theme) => [
+      { color: theme.cpu, label: 'sent ↑' },
+      { color: theme.ioRead, label: 'received ↓' },
+    ],
+  },
+  {
     kind: 'tools',
     title: 'Tool calls',
     height: 48,
@@ -193,11 +204,10 @@ export function TimelinePanels({
       aria-valuemin={Math.round(state.viewMin)}
       aria-valuemax={Math.round(state.viewMax)}
       aria-valuenow={Math.round(cursorX ?? state.viewMin)}
-      aria-valuetext={`${readout.time}. CPU ${readout.cpu}. Memory ${readout.memory}. Disk ${readout.disk}. ${readout.tools}.`}
+      aria-valuetext={`${readout.time}. CPU ${readout.cpu}. Memory ${readout.memory}. Disk ${readout.disk}. Workspace network ${readout.network.replace('↑', 'sent').replace('↓', 'received')}. ${readout.tools}.`}
       onKeyDown={onKeyDown}
-      onPointerEnter={(event) => {
-        if (event.pointerType === 'mouse') mouseOverRef.current = true;
-      }}
+      // Enter and leave also fire when the readout changes height beneath a
+      // stationary mouse on a touch laptop. Only actual motion takes over.
       onPointerMove={(event) => {
         if (event.pointerType === 'mouse') mouseOverRef.current = true;
       }}
@@ -206,7 +216,7 @@ export function TimelinePanels({
         if (event.pointerType === 'touch') mouseOverRef.current = false;
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType !== 'mouse') return;
+        if (event.pointerType !== 'mouse' || !mouseOverRef.current) return;
         mouseOverRef.current = false;
         onCursor(null);
       }}
@@ -259,7 +269,7 @@ function Panel({
 
   return (
     <section aria-label={`${spec.title}: ${value}`} className="mt-1 first:mt-0">
-      <div className="flex min-w-0 items-baseline gap-2 px-0.5 text-xs">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-0.5 text-xs">
         <span className="flex shrink-0 items-center gap-2 font-medium text-fg-primary">
           {spec.title}
           {spec.legend(theme, state.hasWorkingSet).map((item) => (
@@ -281,6 +291,13 @@ function Panel({
         </span>
       </div>
       <div ref={containerRef} aria-hidden="true" />
+      {spec.kind === 'network' && (
+        <p className="px-0.5 text-xs text-fg-muted">
+          {value === '—'
+            ? 'No workspace traffic measurement here.'
+            : 'Linux workspace traffic includes tools, background jobs and SAM.'}
+        </p>
+      )}
     </section>
   );
 }

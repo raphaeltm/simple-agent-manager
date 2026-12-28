@@ -121,7 +121,7 @@ func TestFreshContainerSessionGetsEnvOverlayWithoutWritingFiles(t *testing.T) {
 	}})
 	defer host.Stop()
 	keys := map[string]bool{}
-	env, err := host.applyRuntimeAssets(context.Background(), "existing-container", []string{"SENTINEL=stale-bootstrap", "PLAIN=stale"}, keys)
+	env, _, err := host.applyRuntimeAssets(context.Background(), "existing-container", []string{"SENTINEL=stale-bootstrap", "PLAIN=stale"}, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestContainerStartupRejectsUnavailableManagedEnvironment(t *testing.T) {
 		return RuntimeAssets{}, errors.New("synthetic runtime-assets outage")
 	}})
 	defer host.Stop()
-	_, err := host.applyRuntimeAssets(context.Background(), "existing-container", []string{"SENTINEL=synthetic-stale-protected-value"}, map[string]bool{})
+	_, _, err := host.applyRuntimeAssets(context.Background(), "existing-container", []string{"SENTINEL=synthetic-stale-protected-value"}, map[string]bool{})
 	if err == nil {
 		t.Fatal("provider outage must reject startup instead of allowing stale environment")
 	}

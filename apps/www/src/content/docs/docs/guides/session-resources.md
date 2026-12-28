@@ -31,6 +31,59 @@ warning first so the answer is above the fold.
 
 ![The same Resources panel on a phone, filling the screen: the session summary, the Whole session card with its out-of-memory warning, the four stacked panels, the overview strip and the range buttons.](/images/docs/session-resources-drawer-mobile.png)
 
+## Network activity
+
+Open **Resources → This chat** and scroll below Disk. The Network chart shows sent and received
+bytes for the selected time range. It includes tools, background jobs and SAM traffic crossing
+the Linux workspace’s Docker interfaces. A download adds received bytes even when your agent
+initiated the connection. A gap means SAM lacks comparable samples, for example after a restart.
+SAM counts a shared Docker helper once. It leaves out loopback traffic, host networking, and work
+running outside the workspace network. Native Mac chats have no isolated interface totals.
+
+### Find unexpected destinations
+
+SAM automatically records network activity for new agents in supported project workspaces.
+People and agents with project access can see the results, which may include private hostnames.
+
+Open **Resources → Project network** and choose **New · 24h** to see destinations first seen in
+the 24 hours before the last refresh, within the available history. Search by host or port. Expand a row to see when it
+appeared and open the chats that contacted it. **Incoming preview requests** groups SAM web
+preview requests by port and approximate country when available. It excludes direct inbound
+connections. Preview counts require an agent matching the deployed release. Older agents
+continue serving previews without receiving visitor country information. Refresh after the next upload, normally every 15 minutes.
+
+On Linux and Mac, a local helper uses Node.js to count successful HTTPS proxy tunnels and bytes
+in both directions, including TLS overhead. It leaves HTTPS encrypted. One tunnel can carry many
+requests. Existing proxy settings, tools ignoring the proxy, direct sockets and missing Node.js
+can leave activity out. If a running helper exits unexpectedly, the affected agent stops
+and may interrupt a prompt. Check the last action before restarting the agent.
+Instant sessions do not collect these observations. This report is
+partial and does not enforce a network policy or identify what data was sent.
+
+SAM keeps this project report separately for up to seven days, including after a workspace is
+removed. In Admin settings, `operations.networkAuditRetentionDays` sets the window to 1–7 days.
+Shortening the window hides older uploads and shortens storage for future uploads. Existing
+uploads keep their original expiry. SAM stores no URL paths, headers, request bodies or visitor IPs
+in this report. The view covers the latest 100 uploads with observations and 64 recent entries
+per list by default. Admins can set `operations.networkAuditMaxRows` to 1–128. New uploads
+and reports use this limit. Restart agents to update their collection limit. Check the partial-results warning
+before interpreting a new host. Agents can use `sessions_read` with
+`{"method":"resource_history","projectNetworkAudit":true}` for the same project report.
+Add `"networkAuditFilter":"example.org"` to search the latest 100 uploads by host,
+country code or port before applying the display limit. This cannot recover observations
+already discarded during collection.
+
+Pending uploads can be buffered on the node while offline. Audit batches have their own
+retry queue and share the resource history disk budget. SAM discards pending audits first
+under space pressure and clears expired batches on replay, including after a restart.
+A stopped node cannot run cleanup until it resumes.
+
+On slower machines, operators can set `NETWORK_AUDIT_STARTUP_TIMEOUT` on the VM agent
+process (default `5s`). When the helper misses that deadline, the agent starts without
+the proxy and reports incomplete coverage. The VM agent also accepts positive durations
+for `NETWORK_AUDIT_HEADER_TIMEOUT` (`10s`), `NETWORK_AUDIT_CONNECT_TIMEOUT` (`30s`) and
+`NETWORK_AUDIT_REPORT_INTERVAL` (`5s` for open tunnels).
+
 ## Where resource history exists — and where it doesn't
 
 | Runtime                                                                        | Resource history |
@@ -82,17 +135,18 @@ necessarily mean lost work. What it does not do is change the size for you — s
 
 ### The panels
 
-Four panels share one time axis, so a moment in one lines up with the same moment in the others:
+The panels share one time axis, so a moment in one lines up with the same moment in the others:
 
 | Panel          | What it shows                                                                                                                                                                                     |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **CPU**        | Cores in use. **1.0 means one core fully busy**; 2.0 means two.                                                                                                                                   |
 | **Memory**     | **Used** (the working set the kernel cannot reclaim) as a solid line, and **+ cache** (used plus reclaimable page cache) as a dotted one. Older VM agents report only the total, including cache. |
 | **Disk**       | Write rate above the line and read rate below it.                                                                                                                                                 |
+| **Network**    | Workspace traffic per second with sent bytes above the line and received bytes below it.                                                                                                      |
 | **Tool calls** | When the agent had tool calls running, one mark per call.                                                                                                                                         |
 
 The headline beside each panel describes the range in view: average and peak cores, peak memory,
-bytes written and read, and the number of tool calls.
+bytes written and read, bytes sent and received when available, and the number of tool calls.
 
 A dashed **reserved** line on the CPU and memory panels shows what that workspace reserved. Each
 wake has its own line, because a wake can land on a different size. Usage above the CPU line is
@@ -224,7 +278,9 @@ Session summaries outlive the samples on purpose: the cheap "what did this peak 
 available to agents (see [below](#asking-an-agent-to-read-it)) for six months, while the per-sample
 detail expires first. Once the samples expire, the drawer says the detailed history has expired.
 
-Deleting a project or a workspace deletes its resource history with it.
+Deleting a workspace removes its resource history. Its contributions to the separate
+[project network report](#network-activity) can remain for up to seven days. Deleting a project
+removes access to the report.
 
 Self-hosters set both retentions, the timeline segment cap, the per-minute summary width, and the
 detail-point cap as Worker variables —

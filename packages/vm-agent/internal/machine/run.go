@@ -92,6 +92,7 @@ func run(layout Layout) error {
 	go prepare(ctx, l, id.ControlPlaneURL, func() { go slots.keep(ctx) }, func() { close(slots.prepared) })
 	go keepTunnel(ctx, layout, id, unprivileged)
 	go keepAwake(ctx)
+	go macDocker{layout}.keep(ctx)
 	go func() { failed <- stayRegistered(ctx, layout, cp, slots) }()
 
 	select {
@@ -182,11 +183,14 @@ func keepAwake(ctx context.Context) {
 
 // stayRegistered reports to SAM until the machine is removed or needs its new version.
 func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
+	observer := newMacToolObserver(slots.tools.host)
+	defer observer.stop()
 	ready := false
 	var renewed time.Time
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
+			observer.renewed(ctx, err)
 			if err == nil || errors.Is(err, errRemoved) || errors.Is(err, errUpdated) { // SAM answered
 				slots.heard(errors.Is(err, errRemoved))
 			}
@@ -247,7 +251,8 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 		return err
 	}
 	trimLog(layout.machineLog()) // nothing on a Mac does that for a service
-	layout.passTrial()           // from here on it can get the next version, whatever else is wrong with it
+	trimLog(macDocker{layout}.log())
+	layout.passTrial() // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart. And not while a tool
 	// is updated, so that only one thing at a time changes here.

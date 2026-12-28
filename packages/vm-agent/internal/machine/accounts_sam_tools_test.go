@@ -210,7 +210,7 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 		}
 		return nil, user.UnknownUserIdError(0)
 	}
-	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), `account "builder" of this Mac has user id 6201`) {
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), `account "builder" of this Mac has user id 6202`) {
 		t.Fatalf("an account with a reserved user id: %v", err)
 	}
 	lookupUserID = func(string) (*user.User, error) { return nil, user.UnknownUserIdError(0) }
@@ -227,7 +227,7 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 		}
 		return nil, user.UnknownGroupIdError(id)
 	}
-	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), `group "designers" of this Mac has group id 6203`) {
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), `group "designers" of this Mac has group id 6204`) {
 		t.Fatalf("a group with SAM's group id: %v", err)
 	}
 	lookupGroupID = func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) }
@@ -239,12 +239,12 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 	flush()
 	_ = check()
 	lookupUserID = func(string) (*user.User, error) { return nil, errors.New("directory service unavailable") }
-	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "could not check that no account of this Mac has user id 6201") {
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "could not check that no account of this Mac has user id 6202") {
 		t.Fatalf("a failed account lookup: %v", err)
 	}
 	lookupUserID = func(string) (*user.User, error) { return nil, user.UnknownUserIdError(0) }
 	lookupGroupID = func(string) (*user.Group, error) { return nil, errors.New("directory service unavailable") }
-	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "could not check that no group of this Mac has group id 6203") {
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "could not check that no group of this Mac has group id 6204") {
 		t.Fatalf("a failed group lookup: %v", err)
 	}
 	lookupGroupID = func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) }
@@ -254,7 +254,7 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 
 	// A service without SAM's group would have its own listeners refused: the check says so.
 	serviceGroup = func() int { return 0 }
-	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "group 0, not 6203") {
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "group 0, not 6204") {
 		t.Fatalf("a service without SAM's group: %v", err)
 	}
 	serviceGroup = func() int { return samToolsGroup }

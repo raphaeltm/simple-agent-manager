@@ -24,7 +24,7 @@ func TestFetchProjectRuntimeAssetsForWorkspace(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer "+callbackToken {
 			t.Fatalf("unexpected auth header: %q", got)
 		}
-		_, _ = w.Write([]byte(`{"workspaceId":"ws-123","envVars":[{"key":"API_TOKEN","value":"secret-value","isSecret":true}],"files":[{"path":".env.local","content":"FOO=bar\n","isSecret":true}]}`))
+		_, _ = w.Write([]byte(`{"workspaceId":"ws-123","networkAudit":true,"networkAuditMaxRows":96,"envVars":[{"key":"API_TOKEN","value":"secret-value","isSecret":true}],"files":[{"path":".env.local","content":"FOO=bar\n","isSecret":true}]}`))
 	}))
 	defer server.Close()
 
@@ -36,9 +36,12 @@ func TestFetchProjectRuntimeAssetsForWorkspace(t *testing.T) {
 		},
 	}
 
-	assets, err := s.fetchProjectRuntimeAssetsForWorkspace(context.Background(), workspaceID, callbackToken, "agent-session-1")
+	assets, err := s.runtimeAssetsProviderForWorkspaceSession(workspaceID, "agent-session-1")(t.Context())
 	if err != nil {
 		t.Fatalf("fetchProjectRuntimeAssetsForWorkspace returned error: %v", err)
+	}
+	if !assets.NetworkAudit || assets.NetworkAuditMaxRows != 96 {
+		t.Fatalf("audit settings lost: enabled=%t limit=%d", assets.NetworkAudit, assets.NetworkAuditMaxRows)
 	}
 
 	if len(assets.EnvVars) != 1 {
