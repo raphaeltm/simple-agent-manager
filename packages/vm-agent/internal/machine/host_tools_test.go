@@ -22,6 +22,7 @@ type fakeHost struct {
 	plan   string
 	audit  string
 	holds  string
+	hangs  bool             // Docker, once new packages are in place
 	fail   map[string]error // by the first word that tells the calls apart
 	calls  []string
 	during func(step string)
@@ -41,7 +42,7 @@ func ubuntuHost() *fakeHost {
 }
 
 func (f *fakeHost) tools() hostTools {
-	return hostTools{system: "linux", run: f.run, wait: 0}
+	return hostTools{system: "linux", run: f.run, wait: 50 * time.Millisecond}
 }
 
 func (f *fakeHost) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -64,6 +65,10 @@ func (f *fakeHost) run(ctx context.Context, name string, args ...string) (string
 	}
 	switch step {
 	case "docker":
+		if f.hangs && f.docker == f.after {
+			<-ctx.Done()
+			return "\n", ctx.Err()
+		}
 		if f.docker == "" {
 			return "\n", errors.New("Cannot connect to the Docker daemon")
 		}
@@ -192,6 +197,22 @@ func TestAnUpdateSaysWhatStateDockerIsIn(t *testing.T) {
 	host.fail["--no-download"] = errors.New("dpkg: error processing package docker-ce")
 	if result := host.tools().updateDocker(t.Context()); result.Problem != problemPackageManager || result.To != "29.1.3" {
 		t.Errorf("the package manager failed and Docker answers: %+v", result)
+	}
+}
+
+// Installing has no time limit, so what comes after it needs one of its own.
+func TestAnUpdateEndsWhenDockerHangs(t *testing.T) {
+	host := ubuntuHost()
+	host.hangs = true
+	ended := make(chan toolResult, 1)
+	go func() { ended <- host.tools().updateDocker(t.Context()) }()
+	select {
+	case result := <-ended:
+		if result.Status != toolFailed || result.Problem != problemSilent {
+			t.Errorf("%+v", result)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits for ever")
 	}
 }
 

@@ -297,7 +297,7 @@ func (m *slotManager) readToolResult(ctx context.Context) *toolResult {
 	// It was cut off, for example by a restart of the machine.
 	result = toolResult{Status: toolFailed, Problem: problemInterrupted}
 	if m.tools.host.system == "linux" {
-		result.To, _ = m.tools.host.dockerVersion(ctx)
+		result.To, _ = m.tools.host.dockerAnswers(ctx)
 	}
 	return &result
 }
