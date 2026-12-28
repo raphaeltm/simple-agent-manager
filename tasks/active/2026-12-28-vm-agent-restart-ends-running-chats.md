@@ -188,3 +188,8 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - PR #3342 main CI green (run for 97081d2). Restore PR opened as draft #3351.
 - Open: final live proof on the final head (Claude and Codex, mid-reply, SAM tools listener), staging video, GCP
   own-Linux proof, validator and go-specialist re-runs, CodeRabbit. Staging2 turn from 21:10Z.
+- 21:05Z: head 2a9373a4c deployed on staging2. The shared staging2 sign-in budget is spent until about 21:50Z, so the
+  Claude and Codex proof starts then (one sign-in), with the staging2 hold extended. Own-Linux proof: GCP test VM
+  (e2-standard-2, Ubuntu 24.04, labelled with this task id) created 21:01:01Z, to be deleted by 22:57Z; it has no
+  service account (the one first named does not exist; a first create at 20:57Z made nothing). The machine is added on
+  staging (sammy.party, smoke user), because adding a machine refuses agent sign-ins and staging2 has only those.
