@@ -28,10 +28,12 @@ A documentation change does not close this task.
       `TestTheStartEnvironmentShowsASecretPassedInIt` is its control)
 - [x] Measured on a real Mac (2026-12-28, macOS 27.3.1). Results are on idea `01MATRZ4F0CXJC1EDZR7DK17CX`
       and in the Library under `/pr-evidence/3328/`, not in this repository
-- [ ] The final head runs once on a real Mac before merge: a chat starts, a SAM tool call works, and the
-      slot secret is absent from `ps -E` and the slot files as the chat's user
-- [ ] Staging: bounded deploy and smoke, plus one own-Linux or rented-VM chat start (the descriptor read in
-      `internal/config` and the `childenv` filter are shared with Linux)
+- [x] The final head runs once on a real Mac before merge: a chat starts, a SAM tool call works, and the
+      slot secret is absent from `ps -E` and the slot files as the chat's user (2026-12-28 13:28Z,
+      staging at `f67aa7bd8`; PR #3328 "Staging Verification Evidence")
+- [x] Staging: bounded deploy and smoke, plus one own-Linux or rented-VM chat start (the descriptor read in
+      `internal/config` and the `childenv` filter are shared with Linux). 2026-12-28 at `f67aa7bd8`: smoke
+      12 passed, 1 skipped; a rented GCP VM chat answered through SAM tools; the VM was deleted
 - [x] Docs: `security.md` and `reference/vm-agent.md` (`CALLBACK_TOKEN_FD`)
 
 ## Scope decided by the measurements (coordinator, 2026-12-28)
