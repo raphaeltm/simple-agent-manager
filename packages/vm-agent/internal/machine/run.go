@@ -59,10 +59,6 @@ func run(layout Layout) error {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
-	// Read-only Apple discovery follows this service lifetime, apart from token renewal.
-	if slots.tools.host.mac != nil {
-		go slots.tools.host.watchMacTools(ctx)
-	}
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")
 	unprivileged, err := nobody()
 	if err != nil {
@@ -186,11 +182,14 @@ func keepAwake(ctx context.Context) {
 
 // stayRegistered reports to SAM until the machine is removed or needs its new version.
 func stayRegistered(ctx context.Context, layout Layout, cp *controlPlane, slots *slotManager) error {
+	observer := newMacToolObserver(slots.tools.host)
+	defer observer.stop()
 	ready := false
 	var renewed time.Time
 	for ctx.Err() == nil {
 		if time.Since(renewed) > renewInterval {
 			err := renewAndUpdate(ctx, layout, cp, slots)
+			observer.renewed(ctx, err)
 			if err == nil || errors.Is(err, errRemoved) || errors.Is(err, errUpdated) { // SAM answered
 				slots.heard(errors.Is(err, errRemoved))
 			}

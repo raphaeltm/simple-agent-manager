@@ -90,3 +90,11 @@ Live screenshot review caught incomplete mobile element captures: the file exten
 Final cleanup at 14:30 UTC uninstalled SAM, deleted only the test enrollment, verified all baseline checks, removed only this task's SSH key and revoked its ordinary test session. Parent keys, test sudoers and parent-owned test files were retained. Primary staging was released and the coordinator, the next Mac user and the queued staging peer were notified. No Apple install, restart, account credentials or second-factor changes occurred.
 
 The task-completion review found no uncovered research or implementation requirements: checks A/B/D/E/F pass. Its remaining C warning concerns publication of the annotated Library MP4 and final PR gates. Those checks execute after this checkpoint and remain explicitly tracked in the PR; do not infer completion from the implementation checklist alone.
+
+## Review follow-up: registration controls observation
+
+CodeRabbit approved the candidate and raised two low-priority comments. Independent security and constitution reviews retained the fixed Apple lookup endpoint: the constitution-validator guidance permits external vendor API constants, and an arbitrary source override would expand the approved Apple-only trust boundary.
+
+The observation-after-removal finding was valid. The service now starts its Mac observer only after accepted registration, cancels it on revocation, retains it during a transient outage, and waits for retired probe cleanup before starting a replacement. Renewal never waits for the worker. Service restart, including a persisted removal marker, cannot start discovery before SAM accepts registration. Owner files and installed service state remain intact.
+
+Controlled registration-path tests cover acceptance, HTTP 401/410, persisted removal, service cancellation, transient failure and serial reacceptance. Removing only the revocation cancellation made the regression fail; restoring it passes. Full machine/config race tests pass (machine 45.573 seconds), and Darwin integration-test cross-compilation passes. Fresh Go/concurrency and security reviews pass. These lifecycle tests are controlled runtime evidence, not a native Mac revocation test; the Apple commands, transport, parsers and UI are unchanged from the completed real-Mac verification. No additional rental or access was used.

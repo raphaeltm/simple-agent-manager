@@ -232,7 +232,10 @@ one. An App Store update replaces its copy. Open the new Xcode to review its lic
 Choose its **Settings → Locations → Command Line Tools** entry only when you want to change the default
 for all users. Check [Apple's compatibility table](https://developer.apple.com/support/xcode/) first.
 
-Apple checks run in the background, normally every six hours, apart from SAM's connection refresh.
+Apple checks start after SAM accepts the Mac's registration and run in the background, normally
+every six hours, apart from SAM's connection refresh. Removing the Mac from SAM stops these checks
+when its service learns that registration was revoked. A temporary connection failure does not stop
+already accepted checks. After a service restart, checks wait for SAM to accept the registration again.
 They do not change automatic update preferences, FileVault or any installed software. Your existing
 automatic updates remain Apple's responsibility and can still prompt you. The implementation is
 \`host_tools_mac.go: watchMacTools/macReport\`; the page uses \`MacToolGuidance.tsx\`.

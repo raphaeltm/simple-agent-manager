@@ -68,11 +68,14 @@ func newMacToolChecks() *macToolChecks {
 // watchMacTools belongs to the machine service lifetime (run.go), never a request or renewal.
 // Each attempt is bounded and independent; failure of one source must not suppress the other.
 func (h hostTools) watchMacTools(ctx context.Context) {
-	if h.mac == nil {
+	if h.mac == nil || ctx.Err() != nil {
 		return
 	}
 	// Both clocks belong to the service. Slow probes never run in token renewal.
 	h.mac.refreshInstalled(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	h.mac.refresh(ctx)
 	local := time.NewTicker(toolReportInterval)
 	defer local.Stop()
@@ -129,10 +132,16 @@ func (m *macToolChecks) snapshot() macUpdateSnapshot {
 }
 
 func (m *macToolChecks) refresh(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	next := macUpdateSnapshot{OSStatus: "failed", XcodeStatus: "failed", FileVault: "unknown"}
 	attempt, cancel := context.WithTimeout(ctx, m.settings.Timeout)
 	vault, err := m.run(attempt, "/usr/bin/fdesetup", "status")
 	cancel()
+	if ctx.Err() != nil {
+		return
+	}
 	if err == nil {
 		switch strings.TrimSpace(vault) {
 		case "FileVault is On.":
@@ -144,6 +153,9 @@ func (m *macToolChecks) refresh(ctx context.Context) {
 	attempt, cancel = context.WithTimeout(ctx, m.settings.Timeout)
 	listed, err := m.run(attempt, "/usr/sbin/softwareupdate", "--list")
 	cancel()
+	if ctx.Err() != nil {
+		return
+	}
 	if err == nil {
 		if offers, ok := readMacOSOffers(listed); ok {
 			next.Offers = &offers
