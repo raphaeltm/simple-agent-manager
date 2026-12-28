@@ -726,3 +726,27 @@ func TestStopAndResumeNeedTheWorkspacesManagementToken(t *testing.T) {
 		t.Fatalf("stop with the token: %d", code)
 	}
 }
+
+// A start of a stopped chat with the same token, refused by the slot's agent, leaves it stopped.
+func TestARefusedStartOfAStoppedChatLeavesItStopped(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	if code := call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/stop", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), map[string]any{}).Code; code != http.StatusOK {
+		t.Fatalf("stop: %d", code)
+	}
+	r.launcher.mu.Lock()
+	r.launcher.refuses = "/workspaces/WS1/agent-sessions/S1/start"
+	r.launcher.mu.Unlock()
+	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", sessionBody(upstream.URL+"/mcp")); code != http.StatusForbidden {
+		t.Fatalf("refused start: %d", code)
+	}
+	if !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("a refused start marked the stopped chat running")
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	if res, err := client.Post(url, "application/json", strings.NewReader(`{}`)); err == nil {
+		res.Body.Close()
+		t.Fatal("a refused start left the stopped chat's listener open")
+	}
+}

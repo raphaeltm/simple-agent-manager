@@ -257,7 +257,7 @@ Redeem from the originating workspace/session. No SAM CLI installation is needed
 
 How the request is authenticated depends on where the chat runs:
 
-- **Rented VMs and own Linux machines**: every agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)), and the shell has it in `SAM_MCP_URL`. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`) with no `Authorization` header. The agent holds no SAM credential to send.
+- **Rented VMs and own Linux machines**: every agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)), and the shell has it in `SAM_MCP_URL`. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`) with no `Authorization` header. The agent holds no SAM credential to send. On an own Linux machine this holds for workspaces started since the machine's agent was updated; in an older workspace, use the trigger page as described below.
 - **Elsewhere**: SAM sets `SAM_MCP_TOKEN` only for **Codex** sessions. POST to `claimUrl` with `Authorization: Bearer $SAM_MCP_TOKEN`.
 
 :::caution[Some agents cannot redeem in Instant chats or on own Macs]

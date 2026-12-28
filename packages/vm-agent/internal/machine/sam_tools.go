@@ -11,19 +11,17 @@ package machine
 // The stand-in is no credential: SAM refuses it, and the listener replaces whatever a client sends.
 // It only lets the broker recognise the session when the slot's agent renews the token
 // (renewSamToolsToken): the broker swaps it for the real token and keeps the renewed one. After a
-// restart or rebuild this service rotates the real tokens itself (rotateSamTools).
+// restart or rebuild this service rotates the real tokens itself (rotateSamTools). Token handling is
+// in sam_tools_tokens.go.
 
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -321,7 +319,7 @@ func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessio
 	}
 	url, standIn, err := m.openSessionTools(ctx, workspaceID, sessionID, entries[index])
 	undo := unchanged
-	if err == nil && (previous == nil || previous.StandIn != standIn) {
+	if err == nil && (previous == nil || previous.Stopped || previous.StandIn != standIn) {
 		undo = func() { m.undoSessionTools(workspaceID, sessionID, standIn, previous) }
 	}
 	switch {
@@ -465,99 +463,4 @@ func (m *slotManager) dropSessionListener(workspaceID, sessionID string) {
 		_ = open.proxies[sessionID].Close()
 		delete(open.proxies, sessionID)
 	}
-}
-
-// samToolsByStandIn finds the chat whose stand-in this is, in the record of the slot that sent it
-// only, compared in constant time.
-func (s *Slot) samToolsByStandIn(standIn string) (string, SlotSamTools, bool) {
-	var foundID string
-	var found SlotSamTools
-	for sessionID, chat := range s.SamTools {
-		if chat.StandIn != "" && subtle.ConstantTimeCompare([]byte(chat.StandIn), []byte(standIn)) == 1 {
-			foundID, found = sessionID, chat
-		}
-	}
-	return foundID, found, foundID != ""
-}
-
-// keepRenewedToken stores a renewed token, unless the chat's token changed meanwhile (a new
-// delivery or a rotation), whose token then stays.
-func (m *slotManager) keepRenewedToken(workspaceID, sessionID, previous, renewed string) error {
-	return m.change(workspaceID, func(s *Slot) {
-		if chat, ok := s.SamTools[sessionID]; ok && chat.Token == previous {
-			chat.Token = renewed
-			s.SamTools[sessionID] = chat
-		}
-	})
-}
-
-// rotateSamTools swaps every chat's token of the workspace for one of its new callback generation,
-// before the restart reaches the slot, whose agent then restarts the chats' agents.
-func (m *slotManager) rotateSamTools(ctx context.Context, workspaceID, callbackToken string) {
-	slot := m.get(workspaceID)
-	if slot == nil || len(slot.SamTools) == 0 || strings.TrimSpace(callbackToken) == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, samToolsRotationBudget)
-	defer cancel()
-	rotated := 0
-	for sessionID, chat := range slot.SamTools {
-		token, ok := m.samTools.rotator.Rotate(ctx, workspaceID, sessionID, callbackToken, chat.Token)
-		if !ok {
-			continue
-		}
-		if err := m.keepRenewedToken(workspaceID, sessionID, chat.Token, token); err != nil {
-			slog.Error("machine: rotated SAM MCP token not recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
-			continue
-		}
-		rotated++
-	}
-	slog.Info("machine: rotated the SAM MCP tokens of a restarted workspace", "workspaceId", workspaceID,
-		"rotated", rotated, "chats", len(slot.SamTools))
-}
-
-func cloneSamTools(chats map[string]SlotSamTools) map[string]SlotSamTools {
-	if chats == nil {
-		return nil
-	}
-	return maps.Clone(chats)
-}
-
-// renewSamToolsToken passes on a slot's MCP token renewal that names a stand-in: SAM gets the real
-// token, and the slot gets its stand-in back in place of the renewed token, which stays here.
-func (b *broker) renewSamToolsToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string, renewal brokerRenewal) {
-	sessionID, chat, ok := slot.samToolsByStandIn(renewal.McpToken)
-	if !ok {
-		slog.Warn("machine: renewal refused: stand-in unknown to this slot", "workspaceId", slot.WorkspaceID, "action", "rejected")
-		reply(w, http.StatusUnauthorized, map[string]string{"error": "INVALID_TOKEN", "message": "unknown SAM MCP token"})
-		return
-	}
-	renewal.McpToken = chat.Token
-	body, _ := json.Marshal(renewal)
-	status, header, answer, err := b.send(r, path, r.Header.Get("Authorization"), body)
-	if err != nil {
-		slog.Warn("machine: SAM tools renewal not answered", "workspaceId", slot.WorkspaceID, "error", err)
-		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
-		return
-	}
-	var parsed map[string]json.RawMessage
-	var renewed struct {
-		Token string `json:"token"`
-	}
-	if status == http.StatusOK && json.Unmarshal(answer, &parsed) == nil && json.Unmarshal(answer, &renewed) == nil &&
-		strings.TrimSpace(renewed.Token) != "" {
-		if err := b.slots.keepRenewedToken(slot.WorkspaceID, sessionID, chat.Token, strings.TrimSpace(renewed.Token)); err != nil {
-			slog.Error("machine: renewed SAM MCP token not recorded", "workspaceId", slot.WorkspaceID, "sessionId", sessionID, "error", err)
-			reply(w, http.StatusBadGateway, map[string]string{"error": "renewal not recorded"})
-			return
-		}
-		parsed["token"], _ = json.Marshal(chat.StandIn)
-		answer, _ = json.Marshal(parsed)
-	} else if strings.Contains(string(answer), chat.Token) {
-		answer = []byte(`{"error":"unexpected answer"}`) // never hand a real token to the slot
-		status = http.StatusBadGateway
-	}
-	w.Header().Set("Content-Type", header.Get("Content-Type"))
-	w.WriteHeader(status)
-	_, _ = w.Write(answer)
 }

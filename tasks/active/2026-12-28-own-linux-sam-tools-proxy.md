@@ -77,15 +77,15 @@ Macs follow in their own PRs.
 
 - [x] Broker swap looks the stand-in up only in the record of the slot that authenticated the call,
       compared in constant time; a stand-in of another slot is refused (attack test + owner control).
-- [x] Stand-ins are random (32 bytes) per slot and per session, and new on every delivery of the
-      session. Decision: a renewal or rotation keeps the chat's stand-in, because the slot learns a
+- [x] Stand-ins are random (32 bytes) per slot and per session, and new on every delivery of a new
+      token to the session (SAM retrying the same token keeps it, so the slot's copy still matches). Decision: a renewal or rotation keeps the chat's stand-in, because the slot learns a
       stand-in only on delivery; a stand-in that changed on renewal would lock the chat out of
       renewal whenever the broker's answer was lost. The stand-in is not a credential (listener
       overwrites Authorization, never forwards it, SAM refuses it), so keeping it costs nothing.
 - [x] The listener always replaces any client Authorization with the real token; the stand-in is never
       sent upstream (machine tests); the control plane refuses a stand-in presented directly (checked in
       the live proof).
-- [x] The renewal reply to the slot carries only a fresh stand-in, never a real token; the successor
+- [x] The renewal reply to the slot carries only the chat's stand-in, never a real token; the successor
       stays in the private record. PR states what a chat gains by calling the broker's renewal itself.
 - [ ] The slot record file is root-only and outside every directory a slot container mounts; nothing the
       machine sends to a slot echoes the new field (checked on the real machine in the live proof).

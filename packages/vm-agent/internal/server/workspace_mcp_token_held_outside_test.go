@@ -3,6 +3,9 @@ package server
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +109,38 @@ func TestSamMcpTokenRenewal_ATokenRenewedOutsideThisAgentRestartsNothing(t *test
 	}
 	if h.host.restartCount() != 0 {
 		t.Fatalf("restarts = %d after the second check", h.host.restartCount())
+	}
+}
+
+// The machine service delivers SAM's entry as a local address with a stand-in. The real create
+// handler must keep it as delivered. The handler's MCP list parsing (normalizeMcpServers) is the same
+// as in slot agents from before this change, so this also covers them: they register the address and
+// hand it, with the stand-in as its token, to the coding agent, and the listener replaces the token.
+func TestCreateAgentSessionKeepsALocalSamEntryAsDelivered(t *testing.T) {
+	s, store := newMcpTestServer(t)
+	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "vm-agent.db")
+	s.workspaces["ws"] = &WorkspaceRuntime{ID: "ws", ProjectID: "project", Status: "running", CallbackToken: "cb"}
+	validator, key := newWorkspaceCreateJWTValidator(t, "node-test")
+	s.jwtValidator = validator
+	local := "http://127.0.0.1:41234/mcp"
+	body := `{"sessionId":"sess-local","label":"Local","chatSessionId":"chat","projectId":"project","mcpServers":[` +
+		`{"name":"sam-mcp","url":"` + local + `","token":"` + heldOutsideStandIn + `"},` +
+		`{"name":"composio","url":"https://mcp.example.test/x","token":"third-party"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/workspaces/ws/agent-sessions", strings.NewReader(body))
+	req.SetPathValue("workspaceId", "ws")
+	req.Header.Set("Authorization", "Bearer "+signWorkspaceCreateNodeToken(t, key, "node-test", "ws"))
+	req.Header.Set("X-SAM-Workspace-Id", "ws")
+	rec := httptest.NewRecorder()
+	s.handleCreateAgentSession(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create agent session status = %d: %s", rec.Code, rec.Body.String())
+	}
+	registered := s.sessionMcpServers["ws:sess-local"]
+	if len(registered) != 2 || registered[0].URL != local || registered[0].Token != heldOutsideStandIn || !acp.SamMcpEntryIsLocal(registered[0]) {
+		t.Fatalf("registered SAM entry %#v", registered)
+	}
+	persisted, err := store.GetSessionMcpServers("ws", "sess-local")
+	if err != nil || len(persisted) != 2 || persisted[0].URL != local {
+		t.Fatalf("persisted servers = %#v, err %v", persisted, err)
 	}
 }
