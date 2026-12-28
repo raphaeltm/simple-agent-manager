@@ -210,6 +210,21 @@ describe('reports after a restart of the VM agent', () => {
     expect(await chat.session()).toMatchObject({ status: 'active' });
   });
 
+  it('shows and keeps no secret that the reason of a failure quotes', async () => {
+    const chat = await seedChat('in_progress');
+    const token = `ghp_${'a'.repeat(36)}`;
+    await chat.report('idle', {
+      attempt: 10,
+      restored: false,
+      error: `fetch https://store.example/obj?X-Amz-Signature=abc123 failed with ${token}`,
+    });
+    const [message] = await chat.messages();
+    expect(message?.content).toContain('could not be started again: fetch https://store.example/obj');
+    const stored = JSON.stringify([await chat.messages(), await chat.events()]);
+    expect(stored).not.toContain(token);
+    expect(stored).not.toContain('abc123');
+  });
+
   it.each([null, 'completed'])('continues nothing for a chat whose task is %s', async (status) => {
     const chat = await seedChat(status);
     const cutOffTurn = Date.now();

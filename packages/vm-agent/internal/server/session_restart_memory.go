@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,6 +153,10 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 		return // it never started
 	}
 	if err != nil {
+		if session.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {
+			s.removeRememberedSession(rememberedSessionName(sessionID)) // nothing of a stopped chat stays
+			return
+		}
 		slog.Error("Chat status not saved: its settings are unreadable", "sessionId", sessionID, "error", err)
 		return
 	}
@@ -236,18 +241,56 @@ func (s *Server) rememberedSessionNames() []string {
 	return files
 }
 
+// removeRememberedSession removes a record and an unfinished write of it, which a crash between
+// writing and renaming leaves behind.
 func (s *Server) removeRememberedSession(name string) {
 	dir, err := os.OpenRoot(s.rememberedSessionsDir())
-	if err == nil {
-		defer func() { _ = dir.Close() }()
-		err = dir.Remove(name)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Error("Chat settings not removed", "file", name, "error", err)
+		}
+		return
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Error("Chat settings not removed", "file", name, "error", err)
+	defer func() { _ = dir.Close() }()
+	for _, file := range []string{name, name + ".tmp"} {
+		if err := dir.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("Chat settings not removed", "file", file, "error", err)
+		}
+	}
+}
+
+// removeUnfinishedWrites removes what writes cut off by the end of the previous agent left behind.
+// Nothing reads them; the record they were to replace is still there.
+func (s *Server) removeUnfinishedWrites() {
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	files, _ := filepath.Glob(filepath.Join(s.rememberedSessionsDir(), "*.json.tmp"))
+	if len(files) == 0 {
+		return
+	}
+	dir, err := os.OpenRoot(s.rememberedSessionsDir())
+	if err != nil {
+		return
+	}
+	defer func() { _ = dir.Close() }()
+	for _, file := range files {
+		if err := dir.Remove(filepath.Base(file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Error("Unfinished chat settings not removed", "file", filepath.Base(file), "error", err)
+		}
 	}
 }
 
 func rememberedSessionName(sessionID string) string { return sessionID + ".json" }
+
+// urlCarriesCredential is true for an address with a user name, password or query, where keys are
+// often put; an address that cannot be read counts as one too.
+func urlCarriesCredential(address string) bool {
+	if address == "" {
+		return false
+	}
+	parsed, err := url.Parse(address)
+	return err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery
+}
 
 // readRememberedSession and saveRememberedSession go through os.Root: a session id reaches them from
 // a request, and a name that points outside the directory is refused.
@@ -273,6 +316,13 @@ func (s *Server) saveRememberedSession(remembered rememberedSession) {
 	}
 	if remembered.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {
 		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
+		return
+	}
+	if urlCarriesCredential(remembered.Profile.OpencodeBaseURL) {
+		// The record holds no credential, so this chat cannot be kept. It ends with the agent, as
+		// every chat did before chats were kept.
+		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
+		slog.Warn("Chat will not come back after a restart: its model endpoint address carries a credential", "sessionId", remembered.SessionID)
 		return
 	}
 	if err := s.writeRememberedSession(remembered); err != nil {

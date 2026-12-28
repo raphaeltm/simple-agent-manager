@@ -400,6 +400,83 @@ func TestOnlyChatsThatAreStillWantedComeBack(t *testing.T) {
 	}
 }
 
+// Nothing kept for a chat outlives it: not a file this agent cannot read, nor a write that the end
+// of the previous agent cut off.
+func TestNothingOfAStoppedChatStays(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	for _, id := range []string{"session", "unreadable"} {
+		vm.startChat(before, id)
+		waitUntil(t, func() bool { return vm.record(before, id).Conversation != "" && vm.listed(before, id) == "ready" }, id)
+	}
+	file := func(id string) string {
+		return filepath.Join(before.rememberedSessionsDir(), rememberedSessionName(id))
+	}
+	// A directory in its place cannot be read as a file, and is not a syntax error either.
+	if err := os.Remove(file("unreadable")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file("unreadable"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file("unreadable")+".tmp", []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := nodeManagementPOST(t, before, before.handleStopAgentSession, "ws", "unreadable", "/", nil); w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	for _, path := range []string{file("unreadable"), file("unreadable") + ".tmp"} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s outlived its chat: %v", filepath.Base(path), err)
+		}
+	}
+
+	// The previous agent ended between writing a record and putting it in place, for a chat that
+	// is not written again.
+	if err := os.WriteFile(file("gone")+".tmp", []byte(`{"WorkspaceID":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after := vm.startAgent("success")
+	resumeAndWait(t, after)
+	if _, err := os.Stat(file("gone") + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("an unfinished write outlived the agent that made it: %v", err)
+	}
+	if got := vm.listed(after, "session"); got != "ready" {
+		t.Errorf("the other chat is %q", got)
+	}
+}
+
+// What is kept for a chat holds no credential, and some people put a key into the address of their
+// model endpoint.
+func TestAChatWhoseEndpointAddressCarriesAKeyIsNotKept(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	for id, address := range map[string]string{
+		"plain":    "https://models.example/v1",
+		"password": "https://user:secret@models.example/v1",
+		"query":    "https://models.example/v1?api-key=secret",
+	} {
+		if _, _, err := s.agentSessions.CreateRouted("ws", id, "", "", "project", "chat"); err != nil {
+			t.Fatal(err)
+		}
+		w := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", id, "/", map[string]any{
+			"agentType": "claude-code", "initialPrompt": "begin", "opencodeProvider": "custom", "opencodeBaseUrl": address,
+		})
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("start %s: %d %s", id, w.Code, w.Body)
+		}
+	}
+	waitUntil(t, func() bool { return vm.record(s, "plain").Profile.OpencodeBaseURL != "" }, "the plain chat to be kept")
+	if names := s.rememberedSessionNames(); len(names) != 1 || names[0] != "plain.json" {
+		t.Errorf("kept %v", names)
+	}
+	body, err := os.ReadFile(filepath.Join(s.rememberedSessionsDir(), "plain.json"))
+	if err != nil || strings.Contains(string(body), "secret") {
+		t.Errorf("record: %v %s", err, body)
+	}
+}
+
 // The owner stops the chat while it is on its way back.
 func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
 	vm := newRentedVM(t)

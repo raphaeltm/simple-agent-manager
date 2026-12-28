@@ -38,6 +38,7 @@ func (s *Server) ResumeRememberedSessions() {
 	if !s.remembersSessions() {
 		return
 	}
+	s.removeUnfinishedWrites()
 	workspaces := map[string]bool{}
 	defer func() {
 		for workspaceID := range workspaces {

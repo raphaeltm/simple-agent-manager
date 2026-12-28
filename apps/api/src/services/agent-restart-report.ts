@@ -22,6 +22,7 @@ import {
 import * as projectDataService from './project-data';
 import { queueRestoredSessionPrompt } from './restored-session-prompt';
 import { agentRestartNotice, safeNotice } from './sam-notice-builders';
+import { redactSecretPatterns, redactUrlQueryStrings } from './secret-redaction';
 import { AGENT_RESTART_CONTINUE_PROMPT } from './session-sleep-fallback-messages';
 
 export const AGENT_RESTART_EVENT_TYPE = 'agent.restart';
@@ -111,6 +112,10 @@ async function continueCutOffTurn(
 
   const { limit, windowMinutes } = await continuationLimits(env);
   const since = Date.now() - windowMinutes * 60_000;
+  // The count comes from the agent, because only the agent knows when the chat last finished a turn
+  // normally, which starts the count again. The cap stops an honest agent from continuing work that
+  // keeps killing it; it is no defence against a caller that lies. Such a caller holds the
+  // workspace's callback token and can already make the chat's agent work as often as it likes.
   // This turn always counts, however long ago it began.
   const earlier = new Set((input.report.cutOffTurns ?? []).filter((t) => t > since));
   earlier.delete(cutOffTurn);
@@ -149,7 +154,11 @@ export async function handleAgentRestartReport(
   env: Env,
   input: AgentRestartReportInput
 ): Promise<void> {
-  const { report } = input;
+  // The VM agent redacts the reason before it sends it (`restartErrorText`). It is shown in the
+  // chat and stored, so SAM redacts it again rather than trust that.
+  const report = input.report.error
+    ? { ...input.report, error: redactSecretPatterns(redactUrlQueryStrings(input.report.error)) }
+    : input.report;
   let outcome: Outcome = 'returning';
   if (input.activity === 'idle') {
     if (!report.restored) {
