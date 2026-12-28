@@ -934,3 +934,57 @@ func TestAMacKeepsTodaysReturnOfAChat(t *testing.T) {
 		t.Error("the prompt started the chat again")
 	}
 }
+
+// A chat brought back after a restart sleeps and wakes like any other: the sleep saves the
+// conversation it came back with, a later restart leaves it asleep, and waking reopens that conversation.
+func TestAChatBroughtBackSleepsAndWakes(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready" }, "the chat")
+
+	after := vm.startAgent("success")
+	resumeAndWait(t, after)
+	if status := vm.listed(after, "session"); status != "ready" {
+		t.Fatalf("the chat came back as %q", status)
+	}
+
+	// What a sleep writes into its snapshot, so that the wake resumes the same conversation.
+	manifest := snapshotManifest{}
+	after.populateSnapshotHarnessIdentity(&manifest, "ws", "session", "", "claude-code")
+	if manifest.AcpSessionID != "fixture-provider-session" || manifest.AgentType != "claude-code" {
+		t.Fatalf("the sleep would save %q of %q", manifest.AcpSessionID, manifest.AgentType)
+	}
+	if token := after.callbackTokenForWorkspace("ws"); token != "token" {
+		t.Fatalf("the sleep would report with %q", token)
+	}
+	if w := nodeManagementPOST(t, after, after.handleSuspendAgentSession, "ws", "session", "/", nil); w.Code != http.StatusOK {
+		t.Fatalf("sleep: %d %s", w.Code, w.Body)
+	}
+	if status := vm.record(after, "session").Status; status != agentsessions.StatusSuspended {
+		t.Fatalf("the chat is on record as %q after its sleep", status)
+	}
+
+	// The agent restarts while the chat sleeps: it stays asleep, with its conversation.
+	asleep := vm.startAgent("success")
+	resumeAndWait(t, asleep)
+	if asleep.sessionHosts["ws:session"] != nil {
+		t.Fatal("a restart woke a sleeping chat")
+	}
+	if session, _ := asleep.agentSessions.Get("ws", "session"); session.Status != agentsessions.StatusSuspended || session.AcpSessionID != "fixture-provider-session" {
+		t.Fatalf("the sleeping chat came back as %+v", session)
+	}
+
+	// The wake.
+	if w := nodeManagementPOST(t, asleep, asleep.handleResumeAgentSession, "ws", "session", "/", map[string]any{"restoreAgent": true}); w.Code != http.StatusOK {
+		t.Fatalf("wake: %d %s", w.Code, w.Body)
+	}
+	waitUntil(t, func() bool { return vm.listed(asleep, "session") == "ready" }, "the woken chat")
+	if session, _ := asleep.agentSessions.Get("ws", "session"); session.AcpSessionID != "fixture-provider-session" {
+		t.Fatalf("the wake opened another conversation: %+v", session)
+	}
+	if code := vm.prompt(asleep, "session", "after-wake"); code != http.StatusAccepted {
+		t.Fatalf("prompt after the wake: %d", code)
+	}
+	waitUntil(t, vm.answered(asleep, "session", "after-wake"), "the answer after the wake")
+}
