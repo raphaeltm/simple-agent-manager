@@ -204,12 +204,14 @@ Each node gets one `NodeLifecycle` Durable Object, accessed via `env.NODE_LIFECY
 stateDiagram-v2
     [*] --> active
     active --> warm : Task complete / idle
-    warm --> active : Claimed by new task
+    warm --> active : Claimed by new task, or a workspace placed on it
     warm --> destroying : Warm timeout elapsed
 ```
 
-- `markIdle(nodeId, userId)` — transitions to warm, schedules cleanup alarm
+- `markIdle(nodeId, userId)` — transitions to warm and schedules the cleanup alarm, but only while no workspace or live placement claim holds the node; the warm mark is written to D1 with the same emptiness check, so a placement that lands after the occupancy read keeps the node active
+- `markActive()` — ends a warm window because a workspace was placed on the node by a path other than `tryClaim`
 - `tryClaim(taskId)` — atomically claims a warm node for reuse (single-threaded, no races)
+- `releaseClaim(taskId)` — drops an unused claim, then decides like `markIdle`: the node goes warm again only if nothing holds it
 - `scheduleWorkspaceDeletion(...)` — retains the exact workspace/node/user/project/session/runtime incarnation and the next bounded retry time
 - `claimWorkspaceDeletionAttempt(...)` — atomically records the point of no return before VM network I/O; restart/rebuild cancellation is refused afterward
 - `confirmWorkspaceDeletion(...)` — removes queue state only after VM-confirmed absence/success or strict provider/container termination proof
@@ -230,18 +232,28 @@ Any workspace placed on a warm node ends its warm window, whichever path placed 
 then call `markActive()` (`runPlacementEndingWarmWindow()` in
 `apps/api/src/services/node-warm-placement.ts`). So "already warm" means no workspace was placed
 since the window started, and the window restarts when the reused node's last workspace leaves.
-`markActive()` only acts on a warm node that has an active workspace in D1; it never takes a claim
-or touches a destroying node.
+`markActive()` (`markActiveSerialized()` in
+`apps/api/src/durable-objects/node-lifecycle-warm-pool.ts`) only acts on a warm node that has an
+active workspace in D1; it never takes a claim or touches a destroying node. The call is best
+effort: if it fails, the alarm's D1 occupancy fence (`handoffIdleNode()`) still keeps the occupied
+node, and the cleared D1 mark lets the handoff restart the window.
 
 Every refused warm claim is recorded as a `claim_refused` row in `node_lifecycle_decisions`, with a
-reason naming the refusing check: `node_active`, `node_destroying`, `claimed_by_other_task`,
-`source_task_revoked`, `task_missing`, `task_terminal`, `node_not_running`, `incumbent_claim`,
-`recovery_guard_unmet` or `claim_write_refused` from NodeLifecycle, and `not_authoritative`,
-`node_no_longer_warm`, `agent_version_incompatible`, `insufficient_resources`, `startup_backlog`,
-`selection_unresolved`,
-`no_capacity_after_claim`, `claim_threw` or `no_lifecycle_state` (NodeLifecycle held no state, so
-it had no node id to record against) from the TaskRunner's claim loop
-(`apps/api/src/durable-objects/task-runner/warm-node-claim.ts`).
+reason naming the refusing check. NodeLifecycle records its own refusals (`refuseClaim()` in
+`node-lifecycle-warm-pool.ts`, with `explainWarmNodeClaimRefusal()` in
+`node-lifecycle-warm-claims.ts` naming a refused D1 claim write): `node_active`,
+`node_destroying`, `claimed_by_other_task`, `source_task_revoked`, `task_missing`,
+`task_terminal`, `node_not_running`, `incumbent_claim`, `recovery_guard_unmet` or
+`claim_write_refused`. The TaskRunner records the rest (`noteWarmClaimRefused()` in
+`apps/api/src/durable-objects/task-runner/warm-claim-refusals.ts`): warm nodes it drops before
+asking NodeLifecycle (`past_lifetime_cutoff`, `not_authoritative`, `agent_version_incompatible`,
+`insufficient_resources`, `selection_unresolved`, `startup_backlog`), a claim persisted by an
+earlier attempt that can no longer be used (`persisted_claim_node_gone`, `past_lifetime_cutoff`,
+`selection_unresolved`), `node_no_longer_warm`, `no_capacity_after_claim`, `claim_threw`, and
+`no_lifecycle_state` (NodeLifecycle held no state, so it had no node id to record against).
+`claim_refused_unnamed` is a fallback for a refusal that arrives without a reason. TaskRunner rows
+are deduplicated per node and reason within the operations telemetry window, because a waiting
+task re-runs selection on every admission retry. Recording is best effort and never blocks a start.
 
 The cron cleanup sweep backstops every path that still misses the handoff
 (`sweepEmptyNodeWarmHandoff()` in `apps/api/src/scheduled/node-cleanup/empty-node-warm-handoff.ts`).

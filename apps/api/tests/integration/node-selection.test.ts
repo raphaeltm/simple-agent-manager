@@ -115,16 +115,8 @@ describe('concurrent warm pool claiming safety', () => {
       expect(tryClaimSection).toContain('state.claimedByTask = taskId');
     });
 
-    it('second claim on same node returns claimed: false (already active)', () => {
-      // Once tryClaim succeeds, status is 'active'. Next tryClaim sees
-      // status !== 'warm' and returns false.
-      const tryClaimSection = extractSection(doSource, 'async tryClaim(', 'async getStatus(');
-      expect(tryClaimSection).toContain("state.status !== 'warm'");
-      expect(tryClaimSection).toContain("let reason: WarmNodeClaimRefusalReason = 'node_active'");
-      expect(tryClaimSection).toContain(
-        'return { claimed: false, state: this.toPublicState(state), reason }'
-      );
-    });
+    // A second claim on a claimed node is refused: exercised through the real DO by the
+    // `claimed_by_other_task` case in tests/workers/node-lifecycle-claim-refusals.test.ts.
 
     it('tryClaim returns false for null state (uninitialized DO)', () => {
       const tryClaimSection = doSource.slice(

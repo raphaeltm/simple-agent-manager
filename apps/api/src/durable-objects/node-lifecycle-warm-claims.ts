@@ -3,6 +3,8 @@
  * claim/release transitions. One conditional write both proves live recovery
  * authority and records the exact node claim.
  */
+import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
+
 import { log } from '../lib/logger';
 import {
   isSessionRecoveryTaskAuthorized,
@@ -11,7 +13,8 @@ import {
 } from '../services/session-recovery-authority';
 import type { NodeLifecycleEnv, WarmNodeClaimRefusalReason } from './node-lifecycle-types';
 
-const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set(TASK_TERMINAL_STATUSES);
+const TERMINAL_TASK_STATUSES_SQL = TASK_TERMINAL_STATUSES.map((status) => `'${status}'`).join(', ');
 
 export async function persistWarmNodeClaim(
   env: NodeLifecycleEnv,
@@ -33,6 +36,8 @@ export async function persistWarmNodeClaim(
       WHERE recovery.id = ?
         AND recovery.status NOT IN ('completed', 'failed', 'cancelled')
         AND EXISTS (SELECT 1 FROM nodes WHERE id = ? AND status = 'running')
+        -- No age bound: a stalled non-terminal claimant blocks the node
+        -- (tasks/backlog/2026-12-28-warm-claim-incumbent-unbounded.md).
         AND NOT EXISTS (
           SELECT 1 FROM tasks incumbent
            WHERE incumbent.claimed_warm_node_id = ?
@@ -147,7 +152,7 @@ export async function explainWarmNodeClaimRefusal(
          (SELECT status FROM nodes WHERE id = ?) AS node_status,
          (SELECT incumbent.id FROM tasks incumbent
            WHERE incumbent.claimed_warm_node_id = ? AND incumbent.id != ?
-             AND incumbent.status NOT IN ('completed', 'failed', 'cancelled')
+             AND incumbent.status NOT IN (${TERMINAL_TASK_STATUSES_SQL})
            LIMIT 1) AS incumbent_task_id`
     )
       .bind(taskId, nodeId, nodeId, taskId)

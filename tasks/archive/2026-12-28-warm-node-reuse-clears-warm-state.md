@@ -61,7 +61,19 @@ NULL AND EXISTS (the placed workspace)`, so the clear is atomic with the placeme
 - [x] TaskRunner claim loop logs refusals and records thrown errors
 - [x] Fix the stale comment in `warm-node-claim.ts`
 - [x] Tests: running-path reuse → workspace leaves → warm window restarts, node survives old
-      deadline; claim-path control; each refusal reason; each guard proven by deletion
+      deadline; claim-path control; each NodeLifecycle refusal reason; the TaskRunner reasons
+      `claim_threw`, `no_lifecycle_state`, `agent_version_incompatible` and
+      `past_lifetime_cutoff`; the restart and attach-precreated writers; each new guard proven by
+      deletion. The other TaskRunner reasons (`not_authoritative`, `insufficient_resources`,
+      `selection_unresolved`, `startup_backlog`, `node_no_longer_warm`, `no_capacity_after_claim`,
+      `persisted_claim_node_gone`) go through the same recorder and have no case of their own
+- [x] Review H1: `releaseClaim` warmed a node another path had placed a workspace on; it now
+      decides like `markIdle` and is serialized
+- [x] Review M1: `markIdle` writes the D1 warm mark only while the node is empty, so a placement
+      landing after its occupancy read keeps the node active
+- [x] Review M2: the lifetime-cutoff filter and an unusable persisted claim record their reason
+- [x] TaskRunner refusal rows deduplicated per node and reason; drop writes issued together
+- [x] Unbounded incumbent claim filed: `tasks/backlog/2026-12-28-warm-claim-incumbent-unbounded.md`
 - [x] TaskRunner pre-loop filters (authority, agent version, resources, selection, startup
       backlog) record the warm nodes they drop, so a node that never reaches `tryClaim` is visible
 - [x] Round-trip budget test and placement tests still green
@@ -74,13 +86,17 @@ NULL AND EXISTS (the placed workspace)`, so the clear is atomic with the placeme
 ## Implementation notes
 
 - Tests: `tests/workers/warm-node-reuse-window.test.ts` (running-node incident, claim-path control,
-  TaskRunner `claim_threw`, failed `markActive` degraded path),
+  TaskRunner `claim_threw`, `no_lifecycle_state`, pre-loop drops, failed `markActive` degraded
+  path with and without the alarm firing),
+  `tests/workers/warm-node-claim-release-and-race.test.ts` (`releaseClaim` on an occupied node and
+  an empty-node control, the `markIdle` placement race and its control, restart and
+  attach-precreated writers),
   `tests/workers/node-lifecycle-claim-refusals.test.ts` (one case per DO refusal reason plus a
   control), `workspace-resource-capacity-races.test.ts` (a refused placement keeps the warm mark).
 - A test fixture showed a claim written a year earlier still blocks the node: the persist
   predicate's incumbent check has no time bound. Production 2026-12-28 has no stale holders (2
   live `in_progress` claims, none older than a day, none on warm nodes), so it is not the live
-  cause of A; recorded for the staging reproduction.
+  cause of A; filed as `tasks/backlog/2026-12-28-warm-claim-incumbent-unbounded.md`.
 - A failed `markActive` after the D1 clear is safe: the alarm's D1 fence keeps the occupied node
   (`warm_handoff_preserved`), and the handoff no longer reads it as `already_warm`, so the window
   restarts (tested).

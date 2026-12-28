@@ -43,6 +43,23 @@ export type WarmNodeClaimRefusalReason =
   | 'recovery_guard_unmet'
   | 'claim_write_refused';
 
+/**
+ * Why the TaskRunner passed over a warm node without NodeLifecycle refusing it: a filter before
+ * `tryClaim`, a check after it, or a failed call. Recorded with source `task_runner`.
+ */
+export type TaskRunnerWarmRefusalReason =
+  | 'not_authoritative'
+  | 'agent_version_incompatible'
+  | 'insufficient_resources'
+  | 'selection_unresolved'
+  | 'startup_backlog'
+  | 'past_lifetime_cutoff'
+  | 'persisted_claim_node_gone'
+  | 'node_no_longer_warm'
+  | 'no_capacity_after_claim'
+  | 'claim_threw'
+  | 'claim_refused_unnamed';
+
 export interface WarmNodeClaimResult {
   claimed: boolean;
   state: NodeLifecycleState;

@@ -24,6 +24,8 @@ import type { NodeLifecycleTestDouble } from './support/expected-error-doubles';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
+/** The second window, started by the handoff: longer than any test runs, so it cannot expire. */
+const NEW_WINDOW_MS = 10 * 60_000;
 
 interface StoredState {
   status: 'active' | 'warm' | 'destroying';
@@ -95,6 +97,11 @@ async function warmNodeWithExpiredWindow(f: Fixture): Promise<number> {
  * Make the warm claim refuse, the way a task still holding an old claim on the node does, so
  * the start falls through to the running-node path. The claim is older than the bounded
  * placement-claim window, so nothing else treats it as live.
+ *
+ * This relies on the incumbent check in `persistWarmNodeClaim` having no age bound, which is a
+ * known gap (tasks/backlog/2026-12-28-warm-claim-incumbent-unbounded.md). Once that check is
+ * bounded, refuse the claim another way here; the claim refusing is the precondition, not the
+ * behaviour under test.
  */
 async function blockWarmClaim(f: Fixture): Promise<string> {
   const userId = await env.DATABASE.prepare('SELECT user_id FROM nodes WHERE id = ?')
@@ -127,9 +134,20 @@ async function endWorkspaceAndHandOff(f: Fixture): Promise<number> {
   const handoff = await handOffEmptyWorkspaceNode(env as unknown as Env, {
     nodeId: f.nodeId,
     reason: 'task_run_cleanup',
+    warmTimeoutOverrideMs: NEW_WINDOW_MS,
   });
   expect(handoff).toEqual({ outcome: 'handed_to_warm' });
   return endedAt;
+}
+
+async function claimRefusals(nodeId: string) {
+  const rows = await env.DATABASE.prepare(
+    `SELECT source, reason FROM node_lifecycle_decisions
+      WHERE node_id = ? AND decision = 'claim_refused' ORDER BY created_at ASC, rowid ASC`
+  )
+    .bind(nodeId)
+    .all<{ source: string; reason: string }>();
+  return rows.results;
 }
 
 /** The DO alarm fires now: past the old window's deadline, inside the new one. */
@@ -157,6 +175,10 @@ describe('a warm node reused through the running-node path', () => {
         { source: 'node_lifecycle', decision: 'marked_active', reason: 'workspace_placed' },
       ])
     );
+    // Recorded once: NodeLifecycle decided it, so the TaskRunner does not record it again.
+    expect(await claimRefusals(f.nodeId)).toEqual([
+      { source: 'node_lifecycle', reason: 'incumbent_claim' },
+    ]);
     // Placement cleared the warm mark in D1 and in NodeLifecycle.
     expect(await nodeRow(f.nodeId)).toMatchObject({ status: 'running', warm_since: null });
     expect(await lifecycleState(f.nodeId)).toMatchObject({ status: 'active', warmSince: null });
@@ -309,6 +331,81 @@ describe('placement whose NodeLifecycle update fails', () => {
   });
 });
 
+describe('placement whose NodeLifecycle update fails, with no alarm before the workspace leaves', () => {
+  it('restarts the warm window at the handoff', async () => {
+    const f = await warmFreshStart();
+    const oldWarmSince = await warmNodeWithExpiredWindow(f);
+    await runInDurableObject(f.stub, async (instance) => {
+      instance.env = {
+        ...instance.env,
+        NODE_LIFECYCLE: lifecycleThrowing(instance.env.NODE_LIFECYCLE, ['tryClaim', 'markActive']),
+      };
+    });
+
+    await runWarmStart(f);
+    expect(await nodeRow(f.nodeId)).toMatchObject({ status: 'running', warm_since: null });
+    const stale = await lifecycleState(f.nodeId);
+    expect(stale).toMatchObject({ status: 'warm', warmSince: oldWarmSince });
+
+    // Nothing touched NodeLifecycle in between: only the handoff can restart the window.
+    const endedAt = await endWorkspaceAndHandOff(f);
+    const rewarmed = await lifecycleState(f.nodeId);
+    expect(rewarmed?.status).toBe('warm');
+    expect(rewarmed!.warmSince!).toBeGreaterThanOrEqual(endedAt);
+    expect(Date.parse((await nodeRow(f.nodeId))!.warm_since!)).toBe(rewarmed!.warmSince);
+  });
+});
+
+describe('a warm node with no NodeLifecycle state', () => {
+  it('is recorded by the TaskRunner, since NodeLifecycle has no node id to record it under', async () => {
+    const f = await warmFreshStart();
+    const userId = await env.DATABASE.prepare('SELECT user_id FROM nodes WHERE id = ?')
+      .bind(f.nodeId)
+      .first<string>('user_id');
+    await seedTask(`${f.taskId}-provisioner`, f.projectId, userId!, {
+      status: 'completed',
+      autoProvisionedNodeId: f.nodeId,
+    });
+    // Warm in D1 only: the DO for this node has never stored a state.
+    await env.DATABASE.prepare('UPDATE nodes SET warm_since = ? WHERE id = ?')
+      .bind(new Date(Date.now() - HOUR).toISOString(), f.nodeId)
+      .run();
+    expect(await lifecycleState(f.nodeId)).toBeNull();
+
+    await runWarmStart(f);
+
+    expect(await claimRefusals(f.nodeId)).toEqual([
+      { source: 'task_runner', reason: 'no_lifecycle_state' },
+    ]);
+    // Liveness: the start still placed on the node, and the placement cleared the D1 mark.
+    const placedState = await runInDurableObject(f.stub, (instance) =>
+      instance.ctx.storage.get<TaskRunnerState>('state')
+    );
+    expect(placedState?.stepResults.nodeId).toBe(f.nodeId);
+    expect(await nodeRow(f.nodeId)).toMatchObject({ status: 'running', warm_since: null });
+  });
+});
+
+describe('a warm node past the lifetime admission cutoff', () => {
+  it('is recorded as dropped for that reason, not left out silently', async () => {
+    const f = await warmFreshStart();
+    await warmNodeWithExpiredWindow(f);
+    await env.DATABASE.prepare('UPDATE nodes SET created_at = ? WHERE id = ?')
+      .bind(new Date(Date.now() - 365 * DAY).toISOString(), f.nodeId)
+      .run();
+
+    // No other host can take the run, so the start does not finish; only the record matters.
+    await runWarmStart(f, { offline: true }).catch(() => undefined);
+
+    expect(await claimRefusals(f.nodeId)).toContainEqual({
+      source: 'task_runner',
+      reason: 'past_lifetime_cutoff',
+    });
+    expect((await decisions(f.nodeId)).map((row) => row.decision)).not.toContain('claimed');
+    expect((await lifecycleState(f.nodeId))?.status).toBe('warm');
+  });
+});
+
 describe('a warm node the TaskRunner drops before claiming', () => {
   it('records why, although NodeLifecycle never saw a claim', async () => {
     const f = await warmFreshStart();
@@ -318,7 +415,7 @@ describe('a warm node the TaskRunner drops before claiming', () => {
       .run();
 
     // No other host can take the run, so the start does not finish; only the record matters.
-    await runWarmStart(f).catch(() => undefined);
+    await runWarmStart(f, { offline: true }).catch(() => undefined);
 
     const rows = await env.DATABASE.prepare(
       `SELECT source, decision, reason FROM node_lifecycle_decisions

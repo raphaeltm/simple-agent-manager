@@ -148,7 +148,7 @@ describe('NodeLifecycle warm claim refusals are named', () => {
     const held = await env.DATABASE.prepare(
       'UPDATE tasks SET claimed_warm_node_id = ?, claimed_warm_node_at = ? WHERE id = ?'
     )
-      .bind(nodeId, '2026-01-01T00:00:00.000Z', 'task-nlcr-incumbent')
+      .bind(nodeId, new Date().toISOString(), 'task-nlcr-incumbent')
       .run();
     expect(held.meta.changes).toBe(1);
     await expectRefused(nodeId, taskId, 'incumbent_claim');

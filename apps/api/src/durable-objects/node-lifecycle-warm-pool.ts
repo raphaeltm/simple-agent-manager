@@ -11,6 +11,7 @@ import {
   recordNodeLifecycleDecision,
 } from '../services/node-lifecycle-decisions';
 import type { SessionRecoverySourceTaskGuard } from '../services/session-recovery-authority';
+import { ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL } from '../services/workspace-reservation-usage';
 import {
   hasActiveWorkspace,
   hasRecentPlacementClaim,
@@ -56,7 +57,8 @@ export class NodeLifecycleWarmPool {
   async markIdleSerialized(
     nodeId: string,
     userId: string,
-    warmTimeoutOverrideMs?: number | null
+    warmTimeoutOverrideMs?: number | null,
+    warmReason: 'last_workspace_left' | 'claim_released' = 'last_workspace_left'
   ): Promise<NodeLifecycleState> {
     // Serialize the D1 checks and state write with tryClaim: D1 I/O otherwise opens the
     // input gate while an admission has persisted its claim but not its workspace yet.
@@ -73,33 +75,11 @@ export class NodeLifecycleWarmPool {
     // alarm) instead. BYO nodes are never auto-provisioned so markIdle should not reach them, but
     // this is the DO chokepoint guard. See architecture-critique #2.
     if (userOwned || occupied || placementClaim) {
-      log.info('node_lifecycle.mark_idle_preserved', {
-        nodeId,
+      return this.keepActive(nodeId, userId, previousClaim, {
         userOwned,
         occupied,
         placementClaim,
       });
-      const activeState: StoredState = {
-        nodeId,
-        userId,
-        status: 'active',
-        warmSince: null,
-        claimedByTask: previousClaim,
-        warmTimeoutOverrideMs: null,
-      };
-      await this.ctx.storage.put('state', activeState);
-      // No warm alarm; preserve any pending workspace-deletion alarms.
-      await this.recalculateAlarm(null);
-      await this.updateD1WarmSince(nodeId, null);
-      let reason = 'placement_claim';
-      if (userOwned) reason = 'user_owned';
-      else if (occupied) reason = 'active_workspace';
-      await this.recordDecision(nodeId, 'kept_active', reason, {
-        userOwned,
-        occupied,
-        placementClaim,
-      });
-      return this.toPublicState(activeState);
     }
 
     if (state?.status === 'destroying') {
@@ -107,6 +87,17 @@ export class NodeLifecycleWarmPool {
     }
 
     const warmTimeout = warmTimeoutOverrideMs ?? this.getWarmTimeoutMs();
+
+    // The occupancy read above runs outside any D1 transaction, so a placement can land after
+    // it (`node-warm-placement.ts` clears only a mark that is already set). The warm mark is
+    // therefore written only while the node is still empty, before the DO goes warm.
+    if ((await this.writeD1WarmSinceIfEmpty(nodeId, new Date(now).toISOString())) === 'occupied') {
+      return this.keepActive(nodeId, userId, previousClaim, {
+        userOwned: false,
+        occupied: true,
+        placementClaim: false,
+      });
+    }
 
     const newState: StoredState = {
       nodeId,
@@ -120,16 +111,40 @@ export class NodeLifecycleWarmPool {
 
     // Recalculate alarm considering both warm timeout and pending workspace deletions
     await this.recalculateAlarm(now + warmTimeout);
-
-    // Update D1 warm_since column
-    await this.updateD1WarmSince(nodeId, new Date(now).toISOString());
     if (previousClaim) await clearWarmNodeClaim(this.env, previousClaim, nodeId);
-    await this.recordDecision(nodeId, 'marked_warm', 'last_workspace_left', {
+    await this.recordDecision(nodeId, 'marked_warm', warmReason, {
       warmTimeoutMs: warmTimeout,
       teardownDueAt: new Date(now + warmTimeout).toISOString(),
     });
 
     return this.toPublicState(newState);
+  }
+
+  /** The node must not be warm (user-owned, occupied, or held by a live admission). */
+  private async keepActive(
+    nodeId: string,
+    userId: string,
+    claimedByTask: string | null,
+    why: { userOwned: boolean; occupied: boolean; placementClaim: boolean }
+  ): Promise<NodeLifecycleState> {
+    log.info('node_lifecycle.mark_idle_preserved', { nodeId, ...why });
+    const activeState: StoredState = {
+      nodeId,
+      userId,
+      status: 'active',
+      warmSince: null,
+      claimedByTask,
+      warmTimeoutOverrideMs: null,
+    };
+    await this.ctx.storage.put('state', activeState);
+    // No warm alarm; preserve any pending workspace-deletion alarms.
+    await this.recalculateAlarm(null);
+    await this.updateD1WarmSince(nodeId, null);
+    let reason = 'placement_claim';
+    if (why.userOwned) reason = 'user_owned';
+    else if (why.occupied) reason = 'active_workspace';
+    await this.recordDecision(nodeId, 'kept_active', reason, why);
+    return this.toPublicState(activeState);
   }
 
   /**
@@ -257,6 +272,12 @@ export class NodeLifecycleWarmPool {
 
   /** Release only the exact task's still-unconsumed warm-node claim. */
   async releaseClaim(taskId: string): Promise<{ released: boolean; state: NodeLifecycleState }> {
+    return runNodeLifecycleTransition(this.ctx, () => this.releaseClaimSerialized(taskId));
+  }
+
+  async releaseClaimSerialized(
+    taskId: string
+  ): Promise<{ released: boolean; state: NodeLifecycleState }> {
     const state = await this.getStoredState();
     if (!state) {
       return {
@@ -268,16 +289,19 @@ export class NodeLifecycleWarmPool {
       return { released: false, state: this.toPublicState(state) };
     }
 
-    const now = Date.now();
-    state.status = 'warm';
     state.claimedByTask = null;
-    state.warmSince = now;
     await this.ctx.storage.put('state', state);
-    await this.recalculateAlarm(now + (state.warmTimeoutOverrideMs ?? this.getWarmTimeoutMs()));
-    await this.updateD1WarmSince(state.nodeId, new Date(now).toISOString());
     await clearWarmNodeClaim(this.env, taskId, state.nodeId);
     await this.recordDecision(state.nodeId, 'claim_released', 'claim_unused', { taskId });
-    return { released: true, state: this.toPublicState(state) };
+    // A claimed node is not warm, so another path may have placed a workspace on it meanwhile.
+    // Decide exactly as when the last workspace leaves: warm again only if nothing holds it.
+    const next = await this.markIdleSerialized(
+      state.nodeId,
+      state.userId,
+      state.warmTimeoutOverrideMs,
+      'claim_released'
+    );
+    return { released: true, state: next };
   }
 
   /**
@@ -349,6 +373,38 @@ export class NodeLifecycleWarmPool {
         nodeId,
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  }
+
+  /**
+   * Set `nodes.warm_since` only while no workspace holds the node. `occupied` means the write was
+   * refused for that reason; a failed write keeps the old best-effort behaviour (`unknown`), since
+   * the alarm's D1 occupancy fence (`handoffIdleNode`) still protects an occupied node.
+   */
+  async writeD1WarmSinceIfEmpty(
+    nodeId: string,
+    warmSince: string
+  ): Promise<'written' | 'occupied' | 'unknown'> {
+    try {
+      const result = await this.env.DATABASE.prepare(
+        `UPDATE nodes SET warm_since = ?, updated_at = ?
+          WHERE id = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM workspaces WHERE node_id = nodes.id
+                 AND status IN (${ACTIVE_WORKSPACE_RESERVATION_STATUS_SQL})
+            )`
+      )
+        .bind(warmSince, new Date().toISOString(), nodeId)
+        .run();
+      if (result.meta.changes > 0) return 'written';
+      // No row changed: the node is occupied, or its row is gone (then warm is harmless).
+      return (await hasActiveWorkspace(this.env, nodeId)) ? 'occupied' : 'unknown';
+    } catch (err) {
+      log.error('node_lifecycle.d1_warm_since_update_failed', {
+        nodeId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return 'unknown';
     }
   }
 
