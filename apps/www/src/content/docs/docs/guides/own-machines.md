@@ -123,11 +123,39 @@ Claude Code, Codex and OpenCode work on a Mac. Gemini CLI, Antigravity, Mistral 
 there, in the same versions as elsewhere, but we have not tried a whole chat with them yet. With
 OpenCode, a message you send while the agent works waits until it has finished.
 
-Agents cannot use Docker there, and nobody can see a simulator's window. Agents take screenshots of it instead.
+Agents can use Docker only after you [switch it on](#docker-on-a-mac). Nobody can see a simulator's window. Agents
+take screenshots of it instead.
 A chat has no desktop, so an app for the Mac itself can be built and its code tested, but not looked at.
 Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
+
+### Docker on a Mac
+
+Docker is off on a Mac until you switch it on. Run this on the Mac:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine docker on
+```
+
+SAM then installs a small Linux of its own for containers ([Colima](https://github.com/abiosoft/colima)), which runs
+in the background as a hidden user without administrator rights. You do not need Docker Desktop, and SAM does not
+touch one that you have. The first start takes a few minutes. New chats can use `docker` and `docker compose` from
+then on, and open chats after they have slept.
+
+- **It takes memory for as long as it is on**, about 2 to 4 GB. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
+  half of its processors, and at most 60 GB of disk. To choose, add for example `--memory 6 --cpus 4 --disk 100`.
+  Running the command again changes these and restarts Docker. The disk can only grow.
+- **All chats share it.** A chat with Docker can see and stop the containers of your other chats, and open their
+  project folders. It cannot open their home folders, where agents keep what they sign in with.
+- **When a chat sleeps or ends**, SAM deletes the containers that use its folder or that it started with Compose, and the volumes of
+  the latter. Images stay for the next chat.
+
+To take Docker off the Mac, with all containers, images and volumes in it:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine docker off
+```
 
 ## When a chat sleeps
 

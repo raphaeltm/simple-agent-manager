@@ -86,7 +86,7 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 		return nil, err
 	}
 	// A cloud host's metadata service hands out that host's credentials to anything that asks.
-	rule := fmt.Sprintf("block return out quick from any to %s user %d >< %d\n", metadataNetwork, firstUserID-1, firstUserID+accountLimit+1)
+	rule := fmt.Sprintf("block return out quick from any to %s user %d >< %d\n", metadataNetwork, firstUserID-1, firstUserID+dockerNumber+1)
 	filter := exec.CommandContext(ctx, "/sbin/pfctl", "-a", filterAnchor, "-f", "-")
 	filter.Stdin = strings.NewReader(rule)
 	if out, err := filter.CombinedOutput(); err != nil {
@@ -121,7 +121,7 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	name := accountName(number)
 	dir := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
 	port := firstPort + 2*number
-	return place{Dir: dir, UserID: firstUserID + number,
+	at := place{Dir: dir, UserID: firstUserID + number,
 		Ports: slotPorts{Agent: port, Broker: port + 1},
 		Path:  []string{"/opt/homebrew/bin"},
 		// Tools such as XcodeGen refuse to run without a user name, and CocoaPods without a UTF-8
@@ -130,7 +130,12 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 			"VM_AGENT_TUNNEL_SOCKET=" + a.socket(number),
 			// The Mac's own Git settings ask the keychain for a password before they ask SAM.
 			"GIT_CONFIG_NOSYSTEM=1"},
-	}, nil
+	}
+	if docker := (macDocker{a.layout}); docker.on() {
+		at.Path = append(at.Path, docker.client())
+		at.Env = append(at.Env, docker.environment(number)...)
+	}
+	return at, nil
 }
 
 // numbering keeps the links in place while someone looks for a free number.
@@ -182,7 +187,7 @@ func foreign(number int) bool {
 }
 
 func (a accountLauncher) Tools(ctx context.Context) error {
-	return errors.Join(a.layout.installNode(ctx), a.cacheTools(ctx))
+	return errors.Join(a.layout.installNode(ctx), a.cacheTools(ctx), macDocker{a.layout}.renew(ctx))
 }
 
 // cacheTools has xcrun find what a workspace starts with. Apple's git and compilers ask xcrun first,
@@ -207,13 +212,7 @@ func (a accountLauncher) shareTools(ctx context.Context, number int) {
 	write := a.as(number, "/bin/sh", "-c", "/bin/rm -rf "+userTools+" && /usr/bin/base64 -d > "+userTools)
 	write.Stdin = strings.NewReader(answers)
 	if err == nil {
-		err = write.Start()
-	}
-	if err == nil {
-		// The workspace may have put something there that takes no end.
-		limit := time.AfterFunc(shareTimeout, func() { _ = syscall.Kill(-write.Process.Pid, syscall.SIGKILL) })
-		err = write.Wait()
-		limit.Stop()
+		err = runFor(write, shareTimeout)
 	}
 	if err != nil {
 		slog.Warn("machine: this workspace has to look for Apple's tools itself", "error", err)
@@ -372,6 +371,12 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	}
 	cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), at.Dir
 	a.shareTools(ctx, number)
+	if (macDocker{a.layout}).on() {
+		cmd.SysProcAttr.Credential.Groups = []uint32{firstUserID + dockerNumber}
+		if err := a.openToDocker(at, number); err != nil {
+			slog.Warn("machine: containers cannot use this workspace's files", "workspaceId", spec.WorkspaceID, "error", err)
+		}
+	}
 	log, err := os.OpenFile(a.layout.SlotLog(spec.WorkspaceID), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -485,6 +490,7 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
+	macDocker{a.layout}.endContainers(ctx, number)
 	if err := a.clearAccount(ctx, number); err != nil {
 		return err
 	}

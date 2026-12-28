@@ -247,7 +247,8 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 		return err
 	}
 	trimLog(layout.machineLog()) // nothing on a Mac does that for a service
-	layout.passTrial()           // from here on it can get the next version, whatever else is wrong with it
+	trimLog(macDocker{layout}.log())
+	layout.passTrial() // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart. And not while a tool
 	// is updated, so that only one thing at a time changes here.

@@ -1,0 +1,212 @@
+//go:build integration && darwin
+
+package machine
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestDockerOnARealMac switches Docker on and has two chats use it: one from before and one from after.
+// It downloads Docker, and needs root, Apple's developer tools and an agent binary like
+// TestAccountsOnARealMac.
+func TestDockerOnARealMac(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Fatal("run this as root")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	defer cancel()
+	root, err := os.MkdirTemp("/opt", "sam-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	layout := Layout{Root: root}
+	if err := errors.Join(os.Chmod(root, 0o755), layout.create(), command(ctx, "/bin/cp", os.Getenv("SAM_AGENT_BINARY"), layout.Binary())); err != nil {
+		t.Fatal(err)
+	}
+	made, err := newAccountLauncher(ctx, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, d := made.(accountLauncher), macDocker{layout}
+	t.Cleanup(func() {
+		if err := l.RemoveAll(context.Background()); err != nil {
+			t.Error(err)
+		}
+		if names, err := output(context.Background(), "/usr/bin/dscl", ".", "-list", "/Users"); err != nil || strings.Contains(names, accountPrefix) || exists(d.service()) {
+			t.Errorf("Docker or users are left behind: %v", err)
+		}
+	})
+	if err := l.Tools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A metadata service that answers here, or a container that cannot reach it would prove nothing.
+	if err := command(ctx, "/sbin/ifconfig", "lo0", "alias", "169.254.169.254", "255.255.255.255"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command(context.Background(), "/sbin/ifconfig", "lo0", "-alias", "169.254.169.254") })
+	metadata := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("credentials")) }))
+	metadata.Listener.Close()
+	if metadata.Listener, err = net.Listen("tcp", "169.254.169.254:0"); err != nil {
+		t.Fatal(err)
+	}
+	metadata.Start()
+	t.Cleanup(metadata.Close)
+	r := newRigAt(t, l, layout)
+	listener, err := listenForSlots(layout.BrokerSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = http.Serve(listener, r.broker) }()
+	start := func(id string) place {
+		t.Helper()
+		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id, ProjectID: "P"})
+		if err == nil {
+			err = r.slots.start(ctx, slot)
+		}
+		if err != nil {
+			logs, _ := os.ReadFile(layout.SlotLog(id))
+			t.Fatalf("%v\n%s", err, logs)
+		}
+		at, err := l.Prepare(layout.SlotDir(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	in := func(id, script string) (string, error) {
+		number, err := l.number(layout.SlotDir(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := os.ReadFile(layout.SlotEnv(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := l.as(number, "/bin/bash", "-c", "umask 077; "+script)
+		if d.on() {
+			cmd.SysProcAttr.Credential.Groups = []uint32{firstUserID + dockerNumber}
+		}
+		cmd.Env, cmd.Dir = strings.Split(strings.TrimSpace(string(env)), "\n"), filepath.Join(layout.Chats(), strconv.Itoa(number), "work")
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	check := func(id, name, script, want string) {
+		t.Helper()
+		began := time.Now()
+		got, err := in(id, script)
+		if last := got[strings.LastIndex(got, "\n")+1:]; last != want {
+			t.Errorf("%s: %s: got %q (%v), want %q", id, name, tail(got, 700), err, want)
+			return
+		}
+		t.Logf("%s: %s (%s)", id, name, time.Since(began).Round(time.Millisecond))
+	}
+
+	early := start("EARLY")
+	check("EARLY", "has no Docker while it is off", "mkdir old && echo before > old/file; command -v docker || echo none", "none")
+	// A file of root under another name in the chat's folder must not become the chat's.
+	system := filepath.Join(root, "system")
+	if err := errors.Join(os.Mkdir(system, 0o755), os.WriteFile(filepath.Join(system, "file"), []byte("root"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in("EARLY", "ln "+system+"/file old/roots"); err != nil {
+		t.Fatal(err)
+	}
+
+	began := time.Now()
+	if err := d.switchOn(ctx, dockerSettings{CPUs: 4, MemoryGB: 4, DiskGB: 60}); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Docker is on after %s", time.Since(began).Round(time.Second))
+	late := start("LATE")
+	if err := r.slots.start(ctx, r.slots.get("EARLY")); err != nil { // as after a restart of the Mac
+		t.Fatal(err)
+	}
+	if rights, err := output(ctx, "/bin/ls", "-le", filepath.Join(system, "file")); err != nil || strings.Contains(rights, "allow") {
+		t.Errorf("a file of root was opened: %s %v", rights, err)
+	}
+
+	const run = "docker run --rm --quiet "
+	check("LATE", "Docker answers", "docker version --format '{{.Client.Version}}'", "29.10.2")
+	check("LATE", "a container writes in the project", run+`-v "$PWD":/w alpine sh -c 'echo made > /w/from-container; mkdir /w/dir; echo x > /w/dir/x' && cat from-container`, "made")
+	check("LATE", "the chat changes and deletes that", "echo more >> from-container && rm -rf dir && tail -1 from-container && rm from-container && ls | wc -l | tr -d ' '", "0")
+	check("EARLY", "files from before Docker", run+`-v "$PWD":/w alpine cat /w/old/file`, "before")
+	check("LATE", "a folder made just now", `mkdir -p a/b && echo deep > a/b/c && `+run+`-v "$PWD/a":/w alpine cat /w/b/c`, "deep")
+	check("LATE", "a file moved in from the chat's temporary folder", `echo moved > "$TMPDIR/m" && mv "$TMPDIR/m" m && `+run+`-v "$PWD":/w alpine cat /w/m`, "moved")
+	check("LATE", "builds an image", `mkdir i && printf 'FROM alpine\nRUN --mount=type=cache,target=/c echo built > /built\nCOPY f /f\n' > i/Dockerfile && echo copied > i/f && docker build -q -t sam-test i >/dev/null && `+run+"sam-test cat /built /f | paste -sd ' ' -", "built copied")
+	check("LATE", "an Intel image", run+"--platform linux/amd64 alpine uname -m", "x86_64")
+	check("LATE", "installs npm packages", `mkdir n && `+run+`-v "$PWD/n":/w -w /w node:22-alpine sh -c 'npm init -y >/dev/null && npm i is-odd >/dev/null 2>&1' && node -p "require('./n/node_modules/is-odd')(3)" && rm -rf n && echo gone`, "gone")
+	compose := `mkdir -p site && echo "$0 $WORKSPACE_ID" > site/index.html && printf 'services:\n  web:\n    image: nginx:alpine\n    ports: ["%s:80"]\n    volumes: ["./site:/usr/share/nginx/html","data:/data"]\nvolumes:\n  data:\n' $PORT > compose.yml && docker compose up -d --quiet-pull >/dev/null 2>&1; for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:$PORT/ 2>/dev/null && break; sleep 1; done | awk '{print $2}'`
+	check("LATE", "Compose with a port", "PORT=18931; "+compose, "LATE")
+	check("EARLY", "the same project in another chat", "PORT=18932; "+compose, "EARLY")
+	check("LATE", "its service goes on", "curl -fsS http://127.0.0.1:18931/ | awk '{print $2}'", "LATE")
+	for name, folder := range map[string]string{"its own home": filepath.Join(late.Dir, "home"), "the other's home": filepath.Join(early.Dir, "home"),
+		"the other's agent": filepath.Join(early.Dir, "run"), "the other's state": filepath.Join(early.Dir, "state")} {
+		check("LATE", "no container sees "+name, run+"-v "+folder+":/o alpine ls -A /o >/dev/null 2>&1 && echo seen || echo closed", "closed")
+	}
+	check("LATE", "no container sees SAM's keys", run+"-v "+layout.State()+":/o alpine sh -c 'ls -A /o | wc -l'", "0")
+	check("LATE", "no container sees the Mac's users", run+"-v /Users:/o alpine sh -c 'ls -A /o | wc -l'", "0")
+	check("LATE", "a container reaches the internet", run+"alpine wget -qO- https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt | head -c 4", "http")
+	check("LATE", "a container has no cloud metadata", run+"alpine wget -qO- -T 3 "+metadata.URL+" 2>/dev/null || echo closed", "closed")
+	check("LATE", "is not Docker's user", "id -Gn | grep -cw admin; touch "+d.home()+"/x 2>/dev/null || echo refused", "refused")
+	other, err := exec.CommandContext(ctx, "/usr/bin/sudo", "-u", "nobody", filepath.Join(d.client(), "docker"), "--host", "unix://"+d.socket(), "ps").CombinedOutput()
+	if err == nil {
+		t.Errorf("another user of the Mac may use Docker: %s", other)
+	}
+	if owner, err := output(ctx, "/bin/ps", "-axo", "user=,comm="); err != nil || !strings.Contains(owner, accountName(dockerNumber)) {
+		t.Errorf("Docker does not run as its own user: %v", err)
+	}
+
+	// Docker ends, as after an error, and launchd starts it again. The chat has it back by itself.
+	if err := l.kill(ctx, dockerNumber); err != nil {
+		t.Fatal(err)
+	}
+	began = time.Now()
+	within(t, 3*time.Minute, "Docker is back", func() bool {
+		got, err := in("LATE", "docker info >/dev/null 2>&1 && echo ok")
+		return err == nil && got == "ok"
+	})
+	t.Logf("Docker is back after %s", time.Since(began).Round(time.Second))
+	check("LATE", "a container writes in the project again", run+`-v "$PWD":/w alpine sh -c 'echo again > /w/again' && cat again`, "again")
+
+	// The chat ends, and with it what it started. The other's stays.
+	if _, err := in("LATE", `docker run -d --quiet -v "$PWD":/w alpine sleep 9999 && docker compose up -d`); err != nil {
+		t.Error(err)
+	}
+	if err := r.slots.remove(ctx, "LATE"); err != nil {
+		t.Fatal(err)
+	}
+	project := composeProject(late.UserID - firstUserID)
+	if left, err := d.ask(ctx, "ps", "--all", "--format", "{{.Names}} {{.Mounts}}"); err != nil || strings.Contains(left, project+"-") || strings.Contains(left, late.Dir) || !strings.Contains(left, composeProject(early.UserID-firstUserID)+"-web-1") {
+		t.Errorf("containers left: %q %v", left, err)
+	}
+	if left, err := d.ask(ctx, "volume", "ls", "--quiet"); err != nil || strings.Contains(left, project+"_") {
+		t.Errorf("volumes left: %q %v", left, err)
+	}
+	// The next chat gets the same number.
+	if next := start("NEXT"); next.Dir != late.Dir {
+		t.Fatalf("the next chat is in %s", next.Dir)
+	}
+	check("NEXT", "a container writes in the next chat's project", run+`-v "$PWD":/w alpine sh -c 'echo next > /w/next' && cat next`, "next")
+
+	if err := d.remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := output(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(firstUserID+dockerNumber)); left != "" || exists(d.root()) || exists(d.service()) || d.on() {
+		t.Errorf("Docker is still there: %q", left)
+	}
+	if address, err := l.Address(ctx, "EARLY"); err != nil || address == "" {
+		t.Errorf("without Docker the chat ended: %q %v", address, err)
+	}
+}
