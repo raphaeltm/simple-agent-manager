@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/samtools"
 )
 
 const realToken = "sam-mcp-real-token-1"
@@ -477,5 +481,130 @@ func TestBrokerRefusesAnAnswerLongerThanASlotMayReceive(t *testing.T) {
 				t.Fatal("the record changed")
 			}
 		})
+	}
+}
+
+// A chat SAM stops loses its listener until it resumes, and then answers at the address its agent
+// already has; a stop or resume the slot's agent refuses changes nothing, and the workspace's other
+// chat keeps its listener throughout.
+func TestAStoppedChatsSamToolsComeBackWhenItResumes(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, one := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	two := sessionBody(upstream.URL + "/mcp")
+	two["sessionId"] = "S2"
+	_, other := r.deliver(t, "/workspaces/WS1/agent-sessions", two)
+	url, otherURL := samEntry(t, one)["url"].(string), samEntry(t, other)["url"].(string)
+	send := func(action string) int {
+		return call(r.http, "POST", "/workspaces/WS1/agent-sessions/S1/"+action, r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), map[string]any{}).Code
+	}
+	refuse := func(path string) {
+		r.launcher.mu.Lock()
+		r.launcher.refuses = path
+		r.launcher.mu.Unlock()
+	}
+	answers := func() bool {
+		client := &http.Client{Timeout: 2 * time.Second}
+		res, err := client.Post(url, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			return false
+		}
+		res.Body.Close()
+		return true
+	}
+
+	refuse("/workspaces/WS1/agent-sessions/S1/stop")
+	if code := send("stop"); code != http.StatusForbidden {
+		t.Fatalf("refused stop: %d", code)
+	}
+	if callListener(t, url, ""); upstream.last() != "Bearer "+realToken || r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("a refused stop ended the chat's SAM tools")
+	}
+
+	refuse("")
+	if code := send("stop"); code != http.StatusOK {
+		t.Fatalf("stop: %d", code)
+	}
+	if answers() {
+		t.Fatal("a stopped chat's listener still answers")
+	}
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if answers() {
+		t.Fatal("the next check reopened a stopped chat's listener")
+	}
+	if chat := r.slots.get("WS1").SamTools["S1"]; !chat.Stopped || chat.Token != realToken {
+		t.Fatalf("a stopped chat's record: stopped %v, token kept %v", chat.Stopped, chat.Token == realToken)
+	}
+
+	refuse("/workspaces/WS1/agent-sessions/S1/resume")
+	if code := send("resume"); code != http.StatusForbidden {
+		t.Fatalf("refused resume: %d", code)
+	}
+	if answers() || !r.slots.get("WS1").SamTools["S1"].Stopped {
+		t.Fatal("a refused resume left the chat's listener open")
+	}
+
+	refuse("")
+	if code := send("resume"); code != http.StatusOK {
+		t.Fatalf("resume: %d", code)
+	}
+	if status := callListener(t, url, ""); status != http.StatusOK || upstream.last() != "Bearer "+realToken {
+		t.Fatalf("a resumed chat at its address: %d", status)
+	}
+	if status := callListener(t, otherURL, ""); status != http.StatusOK {
+		t.Fatalf("the other chat's listener: %d", status)
+	}
+}
+
+// A stop that was answered after a new delivery replaced the chat's entry leaves the new entry alone.
+func TestAStopDoesNotEndANewerDelivery(t *testing.T) {
+	r, upstream := toolsRig(t)
+	r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	before := r.slots.stoppingSessionTools("WS1", "S1")
+	_, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", sessionBody(upstream.URL+"/mcp"))
+	r.slots.stopSessionTools("WS1", "S1", before)
+	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Stopped {
+		t.Fatal("a stale stop marked the new delivery stopped")
+	}
+	if status := callListener(t, samEntry(t, again)["url"].(string), ""); status != http.StatusOK {
+		t.Fatalf("the new delivery's listener: %d", status)
+	}
+}
+
+// When one chat's listener cannot reopen (its port is taken), the checks that follow open nothing
+// else again: the other chat's listener, and its requests in flight, are left alone.
+func TestAListenerThatCannotReopenLeavesTheOthersAlone(t *testing.T) {
+	r, upstream := toolsRig(t)
+	r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	two := sessionBody(upstream.URL + "/mcp")
+	two["sessionId"] = "S2"
+	r.deliver(t, "/workspaces/WS1/agent-sessions", two)
+	listener := func(sessionID string) *samtools.Proxy {
+		r.slots.samTools.mu.Lock()
+		defer r.slots.samTools.mu.Unlock()
+		return r.slots.samTools.slots["WS1"].proxies[sessionID]
+	}
+	first := listener("S1")
+	r.slots.dropSessionListener("WS1", "S2")
+	taken, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", r.slots.get("WS1").SamTools["S2"].Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	for range 3 {
+		if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if listener("S1") != first || listener("S2") != nil {
+		t.Fatalf("S1 replaced: %v, S2 opened: %v", listener("S1") != first, listener("S2") != nil)
+	}
+	taken.Close()
+	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if listener("S1") != first || listener("S2") == nil || listener("S2").Port() != r.slots.get("WS1").SamTools["S2"].Port {
+		t.Fatal("the missing listener did not come back at its port, or the open one was replaced")
 	}
 }

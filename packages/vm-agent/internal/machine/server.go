@@ -58,6 +58,8 @@ func (s *server) routes() http.Handler {
 	// The two calls that deliver a chat's SAM tools token, which stays with this service (sam_tools.go).
 	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions", s.sessionTools)
 	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/start", s.sessionTools)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/stop", s.stopSession)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/resume", s.resumeSession)
 	mux.HandleFunc("/workspaces/{workspaceId}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		s.proxy(w, r, r.PathValue("workspaceId"))
 	})
@@ -156,6 +158,53 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("Content-Length")
 	s.proxy(w, r, workspaceID)
 }
+
+// stopSession passes a chat's stop on, and once the slot's agent has stopped the chat, closes the
+// chat's SAM tools listener here (stopSessionTools). The slot's agent decides who may stop a chat.
+func (s *server) stopSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
+	standIn := s.slots.stoppingSessionTools(workspaceID, sessionID)
+	answer := &statusRecorder{ResponseWriter: w}
+	s.proxy(answer, r, workspaceID)
+	if answer.status >= 200 && answer.status < 300 {
+		s.slots.stopSessionTools(workspaceID, sessionID, standIn)
+	}
+}
+
+// resumeSession reopens a stopped chat's SAM tools listener before its resume reaches the slot, whose
+// agent restores the chat with the address it already has. A refused resume stops it again. The
+// slot's agent decides who may resume a chat.
+func (s *server) resumeSession(w http.ResponseWriter, r *http.Request) {
+	workspaceID, sessionID := r.PathValue("workspaceId"), r.PathValue("sessionId")
+	standIn := s.slots.resumeSessionTools(r.Context(), workspaceID, sessionID)
+	answer := &statusRecorder{ResponseWriter: w}
+	s.proxy(answer, r, workspaceID)
+	if standIn != "" && (answer.status < 200 || answer.status >= 300) {
+		s.slots.stopSessionTools(workspaceID, sessionID, standIn)
+	}
+}
+
+// statusRecorder remembers the status an answer was sent with.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCreateBody))

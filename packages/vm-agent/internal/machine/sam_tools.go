@@ -55,6 +55,20 @@ type SlotSamTools struct {
 	Token    string `json:"token"`
 	StandIn  string `json:"standIn"`
 	Port     int    `json:"port"`
+	// Stopped: the chat was stopped. Its listener stays closed until the chat resumes from the slot's
+	// own copy of the address (resumeSessionTools) or is started again with a new delivery.
+	Stopped bool `json:"stopped,omitempty"`
+}
+
+// activeSamTools are the chats whose listeners should be open.
+func activeSamTools(chats map[string]SlotSamTools) map[string]SlotSamTools {
+	active := map[string]SlotSamTools{}
+	for sessionID, chat := range chats {
+		if !chat.Stopped {
+			active[sessionID] = chat
+		}
+	}
+	return active
 }
 
 // samToolsListeners are the open listeners of the slots, by workspace and chat.
@@ -109,39 +123,62 @@ func (m *slotManager) samToolsUpstream(workspaceID, sessionID string) samtools.U
 			return "", "", false
 		}
 		chat, ok := slot.SamTools[sessionID]
-		return chat.Endpoint, chat.Token, ok && chat.Token != ""
+		return chat.Endpoint, chat.Token, ok && !chat.Stopped && chat.Token != ""
 	}
 }
 
-// openSamTools opens the slot's recorded listeners inside ns at their recorded ports, replacing any
-// left from an earlier start. A listener that cannot open is logged; its chat's SAM tools stay
-// unreachable until the session is delivered again.
+// openSamTools opens the slot's recorded listeners inside ns at their recorded ports. Listeners of an
+// earlier network are closed first; in the same network the open ones are left alone (a chat's
+// requests in flight are not cut), only missing ones are opened and ones whose chat is no longer
+// recorded are closed. A listener that cannot open is logged and tried again by the next check; its
+// chat's agent is configured with that address, so no other port would help.
 func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerNamespace, chats map[string]SlotSamTools) {
 	l := m.samTools
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.closeLocked(workspaceID)
+	open := l.slots[workspaceID]
+	if open != nil && open.namespace != ns.ID {
+		l.closeLocked(workspaceID)
+		open = nil
+	}
 	if len(chats) == 0 {
+		l.closeLocked(workspaceID)
 		return
 	}
-	open := &slotListeners{namespace: ns.ID, proxies: map[string]*samtools.Proxy{}}
+	if open == nil {
+		open = &slotListeners{namespace: ns.ID, proxies: map[string]*samtools.Proxy{}}
+		l.slots[workspaceID] = open
+	}
+	for sessionID, proxy := range open.proxies {
+		if _, ok := chats[sessionID]; !ok {
+			_ = proxy.Close()
+			delete(open.proxies, sessionID)
+		}
+	}
 	for sessionID, chat := range chats {
+		if open.proxies[sessionID] != nil {
+			continue
+		}
 		proxy, err := samtools.OpenAt(l.config, ns, chat.Port, m.samToolsUpstream(workspaceID, sessionID))
 		if err != nil {
-			slog.Error("machine: SAM tools listener did not open; the chat has no SAM tools until it starts again",
+			slog.Error("machine: SAM tools listener did not open; the chat has no SAM tools until it does",
 				"workspaceId", workspaceID, "sessionId", sessionID, "port", chat.Port, "error", err)
 			continue
 		}
 		open.proxies[sessionID] = proxy
 	}
-	l.slots[workspaceID] = open
 }
 
 // ensureSamTools reopens a running slot's listeners when they are not open in its current network:
 // after this service restarted, or when the slot's container changed without it.
 func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) error {
 	slot := m.get(workspaceID)
-	if slot == nil || len(slot.SamTools) == 0 {
+	if slot == nil {
+		return nil
+	}
+	chats := activeSamTools(slot.SamTools)
+	if len(chats) == 0 {
+		m.closeSamTools(workspaceID)
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, samToolsQueryTimeout)
@@ -156,13 +193,79 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	l := m.samTools
 	l.mu.Lock()
 	open := l.slots[workspaceID]
-	current := open != nil && open.namespace == ns.ID && len(open.proxies) == len(slot.SamTools)
+	current := open != nil && open.namespace == ns.ID && len(open.proxies) == len(chats)
+	for sessionID := range chats {
+		current = current && open.proxies[sessionID] != nil
+	}
 	l.mu.Unlock()
 	if !current {
 		slog.Info("machine: opening the SAM tools listeners of a running slot", "workspaceId", workspaceID)
-		m.openSamTools(workspaceID, ns, slot.SamTools)
+		m.openSamTools(workspaceID, ns, chats)
 	}
 	return nil
+}
+
+// stoppingSessionTools returns the stand-in a chat has before its stop is passed on, so the stop can
+// be applied to that delivery only (stopSessionTools).
+func (m *slotManager) stoppingSessionTools(workspaceID, sessionID string) string {
+	slot := m.get(workspaceID)
+	if slot == nil {
+		return ""
+	}
+	return slot.SamTools[sessionID].StandIn
+}
+
+// stopSessionTools closes a stopped chat's listener and marks it stopped, unless a new delivery has
+// replaced the entry since (its stand-in then differs). The token stays: a stopped chat can resume
+// from the slot's own copy of its address, with no new delivery (resumeSessionTools). A suspended
+// chat keeps its listener open.
+func (m *slotManager) stopSessionTools(workspaceID, sessionID, standIn string) {
+	if standIn == "" {
+		return
+	}
+	defer m.lock(workspaceID)()
+	slot := m.get(workspaceID)
+	if slot == nil || slot.SamTools[sessionID].StandIn != standIn {
+		return
+	}
+	m.dropSessionListener(workspaceID, sessionID)
+	if err := m.change(workspaceID, func(s *Slot) {
+		if chat, ok := s.SamTools[sessionID]; ok && chat.StandIn == standIn {
+			chat.Stopped = true
+			s.SamTools[sessionID] = chat
+		}
+	}); err != nil {
+		slog.Error("machine: a stopped chat is not marked stopped; its listener reopens at the next check",
+			"workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+	}
+}
+
+// resumeSessionTools reopens a stopped chat's listener at the address its agent already has, before
+// the resume reaches the slot. It returns the stand-in it resumed ("" when the chat was not stopped
+// here), so a refused resume can stop it again.
+func (m *slotManager) resumeSessionTools(ctx context.Context, workspaceID, sessionID string) string {
+	defer m.lock(workspaceID)()
+	slot := m.get(workspaceID)
+	if slot == nil || slot.Deleting {
+		return ""
+	}
+	chat, ok := slot.SamTools[sessionID]
+	if !ok || !chat.Stopped {
+		return ""
+	}
+	if err := m.change(workspaceID, func(s *Slot) {
+		if c, ok := s.SamTools[sessionID]; ok && c.StandIn == chat.StandIn {
+			c.Stopped = false
+			s.SamTools[sessionID] = c
+		}
+	}); err != nil {
+		slog.Error("machine: a resumed chat's SAM tools stay stopped", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+		return ""
+	}
+	if err := m.ensureSamTools(ctx, workspaceID); err != nil {
+		slog.Error("machine: a resumed chat's SAM tools listener is not open yet", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+	}
+	return chat.StandIn
 }
 
 func (m *slotManager) closeSamTools(workspaceID string) {
