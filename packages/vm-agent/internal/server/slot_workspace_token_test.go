@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,7 +139,7 @@ func newSlotBoot(t *testing.T, machineSlot bool, startupToken string) *slotBoot 
 		WorkspaceID:              slotTestWorkspace,
 		Repository:               "owner/repo",
 		Branch:                   "main",
-		ControlPlaneURL:          "http://127.0.0.1:1", // never reached: workspace callbacks are not exercised over HTTP here
+		ControlPlaneURL:          broker.server.URL, // answers every workspace callback 403, so background work ends at once
 		NodeControlPlaneURL:      broker.url(),
 		CallbackToken:            startupToken,
 		ResumeSessionsOnStart:    machineSlot,
@@ -334,6 +335,14 @@ func TestMachineSlotWithoutAWorkspaceTokenRefusesThenRecoversOnRebuild(t *testin
 		{"no record", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The rebuild below provisions in the background; its clone fails at once instead of
+			// reaching the network.
+			originalGit := runStandaloneGitCommand
+			runStandaloneGitCommand = func(context.Context, string, []string, ...string) (string, error) {
+				return "", errors.New("no network in this test")
+			}
+			t.Cleanup(func() { runStandaloneGitCommand = originalGit })
+
 			boot := newSlotBoot(t, true, slotTestSecret)
 			boot.persist(t, tc.meta)
 			srv := boot.start(t)
@@ -347,6 +356,8 @@ func TestMachineSlotWithoutAWorkspaceTokenRefusesThenRecoversOnRebuild(t *testin
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("rebuild: %d %s", rec.Code, rec.Body.String())
 			}
+			// The rebuild provisions in the background; let it finish so it cannot outlive the test.
+			waitForSlotProvisioning(t, srv)
 			assertEveryReader(t, workspaceTokenReaders(t, srv), delivered)
 
 			flushErrorReports(srv)
@@ -427,4 +438,23 @@ func postSlotRebuild(t *testing.T, srv *Server, key *rsa.PrivateKey, callbackTok
 	rec := httptest.NewRecorder()
 	srv.handleRebuildWorkspace(rec, req)
 	return rec
+}
+
+// waitForSlotProvisioning waits for the rebuild's background provisioning to end, so it cannot
+// outlive the test.
+func waitForSlotProvisioning(t *testing.T, srv *Server) {
+	t.Helper()
+	start := time.Now()
+	for time.Since(start) < 60*time.Second {
+		srv.workspaceMu.RLock()
+		runtime := srv.workspaces[slotTestWorkspace]
+		active := runtime != nil && runtime.ProvisioningActive
+		srv.workspaceMu.RUnlock()
+		if !active {
+			t.Logf("provisioning ended after %s", time.Since(start))
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the rebuild's provisioning did not end")
 }
