@@ -64,6 +64,12 @@ Macs follow in their own PRs.
 - [x] Benchmark: proxy overhead on the machine path
 - [x] Docs: security architecture (own machines)
 - [x] Backlog file for idea 01MAXT4BZ6WR7BMZGYC56W2KDM (sleep returns 500 on a cancelled claim)
+- [x] Review fixes: a stopped chat's listener closes and reopens on resume (stop/resume need the
+      management token); a refused delivery is undone, a lost answer is not, a retry of the same
+      token keeps its stand-in; the listener refuses relayed requests; one listener that cannot reopen
+      leaves the others alone; reopen paths re-check the namespace; the broker logs unanswered calls
+- [x] Slot agent: a stand-in at a local address gets the address with no token and `SAM_MCP_URL`,
+      counts as proxied (no renewal restart); a loopback control plane with a real token stays direct
 - [ ] Live proof on the GCP test machine (staging): chat uses SAM tools with no token in the slot;
       machine service restart and slot restart under a running chat keep SAM tools working
 
@@ -97,6 +103,16 @@ Macs follow in their own PRs.
   restart rotation → ARestartRotates red; start hook → ListenersComeBackAtTheirAddress red; keep()
   reopen → ListenersComeBackAfterTheServiceRestarts red; namespace re-check → AreWithheld red; slot
   rotation skip → SkipsATokenHeld red; same-token renewal → RenewedOutside red.
+- Review-round discrimination: oversized broker answer → BrokerRefusesAnAnswerLonger red; stopped
+  chats skipped at the next check → AStoppedChatsSamToolsComeBack red; resume reopen → same test red;
+  stale stop guard → AStopDoesNotEndANewerDelivery red; undo on refusal → ARefusedDelivery red; retry
+  keeps stand-in → ARetriedDelivery red; lost answer not undone → ADeliveryWhoseAnswerWasLost red;
+  management token on resume → StopAndResumeNeed red; relayed headers → ProxyRefusesWhatAnMcpClient
+  red; acp local-entry branch → AnEntryAlreadyProxiedOutside red.
+- Deferred (LOW): per-listener connection limit (`tasks/backlog/2026-12-28-sam-tools-listener-limits.md`):
+  the listener streams bodies without buffering, and a slot can already load the root service through
+  its broker socket, so the limit is hardening, not a fix. Rotation shares one budget across a
+  workspace's chats (same file).
 - Benchmark (`BenchmarkSlotSamToolsCall`, 8 cores, local TLS stand-in for SAM): small call 97 µs
   direct vs 220 µs through the listener (+~125 µs, identical to slice (a)'s 222 µs, so the per-request
   record read costs nothing measurable); 256 KiB request 311 µs vs 509 µs; 16 chats in 4 slots in
