@@ -205,19 +205,28 @@ describe('reports after a restart of the VM agent', () => {
     expect((await chat.events()).at(-1)?.outcome).toBe('continued');
   });
 
-  it('leaves a chat open whose agent could not be started, with the reason', async () => {
-    const chat = await seedChat('in_progress');
-    const lost = { attempt: 10, restored: false, error: 'the credential was refused' };
-    await chat.report('idle', lost);
-    await chat.report('idle', lost);
-    const messages = await chat.messages();
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({
-      role: 'system',
-      content: expect.stringContaining('the credential was refused'),
-    });
-    expect(await chat.session()).toMatchObject({ status: 'active' });
-  });
+  // The chat with an open task lists no agent from now on, which ends its task; only a chat without
+  // one is told that a message starts its agent again.
+  it.each([
+    ['in_progress', 'SAM ends the task of this chat'],
+    [null, 'Send a message to try again'],
+  ])(
+    'tells a chat whose agent could not be started, with task %s, what happens next',
+    async (status, next) => {
+      const chat = await seedChat(status);
+      const lost = { attempt: 10, restored: false, error: 'the credential was refused' };
+      await chat.report('idle', lost);
+      await chat.report('idle', lost);
+      const messages = await chat.messages();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({
+        role: 'system',
+        content: expect.stringContaining('the credential was refused'),
+      });
+      expect(messages[0]?.content).toContain(next);
+      expect(await chat.session()).toMatchObject({ status: 'active' });
+    }
+  );
 
   it('shows and keeps no secret that the reason of a failure quotes', async () => {
     const chat = await seedChat('in_progress');
@@ -228,7 +237,9 @@ describe('reports after a restart of the VM agent', () => {
       error: `fetch https://store.example/obj?X-Amz-Signature=abc123 failed with ${token}`,
     });
     const [message] = await chat.messages();
-    expect(message?.content).toContain('could not be started again: fetch https://store.example/obj');
+    expect(message?.content).toContain(
+      'could not be started again: fetch https://store.example/obj'
+    );
     const stored = JSON.stringify([await chat.messages(), await chat.events()]);
     expect(stored).not.toContain(token);
     expect(stored).not.toContain('abc123');

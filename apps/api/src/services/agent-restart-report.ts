@@ -82,14 +82,9 @@ async function tell(input: AgentRestartReportInput, env: Env, id: string, text: 
 
 type Outcome = 'returning' | 'back' | 'given_up' | 'continued' | 'not_continued' | 'no_task';
 
-async function continueCutOffTurn(
-  env: Env,
-  input: AgentRestartReportInput,
-  cutOffTurn: number
-): Promise<Outcome> {
-  const deliveryId = `restart-continuation-${input.agentSessionId}-${cutOffTurn}`;
-  const db = drizzle(env.DATABASE, { schema });
-  const task = await db
+/** The chat's task that has not ended, if any. */
+async function openTask(env: Env, input: AgentRestartReportInput) {
+  return drizzle(env.DATABASE, { schema })
     .select({ id: schema.tasks.id })
     .from(schema.tasks)
     .where(
@@ -100,6 +95,35 @@ async function continueCutOffTurn(
       )
     )
     .get();
+}
+
+/**
+ * A chat whose agent could not be started again lists no agent on its machine. For a chat with an
+ * open task that is how any stopped agent looks, and the task sweep ends the task
+ * (`task_agent_host_stopped`, `scheduled/stuck-tasks.ts`), so the chat is not told it can go on.
+ * Without a task, the next message starts the chat's agent again (`resumeForPrompt` in
+ * `packages/vm-agent/internal/server/session_restart_resume.go`).
+ */
+async function tellGivenUp(env: Env, input: AgentRestartReportInput, report: AgentRestartReport) {
+  const reason = report.error ? `: ${report.error}` : '';
+  const next = (await openTask(env, input))
+    ? 'SAM ends the task of this chat, as it does whenever the agent of a chat has stopped.'
+    : 'The workspace and its files are unchanged. Send a message to try again.';
+  await tell(
+    input,
+    env,
+    `agent-restart-${input.agentSessionId}-${report.startedAt}`,
+    `The SAM agent on this machine restarted, and this chat's agent could not be started again${reason}. ${next}`
+  );
+}
+
+async function continueCutOffTurn(
+  env: Env,
+  input: AgentRestartReportInput,
+  cutOffTurn: number
+): Promise<Outcome> {
+  const deliveryId = `restart-continuation-${input.agentSessionId}-${cutOffTurn}`;
+  const task = await openTask(env, input);
   if (!task) {
     await tell(
       input,
@@ -163,12 +187,7 @@ export async function handleAgentRestartReport(
   if (input.activity === 'idle') {
     if (!report.restored) {
       outcome = 'given_up';
-      await tell(
-        input,
-        env,
-        `agent-restart-${input.agentSessionId}-${report.startedAt}`,
-        `The SAM agent on this machine restarted, and this chat's agent could not be started again${report.error ? `: ${report.error}` : ''}. The workspace and its files are unchanged. Send a message to try again.`
-      );
+      await tellGivenUp(env, input, report);
     } else if (report.cutOffTurn) {
       outcome = await continueCutOffTurn(env, input, report.cutOffTurn);
     } else {
