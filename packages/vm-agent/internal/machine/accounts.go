@@ -429,9 +429,7 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 		return err
 	}
 	macDocker{a.layout}.endContainers(ctx, number, workspaceID)
-	if err := a.keepBuilds(ctx, workspaceID, number); err != nil {
-		slog.Warn("machine: what this workspace compiled is not kept for others", "workspaceId", workspaceID, "error", err)
-	}
+	a.leaveBuilds(ctx, workspaceID, number)
 	if err := a.clearAccount(ctx, number); err != nil {
 		return err
 	}

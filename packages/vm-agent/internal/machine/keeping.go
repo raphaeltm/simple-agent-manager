@@ -225,7 +225,7 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 		}
 	}
 	oldest := time.Now().AddDate(0, 0, -rules.Days)
-	buildCaches{m.layout}.tidy(oldest, func() bool { return m.crowded(rules.DiskPercent) })
+	buildCaches{m.layout}.tidy(ctx, func() bool { return m.crowded(rules.DiskPercent) })
 	for _, slot := range m.allSleeping() {
 		switch {
 		case ctx.Err() != nil:

@@ -133,12 +133,15 @@ people, ask it to run `umask 022` before it builds, so that they can read the ap
 ### Faster Xcode builds
 
 Xcode 27 or newer can reuse what it compiled before, also in another folder. SAM switches that on for every
-chat on a Mac. When a chat goes to sleep or ends, SAM keeps a copy of what it compiled, and your next chats on
-the same project start with it. So the first build of a new chat compiles only what changed.
+chat on a Mac. When a chat goes to sleep, SAM keeps what it compiled, and your next chats on the same project
+start with a copy. So the first build of a new chat compiles only what changed. A chat that you delete leaves
+nothing.
 
-- Every project has its own copy. On the Mac's file system it takes no extra room until a chat changes it.
-  Copies that no chat used for as long as files of sleeping chats stay are deleted, and all of them when the
-  disk gets nearly full.
+- Every project has its own, with at most 10 GB. SAM deletes it a week after it last grew, and all of them when
+  the disk gets nearly full. A copy takes hardly any extra room on the Mac's file system.
+- What a chat compiled goes into the apps that later chats on the project build, and nobody sees it in a commit.
+  Delete a chat that worked on code you do not trust, instead of letting it sleep. To throw away everything that
+  was kept, run `sudo rm -rf /opt/sam/caches` on the Mac.
 - Tests, and builds that measure code coverage, are always compiled anew, because they can depend on the
   folder they are in.
 - SAM does this with a settings file that `XCODE_XCCONFIG_FILE` names. If a project has trouble with it, set

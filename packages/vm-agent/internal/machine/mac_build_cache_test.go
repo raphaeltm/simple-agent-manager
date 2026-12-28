@@ -65,7 +65,7 @@ func TestRootTakesOverNothingButFoldersAndPlainFiles(t *testing.T) {
 		syscall.Mkfifo(in("pipe"), 0o666)); err != nil {
 		t.Fatal(err)
 	}
-	size, err := takeOver(folder, os.Getuid())
+	size, err := takeOver(t.Context(), folder, os.Getuid(), maxBuildCache)
 	if err != nil || size < 8192 || size > 1<<20 {
 		t.Errorf("%d bytes, %v", size, err)
 	}
@@ -86,24 +86,146 @@ func TestRootTakesOverNothingButFoldersAndPlainFiles(t *testing.T) {
 	}
 }
 
+// compiled is what Xcode would leave in a chat's folder: files of some thousand bytes each.
+func (r *rig) compiled(t *testing.T, workspace string, files int) {
+	t.Helper()
+	for i := range files {
+		r.put(t, workspace, "cache/xcode/v1/"+string(rune('a'+i)))
+		if err := os.WriteFile(filepath.Join(r.layout.SlotDir(workspace), "cache/xcode/v1", string(rune('a'+i))), make([]byte, 8192), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (r *rig) leaves(t *testing.T, workspace, xcode string, sleeps bool) {
+	t.Helper()
+	if err := errors.Join(r.slots.change(workspace, func(s *Slot) { s.KeepFiles, s.ProjectID = sleeps, "P" }),
+		buildCaches{r.layout}.leave(workspace, filepath.Join(r.layout.SlotDir(workspace), "cache"), xcode)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheNextChatGetsTheFullestCacheOfItsProjectAndXcode(t *testing.T) {
+	r := newMacRig(t)
+	caches := buildCaches{r.layout}
+	files := func(name string) int {
+		entries, _ := os.ReadDir(filepath.Join(caches.root(), name, "v1"))
+		return len(entries)
+	}
+	for i, step := range []struct {
+		files  int
+		xcode  string
+		sleeps bool
+		most   buildCacheLimits
+		want   int // files kept for Xcode 27.0
+	}{
+		{2, "27.0", true, maxBuildCache, 2},
+		{1, "27.0", true, maxBuildCache, 2},  // less than what is there
+		{3, "27.0", false, maxBuildCache, 2}, // a deleted chat leaves nothing
+		{3, "27.0", true, maxBuildCache, 3},
+		{4, "27.1", true, maxBuildCache, 3},
+		{4, "27.0", true, buildCacheLimits{Bytes: 20 << 10, Files: 100}, 0}, // full: the next starts anew
+		{1, "27.0", true, maxBuildCache, 1},
+		{4, "27.0", true, buildCacheLimits{Bytes: 1 << 30, Files: 5}, 0},
+	} {
+		id := "WS" + string(rune('A'+i))
+		r.create(t, id)
+		r.runs(t, id)
+		r.compiled(t, id, step.files)
+		r.leaves(t, id, step.xcode, step.sleeps)
+		if gone := !r.has(id, "cache/xcode"); gone != step.sleeps {
+			t.Errorf("step %d: taken from the chat: %v", i, gone)
+		}
+		caches.sort(t.Context(), step.most)
+		if got := files("P@27.0"); got != step.want {
+			t.Errorf("step %d: %d files are kept, want %d", i, got, step.want)
+		}
+		if left, _ := os.ReadDir(caches.left()); len(left) > 0 {
+			t.Errorf("step %d: %d folders are left over", i, len(left))
+		}
+	}
+	if got := files("P@27.1"); got != 4 {
+		t.Errorf("the other Xcode has %d files", got)
+	}
+}
+
+// Whatever is in the place of the cache, the chat sleeps, and nothing outside its folder is touched.
+func TestAnOddCacheIsNotKept(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "file"), []byte("not the chat's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, prepare := range map[string]func(dir string) error{
+		"none": func(string) error { return nil },
+		"a file": func(dir string) error {
+			return errors.Join(os.Mkdir(dir+"/cache", 0o700), os.WriteFile(dir+"/cache/xcode", make([]byte, 9000), 0o600))
+		},
+		"a link": func(dir string) error {
+			return errors.Join(os.Mkdir(dir+"/cache", 0o700), os.Symlink(outside, dir+"/cache/xcode"))
+		},
+		"a link before it": func(dir string) error {
+			return errors.Join(os.Mkdir(outside+"/xcode", 0o700), os.Symlink(outside, dir+"/cache"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newMacRig(t)
+			r.create(t, "WS1")
+			r.runs(t, "WS1")
+			if err := prepare(r.layout.SlotDir("WS1")); err != nil {
+				t.Fatal(err)
+			}
+			r.leaves(t, "WS1", "27.0", true)
+			caches := buildCaches{r.layout}
+			caches.sort(t.Context(), maxBuildCache)
+			if entries, _ := os.ReadDir(caches.root()); len(entries) > 0 || !exists(filepath.Join(outside, "file")) {
+				t.Errorf("kept: %v", entries)
+			}
+		})
+	}
+}
+
+// Without its own settings xcodebuild stops, and the next start would not make them again.
+func TestSettingsThatTheChatCannotReadAreNotPutInPlace(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can give files away")
+	}
+	r := newMacRig(t)
+	r.create(t, "WS1")
+	r.runs(t, "WS1")
+	at, err := accountLauncher{r.layout}.Prepare(r.layout.SlotDir("WS1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (accountLauncher{r.layout}).giveBuilds(t.Context(), "WS1", at.Dir, 0); err == nil || exists(filepath.Join(at.Dir, "cache")) {
+		t.Errorf("%v, in place: %v", err, exists(filepath.Join(at.Dir, "cache")))
+	}
+}
+
 func TestTheProjectOfACacheIsNotTheChatsToChoose(t *testing.T) {
 	r := newMacRig(t)
 	r.create(t, "WS1")
 	r.runs(t, "WS1")
 	caches := buildCaches{r.layout}
 	r.put(t, "WS1", "cache/projectId", "home/projectId")
-	if got, err := caches.of("WS1"); err != nil || got != filepath.Join(caches.root(), "proj-WS1") {
+	of := func() (string, error) {
+		slot, err := caches.slot("WS1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return caches.of(slot, "27.0")
+	}
+	if got, err := of(); err != nil || got != filepath.Join(caches.root(), "proj-WS1@27.0") {
 		t.Errorf("%q %v", got, err)
 	}
 	if err := r.slots.change("WS1", func(s *Slot) { s.ProjectID = "../../state" }); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := caches.of("WS1"); err == nil {
+	if got, err := of(); err == nil {
 		t.Errorf("a project outside the caches: %q", got)
 	}
 }
 
-func TestCachesGoWhenNobodyUsesThemOrTheDiskIsFull(t *testing.T) {
+func TestCachesGoWhenTheyAreOldOrTheDiskIsFull(t *testing.T) {
 	for name, test := range map[string]struct {
 		used float64
 		left []string
@@ -117,16 +239,19 @@ func TestCachesGoWhenNobodyUsesThemOrTheDiskIsFull(t *testing.T) {
 			for project, age := range map[string]time.Duration{"NEW": time.Hour, "OLD": 8 * 24 * time.Hour} {
 				folder := filepath.Join(caches.root(), project)
 				when := time.Now().Add(-age)
-				if err := errors.Join(os.MkdirAll(filepath.Join(folder, "v1"), 0o700), os.Chtimes(folder, when, when)); err != nil {
+				if err := errors.Join(os.MkdirAll(filepath.Join(folder, "v1"), 0o700), os.MkdirAll(caches.left(), 0o700), os.Chtimes(folder, when, when)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			r.slots.diskPercent = func() (float64, error) { return test.used, nil }
-			r.slots.tidy(t.Context(), keptRules{Days: 7, DiskPercent: 90})
+			r.slots.tidy(t.Context(), keptRules{Days: 30, DiskPercent: 90})
 			var left []string
 			entries, _ := os.ReadDir(caches.root())
 			for _, entry := range entries {
 				left = append(left, entry.Name())
+			}
+			if entries, _ := os.ReadDir(caches.left()); len(entries) > 0 {
+				t.Errorf("not deleted: %v", entries)
 			}
 			if !slices.Equal(left, test.left) {
 				t.Errorf("left %q, want %q", left, test.left)

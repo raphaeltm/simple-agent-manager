@@ -1,17 +1,18 @@
 package machine
 
 // What Xcode compiled in one chat of a Mac, for the next chats on the same project. Each chat builds
-// with a cache of its own. When it sleeps or ends, root keeps a copy that no chat can change, and a new
-// chat starts with a copy of that. On Apple's file system both take no time and no space.
+// with a cache of its own. When it sleeps, root takes that, so that no chat can change it, and a new chat
+// starts with a copy. On Apple's file system a copy takes hardly any time or space. All of this only
+// saves time, so it must never keep a chat from starting, sleeping or being deleted.
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,10 +21,13 @@ import (
 )
 
 const (
-	// buildCacheLimit is several times what a large app fills. A cache only grows, so one that gets
-	// here is dropped, and the next chat starts a new one.
-	buildCacheLimit   = 10 << 30
-	buildCacheTimeout = 2 * time.Minute
+	// buildCacheTimeout is for the copy that a chat waits for when it starts. Without one it compiles
+	// everything itself, which takes about as long.
+	buildCacheTimeout = 30 * time.Second
+	// sortCachesTimeout is for looking through what chats left, which nobody waits for.
+	sortCachesTimeout = 5 * time.Minute
+	// buildCacheAge ends also a cache that is damaged, or that a chat put wrong results in.
+	buildCacheAge = 7 * 24 * time.Hour
 	// firstCachingXcode is the oldest version whose cache was seen to work across folders.
 	firstCachingXcode = 27
 )
@@ -33,7 +37,8 @@ const (
 // Xcode finds a result again only if the paths in the command are the same, and every chat has its own
 // folder. So the compilers are told to write the chat's folder and Xcode's build folder as fixed names.
 // Xcode undoes that for warnings and debugging, but not for a test that looks for files next to its own
-// source with #filePath, nor in reports of code coverage. Those are compiled with the real paths.
+// source with #filePath, nor in reports of code coverage. Those are compiled with the real paths. So is
+// everything if the build folder is so near the top that the whole disk would get a fixed name.
 func xcodeSettings(dir string) string {
 	return `// Written by SAM: lets chats on the same project reuse what Xcode compiled.
 COMPILATION_CACHE_ENABLE_CACHING = YES
@@ -46,48 +51,160 @@ SAM_COVERAGE_YES = _OFF
 SAM_TARGET = $(SAM_TARGET_$(PRODUCT_TYPE:identifier))
 SAM_COVERAGE = $(SAM_COVERAGE_$(CLANG_COVERAGE_MAPPING))
 SAM_BUILDS = $(BUILD_DIR)/../..
+SAM_ROOT__ = _OFF
+SAM_ROOT = $(SAM_ROOT_$(SAM_BUILDS:standardizepath:identifier))
 SAM_PATHS = $(SAM_BUILDS:standardizepath)=/^builds ` + dir + `=/^chat
-SWIFT_OTHER_PREFIX_MAPPINGS = $(SAM_PATHS$(SAM_TARGET)$(SAM_COVERAGE))
-CLANG_OTHER_PREFIX_MAPPINGS = $(SAM_PATHS$(SAM_TARGET)$(SAM_COVERAGE))
+SWIFT_OTHER_PREFIX_MAPPINGS = $(SAM_PATHS$(SAM_TARGET)$(SAM_COVERAGE)$(SAM_ROOT))
+CLANG_OTHER_PREFIX_MAPPINGS = $(SAM_PATHS$(SAM_TARGET)$(SAM_COVERAGE)$(SAM_ROOT))
 `
 }
 
 func xcodeSettingsFile(dir string) string { return filepath.Join(dir, "cache", "sam.xcconfig") }
 
-// buildCaches are the copies that root keeps, one for each project.
+// buildCacheLimits are several times what a large app fills. A cache only grows, so one that gets here
+// is dropped, and the next chat starts a new one.
+type buildCacheLimits struct {
+	Bytes int64
+	Files int
+}
+
+var maxBuildCache = buildCacheLimits{Bytes: 10 << 30, Files: 100_000}
+
+// buildCaches are what root keeps, one for each project and version of Xcode.
 type buildCaches struct{ layout Layout }
 
-// buildCachesInUse is held by whoever copies, replaces or deletes one.
-var buildCachesInUse sync.Mutex
+var (
+	// buildCachesInUse is held to copy one, and to put another in its place or take it away. All of
+	// that is quick, because it only renames.
+	buildCachesInUse sync.RWMutex
+	sortingCaches    sync.Mutex
+)
 
 func (c buildCaches) root() string { return filepath.Join(c.layout.Root, "caches", "xcode") }
 
+// left is where a chat's cache goes, out of the chat's reach, until sort has looked through it.
+func (c buildCaches) left() string { return filepath.Join(c.layout.Root, "caches", "left") }
+
 // of is the place for a chat's project. The record is SAM's own: a chat cannot name another project.
-func (c buildCaches) of(workspaceID string) (string, error) {
-	var slot Slot
-	if err := readJSON(c.layout.SlotFile(workspaceID), &slot); err != nil {
-		return "", err
-	}
-	return filepath.Join(c.root(), slot.ProjectID), validWorkspaceID(slot.ProjectID)
+func (c buildCaches) of(slot *Slot, xcode string) (string, error) {
+	return filepath.Join(c.root(), slot.ProjectID+"@"+xcode), validWorkspaceID(slot.ProjectID)
 }
 
-// tidy deletes what no chat used for as long as kept files stay, and everything if the disk is nearly
-// full: it only saves time.
-func (c buildCaches) tidy(oldest time.Time, crowded func() bool) {
-	entries, _ := os.ReadDir(c.root()) // none on Linux
-	if len(entries) == 0 {
-		return
-	}
-	buildCachesInUse.Lock()
-	defer buildCachesInUse.Unlock()
-	all := crowded()
-	for _, entry := range entries {
-		if info, err := entry.Info(); all || (err == nil && info.ModTime().Before(oldest)) {
-			if err := os.RemoveAll(filepath.Join(c.root(), entry.Name())); err != nil {
-				slog.Error("machine: compiled results not deleted", "projectId", entry.Name(), "error", err)
-			}
+func (c buildCaches) slot(workspaceID string) (*Slot, error) {
+	var slot Slot
+	return &slot, readJSON(c.layout.SlotFile(workspaceID), &slot)
+}
+
+// leave takes what a chat compiled out of its folder. The chat's processes are gone. Only a chat that
+// sleeps leaves something: whoever deletes a chat may do so because of what it did.
+func (c buildCaches) leave(workspaceID, folder, xcode string) error {
+	for _, path := range []string{folder, filepath.Join(folder, "xcode")} {
+		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+			return unlessAbsent(err)
 		}
 	}
+	slot, err := c.slot(workspaceID)
+	if err != nil || !slot.KeepFiles {
+		return err
+	}
+	kept, err := c.of(slot, xcode)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{filepath.Dir(c.left()), c.left(), c.root()} {
+		if err := errors.Join(os.MkdirAll(path, 0o700), os.Chmod(path, 0o700)); err != nil {
+			return err
+		}
+	}
+	place, err := os.MkdirTemp(c.left(), "")
+	if err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(folder, "xcode"), filepath.Join(place, filepath.Base(kept)))
+}
+
+// sort keeps what chats left, if it is more than what is there from others. It also goes on with what
+// an earlier one did not finish.
+func (c buildCaches) sort(ctx context.Context, most buildCacheLimits) {
+	sortingCaches.Lock()
+	defer sortingCaches.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, sortCachesTimeout)
+	defer cancel()
+	places, _ := os.ReadDir(c.left())
+	for _, place := range places {
+		folder := filepath.Join(c.left(), place.Name())
+		entries, _ := os.ReadDir(folder)
+		for _, entry := range entries {
+			if entry.Name() == replaced {
+				continue
+			}
+			if err := c.keep(ctx, folder, entry.Name(), most); err != nil {
+				slog.Warn("machine: what a chat compiled is not kept for others", "project", entry.Name(), "error", err)
+			}
+		}
+		if err := removeLocked(ctx, folder); err != nil {
+			slog.Error("machine: compiled results not deleted", "folder", place.Name(), "error", err)
+		}
+	}
+}
+
+// replaced is what an old cache is called until it is deleted.
+const replaced = "replaced"
+
+func (c buildCaches) keep(ctx context.Context, folder, name string, most buildCacheLimits) error {
+	fresh, kept := filepath.Join(folder, name), filepath.Join(c.root(), name)
+	size, err := takeOver(ctx, fresh, os.Getuid(), most)
+	if errors.Is(err, errTooMuch) {
+		return errors.Join(err, c.replace(kept, "", folder))
+	}
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" { // rights that the chat gave to others
+		if err := command(ctx, "/bin/chmod", "-RN", fresh); err != nil {
+			return err
+		}
+	}
+	before, err := takeOver(ctx, kept, os.Getuid(), most)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if size <= before {
+		return nil
+	}
+	now := time.Now()
+	return errors.Join(os.Chtimes(fresh, now, now), c.replace(kept, fresh, folder))
+}
+
+// replace puts fresh, or nothing, in the place of a kept cache, which goes to a folder that is deleted.
+func (c buildCaches) replace(kept, fresh, folder string) error {
+	buildCachesInUse.Lock()
+	defer buildCachesInUse.Unlock()
+	err := unlessAbsent(os.Rename(kept, filepath.Join(folder, replaced)))
+	if err != nil || fresh == "" {
+		return err
+	}
+	return os.Rename(fresh, kept)
+}
+
+// tidy deletes old caches, and everything if the disk is nearly full.
+func (c buildCaches) tidy(ctx context.Context, crowded func() bool) {
+	entries, _ := os.ReadDir(c.root()) // none on Linux
+	all := len(entries) > 0 && crowded()
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || (!all && time.Since(info.ModTime()) < buildCacheAge) {
+			continue
+		}
+		place, err := os.MkdirTemp(c.left(), "")
+		if err == nil {
+			err = c.replace(filepath.Join(c.root(), entry.Name()), "", place)
+		}
+		if err != nil {
+			slog.Error("machine: compiled results not deleted", "project", entry.Name(), "error", err)
+		}
+	}
+	c.sort(ctx, maxBuildCache)
 }
 
 // giveBuilds prepares the cache of a chat that starts. Nothing of the chat runs yet, so what is there
@@ -103,9 +220,9 @@ func (a accountLauncher) giveBuilds(ctx context.Context, workspaceID, dir string
 		return err
 	}
 	settings := "// SAM has nothing to add for this version of Xcode.\n"
-	if reusesBuilds(newHostTools().xcode(ctx)) {
+	if xcode := newHostTools().xcode(ctx); reusesBuilds(xcode) {
 		settings = xcodeSettings(dir)
-		if err := a.copyKeptBuilds(ctx, workspaceID, filepath.Join(fresh, "xcode")); err != nil {
+		if err := (buildCaches{a.layout}).copyTo(ctx, workspaceID, xcode, filepath.Join(fresh, "xcode")); err != nil {
 			slog.Warn("machine: this workspace compiles everything itself", "workspaceId", workspaceID, "error", err)
 		}
 	}
@@ -113,16 +230,23 @@ func (a accountLauncher) giveBuilds(ctx context.Context, workspaceID, dir string
 		return err
 	}
 	owner := strconv.Itoa(firstUserID + number)
-	return errors.Join(give(ctx, owner+":"+owner, fresh), os.Rename(fresh, folder))
+	if err := give(ctx, owner+":"+owner, fresh); err != nil {
+		return err
+	}
+	return os.Rename(fresh, folder)
 }
 
-func (a accountLauncher) copyKeptBuilds(ctx context.Context, workspaceID, to string) error {
-	kept, err := buildCaches{a.layout}.of(workspaceID)
+func (c buildCaches) copyTo(ctx context.Context, workspaceID, xcode, to string) error {
+	slot, err := c.slot(workspaceID)
 	if err != nil {
 		return err
 	}
-	buildCachesInUse.Lock()
-	defer buildCachesInUse.Unlock()
+	kept, err := c.of(slot, xcode)
+	if err != nil {
+		return err
+	}
+	buildCachesInUse.RLock()
+	defer buildCachesInUse.RUnlock()
 	if !exists(kept) {
 		return nil
 	}
@@ -131,69 +255,38 @@ func (a accountLauncher) copyKeptBuilds(ctx context.Context, workspaceID, to str
 	if err := command(ctx, "/bin/cp", "-cR", kept, to); err != nil {
 		return errors.Join(err, os.RemoveAll(to))
 	}
-	now := time.Now()
-	return os.Chtimes(kept, now, now)
+	return nil
 }
 
-// keepBuilds keeps what a chat compiled, if that is more than what is there from others. The chat's
-// processes are gone. The copy is made as the chat, which cannot read more than the chat could, in a
-// folder that only the chat's user can open. Then root takes it over.
-func (a accountLauncher) keepBuilds(ctx context.Context, workspaceID string, number int) error {
-	from := filepath.Join(a.layout.Chats(), strconv.Itoa(number), "cache", "xcode")
-	if !exists(from) {
-		return nil
-	}
+// leaveBuilds is quick: SAM waits for a chat to be asleep. What it leaves is looked through afterwards,
+// or by the next tidy if the service ends before.
+func (a accountLauncher) leaveBuilds(ctx context.Context, workspaceID string, number int) {
 	caches := buildCaches{a.layout}
-	kept, err := caches.of(workspaceID)
-	if err != nil {
-		return err
+	folder := filepath.Dir(xcodeSettingsFile(filepath.Join(a.layout.Chats(), strconv.Itoa(number))))
+	xcode := newHostTools().xcode(ctx)
+	if !reusesBuilds(xcode) {
+		return
 	}
-	buildCachesInUse.Lock()
-	defer buildCachesInUse.Unlock()
-	fresh := filepath.Join(a.layout.Root, "caches", "new")
-	// The chat's user passes through these to its own folder, and sees nothing else.
-	for path, mode := range map[string]os.FileMode{filepath.Dir(fresh): 0o711, caches.root(): 0o700} {
-		if err := errors.Join(os.MkdirAll(path, mode), os.Chmod(path, mode)); err != nil {
-			return err
-		}
+	if err := caches.leave(workspaceID, folder, xcode); err != nil {
+		slog.Warn("machine: what this workspace compiled is not kept for others", "workspaceId", workspaceID, "error", err)
 	}
-	if err := errors.Join(removeLocked(ctx, fresh), os.Mkdir(fresh, 0o700), os.Chown(fresh, firstUserID+number, firstUserID+number)); err != nil {
-		return err
-	}
-	defer func() { _ = removeLocked(context.WithoutCancel(ctx), fresh) }()
-	copied := filepath.Join(fresh, "xcode")
-	if err := runFor(ctx, a.as(number, "/bin/cp", "-cR", from, copied), buildCacheTimeout); err != nil {
-		return fmt.Errorf("copy: %w", err)
-	}
-	if err := os.Chown(fresh, 0, 0); err != nil {
-		return err
-	}
-	size, err := takeOver(copied, 0)
-	if err != nil {
-		return err
-	}
-	if err := command(ctx, "/bin/chmod", "-RN", fresh); err != nil {
-		return err
-	}
-	before, err := takeOver(kept, 0)
-	switch {
-	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return err
-	case size > buildCacheLimit:
-		return os.RemoveAll(kept)
-	case size <= before:
-		return nil
-	}
-	now := time.Now()
-	return errors.Join(os.RemoveAll(kept), os.Rename(copied, kept), os.Chtimes(kept, now, now))
+	go caches.sort(context.WithoutCancel(ctx), maxBuildCache)
 }
+
+var errTooMuch = errors.New("there is too much in it")
 
 // takeOver makes everything in a folder the owner's alone and returns how much disk it uses. Xcode
-// keeps folders and plain files. Whatever else is there, such as a link to somewhere, goes.
-func takeOver(folder string, owner int) (int64, error) {
-	var size int64
-	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
+// keeps folders and plain files. Whatever else is there, such as a link to somewhere, goes. A Root does
+// not follow a link out of the folder, should anything of the chat still run.
+func takeOver(ctx context.Context, folder string, owner int, most buildCacheLimits) (int64, error) {
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	size, files := int64(0), 0
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err = errors.Join(err, ctx.Err()); err != nil {
 			return err
 		}
 		info, err := entry.Info()
@@ -201,15 +294,21 @@ func takeOver(folder string, owner int) (int64, error) {
 			return err
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || (!info.IsDir() && (!info.Mode().IsRegular() || stat.Nlink != 1)) {
-			return os.Remove(path)
+		if !ok {
+			return errors.New("the owner is not known")
 		}
-		mode := os.FileMode(0o600)
-		if info.IsDir() {
-			mode = 0o700
+		size, files = size+stat.Blocks*512, files+1
+		if size > most.Bytes || files > most.Files {
+			return errTooMuch
 		}
-		size += stat.Blocks * 512
-		return errors.Join(os.Lchown(path, owner, owner), os.Chmod(path, mode))
+		mode := os.FileMode(0o700)
+		if !info.IsDir() {
+			if !info.Mode().IsRegular() || stat.Nlink != 1 {
+				return root.Remove(path)
+			}
+			mode = 0o600
+		}
+		return errors.Join(root.Lchown(path, owner, owner), root.Chmod(path, mode))
 	})
 	return size, err
 }

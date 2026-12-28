@@ -125,8 +125,9 @@ func TestBuildsOnARealMac(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	sleep("FIRST")
-	kept := filepath.Join(buildCaches{layout}.root(), "P")
-	if !exists(kept) || exists(filepath.Join(first, "cache")) {
+	kept := filepath.Join(buildCaches{layout}.root(), "P@"+newHostTools().xcode(ctx))
+	within(t, time.Minute, "what the first chat compiled is kept", func() bool { return exists(kept) })
+	if exists(filepath.Join(first, "cache")) {
 		t.Fatalf("kept: %v, still with the chat: %v", exists(kept), exists(filepath.Join(first, "cache")))
 	}
 	if info, err := os.Stat(secret); err != nil || info.Mode().Perm() != 0o600 || exists(filepath.Join(kept, "same")) || exists(filepath.Join(kept, "link")) {
@@ -135,8 +136,9 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if left, err := output(ctx, "/usr/bin/find", kept, "(", "!", "-user", "root", "-o", "-perm", "+077", ")"); err != nil || left != "" {
 		t.Errorf("not root's alone: %q %v", left, err)
 	}
-	size, err := takeOver(kept, 0)
-	t.Logf("%d MB are kept, %v", size>>20, err)
+	size, err := takeOver(ctx, kept, 0, maxBuildCache)
+	files, _ := output(ctx, "/bin/sh", "-c", `find "$0" | wc -l`, kept)
+	t.Logf("%d MB in %s files are kept, %v", size>>20, files, err)
 
 	second := start("SECOND", "P")
 	if second == first {
@@ -148,6 +150,18 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if out, err := in("SECOND", "ls "+filepath.Join(layout.Root, "caches")+" "+buildCaches{layout}.root()+" 2>&1"); err == nil {
 		t.Errorf("a chat sees what is kept: %s", out)
 	}
+	// A build folder at the top of the disk: without SAM_ROOT every path would get a fixed name.
+	if out, err := in("SECOND", `cd p && for d in /tmp/x "$TMPDIR/a/b"; do xcodebuild -showBuildSettings -scheme Probe -destination 'platform=macOS' SYMROOT=$d 2>/dev/null | grep -c '^ *SWIFT_OTHER_PREFIX_MAPPINGS = .*=/^chat' || true; done | paste -sd ' ' -`); err != nil || out != "0 1" {
+		t.Errorf("build folders elsewhere: %q %v", out, err)
+	}
+	// A cache with far too many files is dropped, and does not keep the chat from sleeping.
+	if out, err := in("SECOND", "cd ../cache/xcode && mkdir many && cd many && jot 150000 | xargs touch"); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	began := time.Now()
+	sleep("SECOND")
+	t.Logf("a chat with 150000 files in its cache sleeps after %s", time.Since(began).Round(100*time.Millisecond))
+	within(t, time.Minute, "a cache that is too full is dropped", func() bool { return !exists(kept) })
 	// Another project starts from nothing.
 	start("STRANGER", "Q")
 	if hits, misses := compiles("STRANGER"); hits > misses || misses == 0 {
