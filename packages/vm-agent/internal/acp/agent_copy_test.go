@@ -420,8 +420,10 @@ func TestAgentCopyStopWaitsNoLongerThanAllowed(t *testing.T) {
 	if _, err := f.copies.ensure(context.Background(), f.target("a", testAgentSpec("one")).agentInstallTarget); err != nil {
 		t.Fatal(err)
 	}
-	for f.calls("rm") == 0 {
-		time.Sleep(5 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); f.calls("rm") == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no preparation started")
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

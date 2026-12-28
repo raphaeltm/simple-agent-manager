@@ -89,7 +89,8 @@ func NewAgentCopies(cfg AgentCopyConfig) *AgentCopies {
 }
 
 // Stop ends the preparation in progress, starts no other, and waits until ctx ends for the
-// throwaway container to be removed: ending the docker client does not end its container.
+// throwaway container to be removed: ending the docker client does not end its container. It can be
+// called more than once.
 func (c *AgentCopies) Stop(ctx context.Context) {
 	if c == nil {
 		return

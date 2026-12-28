@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -48,15 +49,30 @@ func TestNewServerKeepsAgentCopiesOnRentedVMsOnly(t *testing.T) {
 			if expected := fmt.Sprintf("{Dir:%s/agent-copies PrepareTimeout:3 InstallTimeout:2 MinFreeBytes:1}", dir); settings != expected {
 				t.Errorf("settings %s, want %s", settings, expected)
 			}
-			field := reflect.ValueOf(srv.acpConfig.AgentCopies).Elem().FieldByName("lifecycle")
-			lifecycle := *(*context.Context)(unsafe.Pointer(field.UnsafeAddr()))
+			copies := reflect.ValueOf(srv.acpConfig.AgentCopies).Elem()
+			lifecycle := *(*context.Context)(unsafe.Pointer(copies.FieldByName("lifecycle").UnsafeAddr()))
+			preparations := (*sync.WaitGroup)(unsafe.Pointer(copies.FieldByName("preparations").UnsafeAddr()))
+			preparations.Add(1) // one that is still removing its container
 			if lifecycle.Err() != nil {
 				t.Error("preparing copies ended before the server stopped")
 			}
-			stop()
-			if lifecycle.Err() == nil {
-				t.Error("preparing copies goes on after the server stopped")
+			// The rest of the shutdown may take all the time it has: preparing ends before it.
+			srv.sessionHostMu.Lock()
+			stopped := make(chan struct{})
+			go func() { stop(); close(stopped) }()
+			select {
+			case <-lifecycle.Done():
+			case <-time.After(5 * time.Second):
+				t.Error("preparing copies goes on while the server stops")
 			}
+			srv.sessionHostMu.Unlock()
+			select {
+			case <-stopped:
+				t.Error("the server did not wait for the container to be removed")
+			case <-time.After(300 * time.Millisecond):
+			}
+			preparations.Done()
+			<-stopped
 		}
 	}
 }
