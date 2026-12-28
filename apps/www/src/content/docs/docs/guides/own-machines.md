@@ -115,6 +115,9 @@ Chats get the full speed of the Mac's processor and disk, so while a chat builds
 become slower. Older versions of SAM did not ask macOS for that. If you added your Mac with a version before
 `v2026.12.29`, restart the Mac once after SAM's next update has reached it.
 
+A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
+time takes about twice as long. SAM tells the agents on a Mac to build first and start the simulator after that.
+
 Claude Code, Codex and OpenCode work on a Mac. Gemini CLI, Antigravity, Mistral Vibe and Amp install and start
 there, in the same versions as elsewhere, but we have not tried a whole chat with them yet. With
 OpenCode, a message you send while the agent works waits until it has finished.
