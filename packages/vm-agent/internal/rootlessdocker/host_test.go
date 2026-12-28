@@ -17,20 +17,24 @@ import (
 // OUTPUT chain. Each command reads and changes this state, so a test sees what the
 // real sequence of commands leaves behind, not a scripted answer.
 type fakeHost struct {
-	mu           sync.Mutex
-	users        map[string]string
-	rules        map[string]bool
-	failInsert   error
-	failUseradd  error
-	setupErr     error
-	setupArgs    []string
-	setupScript  []byte
-	insertCount  int
-	commandCount int
+	mu              sync.Mutex
+	users           map[string]string
+	rules           map[string]bool
+	failInsert      error
+	failUseradd     error
+	setupErr        error
+	setupArgs       []string
+	setupScript     []byte
+	insertCount     int
+	commandCount    int
+	dockerVersion   string // what `docker version --format {{.Server.Version}}` returns
+	dockerVerErr    error  // when set, that command fails
+	dockerVerArgs   []string
+	dockerVerCalled int
 }
 
 func newFakeHost() *fakeHost {
-	return &fakeHost{users: map[string]string{}, rules: map[string]bool{}}
+	return &fakeHost{users: map[string]string{}, rules: map[string]bool{}, dockerVersion: "29.10.2"}
 }
 
 func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
@@ -57,6 +61,14 @@ func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...str
 			return []byte("rootless Docker did not answer"), f.setupErr
 		}
 		return nil, nil
+	case "docker":
+		// serverVersion: docker -H <host> version --format {{.Server.Version}}
+		f.dockerVerArgs = append([]string(nil), args...)
+		f.dockerVerCalled++
+		if f.dockerVerErr != nil {
+			return []byte("Cannot connect to the Docker daemon"), f.dockerVerErr
+		}
+		return []byte(f.dockerVersion + "\n"), nil
 	case "iptables":
 		// args: -w -C|-I OUTPUT [1] rule...
 		op := args[1]
@@ -91,10 +103,12 @@ func (f *fakeHost) removeAllRules() {
 
 func testSettings() config.DockerConfig {
 	return config.DockerConfig{
-		Mode:            config.DockerModeRootless,
-		RootlessUser:    "sam-docker",
-		RootlessNetwork: "slirp4netns",
-		WorkloadSlice:   "sam-workload.slice",
+		Mode:              config.DockerModeRootless,
+		RootlessUser:      "sam-docker",
+		RootlessNetwork:   "slirp4netns",
+		WorkloadSlice:     "sam-workload.slice",
+		DockerVersion:     "29.10.2",
+		ContainerdVersion: "2.4.3",
 	}
 }
 
@@ -146,7 +160,7 @@ func TestSetupRunsTheEmbeddedScriptWithTheNodeSettings(t *testing.T) {
 	if err := host.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"-s", "--", "sam-docker", "slirp4netns", "sam-workload.slice"}
+	want := []string{"-s", "--", "sam-docker", "slirp4netns", "sam-workload.slice", "29.10.2", "2.4.3"}
 	if strings.Join(fake.setupArgs, " ") != strings.Join(want, " ") {
 		t.Fatalf("setup args = %v, want %v", fake.setupArgs, want)
 	}
@@ -155,11 +169,62 @@ func TestSetupRunsTheEmbeddedScriptWithTheNodeSettings(t *testing.T) {
 	}
 }
 
+func TestSetupCapturesTheServerVersionAndReportIncludesIt(t *testing.T) {
+	fake := newFakeHost()
+	fake.dockerVersion = "29.10.2"
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if fake.dockerVerCalled != 1 {
+		t.Fatalf("server version read %d times, want 1", fake.dockerVerCalled)
+	}
+	// It must ask the node's own rootless socket, not root's daemon.
+	wantArgs := []string{"-H", "unix:///run/user/1002/docker.sock", "version", "--format", "{{.Server.Version}}"}
+	if strings.Join(fake.dockerVerArgs, " ") != strings.Join(wantArgs, " ") {
+		t.Fatalf("docker version args = %v, want %v", fake.dockerVerArgs, wantArgs)
+	}
+	mode, problem, version := host.Report(context.Background())
+	if mode != Mode || problem != "" || version != "29.10.2" {
+		t.Fatalf("Report = (%q, %q, %q), want (%q, \"\", 29.10.2)", mode, problem, version, Mode)
+	}
+}
+
+func TestSetupReportsNoVersionWhenTheDaemonCannotBeRead(t *testing.T) {
+	fake := newFakeHost()
+	fake.dockerVerErr = errors.New("exit status 1")
+	host := preparedHost(t, fake)
+	// A failed version read is not fatal: setup still succeeds (setup.sh already verified
+	// and failed closed on a real version mismatch), the version is just left empty.
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatalf("setup must not fail on a version-read error: %v", err)
+	}
+	if _, _, version := host.Report(context.Background()); version != "" {
+		t.Fatalf("version = %q, want empty", version)
+	}
+}
+
+func TestSetupFailureReportsNoVersion(t *testing.T) {
+	fake := newFakeHost()
+	fake.setupErr = errors.New("exit status 5")
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err == nil {
+		t.Fatal("setup must fail")
+	}
+	// A node whose setup failed (e.g. a pinned version mismatch) must not report a version.
+	if fake.dockerVerCalled != 0 {
+		t.Fatal("a failed setup must not read the server version")
+	}
+	if _, _, version := host.Report(context.Background()); version != "" {
+		t.Fatalf("version = %q, want empty on setup failure", version)
+	}
+}
+
 func TestReportBeforeSetupIsNotReported(t *testing.T) {
 	fake := newFakeHost()
 	host := preparedHost(t, fake)
 	before := fake.commandCount
-	mode, problem := host.Report(context.Background())
+	mode, problem, _ := host.Report(context.Background())
 	if mode != "" || problem != "" {
 		t.Fatalf("Report before setup = (%q, %q), want empty", mode, problem)
 	}
@@ -175,13 +240,13 @@ func TestReportKeepsASetupFailure(t *testing.T) {
 	if err := host.Setup(context.Background()); err == nil {
 		t.Fatal("setup must fail")
 	}
-	mode, problem := host.Report(context.Background())
+	mode, problem, _ := host.Report(context.Background())
 	if mode != Mode || !strings.Contains(problem, "rootless Docker setup failed") || !strings.Contains(problem, "did not answer") {
 		t.Fatalf("Report = (%q, %q)", mode, problem)
 	}
 	// A failed setup stays the reported problem until the agent restarts, so a later
 	// good metadata check cannot hide it.
-	if mode2, problem2 := host.Report(context.Background()); mode2 != Mode || problem2 != problem {
+	if mode2, problem2, _ := host.Report(context.Background()); mode2 != Mode || problem2 != problem {
 		t.Fatalf("second Report = (%q, %q)", mode2, problem2)
 	}
 }
@@ -199,7 +264,7 @@ func TestMetadataBlockIsAddedVerifiedAndRestored(t *testing.T) {
 	if !fake.rules[wantRule] {
 		t.Fatalf("rule not added; rules = %v", fake.rules)
 	}
-	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("healthy Report = (%q, %q)", mode, problem)
 	}
 	// An existing rule is not added twice.
@@ -210,7 +275,7 @@ func TestMetadataBlockIsAddedVerifiedAndRestored(t *testing.T) {
 	// Something flushes the chain (a reboot, a firewall reload): the next report
 	// puts the rule back and stays healthy.
 	fake.removeAllRules()
-	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("Report after flush = (%q, %q)", mode, problem)
 	}
 	if !fake.rules[wantRule] || fake.insertCount != 2 {
@@ -228,13 +293,13 @@ func TestMetadataBlockThatCannotBeAppliedFailsClosed(t *testing.T) {
 	if err := host.EnsureMetadataBlock(context.Background()); err == nil || !strings.Contains(err.Error(), "add metadata block for uid 1002") {
 		t.Fatalf("EnsureMetadataBlock err = %v", err)
 	}
-	mode, problem := host.Report(context.Background())
+	mode, problem, _ := host.Report(context.Background())
 	if mode != Mode || !strings.Contains(problem, "add metadata block") {
 		t.Fatalf("Report = (%q, %q), want a metadata problem", mode, problem)
 	}
 	// Once the rule can be applied, the problem clears.
 	fake.failInsert = nil
-	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("Report after recovery = (%q, %q)", mode, problem)
 	}
 }
@@ -247,7 +312,7 @@ func TestUnavailableHostFailsEveryStepAndReportsWhy(t *testing.T) {
 	if err := u.EnsureMetadataBlock(context.Background()); err == nil {
 		t.Fatal("EnsureMetadataBlock must fail")
 	}
-	mode, problem := u.Report(context.Background())
+	mode, problem, _ := u.Report(context.Background())
 	if mode != Mode || !strings.Contains(problem, "rootless Docker unavailable") {
 		t.Fatalf("Report = (%q, %q)", mode, problem)
 	}
@@ -256,7 +321,7 @@ func TestUnavailableHostFailsEveryStepAndReportsWhy(t *testing.T) {
 func TestProblemIsClippedToTheStoredLength(t *testing.T) {
 	long := strings.Repeat("x", maxProblemLength*3)
 	u := Unavailable{Err: errors.New(long)}
-	if _, problem := u.Report(context.Background()); len(problem) > maxProblemLength {
+	if _, problem, _ := u.Report(context.Background()); len(problem) > maxProblemLength {
 		t.Fatalf("problem length = %d, want <= %d", len(problem), maxProblemLength)
 	}
 }
@@ -298,5 +363,67 @@ func TestSetupScriptParses(t *testing.T) {
 	cmd.Stdin = strings.NewReader(string(setupScript))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bash -n setup.sh: %v: %s", err, out)
+	}
+}
+
+// extractShellFunc pulls a top-level `name() { ... }` definition (closing brace at
+// column 0) out of the embedded script, so a test exercises the real function rather
+// than a copy that could drift from it.
+func extractShellFunc(t *testing.T, name string) string {
+	t.Helper()
+	lines := strings.Split(string(setupScript), "\n")
+	start := -1
+	for i, l := range lines {
+		if l == name+"() {" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("function %s() not found in setup.sh", name)
+	}
+	for i := start + 1; i < len(lines); i++ {
+		if lines[i] == "}" {
+			return strings.Join(lines[start:i+1], "\n")
+		}
+	}
+	t.Fatalf("no closing brace for %s()", name)
+	return ""
+}
+
+// installed_matches is the predicate that both the fast-path skip and the post-install
+// verify use to decide whether an installed apt version satisfies the pin. Its failure
+// modes are a false accept (a wrong version passes, defeating the pin) or a false reject
+// (the right version fails, so a correct node refuses workspaces). Exercise the real
+// function from the script against the version shapes Docker's repo actually produces.
+func TestSetupInstalledMatchesPredicate(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	fn := extractShellFunc(t, "installed_matches")
+	cases := []struct {
+		installed string
+		pin       string
+		want      bool
+	}{
+		{"5:29.10.2-1~ubuntu.24.04~noble", "29.10.2", true},   // docker-ce, with epoch
+		{"2.4.3-1~ubuntu.24.04~noble", "2.4.3", true},         // containerd.io, no epoch
+		{"5:29.10.1-1~ubuntu.24.04~noble", "29.10.2", false},  // a different patch release
+		{"5:29.10.20-1~ubuntu.24.04~noble", "29.10.2", false}, // must not prefix-match 29.10.2 -> 29.10.20
+		{"2.4.30-1~ubuntu.24.04~noble", "2.4.3", false},       // same, no epoch
+		{"", "29.10.2", false},                                // nothing installed
+	}
+	for _, tc := range cases {
+		script := fn + "\nif installed_matches \"$1\" \"$2\"; then echo yes; else echo no; fi\n"
+		cmd := exec.Command(bash, "-c", script, "bash", tc.installed, tc.pin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run installed_matches(%q,%q): %v: %s", tc.installed, tc.pin, err, out)
+		}
+		got := strings.TrimSpace(string(out)) == "yes"
+		if got != tc.want {
+			t.Fatalf("installed_matches(%q, %q) = %v, want %v", tc.installed, tc.pin, got, tc.want)
+		}
 	}
 }

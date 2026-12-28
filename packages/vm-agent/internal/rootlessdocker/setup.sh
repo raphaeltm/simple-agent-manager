@@ -3,12 +3,21 @@
 # ordinary VM user (rootless Docker). Embedded in the VM agent and run as root by
 # provisioning on every agent start, so every step is idempotent.
 #
-# Usage: setup.sh <user> <network-driver: pasta|slirp4netns> <workload-slice>
+# Usage: setup.sh <user> <network-driver: pasta|slirp4netns> <workload-slice> \
+#                 <docker-version> <containerd-version>
 set -euo pipefail
 
 user="$1"
 net="$2"
 slice="$3"
+docker_version="$4"
+containerd_version="$5"
+
+# Docker's official apt signing key fingerprint. The key is fetched over TLS, but TLS
+# only proves we reached download.docker.com; checking the downloaded key against this
+# fingerprint proves it is the key we expect before any package is trusted. Bump this
+# only together with a deliberate, verified key rotation by Docker.
+docker_key_fingerprint="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -55,25 +64,102 @@ install -d -m 0755 /etc/apt/keyrings
 . /etc/os-release
 distro="${ID:-ubuntu}"
 codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-noble}}"
+# gpg is needed to check the signing key's fingerprint before trusting it.
+if ! command -v gpg >/dev/null 2>&1; then
+  apt-get update -qq
+  apt-get install -y -qq gnupg
+fi
 if [ ! -s /etc/apt/keyrings/docker.asc ]; then
-  curl -fsSL --proto =https --tlsv1.2 --retry 3 "https://download.docker.com/linux/${distro}/gpg" -o /etc/apt/keyrings/docker.asc
-  chmod a+r /etc/apt/keyrings/docker.asc
+  key_tmp="$(mktemp)"
+  curl -fsSL --proto =https --tlsv1.2 --retry 3 "https://download.docker.com/linux/${distro}/gpg" -o "$key_tmp"
+  got_fpr="$(gpg --show-keys --with-colons --with-fingerprint "$key_tmp" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')"
+  if [ "$got_fpr" != "$docker_key_fingerprint" ]; then
+    rm -f "$key_tmp"
+    echo "Docker apt key fingerprint mismatch: got ${got_fpr:-none}, want ${docker_key_fingerprint}" >&2
+    exit 3
+  fi
+  install -m 0644 "$key_tmp" /etc/apt/keyrings/docker.asc
+  rm -f "$key_tmp"
+  log "docker apt key verified (fingerprint ${docker_key_fingerprint})"
 fi
 repo="deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${distro} ${codename} stable"
 if ! grep -rqsF "download.docker.com/linux/${distro}" /etc/apt/sources.list.d/; then
   echo "$repo" > /etc/apt/sources.list.d/docker.list
 fi
-need=""
-for pkg in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns passt iptables; do
+
+# Docker's packages, pinned to an exact version so an upstream release cannot change or
+# break a new node with no SAM change. docker-ce / -cli / -rootless-extras share the
+# docker-ce version; containerd.io has its own. The helper packages are not pinned.
+docker_pkgs="docker-ce docker-ce-cli docker-ce-rootless-extras"
+helper_pkgs="docker-buildx-plugin docker-compose-plugin uidmap dbus-user-session slirp4netns passt iptables"
+# dpkg_version_matches <installed> <upstream-pin>: the apt version embeds an epoch and a
+# distro/codename suffix (e.g. 5:29.10.2-1~ubuntu.24.04~noble), so match the pin as the
+# version between the optional epoch and the Debian revision.
+installed_matches() {
+  case "$1" in
+    "$2"-* | *":$2"-*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+need_install=0
+for pkg in $docker_pkgs $helper_pkgs; do
   if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]; then
-    need="$need $pkg"
+    need_install=1
+    break
   fi
 done
-if [ -n "$need" ]; then
-  log "installing:$need"
+if [ "$need_install" = 0 ]; then
+  have_ce="$(dpkg-query -W -f='${Version}' docker-ce 2>/dev/null || true)"
+  have_ctr="$(dpkg-query -W -f='${Version}' containerd.io 2>/dev/null || true)"
+  if ! installed_matches "$have_ce" "$docker_version" || ! installed_matches "$have_ctr" "$containerd_version"; then
+    need_install=1
+  fi
+fi
+if [ "$need_install" = 1 ]; then
   apt-get update -qq
+  # Resolve the exact apt version strings for this codename from the pinned upstream
+  # versions. A pin the repo no longer offers resolves empty and fails the node closed,
+  # rather than silently installing a different version.
+  resolve_apt_version() {
+    local pkg="$1" pin="$2" v noepoch
+    apt-cache madison "$pkg" 2>/dev/null | while IFS='|' read -r _ v _; do
+      v="${v// /}"
+      noepoch="${v#*:}"
+      case "$noepoch" in
+        "$pin"-*)
+          echo "$v"
+          break
+          ;;
+      esac
+    done
+  }
+  ce_pin="$(resolve_apt_version docker-ce "$docker_version")"
+  ctr_pin="$(resolve_apt_version containerd.io "$containerd_version")"
+  if [ -z "$ce_pin" ]; then
+    echo "docker-ce ${docker_version} is not available in Docker's repository for ${codename}" >&2
+    exit 4
+  fi
+  if [ -z "$ctr_pin" ]; then
+    echo "containerd.io ${containerd_version} is not available in Docker's repository for ${codename}" >&2
+    exit 4
+  fi
+  log "installing docker-ce=${ce_pin} containerd.io=${ctr_pin} + helpers"
   # shellcheck disable=SC2086
-  apt-get install -y -qq $need
+  apt-get install -y -qq --allow-downgrades \
+    "docker-ce=${ce_pin}" "docker-ce-cli=${ce_pin}" "docker-ce-rootless-extras=${ce_pin}" \
+    "containerd.io=${ctr_pin}" $helper_pkgs
+fi
+# Verify the installed versions match the pin and fail the node closed otherwise, so a
+# node never runs an unintended Docker.
+got_ce="$(dpkg-query -W -f='${Version}' docker-ce 2>/dev/null || true)"
+got_ctr="$(dpkg-query -W -f='${Version}' containerd.io 2>/dev/null || true)"
+if ! installed_matches "$got_ce" "$docker_version"; then
+  echo "docker-ce version mismatch after install: installed ${got_ce:-none}, pinned ${docker_version}" >&2
+  exit 5
+fi
+if ! installed_matches "$got_ctr" "$containerd_version"; then
+  echo "containerd.io version mismatch after install: installed ${got_ctr:-none}, pinned ${containerd_version}" >&2
+  exit 5
 fi
 
 # 3. Ubuntu 24.04 lets only programs with an AppArmor profile create user

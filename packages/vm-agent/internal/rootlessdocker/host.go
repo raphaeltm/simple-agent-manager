@@ -53,10 +53,11 @@ type Host struct {
 	run      runFunc
 	runDir   string // the user's runtime directory root; tests replace it
 
-	mu          sync.Mutex
-	setupDone   bool
-	setupErr    error
-	metadataErr error
+	mu            sync.Mutex
+	setupDone     bool
+	setupErr      error
+	metadataErr   error
+	dockerVersion string // the daemon's server version, captured once after a successful setup
 }
 
 // Prepare makes sure the Docker user exists and returns its host. It installs and
@@ -124,15 +125,37 @@ func (h *Host) ChildPID() (int, error) {
 // idempotent and does not restart a daemon whose configuration did not change, so it
 // runs on every agent start. A failure is kept and reported until the agent restarts.
 func (h *Host) Setup(ctx context.Context) error {
-	out, err := h.run(ctx, setupScript, "bash", "-s", "--", h.settings.RootlessUser, h.settings.RootlessNetwork, h.settings.WorkloadSlice)
+	out, err := h.run(ctx, setupScript, "bash", "-s", "--",
+		h.settings.RootlessUser, h.settings.RootlessNetwork, h.settings.WorkloadSlice,
+		h.settings.DockerVersion, h.settings.ContainerdVersion)
 	if err != nil {
 		err = fmt.Errorf("rootless Docker setup failed: %w: %s", err, tail(out))
+	}
+	// Read the daemon's own server version once, after it is up, so the control plane can
+	// store what actually runs on the node (setup.sh has already verified and failed the
+	// node closed on a version mismatch). A failed read is not fatal: it only leaves the
+	// reported version empty.
+	var version string
+	if err == nil {
+		version = h.serverVersion(ctx)
 	}
 	h.mu.Lock()
 	h.setupDone = true
 	h.setupErr = err
+	h.dockerVersion = version
 	h.mu.Unlock()
 	return err
+}
+
+// serverVersion asks the daemon for its server version through its socket. It returns an
+// empty string (and logs) when the daemon cannot be reached or gives no version.
+func (h *Host) serverVersion(ctx context.Context) string {
+	out, err := h.run(ctx, nil, "docker", "-H", h.DockerHost(), "version", "--format", "{{.Server.Version}}")
+	if err != nil {
+		slog.Warn("rootless docker: could not read server version", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func (h *Host) metadataRule() []string {
@@ -174,22 +197,22 @@ func (h *Host) ensureMetadataBlock(ctx context.Context) error {
 // callbacks. Before setup has run it returns an empty mode, which the control plane
 // reads as "not reported yet". Each call re-checks the metadata rule and puts it back
 // if something removed it, so a node whose block cannot be kept reports a problem.
-func (h *Host) Report(ctx context.Context) (mode, problem string) {
+func (h *Host) Report(ctx context.Context) (mode, problem, version string) {
 	h.mu.Lock()
-	done, setupErr := h.setupDone, h.setupErr
+	done, setupErr, dockerVersion := h.setupDone, h.setupErr, h.dockerVersion
 	h.mu.Unlock()
 	if !done {
-		return "", ""
+		return "", "", ""
 	}
 	if setupErr != nil {
-		return Mode, clip(setupErr.Error())
+		return Mode, clip(setupErr.Error()), ""
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, h.metadataCheckTimeout())
 	defer cancel()
 	if err := h.EnsureMetadataBlock(checkCtx); err != nil {
-		return Mode, clip(err.Error())
+		return Mode, clip(err.Error()), dockerVersion
 	}
-	return Mode, ""
+	return Mode, "", dockerVersion
 }
 
 func (h *Host) metadataCheckTimeout() time.Duration {
@@ -202,8 +225,9 @@ func (h *Host) metadataCheckTimeout() time.Duration {
 // RootReporter reports root's daemon, for workspace nodes created with the switch off.
 type RootReporter struct{}
 
-// Report returns root's mode.
-func (RootReporter) Report(context.Context) (string, string) { return "root", "" }
+// Report returns root's mode. It reports no version: the root path is unchanged and does
+// not pin or verify a Docker version.
+func (RootReporter) Report(context.Context) (mode, problem, version string) { return "root", "", "" }
 
 func tail(out []byte) string {
 	s := strings.TrimSpace(string(out))
@@ -232,6 +256,6 @@ func (u Unavailable) Setup(context.Context) error { return u.Err }
 func (u Unavailable) EnsureMetadataBlock(context.Context) error { return u.Err }
 
 // Report returns the rootless mode with the preparation error as its problem.
-func (u Unavailable) Report(context.Context) (string, string) {
-	return Mode, clip(fmt.Sprintf("rootless Docker unavailable: %v", u.Err))
+func (u Unavailable) Report(context.Context) (mode, problem, version string) {
+	return Mode, clip(fmt.Sprintf("rootless Docker unavailable: %v", u.Err)), ""
 }

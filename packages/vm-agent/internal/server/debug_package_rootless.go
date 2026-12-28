@@ -21,7 +21,7 @@ func (s *Server) addRootlessDockerDiagnostics(ctx context.Context, tw *tar.Write
 	}
 	report := map[string]string{"configuredMode": s.config.Docker.Mode, "user": s.config.Docker.RootlessUser}
 	if box := s.dockerModeReporter.Load(); box != nil && box.reporter != nil {
-		report["appliedMode"], report["problem"] = box.reporter.Report(ctx)
+		report["appliedMode"], report["problem"], report["dockerVersion"] = box.reporter.Report(ctx)
 	}
 	addJSONToTar(tw, "rootless-docker-report.json", report)
 

@@ -17,6 +17,16 @@ const (
 	DefaultWorkloadSlice          = "sam-workload.slice"
 	DefaultMetadataCheckTimeout   = 5 * time.Second
 	DefaultNamespaceCheckInterval = 10 * time.Second
+	// DefaultRootlessDockerVersion pins the upstream docker-ce / docker-ce-cli /
+	// docker-ce-rootless-extras version the rootless daemon installs from Docker's apt
+	// repository. An unpinned stable channel would let an upstream release change or
+	// break every new rootless node with no SAM change, so setup installs this exact
+	// version and fails closed on a mismatch (env: SAM_ROOTLESS_DOCKER_VERSION).
+	DefaultRootlessDockerVersion = "29.10.2"
+	// DefaultRootlessContainerdVersion pins the containerd.io version installed with it.
+	// containerd.io has its own release cadence; docker-ce 29.10.2 depends on
+	// containerd.io >= 2.1.5 (env: SAM_ROOTLESS_CONTAINERD_VERSION).
+	DefaultRootlessContainerdVersion = "2.4.3"
 )
 
 // DockerConfig says which Docker daemon this node's workspaces run on.
@@ -39,6 +49,12 @@ type DockerConfig struct {
 	// MetadataCheckTimeout bounds one check of the metadata block
 	// (env: SAM_ROOTLESS_METADATA_CHECK_TIMEOUT, default 5s).
 	MetadataCheckTimeout time.Duration
+	// DockerVersion is the exact upstream docker-ce version the rootless daemon installs
+	// and verifies (env: SAM_ROOTLESS_DOCKER_VERSION, default DefaultRootlessDockerVersion).
+	DockerVersion string
+	// ContainerdVersion is the exact containerd.io version installed with it
+	// (env: SAM_ROOTLESS_CONTAINERD_VERSION, default DefaultRootlessContainerdVersion).
+	ContainerdVersion string
 	// NamespaceCheckInterval is how often the agent checks that its git credential
 	// listener is still in the daemon's current network namespace, which a daemon restart
 	// replaces (env: SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL, default 10s).
@@ -58,6 +74,8 @@ func loadDockerConfig() (DockerConfig, error) {
 		WorkloadSlice:          getEnv("SAM_WORKLOAD_SLICE", DefaultWorkloadSlice),
 		MetadataCheckTimeout:   getEnvDuration("SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", DefaultMetadataCheckTimeout),
 		NamespaceCheckInterval: getEnvDuration("SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL", DefaultNamespaceCheckInterval),
+		DockerVersion:          getEnv("SAM_ROOTLESS_DOCKER_VERSION", DefaultRootlessDockerVersion),
+		ContainerdVersion:      getEnv("SAM_ROOTLESS_CONTAINERD_VERSION", DefaultRootlessContainerdVersion),
 	}
 	// An unknown mode must not quietly fall back to root's daemon: the control plane
 	// recorded something this agent does not understand.
@@ -81,7 +99,35 @@ func loadDockerConfig() (DockerConfig, error) {
 	if !strings.HasSuffix(d.WorkloadSlice, ".slice") || strings.ContainsAny(d.WorkloadSlice, "/ \t") {
 		return d, fmt.Errorf("SAM_WORKLOAD_SLICE must name a systemd slice, got %q", d.WorkloadSlice)
 	}
+	// The version pins are passed as positional arguments to setup.sh and matched against
+	// apt version strings, so reject anything that is not a plain version token.
+	if !validVersionPin(d.DockerVersion) {
+		return d, fmt.Errorf("SAM_ROOTLESS_DOCKER_VERSION is not a valid version: %q", d.DockerVersion)
+	}
+	if !validVersionPin(d.ContainerdVersion) {
+		return d, fmt.Errorf("SAM_ROOTLESS_CONTAINERD_VERSION is not a valid version: %q", d.ContainerdVersion)
+	}
 	return d, nil
+}
+
+// validVersionPin accepts a plain upstream version token (digits, letters and the
+// punctuation Debian versions use) and nothing a shell or awk pattern could act on.
+func validVersionPin(v string) bool {
+	if v == "" || len(v) > 64 {
+		return false
+	}
+	if v[0] < '0' || v[0] > '9' {
+		return false
+	}
+	for _, r := range v {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+		case r == '.' || r == '+' || r == '~' || r == '-' || r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func validUnixName(name string) bool {

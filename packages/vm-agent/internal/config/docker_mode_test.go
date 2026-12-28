@@ -8,7 +8,7 @@ import (
 
 func clearDockerModeEnv(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"SAM_DOCKER_MODE", "SAM_ROOTLESS_DOCKER_USER", "SAM_ROOTLESS_DOCKER_NET", "SAM_WORKLOAD_SLICE", "SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", "SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL"} {
+	for _, name := range []string{"SAM_DOCKER_MODE", "SAM_ROOTLESS_DOCKER_USER", "SAM_ROOTLESS_DOCKER_NET", "SAM_WORKLOAD_SLICE", "SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", "SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL", "SAM_ROOTLESS_DOCKER_VERSION", "SAM_ROOTLESS_CONTAINERD_VERSION"} {
 		t.Setenv(name, "")
 	}
 }
@@ -33,7 +33,8 @@ func TestDockerConfigRootlessDefaults(t *testing.T) {
 	}
 	if !d.Rootless() || d.RootlessUser != DefaultRootlessDockerUser || d.RootlessNetwork != DefaultRootlessDockerNetwork ||
 		d.WorkloadSlice != DefaultWorkloadSlice || d.MetadataCheckTimeout != DefaultMetadataCheckTimeout ||
-		d.NamespaceCheckInterval != DefaultNamespaceCheckInterval {
+		d.NamespaceCheckInterval != DefaultNamespaceCheckInterval ||
+		d.DockerVersion != DefaultRootlessDockerVersion || d.ContainerdVersion != DefaultRootlessContainerdVersion {
 		t.Fatalf("rootless defaults = %+v", d)
 	}
 }
@@ -46,12 +47,14 @@ func TestDockerConfigRootlessOverrides(t *testing.T) {
 	t.Setenv("SAM_WORKLOAD_SLICE", "other.slice")
 	t.Setenv("SAM_ROOTLESS_METADATA_CHECK_TIMEOUT", "2s")
 	t.Setenv("SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL", "3s")
+	t.Setenv("SAM_ROOTLESS_DOCKER_VERSION", "30.0.1")
+	t.Setenv("SAM_ROOTLESS_CONTAINERD_VERSION", "2.5.0")
 	d, err := loadDockerConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d.RootlessUser != "dockrun" || d.RootlessNetwork != "pasta" || d.WorkloadSlice != "other.slice" || d.MetadataCheckTimeout != 2*time.Second ||
-		d.NamespaceCheckInterval != 3*time.Second {
+		d.NamespaceCheckInterval != 3*time.Second || d.DockerVersion != "30.0.1" || d.ContainerdVersion != "2.5.0" {
 		t.Fatalf("overrides = %+v", d)
 	}
 }
@@ -66,6 +69,12 @@ func TestDockerConfigRefusesWhatItCannotRun(t *testing.T) {
 		"slice without type": {"SAM_DOCKER_MODE": "rootless", "SAM_WORKLOAD_SLICE": "sam-workload"},
 		"slice with a path":  {"SAM_DOCKER_MODE": "rootless", "SAM_WORKLOAD_SLICE": "a/b.slice"},
 		"zero ns interval":   {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_NAMESPACE_CHECK_INTERVAL": "0s"},
+		// Version pins become positional arguments to setup.sh, so a shell metacharacter
+		// or a non-version token must be refused before it ever reaches the script.
+		"docker version with ;":      {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_DOCKER_VERSION": "29.10.2; rm -rf /"},
+		"docker version with $":      {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_DOCKER_VERSION": "$(id)"},
+		"docker version non-numeric": {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_DOCKER_VERSION": "none"},
+		"containerd version space":   {"SAM_DOCKER_MODE": "rootless", "SAM_ROOTLESS_CONTAINERD_VERSION": "2.4.3 2.4.4"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

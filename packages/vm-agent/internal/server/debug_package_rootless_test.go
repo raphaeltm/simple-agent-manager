@@ -13,10 +13,10 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
-type fixedDockerModeReporter struct{ mode, problem string }
+type fixedDockerModeReporter struct{ mode, problem, version string }
 
-func (r fixedDockerModeReporter) Report(context.Context) (string, string) {
-	return r.mode, r.problem
+func (r fixedDockerModeReporter) Report(context.Context) (string, string, string) {
+	return r.mode, r.problem, r.version
 }
 
 func debugPackageEntries(t *testing.T, s *Server) map[string][]byte {
@@ -56,7 +56,7 @@ func TestDebugPackageDescribesTheUserDaemon(t *testing.T) {
 		Mode:         config.DockerModeRootless,
 		RootlessUser: current.Username,
 	}}}
-	s.SetDockerModeReporter(fixedDockerModeReporter{mode: "rootless", problem: "metadata block missing"})
+	s.SetDockerModeReporter(fixedDockerModeReporter{mode: "rootless", problem: "metadata block missing", version: "29.10.2"})
 
 	entries := debugPackageEntries(t, s)
 
@@ -64,7 +64,7 @@ func TestDebugPackageDescribesTheUserDaemon(t *testing.T) {
 	if err := json.Unmarshal(entries["rootless-docker-report.json"], &report); err != nil {
 		t.Fatalf("report: %v (%q)", err, entries["rootless-docker-report.json"])
 	}
-	if report["appliedMode"] != "rootless" || report["problem"] != "metadata block missing" || report["user"] != current.Username {
+	if report["appliedMode"] != "rootless" || report["problem"] != "metadata block missing" || report["user"] != current.Username || report["dockerVersion"] != "29.10.2" {
 		t.Fatalf("report = %v", report)
 	}
 	// The commands may fail on a test host; their entries still carry the output or the error.
