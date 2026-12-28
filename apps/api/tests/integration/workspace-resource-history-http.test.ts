@@ -10,7 +10,7 @@ import { projectResourceHistoryRoutes } from '../../src/routes/projects/workspac
 import { workspaceResourceHistoryCallbackRoute } from '../../src/routes/projects/workspace-resource-history-callback';
 import { verifyCallbackToken } from '../../src/services/jwt';
 import { createAdminSettingsEnv } from '../helpers/admin-settings-env';
-import { base64, gunzipJson, gzipJson, sha256Hex } from '../helpers/resource-history';
+import { base64, gzipJson, sha256Hex } from '../helpers/resource-history';
 import { createSchemaTables } from '../helpers/sqlite-d1';
 
 vi.mock('../../src/services/jwt', async (importOriginal) => ({
@@ -129,6 +129,8 @@ describe('workspace resource history HTTP vertical slice', () => {
   });
 
   it('records an audit-only final flush by default once across retries and excludes it from archived history', async () => {
+    sqlite.prepare("INSERT INTO nodes (id,status) VALUES ('node-1','running')").run();
+    sqlite.prepare("UPDATE workspaces SET status='stopping' WHERE id='ws-1'").run();
     const kv = new Map<string, string>();
     env.KV = {
       put: async (key: string, value: string) => kv.set(key, value),
@@ -148,52 +150,70 @@ describe('workspace resource history HTTP vertical slice', () => {
       firstSeen: now - 50,
       lastSeen: now,
     };
-    const payload = {
-      version: 1,
-      samples: null,
-      toolSpans: null,
-      networkAudit: { truncated: false, rows: [row] },
-    };
-    const compressed = await gzipJson(payload);
+    sqlite
+      .prepare(
+        "INSERT INTO tasks (id,workspace_id,project_id,chat_session_id) VALUES ('t1','ws-1','proj-1','older')"
+      )
+      .run();
     const body = {
       workspaceId: 'ws-1',
       nodeId: 'node-1',
-      sessionId: 'session-1',
-      sourceVersion: 1,
       chunkSequence: 0,
       startedAt: now - 1_000,
       endedAt: now,
-      sampleCount: 0,
-      compressedBase64: base64(compressed),
-      compressedBytes: compressed.byteLength,
-      uncompressedBytes: JSON.stringify(payload).length,
-      sha256: await sha256Hex(compressed),
-      completeness: { status: 'complete', finalFlush: true },
-      summary: {},
+      networkAudit: {
+        truncated: false,
+        rows: [
+          { ...row, sessionId: 'session-1' },
+          { ...row, host: 'my_service', sessionId: 'older' },
+          { ...row, host: 'private', sessionId: 'foreign' },
+        ],
+      },
     };
-    for (const idempotent of [false, true]) {
-      // Only the original chunk's end time can determine the key and expiration.
-      const upload = await app.request(
-        '/api/projects/proj-1/workspace-resource-history',
+    const upload = (changes = {}, project = 'proj-1') =>
+      app.request(
+        `/api/projects/${project}/workspace-network-audit`,
         {
           method: 'POST',
           headers: { Authorization: 'Bearer callback-token', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, endedAt: idempotent ? now + 1 : now }),
+          body: JSON.stringify({ ...body, ...changes }),
         },
         env
       );
-      expect(upload.status).toBe(200);
-      expect(await upload.json()).toMatchObject({ idempotent });
-    }
-    expect(r2.objects.size).toBe(1);
-    expect(await gunzipJson([...r2.objects.values()][0]!)).toEqual({ version: 1 });
+    expect((await upload({}, 'other')).status).toBe(404);
+    expect((await upload({ nodeId: 'wrong' })).status).toBe(403);
+    sqlite.prepare("UPDATE workspaces SET node_id='another'").run();
+    expect((await upload()).status).toBe(403);
+    sqlite.prepare("UPDATE workspaces SET node_id='node-1'").run();
+    expect((await upload({ networkAudit: {} })).status).toBe(400);
+    expect((await upload({ endedAt: now + 120_000 })).status).toBe(503);
+    expect((await upload({ startedAt: 1, endedAt: 2 })).status).toBe(410);
+    const put = env.KV.put;
+    env.KV.put = async () => {
+      throw new Error('unavailable');
+    };
+    expect((await upload()).status).toBe(500);
+    env.KV.put = put;
+    expect(kv.size).toBe(0);
+    expect((await upload()).status).toBe(200);
+    expect((await upload()).status).toBe(200);
+    expect(r2.objects.size).toBe(0);
     expect(kv.size).toBe(1);
+    expect([...kv.values()][0]).not.toContain('foreign');
+    const lookup = await app.request('/api/projects/proj-1/network-audit?filter=SERVICE', {}, env);
+    expect(((await lookup.json()) as { rows: unknown[] }).rows).toEqual([
+      { ...row, host: 'my_service', sessionIds: ['older'] },
+    ]);
     const audit = await app.request('/api/projects/proj-1/network-audit', {}, env);
     expect(audit.status).toBe(200);
     expect(audit.headers.get('Cache-Control')).toContain('no-store');
     expect(await audit.json()).toMatchObject({
-      truncated: false,
-      rows: [{ ...row, sessionIds: ['session-1'] }],
+      truncated: true,
+      rows: [
+        { ...row, sessionIds: ['session-1'] },
+        { ...row, host: 'my_service', sessionIds: ['older'] },
+        { ...row, host: 'private', sessionIds: [] },
+      ],
     });
   });
 

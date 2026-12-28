@@ -143,11 +143,12 @@ describe('resource history MCP tool', () => {
     const { handleGetResourceHistory } = await import('../../src/routes/mcp/session-tools');
     const call = resolveGroupedToolCall(1, 'sessions_read', {
       method: 'resource_history',
+      networkAuditFilter: 'example',
       projectNetworkAudit: true,
     });
     expect(call).toMatchObject({
       toolName: 'get_resource_history',
-      toolArgs: { projectNetworkAudit: true },
+      toolArgs: { networkAuditFilter: 'example', projectNetworkAudit: true },
     });
     if (!isResolvedToolCall(call)) throw new Error('sessions_read did not resolve');
     const token: McpTokenData = {
@@ -159,7 +160,7 @@ describe('resource history MCP tool', () => {
     };
     mockGetNetworkAudit.mockResolvedValueOnce({ rows: [{ host: 'example.test' }] });
     const response = await handleGetResourceHistory(1, call.toolArgs, token, {} as never);
-    expect(mockGetNetworkAudit).toHaveBeenCalledWith(expect.anything(), 'proj-1');
+    expect(mockGetNetworkAudit).toHaveBeenCalledWith(expect.anything(), 'proj-1', 'example');
     expect(JSON.stringify(response.result)).toContain('example.test');
     expect(mockGetWorkspaceResourceHistory).not.toHaveBeenCalled();
   });
@@ -277,7 +278,11 @@ describe('SAM native get_resource_history tool', () => {
     const { getResourceHistory } =
       await import('../../src/durable-objects/sam-session/tools/get-resource-history');
     const ctx = { env: { DATABASE: mockD1() }, userId: 'user-1' };
-    const request = { projectId: 'proj-1', projectNetworkAudit: true };
+    const request = {
+      projectId: 'proj-1',
+      networkAuditFilter: 'example',
+      projectNetworkAudit: true,
+    };
     mockResolveProjectWithOwnership.mockResolvedValueOnce(null);
     expect(await getResourceHistory(request, ctx)).toEqual({
       error: 'Project not found or not owned by you.',
@@ -287,7 +292,7 @@ describe('SAM native get_resource_history tool', () => {
     expect(await getResourceHistory(request, ctx)).toEqual({
       rows: [{ host: 'example.test' }],
     });
-    expect(mockGetNetworkAudit).toHaveBeenCalledWith(ctx.env, 'proj-1');
+    expect(mockGetNetworkAudit).toHaveBeenCalledWith(ctx.env, 'proj-1', 'example');
     expect(mockGetWorkspaceResourceHistory).not.toHaveBeenCalled();
   });
 });

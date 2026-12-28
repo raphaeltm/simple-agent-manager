@@ -170,10 +170,14 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
             <p className="sam-well rounded-lg p-2">{data.coverage}</p>
           </details>
           {data.truncated && (
-            <p className="sam-well rounded-lg p-2 text-xs">
-              Partial results. Some activity is missing, so a destination marked new may have
-              appeared earlier.
-            </p>
+            <div className="sam-well space-y-1 rounded-lg p-2 text-xs [overflow-wrap:anywhere]">
+              <p>Partial results. A destination marked new may have appeared earlier.</p>
+              <p>
+                Ask an agent to search the latest 100 uploads by host or port using{' '}
+                <code>sessions_read</code> with <code>method=resource_history</code>,{' '}
+                <code>projectNetworkAudit=true</code> and <code>networkAuditFilter</code>.
+              </p>
+            </div>
           )}
           {data.rows.length > 0 ? (
             <>
@@ -195,7 +199,7 @@ export default function NetworkAudit(props: Readonly<AuditProps>) {
                 ]}
               />
               <p className="text-xs text-fg-muted">
-                New means first seen here in the last 24 hours.
+                New means first seen here in the 24 hours before the last refresh.
               </p>
               {visible.length === 0 && <output className="block">No matching destinations.</output>}
               <div className="divide-y divide-border-default">

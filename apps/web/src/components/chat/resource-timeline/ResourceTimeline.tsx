@@ -170,7 +170,8 @@ function TimelineBody({
         view.max,
         axis,
         data.aggregates,
-        index.completeness.kind === 'truncated'
+        index.completeness.kind === 'truncated',
+        data.networkTotals
       );
 
   const peaks = useMemo(

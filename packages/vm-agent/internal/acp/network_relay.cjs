@@ -27,7 +27,7 @@ server.on('connect', (req, downstream, head) => {
     );
     return;
   }
-  const match = /^(?:\[([a-fA-F0-9:.]+)\]|([a-zA-Z0-9._-]{1,253})):(\d{1,5})$/.exec(req.url);
+  const match = /^(?:\[([a-fA-F0-9:.]+)\]|([a-zA-Z0-9_][a-zA-Z0-9._-]{0,252})):(\d{1,5})$/.exec(req.url);
   const port = Number(match?.[3]);
   if (!port || port > 65535 || (match[1] && !net.isIPv6(match[1]))) {
     downstream.end('HTTP/1.1 400 Bad Request\r\n\r\n');

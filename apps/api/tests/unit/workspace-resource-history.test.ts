@@ -175,7 +175,7 @@ function makePersistedResourceTestEnv({
 }
 
 describe('workspace resource history', () => {
-  it('keeps destinations outside resource history when a failed audit write is retried', async () => {
+  it('keeps destinations outside resource history even when audit storage is unavailable', async () => {
     const { env, r2 } = makePersistedResourceTestEnv({ sqlite: createAdminSettingsEnv().sqlite });
     let attempts = 0;
     env.KV = {
@@ -202,9 +202,9 @@ describe('workspace resource history', () => {
     Object.assign(payload.samples[0]!, { networkSentBytes: 143, networkReceivedBytes: 0 });
     const body = await uploadBody({ startedAt: now - 1_000, endedAt: now }, payload);
     const write = () => storeWorkspaceResourceChunk(env, 'proj-1', body, 'node-1');
-    await expect(write()).rejects.toThrow('audit write failed');
+    await expect(write()).resolves.toMatchObject({ idempotent: false });
     await expect(write()).resolves.toMatchObject({ idempotent: true });
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(0);
     expect(r2.objects.size).toBe(1);
     const archived = await gunzipJson([...r2.objects.values()][0]!);
     expect(archived).not.toHaveProperty('networkAudit');

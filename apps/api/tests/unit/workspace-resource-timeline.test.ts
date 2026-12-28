@@ -190,6 +190,33 @@ describe('disk totals of a workspace', () => {
 });
 
 describe('computeWorkspaceResourceRollup', () => {
+  it('counts measured milliseconds including idle time and excludes unsupported and gap intervals', () => {
+    const sample = { intervalMillis: 5_000, networkReceivedBytes: 0, networkSentBytes: 5_120 };
+    const rollup = computeWorkspaceResourceRollup(
+      {
+        samples: [
+          { ...sample, t: T0 + 5_000 },
+          { ...sample, t: T0 + 10_000 },
+          { ...sample, t: T0 + 15_000, gap: true },
+          { ...sample, t: T0 + MINUTE, intervalMillis: 45_000, unsupported: 'no cgroup' },
+          { ...sample, t: T0 + MINUTE + 3_000, intervalMillis: 3_000, networkSentBytes: 0 },
+          { ...sample, t: T0 + 3 * MINUTE, gap: true },
+        ],
+      },
+      { startedAt: T0, endedAt: T0 + 3 * MINUTE },
+      CONFIG
+    );
+    expect(rollup.samples).toEqual([2, 1, 0]);
+    expect(rollup.networkSentBytes).toEqual([10_240, 0, null]);
+    expect(rollup.networkMeasuredMillis).toEqual([10_000, 3_000, 0]);
+    expect(parseWorkspaceResourceRollup(JSON.stringify(rollup))).toEqual(rollup);
+    const broken = parseWorkspaceResourceRollup(
+      JSON.stringify({ ...rollup, networkMeasuredMillis: [0, 3_000, 0] })
+    );
+    expect(broken?.networkMeasuredMillis).toBeUndefined();
+    expect(broken?.networkSentBytes).toEqual([10_240, 0, null]);
+  });
+
   it('retains measured idle traffic and makes unmeasured minutes explicit', () => {
     const idle = { networkReceivedBytes: 0, networkSentBytes: 0 };
     const transfer = { networkReceivedBytes: 23, networkSentBytes: 19 };

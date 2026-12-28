@@ -191,6 +191,11 @@ export const PROJECT_AWARENESS_TOOLS = [
           description:
             'Optional resource chunk ID to load detailed downsampled samples/tool spans.',
         },
+        networkAuditFilter: {
+          type: 'string',
+          description:
+            'With projectNetworkAudit, search for a host substring, preview country or port before the result limit.',
+        },
         projectNetworkAudit: {
           type: 'boolean',
           description:

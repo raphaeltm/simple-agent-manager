@@ -124,9 +124,10 @@ export interface ResourceToolSpan {
   approximateEnd: boolean;
 }
 
-/** One downloaded chunk at full 5-second resolution. */
+/** One downloaded chunk, possibly thinned by the server's detail point limit. */
 export interface ResourceChunkDetail {
   chunkId: string;
+  downsampled: boolean;
   samples: ResourceAggregate[];
   toolSpans: ResourceToolSpan[];
   /** Instants where the sampler fell behind and no data exists. */

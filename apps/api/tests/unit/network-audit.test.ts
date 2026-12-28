@@ -80,6 +80,8 @@ describe('project HTTPS observations', () => {
     expect(report.rows.map((r) => r.host)).toEqual(['h0', 'h1']);
     expect(report.previews.map((r) => r.port)).toEqual([4000, 4001]);
     expect(report.truncated).toBe(true);
+    expect((await getNetworkAudit(env, 'one', 'H67')).rows.map((r) => r.host)).toEqual(['h67']);
+    expect((await getNetworkAudit(env, 'one', '4069')).previews.map((r) => r.port)).toEqual([4069]);
     expect(report.coverage).toContain('2 most recent');
     await storeNetworkAudit(env, { ...meta, chunkId: 'changed' }, data);
     const stored = JSON.parse([...kv.values()][1]!);
@@ -159,7 +161,9 @@ describe('project HTTPS observations', () => {
     };
     for (const id of ['a', 'b', 'a', 'c'])
       await storeNetworkAudit(env, { ...meta, chunkId: id, sessionId: id }, batch);
-    await storeNetworkAudit(env, { ...meta, endedAt: 1 }, batch);
+    await expect(
+      storeNetworkAudit(env, { ...meta, startedAt: 1, endedAt: 1 }, batch)
+    ).rejects.toMatchObject({ statusCode: 410 });
     expect(kv.size).toBe(3);
     const keys = [...kv.keys()];
     kv.set(keys[1]!, 'bad');

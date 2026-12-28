@@ -2,8 +2,6 @@ package acp
 
 import (
 	"bufio"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,9 +23,12 @@ import (
 type observerFixture struct {
 	ToolLifecycleObserver
 	collector *resourcehistory.Collector
+	chatID    string
 }
 
-func (o observerFixture) NetworkCollector() *resourcehistory.Collector { return o.collector }
+func (o observerFixture) NetworkCollector() (*resourcehistory.Collector, string) {
+	return o.collector, o.chatID
+}
 
 func prepareNetworkAudit(t *testing.T) {
 	t.Helper()
@@ -72,20 +73,45 @@ func TestNetworkAuditAgentLaunch(t *testing.T) {
 
 type auditSink struct{ reports chan NetworkReport }
 
-func TestNetworkAuditLimitAtLaunchWithExistingProxy(t *testing.T) {
-	uploads := make(chan []byte, 1)
+type auditUpload struct {
+	NetworkAudit struct {
+		Previews  []struct{ Port int }
+		Truncated bool
+		Rows      []struct {
+			NetworkReport
+			SessionID string
+		}
+	}
+}
+
+func testAuditCollector(t *testing.T) (*resourcehistory.Collector, <-chan auditUpload) {
+	t.Helper()
+	uploads := make(chan auditUpload, 1)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ CompressedBase64 []byte }
+		if r.URL.Path != "/api/projects/project/workspace-network-audit" {
+			t.Errorf("unexpected upload path: %s", r.URL.Path)
+			return
+		}
+		var body auditUpload
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		uploads <- body.CompressedBase64
+		select {
+		case uploads <- body:
+		default:
+			t.Error("duplicate upload")
+		}
 	}))
-	defer api.Close()
+	t.Cleanup(api.Close)
 	c := resourcehistory.New(resourcehistory.Config{
 		ControlPlaneURL: api.URL, ProjectID: "project", WorkspaceID: "workspace",
 		SpoolDir: t.TempDir(), CallbackToken: func() string { return "test" },
 	})
+	return c, uploads
+}
+
+func TestNetworkAuditLimitAtLaunchWithExistingProxy(t *testing.T) {
+	c, uploads := testAuditCollector(t)
 	c.RecordPreview("FR", 3000)
 	h := NewSessionHost(SessionHostConfig{
 		GatewayConfig: GatewayConfig{ContainerWorkDir: t.TempDir(), ProcessLauncher: LocalLauncher{},
@@ -112,21 +138,7 @@ func TestNetworkAuditLimitAtLaunchWithExistingProxy(t *testing.T) {
 	c.RecordPreview("DE", 3001)
 	c.Stop(t.Context())
 	select {
-	case data := <-uploads:
-		reader, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer reader.Close()
-		var chunk struct {
-			NetworkAudit struct {
-				Previews  []struct{ Port int }
-				Truncated bool
-			}
-		}
-		if err := json.NewDecoder(reader).Decode(&chunk); err != nil {
-			t.Fatal(err)
-		}
+	case chunk := <-uploads:
 		audit := chunk.NetworkAudit
 		if !audit.Truncated || len(audit.Previews) != 1 || audit.Previews[0].Port != 3001 {
 			t.Fatalf("runtime limit not applied: %+v", audit)
@@ -137,12 +149,18 @@ func TestNetworkAuditLimitAtLaunchWithExistingProxy(t *testing.T) {
 }
 
 type relayLauncher struct {
-	helpers []*AgentProcess
-	missing bool
+	helpers  []*AgentProcess
+	missing  bool
+	endpoint string
 }
 
 func (l *relayLauncher) Start(cfg ProcessConfig) (*AgentProcess, error) {
 	if len(cfg.AcpArgs) != 2 || cfg.AcpArgs[1] != networkRelay {
+		for _, env := range cfg.EnvVars {
+			if endpoint, ok := strings.CutPrefix(env, "HTTPS_PROXY="); ok {
+				l.endpoint = endpoint
+			}
+		}
 		return LocalLauncher{}.Start(cfg)
 	}
 	if l.missing {
@@ -225,13 +243,15 @@ func TestNetworkAuditStartupDeadline(t *testing.T) {
 	}
 }
 
-func TestNetworkAuditLocalTunnel(t *testing.T) {
-	prepareNetworkAudit(t)
+const auditTestMessage = "private-content"
+
+func openAuditTunnel(t *testing.T, endpoint string) (net.Conn, int) {
+	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	go func() {
 		c, e := listener.Accept()
 		if e == nil {
@@ -239,14 +259,6 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 			io.Copy(c, c)
 		}
 	}()
-	sink := auditSink{make(chan NetworkReport, 8)}
-	cfg := ProcessConfig{}
-	stop, _ := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
-	defer stop()
-	if len(cfg.EnvVars) != 2 {
-		t.Fatal("default launch missing HTTPS proxy")
-	}
-	endpoint := strings.TrimPrefix(cfg.EnvVars[len(cfg.EnvVars)-1], "https_proxy=")
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || u.User == nil {
 		t.Fatal("missing authenticated proxy")
@@ -279,18 +291,31 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("CONNECT %d", code)
 	}
-	const msg = "private-content"
-	fmt.Fprintln(c, msg)
-	if line, e := br.ReadString('\n'); e != nil || line != msg+"\n" {
+	fmt.Fprintln(c, auditTestMessage)
+	if line, e := br.ReadString('\n'); e != nil || line != auditTestMessage+"\n" {
 		t.Fatalf("echo failed %v", e)
 	}
+	return c, listener.Addr().(*net.TCPAddr).Port
+}
+
+func TestNetworkAuditLocalTunnel(t *testing.T) {
+	prepareNetworkAudit(t)
+	sink := auditSink{make(chan NetworkReport, 8)}
+	cfg := ProcessConfig{}
+	stop, _ := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
+	defer stop()
+	if len(cfg.EnvVars) != 2 {
+		t.Fatal("default launch missing HTTPS proxy")
+	}
+	endpoint := strings.TrimPrefix(cfg.EnvVars[len(cfg.EnvVars)-1], "https_proxy=")
+	c, port := openAuditTunnel(t, endpoint)
 	c.Close()
 	var sent, received, connections int
 	deadline := time.After(5 * time.Second)
 	for sent == 0 || received == 0 {
 		select {
 		case r := <-sink.reports:
-			if r.Host != "127.0.0.1" || r.Port != listener.Addr().(*net.TCPAddr).Port {
+			if r.Host != "127.0.0.1" || r.Port != port {
 				t.Fatalf("unexpected report %+v", r)
 			}
 			sent += r.SentBytes
@@ -300,8 +325,41 @@ func TestNetworkAuditLocalTunnel(t *testing.T) {
 			t.Fatal("no report")
 		}
 	}
-	if sent != len(msg)+1 || received != sent || connections != 1 {
+	if sent != len(auditTestMessage)+1 || received != sent || connections != 1 {
 		t.Fatalf("got %d %d %d", sent, received, connections)
+	}
+}
+
+func TestNetworkAuditFinalFlushDrainsLiveRelay(t *testing.T) {
+	prepareNetworkAudit(t)
+	t.Setenv("NETWORK_AUDIT_REPORT_INTERVAL", "1h")
+	c, uploads := testAuditCollector(t)
+	l := &relayLauncher{}
+	h := &SessionHost{}
+	h.config.ProcessLauncher = l
+	h.config.ToolLifecycleObserver = observerFixture{collector: c, chatID: "original"}
+	p, err := h.startAgentProcess(&agentStartup{networkAudit: networkAuditSettings{enabled: true},
+		info: agentCommandInfo{command: "node", args: []string{"-e", "process.stdin.resume()"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop()
+	c.UpdateAttribution(resourcehistory.Attribution{SessionID: "next"})
+	_, port := openAuditTunnel(t, l.endpoint)
+	// Server shutdown reaches the collector with adapter and tunnel still open.
+	c.Stop(t.Context())
+	select {
+	case upload := <-uploads:
+		audit := upload.NetworkAudit
+		if audit.Truncated || len(audit.Rows) != 1 {
+			t.Fatalf("incomplete audit: %+v", audit)
+		}
+		r := audit.Rows[0]
+		if r.SessionID != "original" || r.Port != port || r.Connections != 1 || r.SentBytes != len(auditTestMessage)+1 || r.ReceivedBytes != r.SentBytes {
+			t.Fatalf("missing final counters or wrong chat: %+v", r)
+		}
+	default:
+		t.Fatal("missing final audit")
 	}
 }
 

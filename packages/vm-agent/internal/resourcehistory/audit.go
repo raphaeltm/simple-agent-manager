@@ -34,7 +34,7 @@ func (c *Collector) SetNetworkAuditMaxRows(limit int) {
 	}
 }
 
-var namePattern = regexp.MustCompile("^[a-z0-9][a-z0-9.-]{0,252}$")
+var namePattern = regexp.MustCompile("^[a-z0-9_][a-z0-9_.-]{0,252}$")
 
 type NetworkReport struct {
 	Host          string `json:"host"`
@@ -46,8 +46,9 @@ type NetworkReport struct {
 }
 type destination struct {
 	NetworkReport
-	FirstSeen int64 `json:"firstSeen"`
-	LastSeen  int64 `json:"lastSeen"`
+	SessionID string `json:"sessionId,omitempty"`
+	FirstSeen int64  `json:"firstSeen"`
+	LastSeen  int64  `json:"lastSeen"`
 }
 type auditBatch struct {
 	Previews  []preview     `json:"previews,omitempty"`
@@ -77,6 +78,9 @@ func (c *Collector) RecordPreview(source string, port int) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
 	if c.audit == nil {
 		c.audit = &auditBatch{Rows: []destination{}}
 	}
@@ -100,6 +104,12 @@ func (c *Collector) RecordPreview(source string, port int) {
 func (c *Collector) RecordNetworkReport(r NetworkReport) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.closed {
+		c.recordNetworkReportLocked("", r)
+	}
+}
+
+func (c *Collector) recordNetworkReportLocked(sessionID string, r NetworkReport) {
 	if c.audit == nil {
 		c.audit = &auditBatch{Rows: []destination{}}
 	}
@@ -110,7 +120,7 @@ func (c *Collector) RecordNetworkReport(r NetworkReport) {
 	now := c.cfg.Now().UnixMilli()
 	for i := range c.audit.Rows {
 		d := &c.audit.Rows[i]
-		if d.Host == r.Host && d.Port == r.Port {
+		if d.SessionID == sessionID && d.Host == r.Host && d.Port == r.Port {
 			d.SentBytes += r.SentBytes
 			d.ReceivedBytes += r.ReceivedBytes
 			d.Connections += r.Connections
@@ -123,5 +133,5 @@ func (c *Collector) RecordNetworkReport(r NetworkReport) {
 		c.audit.Truncated = true
 		c.audit.Rows = slices.Delete(c.audit.Rows, 0, 1)
 	}
-	c.audit.Rows = append(c.audit.Rows, destination{NetworkReport: r, FirstSeen: now, LastSeen: now})
+	c.audit.Rows = append(c.audit.Rows, destination{NetworkReport: r, SessionID: sessionID, FirstSeen: now, LastSeen: now})
 }

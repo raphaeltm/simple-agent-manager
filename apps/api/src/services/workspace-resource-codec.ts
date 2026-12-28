@@ -338,7 +338,6 @@ export async function validateWorkspaceResourceChunkBytes(
   compressedBytes: number;
   uncompressedBytes: number;
   payload: WorkspaceResourceChunkPayload;
-  networkAudit: unknown;
 }> {
   const bytes = decodeBase64(body.compressedBase64);
   if (bytes.byteLength !== body.compressedBytes) {
@@ -368,7 +367,8 @@ export async function validateWorkspaceResourceChunkBytes(
   // Archive the allowlisted representation. This prevents an authenticated but
   // buggy agent from retaining tool titles, inputs, or uncapped metadata in R2.
   // Destination observations have a shorter lifetime and separate authorization.
-  const { networkAudit, ...payload } = decodedChunk.value;
+  const payload = decodedChunk.value;
+  delete payload.networkAudit;
   const sanitized = await gzipJson(payload);
   if (sanitized.uncompressedBytes > uncompressedMaxBytes(env)) {
     throw errors.badRequest(
@@ -384,6 +384,5 @@ export async function validateWorkspaceResourceChunkBytes(
     compressedBytes: sanitized.bytes.byteLength,
     uncompressedBytes: sanitized.uncompressedBytes,
     payload,
-    networkAudit,
   };
 }

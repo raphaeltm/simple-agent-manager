@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 
 import type { Env } from '../env';
+import { errors } from '../middleware/error';
 import { log } from '../lib/logger';
 import { resolveAdminSetting } from './admin-settings';
 import { NETWORK_AUDIT_ROW_CEILING } from './admin-settings-core-definitions';
@@ -18,10 +19,11 @@ async function retentionDays(env: Env) {
 const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const destination = v.object({
   host: v.union([
-    v.pipe(v.string(), v.maxLength(253), v.regex(/^[a-z0-9][a-z0-9.-]*$/)),
+    v.pipe(v.string(), v.maxLength(253), v.regex(/^[a-z0-9_][a-z0-9_.-]*$/)),
     v.pipe(v.string(), v.ipv6()),
   ]),
   port: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(65535)),
+  sessionId: v.optional(v.pipe(v.string(), v.minLength(1))),
   connections: count,
   sentBytes: count,
   receivedBytes: count,
@@ -39,6 +41,14 @@ const batch = v.object({
   previews: v.optional(v.pipe(v.array(v.unknown()), v.maxLength(NETWORK_AUDIT_ROW_CEILING))),
   truncated: v.boolean(),
   rows: v.pipe(v.array(v.unknown()), v.maxLength(NETWORK_AUDIT_ROW_CEILING)),
+});
+export const NetworkAuditUploadSchema = v.object({
+  workspaceId: v.pipe(v.string(), v.minLength(1)),
+  nodeId: v.optional(v.nullable(v.string())),
+  chunkSequence: count,
+  startedAt: count,
+  endedAt: count,
+  networkAudit: batch,
 });
 const stored = v.object({ ...batch.entries, sessionId: v.nullable(v.string()) });
 type Row = v.InferOutput<typeof destination>;
@@ -62,20 +72,49 @@ function prefix(projectId: string) {
   return 'network-audit:' + encodeURIComponent(projectId) + ':';
 }
 
-export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknown) {
+// A collector serves multiple chats. Never credit a row to the chat active at flush.
+// Validate older chat links in one indexed lookup with three binds even at the row ceiling.
+async function reconcileSessions(env: Env, meta: Attribution, rows: Row[], current: string | null) {
+  const ids = new Set(
+    rows.flatMap((r) => (r.sessionId && r.sessionId !== current ? [r.sessionId] : []))
+  );
+  if (!ids.size) return false;
+  const matches = await env.DATABASE.prepare(
+    'SELECT DISTINCT chat_session_id FROM tasks WHERE workspace_id=? AND project_id=? AND chat_session_id IN (SELECT value FROM json_each(?))'
+  )
+    .bind(meta.workspaceId, meta.projectId, JSON.stringify([...ids]))
+    .all();
+  for (const match of matches.results) {
+    if (typeof match.chat_session_id === 'string') ids.delete(match.chat_session_id);
+  }
+  for (const row of rows) if (row.sessionId && ids.has(row.sessionId)) delete row.sessionId;
+  return ids.size > 0;
+}
+
+export async function storeNetworkAudit(
+  env: Env,
+  meta: Attribution,
+  raw: unknown,
+  currentSession: string | null = null
+) {
   const parsed = v.safeParse(batch, raw);
-  if (!parsed.success) return;
+  if (!parsed.success) throw errors.badRequest('Invalid network report');
   const now = Date.now();
   if (
     !Number.isSafeInteger(meta.endedAt) ||
-    meta.endedAt > now + 60000 ||
     !Number.isSafeInteger(meta.startedAt) ||
     meta.startedAt < 0 ||
     meta.startedAt > meta.endedAt
   )
-    return;
-  const expiration = Math.floor((meta.endedAt + (await retentionDays(env)) * MS_PER_DAY) / 1000);
-  if (expiration <= now / 1000 + 60) return;
+    throw errors.badRequest('Invalid network report interval');
+  if (meta.endedAt > now + 60_000)
+    throw errors.serviceUnavailable(
+      'Network report is ahead of server time. Retry after clock synchronization.'
+    );
+  const expiration = Math.floor(
+    (Math.min(meta.endedAt, now) + (await retentionDays(env)) * MS_PER_DAY) / 1000
+  );
+  if (expiration <= now / 1000 + 60) throw errors.gone('Network report has expired');
   let truncated = parsed.output.truncated;
   const rows: Row[] = [];
   for (const item of parsed.output.rows) {
@@ -105,6 +144,7 @@ export async function storeNetworkAudit(env: Env, meta: Attribution, raw: unknow
   truncated ||= rows.length > limit || previews.length > limit;
   rows.sort(recentDestinations).splice(limit);
   previews.sort(recentPreviews).splice(limit);
+  if (await reconcileSessions(env, meta, rows, currentSession)) truncated = true;
   // Only persist whitelisted fields. Never include a URL, credentials or message data.
   const order = String(Number.MAX_SAFE_INTEGER - meta.endedAt).padStart(16, '0');
   const key = prefix(meta.projectId) + order + ':' + meta.chunkId;
@@ -152,7 +192,10 @@ function mergePreviews(previews: Map<string, Preview>, items: unknown[]) {
   return partial;
 }
 
-export async function getNetworkAudit(env: Env, projectId: string) {
+export async function getNetworkAudit(env: Env, projectId: string, filter?: unknown) {
+  const query = typeof filter === 'string' ? filter.trim().toLowerCase() : '';
+  const matches = (name: string, port: number) =>
+    !query || name.toLowerCase().includes(query) || String(port) === query;
   const [days, limit, list] = await Promise.all([
     retentionDays(env),
     networkAuditMaxRows(env),
@@ -190,14 +233,19 @@ export async function getNetworkAudit(env: Env, projectId: string) {
         truncated = true;
         continue;
       }
-      merge(rows, row.output, parsed.output.sessionId);
+      const { sessionId, ...observation } = row.output;
+      if (matches(observation.host, observation.port))
+        merge(rows, observation, sessionId ?? parsed.output.sessionId);
     }
   }
+  const sources = [...previews.values()].filter((p) => matches(p.source, p.port));
   return {
+    matchingDestinations: rows.size,
+    matchingSources: sources.length,
     retentionDays: days,
-    coverage: `Partial. Incoming requests cover SAM port previews by approximate edge country. Outgoing connections cover successful HTTPS proxy tunnels only. Direct connections, clients ignoring proxy settings and existing proxies are excluded. Bytes include TLS overhead. Up to ${MAX_UPLOADS} newest uploads over ${days} ${days === 1 ? 'day' : 'days'} and ${limit} most recent entries per list.`,
-    truncated: truncated || rows.size > limit || previews.size > limit,
-    previews: [...previews.values()].sort(recentPreviews).slice(0, limit),
+    coverage: `Partial. Incoming requests cover SAM port previews by approximate edge country. Outgoing connections cover successful HTTPS proxy tunnels only. Direct connections, clients ignoring proxy settings and existing proxies are excluded. Bytes include TLS overhead. Up to ${MAX_UPLOADS} newest uploads over ${days} ${days === 1 ? 'day' : 'days'} and ${limit} most recent entries per list. Search these uploads before the list limit with sessions_read (resource_history, projectNetworkAudit=true, networkAuditFilter) or ?filter= for a host, country or port.`,
+    truncated: truncated || rows.size > limit || sources.length > limit,
+    previews: sources.sort(recentPreviews).slice(0, limit),
     rows: [...rows.values()].sort(recentDestinations).slice(0, limit),
   };
 }

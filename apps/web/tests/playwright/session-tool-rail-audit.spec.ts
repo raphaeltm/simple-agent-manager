@@ -1198,6 +1198,7 @@ test.describe('Project network', () => {
       await expect(dialog.getByText(audit.coverage)).toBeVisible();
       await dialog.getByText(/other proxy settings/).click();
       await dialog.getByRole('button', { name: /New · 24h/ }).click();
+      await expect(dialog.getByText(/24 hours before the last refresh/)).toBeVisible();
       await expect(dialog.getByText('registry.npmjs.org')).toHaveCount(0);
       await dialog.getByText('api.example.com').click();
       const other = dialog.getByRole('link', { name: /Chat ·/ });
@@ -1240,6 +1241,8 @@ test.describe('Project network', () => {
     await page.route(api, (route) => route.fulfill({ json: { ...audit, truncated: true, rows } }));
     await refresh.click();
     await expect(dialog.getByText(/Partial results/)).toBeVisible();
+    await expect(dialog.getByText(/latest 100 uploads/)).toContainText('networkAuditFilter');
+    await capture(page, 'network-truncated');
     await expect(dialog.getByText('<script>🐧 & Ω</script>')).toBeVisible();
     await dialog.getByText(/https:\/\/xxxx/).scrollIntoViewIfNeeded();
     await capture(page, 'network-long');

@@ -111,8 +111,8 @@ func TestWorkspaceNetworkUpload(t *testing.T) {
 	writeFile(t, pidNS, "reused PID")
 	tick(1000, 1000)
 
-	body, ok := c.buildUpload(true)
-	if !ok {
+	body, _ := c.buildUploads(true)
+	if body == nil {
 		t.Fatal("no upload")
 	}
 	wire, err := base64.StdEncoding.DecodeString(body.CompressedBase64)
@@ -185,7 +185,7 @@ func TestMissingDockerInspectionDoesNotDisableNetworkPermanently(t *testing.T) {
 	if c.samples[1].MemoryBytes != 65 || c.lastCounters.network != nil {
 		t.Fatal("cgroup counters interrupted or inspection retried before next chunk")
 	}
-	c.buildUpload(false)
+	c.buildUploads(false)
 	c.sample(t.Context())
 	writeFile(t, dev, interfaceLine("eth0", 14, 18))
 	c.sample(t.Context())

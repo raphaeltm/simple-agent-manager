@@ -175,11 +175,13 @@ export function readoutForRange(
   axis: TimeAxis,
   aggregates: readonly ResourceAggregate[],
   /** Older history exists that the index left out, so "everything shown" is not the whole session. */
-  truncated = false
+  truncated = false,
+  networkTotals?: readonly ResourceAggregate[]
 ): Readout {
   const from = toReal(axis, viewMin);
   const to = toReal(axis, viewMax);
   const usage = summarizeUsage(aggregates, from, to);
+  const network = networkTotals ? summarizeUsage(networkTotals, from, to) : usage;
   const whole = viewMin <= axis.min && viewMax >= axis.max;
   const scope = whole
     ? truncated
@@ -208,9 +210,9 @@ export function readoutForRange(
         ? DASH
         : `${formatBytes(usage.ioWriteBytes)} written · ${formatBytes(usage.ioReadBytes)} read`,
     network: networkText(
-      usage.networkSentBytes,
-      usage.networkReceivedBytes,
-      usage.networkPartial,
+      network.networkSentBytes,
+      network.networkReceivedBytes,
+      network.networkPartial,
       formatBytes
     ),
     tools: `${usage.toolCallStarts} tool call${usage.toolCallStarts === 1 ? '' : 's'}`,

@@ -527,6 +527,18 @@ mean unmeasured intervals. Totals cover measured intervals only.
 are epoch milliseconds. See [Network activity](/docs/guides/session-resources/#network-activity)
 for automatic collection, scope and retention.
 
+Use the optional `filter` query parameter to match a host substring, preview country or exact port
+within the latest 100 uploads. `matchingDestinations` and `matchingSources` count matches before
+the display limit. In `sessions_read`, use `method: "resource_history"`, `projectNetworkAudit: true`
+and optional `networkAuditFilter`.
+
+`POST /api/projects/:id/workspace-network-audit` accepts a node or workspace callback token.
+The JSON body carries `workspaceId`, `nodeId` (required for node tokens), `chunkSequence`,
+`startedAt`, `endedAt` and `networkAudit` with `rows`, optional `previews` and `truncated`.
+Each outgoing row may include its originating `sessionId`. Preview counts are workspace-wide.
+A successful write returns 200. Retry the same batch on 503 (clock ahead) or storage failure.
+A 410 means the report has expired. This callback is independent of resource history uploads.
+
 The Resources drawer reads a whole chat session through two endpoints, both scoped to the project and session in the path.
 
 | Method | Endpoint                                                                  | Purpose                                           |

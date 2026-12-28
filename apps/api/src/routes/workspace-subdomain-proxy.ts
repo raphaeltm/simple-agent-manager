@@ -205,7 +205,11 @@ async function routeWorkspaceSubdomain(
   // One node read, as before; `transport` routes a build-extension node (self-host tunnel).
   const nodeRow = workspace.nodeId
     ? await db
-        .select({ runtime: schema.nodes.runtime, transport: schema.nodes.transport })
+        .select({
+          runtime: schema.nodes.runtime,
+          agentVersion: schema.nodes.agentVersion,
+          transport: schema.nodes.transport,
+        })
         .from(schema.nodes)
         .where(eq(schema.nodes.id, workspace.nodeId))
         .get()
@@ -423,9 +427,15 @@ async function routeWorkspaceSubdomain(
   headers.delete('x-forwarded-host');
   // The self-host gateway secret authenticates Caddy/frps to the API; it never goes to a node.
   headers.delete('x-sam-gateway-secret');
+  // Only the matching release is known to consume and strip the annotation.
+  // Never send it through a legacy proxy during a rolling upgrade.
+  const release = c.env.VM_AGENT_REQUIRED_VERSION?.trim();
   annotatePreview(
     headers,
-    targetPort !== null && Boolean(workspace.projectId),
+    targetPort !== null &&
+      Boolean(workspace.projectId) &&
+      !!release &&
+      nodeRow?.agentVersion === release,
     c.req.raw.cf?.country
   );
   headers.set('X-SAM-Node-Id', workspace.nodeId || workspaceId);

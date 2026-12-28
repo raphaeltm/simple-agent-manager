@@ -74,6 +74,7 @@ func hasConfiguredProxy(env []string) bool {
 }
 
 func readNetworkReports(out io.Reader, sink networkObserver, ready chan<- string, lost chan<- struct{}, unavailable func()) {
+	defer close(lost)
 	defer close(ready)
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 1024), 1024)
@@ -104,7 +105,9 @@ func readNetworkReports(out io.Reader, sink networkObserver, ready chan<- string
 			unavailable()
 		}
 	}
-	close(lost)
+	if scanner.Err() != nil {
+		unavailable()
+	}
 }
 
 // The relay runs in the workspace, never on a Docker host. Start it without
@@ -128,11 +131,21 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 		unavailable()
 		return noop, nil
 	}
-	stop := sync.OnceFunc(func() { _ = helper.Stop() })
 	go func() { _, _ = io.Copy(io.Discard, helper.Stderr()) }()
 	ready := make(chan string, 1)
 	lost := make(chan struct{})
 	go readNetworkReports(helper.Stdout(), sink, ready, lost, unavailable)
+	stop := sync.OnceFunc(func() {
+		// EOF asks the helper for final counters. AgentProcess.Stop calls
+		// cmd.Wait, which may close the stdout pipe before we read them.
+		_ = helper.stdin.Close()
+		select {
+		case <-lost:
+		case <-time.After(helper.stopGracePeriod):
+			unavailable()
+		}
+		_ = helper.Stop()
+	})
 	select {
 	case endpoint, ok := <-ready:
 		// An explicit empty endpoint means the workspace already has a proxy.
@@ -165,35 +178,43 @@ type networkAuditSettings struct {
 
 func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, audit networkAuditSettings, cfg ProcessConfig) (agentProcess, error) {
 	source, ok := h.config.ToolLifecycleObserver.(interface {
-		NetworkCollector() *resourcehistory.Collector
+		NetworkCollector() (*resourcehistory.Collector, string)
 	})
 	if !audit.enabled || !ok {
 		return launcher.Start(cfg)
 	}
-	observer := source.NetworkCollector()
+	observer, chatSessionID := source.NetworkCollector()
 	if observer == nil {
 		return launcher.Start(cfg)
 	}
 	// Preview requests still count when an existing proxy rules out attaching a relay.
 	observer.SetNetworkAuditMaxRows(audit.maxRows)
-	stop, lost := attachNetworkAudit(launcher, &cfg, observer)
+	relay := observer.BeginNetworkRelay(chatSessionID)
+	if relay == nil {
+		return launcher.Start(cfg)
+	}
+	stop, lost := attachNetworkAudit(launcher, &cfg, relay)
 	if lost == nil {
+		relay.Done()
 		return launcher.Start(cfg)
 	}
 	p, err := launcher.Start(cfg)
 	if err != nil {
 		stop()
+		relay.Done()
 		return nil, err
 	}
 	// Scope both processes to this launch. Losing the proxy would otherwise
 	// strand the adapter with an unusable endpoint. The host decides whether
 	// it can recover safely. Never replay a prompt here.
 	go func() {
+		defer relay.Done()
 		defer stop()
 		select {
 		case <-p.waitDone:
+		case <-relay.Stopping():
 		case <-lost:
-			observer.RecordNetworkReport(NetworkReport{Incomplete: true})
+			relay.RecordNetworkReport(NetworkReport{Incomplete: true})
 			slog.Warn("Workspace HTTPS relay exited, stopping affected adapter")
 			_ = p.Stop()
 		}

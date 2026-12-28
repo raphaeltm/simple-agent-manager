@@ -111,6 +111,9 @@ func TestPersistedProducerKeepsOldChatAfterWarmSwitchAndAgentRestart(t *testing.
 		t.Fatal(err)
 	}
 	cfg := restarted.sessionHostGatewayConfig("ws", "old-tab", tab, runtime)
+	if _, chatID := cfg.ToolLifecycleObserver.(resourceHistoryObserver).NetworkCollector(); chatID != "old" {
+		t.Fatalf("restored relay attributed to %q, want old chat", chatID)
+	}
 	if cfg.MessageReporter == nil {
 		t.Fatal("restored tab has no reporter")
 	}

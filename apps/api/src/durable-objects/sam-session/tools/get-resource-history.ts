@@ -24,6 +24,11 @@ export const getResourceHistoryDef: AnthropicToolDef = {
         type: 'string',
         description: 'The project ID that owns the resource history.',
       },
+      networkAuditFilter: {
+        type: 'string',
+        description:
+          'With projectNetworkAudit, search for a host substring, preview country or port before the result limit.',
+      },
       projectNetworkAudit: {
         type: 'boolean',
         description:
@@ -58,6 +63,7 @@ export async function getResourceHistory(
   input: {
     projectId: string;
     projectNetworkAudit?: boolean;
+    networkAuditFilter?: string;
     sessionId?: string;
     taskId?: string;
     workspaceId?: string;
@@ -81,7 +87,8 @@ export async function getResourceHistory(
   if (!project) {
     return { error: 'Project not found or not owned by you.' };
   }
-  if (input.projectNetworkAudit === true) return getNetworkAudit(env, project.id);
+  if (input.projectNetworkAudit === true)
+    return getNetworkAudit(env, project.id, input.networkAuditFilter);
 
   return readResourceHistory(operationDeps(env), {
     projectId: project.id,

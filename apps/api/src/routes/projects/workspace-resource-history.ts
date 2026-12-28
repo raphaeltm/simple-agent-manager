@@ -19,7 +19,7 @@ projectResourceHistoryRoutes.get('/:id/network-audit', async (c) => {
   const projectId = c.req.param('id');
   await requireAccess(c.env, projectId, getUserId(c));
   c.header('Cache-Control', 'private, no-store');
-  return c.json(await getNetworkAudit(c.env, projectId));
+  return c.json(await getNetworkAudit(c.env, projectId, c.req.query('filter')));
 });
 
 function optionalDetailChunkId(value: string | undefined): string | null {

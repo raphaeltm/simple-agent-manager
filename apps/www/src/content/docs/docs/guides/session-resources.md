@@ -46,10 +46,11 @@ SAM automatically records network activity for new agents in supported project w
 People and agents with project access can see the results, which may include private hostnames.
 
 Open **Resources → Project network** and choose **New · 24h** to see destinations first seen in
-the last day of the available history. Search by host or port. Expand a row to see when it
+the 24 hours before the last refresh, within the available history. Search by host or port. Expand a row to see when it
 appeared and open the chats that contacted it. **Incoming preview requests** groups SAM web
 preview requests by port and approximate country when available. It excludes direct inbound
-connections. Refresh after the next upload, normally every 15 minutes.
+connections. Preview counts require an agent matching the deployed release. Older agents
+continue serving previews without receiving visitor country information. Refresh after the next upload, normally every 15 minutes.
 
 On Linux and Mac, a local helper uses Node.js to count successful HTTPS proxy tunnels and bytes
 in both directions, including TLS overhead. It leaves HTTPS encrypted. One tunnel can carry many
@@ -68,6 +69,14 @@ per list by default. Admins can set `operations.networkAuditMaxRows` to 1–128.
 and reports use this limit. Restart agents to update their collection limit. Check the partial-results warning
 before interpreting a new host. Agents can use `sessions_read` with
 `{"method":"resource_history","projectNetworkAudit":true}` for the same project report.
+Add `"networkAuditFilter":"example.org"` to search the latest 100 uploads by host,
+country code or port before applying the display limit. This cannot recover observations
+already discarded during collection.
+
+Pending uploads can be buffered on the node while offline. Audit batches have their own
+retry queue and share the resource history disk budget. SAM discards pending audits first
+under space pressure and clears expired batches on replay, including after a restart.
+A stopped node cannot run cleanup until it resumes.
 
 On slower machines, operators can set `NETWORK_AUDIT_STARTUP_TIMEOUT` on the VM agent
 process (default `5s`). When the helper misses that deadline, the agent starts without

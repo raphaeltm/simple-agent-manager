@@ -76,6 +76,7 @@ export interface ResourceTimelineRollup {
   networkReceivedBytes?: Array<number | null>;
   networkSentBytes?: Array<number | null>;
   networkSampleCount?: number[];
+  networkMeasuredMillis?: Array<number | null>;
   oomKills: number[];
   toolCallStarts: number[];
 }

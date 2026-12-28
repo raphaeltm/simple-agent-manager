@@ -37,6 +37,8 @@ export interface WorkspaceResourceRollup {
   networkReceivedBytes?: Array<number | null>;
   networkSentBytes?: Array<number | null>;
   networkSampleCount?: number[];
+  /** Measured intervals only. Null when a measured sample omitted its duration. */
+  networkMeasuredMillis?: Array<number | null>;
   oomKills: number[];
   toolCallStarts: number[];
 }
@@ -73,6 +75,7 @@ interface Accumulator {
   networkReceived: number;
   networkSent: number;
   networkSamples: number;
+  networkMeasuredMillis: number | null;
   oomKills: number;
   toolCallStarts: number;
 }
@@ -99,6 +102,7 @@ function emptyAccumulator(start: number): Accumulator {
     networkReceived: 0,
     networkSent: 0,
     networkSamples: 0,
+    networkMeasuredMillis: 0,
     oomKills: 0,
     toolCallStarts: 0,
   };
@@ -138,10 +142,12 @@ export function computeWorkspaceResourceRollup(
   };
 
   for (const sample of payload.samples ?? []) {
-    if (sample.gap || sample.unsupported) continue;
     // A sample's timestamp closes the interval it measures, (t - interval, t]; a
     // sample stamped exactly on a minute boundary belongs to the minute it ends.
     const bucket = bucketFor(sample.t - 1);
+    // Keep an empty bucket for a whole minute without measurements. Otherwise
+    // the timeline would omit that time when deciding whether coverage is partial.
+    if (sample.gap || sample.unsupported) continue;
     bucket.samples += 1;
 
     const intervalMs = finiteNonNegative(sample.intervalMillis);
@@ -179,6 +185,10 @@ export function computeWorkspaceResourceRollup(
       bucket.networkReceived += sample.networkReceivedBytes;
       bucket.networkSent += sample.networkSentBytes;
       bucket.networkSamples++;
+      bucket.networkMeasuredMillis =
+        intervalMs && bucket.networkMeasuredMillis != null
+          ? bucket.networkMeasuredMillis + intervalMs
+          : null;
     }
 
     // Same accounting as the collector's chunk summary: oom + oom_kill deltas.
@@ -216,6 +226,7 @@ export function computeWorkspaceResourceRollup(
       networkReceivedBytes: ordered.map((b) => (b.networkSamples ? b.networkReceived : null)),
       networkSentBytes: ordered.map((b) => (b.networkSamples ? b.networkSent : null)),
       networkSampleCount: ordered.map((b) => b.networkSamples),
+      networkMeasuredMillis: ordered.map((b) => b.networkMeasuredMillis),
     }),
     oomKills: ordered.map((b) => b.oomKills),
     toolCallStarts: ordered.map((b) => b.toolCallStarts),
@@ -270,6 +281,7 @@ export function parseWorkspaceResourceRollup(raw: string | null): WorkspaceResou
   }
   // Keep the other metrics even for older or malformed optional columns.
   const { networkReceivedBytes: rx, networkSentBytes: tx, networkSampleCount: count } = record;
+  const duration = record.networkMeasuredMillis;
   if (
     !Array.isArray(rx) ||
     !Array.isArray(tx) ||
@@ -286,6 +298,15 @@ export function parseWorkspaceResourceRollup(raw: string | null): WorkspaceResou
     delete record.networkReceivedBytes;
     delete record.networkSentBytes;
     delete record.networkSampleCount;
+    delete record.networkMeasuredMillis;
+  } else if (
+    !Array.isArray(duration) ||
+    duration.length !== starts.length ||
+    !duration.every((ms, i) =>
+      count[i] === 0 ? ms === 0 : ms === null || (isCounter(ms) && ms > 0)
+    )
+  ) {
+    delete record.networkMeasuredMillis;
   }
   return value as WorkspaceResourceRollup;
 }

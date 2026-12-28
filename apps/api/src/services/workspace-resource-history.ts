@@ -5,7 +5,6 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
-import { storeNetworkAudit } from './network-audit';
 import {
   assertFiniteInteger,
   assertFiniteMetric,
@@ -74,7 +73,7 @@ export async function storeWorkspaceResourceChunk(
   );
   const nodeId = validateWorkspaceUploadIdentity(workspace, body, uploadedByNodeId);
   assertWorkspaceResourceUploadMetadata(body);
-  const { bytes, actualSha, compressedBytes, uncompressedBytes, payload, networkAudit } =
+  const { bytes, actualSha, compressedBytes, uncompressedBytes, payload } =
     await validateWorkspaceResourceChunkBytes(env, body);
 
   const db = drizzle(env.DATABASE, { schema });
@@ -86,24 +85,6 @@ export async function storeWorkspaceResourceChunk(
   const summaryId = summaryIdFor({ projectId, workspaceId, sessionId, taskId });
   const chunkScope = scopeKey.replaceAll('/', ':');
   const chunkId = `wrchunk:${projectId}:${workspaceId}:${chunkScope}:${body.sourceVersion}:${body.chunkSequence}`;
-  // The audit has independent retention. If its write failed after the resource
-  // commit, retry it for the same chunk without applying the byte delta twice.
-  const saveAudit = async ({ startedAt, endedAt }: { startedAt: number; endedAt: number }) => {
-    if (networkAudit == null) return;
-    await storeNetworkAudit(
-      env,
-      {
-        projectId,
-        workspaceId,
-        sessionId,
-        taskId,
-        chunkId,
-        startedAt,
-        endedAt,
-      },
-      networkAudit
-    );
-  };
   const r2Key = `${buildR2Key({
     projectId,
     workspaceId,
@@ -128,7 +109,6 @@ export async function storeWorkspaceResourceChunk(
         'Resource history chunk identity already exists with a different checksum'
       );
     }
-    await saveAudit(existing);
     return {
       summaryId: existing.summaryId ?? summaryId,
       chunkId: existing.id,
@@ -354,11 +334,9 @@ export async function storeWorkspaceResourceChunk(
           'Resource history chunk identity already exists with a different checksum'
         );
       }
-      await saveAudit(committed);
       return { summaryId: committed.summaryId ?? summaryId, chunkId, idempotent: true };
     }
     r2ObjectIndexed = true;
-    await saveAudit(body);
     return { summaryId, chunkId, idempotent: false };
   } finally {
     // A thrown batch may still be in flight. Retain its attempt object until

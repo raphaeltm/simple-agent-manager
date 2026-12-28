@@ -67,7 +67,10 @@ export async function handleGetResourceHistory(
   env: Env
 ): Promise<JsonRpcResponse> {
   if (params.projectNetworkAudit === true) {
-    return prettyJsonTextResult(requestId, await getNetworkAudit(env, tokenData.projectId));
+    return prettyJsonTextResult(
+      requestId,
+      await getNetworkAudit(env, tokenData.projectId, params.networkAuditFilter)
+    );
   }
   const explicitSessionId = parseOptionalScope(params.sessionId);
   const explicitTaskId = parseOptionalScope(params.taskId);

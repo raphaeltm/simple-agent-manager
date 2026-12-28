@@ -6,6 +6,11 @@ import {
   sampleToAggregate,
   withToolStarts,
 } from '../../../../src/components/chat/resource-timeline/resource-source';
+import {
+  buildSeries,
+  summarizeUsage,
+} from '../../../../src/components/chat/resource-timeline/series';
+import { buildTimeAxis } from '../../../../src/components/chat/resource-timeline/time-axis';
 import type { ResourceToolSpan } from '../../../../src/components/chat/resource-timeline/types';
 import type {
   ResourceTimelineChunkEntry,
@@ -106,6 +111,41 @@ function rollup(start: number, minutes: number): ResourceTimelineRollup {
 }
 
 describe('network rollups', () => {
+  it.each([
+    { measured: 10_000, sent: 10_240, partial: true },
+    // Sample intervals can cross a minute boundary.
+    { measured: 61_000, sent: 62_464, partial: false },
+  ])(
+    'uses the full $measured ms even when every surviving sample measured traffic',
+    ({ measured, sent, partial }) => {
+      const roll = {
+        ...rollup(T0, 1),
+        samples: [2],
+        networkSampleCount: [2],
+        networkMeasuredMillis: [measured],
+        networkSentBytes: [sent],
+        networkReceivedBytes: [0],
+      };
+      const { chunks, runs } = indexFromApi(
+        response(
+          [chunk('c', 'ws', T0, { rollup: roll, endedAt: T0 + MINUTE })],
+          [run('ws', T0, T0 + MINUTE)]
+        )
+      );
+      const overview = chunks.flatMap((item) => item.overview);
+      const axis = buildTimeAxis(runs, 'active');
+      const series = buildSeries(overview, axis, axis.min, axis.max, 1, 5_000);
+      expect(series.sentRate).toEqual([1_024]);
+      expect(series.receivedRate).toEqual([0]);
+      expect(series.networkPartial).toEqual([partial]);
+      expect(summarizeUsage(overview, T0, T0 + MINUTE)).toMatchObject({
+        networkSentBytes: sent,
+        networkReceivedBytes: 0,
+        networkPartial: partial,
+      });
+    }
+  );
+
   it('distinguishes partial buckets, quiet intervals, and unobserved samples', () => {
     const roll = {
       ...rollup(T0, 3),
@@ -114,9 +154,17 @@ describe('network rollups', () => {
       networkReceivedBytes: [1024, 0, null],
     };
     const { chunks } = indexFromApi(response([chunk('c', 'ws', T0, { rollup: roll })], []));
-    expect(chunks[0]?.overview.map((sample) => [
-      sample.networkCoverage, sample.networkSentBytes, sample.networkReceivedBytes,
-    ])).toEqual([[0.5, 2048, 1024], [1, 0, 0], [0, null, null]]);
+    expect(
+      chunks[0]?.overview.map((sample) => [
+        sample.networkCoverage,
+        sample.networkSentBytes,
+        sample.networkReceivedBytes,
+      ])
+    ).toEqual([
+      [0.5, 2048, 1024],
+      [1, 0, 0],
+      [0, null, null],
+    ]);
   });
 });
 

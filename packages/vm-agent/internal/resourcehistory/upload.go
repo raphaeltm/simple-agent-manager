@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,25 +20,47 @@ import (
 	"time"
 )
 
+// A distinct endpoint and file suffix keep destinations out of the long-lived
+// resource archive even if either the API or the agent rolls back.
+type auditUpload struct {
+	WorkspaceID   string      `json:"workspaceId"`
+	NodeID        string      `json:"nodeId,omitempty"`
+	ChunkSequence int64       `json:"chunkSequence"`
+	StartedAt     int64       `json:"startedAt"`
+	EndedAt       int64       `json:"endedAt"`
+	NetworkAudit  *auditBatch `json:"networkAudit"`
+}
+
+const (
+	resourceSuffix = ".json"
+	auditSuffix    = ".audit"
+	// Match the ceiling for operations.networkAuditRetentionDays in
+	// admin-settings-core-definitions.ts. The API applies any shorter window.
+	maxAuditAge = 7 * 24 * time.Hour
+)
+
 func (c *Collector) flush(ctx context.Context, final bool) {
 	unlock := acquireSpoolLock(c.cfg.SpoolDir)
 	defer unlock()
-	body, ok := c.buildUpload(final)
-	if !ok {
-		return
+	resource, audit := c.buildUploads(final)
+	if resource != nil {
+		if err := c.writeSpool(*resource); err != nil {
+			c.cfg.Logger.Warn("resourcehistory: spool write failed", "error", err)
+		}
 	}
-	if err := c.writeSpool(body); err != nil {
-		c.cfg.Logger.Warn("resourcehistory: spool write failed", "error", err)
-		return
+	if audit != nil {
+		if err := c.writeSpoolFile(audit.ChunkSequence, auditSuffix, audit); err != nil {
+			c.cfg.Logger.Warn("resourcehistory: audit spool write failed", "error", err)
+		}
 	}
 	c.retrySpoolLocked(ctx)
 }
 
-func (c *Collector) buildUpload(final bool) (uploadBody, bool) {
+func (c *Collector) buildUploads(final bool) (*uploadBody, *auditUpload) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.samples) == 0 && len(c.toolSpans) == 0 && c.audit == nil {
-		return uploadBody{}, false
+		return nil, nil
 	}
 	started := c.chunkStartedAt
 	if started.IsZero() {
@@ -57,17 +78,27 @@ func (c *Collector) buildUpload(final bool) (uploadBody, bool) {
 	c.toolSpans = nil
 	c.gaps = nil
 	c.chunkStartedAt = ended
+	var audit *auditUpload
+	if c.audit != nil {
+		audit = &auditUpload{
+			WorkspaceID: c.cfg.WorkspaceID, NodeID: c.cfg.NodeID, ChunkSequence: sequence,
+			StartedAt: started.UnixMilli(), EndedAt: ended.UnixMilli(), NetworkAudit: c.audit,
+		}
+		c.audit = nil
+	}
+	if len(samples) == 0 && len(spans) == 0 {
+		return nil, audit
+	}
 	payload := chunkPayload{Version: SourceVersion, Samples: samples, ToolSpans: spans, Gaps: gaps, Notes: []string{"cpuMillis/ioReadBytes/ioWriteBytes are per-sample deltas from monotonic cgroup counters", "tool spans are workload-overlap correlation, not per-process causal attribution"}}
-	payload.NetworkAudit, c.audit = c.audit, nil
 	uncompressed, err := json.Marshal(payload)
 	if err != nil {
 		c.cfg.Logger.Warn("resourcehistory: marshal payload failed", "error", err)
-		return uploadBody{}, false
+		return nil, audit
 	}
 	compressed, err := gzipBytes(uncompressed)
 	if err != nil {
 		c.cfg.Logger.Warn("resourcehistory: gzip payload failed", "error", err)
-		return uploadBody{}, false
+		return nil, audit
 	}
 	digest := sha256.Sum256(compressed)
 	body := uploadBody{
@@ -82,7 +113,7 @@ func (c *Collector) buildUpload(final bool) (uploadBody, bool) {
 		body.Completeness["diskUnmeasured"] = true
 		body.Summary.IOReadBytes, body.Summary.IOWriteBytes = nil, nil
 	}
-	return body, true
+	return &body, audit
 }
 
 // completeness describes this chunk alone. "unsupported" says why nothing in it was measured; one
@@ -173,11 +204,17 @@ func (c *Collector) sequencePath() string {
 	return filepath.Join(c.cfg.SpoolDir, ".sequence")
 }
 
+func isSpoolFile(entry os.DirEntry) bool {
+	return entry.Type().IsRegular() && (filepath.Ext(entry.Name()) == resourceSuffix || filepath.Ext(entry.Name()) == auditSuffix)
+}
+
 func (c *Collector) loadSequenceLocked() {
-	if c.sequence > 0 {
-		return
+	// Recheck the shared sequence under the spool lock on every flush. A
+	// successor can have published while this collector drained its relays.
+	maxSequence := c.sequence
+	if maxSequence == 0 {
+		maxSequence = c.cfg.Now().UnixMilli()
 	}
-	maxSequence := c.cfg.Now().UnixMilli()
 	if data, err := os.ReadFile(c.sequencePath()); err == nil {
 		if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); parseErr == nil && parsed > maxSequence {
 			maxSequence = parsed
@@ -186,10 +223,10 @@ func (c *Collector) loadSequenceLocked() {
 	entries, err := os.ReadDir(c.cfg.SpoolDir)
 	if err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			if !isSpoolFile(entry) {
 				continue
 			}
-			sequenceText := strings.TrimSuffix(entry.Name(), ".json")
+			sequenceText := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 			if parsed, parseErr := strconv.ParseInt(sequenceText, 10, 64); parseErr == nil && parsed >= maxSequence {
 				maxSequence = parsed + 1
 			}
@@ -215,6 +252,10 @@ func (c *Collector) persistSequenceLocked() {
 }
 
 func (c *Collector) writeSpool(body uploadBody) error {
+	return c.writeSpoolFile(body.ChunkSequence, resourceSuffix, body)
+}
+
+func (c *Collector) writeSpoolFile(sequence int64, suffix string, body any) error {
 	if err := os.MkdirAll(c.cfg.SpoolDir, 0o700); err != nil {
 		return err
 	}
@@ -222,7 +263,7 @@ func (c *Collector) writeSpool(body uploadBody) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(c.cfg.SpoolDir, fmt.Sprintf("%020d.json", body.ChunkSequence))
+	path := filepath.Join(c.cfg.SpoolDir, fmt.Sprintf("%020d%s", sequence, suffix))
 	tmp, err := os.CreateTemp(c.cfg.SpoolDir, ".chunk-*")
 	if err != nil {
 		return err
@@ -254,7 +295,7 @@ func (c *Collector) enforceSpoolBudget() error {
 	var files []fileInfo
 	var total int64
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+		if !isSpoolFile(e) {
 			continue
 		}
 		info, err := e.Info()
@@ -264,7 +305,13 @@ func (c *Collector) enforceSpoolBudget() error {
 		files = append(files, fileInfo{e.Name(), info.Size(), info.ModTime()})
 		total += info.Size()
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+	// A stalled audit backend must never evict queued resource samples.
+	sort.Slice(files, func(i, j int) bool {
+		if filepath.Ext(files[i].name) != filepath.Ext(files[j].name) {
+			return filepath.Ext(files[i].name) == auditSuffix
+		}
+		return files[i].mod.Before(files[j].mod)
+	})
 	for total > c.cfg.SpoolMaxBytes && len(files) > 0 {
 		victim := files[0]
 		files = files[1:]
@@ -287,30 +334,35 @@ func (c *Collector) retrySpoolLocked(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		select {
-		case <-ctx.Done():
+	// os.ReadDir returns sequence-sorted names. Always drain ordinary samples
+	// first. Give the entire audit backlog at most one sampling interval per
+	// tick, also capped by the same timeout used for resource uploads.
+	drainSpool[uploadBody](ctx, c, entries, resourceSuffix, "workspace-resource-history")
+	auditCtx, cancel := context.WithTimeout(ctx, min(c.cfg.UploadTimeout, c.cfg.SampleInterval))
+	defer cancel()
+	drainSpool[auditUpload](auditCtx, c, entries, auditSuffix, "workspace-network-audit")
+}
+
+func drainSpool[T uploadBody | auditUpload](ctx context.Context, c *Collector, entries []os.DirEntry, suffix, endpoint string) {
+	for _, entry := range entries {
+		if ctx.Err() != nil {
 			return
-		default:
+		}
+		name := entry.Name()
+		if !entry.Type().IsRegular() || filepath.Ext(name) != suffix {
+			continue
 		}
 		path := filepath.Join(c.cfg.SpoolDir, name)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
-		var body uploadBody
+		var body T
 		if err := json.Unmarshal(data, &body); err != nil {
 			_ = os.Remove(path)
 			continue
 		}
-		if err := c.upload(ctx, body); err != nil {
+		if err := c.upload(ctx, endpoint, body); err != nil {
 			if isPermanentUploadError(err) {
 				c.cfg.Logger.Warn("resourcehistory: dropping permanently rejected spool file", "file", name, "error", err)
 				_ = os.Remove(path)
@@ -323,7 +375,10 @@ func (c *Collector) retrySpoolLocked(ctx context.Context) {
 	}
 }
 
-func (c *Collector) upload(parent context.Context, body uploadBody) error {
+func (c *Collector) upload(parent context.Context, endpoint string, body any) error {
+	if audit, ok := body.(auditUpload); ok && c.cfg.Now().Sub(time.UnixMilli(audit.EndedAt)) >= maxAuditAge {
+		return permanentUploadError{err: errors.New("audit window expired")}
+	}
 	c.mu.Lock()
 	callbackToken := c.cfg.CallbackToken
 	controlPlaneURL := c.cfg.ControlPlaneURL
@@ -338,13 +393,17 @@ func (c *Collector) upload(parent context.Context, body uploadBody) error {
 	if token == "" {
 		return errors.New("missing callback token")
 	}
+	digest := sha256.Sum256([]byte(token))
+	if c.rejectedTokens[endpoint] == digest {
+		return errors.New("waiting for replacement callback token")
+	}
 	ctx, cancel := context.WithTimeout(parent, uploadTimeout)
 	defer cancel()
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	url := strings.TrimRight(controlPlaneURL, "/") + "/api/projects/" + projectID + "/workspace-resource-history"
+	url := strings.TrimRight(controlPlaneURL, "/") + "/api/projects/" + projectID + "/" + endpoint
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -359,9 +418,19 @@ func (c *Collector) upload(parent context.Context, body uploadBody) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	err = fmt.Errorf("control plane status %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
-	if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+	// Never log a response that might echo a destination.
+	err = fmt.Errorf("%s status %d", endpoint, resp.StatusCode)
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		if c.rejectedTokens == nil {
+			c.rejectedTokens = make(map[string][sha256.Size]byte)
+		}
+		c.rejectedTokens[endpoint] = digest
+		return err
+	case http.StatusTooManyRequests, http.StatusRequestTimeout:
+		return err
+	}
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
 		return permanentUploadError{err: err}
 	}
 	return err

@@ -77,8 +77,8 @@ export function sampleToAggregate(sample: WorkspaceResourceSample): ResourceAggr
     workingSetMaxBytes: workingSet,
     ioReadBytes: measured ? (sample.ioReadBytes ?? 0) : null,
     ioWriteBytes: measured ? (sample.ioWriteBytes ?? 0) : null,
-    networkReceivedBytes: measured ? (sample.networkReceivedBytes ?? null) : null,
-    networkSentBytes: measured ? (sample.networkSentBytes ?? null) : null,
+    networkReceivedBytes: measured && !sample.gap ? (sample.networkReceivedBytes ?? null) : null,
+    networkSentBytes: measured && !sample.gap ? (sample.networkSentBytes ?? null) : null,
     oomKills: (sample.oom ?? 0) + (sample.oomKill ?? 0),
     toolCallStarts: 0,
     exact: true,
@@ -146,6 +146,15 @@ function coverage(measured: number | null | undefined, total: number | undefined
   return measured != null && total ? Math.min(1, measured / total) : undefined;
 }
 
+function networkCoverage(rollup: ResourceTimelineRollup, index: number, start: number) {
+  const measured = rollup.networkMeasuredMillis?.[index];
+  const duration = (rollup.end[index] ?? start + rollup.bucketMs) - start;
+  // Each sample belongs to the minute it ends in. Its measured interval may
+  // extend into the previous minute, so don't cap the rate denominator.
+  if (measured != null && duration > 0) return measured / duration;
+  return coverage(rollup.networkSampleCount?.[index], rollup.samples[index]);
+}
+
 export function rollupOverview(rollup: ResourceTimelineRollup): ResourceAggregate[] {
   return rollup.start.map((start, i) => ({
     start,
@@ -160,7 +169,7 @@ export function rollupOverview(rollup: ResourceTimelineRollup): ResourceAggregat
     ioWriteBytes: rollup.ioWriteBytes[i] ?? null,
     networkReceivedBytes: rollup.networkReceivedBytes?.[i] ?? null,
     networkSentBytes: rollup.networkSentBytes?.[i] ?? null,
-    networkCoverage: coverage(rollup.networkSampleCount?.[i], rollup.samples[i]),
+    networkCoverage: networkCoverage(rollup, i, start),
     oomKills: rollup.oomKills[i] ?? 0,
     toolCallStarts: rollup.toolCallStarts[i] ?? 0,
     exact: false,
@@ -262,6 +271,7 @@ export function chunkDetailFromApi(
   const samples = raw.map(sampleToAggregate);
   return {
     chunkId,
+    downsampled: detail.downsampled,
     samples: withToolStarts(
       detail.downsampled ? coverThinnedSamples(samples, raw) : samples,
       toolSpans

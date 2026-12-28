@@ -2,6 +2,7 @@ package resourcehistory
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -65,6 +66,7 @@ type Attribution struct {
 
 type Collector struct {
 	audit        *auditBatch
+	auditDrains  map[*NetworkRelay]struct{}
 	auditMaxRows int
 	cfg          Config
 
@@ -77,6 +79,7 @@ type Collector struct {
 	network        networkTarget
 	diskUnmeasured bool
 	sequence       int64
+	rejectedTokens map[string][sha256.Size]byte // protected by the workspace spool lock
 	samples        []Sample
 	gaps           []map[string]any
 	toolSpans      []ToolSpan
@@ -120,12 +123,11 @@ type ToolSpan struct {
 }
 
 type chunkPayload struct {
-	NetworkAudit *auditBatch      `json:"networkAudit,omitempty"`
-	Version      int              `json:"version"`
-	Samples      []Sample         `json:"samples"`
-	ToolSpans    []ToolSpan       `json:"toolSpans"`
-	Gaps         []map[string]any `json:"gaps,omitempty"`
-	Notes        []string         `json:"notes,omitempty"`
+	Version   int              `json:"version"`
+	Samples   []Sample         `json:"samples"`
+	ToolSpans []ToolSpan       `json:"toolSpans"`
+	Gaps      []map[string]any `json:"gaps,omitempty"`
+	Notes     []string         `json:"notes,omitempty"`
 }
 
 type summaryPayload struct {
@@ -281,9 +283,6 @@ func (c *Collector) Start(parent context.Context) {
 	if err := os.MkdirAll(c.cfg.SpoolDir, 0o700); err != nil {
 		c.cfg.Logger.Warn("resourcehistory: create spool directory failed", "error", err)
 	}
-	c.mu.Lock()
-	c.loadSequenceLocked()
-	c.mu.Unlock()
 	go c.loop(runCtx)
 }
 
@@ -314,8 +313,8 @@ func (c *Collector) Stop(ctx context.Context) {
 	if loopDone != nil {
 		<-loopDone
 	}
+	c.drainNetworkRelays(ctx)
 	c.flush(ctx, true)
-	c.retrySpool(ctx)
 }
 
 func (c *Collector) RecordACPToolCall(toolCallID string, status string, kind string, toolName string, at time.Time) {
@@ -393,8 +392,9 @@ func (c *Collector) loop(ctx context.Context) {
 			c.sample(ctx)
 			if c.shouldFlush() {
 				c.flush(ctx, false)
+			} else {
+				c.retrySpool(ctx)
 			}
-			c.retrySpool(ctx)
 		}
 	}
 }
