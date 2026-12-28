@@ -118,6 +118,7 @@ type Server struct {
 	callbackToken          string
 	devcontainerCache      *cache.Store          // Stored devcontainer images; nil when the cache is off.
 	tokenRenewal           workspaceTokenRenewal // workspace callback token renewal (workspace_callback_token_renewal.go)
+	mcpTokenRenewal        samMcpTokenRenewal    // SAM MCP token renewal (workspace_mcp_token_renewal.go)
 	callbacksTerminal      atomic.Bool
 	nodeCallbackMu         sync.Mutex // serializes identity transitions, never held over HTTP
 	callbackResumeC        chan struct{}

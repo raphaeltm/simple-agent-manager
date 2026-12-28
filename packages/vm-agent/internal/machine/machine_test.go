@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,8 @@ type stubLauncher struct {
 	// removeFails is how often Remove fails before it works.
 	removeFails int
 	hits        []seen
+	uses        map[string][]usedPart
+	hangs       string // the workspace that gives no answer when it is measured
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -199,6 +202,19 @@ func (l *stubLauncher) Stop(_ context.Context, id string) error {
 		delete(l.servers, id)
 	}
 	return nil
+}
+
+func (l *stubLauncher) Usage(ctx context.Context, id string) ([]usedPart, error) {
+	if id == l.hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.servers[id] == nil {
+		return nil, errNotRunning
+	}
+	return l.uses[id], l.unknown
 }
 
 func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
@@ -472,6 +488,46 @@ func TestBrokerGivesASlotOnlyItsOwnCalls(t *testing.T) {
 	}
 }
 
+// The MCP token renewal carries the same two credentials plus the token it renews. The token must
+// reach SAM unchanged, with the machine's node credential in place of the slot secret.
+func TestBrokerPassesOnAnMcpTokenRenewalForItsOwnWorkspaceOnly(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	one, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS1", ProjectID: "P1"})
+	two, _, _ := r.slots.allocate(createRequest{WorkspaceID: "WS2", ProjectID: "P2"})
+	do := func(path, secret string) int {
+		body := map[string]string{"nodeId": "NODE1", "nodeToken": secret, "mcpToken": "mcp-WS1"}
+		return call(r.broker, "POST", path, "workspace-token", nil, body).Code
+	}
+	// Another workspace's path is not a renewal here: it needs the slot secret, then the allow-list.
+	if got := do("/slots/WS1/api/workspaces/WS2/mcp-token/renew", one.Secret); got != 401 {
+		t.Errorf("another workspace's renewal: %d", got)
+	}
+	if got := call(r.broker, "POST", "/slots/WS1/api/workspaces/WS2/mcp-token/renew", one.Secret, nil, map[string]string{}).Code; got != 403 {
+		t.Errorf("another workspace's renewal with the slot secret: %d", got)
+	}
+	if got := do("/slots/WS1/api/workspaces/WS1/mcp-token/renew", two.Secret); got != 401 {
+		t.Errorf("renewal with another slot's secret: %d", got)
+	}
+	if got := do("/slots/WS1/api/workspaces/WS1/mcp-token/renew", one.Secret); got != 200 {
+		t.Errorf("renewal: %d", got)
+	}
+	calls := r.sam.calls("/api/workspaces/")
+	if len(calls) != 1 || calls[0].path != "/api/workspaces/WS1/mcp-token/renew" || calls[0].auth != "Bearer workspace-token" {
+		t.Fatalf("renewal forwarded as %+v", calls)
+	}
+	var sent map[string]string
+	if err := json.Unmarshal([]byte(calls[0].body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if sent["mcpToken"] != "mcp-WS1" || sent["nodeId"] != "NODE1" || sent["nodeToken"] != testNodeToken {
+		t.Errorf("SAM got a body with nodeId %q, mcpToken kept %v, node token in place %v",
+			sent["nodeId"], sent["mcpToken"] == "mcp-WS1", sent["nodeToken"] == testNodeToken)
+	}
+	if strings.Contains(calls[0].body, one.Secret) {
+		t.Error("the slot secret reached SAM")
+	}
+}
+
 func handedOver(s *Slot) { s.HandedOver = true }
 
 // SAM's create call is gone with the old service, so such a workspace can never become ready.
@@ -706,8 +762,21 @@ func (l *processLauncher) Dial(ctx context.Context, address string) (net.Conn, e
 	return containerLauncher{}.Dial(ctx, address)
 }
 func (l *processLauncher) Address(context.Context, string) (string, error) { return "", nil }
-func (l *processLauncher) RemoveAll(context.Context) error                 { return nil }
-func (l *processLauncher) Remove(ctx context.Context, id string) error     { return l.Stop(ctx, id) }
+func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, error) {
+	l.mu.Lock()
+	cmd := l.runs[id]
+	l.mu.Unlock()
+	if cmd == nil {
+		return nil, errNotRunning
+	}
+	out, err := output(ctx, "ps", "-p", strconv.Itoa(cmd.Process.Pid), "-o", "pid=,rss=,time=")
+	if err != nil {
+		return nil, err
+	}
+	return processUsage(out)
+}
+func (l *processLauncher) RemoveAll(context.Context) error             { return nil }
+func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -772,6 +841,21 @@ func TestSlotRunsTheRealAgent(t *testing.T) {
 	}
 	if w := control("stop", map[string]string{"expectedEvictionGeneration": ""}); w.Code != 200 {
 		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	// The agent hands in what it knows of the workspace's use when that stops. It learned it from the machine.
+	history := r.sam.calls("/api/projects/proj-WS1/workspace-resource-history")
+	if len(history) == 0 {
+		t.Fatal("SAM has no history of what the workspace used")
+	}
+	var chunk struct {
+		WorkspaceID  string
+		SampleCount  int
+		Summary      struct{ MemoryWorkingSetPeakBytes uint64 }
+		Completeness map[string]any
+	}
+	if err := json.Unmarshal([]byte(history[0].body), &chunk); err != nil || chunk.WorkspaceID != "WS1" || chunk.SampleCount == 0 ||
+		chunk.Summary.MemoryWorkingSetPeakBytes < 1<<20 || chunk.Completeness["status"] != "complete" || chunk.Completeness["source"] != "machine" {
+		t.Errorf("history: %+v %v", chunk, err)
 	}
 	if err := r.slots.launcher.Stop(t.Context(), "WS1"); err != nil {
 		t.Fatal(err)

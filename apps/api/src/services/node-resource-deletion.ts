@@ -182,6 +182,7 @@ export async function deleteNodeResources(
       userId,
       agentSessionStatus: 'completed',
       nowIso: now,
+      machineRemoved: true,
       reason: 'delete_node_resources_user_owned',
     });
     return result;
@@ -205,6 +206,7 @@ export async function deleteNodeResources(
     userId,
     agentSessionStatus: 'completed',
     nowIso: now,
+    machineRemoved: true,
     reason: 'delete_node_resources_strict_proof',
   });
   return result;

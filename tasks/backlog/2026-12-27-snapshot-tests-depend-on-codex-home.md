@@ -11,9 +11,9 @@ The container-runtime case picks up the host's Codex hook files (`$CODEX_STATE/h
 
 ## Context
 
-Found on 2026-12-27 while running `go test ./...` in `packages/vm-agent` from a SAM workspace. The same two tests fail on `origin/main` (105e9d3ce) and pass with `env -u CODEX_HOME`. CI does not set `CODEX_HOME`, so CI is green.
+Found on 2026-12-27 while running `go test ./...` in `packages/vm-agent` from a SAM workspace. The same two tests fail on `origin/main` (105e9d3ce) and pass with `env -u CODEX_HOME`. CI does not set `CODEX_HOME`, so CI is green. Also seen in task `01MAV2EQAN6ZJTH6RNDRQV0WW5` (a second backlog file for it was merged into this one).
 
 ## Acceptance Criteria
 
 - [ ] Both tests set or clear `CODEX_HOME` (and any related variable) themselves, so they pass with and without it in the caller's environment
-- [ ] `go test ./internal/server/` passes inside a SAM workspace with `CODEX_HOME` set
+- [ ] `go test ./internal/server/` passes inside a SAM workspace with `CODEX_HOME` set, and with it pointing at a populated directory

@@ -24,6 +24,7 @@ import { OUTBOUND_SETTINGS } from './admin-settings-outbound-definitions';
 import { OVERVIEW_BRIEF_SETTINGS } from './admin-settings-overview-brief-definitions';
 import { PROJECT_EVENT_SETTINGS } from './admin-settings-project-event-definitions';
 import { SESSION_SNAPSHOT_SETTINGS } from './admin-settings-session-snapshot-definitions';
+import { TASK_RUNNER_PLACEMENT_SETTINGS } from './admin-settings-task-runner-placement-definitions';
 import { TWO_FACTOR_SETTINGS } from './admin-settings-two-factor-definitions';
 import { AI_PROXY_SETTINGS } from './ai-proxy-settings';
 import { REPOSITORY_SETTINGS } from './artifacts/settings';
@@ -67,6 +68,7 @@ const definitions = [
   ...INFOMANIAK_SETTINGS,
   ...OPERATOR_SETTINGS,
   ...ORCHESTRATOR_SETTINGS,
+  ...TASK_RUNNER_PLACEMENT_SETTINGS,
   ...KEPT_SAVE_SETTINGS,
   ...LIFECYCLE_LATENCY_SETTINGS,
   ...OPERATIONS_TELEMETRY_SETTINGS,

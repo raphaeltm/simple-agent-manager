@@ -220,10 +220,16 @@ describe('Instant finalization writer contract', () => {
     const barrier = await stoppedBarrier(f);
     await barrier.stopped;
     try {
-      expect((await mirrors(f)).accounting).toMatchObject([{ ended_at: null }]);
+      const live = await mirrors(f);
+      expect(live.accounting).toMatchObject([{ ended_at: null }]);
       barrier.release();
       expect(await barrier.outcome).toBeNull();
       const final = await mirrors(f);
+      // The same transaction retires the slept runtime's callback generations, on workerd D1.
+      expect(final.node?.callback_generation).toEqual(expect.any(String));
+      expect(final.node?.callback_generation).not.toBe(live.node?.callback_generation);
+      expect(final.workspace?.callback_generation).toBe(final.node?.callback_generation);
+      expect(final.workspace?.callback_generation).not.toBe(live.workspace?.callback_generation);
       expect(final.accounting).toMatchObject([{ ended_at: expect.any(String) }]);
       expect(final.workspace).toMatchObject({ status: 'sleeping' });
       expect(final.node).toMatchObject({ status: 'sleeping' });

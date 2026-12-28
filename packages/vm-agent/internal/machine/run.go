@@ -301,9 +301,9 @@ func heartbeat(ctx context.Context, cp *controlPlane, slots *slotManager) error 
 		for _, files := range kept {
 			bytes += files.Bytes
 		}
-		body["metrics"] = map[string]float64{"cpuLoadAvg1": metrics.CPULoadAvg1,
+		body["metrics"] = map[string]any{"cpuLoadAvg1": metrics.CPULoadAvg1,
 			"memoryPercent": metrics.MemoryPercent, "diskPercent": metrics.DiskPercent,
-			"keptChats": float64(len(kept)), "keptBytes": float64(bytes)}
+			"keptChats": len(kept), "keptBytes": bytes, "workspaceMemory": slots.memory(ctx)}
 	}
 	var answer struct {
 		RefreshedToken string `json:"refreshedToken"`

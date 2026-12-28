@@ -100,6 +100,13 @@ export function startupCaptureQuarantineOwnershipSql(s: string): string {
   return `(${startupCaptureQuarantineSql(s)} AND ${startupFailureSleepSnapshotOwnershipSql(s)})`;
 }
 
+/** A pending or quarantined sleep of a failed start. Its owner alone settles the chat. */
+export function startupSleepHeldByOwnerSql(s: string): string {
+  return `(${s}.sleeping_at IS NULL
+      AND (${startupSleepRetryOwnerSql(s)} OR ${startupCaptureQuarantineSql(s)})
+      AND ${startupFailureSleepSnapshotOwnershipSql(s)})`;
+}
+
 /** The point-of-no-return claim owns release through the final D1 sleep commit.
  * Unlike delivery/cancellation ownership, this cannot depend on a retry deadline
  * or task status: claiming stopping clears the deadline, and task changes must

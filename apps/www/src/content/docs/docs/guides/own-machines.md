@@ -153,6 +153,15 @@ If a workspace stops or fails before SAM could save all of it, its files stay un
 SAM never deletes files of a chat you are using, or anything of your own. The machine's page shows how
 many chats sleep there and how much disk they take.
 
+## What its chats use
+
+The machine's card on the **Nodes** page shows the memory and processor use of each chat, as on a rented
+machine. Memory is at most about half a minute old. The processor numbers come every 15 minutes, so a chat that
+just started has none yet, and the card says so. The chat's **Resources** panel keeps
+[the history](/docs/guides/session-resources/). A Mac does not say what a chat reads from and writes to
+the disk, or whether it ran out of memory. The disk figure is a "—" there, and no out-of-memory warning can
+appear.
+
 ## When the machine is off or full
 
 After an update of SAM, each machine updates itself within a few minutes. A chat that needs it in that
@@ -185,8 +194,9 @@ longer serves cannot be started again there, and a sleeping one goes on from its
 
 ## Remove a machine
 
-Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it stop
-and cannot go on, so let their agents push first. SAM starts no new ones there. Chats that sleep there can
+Open the machine under **Infrastructure** and choose **Remove machine**. Chats that are open on it end
+and cannot go on, so let their agents push first. Each says that its machine was removed, and you can still
+read it. SAM starts no new ones there. Chats that sleep there can
 only go on from their backup, without what a backup leaves out.
 
 SAM cannot delete anything on a machine it no longer reaches. The files its chats left stay there.

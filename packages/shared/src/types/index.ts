@@ -1253,6 +1253,7 @@ export type {
 export {
   buildSamNotice,
   CHAT_CONTEXT_SUMMARY_SOURCE,
+  CHAT_ENDED_SOURCE,
   parseSamNotice,
   SAM_NOTICE_LIMITS,
   SAM_NOTICE_METADATA_KEY,

@@ -1,4 +1,5 @@
 import { assertNoReservedCloudflareBuilds } from '@simple-agent-manager/app-deployment';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import type { Context } from 'hono';
 
@@ -11,6 +12,7 @@ import { requireNodeOwnership } from '../../middleware/node-auth';
 import { deleteDNSRecord } from '../../services/dns';
 import { recordManualNodeDeletion } from '../../services/node-manual-deletion';
 import { listStrandedNodeTasks } from '../../services/node-stranded-tasks';
+import { finalizeWorkspaceLifecycleClosure } from '../../services/workspace-lifecycle-finalizer';
 import { completeOwnerNodeRemoval, OWNER_ATTESTED_REMOVAL_REASON } from './delete';
 
 type NodesDb = ReturnType<typeof drizzle<typeof schema>>;
@@ -43,6 +45,26 @@ export async function completeAttestedNodeRemoval(input: {
       });
     }
   }
+
+  // The attestation marked the machine's workspaces deleted with this proof. Close what still runs
+  // on them, as SAM's own teardown does (`deleteNodeResources`), before their rows are removed.
+  const workspaces = await db
+    .select({ id: schema.workspaces.id })
+    .from(schema.workspaces)
+    .where(
+      and(
+        eq(schema.workspaces.nodeId, node.id),
+        eq(schema.workspaces.userId, node.userId),
+        eq(schema.workspaces.runtimeDeletionConfirmedAt, input.runtimeTerminationConfirmedAt)
+      )
+    );
+  await finalizeWorkspaceLifecycleClosure(env, {
+    workspaceIds: workspaces.map((workspace) => workspace.id),
+    userId: node.userId,
+    agentSessionStatus: 'completed',
+    machineRemoved: true,
+    reason: 'node_manual_deletion_attested',
+  });
 
   await completeOwnerNodeRemoval({
     env,

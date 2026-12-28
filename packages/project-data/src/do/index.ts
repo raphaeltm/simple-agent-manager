@@ -532,6 +532,9 @@ export class ProjectData extends DurableObject<Env> {
    * nine alarm sources, so paying it per candidate is an N x full recompute
    * inside a single alarm tick (.claude/rules/47). A deferring caller MUST
    * recompute once when its batch completes.
+   * @param options.explanation Says in an active chat why SAM ends it. It comes before the stop,
+   * because readers leave the live connection when a chat ends, and in the same call, so that a
+   * chat never says it ended when nothing tried to end it. A repeat with the same id adds nothing.
    */
   async stopSession(
     sessionId: string,
@@ -539,8 +542,25 @@ export class ProjectData extends DurableObject<Env> {
       deferAlarm?: boolean;
       source?: 'workspace_eviction_finalization';
       guard?: sessions.SessionIdentityGuard;
+      explanation?: sessions.SessionStopExplanation;
     } = {}
   ): Promise<boolean> {
+    if (options.explanation && sessionReads.getSession(this.sql, sessionId)?.status === 'active') {
+      const { messageId, content, toolMetadata } = options.explanation;
+      try {
+        await this.persistMessage(
+          sessionId,
+          'system',
+          content,
+          toolMetadata,
+          messageId,
+          options.guard
+        );
+      } catch (error) {
+        // A chat that cannot take the explanation must still end.
+        log.warn('session_stop_explanation_failed', { sessionId, ...serializeError(error) });
+      }
+    }
     let result: ReturnType<typeof sessions.stopSession>;
     try {
       result = sessions.stopSession(this.sql, sessionId, options.guard, options);

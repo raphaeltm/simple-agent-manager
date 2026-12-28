@@ -349,6 +349,8 @@ async function runStrictCleanup(
       userId: node.user_id,
       agentSessionStatus: 'completed',
       nowIso,
+      // Also a removal that a person asked for and that could only be confirmed now.
+      machineRemoved: true,
       reason: 'node_cleanup_destroy_node_for_cleanup',
     });
 

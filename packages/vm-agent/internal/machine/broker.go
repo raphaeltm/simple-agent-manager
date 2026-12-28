@@ -53,7 +53,8 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	node := b.cp.nodePath()
 	incidents := node + "/diagnostic-incidents/"
 
-	if r.Method == http.MethodPost && path == "/api/workspaces/"+workspaceID+"/callback-token/renew" {
+	workspace := "/api/workspaces/" + workspaceID
+	if r.Method == http.MethodPost && (path == workspace+"/callback-token/renew" || path == workspace+"/mcp-token/renew") {
 		b.renewWorkspaceToken(w, r, slot, path)
 		return
 	}
@@ -67,6 +68,13 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == node+"/ready" || path == node+"/heartbeat":
 		// The machine is one node: the supervisor reports for it.
 		reply(w, http.StatusOK, map[string]string{"status": "running"})
+	case r.Method == http.MethodGet && path == "/usage":
+		used, err := b.slots.usage(r.Context(), workspaceID)
+		if err != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "not measured"})
+			return
+		}
+		reply(w, http.StatusOK, used)
 	case post && slot.ProjectID != "" && path == "/api/projects/"+slot.ProjectID+"/node-acp-heartbeat",
 		post && path == node+"/errors",
 		(post || r.Method == http.MethodPut) && strings.HasPrefix(path, incidents):
@@ -79,11 +87,14 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
-// the node's in the body. The slot sends its secret as the second.
+// the node's in the body. The slot sends its secret as the second. The workspace's MCP token renewal
+// also names the token to renew, which passes through unchanged; the control plane answers it for
+// an own machine with its designed "renewal unavailable" status, and the slot secret stays here.
 func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string) {
 	var renewal struct {
 		NodeID    string `json:"nodeId"`
 		NodeToken string `json:"nodeToken"`
+		McpToken  string `json:"mcpToken,omitempty"`
 	}
 	body, ok := readBody(w, r, maxRenewalBody)
 	if !ok {

@@ -49,7 +49,7 @@ export const INSIGHTS_TOOLS = [
           type: 'string',
           enum: [...PROJECT_LIFECYCLE_PHASE_OPERATIONS],
           description:
-            'phases: only this operation (workspace, github_cli, sleep, checkpoint, wake, runner_start or runner_wake).',
+            'phases: only this operation (workspace, github_cli, sleep, checkpoint, wake, runner_start, runner_wake or runner_placement).',
         },
         phaseNames: {
           type: 'array',

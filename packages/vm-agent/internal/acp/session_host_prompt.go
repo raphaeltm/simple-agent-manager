@@ -488,6 +488,7 @@ func (h *SessionHost) markPromptDone() {
 	// Must run before the report below so the settling downgrade rides along on
 	// the same activity callback instead of waiting for the next edge.
 	h.reconcileHarnessWorkAtPromptTurnEnd()
+	h.agentActivity.endTurn()
 	h.reportActivity("idle")
 }
 

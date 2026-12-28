@@ -168,6 +168,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 			}
 		})
 	}
+	measuresUsage(t, r, "LIVE1", in)
 	select {
 	case path := <-brokered:
 		if !strings.HasPrefix(path, "/slots/LIVE") {

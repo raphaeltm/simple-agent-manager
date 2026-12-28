@@ -45,6 +45,7 @@ import type { Env } from './env';
 import { applyCacheHeaders } from './lib/cache-headers';
 import { withRequestScopedD1Bindings } from './lib/d1-session';
 import { resolvePagesProxyTarget } from './lib/pages-proxy';
+import { runWithRequestColo } from './lib/request-colo';
 import { analyticsMiddleware } from './middleware/analytics';
 import { apiCors } from './middleware/api-cors';
 import { handleAppError } from './middleware/app-error-handler';
@@ -581,8 +582,10 @@ app.notFound((c) => {
 // (`.claude/rules/53`, `/58`, `/66`). Durable Objects are constructed by the runtime with
 // the real env and are likewise unaffected.
 export default {
+  // `runWithRequestColo` records the request's colo for placement diagnostics only
+  // (`lib/request-colo.ts`); it never affects routing or authorization.
   fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
-    app.fetch(request, withRequestScopedD1Bindings(env), ctx),
+    runWithRequestColo(request, () => app.fetch(request, withRequestScopedD1Bindings(env), ctx)),
   scheduled,
   // Email Routing deliveries for agent email triggers (preview). Raw bindings, like
   // `scheduled`: it is not a browser request.

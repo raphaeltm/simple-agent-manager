@@ -182,6 +182,18 @@ export const workspaceCallbackTokenRenewalRateLimits = sqliteTable(
   }
 );
 
+/** Per-workspace counters for SAM MCP token renewal (migration 0283). */
+export const workspaceMcpTokenRenewalRateLimits = sqliteTable(
+  'workspace_mcp_token_renewal_rate_limits',
+  {
+    workspaceId: text('workspace_id')
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    windowStart: integer('window_start').notNull(),
+    count: integer('count').notNull(),
+  }
+);
+
 // =============================================================================
 // Sessions (BetterAuth)
 // =============================================================================

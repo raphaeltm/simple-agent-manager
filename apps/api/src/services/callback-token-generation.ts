@@ -6,7 +6,9 @@
  * `callback_generation` on the row in the same D1 write that reactivates it, and every
  * credential minted for the new runtime carries the new value (`cgen` claim). A token
  * whose claim differs from its row belongs to a retired runtime and is rejected, even
- * though it is unexpired and the workspace is active again.
+ * though it is unexpired and the workspace is active again. An Instant sleep rotates both
+ * rows again when it commits (`instant-sleep-credential-retirement.ts`), so nothing the
+ * slept container issued is accepted while it is asleep.
  *
  * NULL on the row means "never rotated": tokens minted before generations existed carry
  * no claim and match it, so a deploy does not invalidate running workspaces, while the

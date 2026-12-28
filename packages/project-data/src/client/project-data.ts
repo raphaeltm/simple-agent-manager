@@ -541,6 +541,8 @@ export async function stopSession(
   options?: {
     lifecycleSource?: 'workspace_eviction_finalization';
     guard?: ProjectDataSessionIdentityGuard;
+    /** Say in the chat why it ends. Nothing else would end this chat later, so the call is retried. */
+    explanation?: import('../do/sessions').SessionStopExplanation;
   }
 ): Promise<boolean> {
   await assertExactWriteAllowedIfArchiveEnabled(env, projectId, sessionId, 'stopSession');
@@ -552,16 +554,21 @@ export async function stopSession(
     reason: 'session_stopped',
     source,
   });
-  const stub = await getStub(env, projectId);
+  const stop = (stub: DurableObjectStub<ProjectData>) =>
+    options
+      ? stub.stopSession(sessionId, {
+          source: options.lifecycleSource,
+          guard: options.guard,
+          explanation: options.explanation,
+        })
+      : stub.stopSession(sessionId);
   let stopped: boolean;
   try {
-    stopped =
-      options?.lifecycleSource || options?.guard
-        ? await stub.stopSession(sessionId, {
-            source: options.lifecycleSource,
-            guard: options.guard,
-          })
-        : await stub.stopSession(sessionId);
+    stopped = options?.explanation
+      ? // Repeating it is safe: the message has a fixed id, and a chat ends once. If only the
+        // answer of the first try was lost, the repeat reports `false` and no event is recorded.
+        await callProjectDataWithRetry(env, projectId, 'stopSession', stop, 'idempotent_read')
+      : await stop(await getStub(env, projectId));
   } catch (error) {
     if (
       options?.guard &&
