@@ -1,5 +1,13 @@
 # Keep a long-running agent's SAM tools working
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3307 (`1edf294e03eb`, merged
+> 2026-12-27, `main` CI green), followed by #3319 and #3322. Renewal on your own Mac is still open
+> in draft #3328.
+>
+> The two staging boxes stay open. According to the evidence in #3307, staging showed
+> `mcp_token.rotated` and working tools after a rebuild, but no replayed exchange and no refusal
+> log. Ordered tests cover those two.
+
 SAM task `01MAV2F9Y8PSKFVH94FN8PYRS2`, branch `sam/keep-long-running-agents-8pyrs2`.
 
 ## Problem
@@ -51,8 +59,8 @@ Two improvements are planned, in two PRs:
 - [x] Review fixes: replay re-reads the workspace before answering; a marker whose replacement is
       not yet visible answers 503 (retryable); idle refresh never writes a TTL under KV's 60 s
       minimum; reviewer probes ported as tests, every guard proven discriminating
-- [ ] Local validation (lint, typecheck, tests, quality checks)
-- [ ] Local reviewers
+- [x] Local validation (lint, typecheck, tests, quality checks)
+- [x] Local reviewers
 - [ ] Staging: replayed exchange after a restart, and refusal logs
 
 ## Acceptance criteria

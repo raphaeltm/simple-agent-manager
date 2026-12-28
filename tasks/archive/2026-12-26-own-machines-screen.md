@@ -39,7 +39,7 @@ several screens describe such a machine with words meant for rented servers.
 
 - [x] `PATCH /api/machines/:nodeId`: rename, and move to another pool with the same permission checks as adding
 - [x] Moving refuses or explains when chats are open; membership stays in exactly one pool
-  (the form says that open chats keep running and new ones follow the pool)
+      (the form says that open chats keep running and new ones follow the pool)
 
 ### Screen
 
@@ -56,9 +56,9 @@ several screens describe such a machine with words meant for rented servers.
 
 - [x] Help page: what you need (Docker), joining, what agents may do, power cuts, removing and uninstalling
 - [x] Self-hosting and API docs updated; the "+" session limitation noted
-  (`guides/own-machines.md`, linked from compute pools; self-hosting needed no change because joining
-  needs no setup by the installation. The "+" problem is older and happens on cloud machines too:
-  `tasks/backlog/2026-12-26-workspace-plus-session-is-invisible.md`)
+      (`guides/own-machines.md`, linked from compute pools; self-hosting needed no change because joining
+      needs no setup by the installation. The "+" problem is older and happens on cloud machines too:
+      `tasks/backlog/2026-12-22-workspace-plus-menu-agent-invisible-on-chat-workspace.md`)
 
 ## Acceptance criteria
 

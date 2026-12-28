@@ -242,8 +242,8 @@ Accepted, not changed:
 
 Follow-ups filed:
 
-- `tasks/backlog/2026-12-24-mermaid-image-nodes-load-third-party-images.md`
-- `tasks/backlog/2026-12-24-library-preview-conditional-requests.md`
+- `tasks/backlog/2026-12-25-chat-markdown-loads-outside-images.md`
+- `tasks/backlog/2026-12-25-kept-chat-attachment-read-caching.md`
 
 ## Found while testing
 

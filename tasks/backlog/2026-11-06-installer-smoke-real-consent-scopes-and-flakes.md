@@ -37,3 +37,4 @@ only on propagation responses, explain `health=500` on a fresh upload) moved to
 `2026-12-10-installer-staging-smoke-propagation-flakes.md`, which tracks the same edge-propagation
 class with newer evidence. The readiness loop in `apps/installer/scripts/staging-smoke.ts` now logs
 the status and `cf-ray` and retries only 401/404/503. The claim and landing steps still do not.
+(2026-12-28: that file was removed as shipped. #3176 made the claim and landing steps retry too.)

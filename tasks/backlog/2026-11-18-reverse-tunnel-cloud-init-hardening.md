@@ -1,5 +1,11 @@
 # Reverse-tunnel cloud-init hardening (L18 security review LOWs)
 
+> **Reconciliation 2026-12-28:** the frps criterion is met in the repository
+> (`deploy/selfhost/frps/frps.toml:27-30`, `selfhost/reverse-tunnel/authz.ts:187`,
+> `node-reverse-tunnel-authz.test.ts:91`). The live box was not checked, so its box stays open. The
+> rest is unchanged. #3318 made Cloudflare Tunnel the default for new managed nodes, so the
+> `cloudflared` items now matter for ordinary nodes.
+
 ## Problem
 
 The security review of L18 (PR #2885, reverse-tunnel cloud-init) found no CRITICAL, HIGH or
@@ -25,7 +31,7 @@ next touches `packages/cloud-init/src/reverse-tunnel.ts`.
    enforcement is the box's frps (`allowPorts` = lease range, `proxyBindAddr = 127.0.0.1`) and
    the authorization plugin comparing `remotePort` with the lease (L22 front-door criteria).
 3. Parity hardening for both connector units and downloads: `curl --proto '=https'
-   --proto-redir '=https'`; `RestrictNamespaces=yes`, `ProtectProc=invisible`,
+--proto-redir '=https'`; `RestrictNamespaces=yes`, `ProtectProc=invisible`,
    `SystemCallArchitectures=native`, `UMask=0077`; write `credential.env` under `umask 077`.
 4. Boot secrets are written by cloud-init `write_files`, which opens the file under the process
    umask, writes, then chmods (CodeRabbit on #2885). This applies to the reverse-tunnel

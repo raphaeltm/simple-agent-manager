@@ -1,5 +1,14 @@
 # Simplify VM Agent Architecture
 
+> **Reconciliation 2026-12-28:** the agent session handlers are out of `workspaces.go`
+> (`agent_session_create.go:48`, `agent_session_lifecycle.go:27`); `server.go` is 330 lines and
+> `workspaces.go` 185.
+>
+> Still open: split `SessionHost`, one place for auth helpers, one control-plane reporter,
+> `internal/errors`, the workspace state machine, and removing `gitPushResult`
+> (`server_task_callbacks.go:187-201`) with the outdated push-guard comments on `DefaultBranch`
+> (`server.go:216`).
+
 > **Reconciliation 2026-10-26:** #2355 (`b467f3898`, released by #2363) removed the platform git
 > commit, push and `gh pr create` path from `internal/server/server.go`, so the
 > `internal/workspacegit/` extraction item is moot; only the `gitPushResult` payload type is left
@@ -36,7 +45,7 @@ The Go VM agent (`packages/vm-agent/`) has grown into a complex system where res
   - `SessionViewerGroup` — viewer management with its own lock
   - `SessionPrompt` — prompt state machine encapsulating the 3 prompt-related mutexes
   - Document lock ordering to prevent deadlocks
-- [ ] Extract agent session handlers from `workspaces.go` into `agent_session_handlers.go`
+- [x] Extract agent session handlers from `workspaces.go` into `agent_session_handlers.go`
 - [ ] Extract git operations from `server.go` into `internal/workspacegit/`:
   - `GitPusher` struct with `PushChanges()` and `CreatePR()` methods
   - Move task completion callback git logic out of server package

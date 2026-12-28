@@ -1,5 +1,9 @@
 # Several workspace keyboard shortcuts cannot fire
 
+> **Reconciliation 2026-12-28:** the new-terminal shortcut went away with terminals (#3246). Still
+> open: Shift+/ (`apps/web/src/lib/keyboard-shortcuts.ts:163-169,202-206`), Ctrl+Tab and
+> Ctrl+Shift+Tab (`:121-134`), and the Playwright test.
+
 ## Problem
 
 `apps/web/src/lib/keyboard-shortcuts.ts` defines shortcuts the page cannot receive or match:

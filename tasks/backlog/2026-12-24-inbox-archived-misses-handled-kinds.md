@@ -1,5 +1,10 @@
 # Inbox Archived misses some handled items
 
+> **Reconciliation 2026-12-28:** #3263 lists permissions you declined and then archived
+> (`packages/operations/src/inbox-list-core.ts`, about lines 167-200). Still open: done tasks,
+> closed problems, pending permissions you archived, decided secrets and approvals, the handled-time
+> label, tests per kind, and the guide note (`inbox.md`, about lines 59-61).
+
 ## Problem
 
 The Inbox **Archived** view lists questions, reviews, results and tasks you archived or answered,

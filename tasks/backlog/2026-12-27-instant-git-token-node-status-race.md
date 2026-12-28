@@ -21,6 +21,17 @@ differed only in `expectedNodeStatus: creating` vs `currentNodeStatus: running`.
 appears on staging2 at 2026-12-27T05:21:58Z, 2026-12-26T21:35:16Z and 2026-12-26T06:42:57Z,
 before PR #3304 was deployed there, so it predates that PR.
 
+`2026-12-23-instant-session-artifacts-clone-auth` was merged into this file on 2026-12-28. It recorded
+the same clone error on staging2 for an Artifacts-backed project (`test-project`), started with
+`POST /api/projects/:projectId/sessions/start`:
+
+- 2026-12-23, verifying PR #3244: task `01MAHYJBSRQ5MBXRNRQBK6BQ4C`. No git-token status was recorded.
+- 2026-12-26, verifying PR #3286: task `01MARHCZ16ZVJC9QVMWZ5EEBAP`. The container's only git-token
+  request, 3.4 seconds after the start, was answered 410. A second session 50 seconds later worked.
+
+That this race caused those two failures is inferred from the 410 and the timing, not reproduced. If an
+Artifacts project still fails to clone once this is fixed, look for a second cause.
+
 Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 `apps/api/src/services/workspace-callback-identity.ts`,
 `packages/vm-agent/internal/server/standalone_workspace.go` (`standaloneCloneSpec`).
@@ -35,3 +46,5 @@ Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 - [ ] Control: a terminal node status in the same window is still refused.
 - [ ] Consider whether the standalone clone should fail with a clear "could not get clone
       credentials" error instead of trying an anonymous clone after a 410.
+- [ ] An Instant session on an Artifacts-backed project clones and starts the agent on staging, and a
+      regression test covers the Instant clone credentials for an Artifacts remote.

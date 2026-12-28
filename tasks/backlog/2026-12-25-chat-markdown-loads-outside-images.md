@@ -23,11 +23,20 @@ Not caused by that PR; the chat renderer behaved this way before it.
 
 ## Also: an image named in a Mermaid diagram
 
-A Mermaid diagram node that contains an `img` tag can also load an outside image. Mermaid lays
-the diagram out in the live page before its SVG is sanitized (`renderMermaidSvg` in
-`packages/acp-client/src/mermaid.ts`), so the image can be fetched once while the diagram
-renders. `apps/www/src/content/docs/docs/architecture/security.md` records this under "Mermaid
-diagrams". Cover it in the same fix.
+A Mermaid diagram can also load an outside image, in two ways: a node that contains an `img` tag,
+and the image shapes (for example `imageSquare`) that take an `img` URL. Mermaid 12.4.0 loads the
+image while it lays the diagram out (`new Image(); img.src = node.img`), before its SVG is
+sanitized. `renderMermaidSvg` (`packages/acp-client/src/mermaid.ts`) sets `securityLevel: 'strict'`
+and `htmlLabels: false`, which do not stop this. The image shapes were found by reading Mermaid's
+source in the security review of PR #3261 and have not been reproduced in a browser.
+`apps/www/src/content/docs/docs/architecture/security.md` records the risk under "Mermaid
+diagrams". Cover it in the same fix. (`2026-12-24-mermaid-image-nodes-load-third-party-images` was
+merged into this file on 2026-12-28.)
 
-- [ ] A diagram whose node names an outside image makes no request to another origin, in the
-      chat and in Library markdown, with a test that fails on such a request.
+- [ ] Reproduce in a browser: a diagram with an image shape, and a request observed to the other
+      site.
+- [ ] A diagram whose node names an outside image, by tag or by shape, makes no request to another
+      origin, in the chat and in Library markdown, with a test that fails on such a request (strip
+      or refuse image nodes before rendering, or a Content Security Policy `img-src` that the
+      diagram cannot escape).
+- [ ] The security docs say what a diagram may and may not load.

@@ -45,4 +45,6 @@ SAM task 01M81BDBB06P0THXYZMKKYF4EW, idea 01M7ZNTMP0S9HKJ4047HHEB48K. Branch `sa
 
 ## Outcome
 
+(2026-12-28: the follow-up file cited here was removed. #3246 removed terminals from SAM.)
+
 PR #2973. Local geometry audit 12/12 on 4 viewports. Staging real-VM geometry checks pass at 375x667 and 1280x800 (see PR evidence comment); the replay-before-fit line overwrite is a known pre-existing defect, deferred. Follow-up filed: `tasks/backlog/2026-11-22-terminal-replay-before-fit-overwrites-line.md`. Upstream behaviour change documented in the PR: xterm 6 mouse-wheel scroll step.

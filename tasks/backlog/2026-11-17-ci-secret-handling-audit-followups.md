@@ -1,5 +1,10 @@
 # CI secret-handling audit: remaining risks
 
+> **Reconciliation 2026-12-28:** item 4 is obsolete: #3292 deleted
+> `devcontainer-cache-experiments.yml`. Items 1, 2, 3 and 5 are still open
+> (`deploy-reusable.yml:264`, `setup-token.ts:22`, `deploy.mjs:354`). Item 3 also applies to
+> `prepare-codex-runtime-artifact.sh:32`, which the list below misses.
+
 Found by the audit of every workflow and the scripts they call for SAM task
 01M7M4PMFV7ATSA5GJNXGKCXDT (policy 795e72a6, `.claude/rules/83-no-secret-readback-in-ci.md`).
 None of these prints a secret today. Each leaves a value GitHub may not mask in runner memory,
@@ -30,6 +35,7 @@ registry-credential dump were fixed in that task.
    - verify-pages-domain.sh (3)
 
    Pass them in a header file or with `-H @file` instead of an argument.
+
 4. **devcontainer-cache-experiments.yml**:
    - The R2 keys are put into `CACHE_ARGS` on the `docker buildx` command line, and that
      output is `tee`'d to the log.
@@ -47,7 +53,7 @@ registry-credential dump were fixed in that task.
 - [ ] 1 and 2: pass shared-engine secrets one by one through env, not a JSON bundle, and register
       masks in the parent process
 - [ ] 3: move bearer tokens off curl command lines
-- [ ] 4: R2 cache credentials through a BuildKit secret or env, not a command-line string;
+- [x] Obsolete (#3292 deleted the workflow): 4: R2 cache credentials through a BuildKit secret or env, not a command-line string;
       redact or drop the `tee` of push output; scope the registry password to one step
 - [ ] 5: mask the minted client secret right after it is created
 - [ ] Extend `pnpm quality:no-secret-readback` if any of these turns out to have a mechanical

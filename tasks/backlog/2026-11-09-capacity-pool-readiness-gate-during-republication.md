@@ -72,7 +72,7 @@ unaffected.
 
 ## Also: a person's edit republishes the whole catalog on the next refresh
 
-Found while building `tasks/active/2026-11-09-compute-pool-editor-redesign.md`. The candidate
+Found while building `tasks/archive/2026-11-09-compute-pool-editor-redesign.md`. The candidate
 publication digest (`candidateSetDigest()` in
 `apps/api/src/services/default-capacity-pool-candidates-publication.ts`) includes each row's
 `status` and `authorityGeneration` (whose hash also includes status). A pool edit changes statuses,

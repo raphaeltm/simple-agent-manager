@@ -1,5 +1,8 @@
 # Provider orphan inventory recovery and diagnostics
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3195 (`6e65aa33280b`, merged
+> 2026-12-22, `main` CI green).
+
 ## Problem and design
 
 A failed provider inventory read leaves reconciliation without any safe candidates. The current path returns a count and logs an unstructured error without identifying the credential or operation durably. Retry an idempotent transient inventory read once within the existing request and sweep budgets. Continue to fail the sweep for unresolved platform and shared-infrastructure failures; isolate user/project account failures. Preserve all exact ownership and final resource revalidation guards.
@@ -18,7 +21,7 @@ Business logic and security sensitive change in the API scheduled path. No new e
 - [x] Cover isolation, timeout/budget, persistence failure, deletion failure and infrastructure controls.
 - [x] Run relevant tests, lint, typecheck, build and specialist reviews.
 - [x] Deploy through the freer staging service; verify clean run and simulated failure without provisioning.
-- [ ] Complete review/CI gates, merge and watch main CI.
+- [x] Complete review/CI gates, merge and watch main CI.
 - [x] Add PR link to the private tracking idea; production verification waits for owner-approved release.
 
 ## Acceptance

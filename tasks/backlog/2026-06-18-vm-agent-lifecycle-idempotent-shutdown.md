@@ -1,5 +1,13 @@
 # VM Agent Lifecycle Ownership and Idempotent Shutdown
 
+> **Reconciliation 2026-12-28:** the PTY lock item is obsolete (#3246 removed `internal/pty`), and
+> the workspace-wide stop now runs outside the lock
+> (`packages/vm-agent/internal/server/workspaces.go:79-103`).
+>
+> Still open: stop session hosts outside `sessionHostMu` in `Server.Stop` and `stopSessionHost`
+> (`workspaces.go:44-56`), close `eventStore` (opened at `server_constructor.go:150`), make
+> `messagereport.Reporter.Shutdown` safe to call twice (`reporter.go:317-326`), and the tests.
+
 > **Reconciliation 2026-10-26:** no change to the open items: `Stop` still never closes
 > `eventStore` and still stops hosts and PTY sessions under the locks (`server_shutdown.go:26-40`).
 > Pointers moved: `eventstore.New` is now `packages/vm-agent/internal/server/server.go:556`, and
@@ -76,7 +84,7 @@ The idea and audit context identify these concrete risks:
 - [ ] Make `Server.Stop` idempotent and return the first shutdown result on repeated calls.
 - [ ] Ensure `Server.Stop` closes/stops server-owned event store and resource monitor.
 - [ ] Stop ACP session hosts with collect-then-stop semantics outside `sessionHostMu`.
-- [ ] Remove PTY session cleanup from broad `workspaceMu` critical sections where feasible.
+- [x] Obsolete (#3246): Remove PTY session cleanup from broad `workspaceMu` critical sections where feasible.
 - [ ] Make `errorreport.Reporter.Shutdown` idempotent and safe under concurrent callers.
 - [ ] Make `messagereport.Reporter.Shutdown` idempotent and safe under concurrent callers.
 - [ ] Add focused tests for `Server.Stop` idempotency and owned resource shutdown.

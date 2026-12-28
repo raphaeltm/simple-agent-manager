@@ -1,5 +1,21 @@
 # VM Agent Process Lifecycle & Long-Running Stability
 
+> **Reconciliation 2026-12-28:** #3246 removed human terminals and `internal/pty`, so every PTY item
+> (Phase 5) is obsolete. #3303 added retries for the node-ready callback
+> (`packages/vm-agent/internal/server/node_health_reporter.go:67-99`).
+>
+> Still open:
+>
+> - `TimeoutStopSec`, `KillMode` and `SuccessExitStatus`
+>   (`packages/cloud-init/src/template.ts:188-189`).
+> - A retry for the first JWKS fetch (`internal/auth/jwt.go:67-91`).
+> - Releasing a SessionHost after its last restart
+>   (`internal/acp/session_host_process.go:354-372`).
+> - Counts in `/health`, and pprof (`internal/server/routes.go:13-18`).
+> - Session visibility and bulk stop, or a recorded decision that automatic sleep makes them
+>   unnecessary.
+> - The 24-hour staging check, and tests.
+
 > **Reconciliation 2026-10-26:** No merge since 10-12 touched the open scope; `/health` still
 > returns only `status` (`packages/vm-agent/internal/server/routes.go:13-18`). Pointer fixes: the
 > systemd lines are `packages/cloud-init/src/template.ts:254-255`, the max-restarts handler is
@@ -22,8 +38,8 @@
 >   - Phase 5 cancellable PTY reader (`pty/session.go:219`); Phase 1c release crashed
 >     SessionHosts (`acp/session_host_process.go:320-338`); Phase 7 counts in `/health`, pprof.
 >   - Decide whether idle auto-suspend made Phase 1b bulk-stop and the 1d session cap unneeded.
-> - **Moot/dropped:** the proposed `PTY_ORPHAN_GRACE_PERIOD` default (drop it: it conflicts with
->   `2026-02-17-persistent-terminal-sessions.md`); the Non-Goals and Future Considerations
+> - **Moot/dropped:** the proposed `PTY_ORPHAN_GRACE_PERIOD` default (terminals were removed
+>   in #3246); the Non-Goals and Future Considerations
 >   (sessions now suspend and resume without losing context, PRs #183 and #1785).
 
 **Created**: 2026-02-24
@@ -35,6 +51,7 @@
 Production logs from node `01KJ6BHZ54NHE6EZ8J24MPCXSC` on 2026-02-24 revealed multiple interrelated issues that together indicate a **resource management problem** in the VM agent's process lifecycle. The node had been running for approximately 24 hours before critical failures began.
 
 The observed failure sequence:
+
 1. **03:59** — Client disconnected after ~37 min idle (client-side, not a bug)
 2. **07:30** — Superfluous `WriteHeader` warnings during session reconnection
 3. **07:30–07:32** — Rapid viewer attach/detach churn (~6 cycles in 110 seconds)
@@ -43,7 +60,7 @@ The observed failure sequence:
 6. **07:41** — Post-restart DNS resolution failures (systemd-resolved at 127.0.0.53 refused connections)
 7. **07:45** — Stale PTY sessions produced I/O errors on restart
 
-Additionally: the user was unable to connect new agents to a *different* workspace on the same node at ~07:40, suggesting Docker daemon resource exhaustion. The user also reports that over time, opening and closing chat sessions leads to a growing list of ACP processes that require manual cleanup.
+Additionally: the user was unable to connect new agents to a _different_ workspace on the same node at ~07:40, suggesting Docker daemon resource exhaustion. The user also reports that over time, opening and closing chat sessions leads to a growing list of ACP processes that require manual cleanup.
 
 ### Design Constraint: ACP Sessions Must Be Long-Lived
 
@@ -58,6 +75,7 @@ The conversation context inside an ACP session is irreplaceable. Claude Code's `
 ### What Already Works
 
 The system already has partial orphan detection and recovery:
+
 - `listAgentSessionsLive()` enriches sessions with `hostStatus` and `viewerCount` from the running SessionHost
 - `isOrphanedSession()` identifies sessions alive on the VM but marked stopped in the DB
 - `OrphanedSessionsBanner` shows recovered sessions and offers a "Stop All" action
@@ -67,6 +85,7 @@ The system already has partial orphan detection and recovery:
 ### What's Missing
 
 Despite the existing orphan recovery, users still accumulate invisible resource burden:
+
 - **No resource visibility**: Users can't see how many processes are running, how much memory they're consuming, or how close the node is to capacity
 - **No proactive session management**: The only way to stop sessions is one-by-one in the sidebar or via the orphaned sessions banner (which auto-dismisses after 15 seconds)
 - **No concurrent session limits**: Nothing prevents a user from creating 50 simultaneous agent sessions, each running a `docker exec` process
@@ -78,6 +97,7 @@ Despite the existing orphan recovery, users still accumulate invisible resource 
 ### Primary Issue: Accumulated Process Resources Without User-Facing Limits
 
 Over 24 hours of use, each chat session creates a `docker exec` agent process that (correctly) survives viewer disconnection. The resource cost per session:
+
 - A `docker exec` CLI process on the host
 - A corresponding process inside the container (the ACP agent itself)
 - Stdin/stdout/stderr pipe file descriptors
@@ -86,6 +106,7 @@ Over 24 hours of use, each chat session creates a `docker exec` agent process th
 - A message buffer (up to 5000 messages × ~1KB each ≈ 5MB per session)
 
 With no per-node session limits and no user tools for bulk session management, dozens of processes accumulate. Eventually the Docker daemon becomes resource-exhausted (too many concurrent exec sessions), cascading into:
+
 - New agent processes can't start (user can't connect agents)
 - `docker exec` processes become unresponsive to kill signals
 - Service shutdown hangs waiting for docker processes to die
@@ -140,30 +161,34 @@ Crashed sessions (where the agent process exited abnormally and couldn't be rest
 - Expose the current/max count in the `/health` endpoint and the session management UI
 
 **Affected files:**
-| File | Change |
-|------|--------|
-| `apps/web/src/components/WorkspaceSidebar.tsx` | Session resource visibility, bulk management |
-| `apps/web/src/pages/Workspace.tsx` | Session management panel/modal |
-| `apps/web/src/lib/session-utils.ts` | Session age/activity helpers |
-| `packages/vm-agent/internal/acp/session_host.go` | Resource cleanup for crashed sessions |
-| `packages/vm-agent/internal/server/agent_ws.go` | Concurrent session limit check |
-| `packages/vm-agent/internal/config/config.go` | `MAX_CONCURRENT_AGENT_SESSIONS` env var |
+
+| File                                             | Change                                       |
+| ------------------------------------------------ | -------------------------------------------- |
+| `apps/web/src/components/WorkspaceSidebar.tsx`   | Session resource visibility, bulk management |
+| `apps/web/src/pages/Workspace.tsx`               | Session management panel/modal               |
+| `apps/web/src/lib/session-utils.ts`              | Session age/activity helpers                 |
+| `packages/vm-agent/internal/acp/session_host.go` | Resource cleanup for crashed sessions        |
+| `packages/vm-agent/internal/server/agent_ws.go`  | Concurrent session limit check               |
+| `packages/vm-agent/internal/config/config.go`    | `MAX_CONCURRENT_AGENT_SESSIONS` env var      |
 
 ### Phase 2: Process Group Management
 
 Ensure `docker exec` processes and their children are properly killed as a group. This makes `Stop()` reliable and prevents zombie processes.
 
 **Key changes:**
+
 - Set `cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}` in `StartProcess()` so the docker exec process gets its own process group
 - In `Stop()`, implement a graceful stop sequence: close stdin → SIGTERM to process group → wait with timeout (5s) → SIGKILL to process group → wait
 - Add a context-based timeout to `Stop()` (e.g., 10 seconds total) so it doesn't block indefinitely
 
 **Affected files:**
-| File | Change |
-|------|--------|
+
+| File                                        | Change                                          |
+| ------------------------------------------- | ----------------------------------------------- |
 | `packages/vm-agent/internal/acp/process.go` | Process group setup, graceful stop with timeout |
 
 **Best practices reference:**
+
 - [Go process group management](https://www.stormkit.io/blog/hunting-zombie-processes-in-go-and-docker) — Use `Setpgid: true` and negative PGID kill
 - [Docker zombie process handling](https://academy.fpblock.com/blog/2016/10/docker-demons-pid1-orphans-zombies-signals/) — PID 1 adoption and reaping
 
@@ -172,6 +197,7 @@ Ensure `docker exec` processes and their children are properly killed as a group
 Improve the systemd service definition for robust shutdown and restart.
 
 **Key changes:**
+
 ```ini
 [Service]
 TimeoutStopSec=45
@@ -189,11 +215,13 @@ StartLimitBurst=5
 - `StartLimitBurst=5` in 300s — Prevent restart loops on persistent failures
 
 **Affected files:**
-| File | Change |
-|------|--------|
+
+| File                                  | Change                         |
+| ------------------------------------- | ------------------------------ |
 | `packages/cloud-init/src/template.ts` | Update systemd unit definition |
 
 **Best practices reference:**
+
 - [systemd service documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) — Official reference for TimeoutStopSec, KillMode
 - [systemd KillMode and graceful shutdown](https://ihaveabackup.net/2022/01/30/systemd-killmodes-multithreading-and-graceful-shutdown/) — Mixed mode for multi-process services
 
@@ -202,19 +230,22 @@ StartLimitBurst=5
 Add retry with exponential backoff for network-dependent startup operations.
 
 **Key changes:**
+
 - Wrap JWK fetch in a retry loop: initial 2s delay, exponential backoff to 30s, max 5 attempts
 - Wrap node ready callback in a retry loop: same parameters
 - Add DNS readiness check (resolve the API hostname) before attempting either
 - Log each retry attempt at WARN level
 
 **Affected files:**
-| File | Change |
-|------|--------|
-| `packages/vm-agent/internal/auth/jwt.go` | Retry loop for JWKS fetch |
+
+| File                                                | Change                        |
+| --------------------------------------------------- | ----------------------------- |
+| `packages/vm-agent/internal/auth/jwt.go`            | Retry loop for JWKS fetch     |
 | `packages/vm-agent/internal/bootstrap/bootstrap.go` | Retry loop for ready callback |
-| `packages/vm-agent/main.go` | Optional DNS readiness check |
+| `packages/vm-agent/main.go`                         | Optional DNS readiness check  |
 
 **Best practices reference:**
+
 - [systemd-resolved DNS failures](https://github.com/systemd/systemd/issues/21123) — Known issue where resolved stops resolving silently
 - [Docker DNS with systemd-resolved](https://pedro.tec.br/fixing-docker-dns-resolution-issues-with-systemd-resolved-on-linux/) — Configuring fallback DNS
 
@@ -223,19 +254,22 @@ Add retry with exponential backoff for network-dependent startup operations.
 Fix goroutine leaks and enable orphan cleanup for terminal sessions (these ARE safe to auto-cleanup since terminal sessions are stateless — unlike ACP sessions, there's no irreplaceable context).
 
 **Key changes:**
+
 - Pass `context.Context` to `StartOutputReader()` and select on `ctx.Done()` alongside the PTY read
 - Set a reasonable default `PTY_ORPHAN_GRACE_PERIOD` (e.g., 5 minutes) instead of disabled
 - Use `sync.WaitGroup` to track output reader goroutines so `CloseAllSessions()` can wait for them
 - In `Close()`, ensure PTY file descriptor is closed BEFORE killing the process (closing the fd unblocks the reader goroutine)
 
 **Affected files:**
-| File | Change |
-|------|--------|
-| `packages/vm-agent/internal/pty/session.go` | Context-aware output reader, WaitGroup |
-| `packages/vm-agent/internal/pty/manager.go` | Default grace period, WaitGroup tracking |
-| `packages/vm-agent/internal/config/config.go` | Default for `PTY_ORPHAN_GRACE_PERIOD` |
+
+| File                                          | Change                                   |
+| --------------------------------------------- | ---------------------------------------- |
+| `packages/vm-agent/internal/pty/session.go`   | Context-aware output reader, WaitGroup   |
+| `packages/vm-agent/internal/pty/manager.go`   | Default grace period, WaitGroup tracking |
+| `packages/vm-agent/internal/config/config.go` | Default for `PTY_ORPHAN_GRACE_PERIOD`    |
 
 **Best practices reference:**
+
 - [Go goroutine leak prevention](https://dev.to/serifcolakel/go-concurrency-mastery-preventing-goroutine-leaks-with-context-timeout-cancellation-best-1lg0) — Context-based cancellation patterns
 - [creack/pty cleanup](https://github.com/creack/pty) — Known issue: io.Copy goroutine blocks until next keystroke; close the fd to unblock
 - [uber-go/goleak](https://github.com/uber-go/goleak) — Use in tests to detect goroutine leaks
@@ -245,16 +279,19 @@ Fix goroutine leaks and enable orphan cleanup for terminal sessions (these ARE s
 Prevent double header writes on WebSocket error paths.
 
 **Key changes:**
+
 - In `handleAgentWS()`, after `upgrader.Upgrade()` fails, do not call any additional write functions on the ResponseWriter (gorilla/websocket already writes the error response)
 - Add a `responseWriterWrapper` that tracks whether `WriteHeader` has been called and silently drops duplicate calls (defensive, since the root cause should be fixed by the above)
 
 **Affected files:**
-| File | Change |
-|------|--------|
-| `packages/vm-agent/internal/server/routes.go` | Add written guard to writeJSON, or wrapper |
+
+| File                                            | Change                                              |
+| ----------------------------------------------- | --------------------------------------------------- |
+| `packages/vm-agent/internal/server/routes.go`   | Add written guard to writeJSON, or wrapper          |
 | `packages/vm-agent/internal/server/agent_ws.go` | Remove redundant error writes after upgrade failure |
 
 **Best practices reference:**
+
 - [Understanding superfluous WriteHeader](https://zerotohero.dev/go/go-http-headers/) — Single responsibility for response writing
 - [gorilla/websocket upgrade](https://pkg.go.dev/github.com/gorilla/websocket) — Upgrade() writes its own error responses
 
@@ -263,6 +300,7 @@ Prevent double header writes on WebSocket error paths.
 Add monitoring to detect resource accumulation before it becomes critical.
 
 **Key changes:**
+
 - Add goroutine count to `/health` endpoint (`runtime.NumGoroutine()`)
 - Add SessionHost count (total, by-status, with-viewers, without-viewers) to `/health`
 - Add `docker exec` process count to `/health` or `/system-info`
@@ -270,18 +308,21 @@ Add monitoring to detect resource accumulation before it becomes critical.
 - Consider exposing a `/debug/pprof` endpoint (behind management auth) for production profiling
 
 **Affected files:**
-| File | Change |
-|------|--------|
-| `packages/vm-agent/internal/server/routes.go` | Enrich health endpoint |
+
+| File                                          | Change                              |
+| --------------------------------------------- | ----------------------------------- |
+| `packages/vm-agent/internal/server/routes.go` | Enrich health endpoint              |
 | `packages/vm-agent/internal/server/server.go` | Periodic resource logging goroutine |
 
 **Best practices reference:**
+
 - [Go pprof in production](https://dev.to/davidsbond/golang-debugging-memory-leaks-using-pprof-5di8) — Expose pprof endpoints for on-demand profiling
 - [50,000 goroutine leak debugging](https://skoredin.pro/blog/golang/goroutine-leak-debugging) — Monitor goroutine count, compare profiles over time
 
 ## Testing Strategy
 
 ### Unit Tests
+
 - Crashed SessionHost resource cleanup after max restart failures
 - Concurrent session limit enforcement
 - Process group kill with Setpgid and graceful stop timeout
@@ -289,6 +330,7 @@ Add monitoring to detect resource accumulation before it becomes critical.
 - PTY output reader exits cleanly on context cancellation
 
 ### Integration Tests
+
 - Full lifecycle: create 10+ sessions → verify all running → stop via bulk action → verify cleanup
 - Concurrent limit: create sessions up to limit → verify next creation fails with clear error
 - Crash cleanup: start session → kill agent process → verify resources cleaned up, session marked error
@@ -296,6 +338,7 @@ Add monitoring to detect resource accumulation before it becomes critical.
 - Restart resilience: start agent → simulate DNS failure → verify retry succeeds
 
 ### Manual Verification
+
 - Deploy to staging, open/close 10+ chat sessions over 1 hour
 - Verify `docker exec` process count stays bounded
 - Verify `/health` endpoint shows correct session counts
@@ -312,7 +355,7 @@ Add monitoring to detect resource accumulation before it becomes critical.
 - [ ] `docker exec` processes use process groups and are reliably killed on Stop()
 - [ ] Systemd service definition includes TimeoutStopSec, KillMode, and SuccessExitStatus
 - [ ] JWK fetch and ready callback retry with exponential backoff on startup
-- [ ] PTY output reader goroutines are context-cancellable and tracked via WaitGroup
+- [x] Obsolete (#3246 removed terminals): PTY output reader goroutines are context-cancellable and tracked via WaitGroup
 - [ ] Superfluous WriteHeader warnings eliminated
 - [ ] `/health` endpoint reports goroutine count, SessionHost count, and process count
 - [ ] No Docker daemon exhaustion after 24+ hours of normal use (verified in staging)
@@ -328,6 +371,7 @@ Add monitoring to detect resource accumulation before it becomes critical.
 ## Future Considerations
 
 When Claude Code or the ACP protocol supports reliable session serialization/deserialization (saving full conversation context to disk and restoring it later in a new process), we could:
+
 - Allow sessions to be "suspended" (process stopped, context saved) and "resumed" (new process, context restored)
 - Implement cost-based scheduling: suspend least-recently-used sessions when approaching resource limits
 - Enable session migration between nodes

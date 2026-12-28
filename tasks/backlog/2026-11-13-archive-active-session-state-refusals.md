@@ -10,7 +10,7 @@ read-only D1). These sessions are stopped/failed and past the 7-day grace, so a 
 ## Context
 
 `assertEligibleTerminalSource` (`apps/api/src/durable-objects/project-data/archive-sharding.ts`).
-Found during the archive drain redesign (task `tasks/active/2026-11-12-projectdata-archive-drain.md`).
+Found during the archive drain redesign (task `tasks/archive/2026-11-12-projectdata-archive-drain.md`).
 
 ## Acceptance Criteria
 
