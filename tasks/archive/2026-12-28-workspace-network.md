@@ -14,6 +14,8 @@ Cross-component, public surface, security-sensitive, UI. Node sysinfo counts a h
 
 - [x] Coordinator verified seven native relay tests on macOS 27.3.1 arm64 with Node 24.24.0.
 - [x] CodeRabbit review received on request. Confirmed the upload, coverage, alias, attribution, lookup and gateway findings with tests. No network enablement variable.
+- [x] The real Worker accepts the last report while stopping, rejects writes with retired credentials and excludes reports from long-lived storage. Verified 39 Worker tests and 63 API checks.
+- [x] Verified the embedded relay changes the release identity. All 55 release workflow tests and 62 build, lint and type-check tasks passed. The independent completion review passed all six checks. Final staging evidence and CI are tracked on [PR #3330](https://github.com/raphaeltm/simple-agent-manager/pull/3330).
 
 ## Lifecycle checks
 
