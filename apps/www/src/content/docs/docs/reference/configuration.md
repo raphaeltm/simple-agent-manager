@@ -1001,6 +1001,22 @@ tune how SAM stores and delivers requests internally and rarely need changing; t
 | `ACP_SESSION_MAX_FORK_DEPTH`      | `10`             | Maximum session fork chain depth                                                                                                                                                                                                                     |
 | `ARCHIVED_FORK_HISTORY_MAX_CHARS` | `24000`          | Most characters of conversation history SAM hands the agent when you [fork an archived or expired chat](/docs/guides/chat-features/#fork-an-archived-or-expired-chat) (from at most the last 200 stored entries). Set it in `wrangler.toml` `[vars]` |
 
+## Apple update checks on your own Mac
+
+These optional environment variables belong to the Mac's **sam-machine service**, not the API Worker.
+Defaults and parsing: `packages/vm-agent/internal/config/mac_tool_checks.go`. Checks only read Apple's
+macOS offers, FileVault status and public Xcode release metadata. They never download installers,
+install updates or handle account credentials.
+
+| Variable                           | Default  | Effect                                                                                                                               |
+| ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `MACHINE_MAC_TOOL_CHECK_INTERVAL`  | `6h`     | Period of the Apple metadata ticker, started after the initial check.                                                                |
+| `MACHINE_MAC_TOOL_CHECK_TIMEOUT`   | `2m`     | Context deadline for each Apple read, and shared deadline for a local installed-version pass; subprocess pipe cleanup can add grace. |
+| `MACHINE_MAC_TOOL_CHECK_MAX_BYTES` | `262144` | Maximum retained command output or Xcode response body. Oversized responses fail visibly instead of being truncated into a success.  |
+
+After SAM first accepts registration, the observer reads installed versions (up to three fixed subprocesses sharing a two-minute context), then performs three independent Apple reads (FileVault, softwareupdate and Xcode metadata), each with its own two-minute context. Installed versions are refreshed on the existing ten-minute report clock; the Apple ticker runs every six hours after that initial pass. A subprocess can additionally use the existing 30-second pipe-drain grace. The conservative initial-pass bound is 10 minutes 30 seconds; later local passes use at most two minutes plus pipe-drain grace, and Apple passes at most seven minutes. The loop is serial, so ticks cannot create overlapping scans. Revocation cancels the observer; transient failures retain an already accepted observer. Reacceptance waits for retired probe cleanup in the worker, without blocking token renewal, and a service restart waits for accepted registration before any probe. Token renewal only reads the cache and does not wait for any of these probes. The wire report has no changing check
+timestamp, so identical observations do not cause repeated database writes.
+
 ## ACP Protocol (VM Agent)
 
 Task-managed ACP prompts use control-plane inactivity classification and the task absolute ceiling. `ACP_TASK_PROMPT_TIMEOUT` has been removed; legacy values no longer impose a duration-only failure. `ACP_PROMPT_TIMEOUT` applies only to unmanaged workspace sessions.

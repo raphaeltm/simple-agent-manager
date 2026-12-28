@@ -39,11 +39,19 @@ export type UpdatableMachineTool = (typeof UPDATABLE_MACHINE_TOOLS)[number];
 export interface MachineTool {
   id: string;
   version: string;
-  /** What the machine's own package source has instead, or null when that is nothing newer. */
+  /** Newer package version, or published stable Xcode release. Null can also mean unknown; see checkStatus. */
   latest: string | null;
   /** Its makers no longer look after this version. Chats run on the machine all the same. */
   old: boolean;
   canUpdate: boolean;
+  /** Apple discovery only; absent on older reports. No credential or installation capability. */
+  checkStatus?: 'unknown' | 'current' | 'available' | 'failed';
+  fileVault?: 'on' | 'off' | 'unknown';
+  /** Apple's machine-specific macOS offers. Absent means unknown; [] means none found. */
+  osUpdates?: { version: string; restartRequired?: boolean; sizeKB?: number }[];
+  /** Minimum macOS for the published Xcode release, not account-specific App Store eligibility. */
+  minimumOS?: string;
+  selection?: 'xcode' | 'command_line_tools' | 'unknown';
 }
 
 export type MachineToolUpdateStatus =

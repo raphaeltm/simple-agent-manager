@@ -31,6 +31,7 @@ import { SectionHeader } from '../node/SectionHeader';
 import { describeTwoFactorError } from '../two-factor/SecondFactorForm';
 import { StepUpCancelledError, useStepUp } from '../two-factor/StepUp';
 import { cannotAsk, MachineLock } from './MachineLock';
+import { MacToolGuidance } from './MacToolGuidance';
 
 /** The versions of the owner's tools on their machine, and the button that updates one. */
 export function MachineTools({ node, openChats }: { node: NodeResponse; openChats: number }) {
@@ -187,16 +188,18 @@ function ToolRow({
   onUpdate: () => void;
 }) {
   const name = toolName(tool.id);
-  const manual = tool.canUpdate ? null : howToUpdate(tool, !terms.enabled);
+  const apple = tool.id === 'macos' || tool.id === 'xcode';
+  const canUpdate = tool.canUpdate && isUpdatable(tool.id);
+  const manual = apple || canUpdate ? null : howToUpdate(tool, !terms.enabled);
   const allowed = terms.secondFactor && !terms.waitUntil && !refusing;
-  const current = tool.canUpdate && !tool.latest;
+  const current = canUpdate && !tool.latest;
   return (
     <li className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-border-default py-3 first:border-t-0 first:pt-0 last:pb-0">
       <div className="grid min-w-0 flex-[1_1_16rem] gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="font-semibold text-fg-primary">{name}</span>
           <span className="min-w-0 font-mono text-sm text-fg-primary [overflow-wrap:anywhere]">
-            {tool.version}
+            {tool.version === 'unknown' ? 'Version unknown' : tool.version}
           </span>
           {tool.old && (
             <Chip tone="warning" size="sm">
@@ -206,7 +209,7 @@ function ToolRow({
         </div>
         <p className="m-0 text-sm text-fg-muted [overflow-wrap:anywhere]">
           {tool.old && 'Its makers no longer fix problems in this version. Chats still run here. '}
-          {tool.latest && `Version ${tool.latest} is available. `}
+          {!apple && tool.latest && `Version ${tool.latest} is available. `}
           {manual?.text}
           {manual?.href && (
             <>
@@ -222,16 +225,15 @@ function ToolRow({
             </>
           )}
           {current && 'The machine has found no newer version. '}
-          {tool.canUpdate && !terms.secondFactor && (
-            <SetUpSecondFactor waitHours={terms.waitHours} />
-          )}
-          {tool.canUpdate &&
+          {canUpdate && !terms.secondFactor && <SetUpSecondFactor waitHours={terms.waitHours} />}
+          {canUpdate &&
             terms.secondFactor &&
             terms.waitUntil &&
             `Your two-factor authentication changed a short time ago. To protect your machine, you can update from here again from ${formatDateTime(terms.waitUntil)}.`}
         </p>
+        {apple && <MacToolGuidance tool={tool} />}
       </div>
-      {tool.canUpdate && (progress || allowed) && (
+      {canUpdate && (progress || allowed) && (
         <Button
           variant={tool.latest ? 'primary' : 'secondary'}
           disabled={!online || progress !== null}
