@@ -78,6 +78,8 @@ func run(layout Layout) error {
 	if err := slots.adopt(); err != nil {
 		return err
 	}
+	// Before anything slow: while no service holds them, any chat could bind SAM tools ports.
+	slots.holdSamToolsBlocks()
 	slots.resumeToolUpdate(ctx)
 	brokerListener, err := listenForSlots(layout.BrokerSocket())
 	if err != nil {

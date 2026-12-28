@@ -9,12 +9,14 @@ package machine
 // once.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/workspace/vm-agent/internal/samtools"
 )
@@ -38,16 +40,22 @@ func holdPort(port int) (*heldPort, error) {
 
 func loopbackPort(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
 
-// serve hands each connection to the listener that has borrowed the port, or closes it.
+// serve hands each connection to the listener that has borrowed the port, or closes it. An error
+// other than the port being released (out of file descriptors, say) is waited out, as net/http does.
 func (h *heldPort) serve() {
+	var wait time.Duration
 	for {
 		conn, err := h.listener.Accept()
-		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				slog.Warn("machine: a held SAM tools port stopped accepting", "address", h.listener.Addr(), "error", err)
-			}
+		if errors.Is(err, net.ErrClosed) {
 			return
 		}
+		if err != nil {
+			wait = min(max(2*wait, 5*time.Millisecond), time.Second)
+			slog.Warn("machine: a held SAM tools port could not accept; trying again", "address", h.listener.Addr(), "error", err, "wait", wait)
+			time.Sleep(wait)
+			continue
+		}
+		wait = 0
 		h.mu.Lock()
 		lent := h.lent
 		h.mu.Unlock()
@@ -157,16 +165,6 @@ func (b *portBlock) release() {
 	b.held = map[int]*heldPort{}
 }
 
-// probe is a port of the block that root holds, for the filter check, or 0.
-func (b *portBlock) probe() int {
-	for _, port := range b.ports {
-		if b.held[port] != nil {
-			return port
-		}
-	}
-	return 0
-}
-
 // holdSamToolsPorts binds the slot's block if its launcher has one. It runs before the slot's user
 // runs anything, and again on every check, so a port someone else had is taken as soon as it is free.
 // A port it cannot get is recorded; a listener that needs it cannot open.
@@ -179,16 +177,29 @@ func (m *slotManager) holdSamToolsPorts(workspaceID string) error {
 	l.mu.Lock()
 	block := l.blocks[workspaceID]
 	if block == nil {
-		block = &portBlock{ports: ports, held: map[int]*heldPort{}}
-		l.blocks[workspaceID] = block
+		// A workspace that wakes takes over its sleeping predecessor's files, and with them its
+		// account and block, which root has held all along.
+		for other, held := range l.blocks {
+			if slices.Equal(held.ports, ports) {
+				l.closeLocked(other)
+				delete(l.blocks, other)
+				block = held
+				break
+			}
+		}
 	}
+	if block == nil {
+		block = &portBlock{ports: ports, held: map[int]*heldPort{}}
+	}
+	l.blocks[workspaceID] = block
 	taken := block.hold()
 	l.mu.Unlock()
 	if len(taken) > 0 {
-		m.reportSamTools(workspaceID, "sam_tools_port_taken",
-			fmt.Sprintf("another program holds SAM tools ports %v of this workspace; a chat that needs one has no SAM tools until it is free", taken))
+		// Recorded now and tried again at the next check (sam_tools_holder.go). Holding the ports
+		// across a restart of this service is idea 01MAYK04VCJV6MBHG9RT19ZDG7.
+		m.reportTakenSamToolsPorts(context.Background(), workspaceID, taken)
 	} else {
-		m.resolveSamTools(workspaceID, "sam_tools_port_taken", "the SAM tools ports of this workspace are free again; its chats' listeners open at the next check")
+		m.resolveTakenSamToolsPorts(workspaceID)
 	}
 	return nil
 }
@@ -204,6 +215,19 @@ func (m *slotManager) releaseSamToolsPorts(workspaceID string) {
 		block.release()
 	}
 	delete(l.blocks, workspaceID)
+}
+
+// handOverSamToolsPorts gives the block back to the sleeping chat whose files, account and ports the
+// ending chat had taken over, so they stay held while it sleeps. The ending chat's listeners close.
+func (m *slotManager) handOverSamToolsPorts(from, to string) {
+	l := m.samTools
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closeLocked(from)
+	if block := l.blocks[from]; block != nil && l.blocks[to] == nil {
+		l.blocks[to] = block
+		delete(l.blocks, from)
+	}
 }
 
 // borrowedConfig is the shared proxy configuration with its listener taken from the held port. The

@@ -1,0 +1,97 @@
+package machine
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// fakeFilter answers as a Mac whose rules are in force, unless a test changes an answer.
+type fakeFilter struct {
+	info, anchor, accounts string
+	pfctlFails             bool
+	owner, outsider        func() (bool, error)
+	users                  []int
+}
+
+func inForce() *fakeFilter {
+	anchor, accounts := filterRules()
+	return &fakeFilter{
+		info: "Status: Enabled for 3 days\n", anchor: anchor, accounts: accounts,
+		owner:    func() (bool, error) { return false, nil },
+		outsider: func() (bool, error) { return true, nil },
+	}
+}
+
+func (f *fakeFilter) pfctl(_ context.Context, args ...string) (string, error) {
+	if f.pfctlFails {
+		return "", errors.New("pfctl: permission denied")
+	}
+	switch strings.Join(args, " ") {
+	case "-s info":
+		return f.info, nil
+	case "-a " + filterAnchor + " -s rules":
+		return f.anchor, nil
+	case "-a " + samToolsAnchor() + " -s rules":
+		return f.accounts, nil
+	}
+	return "", errors.New("unexpected pfctl " + strings.Join(args, " "))
+}
+
+func (f *fakeFilter) connection(_ context.Context, user, port int) (bool, error) {
+	f.users = append(f.users, user)
+	if port != samToolsProbePort {
+		return false, errors.New("a test connection to another port")
+	}
+	if user == probeOwner {
+		return f.owner()
+	}
+	return f.outsider()
+}
+
+func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
+	if err := guardFilter(t.Context(), samToolsProbePort, inForce()); err != nil {
+		t.Fatalf("rules in force failed the check: %v", err)
+	}
+	f := inForce()
+	_ = guardFilter(t.Context(), samToolsProbePort, f)
+	if len(f.users) != 2 || f.users[0] != probeOwner || f.users[1] != probeOutsider {
+		t.Errorf("tested as users %v, not the check's own two", f.users)
+	}
+
+	exitCode := func(code int) error { return exec.Command("sh", "-c", "exit "+string(rune('0'+code))).Run() }
+	for name, change := range map[string]func(*fakeFilter){
+		"pfctl fails":             func(f *fakeFilter) { f.pfctlFails = true },
+		"filter off":              func(f *fakeFilter) { f.info = "Status: Disabled\n" },
+		"anchor flushed":          func(f *fakeFilter) { f.anchor = "" },
+		"anchor lost its jump":    func(f *fakeFilter) { f.anchor = strings.ReplaceAll(f.anchor, "anchor \"samtools\"", "pass") },
+		"one account rule gone":   func(f *fakeFilter) { f.accounts = f.accounts[strings.Index(f.accounts, "\n")+1:] },
+		"account rules flushed":   func(f *fakeFilter) { f.accounts = "" },
+		"owner refused":           func(f *fakeFilter) { f.owner = func() (bool, error) { return true, nil } },
+		"outsider connects":       func(f *fakeFilter) { f.outsider = func() (bool, error) { return false, nil } },
+		"outsider test broke":     func(f *fakeFilter) { f.outsider = func() (bool, error) { return refusal(exitCode(2)) } },
+		"outsider test timed out": func(f *fakeFilter) { f.outsider = func() (bool, error) { return false, context.DeadlineExceeded } },
+	} {
+		f := inForce()
+		change(f)
+		if err := guardFilter(t.Context(), samToolsProbePort, f); !errors.Is(err, errFilterMissing) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := guardFilter(t.Context(), 0, inForce()); !errors.Is(err, errFilterMissing) {
+		t.Errorf("the check passed without its own port: %v", err)
+	}
+
+	// nc's exit 1 is a refusal; any other failure is not an answer.
+	if refused, err := refusal(exitCode(1)); !refused || err != nil {
+		t.Errorf("exit 1: %v %v", refused, err)
+	}
+	if refused, err := refusal(exitCode(2)); refused || err == nil {
+		t.Errorf("exit 2: %v %v", refused, err)
+	}
+	if refused, err := refusal(nil); refused || err != nil {
+		t.Errorf("exit 0: %v %v", refused, err)
+	}
+}

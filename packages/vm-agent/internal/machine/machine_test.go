@@ -158,10 +158,17 @@ type stubLauncher struct {
 	// holds is a path whose answer waits until release is closed.
 	holds   string
 	release chan struct{}
-	// guardErr is what GuardSamTools answers, and guards counts its calls with a probe port.
-	guardErr error
-	guards   int
-	probes   []int
+	// guardErr is what GuardSamTools answers, and probes are the ports it was asked to check at.
+	// guardTakes is how long each check takes; guardOverlap and guardCanceled record a check that ran
+	// alongside another, or with an ended context.
+	guardErr      error
+	probes        []int
+	guardTakes    time.Duration
+	guarding      int
+	guardOverlap  bool
+	guardCanceled bool
+	// holder is the user SamToolsPortHolder names (macLauncher), 0 for none found.
+	holder int
 	// beforeStart runs as Start begins, before anything of the slot runs.
 	beforeStart func(id string)
 }
@@ -311,12 +318,20 @@ func (l *stubLauncher) Usage(ctx context.Context, id string) ([]usedPart, error)
 func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
 
 func (l *stubLauncher) SamToolsPorts(string) ([]int, error) { return nil, nil }
+func (l *stubLauncher) SamToolsProbe() int                  { return 0 }
 
-func (l *stubLauncher) GuardSamTools(_ context.Context, probe int) error {
+func (l *stubLauncher) GuardSamTools(ctx context.Context, probe int) error {
+	l.mu.Lock()
+	l.probes = append(l.probes, probe)
+	l.guarding++
+	l.guardOverlap = l.guardOverlap || l.guarding > 1
+	takes := l.guardTakes
+	l.mu.Unlock()
+	time.Sleep(takes)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.guards++
-	l.probes = append(l.probes, probe)
+	l.guarding--
+	l.guardCanceled = l.guardCanceled || ctx.Err() != nil
 	return l.guardErr
 }
 func (l *stubLauncher) ShieldsSecret() bool {
@@ -1011,6 +1026,7 @@ func (l *processLauncher) Namespace(context.Context, string) (samtools.Container
 }
 func (l *processLauncher) SamToolsPorts(string) ([]int, error)         { return nil, nil }
 func (l *processLauncher) GuardSamTools(context.Context, int) error    { return nil }
+func (l *processLauncher) SamToolsProbe() int                          { return 0 }
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

@@ -150,12 +150,21 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 		}
 		taken[number] = true
 	}
+	squatted := 0
 	for number := range accountLimit {
 		if taken[number] || foreign(number) {
 			continue
 		}
+		// Someone else listens on a port of its block: the workspace would start without it.
+		if !samToolsBlockFree(number) {
+			squatted++
+			continue
+		}
 		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
 		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
+	}
+	if squatted > 0 {
+		return 0, fmt.Errorf("this Mac has no room for another workspace: other programs listen on SAM tools ports of the %d free numbers", squatted)
 	}
 	return 0, errors.New("this Mac has no room for another workspace")
 }

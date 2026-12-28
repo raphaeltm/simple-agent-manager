@@ -47,6 +47,7 @@ func (m *slotManager) watchSamTools(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		m.holdSamToolsBlocks()
 		if !m.holdsSamToolsPorts() {
 			continue
 		}
@@ -56,9 +57,12 @@ func (m *slotManager) watchSamTools(ctx context.Context) {
 	}
 }
 
-// reopenSamTools opens the listeners a running slot's chats should have and do not: after the service
-// started, or once a port someone else held is free.
+// reopenSamTools opens the listeners a running slot's chats should have and do not: after the
+// service started, or once a port someone else held is free. A machine removed from SAM has none.
 func (m *slotManager) reopenSamTools(ctx context.Context) {
+	if m.removed.Load() {
+		return
+	}
 	for _, slot := range m.list() {
 		busy := m.busyLock(slot.WorkspaceID)
 		if !slot.HandedOver || slot.Deleting || slot.Failure != "" || !busy.TryLock() {
@@ -74,18 +78,16 @@ func (m *slotManager) reopenSamTools(ctx context.Context) {
 // samToolsReportTimeout bounds telling SAM about a chat that has no SAM tools.
 const samToolsReportTimeout = 10 * time.Second
 
-// guardSamTools checks the launcher's guard at a port root holds, if any, and returns its failure.
+// guardSamTools runs the launcher's check, at the guard's own port if root holds it, and returns its
+// failure. Checks run one at a time and are not ended by the request that asked for one: the
+// launcher bounds its own.
 func (m *slotManager) guardSamTools(ctx context.Context) error {
 	l := m.samTools
-	l.mu.Lock()
-	probe := 0
-	for _, block := range l.blocks {
-		if probe = block.probe(); probe != 0 {
-			break
-		}
-	}
-	l.mu.Unlock()
-	err := m.launcher.GuardSamTools(ctx, probe)
+	l.guardMu.Lock()
+	defer l.guardMu.Unlock()
+	err := m.launcher.GuardSamTools(context.WithoutCancel(ctx), m.holdSamToolsProbe())
+	// Marked before the listeners close, so none opens in between.
+	was := l.unguarded.Swap(err != nil)
 	if err != nil {
 		l.mu.Lock()
 		for workspaceID := range l.slots {
@@ -93,7 +95,7 @@ func (m *slotManager) guardSamTools(ctx context.Context) error {
 		}
 		l.mu.Unlock()
 	}
-	if was := l.unguarded.Swap(err != nil); err != nil && !was {
+	if err != nil && !was {
 		slog.Error("machine: SAM tools listeners closed: what keeps them to their chat is not in force", "error", err)
 		m.reportSamTools("", "sam_tools_filter_missing", "SAM tools are off on this machine until its packet filter rules are back: "+err.Error())
 	} else if err == nil && was {
@@ -101,6 +103,30 @@ func (m *slotManager) guardSamTools(ctx context.Context) error {
 		m.resolveSamTools("", "sam_tools_filter_missing", "the packet filter rules are back; SAM tools listeners open again")
 	}
 	return err
+}
+
+// holdSamToolsProbe holds the guard's own port, once it can, and returns it, or 0 while it is not
+// held (or the launcher has none). Someone else holding it is recorded, naming who.
+func (m *slotManager) holdSamToolsProbe() int {
+	port := m.launcher.SamToolsProbe()
+	if port == 0 {
+		return 0
+	}
+	l := m.samTools
+	l.mu.Lock()
+	held := l.probe != nil
+	if !held {
+		if h, err := holdPort(port); err == nil {
+			l.probe, held = h, true
+		}
+	}
+	l.mu.Unlock()
+	if !held {
+		m.reportTakenSamToolsPorts(context.Background(), "", []int{port})
+		return 0
+	}
+	m.resolveTakenSamToolsPorts("")
+	return port
 }
 
 // holdsSamToolsPorts says whether any slot has held ports, which only a guarded launcher gives.

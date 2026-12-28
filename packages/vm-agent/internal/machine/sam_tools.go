@@ -86,11 +86,15 @@ type samToolsListeners struct {
 	unguarded atomic.Bool
 	// guardEvery is how often watchSamTools runs (samToolsGuardInterval).
 	guardEvery time.Duration
-	reportMu   sync.Mutex
-	reported   map[string]bool
-	config     samtools.Config
-	rotator    mcptoken.Rotator
-	newSecret  func() (string, error)
+	// guardMu lets one check run at a time, so an older result cannot replace a newer one.
+	guardMu sync.Mutex
+	// probe is the guard's own port (launcher.SamToolsProbe), held by root once it could be bound.
+	probe     *heldPort
+	reportMu  sync.Mutex
+	reported  map[string]bool
+	config    samtools.Config
+	rotator   mcptoken.Rotator
+	newSecret func() (string, error)
 	// open opens a listener; a test chooses the free port the system would offer.
 	open func(samtools.Config, samtools.ContainerNamespace, int, samtools.Upstream) (*samtools.Proxy, error)
 }
@@ -164,6 +168,9 @@ func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerName
 	l := m.samTools
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.unguarded.Load() {
+		return // the next check that passes opens them
+	}
 	open := l.slots[workspaceID]
 	if open != nil && open.namespace != ns.ID {
 		l.closeLocked(workspaceID)
@@ -204,6 +211,10 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	if slot == nil {
 		return nil
 	}
+	// The block is root's whether or not a chat uses it now: the next chat must find it free.
+	if err := m.holdSamToolsPorts(workspaceID); err != nil {
+		return fmt.Errorf("SAM tools ports not held: %w", err)
+	}
 	chats := activeSamTools(slot.SamTools)
 	if len(chats) == 0 {
 		m.closeSamTools(workspaceID)
@@ -211,9 +222,6 @@ func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) er
 	}
 	ctx, cancel := context.WithTimeout(ctx, samToolsQueryTimeout)
 	defer cancel()
-	if err := m.holdSamToolsPorts(workspaceID); err != nil {
-		return fmt.Errorf("SAM tools ports not held: %w", err)
-	}
 	ns, err := m.launcher.Namespace(ctx, workspaceID)
 	if err != nil {
 		return fmt.Errorf("SAM tools listeners not checked: %w", err)
@@ -423,6 +431,9 @@ func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools
 	l := m.samTools
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.unguarded.Load() {
+		return nil, errFilterMissing // a newer check failed after this chat's passed
+	}
 	open := l.slots[workspaceID]
 	if open != nil && open.namespace != ns.ID {
 		l.closeLocked(workspaceID)

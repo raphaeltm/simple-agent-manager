@@ -72,6 +72,12 @@ func (m *slotManager) releaseAllSamToolsPorts() {
 	for _, workspaceID := range workspaces {
 		m.releaseSamToolsPorts(workspaceID)
 	}
+	m.samTools.mu.Lock()
+	if m.samTools.probe != nil {
+		m.samTools.probe.release()
+		m.samTools.probe = nil
+	}
+	m.samTools.mu.Unlock()
 }
 
 func sessionBodyFor(sessionID, endpoint string) map[string]any {
@@ -142,11 +148,11 @@ func TestAMacChatGetsSamToolsOnAPortOfItsOwnBlock(t *testing.T) {
 	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken || chat.Port != port {
 		t.Fatalf("record %+v", chat)
 	}
-	// The filter was checked at a port root holds before the listener opened.
+	// The filter was checked at the guard's own port, which root holds and no chat's user can use.
 	r.launcher.mu.Lock()
 	probes := slices.Clone(r.launcher.probes)
 	r.launcher.mu.Unlock()
-	if len(probes) == 0 || !slices.Contains(r.block(t, "WS1"), probes[len(probes)-1]) {
+	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort || bindable(samToolsProbePort) {
 		t.Fatalf("the filter was checked at %v", probes)
 	}
 }
@@ -215,27 +221,46 @@ func TestAMacChatsNinthSessionHasNoSamToolsAndARecordedReason(t *testing.T) {
 	})
 }
 
-// A port another program bound first is skipped, and taken once it is free again.
-func TestAMacPortThatAnotherProgramHoldsIsSkipped(t *testing.T) {
-	squat, err := net.Listen("tcp", loopbackPort(samToolsPortsOf(0)[0])) // a fresh machine's first chat is number 0
+// A new workspace does not get an account whose block another program already listens on.
+func TestAMacAccountWhosePortsAnotherProgramHoldsIsNotGiven(t *testing.T) {
+	squat, err := net.Listen("tcp", loopbackPort(samToolsPortsOf(0)[3])) // a fresh machine's first chat is number 0
 	if err != nil {
 		t.Skip("the port is in use on this host:", err)
 	}
-	r, upstream := macToolsRig(t)
-	if r.block(t, "WS1")[0] != samToolsPortsOf(0)[0] {
-		_ = squat.Close()
-		t.Fatalf("the first chat has block %v", r.block(t, "WS1"))
+	defer squat.Close()
+	r, _ := macToolsRig(t)
+	if got := r.block(t, "WS1"); got[0] != samToolsPortsOf(1)[0] {
+		t.Fatalf("the first chat has block %v", got)
 	}
-	eventually(t, "the taken port is recorded", func() bool { return len(r.reports(t, "sam_tools_port_taken")) == 1 })
+}
+
+// A port of a workspace's block that another program bound after the workspace got it is skipped,
+// recorded, and taken once it is free again.
+func TestAMacPortThatAnotherProgramHoldsIsSkipped(t *testing.T) {
+	r, upstream := macToolsRig(t)
+	first := r.block(t, "WS1")[0]
+	r.slots.releaseSamToolsPorts("WS1") // as across a restart of the service
+	squat, err := net.Listen("tcp", loopbackPort(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squat.Close()
+	if err := r.slots.holdSamToolsPorts("WS1"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the taken port is recorded", func() bool {
+		found := r.reports(t, "sam_tools_port_taken")
+		return len(found) == 1 && found[0]["workspaceId"] == "WS1"
+	})
 	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-	if port := entryPort(t, samEntry(t, got)); port == samToolsPortsOf(0)[0] || !slices.Contains(r.block(t, "WS1"), port) {
+	if port := entryPort(t, samEntry(t, got)); port == first || !slices.Contains(r.block(t, "WS1"), port) {
 		t.Fatalf("the chat got port %d", port)
 	}
 	_ = squat.Close()
 	if err := r.slots.ensureSamTools(context.Background(), "WS1"); err != nil {
 		t.Fatal(err)
 	}
-	if bindable(samToolsPortsOf(0)[0]) {
+	if bindable(first) {
 		t.Fatal("the freed port was not taken back")
 	}
 }
@@ -395,8 +420,8 @@ func TestAContainerSlotHoldsNoPorts(t *testing.T) {
 func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 	anchor, rules := filterRules()
 	for _, want := range []string{
-		"block return in quick on lo0 proto tcp from any to any port 40000:47999 user != 0",
-		`anchor "samtools" out on lo0 proto tcp from any to any port 40000:47999`,
+		"block return in quick on lo0 proto tcp from any to any port 40000:48000 user != 0",
+		`anchor "samtools" out on lo0 proto tcp from any to any port 40000:48000`,
 		"block return out quick from any to 169.254.0.0/16 user 5199 >< 6201",
 	} {
 		if !strings.Contains(anchor, want+"\n") {
@@ -404,8 +429,12 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(rules), "\n")
-	if len(lines) != accountLimit {
+	if len(lines) != accountLimit+1 {
 		t.Fatalf("%d account rules", len(lines))
+	}
+	// The guard's own port answers only its own user, which runs nothing else.
+	if lines[accountLimit] != "block return out quick on lo0 proto tcp from any to any port 48000 user != 6201" {
+		t.Errorf("probe rule: %q", lines[accountLimit])
 	}
 	for number, want := range map[int]string{
 		0:   "block return out quick on lo0 proto tcp from any to any port 40000:40007 user != 5200",
@@ -417,7 +446,7 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 		}
 	}
 	// The blocks lie between the chats' own ports and the ports macOS hands out for connections.
-	if firstPort+2*accountLimit > firstSamToolsPort || firstSamToolsPort+samToolsBlock*accountLimit > 49152 {
+	if firstPort+2*accountLimit > firstSamToolsPort || samToolsProbePort != firstSamToolsPort+samToolsBlock*accountLimit || samToolsProbePort >= 49152 {
 		t.Fatal("the SAM tools ports overlap other ports")
 	}
 }
@@ -429,7 +458,7 @@ func TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself(t *testi
 	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
 	url := samEntry(t, got)["url"].(string)
 	port := entryPort(t, samEntry(t, got))
-	r.slots.releaseSamToolsPorts("WS1") // what the old process took with it
+	r.slots.releaseAllSamToolsPorts() // what the old process took with it
 	squat, err := net.Listen("tcp", loopbackPort(port))
 	if err != nil {
 		t.Fatal(err)
@@ -448,13 +477,13 @@ func TestAMacChatThatTakesItsPortDuringARestartGetsItsToolsBackByItself(t *testi
 	t.Cleanup(func() { cancel(); <-done; next.releaseAllSamToolsPorts() })
 
 	eventually(t, "the taken port is recorded", func() bool {
-		found := r.reports(t, "sam_tools_port_taken")
+		found := r.workspaceReports(t, "WS1", "sam_tools_port_taken")
 		return len(found) == 1 && found[0]["level"] == "warn"
 	})
 	_ = squat.Close()
 	eventually(t, "the listener is back", func() bool { return answered(url) && upstream.last() == "Bearer "+realToken })
 	eventually(t, "the recovery is recorded", func() bool {
-		found := r.reports(t, "sam_tools_port_taken")
+		found := r.workspaceReports(t, "WS1", "sam_tools_port_taken")
 		return len(found) == 2 && found[1]["level"] == "info"
 	})
 }
