@@ -6,6 +6,7 @@ import { updateAdminSettings } from '../../../src/services/admin-settings';
 import {
   dockerModeReportUpdate,
   MAX_DOCKER_MODE_PROBLEM_LENGTH,
+  MAX_DOCKER_VERSION_LENGTH,
   nodeDockerModeRefusal,
   readReportedDockerMode,
   recordedDockerMode,
@@ -94,6 +95,7 @@ describe('reading an agent report', () => {
     expect(readReportedDockerMode({ dockerMode: ' rootless ', dockerModeProblem: '  ' })).toEqual({
       applied: 'rootless',
       problem: null,
+      version: null,
     });
     const long = 'x'.repeat(MAX_DOCKER_MODE_PROBLEM_LENGTH * 2);
     expect(
@@ -102,7 +104,22 @@ describe('reading an agent report', () => {
     expect(readReportedDockerMode({ dockerMode: 7, dockerModeProblem: {} })).toEqual({
       applied: null,
       problem: null,
+      version: null,
     });
+  });
+
+  it('trims, clips and drops the version the agent reports', () => {
+    expect(
+      readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: ' 29.10.2 ' }).version
+    ).toBe('29.10.2');
+    const long = 'x'.repeat(MAX_DOCKER_VERSION_LENGTH * 2);
+    expect(
+      readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: long }).version
+    ).toHaveLength(MAX_DOCKER_VERSION_LENGTH);
+    expect(readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: '   ' }).version).toBe(
+      null
+    );
+    expect(readReportedDockerMode({ dockerMode: 'rootless', dockerVersion: 7 }).version).toBe(null);
   });
 
   it('writes nothing when the agent sends no mode, and the whole report when it does', () => {
@@ -119,5 +136,31 @@ describe('reading an agent report', () => {
       dockerModeApplied: 'rootless',
       dockerModeProblem: null,
     });
+  });
+
+  it('writes the reported version alongside the mode, but never clears it on absence', () => {
+    const node = {
+      dockerMode: 'rootless',
+      dockerModeApplied: 'rootless',
+      dockerModeProblem: null,
+    };
+    // A report that carries a version writes it.
+    expect(
+      dockerModeReportUpdate('node-1', node, { dockerMode: 'rootless', dockerVersion: '29.10.2' })
+    ).toEqual({
+      dockerModeApplied: 'rootless',
+      dockerModeProblem: null,
+      dockerVersion: '29.10.2',
+    });
+    // A report with a mode but no version leaves the stored version untouched (no dockerVersion key).
+    const withoutVersion = dockerModeReportUpdate('node-1', node, { dockerMode: 'rootless' });
+    expect(withoutVersion).toEqual({ dockerModeApplied: 'rootless', dockerModeProblem: null });
+    expect('dockerVersion' in withoutVersion).toBe(false);
+    // An empty-string version is treated as absent, not a clear.
+    const emptyVersion = dockerModeReportUpdate('node-1', node, {
+      dockerMode: 'rootless',
+      dockerVersion: '',
+    });
+    expect('dockerVersion' in emptyVersion).toBe(false);
   });
 });

@@ -165,6 +165,8 @@ export const NodeHeartbeatSchema = v.object({
   dockerMode: v.optional(v.string()),
   /** Why the agent could not run the recorded Docker mode safely. */
   dockerModeProblem: v.optional(v.string()),
+  /** Docker server version the agent's daemon reports running (e.g. the pinned rootless version). */
+  dockerVersion: v.optional(v.string()),
   metrics: v.optional(NodeMetricsSchema),
   deployment: v.optional(DeploymentStateSchema),
 });

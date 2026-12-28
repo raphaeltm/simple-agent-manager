@@ -2307,6 +2307,11 @@ export const nodes = sqliteTable(
     dockerModeApplied: text('docker_mode_applied'),
     /** Why the agent could not run the recorded Docker mode safely, as it last reported. */
     dockerModeProblem: text('docker_mode_problem'),
+    /**
+     * Docker server version the machine's agent reported running (migration 0287), e.g. the pinned
+     * rootless version. Null before any report, or for a root daemon that reports no version.
+     */
+    dockerVersion: text('docker_version'),
     /** Cloudflare Tunnel UUID for tunnel-transport nodes (user-owned or managed). Null otherwise. */
     tunnelId: text('tunnel_id'),
     /** Cloudflare Tunnel name for tunnel-transport nodes (user-owned or managed). Null otherwise. */

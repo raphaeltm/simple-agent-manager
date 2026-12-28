@@ -112,9 +112,14 @@ export function describeNodeDockerModeRefusal(refusal: NodeDockerModeRefusal): s
   }
 }
 
+/** Longest Docker version string the control plane stores from an agent report. */
+export const MAX_DOCKER_VERSION_LENGTH = 64;
+
 export interface ReportedDockerMode {
   applied: string | null;
   problem: string | null;
+  /** The Docker server version the agent's daemon reported, or null when it did not send one. */
+  version: string | null;
 }
 
 /**
@@ -125,6 +130,7 @@ export interface ReportedDockerMode {
 export function readReportedDockerMode(payload: {
   dockerMode?: unknown;
   dockerModeProblem?: unknown;
+  dockerVersion?: unknown;
 }): ReportedDockerMode {
   const applied =
     typeof payload.dockerMode === 'string' && payload.dockerMode.trim()
@@ -134,20 +140,39 @@ export function readReportedDockerMode(payload: {
     typeof payload.dockerModeProblem === 'string' && payload.dockerModeProblem.trim()
       ? payload.dockerModeProblem.trim().slice(0, MAX_DOCKER_MODE_PROBLEM_LENGTH)
       : null;
-  return { applied, problem };
+  const version =
+    typeof payload.dockerVersion === 'string' && payload.dockerVersion.trim()
+      ? payload.dockerVersion.trim().slice(0, MAX_DOCKER_VERSION_LENGTH)
+      : null;
+  return { applied, problem, version };
+}
+
+/** The columns a `/ready` or heartbeat report writes back to the node row. */
+export interface DockerModeReportUpdate {
+  dockerModeApplied: string | null;
+  dockerModeProblem: string | null;
+  /**
+   * Only present when the agent sent a non-empty version. The installed Docker version is fixed
+   * for a machine's lifetime (an immutable rootless install), so a report that omits it (an older
+   * agent, or a daemon momentarily unreadable) must leave the stored version untouched rather than
+   * erase a known-good value (rule 73). Absent for the root daemon, which reports no version.
+   */
+  dockerVersion?: string;
 }
 
 /**
  * The columns a `/ready` or heartbeat report writes. An agent that sends no `dockerMode` (one
  * built before the field existed) leaves the stored report alone instead of clearing it (rule
  * 73); an agent that sends it always sends its whole report, so a missing problem clears one.
- * A change in whether the node may take work is logged with the reason (rule 74).
+ * The Docker version is the exception: it is only ever written, never cleared (see
+ * `DockerModeReportUpdate.dockerVersion`). A change in whether the node may take work is logged
+ * with the reason (rule 74).
  */
 export function dockerModeReportUpdate(
   nodeId: string,
   node: NodeDockerModeState,
-  payload: { dockerMode?: unknown; dockerModeProblem?: unknown }
-): { dockerModeApplied: string | null; dockerModeProblem: string | null } | Record<string, never> {
+  payload: { dockerMode?: unknown; dockerModeProblem?: unknown; dockerVersion?: unknown }
+): DockerModeReportUpdate | Record<string, never> {
   if (payload.dockerMode === undefined) return {};
   const report = readReportedDockerMode(payload);
   const before = nodeDockerModeRefusal(node);
@@ -167,5 +192,10 @@ export function dockerModeReportUpdate(
     if (after) log.warn('node.docker_mode_refused', fields);
     else log.info('node.docker_mode_accepted', fields);
   }
-  return { dockerModeApplied: report.applied, dockerModeProblem: report.problem };
+  const update: DockerModeReportUpdate = {
+    dockerModeApplied: report.applied,
+    dockerModeProblem: report.problem,
+  };
+  if (report.version !== null) update.dockerVersion = report.version;
+  return update;
 }

@@ -40,6 +40,7 @@ interface DockerColumns {
   docker_mode: string | null;
   docker_mode_applied: string | null;
   docker_mode_problem: string | null;
+  docker_version: string | null;
 }
 
 function fixture(input: {
@@ -47,6 +48,7 @@ function fixture(input: {
   recorded: string | null;
   applied?: string | null;
   problem?: string | null;
+  version?: string | null;
 }) {
   const sqlite = new Database(':memory:');
   databases.push(sqlite);
@@ -55,10 +57,18 @@ function fixture(input: {
   sqlite
     .prepare(
       `INSERT INTO nodes (id,user_id,name,status,health_status,node_class,node_role,runtime,
-        docker_mode,docker_mode_applied,docker_mode_problem,created_at,updated_at)
-       VALUES ('node-1','owner-1','VM',?,'healthy','managed','workspace','vm',?,?,?,?,?)`
+        docker_mode,docker_mode_applied,docker_mode_problem,docker_version,created_at,updated_at)
+       VALUES ('node-1','owner-1','VM',?,'healthy','managed','workspace','vm',?,?,?,?,?,?)`
     )
-    .run(input.status, input.recorded, input.applied ?? null, input.problem ?? null, now, now);
+    .run(
+      input.status,
+      input.recorded,
+      input.applied ?? null,
+      input.problem ?? null,
+      input.version ?? null,
+      now,
+      now
+    );
   const env = { DATABASE: createSqliteD1(sqlite), BASE_DOMAIN: 'example.test' } as Env;
   const app = new Hono<{ Bindings: Env }>();
   app.onError((error, c) =>
@@ -90,7 +100,7 @@ function fixture(input: {
   function row() {
     return sqlite
       .prepare(
-        `SELECT docker_mode,docker_mode_applied,docker_mode_problem,agent_version FROM nodes WHERE id='node-1'`
+        `SELECT docker_mode,docker_mode_applied,docker_mode_problem,docker_version,agent_version FROM nodes WHERE id='node-1'`
       )
       .get() as DockerColumns & { agent_version: string | null };
   }
@@ -109,15 +119,42 @@ describe('Docker mode reports through the node lifecycle routes', () => {
   it('ready stores the applied mode and a rootless node becomes placeable', async () => {
     const f = fixture({ status: 'creating', recorded: 'rootless' });
     expect(f.refusal()).toBe('docker_mode_unreported');
-    await f.post('ready', { agentVersion: 'v1', dockerMode: 'rootless', dockerModeProblem: '' });
+    await f.post('ready', {
+      agentVersion: 'v1',
+      dockerMode: 'rootless',
+      dockerModeProblem: '',
+      dockerVersion: '29.10.2',
+    });
     expect(f.row()).toMatchObject({
       docker_mode: 'rootless',
       docker_mode_applied: 'rootless',
       docker_mode_problem: null,
+      docker_version: '29.10.2',
       agent_version: 'v1',
     });
     expect(f.refusal()).toBeNull();
   });
+
+  // The coordinator requirement: the installed Docker version is readable from stored data.
+  it.each(['ready', 'heartbeat'] as const)(
+    '%s stores the reported Docker version but never clears a stored one',
+    async (path) => {
+      const f = fixture({
+        status: path === 'ready' ? 'creating' : 'running',
+        recorded: 'rootless',
+        applied: 'rootless',
+      });
+      // A report carrying the version writes it.
+      await f.post(path, { agentVersion: 'v1', dockerMode: 'rootless', dockerVersion: '29.10.2' });
+      expect(f.row().docker_version).toBe('29.10.2');
+      // A later report with the mode but no version must NOT erase the stored version (rule 73).
+      await f.post(path, { agentVersion: 'v1', dockerMode: 'rootless' });
+      expect(f.row()).toMatchObject({ docker_mode_applied: 'rootless', docker_version: '29.10.2' });
+      // An empty-string version is treated as absent, so the stored version survives too.
+      await f.post(path, { agentVersion: 'v1', dockerMode: 'rootless', dockerVersion: '' });
+      expect(f.row().docker_version).toBe('29.10.2');
+    }
+  );
 
   it('a heartbeat problem refuses the node and a later clean heartbeat clears it', async () => {
     const f = fixture({ status: 'running', recorded: 'rootless', applied: 'rootless' });
@@ -164,6 +201,7 @@ describe('Docker mode reports through the node lifecycle routes', () => {
         recorded: 'rootless',
         applied: 'rootless',
         problem: 'metadata block missing',
+        version: '29.10.2',
       });
       await f.post(path, { agentVersion: 'old-agent' });
       // Liveness: the callback was applied.
@@ -171,6 +209,7 @@ describe('Docker mode reports through the node lifecycle routes', () => {
       expect(f.row()).toMatchObject({
         docker_mode_applied: 'rootless',
         docker_mode_problem: 'metadata block missing',
+        docker_version: '29.10.2',
       });
       expect(f.refusal()).toBe('docker_mode_problem');
     }
