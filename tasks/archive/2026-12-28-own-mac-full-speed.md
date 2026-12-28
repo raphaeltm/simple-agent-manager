@@ -32,5 +32,5 @@ the first build of a real iPhone app took 208 seconds in an account started the 
 - [x] The definition names `Interactive`: `TestTheMacServiceRunsAtFullSpeed`
 - [x] An old definition is replaced, a current one is left alone, and none is made where no service is
       installed: `TestAnUpdateRenewsTheServiceDefinition`
-- [ ] The update itself calls it: `TestServiceOnARealMac`, run on a rented Mac
+- [x] The update itself calls it: `TestServiceOnARealMac`, run on a rented Mac
 - Shown in the PR: the same build inside a real SAM chat on a Mac that joined staging
