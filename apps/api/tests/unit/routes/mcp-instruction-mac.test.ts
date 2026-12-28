@@ -85,8 +85,19 @@ describe("get_instructions on a person's own machine", () => {
     expect(instructions.includes(MAC_INSTRUCTION)).toBe(expected);
   });
 
-  it('still answers when what the machine reported cannot be read', async () => {
-    sqlite.exec("UPDATE machine_enrollments SET facts_json = '{broken' WHERE id = 'm-mac'");
+  it.each([
+    [
+      'what the machine reported cannot be read',
+      "UPDATE machine_enrollments SET facts_json = '{broken' WHERE id = 'm-mac'",
+    ],
+    ['the lookup fails', 'DROP TABLE machine_enrollments'],
+    [
+      'the workspace is in another project',
+      `INSERT INTO projects (id, user_id, name, repo_provider) VALUES ('p2', 'u1', 'Other', 'github');
+       UPDATE workspaces SET project_id = 'p2' WHERE id = 'ws-mac'`,
+    ],
+  ])('still answers, without the hint, when %s', async (_name, change) => {
+    sqlite.exec(change);
     const instructions = await told('ws-mac');
     expect(instructions.length).toBeGreaterThan(3);
     expect(instructions).not.toContain(MAC_INSTRUCTION);

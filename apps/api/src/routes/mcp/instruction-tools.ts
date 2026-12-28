@@ -213,7 +213,7 @@ export async function handleGetInstructions(
     // Already isolated internally; null outside the Operations project or with tools off.
     resolveOperationsPlaybook(env, tokenData.projectId),
     // Only a hint: without it the agent works as before.
-    buildMacInstructions(env, tokenData.workspaceId),
+    buildMacInstructions(env, tokenData.projectId, tokenData.workspaceId),
   ]);
   const operationsPlaybook = playbookResult.status === 'fulfilled' ? playbookResult.value : null;
 
@@ -263,6 +263,14 @@ export async function handleGetInstructions(
       projectId: tokenData.projectId,
       chatSessionId,
       error: serializeRejection(ideaSliceResult.reason),
+    });
+  }
+
+  if (macResult.status === 'rejected') {
+    log.warn('mcp.get_instructions.mac_hint_failed', {
+      projectId: tokenData.projectId,
+      workspaceId: tokenData.workspaceId,
+      error: serializeRejection(macResult.reason),
     });
   }
 

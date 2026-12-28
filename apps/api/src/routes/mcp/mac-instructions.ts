@@ -18,14 +18,15 @@ export const MAC_INSTRUCTION =
 /** One read by primary key and unique node ID, once per `get_instructions` call. */
 export async function buildMacInstructions(
   env: Env,
+  projectId: string,
   workspaceId: string | undefined
 ): Promise<string[]> {
   if (!workspaceId) return [];
   const row = await env.DATABASE.prepare(
     `SELECT m.facts_json AS factsJson FROM workspaces w
-     JOIN machine_enrollments m ON m.node_id = w.node_id WHERE w.id = ?`
+     JOIN machine_enrollments m ON m.node_id = w.node_id WHERE w.id = ? AND w.project_id = ?`
   )
-    .bind(workspaceId)
+    .bind(workspaceId, projectId)
     .first<{ factsJson: string | null }>();
   return readStoredFacts(row?.factsJson ?? null)?.os === 'darwin' ? [MAC_INSTRUCTION] : [];
 }
