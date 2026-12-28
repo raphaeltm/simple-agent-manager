@@ -93,7 +93,7 @@ func codexRuntimeCopy(controlPlaneURL string, budget, killGrace time.Duration) (
 	receive := agentCopyScriptPrefix + agentCopyPlatformCheck() + `parent=` + parent + `
 [ ! -e "$parent/` + name + `" ] && [ ! -L "$parent/` + name + `" ] || refuse "another runtime is installed"
 mkdir -p "$parent"
-[ ! -L "$parent" ] && [ -z "$(find / "$parent" -maxdepth 0 \( ! -user 0 -o -perm /022 \))" ] || refuse "an unprotected $parent"
+[ ! -L "$parent" ] && open="$(find / "$parent" -maxdepth 0 \( ! -user 0 -o -perm /022 \))" && [ -z "$open" ] || refuse "an unprotected $parent"
 rm -rf "$parent"/.sam-agent-copy.*
 staging="$(mktemp -d "$parent/.sam-agent-copy.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT

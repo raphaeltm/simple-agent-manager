@@ -218,12 +218,13 @@ func TestIntegration_AgentCopy_CodexRuntime(t *testing.T) {
 	for name, prepare := range map[string]string{
 		"another runtime":  "mkdir -p " + codexC2ReleaseRoot + "; touch " + codexC2ReleaseRoot + "/theirs",
 		"unprotected /opt": "chmod 777 /opt",
+		"no find to check": "chmod 777 /opt; mv \"$(command -v find)\" /usr/bin/not-find",
 	} {
 		container := mustStartContainer(t, config.DefaultDevcontainerImage, agentCopyTestLabel, "true")
 		mustDockerSh(t, container, "root", prepare)
-		before := mustDockerSh(t, container, "root", "find /opt")
+		before := mustDockerSh(t, container, "root", "ls -lRa /opt")
 		ensureSource(t, copies, target(container, func() error { return nil }), agentSourceNetwork)
-		if after := mustDockerSh(t, container, "root", "find /opt"); after != before {
+		if after := mustDockerSh(t, container, "root", "ls -lRa /opt"); after != before {
 			t.Fatalf("%s: changed: %s", name, after)
 		}
 	}

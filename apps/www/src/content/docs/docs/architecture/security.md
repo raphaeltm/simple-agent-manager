@@ -713,7 +713,7 @@ After a rented VM first installs Claude Code or Codex from the network, it prepa
 - The stored file is readable only by root on the VM. Its name contains its SHA-256, which is compared with the bytes sent before the agent is put into place. A damaged file is deleted.
 - When there is no copy, or the container cannot use it, the agent is installed from the network as before.
 
-As with everything on the VM, code that [escapes its container](#one-node-belongs-to-one-user) can reach the stored files. A file changed that way reaches later containers on the VM, also after the workspace that changed it is gone, until the VM is deleted. The VM belongs to one user.
+As with everything on the VM, code that [escapes its container](#one-node-belongs-to-one-user) can reach the stored files. That includes a devcontainer that mounts the VM's Docker socket or folders. A file changed that way reaches later containers on the VM, also after the workspace that changed it is gone, until the VM is deleted. The VM belongs to one user.
 
 ### Where security review should focus
 
