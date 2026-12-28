@@ -13,6 +13,7 @@
  */
 import type { Env } from '../env';
 import { log } from '../lib/logger';
+import { AppError } from '../middleware/error';
 import { resolveAdminSetting } from './admin-settings-resolution';
 
 /** The only recorded non-default mode. A NULL `docker_mode` is the root daemon. */
@@ -73,9 +74,7 @@ export const NODE_DOCKER_MODE_COLUMNS_SQL =
   'docker_mode AS dockerMode, docker_mode_applied AS dockerModeApplied, docker_mode_problem AS dockerModeProblem';
 
 export type NodeDockerModeRefusal =
-  | 'docker_mode_problem'
-  | 'docker_mode_unreported'
-  | 'docker_mode_diverged';
+  'docker_mode_problem' | 'docker_mode_unreported' | 'docker_mode_diverged';
 
 /**
  * Why a machine must get no new work because of its Docker mode, or null when it may.
@@ -100,6 +99,37 @@ export function nodeDockerModeRefusal(node: NodeDockerModeState): NodeDockerMode
   return 'docker_mode_diverged';
 }
 
+/**
+ * The part of `nodeDockerModeRefusal` the final atomic admission write repeats (rule 69): a
+ * reported problem or a report that differs from the recorded mode refuses. "Not reported yet"
+ * is deliberately left to the dispatch gate (`nodeDockerModeDispatchRefusal`), because a workspace may be attached to a
+ * machine before that machine's first report and is only sent to it after.
+ */
+export const NODE_DOCKER_MODE_ADMISSION_SQL = `AND n.docker_mode_problem IS NULL
+           AND (n.docker_mode_applied IS NULL
+                OR n.docker_mode_applied = CASE WHEN n.docker_mode = '${ROOTLESS_DOCKER_MODE}'
+                                                THEN '${ROOTLESS_DOCKER_MODE}' ELSE '${ROOT_DOCKER_MODE}' END)`;
+
+/**
+ * The error that refuses a request which makes the agent start a container (create, restart,
+ * rebuild) on a machine whose Docker mode does not accept work, or null when it may proceed.
+ * `fetchNodeAgent` applies it to the node row it already reads, so a path that skips the
+ * placement gates (a node that turned ready with pending workspaces, a restart, a rebuild) still
+ * cannot reach a refused daemon. Resuming a session is not gated: it runs inside a container
+ * that already exists.
+ */
+export function nodeDockerModeDispatchRefusal(
+  nodeId: string,
+  node: NodeDockerModeState
+): AppError | null {
+  const refusal = nodeDockerModeRefusal(node);
+  if (!refusal) return null;
+  log.warn('node.docker_mode_dispatch_refused', { nodeId, refusal });
+  return new AppError(409, 'NODE_DOCKER_MODE_REFUSED', describeNodeDockerModeRefusal(refusal), {
+    refusal,
+  });
+}
+
 /** Human-readable text for a refusal, for API errors and decision logs. */
 export function describeNodeDockerModeRefusal(refusal: NodeDockerModeRefusal): string {
   switch (refusal) {
@@ -112,14 +142,9 @@ export function describeNodeDockerModeRefusal(refusal: NodeDockerModeRefusal): s
   }
 }
 
-/** Longest Docker version string the control plane stores from an agent report. */
-export const MAX_DOCKER_VERSION_LENGTH = 64;
-
 export interface ReportedDockerMode {
   applied: string | null;
   problem: string | null;
-  /** The Docker server version the agent's daemon reported, or null when it did not send one. */
-  version: string | null;
 }
 
 /**
@@ -130,7 +155,6 @@ export interface ReportedDockerMode {
 export function readReportedDockerMode(payload: {
   dockerMode?: unknown;
   dockerModeProblem?: unknown;
-  dockerVersion?: unknown;
 }): ReportedDockerMode {
   const applied =
     typeof payload.dockerMode === 'string' && payload.dockerMode.trim()
@@ -140,38 +164,25 @@ export function readReportedDockerMode(payload: {
     typeof payload.dockerModeProblem === 'string' && payload.dockerModeProblem.trim()
       ? payload.dockerModeProblem.trim().slice(0, MAX_DOCKER_MODE_PROBLEM_LENGTH)
       : null;
-  const version =
-    typeof payload.dockerVersion === 'string' && payload.dockerVersion.trim()
-      ? payload.dockerVersion.trim().slice(0, MAX_DOCKER_VERSION_LENGTH)
-      : null;
-  return { applied, problem, version };
+  return { applied, problem };
 }
 
 /** The columns a `/ready` or heartbeat report writes back to the node row. */
 export interface DockerModeReportUpdate {
   dockerModeApplied: string | null;
   dockerModeProblem: string | null;
-  /**
-   * Only present when the agent sent a non-empty version. The installed Docker version is fixed
-   * for a machine's lifetime (an immutable rootless install), so a report that omits it (an older
-   * agent, or a daemon momentarily unreadable) must leave the stored version untouched rather than
-   * erase a known-good value (rule 73). Absent for the root daemon, which reports no version.
-   */
-  dockerVersion?: string;
 }
 
 /**
  * The columns a `/ready` or heartbeat report writes. An agent that sends no `dockerMode` (one
  * built before the field existed) leaves the stored report alone instead of clearing it (rule
  * 73); an agent that sends it always sends its whole report, so a missing problem clears one.
- * The Docker version is the exception: it is only ever written, never cleared (see
- * `DockerModeReportUpdate.dockerVersion`). A change in whether the node may take work is logged
- * with the reason (rule 74).
+ * A change in whether the node may take work is logged with the reason (rule 74).
  */
 export function dockerModeReportUpdate(
   nodeId: string,
   node: NodeDockerModeState,
-  payload: { dockerMode?: unknown; dockerModeProblem?: unknown; dockerVersion?: unknown }
+  payload: { dockerMode?: unknown; dockerModeProblem?: unknown }
 ): DockerModeReportUpdate | Record<string, never> {
   if (payload.dockerMode === undefined) return {};
   const report = readReportedDockerMode(payload);
@@ -192,10 +203,5 @@ export function dockerModeReportUpdate(
     if (after) log.warn('node.docker_mode_refused', fields);
     else log.info('node.docker_mode_accepted', fields);
   }
-  const update: DockerModeReportUpdate = {
-    dockerModeApplied: report.applied,
-    dockerModeProblem: report.problem,
-  };
-  if (report.version !== null) update.dockerVersion = report.version;
-  return update;
+  return { dockerModeApplied: report.applied, dockerModeProblem: report.problem };
 }

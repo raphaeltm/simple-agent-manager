@@ -6,6 +6,7 @@
 import { type WorkspaceAdmissionPolicy } from '@simple-agent-manager/scheduler-core';
 import { resolveResourceReservation } from '@simple-agent-manager/shared';
 
+import { NODE_DOCKER_MODE_ADMISSION_SQL } from './node-docker-mode';
 import { lifetimeAdmissionCutoffSql } from './node-lifetime-admission';
 import { buildPlacementAuthoritySqlPredicate } from './placement-authority';
 import { buildProvisionedNodeHoldSqlPredicate } from './provisioned-node-ownership';
@@ -109,6 +110,7 @@ export function buildWorkspaceAdmissionSql(
            AND n.user_id = ?
            AND n.status = 'running'
            AND n.node_role = 'workspace'
+           ${NODE_DOCKER_MODE_ADMISSION_SQL}
             ${capacityPredicate.sql}
             ${hold.sql}
            ${lifetimeCutoff.sql}
