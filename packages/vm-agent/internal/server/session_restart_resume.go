@@ -147,13 +147,13 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 		return r
 	}
 	if session, ok := s.agentSessions.Get(remembered.WorkspaceID, remembered.SessionID); ok && session.Status == agentsessions.StatusRunning {
-		s.noteRestart(remembered, "recovering", report(0, nil))
+		s.noteRestart(remembered, report(0, nil))
 	}
 	err := s.waitForSystemProvisioning(context.Background())
 	if err != nil {
 		// Host setup restarts Docker, which cuts every agent off. Without it nothing can be opened.
 		s.recordResume(remembered, 0, 0, err)
-		s.noteRestart(remembered, "error", report(0, err))
+		s.confirmRestart(name, remembered, report(0, err))
 		return
 	}
 	for attempt := 1; attempt <= sessionResumeAttempts; attempt++ {
@@ -171,14 +171,14 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 		if err == nil {
 			restored := report(attempt, nil)
 			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
-			s.confirmRestored(name, remembered, restored)
+			s.confirmRestart(name, remembered, restored)
 			host.ReportCurrentActivity() // SAM sends messages from here on
 			return
 		}
 		if attempt == sessionResumeAttempts {
 			break
 		}
-		s.noteRestart(remembered, "recovering", report(attempt, err))
+		s.noteRestart(remembered, report(attempt, err))
 		select {
 		case <-s.done:
 			return
@@ -186,8 +186,8 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 		}
 	}
 	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", err)
-	s.noteRestart(remembered, "error", report(sessionResumeAttempts, err))
 	s.stopResumableAgentProcess(remembered.WorkspaceID, remembered.SessionID) // the next prompt tries again
+	s.confirmRestart(name, remembered, report(sessionResumeAttempts, err))
 }
 
 // recallAgain reads the record again, since a chat goes on changing while it comes back. An
@@ -250,7 +250,7 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool) (*acp.SessionH
 		return nil, fmt.Errorf("the workspace does not accept a session now")
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
-	host.RetryFailedStart(!last)
+	host.RetryFailedStart(true)
 	if last || session.AcpSessionID == "" {
 		err = startResumedSessionAgent(ctx, host, m.AgentType)
 	} else {

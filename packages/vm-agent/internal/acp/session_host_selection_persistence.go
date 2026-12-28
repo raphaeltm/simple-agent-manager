@@ -11,8 +11,8 @@ type sessionErrorUpdater interface {
 	MarkError(workspaceID, sessionID, agentType, message string) error
 }
 
-// RetryFailedStart says that the caller tries again when the agent does not start. SAM ends a chat
-// whose agent reports an error, so until the last try a failure is only reported as recovering.
+// RetryFailedStart says that the caller tries again when the agent does not start, and tells SAM itself
+// when it gives up. SAM ends a chat whose agent reports an error, so a failure only counts as recovering.
 func (h *SessionHost) RetryFailedStart(retry bool) { h.retryFailedStart.Store(retry) }
 
 func (h *SessionHost) publishSelectionFailure(agentType, message string) {

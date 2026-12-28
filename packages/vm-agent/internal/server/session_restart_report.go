@@ -21,8 +21,9 @@ const maxRestartErrorLength = 500
 const maxRestartReportDelay = time.Minute
 
 // agentRestartReport tells SAM how a chat is coming back after a restart of this agent. It travels
-// with the chat's activity: "recovering" while tries are left, "idle" when the chat is back, "error"
-// when it was given up. An older SAM reads the activity and ignores the rest.
+// with the chat's activity: "recovering" while tries are left, "idle" when the chat is back and also
+// when it was given up. SAM ends a chat whose agent reports an error, and this one still has its
+// files: the next message starts its agent again. An older SAM reads the activity and ignores the rest.
 type agentRestartReport struct {
 	// Attempt is 0 when the chat is announced, before host setup.
 	Attempt   int    `json:"attempt"`
@@ -40,9 +41,6 @@ func (s *Server) sendRestartReport(m rememberedSession, activity string, report 
 		return http.StatusNoContent, nil // nobody to tell
 	}
 	body := map[string]any{"activity": activity, "nodeId": s.acpConfig.NodeID, "agentType": m.AgentType, "agentRestart": report}
-	if activity == "error" {
-		body["statusError"] = "The agent could not be started again after a restart of the VM agent: " + report.Error
-	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return 0, err
@@ -70,15 +68,16 @@ func (s *Server) sendRestartReport(m rememberedSession, activity string, report 
 }
 
 // noteRestart is for what SAM can do without: the next report says more.
-func (s *Server) noteRestart(m rememberedSession, activity string, report agentRestartReport) {
-	if status, err := s.sendRestartReport(m, activity, report); err != nil || status >= 300 {
+func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
+	if status, err := s.sendRestartReport(m, "recovering", report); err != nil || status >= 300 {
 		slog.Warn("SAM not told about a chat after a restart", "sessionId", m.SessionID, "attempt", report.Attempt, "status", status, "error", err)
 	}
 }
 
-// confirmRestored repeats the report until SAM has it: the turn that was cut off is continued only if
-// it arrives. A refusal is an answer too, SAM no longer has this chat then.
-func (s *Server) confirmRestored(name string, m rememberedSession, report agentRestartReport) {
+// confirmRestart repeats the last report until SAM has it: the turn that was cut off is continued, and
+// a chat that was given up says why, only if it arrives. A refusal is an answer too, SAM no longer has
+// this chat then.
+func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport) {
 	for delay := sessionResumeDelay; ; delay = min(2*delay, maxRestartReportDelay) {
 		status, err := s.sendRestartReport(m, "idle", report)
 		if err == nil && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
@@ -94,7 +93,7 @@ func (s *Server) confirmRestored(name string, m rememberedSession, report agentR
 			})
 			return
 		}
-		slog.Warn("SAM not told yet that a chat is back", "sessionId", m.SessionID, "status", status, "error", err)
+		slog.Warn("SAM not told yet how a chat came back", "sessionId", m.SessionID, "status", status, "error", err)
 		select {
 		case <-s.done:
 			return

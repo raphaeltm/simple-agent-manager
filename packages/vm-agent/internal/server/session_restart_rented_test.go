@@ -30,9 +30,9 @@ type rentedVM struct {
 	store   *persistence.Store
 
 	mu         sync.Mutex
-	activities []string // what the chat's agent said it was doing
-	restored   []agentRestartReport
-	deaf       int // answers "try later" to this many reports that a chat is back
+	activities []string             // what the chat's agent said it was doing
+	settled    []agentRestartReport // the last word on each return of a chat
+	deaf       int                  // answers "try later" to this many of them
 }
 
 // told returns what SAM was told since the last call.
@@ -52,16 +52,17 @@ func newRentedVM(t *testing.T) *rentedVM {
 		answer := map[string]any{}
 		var report struct {
 			Activity     string
-			AgentRestart agentRestartReport
+			AgentRestart *agentRestartReport
 		}
 		if strings.HasSuffix(r.URL.Path, "/activity") && json.NewDecoder(r.Body).Decode(&report) == nil {
 			vm.mu.Lock()
 			vm.activities = append(vm.activities, report.Activity)
-			deaf := report.AgentRestart.Restored && vm.deaf > 0
+			settled := report.Activity == "idle" && report.AgentRestart != nil
+			deaf := settled && vm.deaf > 0
 			if deaf {
 				vm.deaf--
-			} else if report.AgentRestart.Restored {
-				vm.restored = append(vm.restored, report.AgentRestart)
+			} else if settled {
+				vm.settled = append(vm.settled, *report.AgentRestart)
 			}
 			vm.mu.Unlock()
 			if deaf {
@@ -260,6 +261,13 @@ func TestAPromptStartsAChatThatWasGivenUp(t *testing.T) {
 	if attempts.Load() != sessionResumeAttempts || vm.listed(after, "session") != "" {
 		t.Fatalf("%d attempts, listed as %q", attempts.Load(), vm.listed(after, "session"))
 	}
+	if len(vm.settled) != 1 || vm.settled[0].Restored || vm.settled[0].Attempt != sessionResumeAttempts || vm.settled[0].Error != "no network" {
+		t.Errorf("SAM shows why from %+v", vm.settled)
+	}
+	time.Sleep(50 * time.Millisecond) // reports travel beside the work
+	if told := vm.told(); strings.Contains(told, "error") {
+		t.Errorf("SAM ends a chat that reports an error, and was told %q", told)
+	}
 	// SAM repeats the prompt while the agent starts, and that must not start a second one.
 	attempts.Store(0)
 	release := make(chan struct{})
@@ -372,11 +380,11 @@ func TestSAMHearsOfTheTurnARestartCutOff(t *testing.T) {
 		resumeAndWait(t, s)
 		vm.mu.Lock()
 		defer vm.mu.Unlock()
-		if len(vm.restored) != 1 {
-			t.Fatalf("SAM heard %d times that the chat is back", len(vm.restored))
+		if len(vm.settled) != 1 || !vm.settled[0].Restored {
+			t.Fatalf("SAM heard that the chat is back: %+v", vm.settled)
 		}
-		report := vm.restored[0]
-		vm.restored = nil
+		report := vm.settled[0]
+		vm.settled = nil
 		return s, report
 	}
 	turn := func(s *Server, delivery string) int64 {
