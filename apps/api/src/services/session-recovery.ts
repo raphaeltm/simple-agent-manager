@@ -3,7 +3,7 @@ import {
   PlacementResolutionError,
 } from '@simple-agent-manager/scheduler-core';
 import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -318,7 +318,12 @@ export async function ensureSessionRecovery(
     const snapshot = await db
       .select({ sleepingAt: schema.sessionSnapshots.sleepingAt })
       .from(schema.sessionSnapshots)
-      .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
+      .where(
+        and(
+          eq(schema.sessionSnapshots.projectId, projectId),
+          eq(schema.sessionSnapshots.chatSessionId, chatSessionId)
+        )
+      )
       .get();
     return refuse(snapshot?.sleepingAt ? 'sleeping_snapshot_missing' : 'never_slept');
   }

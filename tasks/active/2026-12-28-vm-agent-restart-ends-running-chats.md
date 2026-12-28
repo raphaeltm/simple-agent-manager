@@ -94,19 +94,19 @@ SessionHost was lost.
 One record per chat on the VM (`rememberedSession`), written by the agent only. "Listed" is what
 `handleListAgentSessions` answers, which is what the control plane's verdict reads.
 
-| State | Event | Next state | Durable effect | Listed as |
-| --- | --- | --- | --- | --- |
-| Running | clean stop or killed process | Down | record unchanged (status `running`) | node unreachable: inconclusive |
-| Down | agent starts | Pending | none | `starting`, before HTTP is served |
-| Pending | host setup finished | Opening (attempt 1) | none | `starting` |
-| Pending | host setup failed | Lost | none | no host |
-| Opening | conversation opened | Running | conversation id saved | host status |
-| Opening | attempt failed, attempts left | Opening (after a delay) | none | `starting` |
-| Opening (last attempt) | conversation cannot be opened | Running, new conversation | new conversation id saved | host status |
-| Opening (last attempt) | agent cannot start at all | Lost | none | no host: the existing verdict applies |
-| Lost | prompt arrives | Opening | none | `starting` |
-| Pending, Opening | owner stops or suspends the chat | Stopped | record status saved | not running |
-| Any | workspace deleted, evicted or put to sleep | Gone | record deleted | absent |
+| State                  | Event                                      | Next state                | Durable effect                      | Listed as                             |
+| ---------------------- | ------------------------------------------ | ------------------------- | ----------------------------------- | ------------------------------------- |
+| Running                | clean stop or killed process               | Down                      | record unchanged (status `running`) | node unreachable: inconclusive        |
+| Down                   | agent starts                               | Pending                   | none                                | `starting`, before HTTP is served     |
+| Pending                | host setup finished                        | Opening (attempt 1)       | none                                | `starting`                            |
+| Pending                | host setup failed                          | Lost                      | none                                | no host                               |
+| Opening                | conversation opened                        | Running                   | conversation id saved               | host status                           |
+| Opening                | attempt failed, attempts left              | Opening (after a delay)   | none                                | `starting`                            |
+| Opening (last attempt) | conversation cannot be opened              | Running, new conversation | new conversation id saved           | host status                           |
+| Opening (last attempt) | agent cannot start at all                  | Lost                      | none                                | no host: the existing verdict applies |
+| Lost                   | prompt arrives                             | Opening                   | none                                | `starting`                            |
+| Pending, Opening       | owner stops or suspends the chat           | Stopped                   | record status saved                 | not running                           |
+| Any                    | workspace deleted, evicted or put to sleep | Gone                      | record deleted                      | absent                                |
 
 Refused, each needing a test:
 
@@ -122,7 +122,7 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 ## Implementation Checklist
 
 - [x] Move the task to active; fix the link in the archived proxy task
-- [x] Reproduce on staging with current `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
+- [x] Reproduce the failure on `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
       (Not rerun on staging as a separate step. The failure on `main` is recorded from production in this
       task's research and from the earlier attempt's runs; the real-restart tests reproduce it locally: with
       `remembersSessions` off, `TestAgentRestartOnARentedVMKeepsItsChats` fails for both a kill and a clean
@@ -144,8 +144,11 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - [x] Visible "agent restarting" state; each restore attempt and its reason stored for later queries
 - [x] Refusals: "agent could not be started again" instead of "snapshot missing"; the 60-minute expiry is
       visible with its reason
-- [ ] Own Linux machines included, with a live proof; Macs only if a test turn is available, else unchanged
-      with a tracked follow-up
+- [x] Own machines: decided by the coordinator on 2026-12-28 (no staging turn for an own-Linux proof tonight).
+      Restore's new parts are off on every own machine, Linux and Mac (`fullRestartRecovery()`), tracked in
+      `tasks/backlog/2026-12-28-own-machine-restart-restore.md`. A conversation that will not open on an
+      own machine still ends in an error SAM is told of, as on `main`
+      (`TestAnOwnMachineTemporarilyReportsAChatThatWillNotOpen_UntilOwnMachineRestore`)
 - [x] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
       coding agent, one failing chat beside a healthy one); each new guard removed once to see its test fail
 - [x] Docs in the same commits as behaviour changes
@@ -193,3 +196,13 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
   (e2-standard-2, Ubuntu 24.04, labelled with this task id) created 21:01:01Z, to be deleted by 22:57Z; it has no
   service account (the one first named does not exist; a first create at 20:57Z made nothing). The machine is added on
   staging (sammy.party, smoke user), because adding a machine refuses agent sign-ins and staging2 has only those.
+- 21:10Z, coordinator decision: an own-Linux proof cannot get a staging turn tonight (the queue holds a
+  several-hour Mac run). The GCP test VM (created 21:01:01Z) was deleted at 21:06:13Z; at 21:10:29Z a lookup
+  returned 404 and a list by its task label returned no instance. Nothing else was created (default network).
+  The staging place was given up.
+  `fullRestartRecovery()` is now off whenever `RESUME_SESSIONS_ON_START` is set (own Linux and Mac),
+  replacing the Mac-only switch. `TestAnOwnMachineTemporarilyKeepsTodaysReturnOfAChat_UntilOwnMachineRestore`
+  and `testChatResumes` (main's assertion: SAM hears one `idle` and nothing else) both go red when the
+  switch is forced on for own machines. One backlog task covers own Linux and Mac:
+  `tasks/backlog/2026-12-28-own-machine-restart-restore.md`, which also lists what the change still does
+  on own machines without the switch.

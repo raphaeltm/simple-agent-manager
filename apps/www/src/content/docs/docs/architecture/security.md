@@ -695,8 +695,9 @@ database (`/var/lib/vm-agent/sessions/<sessionId>.json` on a rented VM), in a `0
 agent cannot read it. It holds ids, the chat's settings, its last status and the coding agent's
 conversation id, never a credential: keys are fetched from SAM again when the agent starts. The file
 names are checked through `os.Root`, so a session id from a request cannot point outside the
-directory. A file is removed when its chat is stopped or its workspace ends
-(`packages/vm-agent/internal/server/session_restart_memory.go`); the
+directory. A file is removed when its workspace ends, and on a rented VM also when its chat is
+stopped; on a person's own machine a stopped chat's file stays, so that the chat can be resumed
+(`saveRememberedSession` in `packages/vm-agent/internal/server/session_restart_memory.go`); the
 [VM agent reference](/docs/reference/vm-agent/#chats-after-an-agent-restart) has the full lifecycle.
 
 ### Stored devcontainer images

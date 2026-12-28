@@ -344,6 +344,28 @@ describe('follow-ups before first VM placement', () => {
     });
   });
 
+  it("does not read another project's snapshot of the same chat id as this chat's sleep", async () => {
+    const f = await startingConversation('sleeping');
+    const now = new Date().toISOString();
+    // A snapshot outside this project (its project deleted, so set null) names the same chat id.
+    await drizzle(env.DATABASE, { schema })
+      .insert(schema.sessionSnapshots)
+      .values({
+        id: `snapshot-elsewhere-${f.id}`,
+        chatSessionId: f.chatSessionId,
+        projectId: null,
+        userId: f.userId,
+        runtime: 'vm',
+        manifestR2Key: `manifest-elsewhere-${f.id}`,
+        expiresAt: now,
+        sleepingAt: now,
+      });
+    expect(await resolve(f)).toMatchObject({
+      kind: 'failed',
+      error: expect.stringContaining('never_slept'),
+    });
+  });
+
   it("does not treat another project or another chat's queued task as startup", async () => {
     const f = await startingConversation();
     expect(await resolve({ ...f, projectId: `other-${f.id}` })).toMatchObject({

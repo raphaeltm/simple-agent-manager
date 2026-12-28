@@ -216,6 +216,41 @@ func TestAgentRestartOnARentedVMKeepsItsChats(t *testing.T) {
 	}
 }
 
+// The first message of a chat is lost as well when the restart comes while its coding agent is still
+// starting. SAM is told of that turn, so that it can continue it.
+func TestARestartDuringTheFirstStartReportsTheFirstTurn(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 0
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("hangnew")
+	before.acpConfig.NewSessionTimeoutMs = 500 // the old process gives up soon, as it would on its way out
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").TurnStartedAt != 0 }, "the first turn on record")
+	turn := vm.record(before, "session").TurnStartedAt
+	if status := vm.listed(before, "session"); status == "prompting" || status == "ready" {
+		t.Fatalf("the agent got past its start: %q", status)
+	}
+	before.StopAllWorkspacesAndSessions() // the stop of a restart; a kill leaves the same record
+	time.Sleep(time.Second)               // past the old process's failed start
+	if vm.record(before, "session").TurnStartedAt != turn {
+		t.Fatal("the stop took the first turn for finished")
+	}
+
+	after := vm.startAgent("success")
+	resumeAndWait(t, after)
+	waitUntil(t, func() bool {
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		for _, report := range vm.settled {
+			if report.CutOffTurn == turn {
+				return true
+			}
+		}
+		return false
+	}, "the first turn reported as cut off")
+}
+
 // A chat whose conversation cannot be opened is worked in again without its history.
 func TestAChatThatCannotBeReopenedStartsAnew(t *testing.T) {
 	delay := sessionResumeDelay
@@ -919,16 +954,18 @@ func TestNoAgentStartsWhileAnEarlierOneMayStillWork(t *testing.T) {
 	}
 }
 
-// Temporary, until tasks/backlog/2026-12-28-mac-restart-restore.md: an own Mac keeps how chats came
-// back before, where attempts reopen the conversation and nothing more. That task removes this test.
-func TestAMacTemporarilyKeepsTodaysReturnOfAChat_UntilMacRestore(t *testing.T) {
-	full, delay, restore, start := fullRestartRecovery, sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
-	fullRestartRecovery, sessionResumeDelay = false, 0
+// Temporary, until tasks/backlog/2026-12-28-own-machine-restart-restore.md: someone's own machine,
+// Linux or Mac, keeps how chats came back before, where attempts reopen the conversation and nothing
+// more. That task removes this test.
+func TestAnOwnMachineTemporarilyKeepsTodaysReturnOfAChat_UntilOwnMachineRestore(t *testing.T) {
+	delay, restore, start := sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
+	sessionResumeDelay = 0
 	defer func() {
-		fullRestartRecovery, sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent = full, delay, restore, start
+		sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent = delay, restore, start
 	}()
 	vm := newRentedVM(t)
 	s := vm.startAgent("hang")
+	s.config.ResumeSessionsOnStart = true // what the machine service sets for a workspace's agent
 	vm.startChat(s, "session")
 	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
 	turn := vm.record(s, "session").TurnStartedAt
@@ -943,6 +980,9 @@ func TestAMacTemporarilyKeepsTodaysReturnOfAChat_UntilMacRestore(t *testing.T) {
 		return nil
 	}
 	after := vm.startAgent("hang")
+	after.config.ResumeSessionsOnStart = true
+	// An own machine's workspace is registered when its agent starts; the restore adds none.
+	after.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
 	vm.told()
 	resumeAndWait(t, after)
 	if reopened.Load() != sessionResumeAttempts || fresh.Load() != 0 {
@@ -964,6 +1004,38 @@ func TestAMacTemporarilyKeepsTodaysReturnOfAChat_UntilMacRestore(t *testing.T) {
 	if reopened.Load() != sessionResumeAttempts {
 		t.Error("the prompt started the chat again")
 	}
+}
+
+// Temporary, until tasks/backlog/2026-12-28-own-machine-restart-restore.md, like the test above, but
+// through the real handshake: a conversation that will not open on an own machine ends each attempt
+// in an error SAM is told of, and the chat is marked failed, as before.
+func TestAnOwnMachineTemporarilyReportsAChatThatWillNotOpen_UntilOwnMachineRestore(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 0
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	before.config.ResumeSessionsOnStart = true
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool {
+		return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready"
+	}, "the chat")
+
+	after := vm.startAgent("lost") // its coding agent opens no conversation
+	after.config.ResumeSessionsOnStart = true
+	after.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	vm.told()
+	resumeAndWait(t, after)
+	waitUntil(t, func() bool {
+		session, ok := after.agentSessions.Get("ws", "session")
+		return ok && session.Status == agentsessions.StatusError
+	}, "the chat marked failed")
+	// Each attempt starts with "recovering", as on main; each failed one must end in "error".
+	waitUntil(t, func() bool {
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		return strings.Count(strings.Join(vm.activities, " "), "error") == sessionResumeAttempts
+	}, "an error per failed attempt")
 }
 
 // A chat brought back after a restart sleeps and wakes like any other: the sleep saves the

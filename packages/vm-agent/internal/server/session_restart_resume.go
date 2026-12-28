@@ -66,7 +66,7 @@ func (s *Server) ResumeRememberedSessions() {
 		if _, err := s.registerFromMemory(remembered); err != nil {
 			slog.Warn("Chat not registered yet after a restart", "sessionId", remembered.SessionID, "error", err)
 		} else {
-			if fullRestartRecovery {
+			if s.fullRestartRecovery() {
 				s.changeRememberedSession(remembered.SessionID, s.rememberCutOff)
 			}
 			cutOffNoted = true
@@ -163,7 +163,7 @@ func (s *Server) endResume(m rememberedSession) {
 // resumeForPrompt starts the agent of a chat again that could not be brought back, now that someone
 // wrote to it. The chat is looked up by its workspace too: the ids come from a request.
 func (s *Server) resumeForPrompt(workspaceID, sessionID string) {
-	if !s.remembersSessions() || !fullRestartRecovery {
+	if !s.remembersSessions() || !s.fullRestartRecovery() {
 		return
 	}
 	session, ok := s.agentSessions.Get(workspaceID, sessionID)
@@ -310,7 +310,7 @@ func (s *Server) giveUpResume(m rememberedSession) bool {
 	if s.openSessionHost(m) != nil {
 		return false
 	}
-	if fullRestartRecovery { // without its next prompt starting it again, what is left may still be used
+	if s.fullRestartRecovery() { // without its next prompt starting it again, what is left may still be used
 		s.stopResumableAgentProcess(m.WorkspaceID, m.SessionID)
 	}
 	return true
@@ -367,7 +367,7 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *b
 	}
 	s.agentSessions.ClearError(m.WorkspaceID, m.SessionID)
 	if !*cutOffNoted {
-		if fullRestartRecovery {
+		if s.fullRestartRecovery() {
 			s.changeRememberedSession(m.SessionID, s.rememberCutOff)
 		}
 		*cutOffNoted = true
@@ -393,8 +393,8 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *b
 		return nil, fmt.Errorf("the chat's agent works in another checkout than its worktree")
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
-	host.RetryFailedStart(true)
-	if fullRestartRecovery && (last || session.AcpSessionID == "") {
+	host.RetryFailedStart(s.fullRestartRecovery())
+	if s.fullRestartRecovery() && (last || session.AcpSessionID == "") {
 		err = startResumedSessionAgent(ctx, host, m.AgentType)
 	} else {
 		err = restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, "")

@@ -83,7 +83,7 @@ func (s *Server) sendRestartReport(m rememberedSession, activity string, report 
 
 // noteRestart is for what SAM can do without: the next report says more.
 func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
-	if !fullRestartRecovery {
+	if !s.fullRestartRecovery() {
 		return
 	}
 	if status, err := s.sendRestartReport(m, "recovering", report); err != nil || status >= 300 {
@@ -96,7 +96,7 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 // this chat then. A 401 is not: the workspace's token may be renewed after the restart. A report that
 // never arrives leaves the cut-off turn recorded, and the next restart reports it.
 func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport) {
-	if !fullRestartRecovery {
+	if !s.fullRestartRecovery() {
 		return
 	}
 	delay := sessionResumeDelay

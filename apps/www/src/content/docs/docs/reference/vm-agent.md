@@ -492,11 +492,14 @@ most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). That is
 46.5-minute bound above, so the message reaches a chat that comes back. If it expires anyway, the
 chat says **Your last message did not reach the agent in time** with the reason.
 
-**Own Macs.** A Mac keeps how chats came back before: each attempt reopens the conversation, and
-nothing more. There is no fresh start as the last resort, SAM is not told of the return or of a
-cut-off turn, and a chat that was given up is not started again by its next message
-(`fullRestartRecovery` in `internal/server/session_restart_platform.go`), until the restore is
-proven on a Mac (`tasks/backlog/2026-12-28-mac-restart-restore.md`).
+**Own machines.** On a person's own machine, Linux or Mac (`RESUME_SESSIONS_ON_START`), chats come
+back as before: each attempt reopens the conversation, and nothing more. There is no fresh start as
+the last resort, SAM gets no restart report and is not told of a cut-off turn (a failed attempt is
+reported as an error, as before), and a chat that was given up is not started again by its next message (`fullRestartRecovery` in
+`internal/server/session_restart_platform.go`), until the restore is proven on own machines
+(`tasks/backlog/2026-12-28-own-machine-restart-restore.md`). What the sections above say about the
+kept files, listing a returning chat as `starting`, and ending leftover coding agents applies there
+too.
 
 **Older nodes.** Rented VMs are replaced, not updated in place. A node created before this change
 keeps no files and brings nothing back: its chats end on a restart as before. An older agent sends

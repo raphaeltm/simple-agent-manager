@@ -50,6 +50,9 @@ func TestProviderLimitACPFixtureProcess(t *testing.T) {
 		case "initialize":
 			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true}}
 		case "session/new":
+			if string(wire) == "hangnew" { // a first start that never finishes
+				continue
+			}
 			response["result"] = map[string]any{"sessionId": "fixture-provider-session"}
 			if string(wire) == "lost" {
 				response["result"] = map[string]any{"sessionId": "fixture-new-session"}
