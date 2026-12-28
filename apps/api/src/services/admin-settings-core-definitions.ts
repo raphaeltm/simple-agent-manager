@@ -137,7 +137,7 @@ export const CORE_SETTINGS: AdminSettingDefinition[] = [
     'operations.mcpTokenRenewalLeadSeconds',
     DEFAULT_MCP_TOKEN_RENEWAL_LEAD_SECONDS,
     'Operations',
-    'Seconds before a SAM MCP token reaches its hard lifetime (24 hours by default) at which the VM agent may renew it. The agent installs the new token when the session is next idle, so a long lead leaves room for a long agent turn to finish. A token is never renewed before the minimum age below. Instant workspaces do not renew, nor do workspaces on an own machine that cannot vouch for their start-up protection.',
+    'Seconds before a SAM MCP token reaches its hard lifetime (24 hours by default) at which the VM agent may renew it. The agent installs the new token when the session is next idle, so a long lead leaves room for a long agent turn to finish. A token is never renewed before the minimum age below. Instant workspaces and own Macs do not renew.',
     { min: 300, max: 86340 }
   ),
   integerDefinition(

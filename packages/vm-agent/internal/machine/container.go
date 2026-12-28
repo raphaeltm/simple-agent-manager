@@ -121,7 +121,7 @@ func (c containerLauncher) Warm(ctx context.Context, controlPlaneURL string) err
 
 // ShieldsSecret: process 1 of the container is the agent binary's own init (SlotInitCommand), which
 // is not readable by the chat's processes, and the slot's agent hardens itself before it starts any.
-func (containerLauncher) ShieldsSecret(context.Context, string) bool { return true }
+func (containerLauncher) ShieldsSecret() bool { return true }
 
 func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)

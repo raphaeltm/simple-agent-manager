@@ -22,10 +22,6 @@ import (
 
 func main() {
 	logging.Setup()
-	if err := hardenBeforeCredentialHandOver(); err != nil {
-		slog.Error("Failed to start", "error", err)
-		os.Exit(1)
-	}
 	if len(os.Args) > 1 && os.Args[1] == "machine" {
 		os.Exit(machine.Main(os.Args[2:]))
 	}

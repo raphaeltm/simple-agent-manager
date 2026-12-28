@@ -25,7 +25,10 @@ import {
 } from './workspace-callback-token-binding';
 
 export type RenewalUnavailableReason =
-  'instant_runtime' | 'own_machine_os_unknown' | 'own_machine_slot_unshielded';
+  | 'instant_runtime'
+  | 'own_machine_macos'
+  | 'own_machine_os_unknown'
+  | 'own_machine_slot_unshielded';
 
 /** The OS an own machine reported when it joined, or null when it is missing or unreadable. */
 async function ownMachineOs(env: Env, nodeId: string): Promise<string | null> {
@@ -48,12 +51,12 @@ export async function renewalUnavailableReason(
   // coding agent share one container.
   if (isInstantRuntimeBinding(binding)) return 'instant_runtime';
   if (!isUserOwnedNodeClass(binding.nodeClass)) return null;
-  // The operating systems whose launchers keep the slot secret from the chat's processes: an own
-  // Linux machine runs each chat in a slot container whose first process and agent keep it from
-  // them, and an own Mac hands it to the agent on a pipe instead of its environment. The broker's
-  // marker says the slot was started that way. Missing, unreadable or other operating systems fail
-  // closed rather than fall back to the node class.
+  // An own Linux machine runs each chat in a slot container whose first process and agent keep the
+  // slot secret from the chat's processes. On macOS that protection is not in place yet. Tracked
+  // placeholder (rule 42): idea 01MAW0S18AH1DVTBHE8R17RNNT and
+  // tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md.
+  // Missing or unreadable facts fail closed rather than fall back to the node class.
   const os = binding.nodeId ? await ownMachineOs(env, binding.nodeId) : null;
-  if (os !== 'linux' && os !== 'darwin') return 'own_machine_os_unknown';
+  if (os !== 'linux') return os === 'darwin' ? 'own_machine_macos' : 'own_machine_os_unknown';
   return request.slotSecretShielded ? null : 'own_machine_slot_unshielded';
 }

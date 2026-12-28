@@ -49,7 +49,7 @@ func boolText(v bool) string {
 
 func TestProtectControlPlaneCredentials(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("checks the Linux dumpable flag; the Mac is TestAccountsOnARealMac")
+		t.Skip("prctl is Linux-only")
 	}
 	for _, tc := range []struct {
 		role         string

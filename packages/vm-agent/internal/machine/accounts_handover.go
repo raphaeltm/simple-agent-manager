@@ -1,9 +1,7 @@
 package machine
 
 import (
-	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
@@ -13,19 +11,11 @@ import (
 	"github.com/workspace/vm-agent/internal/config"
 )
 
-// ShieldsSecret: the slot secret never enters the chat agent's start environment, which macOS shows
-// every process of the chat's user (`ps -E`): Start hands it over on a pipe the agent reads once and
-// closes. The agent's memory is kept from the chat's user only by the hardened runtime, which the
-// supervisor signs the agent with (signAgentWithHardenedRuntime), so each start checks that this
-// holds for the binary it runs (agentMemoryProtected). TestAccountsOnARealMac measures what a
-// process of the chat's user can read on a real Mac.
-func (accountLauncher) ShieldsSecret(ctx context.Context, binary string) bool {
-	if err := agentMemoryProtected(ctx, binary); err != nil {
-		slog.Warn("machine: a chat's agent is not shielded from the chat's own processes; SAM will not renew its MCP token", "error", err)
-		return false
-	}
-	return true
-}
+// ShieldsSecret: Start hands the slot secret over on a pipe, so it is not in the chat agent's start
+// environment, which macOS shows every process of the chat's user. The agent still runs as the
+// chat's user, and its memory is not kept from that user, so SAM does not renew a Mac chat's MCP
+// token (idea 01MAW0S18AH1DVTBHE8R17RNNT).
+func (accountLauncher) ShieldsSecret() bool { return false }
 
 // agentWrapper starts a chat's agent with a umask that keeps what the chat makes in shared places,
 // such as /tmp, its own. It passes the agent its arguments and descriptors unchanged.

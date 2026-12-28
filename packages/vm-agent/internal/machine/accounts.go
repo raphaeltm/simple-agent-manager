@@ -92,10 +92,6 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	if out, err := filter.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("close the metadata network to workspaces: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	// Before any slot starts. Chats work without it; ShieldsSecret then says so for each start.
-	if err := signAgentWithHardenedRuntime(ctx, layout.Binary()); err != nil {
-		slog.Error("machine: could not sign the agent with the hardened runtime", "error", err)
-	}
 	return accountLauncher{layout}, command(ctx, "/sbin/pfctl", "-E")
 }
 
