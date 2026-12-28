@@ -15,14 +15,17 @@ import (
 //
 // HostNamespaceID is this agent's own network namespace, so a devcontainer that shares the VM's
 // network is recognised and refused the proxy: a listener there would be reachable from the host.
-// If it cannot be read it stays empty, and every start falls back to the direct configuration.
+// If it cannot be read it stays empty: SAM tools fall back to the direct configuration, and an agent
+// that needs the local AI route does not start.
 func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
 	hostNamespace, err := samtools.NamespaceID(ownNetworkNamespacePath)
-	if err != nil && cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode() {
-		slog.Warn("SAM tools proxy off: own network namespace unreadable", "error", err)
+	if err != nil && (cfg.SamToolsProxyEnabled || cfg.SamAIProxyLocalEnabled) && !cfg.IsStandaloneMode() {
+		slog.Warn("Local SAM routes off: own network namespace unreadable", "error", err)
 	}
 	return acp.SamToolsConfig{
 		Enabled: cfg.SamToolsProxyEnabled && !cfg.IsStandaloneMode(),
+		// Standalone agents have no container to open the listener in; acp records such starts.
+		AIRoute: cfg.SamAIProxyLocalEnabled,
 		Proxy: samtools.Config{
 			Transport:         config.NewSamToolsProxyTransport(cfg.SamToolsProxyResponseHeaderTimeout, cfg.SamToolsProxyMaxIdleConnsPerHost),
 			ReadHeaderTimeout: cfg.SamToolsProxyReadHeaderTimeout,

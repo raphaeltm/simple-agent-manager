@@ -1349,17 +1349,21 @@ jobs:
 
       # The Claude ACP adapter and Claude Code CLI pinned in the install manifest, for the
       # real-adapter Claude tests: steering, the genuine-stop control and the companion CLI
-      # the adapter runs. They talk to a local fake model server and need no credentials.
+      # the adapter runs. They talk to a local fake model server and need no credentials. The
+      # pinned Codex CLI joins them for the local AI route test, which fails when a CLI update
+      # sends its AI key another way or calls a path the route does not forward.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
-      - name: Install pinned Claude adapter and CLI
+      - name: Install pinned Claude adapter and CLI, and Codex CLI
         run: |
           prefix="$RUNNER_TEMP/claude-acp"
           pins=$(node -e 'const m=require("./packages/shared/src/agent-install-manifest.json").find((a)=>a.agentType==="claude-code");console.log(`${m.package}@${m.version} ${m.npmCompanion.package}@${m.npmCompanion.version}`)')
           npm install -g --prefix "$prefix" --ignore-scripts $pins
           node "$prefix/lib/node_modules/@anthropic-ai/claude-code/install.cjs"
+          codex=$(node -e 'const m=require("./packages/shared/src/agent-install-manifest.json").find((a)=>a.agentType==="openai-codex");console.log(`${m.npmCompanion.package}@${m.npmCompanion.version}`)')
+          npm install -g --prefix "$prefix" --ignore-scripts "$codex"
           echo "$prefix/bin" >> "$GITHUB_PATH"
 
       - name: Run real Claude adapter tests
@@ -1368,7 +1372,8 @@ jobs:
           SAM_REQUIRE_REAL_CLAUDE_ADAPTER_TESTS: '1'
         run: |
           SAM_STEER_CLAUDE_ACP="$(command -v claude-agent-acp)" SAM_STEER_CLAUDE_CODE="$(command -v claude)" \
-            go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude'
+          SAM_STEER_CODEX="$(command -v codex)" \
+            go test -race -count=1 -v ./internal/acp -run 'TestShippedClaude|TestShippedCLIs'
 
   vm-agent-reproducible-build:
     name: VM Agent Reproducible Build

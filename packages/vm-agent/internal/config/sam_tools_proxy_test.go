@@ -32,11 +32,21 @@ func TestLoadSamToolsProxyTunables(t *testing.T) {
 	}
 }
 
-// The proxy is on unless switched off: a default that flipped to off would silently hand every
-// coding agent its SAM token again.
-func TestLoadSamToolsProxyEnabled(t *testing.T) {
+// Both local routes are on unless switched off, each by its own variable only: a default that
+// flipped to off would silently hand every coding agent its credential again.
+func TestLoadLocalRouteSwitches(t *testing.T) {
 	t.Setenv("CONTROL_PLANE_URL", "https://api.example.com")
 	t.Setenv("WORKSPACE_ID", "test-workspace")
+	switches := map[string]func(*Config) bool{
+		"SAM_TOOLS_PROXY_ENABLED":    func(c *Config) bool { return c.SamToolsProxyEnabled },
+		"SAM_AI_PROXY_LOCAL_ENABLED": func(c *Config) bool { return c.SamAIProxyLocalEnabled },
+	}
+	for name, enabled := range switches {
+		t.Run(name, func(t *testing.T) { testLocalRouteSwitch(t, name, enabled, switches) })
+	}
+}
+
+func testLocalRouteSwitch(t *testing.T, variable string, enabled func(*Config) bool, all map[string]func(*Config) bool) {
 	for _, tc := range []struct {
 		name, value string
 		unset       bool
@@ -47,16 +57,19 @@ func TestLoadSamToolsProxyEnabled(t *testing.T) {
 		{name: "true", value: "true", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("SAM_TOOLS_PROXY_ENABLED", tc.value)
+			t.Setenv(variable, tc.value)
 			if tc.unset {
-				os.Unsetenv("SAM_TOOLS_PROXY_ENABLED")
+				os.Unsetenv(variable)
 			}
 			cfg, err := Load()
 			if err != nil {
 				t.Fatalf("Load(): %v", err)
 			}
-			if cfg.SamToolsProxyEnabled != tc.want {
-				t.Fatalf("SamToolsProxyEnabled = %v, want %v", cfg.SamToolsProxyEnabled, tc.want)
+			for name, get := range all {
+				want := name != variable || tc.want
+				if get(cfg) != want {
+					t.Fatalf("with %s=%q: %s enabled = %v, want %v", variable, tc.value, name, get(cfg), want)
+				}
 			}
 		})
 	}

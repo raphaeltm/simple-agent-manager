@@ -112,6 +112,21 @@ func TestSamToolsProxy_HostNetworkContainerIsRefused(t *testing.T) {
 	f.assertFallbackReported(t, samToolsFallbackHostNetwork)
 }
 
+// The same container in SAM AI proxy mode: no listener is possible, so the agent does not start and
+// the chat says what to change in the repository.
+func TestAIRoute_HostNetworkContainerIsRefused(t *testing.T) {
+	own, err := samtools.NamespaceID("/proc/self/ns/net")
+	if err != nil {
+		t.Skipf("own network namespace unreadable: %v", err)
+	}
+	f := newAIRouteFixture(t, func(c *SamToolsConfig) {
+		c.Proxy.Listen = nil
+		c.HostNamespaceID = own
+	})
+	h := aiHarnesses[0]
+	f.assertRefused(t, f.startAgentAs(h.agentType, f.samAICredential(h)), samToolsFallbackHostNetwork, "network_mode: host")
+}
+
 // dialInNetns connects to addr from inside the network namespace of pid.
 func dialInNetns(pid int, addr string) (net.Conn, error) {
 	type result struct {
