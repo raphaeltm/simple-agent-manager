@@ -72,6 +72,12 @@ and reports use this limit. Restart agents to update their collection limit. Che
 before interpreting a new host. Agents can use `sessions_read` with
 `{"method":"resource_history","projectNetworkAudit":true}` for the same project report.
 
+On slower machines, operators can set `NETWORK_AUDIT_STARTUP_TIMEOUT` on the VM agent
+process (default `5s`). When the helper misses that deadline, the agent starts without
+the proxy and reports incomplete coverage. The VM agent also accepts positive durations
+for `NETWORK_AUDIT_HEADER_TIMEOUT` (`10s`), `NETWORK_AUDIT_CONNECT_TIMEOUT` (`30s`) and
+`NETWORK_AUDIT_REPORT_INTERVAL` (`5s` for open tunnels).
+
 ## Where resource history exists — and where it doesn't
 
 | Runtime                                                                        | Resource history |

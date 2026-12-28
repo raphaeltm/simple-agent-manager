@@ -205,6 +205,26 @@ func TestNetworkAuditRelayLifetime(t *testing.T) {
 
 func (s auditSink) RecordNetworkReport(r NetworkReport) { s.reports <- r }
 
+func TestNetworkAuditStartupDeadline(t *testing.T) {
+	prepareNetworkAudit(t)
+	t.Setenv("NETWORK_AUDIT_STARTUP_TIMEOUT", "1ns")
+	cfg := ProcessConfig{EnvVars: []string{"SAM_NETWORK_AUDIT=1"}}
+	sink := auditSink{make(chan NetworkReport, 1)}
+	stop, lost := attachNetworkAudit(LocalLauncher{}, &cfg, sink)
+	defer stop()
+	if lost != nil || len(cfg.EnvVars) != 1 {
+		t.Fatal("late relay attached or left an active watchdog")
+	}
+	select {
+	case r := <-sink.reports:
+		if !r.Incomplete {
+			t.Fatal("timeout not disclosed")
+		}
+	default:
+		t.Fatal("missing timeout report")
+	}
+}
+
 func TestNetworkAuditLocalTunnel(t *testing.T) {
 	prepareNetworkAudit(t)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

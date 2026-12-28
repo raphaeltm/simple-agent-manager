@@ -10,7 +10,12 @@ const report = (row) => {
   if (!process.stdout.writableEnded) process.stdout.write(JSON.stringify(row) + '\n');
 };
 const active = new Set();
-const server = http.createServer({ headersTimeout: 10000 }, (_, res) => res.writeHead(405).end());
+const headersTimeout = Number(process.env.NETWORK_AUDIT_HEADER_TIMEOUT);
+const connectTimeout = Number(process.env.NETWORK_AUDIT_CONNECT_TIMEOUT);
+const reportInterval = Number(process.env.NETWORK_AUDIT_REPORT_INTERVAL);
+const server = http.createServer({ headersTimeout, requestTimeout: headersTimeout }, (_, res) =>
+  res.writeHead(405).end()
+);
 server.on('connect', (req, downstream, head) => {
   downstream.on('error', () => downstream.destroy());
   if (req.headers['proxy-authorization'] !== authorization) {
@@ -41,7 +46,7 @@ server.on('connect', (req, downstream, head) => {
       report({ host, port, connections, sentBytes, receivedBytes });
     }
   };
-  upstream.setTimeout(30000, () => upstream.destroy());
+  upstream.setTimeout(connectTimeout, () => upstream.destroy());
   upstream.on('error', () => upstream.destroy());
   downstream.once('close', () => upstream.destroy());
   upstream.once('close', () => {
@@ -59,7 +64,7 @@ server.on('connect', (req, downstream, head) => {
     if (head.length) upstream.write(head);
     flush(1);
     active.add(flush);
-    timer = setInterval(() => flush(0), 5000);
+    timer = setInterval(() => flush(0), reportInterval);
     downstream.pipe(upstream).pipe(downstream);
   });
 });

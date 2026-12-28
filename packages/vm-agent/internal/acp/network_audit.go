@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,7 +26,41 @@ type networkObserver interface {
 
 var relayPassword = regexp.MustCompile("^[a-f0-9]{48}$")
 
-const relayStartupLimit = 5 * time.Second
+const (
+	defaultRelayStartupTimeout = 5 * time.Second
+	defaultRelayHeaderTimeout  = 10 * time.Second
+	defaultRelayConnectTimeout = 30 * time.Second
+	defaultRelayReportInterval = 5 * time.Second
+)
+
+func relayDuration(key string, fallback time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		slog.Warn("Invalid network audit duration, using default", "key", key)
+		return fallback
+	}
+	return d
+}
+
+func relayTimers() []string {
+	// Node timers accept positive signed 32-bit millisecond delays.
+	timer := func(key string, fallback time.Duration) string {
+		ms := relayDuration(key, fallback).Milliseconds()
+		if ms < 1 || ms > (1<<31)-1 {
+			ms = fallback.Milliseconds()
+		}
+		return fmt.Sprintf("%s=%d", key, ms)
+	}
+	return []string{
+		timer("NETWORK_AUDIT_HEADER_TIMEOUT", defaultRelayHeaderTimeout),
+		timer("NETWORK_AUDIT_CONNECT_TIMEOUT", defaultRelayConnectTimeout),
+		timer("NETWORK_AUDIT_REPORT_INTERVAL", defaultRelayReportInterval),
+	}
+}
 
 func wantsNetworkAudit(env []string) bool {
 	enabled := false
@@ -81,7 +116,10 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 		slog.Warn("Workspace HTTPS audit unavailable")
 		sink.RecordNetworkReport(NetworkReport{Incomplete: true})
 	})
-	helper, err := launcher.Start(ProcessConfig{ContainerID: cfg.ContainerID, ContainerUser: cfg.ContainerUser, WorkDir: cfg.WorkDir, AcpCommand: "node", AcpArgs: []string{"-e", networkRelay}})
+	helper, err := launcher.Start(ProcessConfig{
+		ContainerID: cfg.ContainerID, ContainerUser: cfg.ContainerUser, WorkDir: cfg.WorkDir,
+		AcpCommand: "node", AcpArgs: []string{"-e", networkRelay}, EnvVars: relayTimers(),
+	})
 	if err != nil {
 		unavailable()
 		return noop, nil
@@ -103,7 +141,7 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 			}
 			return stop, lost
 		}
-	case <-time.After(relayStartupLimit):
+	case <-time.After(relayDuration("NETWORK_AUDIT_STARTUP_TIMEOUT", defaultRelayStartupTimeout)):
 	}
 	stop()
 	unavailable()

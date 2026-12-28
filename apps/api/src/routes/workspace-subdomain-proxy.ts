@@ -91,11 +91,6 @@ export async function workspaceSubdomainProxy(
   return scopeWorkspaceSessionCookies(response, c.req.raw.headers, baseDomain);
 }
 
-// One indexed project/key lookup in the existing port routing query.
-function previewFields(targetPort: number | null) {
-  return targetPort === null ? {} : { auditPreview: workspacePreviewAudit() };
-}
-
 function annotatePreview(headers: Headers, consent: number | undefined, country: unknown) {
   headers.delete('x-sam-preview-country');
   if (consent !== 1) return;
@@ -193,7 +188,8 @@ async function routeWorkspaceSubdomain(
     .select({
       nodeId: schema.workspaces.nodeId,
       status: schema.workspaces.status,
-      ...previewFields(targetPort),
+      // One indexed project/key lookup in the existing port routing query.
+      ...(targetPort !== null ? { auditPreview: workspacePreviewAudit() } : {}),
     })
     .from(schema.workspaces)
     .where(and(eq(schema.workspaces.id, workspaceId), eq(schema.workspaces.userId, userId)))
