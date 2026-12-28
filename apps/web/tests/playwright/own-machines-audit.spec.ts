@@ -669,6 +669,10 @@ for (const viewport of [
 
     for (const theme of ['dark', 'light'] as const) {
       test(`Mac updates: versions, owner steps and unknown states (${theme})`, async ({ page }) => {
+        const logStreams: string[] = [];
+        page.on('websocket', (socket) => {
+          if (new URL(socket.url()).pathname.endsWith('/logs/stream')) logStreams.push(socket.url());
+        });
         await seedTheme(page, theme);
         const server = await setup(page, {
           nodes: [ownNode({ name: 'Mac-' + 'long-name'.repeat(28), os: 'darwin' })],
@@ -713,6 +717,7 @@ for (const viewport of [
         await expect(page.getByText(/macOS 26.7.5 — update/)).toBeVisible();
         await expect(page.getByText(/Apple publishes Xcode 27.3/)).toBeVisible();
         await expect(page.getByText('Docker info unavailable.')).toHaveCount(0);
+        await expect(page.getByText('Logs', { exact: true })).toHaveCount(0);
         await expect(
           page.getByRole('button', { name: /Update macOS|Update Xcode|Update Docker/ })
         ).toHaveCount(0);
@@ -732,6 +737,7 @@ for (const viewport of [
         );
         await check(page, `mac-update-steps-${theme}`);
         expect(mutations).toEqual([]);
+        expect(logStreams).toEqual([]);
 
         server.machines = [
           machine({

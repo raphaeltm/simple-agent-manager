@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // jsdom does not implement window.matchMedia — stub it for hooks that check media queries
 beforeAll(() => {
@@ -29,6 +29,10 @@ const mocks = vi.hoisted(() => ({
   getNodeSystemInfo: vi.fn(),
   getNodeLogs: vi.fn().mockResolvedValue({ entries: [], nextCursor: null, hasMore: false }),
   getNodeLogStreamUrl: vi.fn().mockReturnValue('ws://localhost/logs/stream'),
+  listNodeContainers: vi.fn().mockResolvedValue({ containers: [] }),
+  webSocket: vi.fn(function () {
+    return { close: vi.fn() };
+  }),
   listMachines: vi.fn(),
   updateMachine: vi.fn(),
   fetchUserDefaultCapacityPools: vi.fn(),
@@ -53,6 +57,7 @@ vi.mock('../../../src/lib/api', async (importOriginal) => ({
   getNodeSystemInfo: mocks.getNodeSystemInfo,
   getNodeLogs: mocks.getNodeLogs,
   getNodeLogStreamUrl: mocks.getNodeLogStreamUrl,
+  listNodeContainers: mocks.listNodeContainers,
 }));
 
 vi.mock('../../../src/lib/api/machines', () => ({
@@ -68,27 +73,6 @@ vi.mock('../../../src/lib/api/capacity-pools', () => ({
 
 vi.mock('../../../src/hooks/useNodeSystemInfo', () => ({
   useNodeSystemInfo: () => ({ systemInfo: null, loading: false, isRefreshing: false, error: null }),
-}));
-
-vi.mock('../../../src/hooks/useNodeLogs', () => ({
-  useNodeLogs: () => ({
-    entries: [],
-    loading: false,
-    error: null,
-    hasMore: false,
-    streaming: false,
-    paused: false,
-    containers: [],
-    containersLoading: false,
-    filter: { source: 'all', level: 'info', container: '', search: '' },
-    setSource: vi.fn(),
-    setLevel: vi.fn(),
-    setContainer: vi.fn(),
-    setSearch: vi.fn(),
-    loadMore: vi.fn(),
-    togglePause: vi.fn(),
-    refresh: vi.fn(),
-  }),
 }));
 
 vi.mock('../../../src/components/UserMenu', () => ({
@@ -114,8 +98,11 @@ function renderNode(path: string) {
 }
 
 describe('Node page', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('WebSocket', mocks.webSocket);
     confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     mocks.getNode.mockResolvedValue({
       id: 'node-1',
@@ -185,6 +172,15 @@ describe('Node page', () => {
       expect(mocks.listNodeEvents).toHaveBeenCalled();
     });
     expect(await screen.findByText('Node started')).toBeInTheDocument();
+  });
+
+  it('keeps logs and their live connection for a running rented node', async () => {
+    const node = await mocks.getNode();
+    mocks.getNode.mockResolvedValue({ ...node, nodeClass: 'managed' });
+    renderNode('/nodes/node-1');
+    expect(await screen.findByText('Logs', { exact: true })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.webSocket).toHaveBeenCalledWith('ws://localhost/logs/stream'));
+    expect(mocks.getNodeLogs).toHaveBeenCalled();
   });
 
   it('does not offer manual workspace creation from node detail', async () => {
@@ -396,6 +392,21 @@ describe('Node page', () => {
       const label = screen.queryByText('Sleeping chats');
       expect(label?.nextElementSibling?.textContent ?? null).toBe(text);
     });
+
+    it.each(['darwin', 'linux'])(
+      'does not offer host logs or open a live log connection on an own machine: %s',
+      async (os) => {
+        const node = await mocks.getNode();
+        mocks.getNode.mockResolvedValue({ ...node, status: 'running' });
+        const listed = await mocks.listMachines();
+        mocks.listMachines.mockResolvedValue({ ...listed, machines: [{ ...machine, os }] });
+        renderNode('/nodes/node-1');
+        expect(await screen.findByText('All your chats')).toBeInTheDocument();
+        expect(screen.queryByText('Logs', { exact: true })).not.toBeInTheDocument();
+        expect(mocks.getNodeLogs).not.toHaveBeenCalled();
+        expect(mocks.webSocket).not.toHaveBeenCalled();
+      }
+    );
 
     it.each(['darwin', 'linux'])(
       'shows Docker information only for a Linux machine: %s',

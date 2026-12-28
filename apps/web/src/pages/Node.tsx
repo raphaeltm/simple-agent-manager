@@ -411,7 +411,8 @@ export function Node() {
             </>
           )}
 
-          <LogsSection nodeId={id} nodeStatus={node.status} />
+          {/* Own machines do not expose their host logs to SAM. */}
+          {!isOwnMachine && <LogsSection nodeId={id} nodeStatus={node.status} />}
 
           {!isDeploymentNode && (
             <NodeWorkspacesSection
