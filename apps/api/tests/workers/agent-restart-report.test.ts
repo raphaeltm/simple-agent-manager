@@ -6,13 +6,14 @@
 import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
 import * as v from 'valibot';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import contract from '../../../../packages/shared/tests/fixtures/agent-restart-report-contract.json';
 import type { Env } from '../../src/env';
 import { agentActivityCallbackRoute } from '../../src/routes/projects/agent-activity-callback';
 import { AcpSessionActivityReportSchema } from '../../src/schemas/acp-sessions';
 import { resetAcpActivityAdmissionForTests } from '../../src/services/acp-activity-admission';
+import { __resetAdminSettingsCacheForTest } from '../../src/services/admin-settings-resolution';
 import type { AgentRestartReport } from '../../src/services/agent-restart-report';
 import { signCallbackToken } from '../../src/services/jwt';
 import * as projectData from '../../src/services/project-data';
@@ -203,6 +204,56 @@ describe('reports after a restart of the VM agent', () => {
     const old = [300, 200, 100].map((minutes) => now - minutes * MINUTE);
     await chat.report('idle', { cutOffTurn: now, cutOffTurns: [...old, now] });
     expect((await chat.events()).at(-1)?.outcome).toBe('continued');
+  });
+
+  describe('with the continuation settings an admin changed', () => {
+    const LIMIT = 'chat.restartContinuationLimit';
+    const WINDOW = 'chat.restartContinuationWindowMinutes';
+    async function set(key: string, value: string) {
+      await env.DATABASE.prepare('INSERT INTO platform_settings (key, value) VALUES (?, ?)')
+        .bind(key, value)
+        .run();
+      __resetAdminSettingsCacheForTest();
+    }
+    afterEach(async () => {
+      await env.DATABASE.prepare('DELETE FROM platform_settings WHERE key IN (?, ?)')
+        .bind(LIMIT, WINDOW)
+        .run();
+      __resetAdminSettingsCacheForTest();
+    });
+
+    it('stops at the limit the admin set, and counts in the window the admin set', async () => {
+      await set(LIMIT, '1');
+      await set(WINDOW, '30');
+      const now = Date.now();
+
+      // Two cut-off turns within 30 minutes: over a limit of 1 (the default limit of 3 continues).
+      const tooOften = await seedChat('in_progress');
+      await tooOften.report('idle', {
+        cutOffTurn: now,
+        cutOffTurns: [now - 20 * MINUTE, now],
+      });
+      expect((await tooOften.events()).at(-1)?.outcome).toBe('not_continued');
+      expect((await tooOften.messages()).at(-1)?.content).toContain('2 times within 30 minutes');
+
+      // The earlier turn is outside 30 minutes (inside the default 60), so only one counts.
+      const longAgo = await seedChat('in_progress');
+      await longAgo.report('idle', { cutOffTurn: now, cutOffTurns: [now - 45 * MINUTE, now] });
+      expect((await longAgo.events()).at(-1)?.outcome).toBe('continued');
+    });
+
+    it('never continues by itself when the limit is 0, and says so', async () => {
+      await set(LIMIT, '0');
+      const chat = await seedChat('in_progress');
+      const now = Date.now();
+      await chat.report('idle', { cutOffTurn: now, cutOffTurns: [now] });
+      expect((await chat.events()).at(-1)?.outcome).toBe('not_continued');
+      const [message] = await chat.messages();
+      expect(message).toMatchObject({
+        role: 'system',
+        content: expect.stringContaining('does not continue such work by itself'),
+      });
+    });
   });
 
   // The chat with an open task lists no agent from now on, which ends its task; only a chat without
