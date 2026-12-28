@@ -100,7 +100,8 @@ async function reserveWorkspaceRestartAdmission(
       capacityPlacementSnapshot: node as unknown as CapacityPlacementSnapshot,
       authorityNodeClass: node.nodeClass === 'user-owned' ? 'user-owned' : 'managed',
     },
-    resolveWorkspaceAdmissionPolicy(env)
+    resolveWorkspaceAdmissionPolicy(env),
+    env.NODE_LIFECYCLE
   );
 }
 
