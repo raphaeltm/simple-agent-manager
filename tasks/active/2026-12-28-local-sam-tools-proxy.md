@@ -42,29 +42,50 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 
 ## Implementation checklist
 
-- [ ] `internal/samtools`: reverse proxy (adds Authorization from a per-request token lookup,
+- [x] `internal/samtools`: reverse proxy (adds Authorization from a per-request token lookup,
       forwards `/mcp` and `/mcp/*` only, Host check, refuses requests with an Origin header,
       upstream keepalive transport) and listener opening inside a container netns (Linux) or on loopback
-- [ ] SessionHost: open the chat's listener at agent start; agent-facing MCP list replaces the sam-mcp
+- [x] SessionHost: open the chat's listener at agent start; agent-facing MCP list replaces the sam-mcp
       URL with the local URL and an empty token; close on host stop; reopen when the container changes
-- [ ] Codex/Vibe/ACP consume the agent-facing list; Codex no longer requires a sam-mcp bearer token when proxied
-- [ ] Fallback: if the listener cannot open, use today's direct config, record a stored warning naming the
+- [x] Codex/Vibe/ACP consume the agent-facing list; Codex no longer requires a sam-mcp bearer token when proxied
+- [x] Fallback: if the listener cannot open, use today's direct config, record a stored warning naming the
       one condition (node error reporter), and treat the chat as not proxied everywhere (renewal restart path).
       Rule 42: backlog task to switch to fail-closed, referenced next to the branch; test named as temporary
-- [ ] Renewal: proxied running agent -> no restart after a renewal
-- [ ] Port guard: workspace port proxy and local forward refuse a SAM tools listener port by identity
-- [ ] Kill switch config field (default on), env-configurable
-- [ ] Docs: security.md token model; what the proxy does and does not protect
+- [x] Renewal: proxied running agent -> no restart after a renewal
+- [x] Port guard: workspace port proxy and local forward refuse a SAM tools listener port by identity
+- [x] Kill switch config field (default on), env-configurable
+- [x] Docs: security.md token model; what the proxy does and does not protect
 - [ ] Benchmark harness + before/after numbers on a staging rented VM
+
+## Local test evidence (2026-12-28)
+
+- `internal/samtools/proxy_test.go`: forwarding with token, renewed token, webhook-claims path, refusals
+  (Origin, foreign Host, path outside `/mcp`, dot/encoded/empty segments), 503 without token, https-only
+  upstream, SSE streaming, cancellation, close. Each guard deleted once: its test went red.
+- `internal/samtools/netns_linux_test.go` (root, `go test -exec sudo`): listener in a real network namespace
+  is refused from the host and reached from inside; Confirm catches a replaced or stopped container.
+- `internal/acp/session_host_sam_tools_test.go`: through `startSelectedAgent` with a fake devcontainer
+  (fake docker) and a fake TLS SAM endpoint: agent gets local URL, no header, no token in env; call reaches
+  SAM with token; renewal without restart; restart keeps listener, Stop closes it; Codex config without
+  token (direct control); fallback per reason recorded via the error reporter (stored in platform_errors);
+  fallback restart not proxied; disabled / no SAM entry opens nothing. Root-only
+  `session_host_sam_tools_linux_test.go`: rebuilt container (new namespace) gets a new listener.
+  Each wiring change reverted once: its test went red.
+- `internal/server/sam_tools_test.go`: port URL and local forward refuse a chat's listener port (no request
+  reaches SAM), with dev-port and other-workspace controls; proxied renewal never restarts or reports;
+  standalone runtimes are not enabled. Each guard deleted once: its test went red.
+- Lifecycle: every agent start (first start, crash recovery, credential rotation, renewal restart, wake,
+  VM agent restart restoring sessions) goes through `startAgentWithSessionMode`, the only caller of
+  `startAgentProcess`, which calls `prepareSamToolsProxy` first.
 
 ## Acceptance criteria
 
 - [ ] Agent config, environment and process arguments contain no sam-mcp token on a rented VM (presence test, never the value)
 - [ ] SAM tool calls work through the proxy end to end on a staging rented VM (Claude Code and Codex)
-- [ ] Renewal swaps the token without restarting a proxied agent
-- [ ] A port-exposure request for the proxy port is refused; an ordinary port still works
+- [x] Renewal swaps the token without restarting a proxied agent (local tests)
+- [x] A port-exposure request for the proxy port is refused; an ordinary port still works (local tests)
 - [ ] Listener comes back after agent process restart and VM agent restart; config names the live port
-- [ ] Fallback is recorded in stored data and the chat is never treated as proxied
+- [x] Fallback is recorded in stored data and the chat is never treated as proxied (local tests)
 - [ ] Benchmark numbers (p50/p95/p99 small calls, large payloads, parallel chats, VM agent CPU/memory) in PR and idea
 
 ## References

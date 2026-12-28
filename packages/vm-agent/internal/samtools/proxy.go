@@ -43,6 +43,9 @@ type Config struct {
 	Transport http.RoundTripper
 	// ReadHeaderTimeout bounds how long a local client may take to send request headers.
 	ReadHeaderTimeout time.Duration
+	// Listen opens the listener for a namespace path. Nil uses the real namespace listener; tests
+	// that cannot enter a namespace (no CAP_SYS_ADMIN) supply a loopback one.
+	Listen func(namespacePath string) (net.Listener, error)
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
@@ -68,9 +71,12 @@ func Open(cfg Config, namespacePath string, upstream Upstream) (*Proxy, error) {
 		listener net.Listener
 		err      error
 	)
-	if namespacePath == "" {
+	switch {
+	case cfg.Listen != nil:
+		listener, err = cfg.Listen(namespacePath)
+	case namespacePath == "":
 		listener, err = net.Listen("tcp", "127.0.0.1:0")
-	} else {
+	default:
 		listener, err = listenInNamespace(namespacePath)
 	}
 	if err != nil {
@@ -83,7 +89,6 @@ func Open(cfg Config, namespacePath string, upstream Upstream) (*Proxy, error) {
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		// No read, write or idle timeout: a tool call may stream for as long as the control plane
 		// lets it, and the coding agent's own timeouts and cancellation end it.
-		ErrorLog: nil,
 	}
 	go func() {
 		if err := p.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -122,7 +127,8 @@ func (p *Proxy) Shutdown(ctx context.Context) error {
 func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Handler {
 	reverse := &httputil.ReverseProxy{
 		Transport: transport,
-		// -1 flushes every write at once, so a streamed (SSE) answer reaches the agent as it arrives.
+		// -1 flushes every write at once, so a streamed answer reaches the agent as it arrives.
+		// ReverseProxy already does this for text/event-stream; -1 covers any other streamed type.
 		FlushInterval: -1,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			target := r.In.Context().Value(targetKey{}).(forwardTarget)
