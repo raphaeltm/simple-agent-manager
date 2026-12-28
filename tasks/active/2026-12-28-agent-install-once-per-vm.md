@@ -1,6 +1,6 @@
 # Install the coding agent once per rented VM
 
-SAM task `01MAYQXCNRXFW5RRRR90S5VCKF`. Stop at a draft PR; Raphaël decides about merging.
+SAM task `01MAYQXCNRXFW5RRRR90S5VCKF`. Raphaël approved shipping it on 2026-12-28, once every gate has passed.
 
 ## Problem
 
