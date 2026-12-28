@@ -146,8 +146,9 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &req)
 		sessionID = strings.TrimSpace(req.SessionID)
 	}
+	undo := func() {}
 	if sessionID != "" {
-		if body, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
+		if body, undo, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
 			slog.Error("machine: chat not passed on: its SAM tools could not be recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
 			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the chat's tools could not be recorded"})
 			return
@@ -156,7 +157,11 @@ func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	r.Header.Del("Content-Length")
-	s.proxy(w, r, workspaceID)
+	answer := &statusRecorder{ResponseWriter: w}
+	s.proxy(answer, r, workspaceID)
+	if answer.status < 200 || answer.status >= 300 {
+		undo()
+	}
 }
 
 // stopSession passes a chat's stop on, and once the slot's agent has stopped the chat, closes the

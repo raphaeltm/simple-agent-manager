@@ -168,6 +168,12 @@ func TestProxyRefusesWhatAnMcpClientNeverSends(t *testing.T) {
 	}{
 		{"browser origin", proxy.URL(), func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, http.StatusForbidden},
 		{"foreign host (DNS rebinding)", proxy.URL(), func(r *http.Request) { r.Host = "evil.example" }, http.StatusForbidden},
+		{"relayed by the local forward", proxy.URL(), func(r *http.Request) {
+			r.Header.Set("X-Forwarded-Host", r.Host)
+			r.Header.Set("X-Forwarded-For", "127.0.0.1")
+		}, http.StatusForbidden},
+		{"relayed (forwarded-for only)", proxy.URL(), func(r *http.Request) { r.Header.Set("X-Forwarded-For", "10.0.0.1") }, http.StatusForbidden},
+		{"relayed (Forwarded)", proxy.URL(), func(r *http.Request) { r.Header.Set("Forwarded", "for=10.0.0.1") }, http.StatusForbidden},
 		{"path outside /mcp", base + "/api/workspaces/x/agent-key", nil, http.StatusNotFound},
 		{"prefix lookalike", base + "/mcpx", nil, http.StatusNotFound},
 		{"dot segment", base + "/mcp/../api/x", nil, http.StatusNotFound},

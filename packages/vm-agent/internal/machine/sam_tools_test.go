@@ -169,8 +169,8 @@ func TestSessionCreationReachesTheSlotWithoutTheToken(t *testing.T) {
 		t.Fatalf("record %+v", chat)
 	}
 
-	// A start of the same chat keeps its address; the stand-in is new.
-	code, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", sessionBody(upstream.URL+"/mcp"))
+	// A start of the same chat with a new token keeps its address; the stand-in is new.
+	code, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "token-of-the-next-start"))
 	restarted := samEntry(t, again)
 	if code != http.StatusOK || restarted["url"] != url || restarted["token"] == standIn {
 		t.Fatalf("start: %d, entry %v", code, restarted)
@@ -533,6 +533,18 @@ func TestAStoppedChatsSamToolsComeBackWhenItResumes(t *testing.T) {
 	if answers() {
 		t.Fatal("the next check reopened a stopped chat's listener")
 	}
+	if err := r.launcher.Stop(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.slots.settleSlot(context.Background(), "WS1"); err != nil {
+		t.Fatal(err)
+	}
+	if answers() {
+		t.Fatal("the slot's start reopened a stopped chat's listener")
+	}
+	if status := callListener(t, otherURL, ""); status != http.StatusOK {
+		t.Fatalf("the other chat's listener after the slot's start: %d", status)
+	}
 	if chat := r.slots.get("WS1").SamTools["S1"]; !chat.Stopped || chat.Token != realToken {
 		t.Fatalf("a stopped chat's record: stopped %v, token kept %v", chat.Stopped, chat.Token == realToken)
 	}
@@ -562,7 +574,7 @@ func TestAStopDoesNotEndANewerDelivery(t *testing.T) {
 	r, upstream := toolsRig(t)
 	r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
 	before := r.slots.stoppingSessionTools("WS1", "S1")
-	_, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", sessionBody(upstream.URL+"/mcp"))
+	_, again := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "token-of-the-next-start"))
 	r.slots.stopSessionTools("WS1", "S1", before)
 	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Stopped {
 		t.Fatal("a stale stop marked the new delivery stopped")
@@ -606,5 +618,64 @@ func TestAListenerThatCannotReopenLeavesTheOthersAlone(t *testing.T) {
 	}
 	if listener("S1") != first || listener("S2") == nil || listener("S2").Port() != r.slots.get("WS1").SamTools["S2"].Port {
 		t.Fatal("the missing listener did not come back at its port, or the open one was replaced")
+	}
+}
+
+func withSamToken(body map[string]any, token string) map[string]any {
+	servers := body["mcpServers"].([]map[string]any)
+	servers[0]["token"] = token
+	return body
+}
+
+// A delivery the slot's agent refuses leaves the chat as it was: a refused creation records nothing
+// and closes its listener, a refused start keeps the token the chat already had.
+func TestARefusedDeliveryLeavesTheChatAsItWas(t *testing.T) {
+	r, upstream := toolsRig(t)
+	refuse := func(path string) {
+		r.launcher.mu.Lock()
+		r.launcher.refuses = path
+		r.launcher.mu.Unlock()
+	}
+
+	refuse("/workspaces/WS1/agent-sessions")
+	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp")); code != http.StatusForbidden {
+		t.Fatalf("refused creation: %d", code)
+	}
+	if _, ok := r.slots.get("WS1").SamTools["S1"]; ok {
+		t.Fatal("a refused creation stayed recorded")
+	}
+	r.slots.samTools.mu.Lock()
+	open := r.slots.samTools.slots["WS1"] != nil && r.slots.samTools.slots["WS1"].proxies["S1"] != nil
+	r.slots.samTools.mu.Unlock()
+	if open {
+		t.Fatal("a refused creation's listener stayed open")
+	}
+
+	refuse("")
+	_, created := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, created)["url"].(string)
+	refuse("/workspaces/WS1/agent-sessions/S1/start")
+	if code, _ := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "token-of-a-refused-start")); code != http.StatusForbidden {
+		t.Fatalf("refused start: %d", code)
+	}
+	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken || chat.StandIn != samEntry(t, created)["token"] {
+		t.Fatal("a refused start replaced the chat's token or stand-in")
+	}
+	if status := callListener(t, url, ""); status != http.StatusOK || upstream.last() != "Bearer "+realToken {
+		t.Fatalf("the chat after a refused start: %d", status)
+	}
+}
+
+// SAM delivering the same token again (a retried call) keeps the stand-in the slot's agent holds.
+func TestARetriedDeliveryKeepsItsStandIn(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, first := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	_, retried := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	if samEntry(t, first)["token"] != samEntry(t, retried)["token"] || samEntry(t, first)["url"] != samEntry(t, retried)["url"] {
+		t.Fatal("a retried delivery changed the chat's stand-in or address")
+	}
+	_, renewed := r.deliver(t, "/workspaces/WS1/agent-sessions/S1/start", withSamToken(sessionBody(upstream.URL+"/mcp"), "a-new-token"))
+	if samEntry(t, renewed)["token"] == samEntry(t, first)["token"] {
+		t.Fatal("a new token kept the old stand-in")
 	}
 }

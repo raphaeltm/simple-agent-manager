@@ -33,7 +33,7 @@ func startedNamespace(ctx context.Context, name, pid string) (samtools.Container
 func (m *slotManager) slotNetwork(workspaceID string) func(samtools.ContainerNamespace) {
 	return func(ns samtools.ContainerNamespace) {
 		if slot := m.get(workspaceID); slot != nil {
-			m.openSamTools(workspaceID, ns, slot.SamTools)
+			m.openSamTools(workspaceID, ns, activeSamTools(slot.SamTools))
 		}
 	}
 }

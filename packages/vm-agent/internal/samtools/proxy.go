@@ -185,6 +185,12 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 			writeError(w, http.StatusForbidden, "browser requests are not accepted")
 			return
 		}
+		// The coding agent calls this address directly. A request a relay carried here (the owner's
+		// local forward sets these) is not the chat's own, so it does not get the chat's token.
+		if relayed(r.Header) {
+			writeError(w, http.StatusForbidden, "relayed requests are not accepted")
+			return
+		}
 		rest, ok := forwardedPath(r.URL.Path)
 		if !ok {
 			writeError(w, http.StatusNotFound, "not found")
@@ -218,6 +224,11 @@ type targetKey struct{}
 type forwardTarget struct {
 	url   *url.URL
 	token string
+}
+
+// relayed reports whether a request names an earlier hop.
+func relayed(h http.Header) bool {
+	return h.Get("X-Forwarded-Host") != "" || h.Get("X-Forwarded-For") != "" || h.Get("Forwarded") != ""
 }
 
 // localHost accepts only the Host values an MCP client configured with URL() sends.
