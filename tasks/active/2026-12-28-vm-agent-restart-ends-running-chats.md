@@ -58,6 +58,12 @@ SessionHost was lost.
 - **The verdict has no grace after a restart.** `scheduled/stuck-tasks.ts` counts its 5 minutes
   (`DEFAULT_TASK_DO_MISMATCH_GRACE_MS`) from the task's `started_at`, not from the moment the host
   went missing. A task older than 5 minutes can be failed by the first sweep after the restart.
+- **A planned sleep hides the verdict for an idle chat.** Live on staging2 (2026-12-28, `main` `04d9942ec`,
+  Claude chat, idle, SIGTERM): the host stopped at 14:11:16Z and the next agent was ready at 14:13:05Z
+  (109 s). Three sweeps then read `task_agent_host_stopped` and withheld the verdict
+  (`stuck_task.preserved_sleeping`), because an idle chat already has a sleep scheduled. A prompt cancels
+  that sleep, so it is the user's own next prompt that exposes the chat to the verdict. A chat that is
+  mid-reply has no such shield.
 - **The verdict reads what the node lists** (`probeTaskAgentHost`): `starting`, `ready` and
   `prompting` are live, a missing entry or a session without a host is conclusive death, and an
   unreachable node is inconclusive. A restarted agent serves HTTP at once and lists nothing.
@@ -72,6 +78,36 @@ SessionHost was lost.
 - **Ending a `docker exec` client does not end its process in the container.** After a killed agent
   the old coding agent may still run in the workspace; it must be ended before a new one opens the
   same conversation. Every such process carries `SAM_ACP_PROCESS_OWNER` (`process_container.go`).
+
+## Restore: Transition Table (proposed design, awaiting the coordinator's reply)
+
+One record per chat on the VM (`rememberedSession`), written by the agent only. "Listed" is what
+`handleListAgentSessions` answers, which is what the control plane's verdict reads.
+
+| State | Event | Next state | Durable effect | Listed as |
+| --- | --- | --- | --- | --- |
+| Running | clean stop or killed process | Down | record unchanged (status `running`) | node unreachable: inconclusive |
+| Down | agent starts | Pending | none | `starting`, before HTTP is served |
+| Pending | host setup finished | Opening (attempt 1) | none | `starting` |
+| Pending | host setup failed | Lost | none | no host |
+| Opening | conversation opened | Running | conversation id saved | host status |
+| Opening | attempt failed, attempts left | Opening (after a delay) | none | `starting` |
+| Opening (last attempt) | conversation cannot be opened | Running, new conversation | new conversation id saved | host status |
+| Opening (last attempt) | agent cannot start at all | Lost | none | no host: the existing verdict applies |
+| Lost | prompt arrives | Opening | none | `starting` |
+| Pending, Opening | owner stops or suspends the chat | Stopped | record status saved | not running |
+| Any | workspace deleted, evicted or put to sleep | Gone | record deleted | absent |
+
+Refused, each needing a test:
+
+- Opening a chat whose owner stopped it after the agent started (the current status is read again under
+  the lifecycle lock, not the one read from the file).
+- Two starts of one chat at once (a prompt during Pending or Opening does not begin a second one).
+- Saving a record after its workspace was removed (a late conversation update must not bring it back).
+- Opening a conversation while the previous agent process still runs in the container.
+- Opening anything before host setup ends (setup restarts Docker, which cuts every `docker exec`).
+
+Bound (rule 81): host setup, then 10 attempts of at most 3 minutes, 10 seconds apart: 31.5 minutes.
 
 ## Implementation Checklist
 
