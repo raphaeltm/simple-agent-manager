@@ -175,7 +175,7 @@ func TestWhatDockerCouldNotDeleteIsNotForgotten(t *testing.T) {
 	if err := d.layout.create(); err != nil {
 		t.Fatal(err)
 	}
-	note := filepath.Join(d.unfinished(), "3")
+	note := d.note(3)
 	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
 	if exists(note) {
 		t.Error("Docker is off, and there is a note")
@@ -185,9 +185,48 @@ func TestWhatDockerCouldNotDeleteIsNotForgotten(t *testing.T) {
 	}
 	d.endContainers(t.Context(), 3, "01ABCDEFGHIJ")
 	d.endContainers(t.Context(), 3, "01KLMNOPQR") // the next chat with this number
-	d.finish(t.Context(), 3)
+	if d.finish(t.Context(), 3) {
+		t.Error("Docker does not run, and nothing is left")
+	}
 	if project, err := os.ReadFile(note); err != nil || string(project) != "chat-cdefghij\nchat-klmnopqr\n" {
 		t.Errorf("the note says %q (%v)", project, err)
+	}
+}
+
+// A container of an earlier chat may come back with Docker, and would write in the next chat's files.
+func TestANumberWaitsUntilDockerHasNothingOfItsLastChat(t *testing.T) {
+	r := newMacRig(t)
+	accounts, d := accountLauncher{r.layout}, macDocker{r.layout}
+	number := func(id string) int {
+		t.Helper()
+		at, err := accounts.Prepare(r.layout.SlotDir(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at.UserID - firstUserID
+	}
+	if err := writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60}); err != nil {
+		t.Fatal(err)
+	}
+	first := number("ENDED")
+	d.endContainers(t.Context(), first, "ENDED") // Docker does not run here
+	if left := accounts.leftNumbers(); len(left) != 0 || number("ENDED") != first {
+		t.Errorf("the number of a chat that is still there: %v", left)
+	}
+	if err := os.Remove(r.layout.SlotDir("ENDED")); err != nil {
+		t.Fatal(err)
+	}
+	if number("NEXT") == first {
+		t.Error("the next chat got a folder that a container may still have")
+	}
+	if left := accounts.leftNumbers(); !slices.Equal(left, []int{first}) {
+		t.Errorf("tries again for %v", left)
+	}
+	if err := os.Remove(d.note(first)); err != nil {
+		t.Fatal(err)
+	}
+	if number("LATER") != first {
+		t.Error("the number is not used again")
 	}
 }
 

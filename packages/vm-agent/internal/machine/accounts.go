@@ -146,9 +146,26 @@ var numbering sync.Mutex
 func (a accountLauncher) claim(slotDir string) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
-	entries, err := os.ReadDir(a.layout.Slots())
+	taken, err := a.taken()
 	if err != nil {
 		return 0, err
+	}
+	docker := macDocker{a.layout}
+	for number := range accountLimit {
+		if taken[number] || foreign(number) || docker.mayHold(number) {
+			continue
+		}
+		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
+		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
+	}
+	return 0, errors.New("this Mac has no room for another workspace")
+}
+
+// taken are the numbers that chats have. The caller holds numbering.
+func (a accountLauncher) taken() (map[int]bool, error) {
+	entries, err := os.ReadDir(a.layout.Slots())
+	if err != nil {
+		return nil, err
 	}
 	taken := map[int]bool{}
 	for _, entry := range entries {
@@ -157,18 +174,11 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 			continue // deleted since
 		}
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		taken[number] = true
 	}
-	for number := range accountLimit {
-		if taken[number] || foreign(number) {
-			continue
-		}
-		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
-		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
-	}
-	return 0, errors.New("this Mac has no room for another workspace")
+	return taken, nil
 }
 
 // moveSlotDir gives the files of one slot to another.
@@ -293,6 +303,7 @@ func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, er
 	withDocker := docker.on()
 	if withDocker {
 		docker.finish(ctx, number)
+		go a.finishEarlier(context.WithoutCancel(ctx))
 		if err := a.openToDocker(ctx, at, number); err != nil {
 			slog.Warn("machine: containers cannot use this workspace's files", "workspaceId", spec.WorkspaceID, "error", err)
 		}

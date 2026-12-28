@@ -280,6 +280,30 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	check("NEXT", "a container writes in the next chat's project", run+`-v "$PWD":/w alpine sh -c 'echo next > /w/next' && cat next`, "next")
 
+	// Docker is down while a chat ends. Its container comes back with Docker, so no other chat gets its
+	// folder until that container is gone.
+	gone := start("GONE")
+	if said, err := in("GONE", `docker run -d --quiet --restart always -v "$PWD":/w alpine sh -c 'while :; do echo old > /w/old; sleep 1; done'`); err != nil {
+		t.Errorf("%v: %s", err, said)
+	}
+	if err := errors.Join(d.stop(ctx), r.slots.remove(ctx, "GONE")); err != nil {
+		t.Fatal(err)
+	}
+	if other := start("OTHER"); other.Dir == gone.Dir {
+		t.Error("a new chat got a folder that a container may still have")
+	}
+	if err := errors.Join(d.renew(ctx), d.await(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	start("LAST")
+	within(t, time.Minute, "what the chat left is gone", func() bool {
+		left, err := d.ask(ctx, "ps", "--all", "--format", "{{.Mounts}}")
+		return err == nil && !strings.Contains(left, gone.Dir) && !exists(d.note(gone.UserID-firstUserID))
+	})
+	if again := start("AGAIN"); again.Dir != gone.Dir {
+		t.Errorf("the number is not used again: %s", again.Dir)
+	}
+
 	if err := dockerCommand(ctx, layout, []string{"off"}); err != nil {
 		t.Fatal(err)
 	}

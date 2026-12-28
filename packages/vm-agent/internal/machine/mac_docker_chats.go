@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -81,14 +82,56 @@ func (a accountLauncher) openToDocker(ctx context.Context, at place, number int)
 // unfinished has a file for each number whose last chat may have left something in Docker.
 func (d macDocker) unfinished() string { return filepath.Join(d.layout.State(), "docker-unfinished") }
 
+func (d macDocker) note(number int) string {
+	return filepath.Join(d.unfinished(), strconv.Itoa(number))
+}
+
+// mayHold says whether a container of an earlier chat may still have the number's folder. When Docker
+// runs again, so may that container, and it would write in the files of the next chat with the number.
+func (d macDocker) mayHold(number int) bool { return d.on() && exists(d.note(number)) }
+
+var finishingEarlier sync.Mutex
+
+// finishEarlier tries again for numbers that no chat has, so that claim can give them out again.
+func (a accountLauncher) finishEarlier(ctx context.Context) {
+	if !finishingEarlier.TryLock() {
+		return
+	}
+	defer finishingEarlier.Unlock()
+	d := macDocker{a.layout}
+	for _, number := range a.leftNumbers() {
+		if !d.finish(ctx, number) {
+			return // Docker does not answer
+		}
+	}
+}
+
+// leftNumbers have a note and no chat. None gets a chat until its note is gone.
+func (a accountLauncher) leftNumbers() []int {
+	numbering.Lock()
+	defer numbering.Unlock()
+	taken, err := a.taken()
+	if err != nil {
+		return nil
+	}
+	notes, _ := os.ReadDir(macDocker{a.layout}.unfinished())
+	var left []int
+	for _, note := range notes {
+		if number, err := strconv.Atoi(note.Name()); err == nil && !taken[number] {
+			left = append(left, number)
+		}
+	}
+	return left
+}
+
 // endContainers deletes the containers, volumes and networks of a chat that ended. What a chat started
 // without Compose and without its folder cannot be told from what others did, and stays.
 func (d macDocker) endContainers(ctx context.Context, number int, workspaceID string) {
 	if !d.on() {
 		return
 	}
-	note := filepath.Join(d.unfinished(), strconv.Itoa(number))
-	// There may still be one of an earlier chat.
+	note := d.note(number)
+	// There may still be one of an earlier time.
 	before, _ := os.ReadFile(note)
 	err := errors.Join(os.MkdirAll(d.unfinished(), 0o700), os.WriteFile(note, append(before, composeProject(workspaceID)+"\n"...), 0o600))
 	d.finish(ctx, number)
@@ -97,23 +140,22 @@ func (d macDocker) endContainers(ctx context.Context, number int, workspaceID st
 	}
 }
 
-// finish deletes what earlier chats with this number left in Docker. If Docker does not answer, the next
-// chat tries again before it starts: a container that comes back would write in its files.
-func (d macDocker) finish(ctx context.Context, number int) {
-	note := filepath.Join(d.unfinished(), strconv.Itoa(number))
-	projects, err := os.ReadFile(note)
+// finish deletes what a chat that ended or slept left in Docker, and reports whether nothing is left. If
+// Docker does not answer, that is tried again when the chat wakes, or when another one starts.
+func (d macDocker) finish(ctx context.Context, number int) bool {
+	projects, err := os.ReadFile(d.note(number))
 	if err != nil || !d.on() {
-		return
+		return errors.Is(err, os.ErrNotExist)
 	}
 	ctx, cancel := context.WithTimeout(ctx, dockerEndTimeout)
 	defer cancel()
 	for project := range strings.FieldsSeq(string(projects)) {
 		if err := deleteContainers(ctx, d.ask, project, filepath.Join(d.layout.Chats(), strconv.Itoa(number))); err != nil {
 			slog.Warn("machine: containers of a chat that ended may be left in Docker", "project", project, "error", err)
-			return
+			return false
 		}
 	}
-	_ = os.Remove(note)
+	return os.Remove(d.note(number)) == nil
 }
 
 // asking runs the Docker client and returns what it says.
