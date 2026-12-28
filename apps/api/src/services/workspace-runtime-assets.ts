@@ -365,6 +365,7 @@ export async function getWorkspaceRuntimeAssets(
 
   return {
     workspaceId: workspace.id,
+    networkAudit: true,
     envVars: [
       ...mergedAssets.envVars.filter((item) => item.key !== codexC2CandidateEnv),
       ...(profileCandidate ? [profileCandidate] : []),

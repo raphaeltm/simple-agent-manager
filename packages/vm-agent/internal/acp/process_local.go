@@ -24,6 +24,9 @@ func startLocalProcess(cfg ProcessConfig) (*AgentProcess, error) {
 		}
 	}
 	processEnv := mergeProcessEnv(childenv.Environ(), cfg.EnvVars)
+	if cfg.auditRelay {
+		processEnv = withLocalToolBypass(processEnv)
+	}
 	command := resolveLocalProcessCommand(cfg.AcpCommand, processEnv)
 	cmd := exec.Command(command, cfg.AcpArgs...)
 	cmd.Env = processEnv

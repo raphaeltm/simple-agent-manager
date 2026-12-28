@@ -24,8 +24,10 @@ type RuntimeFile struct {
 }
 
 type RuntimeAssets struct {
-	EnvVars []RuntimeEnvVar
-	Files   []RuntimeFile
+	NetworkAudit        bool
+	NetworkAuditMaxRows int
+	EnvVars             []RuntimeEnvVar
+	Files               []RuntimeFile
 }
 
 type RuntimeAssetsProvider func(context.Context) (RuntimeAssets, error)

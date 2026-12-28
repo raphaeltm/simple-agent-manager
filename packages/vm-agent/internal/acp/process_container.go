@@ -83,6 +83,10 @@ func (c containerCapabilities) reason() string {
 }
 
 func containerLaunchConfig(cfg ProcessConfig, caps containerCapabilities) ProcessConfig {
+	if cfg.auditRelay {
+		cfg.AcpArgs = append([]string{"-c", directLocalTools, "sam-agent", cfg.AcpCommand}, cfg.AcpArgs...)
+		cfg.AcpCommand = "sh"
+	}
 	launchCfg := cfg
 	launchCfg.AcpCommand = "sh"
 	grace := cfg.StopGracePeriod

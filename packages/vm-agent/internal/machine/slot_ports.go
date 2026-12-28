@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -31,6 +32,11 @@ const (
 	metadataBlockPoll    = 50 * time.Millisecond
 	relayRetryDelay      = 100 * time.Millisecond
 )
+
+// SlotHasOwnNetwork is true only inside the Linux container started with a dedicated network.
+func SlotHasOwnNetwork() bool {
+	return runtime.GOOS == "linux" && os.Getenv(ownNetworkEnv) == "true"
+}
 
 // ConnectSlot runs inside a workspace, before its agent. The agent listens on loopback only and
 // calls SAM at an address, so this passes connections from the machine to the agent, and from the
