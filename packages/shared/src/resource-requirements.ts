@@ -1,15 +1,37 @@
-import type { ResourceRequirementField, ResourceRequirements } from './types/resource';
+import {
+  REQUIRED_OS_VALUES,
+  type RequiredOs,
+  type ResourceRequirementField,
+  type ResourceRequirements,
+} from './types/resource';
 
 export interface NormalizeResourceRequirementsOptions {
+  /** Read a complete capacity-only bundle for platform defaults or legacy VM sizes. */
   requireAllFields?: boolean;
 }
 
-export const RESOURCE_REQUIREMENT_FIELDS = [
+export const RESOURCE_CAPACITY_FIELDS = [
   'minVcpu',
   'minMemoryGb',
   'minDiskGb',
   'exclusiveNode',
 ] as const satisfies readonly ResourceRequirementField[];
+
+export const RESOURCE_REQUIREMENT_FIELDS = [
+  ...RESOURCE_CAPACITY_FIELDS,
+  'requiredOs',
+] as const satisfies readonly ResourceRequirementField[];
+
+const OS_LABELS: Record<RequiredOs, string> = { any: 'Any OS', linux: 'Linux', macos: 'macOS' };
+
+export function isRequiredOs(value: unknown): value is RequiredOs {
+  const choices: readonly unknown[] = REQUIRED_OS_VALUES;
+  return choices.includes(value);
+}
+
+export function formatRequiredOs(os: unknown): string | null {
+  return isRequiredOs(os) ? OS_LABELS[os] : null;
+}
 
 export type ReservationUnitResourceField = Extract<
   ResourceRequirementField,
@@ -38,19 +60,22 @@ export function normalizeResourceRequirements(
   assertResourceRequirementsObject(value);
 
   const normalized: ResourceRequirements = {};
-  for (const field of RESOURCE_REQUIREMENT_FIELDS) {
-    if (!Object.hasOwn(value, field)) {
+  const fields = options.requireAllFields ? RESOURCE_CAPACITY_FIELDS : RESOURCE_REQUIREMENT_FIELDS;
+  for (const field of fields) {
+    const fieldValue = Object.hasOwn(value, field) ? value[field] : undefined;
+    if (fieldValue === undefined) {
       if (options.requireAllFields === true) {
         throw new Error(`resourceRequirements.${field} is required`);
       }
       continue;
     }
-
-    const fieldValue = value[field as keyof typeof value];
-    if (fieldValue === undefined) {
-      if (options.requireAllFields === true) {
-        throw new Error(`resourceRequirements.${field} is required`);
+    if (field === 'requiredOs') {
+      if (!isRequiredOs(fieldValue)) {
+        throw new Error(
+          `resourceRequirements.requiredOs must be one of ${REQUIRED_OS_VALUES.join(', ')}`
+        );
       }
+      normalized.requiredOs = fieldValue;
       continue;
     }
     setResourceRequirementField(
@@ -89,7 +114,7 @@ function assertResourceRequirementsObject(
 }
 
 function normalizeResourceRequirementField(
-  field: ResourceRequirementField,
+  field: Exclude<ResourceRequirementField, 'requiredOs'>,
   value: unknown
 ): number | boolean {
   if (field === 'exclusiveNode') {
@@ -118,7 +143,7 @@ function normalizeResourceRequirementField(
 
 function setResourceRequirementField(
   target: ResourceRequirements,
-  field: ResourceRequirementField,
+  field: Exclude<ResourceRequirementField, 'requiredOs'>,
   value: number | boolean
 ): void {
   switch (field) {

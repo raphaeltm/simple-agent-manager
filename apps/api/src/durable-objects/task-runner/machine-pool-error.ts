@@ -1,4 +1,5 @@
 import { DISK_PRESSURE_REASON, STALE_TELEMETRY_REASON } from '@simple-agent-manager/scheduler-core';
+import { formatRequiredOs, type RequiredOs } from '@simple-agent-manager/shared';
 
 import { MACHINE_LOCATION } from '../../services/capacity-pool-machines';
 import { INCOMPATIBLE_AGENT_REASON, OUTSIDE_POOL_REASON } from './node-placement-candidate';
@@ -39,7 +40,11 @@ export function isMachineUpdating(state: TaskRunnerState): boolean {
  * Why a pool of registered machines could not take this run. Permanent on purpose: the pool has
  * no cloud VM to fall back to, so the run fails at once with something the person can act on.
  */
-export function noAvailableMachineError(state: TaskRunnerState, unreachable: boolean): Error {
+export function noAvailableMachineError(
+  state: TaskRunnerState,
+  unreachable: boolean,
+  requiredOs?: RequiredOs
+): Error {
   const scope = state.config.capacityPoolSelection?.scope;
   const pool = scope ? POOL_LABELS[scope] : 'this pool';
   // The person's cloud VMs from other pools were looked at too, and say nothing about the machine.
@@ -49,7 +54,10 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
   const reasons = [...new Set(reachable.flatMap((host) => host.reasons ?? []))];
   const offline = unreachable || (hosts.length > 0 && reachable.length === 0);
   const short = shortResources(reasons);
-  let message = `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
+  const os = requiredOs === 'any' ? null : formatRequiredOs(requiredOs);
+  let message = os
+    ? `No machine in ${pool} can take this run. Turn on or add a machine running ${os}.`
+    : `No machine in ${pool} is online. Turn one on, or add another machine to the pool.`;
   if (offline) {
     message = `The machine in ${pool} did not answer. Check that it is on and connected, then try again.`;
   } else if (reasons.length > 0 && reasons.every((reason) => reason === DISK_PRESSURE_REASON)) {
@@ -63,5 +71,6 @@ export function noAvailableMachineError(state: TaskRunnerState, unreachable: boo
     // The scheduler's own words are for us; they stay in the run's placement diagnostics.
     message = `No machine in ${pool} can take this run now. Open the machine to see its state, or add another machine to the pool.`;
   }
+  if (os && (offline || reasons.length)) message += ` This chat requires ${os}.`;
   return Object.assign(new Error(message), { permanent: true });
 }

@@ -2,10 +2,9 @@
 import {
   buildPlacementDecisionDiagnostics,
   type BuildPlacementDiagnosticsInput,
-  isResolvedResourceReservation,
 } from '@simple-agent-manager/scheduler-core';
-import { resolveResourceReservation } from '@simple-agent-manager/shared';
 
+import { getTaskReservation } from './node-selection-shared';
 import type { TaskRunnerContext, TaskRunnerState } from './types';
 
 type DecisionUpdate = Omit<
@@ -17,19 +16,9 @@ export function updatePlacementDiagnostics(
   state: TaskRunnerState,
   update: DecisionUpdate = {}
 ): void {
-  const reservation = isResolvedResourceReservation(state.config.resolvedReservation)
-    ? state.config.resolvedReservation
-    : resolveResourceReservation(
-        { task: state.config.resourceRequirements ?? undefined },
-        {
-          taskId: state.taskId,
-          projectId: state.projectId,
-          userId: state.userId,
-        }
-      );
   state.stepResults.placementDiagnostics = buildPlacementDecisionDiagnostics({
     previous: state.stepResults.placementDiagnostics,
-    requestedReservation: reservation,
+    requestedReservation: getTaskReservation(state),
     selection: state.config.capacityPoolSelection ?? null,
     selectedNodeId: state.stepResults.nodeId,
     ...update,

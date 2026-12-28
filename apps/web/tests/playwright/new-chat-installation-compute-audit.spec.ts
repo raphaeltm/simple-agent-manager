@@ -1,5 +1,6 @@
 /**
- * New-chat composer compute gate, visual + behavioural audit.
+ * The server checks the effective compute pool. A registered machine can take a
+ * task even when neither the user nor the installation has a cloud account.
  *
  * A user with no cloud account of their own may still send when the installation provides
  * machines (`hasInfraCredential: true`), even with the SAM-managed AI proxy off
@@ -12,7 +13,9 @@ import { assertNoOverflow, getProjectSuffix, makeMockUser, screenshot } from './
 
 const PROJECT_ID = 'proj-compute-gate';
 const USER_ID = 'user-compute-gate';
-const GATE_MESSAGE = /Cloud credentials required/;
+const GATE_MESSAGE = /Cloud (?:provider )?credentials required/;
+const NO_CAPACITY_MESSAGE =
+  'Cloud provider credentials required. Connect your account in Settings.';
 
 const MOCK_USER = makeMockUser({
   email: 'member@example.com',
@@ -85,12 +88,13 @@ const SELF_HOST_COMPUTE = {
   dailyTokenBudget: null,
   dailyTokenUsage: null,
 };
-const NO_COMPUTE = { ...SELF_HOST_COMPUTE, hasInfraCredential: false };
+const NO_CLOUD = { ...SELF_HOST_COMPUTE, hasInfraCredential: false };
 
 interface Scenario {
   trialStatus: typeof SELF_HOST_COMPUTE;
   profiles: ReturnType<typeof makeProfile>[];
   submits: string[];
+  submitResult?: 'registered-machine' | 'no-capacity';
 }
 
 async function setupMocks(page: Page, scenario: Scenario) {
@@ -127,6 +131,12 @@ async function setupMocks(page: Page, scenario: Scenario) {
       const subPath = match[2] || '';
       if (subPath === '/tasks/submit' && request.method() === 'POST') {
         scenario.submits.push(request.postData() ?? '');
+        if (scenario.submitResult === 'registered-machine') {
+          return respond(202, { taskId: 'task-mac', sessionId: 'session-mac', status: 'queued' });
+        }
+        if (scenario.submitResult === 'no-capacity') {
+          return respond(403, { error: 'FORBIDDEN', message: NO_CAPACITY_MESSAGE });
+        }
         // Answer the submit with an error: the audit is about the gate reaching the server,
         // not provisioning. The red "stopped by audit" text in screenshots is this response.
         return respond(503, { error: 'AUDIT_STOP', message: 'stopped by audit' });
@@ -151,8 +161,7 @@ async function openNewChat(page: Page, scenario: Scenario) {
     localStorage.setItem(`sam-onboarding-wizard-dismissed-${userId}`, 'true');
   }, USER_ID);
   await setupMocks(page, scenario);
-  // The gate refuses only once both compute reads have answered, so wait for both bodies
-  // and then for a painted frame, by which React has committed the query results.
+  // Exercise the state after both credential reads have settled.
   const computeReads = ['/api/trial-status', '/api/credentials'].map((suffix) =>
     page.waitForResponse((r) => new URL(r.url()).pathname.endsWith(suffix))
   );
@@ -205,18 +214,44 @@ test.describe('New-chat compute gate', () => {
     await expect(page.getByText(GATE_MESSAGE)).toHaveCount(0);
   });
 
-  test('no user cloud account and no installation machines: the gate message shows', async ({
+  test('a registered Mac can accept a chat without any cloud credentials', async ({ page }) => {
+    const scenario: Scenario = {
+      trialStatus: NO_CLOUD,
+      profiles: PROFILES,
+      submits: [],
+      submitResult: 'registered-machine',
+    };
+    await openNewChat(page, scenario);
+    await page.getByRole('button', { name: 'Chat options' }).click();
+    await page.getByRole('combobox', { name: 'Required OS' }).selectOption('macos');
+    await assertNoOverflow(page);
+    await send(page, 'Run the simulator');
+    await expect(page).toHaveURL(`/projects/${PROJECT_ID}/chat/session-mac`);
+    expect(scenario.submits).toHaveLength(1);
+    expect(JSON.parse(scenario.submits[0]!)).toMatchObject({
+      resourceRequirements: { requiredOs: 'macos' },
+    });
+  });
+
+  test('without available compute the composer shows the server error and keeps the draft', async ({
     page,
   }, testInfo) => {
-    const scenario: Scenario = { trialStatus: NO_COMPUTE, profiles: PROFILES, submits: [] };
+    const scenario: Scenario = {
+      trialStatus: NO_CLOUD,
+      profiles: PROFILES,
+      submits: [],
+      submitResult: 'no-capacity',
+    };
     await openNewChat(page, scenario);
-    // Liveness: the composer and its profile rendered, so a missing submit is the gate.
     await expect(page.getByRole('button', { name: /^To / })).toContainText('Conversation profile');
 
     await send(page, 'Reply with the single word: hello');
 
-    await expect(page.getByText(GATE_MESSAGE)).toBeVisible();
-    expect(scenario.submits).toHaveLength(0);
+    await expect(page.getByText(NO_CAPACITY_MESSAGE)).toBeVisible();
+    expect(scenario.submits).toHaveLength(1);
+    await expect(page.locator('textarea[role="combobox"]')).toHaveValue(
+      'Reply with the single word: hello'
+    );
     await screenshot(
       page,
       `new-chat-compute-gate-refused-${getProjectSuffix(testInfo.project.name)}`

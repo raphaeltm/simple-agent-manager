@@ -58,7 +58,7 @@ import {
   logTierSkipped,
   markTierSkipped,
 } from './node-provisioning-tier';
-import { adoptReusableNodeSelection } from './node-selection-shared';
+import { adoptReusableNodeSelection, getTaskReservation } from './node-selection-shared';
 import { persistPlacementDiagnostics } from './placement-diagnostics';
 import {
   assertTaskExecutionAuthority,
@@ -72,6 +72,11 @@ export async function handleNodeProvisioning(
   rc: TaskRunnerContext
 ): Promise<void> {
   await assertTaskExecutionAuthority(rc.env, state);
+  if (getTaskReservation(state).requiredOs === 'macos') {
+    throw Object.assign(new Error('This chat requires macOS. A cloud VM runs Linux.'), {
+      permanent: true,
+    });
+  }
   await rc.updateD1ExecutionStep(state.taskId, 'node_provisioning');
   if (state.bootRecovery) {
     await recoverNodeBoot(state, rc, state.bootRecovery.reason);
