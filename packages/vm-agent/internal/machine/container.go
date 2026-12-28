@@ -143,6 +143,13 @@ func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (string, 
 	if err != nil {
 		return "", err
 	}
+	if spec.Network != nil {
+		ns, err := startedNamespace(ctx, name, strings.TrimSpace(pid))
+		if err != nil {
+			return "", err
+		}
+		spec.Network(ns)
+	}
 	if err := command(ctx, "nsenter", "--target", pid, "--net", "ip", "route", "add", "unreachable", metadataNetwork); err != nil {
 		return "", err
 	}

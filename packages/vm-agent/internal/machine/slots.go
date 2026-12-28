@@ -70,6 +70,11 @@ type Slot struct {
 	// lives as long as the slot and an earlier agent's start did not shield it; a record written before
 	// this field existed therefore stays without it until a new slot replaces it.
 	SecretShielded bool `json:"secretShielded,omitempty"`
+	// SamTools holds, by chat, the SAM tools this service keeps for the slot (sam_tools.go): the real
+	// endpoint and token, the stand-in the slot holds instead, and the port of the chat's listener
+	// inside the slot's network. Absent (a record from an earlier service, or a chat delivered before
+	// it) means the chat holds its token itself, as before.
+	SamTools map[string]SlotSamTools `json:"samTools,omitempty"`
 }
 
 // createRequest is the part of SAM's create call the supervisor needs. The whole call goes to the
@@ -123,6 +128,8 @@ type slotManager struct {
 	// held is open while an update of the owner's tools keeps workspaces from starting (holdStarts).
 	held  chan struct{}
 	tools *toolKeeper
+	// samTools are the slots' SAM tools listeners (sam_tools.go).
+	samTools *samToolsListeners
 	// diskPercent is how full the machine's disk is. A test sets its own.
 	diskPercent func() (float64, error)
 }
@@ -134,7 +141,7 @@ func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{},
-		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, tools: newToolKeeper(), diskPercent: diskPercent}
+		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, tools: newToolKeeper(), samTools: newSamToolsListeners(cp.id.ControlPlaneURL), diskPercent: diskPercent}
 }
 
 // beginStart marks a workspace as being created until the returned function runs. Deleting the
@@ -187,6 +194,7 @@ func (m *slotManager) get(workspaceID string) *Slot {
 		return nil
 	}
 	found := *slot
+	found.SamTools = cloneSamTools(slot.SamTools)
 	return &found
 }
 
@@ -199,6 +207,7 @@ func (m *slotManager) list() []*Slot {
 			continue
 		}
 		found := *slot
+		found.SamTools = cloneSamTools(slot.SamTools)
 		out = append(out, &found)
 	}
 	return out
@@ -352,7 +361,7 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 		return err
 	}
 	spec := launchSpec{WorkspaceID: slot.WorkspaceID, Binary: m.layout.Binary(),
-		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir}
+		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir, Network: m.slotNetwork(slot.WorkspaceID)}
 	// Before the start: a start without the protection exposes the secret even if it then fails.
 	// No launcher today both shields some slots and not others; this keeps the record right if one does.
 	if !m.launcher.ShieldsSecret() {
@@ -423,9 +432,11 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 	if m.sleeping(workspaceID) != nil {
 		return nil // SAM asks again after a lost answer
 	}
-	if err := m.change(workspaceID, func(s *Slot) { s.Deleting = true }); err != nil {
+	// The chats' tokens go first: nothing may reach SAM as this workspace from now on.
+	if err := m.change(workspaceID, func(s *Slot) { s.Deleting, s.SamTools = true, nil }); err != nil {
 		return err
 	}
+	m.closeSamTools(workspaceID)
 	if err := m.launcher.Remove(ctx, workspaceID); err != nil {
 		return err
 	}
@@ -455,6 +466,7 @@ func (m *slotManager) forget(workspaceID string) error {
 	}
 	delete(m.slots, workspaceID)
 	delete(m.addresses, workspaceID)
+	m.closeSamTools(workspaceID)
 	delete(m.meters, workspaceID)
 	return nil
 }

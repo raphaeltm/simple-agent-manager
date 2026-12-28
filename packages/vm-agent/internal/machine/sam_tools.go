@@ -1,0 +1,408 @@
+package machine
+
+// SAM tools for the chats of a slot (idea 01MAXAHEFM7GTP8V7VBYKQZ26A). A chat's coding agent and the
+// slot's own agent share one user, so neither may hold the chat's SAM MCP token. The control plane
+// delivers it in two calls that pass through this service: a session's creation and its start. For
+// SAM's own entry this service opens a listener inside the slot's network namespace, keeps the real
+// endpoint and token in the slot's record (State()/slots, root only, never mounted into a slot), and
+// passes the entry on as http://127.0.0.1:<port>/mcp with a stand-in in place of the token. The
+// listener adds the real token to every request (internal/samtools).
+//
+// The stand-in is no credential: SAM refuses it, and the listener replaces whatever a client sends.
+// It only lets the broker recognise the session when the slot's agent renews the token
+// (renewSamToolsToken): the broker swaps it for the real token and keeps the renewed one. After a
+// restart or rebuild this service rotates the real tokens itself (rotateSamTools).
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/mcptoken"
+	"github.com/workspace/vm-agent/internal/samtools"
+)
+
+const (
+	// standInPrefix marks a stand-in, so the broker can tell it from a real token that a slot started
+	// before this change still holds.
+	standInPrefix = "sam-slot-stand-in."
+	// samToolsRotationBudget bounds rotating a workspace's tokens before its restart goes on.
+	samToolsRotationBudget = 20 * time.Second
+	// samToolsQueryTimeout bounds finding a slot's network namespace.
+	samToolsQueryTimeout = 10 * time.Second
+)
+
+// errNoSlotNetwork: the launcher's slots share the machine's network (an own Mac), where a listener
+// on the loopback address would be reachable by every user. Their chats keep the direct
+// configuration until they get a transport of their own.
+var errNoSlotNetwork = errors.New("slots of this machine share its network")
+
+// SlotSamTools is one chat's SAM tools as this service keeps them.
+type SlotSamTools struct {
+	Endpoint string `json:"endpoint"`
+	Token    string `json:"token"`
+	StandIn  string `json:"standIn"`
+	Port     int    `json:"port"`
+}
+
+// samToolsListeners are the open listeners of the slots, by workspace and chat.
+type samToolsListeners struct {
+	mu        sync.Mutex
+	slots     map[string]*slotListeners
+	config    samtools.Config
+	rotator   mcptoken.Rotator
+	newSecret func() (string, error)
+}
+
+type slotListeners struct {
+	namespace string
+	proxies   map[string]*samtools.Proxy
+}
+
+func newSamToolsListeners(controlPlaneURL string) *samToolsListeners {
+	return &samToolsListeners{
+		slots: map[string]*slotListeners{},
+		config: samtools.Config{
+			Transport:         config.NewSamToolsProxyTransport(config.DefaultSamToolsProxyResponseHeaderTimeout, config.DefaultSamToolsProxyMaxIdleConnsPerHost),
+			ReadHeaderTimeout: config.DefaultSamToolsProxyReadHeaderTimeout,
+			IdleTimeout:       config.DefaultSamToolsProxyIdleTimeout,
+		},
+		rotator: mcptoken.Rotator{
+			ControlPlaneURL: controlPlaneURL,
+			Client:          config.NewControlPlaneClient,
+			Timeout:         config.DefaultMcpTokenRotationTimeout,
+			MaxAttempts:     config.DefaultMcpTokenRotationMaxAttempts,
+			RetryDelay:      config.DefaultMcpTokenRotationRetryDelay,
+		},
+		newSecret: newStandIn,
+	}
+}
+
+func newStandIn() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return standInPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// upstream reads the chat's endpoint and token from the slot's record at every request, so a renewed
+// or rotated token is used from the next request on.
+func (m *slotManager) samToolsUpstream(workspaceID, sessionID string) samtools.Upstream {
+	return func() (string, string, bool) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		slot := m.slots[workspaceID]
+		if slot == nil || slot.Deleting {
+			return "", "", false
+		}
+		chat, ok := slot.SamTools[sessionID]
+		return chat.Endpoint, chat.Token, ok && chat.Token != ""
+	}
+}
+
+// openSamTools opens the slot's recorded listeners inside ns at their recorded ports, replacing any
+// left from an earlier start. A listener that cannot open is logged; its chat's SAM tools stay
+// unreachable until the session is delivered again.
+func (m *slotManager) openSamTools(workspaceID string, ns samtools.ContainerNamespace, chats map[string]SlotSamTools) {
+	l := m.samTools
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closeLocked(workspaceID)
+	if len(chats) == 0 {
+		return
+	}
+	open := &slotListeners{namespace: ns.ID, proxies: map[string]*samtools.Proxy{}}
+	for sessionID, chat := range chats {
+		proxy, err := samtools.OpenAt(l.config, ns, chat.Port, m.samToolsUpstream(workspaceID, sessionID))
+		if err != nil {
+			slog.Error("machine: SAM tools listener did not open; the chat has no SAM tools until it starts again",
+				"workspaceId", workspaceID, "sessionId", sessionID, "port", chat.Port, "error", err)
+			continue
+		}
+		open.proxies[sessionID] = proxy
+	}
+	l.slots[workspaceID] = open
+}
+
+// ensureSamTools reopens a running slot's listeners when they are not open in its current network:
+// after this service restarted, or when the slot's container changed without it.
+func (m *slotManager) ensureSamTools(ctx context.Context, workspaceID string) error {
+	slot := m.get(workspaceID)
+	if slot == nil || len(slot.SamTools) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, samToolsQueryTimeout)
+	defer cancel()
+	ns, err := m.launcher.Namespace(ctx, workspaceID)
+	if errors.Is(err, errNoSlotNetwork) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("SAM tools listeners not checked: %w", err)
+	}
+	l := m.samTools
+	l.mu.Lock()
+	open := l.slots[workspaceID]
+	current := open != nil && open.namespace == ns.ID && len(open.proxies) == len(slot.SamTools)
+	l.mu.Unlock()
+	if !current {
+		slog.Info("machine: opening the SAM tools listeners of a running slot", "workspaceId", workspaceID)
+		m.openSamTools(workspaceID, ns, slot.SamTools)
+	}
+	return nil
+}
+
+func (m *slotManager) closeSamTools(workspaceID string) {
+	m.samTools.mu.Lock()
+	defer m.samTools.mu.Unlock()
+	m.samTools.closeLocked(workspaceID)
+}
+
+func (l *samToolsListeners) closeLocked(workspaceID string) {
+	if open := l.slots[workspaceID]; open != nil {
+		for _, proxy := range open.proxies {
+			_ = proxy.Close()
+		}
+	}
+	delete(l.slots, workspaceID)
+}
+
+// proxySessionTools takes the real SAM MCP token out of a session's creation or start before it
+// reaches the slot. It returns the body to pass on. An error means the slot's record could not be
+// written; the call must then not reach the slot at all.
+func (m *slotManager) proxySessionTools(ctx context.Context, workspaceID, sessionID string, body []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil || len(fields["mcpServers"]) == 0 {
+		return body, nil // the slot's agent answers for a body it cannot read
+	}
+	var raw []json.RawMessage
+	var entries []acp.McpServerEntry
+	if json.Unmarshal(fields["mcpServers"], &raw) != nil || json.Unmarshal(fields["mcpServers"], &entries) != nil || len(raw) != len(entries) {
+		return body, nil
+	}
+	index := -1
+	for i, name := range acp.ResolveMcpServerNames(entries) {
+		if name == acp.SamMcpServerName && strings.TrimSpace(entries[i].Token) != "" {
+			index = i
+		}
+	}
+	if index < 0 || !samtools.UsableEndpoint(entries[index].URL) {
+		return body, nil // nothing to keep, or an endpoint no listener forwards to (as on rented VMs)
+	}
+	defer m.lock(workspaceID)()
+	url, standIn, err := m.openSessionTools(ctx, workspaceID, sessionID, entries[index])
+	switch {
+	case errors.Is(err, errNoSlotNetwork):
+		return body, nil
+	case errors.Is(err, errRecordNotWritten):
+		return nil, err
+	case err != nil:
+		// Code in the slot can cause each of these (stop its container, take the port), so the chat
+		// goes without SAM tools rather than with the token.
+		slog.Error("machine: SAM tools withheld from a chat: its listener could not be opened safely",
+			"workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+		raw = append(raw[:index:index], raw[index+1:]...)
+	default:
+		var entry map[string]json.RawMessage
+		if err := json.Unmarshal(raw[index], &entry); err != nil {
+			return nil, err
+		}
+		entry["url"], _ = json.Marshal(url)
+		entry["token"], _ = json.Marshal(standIn)
+		if raw[index], err = json.Marshal(entry); err != nil {
+			return nil, err
+		}
+	}
+	if fields["mcpServers"], err = json.Marshal(raw); err != nil {
+		return nil, err
+	}
+	return json.Marshal(fields)
+}
+
+var errRecordNotWritten = errors.New("the slot's record could not be written")
+
+// openSessionTools opens (or keeps) the chat's listener and records its real endpoint and token.
+// The caller holds the slot's lock.
+func (m *slotManager) openSessionTools(ctx context.Context, workspaceID, sessionID string, entry acp.McpServerEntry) (url, standIn string, err error) {
+	slot := m.get(workspaceID)
+	if slot == nil || slot.Deleting {
+		return "", "", errors.New("the workspace has no slot here")
+	}
+	ctx, cancel := context.WithTimeout(ctx, samToolsQueryTimeout)
+	defer cancel()
+	ns, err := m.launcher.Namespace(ctx, workspaceID)
+	if err != nil {
+		return "", "", err
+	}
+	if standIn, err = m.samTools.newSecret(); err != nil {
+		return "", "", err
+	}
+	proxy, err := m.sessionListener(workspaceID, sessionID, ns, slot.SamTools[sessionID].Port)
+	if err != nil {
+		return "", "", err
+	}
+	// The container may have started again while the listener opened: it would then sit in a
+	// namespace nobody uses.
+	if again, err := m.launcher.Namespace(ctx, workspaceID); err != nil || again.ID != ns.ID {
+		m.dropSessionListener(workspaceID, sessionID)
+		return "", "", fmt.Errorf("the slot's container changed while its listener opened: %v", err)
+	}
+	chat := SlotSamTools{Endpoint: entry.URL, Token: entry.Token, StandIn: standIn, Port: proxy.Port()}
+	if err := m.change(workspaceID, func(s *Slot) {
+		if s.SamTools == nil {
+			s.SamTools = map[string]SlotSamTools{}
+		}
+		s.SamTools[sessionID] = chat
+	}); err != nil {
+		m.dropSessionListener(workspaceID, sessionID)
+		return "", "", fmt.Errorf("%w: %v", errRecordNotWritten, err)
+	}
+	return proxy.URL(), standIn, nil
+}
+
+// sessionListener returns the chat's listener in ns, opening it at port (or any free port when that
+// one is taken or none was recorded).
+func (m *slotManager) sessionListener(workspaceID, sessionID string, ns samtools.ContainerNamespace, port int) (*samtools.Proxy, error) {
+	l := m.samTools
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	open := l.slots[workspaceID]
+	if open != nil && open.namespace != ns.ID {
+		l.closeLocked(workspaceID)
+		open = nil
+	}
+	if open == nil {
+		open = &slotListeners{namespace: ns.ID, proxies: map[string]*samtools.Proxy{}}
+		l.slots[workspaceID] = open
+	}
+	if proxy := open.proxies[sessionID]; proxy != nil {
+		return proxy, nil
+	}
+	upstream := m.samToolsUpstream(workspaceID, sessionID)
+	proxy, err := samtools.OpenAt(l.config, ns, port, upstream)
+	if err != nil && port != 0 {
+		proxy, err = samtools.OpenAt(l.config, ns, 0, upstream)
+	}
+	if err != nil {
+		return nil, err
+	}
+	open.proxies[sessionID] = proxy
+	return proxy, nil
+}
+
+func (m *slotManager) dropSessionListener(workspaceID, sessionID string) {
+	l := m.samTools
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if open := l.slots[workspaceID]; open != nil && open.proxies[sessionID] != nil {
+		_ = open.proxies[sessionID].Close()
+		delete(open.proxies, sessionID)
+	}
+}
+
+// samToolsByStandIn finds the chat whose stand-in this is, in the record of the slot that sent it
+// only, compared in constant time.
+func (s *Slot) samToolsByStandIn(standIn string) (string, SlotSamTools, bool) {
+	var foundID string
+	var found SlotSamTools
+	for sessionID, chat := range s.SamTools {
+		if chat.StandIn != "" && subtle.ConstantTimeCompare([]byte(chat.StandIn), []byte(standIn)) == 1 {
+			foundID, found = sessionID, chat
+		}
+	}
+	return foundID, found, foundID != ""
+}
+
+// keepRenewedToken stores a renewed token, unless the chat's token changed meanwhile (a new
+// delivery or a rotation), whose token then stays.
+func (m *slotManager) keepRenewedToken(workspaceID, sessionID, previous, renewed string) error {
+	return m.change(workspaceID, func(s *Slot) {
+		if chat, ok := s.SamTools[sessionID]; ok && chat.Token == previous {
+			chat.Token = renewed
+			s.SamTools[sessionID] = chat
+		}
+	})
+}
+
+// rotateSamTools swaps every chat's token of the workspace for one of its new callback generation,
+// before the restart reaches the slot, whose agent then restarts the chats' agents.
+func (m *slotManager) rotateSamTools(ctx context.Context, workspaceID, callbackToken string) {
+	slot := m.get(workspaceID)
+	if slot == nil || len(slot.SamTools) == 0 || strings.TrimSpace(callbackToken) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, samToolsRotationBudget)
+	defer cancel()
+	rotated := 0
+	for sessionID, chat := range slot.SamTools {
+		token, ok := m.samTools.rotator.Rotate(ctx, workspaceID, sessionID, callbackToken, chat.Token)
+		if !ok {
+			continue
+		}
+		if err := m.keepRenewedToken(workspaceID, sessionID, chat.Token, token); err != nil {
+			slog.Error("machine: rotated SAM MCP token not recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+			continue
+		}
+		rotated++
+	}
+	slog.Info("machine: rotated the SAM MCP tokens of a restarted workspace", "workspaceId", workspaceID,
+		"rotated", rotated, "chats", len(slot.SamTools))
+}
+
+func cloneSamTools(chats map[string]SlotSamTools) map[string]SlotSamTools {
+	if chats == nil {
+		return nil
+	}
+	return maps.Clone(chats)
+}
+
+// renewSamToolsToken passes on a slot's MCP token renewal that names a stand-in: SAM gets the real
+// token, and the slot gets its stand-in back in place of the renewed token, which stays here.
+func (b *broker) renewSamToolsToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string, renewal brokerRenewal) {
+	sessionID, chat, ok := slot.samToolsByStandIn(renewal.McpToken)
+	if !ok {
+		slog.Warn("machine: renewal refused: stand-in unknown to this slot", "workspaceId", slot.WorkspaceID, "action", "rejected")
+		reply(w, http.StatusUnauthorized, map[string]string{"error": "INVALID_TOKEN", "message": "unknown SAM MCP token"})
+		return
+	}
+	renewal.McpToken = chat.Token
+	body, _ := json.Marshal(renewal)
+	status, header, answer, err := b.send(r, path, r.Header.Get("Authorization"), body)
+	if err != nil {
+		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
+		return
+	}
+	var parsed map[string]json.RawMessage
+	var renewed struct {
+		Token string `json:"token"`
+	}
+	if status == http.StatusOK && json.Unmarshal(answer, &parsed) == nil && json.Unmarshal(answer, &renewed) == nil &&
+		strings.TrimSpace(renewed.Token) != "" {
+		if err := b.slots.keepRenewedToken(slot.WorkspaceID, sessionID, chat.Token, strings.TrimSpace(renewed.Token)); err != nil {
+			slog.Error("machine: renewed SAM MCP token not recorded", "workspaceId", slot.WorkspaceID, "sessionId", sessionID, "error", err)
+			reply(w, http.StatusBadGateway, map[string]string{"error": "renewal not recorded"})
+			return
+		}
+		parsed["token"], _ = json.Marshal(chat.StandIn)
+		answer, _ = json.Marshal(parsed)
+	} else if strings.Contains(string(answer), chat.Token) {
+		answer = []byte(`{"error":"unexpected answer"}`) // never hand a real token to the slot
+		status = http.StatusBadGateway
+	}
+	w.Header().Set("Content-Type", header.Get("Content-Type"))
+	w.WriteHeader(status)
+	_, _ = w.Write(answer)
+}

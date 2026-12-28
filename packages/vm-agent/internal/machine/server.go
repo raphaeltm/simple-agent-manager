@@ -55,6 +55,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /events", s.node(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, http.StatusOK, map[string]any{"events": []any{}, "nextCursor": nil})
 	}))
+	// The two calls that deliver a chat's SAM tools token, which stays with this service (sam_tools.go).
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions", s.sessionTools)
+	mux.HandleFunc("POST /workspaces/{workspaceId}/agent-sessions/{sessionId}/start", s.sessionTools)
 	mux.HandleFunc("/workspaces/{workspaceId}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		s.proxy(w, r, r.PathValue("workspaceId"))
 	})
@@ -118,6 +121,40 @@ func (s *server) proxy(w http.ResponseWriter, r *http.Request, workspaceID strin
 			reply(w, http.StatusBadGateway, map[string]string{"error": "workspace agent unavailable"})
 		},
 	}).ServeHTTP(w, r)
+}
+
+// sessionTools keeps a chat's SAM tools token out of its creation or start, then passes the call on.
+// Only SAM's management token for the workspace may get that far: the call opens a listener and
+// writes the slot's record.
+func (s *server) sessionTools(w http.ResponseWriter, r *http.Request) {
+	workspaceID := r.PathValue("workspaceId")
+	if s.managed(w, r, workspaceID) == nil {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCreateBody))
+	if err != nil {
+		reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+		return
+	}
+	sessionID := r.PathValue("sessionId")
+	if sessionID == "" {
+		var req struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(body, &req)
+		sessionID = strings.TrimSpace(req.SessionID)
+	}
+	if sessionID != "" {
+		if body, err = s.slots.proxySessionTools(r.Context(), workspaceID, sessionID, body); err != nil {
+			slog.Error("machine: chat not passed on: its SAM tools could not be recorded", "workspaceId", workspaceID, "sessionId", sessionID, "error", err)
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the chat's tools could not be recorded"})
+			return
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.Header.Del("Content-Length")
+	s.proxy(w, r, workspaceID)
 }
 
 func (s *server) createWorkspace(w http.ResponseWriter, r *http.Request) {

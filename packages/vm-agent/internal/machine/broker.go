@@ -86,21 +86,26 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// brokerRenewal is the body of a workspace token renewal.
+type brokerRenewal struct {
+	NodeID    string `json:"nodeId"`
+	NodeToken string `json:"nodeToken"`
+	McpToken  string `json:"mcpToken,omitempty"`
+	// SlotSecretShielded tells SAM that the slot's secret has been kept from the chat since the
+	// slot was created (Slot.SecretShielded). SAM renews an own machine's MCP token only with it,
+	// and otherwise answers its designed "renewal unavailable" with the token's hard lifetime,
+	// so the agent stops asking and records the hard stop. Only this broker sets it: the slot's
+	// own value is replaced, and SAM also requires the node token, which only the broker holds.
+	SlotSecretShielded bool `json:"slotSecretShielded,omitempty"`
+}
+
 // renewWorkspaceToken passes on a call that carries two credentials: the workspace's in the header,
 // the node's in the body. The slot sends its secret as the second, and it stays here. The
-// workspace's MCP token renewal also names the token to renew, which passes through unchanged.
+// workspace's MCP token renewal also names the token to renew. A real token, which a chat started
+// before this service kept SAM tools tokens still holds, passes through unchanged; a stand-in is
+// swapped for the chat's real token (renewSamToolsToken).
 func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slot *Slot, path string, mcpRenewal bool) {
-	var renewal struct {
-		NodeID    string `json:"nodeId"`
-		NodeToken string `json:"nodeToken"`
-		McpToken  string `json:"mcpToken,omitempty"`
-		// SlotSecretShielded tells SAM that the slot's secret has been kept from the chat since the
-		// slot was created (Slot.SecretShielded). SAM renews an own machine's MCP token only with it,
-		// and otherwise answers its designed "renewal unavailable" with the token's hard lifetime,
-		// so the agent stops asking and records the hard stop. Only this broker sets it: the slot's
-		// own value is replaced, and SAM also requires the node token, which only the broker holds.
-		SlotSecretShielded bool `json:"slotSecretShielded,omitempty"`
-	}
+	var renewal brokerRenewal
 	body, ok := readBody(w, r, maxRenewalBody)
 	if !ok {
 		return
@@ -111,6 +116,10 @@ func (b *broker) renewWorkspaceToken(w http.ResponseWriter, r *http.Request, slo
 	}
 	renewal.NodeID, renewal.NodeToken = b.cp.id.NodeID, b.cp.token()
 	renewal.SlotSecretShielded = mcpRenewal && slot.SecretShielded
+	if mcpRenewal && strings.HasPrefix(renewal.McpToken, standInPrefix) {
+		b.renewSamToolsToken(w, r, slot, path, renewal)
+		return
+	}
 	body, _ = json.Marshal(renewal)
 	b.forward(w, r, path, r.Header.Get("Authorization"), body)
 }
@@ -124,10 +133,21 @@ func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool
 }
 
 func (b *broker) forward(w http.ResponseWriter, r *http.Request, path, authorization string, body []byte) {
+	status, header, answer, err := b.send(r, path, authorization, body)
+	if err != nil {
+		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
+		return
+	}
+	w.Header().Set("Content-Type", header.Get("Content-Type"))
+	w.WriteHeader(status)
+	_, _ = w.Write(answer)
+}
+
+// send passes a slot's call on to SAM and returns SAM's answer, at most maxControlPlaneBytes of it.
+func (b *broker) send(r *http.Request, path, authorization string, body []byte) (int, http.Header, []byte, error) {
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, strings.TrimRight(b.cp.id.ControlPlaneURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
-		reply(w, http.StatusBadGateway, map[string]string{"error": "bad request"})
-		return
+		return 0, nil, nil, err
 	}
 	for _, name := range []string{"Content-Type", "X-Content-SHA256"} {
 		if value := r.Header.Get(name); value != "" {
@@ -137,13 +157,14 @@ func (b *broker) forward(w http.ResponseWriter, r *http.Request, path, authoriza
 	req.Header.Set("Authorization", authorization)
 	resp, err := b.cp.http.Do(req)
 	if err != nil {
-		reply(w, http.StatusBadGateway, map[string]string{"error": "SAM could not be reached"})
-		return
+		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, maxControlPlaneBytes))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxControlPlaneBytes))
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	return resp.StatusCode, resp.Header, answer, nil
 }
 
 func reply(w http.ResponseWriter, status int, value any) {

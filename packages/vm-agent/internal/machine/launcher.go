@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/workspace/vm-agent/internal/samtools"
 )
 
 // launchSpec is one slot's agent process.
@@ -16,6 +18,9 @@ type launchSpec struct {
 	Binary      string
 	EnvFile     string // the agent's environment as KEY=value lines, readable only by the supervisor
 	Dir         string // the slot's own directory, the only one it may write
+	// Network, when set, runs once the slot's network namespace exists and before the slot's agent
+	// runs anything in it. Launchers whose slots share the machine's network never call it.
+	Network func(ns samtools.ContainerNamespace)
 }
 
 // place is a slot as the slot itself sees it.
@@ -55,6 +60,9 @@ type launcher interface {
 	// Remove ends every process of the slot and deletes what Start made outside the slot's
 	// directory. It is safe to repeat.
 	Remove(ctx context.Context, workspaceID string) error
+	// Namespace returns the network namespace of the slot's running container, which only that
+	// slot's processes share. errNoSlotNetwork means this launcher's slots share the machine's network.
+	Namespace(ctx context.Context, workspaceID string) (samtools.ContainerNamespace, error)
 	// RemoveAll does the same for every slot this machine ever had, and undoes host changes.
 	RemoveAll(ctx context.Context) error
 	// ShieldsSecret says whether a slot this launcher starts keeps its secret from the chat's own

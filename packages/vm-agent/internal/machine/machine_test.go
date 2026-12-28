@@ -31,6 +31,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/samtools"
 	"github.com/workspace/vm-agent/internal/sysinfo"
 )
 
@@ -142,6 +143,12 @@ type stubLauncher struct {
 	hits    []seen
 	uses    map[string][]usedPart
 	hangs   string // the workspace that gives no answer when it is measured
+	// namespaces is each running slot's network namespace identity; a start gives it a new one.
+	// Listeners open on the test's own loopback (Path is empty).
+	namespaces map[string]string
+	// namespaceErr is what Namespace answers instead, and changeNamespace runs on its every call.
+	namespaceErr    error
+	changeNamespace func(id string)
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -168,10 +175,33 @@ func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, erro
 		reply(w, 200, map[string]string{"slot": spec.WorkspaceID})
 	}))
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.starts++
 	l.servers[spec.WorkspaceID] = server
+	if l.namespaces == nil {
+		l.namespaces = map[string]string{}
+	}
+	ns := samtools.ContainerNamespace{ID: fmt.Sprintf("ns-%d", l.starts)}
+	l.namespaces[spec.WorkspaceID] = ns.ID
+	l.mu.Unlock()
+	if spec.Network != nil {
+		spec.Network(ns)
+	}
 	return server.Listener.Addr().String(), nil
+}
+
+func (l *stubLauncher) Namespace(_ context.Context, id string) (samtools.ContainerNamespace, error) {
+	if l.changeNamespace != nil {
+		l.changeNamespace(id)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.namespaceErr != nil {
+		return samtools.ContainerNamespace{}, l.namespaceErr
+	}
+	if l.servers[id] == nil {
+		return samtools.ContainerNamespace{}, errNotRunning
+	}
+	return samtools.ContainerNamespace{ID: l.namespaces[id]}, nil
 }
 
 func (l *stubLauncher) Tools(context.Context) error        { return nil }
@@ -914,6 +944,9 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 }
 func (l *processLauncher) RemoveAll(context.Context) error             { return nil }
 func (l *processLauncher) ShieldsSecret() bool                         { return false }
+func (l *processLauncher) Namespace(context.Context, string) (samtools.ContainerNamespace, error) {
+	return samtools.ContainerNamespace{}, errNoSlotNetwork
+}
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()
