@@ -62,9 +62,14 @@ export const LockAnswerSchema = v.object({
 
 /** The lock as the machine described it, or null when it has not, or when that is unreadable. */
 export function readMachineLock(lockJson: string | null): MachineLock | null {
-  if (!lockJson) return null;
+  return readStored(LockSchema, lockJson);
+}
+
+/** One unreadable row must not hide the other machines of its owner. */
+function readStored<T extends v.GenericSchema>(schema: T, json: string | null | undefined) {
+  if (!json) return null;
   try {
-    const parsed = v.safeParse(LockSchema, JSON.parse(lockJson));
+    const parsed = v.safeParse(schema, JSON.parse(json));
     return parsed.success ? parsed.output : null;
   } catch {
     return null;
@@ -99,6 +104,13 @@ const SetupSchema = v.object({
   answer: v.optional(v.nullable(v.unknown()), null),
 });
 
+/** The set-up that waits for a passkey now, so that the page can tell a wrong code before it makes one. */
+export function openLockSetup(setupJson: string | null): string | null {
+  const setup = readStored(SetupSchema, setupJson);
+  if (!setup || setup.answer !== null) return null;
+  return Date.parse(setup.expiresAt) > Date.now() ? setup.id : null;
+}
+
 /**
  * `machine lock` runs on the machine. It starts with `start`, then asks for the person's passkey until
  * it is here. `id` comes from the code in its terminal, and does not give the code away.
@@ -124,14 +136,14 @@ export async function machineLockSetup(
   )
     .bind(nodeId)
     .first<{ setup: string | null }>();
-  const setup = v.safeParse(SetupSchema, JSON.parse(row?.setup ?? 'null'));
-  if (!setup.success || setup.output.id !== id) {
+  const setup = readStored(SetupSchema, row?.setup);
+  if (setup?.id !== id) {
     throw errors.conflict('This set-up is over, or was started again');
   }
-  if (Date.parse(setup.output.expiresAt) <= Date.now()) {
+  if (Date.parse(setup.expiresAt) <= Date.now()) {
     throw new AppError(410, 'EXPIRED', 'The code ran out');
   }
-  return { expiresAt: setup.output.expiresAt, answer: setup.output.answer };
+  return { expiresAt: setup.expiresAt, answer: setup.answer };
 }
 
 /** The machine says what its lock is now, after its owner changed it there. That ends a set-up. */

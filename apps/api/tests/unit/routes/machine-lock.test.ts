@@ -170,7 +170,9 @@ describe('a new passkey for a machine', () => {
     });
     expect((await setup(machine, { id: SETUP })).body).toEqual(started.body);
 
+    expect((await listed(machine)).lockSetupId).toBe(SETUP);
     expect((await answer(machine)).status).toBe(200);
+    expect((await listed(machine)).lockSetupId).toBeNull();
     // Whoever comes second changes nothing.
     expect((await answer(machine, { publicKey: 'b3RoZXI' })).status).toBe(409);
     expect((await setup(machine, { id: SETUP })).body.answer).toEqual(PASSKEY);
@@ -201,6 +203,7 @@ describe('a new passkey for a machine', () => {
   it('is refused after the code ran out', async () => {
     await setup(machine, { id: SETUP, start: true });
     vi.setSystemTime(Date.now() + 15 * 60_000);
+    expect((await listed(machine)).lockSetupId).toBeNull();
     expect((await answer(machine)).status).toBe(409);
     expect((await setup(machine, { id: SETUP })).status).toBe(410);
   });

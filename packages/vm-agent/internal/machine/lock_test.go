@@ -372,3 +372,21 @@ func TestTheLockNeedsSomethingToLock(t *testing.T) {
 		t.Error("a Mac can be locked")
 	}
 }
+
+// The page has the same values: apps/web/tests/unit/lib/machine-lock.test.ts.
+func TestLockAgreesWithThePage(t *testing.T) {
+	setup := lockSetup{"0123456789ABCDEF"}
+	if setup.shown() != "0123-4567-89AB-CDEF" || setup.id() != "508bbd4e6a940d5febc048cc9c2301f82f593f46a7f038248f776285b6ba3924" {
+		t.Errorf("shown %s, id %s", setup.shown(), setup.id())
+	}
+	_, err := setup.accept("NODE1", lockAnswer{PasskeyID: "key-1", PublicKey: "cHVibGlj", Algorithm: -7, Name: "My phone ☎",
+		MAC: "419bdd41f71a7c0783e2ebc042f5edf3ee28205aea14c20d70b83bc7b6ffe677"})
+	// The code is right. What it signed here is not a key.
+	if err == nil || strings.Contains(err.Error(), "code") {
+		t.Errorf("got %v", err)
+	}
+	challenge := base64.RawURLEncoding.EncodeToString([]byte(lockChallenge("NODE1", "docker", "nonce-1")))
+	if challenge != "c2FtLW1hY2hpbmUtdXBkYXRlLXYxCk5PREUxCmRvY2tlcgpub25jZS0x" {
+		t.Errorf("challenge %s", challenge)
+	}
+}

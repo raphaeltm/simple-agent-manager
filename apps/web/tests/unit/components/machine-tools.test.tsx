@@ -97,6 +97,8 @@ beforeEach(() => {
     arch: 'amd64',
     tools: [docker],
     toolUpdate: null,
+    lock: null,
+    lockSetupId: null,
   };
   mocks.listMachines.mockImplementation(async () => ({
     machines: [machine],

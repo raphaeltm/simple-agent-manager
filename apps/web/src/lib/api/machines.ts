@@ -1,5 +1,6 @@
 import type {
   MachineJoinCode,
+  MachineLockAnswer,
   MachinePool,
   MachinesResponse,
   RequestMachineToolUpdate,
@@ -36,4 +37,12 @@ export async function requestMachineToolUpdate(
     method: 'POST',
     body: JSON.stringify(update),
   });
+}
+
+/** Send a new passkey to a machine that runs `machine lock`. */
+export async function sendLockPasskey(nodeId: string, passkey: MachineLockAnswer): Promise<void> {
+  await request<{ success: boolean }>(
+    `/api/machines/${encodeURIComponent(nodeId)}/lock-setup/answer`,
+    { method: 'POST', body: JSON.stringify(passkey) }
+  );
 }
