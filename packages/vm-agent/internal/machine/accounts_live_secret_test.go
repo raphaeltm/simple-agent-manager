@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +107,7 @@ int main(int argc, char **argv) {
 	return total > 0 ? 0 : 1;
 }
 `
-	path, ok := run(`cd "$(mktemp -d)" && cat > p.c && /usr/bin/cc -o p p.c && chmod 755 . p && echo "$PWD/p"`, source)
+	path, ok := run(`cd "$(mktemp -d)" && cat > p.c && /usr/bin/cc -o p p.c 2>&1 && chmod 755 . p && echo "$PWD/p"`, source)
 	if !ok {
 		t.Fatalf("could not build the memory probe: %s", path)
 	}
@@ -125,10 +126,13 @@ func sleeper(t *testing.T, run chatRun) (string, func()) {
 	t.Helper()
 	script := `cd "$(mktemp -d)" && printf 'int main(void){for(;;)pause();}\n' > s.c && /usr/bin/cc -o s s.c -include unistd.h &&
 printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' > e.plist &&
-/usr/bin/codesign -f -s - --entitlements e.plist s 2>/dev/null && (nohup ./s >/dev/null 2>&1 &) && sleep 1 && pgrep -nU "$(id -u)" -x s`
-	pid, ok := run(script, "")
-	if !ok || pid == "" {
-		t.Fatalf("could not start the sleeper: %s", pid)
+/usr/bin/codesign -f -s - --entitlements e.plist s 2>/dev/null && (./s </dev/null >/dev/null 2>err &) && sleep 1 && { pgrep -nU "$(id -u)" -x s || { echo "sleeper ended: $(cat err) $(ls -l s)"; false; }; }`
+	// Its errors come back too, so a refusal says why; the pid is the last line.
+	seen, ok := run("("+script+") 2>&1", "")
+	lines := strings.Split(strings.TrimSpace(seen), "\n")
+	pid := lines[len(lines)-1]
+	if _, err := strconv.Atoi(pid); !ok || err != nil {
+		t.Fatalf("could not start the sleeper: %s", seen)
 	}
 	return pid, func() { _, _ = run("kill "+pid, "") }
 }
@@ -176,6 +180,22 @@ func secretIsKeptFromTheChat(t *testing.T, slots *slotManager, id string, comman
 		_, controlWorked := run(strings.ReplaceAll(attack.script, "%s", control), "")
 		report(t, attack.name, user, !worked, controlWorked, !asBuilt)
 	}
+	// Apple's tools above may inspect a process the probe below cannot open. What matters is whether
+	// they hand its memory's contents to the chat: a memory graph holds what leaks read, and is
+	// searched for the secret (given on standard input, never printed).
+	head, _ := run("/usr/bin/vmmap "+agent+" 2>&1 | head -4", "")
+	t.Logf("vmmap | as %s on the agent | %s", user, strings.ReplaceAll(head, "\n", " / "))
+	graph := `d=$(mktemp -d) && /usr/bin/leaks --outputGraph="$d/g" {pid} >/dev/null 2>&1; f=$(ls "$d"/*.memgraph 2>/dev/null | head -1)
+if [ -n "$f" ]; then printf 'graph=%s ' "$(wc -c <"$f" | tr -d ' ')"; LC_ALL=C grep -qaF -f /dev/stdin "$f" && echo found=1 || echo found=0; else echo graph=0; fi; rm -rf "$d"`
+	graphOf := func(pid, needle string, as chatRun) string {
+		got, _ := as(strings.ReplaceAll(graph, "{pid}", pid), needle)
+		return got
+	}
+	agentGraph := graphOf(agent, slot.Secret, run)
+	controlGraph := graphOf(control, "no such text", run)
+	t.Logf("memory graph | as %s on the agent | %s | on its sleeper | %s", user, agentGraph, controlGraph)
+	report(t, "memory contents through Apple's tools (leaks --outputGraph)", user, !strings.Contains(agentGraph, "found=1"),
+		!strings.HasPrefix(controlGraph, "graph=0"), !asBuilt)
 	// The task port itself, which the tools above only use: a refused debugger proves nothing
 	// about it (task_for_pid never looks at PT_DENY_ATTACH).
 	probe := memoryProbe(t, run)
@@ -201,6 +221,8 @@ func secretIsKeptFromTheChat(t *testing.T, slots *slotManager, id string, comman
 		t.Fatalf("root read the agent as built and did not find its secret, so a refused read proves nothing: %s", rootSeen)
 	}
 	report(t, "task port memory read, outside scope", "root", !rootRead && !rootFound, true, false)
+	// Root's memory graph shows whether a graph of this agent holds the secret at all.
+	t.Logf("memory graph | as root on the agent | %s", graphOf(agent, slot.Secret, asRoot))
 	// Root may attach to the sleeper; the agent refuses even root. Root is outside what this
 	// protects; this is where the agent's own refusal (PT_DENY_ATTACH) shows.
 	rootAttach := func(pid string) bool {
