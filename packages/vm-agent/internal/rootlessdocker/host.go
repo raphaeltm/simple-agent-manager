@@ -32,10 +32,22 @@ const Mode = config.DockerModeRootless
 // (/etc/systemd/user/sam-docker.service). TestSetupScriptInstallsTheDaemonUnit keeps the two in step.
 const DaemonUnit = "sam-docker.service"
 
-// metadataAddress is the cloud metadata service that holds node credentials on every
-// supported provider. Containers of the Docker user must never reach it. It is the
-// destination the firewall blocks, not an address this package connects to.
-const metadataAddress = "169.254.169.254" // NOSONAR: blocked destination, never dialled
+// metadataAddresses are the cloud metadata services that hold node credentials:
+// 169.254.169.254 on Hetzner, GCP, DigitalOcean, Vultr, UpCloud and OpenStack
+// (Infomaniak), and 169.254.42.42 on Scaleway. Containers of the Docker user must never
+// reach them. They are destinations the firewall blocks, not addresses this package
+// connects to.
+var metadataAddresses = []string{"169.254.169.254", "169.254.42.42"} // NOSONAR: blocked destinations, never dialled
+
+// metadataAddressV6 is GCE's IPv6 metadata address, blocked the same way on a VM that
+// has IPv6. Hetzner has no IPv6 metadata address.
+const metadataAddressV6 = "fd20:ce::254" // NOSONAR: blocked destination, never dialled
+
+// Files the metadata rules are derived from; tests replace them.
+const (
+	defaultSubuidFile = "/etc/subuid"
+	defaultInet6File  = "/proc/net/if_inet6"
+)
 
 // maxProblemLength keeps a reported problem within what the control plane stores.
 const maxProblemLength = 400
@@ -57,11 +69,13 @@ type Host struct {
 	uid      int
 	run      runFunc
 	runDir   string // the user's runtime directory root; tests replace it
+	// subuidFile and inet6File are read for the metadata rules; tests replace them.
+	subuidFile string
+	inet6File  string
 
 	mu            sync.Mutex
 	setupDone     bool
 	setupErr      error
-	metadataErr   error
 	dockerVersion string // the daemon's server version, captured once after a successful setup
 }
 
@@ -85,7 +99,10 @@ func prepare(ctx context.Context, settings config.DockerConfig, run runFunc) (*H
 	if uid == 0 {
 		return nil, fmt.Errorf("Docker user %s is root", settings.RootlessUser)
 	}
-	return &Host{settings: settings, uid: uid, run: run, runDir: "/run/user"}, nil
+	return &Host{
+		settings: settings, uid: uid, run: run, runDir: "/run/user",
+		subuidFile: defaultSubuidFile, inet6File: defaultInet6File,
+	}, nil
 }
 
 func lookupUID(ctx context.Context, run runFunc, user string) (int, error) {
@@ -112,20 +129,6 @@ func (h *Host) SocketPath() string { return filepath.Join(h.RuntimeDir(), "docke
 // DockerHost is the DOCKER_HOST value for the daemon.
 func (h *Host) DockerHost() string { return "unix://" + h.SocketPath() }
 
-// ChildPID is a process inside RootlessKit's network namespace, where the daemon's
-// bridge and every container address live. The VM's own namespace cannot reach them.
-func (h *Host) ChildPID() (int, error) {
-	raw, err := os.ReadFile(filepath.Join(h.RuntimeDir(), "dockerd-rootless", "child_pid"))
-	if err != nil {
-		return 0, fmt.Errorf("read RootlessKit child pid: %w", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || pid <= 1 {
-		return 0, fmt.Errorf("RootlessKit child pid is not a process id: %q", strings.TrimSpace(string(raw)))
-	}
-	return pid, nil
-}
-
 // Setup installs, configures and starts the user's daemon and stops root's. It is
 // idempotent and does not restart a daemon whose configuration did not change, so it
 // runs on every agent start. A failure is kept and reported until the agent restarts.
@@ -142,7 +145,11 @@ func (h *Host) Setup(ctx context.Context) error {
 	// reported version empty.
 	var version string
 	if err == nil {
-		version = h.serverVersion(ctx)
+		if v, verErr := h.serverVersion(ctx); verErr == nil {
+			version = v
+		} else {
+			slog.Warn("rootless docker: could not read server version", "error", verErr)
+		}
 	}
 	h.mu.Lock()
 	h.setupDone = true
@@ -152,56 +159,114 @@ func (h *Host) Setup(ctx context.Context) error {
 	return err
 }
 
-// serverVersion asks the daemon for its server version through its socket. It returns an
-// empty string (and logs) when the daemon cannot be reached or gives no version.
-func (h *Host) serverVersion(ctx context.Context) string {
+// serverVersion asks the daemon for its server version through its socket. An error
+// means the daemon did not answer.
+func (h *Host) serverVersion(ctx context.Context) (string, error) {
 	out, err := h.run(ctx, nil, "docker", "-H", h.DockerHost(), "version", "--format", "{{.Server.Version}}")
 	if err != nil {
-		slog.Warn("rootless docker: could not read server version", "error", err)
-		return ""
+		return "", fmt.Errorf("%w: %s", err, tail(out))
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
 
-func (h *Host) metadataRule() []string {
-	return []string{"OUTPUT", "-m", "owner", "--uid-owner", strconv.Itoa(h.uid), "-d", metadataAddress, "-j", "DROP"}
+// metadataRule is one firewall rule of the metadata block: the binary (iptables or
+// ip6tables) and the rule after the chain.
+type metadataRule struct {
+	bin   string
+	owner string
+	addr  string
 }
 
-// EnsureMetadataBlock adds the rule that drops the Docker user's traffic to the metadata
-// service, then checks that it is there. Root's Docker filters containers in its
+func (r metadataRule) spec() []string {
+	return []string{"-m", "owner", "--uid-owner", r.owner, "-d", r.addr, "-j", "DROP"}
+}
+
+// metadataRules matches the Docker user and its subordinate id range: a process of the
+// Docker user can take those ids in a user namespace outside RootlessKit, and its
+// sockets then carry them. IPv6 rules are added only on a VM with IPv6. Keep in step
+// with the generated block script in setup.sh.
+func (h *Host) metadataRules() ([]metadataRule, error) {
+	subuids, err := h.subuidRange()
+	if err != nil {
+		return nil, err
+	}
+	_, statErr := os.Stat(h.inet6File)
+	ipv6 := statErr == nil
+	var rules []metadataRule
+	for _, owner := range []string{strconv.Itoa(h.uid), subuids} {
+		for _, addr := range metadataAddresses {
+			rules = append(rules, metadataRule{bin: "iptables", owner: owner, addr: addr})
+		}
+		if ipv6 {
+			rules = append(rules, metadataRule{bin: "ip6tables", owner: owner, addr: metadataAddressV6})
+		}
+	}
+	return rules, nil
+}
+
+// subuidRange is the Docker user's subordinate uid range as an iptables owner range.
+func (h *Host) subuidRange() (string, error) {
+	raw, err := os.ReadFile(h.subuidFile)
+	if err != nil {
+		return "", fmt.Errorf("read subordinate uid ranges: %w", err)
+	}
+	uid := strconv.Itoa(h.uid)
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Split(strings.TrimSpace(line), ":")
+		if len(fields) != 3 || (fields[0] != h.settings.RootlessUser && fields[0] != uid) {
+			continue
+		}
+		start, startErr := strconv.Atoi(fields[1])
+		count, countErr := strconv.Atoi(fields[2])
+		if startErr != nil || countErr != nil || start <= 0 || count <= 0 {
+			return "", fmt.Errorf("subordinate uid range for %s is malformed", h.settings.RootlessUser)
+		}
+		return fmt.Sprintf("%d-%d", start, start+count-1), nil
+	}
+	return "", fmt.Errorf("no subordinate uid range for %s", h.settings.RootlessUser)
+}
+
+// EnsureMetadataBlock adds the rules that drop the Docker user's traffic to the metadata
+// service, then checks that they are there. Root's Docker filters containers in its
 // DOCKER-USER chain; the user's containers reach the network through the user's own
-// processes, so the rule matches that user instead. A failure is kept for reporting:
-// the node must not take workspaces without the block.
+// processes, so the rules match that user instead. A failure is returned for
+// reporting: the node must not take workspaces without the block.
 func (h *Host) EnsureMetadataBlock(ctx context.Context) error {
-	err := h.ensureMetadataBlock(ctx)
-	h.mu.Lock()
-	h.metadataErr = err
-	h.mu.Unlock()
-	return err
+	rules, err := h.metadataRules()
+	if err != nil {
+		return fmt.Errorf("metadata block: %w", err)
+	}
+	for _, rule := range rules {
+		if err := h.ensureRule(ctx, rule); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (h *Host) ensureMetadataBlock(ctx context.Context) error {
-	rule := h.metadataRule()
-	check := append([]string{"-w", "-C"}, rule...)
-	if _, err := h.run(ctx, nil, "iptables", check...); err == nil {
+func (h *Host) ensureRule(ctx context.Context, rule metadataRule) error {
+	check := append([]string{"-w", "-C", "OUTPUT"}, rule.spec()...)
+	if _, err := h.run(ctx, nil, rule.bin, check...); err == nil {
 		return nil
 	}
-	insert := append([]string{"-w", "-I"}, rule[0], "1")
-	insert = append(insert, rule[1:]...)
-	if out, err := h.run(ctx, nil, "iptables", insert...); err != nil {
-		return fmt.Errorf("add metadata block for uid %d: %w: %s", h.uid, err, tail(out))
+	insert := append([]string{"-w", "-I", "OUTPUT", "1"}, rule.spec()...)
+	if out, err := h.run(ctx, nil, rule.bin, insert...); err != nil {
+		return fmt.Errorf("add metadata block for uid %s (%s): %w: %s", rule.owner, rule.bin, err, tail(out))
 	}
-	if out, err := h.run(ctx, nil, "iptables", check...); err != nil {
-		return fmt.Errorf("metadata block for uid %d missing after adding it: %w: %s", h.uid, err, tail(out))
+	if out, err := h.run(ctx, nil, rule.bin, check...); err != nil {
+		return fmt.Errorf("metadata block for uid %s (%s) missing after adding it: %w: %s", rule.owner, rule.bin, err, tail(out))
 	}
-	slog.Info("rootless docker: metadata block in place", "uid", h.uid)
+	slog.Info("rootless docker: metadata block in place", "uid", rule.owner, "family", rule.bin)
 	return nil
 }
 
 // Report returns the mode and any problem for the node's heartbeat and ready
 // callbacks. Before setup has run it returns an empty mode, which the control plane
-// reads as "not reported yet". Each call re-checks the metadata rule and puts it back
-// if something removed it, so a node whose block cannot be kept reports a problem.
+// reads as "not reported yet". Each call re-checks the metadata rules and puts them
+// back if something removed them, so a node whose block cannot be kept reports a
+// problem, and asks the daemon for its version, so a daemon that stopped answering
+// (for example after hitting its restart limit) reports a problem instead of taking
+// work it cannot run.
 func (h *Host) Report(ctx context.Context) (mode, problem, version string) {
 	h.mu.Lock()
 	done, setupErr, dockerVersion := h.setupDone, h.setupErr, h.dockerVersion
@@ -216,6 +281,9 @@ func (h *Host) Report(ctx context.Context) (mode, problem, version string) {
 	defer cancel()
 	if err := h.EnsureMetadataBlock(checkCtx); err != nil {
 		return Mode, clip(err.Error()), dockerVersion
+	}
+	if _, err := h.serverVersion(checkCtx); err != nil {
+		return Mode, clip("rootless Docker daemon is not answering: " + err.Error()), dockerVersion
 	}
 	return Mode, "", dockerVersion
 }

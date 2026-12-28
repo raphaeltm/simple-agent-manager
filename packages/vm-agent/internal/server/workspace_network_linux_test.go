@@ -16,10 +16,6 @@ import (
 	"github.com/workspace/vm-agent/internal/netns"
 )
 
-type fixedNetwork struct{ target netns.Target }
-
-func (n fixedNetwork) NetworkNamespace() (netns.Target, error) { return n.target, nil }
-
 // containerNamespace starts a process in its own network namespace with loopback up
 // and serves HTTP on 127.0.0.1 inside it, as a container's dev server would on a
 // rootless node. It needs root; CI runs it with SAM_REQUIRE_ROOT_TESTS=1.

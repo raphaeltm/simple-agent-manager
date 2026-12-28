@@ -110,6 +110,10 @@ func (s *Server) refreshWorkspaceNetworkListener(box *workspaceNetworkBox, curre
 	opened := &namespaceListener{id: target.ID, server: server, ended: make(chan struct{})}
 	go func() {
 		defer close(opened.ended)
+		// Serve and ServeTLS leave the listener open when they fail before serving (a
+		// certificate that cannot be loaded), and the next refresh would then fail with
+		// "address in use". Closing an already closed listener is harmless.
+		defer func() { _ = listener.Close() }()
 		var serveErr error
 		if s.config.TLSEnabled {
 			serveErr = server.ServeTLS(listener, s.config.TLSCertPath, s.config.TLSKeyPath)

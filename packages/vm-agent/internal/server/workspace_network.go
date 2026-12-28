@@ -65,3 +65,17 @@ func (s *Server) workspaceProxyTransport() http.RoundTripper {
 	}
 	return nil
 }
+
+// sharedWorkspaceNamespaceID names the namespace that the node's containers live in when it is
+// not the agent's own (acp.SamToolsConfig.SharedNamespaceID): "" on a node on root's daemon.
+func (s *Server) sharedWorkspaceNamespaceID() (string, error) {
+	box := s.workspaceNetwork.Load()
+	if box == nil {
+		return "", nil
+	}
+	target, err := box.network.NetworkNamespace()
+	if err != nil {
+		return "", err
+	}
+	return target.ID, nil
+}

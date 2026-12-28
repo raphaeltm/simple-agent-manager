@@ -69,7 +69,7 @@ func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...str
 			return []byte("Cannot connect to the Docker daemon"), f.dockerVerErr
 		}
 		return []byte(f.dockerVersion + "\n"), nil
-	case "iptables":
+	case "iptables", "ip6tables":
 		// args: -w -C|-I OUTPUT [1] rule...
 		op := args[1]
 		rule := args[2:]
@@ -77,6 +77,9 @@ func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...str
 			rule = append([]string{rule[0]}, rule[2:]...)
 		}
 		key := strings.Join(rule, " ")
+		if name == "ip6tables" {
+			key = "v6 " + key
+		}
 		switch op {
 		case "-C":
 			if f.rules[key] {
@@ -118,6 +121,12 @@ func preparedHost(t *testing.T, fake *fakeHost) *Host {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
+	dir := t.TempDir()
+	host.subuidFile = filepath.Join(dir, "subuid")
+	if err := os.WriteFile(host.subuidFile, []byte("other:100000:65536\nsam-docker:165536:65536\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	host.inet6File = filepath.Join(dir, "no-ipv6")
 	return host
 }
 
@@ -260,26 +269,98 @@ func TestMetadataBlockIsAddedVerifiedAndRestored(t *testing.T) {
 	if err := host.EnsureMetadataBlock(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	wantRule := "OUTPUT -m owner --uid-owner 1002 -d 169.254.169.254 -j DROP"
-	if !fake.rules[wantRule] {
-		t.Fatalf("rule not added; rules = %v", fake.rules)
+	// The Docker user, and its subordinate range from the subuid file (not another
+	// user's range on the line before it).
+	wantRules := []string{
+		"OUTPUT -m owner --uid-owner 1002 -d 169.254.169.254 -j DROP",
+		"OUTPUT -m owner --uid-owner 1002 -d 169.254.42.42 -j DROP",
+		"OUTPUT -m owner --uid-owner 165536-231071 -d 169.254.169.254 -j DROP",
+		"OUTPUT -m owner --uid-owner 165536-231071 -d 169.254.42.42 -j DROP",
+	}
+	for _, want := range wantRules {
+		if !fake.rules[want] {
+			t.Fatalf("rule %q not added; rules = %v", want, fake.rules)
+		}
+	}
+	if len(fake.rules) != len(wantRules) {
+		t.Fatalf("rules = %v, want only %v (no IPv6 on this VM)", fake.rules, wantRules)
 	}
 	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("healthy Report = (%q, %q)", mode, problem)
 	}
-	// An existing rule is not added twice.
-	if fake.insertCount != 1 {
-		t.Fatalf("insert count = %d, want 1", fake.insertCount)
+	// Existing rules are not added twice.
+	if fake.insertCount != len(wantRules) {
+		t.Fatalf("insert count = %d, want %d", fake.insertCount, len(wantRules))
 	}
 
 	// Something flushes the chain (a reboot, a firewall reload): the next report
-	// puts the rule back and stays healthy.
+	// puts the rules back and stays healthy.
 	fake.removeAllRules()
 	if mode, problem, _ := host.Report(context.Background()); mode != Mode || problem != "" {
 		t.Fatalf("Report after flush = (%q, %q)", mode, problem)
 	}
-	if !fake.rules[wantRule] || fake.insertCount != 2 {
-		t.Fatalf("rule not restored; rules = %v inserts = %d", fake.rules, fake.insertCount)
+	if len(fake.rules) != len(wantRules) || fake.insertCount != 2*len(wantRules) {
+		t.Fatalf("rules not restored; rules = %v inserts = %d", fake.rules, fake.insertCount)
+	}
+}
+
+func TestMetadataBlockCoversIPv6WhenTheVMHasIt(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	host.inet6File = host.subuidFile // any existing file: the VM has IPv6
+	if err := host.EnsureMetadataBlock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"v6 OUTPUT -m owner --uid-owner 1002 -d fd20:ce::254 -j DROP",
+		"v6 OUTPUT -m owner --uid-owner 165536-231071 -d fd20:ce::254 -j DROP",
+	} {
+		if !fake.rules[want] {
+			t.Fatalf("rule %q not added; rules = %v", want, fake.rules)
+		}
+	}
+}
+
+// Without the subordinate range the block would miss ids the Docker user can take, so
+// the node fails closed rather than blocking only the user's own id.
+func TestMetadataBlockFailsClosedWithoutASubordinateRange(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	if err := os.WriteFile(host.subuidFile, []byte("other:100000:65536\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mode, problem, _ := host.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "no subordinate uid range") {
+		t.Fatalf("Report = (%q, %q), want a subordinate range problem", mode, problem)
+	}
+	if len(fake.rules) != 0 {
+		t.Fatalf("rules added without the range: %v", fake.rules)
+	}
+}
+
+// A daemon that stops answering after setup (restart limit, lost socket) is reported,
+// so the node takes no work it cannot run.
+func TestReportNamesADaemonThatStoppedAnswering(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, problem, _ := host.Report(context.Background()); problem != "" {
+		t.Fatalf("healthy Report problem = %q", problem)
+	}
+	fake.mu.Lock()
+	fake.dockerVerErr = errors.New("exit status 1")
+	fake.mu.Unlock()
+	mode, problem, version := host.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "not answering") {
+		t.Fatalf("Report = (%q, %q), want a daemon problem", mode, problem)
+	}
+	if version != "29.10.2" {
+		t.Fatalf("version = %q, want the version captured at setup", version)
 	}
 }
 
@@ -323,33 +404,6 @@ func TestProblemIsClippedToTheStoredLength(t *testing.T) {
 	u := Unavailable{Err: errors.New(long)}
 	if _, problem, _ := u.Report(context.Background()); len(problem) > maxProblemLength {
 		t.Fatalf("problem length = %d, want <= %d", len(problem), maxProblemLength)
-	}
-}
-
-func TestChildPIDReadsRootlessKitsChild(t *testing.T) {
-	fake := newFakeHost()
-	host := preparedHost(t, fake)
-	host.runDir = t.TempDir()
-	dir := filepath.Join(host.RuntimeDir(), "dockerd-rootless")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := host.ChildPID(); err == nil {
-		t.Fatal("missing child_pid must be an error")
-	}
-	for _, bad := range []string{"", "1", "abc"} {
-		if err := os.WriteFile(filepath.Join(dir, "child_pid"), []byte(bad), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := host.ChildPID(); err == nil {
-			t.Fatalf("child_pid %q must be refused", bad)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, "child_pid"), []byte("4242\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if pid, err := host.ChildPID(); err != nil || pid != 4242 {
-		t.Fatalf("ChildPID = %d, %v", pid, err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -21,6 +22,15 @@ func Identify(path string) (Target, error) {
 }
 
 func identity(st unix.Stat_t) string { return fmt.Sprintf("%d:%d", st.Dev, st.Ino) }
+
+// DialTimeout and DialKeepAlive match net/http's DefaultTransport, which the agent's
+// own-namespace dials use. The dial holds a locked OS thread until it returns, so an
+// unanswered address must not keep it for the kernel's connect timeout (minutes) when
+// the caller's context sets no deadline.
+const (
+	DialTimeout   = 30 * time.Second
+	DialKeepAlive = 30 * time.Second
+)
 
 // DialContext connects to address inside target's namespace. address must be an IP
 // literal and port. It needs CAP_SYS_ADMIN, which the VM agent has as root.
@@ -37,7 +47,7 @@ func DialContext(ctx context.Context, target Target, network, address string) (n
 	err := inNamespace(target, func() error {
 		// A literal address with one candidate dials on this goroutine, so the
 		// socket is created on this thread, inside the namespace.
-		c, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		c, err := (&net.Dialer{Timeout: DialTimeout, KeepAlive: DialKeepAlive}).DialContext(ctx, network, address)
 		conn = c
 		return err
 	}, func() {

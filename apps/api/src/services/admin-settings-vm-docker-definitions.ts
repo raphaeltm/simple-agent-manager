@@ -8,6 +8,8 @@ export const VM_DOCKER_SETTINGS: readonly AdminSettingDefinition[] = [
     false,
     'Operations',
     'Run workspaces on rented machines on a Docker daemon owned by an ordinary machine user instead of root, so containers started through it no longer run as root on the machine. Devcontainer setup commands that run on the machine itself still run as root. Each machine keeps the choice it was created with: turning this on or off reaches machines created afterwards. Reads as off while settings are unavailable.',
+    // Off during a settings outage is the safe reading only while the default is off. Revisit
+    // before turning the default on: tasks/backlog/2026-12-28-rootless-docker-settings-outage-default.md
     { unavailableValue: false }
   ),
 ];
