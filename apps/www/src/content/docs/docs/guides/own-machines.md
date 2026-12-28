@@ -225,6 +225,34 @@ can only name one of them. Nobody can use the button to run something else. Some
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
+### Lock updates with a passkey that the machine checks
+
+You can add a lock on top. An update from SAM then also needs a passkey that is only for this machine, and the
+machine checks it itself. Someone who takes over your SAM account, or who changes data in SAM, cannot start an
+update without it. The lock is off until you add a passkey.
+
+1. Run this on the machine. It shows a code and waits:
+
+   ```bash
+   sudo /opt/sam/bin/vm-agent machine lock
+   ```
+
+2. Open the machine's page, choose **Add a passkey** under **Your tools**, and enter the code there. The code
+   stays in your browser and runs out after 15 minutes, unless an administrator set another time.
+3. Your browser or password manager makes the passkey. The machine says in its terminal that it has it.
+
+From then on you use this passkey first and then confirm with your second factor as before. A machine takes up to
+five passkeys, for example one on your phone and one on a security key. Add a second one, so that you have a spare.
+
+If you lose them, take the lock off on the machine. This needs its administrator password, not SAM:
+
+```bash
+sudo /opt/sam/bin/vm-agent machine unlock
+```
+
+The lock does not protect the machine from the people who run your SAM installation: they provide the page that
+makes the passkey, and SAM's program on the machine.
+
 If an update fails, its log is on the machine:
 
 ```bash

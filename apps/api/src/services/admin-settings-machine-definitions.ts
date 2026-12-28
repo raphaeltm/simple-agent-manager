@@ -48,7 +48,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.joinCodeMinutes',
     DEFAULT_MACHINE_JOIN_CODE_MINUTES,
     'Operations',
-    'Minutes the one-time code for adding a machine stays valid.',
+    'Minutes the one-time code for adding a machine, or for its lock, stays valid.',
     { min: 1, max: 1440 }
   ),
   integerDefinition(
