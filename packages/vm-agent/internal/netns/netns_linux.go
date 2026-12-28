@@ -23,6 +23,27 @@ func Identify(path string) (Target, error) {
 
 func identity(st unix.Stat_t) string { return fmt.Sprintf("%d:%d", st.Dev, st.Ino) }
 
+// OpenVerified opens target's namespace and returns the descriptor, or ErrNamespaceChanged if
+// the namespace it holds is not target.ID: the path could name another process's namespace by
+// now, and the descriptor, not the path, is what setns enters or an ioctl reads. The caller
+// closes it.
+func OpenVerified(target Target) (int, error) {
+	fd, err := unix.Open(target.Path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, fmt.Errorf("open network namespace: %w", err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		unix.Close(fd)
+		return -1, fmt.Errorf("read network namespace: %w", err)
+	}
+	if got := identity(st); got != target.ID {
+		unix.Close(fd)
+		return -1, fmt.Errorf("%w: resolved %s, found %s", ErrNamespaceChanged, target.ID, got)
+	}
+	return fd, nil
+}
+
 // DialTimeout and DialKeepAlive match net/http's DefaultTransport, which the agent's
 // own-namespace dials use. The dial holds a locked OS thread until it returns, so an
 // unanswered address must not keep it for the kernel's connect timeout (minutes) when
@@ -104,19 +125,11 @@ func inNamespace(target Target, fn func() error, undo func()) error {
 // onLockedThread does the switch. It must run on a goroutine that ends when it
 // returns.
 func onLockedThread(target Target, fn func() error, undo func()) error {
-	fd, err := unix.Open(target.Path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	fd, err := OpenVerified(target)
 	if err != nil {
-		return fmt.Errorf("open network namespace: %w", err)
+		return err
 	}
 	defer unix.Close(fd)
-	// Check the namespace this descriptor holds, which is the one setns enters.
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return fmt.Errorf("read network namespace: %w", err)
-	}
-	if got := identity(st); got != target.ID {
-		return fmt.Errorf("%w: resolved %s, found %s", ErrNamespaceChanged, target.ID, got)
-	}
 
 	runtime.LockOSThread()
 	self, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)

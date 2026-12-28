@@ -114,18 +114,11 @@ func checkNamespaceOwner(target netns.Target, uid int) error {
 	if self.ID == target.ID {
 		return fmt.Errorf("%w: it is the agent's own", errNotDockerUserNamespace)
 	}
-	fd, err := unix.Open(target.Path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	fd, err := netns.OpenVerified(target)
 	if err != nil {
-		return fmt.Errorf("open network namespace: %w", err)
+		return err
 	}
 	defer unix.Close(fd)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return fmt.Errorf("read network namespace: %w", err)
-	}
-	if got := fmt.Sprintf("%d:%d", st.Dev, st.Ino); got != target.ID {
-		return fmt.Errorf("%w: resolved %s, found %s", netns.ErrNamespaceChanged, target.ID, got)
-	}
 	userns, err := unix.IoctlRetInt(fd, unix.NS_GET_USERNS)
 	if err != nil {
 		return fmt.Errorf("read owning user namespace: %w", err)
