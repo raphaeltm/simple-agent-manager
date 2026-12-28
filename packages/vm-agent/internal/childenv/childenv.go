@@ -19,11 +19,13 @@ import (
 // agent's own control-plane credentials. Keep it in sync with what
 // internal/config reads: CALLBACK_TOKEN (the node callback token, or on a
 // person's machine the slot secret only the local broker accepts),
-// CALLBACK_TOKEN_FILE (its path on VM nodes) and BOOTSTRAP_TOKEN (the one-time
+// CALLBACK_TOKEN_FILE (its path on VM nodes), CALLBACK_TOKEN_FD (the descriptor a
+// person's Mac hands it over on, closed once read) and BOOTSTRAP_TOKEN (the one-time
 // bootstrap token).
 var controlPlaneOnly = []string{
 	"CALLBACK_TOKEN",
 	"CALLBACK_TOKEN_FILE",
+	"CALLBACK_TOKEN_FD",
 	"BOOTSTRAP_TOKEN",
 }
 

@@ -16,6 +16,7 @@ func TestFilterRemovesControlPlaneCredentialsAndKeepsTheRest(t *testing.T) {
 		"PATH=/usr/bin",
 		"CALLBACK_TOKEN=" + fakeCredential,
 		"CALLBACK_TOKEN_FILE=/etc/sam/callback-token",
+		"CALLBACK_TOKEN_FD=3",
 		"BOOTSTRAP_TOKEN=" + fakeCredential,
 		"CALLBACK_TOKENX=kept-different-name",
 		"HOME=/home/node",
@@ -25,7 +26,7 @@ func TestFilterRemovesControlPlaneCredentialsAndKeepsTheRest(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("Filter() = %q, want %q", got, want)
 	}
-	if len(in) != 6 || in[1] != "CALLBACK_TOKEN="+fakeCredential {
+	if len(in) != 7 || in[1] != "CALLBACK_TOKEN="+fakeCredential {
 		t.Fatal("Filter modified its input")
 	}
 }

@@ -41,7 +41,8 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	}
 	h.prepareSamToolsProxy(ctx, startup.containerID)
 	startup.envVars = h.withSamToolsURLEnv(startup.envVars)
-	if err := h.writeAgentStartupConfig(ctx, agentType, cred, startup); err != nil {
+	startup.envVars = h.withLocalRoutesUnproxied(ctx, startup.containerID, startup.envVars)
+	if err := h.writeAgentStartupConfig(ctx, agentType, startup.cred, startup); err != nil {
 		return err
 	}
 
@@ -75,7 +76,10 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 }
 
 type agentStartup struct {
-	containerID  string
+	containerID string
+	// cred is the credential as the agent process gets it: the one SAM returned, or its copy pointed
+	// at the local AI route (prepareAIRoute). Restarts begin from the original again.
+	cred         *agentCredential
 	info         agentCommandInfo
 	envVars      []string
 	secretEnvKey map[string]bool
@@ -115,6 +119,11 @@ func (h *SessionHost) prepareAgentStartup(ctx context.Context, agentType string,
 	envVars = removeEnvVar(envVars, codexC2CandidateEnv)
 	h.trackCredentialInjection(agentType, info, cred)
 
+	// Before the credential reaches any environment: this start may replace it with a stand-in.
+	cred, err = h.prepareAIRoute(ctx, containerID, agentType, cred)
+	if err != nil {
+		return nil, err
+	}
 	envVars, settings, err = h.injectAgentCredential(ctx, containerID, agentType, cred, settings, info, envVars)
 	if err != nil {
 		return nil, err
@@ -130,6 +139,7 @@ func (h *SessionHost) prepareAgentStartup(ctx context.Context, agentType string,
 
 	return &agentStartup{
 		containerID:  containerID,
+		cred:         cred,
 		info:         info,
 		envVars:      envVars,
 		secretEnvKey: secretEnvKeys,
@@ -190,6 +200,8 @@ func (h *SessionHost) injectAgentCredential(
 		return h.injectPassthroughProxyCredential(agentType, cred, settings, envVars)
 	case "callback-token":
 		return h.injectPlatformProxyCredential(agentType, cred, settings, envVars)
+	case aiRouteKeySource:
+		return h.injectProxyCredential(agentType, cred, settings, envVars, "local AI route", cred.credential, "standInLen")
 	default:
 		return append(envVars, fmt.Sprintf("%s=%s", credentialEnvVarName(agentType, settings, info), cred.credential)), settings, nil
 	}
