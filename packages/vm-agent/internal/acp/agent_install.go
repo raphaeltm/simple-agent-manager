@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"time"
 )
@@ -42,10 +43,15 @@ func (h *SessionHost) ensureAgentInstalled(ctx context.Context, info agentComman
 	if !ok {
 		return network()
 	}
+	dockerPath, err := trustedDockerClient()
+	if err != nil {
+		slog.Warn("Agent copies are not used; installing from the network", "agent", spec.agent, "error", err)
+		return network()
+	}
 	return h.installWithCopy(ctx, agentInstallTarget{
-		dockerPath: "docker", containerID: containerID, spec: spec, network: network,
+		dockerPath: dockerPath, containerID: containerID, spec: spec, network: network,
 		installed: func() error {
-			return exec.CommandContext(ctx, "docker", "exec", containerID, "sh", "-c", agentInstalledCheckScript(info)).Run()
+			return exec.CommandContext(ctx, dockerPath, "exec", containerID, "sh", "-c", agentInstalledCheckScript(info)).Run()
 		},
 	})
 }
