@@ -3,6 +3,7 @@
  *
  * Queries D1 tasks table with ownership verification via projects join.
  */
+import { taskRunInfo } from '@simple-agent-manager/operations';
 import { parseCompletionEvidenceJson } from '@simple-agent-manager/shared';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
@@ -60,6 +61,10 @@ export async function getTaskDetails(
       completedAt: schema.tasks.completedAt,
       chatSessionId: schema.tasks.chatSessionId,
       projectId: schema.tasks.projectId,
+      userId: schema.tasks.userId,
+      workspaceId: schema.tasks.workspaceId,
+      agentConfigurationId: schema.tasks.agentConfigurationId,
+      agentRunSettingsJson: schema.tasks.agentRunSettingsJson,
       projectName: schema.projects.name,
     })
     .from(schema.tasks)
@@ -77,9 +82,19 @@ export async function getTaskDetails(
     task.projectId,
     task.chatSessionId
   );
+  const run = await taskRunInfo(db, {
+    taskId: task.id,
+    projectId: task.projectId,
+    ownerId: task.userId,
+    callerId: ctx.userId,
+    workspaceId: task.workspaceId,
+    configurationId: task.agentConfigurationId,
+    settingsJson: task.agentRunSettingsJson,
+  });
 
   return {
     id: task.id,
+    run,
     title: task.title,
     description: task.description,
     status: task.status,

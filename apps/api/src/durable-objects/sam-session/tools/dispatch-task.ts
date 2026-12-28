@@ -38,11 +38,18 @@ import { capacityPlacementSnapshotSqlValues } from '../../../services/capacity-p
 import { resolveTaskStartPlacementCredentialAttribution } from '../../../services/placement-resolver';
 import { resolveProjectAgentDefault } from '../../../services/project-agent-defaults';
 import * as projectDataService from '../../../services/project-data';
+import { validateRunAgentConfiguration } from '../../../services/run-agent-configuration';
 import { resolveSkillProfile } from '../../../services/skills';
 import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
+import {
+  type DispatchRunSettings,
+  parseTaskRunOverrides,
+  resolveDispatchRunSettings,
+  type TaskRunOverrides,
+} from '../../../services/task-run-settings';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
-import type { AnthropicToolDef, ToolContext } from '../types';
+import type { ToolContext } from '../types';
 import { insertSamDispatchedTask } from './dispatch-task-storage';
 
 const VALID_TASK_MODES: TaskMode[] = ['task', 'conversation'];
@@ -57,89 +64,9 @@ export function getConversationTaskModeWarning(): string {
   );
 }
 
-export const dispatchTaskDef: AnthropicToolDef = {
-  name: 'dispatch_task',
-  description:
-    'Submit a task to a project — provisions a workspace and runs an AI coding agent. ' +
-    'Use this when the user wants to delegate work to an agent. Returns the task ID and tracking URL.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      projectId: {
-        type: 'string',
-        description: 'The project ID to dispatch the task to.',
-      },
-      description: {
-        type: 'string',
-        description: 'The task description / instructions for the agent.',
-      },
-      agentType: {
-        type: 'string',
-        description:
-          'Agent type (e.g. "claude-code", "openai-codex"). Uses project default if omitted.',
-      },
-      vmSize: {
-        type: 'string',
-        enum: ['small', 'medium', 'large'],
-        description:
-          'Deprecated legacy VM size for the workspace. Prefer resourceRequirements; canonical compatibility translates legacy tiers. Uses project default if omitted.',
-      },
-      resourceRequirements: {
-        type: 'object',
-        description:
-          'Modern workload requirements for this task. Known fields: minVcpu, minMemoryGb, minDiskGb, and exclusiveNode. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
-        properties: {
-          minVcpu: { type: 'number', exclusiveMinimum: 0 },
-          minMemoryGb: { type: 'number', exclusiveMinimum: 0 },
-          minDiskGb: { type: 'number', minimum: 0 },
-          exclusiveNode: { type: 'boolean' },
-        },
-        additionalProperties: true,
-      },
-      workspaceProfile: {
-        type: 'string',
-        enum: ['full', 'lightweight'],
-        description:
-          'Workspace profile. "full" includes devcontainer build, "lightweight" skips it.',
-      },
-      priority: {
-        type: 'number',
-        description: 'Task priority (0 = normal). Higher is more urgent.',
-      },
-      branch: {
-        type: 'string',
-        description: 'Git branch to check out. Uses project default branch if omitted.',
-      },
-      taskMode: {
-        type: 'string',
-        enum: ['task', 'conversation'],
-        description:
-          '"task" is recommended for subtasks: the agent reports completion. "conversation" requires active lifecycle management via send_message_to_subtask.',
-      },
-      agentProfileId: {
-        type: 'string',
-        description: 'Agent profile ID or name to use for configuration.',
-      },
-      skillId: {
-        type: 'string',
-        description: 'Skill ID or name to use as the repeatable-work configuration layer.',
-      },
-      missionId: {
-        type: 'string',
-        description: 'Mission ID to associate this task with. Use after create_mission.',
-      },
-      parentTaskId: {
-        type: 'string',
-        description:
-          'Parent task ID for lineage tracking. When set, the new task is grouped ' +
-          'as a subtask in the UI (sidebar nesting + hierarchy button).',
-      },
-    },
-    required: ['projectId', 'description'],
-  },
-};
+export { dispatchTaskDef } from './dispatch-task-definition';
 
-interface DispatchTaskInput {
+interface DispatchTaskInput extends TaskRunOverrides {
   projectId: string;
   description: string;
   agentType?: string;
@@ -158,6 +85,13 @@ interface DispatchTaskInput {
 export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): Promise<unknown> {
   const env = ctx.env as unknown as Env;
   const db = drizzle(env.DATABASE, { schema });
+  let runOverrides: TaskRunOverrides;
+  try {
+    runOverrides = parseTaskRunOverrides({ ...input });
+  } catch (error) {
+    if (error instanceof AppError) return { error: error.message };
+    throw error;
+  }
 
   // ── Validate required params ───────────────────────────────────────────
   if (!input.projectId?.trim()) {
@@ -362,6 +296,27 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
     agentType: resolvedAgentType,
     resolvedReservation,
   } = placement;
+  let runSettings: DispatchRunSettings;
+  let agentConfigurationId: string | null;
+  const launchAgentType = resolvedAgentType ?? env.DEFAULT_TASK_AGENT_TYPE ?? 'opencode';
+  const agentDefaults = resolveProjectAgentDefault(project.agentDefaults, launchAgentType);
+  try {
+    runSettings = resolveDispatchRunSettings(launchAgentType, runOverrides, {
+      model: resolvedProfile?.model ?? agentDefaults.model,
+      effort: resolvedProfile?.effort,
+      systemPromptAppend: resolvedProfile?.systemPromptAppend,
+    });
+    agentConfigurationId = await validateRunAgentConfiguration(db, {
+      userId: ctx.userId,
+      configurationId: runOverrides.agentConfigurationId,
+      agentType: launchAgentType,
+      projectId: input.projectId,
+      encryptionKey: env.ENCRYPTION_KEY,
+    });
+  } catch (error) {
+    if (error instanceof AppError) return { error: error.message };
+    throw error;
+  }
   const persistedResourceRequirementPlanJson = createPersistedTaskResourcePlanJson({
     layers: resourceRequirementLayers,
     resolvedReservation,
@@ -403,6 +358,8 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
       ctx.userId,
       resolvedTaskMode,
       resolvedProfile?.profileId ?? null,
+      agentConfigurationId,
+      JSON.stringify(runSettings),
       resolvedProfile?.skillId ?? null,
       input.skillId ?? null,
       input.missionId?.trim() || null,
@@ -507,16 +464,14 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
       credentialAttributionProjectId,
       credentialAttributionSource,
       taskMode: resolvedTaskMode,
-      model:
-        resolvedProfile?.model ??
-        resolveProjectAgentDefault(project.agentDefaults, resolvedAgentType).model,
-      effort: resolvedProfile?.effort ?? null,
+      model: runSettings.model,
+      effort: runSettings.effort,
       permissionMode:
         resolvedProfile?.permissionMode ??
         resolveProjectAgentDefault(project.agentDefaults, resolvedAgentType).permissionMode,
       opencodeProvider: null,
       opencodeBaseUrl: null,
-      systemPromptAppend: resolvedProfile?.systemPromptAppend ?? null,
+      systemPromptAppend: runSettings.systemPromptAppend,
       agentProfileHint: resolvedProfile?.profileId ?? null,
       projectScaling: {
         taskExecutionTimeoutMs: project.taskExecutionTimeoutMs ?? null,

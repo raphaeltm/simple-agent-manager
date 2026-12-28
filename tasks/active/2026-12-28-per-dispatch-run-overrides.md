@@ -18,15 +18,15 @@ Read rules 11, 28, 41, 51, 63 and relevant retained incident lessons. Verificati
 transition table and real SQL behavioral tests; existing refresh CAS remains unchanged,
 no new concurrent claim/rotation protocol. Reassess if introducing one.
 
-| Event | Guard / expected result |
-| --- | --- |
-| Dispatch explicit run fields | Explicit > skill > profile > project; validate before insert |
-| Dispatch own compatible active account | Store configuration id; boot records exact reference |
-| Dispatch missing/foreign/inactive/wrong-provider account | Refuse before effects; no fallback |
-| Dispatch child without account | Resolve child's profile/project/user; no parent account inheritance |
-| Retry same task | Preserve account unless explicitly replaced; revalidate |
-| Sleep/wake | Preserve account and settings through recovery; refresh exact seeded reference |
-| Discovery | Only launching user's account metadata and usage, no secret-bearing references |
+| Event                                                    | Guard / expected result                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Dispatch explicit run fields                             | Explicit > skill > profile > project; validate before insert                   |
+| Dispatch own compatible active account                   | Store configuration id; boot records exact reference                           |
+| Dispatch missing/foreign/inactive/wrong-provider account | Refuse before effects; no fallback                                             |
+| Dispatch child without account                           | Resolve child's profile/project/user; no parent account inheritance            |
+| Retry same task                                          | Preserve account unless explicitly replaced; revalidate                        |
+| Sleep/wake                                               | Preserve account and settings through recovery; refresh exact seeded reference |
+| Discovery                                                | Only launching user's account metadata and usage, no secret-bearing references |
 
 ## Implementation checklist
 

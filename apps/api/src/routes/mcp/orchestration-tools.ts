@@ -17,6 +17,7 @@ import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { ulid } from '../../lib/ulid';
+import { AppError } from '../../middleware/error';
 import { parentAgentAttribution, withoutAuthorAttribution } from '../../services/agent-authorship';
 import { generateBranchName } from '../../services/branch-name';
 import { capacityPlacementSnapshotDbValues } from '../../services/capacity-placement-snapshot';
@@ -32,6 +33,7 @@ import {
   WorkspaceDeletionUnconfirmedError,
 } from '../../services/replacement-deletion-fence';
 import { markTaskFailedIfNonTerminal } from '../../services/task-failure';
+import { resolveRetriedTaskRun } from '../../services/task-retry-run-settings';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../services/task-title';
 import {
@@ -112,6 +114,26 @@ export async function handleRetrySubtask(
       INVALID_PARAMS,
       'Only the direct parent task can retry a subtask'
     );
+  }
+
+  const [project] = await db
+    .select()
+    .from(schema.projects)
+    .where(eq(schema.projects.id, tokenData.projectId))
+    .limit(1);
+  if (!project) return jsonRpcError(requestId, INTERNAL_ERROR, 'Project not found');
+  let retryRun: Awaited<ReturnType<typeof resolveRetriedTaskRun>>;
+  try {
+    retryRun = await resolveRetriedTaskRun(db, env, {
+      userId: childTask.userId,
+      projectId: tokenData.projectId,
+      task: childTask,
+      project,
+      params,
+    });
+  } catch (error) {
+    if (error instanceof AppError) return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    throw error;
   }
 
   try {
@@ -212,17 +234,6 @@ export async function handleRetrySubtask(
   const taskId = ulid();
   const now = new Date().toISOString();
 
-  // Fetch project for defaults
-  const [project] = await db
-    .select()
-    .from(schema.projects)
-    .where(eq(schema.projects.id, tokenData.projectId))
-    .limit(1);
-
-  if (!project) {
-    return jsonRpcError(requestId, INTERNAL_ERROR, 'Project not found');
-  }
-
   const inheritedCredentialAttributionUserId =
     childTask.credentialAttributionUserId ?? childTask.userId;
   const inheritedCredentialAttributionSource = (childTask.credentialAttributionSource ??
@@ -266,7 +277,7 @@ export async function handleRetrySubtask(
         projectId: tokenData.projectId,
         userId: tokenData.userId,
         project,
-        profile: null,
+        profile: retryRun.profile,
         inheritedCredentialAttribution: {
           userId: inheritedCredentialAttributionUserId,
           projectId: inheritedCredentialAttributionProjectId,
@@ -276,10 +287,11 @@ export async function handleRetrySubtask(
         taskModeDefault: 'task',
         explicit: childResourcePlan.requestedVmSize
           ? {
+              agentType: retryRun.agentType,
               vmSize: childResourcePlan.requestedVmSize,
               vmSizeSource: childResourcePlan.requestedVmSizeSource ?? 'task',
             }
-          : undefined,
+          : { agentType: retryRun.agentType },
         resourceRequirements: childResourcePlan.layers,
         resolvedReservationOverride: childResourcePlan.resolvedReservation,
       });
@@ -387,7 +399,9 @@ export async function handleRetrySubtask(
     taskMode: resolvedTaskMode,
     requestedVmSize: resolvedVmSize,
     requestedVmSizeSource: vmSizeSource,
-    agentProfileHint: childTask.agentProfileHint,
+    agentProfileHint: retryRun.profile?.profileId ?? childTask.agentProfileHint,
+    agentConfigurationId: retryRun.agentConfigurationId,
+    agentRunSettingsJson: JSON.stringify(retryRun.runSettings),
     skillId: childTask.skillId,
     // A replacement remains part of its predecessor's mission and coordination channel.
     missionId: childTask.missionId,
@@ -482,10 +496,11 @@ export async function handleRetrySubtask(
       credentialAttributionProjectId,
       credentialAttributionSource,
       taskMode: resolvedTaskMode,
-      model: null,
-      effort: null,
-      permissionMode: null,
-      agentProfileHint: childTask.agentProfileHint ?? null,
+      model: retryRun.runSettings.model,
+      effort: retryRun.runSettings.effort,
+      systemPromptAppend: retryRun.runSettings.systemPromptAppend,
+      permissionMode: retryRun.profile?.permissionMode ?? null,
+      agentProfileHint: retryRun.profile?.profileId ?? childTask.agentProfileHint ?? null,
       projectScaling: {
         taskExecutionTimeoutMs: project.taskExecutionTimeoutMs ?? null,
         nodeCpuThresholdPercent: project.nodeCpuThresholdPercent ?? null,

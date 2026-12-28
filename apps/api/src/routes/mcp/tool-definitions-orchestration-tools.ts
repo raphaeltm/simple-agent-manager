@@ -2,6 +2,8 @@
  * MCP tool definitions — orchestration tools (agent-to-agent communication and control).
  */
 
+import { DISPATCH_RUN_SETTING_PROPERTIES } from '../../services/task-run-settings';
+
 export const ORCHESTRATION_TOOLS = [
   {
     name: 'wait_for_subtasks',
@@ -188,6 +190,7 @@ export const ORCHESTRATION_TOOLS = [
     description:
       'Stop a failed or stalled child task and dispatch a replacement with optionally modified instructions. ' +
       'Only the direct parent can retry a subtask. The replacement inherits the same dispatch depth and project defaults. ' +
+      'It retains the prior account and run settings unless explicitly overridden; a new profile replaces inherited run settings. ' +
       'Rate-limited: max retries per task apply (configurable via ORCHESTRATOR_MAX_RETRIES_PER_TASK).',
     inputSchema: {
       type: 'object' as const,
@@ -201,6 +204,8 @@ export const ORCHESTRATION_TOOLS = [
           description:
             'Optional replacement description. If omitted, the original description is reused with failure context appended.',
         },
+        ...DISPATCH_RUN_SETTING_PROPERTIES,
+        agentProfileId: { type: 'string', description: 'Optional replacement profile id or name.' },
       },
       required: ['taskId'],
       additionalProperties: false,

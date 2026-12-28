@@ -1414,6 +1414,8 @@ export const tasks = sqliteTable(
      * provider-limit admission; validated at submit (`validateRunAgentConfiguration`).
      */
     agentConfigurationId: text('agent_configuration_id'),
+    /** Resolved dispatch run settings and explicit override field names; no credentials. */
+    agentRunSettingsJson: text('agent_run_settings_json'),
     startedAt: text('started_at'),
     completedAt: text('completed_at'),
     terminalTransitionId: text('terminal_transition_id'),

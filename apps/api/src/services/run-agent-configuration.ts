@@ -8,16 +8,31 @@
  * account stops being usable after submit. So this check is about a clear 400 for
  * the person submitting; the resolver is the boundary that keeps it safe.
  */
+import { type Dialect, DIALECT_VALUES, resolveHarnessDialect } from '@simple-agent-manager/shared';
 import { and, eq } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
 import { log } from '../lib/logger';
+import { maybeJsonRecord } from '../lib/runtime-validation';
 import { errors } from '../middleware/error';
+import { mapResolvedToLegacy } from './agent-key-resolution';
 import type { ProfileCredentialContext } from './composable-credentials/profile-context';
 import { explainForConsumer } from './composable-credentials/resolve';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
+
+export function isRunAgentCredentialKindCompatible(
+  agentType: string,
+  kind: string | null
+): boolean {
+  return (
+    kind === 'api-key' ||
+    (kind === 'oauth-token' && ['claude-code', 'openai-codex'].includes(agentType)) ||
+    (kind === 'auth-json' && agentType === 'openai-codex') ||
+    (kind === 'openai-compatible' && resolveHarnessDialect(agentType, 'openai-compatible') !== null)
+  );
+}
 
 /**
  * Validate `configurationId` as one of the caller's own active agent accounts for the
@@ -26,19 +41,28 @@ type Db = ReturnType<typeof drizzle<typeof schema>>;
  */
 export async function validateRunAgentConfiguration(
   db: Db,
-  input: { userId: string; configurationId: string | null | undefined; agentType: string }
+  input: {
+    userId: string;
+    configurationId: string | null | undefined;
+    agentType: string;
+    projectId?: string | null;
+    encryptionKey?: string;
+  }
 ): Promise<string | null> {
   const configurationId = input.configurationId?.trim();
   if (!configurationId) return null;
 
   const rows = await db
     .select({
+      configurationOwnerId: schema.ccConfigurations.ownerId,
+      settingsJson: schema.ccConfigurations.settingsJson,
       consumerKind: schema.ccConfigurations.consumerKind,
       consumerTarget: schema.ccConfigurations.consumerTarget,
       configurationActive: schema.ccConfigurations.isActive,
       credentialId: schema.ccConfigurations.credentialId,
       credentialActive: schema.ccCredentials.isActive,
       credentialOwnerId: schema.ccCredentials.ownerId,
+      credentialKind: schema.ccCredentials.kind,
     })
     .from(schema.ccConfigurations)
     .leftJoin(
@@ -54,7 +78,7 @@ export async function validateRunAgentConfiguration(
     .limit(1);
 
   const row = rows[0];
-  if (!row || row.consumerKind !== 'agent') {
+  if (!row || row.configurationOwnerId !== input.userId || row.consumerKind !== 'agent') {
     throw errors.badRequest('That account was not found. Choose another account for this chat.');
   }
   if (row.consumerTarget !== input.agentType) {
@@ -69,6 +93,56 @@ export async function validateRunAgentConfiguration(
   }
   if (!row.configurationActive || row.credentialActive !== true) {
     throw errors.badRequest('That account is paused. Choose another account for this chat.');
+  }
+  const kind = row.credentialKind;
+  if (!isRunAgentCredentialKindCompatible(input.agentType, kind))
+    throw errors.badRequest(
+      `Account credential kind '${kind}' is incompatible with agent '${input.agentType}'`
+    );
+  let settings: Record<string, unknown> | null = null;
+  if (row.settingsJson) {
+    try {
+      settings = maybeJsonRecord(JSON.parse(row.settingsJson));
+    } catch {
+      /* Refuse below. */
+    }
+    if (!settings)
+      throw errors.badRequest(
+        'That account has invalid provider settings. Choose another account.'
+      );
+  }
+  const dialect = settings?.dialect;
+  if (
+    dialect !== undefined &&
+    (typeof dialect !== 'string' ||
+      !(DIALECT_VALUES as readonly string[]).includes(dialect) ||
+      !resolveHarnessDialect(input.agentType, dialect as Dialect))
+  ) {
+    throw errors.badRequest(
+      `Account provider dialect is incompatible with agent '${input.agentType}'`
+    );
+  }
+  if (input.encryptionKey) {
+    // Same run tier as boot. A malformed/undecryptable named row is a refusal,
+    // while unrelated bad snapshot rows remain isolated by buildSnapshot.
+    const trace = await explainForConsumer(
+      db,
+      input.userId,
+      input.encryptionKey,
+      { kind: 'agent', agentType: input.agentType },
+      input.projectId,
+      { profileId: null, agentType: input.agentType, runConfigurationId: configurationId }
+    );
+    if (
+      trace.halted ||
+      trace.resolved?.source !== 'run-override' ||
+      !trace.resolved ||
+      !mapResolvedToLegacy(trace.resolved)?.credential
+    ) {
+      throw errors.badRequest(
+        'That account is unusable. Choose another account; no fallback was used.'
+      );
+    }
   }
   return configurationId;
 }

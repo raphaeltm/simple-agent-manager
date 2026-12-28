@@ -12,6 +12,7 @@ import * as schema from '../../../db/schema';
 import type { Env } from '../../../env';
 import { log } from '../../../lib/logger';
 import { ulid } from '../../../lib/ulid';
+import { AppError } from '../../../middleware/error';
 import {
   samAssistantAttribution,
   withoutAuthorAttribution,
@@ -30,8 +31,13 @@ import {
   assertReplacementDeletionConfirmed,
   WorkspaceDeletionUnconfirmedError,
 } from '../../../services/replacement-deletion-fence';
-import { parseSkillResourceRequirementsJson, resolveSkillProfile } from '../../../services/skills';
+import { parseSkillResourceRequirementsJson } from '../../../services/skills';
 import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
+import { resolveRetriedTaskRun } from '../../../services/task-retry-run-settings';
+import {
+  DISPATCH_RUN_SETTING_PROPERTIES,
+  type TaskRunOverrides,
+} from '../../../services/task-run-settings';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { AnthropicToolDef, ToolContext } from '../types';
@@ -47,6 +53,12 @@ export const retrySubtaskDef: AnthropicToolDef = {
   input_schema: {
     type: 'object',
     properties: {
+      ...DISPATCH_RUN_SETTING_PROPERTIES,
+      agentProfileId: {
+        type: 'string',
+        description:
+          'Optional new profile. Omit to keep the previous run settings. The previous account is retained unless explicitly replaced.',
+      },
       taskId: {
         type: 'string',
         description: 'The ID of the failed/cancelled task to retry.',
@@ -78,7 +90,7 @@ async function replacementDeletionError(
 }
 
 export async function retrySubtask(
-  input: { taskId: string; newDescription?: string },
+  input: { taskId: string; newDescription?: string; agentProfileId?: string } & TaskRunOverrides,
   ctx: ToolContext
 ): Promise<unknown> {
   if (!input.taskId?.trim()) {
@@ -100,6 +112,8 @@ export async function retrySubtask(
       coordinationChannel: schema.tasks.coordinationChannel,
       taskMode: schema.tasks.taskMode,
       agentProfileHint: schema.tasks.agentProfileHint,
+      agentConfigurationId: schema.tasks.agentConfigurationId,
+      agentRunSettingsJson: schema.tasks.agentRunSettingsJson,
       skillId: schema.tasks.skillId,
       skillHint: schema.tasks.skillHint,
       userId: schema.tasks.userId,
@@ -136,6 +150,22 @@ export async function retrySubtask(
     };
   }
 
+  let retryRun: Awaited<ReturnType<typeof resolveRetriedTaskRun>>;
+  try {
+    retryRun = await resolveRetriedTaskRun(db, env, {
+      userId: original.userId,
+      projectId: original.projectId,
+      task: original,
+      project: {
+        defaultAgentType: original.projectDefaultAgentType,
+        agentDefaults: original.projectAgentDefaults,
+      },
+      params: { ...input },
+    });
+  } catch (error) {
+    if (error instanceof AppError) return { error: error.message };
+    throw error;
+  }
   const deletionError = await replacementDeletionError(env, taskId, original.projectId, ctx.userId);
   if (deletionError) return deletionError;
 
@@ -150,18 +180,7 @@ export async function retrySubtask(
 
   // Resolve matching profiles before interpreting a persisted legacy agent-type
   // hint. Skill defaults/overrides retain their original layering semantics.
-  const resolvedProfile =
-    original.agentProfileHint || original.skillId
-      ? await resolveSkillProfile(
-          db,
-          original.projectId,
-          original.agentProfileHint,
-          original.skillId,
-          ctx.userId,
-          env,
-          { allowLegacyAgentTypeHint: Boolean(original.agentProfileHint) }
-        )
-      : null;
+  const resolvedProfile = retryRun.profile;
   const newTaskId = ulid();
   // Committed in the INSERT so the ProjectOrchestrator never sees this mission task unclaimed.
   const chatSessionId = crypto.randomUUID();
@@ -193,6 +212,7 @@ export async function retrySubtask(
       },
       profile: resolvedProfile,
       explicit: {
+        agentType: retryRun.agentType,
         taskMode: (original.taskMode as TaskMode | null) ?? null,
       },
       inheritedCredentialAttribution: {
@@ -252,13 +272,13 @@ export async function retrySubtask(
       // must not count as their own new chat (e.g. the new-chat profile picker's recents).
       `INSERT INTO tasks (id, project_id, user_id, chat_session_id, title, description,
        status, execution_step, priority, dispatch_depth, output_branch, created_by,
-       task_mode, agent_profile_hint, skill_id, skill_hint, mission_id, coordination_channel, triggered_by,
+       task_mode, agent_profile_hint, agent_configuration_id, agent_run_settings_json, skill_id, skill_hint, mission_id, coordination_channel, triggered_by,
        requested_vm_size, requested_vm_size_source, resource_requirements_json, resource_requirements_source, resolved_reservation_json,
        credential_attribution_user_id, credential_attribution_project_id, credential_attribution_source,
        ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_COLUMNS},
        created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, ?, 'queued', 'node_selection', 0, 0, ?, ?,
-       ?, ?, ?, ?, ?, ?, 'mcp',
+       ?, ?, ?, ?, ?, ?, ?, ?, 'mcp',
        ?, ?, ?, ?, ?,
        ?, ?, ?,
        ${CAPACITY_PLACEMENT_SNAPSHOT_SQL_PLACEHOLDERS},
@@ -278,6 +298,8 @@ export async function retrySubtask(
       ctx.userId,
       resolvedTaskMode,
       resolvedProfile?.profileId ?? original.agentProfileHint ?? null,
+      retryRun.agentConfigurationId,
+      JSON.stringify(retryRun.runSettings),
       resolvedProfile?.skillId ?? original.skillId ?? null,
       original.skillHint ?? original.skillId ?? null,
       original.missionId ?? null,
@@ -382,12 +404,12 @@ export async function retrySubtask(
       credentialAttributionProjectId: resolvedCredentialAttributionProjectId,
       credentialAttributionSource: resolvedCredentialAttributionSource,
       taskMode: resolvedTaskMode,
-      model: resolvedProfile?.model ?? agentDefaults.model,
-      effort: resolvedProfile?.effort ?? null,
+      model: retryRun.runSettings.model,
+      effort: retryRun.runSettings.effort,
       permissionMode: resolvedProfile?.permissionMode ?? agentDefaults.permissionMode,
       opencodeProvider: null,
       opencodeBaseUrl: null,
-      systemPromptAppend: resolvedProfile?.systemPromptAppend ?? null,
+      systemPromptAppend: retryRun.runSettings.systemPromptAppend,
       agentProfileHint: resolvedProfile?.profileId ?? original.agentProfileHint ?? null,
       projectScaling: {
         taskExecutionTimeoutMs: original.projectTaskExecutionTimeoutMs ?? null,

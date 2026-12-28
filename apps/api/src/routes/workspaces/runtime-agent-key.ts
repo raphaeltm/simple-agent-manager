@@ -42,6 +42,7 @@ import {
 } from './agent-credential-attribution';
 import { assertAgentKeyMatchesSessionAgentType } from './agent-key-session-binding';
 import { callbackJsonWithJit } from './runtime-callback-response';
+import { assertNamedDispatchAccountUsable } from './runtime-named-account';
 function getProxyCapability(agentType: string) {
   const capability = HARNESS_CAPABILITIES.find((entry) => entry.agentType === agentType);
   if (!capability?.proxyRouteSegment || !capability.proxyProviderTag) return null;
@@ -109,6 +110,11 @@ runtimeRoutes.post('/:id/agent-key', jsonValidator(AgentTypeBodySchema), async (
   const profile = await resolveSessionProfileCredentialContext(db, {
     workspaceId,
     agentSessionId: body.agentSessionId,
+  });
+  await assertNamedDispatchAccountUsable(c.env, db, workspace, {
+    configurationId: profile?.runConfigurationId,
+    agentType: body.agentType,
+    encryptionKey,
   });
   let credentialData = await getDecryptedAgentKey(
     db,

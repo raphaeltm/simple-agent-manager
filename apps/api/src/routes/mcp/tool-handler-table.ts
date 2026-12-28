@@ -206,6 +206,7 @@ import {
 } from './trigger-tools';
 import { handleGetWorkflowRun, handleStartWorkflowRun } from './workflow-tools';
 import { handleExposePort } from './workspace-tools';
+import { handleListDispatchAccounts } from './workspace-tools-accounts';
 import { handleGetCredentialLimits } from './workspace-tools-credential-limits';
 import {
   handleGetPeerAgentOutput,
@@ -341,6 +342,7 @@ export const MCP_TOOL_HANDLERS: ReadonlyMap<string, McpToolHandler> = new Map<
   ['read_deployment_logs', handleReadDeploymentLogs],
   ['list_deployment_routes', handleListDeploymentRoutes],
   ['get_credential_limits', handleGetCredentialLimits],
+  ['list_dispatch_accounts', handleListDispatchAccounts],
   ['expose_port', handleExposePort],
   ['list_project_agents', handleListProjectAgents],
   ['get_peer_agent_output', handleGetPeerAgentOutput],

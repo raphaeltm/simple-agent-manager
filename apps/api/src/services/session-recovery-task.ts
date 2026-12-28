@@ -27,6 +27,7 @@ import {
   sessionRecoveryRestoredPrompt,
 } from './session-sleep-fallback-messages';
 import type { SessionRecoverySourceTaskGuard } from './session-snapshots';
+import { readTaskRunSettings } from './task-run-settings';
 import { startTaskRunnerDO } from './task-runner-do';
 
 export { SESSION_RECOVERY_INITIAL_PROMPT };
@@ -61,6 +62,7 @@ export async function startRecoveryTask(
   if (task.status === 'in_progress') return;
 
   const contract = parseSessionRuntimeContract(context.snapshot.runtimeContractJson);
+  const storedRun = readTaskRunSettings(task.agentRunSettingsJson);
   const taskMode =
     contract?.taskContext?.taskMode ?? (task.taskMode === 'task' ? 'task' : 'conversation');
   const nextStep = recoveryNextStep(options);
@@ -125,19 +127,20 @@ export async function startRecoveryTask(
       credentialAttributionProjectId: placementResolution.credentialAttributionProjectId,
       credentialAttributionSource: placementResolution.credentialAttributionSource,
       taskMode,
-      model: contract ? contract.model : (profile?.model ?? null),
+      model: contract ? contract.model : (storedRun.model ?? profile?.model ?? null),
       effort: contract
         ? contract.effort
-        : profile?.effort === 'low' ||
-            profile?.effort === 'medium' ||
-            profile?.effort === 'high' ||
-            profile?.effort === 'auto'
-          ? profile.effort
-          : null,
+        : (storedRun.effort ??
+          (profile?.effort === 'low' ||
+          profile?.effort === 'medium' ||
+          profile?.effort === 'high' ||
+          profile?.effort === 'auto'
+            ? profile.effort
+            : null)),
       permissionMode: contract?.permissionMode ?? 'default',
       opencodeProvider: contract?.opencodeProvider ?? null,
       opencodeBaseUrl: contract?.opencodeBaseUrl ?? null,
-      systemPromptAppend: profile?.systemPromptAppend ?? null,
+      systemPromptAppend: storedRun.systemPromptAppend ?? profile?.systemPromptAppend ?? null,
       agentProfileHint: task.agentProfileHint,
       skillId: task.skillId,
       projectScaling: {

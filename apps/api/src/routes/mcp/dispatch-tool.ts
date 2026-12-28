@@ -11,15 +11,15 @@ import type {
   CapacityPlacementSnapshot,
   CredentialProvider,
   CredentialSource,
-  VMSize,
 } from '@simple-agent-manager/shared';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
 import { log } from '../../lib/logger';
 import { ulid } from '../../lib/ulid';
+import { AppError } from '../../middleware/error';
 import { generateBranchName } from '../../services/branch-name';
 import { capacityPlacementSnapshotSqlValues } from '../../services/capacity-placement-snapshot';
 import {
@@ -31,13 +31,13 @@ import {
   type TaskStartPlacementInput,
 } from '../../services/placement-resolver';
 import { resolveProjectAgentDefault } from '../../services/project-agent-defaults';
-import * as projectDataService from '../../services/project-data';
+import { validateRunAgentConfiguration } from '../../services/run-agent-configuration';
 import { resolveSkillProfile } from '../../services/skills';
-import { markTaskFailedIfNonTerminal } from '../../services/task-failure';
-import { startTaskRunnerDO } from '../../services/task-runner-do';
-import { generateTaskTitle, getTaskTitleConfig } from '../../services/task-title';
+import {
+  type DispatchRunSettings,
+  resolveDispatchRunSettings,
+} from '../../services/task-run-settings';
 import { resolveWorkspaceRuntime } from '../../services/workspace-runtime';
-import { requireRepositoryOwnerAccess } from '../projects/_helpers';
 import {
   ACTIVE_STATUSES,
   getMcpLimits,
@@ -51,12 +51,10 @@ import {
   recomputeDispatchMissionSchedulerState,
   recordDispatchActivityEvent,
 } from './dispatch-activity';
+import { checkDispatchAdmission } from './dispatch-admission';
 import { buildDispatchDescription } from './dispatch-description';
-import {
-  type DispatchExecutionContext,
-  getRuntimeValidationError,
-  launchDispatchedInstantSession,
-} from './dispatch-instant';
+import { type DispatchExecutionContext, getRuntimeValidationError } from './dispatch-instant';
+import { launchDispatchRuntime } from './dispatch-runtime-launch';
 import { buildDispatchTaskSuccessResponse } from './dispatch-task-response';
 import { insertDispatchedTask } from './dispatch-task-storage';
 import { parseDispatchTaskParams } from './dispatch-tool-params';
@@ -79,6 +77,7 @@ export async function handleDispatchTask(
     return parsedParams.error;
   }
   const {
+    runOverrides,
     description,
     vmSize,
     explicitRuntime,
@@ -141,84 +140,15 @@ export async function handleDispatchTask(
   // ── Compute new depth (enforcement deferred until project overrides are resolved) ──
   const newDepth = currentTask.dispatchDepth + 1;
 
-  // ── Parallel: pre-flight checks and AI title ────────────────────────────
-  const titleConfig = getTaskTitleConfig(env);
-  const [[childCountResult], [activeDispatchedResult], taskTitle] = await Promise.all([
-    db
-      .select({ count: sql<number>`count(*)` })
-      .from(schema.tasks)
-      .where(
-        and(
-          eq(schema.tasks.parentTaskId, tokenData.taskId),
-          eq(schema.tasks.projectId, tokenData.projectId),
-          inArray(schema.tasks.status, ACTIVE_STATUSES)
-        )
-      ),
-    db
-      .select({ count: sql<number>`count(*)` })
-      .from(schema.tasks)
-      .where(
-        and(
-          eq(schema.tasks.projectId, tokenData.projectId),
-          inArray(schema.tasks.status, ACTIVE_STATUSES),
-          sql`${schema.tasks.dispatchDepth} > 0`
-        )
-      ),
-    generateTaskTitle(env, description, titleConfig),
-  ]);
-
-  // ── Apply per-project overrides to dispatch limits ──────────────────────
-  const effectiveMaxDepth = project?.maxDispatchDepth ?? limits.dispatchMaxDepth;
-  const effectiveMaxPerTask = project?.maxSubTasksPerTask ?? limits.dispatchMaxPerTask;
-  const effectiveMaxActive = project?.maxConcurrentTasks ?? limits.dispatchMaxActivePerProject;
-
-  // Re-check depth with project override (initial check above used platform default)
-  if (newDepth > effectiveMaxDepth) {
-    log.warn('mcp.dispatch_task.depth_exceeded', {
-      taskId: tokenData.taskId,
-      projectId: tokenData.projectId,
-      currentDepth: currentTask.dispatchDepth,
-      maxDepth: effectiveMaxDepth,
-    });
-    return jsonRpcError(
-      requestId,
-      INVALID_PARAMS,
-      `Dispatch depth limit exceeded. Current depth: ${currentTask.dispatchDepth}, max allowed: ${effectiveMaxDepth}. ` +
-        'Agent-dispatched tasks have a depth limit to prevent runaway recursive spawning.'
-    );
-  }
-
-  // ── Advisory pre-checks (fast-fail before expensive operations) ─────────
-  const childCount = childCountResult?.count ?? 0;
-  if (childCount >= effectiveMaxPerTask) {
-    log.warn('mcp.dispatch_task.per_task_limit', {
-      taskId: tokenData.taskId,
-      projectId: tokenData.projectId,
-      childCount,
-      maxPerTask: effectiveMaxPerTask,
-    });
-    return jsonRpcError(
-      requestId,
-      INVALID_PARAMS,
-      `Per-task dispatch limit reached (${childCount}/${effectiveMaxPerTask}). ` +
-        'A single agent can only dispatch a limited number of tasks to prevent resource exhaustion.'
-    );
-  }
-
-  const activeDispatched = activeDispatchedResult?.count ?? 0;
-  if (activeDispatched >= effectiveMaxActive) {
-    log.warn('mcp.dispatch_task.project_active_limit', {
-      projectId: tokenData.projectId,
-      activeDispatched,
-      maxActive: effectiveMaxActive,
-    });
-    return jsonRpcError(
-      requestId,
-      INVALID_PARAMS,
-      `Project has ${activeDispatched} active agent-dispatched tasks (limit: ${effectiveMaxActive}). ` +
-        'Wait for existing tasks to complete before dispatching more.'
-    );
-  }
+  const admission = await checkDispatchAdmission(db, env, {
+    requestId,
+    tokenData,
+    description,
+    currentTask,
+    project,
+  });
+  if ('jsonrpc' in admission) return admission;
+  const { taskTitle, effectiveMaxPerTask, effectiveMaxActive } = admission;
 
   const inheritedAttributionUserId = currentTask.credentialAttributionUserId ?? tokenData.userId;
   const inheritedAttributionSource = (currentTask.credentialAttributionSource ??
@@ -366,12 +296,31 @@ export async function handleDispatchTask(
     vmSize: resolvedVmSize,
     vmSizeSource,
     vmLocation: resolvedVmLocation,
-    workspaceProfile: resolvedWorkspaceProfile,
-    devcontainerConfigName: resolvedDevcontainerConfigName,
     taskMode: resolvedTaskMode,
     agentType: resolvedAgentType,
     resolvedReservation,
   } = placement;
+  const launchAgentType = resolvedAgentType ?? env.DEFAULT_TASK_AGENT_TYPE ?? 'opencode';
+  const agentDefaults = resolveProjectAgentDefault(project.agentDefaults, launchAgentType);
+  let runSettings: DispatchRunSettings;
+  let agentConfigurationId: string | null;
+  try {
+    runSettings = resolveDispatchRunSettings(launchAgentType, runOverrides, {
+      model: resolvedProfile?.model ?? agentDefaults.model,
+      effort: resolvedProfile?.effort,
+      systemPromptAppend: resolvedProfile?.systemPromptAppend,
+    });
+    agentConfigurationId = await validateRunAgentConfiguration(db, {
+      userId: tokenData.userId,
+      configurationId: runOverrides.agentConfigurationId,
+      agentType: launchAgentType,
+      projectId: tokenData.projectId,
+      encryptionKey: env.ENCRYPTION_KEY,
+    });
+  } catch (error) {
+    if (error instanceof AppError) return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    throw error;
+  }
   const persistedResourceRequirementPlanJson = createPersistedTaskResourcePlanJson({
     layers: resourceRequirementLayers,
     resolvedReservation,
@@ -459,6 +408,8 @@ export async function handleDispatchTask(
       tokenData.userId,
       resolvedTaskMode,
       resolvedProfile?.profileId ?? null,
+      agentConfigurationId,
+      JSON.stringify(runSettings),
       resolvedProfile?.skillId ?? null,
       skillId ?? null,
       explicitMissionId ?? currentTask.missionId ?? null,
@@ -518,204 +469,30 @@ export async function handleDispatchTask(
     )
     .run();
 
-  let sessionId: string | undefined;
-  if (isInstantRuntime) {
-    // Same fail-fast repo-access re-verification as the VM branch below and the
-    // browser Instant path (chat-start.ts) — a user whose GitHub access was
-    // revoked must not be able to spawn a cloning container via dispatch.
-    try {
-      await requireRepositoryOwnerAccess(env, db, project, tokenData.userId, 'mcp-dispatch');
-    } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      await markTaskFailedIfNonTerminal(
-        env.DATABASE,
-        taskId,
-        `Repository access check failed: ${errorMsg}`,
-        {
-          env,
-          projectId: tokenData.projectId,
-          source: 'mcp.dispatch_task.instant_access_check',
-        }
-      );
-      log.error('mcp.dispatch_task.instant_access_check_failed', {
-        taskId,
-        projectId: tokenData.projectId,
-        error: errorMsg,
-      });
-      return jsonRpcError(
-        requestId,
-        INTERNAL_ERROR,
-        `Failed to launch instant session: ${errorMsg}`
-      );
-    }
-    await launchDispatchedInstantSession(
-      db,
-      env,
-      {
-        taskId,
-        chatSessionId,
-        project,
-        userId: tokenData.userId,
-        fullDescription,
-        agentType: resolvedAgentType ?? env.DEFAULT_TASK_AGENT_TYPE ?? 'opencode',
-        agentProfileId: resolvedProfile?.profileId ?? null,
-        skillId: resolvedProfile?.skillId ?? null,
-        branch: checkoutBranch,
-        taskMode: resolvedTaskMode,
-        systemPromptAppend: resolvedProfile?.systemPromptAppend ?? null,
-        overrides: {
-          model:
-            resolvedProfile?.model ??
-            resolveProjectAgentDefault(project.agentDefaults, resolvedAgentType).model,
-          effort: resolvedProfile?.effort ?? null,
-          permissionMode:
-            resolvedProfile?.permissionMode ??
-            resolveProjectAgentDefault(project.agentDefaults, resolvedAgentType).permissionMode,
-        },
-      },
-      execCtx
-    );
-  } else {
-    // ── Create chat session and persist initial message ─────────────────────
-    try {
-      sessionId = await projectDataService.createSession(
-        env,
-        tokenData.projectId,
-        null, // workspaceId — linked later by TaskRunner DO
-        taskTitle,
-        taskId,
-        tokenData.userId,
-        chatSessionId
-      );
-
-      // Persist the description as the initial user message
-      await projectDataService.persistMessage(
-        env,
-        tokenData.projectId,
-        sessionId,
-        'user',
-        fullDescription,
-        null
-      );
-    } catch (err) {
-      // Session creation failed — mark task as failed
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      await markTaskFailedIfNonTerminal(
-        env.DATABASE,
-        taskId,
-        `Session creation failed: ${errorMsg}`,
-        {
-          env,
-          projectId: tokenData.projectId,
-          source: 'mcp.dispatch_task.session_creation',
-        }
-      );
-      log.error('mcp.dispatch_task.session_failed', {
-        taskId,
-        projectId: tokenData.projectId,
-        error: errorMsg,
-      });
-      return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to create chat session: ${errorMsg}`);
-    }
-
-    if (!sessionId) {
-      return jsonRpcError(requestId, INTERNAL_ERROR, 'Failed to create chat session');
-    }
-    // ── Start TaskRunner DO ─────────────────────────────────────────────────
-    // Look up user's githubId for noreply email fallback
-    const [userRow] = await db
-      .select({
-        name: schema.users.name,
-        email: schema.users.email,
-        githubId: schema.users.githubId,
-      })
-      .from(schema.users)
-      .where(eq(schema.users.id, tokenData.userId))
-      .limit(1);
-
-    try {
-      await requireRepositoryOwnerAccess(env, db, project, tokenData.userId, 'mcp-dispatch');
-      await startTaskRunnerDO(env, {
-        taskId,
-        projectId: tokenData.projectId,
-        userId: tokenData.userId,
-        vmSize: resolvedVmSize,
-        vmLocation: resolvedVmLocation,
-        branch: checkoutBranch,
-        defaultBranch: project.defaultBranch,
-        userName: userRow?.name ?? null,
-        userEmail: userRow?.email ?? null,
-        githubId: userRow?.githubId ?? null,
-        taskTitle,
-        taskDescription: fullDescription,
-        repository: project.repository,
-        installationId: project.installationId,
-        outputBranch: branchName,
-        projectDefaultVmSize: project.defaultVmSize as VMSize | null,
-        chatSessionId: sessionId,
-        agentType: resolvedAgentType,
-        workspaceProfile: resolvedWorkspaceProfile,
-        devcontainerConfigName: resolvedDevcontainerConfigName,
-        cloudProvider: placement.provider ?? effectiveProvider,
-        explicitVmLocation: placement.explicitVmLocation === true,
-        credentialAttributionUserId,
-        credentialAttributionProjectId,
-        credentialAttributionSource,
-        taskMode: resolvedTaskMode,
-        // Resolution chain: agent profile > project.agentDefaults[agentType] > null (VM agent
-        // falls through to user agent_settings via callback, then platform default).
-        model:
-          resolvedProfile?.model ??
-          resolveProjectAgentDefault(project.agentDefaults, resolvedAgentType).model,
-        effort: resolvedProfile?.effort ?? null,
-        permissionMode:
-          resolvedProfile?.permissionMode ??
-          resolveProjectAgentDefault(project.agentDefaults, resolvedAgentType).permissionMode,
-        // OpenCode settings: VM agent fetches user-level settings via callback
-        opencodeProvider: null,
-        opencodeBaseUrl: null,
-        systemPromptAppend: resolvedProfile?.systemPromptAppend ?? null,
-        agentProfileHint: resolvedProfile?.profileId ?? null,
-        projectScaling: {
-          taskExecutionTimeoutMs: project.taskExecutionTimeoutMs ?? null,
-          nodeCpuThresholdPercent: project.nodeCpuThresholdPercent ?? null,
-          nodeMemoryThresholdPercent: project.nodeMemoryThresholdPercent ?? null,
-          warmNodeTimeoutMs: project.warmNodeTimeoutMs ?? null,
-        },
-        resolvedReservation,
-        capacityPoolSelection,
-        vmSizeSource,
-        resourceRequirements: taskRunnerResourceRequirements,
-      });
-    } catch (err) {
-      // TaskRunner DO startup failed — mark task as failed
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      await markTaskFailedIfNonTerminal(
-        env.DATABASE,
-        taskId,
-        `Task runner startup failed: ${errorMsg}`,
-        {
-          env,
-          projectId: tokenData.projectId,
-          source: 'mcp.dispatch_task.task_runner_startup',
-          sessionId,
-        }
-      );
-      log.error('mcp.dispatch_task.do_startup_failed', {
-        taskId,
-        projectId: tokenData.projectId,
-        error: errorMsg,
-      });
-      await projectDataService.stopSession(env, tokenData.projectId, sessionId).catch((e) => {
-        log.error('mcp.dispatch_task.orphaned_session_stop_failed', {
-          projectId: tokenData.projectId,
-          sessionId,
-          error: String(e),
-        });
-      });
-      return jsonRpcError(requestId, INTERNAL_ERROR, `Failed to start task runner: ${errorMsg}`);
-    }
-  }
+  const runtimeError = await launchDispatchRuntime({
+    requestId,
+    env,
+    db,
+    tokenData,
+    project,
+    taskId,
+    chatSessionId,
+    fullDescription,
+    taskTitle,
+    resolvedProfile,
+    placement,
+    runSettings,
+    checkoutBranch,
+    branchName,
+    effectiveProvider,
+    credentialAttributionUserId,
+    credentialAttributionProjectId,
+    credentialAttributionSource,
+    capacityPoolSelection,
+    taskRunnerResourceRequirements,
+    execCtx,
+  });
+  if (runtimeError) return runtimeError;
 
   // ── Record activity event (best-effort) ─────────────────────────────────
   await recordDispatchActivityEvent({

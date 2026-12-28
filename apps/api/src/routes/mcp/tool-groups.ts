@@ -312,6 +312,11 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
         summary:
           'remaining provider usage windows; check before heavy dispatches and wait past resetsAt when critical',
       },
+      accounts: {
+        tool: 'list_dispatch_accounts',
+        summary:
+          "launching user's selectable agent accounts, profiles, attachments and recorded usage; no secrets",
+      },
       setup_guide: {
         tool: 'get_repo_setup_guide',
         summary: 'guide for preparing a repository for SAM agent workflows',
