@@ -95,9 +95,10 @@ A route is a VM agent callback if ANY of these are true:
 | `../deployment-release-events-callback.ts` | `POST /api/nodes/:id/deployment-release-events`                                                                                                                        | `deploy/events.go:reportApplyEvent()`        |
 | `../devcontainer-cache-callback.ts`        | `POST /api/nodes/:id/workspaces/:workspaceId/devcontainer-cache/{download-url,upload-url}`                                                                             | `cache/client.go:askForLink()`               |
 
-`POST /api/machines/enroll`, `POST /api/machines/:nodeId/token` and
+`POST /api/machines/enroll`, `POST /api/machines/:nodeId/token`,
+`POST /api/machines/:nodeId/lock-setup`, `POST /api/machines/:nodeId/lock` and
 `POST /api/machines/:nodeId/tool-updates/:id/{start,finish}` are deliberately not callback-JWT routes: a machine calls them with its one-time join code or its
-machine key, to get a callback token or to report on an update of its owner's tools.
+machine key, to get a callback token or to report on its lock or on an update of its owner's tools.
 
 ### Mounting Order in `index.ts`
 

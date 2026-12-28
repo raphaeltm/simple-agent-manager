@@ -1,8 +1,16 @@
+/** Where the agent keeps everything: `DefaultRoot` in `packages/vm-agent/internal/machine/layout.go`. */
+const AGENT_ROOT = '/opt/sam';
+
 /**
  * The script behind the "add a machine" command. POSIX sh: it only fetches the agent binary for
- * this processor and hands over. Everything else is in the agent (`vm-agent machine install`).
+ * this processor and hands over. Everything else is in the agent (`vm-agent machine install`),
+ * except for one check: an agent from before the machine's lock cannot refuse itself.
  */
-export function buildMachineInstallScript(apiUrl: string, release: string | null): string {
+export function buildMachineInstallScript(
+  apiUrl: string,
+  release: string | null,
+  root = AGENT_ROOT
+): string {
   const releaseQuery = release ? `&release=${release}` : '';
   return `#!/bin/sh
 # Adds this machine to SAM. Usage: { echo SAM_JOIN_CODE=<code>; curl -fsSL ${apiUrl}/api/machines/install.sh; } | sudo sh
@@ -40,6 +48,11 @@ ${release ? '' : '      fail "this SAM installation has no agent for Macs. Deplo
   curl -fsSL "${apiUrl}/api/agent/download?os=$os&arch=$arch${releaseQuery}" -o "$tmp/vm-agent" ||
     fail "the agent could not be downloaded"
   chmod 0755 "$tmp/vm-agent"
+  # An agent that does not know the lock of this machine would ignore it. Any odd answer counts as that.
+  if [ -e "${root}/state/lock.json" ]; then
+    { known="$("$tmp/vm-agent" machine lock-version 2>/dev/null)" && [ "$known" -ge 1 ] 2>/dev/null; } ||
+      fail "this machine has a lock, and SAM's program from here does not say that it knows it. Nothing was changed. It is probably too old: update your SAM installation first. Or remove the lock: sudo ${root}/bin/vm-agent machine unlock"
+  fi
   SAM_JOIN_CODE="$code" "$tmp/vm-agent" machine install --url "${apiUrl}"
 }
 

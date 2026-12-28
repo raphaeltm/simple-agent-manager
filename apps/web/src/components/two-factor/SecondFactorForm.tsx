@@ -18,9 +18,18 @@ const PASSKEY_ERRORS: Record<string, string> = {
   SecurityError: 'Passkeys are not available on this page. Open SAM from its usual address.',
 };
 
+/** What the browser said about a passkey. @simplewebauthn/browser wraps it in an error of its own. */
+export function passkeyError(error: unknown): DOMException | null {
+  if (error instanceof DOMException) return error;
+  return error instanceof Error && error.cause instanceof DOMException ? error.cause : null;
+}
+
 export function describeTwoFactorError(error: unknown): string {
-  if (error instanceof DOMException) {
-    return PASSKEY_ERRORS[error.name] ?? 'The passkey could not be used. Try again.';
+  const refused = passkeyError(error);
+  if (refused) return PASSKEY_ERRORS[refused.name] ?? 'The passkey could not be used. Try again.';
+  // `fetch` has only this for "no connection".
+  if (error instanceof TypeError) {
+    return 'Could not reach SAM. Check your connection, then try again.';
   }
   return error instanceof Error ? error.message : 'Verification failed. Try again.';
 }

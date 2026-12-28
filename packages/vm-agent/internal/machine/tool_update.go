@@ -31,6 +31,8 @@ const (
 type requestedUpdate struct {
 	ID   string `json:"id"`
 	Tool string `json:"tool"`
+	// Signature opens the lock of this machine, if it has one (openLock).
+	Signature *lockSignature `json:"signature,omitempty"`
 }
 
 // updateRecord is an update that this machine took. It stays until SAM has heard how it ended.
@@ -189,11 +191,19 @@ func (m *slotManager) takeToolUpdate(ctx context.Context, wants *requestedUpdate
 // happens here before it has confirmed that this machine may have it.
 func (m *slotManager) runToolUpdate(ctx context.Context, wants requestedUpdate, release func()) {
 	interrupted := &toolResult{Status: toolFailed, Problem: problemInterrupted}
+	signature := wants.Signature
+	wants.Signature = nil
 	// The record comes first: after a power cut SAM must still hear about this update.
 	record := updateRecord{requestedUpdate: wants, StartedAt: time.Now().UTC(), Result: interrupted}
 	if err := writeJSONFile(m.layout.updateRecord(), record); err != nil {
 		slog.Error("machine: update not recorded, so it does not run", "error", err)
 		release()
+		return
+	}
+	if err := m.layout.openLock(m.cp.id, wants.Tool, signature); err != nil {
+		slog.Warn("machine: requested update refused by the lock of this machine", "tool", wants.Tool, "id", wants.ID, "reason", err)
+		record.Result = &toolResult{Status: toolFailed, Problem: problemLocked}
+		m.finishToolUpdate(ctx, record, release)
 		return
 	}
 	err := m.cp.toolUpdate(ctx, record.ID, "start", struct{}{})
@@ -276,7 +286,8 @@ func (m *slotManager) tellToolResult(ctx context.Context, record updateRecord) {
 		err := m.cp.toolUpdate(ctx, record.ID, "finish", struct {
 			*toolResult
 			Tools []toolReport `json:"tools,omitempty"`
-		}{record.Result, m.tools.report(ctx)})
+			Lock  *lockReport  `json:"lock,omitempty"`
+		}{record.Result, m.tools.report(ctx), m.layout.reportLock(m.tools.host.system)})
 		var refused *statusError
 		// A 404 is no refusal: an installation that went back to an older SAM does not know this
 		// address, and hears the result when it is up to date again.

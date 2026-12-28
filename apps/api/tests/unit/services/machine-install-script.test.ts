@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -15,7 +15,13 @@ function run(
   system: string,
   processor: string,
   programs: string[] = [],
-  { appleSilicon = false, release = 'rel-1' as string | null, code = 'SAM_JOIN_CODE=samreg_x' } = {}
+  {
+    appleSilicon = false,
+    release = 'rel-1' as string | null,
+    code = 'SAM_JOIN_CODE=samreg_x',
+    locked = false,
+    lockVersion = 'echo 1',
+  } = {}
 ) {
   const bin = mkdtempSync(join(tmpdir(), 'machine-install-'));
   dirs.push(bin);
@@ -27,13 +33,17 @@ function run(
   program('uname', `[ "$1" = -s ] && echo ${system} || echo ${processor}`);
   program('sysctl', `echo ${appleSilicon ? 1 : 0}`);
   program(
-    'curl',
-    `echo "download $2"\nprintf '#!/bin/sh\\necho "agent $* code=$SAM_JOIN_CODE"\\n' > "$4"`
+    'agent',
+    `[ "$2" = lock-version ] || { echo "agent $* code=$SAM_JOIN_CODE"; exit; }\n${lockVersion}`
   );
+  program('curl', `echo "download $2"\ncat ${join(bin, 'agent')} > "$4"`);
+  const root = join(bin, 'sam');
+  mkdirSync(join(root, 'state'), { recursive: true });
+  if (locked) writeFileSync(join(root, 'state/lock.json'), '{}');
   for (const name of ['mktemp', 'chmod', 'rm', 'cat']) program(name, `exec /bin/${name} "$@"`);
   for (const name of programs) program(name, 'exit 0');
   const result = spawnSync('/bin/sh', [], {
-    input: `${code}\n${buildMachineInstallScript('https://api.example.com', release)}`,
+    input: `${code}\n${buildMachineInstallScript('https://api.example.com', release, root)}`,
     env: { PATH: bin },
     encoding: 'utf8',
   });
@@ -65,6 +75,40 @@ describe('the add-a-machine script', () => {
     expect(status).toBe(1);
     expect(output).toContain(reason);
     expect(output).not.toContain('download ');
+  });
+
+  it.each([
+    ['fails', 'echo "unknown command" >&2; exit 2'],
+    ['answers something else', 'echo "usage: vm-agent"'],
+    ['answers nothing', 'exit 0'],
+    ['knows none', 'echo 0'],
+    ['answers and then fails', 'echo 1; exit 1'],
+  ])('keeps the lock of a machine from an agent that %s', (_what, lockVersion) => {
+    const refused = run('Linux', 'x86_64', ['docker'], { locked: true, lockVersion });
+    expect(refused.status).toBe(1);
+    expect(refused.output).toContain('this machine has a lock');
+    expect(refused.output).toContain('/bin/vm-agent machine unlock');
+    expect(refused.output).not.toContain('agent machine install');
+    // Without a lock there is nothing to keep.
+    const unlocked = run('Linux', 'x86_64', ['docker'], { lockVersion });
+    expect(unlocked.output).toContain('agent machine install');
+    expect(unlocked.status).toBe(0);
+  });
+
+  it.each(['1', '2'])('adds a machine with a lock again if the agent answers %s', (version) => {
+    const again = run('Linux', 'x86_64', ['docker'], {
+      locked: true,
+      lockVersion: `echo ${version}`,
+    });
+    expect(again.output).toContain('agent machine install');
+    expect(again.status).toBe(0);
+  });
+
+  // The agent has the same path: TestLockAgreesWithTheInstallScript in lock_test.go.
+  it('looks for the lock where the agent keeps it', () => {
+    expect(buildMachineInstallScript('https://api.example.com', null)).toContain(
+      '"/opt/sam/state/lock.json"'
+    );
   });
 
   it('refuses without a join code', () => {

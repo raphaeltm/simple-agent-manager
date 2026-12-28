@@ -1,0 +1,15 @@
+{
+  "nonce": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "passkey": {
+    "id": "Bp4pohxDPiInEFBfnz-eL-A6kzDb3INBqUGZeurNUF8",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEK737auIZDJlQNJYdmgvbnekHzr5b7TYT2fepqsHxxAp0f2wy7sWrNTs2NJnPTcrcAOqDS6RGLtnhf0E9BEMIXA",
+    "algorithm": -7,
+    "name": "Phone",
+    "addedAt": "2026-12-28T00:00:00Z"
+  },
+  "signature": {
+    "passkeyId": "Bp4pohxDPiInEFBfnz-eL-A6kzDb3INBqUGZeurNUF8",
+    "clientData": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYzJGdExXMWhZMmhwYm1VdGRYQmtZWFJsTFhZeENrNVBSRVV4Q21SdlkydGxjZ3A0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDRlSGg0ZUhoNGVIaDQiLCJvcmlnaW4iOiJodHRwczovL2FwcC5zYW0udGVzdCIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+    "signature": "MEUCIQDp3z_vuCqJH0udo5LzT3fMJ5sWp_3iX5C0cBt7Uzz5GQIgTotZcM9Uk1hezi7kv0TY8v4HD3wzi3Zq9F6gyZY4OMg"
+  }
+}

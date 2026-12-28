@@ -273,6 +273,13 @@ export const MACHINE_TOOL_UPDATE_POLL_MS = resolveIntervalMs(
   DEFAULT_MACHINE_TOOL_UPDATE_POLL_MS
 );
 
+/** A machine takes a new passkey within seconds. After this long its command has probably ended. */
+export const DEFAULT_MACHINE_LOCK_ANSWER_MS = 30_000;
+export const MACHINE_LOCK_ANSWER_MS = resolveIntervalMs(
+  import.meta.env.VITE_MACHINE_LOCK_ANSWER_MS,
+  DEFAULT_MACHINE_LOCK_ANSWER_MS
+);
+
 /**
  * Per-session CPU and memory history on the `/nodes` page. History arrives from VM agents
  * in 15-minute batches and live memory rides on the node list poll, so this can be slow.

@@ -496,7 +496,10 @@ export type { ActivityActorType, ActivityEvent, ActivityEventType } from './acti
 export type {
   Machine,
   MachineJoinCode,
+  MachineLock,
+  MachineLockAnswer,
   MachinePool,
+  MachineSignature,
   MachinesResponse,
   MachineTool,
   MachineToolUpdate,
