@@ -53,6 +53,9 @@ codes, and an administrator resetting someone’s two-factor. A check counts as 
 minutes (`security.twoFactorStepUpMaxAgeSeconds`). More sensitive settings will use the same check
 in future releases.
 
+[Updating Docker on your own machine](/docs/guides/own-machines/#update-your-tools) is stricter. It needs
+two-factor to be on, the check counts for two minutes, and each check starts only one update.
+
 ## Managing your methods
 
 In **Settings → Security** you can:

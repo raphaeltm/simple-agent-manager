@@ -1,6 +1,6 @@
 ---
 title: Your Own Machines
-description: Run your chats on a Linux computer or a Mac you already have. How to add it, what agents can do there, and how to rename, move or remove it.
+description: Run your chats on a Linux computer or a Mac you already have. How to add it, what agents can do there, and how to update, rename, move or remove it.
 ---
 
 A Linux computer or a Mac you already have, at home, at the office or rented, can run your SAM chats.
@@ -185,6 +185,42 @@ In a pool that also has cloud accounts, SAM rents a cloud machine instead.
 
 After a restart the machine comes back online by itself. An agent that was working then stops; write to
 it, and it goes on. If the power is cut, a file that was written in the last half minute may be empty. Commit and push work that you cannot lose.
+
+## Update your tools
+
+Under **Your tools**, the machine's page shows which version it has of the programs of yours that chats
+depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its makers no longer fix problems
+in that version. It is only a warning, and chats still run there.
+
+SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
+Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
+you update on the machine itself, and the page says how.
+
+What happens then:
+
+1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
+   your account has none, set it up first.
+2. The machine picks the request up within about two minutes. If it has not after ten minutes, the request
+   expires and nothing happens.
+3. The machine first checks what would change. If anything besides Docker's own packages would be installed,
+   changed or removed, or if you fixed their version, it changes nothing and says so.
+4. Docker restarts. Chats that are open on the machine are interrupted and come back by themselves. New
+   ones wait until the update is done. Containers of your own come back only if they have a restart policy.
+5. The page shows the old and the new version, or what went wrong. You also get an email that an update was
+   started.
+
+Only you can do this, in the app. Agents, API tokens and the command line cannot.
+
+**What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
+can only name one of them. Nobody can use the button to run something else, and a stolen SAM session is not
+enough to press it. It does not protect the machine from the people who run your SAM installation: they
+could change that program itself.
+
+If an update fails, its log is on the machine:
+
+```bash
+sudo journalctl -u sam-tool-update
+```
 
 ## Rename or move a machine
 
