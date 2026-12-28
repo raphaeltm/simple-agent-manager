@@ -6,6 +6,11 @@ import {
 import { log } from '../../lib/logger';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
 import {
+  NODE_DOCKER_MODE_COLUMNS_SQL,
+  type NodeDockerModeState,
+  nodeDockerModeRefusal,
+} from '../../services/node-docker-mode';
+import {
   pastLifetimeAdmissionCutoffColumnSql,
   resolvePlacementAdmissionPolicy,
 } from '../../services/node-lifetime-admission';
@@ -90,13 +95,14 @@ export async function findNodeWithCapacity(
        last_metrics AS lastMetrics,
        last_heartbeat_at AS lastHeartbeatAt,
        agent_version AS agentVersion,
+       ${NODE_DOCKER_MODE_COLUMNS_SQL},
        ${lifetimeCutoff.sql}
      FROM nodes
      WHERE user_id = ? AND status = 'running' AND health_status != 'unhealthy' AND node_role = 'workspace'
        AND (runtime IS NULL OR runtime != 'cf-container')`
   )
     .bind(...lifetimeCutoff.binds, state.userId)
-    .all<{
+    .all<NodeDockerModeState & {
       id: string;
       vmSize: string;
       vmLocation: string;
@@ -164,6 +170,7 @@ export async function findNodeWithCapacity(
         node.agentVersion,
         rc.env.VM_AGENT_REQUIRED_VERSION
       ),
+      dockerModeRefusal: nodeDockerModeRefusal(node),
       satisfiesTaskResources: nodeSatisfiesTaskResources(node, state),
       authoritative: authoritativeNodes.has(node.id),
       pastLifetimeAdmissionCutoff: node.pastLifetimeAdmissionCutoff === 1,

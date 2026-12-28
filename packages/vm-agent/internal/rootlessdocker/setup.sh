@@ -1,0 +1,210 @@
+#!/bin/bash
+# Prepares a rented VM to run workspace containers on a Docker daemon owned by an
+# ordinary VM user (rootless Docker). Embedded in the VM agent and run as root by
+# provisioning on every agent start, so every step is idempotent.
+#
+# Usage: setup.sh <user> <network-driver: pasta|slirp4netns> <workload-slice>
+set -euo pipefail
+
+user="$1"
+net="$2"
+slice="$3"
+
+export DEBIAN_FRONTEND=noninteractive
+
+log() { echo "sam-rootless: $*"; }
+
+# write_if_changed <path> <mode>: writes stdin to path; returns 0 when the content changed.
+write_if_changed() {
+  local path="$1" mode="$2" tmp
+  tmp="$(mktemp "${path}.XXXXXX")"
+  cat > "$tmp"
+  chmod "$mode" "$tmp"
+  if [ -f "$path" ] && cmp -s "$tmp" "$path"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$path"
+  return 0
+}
+manager_changed=0
+daemon_changed=0
+
+# 1. The Docker user, with a subordinate id range for its user namespace.
+if ! id -u "$user" >/dev/null 2>&1; then
+  useradd --create-home --shell /usr/sbin/nologin "$user"
+fi
+uid="$(id -u "$user")"
+gid="$(id -g "$user")"
+home="$(getent passwd "$user" | cut -d: -f6)"
+if ! grep -q "^${user}:" /etc/subuid; then
+  usermod --add-subuids 100000-165535 "$user"
+fi
+if ! grep -q "^${user}:" /etc/subgid; then
+  usermod --add-subgids 100000-165535 "$user"
+fi
+
+# 2. Docker's packages, from Docker's own repository (the same one the docker-ce
+#    image uses), plus the user-namespace helpers.
+install -d -m 0755 /etc/apt/keyrings
+. /etc/os-release
+distro="${ID:-ubuntu}"
+codename="${VERSION_CODENAME:-${UBUNTU_CODENAME:-noble}}"
+if [ ! -s /etc/apt/keyrings/docker.asc ]; then
+  curl -fsSL --retry 3 "https://download.docker.com/linux/${distro}/gpg" -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+fi
+repo="deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${distro} ${codename} stable"
+if ! grep -rqsF "download.docker.com/linux/${distro}" /etc/apt/sources.list.d/; then
+  echo "$repo" > /etc/apt/sources.list.d/docker.list
+fi
+need=""
+for pkg in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns passt iptables; do
+  if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]; then
+    need="$need $pkg"
+  fi
+done
+if [ -n "$need" ]; then
+  log "installing:$need"
+  apt-get update -qq
+  # shellcheck disable=SC2086
+  apt-get install -y -qq $need
+fi
+
+# 3. Ubuntu 24.04 lets only programs with an AppArmor profile create user
+#    namespaces. Give rootlesskit one if no installed profile covers it.
+if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] &&
+   [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]; then
+  rk="$(command -v rootlesskit)"
+  if ! grep -rqsF "$rk" /etc/apparmor.d/ --include='*' 2>/dev/null; then
+    cat > /etc/apparmor.d/sam-rootlesskit <<PROFILE
+abi <abi/4.0>,
+include <tunables/global>
+
+profile sam-rootlesskit ${rk} flags=(unconfined) {
+  userns,
+  include if exists <local/sam-rootlesskit>
+}
+PROFILE
+    apparmor_parser -r /etc/apparmor.d/sam-rootlesskit
+    log "loaded AppArmor profile for ${rk}"
+  fi
+fi
+
+# 4. Containers may use ping (rootless containers open ICMP sockets as the user).
+cat > /etc/sysctl.d/99-sam-rootless-docker.conf <<'SYSCTL'
+net.ipv4.ping_group_range = 0 2147483647
+SYSCTL
+sysctl -q -p /etc/sysctl.d/99-sam-rootless-docker.conf
+
+# 5. The user's systemd instance hands every cgroup controller to its
+#    containers. It stays in user-<uid>.slice: runc, running as root inside
+#    RootlessKit's user namespace, asks the session bus for its OwnerUID to
+#    decide whether to use the user or the system systemd, and systemd derives
+#    OwnerUID from that slice name. Moved anywhere else, runc picks the system
+#    bus and every container start fails ("Interactive authentication
+#    required"). The node's workload memory cap and CPU weight are copied onto
+#    that slice instead, so rootless containers are bounded as root's are.
+install -d -m 0755 /etc/systemd/system/user@.service.d "/etc/systemd/system/user-${uid}.slice.d"
+write_if_changed /etc/systemd/system/user@.service.d/50-sam-delegate.conf 0644 <<'UNIT' && manager_changed=1
+[Service]
+Delegate=cpu cpuset io memory pids
+UNIT
+if [ -e "/etc/systemd/system/user@${uid}.service.d/50-sam-workload-slice.conf" ]; then
+  rm -f "/etc/systemd/system/user@${uid}.service.d/50-sam-workload-slice.conf"
+  manager_changed=1
+fi
+slice_memory_max="$(systemctl show "$slice" -p MemoryMax --value 2>/dev/null || true)"
+slice_cpu_weight="$(systemctl show "$slice" -p CPUWeight --value 2>/dev/null || true)"
+case "$slice_memory_max" in ''|*[!0-9]*) slice_memory_max=infinity ;; esac
+case "$slice_cpu_weight" in ''|*[!0-9]*) slice_cpu_weight=100 ;; esac
+write_if_changed "/etc/systemd/system/user-${uid}.slice.d/50-sam-headroom.conf" 0644 <<UNIT || true
+[Slice]
+MemoryAccounting=yes
+MemoryMax=${slice_memory_max}
+CPUWeight=${slice_cpu_weight}
+UNIT
+
+# 6. The daemon itself: a user unit only this user starts.
+case "$net" in
+  pasta) port_driver=implicit ;;
+  slirp4netns) port_driver=builtin ;;
+  *) echo "unknown network driver: $net" >&2; exit 2 ;;
+esac
+write_if_changed /etc/systemd/user/sam-docker.service 0644 <<UNIT && daemon_changed=1
+[Unit]
+Description=Docker for SAM workspaces (rootless)
+ConditionUser=${user}
+
+[Service]
+Environment=PATH=/usr/bin:/usr/sbin:/bin:/sbin
+# The session bus runc asks (see step 5), and the runtime directory it lives in.
+Environment=XDG_RUNTIME_DIR=%t
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=${net}
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER=${port_driver}
+ExecStart=/usr/bin/dockerd-rootless.sh
+ExecReload=/bin/kill -s HUP \$MAINPID
+TimeoutSec=0
+RestartSec=2
+Restart=always
+StartLimitBurst=3
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
+UNIT
+install -d -m 0755 -o "$uid" -g "$gid" "$home/.config" "$home/.config/docker"
+# The root daemon's DNS servers and log driver, without root-only settings
+# (cgroup-parent, live-restore).
+if [ -s /etc/docker/daemon.json ]; then
+  daemon_json="$(jq 'del(."cgroup-parent", ."live-restore")' /etc/docker/daemon.json)"
+else
+  daemon_json='{}'
+fi
+printf '%s\n' "$daemon_json" | write_if_changed "$home/.config/docker/daemon.json" 0644 && daemon_changed=1
+chown "$uid:$gid" "$home/.config/docker/daemon.json"
+
+# 7. Root's Docker stays off on this node.
+systemctl disable --now docker.socket docker.service containerd.service >/dev/null 2>&1 || true
+
+systemctl daemon-reload
+loginctl enable-linger "$user"
+# Restarting the user's manager or daemon would stop every workspace container
+# on the node, so only do it when its configuration changed.
+if [ "$manager_changed" = 1 ] && systemctl is-active -q "user@${uid}.service"; then
+  log "user manager configuration changed; restarting it"
+  systemctl restart "user@${uid}.service"
+else
+  systemctl start "user@${uid}.service"
+fi
+for _ in $(seq 1 30); do
+  [ -S "/run/user/${uid}/bus" ] && break
+  sleep 1
+done
+userctl() { systemctl --user -M "${user}@" "$@"; }
+userctl daemon-reload
+userctl enable sam-docker.service >/dev/null 2>&1
+if [ "$daemon_changed" = 1 ]; then
+  userctl restart sam-docker.service
+else
+  userctl start sam-docker.service
+fi
+sock="/run/user/${uid}/docker.sock"
+for _ in $(seq 1 60); do
+  if DOCKER_HOST="unix://${sock}" docker info >/dev/null 2>&1; then
+    log "daemon ready uid=${uid} socket=${sock} net=${net}"
+    exit 0
+  fi
+  sleep 1
+done
+echo "rootless Docker did not answer on ${sock}" >&2
+userctl --no-pager status sam-docker.service >&2 || true
+exit 1

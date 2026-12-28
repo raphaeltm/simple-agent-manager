@@ -31,6 +31,7 @@ import {
   resolveEnvironmentLabel,
   resolveInstallationId,
 } from './node-provider-labels';
+import { recordedDockerMode, resolveNewNodeDockerMode } from './node-docker-mode';
 import { buildNodeCloudInit } from './node-provisioning-cloud-init';
 import { handleNodeProvisioningFailure } from './node-provisioning-failure';
 import { resolveHetznerBaseImageOverride } from './node-provisioning-image';
@@ -179,10 +180,14 @@ export async function provisionNode(
     // A resumed allocation keeps the transport its (possibly already created) VM was
     // booted with; only a new incarnation reads the installation's current choice.
     let transport = node.transport === 'vm-public-dns' ? null : node.transport;
+    // The Docker mode follows the same rule as the transport.
+    let dockerMode = recordedDockerMode(node.dockerMode);
     if (!resuming) {
       const { id, userId, runtime, nodeClass, nodeRole } = node;
       const newNode = { id, userId, runtime, nodeClass, nodeRole };
       transport = await resolveNewManagedNodeTransport(env, newNode, options?.signal);
+      const role = deploymentContext ? 'deployment' : nodeRole;
+      dockerMode = await resolveNewNodeDockerMode(env, { ...newNode, nodeRole: role });
     }
     if (!resuming)
       await assertNodeAllocationPlanCurrent(
@@ -240,6 +245,9 @@ export async function provisionNode(
             node.placementCredentialFingerprint,
           runtimeIncarnationId: provisioningRuntimeIncarnationId,
           transport: transport ?? 'vm-public-dns',
+          dockerMode, // a new VM: the previous one's report says nothing about it
+          dockerModeApplied: null,
+          dockerModeProblem: null,
           tunnelId: null,
           tunnelName: null,
           cleanupRetirementSourcesJson: null,
@@ -283,6 +291,7 @@ export async function provisionNode(
       deploymentContext,
       tunnel,
       renderCloudInit: ingress.renderCloudInit,
+      dockerMode,
     });
 
     if (!validateCloudInitSize(cloudInit)) {

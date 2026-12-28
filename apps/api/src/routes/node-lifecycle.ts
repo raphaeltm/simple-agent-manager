@@ -35,6 +35,7 @@ import {
   nodeStatusTerminatesCallbacks,
   verifyNodeCallbackAuth,
 } from '../services/node-callback-auth';
+import { dockerModeReportUpdate } from '../services/node-docker-mode';
 import { recordNodeHealthEvent } from '../services/node-health';
 import { issueNodeOriginCertificate } from '../services/origin-ca-certificates';
 import * as projectDataService from '../services/project-data';
@@ -92,7 +93,13 @@ nodeLifecycleRoutes.post('/:id/ready', async (c) => {
   await verifyNodeCallbackAuth(c, nodeId);
   const db = drizzle(c.env.DATABASE, { schema });
   const nodeRows = await db
-    .select({ status: schema.nodes.status, runtime: schema.nodes.runtime })
+    .select({
+      status: schema.nodes.status,
+      runtime: schema.nodes.runtime,
+      dockerMode: schema.nodes.dockerMode,
+      dockerModeApplied: schema.nodes.dockerModeApplied,
+      dockerModeProblem: schema.nodes.dockerModeProblem,
+    })
     .from(schema.nodes)
     .where(eq(schema.nodes.id, nodeId))
     .limit(1);
@@ -134,6 +141,7 @@ nodeLifecycleRoutes.post('/:id/ready', async (c) => {
       lastHeartbeatAt: now,
       agentReadyAt: now,
       agentVersion,
+      ...dockerModeReportUpdate(nodeId, node, readyPayload ?? {}),
       updatedAt: now,
       cleanupBlockedSince: null,
       cleanupBlockedReason: null,
@@ -356,6 +364,7 @@ nodeLifecycleRoutes.post('/:id/heartbeat', jsonValidator(NodeHeartbeatSchema), a
   if (body.agentVersion) {
     updatePayload.agentVersion = body.agentVersion;
   }
+  Object.assign(updatePayload, dockerModeReportUpdate(nodeId, node, body));
 
   if (body.metrics || body.deployment || typeof body.creatingWorkspaces === 'number') {
     updatePayload.lastMetrics = JSON.stringify({

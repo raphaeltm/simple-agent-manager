@@ -30,6 +30,10 @@ import { scheduleDirectProvisioning } from '../../services/direct-provisioning';
 import { getRuntimeLimits } from '../../services/limits';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
 import {
+  describeNodeDockerModeRefusal,
+  nodeDockerModeRefusal,
+} from '../../services/node-docker-mode';
+import {
   isNodePastLifetimeAdmissionCutoff,
   LIFETIME_ADMISSION_CUTOFF_REASON,
   resolvePlacementAdmissionPolicy,
@@ -248,6 +252,10 @@ export function registerWorkspaceCreateRoute(crudRoutes: Hono<{ Bindings: Env }>
         }
         if (!isNodeAgentVersionCompatible(node.agentVersion, c.env.VM_AGENT_REQUIRED_VERSION)) {
           throw errors.badRequest('Selected node is running an incompatible VM agent build');
+        }
+        const dockerModeRefusal = nodeDockerModeRefusal(node);
+        if (dockerModeRefusal) {
+          throw errors.badRequest(describeNodeDockerModeRefusal(dockerModeRefusal));
         }
         if (body.provider && node.cloudProvider !== body.provider) {
           throw errors.badRequest('Selected node does not match the requested provider');

@@ -1,4 +1,5 @@
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
+import { type NodeDockerModeState, nodeDockerModeRefusal } from '../../services/node-docker-mode';
 import type { TaskRunnerContext } from './types';
 
 /**
@@ -13,22 +14,28 @@ export async function verifyNodeAgentHealthy(
 ): Promise<boolean> {
   try {
     const node = await rc.env.DATABASE.prepare(
-      `SELECT health_status, last_heartbeat_at, agent_ready_at, agent_version FROM nodes WHERE id = ?`
+      `SELECT health_status, last_heartbeat_at, agent_ready_at, agent_version,
+         docker_mode AS dockerMode, docker_mode_applied AS dockerModeApplied,
+         docker_mode_problem AS dockerModeProblem
+       FROM nodes WHERE id = ?`
     )
       .bind(nodeId)
-      .first<{
-        health_status: string | null;
-        last_heartbeat_at: string | null;
-        agent_ready_at: string | null;
-        agent_version: string | null;
-      }>();
+      .first<
+        {
+          health_status: string | null;
+          last_heartbeat_at: string | null;
+          agent_ready_at: string | null;
+          agent_version: string | null;
+        } & NodeDockerModeState
+      >();
 
     if (
       !node ||
       node.health_status !== 'healthy' ||
       !node.last_heartbeat_at ||
       !node.agent_ready_at ||
-      !isNodeAgentVersionCompatible(node.agent_version, rc.env.VM_AGENT_REQUIRED_VERSION)
+      !isNodeAgentVersionCompatible(node.agent_version, rc.env.VM_AGENT_REQUIRED_VERSION) ||
+      nodeDockerModeRefusal(node)
     ) {
       return false;
     }

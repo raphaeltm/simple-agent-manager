@@ -19,6 +19,12 @@ import {
   needsRegisteredMachine,
   resolveReusableNodeCapacitySnapshot,
 } from '../../services/placement-resolver';
+import {
+  describeNodeDockerModeRefusal,
+  NODE_DOCKER_MODE_COLUMNS_SQL,
+  type NodeDockerModeState,
+  nodeDockerModeRefusal,
+} from '../../services/node-docker-mode';
 import { filterReusableNodesByCurrentAuthority } from '../../services/reusable-node-authority';
 import { trustedWorkspaceNodeCapacityColumnsSql } from '../../services/workspace-admission-sql';
 import { shouldProvisionSpreadNode } from './capacity-pool-node-limit';
@@ -115,17 +121,19 @@ export async function handleNodeSelection(
          last_metrics AS lastMetrics,
          last_heartbeat_at AS lastHeartbeatAt,
          agent_version AS agentVersion,
-         agent_ready_at AS agentReadyAt
+         agent_ready_at AS agentReadyAt,
+         ${NODE_DOCKER_MODE_COLUMNS_SQL}
        FROM nodes WHERE id = ? AND user_id = ?`
     )
       .bind(state.config.preferredNodeId, state.userId)
       .first<
-        | (CapacityAwareNodePlacementRow & {
-            id: string;
-            status: string;
-            agentVersion: string | null;
-            agentReadyAt: string | null;
-          })
+        | (CapacityAwareNodePlacementRow &
+            NodeDockerModeState & {
+              id: string;
+              status: string;
+              agentVersion: string | null;
+              agentReadyAt: string | null;
+            })
         | null
       >();
 
@@ -144,9 +152,20 @@ export async function handleNodeSelection(
         { permanent: true }
       );
     }
+    // A node whose Docker setup failed or diverged from its record gets no new work; one
+    // that has not reported its Docker mode yet is still booting.
+    const dockerModeRefusal = nodeDockerModeRefusal(node);
+    if (dockerModeRefusal && dockerModeRefusal !== 'docker_mode_unreported') {
+      throw Object.assign(
+        new Error(`Specified node is unusable: ${describeNodeDockerModeRefusal(dockerModeRefusal)}`),
+        { permanent: true }
+      );
+    }
     const waitingForVersion =
       !agentVersion && !!normalizeAgentVersion(rc.env.VM_AGENT_REQUIRED_VERSION);
-    const awaitingReadiness = node.status === 'creating' || !node.agentReadyAt || waitingForVersion;
+    const waitingForDockerMode = dockerModeRefusal === 'docker_mode_unreported';
+    const awaitingReadiness =
+      node.status === 'creating' || !node.agentReadyAt || waitingForVersion || waitingForDockerMode;
     if (awaitingReadiness || state.agentReadyStartedAt !== null) {
       // Stay in selection: each alarm must revalidate ownership, placement and
       // reservation capacity before adopting a user-pinned node. Never replace it.
@@ -155,6 +174,8 @@ export async function handleNodeSelection(
       let reason = 'agent readiness deadline exceeded';
       if (waitingForVersion) {
         reason = 'agent has not reported a version yet';
+      } else if (waitingForDockerMode) {
+        reason = 'agent has not reported its Docker mode yet';
       } else if (awaitingReadiness) {
         reason = 'agent has not become ready yet';
       }

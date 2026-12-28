@@ -5,6 +5,7 @@ import {
 
 import { parsePositiveInt } from '../../lib/route-helpers';
 import { isNodeAgentVersionCompatible } from '../../services/node-agent-compatibility';
+import { nodeDockerModeRefusal } from '../../services/node-docker-mode';
 import type { TaskRunnerContext } from './types';
 
 export type NodeReadinessRow = {
@@ -13,6 +14,10 @@ export type NodeReadinessRow = {
   agent_ready_at: string | null;
   status: string | null;
   agent_version?: string | null;
+  // Required, so every reader that feeds readiness has to select them (`node-docker-mode.ts`).
+  docker_mode: string | null;
+  docker_mode_applied: string | null;
+  docker_mode_problem: string | null;
 } | null;
 
 export function getNodeAgentReadinessFailure(
@@ -28,6 +33,8 @@ export function getNodeAgentReadinessFailure(
   | 'missing_heartbeat'
   | 'missing_ready_signal'
   | 'agent_version_mismatch'
+  | 'docker_mode_refused'
+  | 'docker_mode_unreported'
   | 'invalid_readiness_timestamp'
   | 'stale_heartbeat'
   | 'ready_ahead_of_heartbeat'
@@ -39,9 +46,18 @@ export function getNodeAgentReadinessFailure(
     (node.last_heartbeat_at || node.agent_ready_at)
   )
     return 'agent_version_mismatch';
+  const dockerRefusal = nodeDockerModeRefusal({
+    dockerMode: node.docker_mode,
+    dockerModeApplied: node.docker_mode_applied,
+    dockerModeProblem: node.docker_mode_problem,
+  });
+  // A problem or a different daemon is final for this boot, like a different build.
+  if (dockerRefusal && dockerRefusal !== 'docker_mode_unreported') return 'docker_mode_refused';
   if (node.health_status !== 'healthy') return 'unhealthy_node';
   if (!node.last_heartbeat_at) return 'missing_heartbeat';
   if (!node.agent_ready_at) return 'missing_ready_signal';
+  // No report yet is boot progress; it waits for the agent like a missing ready signal.
+  if (dockerRefusal) return 'docker_mode_unreported';
 
   const heartbeatTime = new Date(node.last_heartbeat_at).getTime();
   const readyTime = new Date(node.agent_ready_at).getTime();

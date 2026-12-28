@@ -161,6 +161,10 @@ export const NodeHeartbeatSchema = v.object({
   creatingWorkspaces: v.optional(v.number()),
   nodeId: v.optional(v.string()),
   agentVersion: v.optional(v.string()),
+  /** Docker daemon the agent set up ('root' | 'rootless'); absent from older agents. */
+  dockerMode: v.optional(v.string()),
+  /** Why the agent could not run the recorded Docker mode safely. */
+  dockerModeProblem: v.optional(v.string()),
   metrics: v.optional(NodeMetricsSchema),
   deployment: v.optional(DeploymentStateSchema),
 });
