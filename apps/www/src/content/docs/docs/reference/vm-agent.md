@@ -368,6 +368,13 @@ names its reason and the next step (usually **Repair node callbacks**, which sav
 credential without a restart); there is no override
 (`apps/api/src/services/operations-actions/restart-vm-agent.ts:restartVmAgent`).
 
+The next agent starts 5 seconds after the last one has ended (`RestartSec`). The unit sets
+`KillMode=mixed`, so systemd asks only the agent to stop and ends what it leaves behind as soon as it
+is gone, after a stop as well as after a crash. The devcontainer CLI leaves an attached
+`docker run --sig-proxy=false` client there for each workspace; it ignores SIGTERM, and ending it does
+not touch its container. Servers created before this setting wait 90 seconds for that client
+(`packages/cloud-init/src/template.ts`, `vm-agent.service`).
+
 ### Durable workspace credential encryption
 
 Managed agents using a callback file pin their existing boot-derived workspace
