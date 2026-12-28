@@ -373,9 +373,11 @@ func extractShellFunc(t *testing.T, name string) string {
 	t.Helper()
 	lines := strings.Split(string(setupScript), "\n")
 	start := -1
+	indent := ""
 	for i, l := range lines {
-		if l == name+"() {" {
+		if strings.TrimLeft(l, " ") == name+"() {" {
 			start = i
+			indent = l[:len(l)-len(strings.TrimLeft(l, " "))]
 			break
 		}
 	}
@@ -383,7 +385,7 @@ func extractShellFunc(t *testing.T, name string) string {
 		t.Fatalf("function %s() not found in setup.sh", name)
 	}
 	for i := start + 1; i < len(lines); i++ {
-		if lines[i] == "}" {
+		if lines[i] == indent+"}" {
 			return strings.Join(lines[start:i+1], "\n")
 		}
 	}
@@ -437,5 +439,63 @@ func TestSetupScriptInstallsTheDaemonUnit(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Fatalf("setup.sh does not contain %q; DaemonUnit and the script disagree", want)
 		}
+	}
+}
+
+// pipeFiller prints far more than a pipe buffer (64 KiB on Linux) after its first lines,
+// so a reader that stops early leaves the writer blocked and then killed by SIGPIPE.
+const pipeFiller = `for i in $(seq 1 20000); do echo "filler line $i padding padding padding"; done`
+
+// resolve_apt_version runs under set -euo pipefail. On staging a GCP node failed with
+// exit status 141 here: the loop stopped at the first matching version while apt-cache
+// was still writing, the writer died of SIGPIPE, and pipefail failed the whole setup.
+// Drive the real function with a listing longer than a pipe buffer.
+func TestSetupResolveAptVersionSurvivesALongListing(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	fn := extractShellFunc(t, "resolve_apt_version")
+	script := "set -euo pipefail\n" +
+		"apt-cache() { echo ' docker-ce | 5:29.10.3-1~ubuntu.24.04~noble | https://x stable/amd64 Packages'; " +
+		"echo ' docker-ce | 5:29.10.2-1~ubuntu.24.04~noble | https://x stable/amd64 Packages'; " + pipeFiller + "; }\n" +
+		fn + "\n" +
+		"pin=\"$(resolve_apt_version docker-ce 29.10.2)\"\necho \"pin=$pin\"\n"
+	out, err := exec.Command(bash, "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("resolve_apt_version failed on a long listing: %v: %s", err, tail(out))
+	}
+	if got := strings.TrimSpace(string(out)); got != "pin=5:29.10.2-1~ubuntu.24.04~noble" {
+		t.Fatalf("resolve_apt_version = %q, want the 29.10.2 line", got)
+	}
+}
+
+// The key-fingerprint line has the same shape: a reader that exits at the first match.
+// Run the script's own line against a gpg that writes more than a pipe buffer.
+func TestSetupKeyFingerprintSurvivesLongGpgOutput(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	var line string
+	for _, l := range strings.Split(string(setupScript), "\n") {
+		if strings.Contains(l, "got_fpr=\"$(gpg ") {
+			line = strings.TrimSpace(l)
+		}
+	}
+	if line == "" {
+		t.Fatal("got_fpr line not found in setup.sh")
+	}
+	script := "set -euo pipefail\nkey_tmp=/dev/null\n" +
+		"gpg() { echo 'pub:-:4096:1:8D81803C0EBFCD88:1487788586:::-:::scESA::::::23::0:'; " +
+		"echo 'fpr:::::::::9DC858229FC7DD38854AE2D88D81803C0EBFCD88:'; " +
+		"echo 'fpr:::::::::0000000000000000000000000000000000000000:'; " + pipeFiller + "; }\n" +
+		line + "\necho \"fpr=$got_fpr\"\n"
+	out, err := exec.Command(bash, "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("fingerprint line failed on long gpg output: %v: %s", err, tail(out))
+	}
+	if got := strings.TrimSpace(string(out)); got != "fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88" {
+		t.Fatalf("fingerprint = %q, want the first fpr", got)
 	}
 }

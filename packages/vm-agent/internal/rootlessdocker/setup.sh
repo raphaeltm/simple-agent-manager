@@ -72,7 +72,9 @@ fi
 if [ ! -s /etc/apt/keyrings/docker.asc ]; then
   key_tmp="$(mktemp)"
   curl -fsSL --proto =https --tlsv1.2 --retry 3 "https://download.docker.com/linux/${distro}/gpg" -o "$key_tmp"
-  got_fpr="$(gpg --show-keys --with-colons --with-fingerprint "$key_tmp" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')"
+  # awk reads to the end (no early exit): an early exit closes the pipe, and under
+  # pipefail the writer's SIGPIPE (status 141) would fail the whole script.
+  got_fpr="$(gpg --show-keys --with-colons --with-fingerprint "$key_tmp" 2>/dev/null | awk -F: '$1 == "fpr" && !seen { print $10; seen = 1 }')"
   if [ "$got_fpr" != "$docker_key_fingerprint" ]; then
     rm -f "$key_tmp"
     echo "Docker apt key fingerprint mismatch: got ${got_fpr:-none}, want ${docker_key_fingerprint}" >&2
@@ -120,9 +122,13 @@ if [ "$need_install" = 1 ]; then
   # Resolve the exact apt version strings for this codename from the pinned upstream
   # versions. A pin the repo no longer offers resolves empty and fails the node closed,
   # rather than silently installing a different version.
+  # The listing is read into a variable first: breaking out of a loop fed by a pipe
+  # closes the pipe while apt-cache is still writing, and under pipefail its SIGPIPE
+  # (status 141) fails the whole script.
   resolve_apt_version() {
-    local pkg="$1" pin="$2" v noepoch
-    apt-cache madison "$pkg" 2>/dev/null | while IFS='|' read -r _ v _; do
+    local pkg="$1" pin="$2" listing v noepoch
+    listing="$(apt-cache madison "$pkg" 2>/dev/null || true)"
+    while IFS='|' read -r _ v _; do
       v="${v// /}"
       noepoch="${v#*:}"
       case "$noepoch" in
@@ -132,7 +138,7 @@ if [ "$need_install" = 1 ]; then
           ;;
         *) ;; # another version of the package: keep looking
       esac
-    done
+    done <<< "$listing"
   }
   ce_pin="$(resolve_apt_version docker-ce "$docker_version")"
   ctr_pin="$(resolve_apt_version containerd.io "$containerd_version")"
