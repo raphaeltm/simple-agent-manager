@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1061,7 +1063,8 @@ func TestAnOwnMachineTemporarilyLeavesAChatWithNoConversation_UntilOwnMachineRes
 	before.config.ResumeSessionsOnStart = true
 	before.acpConfig.NewSessionTimeoutMs = 500
 	vm.startChat(before, "session")
-	waitUntil(t, func() bool { return vm.record(before, "session").TurnStartedAt != 0 }, "the first turn on record")
+	// An own machine writes no turn into the record, so the start itself is what is waited for.
+	waitUntil(t, func() bool { return vm.listed(before, "session") == "starting" }, "the first start")
 	before.StopAllWorkspacesAndSessions()
 	time.Sleep(time.Second) // past the old process's failed start
 
@@ -1388,5 +1391,125 @@ func TestAChatIsNotLeftStartingWhenHostSetupFails(t *testing.T) {
 	defer vm.mu.Unlock()
 	if len(vm.settled) != 1 || vm.settled[0].Restored || !strings.Contains(vm.settled[0].Error, "docker did not come back") {
 		t.Errorf("SAM was told %+v", vm.settled)
+	}
+}
+
+// Temporary, until tasks/backlog/2026-12-28-own-machine-restart-restore.md: on an own machine the
+// chat's record keeps the fields it had before restarts were restored. Nothing of a turn is written
+// there, since nothing on an own machine continues one. The rented VM is the control.
+func TestAnOwnMachineTemporarilyWritesTheRecordAsBefore_UntilOwnMachineRestore(t *testing.T) {
+	before := []string{"AgentType", "ChatSessionID", "Conversation", "Interactions", "Profile", "ProjectID", "SessionID", "Status", "Task", "WorkspaceID", "Worktree"}
+	for name, ownMachine := range map[string]bool{"own machine": true, "rented VM": false} {
+		t.Run(name, func(t *testing.T) {
+			vm := newRentedVM(t)
+			s := vm.startAgent("hang")
+			if ownMachine { // what the machine service sets for a slot's agent
+				s.config.Role, s.config.ResumeSessionsOnStart = config.RoleStandalone, true
+			}
+			vm.startChat(s, "session")
+			waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+			waitUntil(t, func() bool { return vm.record(s, "session").Conversation != "" }, "the conversation on record")
+			body, err := os.ReadFile(filepath.Join(s.rememberedSessionsDir(), rememberedSessionName("session")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			keys := make([]string, 0, len(fields))
+			for key := range fields {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			if ownMachine && !slices.Equal(keys, before) {
+				t.Errorf("own machine record fields %v, want %v", keys, before)
+			}
+			if !ownMachine && !slices.Contains(keys, "TurnStartedAt") {
+				t.Errorf("a rented VM does not record the running turn: %v", keys)
+			}
+		})
+	}
+}
+
+// A stop waits for a coding agent that is still starting. Another chat whose start fails meanwhile
+// must not be ended either: every host is marked before the first one is stopped. Which host the
+// stop takes first is the map's order, so the run is repeated; with each host marked only just
+// before its own stop, every run told SAM "error".
+func TestARestartDuringSeveralFirstStartsEndsNoChat(t *testing.T) {
+	for run := 0; run < 2; run++ {
+		t.Run(strconv.Itoa(run), func(t *testing.T) {
+			vm := newRentedVM(t)
+			s := vm.startAgent("hangnew")
+			s.acpConfig.NewSessionTimeoutMs = 1500 // the chat the stop may wait for
+			vm.startChat(s, "slow")
+			s.acpConfig.NewSessionTimeoutMs = 300 // the chat whose start fails meanwhile
+			vm.startChat(s, "quick")
+			waitUntil(t, func() bool {
+				return vm.record(s, "slow").TurnStartedAt != 0 && vm.record(s, "quick").TurnStartedAt != 0
+			}, "both first turns on record")
+			vm.told()
+			s.StopAllWorkspacesAndSessions()
+			time.Sleep(200 * time.Millisecond) // past both failed starts (the stop waited for the slow one)
+			if told := vm.told(); strings.Contains(told, "error") {
+				t.Fatalf("a chat was ended on the agent's way out: SAM was told %q", told)
+			}
+			s.eventMu.Lock()
+			defer s.eventMu.Unlock()
+			for _, event := range s.nodeEvents {
+				if event.Type == "agent_session.start_failed" {
+					t.Errorf("a cut-short start was recorded as failed: %+v", event)
+				}
+			}
+		})
+	}
+}
+
+// A chat the next agent cannot bring back (no record: not kept, or not saved) fails its cut-short
+// start as before, so that its task does not wait for a return that cannot come.
+func TestARestartDuringTheFirstStartOfAChatNotKeptFailsIt(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("hangnew")
+	s.acpConfig.NewSessionTimeoutMs = 500
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.record(s, "session").TurnStartedAt != 0 }, "the first turn on record")
+	s.removeRememberedSession(rememberedSessionName("session")) // as for a chat that is not kept
+	s.StopAllWorkspacesAndSessions()
+	waitUntil(t, func() bool {
+		s.eventMu.Lock()
+		defer s.eventMu.Unlock()
+		for _, event := range s.nodeEvents {
+			if event.Type == "agent_session.start_failed" {
+				return true
+			}
+		}
+		return false
+	}, "the start recorded as failed")
+}
+
+// A start's interaction settings are kept for later hosts of the chat, so a host made after a
+// restart or for a wake does not get older ones (from the chat's creation or an earlier record).
+func TestAStartKeepsItsInteractionSettingsForLaterHosts(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	if _, _, err := s.agentSessions.CreateRouted("ws", "session", "", "", "project", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	s.sessionHostMu.Lock()
+	s.sessionManualInteractionConfig = map[string]acp.AcpInteractionRuntimeConfig{"ws:session": {Enabled: true, PermissionDeadlineMs: 1000}}
+	s.sessionHostMu.Unlock()
+	w := nodeManagementPOST(t, s, s.handleStartAgentSession, "ws", "session", "/", map[string]any{
+		"agentType": "claude-code", "initialPrompt": "begin",
+		"acpInteractions": map[string]any{"enabled": false, "permissionDeadlineMs": 9000}, // disabled: no bounds needed
+	})
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+	s.sessionHostMu.Lock()
+	kept := s.sessionManualInteractionConfig["ws:session"]
+	s.sessionHostMu.Unlock()
+	if kept.PermissionDeadlineMs != 9000 {
+		t.Errorf("later hosts get %+v, not the start's settings", kept)
 	}
 }

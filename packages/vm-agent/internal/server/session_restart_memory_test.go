@@ -128,7 +128,7 @@ func waitForResumes(t *testing.T, s *Server) {
 }
 
 func loseMemory(s *Server) {
-	s.agentsEnding = false
+	s.agentsEnding.Store(false)
 	s.agentSessions = agentsessions.NewManager()
 	s.sessionHosts, s.sessionMcpServers = map[string]*acp.SessionHost{}, map[string][]acp.McpServerEntry{}
 	s.sessionProfileOvr, s.sessionTaskCtx = map[string]profileOverrides{}, nil

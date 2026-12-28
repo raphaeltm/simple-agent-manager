@@ -171,7 +171,12 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 	s.saveRememberedSession(remembered)
 }
 
+// Turns are written only where a restart continues them. On an own machine the record keeps the
+// shape it had before restarts were restored (fullRestartRecovery).
 func (s *Server) rememberTurnStarted(sessionID string) {
+	if !s.fullRestartRecovery() {
+		return
+	}
 	s.changeRememberedSession(sessionID, func(remembered *rememberedSession) bool {
 		if remembered.TurnStartedAt != 0 {
 			return false
@@ -182,6 +187,9 @@ func (s *Server) rememberTurnStarted(sessionID string) {
 }
 
 func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
+	if !s.fullRestartRecovery() {
+		return
+	}
 	s.changeRememberedSession(sessionID, func(remembered *rememberedSession) bool {
 		if remembered.TurnStartedAt == 0 && (!completed || len(remembered.CutOffTurns) == 0 && remembered.UnreportedCutOff == 0) {
 			return false
@@ -219,7 +227,7 @@ func (s *Server) changeRememberedSession(sessionID string, change func(*remember
 	s.rememberedSessionsMu.Lock()
 	defer s.rememberedSessionsMu.Unlock()
 	remembered, err := s.readRememberedSession(rememberedSessionName(sessionID))
-	if err == nil && !s.agentsEnding && change(&remembered) {
+	if err == nil && !s.agentsEnding.Load() && change(&remembered) {
 		s.saveRememberedSession(remembered)
 	}
 }
@@ -356,29 +364,45 @@ func (s *Server) writeRememberedSession(remembered rememberedSession) error {
 	return dir.Rename(name+".tmp", name)
 }
 
+// beginEndingAgents starts the clean shutdown of every workspace that goes on after this agent. Every
+// host is marked before any is stopped: Stop waits for a start in progress, and a start that fails
+// meanwhile in another host must not end its chat, since the next agent brings it back. A host made
+// after this is marked when it is made (getOrCreateSessionHostForRestore).
+func (s *Server) beginEndingAgents() {
+	s.rememberedSessionsMu.Lock()
+	s.agentsEnding.Store(true)
+	s.rememberedSessionsMu.Unlock()
+	if !s.fullRestartRecovery() {
+		return
+	}
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	for _, host := range s.sessionHosts {
+		// A start this stop cuts short is not a failure: the next agent brings the chat back.
+		host.RetryFailedStart(true)
+	}
+}
+
 // endAgentsUntilNextStart is the clean shutdown of a workspace that goes on after it: the agents end,
 // while everything saved for their chats stays. Stopping the chats would delete their MCP servers.
+// beginEndingAgents runs first.
 func (s *Server) endAgentsUntilNextStart(workspaceID string) {
-	s.rememberedSessionsMu.Lock()
-	s.agentsEnding = true
-	s.rememberedSessionsMu.Unlock()
 	s.cancelSecretExecutionsForOwner(workspaceID, "")
-	var hosts []*acp.SessionHost
 	s.sessionHostMu.Lock()
-	for key, host := range s.sessionHosts {
-		if strings.HasPrefix(key, workspaceID+":") {
-			hosts = append(hosts, host)
-			delete(s.sessionHosts, key)
-		}
-	}
+	hosts := s.takeSessionHostsLocked(func(key string) bool { return strings.HasPrefix(key, workspaceID+":") })
 	s.sessionHostMu.Unlock()
 	for _, host := range hosts {
-		if s.fullRestartRecovery() {
-			// A start this stop cuts short is not a failure: the next agent brings the chat back.
-			host.RetryFailedStart(true)
-		}
 		host.Stop()
+		s.stoppedSessionHost(host)
 	}
+}
+
+// isRemembered says whether the next agent finds a record of the chat, and so can bring it back.
+func (s *Server) isRemembered(sessionID string) bool {
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	_, err := s.readRememberedSession(rememberedSessionName(sessionID))
+	return err == nil
 }
 
 // agentsAreEnding says whether this process is shutting its agents down for the next one, on a
@@ -387,7 +411,5 @@ func (s *Server) agentsAreEnding() bool {
 	if !s.fullRestartRecovery() {
 		return false
 	}
-	s.rememberedSessionsMu.Lock()
-	defer s.rememberedSessionsMu.Unlock()
-	return s.agentsEnding
+	return s.agentsEnding.Load()
 }

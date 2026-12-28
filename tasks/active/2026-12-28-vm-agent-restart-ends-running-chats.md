@@ -255,11 +255,12 @@ The merge waits for this turn. Staging (sammy.party) belongs to the Mac proxy ta
    follow-up whose answer needs a tool result, `workspace_read` after the restart (SAM tools listener). Check
    one coding agent in the container after the kill and no re-run of the cut-off tool call.
 4. A Claude idle SIGKILL round.
-5. Own-Linux proof: create a fresh GCP machine (e2-standard-2, Ubuntu 24.04, labelled with this task id) only
-   while holding staging, add it to a test project, run a Claude and a Codex chat: restart and kill the slot
-   agent. Before lifting the own-Linux switch the kept file must move out of the slot's state directory (the
-   coding agent can read it there; see the own-machine backlog task). If that cannot be done in the turn, keep
-   the switch and say so. Delete the machine within 2 hours and confirm by listing.
+5. Own-Linux check (coordinator 22:47Z: restore stays off on own Linux and Macs; this is not a restore
+   proof). One GCP e2-standard-2, Ubuntu 24.04, labelled with this task id, created only while holding
+   staging, deleted within 2 hours and confirmed by listing. Add it to a test project and run a chat;
+   restart the slot agent. Show: the chat recovers as on main (the conversation reopens, nothing is
+   continued, SAM hears no restart report), and the chat's record has only main's fields (no turn
+   fields). If the Mac task's hold leaves no room for it before the report, tell the coordinator.
 6. Record, render a new MP4 from the Claude and Codex rounds, upload, verify. Clean up, release staging.
 7. Report to the coordinator before merging; then mark the PR ready, request CodeRabbit, wait, merge.
 

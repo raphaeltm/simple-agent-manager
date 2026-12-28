@@ -286,6 +286,10 @@ func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, 
 		RuntimeAssetsProvider: runtimeAssetsProvider,
 	}
 	host := acp.NewSessionHost(hostCfg)
+	if s.agentsAreEnding() {
+		// Made while this agent shuts down: see beginEndingAgents.
+		host.RetryFailedStart(true)
+	}
 	if interactionConfig, ok := s.sessionManualInteractionConfig[hostKey]; ok {
 		host.ConfigureAcpInteractions(interactionConfig)
 	}

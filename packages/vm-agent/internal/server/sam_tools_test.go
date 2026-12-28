@@ -439,3 +439,28 @@ func TestRelaysRefuseAMachineListenerAfterTheAgentRestarts(t *testing.T) {
 		t.Fatal("another workspace refuses this workspace's listener port")
 	}
 }
+
+// A host taken out of the map to be stopped or suspended outside sessionHostMu keeps its SAM tools
+// listener open until it has stopped; until then its port is still refused. Once stopped, it is not.
+func TestASamToolsListenerStaysRefusedWhileItsHostStops(t *testing.T) {
+	h := newRelayHarness(t)
+	listener := startChatWithSamToolsListener(t, h.server, relayTestWorkspaceID, "chat-1")
+	port := listener.port()
+	h.server.sessionHostMu.Lock()
+	taken := h.server.takeSessionHostsLocked(func(key string) bool { return key == relayTestWorkspaceID+":chat-1" })
+	h.server.sessionHostMu.Unlock()
+	if len(taken) != 1 {
+		t.Fatalf("took %d hosts", len(taken))
+	}
+	if !h.server.isSamToolsProxyPort(relayTestWorkspaceID, port) {
+		t.Fatal("the listener of a stopping host is not refused")
+	}
+	if h.server.isSamToolsProxyPort("01KR1000000000000000000099", port) {
+		t.Fatal("a stopping host's listener is refused in another workspace")
+	}
+	taken[0].Stop()
+	h.server.stoppedSessionHost(taken[0])
+	if h.server.isSamToolsProxyPort(relayTestWorkspaceID, port) {
+		t.Fatal("a stopped host's port is still refused")
+	}
+}

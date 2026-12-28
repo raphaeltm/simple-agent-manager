@@ -260,9 +260,11 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		}
 		if errors.Is(err, errChatNotWanted) {
 			slog.Info("Chat not resumed after a restart", "sessionId", remembered.SessionID, "reason", err)
+			s.endRetryingFailedStart(remembered)
 			return
 		}
 		if remembered, gone = s.recallAgain(name, remembered); gone {
+			s.endRetryingFailedStart(remembered)
 			return // the chat ended meanwhile
 		}
 		s.recordResume(remembered, attempt, time.Since(started), err)
@@ -289,18 +291,33 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", restartErrorText(err))
 	if !s.giveUpResume(remembered) {
 		host := s.openSessionHost(remembered)
+		if host != nil {
+			// Before release: a prompt may then mark the host for its own attempt.
+			host.RetryFailedStart(false)
+		}
 		restored := report(sessionResumeAttempts, nil)
 		restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
 		release()
 		s.confirmRestart(name, remembered, restored)
 		if host != nil {
-			host.RetryFailedStart(false)
 			host.ReportCurrentActivity()
 		}
 		return
 	}
+	s.endRetryingFailedStart(remembered)
 	release()
 	s.confirmRestart(name, remembered, report(sessionResumeAttempts, err))
+}
+
+// endRetryingFailedStart unmarks the chat's host when its return stops: a failed start from then on
+// is reported as one, since no attempt follows it. The caller still holds the chat's resume claim.
+func (s *Server) endRetryingFailedStart(m rememberedSession) {
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
+	s.sessionHostMu.Unlock()
+	if host != nil && !s.agentsAreEnding() {
+		host.RetryFailedStart(false)
+	}
 }
 
 // giveUpResume stops what the attempts left of the chat's agent, so that the next prompt starts it

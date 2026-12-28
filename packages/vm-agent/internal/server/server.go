@@ -91,10 +91,11 @@ type Server struct {
 	acpConfig              acp.GatewayConfig
 	sessionHostMu          sync.Mutex
 	sessionHosts           map[string]*acp.SessionHost
+	stoppingSessionHosts   map[*acp.SessionHost]string       // taken from sessionHosts, still stopping; see takeSessionHostsLocked
 	sessionRestores        map[string]*sessionRestoreAttempt // guarded by sessionHostMu
 	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
 	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go, and agentsEnding
-	agentsEnding           bool                              // this agent is shutting down
+	agentsEnding           atomic.Bool                       // this agent is shutting down; set while holding rememberedSessionsMu
 	resumingSessions       map[string]bool                   // chats session_restart_resume.go is bringing back; sessionHostMu
 	restartBegan           atomic.Int64                      // Unix ms when this agent began to bring back the chats of the previous one
 	resumes                sync.WaitGroup                    // every return of a chat, until SAM is told how it went

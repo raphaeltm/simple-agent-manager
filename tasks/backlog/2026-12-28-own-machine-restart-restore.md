@@ -9,11 +9,21 @@ When the VM agent restarts on a rented VM, its chats come back through the full 
 - SAM is told of the return and of a turn the restart cut off, and continues that turn;
 - a chat that was given up is started again by its next prompt.
 
-On someone's own machine, Linux or Mac (`RESUME_SESSIONS_ON_START`), chats keep the earlier
-behaviour: each attempt only reopens the conversation. SAM is sent no restart report: a chat that
-comes back says `idle`, and an attempt that fails says `error` and marks the chat failed. The
-switch is `fullRestartRecovery()` in `packages/vm-agent/internal/server/session_restart_platform.go`,
-off whenever `RESUME_SESSIONS_ON_START` is set.
+**Restore is off on own Linux machines and on Macs.** There, chats keep the earlier behaviour:
+each attempt only reopens the conversation. SAM is sent no restart report: a chat that comes back
+says `idle`, and an attempt that fails says `error` and marks the chat failed. The switch is
+`fullRestartRecovery()` in `packages/vm-agent/internal/server/session_restart_platform.go`, off
+whenever `RESUME_SESSIONS_ON_START` is set.
+
+Why it is off:
+
+- On an own machine the per-chat record is not kept out of the coding agent's reach (the
+  workspace's agent and the coding agent run as the same user). The record holds no credential,
+  and this was already so before restore, but anything kept for a restart must be out of the
+  coding agent's reach. That must change before restore is turned on there.
+- Restore has not been proven live on an own Linux machine or a Mac.
+
+The details are on SAM idea `01MAZD6T23B0JHG66VB12RRJC5`.
 
 What the restore change does apply on own machines too, without the switch: a returning chat is
 registered at start and listed as `starting` while it comes back, and the chat list reads a host's
@@ -22,19 +32,15 @@ published status instead of waiting for an agent start; unreadable kept files ar
 event; a chat marked failed is cleared before its attempt; a host that is already ready or prompting
 is left alone, and attempts stop when the record is gone or the workspace takes no agents; a chat
 whose host was made on the main checkout is not opened outside its worktree; removing a workspace
-removes its chat records; turn start and end are written to the record; and a chat whose model
+removes its chat records; and a chat whose model
 endpoint address carries a user name, password or query is no longer kept (main kept and resumed
 it, writing that address to disk). A chat whose coding agent never opened a conversation stays
 unregistered, as before. Most of these are unit-tested only with the rented-VM configuration; the
-own-machine configuration is covered by the three `TestAnOwnMachineTemporarily…` tests and
+own-machine configuration is covered by the four `TestAnOwnMachineTemporarily…` tests and
 `testChatResumes`. None is proven live on an own machine.
 
-The kept file is not out of the coding agent's reach on an own machine. The slot agent keeps its
-state in the slot's `state/` directory (`slotManager.environment` in
-`packages/vm-agent/internal/machine/slots.go`), and the slot agent and the coding agent run as the
-same user (in one slot container on Linux, as the workspace's macOS account on a Mac). The file
-holds no credential, and this was already so on main, but the task's limit for anything persisted
-for a restart ("not readable by the coding agent or the workspace container") does not hold there.
+On an own machine the record keeps the fields it had before restore: no turn start or cut-off
+turns are written there (`TestAnOwnMachineTemporarilyWritesTheRecordAsBefore_UntilOwnMachineRestore`).
 
 Not applied on own machines: ending leftover coding agents before the first start. The slot agent
 runs with `CONTAINER_MODE=false` (`packages/vm-agent/internal/machine/slots.go`), so
@@ -72,12 +78,11 @@ night. No Mac was free either.
 - [ ] Leftover coding agents of a killed slot agent are found and ended before a chat reopens, on Linux
       and on Mac (today the slot agent records none, see above), with a test through the slot agent's
       real configuration (`CONTAINER_MODE=false`).
-- [ ] The kept per-chat files on an own machine are moved where the coding agent cannot read them
-      (for example kept by the machine service, outside the slot), with a test that the coding
-      agent's user cannot open them.
+- [ ] On an own machine the per-chat records are kept out of the coding agent's reach, with a test
+      that the coding agent's user cannot open them (see the idea for the detail).
 - [ ] A chat whose conversation cannot be reopened, or whose agent never opened one, starts anew in
       the same workspace.
 - [ ] A prompt to a chat that was given up starts it again.
-- [ ] `fullRestartRecovery()` and its file are removed, along with the three
+- [ ] `fullRestartRecovery()` and its file are removed, along with the four
       `TestAnOwnMachineTemporarily…_UntilOwnMachineRestore` tests in `session_restart_rented_test.go`, and the own-machine
       assertions in `testChatResumes` (`session_restart_memory_test.go`) expect the restart reports.

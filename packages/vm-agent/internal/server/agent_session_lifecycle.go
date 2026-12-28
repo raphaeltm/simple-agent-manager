@@ -94,11 +94,11 @@ func (s *Server) handleStopAgentSession(w http.ResponseWriter, r *http.Request) 
 func (s *Server) suspendSessionHost(workspaceID, sessionID string) (acpSessionID string, agentType string) {
 	hostKey := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
-	existing := s.sessionHosts[hostKey]
-	delete(s.sessionHosts, hostKey)
+	taken := s.takeSessionHostsLocked(func(key string) bool { return key == hostKey })
 	s.sessionHostMu.Unlock()
-	if existing != nil {
+	for _, existing := range taken {
 		acpSessionID, agentType = existing.Suspend()
+		s.stoppedSessionHost(existing)
 	}
 	return acpSessionID, agentType
 }
@@ -263,11 +263,11 @@ var restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost
 func (s *Server) stopResumableAgentProcess(workspaceID, sessionID string) {
 	key := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
-	host := s.sessionHosts[key]
-	delete(s.sessionHosts, key)
+	taken := s.takeSessionHostsLocked(func(k string) bool { return k == key })
 	s.sessionHostMu.Unlock()
-	if host != nil {
+	for _, host := range taken {
 		host.Stop()
+		s.stoppedSessionHost(host)
 	}
 	s.cancelSecretExecutionsForOwner(workspaceID, sessionID)
 }

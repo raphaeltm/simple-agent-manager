@@ -101,6 +101,9 @@ func (s *Server) StopAllWorkspacesAndSessions() {
 	}
 	s.workspaceMu.Unlock()
 
+	if s.remembersSessions() {
+		s.beginEndingAgents()
+	}
 	for _, workspaceID := range workspaceIDs {
 		if s.remembersSessions() {
 			s.endAgentsUntilNextStart(workspaceID)
