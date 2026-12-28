@@ -52,9 +52,8 @@ export async function renewalUnavailableReason(
   if (isInstantRuntimeBinding(binding)) return 'instant_runtime';
   if (!isUserOwnedNodeClass(binding.nodeClass)) return null;
   // An own Linux machine runs each chat in a slot container whose first process and agent keep the
-  // slot secret from the chat's processes. On macOS that protection is not in place yet. Tracked
-  // placeholder (rule 42): idea 01MAW0S18AH1DVTBHE8R17RNNT and
-  // tasks/backlog/2026-12-27-own-machine-mac-agent-start-up-protection.md.
+  // slot secret from the chat's processes. A Mac is refused. Tracked placeholder (rule 42): idea
+  // 01MAW0S18AH1DVTBHE8R17RNNT.
   // Missing or unreadable facts fail closed rather than fall back to the node class.
   const os = binding.nodeId ? await ownMachineOs(env, binding.nodeId) : null;
   if (os !== 'linux') return os === 'darwin' ? 'own_machine_macos' : 'own_machine_os_unknown';
