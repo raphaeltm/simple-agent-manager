@@ -185,13 +185,14 @@ func TestBuildsOnARealMac(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chown(top, firstUserID+number, -1); err != nil {
+	// Xcode's clean deletes only a folder with this mark.
+	if err := errors.Join(os.Chown(top, firstUserID+number, -1), command(ctx, "/usr/bin/xattr", "-w", "com.apple.xcode.CreatedByBuildSystem", "true", top)); err != nil {
 		t.Fatal(err)
 	}
 	for setting, want := range map[string]bool{"SYMROOT=" + top: false, `SYMROOT="$TMPDIR/a/b"`: true, "CLANG_COVERAGE_MAPPING=YES": false, "": true} {
 		out, err := in("SECOND", "cd p && "+xcodebuild+setting+" clean build 2>&1")
 		if fixed := strings.Contains(out, `=/\^chat`); err != nil || fixed != want {
-			t.Errorf("fixed names with %q: %v, want %v (%v)", setting, fixed, want, err)
+			t.Errorf("fixed names with %q: %v, want %v (%v)\n%s", setting, fixed, want, err, tail(out, 1500))
 		}
 	}
 	// A cache with far too many files is dropped, and does not keep the chat from sleeping.
