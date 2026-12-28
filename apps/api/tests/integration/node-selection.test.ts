@@ -120,7 +120,8 @@ describe('concurrent warm pool claiming safety', () => {
       // status !== 'warm' and returns false.
       const tryClaimSection = extractSection(doSource, 'async tryClaim(', 'async getStatus(');
       expect(tryClaimSection).toContain("state.status !== 'warm'");
-      expect(tryClaimSection).toContain('{ claimed: false, state: this.toPublicState(state) }');
+      expect(tryClaimSection).toContain("let reason: WarmNodeClaimRefusalReason = 'node_active'");
+      expect(tryClaimSection).toContain('return { claimed: false, state: this.toPublicState(state), reason }');
     });
 
     it('tryClaim returns false for null state (uninitialized DO)', () => {

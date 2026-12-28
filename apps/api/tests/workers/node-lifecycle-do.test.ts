@@ -427,14 +427,68 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     const warmNode = await getNodeFromD1(nodeId);
     expect(warmNode!.warm_since).toBeTruthy();
 
-    // Now mark active
+    // A workspace was placed on the warm node outside a claim.
+    await seedWorkspaceBase('ws-nl-test-active-001', nodeId, TEST_USER_ID, { status: 'creating' });
     const result = await stub.markActive();
     expect(result.status).toBe('active');
     expect(result.warmSince).toBeNull();
+    expect(await getAlarm(stub)).toBeNull();
 
     // Verify D1 warm_since is cleared
     const activeNode = await getNodeFromD1(nodeId);
     expect(activeNode!.warm_since).toBeNull();
+  });
+
+  it('markActive leaves an empty warm node warm, its alarm and warm_since unchanged', async () => {
+    const nodeId = 'nl-test-active-empty-001';
+    await seedTestNode(nodeId);
+    const stub = getStub(nodeId);
+    await stub.markIdle(nodeId, TEST_USER_ID);
+    const warmSince = (await getNodeFromD1(nodeId))!.warm_since;
+    const alarm = await getAlarm(stub);
+
+    const result = await stub.markActive();
+
+    expect(result.status).toBe('warm');
+    expect(await getAlarm(stub)).toBe(alarm);
+    expect((await getNodeFromD1(nodeId))!.warm_since).toBe(warmSince);
+  });
+
+  it('markActive never takes the claim of an active node or touches a destroying node', async () => {
+    const claimedNode = 'nl-test-active-claimed-001';
+    await seedTestNode(claimedNode);
+    await seedClaimTask('task-active-keeps-claim');
+    const claimedStub = getStub(claimedNode);
+    await claimedStub.markIdle(claimedNode, TEST_USER_ID);
+    expect((await claimedStub.tryClaim('task-active-keeps-claim')).claimed).toBe(true);
+    await seedWorkspaceBase('ws-nl-test-active-claimed', claimedNode, TEST_USER_ID, {
+      status: 'creating',
+    });
+
+    expect((await claimedStub.markActive()).claimedByTask).toBe('task-active-keeps-claim');
+    const claimRow = await env.DATABASE.prepare(
+      'SELECT claimed_warm_node_id FROM tasks WHERE id = ?'
+    )
+      .bind('task-active-keeps-claim')
+      .first<{ claimed_warm_node_id: string | null }>();
+    expect(claimRow?.claimed_warm_node_id).toBe(claimedNode);
+
+    const destroyingNode = 'nl-test-active-destroying-001';
+    await seedTestNode(destroyingNode);
+    const destroyingStub = getStub(destroyingNode);
+    await runInDurableObject(destroyingStub, async (instance) => {
+      await instance.ctx.storage.put('state', {
+        nodeId: destroyingNode,
+        userId: TEST_USER_ID,
+        status: 'destroying',
+        warmSince: null,
+        claimedByTask: null,
+      });
+    });
+    await seedWorkspaceBase('ws-nl-test-active-destroying', destroyingNode, TEST_USER_ID, {
+      status: 'creating',
+    });
+    expect((await destroyingStub.markActive()).status).toBe('destroying');
   });
 
   it('tryClaim on warm node succeeds and transitions to active', async () => {
@@ -654,7 +708,7 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
 
     const conflicting = await stub.tryClaim(secondTaskId);
     expect(conflicting.claimed).toBe(false);
-    expect(conflicting.reason).toBeUndefined();
+    expect(conflicting.reason).toBe('incumbent_claim');
     expect(conflicting.state.status).toBe('warm');
 
     const recovered = await stub.tryClaim(firstTaskId);
@@ -670,11 +724,15 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
 
     // Make warm then active
     await stub.markIdle(nodeId, TEST_USER_ID);
+    await seedWorkspaceBase('ws-nl-test-claim-active-001', nodeId, TEST_USER_ID, {
+      status: 'creating',
+    });
     await stub.markActive();
 
-    const { claimed, state } = await stub.tryClaim('task-002');
+    const { claimed, state, reason } = await stub.tryClaim('task-002');
 
     expect(claimed).toBe(false);
+    expect(reason).toBe('node_active');
     expect(state.status).toBe('active');
   });
 
@@ -3175,7 +3233,10 @@ describe('NodeLifecycle DO — warm pool state machine', () => {
     const deletionAlarm = await getAlarm(stub);
     expect(deletionAlarm).toBeGreaterThan(Date.now());
 
-    await stub.markActive();
+    await seedWorkspaceBase('ws-active-preserves-placed-001', nodeId, TEST_USER_ID, {
+      status: 'creating',
+    });
+    expect((await stub.markActive()).status).toBe('active');
 
     const alarmAfterActivation = await getAlarm(stub);
     expect(alarmAfterActivation).toBe(deletionAlarm);

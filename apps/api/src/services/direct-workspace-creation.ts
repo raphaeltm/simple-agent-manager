@@ -229,7 +229,8 @@ export async function continueDirectWorkspaceCreation(
           resolvedReservation,
           createdAt: now,
         },
-        admissionPolicy
+        admissionPolicy,
+        env.NODE_LIFECYCLE
       ));
     if (!placementAttached) {
       const cleanup = await cleanupFreshProvisioningNode(env, {

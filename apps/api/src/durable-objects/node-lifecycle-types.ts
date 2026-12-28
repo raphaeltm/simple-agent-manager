@@ -25,8 +25,27 @@ export interface StoredState {
   destroyingSince?: number;
 }
 
+/**
+ * Why a warm claim was refused, one value per refusal branch of `tryClaim`, so refusals can be
+ * aggregated from `node_lifecycle_decisions` (`claim_refused`). The first four come from the DO's
+ * own state; the rest explain a refused claim write (`explainWarmNodeClaimRefusal`).
+ */
+export type WarmNodeClaimRefusalReason =
+  | 'no_lifecycle_state'
+  | 'node_active'
+  | 'node_destroying'
+  | 'claimed_by_other_task'
+  | 'source_task_revoked'
+  | 'task_missing'
+  | 'task_terminal'
+  | 'node_not_running'
+  | 'incumbent_claim'
+  | 'recovery_guard_unmet'
+  | 'claim_write_refused';
+
 export interface WarmNodeClaimResult {
   claimed: boolean;
   state: NodeLifecycleState;
-  reason?: 'source_task_revoked';
+  /** Set on every refusal. */
+  reason?: WarmNodeClaimRefusalReason;
 }

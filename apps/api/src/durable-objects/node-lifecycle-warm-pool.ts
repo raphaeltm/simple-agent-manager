@@ -17,8 +17,17 @@ import {
   isUserOwnedLifecycleNode,
   runNodeLifecycleTransition,
 } from './node-lifecycle-occupancy';
-import type { NodeLifecycleEnv, StoredState, WarmNodeClaimResult } from './node-lifecycle-types';
-import { clearWarmNodeClaim, persistWarmNodeClaim } from './node-lifecycle-warm-claims';
+import type {
+  NodeLifecycleEnv,
+  StoredState,
+  WarmNodeClaimRefusalReason,
+  WarmNodeClaimResult,
+} from './node-lifecycle-types';
+import {
+  clearWarmNodeClaim,
+  explainWarmNodeClaimRefusal,
+  persistWarmNodeClaim,
+} from './node-lifecycle-warm-claims';
 
 export class NodeLifecycleWarmPool {
   constructor(
@@ -124,39 +133,42 @@ export class NodeLifecycleWarmPool {
   }
 
   /**
-   * Mark a node as active. Called when a workspace starts on the node.
-   * Cancels any pending warm timeout alarm but preserves workspace deletion alarms.
+   * A workspace was placed on this warm node by a path other than `tryClaim` (running-node
+   * reuse, direct create, restart; `services/node-warm-placement.ts`). End the warm window so
+   * the old alarm stops counting, and so the workspace's removal starts a new one.
+   *
+   * Acts only on `warm`, and only while a workspace occupies the node: an active node may hold
+   * another task's claim, and a destroying node is past saving here. Either is left untouched.
    */
   async markActive(): Promise<NodeLifecycleState> {
-    const state = await this.getStoredState();
-    if (!state) {
-      throw new Error('node_lifecycle_not_found: no state stored');
-    }
+    return runNodeLifecycleTransition(this.ctx, () => this.markActiveSerialized());
+  }
 
-    const previousClaim = state.claimedByTask;
+  async markActiveSerialized(): Promise<NodeLifecycleState> {
+    const state = await this.getStoredState();
+    // No stored state means no warm alarm either: nothing to end.
+    if (!state) return { nodeId: '', status: 'active', warmSince: null, claimedByTask: null };
+    if (state.status !== 'warm') return this.toPublicState(state);
+    // Fails closed (reads as occupied): leaving warm only stops the teardown alarm, and the
+    // empty-node handoff backstop restarts a window for an active node with no workspace.
+    if (!(await hasActiveWorkspace(this.env, state.nodeId))) return this.toPublicState(state);
+
+    // A warm node holds no claim (markIdle and releaseClaim clear it), so there is none to drop.
     state.status = 'active';
-    state.claimedByTask = null;
     state.warmSince = null;
     await this.ctx.storage.put('state', state);
-
-    // Recalculate alarm — pending workspace deletions still need to fire
+    // Pending workspace deletions still need their alarm.
     await this.recalculateAlarm(null);
-
-    // Clear D1 warm_since
     await this.updateD1WarmSince(state.nodeId, null);
-    if (previousClaim) await clearWarmNodeClaim(this.env, previousClaim, state.nodeId);
-    await this.recordDecision(state.nodeId, 'marked_active', 'workspace_started', {
-      previousClaim,
-    });
-
+    await this.recordDecision(state.nodeId, 'marked_active', 'workspace_placed');
     return this.toPublicState(state);
   }
 
   /**
    * Try to claim a warm node for a new task. Only succeeds on `warm` nodes.
    *
-   * Returns `{ claimed: true, state }` if the node was warm and is now active,
-   * or `{ claimed: false, state }` if the node was already active or destroying.
+   * Returns `{ claimed: true, state }` if the node was warm and is now active, or
+   * `{ claimed: false, state, reason }` naming the refusal branch.
    */
   async tryClaim(
     taskId: string,
@@ -173,48 +185,40 @@ export class NodeLifecycleWarmPool {
   ): Promise<WarmNodeClaimResult> {
     const state = await this.getStoredState();
     if (!state) {
+      // No node id is stored to record a decision against; the TaskRunner records this one.
+      log.warn('node_lifecycle.claim_refused', { taskId, reason: 'no_lifecycle_state' });
       return {
         claimed: false,
         state: { nodeId: '', status: 'active', warmSince: null, claimedByTask: null },
+        reason: 'no_lifecycle_state',
       };
     }
 
-    if (state.status === 'active' && state.claimedByTask === taskId) {
-      const claimResult = await persistWarmNodeClaim(
-        this.env,
-        state.nodeId,
-        taskId,
-        sourceTaskGuard
-      );
-      return claimResult === 'claimed'
-        ? { claimed: true, state: this.toPublicState(state) }
-        : {
-            claimed: false,
-            state: this.toPublicState(state),
-            ...(claimResult === 'source_task_revoked'
-              ? { reason: 'source_task_revoked' as const }
-              : {}),
-          };
-    }
-
-    if (state.status !== 'warm') {
-      return { claimed: false, state: this.toPublicState(state) };
+    const reclaiming = state.status === 'active' && state.claimedByTask === taskId;
+    if (!reclaiming && state.status !== 'warm') {
+      let reason: WarmNodeClaimRefusalReason = 'node_active';
+      if (state.status === 'destroying') reason = 'node_destroying';
+      else if (state.claimedByTask) reason = 'claimed_by_other_task';
+      return this.refuseClaim(state, taskId, reason, { claimedByTask: state.claimedByTask });
     }
 
     // This single conditional D1 write both proves live recovery authority and
     // records the exact node claim before the DO cancels its teardown alarm.
     const claimResult = await persistWarmNodeClaim(this.env, state.nodeId, taskId, sourceTaskGuard);
-    if (claimResult !== 'claimed') {
-      return {
-        claimed: false,
-        state: this.toPublicState(state),
-        ...(claimResult === 'source_task_revoked'
-          ? { reason: 'source_task_revoked' as const }
-          : {}),
-      };
+    if (claimResult === 'source_task_revoked') {
+      return this.refuseClaim(state, taskId, 'source_task_revoked', {});
     }
+    if (claimResult !== 'claimed') {
+      const refusal = await explainWarmNodeClaimRefusal(
+        this.env,
+        state.nodeId,
+        taskId,
+        sourceTaskGuard !== undefined
+      );
+      return this.refuseClaim(state, taskId, refusal.reason, refusal.detail);
+    }
+    if (reclaiming) return { claimed: true, state: this.toPublicState(state) };
 
-    // Claim it
     state.status = 'active';
     state.claimedByTask = taskId;
     state.warmSince = null;
@@ -228,6 +232,27 @@ export class NodeLifecycleWarmPool {
     await this.recordDecision(state.nodeId, 'claimed', 'warm_node_reused', { taskId });
 
     return { claimed: true, state: this.toPublicState(state) };
+  }
+
+  private async refuseClaim(
+    state: StoredState,
+    taskId: string,
+    reason: WarmNodeClaimRefusalReason,
+    detail: Record<string, string | null>
+  ): Promise<WarmNodeClaimResult> {
+    log.warn('node_lifecycle.claim_refused', {
+      nodeId: state.nodeId,
+      taskId,
+      status: state.status,
+      reason,
+      ...detail,
+    });
+    await this.recordDecision(state.nodeId, 'claim_refused', reason, {
+      taskId,
+      status: state.status,
+      ...detail,
+    });
+    return { claimed: false, state: this.toPublicState(state), reason };
   }
 
   /** Release only the exact task's still-unconsumed warm-node claim. */

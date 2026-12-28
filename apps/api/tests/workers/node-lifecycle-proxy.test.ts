@@ -16,7 +16,14 @@ import {
   markIdle,
   tryClaim,
 } from '../../src/services/node-lifecycle';
-import { seedInstallation, seedNode, seedProject, seedTask, seedUser } from './helpers/seed-d1';
+import {
+  seedInstallation,
+  seedNode,
+  seedProject,
+  seedTask,
+  seedUser,
+  seedWorkspace,
+} from './helpers/seed-d1';
 import {
   captureNodeLifecycleExpectedError,
   type NodeLifecycleTestDouble,
@@ -138,6 +145,7 @@ describe('node-lifecycle proxy — Worker→DO contract', () => {
 
     // First warm it up via proxy
     await markIdle(env, nodeId, TEST_USER_ID);
+    await seedWorkspace(`${nodeId}-ws`, nodeId, TEST_USER_ID, { status: 'creating' });
 
     // Then activate via proxy
     const result = await markActive(env, nodeId);
@@ -161,18 +169,14 @@ describe('node-lifecycle proxy — Worker→DO contract', () => {
     expect(dbNode!.warm_since).toBeNull();
   });
 
-  it('markActive throws on node with no DO state', async () => {
+  it('markActive is a no-op on a node with no DO state', async () => {
     const nodeId = 'nlp-active-no-state-001';
     await seedTestNode(nodeId);
 
-    const rejection = await captureNodeLifecycleExpectedError(getStub(nodeId), {
+    const result = await captureNodeLifecycleExpectedError(getStub(nodeId), {
       operation: 'markActive',
     });
-    expect(rejection).toEqual({
-      threw: true,
-      name: 'Error',
-      message: 'node_lifecycle_not_found: no state stored',
-    });
+    expect(result).toEqual({ threw: false });
 
     const stored = await getStoredState(nodeId);
     expect(stored).toBeNull();
@@ -213,6 +217,7 @@ describe('node-lifecycle proxy — Worker→DO contract', () => {
 
     // Warm then activate
     await markIdle(env, nodeId, TEST_USER_ID);
+    await seedWorkspace(`${nodeId}-ws`, nodeId, TEST_USER_ID, { status: 'creating' });
     await markActive(env, nodeId);
 
     const { claimed, state } = await tryClaim(env, nodeId, 'task-claim-002');
@@ -313,6 +318,7 @@ describe('node-lifecycle proxy — Worker→DO contract', () => {
     expect(idle2.status).toBe('warm');
 
     // 4. Mark active (new workspace started before timeout)
+    await seedWorkspace(`${nodeId}-ws`, nodeId, TEST_USER_ID, { status: 'creating' });
     const active = await markActive(env, nodeId);
     expect(active.status).toBe('active');
   });
