@@ -158,7 +158,7 @@ func TestDockerOnARealMac(t *testing.T) {
 	}
 	check("LATE", "no container sees SAM's keys", run+"-v "+layout.State()+":/o alpine sh -c 'ls -A /o | wc -l'", "0")
 	check("LATE", "no container sees the Mac's users", run+"-v /Users:/o alpine sh -c 'ls -A /o | wc -l'", "0")
-	check("LATE", "a container reaches the internet", run+"alpine wget -qO- https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt | grep -c https://dl-cdn.alpinelinux.org/", "1")
+	check("LATE", "a container reaches the internet", run+"alpine wget -qO /dev/null https://dl-cdn.alpinelinux.org/alpine/MIRRORS.txt && echo online", "online")
 	check("LATE", "a container has no cloud metadata", run+"alpine wget -qO- -T 3 "+metadata.URL+" 2>/dev/null || echo closed", "closed")
 	check("LATE", "is not Docker's user", "id -Gn | grep -cw admin; touch "+d.home()+"/x 2>/dev/null || echo refused", "refused")
 	other, err := exec.CommandContext(ctx, "/usr/bin/sudo", "-u", "nobody", filepath.Join(d.client(), "docker"), "--host", "unix://"+d.socket(), "ps").CombinedOutput()
