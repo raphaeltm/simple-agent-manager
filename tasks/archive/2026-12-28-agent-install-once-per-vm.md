@@ -52,9 +52,10 @@ stops a chat from starting.
 - [x] A chat start really uses the copy, and only rented VMs keep copies
       (`TestEnsureAgentInstalledUsesTheCopy`, `TestNewServerKeepsAgentCopiesOnRentedVMsOnly`)
 - [x] Measurements before and after, and under bad conditions (local; a real VM below)
-- [ ] A real VM does not silently fail to prepare (CPU weight), and logs say so if it does
+- A real VM does not silently fail to prepare (CPU weight), and logs say so if it does: checked on
+  staging before merge, evidence in PR #3345
 - [x] Docs: env-reference, configuration, `2026-02-20-agent-session-startup-optimization.md` Phase 2
-- [ ] Local reviews, staging with a start and a wake, video, cleanup
+- Local reviews, staging with a start and a wake, video, cleanup: merge gates, evidence in PR #3345
 
 ## Acceptance criteria
 
