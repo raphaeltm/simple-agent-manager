@@ -30,7 +30,9 @@ func runDNFCommand(ctx context.Context, cmd *exec.Cmd, installing bool, check fu
 		return err
 	}
 	defer input.Close()
-	gate := &dnfConfirmation{ctx: ctx, input: input, check: check}
+	// io.Writer cannot accept a context parameter. Give this command-scoped writer
+	// only the cancellation check it needs; it never starts work with that context.
+	gate := &dnfConfirmation{preparationError: ctx.Err, input: input, check: check}
 	// Identical writers give stdout/stderr one shared OS pipe in os/exec. The stdout table
 	// must be consumed before the stderr prompt, even when either is split across writes.
 	cmd.Stdout, cmd.Stderr = gate, gate
@@ -80,7 +82,7 @@ func (g *dnfConfirmation) result(err error) error {
 
 type dnfConfirmation struct {
 	mu                 sync.Mutex
-	ctx                context.Context
+	preparationError   func() error
 	input              io.WriteCloser
 	check              func(string) error
 	text               strings.Builder
@@ -106,12 +108,12 @@ func (g *dnfConfirmation) Write(data []byte) (int, error) {
 		return len(data), nil
 	}
 	g.answered = true
-	g.err = g.ctx.Err()
+	g.err = g.preparationError()
 	if g.err == nil {
 		g.err = g.check(before)
 	}
 	if g.err == nil {
-		g.err = g.ctx.Err()
+		g.err = g.preparationError()
 	}
 	if g.err == nil {
 		// Cancellation may kill a preparation, but never a confirmed installation. This

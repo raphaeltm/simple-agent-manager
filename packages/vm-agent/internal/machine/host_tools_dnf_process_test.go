@@ -23,41 +23,48 @@ func (b *confirmationInput) Close() error { b.closed = true; return nil }
 
 func TestDNFConfirmationChecksEveryByteBeforeAnswering(t *testing.T) {
 	for _, refused := range []bool{false, true} {
-		input := &confirmationInput{}
-		checked := false
-		gate := &dnfConfirmation{ctx: t.Context(), input: input, check: func(text string) error {
-			checked = true
-			if input.Len() != 0 {
-				t.Fatal("answered before checking plan")
-			}
-			if _, _, err := readDNFPlan(text); err != nil {
-				t.Fatal(err)
-			}
-			if refused {
-				return dnfRefusal{failedUpdate(problemOtherPackages, "bash")}
-			}
-			return nil
-		}}
-		text := dnfFixture(t, "dnf5-fedora43-upgrade") + "\nThe operation will only download packages for the transaction.\n" + dnfConfirmationPrompt
-		for i := range len(text) {
-			if _, err := gate.Write([]byte{text[i]}); err != nil {
-				t.Fatal(err)
-			}
+		t.Run(fmt.Sprintf("refused=%t", refused), func(t *testing.T) {
+			checkDNFConfirmationBytes(t, refused)
+		})
+	}
+}
+
+func checkDNFConfirmationBytes(t *testing.T, refused bool) {
+	t.Helper()
+	input := &confirmationInput{}
+	checked := false
+	gate := &dnfConfirmation{preparationError: t.Context().Err, input: input, check: func(text string) error {
+		checked = true
+		if input.Len() != 0 {
+			t.Fatal("answered before checking plan")
 		}
-		if !checked || !input.closed || gate.approved == refused {
-			t.Fatalf("checked=%v closed=%v approved=%v", checked, input.closed, gate.approved)
+		if _, _, err := readDNFPlan(text); err != nil {
+			t.Fatal(err)
 		}
-		want := "y\n"
 		if refused {
-			want = ""
+			return dnfRefusal{failedUpdate(problemOtherPackages, "bash")}
 		}
-		if input.String() != want {
-			t.Fatalf("answer=%q", input.String())
+		return nil
+	}}
+	text := dnfFixture(t, "dnf5-fedora43-upgrade") + "\nThe operation will only download packages for the transaction.\n" + dnfConfirmationPrompt
+	for i := range len(text) {
+		if _, err := gate.Write([]byte{text[i]}); err != nil {
+			t.Fatal(err)
 		}
-		gate.Write([]byte(dnfConfirmationPrompt))
-		if input.String() != want {
-			t.Fatal("answered a second prompt")
-		}
+	}
+	if !checked || !input.closed || gate.approved == refused {
+		t.Fatalf("checked=%v closed=%v approved=%v", checked, input.closed, gate.approved)
+	}
+	want := "y\n"
+	if refused {
+		want = ""
+	}
+	if input.String() != want {
+		t.Fatalf("answer=%q", input.String())
+	}
+	gate.Write([]byte(dnfConfirmationPrompt))
+	if input.String() != want {
+		t.Fatal("answered a second prompt")
 	}
 }
 
@@ -67,7 +74,9 @@ func TestDNFConfirmationRefusesCancellationAndLargeOutput(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			input := &confirmationInput{}
-			gate := &dnfConfirmation{ctx: ctx, input: input, check: func(string) error {
+			checked := false
+			gate := &dnfConfirmation{preparationError: ctx.Err, input: input, check: func(string) error {
+				checked = true
 				if mode == "cancel-during-check" {
 					cancel()
 				}
@@ -83,6 +92,9 @@ func TestDNFConfirmationRefusesCancellationAndLargeOutput(t *testing.T) {
 			gate.Write([]byte(text))
 			if gate.approved || gate.err == nil || input.Len() != 0 || !input.closed {
 				t.Fatal("unsafe confirmation accepted")
+			}
+			if checked != (mode == "cancel-during-check") {
+				t.Fatalf("validation ran after cancellation or oversized output: checked=%v", checked)
 			}
 		})
 	}

@@ -40,6 +40,10 @@ type toolResult struct {
 }
 
 const (
+	dockerCEPackage           = "docker-ce"
+	dockerDistributionPackage = "docker.io"
+	aptGetCommand             = "apt-get"
+
 	toolUpdated = "succeeded"
 	toolCurrent = "current"
 	toolFailed  = "failed"
@@ -71,10 +75,10 @@ var toolUpdaters = map[string]map[string]func(hostTools, context.Context) toolRe
 // dockerPackages are the only packages that an update of Docker may install or change.
 var dockerPackages = []string{
 	// from Docker
-	"docker-ce", "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io", "docker-buildx-plugin",
+	dockerCEPackage, "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io", "docker-buildx-plugin",
 	"docker-compose-plugin", "docker-model-plugin",
 	// from Debian and Ubuntu
-	"docker.io", "docker-cli", "docker-buildx", "docker-compose-v2", "containerd", "runc",
+	dockerDistributionPackage, "docker-cli", "docker-buildx", "docker-compose-v2", "containerd", "runc",
 }
 
 // aptSafety applies to every call: signed sources only, whatever this machine's own settings say. A
@@ -178,7 +182,7 @@ func (h hostTools) docker(ctx context.Context) (toolReport, error) {
 		return h.rpmDockerReport(ctx, tool)
 	}
 	tool.CanUpdate = true
-	tool.Source = map[string]string{"docker-ce": "docker", "docker.io": "distribution"}[engine.name]
+	tool.Source = map[string]string{dockerCEPackage: "docker", dockerDistributionPackage: "distribution"}[engine.name]
 	policy, err := h.run(ctx, "apt-cache", "policy", engine.name)
 	if err != nil {
 		return tool, err
@@ -197,7 +201,7 @@ type aptPackage struct{ name, version string }
 // dockerEngine finds the package of the Docker that answers here, and all of its packages. There is
 // none if Docker came another way, for example as a snap: then another Docker would be updated.
 func (h hostTools) dockerEngine(ctx context.Context, version string) (engine aptPackage, installed []string, err error) {
-	if _, err := h.run(ctx, "apt-get", "--version"); errors.Is(err, exec.ErrNotFound) {
+	if _, err := h.run(ctx, aptGetCommand, "--version"); errors.Is(err, exec.ErrNotFound) {
 		return aptPackage{}, nil, nil
 	} else if err != nil {
 		return aptPackage{}, nil, err
@@ -214,7 +218,7 @@ func (h hostTools) dockerEngine(ctx context.Context, version string) (engine apt
 			continue
 		}
 		installed = append(installed, fields[1])
-		if fields[1] == "docker-ce" || fields[1] == "docker.io" {
+		if fields[1] == dockerCEPackage || fields[1] == dockerDistributionPackage {
 			engine = aptPackage{fields[1], fields[2]}
 			engines++
 		}
@@ -291,7 +295,7 @@ func (h hostTools) installDocker(ctx context.Context, version string) toolResult
 	if refreshed != nil {
 		slog.Warn("machine: not all package lists refreshed", "error", refreshed)
 	}
-	planned, err := h.run(prepare, "apt-get", slices.Concat(aptSafety, []string{"--simulate"}, aptUpgrade, installed)...)
+	planned, err := h.run(prepare, aptGetCommand, slices.Concat(aptSafety, []string{"--simulate"}, aptUpgrade, installed)...)
 	if err != nil {
 		slog.Error("machine: the package manager has no way to update Docker", "error", err)
 		return failedUpdate(problemPackageManager)
@@ -342,7 +346,7 @@ func (h hostTools) installDocker(ctx context.Context, version string) toolResult
 var aptUpgrade = []string{"--yes", "--only-upgrade", "--no-install-recommends", "--no-remove", "install"}
 
 func (h hostTools) apt(ctx context.Context, args ...string) error {
-	_, err := h.run(ctx, "apt-get", slices.Concat(aptSafety, args)...)
+	_, err := h.run(ctx, aptGetCommand, slices.Concat(aptSafety, args)...)
 	return err
 }
 

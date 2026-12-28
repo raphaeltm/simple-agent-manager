@@ -13,7 +13,7 @@ import (
 // Package names are a compiled security boundary, never supplied by SAM or a repository.
 // Fedora names: https://packages.fedoraproject.org/pkgs/moby-engine/.
 var dockerRPMPackages = []string{
-	"docker-ce", "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io",
+	dockerCEPackage, "docker-ce-cli", "docker-ce-rootless-extras", "containerd.io",
 	"docker-buildx-plugin", "docker-compose-plugin", "docker-model-plugin",
 	"moby-engine", "docker-cli", "moby-filesystem", "moby-engine-rootless-extras",
 	"containerd", "runc", "docker-buildx", "docker-compose",
@@ -52,7 +52,7 @@ func (h hostTools) rpmDockerEngine(ctx context.Context, version string) (rpmPack
 			continue
 		}
 		installed = append(installed, fields[0])
-		if fields[0] == "docker-ce" || fields[0] == "moby-engine" {
+		if fields[0] == dockerCEPackage || fields[0] == "moby-engine" {
 			engine = rpmPackage{fields[0], fields[1]}
 			engines++
 		}
@@ -71,7 +71,7 @@ func (h hostTools) rpmDockerReport(ctx context.Context, tool toolReport) (toolRe
 	}
 	tool.CanUpdate = true
 	tool.Source = "distribution"
-	if engine.name == "docker-ce" {
+	if engine.name == dockerCEPackage {
 		tool.Source = "docker"
 	}
 	answer, err := h.run(ctx, "dnf5", "repoquery", "--upgrades", "--latest-limit=1", "--queryformat", "%{version}-%{release}\n", engine.name)

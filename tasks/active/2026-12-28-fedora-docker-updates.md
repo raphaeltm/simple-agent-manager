@@ -122,6 +122,13 @@ passkey-lock PR #3332 is still open; after it lands, keep the Fedora updater beh
   deadline regression and all 22 guard mutations pass their expected checks. Go/security delta
   re-reviews pass; the lifecycle remains inherited without independent changes.
 
+- Current PR Sonar inspection identified six maintainability findings despite a green quality
+  gate. Shared constants keep the same compiled package/command values, the command-scoped
+  prompt writer receives only its cancellation check, and the byte-wise confirmation test has
+  a separate case helper. Go and security delta reviews pass, as do focused race tests and vet.
+  Removing each cancellation check separately makes its behavioral regression fail; restoring
+  both returns it to green. These changes do not alter the lifecycle or package-manager policy.
+
 - https://docs.docker.com/engine/install/fedora/
 - https://dnf5.readthedocs.io/en/latest/commands/upgrade.8.html
 - https://dnf5.readthedocs.io/en/latest/commands/replay.8.html
