@@ -2,6 +2,7 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"slices"
@@ -187,5 +188,30 @@ func TestAMacFilterCheckRunsAloneAndOutlivesTheRequest(t *testing.T) {
 	}
 	if !answered(url) {
 		t.Error("the chat's listener closed")
+	}
+}
+
+// A port root cannot bind for a reason of its own (here: no such port, as running out of file
+// descriptors would be) is not reported as another program's, and a chat that needs it is told why.
+func TestAMacPortRootCannotHoldIsNotBlamedOnAnotherProgram(t *testing.T) {
+	const bad = 70000
+	squat, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squat.Close()
+	used := squat.Addr().(*net.TCPAddr).Port
+	block := &portBlock{ports: []int{bad, used}, held: map[int]*heldPort{}}
+	taken, failed := block.hold()
+	defer block.release()
+	if !slices.Equal(taken, []int{used}) || failed == nil || errors.Is(failed, net.ErrClosed) {
+		t.Fatalf("taken %v, failed %v", taken, failed)
+	}
+	l := &samToolsListeners{blocks: map[string]*portBlock{"WS1": block}}
+	if _, _, err := l.borrowedConfig("WS1", bad); err == nil || !strings.Contains(err.Error(), "could not be held") {
+		t.Fatalf("a chat on the port was told %v", err)
+	}
+	if _, _, err := l.borrowedConfig("WS1", used); err == nil || !strings.Contains(err.Error(), "another program") {
+		t.Fatalf("a chat on the taken port was told %v", err)
 	}
 }

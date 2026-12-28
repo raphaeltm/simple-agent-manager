@@ -418,36 +418,61 @@ func TestAContainerSlotHoldsNoPorts(t *testing.T) {
 }
 
 func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
-	anchor, rules := filterRules()
+	anchor, rules := filterRules([]int{0, 1, 999})
 	for _, want := range []string{
-		"block return in quick on lo0 proto tcp from any to any port 40000:48000 user != 0",
-		`anchor "samtools" out on lo0 proto tcp from any to any port 40000:48000`,
+		`anchor "samtools" on lo0 proto tcp from any to any port 40000:48000`,
 		"block return out quick from any to 169.254.0.0/16 user 5199 >< 6201",
 	} {
 		if !strings.Contains(anchor, want+"\n") {
 			t.Errorf("the anchor lacks %q:\n%s", want, anchor)
 		}
 	}
-	lines := strings.Split(strings.TrimSpace(rules), "\n")
-	if len(lines) != accountLimit+1 {
-		t.Fatalf("%d account rules", len(lines))
+	want := []string{
+		"block return in quick on lo0 proto tcp from any to any port 40000:40007 user != 0",
+		"block return out quick on lo0 proto tcp from any to any port 40000:40007 user != 5200",
+		"block return in quick on lo0 proto tcp from any to any port 40008:40015 user != 0",
+		"block return out quick on lo0 proto tcp from any to any port 40008:40015 user != 5201",
+		"block return in quick on lo0 proto tcp from any to any port 47992:47999 user != 0",
+		"block return out quick on lo0 proto tcp from any to any port 47992:47999 user != 6199",
+		// The guard's own port answers only its own user, which runs nothing else.
+		"block return in quick on lo0 proto tcp from any to any port 48000 user != 0",
+		"block return out quick on lo0 proto tcp from any to any port 48000 user != 6201",
 	}
-	// The guard's own port answers only its own user, which runs nothing else.
-	if lines[accountLimit] != "block return out quick on lo0 proto tcp from any to any port 48000 user != 6201" {
-		t.Errorf("probe rule: %q", lines[accountLimit])
+	if got := strings.Split(strings.TrimSpace(rules), "\n"); !slices.Equal(got, want) {
+		t.Errorf("rules:\n%s", rules)
 	}
-	for number, want := range map[int]string{
-		0:   "block return out quick on lo0 proto tcp from any to any port 40000:40007 user != 5200",
-		1:   "block return out quick on lo0 proto tcp from any to any port 40008:40015 user != 5201",
-		999: "block return out quick on lo0 proto tcp from any to any port 47992:47999 user != 6199",
-	} {
-		if lines[number] != want {
-			t.Errorf("account %d: %q", number, lines[number])
-		}
+	// Numbers no workspace has get no rules: their ports are the Mac owner's.
+	if _, none := filterRules(nil); strings.Contains(none, "40000:40007") || portRules(none, "48000") != 2 {
+		t.Errorf("rules with no workspace:\n%s", none)
 	}
 	// The blocks lie between the chats' own ports and the ports macOS hands out for connections.
 	if firstPort+2*accountLimit > firstSamToolsPort || samToolsProbePort != firstSamToolsPort+samToolsBlock*accountLimit || samToolsProbePort >= 49152 {
 		t.Fatal("the SAM tools ports overlap other ports")
+	}
+}
+
+// A number gets its block's rules when a workspace is given it, before its account runs anything, and
+// loses them when the workspace is deleted.
+func TestAMacBlockHasRulesOnlyWhileAWorkspaceHasIt(t *testing.T) {
+	r, _ := macToolsRig(t)
+	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(0)) != 2 {
+		t.Fatalf("WS1's block has no rules:\n%s", rules)
+	}
+	if w := r.create(t, "WS2"); w.Code != http.StatusAccepted {
+		t.Fatalf("create: %d", w.Code)
+	}
+	r.runs(t, "WS2")
+	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(0)) != 2 || portRules(rules, blockPorts(1)) != 2 {
+		t.Fatalf("rules with two workspaces:\n%s", rules)
+	}
+	if status := r.remove(t, "WS2"); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(1)) != 0 || portRules(rules, blockPorts(0)) != 2 {
+		t.Fatalf("rules after the delete:\n%s", rules)
+	}
+	if !bindable(samToolsPortsOf(1)[0]) {
+		t.Fatal("the deleted workspace's block is still held")
 	}
 }
 

@@ -117,7 +117,7 @@ func (h *SessionHost) prepareSamToolsProxy(ctx context.Context, containerID stri
 
 func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID string) *string {
 	// A trusted side outside this process already holds the token and listens at SAM's entry (a
-	// person's own Linux machine). The agent is proxied as on a rented VM: it gets that address
+	// person's own Linux machine or Mac). The agent is proxied as on a rented VM: it gets that address
 	// with no token and SAM_MCP_URL, and a renewal restarts nothing.
 	if url, ok := h.samToolsLocalEntry(); ok {
 		h.samTools.dropListener()
@@ -276,7 +276,7 @@ func (h *SessionHost) samToolsLocalEntry() (string, bool) {
 const SamToolsStandInPrefix = "sam-slot-stand-in."
 
 // SamMcpEntryIsLocal reports that SAM's entry points at a SAM tools listener of a trusted side
-// outside this agent: on a person's own Linux machine the machine service keeps the chat's token,
+// outside this agent: on a person's own Linux machine or Mac the machine service keeps the chat's token,
 // holds the listener inside the slot's network, rotates the token after a restart, and gives this
 // agent a stand-in in the token's place (internal/machine/sam_tools.go). SAM refuses the stand-in,
 // so this agent must neither hand it to the coding agent nor try to rotate it. The stand-in is the

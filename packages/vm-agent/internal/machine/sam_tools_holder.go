@@ -160,3 +160,20 @@ func (m *slotManager) recorded(workspaceID string) *Slot {
 	}
 	return nil
 }
+
+// samToolsRulesReloader is a launcher whose packet filter rules follow the workspaces it has.
+type samToolsRulesReloader interface {
+	ReloadSamToolsRules(ctx context.Context)
+}
+
+// forgetRemoved forgets a deleted workspace. Its number is free then, so the packet filter leaves its
+// ports to the Mac's owner again.
+func (m *slotManager) forgetRemoved(ctx context.Context, workspaceID string) error {
+	if err := m.forget(workspaceID); err != nil {
+		return err
+	}
+	if reloader, ok := m.launcher.(samToolsRulesReloader); ok {
+		reloader.ReloadSamToolsRules(ctx)
+	}
+	return nil
+}

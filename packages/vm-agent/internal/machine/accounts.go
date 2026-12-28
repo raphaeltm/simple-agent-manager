@@ -86,7 +86,7 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 		return nil, err
 	}
 	// The metadata network, and the SAM tools ports of each chat (accounts_sam_tools.go).
-	return accountLauncher{layout}, loadFilter(ctx)
+	return accountLauncher{layout}, loadFilter(ctx, layout)
 }
 
 func accountName(number int) string { return accountPrefix + strconv.Itoa(number) }
@@ -135,19 +135,12 @@ var numbering sync.Mutex
 func (a accountLauncher) claim(slotDir string) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
-	entries, err := os.ReadDir(a.layout.Slots())
+	numbers, err := givenOut(a.layout)
 	if err != nil {
 		return 0, err
 	}
 	taken := map[int]bool{}
-	for _, entry := range entries {
-		number, err := a.number(a.layout.SlotDir(entry.Name()))
-		if errors.Is(err, os.ErrNotExist) {
-			continue // deleted since
-		}
-		if err != nil {
-			return 0, err
-		}
+	for _, number := range numbers {
 		taken[number] = true
 	}
 	squatted := 0
@@ -161,7 +154,13 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 			continue
 		}
 		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
-		return number, errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir))
+		if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
+			return 0, err
+		}
+		// The block's rules, before its account runs anything. If they cannot be loaded, the
+		// workspace still starts, without SAM tools, and the reason is recorded (GuardSamTools).
+		reloadSamToolsRulesLocked(context.Background(), a.layout)
+		return number, nil
 	}
 	if squatted > 0 {
 		return 0, fmt.Errorf("this Mac has no room for another workspace: other programs listen on SAM tools ports of the %d free numbers", squatted)

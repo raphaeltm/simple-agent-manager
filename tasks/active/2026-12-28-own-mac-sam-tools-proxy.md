@@ -23,14 +23,18 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
 ## Design
 
 - Each account number `n` has a block of 8 ports, `40000 + 8n` to `40000 + 8n + 7`. The 1000
-  account numbers fill 40000–47999.
+  account numbers fill 40000–47999; port 48000 is the check's own.
 - pf rules on `lo0` keep a block's port to its account's user (outbound) and to root listeners
-  (inbound). The rules load before any listener opens.
-- Root binds every port of a block before the account's user runs anything and holds them until the
-  workspace is deleted; listeners borrow a held port.
-- Before a listener opens, and on every settle tick, the service checks that the filter is enabled,
-  the rules are loaded, and a real connection from another account is refused. If not, every
-  listener closes and the reason is recorded in the node's error log.
+  (inbound), only for blocks a workspace has, plus 48000. They load at start, when a number is given
+  out (before its account runs anything) and when a workspace is deleted.
+- Root binds every port of a block before the account's user runs anything and holds them while the
+  workspace exists, asleep included (a woken workspace adopts the block); listeners borrow a held
+  port. Every block is taken first when the service starts, and again at every check.
+- Before a listener opens, and on a timer (15 s default, `SAM_TOOLS_FILTER_CHECK_INTERVAL`), the
+  service checks that the filter is enabled, the rules are loaded, and a real connection to its own
+  port as its own user succeeds and as another refused. If not, every listener closes and the reason
+  is recorded in the node's error log.
+- A port another program holds is retried at every check and recorded on both sides.
 - A chat that finds no free port in its block, or a machine whose filter is off, gets no SAM tools
   and a recorded reason; it never gets the token.
 
@@ -44,10 +48,18 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
 - [x] Tests: block port and stand-in, hold before start, ninth chat withheld with a reason, taken port
       skipped and reclaimed, filter missing closes and recovers, number reuse, service restart, rules text
 - [x] Bare probe on the Mac: by-user matching on loopback works as the design needs (all five checks passed, 2026-12-28 14:33Z)
-- [x] Docs: `security.md` (own-Mac section), `webhook-triggers.md`, `reference/vm-agent.md`
+- [x] Docs: `security.md` (own-Mac section), `webhook-triggers.md`, `reference/vm-agent.md`,
+      `own-machines.md`, `admin-settings.md`, env-reference skill, rule 34
+- [x] Review fixes: sleep/wake adoption and hand-back, hold idle and sleeping blocks at start,
+      dedicated check port and users, checks serialized and not cancelled by the request, claim skips
+      a number whose ports are in use, holder named on both sides, rules only for given-out blocks,
+      could-not-hold recorded apart from held-by-another (tests for each, each guard removed once and
+      its test seen failing)
 - [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
       listeners and restoring it brings them back; restart and stop/resume under a running chat; each
-      root forwarding path refuses the SAM tools port, with a neighbouring-port control
+      root forwarding path refuses the SAM tools port, with a neighbouring-port control; a port taken
+      during a service restart (own and another account's) is recorded and comes back; the owner's
+      listener on an unallocated port of the range stays reachable before and after a chat starts
 - [ ] Mac left clean (no SAM accounts, files, launch daemon or enrolment)
 
 ## Acceptance criteria

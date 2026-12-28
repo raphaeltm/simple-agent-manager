@@ -5,16 +5,19 @@ package machine
 // gets a block of ports on the loopback interface instead, and the packet filter lets only that
 // account's user connect to them:
 //
-//   - per account: an outgoing TCP packet on lo0 to a port of the block is refused unless its socket
-//     belongs to the account's user (samToolsAnchor);
-//   - for the whole range: an incoming one is refused unless root listens on that port, so a chat that
-//     binds a port of another block receives nothing (filterRules).
+//   - an outgoing TCP packet on lo0 to a port of the block is refused unless its socket belongs to
+//     the account's user;
+//   - an incoming one is refused unless root listens on that port, so a chat that binds a port of
+//     another block receives nothing.
+//
+// Only the blocks of numbers a workspace has get rules (filterRules), so a program of the Mac's owner
+// on another port of the range is left alone.
 //
 // A socket the filter cannot attribute to a user is refused too. The listeners bind 127.0.0.1 only:
 // nothing reaches them at ::1 or at the Mac's other addresses, and a squatter's listener there is
-// never what a chat's agent calls, because its address names 127.0.0.1. The rules are loaded once
-// when the service starts, for every account at once, so no chat ever has a listener before its rule
-// (loadFilter). Root holds every port of a chat's block from before the chat's user runs anything
+// never what a chat's agent calls, because its address names 127.0.0.1. The rules are loaded when the
+// service starts and again whenever a number is given out or freed, before the new account runs
+// anything, so no chat ever has a listener before its rule (loadFilter, reloadSamToolsRules). Root holds every port of a chat's block from before the chat's user runs anything
 // until the chat is gone (portBlock); a listener borrows its port from that hold. Before a listener
 // opens, and on a timer, GuardSamTools makes sure the rules are in force; when they are not, every
 // chat's listener closes until they are (sam_tools_guard.go). Its test connections go to a port of
@@ -24,9 +27,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,7 +52,7 @@ const (
 	// most 3 per workspace on 2026-12-28. One more gets no SAM tools, with a recorded reason.
 	samToolsBlock = 8
 	// samToolsSubAnchor holds the per-account rules, below filterAnchor. The packet filter goes into
-	// it only for TCP on lo0 to the range, so no other traffic of the Mac passes 1000 rules.
+	// it only for TCP on lo0 to the range, so no other traffic of the Mac passes up to 2000 rules.
 	samToolsSubAnchor = "samtools"
 	// samToolsProbePort is the guard's own port, just past the blocks; root holds it.
 	samToolsProbePort = firstSamToolsPort + samToolsBlock*accountLimit
@@ -76,41 +82,113 @@ func samToolsPortsOf(number int) []int {
 	return ports
 }
 
-// filterRules are the machine's packet filter rules: the anchor's own, and those of its sub-anchor.
-func filterRules() (anchor, samTools string) {
+// filterRules are the machine's packet filter rules: the anchor's own, and those of its sub-anchor
+// for the workspace numbers given out (numbers) and the guard's port.
+func filterRules(numbers []int) (anchor, samTools string) {
 	anchor = strings.Join([]string{
 		// A cloud host's metadata service hands out that host's credentials to anything that asks.
 		fmt.Sprintf("block return out quick from any to %s user %d >< %d", metadataNetwork, firstUserID-1, firstUserID+accountLimit+1),
-		fmt.Sprintf("block return in quick on lo0 proto tcp from any to any port %s user != 0", samToolsRange()),
-		fmt.Sprintf("anchor %q out on lo0 proto tcp from any to any port %s", samToolsSubAnchor, samToolsRange()),
+		fmt.Sprintf("anchor %q on lo0 proto tcp from any to any port %s", samToolsSubAnchor, samToolsRange()),
 	}, "\n") + "\n"
 	var rules strings.Builder
-	for number := range accountLimit {
-		ports := samToolsPortsOf(number)
-		fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %d:%d user != %d\n",
-			ports[0], ports[len(ports)-1], firstUserID+number)
+	keep := func(ports string, owner int) {
+		fmt.Fprintf(&rules, "block return in quick on lo0 proto tcp from any to any port %s user != 0\n", ports)
+		fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %s user != %d\n", ports, owner)
 	}
-	fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %d user != %d\n", samToolsProbePort, probeOwner)
+	for _, number := range numbers {
+		keep(blockPorts(number), firstUserID+number)
+	}
+	keep(strconv.Itoa(samToolsProbePort), probeOwner)
 	return anchor, rules.String()
 }
 
-// loadFilter puts the rules in place and turns the packet filter on. The sub-anchor goes first, so the
-// anchor never sends traffic into it while it is empty.
-func loadFilter(ctx context.Context) error {
-	for _, id := range []int{probeOwner, probeOutsider} {
-		if found, err := user.LookupId(strconv.Itoa(id)); err == nil {
-			return fmt.Errorf("account %s of this Mac has user id %d, which SAM checks its packet filter with", found.Username, id)
-		}
+// blockPorts is the number's block as the packet filter writes a range of ports.
+func blockPorts(number int) string {
+	ports := samToolsPortsOf(number)
+	return fmt.Sprintf("%d:%d", ports[0], ports[len(ports)-1])
+}
+
+// loadPF replaces an anchor's rules. Tests replace it.
+var loadPF = func(ctx context.Context, anchor, rules string) error {
+	cmd := exec.CommandContext(ctx, "/sbin/pfctl", "-a", anchor, "-f", "-")
+	cmd.Stdin = strings.NewReader(rules)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("load the packet filter rules of %s: %w: %s", anchor, err, strings.TrimSpace(string(out)))
 	}
-	anchor, samTools := filterRules()
-	for _, load := range [][2]string{{samToolsAnchor(), samTools}, {filterAnchor, anchor}} {
-		cmd := exec.CommandContext(ctx, "/sbin/pfctl", "-a", load[0], "-f", "-")
-		cmd.Stdin = strings.NewReader(load[1])
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("load the packet filter rules of %s: %w: %s", load[0], err, strings.TrimSpace(string(out)))
-		}
+	return nil
+}
+
+// samToolsRulesErr is why the account rules are not in place, or nil once they are. numbering guards
+// it. The guard reports it, so the Mac's owner sees what to change.
+var samToolsRulesErr error
+
+// samToolsRulesTimeout bounds loading the account rules.
+const samToolsRulesTimeout = 10 * time.Second
+
+// loadFilter puts the rules in place and turns the packet filter on. Without the anchor's own rules
+// the service does not start: they keep the metadata service from the chats. Account rules that
+// cannot be loaded only keep SAM tools off, with the reason recorded at every check (GuardSamTools).
+// The sub-anchor goes first, so the anchor never sends traffic into it while it is empty.
+func loadFilter(ctx context.Context, layout Layout) error {
+	numbering.Lock()
+	defer numbering.Unlock()
+	reloadSamToolsRulesLocked(ctx, layout)
+	anchor, _ := filterRules(nil)
+	if err := loadPF(ctx, filterAnchor, anchor); err != nil {
+		return err
 	}
 	return command(ctx, "/sbin/pfctl", "-E")
+}
+
+// reloadSamToolsRules puts the rules for the numbers given out now in place. It runs after a number
+// is freed; claim does it before a new number's account runs anything.
+func (a accountLauncher) ReloadSamToolsRules(ctx context.Context) {
+	numbering.Lock()
+	defer numbering.Unlock()
+	reloadSamToolsRulesLocked(ctx, a.layout)
+}
+
+func reloadSamToolsRulesLocked(ctx context.Context, layout Layout) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), samToolsRulesTimeout)
+	defer cancel()
+	samToolsRulesErr = func() error {
+		for _, id := range []int{probeOwner, probeOutsider} {
+			if found, err := user.LookupId(strconv.Itoa(id)); err == nil {
+				return fmt.Errorf("account %q of this Mac has user id %d, which SAM keeps for checking its packet filter: give that account another user id, then restart SAM's service on this Mac", found.Username, id)
+			}
+		}
+		numbers, err := givenOut(layout)
+		if err != nil {
+			return fmt.Errorf("the workspaces of this Mac could not be listed: %w", err)
+		}
+		_, rules := filterRules(numbers)
+		return loadPF(ctx, samToolsAnchor(), rules)
+	}()
+	if samToolsRulesErr != nil {
+		slog.Error("machine: SAM tools packet filter rules not loaded; SAM tools are off on this Mac", "error", samToolsRulesErr)
+	}
+}
+
+// givenOut lists the numbers that workspaces have, from the links to their folders. The caller holds
+// numbering.
+func givenOut(layout Layout) ([]int, error) {
+	entries, err := os.ReadDir(layout.Slots())
+	if err != nil {
+		return nil, err
+	}
+	var numbers []int
+	for _, entry := range entries {
+		number, err := (accountLauncher{layout}).number(layout.SlotDir(entry.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // deleted since
+		}
+		if err != nil {
+			return nil, err
+		}
+		numbers = append(numbers, number)
+	}
+	slices.Sort(numbers)
+	return slices.Compact(numbers), nil
 }
 
 // Namespace: a slot on a Mac is a user account on the machine's own network. Its listeners are on the
@@ -135,11 +213,15 @@ func (a accountLauncher) SamToolsPorts(workspaceID string) ([]int, error) {
 // it once the number is a workspace's.
 func samToolsBlockFree(number int) bool {
 	for _, port := range samToolsPortsOf(number) {
+		// Another failure is the service's own (no file descriptors left, say): holding the block
+		// records it.
 		listener, err := net.Listen("tcp", loopbackPort(port))
-		if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
 			return false
 		}
-		_ = listener.Close()
+		if err == nil {
+			_ = listener.Close()
+		}
 	}
 	return true
 }
@@ -154,10 +236,20 @@ var errFilterMissing = errors.New("the packet filter rules that keep SAM tools t
 // and refuses another user. That test is what counts: it also fails when another rule set no longer
 // reaches SAM's anchor or lets traffic pass before it. The first half proves the test itself works,
 // so a test connection that fails for another reason does not pass for a refusal.
-func (accountLauncher) GuardSamTools(ctx context.Context, probe int) error {
+func (a accountLauncher) GuardSamTools(ctx context.Context, probe int) error {
 	ctx, cancel := context.WithTimeout(ctx, samToolsGuardTimeout)
 	defer cancel()
-	return guardFilter(ctx, probe, macFilter{})
+	// Numbers are not given out or freed while the rules are read, so the two agree.
+	numbering.Lock()
+	defer numbering.Unlock()
+	if samToolsRulesErr != nil {
+		return fmt.Errorf("%w: %v", errFilterMissing, samToolsRulesErr)
+	}
+	numbers, err := givenOut(a.layout)
+	if err != nil {
+		return fmt.Errorf("%w: the workspaces of this Mac could not be listed: %v", errFilterMissing, err)
+	}
+	return guardFilter(ctx, probe, numbers, macFilter{})
 }
 
 // filterSystem is what guardFilter asks: pfctl's answers, and a test connection as a user.
@@ -190,7 +282,7 @@ func refusal(err error) (refused bool, _ error) {
 	return false, err
 }
 
-func guardFilter(ctx context.Context, probe int, sys filterSystem) error {
+func guardFilter(ctx context.Context, probe int, numbers []int, sys filterSystem) error {
 	info, err := sys.pfctl(ctx, "-s", "info")
 	if err != nil {
 		return fmt.Errorf("%w: %v", errFilterMissing, err)
@@ -199,12 +291,19 @@ func guardFilter(ctx context.Context, probe int, sys filterSystem) error {
 		return fmt.Errorf("%w: the packet filter is off", errFilterMissing)
 	}
 	rules, err := sys.pfctl(ctx, "-a", filterAnchor, "-s", "rules")
-	if err != nil || strings.Count(rules, "port "+samToolsRange()) != 2 || !strings.Contains(rules, samToolsSubAnchor) {
+	if err != nil || !strings.Contains(rules, fmt.Sprintf("anchor %q", samToolsSubAnchor)) || !strings.Contains(rules, "port "+samToolsRange()) {
 		return fmt.Errorf("%w: the anchor %s lost its rules", errFilterMissing, filterAnchor)
 	}
+	// Each workspace's block, and the guard's port, has its two rules. A rule for a number freed
+	// since only refuses more, and the next reload drops it.
 	rules, err = sys.pfctl(ctx, "-a", samToolsAnchor(), "-s", "rules")
-	if count := strings.Count(rules, "block"); err != nil || count != accountLimit+1 {
-		return fmt.Errorf("%w: %d of %d account rules in %s", errFilterMissing, count, accountLimit+1, samToolsAnchor())
+	if err != nil {
+		return fmt.Errorf("%w: the rules of %s could not be read: %v", errFilterMissing, samToolsAnchor(), err)
+	}
+	for _, ports := range append(mapNumbers(numbers, blockPorts), strconv.Itoa(samToolsProbePort)) {
+		if portRules(rules, ports) != 2 {
+			return fmt.Errorf("%w: %s lacks the rules of ports %s", errFilterMissing, samToolsAnchor(), ports)
+		}
 	}
 	if probe != samToolsProbePort {
 		return fmt.Errorf("%w: the check's own port %d is not held", errFilterMissing, samToolsProbePort)
@@ -222,4 +321,22 @@ func guardFilter(ctx context.Context, probe int, sys filterSystem) error {
 		return fmt.Errorf("%w: another user reached port %d", errFilterMissing, probe)
 	}
 	return nil
+}
+
+func mapNumbers(numbers []int, f func(int) string) []string {
+	out := make([]string, len(numbers))
+	for i, number := range numbers {
+		out[i] = f(number)
+	}
+	return out
+}
+
+// portRules counts the rules for ports, written "port 48000" or, as pfctl prints one port, "port = 48000".
+func portRules(rules, ports string) (count int) {
+	for _, line := range strings.Split(rules, "\n") {
+		if strings.Contains(line+" ", "port "+ports+" ") || strings.Contains(line+" ", "port = "+ports+" ") {
+			count++
+		}
+	}
+	return count
 }

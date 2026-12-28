@@ -5,8 +5,31 @@ import (
 	"errors"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 )
+
+// The tests load packet filter rules into this record instead of pfctl, once for the whole package,
+// so no test swaps the loader while another's goroutines may use it.
+var pfLoaded = struct {
+	sync.Mutex
+	rules map[string]string
+}{rules: map[string]string{}}
+
+func init() {
+	loadPF = func(_ context.Context, anchor, rules string) error {
+		pfLoaded.Lock()
+		defer pfLoaded.Unlock()
+		pfLoaded.rules[anchor] = rules
+		return nil
+	}
+}
+
+func loadedSamToolsRules() string {
+	pfLoaded.Lock()
+	defer pfLoaded.Unlock()
+	return pfLoaded.rules[samToolsAnchor()]
+}
 
 // fakeFilter answers as a Mac whose rules are in force, unless a test changes an answer.
 type fakeFilter struct {
@@ -16,8 +39,9 @@ type fakeFilter struct {
 	users                  []int
 }
 
+// inForce has workspaces numbered 0 and 3.
 func inForce() *fakeFilter {
-	anchor, accounts := filterRules()
+	anchor, accounts := filterRules([]int{0, 3})
 	return &fakeFilter{
 		info: "Status: Enabled for 3 days\n", anchor: anchor, accounts: accounts,
 		owner:    func() (bool, error) { return false, nil },
@@ -52,11 +76,11 @@ func (f *fakeFilter) connection(_ context.Context, user, port int) (bool, error)
 }
 
 func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
-	if err := guardFilter(t.Context(), samToolsProbePort, inForce()); err != nil {
+	if err := guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, inForce()); err != nil {
 		t.Fatalf("rules in force failed the check: %v", err)
 	}
 	f := inForce()
-	_ = guardFilter(t.Context(), samToolsProbePort, f)
+	_ = guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, f)
 	if len(f.users) != 2 || f.users[0] != probeOwner || f.users[1] != probeOutsider {
 		t.Errorf("tested as users %v, not the check's own two", f.users)
 	}
@@ -68,6 +92,8 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 		"anchor flushed":          func(f *fakeFilter) { f.anchor = "" },
 		"anchor lost its jump":    func(f *fakeFilter) { f.anchor = strings.ReplaceAll(f.anchor, "anchor \"samtools\"", "pass") },
 		"one account rule gone":   func(f *fakeFilter) { f.accounts = f.accounts[strings.Index(f.accounts, "\n")+1:] },
+		"a block's rules gone":    func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, "40024:40031", "40032:40039") },
+		"guard port rules gone":   func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, "port 48000 ", "port 48001 ") },
 		"account rules flushed":   func(f *fakeFilter) { f.accounts = "" },
 		"owner refused":           func(f *fakeFilter) { f.owner = func() (bool, error) { return true, nil } },
 		"outsider connects":       func(f *fakeFilter) { f.outsider = func() (bool, error) { return false, nil } },
@@ -76,11 +102,11 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 	} {
 		f := inForce()
 		change(f)
-		if err := guardFilter(t.Context(), samToolsProbePort, f); !errors.Is(err, errFilterMissing) {
+		if err := guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := guardFilter(t.Context(), 0, inForce()); !errors.Is(err, errFilterMissing) {
+	if err := guardFilter(t.Context(), 0, []int{0, 3}, inForce()); !errors.Is(err, errFilterMissing) {
 		t.Errorf("the check passed without its own port: %v", err)
 	}
 
@@ -93,5 +119,19 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 	}
 	if refused, err := refusal(nil); refused || err != nil {
 		t.Errorf("exit 0: %v %v", refused, err)
+	}
+}
+
+// pfctl prints a single port as "port = 48000"; that counts as the rule too.
+func TestTheFilterCheckReadsOnePortAsPfctlPrintsIt(t *testing.T) {
+	f := inForce()
+	f.accounts = strings.ReplaceAll(f.accounts, "port 48000 ", "port = 48000 ")
+	if err := guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, f); err != nil {
+		t.Fatal(err)
+	}
+	// A rule left for a number freed since only refuses more.
+	f = inForce()
+	if err := guardFilter(t.Context(), samToolsProbePort, []int{3}, f); err != nil {
+		t.Fatal(err)
 	}
 }

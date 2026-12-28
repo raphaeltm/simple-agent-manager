@@ -16,6 +16,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/samtools"
@@ -141,21 +142,25 @@ type portBlock struct {
 	held  map[int]*heldPort
 }
 
-// hold binds every port of the block that it does not hold yet, and returns the ones that someone
-// else has bound.
-func (b *portBlock) hold() (taken []int) {
+// hold binds every port of the block that it does not hold yet. It returns the ones that someone else
+// has bound, and why it could not bind others (out of file descriptors, say).
+func (b *portBlock) hold() (taken []int, failed error) {
+	var errs []error
 	for _, port := range b.ports {
 		if b.held[port] != nil {
 			continue
 		}
 		h, err := holdPort(port)
-		if err != nil {
+		switch {
+		case errors.Is(err, syscall.EADDRINUSE):
 			taken = append(taken, port)
-			continue
+		case err != nil:
+			errs = append(errs, err)
+		default:
+			b.held[port] = h
 		}
-		b.held[port] = h
 	}
-	return taken
+	return taken, errors.Join(errs...)
 }
 
 func (b *portBlock) release() {
@@ -192,8 +197,13 @@ func (m *slotManager) holdSamToolsPorts(workspaceID string) error {
 		block = &portBlock{ports: ports, held: map[int]*heldPort{}}
 	}
 	l.blocks[workspaceID] = block
-	taken := block.hold()
+	taken, failed := block.hold()
 	l.mu.Unlock()
+	if failed != nil {
+		m.reportSamTools(workspaceID, "sam_tools_ports_unheld", "SAM could not hold SAM tools ports of this workspace, and its chats on them have no SAM tools until it can (tried again at every check): "+failed.Error())
+	} else {
+		m.resolveSamTools(workspaceID, "sam_tools_ports_unheld", "SAM holds this workspace's SAM tools ports again")
+	}
 	if len(taken) > 0 {
 		// Recorded now and tried again at the next check (sam_tools_holder.go). Holding the ports
 		// across a restart of this service is idea 01MAYK04VCJV6MBHG9RT19ZDG7.
@@ -238,7 +248,12 @@ func (l *samToolsListeners) borrowedConfig(workspaceID string, port int) (cfgLis
 		return nil, nil, errors.New("the workspace's SAM tools ports are not held")
 	}
 	if block.held[port] == nil {
-		if taken := block.hold(); block.held[port] == nil {
+		taken, failed := block.hold()
+		switch {
+		case block.held[port] != nil:
+		case failed != nil && !slices.Contains(taken, port):
+			return nil, nil, fmt.Errorf("SAM tools port %d could not be held: %w", port, failed)
+		default:
 			return nil, nil, fmt.Errorf("SAM tools port %d is held by another program (%d of the block are)", port, len(taken))
 		}
 	}

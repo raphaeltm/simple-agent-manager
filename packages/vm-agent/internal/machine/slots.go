@@ -468,7 +468,7 @@ func (m *slotManager) remove(ctx context.Context, workspaceID string) error {
 	if err := m.layout.deleteSlotDir(ctx, workspaceID); err != nil {
 		return err
 	}
-	return m.forget(workspaceID)
+	return m.forgetRemoved(ctx, workspaceID)
 }
 
 // forget deletes what the supervisor itself wrote down about a slot.

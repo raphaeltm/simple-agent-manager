@@ -40,8 +40,9 @@ func (l macLauncher) Namespace(ctx context.Context, id string) (samtools.Contain
 	return l.accounts.Namespace(ctx, id)
 }
 
-func (l macLauncher) SamToolsPorts(id string) ([]int, error) { return l.accounts.SamToolsPorts(id) }
-func (l macLauncher) SamToolsProbe() int                     { return l.accounts.SamToolsProbe() }
+func (l macLauncher) SamToolsPorts(id string) ([]int, error)  { return l.accounts.SamToolsPorts(id) }
+func (l macLauncher) ReloadSamToolsRules(ctx context.Context) { l.accounts.ReloadSamToolsRules(ctx) }
+func (l macLauncher) SamToolsProbe() int                      { return l.accounts.SamToolsProbe() }
 
 // SamToolsPortHolder answers what the test set, as lsof would on a Mac.
 func (l macLauncher) SamToolsPortHolder(context.Context, int) (int, error) {
