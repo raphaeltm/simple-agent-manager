@@ -223,6 +223,26 @@ Stop route. It keys on the node the workspace ran on, never on the task that pro
 it skips user-owned, deployment, Instant and occupied nodes, nodes that are already warm, and
 nodes the cleanup sweep could not later destroy. A failed handoff destroys nothing.
 
+Any workspace placed on a warm node ends its warm window, whichever path placed it. A warm claim
+(`tryClaim()`) does so itself. The other placement writes (`reserveWorkspacePlacement()`,
+`attachPrecreatedWorkspacePlacement()` and `reserveWorkspaceRestart()` in
+`apps/api/src/services/workspace-placement.ts`) clear `nodes.warm_since` in the same D1 batch and
+then call `markActive()` (`runPlacementEndingWarmWindow()` in
+`apps/api/src/services/node-warm-placement.ts`). So "already warm" means no workspace was placed
+since the window started, and the window restarts when the reused node's last workspace leaves.
+`markActive()` only acts on a warm node that has an active workspace in D1; it never takes a claim
+or touches a destroying node.
+
+Every refused warm claim is recorded as a `claim_refused` row in `node_lifecycle_decisions`, with a
+reason naming the refusing check: `node_active`, `node_destroying`, `claimed_by_other_task`,
+`source_task_revoked`, `task_missing`, `task_terminal`, `node_not_running`, `incumbent_claim`,
+`recovery_guard_unmet` or `claim_write_refused` from NodeLifecycle, and `not_authoritative`,
+`node_no_longer_warm`, `agent_version_incompatible`, `insufficient_resources`, `startup_backlog`,
+`selection_unresolved`,
+`no_capacity_after_claim`, `claim_threw` or `no_lifecycle_state` (NodeLifecycle held no state, so
+it had no node id to record against) from the TaskRunner's claim loop
+(`apps/api/src/durable-objects/task-runner/warm-node-claim.ts`).
+
 The cron cleanup sweep backstops every path that still misses the handoff
 (`sweepEmptyNodeWarmHandoff()` in `apps/api/src/scheduled/node-cleanup/empty-node-warm-handoff.ts`).
 A running, healthy, managed workspace VM with no live workspace, no `warm_since`, no recent

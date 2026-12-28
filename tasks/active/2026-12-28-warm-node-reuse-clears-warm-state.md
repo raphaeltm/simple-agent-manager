@@ -55,20 +55,51 @@ returned not claimed with no decision row and no log. Every refusal branch is si
 
 ## Checklist
 
-- [ ] Placement writers clear `warm_since` atomically (reserve, attach, restart)
-- [ ] `markActive` guarded (warm + occupied only, serialized) and called after a cleared mark
-- [ ] Named refusal reasons in `tryClaimSerialized` + `claim_refused` decision
-- [ ] TaskRunner claim loop logs refusals and records thrown errors
-- [ ] Fix the stale comment in `warm-node-claim.ts`
-- [ ] Tests: running-path reuse → workspace leaves → warm window restarts, node survives old
+- [x] Placement writers clear `warm_since` atomically (reserve, attach, restart)
+- [x] `markActive` guarded (warm + occupied only, serialized) and called after a cleared mark
+- [x] Named refusal reasons in `tryClaimSerialized` + `claim_refused` decision
+- [x] TaskRunner claim loop logs refusals and records thrown errors
+- [x] Fix the stale comment in `warm-node-claim.ts`
+- [x] Tests: running-path reuse → workspace leaves → warm window restarts, node survives old
       deadline; claim-path control; each refusal reason; each guard proven by deletion
-- [ ] Round-trip budget test and placement tests still green
-- [ ] Staging: reproduce A with reasons recorded; verify B end to end; clean up
+- [x] TaskRunner pre-loop filters (authority, agent version, resources, selection, startup
+      backlog) record the warm nodes they drop, so a node that never reaches `tryClaim` is visible
+- [x] Round-trip budget test and placement tests still green
+- [x] Staging: reproduce A with reasons recorded (not reproduced, see notes); verify B end to end; clean up
 - [ ] Notes on both ideas; result to parent task
+
+- [x] Docs: `architecture/durable-objects.md` describes placement ending a warm window and the
+      named refusal reasons
+
+## Implementation notes
+
+- Tests: `tests/workers/warm-node-reuse-window.test.ts` (running-node incident, claim-path control,
+  TaskRunner `claim_threw`, failed `markActive` degraded path),
+  `tests/workers/node-lifecycle-claim-refusals.test.ts` (one case per DO refusal reason plus a
+  control), `workspace-resource-capacity-races.test.ts` (a refused placement keeps the warm mark).
+- A test fixture showed a claim written a year earlier still blocks the node: the persist
+  predicate's incumbent check has no time bound. Production 2026-12-28 has no stale holders (2
+  live `in_progress` claims, none older than a day, none on warm nodes), so it is not the live
+  cause of A; recorded for the staging reproduction.
+- A failed `markActive` after the D1 clear is safe: the alarm's D1 fence keeps the occupied node
+  (`warm_handoff_preserved`), and the handoff no longer reads it as `already_warm`, so the window
+  restarts (tested).
+
+- Staging2, deployed `cd47909a2` (2026-12-28): T1 provisioned node `01MAX52BXB9K3DEMYMMEF56WPM`,
+  its workspace left → `handed_to_warm` (warm until 02:20:50Z). T2 claimed it normally
+  (`claimed` / `warm_node_reused`): **A did not reproduce.** A workspace then created directly on
+  the warm node (`POST /api/workspaces` with `nodeId`, the `reserveWorkspacePlacement` path)
+  recorded `marked_active` / `workspace_placed` and cleared `warm_since`; deleting it recorded
+  `handed_to_warm` with a new deadline 02:28:28Z (the old code would have skipped `already_warm`
+  and kept 02:25:42Z). Node, tasks and chats deleted afterwards.
+- The original staging2 A tasks' `placement_explanation_json` holds only the running-node ranking;
+  the warm path left nothing, which fits a silent pre-loop drop (the TaskRunner filters before
+  `tryClaim` recorded nothing). Those drops are now recorded with a reason; A stays open until a
+  recurrence names one.
 
 ## Acceptance criteria
 
-- [ ] Any placement on a warm node clears D1 `warm_since` and the DO warm status
-- [ ] After the reusing workspace leaves, the warm window restarts from that moment
-- [ ] Every claim refusal records a named, aggregatable reason
-- [ ] A is reproduced and fixed, or the PR and idea say plainly that it is still open
+- [x] Any placement on a warm node clears D1 `warm_since` and the DO warm status
+- [x] After the reusing workspace leaves, the warm window restarts from that moment
+- [x] Every claim refusal records a named, aggregatable reason
+- [x] A is reproduced and fixed, or the PR and idea say plainly that it is still open

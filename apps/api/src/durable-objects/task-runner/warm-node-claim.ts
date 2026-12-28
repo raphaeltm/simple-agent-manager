@@ -317,15 +317,21 @@ export async function tryClaimWarmNode(
     warmNodes.results.map((node) => node.id)
   );
   const authoritativeWarmNodes = await currentReusableNodeIds(state, rc, warmNodes.results);
+  // A warm node dropped here never reaches `tryClaim`, so it is recorded with its reason too.
+  const dropped: Array<{ nodeId: string; reason: string }> = [];
   const sorted = warmNodes.results
-    .filter((node) => authoritativeWarmNodes.has(node.id))
-    .filter((node) =>
-      isNodeAgentVersionCompatible(node.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION)
-    )
-    .filter((node) => nodeSatisfiesTaskResources(node, state))
     .flatMap((node) => {
+      const drop = (reason: string) => {
+        dropped.push({ nodeId: node.id, reason });
+        return [];
+      };
+      if (!authoritativeWarmNodes.has(node.id)) return drop('not_authoritative');
+      if (!isNodeAgentVersionCompatible(node.agentVersion, rc.env.VM_AGENT_REQUIRED_VERSION)) {
+        return drop('agent_version_incompatible');
+      }
+      if (!nodeSatisfiesTaskResources(node, state)) return drop('insufficient_resources');
       const selection = resolveReusableNodeSelection(state, node);
-      if (!selection) return [];
+      if (!selection) return drop('selection_unresolved');
       const signals = normalizePlacementHostSignals({
         node,
         usage: warmUsage.get(node.id),
@@ -338,10 +344,13 @@ export async function tryClaimWarmNode(
       // to the occupied ranking, which weighs its queue against the alternatives. A lightweight
       // setup in progress is not counted: it holds no build slot, so a run here waits behind
       // nothing, and the final reservation still enforces capacity.
-      if (signals.startupBacklog > 0) return [];
+      if (signals.startupBacklog > 0) return drop('startup_backlog');
       return [{ ...node, selection, signals }];
     })
     .sort((a, b) => compareReusableHosts(state, a, b));
+  for (const { nodeId, reason } of dropped) {
+    await noteWarmClaimRefused(state, rc, nodeId, { reason, recorded: false });
+  }
 
   for (const warmNode of sorted) {
     try {

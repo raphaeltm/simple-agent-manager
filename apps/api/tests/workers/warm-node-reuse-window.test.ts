@@ -308,3 +308,31 @@ describe('placement whose NodeLifecycle update fails', () => {
     expect(rewarmed!.warmSince!).toBeGreaterThan(oldWarmSince + HOUR / 2);
   });
 });
+
+describe('a warm node the TaskRunner drops before claiming', () => {
+  it('records why, although NodeLifecycle never saw a claim', async () => {
+    const f = await warmFreshStart();
+    await warmNodeWithExpiredWindow(f);
+    await env.DATABASE.prepare("UPDATE nodes SET agent_version = 'an-older-agent' WHERE id = ?")
+      .bind(f.nodeId)
+      .run();
+
+    // No other host can take the run, so the start does not finish; only the record matters.
+    await runWarmStart(f).catch(() => undefined);
+
+    const rows = await env.DATABASE.prepare(
+      `SELECT source, decision, reason FROM node_lifecycle_decisions
+        WHERE node_id = ? AND decision IN ('claim_refused', 'claimed')`
+    )
+      .bind(f.nodeId)
+      .all<{ source: string; decision: string; reason: string }>();
+    expect(rows.results).toContainEqual({
+      source: 'task_runner',
+      decision: 'claim_refused',
+      reason: 'agent_version_incompatible',
+    });
+    expect(rows.results.map((row) => row.decision)).not.toContain('claimed');
+    // Liveness: the node is still the warm node the start looked at.
+    expect((await lifecycleState(f.nodeId))?.status).toBe('warm');
+  });
+});
