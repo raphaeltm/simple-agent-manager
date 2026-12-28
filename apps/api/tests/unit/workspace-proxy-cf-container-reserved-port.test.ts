@@ -24,7 +24,9 @@ let workspaceResult: {
   status: string;
   userId?: string;
   portsPublicEnabled?: boolean;
+  projectId?: string | null;
 } | null = null;
+let agentVersion: string | null = null;
 let nodeRuntime: 'vm' | 'cf-container' = 'cf-container';
 const terminalSessionResult = {
   sessionId: 'session-1',
@@ -58,7 +60,7 @@ vi.mock('drizzle-orm/d1', () => ({
   drizzle: vi.fn(() => ({
     select: vi.fn((selection?: Record<string, unknown>) => {
       const getResult = async () => {
-        if (selection && 'runtime' in selection) return { runtime: nodeRuntime };
+        if (selection && 'runtime' in selection) return { runtime: nodeRuntime, agentVersion };
         if (selection && 'sessionId' in selection) return terminalSessionResult;
         if (selection && 'value' in selection) return null;
         return workspaceResult;
@@ -112,6 +114,7 @@ describe('cf-container workspace port routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     nodeRuntime = 'cf-container';
+    agentVersion = null;
     workspaceResult = {
       nodeId: 'node-1',
       status: 'running',
@@ -373,6 +376,30 @@ describe('cf-container workspace port routes', () => {
     const [forwarded] = proxyHttp.mock.calls[0] as [Request, number];
     expect(forwarded.headers.get('authorization')).toBe('Bearer app-own-token');
   });
+
+  it.each([
+    [null, 'current', 'current', null],
+    ['project-1', 'current', 'current', 'FR'],
+    ['project-1', 'old', 'current', null],
+    ['project-1', null, 'current', null],
+    ['project-1', 'old', '', null],
+  ] as const)(
+    'takes preview country only from the edge for project %s on agent %s with required version %s',
+    async (projectId, version, required, expected) => {
+      agentVersion = version;
+      nodeRuntime = 'vm';
+      workspaceResult!.projectId = projectId;
+      const request = publicPortRequest(3000);
+      request.headers.set('X-SAM-Preview-Country', 'XX');
+      Object.defineProperty(request, 'cf', { value: { country: 'FR' } });
+      const response = await worker.default.fetch(
+        request,
+        containerEnv({ VM_AGENT_REQUIRED_VERSION: required })
+      );
+      expect(response.status).toBe(200);
+      expect(forwardedRequest('vm').headers.get('X-SAM-Preview-Country')).toEqual(expected);
+    }
+  );
 
   it('leaves VM runtime port routing unchanged for the same port number', async () => {
     nodeRuntime = 'vm';

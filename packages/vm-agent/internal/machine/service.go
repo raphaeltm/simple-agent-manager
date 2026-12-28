@@ -102,15 +102,22 @@ func renewDefinition(path, definition string) error {
 	return replaceFile(path, []byte(definition), 0o644)
 }
 
-func (s launchdService) Start(ctx context.Context) error {
-	if s.Runs(ctx) {
-		if err := s.Stop(ctx); err != nil {
-			return err
-		}
+func (launchdService) Start(ctx context.Context) error {
+	return startDaemon(ctx, launchdName, launchdService{}.Path())
+}
+
+func (launchdService) Runs(ctx context.Context) bool { return daemonRuns(ctx, launchdName) }
+
+func (launchdService) Stop(ctx context.Context) error { return stopDaemon(ctx, launchdName) }
+
+// startDaemon has launchd run what a definition says, also after a restart of the Mac.
+func startDaemon(ctx context.Context, name, definition string) error {
+	if err := stopDaemon(ctx, name); err != nil {
+		return err
 	}
 	var err error
 	for range bootstrapAttempts { // launchd may still be ending the old one
-		if err = command(ctx, "/bin/launchctl", "bootstrap", "system", s.Path()); err == nil {
+		if err = command(ctx, "/bin/launchctl", "bootstrap", "system", definition); err == nil {
 			return nil
 		}
 		pause(ctx, bootstrapPause)
@@ -118,14 +125,14 @@ func (s launchdService) Start(ctx context.Context) error {
 	return err
 }
 
-func (launchdService) Runs(ctx context.Context) bool {
-	return command(ctx, "/bin/launchctl", "print", "system/"+launchdName) == nil
+func daemonRuns(ctx context.Context, name string) bool {
+	return command(ctx, "/bin/launchctl", "print", "system/"+name) == nil
 }
 
-// Stop is told apart from a service that was never loaded, which has nothing to stop.
-func (s launchdService) Stop(ctx context.Context) error {
-	if !s.Runs(ctx) {
+// stopDaemon tells a daemon that ended from one that was never loaded, which has nothing to stop.
+func stopDaemon(ctx context.Context, name string) error {
+	if !daemonRuns(ctx, name) {
 		return nil
 	}
-	return command(ctx, "/bin/launchctl", "bootout", "system/"+launchdName)
+	return command(ctx, "/bin/launchctl", "bootout", "system/"+name)
 }

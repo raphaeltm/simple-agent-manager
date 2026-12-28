@@ -11,6 +11,7 @@ import {
 
 import type { Env } from '../../env';
 import { operationDeps } from '../../operation-ports';
+import { getNetworkAudit } from '../../services/network-audit';
 import * as projectDataService from '../../services/project-data';
 import {
   getMcpLimits,
@@ -65,6 +66,12 @@ export async function handleGetResourceHistory(
   tokenData: McpTokenData,
   env: Env
 ): Promise<JsonRpcResponse> {
+  if (params.projectNetworkAudit === true) {
+    return prettyJsonTextResult(
+      requestId,
+      await getNetworkAudit(env, tokenData.projectId, params.networkAuditFilter)
+    );
+  }
   const explicitSessionId = parseOptionalScope(params.sessionId);
   const explicitTaskId = parseOptionalScope(params.taskId);
   const explicitWorkspaceId = parseOptionalScope(params.workspaceId);

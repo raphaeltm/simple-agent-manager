@@ -28,6 +28,7 @@ export type WorkspaceDeletionCallbackKind =
   | 'mcp_token_rotation'
   | 'mcp_token_renewal'
   | 'messages'
+  | 'network_audit'
   | 'node_acp_heartbeat'
   | 'provisioning_failed'
   | 'ready'

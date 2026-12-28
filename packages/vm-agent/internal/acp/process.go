@@ -108,6 +108,8 @@ func (LocalLauncher) Start(cfg ProcessConfig) (*AgentProcess, error) {
 
 // ProcessConfig holds configuration for spawning an agent process.
 type ProcessConfig struct {
+	// Only SAM's HTTPS relay requires bypassing local tools.
+	auditRelay bool
 	// DockerExecutable is an absolute host CLI path. Empty uses DefaultDockerExecutable.
 	DockerExecutable string
 	// ContainerID is the Docker container to exec into.
