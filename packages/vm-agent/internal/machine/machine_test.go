@@ -942,8 +942,8 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 	}
 	return processUsage(out)
 }
-func (l *processLauncher) RemoveAll(context.Context) error             { return nil }
-func (l *processLauncher) ShieldsSecret() bool                         { return false }
+func (l *processLauncher) RemoveAll(context.Context) error { return nil }
+func (l *processLauncher) ShieldsSecret() bool             { return false }
 func (l *processLauncher) Namespace(context.Context, string) (samtools.ContainerNamespace, error) {
 	return samtools.ContainerNamespace{}, errNoSlotNetwork
 }

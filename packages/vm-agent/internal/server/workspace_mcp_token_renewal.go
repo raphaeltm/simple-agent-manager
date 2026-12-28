@@ -268,6 +268,20 @@ func (s *Server) processSamMcpTokenRenewal(candidate samMcpTokenRenewalCandidate
 		state.nextAttempt = now.Add(s.samMcpTokenNextCheck(answer.nextCheck))
 	case samMcpTokenRenewed:
 		previous := candidate.token()
+		if answer.token == previous {
+			// The session's credential is kept by a trusted side outside this agent, which renewed it
+			// there and answered with the stand-in this agent already holds (samMcpEntryProxiedLocally):
+			// the running agent is already using the renewed token, so nothing restarts.
+			state = samMcpTokenRenewalState{
+				token:       previous,
+				expiresAt:   answer.expiresAt,
+				nextAttempt: now.Add(s.samMcpTokenNextCheck(answer.nextCheck)),
+			}
+			slog.Info("Renewed SAM MCP token held outside this agent",
+				"workspace", candidate.workspaceID, "session", candidate.sessionID,
+				"expiresAt", answer.expiresAt.UTC().Format(time.RFC3339))
+			return
+		}
 		entries := append([]acp.McpServerEntry(nil), candidate.entries...)
 		entries[candidate.index].Token = answer.token
 		if !s.installRotatedSessionMcpServers(candidate.workspaceID, candidate.sessionID, previous, entries) {
