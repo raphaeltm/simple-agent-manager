@@ -226,7 +226,7 @@ func TestSamToolsProxy_ContainerChangedDuringOpenClosesTheListener(t *testing.T)
 					}
 					return pid, nil
 				}
-				c.Proxy.Listen = func(string) (net.Listener, error) {
+				c.Proxy.Listen = func(string, int) (net.Listener, error) {
 					l, err := net.Listen("tcp", "127.0.0.1:0")
 					mu.Lock()
 					opened = append(opened, l)

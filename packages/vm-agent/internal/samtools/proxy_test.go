@@ -418,3 +418,44 @@ func TestProxyKeepsSendingTheRequestWhileTheAnswerStarts(t *testing.T) {
 		t.Fatalf("SAM received %d request bytes, want %d", n, 2*half)
 	}
 }
+
+// A listener whose address was handed to agents reopens at the same port after its namespace's
+// owner restarted (the machine service after a slot restart), and serves with the token of then.
+func TestOpenAtReopensAtTheRecordedPort(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	tokens := &tokenBox{}
+	tokens.set("fixture-token-a")
+	first := openTestProxy(t, cp, tokens)
+	port, url := first.Port(), first.URL()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tokens.set("fixture-token-b")
+	endpoint := cp.URL + "/mcp"
+	again, err := OpenAt(Config{Transport: cp.Client().Transport, ReadHeaderTimeout: 5 * time.Second}, ContainerNamespace{}, port,
+		func() (string, string, bool) { return endpoint, *tokens.v.Load(), true })
+	if err != nil {
+		t.Fatalf("reopen at port %d: %v", port, err)
+	}
+	t.Cleanup(func() { _ = again.Close() })
+	if again.Port() != port || again.URL() != url {
+		t.Fatalf("reopened at %s, want %s", again.URL(), url)
+	}
+	res, _ := post(t, url, nil)
+	res.Body.Close()
+	seen := cp.seen()
+	if len(seen) != 1 || seen[0].auth != "Bearer fixture-token-b" {
+		t.Fatalf("upstream saw %+v, want one call with the current token", seen)
+	}
+}
+
+func TestOpenAtRefusesAPortOutOfRange(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	for _, port := range []int{-1, 65536} {
+		if _, err := OpenAt(Config{Transport: cp.Client().Transport}, ContainerNamespace{}, port,
+			func() (string, string, bool) { return "", "", false }); err == nil {
+			t.Errorf("port %d accepted", port)
+		}
+	}
+}

@@ -83,7 +83,7 @@ func startChatWithSamToolsListener(t *testing.T, s *Server, workspaceID, session
 			Enabled: true,
 			Proxy: samtools.Config{
 				Transport: sam.Client().Transport,
-				Listen:    func(string) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
+				Listen:    func(string, int) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
 			},
 			Inspector:       func(context.Context, string) (int, error) { return os.Getpid(), nil },
 			InspectTimeout:  5 * time.Second,

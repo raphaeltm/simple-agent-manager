@@ -46,16 +46,21 @@ type Config struct {
 	// IdleTimeout closes a keep-alive connection that sends no new request for this long. Zero
 	// leaves idle connections open.
 	IdleTimeout time.Duration
-	// Listen opens the listener for a namespace path. Nil uses the real namespace listener; tests
-	// that cannot enter a namespace (no CAP_SYS_ADMIN) supply a loopback one.
-	Listen func(namespacePath string) (net.Listener, error)
+	// Listen opens the listener for a namespace path on 127.0.0.1:port (0: any free port). Nil uses
+	// the real namespace listener; tests that cannot enter a namespace (no CAP_SYS_ADMIN) supply a
+	// loopback one.
+	Listen func(namespacePath string, port int) (net.Listener, error)
 	// Logger carries the chat's identity on every line this proxy logs. Nil uses slog's default.
 	Logger *slog.Logger
 }
 
 // Proxy is one chat's listener. Close it when the chat's host stops or its container changes.
 type Proxy struct {
-	server    *http.Server
+	server *http.Server
+	// listener is closed by Close itself: http.Server tracks a listener only once Serve, which runs
+	// on its own goroutine, has started, so a Close before then would leave the port bound for a
+	// moment and a reopen at the same port would fail.
+	listener  net.Listener
 	port      int
 	log       *slog.Logger
 	closeOnce sync.Once
@@ -70,6 +75,16 @@ var ErrNamespaceChanged = errors.New("samtools: container network namespace chan
 // container that ended after it was resolved cannot leave the listener in another process's
 // namespace (ErrNamespaceChanged).
 func Open(cfg Config, ns ContainerNamespace, upstream Upstream) (*Proxy, error) {
+	return OpenAt(cfg, ns, 0, upstream)
+}
+
+// OpenAt is Open on a given port of 127.0.0.1 (0: any free port). A listener that must keep its
+// address across a restart of the namespace's owner, whose agents were told that address, reopens
+// at its recorded port.
+func OpenAt(cfg Config, ns ContainerNamespace, port int, upstream Upstream) (*Proxy, error) {
+	if port < 0 || port > 65535 {
+		return nil, errors.New("samtools: port out of range")
+	}
 	if upstream == nil {
 		return nil, errors.New("samtools: upstream is required")
 	}
@@ -85,21 +100,21 @@ func Open(cfg Config, ns ContainerNamespace, upstream Upstream) (*Proxy, error) 
 	)
 	switch {
 	case cfg.Listen != nil:
-		listener, err = cfg.Listen(ns.Path)
+		listener, err = cfg.Listen(ns.Path, port)
 	case ns.Path == "":
-		listener, err = net.Listen("tcp", "127.0.0.1:0")
+		listener, err = net.Listen("tcp", loopbackAddress(port))
 	default:
-		listener, err = listenInNamespace(ns.Path, ns.ID)
+		listener, err = listenInNamespace(ns.Path, ns.ID, port)
 	}
 	if err != nil {
 		return nil, err
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
+	port = listener.Addr().(*net.TCPAddr).Port
 	log := cfg.Logger
 	if log == nil {
 		log = slog.Default()
 	}
-	p := &Proxy{port: port, log: log}
+	p := &Proxy{port: port, log: log, listener: listener}
 	p.server = &http.Server{
 		Handler:           p.handler(cfg.Transport, upstream),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
@@ -115,6 +130,8 @@ func Open(cfg Config, ns ContainerNamespace, upstream Upstream) (*Proxy, error) 
 	return p, nil
 }
 
+func loopbackAddress(port int) string { return "127.0.0.1:" + strconv.Itoa(port) }
+
 // URL is the address written into the coding agent's MCP configuration.
 func (p *Proxy) URL() string { return "http://127.0.0.1:" + strconv.Itoa(p.port) + Path }
 
@@ -124,7 +141,12 @@ func (p *Proxy) Port() int { return p.port }
 // Close stops the listener and ends in-flight requests.
 func (p *Proxy) Close() error {
 	var err error
-	p.closeOnce.Do(func() { err = p.server.Close() })
+	p.closeOnce.Do(func() {
+		err = p.server.Close()
+		if closeErr := p.listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) && err == nil {
+			err = closeErr
+		}
+	})
 	return err
 }
 
