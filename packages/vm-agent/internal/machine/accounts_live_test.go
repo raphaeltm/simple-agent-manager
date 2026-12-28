@@ -47,6 +47,19 @@ func TestAccountsOnARealMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := made.(accountLauncher)
+	// The launcher signed the agent with the hardened runtime. As built is how it was before.
+	asBuilt := os.Getenv("SAM_TEST_AGENT_AS_BUILT") == "1"
+	if err := agentMemoryProtected(ctx, layout.Binary()); err != nil {
+		t.Fatalf("the launcher left the agent unprotected: %v", err)
+	}
+	if asBuilt {
+		if err := command(ctx, "/bin/cp", os.Getenv("SAM_AGENT_BINARY"), layout.Binary()); err != nil {
+			t.Fatal(err)
+		}
+		if err := agentMemoryProtected(ctx, layout.Binary()); err == nil {
+			t.Fatal("the agent as built counts as protected")
+		}
+	}
 	// A metadata service that answers here, or a workspace that cannot reach it would prove nothing.
 	if err := command(ctx, "/sbin/ifconfig", "lo0", "alias", "169.254.169.254", "255.255.255.255"); err != nil {
 		t.Fatal(err)
@@ -186,14 +199,21 @@ func TestAccountsOnARealMac(t *testing.T) {
 			return false
 		}
 	})
-	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
-	// So the broker tells SAM the slot is shielded, the marker SAM renews its MCP token with.
+	if os.Getenv("SAM_TEST_DEVELOPER_TOOLS_OPEN") == "1" {
+		number, err := l.number(layout.SlotDir("LIVE1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		openDeveloperTools(t, accountName(number))
+	}
+	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command, asBuilt)
+	// So the broker tells SAM whether the slot is shielded, the marker SAM renews its MCP token with.
 	renew := "/api/workspaces/LIVE1/mcp-token/renew"
 	body := map[string]string{"nodeId": r.id.NodeID, "nodeToken": r.slots.get("LIVE1").Secret, "mcpToken": "mcp-LIVE1"}
 	if got := call(r.broker, "POST", "/slots/LIVE1"+renew, "workspace-token", nil, body).Code; got != http.StatusOK {
 		t.Errorf("renewal was not passed on: %d", got)
-	} else if calls := r.sam.calls(renew); len(calls) == 0 || !strings.Contains(calls[len(calls)-1].body, `"slotSecretShielded":true`) {
-		t.Error("SAM was not told a Mac slot is shielded")
+	} else if calls := r.sam.calls(renew); len(calls) == 0 || strings.Contains(calls[len(calls)-1].body, `"slotSecretShielded":true`) == asBuilt {
+		t.Errorf("SAM was told shielded=%t for a Mac slot with the agent as built=%t", !asBuilt, asBuilt)
 	}
 
 	// Its agent ends, and it puts others in the agent's place: a program of root's, and its neighbour.
@@ -255,7 +275,7 @@ func TestAccountsOnARealMac(t *testing.T) {
 		return err == nil && address != "" && got == "hi"
 	})
 	// The agent that came back got its secret the same way, and ending it with SIGQUIT leaves no core.
-	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command)
+	secretIsKeptFromTheChat(t, r.slots, "LIVE1", command, asBuilt)
 	noCoreFromTheAgent(t, r.slots, "LIVE1", command)
 
 	// Asleep: no process is left, not even one that launchd or cron would start again.

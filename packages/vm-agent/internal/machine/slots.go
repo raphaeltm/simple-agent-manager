@@ -64,8 +64,8 @@ type Slot struct {
 	// must not take this one's files.
 	Generation string `json:"generation,omitempty"`
 	// SecretShielded says the slot secret has been kept from the chat's processes since the slot was
-	// created: allocate sets it when the launcher shields the secret (launcher.ShieldsSecret), and a
-	// start by this agent without that protection clears it for good. An agent from before this field
+	// created. allocate sets it, as nobody has had the secret yet, and every start asks the launcher
+	// before it launches (launcher.ShieldsSecret): a start without the protection clears it for good. An agent from before this field
 	// does not clear it (tasks/backlog/2026-12-27-own-machine-shield-record-across-downgrade.md). It is never set later, because the secret
 	// lives as long as the slot and an earlier agent's start did not shield it; a record written before
 	// this field existed therefore stays without it until a new slot replaces it.
@@ -254,7 +254,7 @@ func (m *slotManager) allocate(req createRequest) (slot *Slot, created bool, err
 	}
 	slot = &Slot{WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, Repository: req.Repository,
 		Branch: req.Branch, CallbackToken: req.CallbackToken, Continues: req.Continues, Secret: hex.EncodeToString(secret), CreatedAt: time.Now().UTC(),
-		SecretShielded: m.launcher.ShieldsSecret()}
+		SecretShielded: true}
 	if err := writeJSONFile(m.layout.SlotFile(slot.WorkspaceID), slot); err != nil {
 		return nil, false, err
 	}
@@ -349,8 +349,8 @@ func (m *slotManager) start(ctx context.Context, slot *Slot) error {
 	spec := launchSpec{WorkspaceID: slot.WorkspaceID, Binary: m.layout.Binary(),
 		EnvFile: m.layout.SlotEnv(slot.WorkspaceID), Dir: dir}
 	// Before the start: a start without the protection exposes the secret even if it then fails.
-	// No launcher today both shields some slots and not others; this keeps the record right if one does.
-	if !m.launcher.ShieldsSecret() {
+	// On a Mac the answer depends on the binary this start runs (accountLauncher.ShieldsSecret).
+	if !m.launcher.ShieldsSecret(ctx, spec.Binary) {
 		if err := m.change(slot.WorkspaceID, func(s *Slot) { s.SecretShielded = false }); err != nil {
 			return err
 		}

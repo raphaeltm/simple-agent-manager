@@ -16,8 +16,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/workspace/vm-agent/internal/config"
 )
 
 const (
@@ -93,6 +91,10 @@ func newAccountLauncher(ctx context.Context, layout Layout) (launcher, error) {
 	filter.Stdin = strings.NewReader(rule)
 	if out, err := filter.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("close the metadata network to workspaces: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	// Before any slot starts. Chats work without it; ShieldsSecret then says so for each start.
+	if err := signAgentWithHardenedRuntime(ctx, layout.Binary()); err != nil {
+		slog.Error("machine: could not sign the agent with the hardened runtime", "error", err)
 	}
 	return accountLauncher{layout}, command(ctx, "/sbin/pfctl", "-E")
 }
@@ -337,63 +339,6 @@ func (accountLauncher) deleteAccount(ctx context.Context, number int) error {
 		}
 	}
 	return failed
-}
-
-// as is a command that runs as a chat's user. It is not bound to a context: a slot must outlive the
-// call that started it, and the supervisor.
-func (accountLauncher) as(number int, name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
-	id := uint32(firstUserID + number)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: id, Gid: id}}
-	return cmd
-}
-
-// ShieldsSecret: the slot secret never enters the chat agent's start environment, which macOS shows
-// every process of the chat's user (`ps -E`). Start hands it over on a pipe the agent reads once and
-// closes, and the agent refuses debuggers before it reads it (childenv.HardenProcess). Neither
-// relies on each chat having a user of its own. TestAccountsOnARealMac tries every way a process of
-// the chat's user has to the secret, memory reads through the task port included.
-func (accountLauncher) ShieldsSecret() bool { return true }
-
-// agentWrapper starts a chat's agent with a umask that keeps what the chat makes in shared places,
-// such as /tmp, its own. It passes the agent its arguments and descriptors unchanged.
-const agentWrapper = `umask 077 && exec "$0" "$@"`
-
-// secretFD is the descriptor a chat's agent reads its slot secret from: the first one after
-// standard input, output and error, which is ExtraFiles[0].
-const secretFD = 3
-
-// handOverSecret moves the slot secret out of the agent's environment and onto a pipe. It returns
-// the agent's end, which the caller closes once the agent has started. The secret is far shorter
-// than a pipe's buffer, so writing it before the agent reads does not block.
-func handOverSecret(cmd *exec.Cmd, env []string) (*os.File, error) {
-	secret := ""
-	kept := make([]string, 0, len(env)+1)
-	for _, entry := range env {
-		name, value, _ := strings.Cut(entry, "=")
-		switch name {
-		case "CALLBACK_TOKEN":
-			secret = value
-		case config.EnvCallbackTokenFD, "CALLBACK_TOKEN_FILE":
-			// Only this hand-over says where the secret is.
-		default:
-			kept = append(kept, entry)
-		}
-	}
-	if secret == "" {
-		return nil, errors.New("the workspace settings carry no slot secret")
-	}
-	read, write, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	_, err = write.WriteString(secret)
-	if err = errors.Join(err, write.Close()); err != nil {
-		return nil, errors.Join(err, read.Close())
-	}
-	cmd.Env = append(kept, config.EnvCallbackTokenFD+"="+strconv.Itoa(secretFD))
-	cmd.ExtraFiles = []*os.File{read}
-	return read, nil
 }
 
 func (a accountLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {

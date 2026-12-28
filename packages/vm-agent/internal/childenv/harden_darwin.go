@@ -5,9 +5,11 @@ package childenv
 import "golang.org/x/sys/unix"
 
 // HardenProcess refuses debuggers for the VM agent process on a person's Mac
-// (PT_DENY_ATTACH). It covers ptrace attach only: whether another process of the
-// same user can read the agent's memory through its task port is macOS policy,
-// which TestAccountsOnARealMac measures (vmmap, sample, heap as the chat's user).
+// (PT_DENY_ATTACH). It covers ptrace attach only: task_for_pid never looks at it.
+// The agent's memory is kept from other processes of the same user by the
+// hardened runtime the machine's service signs the agent with
+// (signAgentWithHardenedRuntime in internal/machine), which TestAccountsOnARealMac
+// measures.
 // The agent's start-up environment holds no credential there: the launcher hands
 // the slot secret over on a pipe (CALLBACK_TOKEN_FD), which the agent reads once
 // and closes. See accountLauncher.Start in internal/machine.

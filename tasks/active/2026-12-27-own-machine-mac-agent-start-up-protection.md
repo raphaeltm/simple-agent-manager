@@ -35,7 +35,7 @@ A documentation change does not close this task.
 - [x] `childenv.HardenProcess` on macOS refuses debuggers (`harden_darwin.go`, `PT_DENY_ATTACH`);
       `harden_other.go` now covers only systems the agent does not start chats on
 - [x] `childenv` keeps `CALLBACK_TOKEN_FD` from every child, like the other credential names
-- [x] `accountLauncher.ShieldsSecret()` is true, so a new Mac slot is recorded shielded and its broker
+- [x] `accountLauncher.ShieldsSecret()` answers per start (see below), so a new Mac slot is recorded shielded and its broker
       sends the marker
 - [x] The server gate accepts `darwin` with the broker's marker (`renewalUnavailableReason`);
       an old Mac agent sends no marker and stays refused; unknown operating systems stay refused
@@ -49,6 +49,29 @@ A documentation change does not close this task.
       rents it): a chat works, the attack check above, then renewal and an idle restart with SAM tools
       afterwards
 - [x] Docs: `security.md`, `reference/vm-agent.md` (`CALLBACK_TOKEN_FD`), renewal comments
+
+## Security review follow-up (coordinator decision, 2026-12-28)
+
+- [x] The machine's service signs the agent with the hardened runtime at supervisor start, before any slot
+      starts, by signing a copy and renaming it into place (`signAgentWithHardenedRuntime`,
+      `accounts_signature.go`); a failure is logged and slots still start
+- [x] Each slot start asks the launcher about the binary it runs (`ShieldsSecret(ctx, binary)`); on a Mac
+      it passes only with the hardened runtime, no entitlements, System Integrity Protection fully on, and the
+      binary and every folder above it root's and closed to others (`agentMemoryProtected`); any check that
+      fails or cannot be made gives false, and the slot loses the marker for good
+- [x] Nothing verifies the agent's bytes after signing: updates compare `machine version`, the installer copies
+      the running binary, the reproducible-build check runs in CI on the artifact
+- [x] Unit tests per check (flag, entitlements, SIP, ownership), each proven red by removing its guard; the
+      slot-start test asserts the binary asked about
+- [x] The agent does not read a handed-over credential if it cannot harden itself, and hardens first in `main`
+      (`hardenBeforeCredentialHandOver`, test proven red against the logging-only version)
+- [x] `TestAccountsOnARealMac`: a task-port memory probe (`task_for_pid`, `task_read_for_pid`, `mach_vm_read`)
+      as the chat's user, with root controls (reads the sleeper; finds the secret in the agent as built), and
+      switches `SAM_TEST_AGENT_AS_BUILT` and `SAM_TEST_DEVELOPER_TOOLS_OPEN` for the four-way table
+- [ ] The four-way table measured on a real Mac and sent to the coordinator; if the signed agent is readable by
+      the chat's user in either state, Macs stay refused and the lift is removed from this PR
+- [x] Follow-ups filed: `tasks/backlog/2026-12-28-own-machine-slot-workspace-token-source.md`; the downgrade task
+      now covers Macs
 
 ## Notes
 

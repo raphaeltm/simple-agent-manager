@@ -129,11 +129,12 @@ type stubLauncher struct {
 	unknown error // what Address answers when Docker itself is away
 	// removeFails is how often Remove fails before it works.
 	removeFails int
-	// shields is what ShieldsSecret answers.
-	shields bool
-	hits    []seen
-	uses    map[string][]usedPart
-	hangs   string // the workspace that gives no answer when it is measured
+	// shields is what ShieldsSecret answers; shieldAsked is the binary each call asked about.
+	shields     bool
+	shieldAsked []string
+	hits        []seen
+	uses        map[string][]usedPart
+	hangs       string // the workspace that gives no answer when it is measured
 }
 
 func (l *stubLauncher) Start(ctx context.Context, spec launchSpec) (string, error) {
@@ -222,9 +223,10 @@ func (l *stubLauncher) Usage(ctx context.Context, id string) ([]usedPart, error)
 }
 
 func (l *stubLauncher) RemoveAll(context.Context) error { return nil }
-func (l *stubLauncher) ShieldsSecret() bool {
+func (l *stubLauncher) ShieldsSecret(_ context.Context, binary string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.shieldAsked = append(l.shieldAsked, binary)
 	return l.shields
 }
 
@@ -623,8 +625,18 @@ func TestASlotIsShieldedOnlyIfEveryStartSinceItsCreationWas(t *testing.T) {
 	if !r.slots.get("WS1").SecretShielded {
 		t.Fatal("a slot created by a shielding launcher is not shielded")
 	}
+	stub.mu.Lock()
+	stub.shieldAsked = nil
+	stub.mu.Unlock()
 	if err := r.slots.start(ctx, slot); err != nil {
 		t.Fatal(err)
+	}
+	// The launcher is asked about the binary this start runs, not about launchers in general.
+	stub.mu.Lock()
+	asked := slices.Clone(stub.shieldAsked)
+	stub.mu.Unlock()
+	if len(asked) != 1 || asked[0] != r.layout.Binary() {
+		t.Errorf("the start asked about %v, want the agent binary %s", asked, r.layout.Binary())
 	}
 	reloaded := newSlotManager(r.layout, r.slots.cp, r.launcher)
 	if err := reloaded.adopt(); err != nil {
@@ -902,7 +914,7 @@ func (l *processLauncher) Usage(ctx context.Context, id string) ([]usedPart, err
 	return processUsage(out)
 }
 func (l *processLauncher) RemoveAll(context.Context) error             { return nil }
-func (l *processLauncher) ShieldsSecret() bool                         { return false }
+func (l *processLauncher) ShieldsSecret(context.Context, string) bool  { return false }
 func (l *processLauncher) Remove(ctx context.Context, id string) error { return l.Stop(ctx, id) }
 func (l *processLauncher) Stop(_ context.Context, id string) error {
 	l.mu.Lock()

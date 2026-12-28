@@ -12,12 +12,8 @@ import (
 // loadAgentConfig is the only way main gets its configuration: it loads and validates it, then
 // protects the control-plane credentials it now holds, so that no start-up path can skip the step.
 func loadAgentConfig() (*config.Config, error) {
-	// A launcher that hands the credential over on a descriptor (a person's Mac) gets the process
-	// hardened before the credential is read, so it is never in memory unprotected.
-	if os.Getenv(config.EnvCallbackTokenFD) != "" {
-		if err := childenv.HardenProcess(); err != nil {
-			slog.Error("Failed to harden the agent process before reading its credential", "error", err)
-		}
+	if err := hardenBeforeCredentialHandOver(); err != nil {
+		return nil, err
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -28,6 +24,24 @@ func loadAgentConfig() (*config.Config, error) {
 	}
 	protectControlPlaneCredentials(cfg)
 	return cfg, nil
+}
+
+// hardenProcess is childenv.HardenProcess; tests replace it to make it fail.
+var hardenProcess = childenv.HardenProcess
+
+// hardenBeforeCredentialHandOver hardens the process before a launcher's descriptor is read (a
+// person's Mac, CALLBACK_TOKEN_FD), so the credential is never in memory unprotected. It fails
+// closed: such a launcher's slot is reported to SAM as protected, so an agent that could not
+// protect itself must not take the credential. main calls it first, before anything else runs;
+// loadAgentConfig calls it again so that no start-up path can skip it (it is idempotent).
+func hardenBeforeCredentialHandOver() error {
+	if os.Getenv(config.EnvCallbackTokenFD) == "" {
+		return nil
+	}
+	if err := hardenProcess(); err != nil {
+		return fmt.Errorf("harden the agent process before reading its credential: %w", err)
+	}
+	return nil
 }
 
 // protectControlPlaneCredentials runs once configuration holds the control-plane

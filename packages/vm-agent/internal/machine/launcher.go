@@ -57,9 +57,10 @@ type launcher interface {
 	Remove(ctx context.Context, workspaceID string) error
 	// RemoveAll does the same for every slot this machine ever had, and undoes host changes.
 	RemoveAll(ctx context.Context) error
-	// ShieldsSecret says whether a slot this launcher starts keeps its secret from the chat's own
-	// processes. The broker passes on an SAM MCP token renewal only for such a slot.
-	ShieldsSecret() bool
+	// ShieldsSecret says whether an agent this launcher starts from binary keeps the slot secret
+	// from the chat's own processes. Each start asks before it launches; the broker passes on an SAM
+	// MCP token renewal only for a slot whose every start was shielded (Slot.SecretShielded).
+	ShieldsSecret(ctx context.Context, binary string) bool
 }
 
 // newLauncher returns this machine's launcher, or why the machine cannot run slots.
