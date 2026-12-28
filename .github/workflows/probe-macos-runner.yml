@@ -1,0 +1,37 @@
+# Throwaway probe (not for merge): can a GitHub-hosted macOS runner stand in for an own Mac when
+# measuring whether one account can read another process's memory? Reports Developer mode state,
+# whether a second, non-admin account can be created and used, and SIP state.
+name: Probe macOS runner
+on:
+  push:
+    branches: [sam/probe-macos-runner-devmode]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      matrix:
+        os: [macos-15, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Facts
+        run: |
+          sw_vers
+          uname -m
+          id
+          echo "developer mode: $(DevToolsSecurity -status 2>&1)"
+          echo "SIP: $(csrutil status 2>&1)"
+          echo "runner in _developer: $(dsmemberutil checkmembership -U "$(id -un)" -G _developer)"
+          echo "_developer nested: $(dscl . -read /Groups/_developer NestedGroups 2>&1 | head -2)"
+      - name: Second account
+        run: |
+          sudo sysadminctl -addUser samprobe -UID 5301 -password "$(openssl rand -hex 16)" 2>&1 | tail -2
+          id samprobe
+          echo "samprobe in _developer: $(dsmemberutil checkmembership -U samprobe -G _developer)"
+          sudo -u samprobe /usr/bin/id -un
+          sudo -u samprobe /bin/sh -c 'echo ok > /tmp/samprobe-file && ls -l /tmp/samprobe-file'
+      - name: Toggle Developer mode
+        run: |
+          sudo DevToolsSecurity -disable 2>&1 | tail -1; echo "after disable: $(DevToolsSecurity -status 2>&1)"
+          sudo DevToolsSecurity -enable 2>&1 | tail -1; echo "after enable: $(DevToolsSecurity -status 2>&1)"
