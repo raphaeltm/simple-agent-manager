@@ -287,6 +287,33 @@ func TestAnUpdateOutlivesTheService(t *testing.T) {
 	}
 }
 
+// Nobody can start a chat for ever because of a package manager that hangs.
+func TestChatsStartAgainAfterHalfAnHour(t *testing.T) {
+	r, u := newRig(t, &stubLauncher{}), &unit{}
+	u.on(r.slots, ubuntuHost())
+	u.active = true
+	for _, began := range []time.Duration{toolUpdateHoldsChats - time.Minute, toolUpdateHoldsChats + time.Second} {
+		record := updateRecord{requestedUpdate: requestedUpdate{ID: "UPDATE1", Tool: "docker"}, StartedAt: time.Now().Add(-began)}
+		if err := writeJSONFile(r.layout.updateRecord(), record); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		r.slots.resumeToolUpdate(ctx)
+		if began < toolUpdateHoldsChats {
+			time.Sleep(50 * time.Millisecond)
+			if r.slots.startsHeld() == nil {
+				t.Error("chats start before that")
+			}
+			stop()
+		}
+		eventually(t, "chats may start", func() bool { return r.slots.startsHeld() == nil })
+		stop()
+	}
+	if len(r.sam.calls(finishPath)) != 0 || !exists(r.layout.updateRecord()) {
+		t.Error("the update counts as over")
+	}
+}
+
 func TestAResultReachesASAMThatWasAway(t *testing.T) {
 	r, u := newRig(t, &stubLauncher{}), &unit{fail: errors.New("no systemd")}
 	u.on(r.slots, ubuntuHost())

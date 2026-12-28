@@ -397,6 +397,40 @@ describe('Node page', () => {
       expect(label?.nextElementSibling?.textContent ?? null).toBe(text);
     });
 
+    it('says how many open chats an update of Docker interrupts', async () => {
+      const node = await mocks.getNode();
+      mocks.getNode.mockResolvedValue({
+        ...node,
+        healthStatus: 'healthy',
+        lastHeartbeatAt: new Date().toISOString(),
+      });
+      const tools = [
+        { id: 'docker', version: '27.3.1', latest: '29.1.2', old: true, canUpdate: true },
+      ];
+      const listed = await mocks.listMachines();
+      mocks.listMachines.mockResolvedValue({
+        ...listed,
+        machines: [
+          { ...machine, lastHeartbeatAt: new Date().toISOString(), tools, toolUpdate: null },
+        ],
+      });
+      const statuses = [
+        'running',
+        'creating',
+        'recovery',
+        'sleeping',
+        'stopped',
+        'deleted',
+        'error',
+      ];
+      mocks.listWorkspaces.mockResolvedValue(
+        statuses.map((status) => ({ id: status, nodeId: 'node-1', name: status, status }))
+      );
+      renderNode('/nodes/node-1');
+      fireEvent.click(await screen.findByRole('button', { name: 'Update Docker' }));
+      expect(await screen.findByText(/The 3 chats that are open on this machine/)).toBeVisible();
+    });
+
     it('can be renamed, which leaves its pool alone', async () => {
       renderNode('/nodes/node-1');
       await waitFor(() =>
