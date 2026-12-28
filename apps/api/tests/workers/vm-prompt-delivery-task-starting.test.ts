@@ -247,6 +247,48 @@ describe('follow-ups before first VM placement', () => {
     );
   });
 
+  it('says nothing in an awake chat when a wake no person sent expires', async () => {
+    const f = await startingConversation();
+    // A parent wake is a kind the expiry sweep reports for a sleeping chat; in an awake one no
+    // person waits for it, so it expires without a line.
+    await projectData.acceptPromptDelivery(testEnv, f.projectId, {
+      targetSessionId: f.chatSessionId,
+      displayContent: 'Your subtask finished',
+      senderType: 'agent',
+      senderId: 'peer',
+      messageClass: 'deliver',
+      sourceKind: 'parent_wakeup',
+      ttlMs: config.ttlMs,
+    });
+    const expireAll = async (error: string) => {
+      await runInDurableObject(f.stub, async (_instance, state) => {
+        state.storage.sql.exec(
+          `UPDATE session_inbox SET expires_at = 1, last_error = ?
+            WHERE delivery_state IN ('queued', 'retry_wait', 'delivering')`,
+          error
+        );
+        await state.storage.setAlarm(Date.now());
+      });
+      await runDurableObjectAlarm(f.stub);
+    };
+    await expireAll('the wake expired');
+    await vi.waitFor(async () => expect((await inbox(f)).delivery_state).toBe('expired'));
+    // A person's message expiring afterwards is still reported, and it is the only line: the
+    // wake above left none (each alarm reports a chat once, so they cannot share one line).
+    await queueFollowup(f);
+    await expireAll('the agent is starting');
+    await vi.waitFor(async () =>
+      expect(
+        (await f.stub.getMessages(f.chatSessionId, 20)).messages
+          .filter((message) => message.role === 'system')
+          .map((message) => message.content)
+          .filter((content) => content.includes('did not reach the agent'))
+      ).toEqual([
+        'Your last message did not reach the agent in time (the agent is starting). Send it again.',
+      ])
+    );
+  });
+
   it.each(['in_progress', 'awaiting_followup', 'completed', 'failed', 'cancelled', 'sleeping'])(
     'keeps missing-runtime diagnostics for %s',
     async (status) => {
