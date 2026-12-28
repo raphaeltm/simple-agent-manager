@@ -1,0 +1,302 @@
+package rootlessdocker
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/workspace/vm-agent/internal/config"
+)
+
+// fakeHost models the commands the host runs: the user database and the iptables
+// OUTPUT chain. Each command reads and changes this state, so a test sees what the
+// real sequence of commands leaves behind, not a scripted answer.
+type fakeHost struct {
+	mu           sync.Mutex
+	users        map[string]string
+	rules        map[string]bool
+	failInsert   error
+	failUseradd  error
+	setupErr     error
+	setupArgs    []string
+	setupScript  []byte
+	insertCount  int
+	commandCount int
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{users: map[string]string{}, rules: map[string]bool{}}
+}
+
+func (f *fakeHost) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commandCount++
+	switch name {
+	case "id":
+		uid, ok := f.users[args[len(args)-1]]
+		if !ok {
+			return []byte("id: no such user"), errors.New("exit status 1")
+		}
+		return []byte(uid + "\n"), nil
+	case "useradd":
+		if f.failUseradd != nil {
+			return []byte("useradd: cannot lock /etc/passwd"), f.failUseradd
+		}
+		f.users[args[len(args)-1]] = "1002"
+		return nil, nil
+	case "bash":
+		f.setupArgs = append([]string(nil), args...)
+		f.setupScript = stdin
+		if f.setupErr != nil {
+			return []byte("rootless Docker did not answer"), f.setupErr
+		}
+		return nil, nil
+	case "iptables":
+		// args: -w -C|-I OUTPUT [1] rule...
+		op := args[1]
+		rule := args[2:]
+		if op == "-I" {
+			rule = append([]string{rule[0]}, rule[2:]...)
+		}
+		key := strings.Join(rule, " ")
+		switch op {
+		case "-C":
+			if f.rules[key] {
+				return nil, nil
+			}
+			return []byte("iptables: Bad rule"), errors.New("exit status 1")
+		case "-I":
+			f.insertCount++
+			if f.failInsert != nil {
+				return []byte("iptables: permission denied"), f.failInsert
+			}
+			f.rules[key] = true
+			return nil, nil
+		}
+	}
+	return nil, errors.New("unexpected command " + name)
+}
+
+func (f *fakeHost) removeAllRules() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rules = map[string]bool{}
+}
+
+func testSettings() config.DockerConfig {
+	return config.DockerConfig{
+		Mode:            config.DockerModeRootless,
+		RootlessUser:    "sam-docker",
+		RootlessNetwork: "slirp4netns",
+		WorkloadSlice:   "sam-workload.slice",
+	}
+}
+
+func preparedHost(t *testing.T, fake *fakeHost) *Host {
+	t.Helper()
+	host, err := prepare(context.Background(), testSettings(), fake.run)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	return host
+}
+
+func TestPrepareCreatesTheDockerUserOnce(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	if host.UID() != 1002 {
+		t.Fatalf("uid = %d, want 1002", host.UID())
+	}
+	if host.DockerHost() != "unix:///run/user/1002/docker.sock" {
+		t.Fatalf("DockerHost = %q", host.DockerHost())
+	}
+	// A restart finds the user and does not create it again.
+	fake.failUseradd = errors.New("must not be called")
+	if again := preparedHost(t, fake); again.UID() != 1002 {
+		t.Fatalf("second prepare uid = %d", again.UID())
+	}
+}
+
+func TestPrepareFailsWhenTheUserCannotBeCreated(t *testing.T) {
+	fake := newFakeHost()
+	fake.failUseradd = errors.New("exit status 1")
+	_, err := prepare(context.Background(), testSettings(), fake.run)
+	if err == nil || !strings.Contains(err.Error(), "create Docker user sam-docker") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPrepareRefusesARootDockerUser(t *testing.T) {
+	fake := newFakeHost()
+	fake.users["sam-docker"] = "0"
+	if _, err := prepare(context.Background(), testSettings(), fake.run); err == nil || !strings.Contains(err.Error(), "is root") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSetupRunsTheEmbeddedScriptWithTheNodeSettings(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-s", "--", "sam-docker", "slirp4netns", "sam-workload.slice"}
+	if strings.Join(fake.setupArgs, " ") != strings.Join(want, " ") {
+		t.Fatalf("setup args = %v, want %v", fake.setupArgs, want)
+	}
+	if string(fake.setupScript) != string(setupScript) || len(setupScript) == 0 {
+		t.Fatal("setup did not feed the embedded script on stdin")
+	}
+}
+
+func TestReportBeforeSetupIsNotReported(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	before := fake.commandCount
+	mode, problem := host.Report(context.Background())
+	if mode != "" || problem != "" {
+		t.Fatalf("Report before setup = (%q, %q), want empty", mode, problem)
+	}
+	if fake.commandCount != before {
+		t.Fatal("Report before setup must not touch the host")
+	}
+}
+
+func TestReportKeepsASetupFailure(t *testing.T) {
+	fake := newFakeHost()
+	fake.setupErr = errors.New("exit status 1")
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err == nil {
+		t.Fatal("setup must fail")
+	}
+	mode, problem := host.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "rootless Docker setup failed") || !strings.Contains(problem, "did not answer") {
+		t.Fatalf("Report = (%q, %q)", mode, problem)
+	}
+	// A failed setup stays the reported problem until the agent restarts, so a later
+	// good metadata check cannot hide it.
+	if mode2, problem2 := host.Report(context.Background()); mode2 != Mode || problem2 != problem {
+		t.Fatalf("second Report = (%q, %q)", mode2, problem2)
+	}
+}
+
+func TestMetadataBlockIsAddedVerifiedAndRestored(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.EnsureMetadataBlock(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantRule := "OUTPUT -m owner --uid-owner 1002 -d 169.254.169.254 -j DROP"
+	if !fake.rules[wantRule] {
+		t.Fatalf("rule not added; rules = %v", fake.rules)
+	}
+	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+		t.Fatalf("healthy Report = (%q, %q)", mode, problem)
+	}
+	// An existing rule is not added twice.
+	if fake.insertCount != 1 {
+		t.Fatalf("insert count = %d, want 1", fake.insertCount)
+	}
+
+	// Something flushes the chain (a reboot, a firewall reload): the next report
+	// puts the rule back and stays healthy.
+	fake.removeAllRules()
+	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+		t.Fatalf("Report after flush = (%q, %q)", mode, problem)
+	}
+	if !fake.rules[wantRule] || fake.insertCount != 2 {
+		t.Fatalf("rule not restored; rules = %v inserts = %d", fake.rules, fake.insertCount)
+	}
+}
+
+func TestMetadataBlockThatCannotBeAppliedFailsClosed(t *testing.T) {
+	fake := newFakeHost()
+	fake.failInsert = errors.New("exit status 4")
+	host := preparedHost(t, fake)
+	if err := host.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.EnsureMetadataBlock(context.Background()); err == nil || !strings.Contains(err.Error(), "add metadata block for uid 1002") {
+		t.Fatalf("EnsureMetadataBlock err = %v", err)
+	}
+	mode, problem := host.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "add metadata block") {
+		t.Fatalf("Report = (%q, %q), want a metadata problem", mode, problem)
+	}
+	// Once the rule can be applied, the problem clears.
+	fake.failInsert = nil
+	if mode, problem := host.Report(context.Background()); mode != Mode || problem != "" {
+		t.Fatalf("Report after recovery = (%q, %q)", mode, problem)
+	}
+}
+
+func TestUnavailableHostFailsEveryStepAndReportsWhy(t *testing.T) {
+	u := Unavailable{Err: errors.New("create Docker user sam-docker: exit status 1")}
+	if err := u.Setup(context.Background()); err == nil {
+		t.Fatal("Setup must fail")
+	}
+	if err := u.EnsureMetadataBlock(context.Background()); err == nil {
+		t.Fatal("EnsureMetadataBlock must fail")
+	}
+	mode, problem := u.Report(context.Background())
+	if mode != Mode || !strings.Contains(problem, "rootless Docker unavailable") {
+		t.Fatalf("Report = (%q, %q)", mode, problem)
+	}
+}
+
+func TestProblemIsClippedToTheStoredLength(t *testing.T) {
+	long := strings.Repeat("x", maxProblemLength*3)
+	u := Unavailable{Err: errors.New(long)}
+	if _, problem := u.Report(context.Background()); len(problem) > maxProblemLength {
+		t.Fatalf("problem length = %d, want <= %d", len(problem), maxProblemLength)
+	}
+}
+
+func TestChildPIDReadsRootlessKitsChild(t *testing.T) {
+	fake := newFakeHost()
+	host := preparedHost(t, fake)
+	host.runDir = t.TempDir()
+	dir := filepath.Join(host.RuntimeDir(), "dockerd-rootless")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.ChildPID(); err == nil {
+		t.Fatal("missing child_pid must be an error")
+	}
+	for _, bad := range []string{"", "1", "abc"} {
+		if err := os.WriteFile(filepath.Join(dir, "child_pid"), []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.ChildPID(); err == nil {
+			t.Fatalf("child_pid %q must be refused", bad)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "child_pid"), []byte("4242\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if pid, err := host.ChildPID(); err != nil || pid != 4242 {
+		t.Fatalf("ChildPID = %d, %v", pid, err)
+	}
+}
+
+// The embedded script is what every rootless node runs as root; it must at least parse.
+func TestSetupScriptParses(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(string(setupScript))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bash -n setup.sh: %v: %s", err, out)
+	}
+}

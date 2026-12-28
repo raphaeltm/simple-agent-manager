@@ -236,6 +236,9 @@ func runDeploymentMode(cfg *config.Config) {
 func runWorkspaceMode(cfg *config.Config) {
 	reporter := bootlog.NewWithHTTPTimeout(cfg.ControlPlaneURL, cfg.NodeID, cfg.BootLogHTTPTimeout)
 
+	// Point every docker command at the node's daemon before anything can run one.
+	rootless, dockerReporter := prepareDockerDaemon(cfg)
+
 	// Create server BEFORE bootstrap so /health and /boot-log/ws are available
 	// while the workspace is still being provisioned.
 	srv, err := server.New(cfg)
@@ -243,6 +246,7 @@ func runWorkspaceMode(cfg *config.Config) {
 		slog.Error("Failed to create server", "error", err)
 		os.Exit(1)
 	}
+	srv.SetDockerModeReporter(dockerReporter)
 
 	// Wire boot-log reporter into ACP gateway for agent error reporting
 	srv.SetBootLog(reporter)
@@ -269,6 +273,7 @@ func runWorkspaceMode(cfg *config.Config) {
 	provisionStatus, provisionErr := provision.Run(provisionCtx, provision.Config{
 		VMAgentPort:      fmt.Sprintf("%d", cfg.Port),
 		CFIPFetchTimeout: fmt.Sprintf("%.0f", cfg.CFIPFetchTimeout.Seconds()),
+		Rootless:         rootless,
 	}, srv.GetEventStore())
 	provisionCancel()
 	finishSystemProvisioning(provisionErr)

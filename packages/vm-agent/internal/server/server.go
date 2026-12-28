@@ -63,6 +63,7 @@ type Server struct {
 	startupPreservationProcessCheck func(context.Context) error
 
 	systemProvisioning     *systemProvisioningBarrier
+	dockerModeReporter     atomic.Pointer[dockerModeReporterBox]
 	config                 *config.Config
 	httpServer             *http.Server
 	tunnelServer           *http.Server // loopback Cloudflare Tunnel ingress; nil unless enabled

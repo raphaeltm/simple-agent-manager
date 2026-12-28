@@ -37,11 +37,16 @@ fi
 uid="$(id -u "$user")"
 gid="$(id -g "$user")"
 home="$(getent passwd "$user" | cut -d: -f6)"
+# useradd normally allocates the range; when it did not, take the next free one so
+# no two users' ranges overlap.
+next_free_range() {
+  awk -F: 'BEGIN { end = 99999 } { if ($2 + $3 - 1 > end) end = $2 + $3 - 1 } END { print end + 1 "-" end + 65536 }' "$1"
+}
 if ! grep -q "^${user}:" /etc/subuid; then
-  usermod --add-subuids 100000-165535 "$user"
+  usermod --add-subuids "$(next_free_range /etc/subuid)" "$user"
 fi
 if ! grep -q "^${user}:" /etc/subgid; then
-  usermod --add-subgids 100000-165535 "$user"
+  usermod --add-subgids "$(next_free_range /etc/subgid)" "$user"
 fi
 
 # 2. Docker's packages, from Docker's own repository (the same one the docker-ce

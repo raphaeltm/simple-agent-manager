@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
-	"github.com/workspace/vm-agent/internal/dockersetup"
 	"github.com/workspace/vm-agent/internal/eventstore"
 )
 
@@ -118,11 +117,18 @@ type Config struct {
 	SkipNodeJS bool
 	// SkipDocker skips Docker installation (for testing).
 	SkipDocker bool
+	// Rootless, when set, runs workspaces on a Docker daemon owned by an ordinary
+	// user instead of root's (see provision_rootless.go).
+	Rootless RootlessDocker
 }
 
 // Run executes all system provisioning steps. It is safe to call from a goroutine.
 // Each step is logged to the eventstore for observability.
 func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error) {
+	return run(ctx, cfg, es, hostStepsDefault)
+}
+
+func run(ctx context.Context, cfg Config, es *eventstore.Store, st hostSteps) (*Status, error) {
 	status := &Status{
 		Phase:     "running",
 		StartedAt: time.Now(),
@@ -185,7 +191,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 
 	// Step 1: Install basic packages (git, jq, etc.)
 	if err := runStep("packages", func(ctx context.Context) error {
-		return installPackages(ctx)
+		return st.packages(ctx)
 	}); err != nil {
 		slog.Warn("Package installation failed, continuing", "error", err)
 	}
@@ -193,7 +199,10 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// Step 2: Docker install + start (needed for devcontainers)
 	if !cfg.SkipDocker {
 		if err := runStep("docker", func(ctx context.Context) error {
-			return installDocker(ctx)
+			if cfg.Rootless != nil {
+				return setupRootlessDocker(ctx, cfg.Rootless)
+			}
+			return st.installDocker(ctx)
 		}); err != nil {
 			// Docker failure is fatal — everything depends on it
 			status.Phase = "failed"
@@ -208,7 +217,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// devcontainers build with the legacy builder and no cache.
 	if !cfg.SkipDocker {
 		if err := runStep("buildx-plugin", func(ctx context.Context) error {
-			return dockersetup.EnsureBuildx(ctx)
+			return st.buildx(ctx)
 		}); err != nil {
 			slog.Warn("Docker buildx plugin install failed, continuing", "error", err)
 		}
@@ -224,7 +233,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// the newer compose schema, so ordinary deploys still work if this fails.
 	if !cfg.SkipDocker {
 		if err := runStep("compose-plugin", func(ctx context.Context) error {
-			return dockersetup.EnsureModernCompose(ctx)
+			return st.compose(ctx)
 		}); err != nil {
 			slog.Warn("Docker Compose plugin upgrade failed, continuing", "error", err)
 		}
@@ -240,7 +249,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// without model services still deploy normally if this fails.
 	if !cfg.SkipDocker {
 		if err := runStep("docker-model-runner", func(ctx context.Context) error {
-			return dockersetup.EnsureDockerModelRunner(ctx)
+			return st.modelRunner(ctx)
 		}); err != nil {
 			slog.Warn("Docker Model Runner install failed, continuing", "error", err)
 		}
@@ -251,7 +260,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// Step 3: Firewall (needed for Cloudflare-only access to vm-agent port)
 	if !cfg.SkipFirewall {
 		if err := runStep("firewall", func(ctx context.Context) error {
-			return installFirewall(ctx, cfg.VMAgentPort, cfg.CFIPFetchTimeout)
+			return st.firewall(ctx, cfg.VMAgentPort, cfg.CFIPFetchTimeout)
 		}); err != nil {
 			slog.Warn("Firewall setup failed, continuing without firewall", "error", err)
 		}
@@ -265,7 +274,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 
 	// Step 4: TLS key permissions
 	if err := runStep("tls-permissions", func(_ context.Context) error {
-		return hardenTLSPermissions()
+		return st.tlsPermissions()
 	}); err != nil {
 		slog.Warn("TLS permission hardening failed, continuing", "error", err)
 	}
@@ -273,7 +282,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// Step 5: Node.js install (needed for devcontainer CLI)
 	if !cfg.SkipNodeJS {
 		if err := runStep("nodejs-install", func(ctx context.Context) error {
-			return installNodeJS(ctx)
+			return st.nodeJS(ctx)
 		}); err != nil {
 			// Node.js failure is fatal — devcontainer CLI needs it
 			status.Phase = "failed"
@@ -286,7 +295,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 
 	// Step 6: devcontainer CLI
 	if err := runStep("devcontainer-cli", func(ctx context.Context) error {
-		return installDevcontainerCLI(ctx)
+		return st.devcontainerCLI(ctx)
 	}); err != nil {
 		status.Phase = "failed"
 		status.Error = err.Error()
@@ -301,7 +310,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 		status.setStep("image-prepull", "running")
 		logStep("image-prepull", "started", "Starting base image pre-pull (background)", 0)
 		start := time.Now()
-		if err := pullBaseImage(ctx); err != nil {
+		if err := st.pullBaseImage(ctx); err != nil {
 			elapsed := time.Since(start)
 			status.setStep("image-prepull", "failed")
 			status.setStepError("image-prepull", err.Error())
@@ -315,7 +324,7 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 
 	// Step 8: Journald config
 	if err := runStep("journald-config", func(_ context.Context) error {
-		return restartJournald()
+		return st.journald()
 	}); err != nil {
 		slog.Warn("Journald restart failed, continuing", "error", err)
 	}
@@ -323,9 +332,12 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	// Wait for image pull before Docker restart (restart kills in-progress pulls)
 	pullWg.Wait()
 
-	// Step 9: Docker restart (picks up journald log driver + DNS config)
-	if err := runStep("docker-restart", func(ctx context.Context) error {
-		return restartDocker(ctx)
+	// Step 9: Docker restart (picks up journald log driver + DNS config). The user's
+	// daemon reads its configuration when setup starts it, and stays up afterwards.
+	if cfg.Rootless != nil {
+		status.setStep("docker-restart", "skipped")
+	} else if err := runStep("docker-restart", func(ctx context.Context) error {
+		return st.restartDocker(ctx)
 	}); err != nil {
 		slog.Warn("Docker restart failed, continuing", "error", err)
 	}
@@ -335,8 +347,16 @@ func Run(ctx context.Context, cfg Config, es *eventstore.Store) (*Status, error)
 	config.CloseIdleControlPlaneConnections()
 
 	// Step 10: Metadata block service
-	if err := runStep("metadata-block", func(ctx context.Context) error {
-		return enableMetadataBlock(ctx)
+	if cfg.Rootless != nil {
+		if err := runStep("metadata-block", func(ctx context.Context) error {
+			return blockRootlessMetadata(ctx, cfg.Rootless)
+		}); err != nil {
+			status.Phase = "failed"
+			status.Error = err.Error()
+			return status, err
+		}
+	} else if err := runStep("metadata-block", func(ctx context.Context) error {
+		return st.metadataBlockService(ctx)
 	}); err != nil {
 		slog.Warn("Metadata block setup failed, continuing", "error", err)
 	}
@@ -370,34 +390,6 @@ func installPackages(ctx context.Context) error {
 	// Docker is handled separately in installDocker().
 	return runShell(ctx, "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "+
 		"DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl wget jq htop vim")
-}
-
-func installDocker(ctx context.Context) error {
-	// Check if already installed
-	if _, err := exec.LookPath("docker"); err == nil {
-		slog.Info("Docker already installed")
-		// Just make sure it's running
-		_ = runCommand(ctx, "systemctl", "enable", "docker")
-		_ = runCommand(ctx, "systemctl", "start", "docker")
-		return nil
-	}
-
-	if err := runShell(ctx, "DEBIAN_FRONTEND=noninteractive apt-get update -qq && "+
-		"DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose"); err != nil {
-		return fmt.Errorf("docker install failed: %w", err)
-	}
-
-	if err := runCommand(ctx, "systemctl", "enable", "docker"); err != nil {
-		return fmt.Errorf("docker enable failed: %w", err)
-	}
-	if err := runCommand(ctx, "systemctl", "start", "docker"); err != nil {
-		return fmt.Errorf("docker start failed: %w", err)
-	}
-
-	// Add workspace user to docker group
-	_ = runCommand(ctx, "usermod", "-aG", "docker", "workspace")
-
-	return nil
 }
 
 func installFirewall(ctx context.Context, vmAgentPort, cfIPFetchTimeout string) error {
@@ -475,15 +467,4 @@ func restartJournald() error {
 	}
 	cmd := exec.Command("systemctl", "restart", "systemd-journald")
 	return cmd.Run()
-}
-
-func restartDocker(ctx context.Context) error {
-	return runCommand(ctx, "systemctl", "restart", "docker")
-}
-
-func enableMetadataBlock(ctx context.Context) error {
-	if err := runCommand(ctx, "systemctl", "daemon-reload"); err != nil {
-		return err
-	}
-	return runCommand(ctx, "systemctl", "enable", "--now", "sam-metadata-block.service")
 }
