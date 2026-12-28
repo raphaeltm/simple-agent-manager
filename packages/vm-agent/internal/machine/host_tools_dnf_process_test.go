@@ -71,32 +71,37 @@ func checkDNFConfirmationBytes(t *testing.T, refused bool) {
 func TestDNFConfirmationRefusesCancellationAndLargeOutput(t *testing.T) {
 	for _, mode := range []string{"cancelled", "cancel-during-check", "too-large"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			input := &confirmationInput{}
-			checked := false
-			gate := &dnfConfirmation{preparationError: ctx.Err, input: input, check: func(string) error {
-				checked = true
-				if mode == "cancel-during-check" {
-					cancel()
-				}
-				return nil
-			}}
-			text := dnfFixture(t, "dnf5-fedora43-upgrade") + dnfConfirmationPrompt
-			if mode == "cancelled" {
-				cancel()
-			}
-			if mode == "too-large" {
-				text = strings.Repeat("x", dnfPlanMaxBytes+1)
-			}
-			gate.Write([]byte(text))
-			if gate.approved || gate.err == nil || input.Len() != 0 || !input.closed {
-				t.Fatal("unsafe confirmation accepted")
-			}
-			if checked != (mode == "cancel-during-check") {
-				t.Fatalf("validation ran after cancellation or oversized output: checked=%v", checked)
-			}
+			checkDNFConfirmationRefusal(t, mode)
 		})
+	}
+}
+
+func checkDNFConfirmationRefusal(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	input := &confirmationInput{}
+	checked := false
+	gate := &dnfConfirmation{preparationError: ctx.Err, input: input, check: func(string) error {
+		checked = true
+		if mode == "cancel-during-check" {
+			cancel()
+		}
+		return nil
+	}}
+	text := dnfFixture(t, "dnf5-fedora43-upgrade") + dnfConfirmationPrompt
+	if mode == "cancelled" {
+		cancel()
+	}
+	if mode == "too-large" {
+		text = strings.Repeat("x", dnfPlanMaxBytes+1)
+	}
+	gate.Write([]byte(text))
+	if gate.approved || gate.err == nil || input.Len() != 0 || !input.closed {
+		t.Fatal("unsafe confirmation accepted")
+	}
+	if checked != (mode == "cancel-during-check") {
+		t.Fatalf("validation ran after cancellation or oversized output: checked=%v", checked)
 	}
 }
 
