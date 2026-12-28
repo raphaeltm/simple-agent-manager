@@ -13,6 +13,26 @@ import {
 } from '../../src/components/resource-requirements';
 
 describe('deserializeResourceRequirements', () => {
+  it.each(['any', 'macos', 'linux'])(
+    'round trips %s and lets only the OS inherit again',
+    (requiredOs) => {
+      const state = deserializeResourceRequirements(JSON.stringify({ requiredOs }));
+      expect(state.requiredOs).toBe(requiredOs);
+      expect(hasAnyResourceValue(state)).toBe(true);
+      expect(toResourceRequirements(state)).toEqual({ requiredOs });
+      expect(serializeResourceRequirements(state)).toEqual(JSON.stringify({ requiredOs }));
+      expect(
+        serializeResourceRequirements({ ...state, minVcpu: '2', requiredOs: undefined })
+      ).toEqual('{"minVcpu":2}');
+    }
+  );
+
+  it('keeps an unsupported OS visible as an error until corrected', () => {
+    const state = deserializeResourceRequirements('{"requiredOs":"windows"}');
+    expect(validateResourceState(state).requiredOs).toBeTruthy();
+    expect(() => serializeResourceRequirements(state)).toThrow();
+  });
+
   it('returns empty state for null input', () => {
     expect(deserializeResourceRequirements(null)).toEqual(EMPTY_RESOURCE_STATE);
   });
@@ -63,9 +83,7 @@ describe('deserializeResourceRequirements', () => {
   });
 
   it('preserves exclusiveNode false vs undefined', () => {
-    const withFalse = deserializeResourceRequirements(
-      JSON.stringify({ exclusiveNode: false })
-    );
+    const withFalse = deserializeResourceRequirements(JSON.stringify({ exclusiveNode: false }));
     expect(withFalse.exclusiveNode).toBe(false);
 
     const withoutField = deserializeResourceRequirements(JSON.stringify({ minVcpu: 2 }));
@@ -399,7 +417,11 @@ describe('upgrade-safe save semantics', () => {
   });
 
   it('disk 0 and exclusive false round-trip correctly', () => {
-    const state = { ...EMPTY_RESOURCE_STATE, minDiskGb: '0', exclusiveNode: false as boolean | undefined };
+    const state = {
+      ...EMPTY_RESOURCE_STATE,
+      minDiskGb: '0',
+      exclusiveNode: false as boolean | undefined,
+    };
     const serialized = serializeResourceRequirements(state);
     expect(serialized).not.toBeNull();
     const parsed = JSON.parse(serialized!);
@@ -517,8 +539,12 @@ describe('canonical unit bounds in validateResourceState', () => {
 describe('storedJsonError clear affordance', () => {
   it('storedJsonError with blank state still shows hasAnything true for clear button', () => {
     const state = { ...EMPTY_RESOURCE_STATE, storedJsonError: 'bad data' };
-    const hasValues = !!(state.minVcpu || state.minMemoryGb || state.minDiskGb ||
-      state.exclusiveNode !== undefined);
+    const hasValues = !!(
+      state.minVcpu ||
+      state.minMemoryGb ||
+      state.minDiskGb ||
+      state.exclusiveNode !== undefined
+    );
     const hasAnything = hasValues || !!state.storedJsonError;
     expect(hasValues).toBe(false);
     expect(hasAnything).toBe(true);

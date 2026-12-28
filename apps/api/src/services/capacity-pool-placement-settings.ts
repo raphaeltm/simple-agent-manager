@@ -6,7 +6,7 @@ import {
 import type {
   CapacityPoolPlacementSettings,
   CapacityPoolSelectionWeights,
-  ResourceRequirements,
+  ResourceDefaults,
   SafeCapacityPoolPlacementSettingsSummary,
   VMSize,
 } from '@simple-agent-manager/shared';
@@ -33,8 +33,8 @@ type PlacementSettingsSource = 'persisted' | 'environment' | 'default';
 
 export interface ResolvedCapacityPoolPlacementSettings {
   resourceDefaults: {
-    legacyWorkloadMapping: Record<VMSize, Required<ResourceRequirements>>;
-    platformDefaults: Required<ResourceRequirements>;
+    legacyWorkloadMapping: Record<VMSize, ResourceDefaults>;
+    platformDefaults: ResourceDefaults;
   };
   placementSettings: CapacityPoolPlacementSettings;
 }
@@ -171,12 +171,12 @@ function parseLegacyWorkloadMapping(
   diagnostics: string[]
 ): {
   source: Exclude<PlacementSettingsSource, 'default'>;
-  mapping: Record<VMSize, Required<ResourceRequirements>>;
+  mapping: Record<VMSize, ResourceDefaults>;
 } | null {
   const parsed = parseJsonRecord(raw, `${source}:legacyWorkloadMapping`, diagnostics);
   if (!parsed) return null;
 
-  const mapping: Partial<Record<VMSize, Required<ResourceRequirements>>> = {};
+  const mapping: Partial<Record<VMSize, ResourceDefaults>> = {};
   for (const size of ['small', 'medium', 'large'] as const) {
     const value = parsed[size];
     if (!isJsonRecord(value)) {
@@ -186,19 +186,19 @@ function parseLegacyWorkloadMapping(
     try {
       mapping[size] = normalizeResourceRequirements(value, {
         requireAllFields: true,
-      }) as Required<ResourceRequirements>;
+      }) as ResourceDefaults;
     } catch {
       diagnostics.push(`${source}:legacyWorkloadMapping.${size}:invalid`);
       return null;
     }
   }
 
-  return { source, mapping: mapping as Record<VMSize, Required<ResourceRequirements>> };
+  return { source, mapping: mapping as Record<VMSize, ResourceDefaults> };
 }
 
 function defaultLegacyWorkloadMappingResult(): {
   source: 'default';
-  mapping: Record<VMSize, Required<ResourceRequirements>>;
+  mapping: Record<VMSize, ResourceDefaults>;
 } {
   return { source: 'default', mapping: DEFAULT_LEGACY_VM_SIZE_WORKLOAD_REQUIREMENTS };
 }
@@ -209,7 +209,7 @@ function parsePlatformDefaults(
   diagnostics: string[]
 ): {
   source: Exclude<PlacementSettingsSource, 'default'>;
-  defaults: Required<ResourceRequirements>;
+  defaults: ResourceDefaults;
 } | null {
   const parsed = parseJsonRecord(raw, `${source}:platformDefaults`, diagnostics);
   if (!parsed) return null;
@@ -218,7 +218,7 @@ function parsePlatformDefaults(
       source,
       defaults: normalizeResourceRequirements(parsed, {
         requireAllFields: true,
-      }) as Required<ResourceRequirements>,
+      }) as ResourceDefaults,
     };
   } catch {
     diagnostics.push(`${source}:platformDefaults:invalid`);
@@ -228,7 +228,7 @@ function parsePlatformDefaults(
 
 function defaultPlatformDefaultsResult(): {
   source: 'default';
-  defaults: Required<ResourceRequirements>;
+  defaults: ResourceDefaults;
 } {
   return { source: 'default', defaults: PLATFORM_RESOURCE_DEFAULTS };
 }
@@ -305,8 +305,8 @@ function normalizeSelectionWeights(
 }
 
 function sourceGenerationForSelectedSettings(input: {
-  legacyWorkloadMapping: Record<VMSize, Required<ResourceRequirements>>;
-  platformDefaults: Required<ResourceRequirements>;
+  legacyWorkloadMapping: Record<VMSize, ResourceDefaults>;
+  platformDefaults: ResourceDefaults;
   selectionWeights: CapacityPoolSelectionWeights;
   rolloutCohortPercent: number;
 }): number {

@@ -6,6 +6,7 @@
  * (rule 62). The idea gate and the per-run account check run against a real SQLite
  * engine with foreign-owner attack cases and owner controls (rules 11, 28).
  */
+import { readPersistedTaskResourcePlan } from '@simple-agent-manager/scheduler-core';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono } from 'hono';
@@ -78,6 +79,7 @@ vi.mock('../../../src/routes/projects/_helpers', async (importOriginal) => ({
 }));
 
 vi.mock('../../../src/services/project-data', () => ({
+  admitProjectEvent: vi.fn(async () => ({ id: 'event-1', deduplicated: false })),
   getSession: mocks.getSession,
   getMessages: mocks.getMessages,
   createSession: mocks.createSession,
@@ -110,6 +112,7 @@ vi.mock('../../../src/services/jwt', () => ({
 }));
 
 const { submitRoutes } = await import('../../../src/routes/tasks/submit');
+const { chatStartRoutes } = await import('../../../src/routes/chat-start');
 const { runtimeRoutes } = await import('../../../src/routes/workspaces/runtime');
 const { encrypt } = await import('../../../src/services/encryption');
 const ENCRYPTION_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
@@ -858,6 +861,182 @@ describe('POST /tasks/submit with sourceIdeaId', () => {
       expect(((await response.json()) as { message: string }).message).toMatch(pattern);
       expect(linkRows(sqlite)).toBe(before);
       expect(mocks.createSession).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('saves a skill’s macOS requirement and excludes cloud offers before starting the runner', async () => {
+    const { sqlite, env } = await createEnv();
+    try {
+      sqlite.exec(`
+        INSERT INTO nodes (id, user_id, name, status, runtime, vm_size, vm_location,
+          node_role, node_class, capacity_pool_id, created_at, updated_at)
+        SELECT 'mac', 'user-1', 'Builder', 'running', 'vm', 'medium', 'own-machine',
+          'workspace', 'user-owned', id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        FROM capacity_pools WHERE owner_project_id = 'project-1' AND is_default = 1;
+        INSERT INTO machine_enrollments (id, user_id, name, pool_scope, pool_project_id, code_hash,
+          expires_at, node_id, facts_json, created_at, updated_at)
+        VALUES ('joined', 'user-1', 'Builder', 'project', 'project-1', 'used',
+          CURRENT_TIMESTAMP, 'mac', '{"os":"darwin"}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        INSERT INTO skills (id, user_id, name, project_id, resource_requirements_json, is_builtin,
+          created_at, updated_at)
+        VALUES ('ios', 'user-1', 'Build app', 'project-1', '{"requiredOs":"macos"}', 0,
+          CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+        UPDATE projects SET resource_requirements_json = '{"requiredOs":"linux"}';
+      `);
+      const response = await submit(createApp(), env, {
+        message: 'Build',
+        skillId: 'ios',
+        resourceRequirements: { minVcpu: 1 },
+      });
+      expect(response.status).toBe(202);
+      const runner = mocks.startTaskRunnerDO.mock.calls[0]?.[1];
+      expect(runner).toMatchObject({
+        resolvedReservation: {
+          requiredOs: 'macos',
+          cpuMillis: 1000,
+          fieldProvenance: { requiredOs: { source: 'skill', sourceId: 'ios' } },
+        },
+        capacityPoolSelection: { candidates: [], machineCount: 1 },
+        credentialAttributionSource: 'self-hosted',
+      });
+      const saved = sqlite
+        .prepare('SELECT resolved_reservation_json AS reservation FROM tasks WHERE id = ?')
+        .get(runner.taskId) as { reservation: string };
+      expect(JSON.parse(saved.reservation)).toEqual(runner.resolvedReservation);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it('refuses macOS in a cloud-only pool and honors an explicit Any override', async () => {
+    const { sqlite, env } = await createEnv();
+    try {
+      sqlite.exec(`UPDATE projects SET resource_requirements_json = '{"requiredOs":"macos"}'`);
+      const app = createApp();
+      const blocked = await submit(app, env, {
+        message: 'Build',
+        resourceRequirements: { minVcpu: 1 },
+      });
+      expect(blocked.status).toBe(400);
+      expect(await blocked.text()).toContain('macOS');
+      expect(mocks.startTaskRunnerDO).not.toHaveBeenCalled();
+      expect(mocks.acceptInstantSession).not.toHaveBeenCalled();
+      const allowed = await submit(app, env, {
+        message: 'Build',
+        resourceRequirements: { requiredOs: 'any' },
+      });
+      expect(allowed.status).toBe(202);
+      expect(mocks.startTaskRunnerDO).toHaveBeenCalledOnce();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it.each(['sessions/start', 'tasks/submit'])(
+    'keeps inherited Linux for retry when an Instant launch fails via %s and defaults change',
+    async (path) => {
+      const { sqlite, env } = await createEnv();
+      try {
+        sqlite.exec(`UPDATE projects SET resource_requirements_json = '{"requiredOs":"linux"}';
+          INSERT INTO agent_profiles (id, project_id, user_id, name, agent_type, runtime,
+            task_mode, is_builtin, created_at, updated_at)
+          VALUES ('instant', 'project-1', 'user-1', 'Chat', 'claude-code',
+            'cf-container', 'conversation', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
+        const app = createApp();
+        app.route('/api/projects/:projectId/sessions', chatStartRoutes);
+        mocks.acceptInstantSession.mockRejectedValueOnce(new Error('Instant launch failed'));
+        const response = await app.request(
+          `/api/projects/project-1/${path}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: 'Instant chat', agentProfileId: 'instant' }),
+          },
+          env,
+          executionCtx
+        );
+        expect(response.status).toBe(500);
+        expect(mocks.acceptInstantSession).toHaveBeenCalledOnce();
+        expect(mocks.startTaskRunnerDO).not.toHaveBeenCalled();
+
+        sqlite.exec(`UPDATE projects SET resource_requirements_json = '{"requiredOs":"macos"}'`);
+        const row = sqlite
+          .prepare(
+            `
+          SELECT id AS taskId, status, requested_vm_size AS requestedVmSize,
+            resource_requirement_plan_json AS resourceRequirementPlanJson,
+            resolved_reservation_json AS resolvedReservationJson
+          FROM tasks WHERE agent_profile_hint = 'instant'`
+          )
+          .get() as {
+          taskId: string;
+          status: string;
+          requestedVmSize: string | null;
+          resourceRequirementPlanJson: string;
+          resolvedReservationJson: string;
+        };
+        expect(row).toMatchObject({ status: 'failed', requestedVmSize: null });
+        const plan = readPersistedTaskResourcePlan({
+          ...row,
+          projectId: 'project-1',
+          userId: 'user-1',
+        });
+        expect(plan.layers).toEqual({ project: { requiredOs: 'linux' } });
+        expect(plan.resolvedReservation).toMatchObject({
+          requiredOs: 'linux',
+          fieldProvenance: {
+            requiredOs: { source: 'project', sourceId: 'project-1', value: 'linux' },
+          },
+        });
+        expect(JSON.parse(row.resolvedReservationJson)).toEqual(plan.resolvedReservation);
+      } finally {
+        sqlite.close();
+      }
+    }
+  );
+
+  it('checks the inherited OS before creating an Instant task and allows a Linux override', async () => {
+    const { sqlite, env } = await createEnv();
+    try {
+      sqlite.exec(`UPDATE projects SET resource_requirements_json = '{"requiredOs":"macos"}';
+        INSERT INTO agent_profiles (id, project_id, user_id, name, agent_type, runtime,
+          task_mode, is_builtin, created_at, updated_at)
+        VALUES ('instant', 'project-1', 'user-1', 'Chat', 'claude-code',
+          'cf-container', 'conversation', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
+      const app = createApp();
+      const body = { message: 'Instant chat', agentProfileId: 'instant' };
+      const blocked = await submit(app, env, body);
+      expect(blocked.status).toBe(400);
+      expect(await blocked.text()).toContain('macOS');
+      expect(mocks.acceptInstantSession).not.toHaveBeenCalled();
+      expect(
+        sqlite.prepare("SELECT id FROM tasks WHERE agent_profile_hint = 'instant'").get()
+      ).toBeUndefined();
+      mocks.acceptInstantSession.mockResolvedValue({
+        taskId: 'task-instant',
+        chatSessionId: 'session-instant',
+      });
+      mocks.continueInstantSessionLaunch.mockResolvedValue(undefined);
+      const allowed = await submit(app, env, {
+        ...body,
+        resourceRequirements: { requiredOs: 'linux' },
+      });
+      expect(allowed.status).toBe(202);
+      expect(mocks.acceptInstantSession).toHaveBeenCalledOnce();
+      const saved = sqlite
+        .prepare(
+          "SELECT id, resource_requirement_plan_json AS plan FROM tasks WHERE agent_profile_hint = 'instant'"
+        )
+        .get() as { id: string; plan: string };
+      expect(JSON.parse(saved.plan)).toMatchObject({
+        intent: { task: { requiredOs: 'linux' }, project: { requiredOs: 'macos' } },
+        resolvedReservation: {
+          requiredOs: 'linux',
+          fieldProvenance: { requiredOs: { source: 'task', sourceId: saved.id } },
+        },
+      });
     } finally {
       sqlite.close();
     }

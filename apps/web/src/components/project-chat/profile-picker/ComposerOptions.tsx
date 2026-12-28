@@ -1,4 +1,4 @@
-import type { AgentSkill } from '@simple-agent-manager/shared';
+import type { AgentSkill, RequiredOs } from '@simple-agent-manager/shared';
 import { SlidersHorizontal } from 'lucide-react';
 
 import {
@@ -16,6 +16,8 @@ import {
 import { ComposerAgentOverrideFields } from './ComposerAgentOverrideFields';
 
 export interface ComposerOptionsValue {
+  inheritedOs?: RequiredOs;
+  instant?: boolean;
   skills: AgentSkill[];
   selectedSkillId: string | null;
   onSkillChange: (skillId: string | null) => void;
@@ -129,6 +131,8 @@ export function ComposerOptionsPanel({
         )}
         <ResourceRequirementsInput
           value={options.taskResourceReqs}
+          inheritedOs={options.inheritedOs}
+          instant={options.instant}
           onChange={(next) => {
             options.onTaskResourceReqsChange(next);
             options.onTaskResourceErrorsClear();
@@ -139,7 +143,9 @@ export function ComposerOptionsPanel({
           compact={compact}
         />
       </div>
-      <p className="m-0 -mt-1 text-[11px] text-fg-muted">Leave blank to use the profile’s.</p>
+      <p className="m-0 -mt-1 text-[11px] text-fg-muted">
+        Defaults come from the skill, then the profile, then the project.
+      </p>
     </div>
   );
 }

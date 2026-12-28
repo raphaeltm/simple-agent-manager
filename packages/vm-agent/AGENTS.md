@@ -17,6 +17,7 @@ When the VM agent needs to make critical HTTP calls to the control plane (e.g., 
 - `systemctl disable` only prevents boot-time auto-start, NOT runtime restarts
 - `systemctl mask` requires `daemon-reload` to take effect on a running service
 - **Solution**: Block forever with `select {}` after requesting shutdown. The VM will be deleted externally.
+- The unit sets `KillMode=mixed`: what the agent started is killed as soon as the agent has ended, so work that a later start would take for finished needs a mark on disk until it is
 
 ## Defense-in-Depth for Async Operations
 

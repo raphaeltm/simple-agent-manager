@@ -263,7 +263,7 @@ export const TRIGGER_TOOLS = [
         resourceRequirements: resourceRequirementsMcpProperty({
           nullable: true,
           description:
-            'Modern workload requirements for this trigger layer. Known fields: minVcpu, minMemoryGb, minDiskGb, and exclusiveNode. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
+            'Modern workload requirements for this trigger layer. Known fields: minVcpu, minMemoryGb, minDiskGb, exclusiveNode, and requiredOs. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved.',
         }),
         resourceRequirementsJson: nullableMcpProperty({
           type: 'string',
@@ -345,7 +345,7 @@ export const TRIGGER_TOOLS = [
         resourceRequirements: resourceRequirementsMcpProperty({
           nullable: true,
           description:
-            'Modern workload requirements for this trigger layer. Known fields: minVcpu, minMemoryGb, minDiskGb, and exclusiveNode. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved. Use null to clear.',
+            'Modern workload requirements for this trigger layer. Known fields: minVcpu, minMemoryGb, minDiskGb, exclusiveNode, and requiredOs. Placement uses explicit CPU, memory, and disk reservations. Omitted fields inherit; explicit false is preserved. Use null to clear.',
         }),
         resourceRequirementsJson: nullableMcpProperty({
           type: 'string',
