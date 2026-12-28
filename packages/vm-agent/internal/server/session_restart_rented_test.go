@@ -19,6 +19,7 @@ import (
 	"github.com/workspace/vm-agent/internal/auth"
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/persistence"
+	"github.com/workspace/vm-agent/internal/resourcemon"
 )
 
 // rentedVM is the disk of a rented VM and the SAM it reports to. Each agent on it is a separate Server
@@ -33,6 +34,7 @@ type rentedVM struct {
 	activities []string             // what the chat's agent said it was doing
 	settled    []agentRestartReport // the last word on each return of a chat
 	deaf       int                  // answers "try later" to this many of them
+	unknown    int                  // then refuses the agent's token for this many of them
 }
 
 // told returns what SAM was told since the last call.
@@ -58,15 +60,20 @@ func newRentedVM(t *testing.T) *rentedVM {
 			vm.mu.Lock()
 			vm.activities = append(vm.activities, report.Activity)
 			settled := report.Activity == "idle" && report.AgentRestart != nil
-			deaf := settled && vm.deaf > 0
-			if deaf {
+			refusal := 0
+			switch {
+			case settled && vm.deaf > 0:
 				vm.deaf--
-			} else if settled {
+				refusal = http.StatusServiceUnavailable
+			case settled && vm.unknown > 0:
+				vm.unknown--
+				refusal = http.StatusUnauthorized
+			case settled:
 				vm.settled = append(vm.settled, *report.AgentRestart)
 			}
 			vm.mu.Unlock()
-			if deaf {
-				w.WriteHeader(http.StatusServiceUnavailable)
+			if refusal != 0 {
+				w.WriteHeader(refusal)
 				return
 			}
 		}
@@ -485,5 +492,181 @@ func TestSAMHearsOfTheTurnARestartCutOff(t *testing.T) {
 	waitUntil(t, func() bool { return len(vm.record(s, "session").CutOffTurns) == 0 }, "the count to start over")
 	if _, report = next("success"); report.CutOffTurn != 0 || len(report.CutOffTurns) != 0 {
 		t.Fatalf("after a finished turn: %+v", report)
+	}
+}
+
+// A browser or a prompt may bring the chat's agent up while an attempt waits for its next try. That
+// agent and the turn it runs are the chat's now: no later attempt starts it again or calls the turn
+// cut off.
+func TestARetryLeavesAnAgentThatCameUpAlone(t *testing.T) {
+	delay, restore := sessionResumeDelay, restoreResumedSessionAgent
+	sessionResumeDelay = 3 * time.Second
+	defer func() { sessionResumeDelay, restoreResumedSessionAgent = delay, restore }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool {
+		return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready"
+	}, "the chat")
+
+	after := vm.startAgent("hang")
+	var tries atomic.Int32
+	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, conversation, attempt string) error {
+		if tries.Add(1) == 1 {
+			return errors.New("network not up yet")
+		}
+		return restore(ctx, host, agentType, conversation, attempt)
+	}
+	after.ResumeRememberedSessions()
+	heard := ""
+	waitUntil(t, func() bool { // SAM hears of the chat, then of its first attempt failing
+		heard += vm.told()
+		return strings.Count(heard, "recovering") >= 2
+	}, "the first attempt to fail")
+	after.sessionHostMu.Lock()
+	host := after.sessionHosts["ws:session"]
+	after.sessionHostMu.Unlock()
+	if host == nil {
+		t.Fatal("the first attempt left no agent host")
+	}
+	host.SelectAgent(t.Context(), "claude-code") // the browser
+	if code := vm.prompt(after, "session", "live"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, func() bool { return host.PublishedStatus() == acp.HostPrompting }, "the live turn")
+	live := vm.record(after, "session").TurnStartedAt
+
+	waitForResumes(t, after)
+	after.sessionHostMu.Lock()
+	still := after.sessionHosts["ws:session"]
+	after.sessionHostMu.Unlock()
+	record := vm.record(after, "session")
+	if tries.Load() != 1 || still != host || host.PublishedStatus() != acp.HostPrompting {
+		t.Errorf("the live agent was started again: %d attempts, same host %v, %s", tries.Load(), still == host, host.PublishedStatus())
+	}
+	if live == 0 || record.TurnStartedAt != live || record.UnreportedCutOff != 0 || len(record.CutOffTurns) != 0 {
+		t.Errorf("the live turn %d was called cut off: %+v", live, record)
+	}
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || !vm.settled[0].Restored || vm.settled[0].CutOffTurn != 0 {
+		t.Errorf("SAM heard: %+v", vm.settled)
+	}
+}
+
+// Stopping a chat whose agent hangs on its way back waits for that agent; the other chats on the node
+// are listed and reached meanwhile.
+func TestStoppingAChatOnItsWayBackHoldsUpNoOther(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	for _, id := range []string{"first", "second"} {
+		vm.startChat(before, id)
+		waitUntil(t, func() bool { return vm.record(before, id).Conversation != "" && vm.listed(before, id) == "ready" }, id)
+	}
+	after := vm.startAgent("hangload")
+	after.acpConfig.LoadSessionTimeoutMs, after.acpConfig.InitTimeoutMs = 4000, 4000
+	after.ResumeRememberedSessions()
+	starting := func(id string) bool {
+		after.sessionHostMu.Lock()
+		host := after.sessionHosts["ws:"+id]
+		after.sessionHostMu.Unlock()
+		return host != nil && host.PublishedStatus() == acp.HostStarting
+	}
+	waitUntil(t, func() bool { return starting("first") && starting("second") }, "both chats on their way back")
+	time.Sleep(300 * time.Millisecond) // into the conversation load, which hangs
+
+	stopped := make(chan int, 1)
+	go func() {
+		stopped <- nodeManagementPOST(t, after, after.handleStopAgentSession, "ws", "first", "/", nil).Code
+	}()
+	time.Sleep(300 * time.Millisecond)
+	listed := make(chan string, 1)
+	go func() { listed <- vm.listed(after, "second") }()
+	select {
+	case status := <-listed:
+		if status != "starting" {
+			t.Errorf("the other chat is listed as %q", status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("listing the other chat waits for the stop")
+	}
+	if code := <-stopped; code != http.StatusOK {
+		t.Fatalf("stop: %d", code)
+	}
+	// Nothing of this agent outlives the test.
+	nodeManagementPOST(t, after, after.handleStopAgentSession, "ws", "second", "/", nil)
+	waitForResumes(t, after)
+}
+
+// An evicted workspace takes no agent: a prompt to one of its chats does not start one there.
+func TestAPromptStartsNoAgentInAnEvictedWorkspace(t *testing.T) {
+	vm := newRentedVM(t)
+	s := vm.startAgent("success")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.record(s, "session").Conversation != "" && vm.listed(s, "session") == "ready" }, "the chat")
+	if !s.finishLocalWorkspaceEviction(resourcemon.EvictionResult{Target: resourcemon.EvictionTarget{WorkspaceID: "ws", EvictionGeneration: s.workspaces["ws"].EvictionGeneration}}) {
+		t.Fatal("the workspace was not evicted")
+	}
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["ws:session"]
+	s.sessionHostMu.Unlock()
+	if host != nil {
+		t.Fatalf("the eviction left the agent host: %s", host.PublishedStatus())
+	}
+	vm.told()
+
+	if code := vm.prompt(s, "session", "after-eviction"); code == http.StatusAccepted {
+		t.Errorf("a prompt to an evicted workspace was accepted")
+	}
+	waitForResumes(t, s)
+	s.sessionHostMu.Lock()
+	host = s.sessionHosts["ws:session"]
+	s.sessionHostMu.Unlock()
+	if host != nil || strings.Contains(vm.told(), "recovering") {
+		t.Errorf("an agent was started in the evicted workspace: %v", host != nil)
+	}
+}
+
+// The workspace's token may be renewed after a restart: SAM refusing it is no reason to stop telling.
+func TestSAMIsToldOfAReturnOnceItKnowsTheToken(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+	turn := vm.record(s, "session").TurnStartedAt
+	vm.unknown = 2
+	resumeAndWait(t, vm.startAgent("hang"))
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || vm.settled[0].CutOffTurn != turn {
+		t.Errorf("SAM heard of the turn %d: %+v", turn, vm.settled)
+	}
+}
+
+// Telling SAM ends after a bounded number of tries, and the turn that was cut off stays recorded for
+// the next restart to report.
+func TestTellingSAMOfAReturnEnds(t *testing.T) {
+	delay, tries := sessionResumeDelay, restartReportTries
+	sessionResumeDelay, restartReportTries = time.Millisecond, 3
+	defer func() { sessionResumeDelay, restartReportTries = delay, tries }()
+	vm := newRentedVM(t)
+	s := vm.startAgent("hang")
+	vm.startChat(s, "session")
+	waitUntil(t, func() bool { return vm.listed(s, "session") == "prompting" }, "the turn")
+	turn := vm.record(s, "session").TurnStartedAt
+	vm.deaf = 1000
+	after := vm.startAgent("hang")
+	resumeAndWait(t, after)
+	vm.mu.Lock()
+	left, heard := vm.deaf, len(vm.settled)
+	vm.mu.Unlock()
+	if heard != 0 || left != 1000-restartReportTries {
+		t.Errorf("SAM was asked %d times and heard %d", 1000-left, heard)
+	}
+	if record := vm.record(after, "session"); record.UnreportedCutOff != turn {
+		t.Errorf("the turn %d to report was forgotten: %+v", turn, record)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/workspace/vm-agent/internal/acp"
@@ -49,10 +50,17 @@ func (s *Server) ResumeRememberedSessions() {
 			}
 			s.upsertWorkspaceRuntime(remembered.WorkspaceID, "", "", "running", "", opts)
 		}
+		// The turn that was running is cut off now, before anything is served: a turn that starts
+		// from here on is the restarted agent's own, and no later attempt may call it cut off.
+		cutOffNoted := false
 		if _, err := s.registerFromMemory(remembered); err != nil {
 			slog.Warn("Chat not registered yet after a restart", "sessionId", remembered.SessionID, "error", err)
+		} else {
+			s.changeRememberedSession(remembered.SessionID, s.rememberCutOff)
+			cutOffNoted = true
 		}
-		go s.resumeUntilOpen(name, remembered)
+		s.resumes.Add(1)
+		go s.resumeUntilOpen(name, remembered, cutOffNoted)
 	}
 }
 
@@ -122,7 +130,7 @@ func (s *Server) resumeForPrompt(workspaceID, sessionID string) {
 		return
 	}
 	session, ok := s.agentSessions.Get(workspaceID, sessionID)
-	if !ok || session.Status == agentsessions.StatusStopped || session.Status == agentsessions.StatusSuspended {
+	if !ok || session.Status == agentsessions.StatusStopped || session.Status == agentsessions.StatusSuspended || !s.workspaceTakesAgents(workspaceID) {
 		return
 	}
 	name := rememberedSessionName(sessionID)
@@ -132,12 +140,53 @@ func (s *Server) resumeForPrompt(workspaceID, sessionID string) {
 	if err != nil || remembered.WorkspaceID != workspaceID || !s.beginResume(remembered) {
 		return
 	}
-	go s.resumeUntilOpen(name, remembered)
+	s.resumes.Add(1)
+	go s.resumeUntilOpen(name, remembered, true)
 }
 
-// resumeUntilOpen owns the claim of beginResume.
-func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
-	defer s.endResume(remembered)
+// workspaceTakesAgents says whether a chat may have its agent started in its workspace now. One that
+// was evicted, stopped or failed, or is being deleted, takes none: SAM brings the chat back with it.
+func (s *Server) workspaceTakesAgents(workspaceID string) bool {
+	if s.isEvictionFinalizing(workspaceID) {
+		return false
+	}
+	if deletion, _ := s.store.GetWorkspaceDeletion(workspaceID); deletion != "" {
+		return false
+	}
+	s.workspaceMu.RLock()
+	defer s.workspaceMu.RUnlock()
+	runtime, ok := s.workspaces[workspaceID]
+	if !ok {
+		return true // not registered yet; the attempt says what is missing
+	}
+	switch runtime.Status {
+	case "evicted", "stopped", "stopping", "error", "deleted":
+		return false
+	}
+	return true
+}
+
+// openSessionHost is the chat's agent when it is up already, started by a prompt or a browser while
+// the chat was coming back. Starting it again would cut off the turn it may be running.
+func (s *Server) openSessionHost(m rememberedSession) *acp.SessionHost {
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
+	s.sessionHostMu.Unlock()
+	if host == nil {
+		return nil
+	}
+	if status := host.PublishedStatus(); status == acp.HostReady || status == acp.HostPrompting {
+		return host
+	}
+	return nil
+}
+
+// resumeUntilOpen owns the claim of beginResume, and gives it up before SAM is told how the chat came
+// back: telling may take minutes while SAM is away, and a prompt meanwhile may start the agent again.
+func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutOffNoted bool) {
+	defer s.resumes.Done()
+	release := sync.OnceFunc(func() { s.endResume(remembered) })
+	defer release()
 	began := time.Now()
 	report := func(attempt int, err error) agentRestartReport {
 		r := agentRestartReport{StartedAt: began.UnixMilli(), Attempt: attempt, ElapsedMs: time.Since(began).Milliseconds()}
@@ -153,13 +202,17 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 	if err != nil {
 		// Host setup restarts Docker, which cuts every agent off. Without it nothing can be opened.
 		s.recordResume(remembered, 0, 0, err)
+		release()
 		s.confirmRestart(name, remembered, report(0, err))
 		return
 	}
 	for attempt := 1; attempt <= sessionResumeAttempts; attempt++ {
 		started, gone := time.Now(), false
-		var host *acp.SessionHost
-		host, err = s.resumeFromMemory(remembered, attempt == sessionResumeAttempts)
+		host := s.openSessionHost(remembered)
+		err = nil
+		if host == nil {
+			host, err = s.resumeFromMemory(remembered, attempt == sessionResumeAttempts, &cutOffNoted)
+		}
 		if errors.Is(err, errChatNotWanted) {
 			slog.Info("Chat not resumed after a restart", "sessionId", remembered.SessionID, "reason", err)
 			return
@@ -171,6 +224,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 		if err == nil {
 			restored := report(attempt, nil)
 			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
+			release()
 			s.confirmRestart(name, remembered, restored)
 			host.ReportCurrentActivity() // SAM sends messages from here on
 			return
@@ -185,9 +239,35 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession) {
 		case <-time.After(sessionResumeDelay):
 		}
 	}
-	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", err)
-	s.stopResumableAgentProcess(remembered.WorkspaceID, remembered.SessionID) // the next prompt tries again
+	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", restartErrorText(err))
+	if !s.giveUpResume(remembered) {
+		host := s.openSessionHost(remembered)
+		restored := report(sessionResumeAttempts, nil)
+		restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
+		release()
+		s.confirmRestart(name, remembered, restored)
+		if host != nil {
+			host.ReportCurrentActivity()
+		}
+		return
+	}
+	release()
 	s.confirmRestart(name, remembered, report(sessionResumeAttempts, err))
+}
+
+// giveUpResume stops what the attempts left of the chat's agent, so that the next prompt starts it
+// again, unless the agent came up in the meantime. It reports whether the chat was given up.
+func (s *Server) giveUpResume(m rememberedSession) bool {
+	lifecycle := s.workspaceLifecycleLock(m.WorkspaceID)
+	if err := lifecycle.Lock(context.Background()); err != nil {
+		return true
+	}
+	defer lifecycle.Unlock()
+	if s.openSessionHost(m) != nil {
+		return false
+	}
+	s.stopResumableAgentProcess(m.WorkspaceID, m.SessionID)
+	return true
 }
 
 // recallAgain reads the record again, since a chat goes on changing while it comes back. An
@@ -212,15 +292,22 @@ func (s *Server) recordResume(m rememberedSession, attempt int, took time.Durati
 		s.appendNodeEvent(m.WorkspaceID, "info", "agent_session.resumed_after_restart", "Chat resumed after a restart of the VM agent", detail)
 		return
 	}
-	slog.Warn("Chat not resumed yet", "sessionId", m.SessionID, "attempt", attempt, "error", err)
-	detail["error"] = err.Error()
+	text := restartErrorText(err)
+	slog.Warn("Chat not resumed yet", "sessionId", m.SessionID, "attempt", attempt, "error", text)
+	detail["error"] = text
 	s.appendNodeEvent(m.WorkspaceID, "warn", "agent_session.resume_failed", "Chat not resumed yet after a restart of the VM agent", detail)
 }
 
 // resumeFromMemory opens the chat's conversation again. The last attempt starts the agent in a new
 // conversation if the old one cannot be opened: the files are all there, and a chat that answers
 // without its history is better than one that is gone.
-func (s *Server) resumeFromMemory(m rememberedSession, last bool) (*acp.SessionHost, error) {
+//
+// cutOffNoted says whether the turn the restart cut off is recorded already; it is recorded the first
+// time the chat is registered, and never again, since every turn after that is the new agent's.
+func (s *Server) resumeFromMemory(m rememberedSession, last bool, cutOffNoted *bool) (*acp.SessionHost, error) {
+	if !s.workspaceTakesAgents(m.WorkspaceID) {
+		return nil, errChatNotWanted
+	}
 	runtime, ok := s.getWorkspaceRuntime(m.WorkspaceID)
 	if !ok {
 		return nil, fmt.Errorf("workspace %s is not on this agent", m.WorkspaceID)
@@ -233,13 +320,17 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool) (*acp.SessionH
 		return nil, errChatNotWanted // its owner's last word, given before the restart or since
 	}
 	s.agentSessions.ClearError(m.WorkspaceID, m.SessionID)
-	s.changeRememberedSession(m.SessionID, s.rememberCutOff)
+	if !*cutOffNoted {
+		s.changeRememberedSession(m.SessionID, s.rememberCutOff)
+		*cutOffNoted = true
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
 	defer cancel()
+	worktreeDir := ""
 	if m.Worktree != "" { // never open the conversation against the main checkout instead
 		containerID, mainWorkDir, user, err := s.resolveContainerForWorkspaceContext(ctx, m.WorkspaceID)
 		if err == nil {
-			_, err = s.resolveExplicitWorktreeWorkDir(ctx, m.WorkspaceID, containerID, user, mainWorkDir, m.Worktree)
+			worktreeDir, err = s.resolveExplicitWorktreeWorkDir(ctx, m.WorkspaceID, containerID, user, mainWorkDir, m.Worktree)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("the chat's worktree is unavailable: %w", err)
@@ -248,6 +339,10 @@ func (s *Server) resumeFromMemory(m rememberedSession, last bool) (*acp.SessionH
 	host := s.getOrCreateSessionHostForRestore(ctx, m.WorkspaceID+":"+m.SessionID, m.WorkspaceID, m.SessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: m.Worktree})
 	if host == nil {
 		return nil, fmt.Errorf("the workspace does not accept a session now")
+	}
+	// A host made before the restore, by a browser that named no worktree, works in another checkout.
+	if worktreeDir != "" && host.ContainerWorkDir() != worktreeDir {
+		return nil, fmt.Errorf("the chat's agent works in another checkout than its worktree")
 	}
 	host.ConfigureAcpInteractions(m.Interactions)
 	host.RetryFailedStart(true)

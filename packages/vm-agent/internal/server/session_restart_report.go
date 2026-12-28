@@ -20,6 +20,10 @@ const maxRestartErrorLength = 500
 // maxRestartReportDelay bounds the pause between two tries to tell SAM that a chat is back.
 const maxRestartReportDelay = time.Minute
 
+// restartReportTries bounds how often SAM is told how a chat came back: 10s, 20s, 40s, then a minute
+// each, 7 minutes 10 seconds in all. The chat's activity reports go on regardless.
+var restartReportTries = 10
+
 // agentRestartReport tells SAM how a chat is coming back after a restart of this agent. It travels
 // with the chat's activity: "recovering" while tries are left, "idle" when the chat is back and also
 // when it was given up. SAM ends a chat whose agent reports an error, and this one still has its
@@ -86,11 +90,14 @@ func (s *Server) noteRestart(m rememberedSession, report agentRestartReport) {
 
 // confirmRestart repeats the last report until SAM has it: the turn that was cut off is continued, and
 // a chat that was given up says why, only if it arrives. A refusal is an answer too, SAM no longer has
-// this chat then.
+// this chat then. A 401 is not: the workspace's token may be renewed after the restart. A report that
+// never arrives leaves the cut-off turn recorded, and the next restart reports it.
 func (s *Server) confirmRestart(name string, m rememberedSession, report agentRestartReport) {
-	for delay := sessionResumeDelay; ; delay = min(2*delay, maxRestartReportDelay) {
+	delay := sessionResumeDelay
+	for try := 1; ; try, delay = try+1, min(2*delay, maxRestartReportDelay) {
 		status, err := s.sendRestartReport(m, "idle", report)
-		if err == nil && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
+		retry := err != nil || status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status == http.StatusUnauthorized
+		if !retry {
 			if status >= 300 {
 				slog.Warn("SAM refused the report about a chat after a restart", "sessionId", m.SessionID, "status", status)
 			}
@@ -101,6 +108,11 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 				remembered.UnreportedCutOff = 0
 				return true
 			})
+			return
+		}
+		if try >= restartReportTries {
+			slog.Error("SAM was not told how a chat came back", "sessionId", m.SessionID, "tries", try, "status", status)
+			s.appendNodeEvent(m.WorkspaceID, "error", "agent_session.restart_unreported", "SAM was not told how a chat came back after a restart of the VM agent", map[string]interface{}{"sessionId": m.SessionID, "tries": try, "status": status})
 			return
 		}
 		slog.Warn("SAM not told yet how a chat came back", "sessionId", m.SessionID, "status", status, "error", err)

@@ -113,11 +113,19 @@ func testChatResumes(t *testing.T, end func(*Server)) {
 func resumeAndWait(t *testing.T, s *Server) {
 	t.Helper()
 	s.ResumeRememberedSessions()
-	waitUntil(t, func() bool {
-		s.sessionHostMu.Lock()
-		defer s.sessionHostMu.Unlock()
-		return len(s.resumingSessions) == 0
-	}, "every chat to be settled")
+	waitForResumes(t, s)
+}
+
+// waitForResumes waits until every chat this agent was bringing back is settled and SAM was told.
+func waitForResumes(t *testing.T, s *Server) {
+	t.Helper()
+	settled := make(chan struct{})
+	go func() { s.resumes.Wait(); close(settled) }()
+	select {
+	case <-settled:
+	case <-time.After(30 * time.Second):
+		t.Fatal("every chat to be settled")
+	}
 }
 
 func loseMemory(s *Server) {
@@ -264,15 +272,30 @@ func TestAChatStartedFromTheBrowserResumesInItsWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.resumeFromMemory(remembered, false); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
+	if _, err := s.resumeFromMemory(remembered, false, new(bool)); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
 		t.Errorf("resumed %q: %v", resumed, err)
+	}
+
+	// A browser that named no worktree made the chat's host on the main checkout first.
+	s.stopSessionHost("ws", "session")
+	loseMemory(s)
+	resumed = ""
+	registered, err := s.registerFromMemory(remembered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host := s.getOrCreateSessionHost("ws:session", "ws", "session", registered, runtime, ""); host == nil || host.ContainerWorkDir() != repo {
+		t.Fatalf("fixture host on the main checkout: %v", host)
+	}
+	if _, err := s.resumeFromMemory(remembered, false, new(bool)); err == nil || resumed != "" {
+		t.Errorf("a chat was opened in the main checkout instead of its worktree: %q %v", resumed, err)
 	}
 
 	s.stopSessionHost("ws", "session")
 	loseMemory(s)
 	s.worktreeCache, resumed = map[string]cachedWorktreeList{}, ""
 	runGit(t, repo, "worktree", "remove", worktree)
-	if _, err := s.resumeFromMemory(remembered, false); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
+	if _, err := s.resumeFromMemory(remembered, false, new(bool)); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
 		t.Errorf("a chat without its worktree was opened elsewhere: %q %v", resumed, err)
 	}
 }

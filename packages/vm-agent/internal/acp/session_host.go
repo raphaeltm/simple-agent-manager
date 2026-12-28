@@ -465,6 +465,10 @@ func (h *SessionHost) httpClient() *http.Client {
 	return config.NewControlPlaneClient(defaultControlPlaneHTTPTimeout)
 }
 
+// PublishedStatus is Status without waiting for h.mu, which an agent start holds through its whole
+// handshake. Listing reads it, so one chat on its way back cannot hold up the list of every chat.
+func (h *SessionHost) PublishedStatus() SessionHostStatus { return h.loadMirroredStatus() }
+
 // Status returns the current status of the SessionHost.
 func (h *SessionHost) Status() SessionHostStatus {
 	h.mu.RLock()

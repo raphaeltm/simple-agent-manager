@@ -55,6 +55,9 @@ func TestProviderLimitACPFixtureProcess(t *testing.T) {
 				response["result"] = map[string]any{"sessionId": "fixture-new-session"}
 			}
 		case "session/load":
+			if string(wire) == "hangload" { // a conversation that never opens
+				continue
+			}
 			response["result"] = map[string]any{}
 			if string(wire) == "lost" {
 				delete(response, "result")

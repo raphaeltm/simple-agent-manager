@@ -33,7 +33,7 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 		s.sessionHostMu.Unlock()
 
 		if host != nil {
-			status := string(host.Status())
+			status := string(host.PublishedStatus())
 			viewers := host.ViewerCount()
 			enriched[i].HostStatus = &status
 			enriched[i].ViewerCount = &viewers

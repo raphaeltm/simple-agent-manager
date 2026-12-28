@@ -252,14 +252,19 @@ var restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost
 
 // Keep the session's immutable routing and startup inputs while releasing all
 // process-owned work. Full workspace/session teardown uses stopSessionHost.
+//
+// Callers hold the workspace lifecycle lock, so no host for this chat is made while this one stops.
+// The stop itself runs outside sessionHostMu: it waits for an agent start, which may take minutes,
+// and every chat on the node needs that lock to be listed or reached.
 func (s *Server) stopResumableAgentProcess(workspaceID, sessionID string) {
 	key := workspaceID + ":" + sessionID
 	s.sessionHostMu.Lock()
-	if host := s.sessionHosts[key]; host != nil {
-		host.Stop()
-		delete(s.sessionHosts, key)
-	}
+	host := s.sessionHosts[key]
+	delete(s.sessionHosts, key)
 	s.sessionHostMu.Unlock()
+	if host != nil {
+		host.Stop()
+	}
 	s.cancelSecretExecutionsForOwner(workspaceID, sessionID)
 }
 
