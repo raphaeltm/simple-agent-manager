@@ -256,6 +256,8 @@ type SessionHost struct {
 	// created (SetMcpServers), for example after a workspace callback generation
 	// rotation re-minted the sam-mcp token. Read through mcpServers().
 	replacedMcpServers atomic.Pointer[[]McpServerEntry]
+	// samTools is this host's local SAM tools listener (session_host_sam_tools.go).
+	samTools samToolsState
 
 	// Credential injection metadata (set during startAgent, read during stop).
 	// These track whether the agent used file-based credential injection so
@@ -656,6 +658,7 @@ func (h *SessionHost) Stop() {
 	h.setStatusLocked(HostStopped)
 	h.statusErr = ""
 	h.stopCurrentAgentLocked()
+	h.samTools.close()
 	// Snapshot credential metadata while still holding the lock.
 	snap := credSyncSnapshot{
 		injectionMode: h.credInjectionMode,

@@ -146,6 +146,9 @@ func (h *SessionHost) Suspend() (acpSessionID string, agentType string) {
 
 	// Stop the agent process to free resources.
 	h.stopCurrentAgentLocked()
+	// The listener goes too: a suspended host leaves the server's host map, so the relay guard no
+	// longer knows its port, and a resume builds a new host with its own listener.
+	h.samTools.close()
 
 	// Mark the host as stopped so no further operations occur.
 	h.setStatusLocked(HostStopped)

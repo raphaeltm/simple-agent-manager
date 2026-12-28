@@ -120,6 +120,13 @@ type fakeRenewalHost struct {
 	outcome  acp.IdleCredentialRestartOutcome
 	running  bool
 	restarts int
+	proxied  bool
+}
+
+func (h *fakeRenewalHost) AgentUsesSamToolsProxy() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.proxied
 }
 
 func (h *fakeRenewalHost) RestartIdleAgentProcessForCredentialRenewal(time.Duration) acp.IdleCredentialRestartOutcome {

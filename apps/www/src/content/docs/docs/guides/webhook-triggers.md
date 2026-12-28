@@ -253,30 +253,41 @@ The rest of this section is about token webhooks.
 
 Use `create_trigger` with `sourceType: "webhook"`, an explicit project-local `agentProfileId`, and `webhookConfig` (for example `{ "sourceLabel": "build", "filters": [] }`). The result includes the trigger ID and `webhookClaim` containing `claimUrl`, `expiresAt`, and the ingress endpoint. The credential never appears in the MCP response.
 
-Redeem from the originating workspace/session with its existing `SAM_MCP_TOKEN`. No SAM CLI installation is needed. The URL alone grants no access. An authenticated POST succeeds once; GET, HEAD, expired claims, and replays cannot retrieve the token. The default lifetime is ten minutes. Current project write membership is checked again at redemption.
+Redeem from the originating workspace/session. No SAM CLI installation is needed. The URL alone grants no access. An authenticated POST succeeds once; GET, HEAD, expired claims, and replays cannot retrieve the token. The default lifetime is ten minutes. Current project write membership is checked again at redemption.
 
-:::caution[Only Codex sessions can redeem]
-SAM sets `SAM_MCP_TOKEN` only for **Codex** sessions. **Claude Code**, **OpenCode**, **Gemini CLI**,
-**Mistral Vibe**, and **Amp** receive their SAM credential another way, so the variable is empty in
-their shell and redemption fails with an authentication error. In that case, open the trigger's page
-in SAM, select **Get a new token** and confirm, and copy the endpoint and token from the **Save your
-webhook credential** dialog into the sending service yourself. Replacing the token cancels the
-pending claim.
+How the request is authenticated depends on where the chat runs:
+
+- **Rented VMs**: every agent reaches SAM tools through a local address that adds the chat's credential (see [Security](/docs/architecture/security/)), and the shell has it in `SAM_MCP_URL`. POST to `$SAM_MCP_URL/webhook-claims/<claim id>` (the claim ID is the last part of `claimUrl`) with no `Authorization` header. The agent holds no SAM credential to send.
+- **Elsewhere**: SAM sets `SAM_MCP_TOKEN` only for **Codex** sessions. POST to `claimUrl` with `Authorization: Bearer $SAM_MCP_TOKEN`.
+
+:::caution[Some agents cannot redeem outside rented VMs]
+Outside rented VMs, **Claude Code**, **OpenCode**, **Gemini CLI**, **Mistral Vibe**, and **Amp**
+receive their SAM credential another way, so neither variable is set in their shell and redemption
+fails. In that case, open the trigger's page in SAM, select **Get a new token** and confirm, and copy
+the endpoint and token from the **Save your webhook credential** dialog into the sending service
+yourself. Replacing the token cancels the pending claim.
 :::
 
-Pipe the response into a secret command accepting stdin. This Bash example keeps authentication out of curl's process arguments and rejects empty input before updating a Cloudflare Worker secret:
+Pipe the response into a secret command accepting stdin. This Bash example keeps any credential out of curl's process arguments and rejects empty input before updating a Cloudflare Worker secret:
 
 ```bash
 set +x
 set -o pipefail
 CLAIM_URL='<webhookClaim.claimUrl>'
-curl --fail --silent --show-error --request POST \
-  --config <(printf 'header = "Authorization: Bearer %s"\n' "$SAM_MCP_TOKEN") \
-  "$CLAIM_URL" | (
-    IFS= read -r secret || test -n "$secret"
-    [[ "$secret" =~ ^sam_wh_[A-Za-z0-9_-]{43}$ ]] || exit 1
-    printf '%s' "$secret" | wrangler secret put SAM_WEBHOOK_TOKEN --name my-worker
-  )
+if [ -n "${SAM_MCP_URL:-}" ]; then
+  redeem() { curl --fail --silent --show-error --request POST "$SAM_MCP_URL/webhook-claims/${CLAIM_URL##*/}"; }
+else
+  redeem() {
+    curl --fail --silent --show-error --request POST \
+      --config <(printf 'header = "Authorization: Bearer %s"\n' "$SAM_MCP_TOKEN") \
+      "$CLAIM_URL"
+  }
+fi
+redeem | (
+  IFS= read -r secret || test -n "$secret"
+  [[ "$secret" =~ ^sam_wh_[A-Za-z0-9_-]{43}$ ]] || exit 1
+  printf '%s' "$secret" | wrangler secret put SAM_WEBHOOK_TOKEN --name my-worker
+)
 ```
 
 `wrangler` needs Cloudflare credentials in the same shell. In a fresh workspace, a variable marked
