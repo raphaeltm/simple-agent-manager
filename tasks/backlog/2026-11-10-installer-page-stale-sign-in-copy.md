@@ -1,5 +1,9 @@
 # Installer page copy contradicts shipped email sign-in
 
+> **Reconciliation 2026-12-28:** #3176 corrected the README and `self-host.astro`. Still open:
+> `apps/installer/src/pages/index.astro:52`, `privacy.astro:35`, the full-mode note
+> (`public/app.js:179`), wording that matches the self-hosting guide, and the screenshot review.
+
 ## Problem
 
 The hosted installer's own pages still describe the pre-#2597 product:
@@ -26,7 +30,7 @@ installer page itself still says otherwise, so a user reading both sees a contra
 - [ ] The full-mode note reflects the current support status (decide with Raphaël whether the
       "experimental" label stays until the OAuth client is public and his first production install
       is done)
-- [ ] `apps/installer/README.md` matches the deployed production mode and email sign-in
+- [x] `apps/installer/README.md` matches the deployed production mode and email sign-in
 - [ ] `apps/installer/tests/browser-audit.ts` screenshots reviewed after the copy change
 
 ## Folded in (2026-11-16)

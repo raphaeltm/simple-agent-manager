@@ -1,5 +1,8 @@
 # Supported agent model catalog audit and OpenCode refresh (2026-12-21)
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3183 (`736634754b48`, merged
+> 2026-12-21, `main` CI green). The last box was split: the merge is ticked, the completion report to SAM was not checked.
+
 ## Request and final scope
 
 Recurring `/do` maintenance authorized through green CI, merge and production smoke, subject to the production takeover freeze, lifted by its owner at12:35UTC on December21. Use SAM checkout/output branch `sam/weekly-model-catalog-update-ae35c3`; preserve unrelated `.codex/config.toml` edit. Main is protected (prior refresh records rejected task-only pushes).
@@ -34,7 +37,8 @@ Rule52 retired-default outage reviewed. `PLATFORM_AI_MODELS` supports native Cla
 - [x] Final-head CI green and all review feedback resolved (CI50774653276 on2c8e08dd).
 - [x] Final-candidate staging deploy, smoke and live catalog/selector checks pass; release lease.
 - [x] Owner lifts production freeze and confirms authorized deployment path: merges allowed; production is a separate owner-approved installation-service update.
-- [ ] Merge green PR and report SAM completion; do not claim the catalog is live before an owner-approved production update.
+- [x] Merge green PR; do not claim the catalog is live before an owner-approved production update.
+- [ ] Report SAM completion (not checked in the 2026-12-28 reconciliation).
 
 ## Validation and live findings
 

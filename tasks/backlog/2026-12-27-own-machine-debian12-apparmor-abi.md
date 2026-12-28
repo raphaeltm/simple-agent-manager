@@ -1,6 +1,6 @@
 # An own machine with Debian 12 user space on a kernel that restricts user namespaces cannot start the agent
 
-Found while preparing the staging proof for PR #3322 (`tasks/active/2026-12-27-own-linux-machine-mcp-token-renewal.md`).
+Found while preparing the staging proof for PR #3322 (`tasks/archive/2026-12-27-own-linux-machine-mcp-token-renewal.md`).
 
 ## Problem
 

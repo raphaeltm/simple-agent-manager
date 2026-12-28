@@ -1,5 +1,9 @@
 # December16 metadata-proxy continuation
 
+> **Archived 2026-12-28 (weekly reconciliation):** shipped in #3186 (`d4645fb4991d`, merged
+> 2026-12-21, `main` CI green). #3155 and #3161 are closed, each with a comment that names #3186.
+> The last box stays open because the update to the Idea was not checked.
+
 Continue the existing 17-original dependency cohort. #3151 is finalized via merged #3185 (`3d4d3400b7776cdf5541900aefda9d9003985d35`) and successful exact main CI/CodSpeed. Cohort progress is 14/17; originals #3155/#3161 and #3156 remain closed without merge after the history restart. Preserve their branches/history.
 
 ## Research and preflight
@@ -23,7 +27,7 @@ Prior targeted component receipt includes actual Node22.23.5/UID65532 VM runtime
 - [x] Published #3186 on d186, then task-only validation head a75ac4f303e9deda6a2b96b2cebf5ee6771bd0be marked ready20:15 and CodeRabbit requested once through the trusted label. Ready/label runs50889435577/50889446051 ended startup_failure with bot-user skip: terminal no review, no retrigger/human waiver; later real findings remain binding. Codex exact head and Sonar report no findings.
 - [x] Current a75 full ready CI50889434486 passed all jobs, including selfhost Docker; no findings. Current exact d186 staging deployment/full smoke/canonical noise and cleanup/release passed separately, recorded below.
 - [x] Final candidate completion review passed A/B/C/E/F, D N/A, with no findings. Reviewed proof scope distinguishes Docker regression/celld isolation, current SDK15 tests and retained identical-component SDK VM runtime proof.
-- [ ] Final evidence-only head CI remains required before serial merge; actual merge/main CI and original supersession disposition are explicit future release gates.
+- [x] Final evidence-only head CI remains required before serial merge; actual merge/main CI and original supersession disposition are explicit future release gates.
 - [ ] Verify actual merged-main CI, compare original residuals, post one supersession comment per original after checking duplicates, preserve history and update existing Idea. Production rollout remains separately owner approved.
 
 ## Current candidate staging and cleanup

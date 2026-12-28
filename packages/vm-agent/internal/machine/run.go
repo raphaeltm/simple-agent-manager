@@ -233,7 +233,7 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	for _, slot := range slots.list() {
 		running = append(running, slot.WorkspaceID)
 	}
-	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)], slots.tools.report(ctx))
+	want, err := cp.renew(ctx, slots.kept(), running[:min(len(running), keptReportLimit)], slots.tools.report(ctx), layout.reportLock(slots.tools.host.system))
 	var status *statusError
 	if errors.As(err, &status) && (status.status == http.StatusUnauthorized || status.status == http.StatusGone) {
 		return errRemoved
@@ -296,7 +296,15 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if version != want.AgentRelease {
 		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
 	}
-	if err := layout.replaceBinary(next, want.AgentRelease); err != nil {
+	// Nobody can add a lock between the two steps.
+	if err := layout.changeLock(func() error {
+		if err := layout.keepsLock(ctx, next); err != nil {
+			// Counts as tried, so that it is not downloaded again every few minutes.
+			_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
+			return fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+		}
+		return layout.replaceBinary(next, want.AgentRelease)
+	}); err != nil {
 		return updated, err
 	}
 	slog.Info("machine: updated", "from", sysinfo.Version, "to", want.AgentRelease)

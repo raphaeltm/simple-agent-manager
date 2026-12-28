@@ -1,5 +1,10 @@
 # Simplify Web App Components and Pages
 
+> **Reconciliation 2026-12-28:** #3219 and #3220 removed the dead code. Still open:
+> `pages/workspace/index.tsx` (605 lines, target under 500), `WorkspaceSidebar.tsx` (757 lines,
+> about 25 props), one shared WebSocket reconnect hook, one command palette, and one
+> `lib/formatting.ts`.
+
 > **Reconciliation 2026-10-26:** No merge since 10-12 changed the open scope: the file sizes, both
 > command palettes, the `formatTokens`/`formatBytes` copies and both dead files are unchanged.
 > Pointers moved: the reconnect backoff is `apps/web/src/hooks/useChatWebSocket.ts:134` (#2381),

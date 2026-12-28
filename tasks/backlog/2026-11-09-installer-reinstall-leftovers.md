@@ -1,5 +1,13 @@
 # Installer: reinstalling over a removed install fails on leftover resources
 
+> **Reconciliation 2026-12-28:** the error tail is partly met: a failed engine phase stores it
+> (`apps/installer/src/service/builder.ts:468-469`, `builder.test.ts:417-447`), but a failed
+> `tools` step keeps only its name and exit code (`builder-supervisor.ts:62-65`). Still open: the
+> preflight checks only DNS, routes and certificates (`installation-plan.ts`, about lines 115-171), not
+> every leftover. The uninstall steps are also open: `guides/self-hosting.mdx:892-901` covers only the
+> GitHub Actions teardown, and the removal section of `guides/installer.mdx` (lines 695-711) does not
+> mention the Pages project.
+
 ## Problem
 
 Reinstalling SAM into an account and zone where a previous install was partly removed
@@ -24,5 +32,6 @@ after a manual cleanup that missed the route and the Pages project.
 - [ ] Preflight lists every leftover from a previous install of the same prefix: Workers
       routes, Pages projects or domains, Workers, D1, KV, R2, containers and tokens. It
       offers to adopt or remove them, or names them clearly
-- [ ] A failed phase stores its error tail in the job record, so it can be read after the fact
+- [x] A failed engine phase stores its error tail in the job record, so it can be read after the fact
+- [ ] A failed `tools` step (the first package installation) stores its error tail too
 - [ ] The self-hosting guide documents a complete uninstall

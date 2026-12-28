@@ -11,7 +11,7 @@ rotates both rows' generation whenever an Instant runtime is put to sleep, in th
 commits the sleep, so credentials minted for the runtime that slept stop verifying at once. Detail
 lives in idea `01MATRZ4F0CXJC1EDZR7DK17CX`.
 
-Also closes out PR #3304 (task file `tasks/active/2026-12-27-agent-process-env-hardening.md`):
+Also closes out PR #3304 (task file `tasks/archive/2026-12-27-agent-process-env-hardening.md`):
 validate it against the merged code, archive it, and give every leftover a tracked home.
 
 ## Research findings

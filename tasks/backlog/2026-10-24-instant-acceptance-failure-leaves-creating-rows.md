@@ -8,7 +8,7 @@
 > `instant-session.ts:340-342` writes that link leaves a `creating` node no cleanup phase selects.
 
 Filed from the T7 Cloudflare specialist review (task
-`tasks/active/2026-10-24-start-work-replaces-execute.md`). Pre-existing; not introduced
+`tasks/archive/2026-10-24-start-work-replaces-execute.md`). Pre-existing; not introduced
 by T7, which is why it is tracked here rather than fixed in that branch.
 
 ## Problem
