@@ -13,6 +13,7 @@ import { requireNodeOwnership } from '../../middleware/node-auth';
 import { pruneEmptyMachinePool } from '../../services/capacity-pool-machines';
 import { collectEnvironmentRouteHostnames } from '../../services/deployment-routing';
 import { cleanupAppRouteDNSRecords } from '../../services/dns';
+import { endOpenToolUpdates } from '../../services/machine-tool-updates';
 import { finalizeDeletion as finalizeNodeLifecycleDeletion } from '../../services/node-lifecycle';
 import type { DeleteNodeResourcesResult } from '../../services/node-resource-deletion';
 import {
@@ -135,6 +136,7 @@ async function removeDeletedNodeRecords(input: {
           workspaceHasNoSnapshotContext()
         )
       );
+    await endOpenToolUpdates(input.env, input.nodeId);
     // The pool it is in now: its owner may have moved it since this removal began.
     const [removed] = await input.db
       .delete(schema.nodes)

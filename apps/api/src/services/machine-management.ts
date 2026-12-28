@@ -18,23 +18,32 @@ import { machinePoolScope, pruneEmptyMachinePoolStatement } from './capacity-poo
 import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { MACHINE_POOL_CAPABILITY, machineSetting, readStoredFacts } from './machine-enrollment';
-import { lastToolUpdates, readMachineTools } from './machine-tool-updates';
+import { lastToolUpdates, readMachineTools, toolUpdateTerms } from './machine-tool-updates';
 
 /** This user's machines, the join codes still waiting for one, and what they may add. */
 export async function listMachines(env: Env, userId: string): Promise<MachinesResponse> {
-  const [machines, poolProjects, registrationEnabled, maxMachines] = await Promise.all([
-    readMachines(env, userId),
-    readPoolProjects(env, userId),
-    resolveAdminSetting(env, 'machines.registrationEnabled'),
-    machineSetting(env, 'machines.maxPerUser'),
-  ]);
+  const [machines, poolProjects, registrationEnabled, maxMachines, toolUpdates] = await Promise.all(
+    [
+      readMachines(env, userId),
+      readPoolProjects(env, userId),
+      resolveAdminSetting(env, 'machines.registrationEnabled'),
+      machineSetting(env, 'machines.maxPerUser'),
+      toolUpdateTerms(env, userId),
+    ]
+  );
   return {
-    machines,
+    machines: toolUpdates.enabled ? machines : machines.map(withoutToolUpdates),
+    toolUpdates,
     poolProjects,
     registrationEnabled: registrationEnabled === true,
     maxMachines,
   };
 }
+
+const withoutToolUpdates = (machine: Machine): Machine => ({
+  ...machine,
+  tools: machine.tools?.map((tool) => ({ ...tool, canUpdate: false })) ?? null,
+});
 
 async function readMachines(env: Env, userId: string): Promise<Machine[]> {
   const { machineEnrollments: enrollments, nodes, projectMembers: members, projects } = schema;

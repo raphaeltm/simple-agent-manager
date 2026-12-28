@@ -63,6 +63,7 @@ async function setupMocks(
       return fulfill(route, {
         machines: [],
         poolProjects: [],
+        toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
         registrationEnabled: true,
         maxMachines: 5,
       });

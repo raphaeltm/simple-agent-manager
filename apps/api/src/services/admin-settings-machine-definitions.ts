@@ -12,6 +12,7 @@ export const DEFAULT_MACHINE_KEEP_FILES_DAYS = 7;
 export const DEFAULT_MACHINE_UPDATE_WAIT_MINUTES = 5;
 export const DEFAULT_MACHINE_TOOL_UPDATE_PROOF_SECONDS = 120;
 export const DEFAULT_MACHINE_TOOL_UPDATE_REQUEST_MINUTES = 10;
+export const DEFAULT_MACHINE_TOOL_UPDATE_FACTOR_HOURS = 24;
 
 export type MachineLimitName =
   | 'machines.maxPerUser'
@@ -21,7 +22,8 @@ export type MachineLimitName =
   | 'machines.keepFilesDays'
   | 'machines.updateWaitMinutes'
   | 'machines.toolUpdateProofSeconds'
-  | 'machines.toolUpdateRequestMinutes';
+  | 'machines.toolUpdateRequestMinutes'
+  | 'machines.toolUpdateFactorHours';
 export type MachineSettingName =
   'machines.registrationEnabled' | 'machines.toolUpdatesEnabled' | MachineLimitName;
 
@@ -81,7 +83,8 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     true,
     'Operations',
     "Lets people update Docker on a machine they added from its page. Each update needs two-factor authentication, and the machine only does updates that are built into SAM's own program there. Turning it off also takes back updates that no machine has collected yet.",
-    {}
+    // Software on people's computers changes only when SAM knows that it may.
+    { unavailableValue: false }
   ),
   integerDefinition(
     'machines.toolUpdateProofSeconds',
@@ -96,5 +99,12 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'Operations',
     'Minutes a confirmed update of a tool waits for the machine to collect it. After that it never runs. A machine that is on asks about every two minutes.',
     { min: 3, max: 60 }
+  ),
+  integerDefinition(
+    'machines.toolUpdateFactorHours',
+    DEFAULT_MACHINE_TOOL_UPDATE_FACTOR_HOURS,
+    'Operations',
+    'Hours a person cannot update tools on their machines after a change to their two-factor authentication. SAM emails them about that change, so they have this long to react when someone else made it. 0 removes the wait.',
+    { min: 0, max: 168 }
   ),
 ];

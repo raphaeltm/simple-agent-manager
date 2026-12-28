@@ -77,10 +77,11 @@ interface PendingPrompt {
  * API). When the API answers SECOND_FACTOR_STEP_UP_REQUIRED, ask for the factor and retry once.
  * Render `stepUpDialog` once in the component using it. Rejects with `StepUpCancelledError`
  * when the person closes the prompt. Calls that need a step-up while one is already showing wait
- * for that same prompt instead of replacing it.
+ * for that same prompt instead of replacing it. With `always` the prompt comes first, for an action
+ * that a person confirms each time, whatever they proved a moment ago.
  */
 export function useStepUp(): {
-  withStepUp: <T>(action: () => Promise<T>) => Promise<T>;
+  withStepUp: <T>(action: () => Promise<T>, options?: { always: boolean }) => Promise<T>;
   stepUpDialog: ReactNode;
 } {
   const [open, setOpen] = useState(false);
@@ -100,7 +101,11 @@ export function useStepUp(): {
   }, []);
 
   const withStepUp = useCallback(
-    async <T,>(action: () => Promise<T>): Promise<T> => {
+    async <T,>(action: () => Promise<T>, options?: { always: boolean }): Promise<T> => {
+      if (options?.always) {
+        await prompt();
+        return action();
+      }
       try {
         return await action();
       } catch (error) {

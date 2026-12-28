@@ -211,13 +211,14 @@ machinesRoutes.post('/enroll', enrollRateLimit, jsonValidator(EnrollSchema), asy
 machinesRoutes.post('/:nodeId/token', tokenRateLimit, jsonValidator(KeptFilesSchema), async (c) => {
   const nodeId = c.req.param('nodeId');
   const key = extractBearerToken(c.req.header('Authorization'));
-  const renewed = await refreshMachineToken(c.env, nodeId, key);
+  const machine = await requireMachine(c.env, nodeId, key);
+  const renewed = await refreshMachineToken(c.env, machine);
   // Without an answer about its files the machine keeps them all. It must get its token regardless.
   const kept = await keptFilesRules(c.env, nodeId, c.req.valid('json')).catch((err: unknown) => {
     log.error('machines.kept_files_rules_failed', { nodeId, ...serializeError(err) });
     return null;
   });
-  const toolUpdate = await recordMachineTools(c.env, nodeId, c.req.valid('json').tools)
+  const toolUpdate = await recordMachineTools(c.env, machine, c.req.valid('json').tools)
     .then(() => waitingToolUpdate(c.env, nodeId))
     .catch((err: unknown) => {
       log.error('machines.tool_updates_failed', { nodeId, ...serializeError(err) });
@@ -239,8 +240,11 @@ machinesRoutes.post(
   jsonValidator(ToolUpdateResultSchema),
   async (c) => {
     const nodeId = c.req.param('nodeId');
-    await requireMachine(c.env, nodeId, extractBearerToken(c.req.header('Authorization')));
-    await finishToolUpdate(c.env, nodeId, c.req.param('id'), c.req.valid('json'));
+    const key = extractBearerToken(c.req.header('Authorization'));
+    const machine = await requireMachine(c.env, nodeId, key);
+    const { tools, ...result } = c.req.valid('json');
+    await recordMachineTools(c.env, machine, tools);
+    await finishToolUpdate(c.env, nodeId, c.req.param('id'), result);
     return c.json({ success: true });
   }
 );

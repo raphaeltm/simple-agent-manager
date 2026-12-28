@@ -5,7 +5,7 @@
  */
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Env } from '../../../src/env';
 import { handleAppError } from '../../../src/middleware/app-error-handler';
@@ -14,6 +14,7 @@ import {
   createSqliteD1,
   withNumberedD1Bindings,
 } from '../../helpers/sqlite-d1';
+import { totpCode } from '../../helpers/two-factor-harness';
 
 const NOW = new Date('2026-12-28T10:00:00.000Z');
 const state = vi.hoisted(() => ({
@@ -54,6 +55,16 @@ vi.mock('../../../src/services/jwt', () => ({
 }));
 
 import { machinesRoutes } from '../../../src/routes/machines';
+import { endOpenToolUpdates } from '../../../src/services/machine-tool-updates';
+import {
+  completeFactorEnrollment,
+  confirmTotpSetup,
+  issueRecoveryCodes,
+  passkeyProof,
+  removePasskey,
+  resetTwoFactor,
+  startTotpSetup,
+} from '../../../src/services/two-factor/factors';
 
 let sqlite: Database.Database;
 let env: Env;
@@ -99,6 +110,13 @@ function signIn(id: string, proof: { method: string; secondsAgo: number } | null
       ? { method: proof.method, verifiedAtMs: Date.now() - proof.secondsAgo * 1000 }
       : { method: null, verifiedAtMs: null },
   };
+  sqlite.prepare('UPDATE users SET two_factor_enabled = ? WHERE id = ?').run(proof ? 1 : 0, id);
+  sqlite
+    .prepare(
+      `INSERT INTO sessions (id, token, user_id, expires_at, created_at, updated_at)
+       VALUES (?1, ?1, ?2, 9e15, 0, 0) ON CONFLICT DO UPDATE SET user_id = ?2`
+    )
+    .run({ 1: session, 2: id });
 }
 const confirm = (id = 'user-1') => signIn(id, { method: 'totp', secondsAgo: 0 });
 const ask = (machine: Joined, tool = 'docker', headers: Record<string, string> = APP) =>
@@ -141,11 +159,19 @@ const updates = () =>
 const pass = (ms: number) => vi.setSystemTime(Date.now() + ms);
 const MINUTE = 60_000;
 
+/** All shipped migrations, applied once and copied for each test. */
+let migrated: Buffer;
+beforeAll(() => {
+  const template = new Database(':memory:');
+  applyAllMigrations(template);
+  migrated = template.serialize();
+  template.close();
+});
+
 let machine: Joined;
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
-  sqlite = new Database(':memory:');
-  applyAllMigrations(sqlite);
+  sqlite = new Database(migrated);
   sqlite.pragma('foreign_keys = ON');
   sqlite.exec(`
     INSERT INTO users (id, email, name, role, status, created_at, updated_at) VALUES
@@ -155,6 +181,7 @@ beforeEach(async () => {
   env = {
     DATABASE: withNumberedD1Bindings(createSqliteD1(sqlite)),
     BASE_DOMAIN: 'example.com',
+    ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
     AGENT_EMAIL: {
       send: async (message: (typeof emails)[number]) => {
         emails.push(message);
@@ -233,6 +260,101 @@ describe('asking for an update', () => {
     expect((await ask(second)).status).toBe(202);
   });
 
+  describe('with a second factor that changed a short time ago', () => {
+    const acting = { userId: 'user-1', sessionId: 's-1' };
+    const addPasskey = (id: string) =>
+      completeFactorEnrollment(env, {
+        ...acting,
+        method: 'passkey',
+        proof: passkeyProof('user-1', id),
+        write: env.DATABASE.prepare(
+          `INSERT INTO user_passkeys (id, user_id, credential_id, public_key, name, created_at)
+           VALUES (?, 'user-1', ?, 'key', 'Phone', ?)`
+        ).bind(id, id, Date.now()),
+      });
+
+    // Each is what someone can do who got into the account, before they ask for an update.
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        'an authenticator app on an account that had none',
+        async () => {
+          signIn('user-1', null);
+          const { secret } = await startTotpSetup(env, { id: 'user-1', email: 'a@example.com' });
+          const code = await totpCode(secret, Date.now());
+          expect(await confirmTotpSetup(env, { ...acting, code })).not.toBeNull();
+        },
+      ],
+      ['a passkey beside the one of the owner', () => addPasskey('new')],
+      [
+        'a passkey that is removed again',
+        async () => {
+          await addPasskey('new');
+          await removePasskey(env, 'user-1', 'new');
+        },
+      ],
+      ['new recovery codes', () => issueRecoveryCodes(env, acting)],
+    ])('refuses after %s, for a day', async (_what, change) => {
+      await addPasskey('old');
+      pass(25 * 60 * MINUTE);
+      confirm();
+      await change();
+      pass(1_000);
+      confirm();
+      const refused = await ask(machine);
+      expect([refused.status, refused.body.error]).toEqual([403, 'SECOND_FACTOR_TOO_NEW']);
+      expect(refused.body.message).toContain('in 24 hours');
+      expect(updates()).toEqual([]);
+      expect((await request('')).body.toolUpdates).toEqual({
+        enabled: true,
+        secondFactor: true,
+        waitHours: 24,
+        waitUntil: new Date(Date.now() - 1_000 + 24 * 60 * MINUTE).toISOString(),
+      });
+
+      pass(24 * 60 * MINUTE - 2_000);
+      confirm();
+      expect((await ask(machine)).body.message).toContain('in an hour');
+      pass(1_000);
+      confirm();
+      expect((await request('')).body.toolUpdates.waitUntil).toBeNull();
+      expect((await ask(machine)).status).toBe(202);
+    });
+
+    it('waits as long as the administrator says', async () => {
+      await addPasskey('new');
+      state.settings['machines.toolUpdateFactorHours'] = 0;
+      expect((await ask(machine)).status).toBe(202);
+    });
+
+    it('knows from the migration when the factors of an existing account changed', () => {
+      const old = new Database(':memory:');
+      applyAllMigrations(old, { before: '0284' });
+      old.exec(`
+        INSERT INTO users (id, email, two_factor_enabled, created_at, updated_at)
+          VALUES ('a', 'a@example.com', 1, 0, 0), ('b', 'b@example.com', 0, 0, 0);
+        INSERT INTO user_passkeys (id, user_id, credential_id, public_key, name, created_at)
+          VALUES ('p', 'a', 'p', 'k', 'n', 50);
+        INSERT INTO user_recovery_codes (id, user_id, code_hash, created_at) VALUES ('c', 'a', 'h', 70)`);
+      applyAllMigrations(old, { from: '0284' });
+      expect(
+        old
+          .prepare("SELECT two_factor_changed_at AS at FROM users WHERE id < 'c' ORDER BY id")
+          .all()
+      ).toEqual([{ at: 70 }, { at: null }]);
+      old.close();
+    });
+  });
+
+  it.each<[string, () => unknown]>([
+    ['signs out', () => sqlite.exec("DELETE FROM sessions WHERE id = 's-1'")],
+    ['loses their second factor by a reset', () => resetTwoFactor(env, 'user-1')],
+  ])('takes a request back when the person %s', async (_what, leave) => {
+    const { body } = await ask(machine);
+    await leave();
+    expect(await start(machine, body.id)).toBe(409);
+    expect(updates()).toMatchObject([{ status: 'requested' }]);
+  });
+
   it('refuses an agent that is signed in as the person', async () => {
     state.session.agentSignIn = true;
     expect((await ask(machine)).status).toBe(403);
@@ -295,10 +417,21 @@ describe('asking for an update', () => {
     state.settings['machines.toolUpdatesEnabled'] = false;
     expect(await collect(machine)).toBeNull();
     expect(await start(machine, body.id)).toBe(409);
+    expect((await listed(machine)).tools).toMatchObject([{ version: '27.3.1', canUpdate: false }]);
     pass(11 * MINUTE);
     confirm();
     expect((await ask(machine)).status).toBe(403);
     expect(updates()).toHaveLength(1);
+  });
+
+  it('does not run a request again that was taken back by turning updates off', async () => {
+    const { body } = await ask(machine);
+    state.settings['machines.toolUpdatesEnabled'] = false;
+    await collect(machine);
+    state.settings['machines.toolUpdatesEnabled'] = true;
+    expect(await collect(machine)).toBeNull();
+    expect(await start(machine, body.id)).toBe(409);
+    expect((await listed(machine)).toolUpdate.status).toBe('expired');
   });
 });
 
@@ -387,10 +520,30 @@ describe('a machine and its update', () => {
     expect(await collect(machine)).toBeNull();
   });
 
+  it('says how it ended together with the versions it has now', async () => {
+    const { body } = await ask(machine);
+    await start(machine, body.id);
+    const tools = [{ ...DOCKER, version: '29.1.2', latest: undefined }];
+    expect(await finish(machine, body.id, { status: 'succeeded', tools })).toBe(200);
+    expect(await listed(machine)).toMatchObject({
+      tools: [{ version: '29.1.2', latest: null, old: false }],
+      toolUpdate: { status: 'succeeded' },
+    });
+    // An odd report does not keep the result from arriving.
+    pass(1_000);
+    confirm();
+    const next = await ask(machine);
+    await start(machine, next.body.id);
+    expect(await finish(machine, next.body.id, { status: 'current', tools: 'x' })).toBe(200);
+  });
+
   it('leaves a record of its updates when it is removed', async () => {
     await ask(machine);
+    await endOpenToolUpdates(env, machine.id);
     sqlite.prepare('DELETE FROM nodes WHERE id = ?').run(machine.id);
-    expect(updates()).toMatchObject([{ node_id: null, machine_name: 'Attic', tool: 'docker' }]);
+    expect(updates()).toMatchObject([
+      { node_id: null, machine_name: 'Attic', tool: 'docker', status: 'expired' },
+    ]);
   });
 });
 

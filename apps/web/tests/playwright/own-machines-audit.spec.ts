@@ -61,15 +61,34 @@ const offline = {
   lastHeartbeatAt: new Date(NOW - 3 * 3_600_000).toISOString(),
 };
 
+const oldDocker = {
+  tools: [{ id: 'docker', version: '27.3.1', latest: '29.1.2', old: true, canUpdate: true }],
+};
+const toolUpdate = (overrides: Record<string, unknown> = {}) => ({
+  id: 'u-1',
+  tool: 'docker',
+  status: 'succeeded',
+  fromVersion: '27.3.1',
+  toVersion: null,
+  problem: null,
+  packages: [],
+  requestedAt: new Date(NOW - 60_000).toISOString(),
+  finishedAt: null,
+  ...overrides,
+});
+
 interface Server {
   nodes: unknown[];
   sessions: unknown[];
   machines: unknown[];
   registrationEnabled: boolean;
+  toolUpdates: Record<string, unknown>;
   poolProjects: { id: string; name: string }[];
   effectiveScope: string;
   createError?: string;
   codeSeconds?: number;
+  /** The person used their second factor just now. */
+  proved?: boolean;
   created: unknown[];
   changed: unknown[];
   removed: string[];
@@ -81,6 +100,7 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
     sessions: [makeSession({ nodeId: 'node-own', workspaceId: 'ws-1' })],
     machines: [],
     registrationEnabled: true,
+    toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
     poolProjects: [
       { id: 'proj-web', name: 'Website' },
       { id: 'proj-long', name: LONG_PROJECT },
@@ -127,11 +147,28 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
       },
     })
   );
+  await page.route('**/api/two-factor/challenge', (route) =>
+    json(route, { pending: false, methods: { totp: true, passkey: true, recoveryCode: true } })
+  );
+  await page.route('**/api/two-factor/verify/totp', (route) => {
+    server.proved = true;
+    return json(route, { success: true });
+  });
   await page.route('**/api/machines**', (route) => {
     const method = route.request().method();
     if (method === 'PATCH') {
       server.changed.push(route.request().postDataJSON());
       return json(route, { success: true });
+    }
+    if (method === 'POST' && route.request().url().endsWith('/tool-updates')) {
+      if (!server.proved) {
+        const error = 'SECOND_FACTOR_STEP_UP_REQUIRED';
+        return json(route, { error, message: 'Verify your second factor again' }, 403);
+      }
+      server.machines = [
+        machine({ ...oldDocker, toolUpdate: toolUpdate({ status: 'requested' }) }),
+      ];
+      return json(route, { id: 'u-1' }, 202);
     }
     if (method === 'POST') {
       if (server.createError) {
@@ -148,6 +185,7 @@ async function setup(page: Page, overrides: Partial<Server> = {}): Promise<Serve
     }
     return json(route, {
       machines: server.machines,
+      toolUpdates: server.toolUpdates,
       registrationEnabled: server.registrationEnabled,
       maxMachines: 5,
       poolProjects: server.poolProjects,
@@ -394,6 +432,99 @@ for (const viewport of [
       await expect(page.getByText(/vm-agent machine uninstall/)).toBeVisible();
       expect(server.removed).toEqual(['/api/nodes/node-own']);
       await check(page, 'removed');
+    });
+
+    test('its tools: ask for an update, confirm it, follow it', async ({ page }) => {
+      const server = await setup(page, { nodes: [ownNode()], machines: [machine(oldDocker)] });
+      await page.goto('/nodes/node-own');
+      await expect(page.getByText('Version 29.1.2 is available.')).toBeVisible();
+      await check(page, 'tools-old');
+      await page.getByRole('button', { name: 'Update Docker' }).click();
+      await expect(page.getByText('No chat is open on this machine now.')).toBeVisible();
+      await check(page, 'tools-confirm');
+      await page.getByRole('dialog').getByRole('button', { name: 'Update' }).click();
+      await expect(page.getByText('Confirm it’s you')).toBeVisible();
+      await check(page, 'tools-second-factor');
+      await page.getByRole('dialog').getByRole('textbox').fill('123456');
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(/Waiting for the machine to pick it up/)).toBeVisible();
+      await check(page, 'tools-waiting');
+      server.machines = [
+        machine({
+          tools: [{ id: 'docker', version: '29.1.2', latest: null, old: false, canUpdate: true }],
+          toolUpdate: toolUpdate({ toVersion: '29.1.2' }),
+        }),
+      ];
+      await expect(page.getByText(/Docker was updated from 27.3.1 to 29.1.2/)).toBeVisible({
+        timeout: 10_000,
+      });
+      await check(page, 'tools-updated');
+    });
+
+    for (const theme of ['dark', 'light'] as const) {
+      test(`its tools: refused, by hand, offline (${theme})`, async ({ page }) => {
+        await seedTheme(page, theme);
+        const server = await setup(page, {
+          nodes: [ownNode({ name: LONG_NAME })],
+          machines: [
+            machine({
+              ...oldDocker,
+              name: LONG_NAME,
+              toolUpdate: toolUpdate({
+                status: 'failed',
+                problem: 'other_packages',
+                packages: Array.from(
+                  { length: 10 },
+                  (_, i) => `linux-modules-extra-6.17.0-${i}-generic`
+                ),
+              }),
+            }),
+          ],
+        });
+        await page.goto('/nodes/node-own');
+        await expect(page.getByText(/linux-modules-extra-6.17.0-9-generic/)).toBeVisible();
+        await expectTheme(page, theme);
+        await check(page, `tools-refused-${theme}`);
+
+        const long = { version: '28.5.1+dfsg-0ubuntu2~26.04.1-very-long', latest: null };
+        server.nodes = [ownNode({ name: LONG_NAME, ...offline })];
+        server.machines = [
+          machine({
+            ...offline,
+            tools: [
+              { id: 'docker', ...long, old: true, canUpdate: true },
+              { id: 'macos', version: '14.8.1', latest: null, old: true, canUpdate: false },
+              { id: 'xcode', version: '26.5', latest: null, old: false, canUpdate: false },
+              { id: 'docker-by-hand', ...long, old: false, canUpdate: false },
+            ],
+          }),
+        ];
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'Machine is offline' })).toBeDisabled();
+        await expect(page.getByText(/System Settings, General/)).toBeVisible();
+        await check(page, `tools-by-hand-${theme}`);
+      });
+    }
+
+    test('its tools: without a second factor, and with a new one', async ({ page }) => {
+      const server = await setup(page, {
+        nodes: [ownNode()],
+        machines: [machine(oldDocker)],
+        toolUpdates: { enabled: true, secondFactor: false, waitHours: 24, waitUntil: null },
+      });
+      await page.goto('/nodes/node-own');
+      await expect(page.getByRole('link', { name: 'Set it up' })).toBeVisible();
+      await check(page, 'tools-no-second-factor');
+      server.toolUpdates = {
+        enabled: true,
+        secondFactor: true,
+        waitHours: 24,
+        waitUntil: '2026-12-29T10:30:00.000Z',
+      };
+      await page.reload();
+      await expect(page.getByText(/changed a short time ago/)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Update Docker' })).toHaveCount(0);
+      await check(page, 'tools-new-second-factor');
     });
 
     test('in the compute pool settings', async ({ page }) => {

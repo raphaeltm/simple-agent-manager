@@ -111,6 +111,8 @@ type slotManager struct {
 	tidying sync.Mutex
 	// meters hold what each running slot has used so far.
 	meters map[string]*meter
+	// restarting counts the slots that settle starts right now.
+	restarting int
 	// held is open while an update of the owner's tools keeps workspaces from starting (holdStarts).
 	held  chan struct{}
 	tools *toolKeeper
@@ -536,7 +538,7 @@ func (m *slotManager) settle(ctx context.Context) {
 
 func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error {
 	slot := m.get(workspaceID)
-	if slot == nil || m.startsHeld() != nil {
+	if slot == nil {
 		return nil
 	}
 	if slot.Deleting {
@@ -560,6 +562,11 @@ func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error 
 		m.setAddress(workspaceID, address)
 		return nil
 	}
+	ended, ok := m.beginRestart()
+	if !ok {
+		return nil // after the update
+	}
+	defer ended()
 	slog.Info("machine: starting a slot that is not running", "workspaceId", workspaceID)
 	return m.start(ctx, slot)
 }

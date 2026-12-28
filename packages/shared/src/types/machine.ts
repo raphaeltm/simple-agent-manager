@@ -71,6 +71,15 @@ export interface RequestMachineToolUpdate {
 
 export interface MachinesResponse {
   machines: Machine[];
+  toolUpdates: {
+    /** Whether an administrator lets people update tools from here. */
+    enabled: boolean;
+    /** Whether this person has a second factor, which every update needs. */
+    secondFactor: boolean;
+    /** Hours without updates after a change of the second factor, and the end of them if they run. */
+    waitHours: number;
+    waitUntil: string | null;
+  };
   /** Whether an admin lets people add machines. */
   registrationEnabled: boolean;
   /** Most machines one person can have. */

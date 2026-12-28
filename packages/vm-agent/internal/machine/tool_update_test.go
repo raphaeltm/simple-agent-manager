@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,7 @@ func TestAnUpdateRunsOnceAndNewChatsWaitForIt(t *testing.T) {
 	r.offer("docker")
 	r.renew(t)
 	r.renew(t) // SAM's answer may still name it
+	eventually(t, "it starts", func() bool { return u.started() > 0 })
 	if u.started() != 1 || len(r.sam.calls(startPath)) != 1 {
 		t.Fatalf("started %d times, asked %d times", u.started(), len(r.sam.calls(startPath)))
 	}
@@ -115,6 +117,9 @@ func TestAnUpdateRunsOnceAndNewChatsWaitForIt(t *testing.T) {
 	if result := r.told(t); result.Status != toolUpdated || result.From != "29.1.3" || result.To != "29.10.2" {
 		t.Errorf("SAM was told %+v", result)
 	}
+	if body := r.sam.calls(finishPath)[0].body; !strings.Contains(body, `"tools":[{"id":"docker","version":"29.10.2"`) {
+		t.Errorf("SAM still has the old version: %s", body)
+	}
 	eventually(t, "the new chat starts", func() bool { slot := r.slots.get("NEW"); return slot != nil && slot.HandedOver })
 	r.slots.settle(t.Context())
 	if address, _ := r.launcher.Address(t.Context(), "OPEN"); address == "" {
@@ -129,7 +134,9 @@ func TestAnUpdateSAMDoesNotConfirmNeverRuns(t *testing.T) {
 		told   string
 	}{
 		"expired, or taken before":         {tool: "docker", status: http.StatusConflict},
+		"too many requests":                {tool: "docker", status: http.StatusTooManyRequests},
 		"SAM is away":                      {tool: "docker", status: 0, told: problemInterrupted},
+		"SAM fails after it noted it":      {tool: "docker", status: http.StatusBadGateway, told: problemInterrupted},
 		"a tool that is not in the list":   {tool: "openssh", told: problemUnknownTool},
 		"a command instead of a tool":      {tool: "docker; reboot", told: problemUnknownTool},
 		"a tool of another kind of system": {tool: "xcode", told: problemUnknownTool},
@@ -145,7 +152,9 @@ func TestAnUpdateSAMDoesNotConfirmNeverRuns(t *testing.T) {
 				r.sam.setStatus(startPath, test.status)
 			}
 			r.renew(t)
+			eventually(t, "it asks SAM", func() bool { return len(r.sam.calls(startPath)) == 1 || r.slots.startsHeld() == nil })
 			if test.told == "" {
+				eventually(t, "chats may start again", func() bool { return r.slots.startsHeld() == nil })
 				if exists(r.layout.updateRecord()) || len(r.sam.calls(finishPath)) != 0 {
 					t.Error("it goes on with an update it may not have")
 				}
@@ -166,18 +175,78 @@ func TestAnUpdateWaitsForAChatThatIsStarting(t *testing.T) {
 	r.offer("docker")
 	_, done := r.slots.beginStart(t.Context(), "WS1")
 	r.renew(t)
-	if len(r.sam.calls(startPath)) != 0 {
+	if _, ok := r.slots.holdStarts(); ok || len(r.sam.calls(startPath)) != 0 {
 		t.Error("it took the update")
 	}
 	done()
 	r.renew(t)
-	if u.started() != 1 {
-		t.Error("it forgot the update")
-	}
+	eventually(t, "it remembers the update", func() bool { return u.started() == 1 })
 	u.end()
 	if result := r.told(t); result.Problem != problemInterrupted || result.To != "29.1.3" {
 		t.Errorf("an update without a result: %+v", result)
 	}
+}
+
+// Chats that were open come back after a restart of the machine, and need Docker for that.
+func TestAnUpdateWaitsForChatsThatComeBack(t *testing.T) {
+	r, u := newRig(t, &stubLauncher{}), &unit{}
+	u.on(r.slots, ubuntuHost())
+	r.offer("docker")
+	ended, ok := r.slots.beginRestart()
+	if !ok {
+		t.Fatal("a chat may not come back")
+	}
+	r.renew(t)
+	time.Sleep(50 * time.Millisecond)
+	if len(r.sam.calls(startPath)) != 0 || u.started() != 0 {
+		t.Fatal("it began while a chat came back")
+	}
+	if _, ok := r.slots.beginRestart(); ok {
+		t.Error("another chat came back, so the update might never begin")
+	}
+	ended()
+	eventually(t, "it starts", func() bool { return u.started() == 1 })
+	u.end()
+	r.told(t)
+}
+
+func TestAChatCanBeDeletedDuringAnUpdate(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	r.create(t, "OPEN")
+	eventually(t, "a chat is open", func() bool { slot := r.slots.get("OPEN"); return slot != nil && slot.HandedOver })
+	eventually(t, "nothing is starting", func() bool { return r.slots.startingCount() == 0 })
+	release, ok := r.slots.holdStarts()
+	if !ok {
+		t.Fatal("it does not hold")
+	}
+	defer release()
+	if err := r.slots.change("OPEN", func(s *Slot) { s.Deleting = true }); err != nil {
+		t.Fatal(err)
+	}
+	r.slots.settle(t.Context())
+	if r.slots.get("OPEN") != nil {
+		t.Error("it is still there")
+	}
+}
+
+// A power cut can come between SAM's yes and the update.
+func TestAnUpdateThatNeverBeganIsReportedAfterARestart(t *testing.T) {
+	r, u := newRig(t, &stubLauncher{}), &unit{}
+	u.on(r.slots, ubuntuHost())
+	var during updateRecord
+	r.sam.onCall = func(path string) {
+		if path == startPath {
+			_ = readJSON(r.layout.updateRecord(), &during)
+		}
+	}
+	r.offer("docker")
+	r.renew(t)
+	eventually(t, "it starts", func() bool { return u.started() == 1 })
+	if during.ID != "UPDATE1" || during.Result == nil || during.Result.Problem != problemInterrupted {
+		t.Fatalf("when SAM said yes, the machine had noted %+v", during)
+	}
+	u.end()
+	r.told(t)
 }
 
 func TestAnUpdateOutlivesTheService(t *testing.T) {
@@ -190,6 +259,7 @@ func TestAnUpdateOutlivesTheService(t *testing.T) {
 	if err := renewAndUpdate(ctx, r.layout, first.cp, first); err != nil {
 		t.Fatal(err)
 	}
+	eventually(t, "it starts", func() bool { return u.started() == 1 })
 	stop()
 	eventually(t, "the first service ends", func() bool { return first.startsHeld() == nil })
 	if len(r.sam.calls(finishPath)) != 0 || !exists(r.layout.updateRecord()) {
@@ -214,6 +284,91 @@ func TestAnUpdateOutlivesTheService(t *testing.T) {
 	u.end()
 	if result := r.told(t); result.Status != toolUpdated || u.started() != 1 {
 		t.Errorf("%+v, started %d times", result, u.started())
+	}
+}
+
+func TestAResultReachesASAMThatWasAway(t *testing.T) {
+	r, u := newRig(t, &stubLauncher{}), &unit{fail: errors.New("no systemd")}
+	u.on(r.slots, ubuntuHost())
+	// A result of last time is not the one of this update.
+	if err := writeJSONFile(r.layout.updateResult(), toolResult{Status: toolUpdated}); err != nil {
+		t.Fatal(err)
+	}
+	r.sam.setStatus(finishPath, http.StatusServiceUnavailable)
+	r.offer("docker")
+	r.renew(t)
+	eventually(t, "SAM hears it", func() bool { return len(r.sam.calls(finishPath)) == 1 })
+	if r.slots.startsHeld() != nil || !exists(r.layout.updateRecord()) {
+		t.Error("chats wait for SAM, or the result is given up")
+	}
+	r.renew(t) // SAM may still offer it
+	r.sam.setStatus(finishPath, 0)
+	if result := r.told(t); result.Status != toolFailed || result.Problem != problemInterrupted {
+		t.Errorf("%+v", result)
+	}
+	if n := len(r.sam.calls(startPath)); n != 1 {
+		t.Errorf("it was taken %d times", n)
+	}
+}
+
+func TestAnUpdateThatWasCutOffDoesNotShowTheResultBefore(t *testing.T) {
+	r, u := newRig(t, &stubLauncher{}), &unit{}
+	u.on(r.slots, ubuntuHost())
+	if err := writeJSONFile(r.layout.updateResult(), toolResult{Status: toolUpdated}); err != nil {
+		t.Fatal(err)
+	}
+	r.offer("docker")
+	r.renew(t)
+	eventually(t, "it starts", func() bool { return u.started() == 1 })
+	u.end()
+	if result := r.told(t); result.Problem != problemInterrupted {
+		t.Errorf("%+v", result)
+	}
+}
+
+// Only systemd's word that the unit has ended counts. It may be busy, or slow to answer.
+func TestAnUpdateRunsUntilSystemdSaysItEnded(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	for answer, runs := range map[string]bool{
+		"echo inactive": false, "echo failed": false,
+		"echo active": true, "echo activating": true, "echo deactivating": true, "echo no bus >&2; exit 1": true,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\n"+answer+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if toolUpdateRuns(t.Context()) != runs {
+			t.Errorf("%q: runs = %v", answer, !runs)
+		}
+	}
+}
+
+func TestAShutdownStopsWhatMayBeStopped(t *testing.T) {
+	for step, want := range map[string]string{
+		"update": problemInterrupted, "--simulate": problemInterrupted, "--download-only": problemInterrupted,
+		"--no-download": "", // it goes on to the end
+	} {
+		layout, host := Layout{Root: t.TempDir()}, ubuntuHost()
+		if err := layout.create(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, shutdown := context.WithCancel(t.Context())
+		host.during = func(running string) {
+			if running == step {
+				shutdown()
+			}
+		}
+		if err := updateTool(ctx, layout, host.tools(), "docker"); err != nil {
+			t.Fatal(err)
+		}
+		var result toolResult
+		if err := readJSON(layout.updateResult(), &result); err != nil || result.Problem != want {
+			t.Errorf("during %s: %+v %v", step, result, err)
+		}
+		if installed := len(host.changed()) == 1; installed != (want == "") {
+			t.Errorf("during %s: installed = %v", step, installed)
+		}
+		shutdown()
 	}
 }
 

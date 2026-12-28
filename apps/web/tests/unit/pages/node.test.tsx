@@ -367,6 +367,7 @@ describe('Node page', () => {
       });
       mocks.listMachines.mockResolvedValue({
         machines: [machine],
+        toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
         registrationEnabled: true,
         maxMachines: 5,
         poolProjects: [{ id: 'proj-web', name: 'Website' }],
@@ -435,6 +436,7 @@ describe('Node page', () => {
         machines: [
           { ...machine, poolScope: 'project', projectId: 'proj-web', projectName: 'Website' },
         ],
+        toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
         registrationEnabled: true,
         maxMachines: 5,
         poolProjects: [
@@ -467,6 +469,7 @@ describe('Node page', () => {
       async (projectName, use) => {
         mocks.listMachines.mockResolvedValue({
           machines: [{ ...machine, poolScope: 'project', projectId: 'proj-web', projectName }],
+          toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
           registrationEnabled: true,
           maxMachines: 5,
           poolProjects: [{ id: 'proj-shop', name: 'Shop' }],

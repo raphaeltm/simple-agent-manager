@@ -103,6 +103,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   server = {
     machines: [],
+    toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
     registrationEnabled: true,
     maxMachines: 5,
     poolProjects: [{ id: 'proj-web', name: 'Website' }],

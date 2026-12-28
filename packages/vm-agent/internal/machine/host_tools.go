@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -27,7 +28,8 @@ type toolReport struct {
 }
 
 // toolResult is how an update ended. Problem is one of the words below, never output of a program:
-// that could hold an address with a password in it. The whole output is in the machine's journal.
+// that could hold an address with a password in it. What programs said about errors is in the machine's
+// journal.
 type toolResult struct {
 	Status  string `json:"status"`
 	Problem string `json:"problem,omitempty"`
@@ -56,6 +58,7 @@ const (
 	preparePackagesTimeout = 15 * time.Minute
 	toolAnswerTimeout      = 2 * time.Minute
 	toolAnswerInterval     = 2 * time.Second
+	toolOutputWait         = 30 * time.Second
 	toolPackagesReported   = 10
 )
 
@@ -82,6 +85,12 @@ var aptSafety = []string{
 	"-o", "Acquire::AllowWeakRepositories=false",
 	"-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
 	"-o", "DPkg::Lock::Timeout=300",
+	// Nor may those settings allow what aptUpgrade rules out.
+	"-o", "APT::Get::force-yes=false",
+	"-o", "APT::Get::Allow-Downgrades=false",
+	"-o", "APT::Get::Allow-Change-Held-Packages=false",
+	"-o", "APT::Get::Allow-Remove-Essential=false",
+	"-o", "APT::Get::AutomaticRemove=false",
 	// The owner's settings files stay as they are.
 	"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold",
 }
@@ -106,8 +115,10 @@ func runHostTool(ctx context.Context, name string, args ...string) (string, erro
 		"DEBIAN_FRONTEND=noninteractive", "APT_LISTCHANGES_FRONTEND=none",
 		// It would restart services of the owner that have nothing to do with this update.
 		"NEEDRESTART_SUSPEND=1"}
+	// Something that a package left running may hold on to the output for ever.
+	cmd.WaitDelay = toolOutputWait
 	out, err := cmd.Output()
-	if err != nil {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		var ended *exec.ExitError
 		if errors.As(err, &ended) {
 			return string(out), fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(ended.Stderr)))
@@ -129,20 +140,28 @@ func (h hostTools) report(ctx context.Context) ([]toolReport, error) {
 		return nil, err
 	}
 	tools := []toolReport{{ID: "macos", Version: system}}
-	// Without Xcode this fails: Apple's smaller command line tools are enough for some work.
-	if answer, err := h.run(ctx, "/usr/bin/xcodebuild", "-version"); err == nil {
-		if match := xcodeVersion.FindStringSubmatch(answer); match != nil {
-			tools = append(tools, toolReport{ID: "xcode", Version: match[1]})
-		}
+	// Without Xcode this fails: Apple's smaller command line tools are enough for some work. Its version
+	// is read from its files, because nothing of Xcode needs to run with the rights of this service.
+	developer, err := h.run(ctx, "/usr/bin/xcode-select", "--print-path")
+	if err != nil || !filepath.IsAbs(developer) {
+		return tools, nil
+	}
+	version, err := h.run(ctx, "/usr/bin/plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-",
+		filepath.Join(filepath.Dir(developer), "version.plist"))
+	if err == nil && xcodeVersion.MatchString(version) {
+		tools = append(tools, toolReport{ID: "xcode", Version: version})
 	}
 	return tools, nil
 }
 
-var xcodeVersion = regexp.MustCompile(`(?m)^Xcode (\d[\d.]*)`)
+var xcodeVersion = regexp.MustCompile(`^\d[\d.]*$`)
 
 func (h hostTools) dockerVersion(ctx context.Context) (string, error) {
 	version, err := h.run(ctx, "docker", "version", "--format", "{{.Server.Version}}")
-	return upstreamVersion(version), err
+	if err != nil {
+		return "", err // what it printed is no version
+	}
+	return upstreamVersion(version), nil
 }
 
 func (h hostTools) docker(ctx context.Context) (toolReport, error) {
@@ -151,15 +170,24 @@ func (h hostTools) docker(ctx context.Context) (toolReport, error) {
 		return toolReport{}, err
 	}
 	tool := toolReport{ID: "docker", Version: version}
-	engine, _ := h.dockerEngine(ctx, version)
+	engine, _, err := h.dockerEngine(ctx, version)
+	if err != nil {
+		return tool, err
+	}
 	if engine.name == "" {
 		return h.rpmDockerReport(ctx, tool), nil
 	}
 	tool.CanUpdate = true
 	tool.Source = map[string]string{"docker-ce": "docker", "docker.io": "distribution"}[engine.name]
 	policy, err := h.run(ctx, "apt-cache", "policy", engine.name)
-	if match := aptCandidate.FindStringSubmatch(policy); err == nil && match != nil && match[1] != engine.version && match[1] != "(none)" {
+	if err != nil {
+		return tool, err
+	}
+	if match := aptCandidate.FindStringSubmatch(policy); match != nil && match[1] != engine.version && match[1] != "(none)" {
 		tool.Latest = upstreamVersion(match[1])
+		if tool.Latest == version { // a repaired package of the same Docker
+			tool.Latest = match[1][strings.Index(match[1], ":")+1:]
+		}
 	}
 	return tool, nil
 }
@@ -168,18 +196,21 @@ type aptPackage struct{ name, version string }
 
 // dockerEngine finds the package of the Docker that answers here, and all of its packages. There is
 // none if Docker came another way, for example as a snap: then another Docker would be updated.
-func (h hostTools) dockerEngine(ctx context.Context, version string) (engine aptPackage, installed []string) {
-	if _, err := h.run(ctx, "apt-get", "--version"); err != nil {
-		return aptPackage{}, nil
+func (h hostTools) dockerEngine(ctx context.Context, version string) (engine aptPackage, installed []string, err error) {
+	if _, err := h.run(ctx, "apt-get", "--version"); errors.Is(err, exec.ErrNotFound) {
+		return aptPackage{}, nil, nil
+	} else if err != nil {
+		return aptPackage{}, nil, err
 	}
 	listed, err := h.run(ctx, "dpkg-query", "-W", "-f", `${db:Status-Status} ${Package} ${Version}\n`)
 	if err != nil {
-		return aptPackage{}, nil
+		return aptPackage{}, nil, err
 	}
 	engines := 0
 	for line := range strings.Lines(listed) {
 		fields := strings.Fields(line)
-		if len(fields) != 3 || fields[0] != "installed" || !slices.Contains(dockerPackages, fields[1]) {
+		// Half installed counts: installDocker then says so.
+		if len(fields) != 3 || slices.Contains([]string{"not-installed", "config-files"}, fields[0]) || !slices.Contains(dockerPackages, fields[1]) {
 			continue
 		}
 		installed = append(installed, fields[1])
@@ -189,9 +220,9 @@ func (h hostTools) dockerEngine(ctx context.Context, version string) (engine apt
 		}
 	}
 	if engines != 1 || upstreamVersion(engine.version) != version {
-		return aptPackage{}, nil
+		return aptPackage{}, nil, nil
 	}
-	return engine, installed
+	return engine, installed, nil
 }
 
 var (
@@ -231,7 +262,11 @@ func (h hostTools) updateDocker(ctx context.Context) toolResult {
 }
 
 func (h hostTools) installDocker(ctx context.Context, version string) toolResult {
-	engine, installed := h.dockerEngine(ctx, version)
+	engine, installed, err := h.dockerEngine(ctx, version)
+	if err != nil {
+		slog.Error("machine: packages of Docker unknown", "error", err)
+		return failedUpdate(problemPackageManager)
+	}
 	if engine.name == "" {
 		return h.installRPMDocker(ctx, version)
 	}
@@ -250,8 +285,9 @@ func (h hostTools) installDocker(ctx context.Context, version string) toolResult
 
 	prepare, cancel := context.WithTimeout(ctx, preparePackagesTimeout)
 	defer cancel()
-	// One broken source among many is common, and says nothing about the one Docker comes from.
-	refreshed := retry(prepare, 3, func() error { return h.apt(prepare, "update") })
+	// One broken source among many is common, and says nothing about the one Docker comes from. But apt
+	// must not keep quiet about it: with no source at all it would find that nothing is newer.
+	refreshed := retry(prepare, 3, func() error { return h.apt(prepare, "-o", "APT::Update::Error-Mode=any", "update") })
 	if refreshed != nil {
 		slog.Warn("machine: not all package lists refreshed", "error", refreshed)
 	}
@@ -276,9 +312,13 @@ func (h hostTools) installDocker(ctx context.Context, version string) toolResult
 		slog.Error("machine: packages not downloaded", "error", err)
 		return failedUpdate(problemSources)
 	}
+	if ctx.Err() != nil {
+		return failedUpdate(problemInterrupted)
+	}
 	slog.Info("machine: updating Docker", "packages", wanted)
 	// Never stopped halfway: that would leave this machine without a Docker.
-	installErr := h.apt(context.WithoutCancel(ctx), slices.Concat([]string{"--no-download"}, aptUpgrade, wanted)...)
+	ctx = context.WithoutCancel(ctx)
+	installErr := h.apt(ctx, slices.Concat([]string{"--no-download"}, aptUpgrade, wanted)...)
 	now, silent := h.dockerAnswers(ctx)
 	switch {
 	case installErr != nil:

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -49,7 +50,10 @@ func Main(args []string) int {
 	case "warm": // only as launcher.Warm starts it
 		err = warm(ctx, *controlPlaneURL)
 	case updateToolCommand: // only as startToolUpdate starts it
-		err = updateTool(ctx, layout, newHostTools(), flags.Arg(0))
+		// A shutdown of the machine stops what may be stopped halfway. An installation may not.
+		ending, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+		defer stop()
+		err = updateTool(ending, layout, newHostTools(), flags.Arg(0))
 	case "version":
 		fmt.Println(sysinfo.Version)
 	case "uninstall":

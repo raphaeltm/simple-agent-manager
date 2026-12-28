@@ -3,6 +3,7 @@ import { ApiClientError, request } from './client';
 /** API error codes (apps/api/src/services/two-factor/). */
 export const SECOND_FACTOR_REQUIRED = 'SECOND_FACTOR_REQUIRED';
 export const SECOND_FACTOR_STEP_UP_REQUIRED = 'SECOND_FACTOR_STEP_UP_REQUIRED';
+export const SECOND_FACTOR_SETUP_REQUIRED = 'SECOND_FACTOR_SETUP_REQUIRED';
 
 export interface PasskeySummary {
   id: string;
@@ -30,6 +31,11 @@ type CeremonyOptions = Record<string, unknown> & { challenge: string };
 
 export function isStepUpRequired(error: unknown): boolean {
   return error instanceof ApiClientError && error.code === SECOND_FACTOR_STEP_UP_REQUIRED;
+}
+
+/** The action needs a second factor, and this account has none yet. */
+export function isSecondFactorSetupRequired(error: unknown): boolean {
+  return error instanceof ApiClientError && error.code === SECOND_FACTOR_SETUP_REQUIRED;
 }
 
 const post = <T>(path: string, body?: unknown) =>
