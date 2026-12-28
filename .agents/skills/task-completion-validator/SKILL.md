@@ -12,6 +12,6 @@ This is a Codex skill wrapper around the Claude Code subagent definition in:
 
 Use:
 
-1. Read TASK_COMPLETION_VALIDATOR.md.
-2. Follow its validation procedure and five checks (A through E).
+1. Read `.claude/agents/task-completion-validator/TASK_COMPLETION_VALIDATOR.md`.
+2. Follow checks A through F, including correctness evidence in C.
 3. Report results with the structured output format, including the verdict table and all findings.

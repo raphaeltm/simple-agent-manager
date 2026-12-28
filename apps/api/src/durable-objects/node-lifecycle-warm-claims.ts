@@ -3,12 +3,18 @@
  * claim/release transitions. One conditional write both proves live recovery
  * authority and records the exact node claim.
  */
+import { TASK_TERMINAL_STATUSES } from '@simple-agent-manager/shared';
+
+import { log } from '../lib/logger';
 import {
   isSessionRecoveryTaskAuthorized,
   type SessionRecoverySourceTaskGuard,
   sourceProjectMemberAuthoritySql,
 } from '../services/session-recovery-authority';
-import type { NodeLifecycleEnv } from './node-lifecycle-types';
+import type { NodeLifecycleEnv, WarmNodeClaimRefusalReason } from './node-lifecycle-types';
+
+const TERMINAL_TASK_STATUSES: ReadonlySet<string> = new Set(TASK_TERMINAL_STATUSES);
+const TERMINAL_TASK_STATUSES_SQL = TASK_TERMINAL_STATUSES.map((status) => `'${status}'`).join(', ');
 
 export async function persistWarmNodeClaim(
   env: NodeLifecycleEnv,
@@ -30,6 +36,8 @@ export async function persistWarmNodeClaim(
       WHERE recovery.id = ?
         AND recovery.status NOT IN ('completed', 'failed', 'cancelled')
         AND EXISTS (SELECT 1 FROM nodes WHERE id = ? AND status = 'running')
+        -- No age bound: a stalled non-terminal claimant blocks the node
+        -- (tasks/backlog/2026-12-28-warm-claim-incumbent-unbounded.md).
         AND NOT EXISTS (
           SELECT 1 FROM tasks incumbent
            WHERE incumbent.claimed_warm_node_id = ?
@@ -119,4 +127,57 @@ export async function clearWarmNodeClaim(
   )
     .bind(new Date().toISOString(), taskId, nodeId)
     .run();
+}
+
+export interface WarmNodeClaimRefusal {
+  reason: WarmNodeClaimRefusalReason;
+  detail: Record<string, string | null>;
+}
+
+/**
+ * Name which predicate of `persistWarmNodeClaim` refused the write. Runs only after a refusal,
+ * so a successful claim pays nothing. The read happens after the write, so it describes the
+ * state a moment later: it is a diagnosis, never an authorization input.
+ */
+export async function explainWarmNodeClaimRefusal(
+  env: NodeLifecycleEnv,
+  nodeId: string,
+  taskId: string,
+  guarded: boolean
+): Promise<WarmNodeClaimRefusal> {
+  try {
+    const row = await env.DATABASE.prepare(
+      `SELECT
+         (SELECT status FROM tasks WHERE id = ?) AS task_status,
+         (SELECT status FROM nodes WHERE id = ?) AS node_status,
+         (SELECT incumbent.id FROM tasks incumbent
+           WHERE incumbent.claimed_warm_node_id = ? AND incumbent.id != ?
+             AND incumbent.status NOT IN (${TERMINAL_TASK_STATUSES_SQL})
+           LIMIT 1) AS incumbent_task_id`
+    )
+      .bind(taskId, nodeId, nodeId, taskId)
+      .first<{
+        task_status: string | null;
+        node_status: string | null;
+        incumbent_task_id: string | null;
+      }>();
+    const detail = {
+      taskStatus: row?.task_status ?? null,
+      nodeStatus: row?.node_status ?? null,
+      incumbentTaskId: row?.incumbent_task_id ?? null,
+    };
+    if (!detail.taskStatus) return { reason: 'task_missing', detail };
+    if (TERMINAL_TASK_STATUSES.has(detail.taskStatus)) return { reason: 'task_terminal', detail };
+    if (detail.nodeStatus !== 'running') return { reason: 'node_not_running', detail };
+    if (detail.incumbentTaskId) return { reason: 'incumbent_claim', detail };
+    if (guarded) return { reason: 'recovery_guard_unmet', detail };
+    return { reason: 'claim_write_refused', detail };
+  } catch (error) {
+    log.warn('node_lifecycle.claim_refusal_lookup_failed', {
+      nodeId,
+      taskId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { reason: 'claim_write_refused', detail: { lookupError: String(error) } };
+  }
 }

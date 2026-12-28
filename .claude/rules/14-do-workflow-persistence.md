@@ -61,7 +61,7 @@ Phase 1: Research & Task Creation
 
 ## Notes
 
-<anything important discovered during execution>
+<discoveries and open risks, including links to any model and latest correctness evidence>
 ```
 
 ### Update It at Every Phase Transition
@@ -88,8 +88,6 @@ At the transition between Phase 3 (Implementation) and Phase 4 (Pre-PR Validatio
 2. Re-read the task file
 3. Verify all checklist items are actually done (not just checked off from memory)
 4. List what remains before the PR
-
-This forces a deliberate pause that prevents the "rush to PR" failure mode.
 
 ## Durable Subtask Waiting
 

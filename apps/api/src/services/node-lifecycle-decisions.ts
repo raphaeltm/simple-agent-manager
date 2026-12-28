@@ -30,6 +30,8 @@ export type NodeLifecycleDecision =
   | 'marked_warm'
   | 'marked_active'
   | 'claimed'
+  /** `reason` is a `WarmNodeClaimRefusalReason`, or a TaskRunner-side reason. */
+  | 'claim_refused'
   | 'claim_released'
   | 'warm_expired_destroying'
   | 'warm_handoff_preserved'
