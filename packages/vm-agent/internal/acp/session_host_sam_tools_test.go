@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -468,6 +469,36 @@ func (f *samToolsFixture) assertWithheld(t *testing.T, reason string) {
 	}
 	if len(withheld) != 1 || withheld[0].context["reason"] != reason || withheld[0].context["runtime"] != "devcontainer" {
 		t.Fatalf("withheld reports = %+v, want one with reason %q", withheld, reason)
+	}
+}
+
+// A restart that withholds SAM tools must not leave the previous start's listener serving inside
+// the container: withheld means the container has no SAM tools access at all.
+func TestSamToolsProxy_WithheldRestartClosesTheEarlierListener(t *testing.T) {
+	var containerGone atomic.Bool
+	f := newSamToolsFixture(t, func(c *SamToolsConfig) {
+		c.Inspector = func(context.Context, string) (int, error) {
+			if containerGone.Load() {
+				return 0, nil // not running: the namespace cannot be resolved
+			}
+			return os.Getpid(), nil
+		}
+	})
+	f.start(t, "")
+	first := serverNamed(t, f.agent.last(t), SamMcpServerName)["url"].(string)
+	if callMcp(t, first) != http.StatusOK {
+		t.Fatal("control: the first start's listener must answer")
+	}
+
+	containerGone.Store(true)
+	f.host.mu.Lock()
+	f.host.stopCurrentAgentLocked()
+	f.host.mu.Unlock()
+	f.start(t, "fixture-session")
+
+	f.assertWithheld(t, samToolsFallbackNamespaceUnresolved)
+	if _, err := http.Post(first, "application/json", strings.NewReader(`{}`)); err == nil {
+		t.Fatal("the earlier listener still answers after a withheld restart")
 	}
 }
 

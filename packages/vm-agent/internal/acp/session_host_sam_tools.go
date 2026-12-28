@@ -136,6 +136,9 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 			break
 		}
 	}
+	// A listener left from an earlier start would keep serving inside the container although this
+	// process is not proxied; withheld must mean no SAM tools access at all.
+	h.samTools.dropListener()
 	if samToolsWithheld[reason] {
 		slog.Error("SAM tools proxy could not be opened safely; agent starts without SAM tools",
 			"workspace", h.config.WorkspaceID, "session", h.config.SessionID, "reason", reason, "error", err)
@@ -214,6 +217,13 @@ func (s *samToolsState) close() {
 	defer s.mu.Unlock()
 	s.closeLocked()
 	s.agentURL.Store(nil)
+}
+
+// dropListener closes the listener without touching agentURL, which the caller is about to set.
+func (s *samToolsState) dropListener() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLocked()
 }
 
 func (s *samToolsState) closeLocked() {
