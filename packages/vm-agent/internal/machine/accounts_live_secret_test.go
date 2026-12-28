@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -196,6 +197,14 @@ if [ -n "$f" ]; then printf 'graph=%s ' "$(wc -c <"$f" | tr -d ' ')"; LC_ALL=C g
 	t.Logf("memory graph | as %s on the agent | %s | on its sleeper | %s", user, agentGraph, controlGraph)
 	report(t, "memory contents through Apple's tools (leaks --outputGraph)", user, !strings.Contains(agentGraph, "found=1"),
 		!strings.HasPrefix(controlGraph, "graph=0"), !asBuilt)
+	// stringdups prints the strings it finds in a process's heap, so its output is searched too.
+	strs := `out=$(/usr/bin/stringdups -minimumCount=1 -stringsOnly -nostacks {pid} 2>/dev/null); printf 'lines=%s ' "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+printf '%s\n' "$out" | LC_ALL=C grep -qaF -f /dev/stdin && echo found=1 || echo found=0`
+	agentStrings, _ := run(strings.ReplaceAll(strs, "{pid}", agent), slot.Secret)
+	controlStrings, _ := run(strings.ReplaceAll(strs, "{pid}", control), "no such text")
+	t.Logf("heap strings | as %s on the agent | %s | on its sleeper | %s", user, agentStrings, controlStrings)
+	report(t, "heap strings through Apple's tools (stringdups)", user, !strings.Contains(agentStrings, "found=1"),
+		!strings.HasPrefix(controlStrings, "lines=0"), !asBuilt)
 	// The task port itself, which the tools above only use: a refused debugger proves nothing
 	// about it (task_for_pid never looks at PT_DENY_ATTACH).
 	probe := memoryProbe(t, run)
@@ -322,7 +331,13 @@ func openDeveloperTools(t *testing.T, user string) {
 	}
 	t.Cleanup(func() {
 		if !member {
+			// dseditgroup refuses a user whose record is already gone, and leaves its name in
+			// the group; the name itself is removed too.
 			_ = exec.Command("/usr/sbin/dseditgroup", "-o", "edit", "-d", user, "-t", "user", "_developer").Run()
+			_ = exec.Command("/usr/bin/dscl", ".", "-delete", "/Groups/_developer", "GroupMembership", user).Run()
+			if names, _ := exec.Command("/usr/bin/dscl", ".", "-read", "/Groups/_developer", "GroupMembership").CombinedOutput(); slices.Contains(strings.Fields(string(names)), user) {
+				t.Errorf("%s was left in _developer", user)
+			}
 		}
 		if !wasOn {
 			_ = exec.Command("/usr/sbin/DevToolsSecurity", "-disable").Run()
