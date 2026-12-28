@@ -7,8 +7,9 @@ package machine
 //
 //   - an outgoing TCP packet on lo0 to a port of the block is refused unless its socket belongs to
 //     the account's user;
-//   - an incoming one is refused unless root listens on that port, so a chat that binds a port of
-//     another block receives nothing.
+//   - an incoming one is refused unless root listens on that port with SAM's reserved group
+//     (samToolsGroup), so a chat that binds a port of another block receives nothing. SAM's
+//     listeners carry that group and the filter requires it; nothing an account runs has it.
 //
 // Only the blocks of numbers a workspace has get rules (filterRules), so a program of the Mac's owner
 // on another port of the range is left alone.
@@ -17,9 +18,10 @@ package machine
 // nothing reaches them at ::1 or at the Mac's other addresses, and a squatter's listener there is
 // never what a chat's agent calls, because its address names 127.0.0.1. The rules are loaded when the
 // service starts and again whenever a number is given out or freed, before the new account runs
-// anything, so no chat ever has a listener before its rule (loadFilter, reloadSamToolsRules). Root holds every port of a chat's block from before the chat's user runs anything
-// until the chat is gone (portBlock); a listener borrows its port from that hold. Before a listener
-// opens, and on a timer, GuardSamTools makes sure the rules are in force; when they are not, every
+// anything, so no chat ever has a listener before its rule (loadFilter, reloadSamToolsRules).
+// Root holds every port of a chat's block from before the chat's user runs anything until the chat
+// is gone (portBlock); a listener borrows its port from that hold. Before a listener opens, and on a
+// timer, GuardSamTools makes sure the rules are in force; when they are not, every
 // chat's listener closes until they are (sam_tools_guard.go). Its test connections go to a port of
 // its own, past the blocks, as two users that run nothing else, so no chat can stop or slow them.
 
@@ -57,6 +59,11 @@ const (
 	// user is firstUserID+installerNumber, the one before).
 	probeOwner    = firstUserID + accountLimit + 1
 	probeOutsider = probeOwner + 1
+	// samToolsGroup is the machine service's effective group on a Mac, so every socket it opens,
+	// the listeners' included, has it, and the filter requires it. Only root can give a process or a
+	// file a group it is not in, no group of the Mac may have this id (reloadSamToolsRulesLocked),
+	// and processes the service starts as an account have that account's group alone (as).
+	samToolsGroup = probeOutsider + 1
 	// samToolsGuardTimeout bounds one check of the rules, test connections included.
 	samToolsGuardTimeout = 10 * time.Second
 )
@@ -101,6 +108,7 @@ func filterRules(numbers []int) (anchor, samTools string) {
 	var rules strings.Builder
 	keep := func(ports string, owner int) {
 		fmt.Fprintf(&rules, "block return in quick on lo0 proto tcp from any to any port %s user != 0\n", ports)
+		fmt.Fprintf(&rules, "block return in quick on lo0 proto tcp from any to any port %s group != %d\n", ports, samToolsGroup)
 		fmt.Fprintf(&rules, "block return out quick on lo0 proto tcp from any to any port %s user != %d\n", ports, owner)
 	}
 	for _, number := range numbers {
@@ -130,8 +138,18 @@ var loadPF = func(ctx context.Context, anchor, rules string) error {
 // it. The guard reports it, so the Mac's owner sees what to change.
 var samToolsRulesErr error
 
-// lookupUserID finds an account of the Mac by user id; tests replace it.
-var lookupUserID = user.LookupId
+// lookupUserID and lookupGroupID find an account or a group of the Mac by its id; tests replace them.
+var (
+	lookupUserID  = user.LookupId
+	lookupGroupID = user.LookupGroupId
+)
+
+// useSamToolsGroup makes samToolsGroup the service's effective group, and serviceGroup reads it;
+// tests replace both. On macOS a new file takes the group of its folder, not this one.
+var (
+	useSamToolsGroup = func() error { return syscall.Setegid(samToolsGroup) }
+	serviceGroup     = syscall.Getegid
+)
 
 // samToolsRulesTimeout bounds loading the account rules.
 const samToolsRulesTimeout = 10 * time.Second
@@ -141,6 +159,10 @@ const samToolsRulesTimeout = 10 * time.Second
 // cannot be loaded only keep SAM tools off, with the reason recorded at every check (GuardSamTools).
 // The sub-anchor goes first, so the anchor never sends traffic into it while it is empty.
 func loadFilter(ctx context.Context, layout Layout) error {
+	// Before any listener opens: their sockets take the group when they are made.
+	if err := useSamToolsGroup(); err != nil {
+		return fmt.Errorf("take group %d for SAM tools listeners: %w", samToolsGroup, err)
+	}
 	numbering.Lock()
 	defer numbering.Unlock()
 	if err := loadAnchorsLocked(ctx, layout); err != nil {
@@ -174,6 +196,9 @@ func reloadSamToolsRulesLocked(ctx context.Context, layout Layout) {
 			if found, err := lookupUserID(strconv.Itoa(id)); err == nil {
 				return fmt.Errorf("account %q of this Mac has user id %d, which SAM keeps for checking its packet filter: give that account another user id, then restart SAM's service on this Mac", found.Username, id)
 			}
+		}
+		if found, err := lookupGroupID(strconv.Itoa(samToolsGroup)); err == nil {
+			return fmt.Errorf("group %q of this Mac has group id %d, which SAM keeps for its SAM tools listeners: give that group another group id, then restart SAM's service on this Mac", found.Name, samToolsGroup)
 		}
 		numbers, err := givenOut(layout)
 		if err != nil {
@@ -311,6 +336,9 @@ func (a accountLauncher) GuardSamTools(ctx context.Context, probe int) error {
 	if err := samToolsRulesLoadedLocked(ctx, a.layout); err != nil {
 		return fmt.Errorf("%w: %v", errFilterMissing, err)
 	}
+	if group := serviceGroup(); group != samToolsGroup {
+		return fmt.Errorf("%w: SAM's service runs with group %d, not %d, so the rules would refuse its own listeners", errFilterMissing, group, samToolsGroup)
+	}
 	ctx, cancel := context.WithTimeout(ctx, samToolsGuardTimeout)
 	defer cancel()
 	numbers, err := givenOut(a.layout)
@@ -377,7 +405,7 @@ func guardFilter(ctx context.Context, probe int, numbers []int, sys filterSystem
 		return fmt.Errorf("%w: the rules of %s could not be read: %v", errFilterMissing, samToolsAnchor(), err)
 	}
 	for _, ports := range append(mapNumbers(numbers, blockPorts), probePorts()) {
-		if portRules(rules, ports) != 2 {
+		if portRules(rules, ports) != 3 {
 			return fmt.Errorf("%w: %s lacks the rules of ports %s", errFilterMissing, samToolsAnchor(), ports)
 		}
 	}

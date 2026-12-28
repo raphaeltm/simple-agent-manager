@@ -25,6 +25,9 @@ func init() {
 	// block arithmetic is the same at any base; the rule text at the default is checked in
 	// TestThePacketFilterRulesKeepEachBlockToItsUser.
 	firstSamToolsPort = testFirstSamToolsPort
+	// The tests do not run as root: the service's group is what the Mac's service would have.
+	useSamToolsGroup = func() error { return nil }
+	serviceGroup = func() int { return samToolsGroup }
 	loadPF = func(_ context.Context, anchor, rules string) error {
 		pfLoaded.Lock()
 		defer pfLoaded.Unlock()
@@ -111,6 +114,9 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 		"anchor lost its jump":  func(f *fakeFilter) { f.anchor = strings.ReplaceAll(f.anchor, "anchor \"samtools\"", "pass") },
 		"one account rule gone": func(f *fakeFilter) { f.accounts = f.accounts[strings.Index(f.accounts, "\n")+1:] },
 		"a block's rules gone":  func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, blockPorts(3), blockPorts(4)) },
+		"a block's group rule gone": func(f *fakeFilter) {
+			f.accounts = strings.ReplaceAll(f.accounts, "port "+blockPorts(3)+" group", "port "+blockPorts(4)+" group")
+		},
 		"guard port rules gone": func(f *fakeFilter) {
 			f.accounts = strings.ReplaceAll(f.accounts, "port "+probePorts()+" ", fmt.Sprintf("port %d:%d ", samToolsProbePort(), samToolsProbePort()+samToolsProbeCount-2))
 		},
@@ -176,7 +182,10 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	macFilterSystem = loadedFilter{inForce()}
-	defer func() { macFilterSystem, lookupUserID, samToolsRulesErr = macFilter{}, user.LookupId, nil }()
+	defer func() {
+		macFilterSystem, lookupUserID, lookupGroupID, samToolsRulesErr = macFilter{}, user.LookupId, user.LookupGroupId, nil
+		serviceGroup = func() int { return samToolsGroup }
+	}()
 	check := func() error { return accountLauncher{layout}.GuardSamTools(t.Context(), samToolsProbePort()) }
 	flush := func() {
 		pfLoaded.Lock()
@@ -207,5 +216,32 @@ func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 	lookupUserID = func(string) (*user.User, error) { return nil, user.UnknownUserIdError(0) }
 	if err := check(); err != nil {
 		t.Fatalf("still off once the account has another user id: %v", err)
+	}
+
+	// A group of the Mac with SAM's group id keeps SAM tools off, naming it.
+	flush()
+	_ = check()
+	lookupGroupID = func(id string) (*user.Group, error) {
+		if id == strconv.Itoa(samToolsGroup) {
+			return &user.Group{Name: "designers", Gid: id}, nil
+		}
+		return nil, user.UnknownGroupIdError(id)
+	}
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), `group "designers" of this Mac has group id 6203`) {
+		t.Fatalf("a group with SAM's group id: %v", err)
+	}
+	lookupGroupID = func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) }
+	if err := check(); err != nil {
+		t.Fatalf("still off once the group has another id: %v", err)
+	}
+
+	// A service without SAM's group would have its own listeners refused: the check says so.
+	serviceGroup = func() int { return 0 }
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), "group 0, not 6203") {
+		t.Fatalf("a service without SAM's group: %v", err)
+	}
+	serviceGroup = func() int { return samToolsGroup }
+	if err := check(); err != nil {
+		t.Fatal(err)
 	}
 }

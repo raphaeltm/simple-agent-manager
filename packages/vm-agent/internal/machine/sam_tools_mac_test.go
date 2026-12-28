@@ -430,20 +430,24 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 	}
 	want := []string{
 		"block return in quick on lo0 proto tcp from any to any port 40000:40007 user != 0",
+		"block return in quick on lo0 proto tcp from any to any port 40000:40007 group != 6203",
 		"block return out quick on lo0 proto tcp from any to any port 40000:40007 user != 5200",
 		"block return in quick on lo0 proto tcp from any to any port 40008:40015 user != 0",
+		"block return in quick on lo0 proto tcp from any to any port 40008:40015 group != 6203",
 		"block return out quick on lo0 proto tcp from any to any port 40008:40015 user != 5201",
 		"block return in quick on lo0 proto tcp from any to any port 47992:47999 user != 0",
+		"block return in quick on lo0 proto tcp from any to any port 47992:47999 group != 6203",
 		"block return out quick on lo0 proto tcp from any to any port 47992:47999 user != 6199",
 		// The guard's own port answers only its own user, which runs nothing else.
 		"block return in quick on lo0 proto tcp from any to any port 48000:48007 user != 0",
+		"block return in quick on lo0 proto tcp from any to any port 48000:48007 group != 6203",
 		"block return out quick on lo0 proto tcp from any to any port 48000:48007 user != 6201",
 	}
 	if got := strings.Split(strings.TrimSpace(rules), "\n"); !slices.Equal(got, want) {
 		t.Errorf("rules:\n%s", rules)
 	}
 	// Numbers no workspace has get no rules: their ports are the Mac owner's.
-	if _, none := filterRules(nil); strings.Contains(none, "40000:40007") || portRules(none, probePorts()) != 2 {
+	if _, none := filterRules(nil); strings.Contains(none, "40000:40007") || portRules(none, probePorts()) != 3 {
 		t.Errorf("rules with no workspace:\n%s", none)
 	}
 	// The blocks lie between the chats' own ports and the ports macOS hands out for connections.
@@ -460,20 +464,20 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 // loses them when the workspace is deleted.
 func TestAMacBlockHasRulesOnlyWhileAWorkspaceHasIt(t *testing.T) {
 	r, _ := macToolsRig(t)
-	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(0)) != 2 {
+	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(0)) != 3 {
 		t.Fatalf("WS1's block has no rules:\n%s", rules)
 	}
 	if w := r.create(t, "WS2"); w.Code != http.StatusAccepted {
 		t.Fatalf("create: %d", w.Code)
 	}
 	r.runs(t, "WS2")
-	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(0)) != 2 || portRules(rules, blockPorts(1)) != 2 {
+	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(0)) != 3 || portRules(rules, blockPorts(1)) != 3 {
 		t.Fatalf("rules with two workspaces:\n%s", rules)
 	}
 	if status := r.remove(t, "WS2"); status != http.StatusOK {
 		t.Fatalf("delete: %d", status)
 	}
-	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(1)) != 0 || portRules(rules, blockPorts(0)) != 2 {
+	if rules := loadedSamToolsRules(); portRules(rules, blockPorts(1)) != 0 || portRules(rules, blockPorts(0)) != 3 {
 		t.Fatalf("rules after the delete:\n%s", rules)
 	}
 	if !bindable(samToolsPortsOf(1)[0]) {

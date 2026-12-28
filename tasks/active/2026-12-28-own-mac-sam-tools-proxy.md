@@ -62,11 +62,19 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       loading missing rules again and naming an account with a reserved user id; the ninth chat's
       message fixed; an owner's listener on `::1` keeps its number; the holder's side gets its
       recovery entry (each guard removed once and its test seen failing)
+- [x] Reserved listener group: SAM's listeners carry group 6203 and the filter requires it (a third
+      rule per block); the service takes the group before any listener opens and the check fails
+      closed without it; a Mac group with id 6203 keeps the rules off with a recorded reason; every
+      process the service starts as an account runs with that account's group alone (unit test at
+      `as`, and a source check that nothing else chooses a process's user); each guard removed once
+      and its test seen failing
 - [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
       listeners and restoring it brings them back; restart and stop/resume under a running chat; each
       root forwarding path refuses the SAM tools port, with a neighbouring-port control; a port taken
       during a service restart (own and another account's) is recorded and comes back; the owner's
-      listener on an unallocated port of the range stays reachable before and after a chat starts
+      listener on an unallocated port of the range stays reachable before and after a chat starts;
+      a listener an account obtains on another workspace's port during a restart is refused, with
+      the control (group rule removed) connecting; `id` and an account's socket show no group 6203
 - [ ] Mac left clean (no SAM accounts, files, launch daemon or enrolment)
 
 ## Acceptance criteria
