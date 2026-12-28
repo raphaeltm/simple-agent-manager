@@ -87,9 +87,7 @@ export async function getTwoFactorStatus(env: Env, userId: string): Promise<TwoF
  * Statements that recompute `users.two_factor_enabled` from the factors that exist and, when that
  * turns it off, drop the recovery codes (they only stand in for a factor). Always run them in the
  * same batch as the write that added or removed a factor, so the flag can never disagree with the
- * factor tables even if the request dies halfway. They also note when that was: an action that needs
- * a factor its owner has had for a while (`machine-tool-updates.ts`) must see one that was added and
- * removed again, too.
+ * factor tables even if the request dies halfway.
  */
 function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[] {
   return [
@@ -97,8 +95,8 @@ function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[
       `UPDATE users SET two_factor_enabled = (
          EXISTS (SELECT 1 FROM user_totp_factors WHERE user_id = ? AND confirmed_at IS NOT NULL)
          OR EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = ?)
-       ), two_factor_changed_at = ? WHERE id = ?`
-    ).bind(userId, userId, Date.now(), userId),
+       ) WHERE id = ?`
+    ).bind(userId, userId, userId),
     env.DATABASE.prepare(
       `DELETE FROM user_recovery_codes WHERE user_id = ?
        AND (SELECT two_factor_enabled FROM users WHERE id = ?) = 0`
@@ -110,6 +108,17 @@ function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[
        AND (SELECT two_factor_enabled FROM users WHERE id = ?) = 0`
     ).bind(userId, userId),
   ];
+}
+
+/**
+ * Note when a factor changed, if the statement right before this one in the batch changed one. An
+ * action that needs a factor its owner has had for a while (`machine-tool-updates.ts`) must see one
+ * that was added and removed again, too. Changes one row exactly when it notes something.
+ */
+function factorChangedStatement(env: Env, userId: string): D1PreparedStatement {
+  return env.DATABASE.prepare(
+    'UPDATE users SET two_factor_changed_at = ? WHERE id = ? AND changes() > 0'
+  ).bind(Date.now(), userId);
 }
 
 /**
@@ -248,6 +257,8 @@ export async function completeFactorEnrollment(
   const values = hashes.flatMap((hash) => [ulid(), input.userId, hash, nowMs]);
   const results = await env.DATABASE.batch([
     input.write,
+    // Between the two: `changes()` below then still says whether the factor was added.
+    factorChangedStatement(env, input.userId),
     env.DATABASE.prepare(
       `UPDATE sessions SET two_factor_verified_at = ?, two_factor_method = ?
        WHERE id = ? AND user_id = ? AND changes() = 1 AND ${input.proof.condition}`
@@ -261,7 +272,7 @@ export async function completeFactorEnrollment(
     ).bind(...values, ...input.proof.binds, input.userId),
   ]);
   const added = results[0]?.meta.changes === 1;
-  const markResult = results[1];
+  const markResult = results[2];
   const codesResult = results.at(-1);
   if (added && markResult?.meta.changes !== 1) {
     log.error('two_factor.session_mark_failed', {
@@ -441,6 +452,7 @@ export async function verifyTotpCode(env: Env, userId: string, code: string): Pr
 export async function removeTotp(env: Env, userId: string): Promise<void> {
   await env.DATABASE.batch([
     env.DATABASE.prepare('DELETE FROM user_totp_factors WHERE user_id = ?').bind(userId),
+    factorChangedStatement(env, userId),
     ...twoFactorFlagStatements(env, userId),
   ]);
 }
@@ -452,6 +464,7 @@ export async function removePasskey(env: Env, userId: string, passkeyId: string)
       passkeyId,
       userId
     ),
+    factorChangedStatement(env, userId),
     ...twoFactorFlagStatements(env, userId),
   ]);
   if (deleted?.meta.changes !== 1) throw errors.notFound('Passkey');

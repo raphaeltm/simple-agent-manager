@@ -203,8 +203,8 @@ What happens then:
    your account has none, set it up first. By default, SAM allows updates 24 hours after you set it up, and
    again 24 hours after you add or remove a method or generate new recovery codes. If your installation can
    send email, you get one about such a change, so you have that time to react if it was not you.
-2. The machine picks the request up within about two minutes. If it has not after ten minutes, the request
-   expires and nothing happens. Signing out of the session that asked, or changing a second factor, takes it
+2. The machine picks the request up within about two minutes. If it has not after ten minutes, unless an
+   administrator set another time, the request expires and nothing happens. Signing out of the session that asked, or changing a second factor, takes it
    back too.
 3. The machine first checks what would change. If anything besides Docker's own packages would be installed,
    changed or removed, or if you hold one of Docker's packages at its version, it changes nothing and says so.

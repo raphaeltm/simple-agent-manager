@@ -27,7 +27,7 @@ import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { AppError, errors } from '../middleware/error';
 import { stepUpRequiredError } from '../middleware/two-factor';
-import { resolveAdminSetting } from './admin-settings-resolution';
+import { resolveAdminSetting, resolveAdminSettingDetailsMany } from './admin-settings-resolution';
 import { liveMachineSql } from './capacity-pool-precedence';
 import { machineSetting } from './machine-enrollment';
 import { SECOND_FACTOR_TOO_NEW } from './two-factor/session-state';
@@ -286,9 +286,23 @@ export async function endOpenToolUpdates(env: Env, nodeId: string): Promise<void
 
 /** The machine takes an update. Only the first call for a request that still counts succeeds. */
 export async function takeToolUpdate(env: Env, nodeId: string, id: string): Promise<void> {
-  if (!(await toolUpdatesEnabled(env))) throw errors.conflict('Updating tools is turned off');
+  // Not from the cache: an administrator who has just turned updates off relies on it here.
+  const [enabled, factorHours] = await resolveAdminSettingDetailsMany(
+    env,
+    ['machines.toolUpdatesEnabled', 'machines.toolUpdateFactorHours'],
+    { fresh: true }
+  );
   const now = Date.now();
-  const factorHours = await machineSetting(env, 'machines.toolUpdateFactorHours');
+  if (enabled?.value !== true) {
+    // It must not run when updates are turned on again.
+    await env.DATABASE.prepare(
+      `UPDATE machine_tool_updates SET status = 'expired', finished_at = ?
+        WHERE id = ? AND node_id = ? AND status = 'requested'`
+    )
+      .bind(new Date(now).toISOString(), id, nodeId)
+      .run();
+    throw errors.conflict('Updating tools is turned off');
+  }
   // `confirmation` begins with the session that asked. It is gone after signing out or a reset. The
   // wait after a change of a factor is far longer than a request lives, so it also ends the request.
   const taken = await env.DATABASE.prepare(
@@ -299,7 +313,7 @@ export async function takeToolUpdate(env: Env, nodeId: string, id: string): Prom
             AND s.id = substr(confirmation, 1, instr(confirmation, ':') - 1)
             AND s.expires_at > ?4 AND COALESCE(u.two_factor_changed_at, 0) <= ?5)`
   )
-    .bind(new Date(now).toISOString(), id, nodeId, now, now - factorHours * HOUR_MS)
+    .bind(new Date(now).toISOString(), id, nodeId, now, now - Number(factorHours?.value) * HOUR_MS)
     .run();
   if (!taken.meta.changes) throw errors.conflict('This update is over or was taken already');
   log.info('machine_tools.update_taken', { nodeId, updateId: id });
@@ -365,11 +379,16 @@ interface UpdateRow {
   finishedAt: string | null;
 }
 
-/** The last update of each of this person's machines, by machine. */
+/**
+ * The update that each of this person's machines has something to say about, by machine: the open one,
+ * or else the one that ended last. An update counts as lost when the next one is asked for, at the same
+ * moment. If that one runs out, the page goes back to the lost one, or to its result if that came.
+ */
 export async function lastToolUpdates(
   env: Env,
   userId: string
 ): Promise<Map<string, MachineToolUpdate>> {
+  const now = Date.now();
   const { results } = await env.DATABASE.prepare(
     `SELECT u.id, u.node_id AS nodeId, u.tool, u.status, u.from_version AS fromVersion,
             u.to_version AS toVersion, u.problem, u.packages_json AS packagesJson,
@@ -377,12 +396,14 @@ export async function lastToolUpdates(
             u.finished_at AS finishedAt
        FROM nodes n JOIN machine_tool_updates u ON u.id = (
               SELECT l.id FROM machine_tool_updates l
-               WHERE l.node_id = n.id ORDER BY l.requested_at DESC, l.id DESC LIMIT 1)
+               WHERE l.node_id = n.id
+               ORDER BY (l.status = 'running' OR (l.status = 'requested' AND l.expires_at > ?)) DESC,
+                        COALESCE(l.finished_at, l.requested_at) DESC,
+                        l.status = 'lost' DESC, l.id DESC LIMIT 1)
       WHERE n.user_id = ? AND ${liveMachineSql('n')}`
   )
-    .bind(userId)
+    .bind(new Date(now).toISOString(), userId)
     .all<UpdateRow>();
-  const now = Date.now();
   const lostMinutes = await machineSetting(env, 'machines.toolUpdateLostMinutes');
   const lostBefore = now - lostMinutes * MINUTE_MS;
   return new Map(
