@@ -50,8 +50,8 @@ ${release ? '' : '      fail "this SAM installation has no agent for Macs. Deplo
   chmod 0755 "$tmp/vm-agent"
   # An agent that does not know the lock of this machine would ignore it. Any odd answer counts as that.
   if [ -e "${root}/state/lock.json" ]; then
-    [ "$("$tmp/vm-agent" machine lock-version 2>/dev/null)" -ge 1 ] 2>/dev/null ||
-      fail "this machine has a lock, and the version of SAM's program here is too old to know it. Nothing was changed. Update your SAM installation, or remove the lock first: sudo ${root}/bin/vm-agent machine unlock"
+    { known="$("$tmp/vm-agent" machine lock-version 2>/dev/null)" && [ "$known" -ge 1 ] 2>/dev/null; } ||
+      fail "this machine has a lock, and SAM's program from here does not say that it knows it. Nothing was changed. It is probably too old: update your SAM installation first. Or remove the lock: sudo ${root}/bin/vm-agent machine unlock"
   fi
   SAM_JOIN_CODE="$code" "$tmp/vm-agent" machine install --url "${apiUrl}"
 }

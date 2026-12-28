@@ -635,10 +635,10 @@ func TestTheLockNeedsSomethingToLock(t *testing.T) {
 	}
 }
 
-// The command that adds a machine looks for the lock there, and for an answer of at least 1:
-// apps/api/tests/unit/services/machine-install-script.test.ts.
+// The command that adds a machine looks for the lock there, and for an answer of at least 1. With
+// another version, change it too: apps/api/src/services/machine-install-script.ts.
 func TestLockAgreesWithTheInstallScript(t *testing.T) {
-	if at := (Layout{DefaultRoot}).lock(); at != "/opt/sam/state/lock.json" || lockCheckCommand != "lock-version" || lockVersion < 1 {
+	if at := (Layout{DefaultRoot}).lock(); at != "/opt/sam/state/lock.json" || lockCheckCommand != "lock-version" || lockVersion != 1 {
 		t.Errorf("the lock is at %s, %s answers %d", at, lockCheckCommand, lockVersion)
 	}
 }

@@ -82,6 +82,7 @@ describe('the add-a-machine script', () => {
     ['answers something else', 'echo "usage: vm-agent"'],
     ['answers nothing', 'exit 0'],
     ['knows none', 'echo 0'],
+    ['answers and then fails', 'echo 1; exit 1'],
   ])('keeps the lock of a machine from an agent that %s', (_what, lockVersion) => {
     const refused = run('Linux', 'x86_64', ['docker'], { locked: true, lockVersion });
     expect(refused.status).toBe(1);
