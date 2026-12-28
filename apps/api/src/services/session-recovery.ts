@@ -314,7 +314,14 @@ export async function ensureSessionRecovery(
     return recordSessionRecoveryRefusal(db, env, chatSessionId, reason, detail);
   };
   const context = await loadRecoveryContext(db, projectId, chatSessionId);
-  if (!context) return refuse('sleeping_snapshot_missing');
+  if (!context) {
+    const snapshot = await db
+      .select({ sleepingAt: schema.sessionSnapshots.sleepingAt })
+      .from(schema.sessionSnapshots)
+      .where(eq(schema.sessionSnapshots.chatSessionId, chatSessionId))
+      .get();
+    return refuse(snapshot?.sleepingAt ? 'sleeping_snapshot_missing' : 'never_slept');
+  }
   if (options.evictionFence && !(await evictionRecoveryFenceMatches(env, options.evictionFence))) {
     return { status: 'unavailable', reason: 'stale_eviction_generation' };
   }

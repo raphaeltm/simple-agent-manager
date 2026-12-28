@@ -203,6 +203,8 @@ export interface ExpiredWakeDelivery {
   terminalReason: string;
   /** `human` for a person's message, which a provider-limit hold keeps rather than expires. */
   senderType: string;
+  /** The chat was not asleep: a person's message never reached its agent, and no wake failed. */
+  awake: boolean;
 }
 
 function listExpiringWakeDeliveries(sql: SqlStorage, now: number): ExpiredWakeDelivery[] {
@@ -213,6 +215,7 @@ function listExpiringWakeDeliveries(sql: SqlStorage, now: number): ExpiredWakeDe
               inbox.source_task_id,
               inbox.last_error,
               inbox.sender_type,
+              session.status AS session_status,
               'ttl_expired' AS terminal_reason
          FROM session_inbox inbox INDEXED BY idx_inbox_active_expiry
          JOIN chat_sessions session ON session.id = inbox.target_session_id
@@ -220,7 +223,8 @@ function listExpiringWakeDeliveries(sql: SqlStorage, now: number): ExpiredWakeDe
           AND inbox.expires_at IS NOT NULL
           AND inbox.expires_at <= ?
           AND inbox.source_kind IN ('user_followup', 'inbox_reply', 'parent_wakeup', 'project_event_wake', 'github_trigger', 'scheduled_action', 'operations_decision', 'secret_request', 'inbox_ask', 'checkpoint_continuation')
-          AND session.status = 'sleeping'`,
+          AND (session.status = 'sleeping'
+            OR (session.status = 'active' AND inbox.sender_type = 'human'))`,
       now
     )
     .toArray()
@@ -231,6 +235,7 @@ function listExpiringWakeDeliveries(sql: SqlStorage, now: number): ExpiredWakeDe
       lastError: typeof row.last_error === 'string' ? row.last_error : null,
       terminalReason: String(row.terminal_reason),
       senderType: String(row.sender_type),
+      awake: row.session_status === 'active',
     }));
 }
 

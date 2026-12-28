@@ -24,7 +24,7 @@ import { promptDeliveryToolMetadata } from './sam-notice-metadata';
 import * as sessionState from './session-state';
 import type { ActivityReportOutcome } from './session-work-clock';
 import type { Env } from './types';
-import { raiseSessionWakeFailure } from './wake-failure';
+import { raiseSessionWakeFailure, showUndeliveredMessage } from './wake-failure';
 
 const log = createModuleLogger('project_data.durability_foundation');
 
@@ -437,6 +437,10 @@ export function processPromptDeliveryAlarm(
                 continue;
               }
               seen.add(wakeFailure.targetSessionId);
+              if (wakeFailure.awake) {
+                showUndeliveredMessage(sql, wakeFailure, hooks.broadcastEvent);
+                continue;
+              }
               await raiseSessionWakeFailure(
                 sql,
                 env,

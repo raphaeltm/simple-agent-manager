@@ -2,7 +2,7 @@
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
 import { expireDuePromptDeliveries } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
 import { buildVmPromptDeliveryCapabilitiesPath } from '@simple-agent-manager/shared';
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { drizzle } from 'drizzle-orm/d1';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -215,6 +215,38 @@ describe('follow-ups before first VM placement', () => {
     expect(await runDueDelivery(f, expiry + 1)).toBeNull();
   });
 
+  it('tells the person when their message expires in a chat that is awake', async () => {
+    const f = await startingConversation();
+    await queueFollowup(f);
+    // An agent's mailbox message expires without a line: no person waits for its answer.
+    await projectData.acceptPromptDelivery(testEnv, f.projectId, {
+      targetSessionId: f.chatSessionId,
+      displayContent: 'From another agent',
+      senderType: 'agent',
+      senderId: 'peer',
+      messageClass: 'deliver',
+      sourceKind: 'agent_mailbox',
+      ttlMs: config.ttlMs,
+    });
+    await runInDurableObject(f.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE session_inbox SET expires_at = 1, last_error = 'the agent is starting'`
+      );
+      await state.storage.setAlarm(Date.now());
+    });
+    await runDurableObjectAlarm(f.stub);
+    const notices = async () =>
+      (await f.stub.getMessages(f.chatSessionId, 20)).messages
+        .filter((message) => message.role === 'system')
+        .map((message) => message.content)
+        .filter((content) => content.includes('did not reach the agent'));
+    await vi.waitFor(async () =>
+      expect(await notices()).toEqual([
+        'Your last message did not reach the agent in time (the agent is starting). Send it again.',
+      ])
+    );
+  });
+
   it.each(['in_progress', 'awaiting_followup', 'completed', 'failed', 'cancelled', 'sleeping'])(
     'keeps missing-runtime diagnostics for %s',
     async (status) => {
@@ -222,10 +254,30 @@ describe('follow-ups before first VM placement', () => {
       expect(await resolve(f)).toMatchObject({
         kind: 'failed',
         reason: 'wake_refused',
-        error: expect.stringContaining('sleeping_snapshot_missing'),
+        error: expect.stringContaining('never_slept'),
       });
     }
   );
+
+  it('still says so when a chat did sleep and its saved state is gone', async () => {
+    const f = await startingConversation('sleeping');
+    const now = new Date().toISOString();
+    await drizzle(env.DATABASE, { schema })
+      .insert(schema.sessionSnapshots)
+      .values({
+        id: `snapshot-${f.id}`,
+        chatSessionId: f.chatSessionId,
+        projectId: f.projectId,
+        userId: f.userId,
+        runtime: 'vm',
+        manifestR2Key: `manifest-${f.id}`,
+        expiresAt: now,
+        sleepingAt: now,
+      });
+    expect(await resolve(f)).toMatchObject({
+      error: expect.stringContaining('sleeping_snapshot_missing'),
+    });
+  });
 
   it("does not treat another project or another chat's queued task as startup", async () => {
     const f = await startingConversation();
