@@ -115,6 +115,11 @@ func TestAKilledAgentLeavesNoSecondCodingAgent(t *testing.T) {
 	}
 	waitUpTo(t, 20*time.Second, vm.answered(after, "session", "next"), "the answer")
 
+	// Sleep and saving look the container up this way.
+	if found, _, _, err := after.resolveContainerForWorkspace("ws"); err != nil || !strings.HasPrefix(container, found) {
+		t.Errorf("the workspace that came back cannot be put to sleep: %q %v", found, err)
+	}
+
 	_, since, found := strings.Cut(strings.TrimPrefix(log(), "start "+old), "start ")
 	if !found || !strings.Contains(since, "load ") {
 		t.Fatalf("no new coding agent opened the conversation again:\n%s", since)

@@ -409,12 +409,19 @@ func TestSAMHearsOfTheTurnARestartCutOff(t *testing.T) {
 	}
 
 	second := turn(s, "second")
-	s, report = next("success")
+	s, report = next(`{"code":-32603,"message":"Internal error","data":{"message":"ordinary provider failure"}}`)
 	if report.CutOffTurn != second || len(report.CutOffTurns) != 2 {
 		t.Fatalf("second turn %d: %+v", second, report)
 	}
 
-	// Nothing was running now, so there is nothing to continue.
+	// The next turn fails by itself: nothing to continue, and the count does not start over.
+	if code := vm.prompt(s, "session", "failing"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, func() bool {
+		receipt, err := s.store.GetPromptDelivery("ws", "session", "failing", s.executionRuntimeID)
+		return err == nil && receipt.CompletedAt != nil && vm.record(s, "session").TurnStartedAt == 0
+	}, "the failure")
 	s, report = next("success")
 	if report.CutOffTurn != 0 || len(report.CutOffTurns) != 2 {
 		t.Fatalf("an idle chat: %+v", report)
