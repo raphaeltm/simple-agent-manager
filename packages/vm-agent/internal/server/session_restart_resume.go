@@ -435,6 +435,10 @@ func (s *Server) registerFromMemory(m rememberedSession) (agentsessions.Session,
 	if strings.TrimSpace(m.AgentType) == "" {
 		return none, fmt.Errorf("the chat never had a coding agent")
 	}
+	// Only a rented VM starts such a chat afresh; an own machine leaves it unregistered, as before.
+	if acpSessionID == "" && !s.fullRestartRecovery() {
+		return none, fmt.Errorf("the coding agent never opened this conversation")
+	}
 	if m.ProjectID != "" && m.ChatSessionID != "" && s.getOrCreateReporter(m.WorkspaceID, m.ProjectID, m.ChatSessionID) == nil {
 		return none, fmt.Errorf("message reporter unavailable")
 	}

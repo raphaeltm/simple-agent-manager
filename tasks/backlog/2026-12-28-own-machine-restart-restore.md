@@ -16,12 +16,22 @@ switch is `fullRestartRecovery()` in `packages/vm-agent/internal/server/session_
 off whenever `RESUME_SESSIONS_ON_START` is set.
 
 What the restore change does apply on own machines too, without the switch: a returning chat is
-registered at start and listed as `starting` while it comes back; leftover coding agents of an
-earlier run are ended in the workspace's container before the first start
-(`endLeftoverAgentsAtStart`); unreadable kept files are recorded as `agent_session.settings_unreadable`
-and malformed ones removed; each attempt is recorded as a node event; a chat marked failed is cleared
-before its attempt; and a chat whose host was made on the main checkout is not opened outside its
-worktree. Unit tests cover these; none is proven live on an own machine.
+registered at start and listed as `starting` while it comes back, and the chat list reads a host's
+published status instead of waiting for an agent start; unreadable kept files are recorded as
+`agent_session.settings_unreadable` and malformed ones removed; each attempt is recorded as a node
+event; a chat marked failed is cleared before its attempt; a host that is already ready or prompting
+is left alone, and attempts stop when the record is gone or the workspace takes no agents; a chat
+whose host was made on the main checkout is not opened outside its worktree; removing a workspace
+removes its chat records; turn start and end are written to the record; and a chat whose model
+endpoint address carries a user name, password or query is no longer kept (main kept and resumed
+it, writing that address to disk). A chat whose coding agent never opened a conversation stays
+unregistered, as before. Unit tests cover these; none is proven live on an own machine.
+
+Not applied on own machines: ending leftover coding agents before the first start. The slot agent
+runs with `CONTAINER_MODE=false` (`packages/vm-agent/internal/machine/slots.go`), so
+`upsertWorkspaceRuntime` records no previous agents (`workspace_routing.go`) and `endPreviousAgents`
+does nothing. Whether a killed slot agent can leave a coding agent behind, on Linux or Mac, is not
+known.
 
 ## Context
 
@@ -50,8 +60,12 @@ night. No Mac was free either.
 - [ ] Kill the slot agent mid tool call. Only one coding agent works in the worktree afterwards, and
       SAM tools still answer.
 - [ ] The same two checks on an own Mac.
-- [ ] A chat whose conversation cannot be reopened starts anew in the same workspace.
+- [ ] Leftover coding agents of a killed slot agent are found and ended before a chat reopens, on Linux
+      and on Mac (today the slot agent records none, see above), with a test through the slot agent's
+      real configuration (`CONTAINER_MODE=false`).
+- [ ] A chat whose conversation cannot be reopened, or whose agent never opened one, starts anew in
+      the same workspace.
 - [ ] A prompt to a chat that was given up starts it again.
-- [ ] `fullRestartRecovery()` and its file are removed, along with
-      `TestAnOwnMachineTemporarilyKeepsTodaysReturnOfAChat_UntilOwnMachineRestore`, and the own-machine
+- [ ] `fullRestartRecovery()` and its file are removed, along with the three
+      `TestAnOwnMachineTemporarily…_UntilOwnMachineRestore` tests in `session_restart_rented_test.go`, and the own-machine
       assertions in `testChatResumes` (`session_restart_memory_test.go`) expect the restart reports.

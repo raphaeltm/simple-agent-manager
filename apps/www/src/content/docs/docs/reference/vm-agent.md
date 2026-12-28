@@ -433,8 +433,8 @@ task), the chat's settings (agent type, model, permission mode, effort, interact
 worktree if not the main checkout), its last requested status, the coding agent's conversation id,
 and when the current turn began. It holds no credential: the agent fetches the chat's keys from SAM
 when it starts the coding agent, as it does for any start. A chat whose model endpoint address
-carries a user name, password or query is not kept at all, and ends with the agent as before
-(`urlCarriesCredential`); the node page shows an `agent_session.not_kept` event for it. On a rented VM a file is deleted when its chat is stopped, also when it
+carries a user name, password or query is not kept at all, on a rented VM or an own machine, and
+ends with the agent (`urlCarriesCredential`; an own machine used to keep and resume it); the node page shows an `agent_session.not_kept` event for it. On a rented VM a file is deleted when its chat is stopped, also when it
 cannot be read (`saveRememberedSession`, `rememberSessionStatus`), and when its workspace is deleted
 (`forgetRememberedSessions`); at start, files whose workspace was evicted, put to sleep or deleted
 are removed (`recallSession`), and so are writes the previous agent left unfinished
@@ -494,12 +494,14 @@ chat says **Your last message did not reach the agent in time** with the reason.
 
 **Own machines.** On a person's own machine, Linux or Mac (`RESUME_SESSIONS_ON_START`), chats come
 back as before: each attempt reopens the conversation, and nothing more. There is no fresh start as
-the last resort, SAM gets no restart report and is not told of a cut-off turn (a failed attempt is
-reported as an error, as before), and a chat that was given up is not started again by its next message (`fullRestartRecovery` in
-`internal/server/session_restart_platform.go`), until the restore is proven on own machines
-(`tasks/backlog/2026-12-28-own-machine-restart-restore.md`). What the sections above say about the
-kept files, listing a returning chat as `starting`, and ending leftover coding agents applies there
-too.
+the last resort (a chat whose coding agent never opened a conversation is not brought back), SAM
+gets no restart report and is not told of a cut-off turn (a failed attempt is reported as an error,
+as before), and a chat that was given up is not started again by its next message
+(`fullRestartRecovery` in `internal/server/session_restart_platform.go`), until the restore is
+proven on own machines (`tasks/backlog/2026-12-28-own-machine-restart-restore.md`). What the
+sections above say about the kept files and listing a returning chat as `starting` applies there
+too. Leftover coding agents are not ended on an own machine: its workspace agent does not run in
+container mode, so it records no earlier agents to end.
 
 **Older nodes.** Rented VMs are replaced, not updated in place. A node created before this change
 keeps no files and brings nothing back: its chats end on a restart as before. An older agent sends

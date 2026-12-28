@@ -1038,6 +1038,39 @@ func TestAnOwnMachineTemporarilyReportsAChatThatWillNotOpen_UntilOwnMachineResto
 	}, "an error per failed attempt")
 }
 
+// Temporary, until tasks/backlog/2026-12-28-own-machine-restart-restore.md: on an own machine a chat
+// whose coding agent never opened a conversation is not brought back, and SAM hears nothing of it,
+// as before. A rented VM starts it afresh (TestARestartDuringTheFirstStartReportsTheFirstTurn).
+func TestAnOwnMachineTemporarilyLeavesAChatWithNoConversation_UntilOwnMachineRestore(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 0
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("hangnew")
+	before.config.ResumeSessionsOnStart = true
+	before.acpConfig.NewSessionTimeoutMs = 500
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").TurnStartedAt != 0 }, "the first turn on record")
+	before.StopAllWorkspacesAndSessions()
+	time.Sleep(time.Second) // past the old process's failed start
+
+	after := vm.startAgent("success")
+	after.config.ResumeSessionsOnStart = true
+	after.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	vm.told()
+	resumeAndWait(t, after)
+	time.Sleep(200 * time.Millisecond) // reports travel beside the work
+	if told := vm.told(); told != "" {
+		t.Errorf("SAM was told %q", told)
+	}
+	if _, known := after.agentSessions.Get("ws", "session"); known {
+		t.Error("the chat was registered again")
+	}
+	if status := vm.listed(after, "session"); status != "absent" {
+		t.Errorf("SAM reads %q", status)
+	}
+}
+
 // A chat brought back after a restart sleeps and wakes like any other: the sleep saves the
 // conversation it came back with, a later restart leaves it asleep, and waking reopens that conversation.
 func TestAChatBroughtBackSleepsAndWakes(t *testing.T) {
