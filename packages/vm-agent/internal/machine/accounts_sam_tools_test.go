@@ -3,7 +3,10 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"os/user"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,12 +20,27 @@ var pfLoaded = struct {
 }{rules: map[string]string{}}
 
 func init() {
+	// Linux hands out 32768 to 60999 for outgoing connections, so the Mac default would share ports
+	// with whatever else runs on the test machine, TIME_WAIT sockets of these tests included. The
+	// block arithmetic is the same at any base; the rule text at the default is checked in
+	// TestThePacketFilterRulesKeepEachBlockToItsUser.
+	firstSamToolsPort = testFirstSamToolsPort
 	loadPF = func(_ context.Context, anchor, rules string) error {
 		pfLoaded.Lock()
 		defer pfLoaded.Unlock()
 		pfLoaded.rules[anchor] = rules
 		return nil
 	}
+}
+
+// testFirstSamToolsPort puts the blocks at 22000 to 29999 and the guard's ports at 30000 to 30007:
+// above the chats' own ports (firstPort) and below Linux's ephemeral ports.
+const testFirstSamToolsPort = 22000
+
+// atDefaultSamToolsPorts runs a test that reads rule text at the Mac's real ports. It binds nothing.
+func atDefaultSamToolsPorts(t *testing.T) {
+	firstSamToolsPort = defaultFirstSamToolsPort
+	t.Cleanup(func() { firstSamToolsPort = testFirstSamToolsPort })
 }
 
 func loadedSamToolsRules() string {
@@ -66,7 +84,7 @@ func (f *fakeFilter) pfctl(_ context.Context, args ...string) (string, error) {
 
 func (f *fakeFilter) connection(_ context.Context, user, port int) (bool, error) {
 	f.users = append(f.users, user)
-	if port < samToolsProbePort || port >= samToolsProbePort+samToolsProbeCount {
+	if port < samToolsProbePort() || port >= samToolsProbePort()+samToolsProbeCount {
 		return false, errors.New("a test connection to another port")
 	}
 	if user == probeOwner {
@@ -76,11 +94,11 @@ func (f *fakeFilter) connection(_ context.Context, user, port int) (bool, error)
 }
 
 func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
-	if err := guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, inForce()); err != nil {
+	if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, inForce()); err != nil {
 		t.Fatalf("rules in force failed the check: %v", err)
 	}
 	f := inForce()
-	_ = guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, f)
+	_ = guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f)
 	if len(f.users) != 2 || f.users[0] != probeOwner || f.users[1] != probeOutsider {
 		t.Errorf("tested as users %v, not the check's own two", f.users)
 	}
@@ -92,9 +110,9 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 		"anchor flushed":        func(f *fakeFilter) { f.anchor = "" },
 		"anchor lost its jump":  func(f *fakeFilter) { f.anchor = strings.ReplaceAll(f.anchor, "anchor \"samtools\"", "pass") },
 		"one account rule gone": func(f *fakeFilter) { f.accounts = f.accounts[strings.Index(f.accounts, "\n")+1:] },
-		"a block's rules gone":  func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, "40024:40031", "40032:40039") },
+		"a block's rules gone":  func(f *fakeFilter) { f.accounts = strings.ReplaceAll(f.accounts, blockPorts(3), blockPorts(4)) },
 		"guard port rules gone": func(f *fakeFilter) {
-			f.accounts = strings.ReplaceAll(f.accounts, "port 48000:48007 ", "port 48000:48006 ")
+			f.accounts = strings.ReplaceAll(f.accounts, "port "+probePorts()+" ", fmt.Sprintf("port %d:%d ", samToolsProbePort(), samToolsProbePort()+samToolsProbeCount-2))
 		},
 		"account rules flushed":   func(f *fakeFilter) { f.accounts = "" },
 		"owner refused":           func(f *fakeFilter) { f.owner = func() (bool, error) { return true, nil } },
@@ -104,7 +122,7 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 	} {
 		f := inForce()
 		change(f)
-		if err := guardFilter(t.Context(), samToolsProbePort, []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
+		if err := guardFilter(t.Context(), samToolsProbePort(), []int{0, 3}, f); !errors.Is(err, errFilterMissing) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -126,32 +144,68 @@ func TestTheFilterCheckPassesOnlyWhenTheRulesAreInForce(t *testing.T) {
 
 // Any of the guard's ports will do, and a rule left for a number freed since only refuses more.
 func TestTheFilterCheckUsesAnyOfItsPortsAndToleratesALeftoverRule(t *testing.T) {
-	if err := guardFilter(t.Context(), samToolsProbePort+5, []int{0, 3}, inForce()); err != nil {
+	if err := guardFilter(t.Context(), samToolsProbePort()+5, []int{0, 3}, inForce()); err != nil {
 		t.Fatal(err)
 	}
-	if err := guardFilter(t.Context(), samToolsProbePort+samToolsProbeCount, []int{0, 3}, inForce()); !errors.Is(err, errFilterMissing) {
+	if err := guardFilter(t.Context(), samToolsProbePort()+samToolsProbeCount, []int{0, 3}, inForce()); !errors.Is(err, errFilterMissing) {
 		t.Fatalf("a port past the guard's: %v", err)
 	}
-	if err := guardFilter(t.Context(), samToolsProbePort, []int{3}, inForce()); err != nil {
+	if err := guardFilter(t.Context(), samToolsProbePort(), []int{3}, inForce()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// A load that failed is tried again at the next check, so a cause that is gone stops keeping SAM
-// tools off.
-func TestAFailedRulesLoadIsTriedAgainAtTheNextCheck(t *testing.T) {
+// loadedFilter answers with the rules SAM last loaded, as pfctl does.
+type loadedFilter struct{ *fakeFilter }
+
+func (f loadedFilter) pfctl(ctx context.Context, args ...string) (string, error) {
+	if len(args) == 4 && args[0] == "-a" && args[2] == "-s" {
+		pfLoaded.Lock()
+		defer pfLoaded.Unlock()
+		return pfLoaded.rules[args[1]], nil
+	}
+	return f.fakeFilter.pfctl(ctx, args...)
+}
+
+// The check as the service runs it: rules someone flushed fail it and are loaded again at the next
+// check; an account with a user id SAM keeps for the check is named with what to change, and a load
+// that failed is tried again once it is changed.
+func TestTheFilterCheckLoadsMissingRulesAgain(t *testing.T) {
 	layout := Layout{Root: t.TempDir()}
 	if err := layout.create(); err != nil {
 		t.Fatal(err)
 	}
-	numbering.Lock()
-	defer numbering.Unlock()
-	samToolsRulesErr = errors.New("pfctl failed once")
-	defer func() { samToolsRulesErr = nil }()
-	if err := samToolsRulesLoadedLocked(t.Context(), layout); err != nil {
-		t.Fatalf("still off after a load that works: %v", err)
+	macFilterSystem = loadedFilter{inForce()}
+	defer func() { macFilterSystem, lookupUserID, samToolsRulesErr = macFilter{}, user.LookupId, nil }()
+	check := func() error { return accountLauncher{layout}.GuardSamTools(t.Context(), samToolsProbePort()) }
+	flush := func() {
+		pfLoaded.Lock()
+		defer pfLoaded.Unlock()
+		delete(pfLoaded.rules, filterAnchor)
+		delete(pfLoaded.rules, samToolsAnchor())
 	}
-	if rules := loadedSamToolsRules(); portRules(rules, probePorts()) != 2 {
-		t.Fatalf("not loaded again:\n%s", rules)
+
+	flush()
+	if err := check(); !errors.Is(err, errFilterMissing) {
+		t.Fatalf("the check passed with the rules flushed: %v", err)
+	}
+	if err := check(); err != nil {
+		t.Fatalf("the next check did not load them again: %v", err)
+	}
+
+	flush()
+	_ = check()
+	lookupUserID = func(id string) (*user.User, error) {
+		if id == strconv.Itoa(probeOwner) {
+			return &user.User{Username: "builder", Uid: id}, nil
+		}
+		return nil, user.UnknownUserIdError(0)
+	}
+	if err := check(); !errors.Is(err, errFilterMissing) || !strings.Contains(err.Error(), `account "builder" of this Mac has user id 6201`) {
+		t.Fatalf("an account with a reserved user id: %v", err)
+	}
+	lookupUserID = func(string) (*user.User, error) { return nil, user.UnknownUserIdError(0) }
+	if err := check(); err != nil {
+		t.Fatalf("still off once the account has another user id: %v", err)
 	}
 }

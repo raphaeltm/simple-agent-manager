@@ -152,7 +152,7 @@ func TestAMacChatGetsSamToolsOnAPortOfItsOwnBlock(t *testing.T) {
 	r.launcher.mu.Lock()
 	probes := slices.Clone(r.launcher.probes)
 	r.launcher.mu.Unlock()
-	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort || bindable(samToolsProbePort) || bindable(samToolsProbePort+samToolsProbeCount-1) {
+	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort() || bindable(samToolsProbePort()) || bindable(samToolsProbePort()+samToolsProbeCount-1) {
 		t.Fatalf("the filter was checked at %v", probes)
 	}
 }
@@ -217,7 +217,7 @@ func TestAMacChatsNinthSessionHasNoSamToolsAndARecordedReason(t *testing.T) {
 	}
 	eventually(t, "the reason is recorded", func() bool {
 		found := r.reports(t, "sam_tools_withheld:S9")
-		return len(found) == 1 && found[0]["workspaceId"] == "WS1" && strings.Contains(found[0]["message"].(string), "none of the workspace's 8")
+		return len(found) == 1 && found[0]["workspaceId"] == "WS1" && strings.Contains(found[0]["message"].(string), "none of the workspace's 8") && !strings.Contains(found[0]["message"].(string), "%!")
 	})
 }
 
@@ -225,7 +225,7 @@ func TestAMacChatsNinthSessionHasNoSamToolsAndARecordedReason(t *testing.T) {
 func TestAMacAccountWhosePortsAnotherProgramHoldsIsNotGiven(t *testing.T) {
 	squat, err := net.Listen("tcp", loopbackPort(samToolsPortsOf(0)[3])) // a fresh machine's first chat is number 0
 	if err != nil {
-		t.Skip("the port is in use on this host:", err)
+		t.Fatal("the port is in use on this host:", err)
 	}
 	defer squat.Close()
 	r, _ := macToolsRig(t)
@@ -418,6 +418,7 @@ func TestAContainerSlotHoldsNoPorts(t *testing.T) {
 }
 
 func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
+	atDefaultSamToolsPorts(t)
 	anchor, rules := filterRules([]int{0, 1, 999})
 	for _, want := range []string{
 		`anchor "samtools" on lo0 proto tcp from any to any port 40000:48007`,
@@ -446,8 +447,12 @@ func TestThePacketFilterRulesKeepEachBlockToItsUser(t *testing.T) {
 		t.Errorf("rules with no workspace:\n%s", none)
 	}
 	// The blocks lie between the chats' own ports and the ports macOS hands out for connections.
-	if firstPort+2*accountLimit > firstSamToolsPort || samToolsProbePort != firstSamToolsPort+samToolsBlock*accountLimit || samToolsProbePort+samToolsProbeCount > 49152 {
+	if firstPort+2*accountLimit > firstSamToolsPort || samToolsProbePort() != firstSamToolsPort+samToolsBlock*accountLimit || samToolsProbePort()+samToolsProbeCount > 49152 {
 		t.Fatal("the SAM tools ports overlap other ports")
+	}
+	// The tests' blocks lie between the chats' own ports and the ports Linux hands out.
+	if test := testFirstSamToolsPort; firstPort+2*accountLimit > test || test+samToolsBlock*accountLimit+samToolsProbeCount > 32768 {
+		t.Fatal("the tests' SAM tools ports overlap other ports")
 	}
 }
 

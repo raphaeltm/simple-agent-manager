@@ -101,17 +101,26 @@ func (m *slotManager) reportTakenSamToolsPorts(ctx context.Context, workspaceID 
 	m.reportSamTools(workspaceID, reason, message)
 }
 
-// resolveTakenSamToolsPorts records that a workspace's block is whole again, and forgets what was
-// reported to the workspaces that held part of it.
+// resolveTakenSamToolsPorts records that a workspace's block (or, for "", the guard's ports) is whole
+// again, on its side and on the side of each workspace that held part of it.
 func (m *slotManager) resolveTakenSamToolsPorts(workspaceID string) {
-	m.resolveSamTools(workspaceID, "sam_tools_port_taken", "the SAM tools ports of this workspace are free again; its chats' listeners open at the next check")
+	message := "the SAM tools ports of this workspace are free again; its chats' listeners open at the next check"
+	if workspaceID == "" {
+		message = "the ports of SAM's check of this Mac's SAM tools are free again"
+	}
+	m.resolveSamTools(workspaceID, "sam_tools_port_taken", message)
+	held := "sam_tools_port_held:" + workspaceID
 	l := m.samTools
 	l.reportMu.Lock()
-	defer l.reportMu.Unlock()
+	var holders []string
 	for key := range l.reported {
-		if strings.HasSuffix(key, "/sam_tools_port_held:"+workspaceID) {
-			delete(l.reported, key)
+		if holder, ok := strings.CutSuffix(key, "/"+held); ok {
+			holders = append(holders, holder)
 		}
+	}
+	l.reportMu.Unlock()
+	for _, holder := range holders {
+		m.resolveSamTools(holder, held, "the program in this workspace no longer listens on a port of another workspace's SAM tools")
 	}
 }
 
@@ -175,5 +184,17 @@ func (m *slotManager) forgetRemoved(ctx context.Context, workspaceID string) err
 	if reloader, ok := m.launcher.(samToolsRulesReloader); ok {
 		reloader.ReloadSamToolsRules(ctx)
 	}
+	return nil
+}
+
+// begin takes over the slots an earlier service left, then, before anything slow (the network
+// included), holds their SAM tools ports and starts the checks: while no service holds them, any
+// chat could bind those ports.
+func (m *slotManager) begin(ctx context.Context) error {
+	if err := m.adopt(); err != nil {
+		return err
+	}
+	m.holdSamToolsBlocks()
+	m.startSamToolsWatch(ctx)
 	return nil
 }

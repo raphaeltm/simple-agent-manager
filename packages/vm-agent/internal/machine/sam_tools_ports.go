@@ -306,6 +306,9 @@ func (l *samToolsListeners) openAmong(workspaceID, sessionID string, ns samtools
 		l.slots[workspaceID].proxies[sessionID] = proxy
 		return proxy, nil
 	}
-	return nil, fmt.Errorf("none of the workspace's %d SAM tools ports is free (%d are recorded for its other chats): %w",
-		len(allowed), len(taken), errors.Join(failed...))
+	full := fmt.Errorf("none of the workspace's %d SAM tools ports is free (%d are recorded for its other chats)", len(allowed), len(taken))
+	if len(failed) == 0 {
+		return nil, full
+	}
+	return nil, fmt.Errorf("%w: %w", full, errors.Join(failed...))
 }

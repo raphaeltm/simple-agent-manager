@@ -113,9 +113,10 @@ func TestAMacPortHeldByAnotherWorkspaceIsRecordedOnBothSides(t *testing.T) {
 	if err := r.slots.holdSamToolsPorts("WS2"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the recovery is recorded", func() bool {
+	eventually(t, "the recovery is recorded on both sides", func() bool {
 		taken := r.workspaceReports(t, "WS2", "sam_tools_port_taken")
-		return len(taken) == 2 && taken[1]["level"] == "info"
+		held := r.workspaceReports(t, "WS1", "sam_tools_port_held:WS2")
+		return len(taken) == 2 && taken[1]["level"] == "info" && len(held) == 2 && held[1]["level"] == "info"
 	})
 	if !heldByRoot(victim) {
 		t.Fatal("the freed port was not taken back")
@@ -134,18 +135,18 @@ func TestAMacRestartHoldsTheBlocksOfIdleAndSleepingWorkspaces(t *testing.T) {
 		t.Fatal("the ports were not let go")
 	}
 	next := newSlotManager(r.layout, r.slots.cp, macLauncher{r.launcher, accountLauncher{r.layout}})
-	t.Cleanup(next.releaseAllSamToolsPorts)
-	if err := next.adopt(); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); <-next.startSamToolsWatch(ctx); next.releaseAllSamToolsPorts() })
+	if err := next.begin(ctx); err != nil { // what the service runs first (run.go)
 		t.Fatal(err)
 	}
-	next.holdSamToolsBlocks()
 	if !heldByRoot(idle) {
 		t.Error("the block of a running workspace with no chat is not held")
 	}
 	if !heldByRoot(asleep) {
 		t.Error("the block of a sleeping workspace is not held")
 	}
-	if bindable(samToolsProbePort) {
+	if bindable(samToolsProbePort()) {
 		t.Error("the guard's own port is not held")
 	}
 }
@@ -218,9 +219,9 @@ func TestAMacPortRootCannotHoldIsNotBlamedOnAnotherProgram(t *testing.T) {
 
 // One of the guard's ports taken by another program does not stop the check: it tests at another.
 func TestAMacCheckGoesOnWhenOneOfItsPortsIsTaken(t *testing.T) {
-	squat, err := net.Listen("tcp", loopbackPort(samToolsProbePort))
+	squat, err := net.Listen("tcp", loopbackPort(samToolsProbePort()))
 	if err != nil {
-		t.Skip("the port is in use on this host:", err)
+		t.Fatal("the port is in use on this host:", err)
 	}
 	defer squat.Close()
 	r, upstream := macToolsRig(t)
@@ -232,7 +233,7 @@ func TestAMacCheckGoesOnWhenOneOfItsPortsIsTaken(t *testing.T) {
 	r.launcher.mu.Lock()
 	probes := slices.Clone(r.launcher.probes)
 	r.launcher.mu.Unlock()
-	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort+1 {
+	if len(probes) == 0 || probes[len(probes)-1] != samToolsProbePort()+1 {
 		t.Fatalf("the filter was checked at %v", probes)
 	}
 	eventually(t, "the taken guard port is recorded", func() bool {
@@ -252,7 +253,7 @@ func TestAMacWorkspaceStartsWhenEveryFreeNumberHasATakenPort(t *testing.T) {
 	for number := range accountLimit {
 		s, err := net.Listen("tcp", loopbackPort(samToolsPortsOf(number)[7]))
 		if err != nil {
-			t.Skip("a port is in use on this host:", err)
+			t.Fatal("a port is in use on this host:", err)
 		}
 		squats = append(squats, s)
 	}
@@ -261,4 +262,18 @@ func TestAMacWorkspaceStartsWhenEveryFreeNumberHasATakenPort(t *testing.T) {
 		t.Fatalf("the workspace has block %v", got)
 	}
 	eventually(t, "the taken port is recorded", func() bool { return len(r.workspaceReports(t, "WS1", "sam_tools_port_taken")) == 1 })
+}
+
+// The check holds again a block it no longer has, a sleeping workspace's too, without anything else
+// asking for it.
+func TestAMacCheckHoldsASleepingWorkspacesBlockAgain(t *testing.T) {
+	r, _ := macToolsRig(t)
+	r.asleep(t, "WS2")
+	asleep := r.block(t, "WS2")
+	r.slots.releaseSamToolsPorts("WS2")
+	if !bindable(asleep[0]) {
+		t.Fatal("the port was not let go")
+	}
+	watch(t, r.slots)
+	eventually(t, "the sleeping workspace's block is held again", func() bool { return heldByRoot(asleep) })
 }

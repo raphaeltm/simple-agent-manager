@@ -59,13 +59,9 @@ func run(layout Layout) error {
 	}
 	cp := newControlPlane(layout, id)
 	slots := newSlotManager(layout, cp, l)
-	if err := slots.adopt(); err != nil {
+	if err := slots.begin(ctx); err != nil {
 		return err
 	}
-	// Before anything slow, the network included: while no service holds them, any chat could bind
-	// SAM tools ports. The checks start now too, not once the agent tools are ready.
-	slots.holdSamToolsBlocks()
-	slots.startSamToolsWatch(ctx)
 	origin := strings.TrimRight(id.ControlPlaneURL, "/")
 	unprivileged, err := nobody()
 	if err != nil {

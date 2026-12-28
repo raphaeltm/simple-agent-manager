@@ -55,6 +55,13 @@ token. This slice gives own Macs the same design (idea `01MAXAHEFM7GTP8V7VBYKQZ2
       a number whose ports are in use, holder named on both sides, rules only for given-out blocks,
       could-not-hold recorded apart from held-by-another; second security review: check ports a range, failed load retried at each check, claim falls back to a squatted number, holds before the network, checks start at once, holder lookups after holding (tests for each, each guard removed once and
       its test seen failing)
+- [x] Test review fixes: tests run below Linux's ephemeral ports (a port base variable set by the
+      tests); Mac tests for a new chat avoiding a stopped chat's port, a chat keeping its address,
+      a restart reopening nothing while the filter is missing, a removed Mac reopening nothing, the
+      check holding a sleeping block again, the service's startup steps (`begin`), the real check
+      loading missing rules again and naming an account with a reserved user id; the ninth chat's
+      message fixed; an owner's listener on `::1` keeps its number; the holder's side gets its
+      recovery entry (each guard removed once and its test seen failing)
 - [ ] Live proof on the Mac (staging): another account is refused; stopping the filter closes the
       listeners and restoring it brings them back; restart and stop/resume under a running chat; each
       root forwarding path refuses the SAM tools port, with a neighbouring-port control; a port taken

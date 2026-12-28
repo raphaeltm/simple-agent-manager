@@ -143,26 +143,7 @@ func (a accountLauncher) claim(slotDir string) (int, error) {
 	for _, number := range numbers {
 		taken[number] = true
 	}
-	// A number whose block another program listens on comes last: its workspace would have fewer
-	// SAM tools ports, but one program must not stop every new workspace either.
-	squatted := -1
-	number := -1
-	for candidate := range accountLimit {
-		if taken[candidate] || foreign(candidate) {
-			continue
-		}
-		if samToolsBlockFree(candidate) {
-			number = candidate
-			break
-		}
-		if squatted < 0 {
-			squatted = candidate
-		}
-	}
-	if number < 0 && squatted >= 0 {
-		slog.Warn("machine: every free number has SAM tools ports another program listens on; giving one out anyway", "number", squatted)
-		number = squatted
-	}
+	number := freeNumber(taken)
 	if number >= 0 {
 		folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
 		if err := errors.Join(os.MkdirAll(folder, 0o700), os.Symlink(folder, slotDir)); err != nil {
