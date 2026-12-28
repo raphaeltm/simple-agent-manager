@@ -9,7 +9,8 @@
  * Only the person who added the machine can ask, with a second factor they used moments ago. The
  * `confirmation` column is unique, so one proof starts one update. A factor or recovery code that is
  * new confirms none (`machines.toolUpdateFactorHours`): whoever got into an account could add their
- * own. The request ends with the session that made it, so signing out or a reset takes it back.
+ * own. The request ends with the session that made it and with such a change, so signing out, a reset
+ * or a changed factor takes it back.
  */
 import {
   type MachinesResponse,
@@ -26,21 +27,18 @@ import { log } from '../lib/logger';
 import { ulid } from '../lib/ulid';
 import { AppError, errors } from '../middleware/error';
 import { stepUpRequiredError } from '../middleware/two-factor';
-import { resolveAdminSetting } from './admin-settings-resolution';
+import { resolveAdminSetting, resolveAdminSettingDetailsMany } from './admin-settings-resolution';
 import { liveMachineSql } from './capacity-pool-precedence';
 import { machineSetting } from './machine-enrollment';
 import { SECOND_FACTOR_TOO_NEW } from './two-factor/session-state';
 
-/**
- * A machine that began and stays silent for this long was switched off or lost its data. It is far
- * longer than an update takes: the machine gives its preparations 15 minutes.
- */
-const LOST_AFTER_MS = 2 * 60 * 60_000;
-const HOUR_MS = 60 * 60_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 /**
  * The oldest major version that its makers still look after, December 2026: Docker and macOS by
- * endoflife.date, Xcode by what Apple's App Store accepts.
+ * endoflife.date, Xcode by what Apple's App Store accepts. A fact about those programs, like the
+ * list of models, so it changes with a release and is not a setting.
  */
 const OLDEST_SUPPORTED_MAJOR: Record<string, number> = { docker: 29, macos: 15, xcode: 26 };
 
@@ -184,13 +182,14 @@ export async function requestToolUpdate(
 
   const id = ulid();
   const now = Date.now();
-  const [minutes, factorHours] = await Promise.all([
+  const [minutes, factorHours, lostMinutes] = await Promise.all([
     machineSetting(env, 'machines.toolUpdateRequestMinutes'),
     machineSetting(env, 'machines.toolUpdateFactorHours'),
+    machineSetting(env, 'machines.toolUpdateLostMinutes'),
   ]);
   const confirmation = `${input.proof.sessionId}:${input.proof.provedAtMs}`;
   const [, inserted] = await env.DATABASE.batch([
-    closeStaleStatement(env, input.nodeId, now),
+    closeStaleStatement(env, input.nodeId, now, now - lostMinutes * MINUTE_MS),
     // Both conditions are unique indexes: one open update per machine, one update per confirmation.
     env.DATABASE.prepare(
       `INSERT INTO machine_tool_updates
@@ -206,7 +205,7 @@ export async function requestToolUpdate(
       confirmation,
       tool.version,
       new Date(now).toISOString(),
-      new Date(now + minutes * 60_000).toISOString(),
+      new Date(now + minutes * MINUTE_MS).toISOString(),
       input.nodeId,
       input.userId,
       now - factorHours * HOUR_MS
@@ -241,13 +240,18 @@ function tooNewError(waitMs: number): AppError {
 
 const idsOf = ({ nodeId, userId }: { nodeId: string; userId: string }) => ({ nodeId, userId });
 
-function closeStaleStatement(env: Env, nodeId: string, now: number): D1PreparedStatement {
+function closeStaleStatement(
+  env: Env,
+  nodeId: string,
+  now: number,
+  lostBefore: number
+): D1PreparedStatement {
   return env.DATABASE.prepare(
     `UPDATE machine_tool_updates
         SET status = CASE status WHEN 'requested' THEN 'expired' ELSE 'lost' END, finished_at = ?1
       WHERE node_id = ?2 AND ((status = 'requested' AND expires_at <= ?1)
          OR (status = 'running' AND started_at <= ?3))`
-  ).bind(new Date(now).toISOString(), nodeId, new Date(now - LOST_AFTER_MS).toISOString());
+  ).bind(new Date(now).toISOString(), nodeId, new Date(lostBefore).toISOString());
 }
 
 /** The update that waits for this machine, for its next token answer. */
@@ -282,16 +286,34 @@ export async function endOpenToolUpdates(env: Env, nodeId: string): Promise<void
 
 /** The machine takes an update. Only the first call for a request that still counts succeeds. */
 export async function takeToolUpdate(env: Env, nodeId: string, id: string): Promise<void> {
-  if (!(await toolUpdatesEnabled(env))) throw errors.conflict('Updating tools is turned off');
-  const now = new Date().toISOString();
-  // `confirmation` begins with the session that asked. It is gone after signing out or a reset.
+  // Not from the cache: an administrator who has just turned updates off relies on it here.
+  const [enabled, factorHours] = await resolveAdminSettingDetailsMany(
+    env,
+    ['machines.toolUpdatesEnabled', 'machines.toolUpdateFactorHours'],
+    { fresh: true }
+  );
+  const now = Date.now();
+  if (enabled?.value !== true) {
+    // It must not run when updates are turned on again.
+    await env.DATABASE.prepare(
+      `UPDATE machine_tool_updates SET status = 'expired', finished_at = ?
+        WHERE id = ? AND node_id = ? AND status = 'requested'`
+    )
+      .bind(new Date(now).toISOString(), id, nodeId)
+      .run();
+    throw errors.conflict('Updating tools is turned off');
+  }
+  // `confirmation` begins with the session that asked. It is gone after signing out or a reset. The
+  // wait after a change of a factor is far longer than a request lives, so it also ends the request.
   const taken = await env.DATABASE.prepare(
     `UPDATE machine_tool_updates SET status = 'running', started_at = ?1
       WHERE id = ?2 AND node_id = ?3 AND status = 'requested' AND expires_at > ?1
-        AND EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = machine_tool_updates.user_id
-          AND s.id = substr(confirmation, 1, instr(confirmation, ':') - 1))`
+        AND EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id
+          WHERE s.user_id = machine_tool_updates.user_id
+            AND s.id = substr(confirmation, 1, instr(confirmation, ':') - 1)
+            AND s.expires_at > ?4 AND COALESCE(u.two_factor_changed_at, 0) <= ?5)`
   )
-    .bind(now, id, nodeId)
+    .bind(new Date(now).toISOString(), id, nodeId, now, now - Number(factorHours?.value) * HOUR_MS)
     .run();
   if (!taken.meta.changes) throw errors.conflict('This update is over or was taken already');
   log.info('machine_tools.update_taken', { nodeId, updateId: id });
@@ -357,11 +379,16 @@ interface UpdateRow {
   finishedAt: string | null;
 }
 
-/** The last update of each of this person's machines, by machine. */
+/**
+ * The update that each of this person's machines has something to say about, by machine: the open one,
+ * or else the one that ended last. An update counts as lost when the next one is asked for, at the same
+ * moment. If that one runs out, the page goes back to the lost one, or to its result if that came.
+ */
 export async function lastToolUpdates(
   env: Env,
   userId: string
 ): Promise<Map<string, MachineToolUpdate>> {
+  const now = Date.now();
   const { results } = await env.DATABASE.prepare(
     `SELECT u.id, u.node_id AS nodeId, u.tool, u.status, u.from_version AS fromVersion,
             u.to_version AS toVersion, u.problem, u.packages_json AS packagesJson,
@@ -369,18 +396,22 @@ export async function lastToolUpdates(
             u.finished_at AS finishedAt
        FROM nodes n JOIN machine_tool_updates u ON u.id = (
               SELECT l.id FROM machine_tool_updates l
-               WHERE l.node_id = n.id ORDER BY l.requested_at DESC, l.id DESC LIMIT 1)
+               WHERE l.node_id = n.id
+               ORDER BY (l.status = 'running' OR (l.status = 'requested' AND l.expires_at > ?)) DESC,
+                        COALESCE(l.finished_at, l.requested_at) DESC,
+                        l.status = 'lost' DESC, l.id DESC LIMIT 1)
       WHERE n.user_id = ? AND ${liveMachineSql('n')}`
   )
-    .bind(userId)
+    .bind(new Date(now).toISOString(), userId)
     .all<UpdateRow>();
-  const now = Date.now();
+  const lostMinutes = await machineSetting(env, 'machines.toolUpdateLostMinutes');
+  const lostBefore = now - lostMinutes * MINUTE_MS;
   return new Map(
     results.map(({ nodeId, packagesJson, expiresAt, startedAt, ...row }) => [
       nodeId,
       {
         ...row,
-        status: currentStatus({ status: row.status, expiresAt, startedAt }, now),
+        status: currentStatus({ status: row.status, expiresAt, startedAt }, now, lostBefore),
         packages: readPackages(packagesJson),
       },
     ])
@@ -390,12 +421,11 @@ export async function lastToolUpdates(
 /** Nothing closes a silent update before the next one, so its age is read with it. */
 function currentStatus(
   row: Pick<UpdateRow, 'status' | 'expiresAt' | 'startedAt'>,
-  now: number
+  now: number,
+  lostBefore: number
 ): MachineToolUpdateStatus {
   if (row.status === 'requested' && Date.parse(row.expiresAt) <= now) return 'expired';
-  if (row.status === 'running' && Date.parse(row.startedAt ?? '') <= now - LOST_AFTER_MS) {
-    return 'lost';
-  }
+  if (row.status === 'running' && Date.parse(row.startedAt ?? '') <= lostBefore) return 'lost';
   return row.status;
 }
 

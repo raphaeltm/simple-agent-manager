@@ -1742,7 +1742,8 @@ describe('installation engine: adopting an existing deployment', () => {
                 { type: 'plain_text', name: 'NOT_AN_OVERRIDE', text: 'ignored' },
                 // Equal to the source's defaults: not overrides, so not pinned.
                 { type: 'plain_text', name: 'CONNECTOR_ENABLED', text: 'false' },
-                { type: 'plain_text', name: 'VM_AGENT_TRANSPORT', text: 'vm-public-dns' },
+                // Production's hand-set tunnel value now equals the Cloudflare Tunnel default.
+                { type: 'plain_text', name: 'VM_AGENT_TRANSPORT', text: 'cloudflare-tunnel' },
                 { type: 'secret_text', name: 'CF_CONTAINER_ENABLED' },
                 ...(world.emailBinding ? [{ type: 'send_email', name: 'AGENT_EMAIL' }] : []),
               ],

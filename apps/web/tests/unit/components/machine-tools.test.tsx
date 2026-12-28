@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   listMachines: vi.fn(),
   requestMachineToolUpdate: vi.fn(),
   verifyTotp: vi.fn(),
+  methods: { totp: true, passkey: false, recoveryCode: true },
 }));
 vi.mock('../../../src/components/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1', email: 'user@example.com', name: 'Test User' } }),
@@ -29,7 +30,7 @@ vi.mock('../../../src/lib/api/two-factor', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/lib/api/two-factor')>()),
   getTwoFactorChallenge: async () => ({
     pending: false,
-    methods: { totp: true, passkey: false, recoveryCode: true },
+    methods: mocks.methods,
   }),
   verifyTotp: mocks.verifyTotp,
 }));
@@ -70,6 +71,7 @@ let node: NodeResponse;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.methods = { totp: true, passkey: false, recoveryCode: true };
   terms = { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null };
   proved = false;
   node = {
@@ -193,6 +195,23 @@ describe('updating a tool', () => {
     );
     expect(screen.getByText(/start to work 24 hours later/)).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says so when the second factor was removed in another tab', async () => {
+    const user = userEvent.setup();
+    show();
+    await updateButton();
+    mocks.methods = { totp: false, passkey: false, recoveryCode: false };
+    mocks.requestMachineToolUpdate.mockRejectedValue(
+      new ApiClientError('SECOND_FACTOR_SETUP_REQUIRED', 'Set up a second factor first', 403)
+    );
+    await askAndAccept(user);
+    expect(await screen.findByRole('link', { name: /set (it )?up/i })).toHaveAttribute(
+      'href',
+      '/settings/security'
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.requestMachineToolUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('says until when a new second factor cannot be used, and offers the button after that', async () => {

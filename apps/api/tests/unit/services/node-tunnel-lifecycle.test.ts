@@ -130,8 +130,8 @@ describe('managed node tunnel provisioning', () => {
     expect(mocks.createVM).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps legacy public-IP provisioning byte-for-byte when the transport is not selected', async () => {
-    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: undefined }));
+  it('keeps legacy public-IP provisioning byte-for-byte when vm-public-dns is chosen explicitly', async () => {
+    setEnv(tunnelEnv({ VM_AGENT_TRANSPORT: 'vm-public-dns' }));
     const node = await freshNode();
     await provisionNode(node.id, env);
     expect(readNode(node.id)).toMatchObject({

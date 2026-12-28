@@ -39,6 +39,10 @@ vi.mock('../../../src/services/admin-settings-resolution', async (original) => {
     ...real,
     resolveAdminSetting: async (env: never, name: never) =>
       name in state.settings ? state.settings[name] : real.resolveAdminSetting(env, name),
+    resolveAdminSettingDetailsMany: async (env: never, names: never[], options: never) =>
+      (await real.resolveAdminSettingDetailsMany(env, names, options)).map((setting, i) =>
+        names[i]! in state.settings ? { ...setting, value: state.settings[names[i]!] } : setting
+      ),
   };
 });
 vi.mock('../../../src/services/node-tunnel-provisioning', () => ({
@@ -55,6 +59,7 @@ vi.mock('../../../src/services/jwt', () => ({
 }));
 
 import { machinesRoutes } from '../../../src/routes/machines';
+import { MACHINE_SETTINGS } from '../../../src/services/admin-settings-machine-definitions';
 import { endOpenToolUpdates } from '../../../src/services/machine-tool-updates';
 import {
   completeFactorEnrollment,
@@ -62,6 +67,7 @@ import {
   issueRecoveryCodes,
   passkeyProof,
   removePasskey,
+  removeTotp,
   resetTwoFactor,
   startTotpSetup,
 } from '../../../src/services/two-factor/factors';
@@ -269,7 +275,7 @@ describe('asking for an update', () => {
         proof: passkeyProof('user-1', id),
         write: env.DATABASE.prepare(
           `INSERT INTO user_passkeys (id, user_id, credential_id, public_key, name, created_at)
-           VALUES (?, 'user-1', ?, 'key', 'Phone', ?)`
+           VALUES (?, 'user-1', ?, 'key', 'Phone', ?) ON CONFLICT DO NOTHING`
         ).bind(id, id, Date.now()),
       });
 
@@ -320,10 +326,38 @@ describe('asking for an update', () => {
       expect((await ask(machine)).status).toBe(202);
     });
 
-    it('waits as long as the administrator says', async () => {
+    it('waits as long as the administrator says, and never less than a day', async () => {
       await addPasskey('new');
-      state.settings['machines.toolUpdateFactorHours'] = 0;
+      state.settings['machines.toolUpdateFactorHours'] = 48;
+      pass(25 * 60 * MINUTE);
+      confirm();
+      expect((await ask(machine)).body.error).toBe('SECOND_FACTOR_TOO_NEW');
+      pass(24 * 60 * MINUTE);
+      confirm();
       expect((await ask(machine)).status).toBe(202);
+      // Whoever holds an administrator's session could shorten it before they add a factor.
+      const setting = MACHINE_SETTINGS.find(
+        ({ name }) => name === 'machines.toolUpdateFactorHours'
+      )!;
+      expect(setting.validate(23)).toBe(false);
+      expect(setting.validate(24)).toBe(true);
+    });
+
+    it('does not wait when no factor changed', async () => {
+      await addPasskey('old');
+      pass(25 * 60 * MINUTE);
+      await expect(removePasskey(env, 'user-1', 'gone')).rejects.toThrow('not found');
+      await removeTotp(env, 'user-1');
+      expect(await addPasskey('old')).toMatchObject({ added: false });
+      confirm();
+      expect((await ask(machine)).status).toBe(202);
+    });
+
+    it('takes back a request that waits when a factor changes', async () => {
+      const { body } = await ask(machine);
+      await addPasskey('new');
+      expect(await start(machine, body.id)).toBe(409);
+      expect(updates()).toMatchObject([{ status: 'requested' }]);
     });
 
     it('knows from the migration when the factors of an existing account changed', () => {
@@ -348,7 +382,14 @@ describe('asking for an update', () => {
   it.each<[string, () => unknown]>([
     ['signs out', () => sqlite.exec("DELETE FROM sessions WHERE id = 's-1'")],
     ['loses their second factor by a reset', () => resetTwoFactor(env, 'user-1')],
+    [
+      'is signed out by time',
+      () => sqlite.prepare("UPDATE sessions SET expires_at = ? WHERE id = 's-1'").run(Date.now()),
+    ],
   ])('takes a request back when the person %s', async (_what, leave) => {
+    // They stay signed in on another device, which did not ask.
+    signIn('user-1', { method: 'totp', secondsAgo: 0 }, 's-2');
+    confirm();
     const { body } = await ask(machine);
     await leave();
     expect(await start(machine, body.id)).toBe(409);
@@ -424,6 +465,35 @@ describe('asking for an update', () => {
     expect(updates()).toHaveLength(1);
   });
 
+  it('does not start a request that the machine collected before updates were turned off', async () => {
+    const { body } = await ask(machine);
+    expect(await collect(machine)).not.toBeNull();
+    state.settings['machines.toolUpdatesEnabled'] = false;
+    expect(await start(machine, body.id)).toBe(409);
+    // Nor when they are turned on again before the request runs out.
+    state.settings['machines.toolUpdatesEnabled'] = true;
+    expect(await collect(machine)).toBeNull();
+    expect(await start(machine, body.id)).toBe(409);
+  });
+
+  it('lets an update go on that began before updates were turned off', async () => {
+    const { body } = await ask(machine);
+    expect(await start(machine, body.id)).toBe(200);
+    state.settings['machines.toolUpdatesEnabled'] = false;
+    expect(await start(machine, body.id)).toBe(409);
+    expect(await finish(machine, body.id, { status: 'succeeded' })).toBe(200);
+  });
+
+  it('sees at once that updates were turned off', async () => {
+    const { body } = await ask(machine);
+    expect(await collect(machine)).not.toBeNull();
+    // Another instance of SAM wrote it, so nothing here knows that what it remembers is old.
+    sqlite.exec(`
+      INSERT INTO platform_settings (key, value, updated_by, updated_at)
+      VALUES ('machines.toolUpdatesEnabled', 'false', 'user-2', 0)`);
+    expect(await start(machine, body.id)).toBe(409);
+  });
+
   it('does not run a request again that was taken back by turning updates off', async () => {
     const { body } = await ask(machine);
     state.settings['machines.toolUpdatesEnabled'] = false;
@@ -492,6 +562,27 @@ describe('a machine and its update', () => {
     expect((await ask(machine)).status).toBe(202);
     expect(await finish(machine, body.id, { status: 'succeeded' })).toBe(200);
     expect(updates().map((row) => row.status)).toEqual(['succeeded', 'requested']);
+  });
+
+  it('is not hidden by a later request that ran out', async () => {
+    const { body } = await ask(machine);
+    await start(machine, body.id);
+    pass(120 * MINUTE);
+    confirm();
+    const later = await ask(machine);
+    const shown = async () => {
+      const { id, status } = (await listed(machine)).toolUpdate;
+      return [id, status];
+    };
+    expect(await shown()).toEqual([later.body.id, 'requested']);
+    // The machine is still busy with the first one, so it does not take the second.
+    pass(10 * MINUTE);
+    expect(await shown()).toEqual([body.id, 'lost']);
+    await finish(machine, body.id, { status: 'succeeded' });
+    expect(await shown()).toEqual([body.id, 'succeeded']);
+    confirm();
+    const next = await ask(machine);
+    expect(await shown()).toEqual([next.body.id, 'requested']);
   });
 
   it.each([

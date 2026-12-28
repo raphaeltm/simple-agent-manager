@@ -251,7 +251,7 @@ func failedUpdate(problem string, packages ...string) toolResult {
 // updateDocker brings Docker to the newest version that this machine's own package sources have. It
 // first asks the package manager what it would do, and does nothing if that touches anything else.
 func (h hostTools) updateDocker(ctx context.Context) toolResult {
-	version, err := h.dockerVersion(ctx)
+	version, err := h.dockerAnswers(ctx)
 	if err != nil {
 		slog.Error("machine: Docker does not answer", "error", err)
 		return failedUpdate(problemSilent)
@@ -262,19 +262,21 @@ func (h hostTools) updateDocker(ctx context.Context) toolResult {
 }
 
 func (h hostTools) installDocker(ctx context.Context, version string) toolResult {
-	engine, installed, err := h.dockerEngine(ctx, version)
+	prepare, cancel := context.WithTimeout(ctx, preparePackagesTimeout)
+	defer cancel()
+	engine, installed, err := h.dockerEngine(prepare, version)
 	if err != nil {
 		slog.Error("machine: packages of Docker unknown", "error", err)
 		return failedUpdate(problemPackageManager)
 	}
 	if engine.name == "" {
-		return h.installRPMDocker(ctx, version)
+		return h.installRPMDocker(prepare, version)
 	}
-	if unfinished, err := h.run(ctx, "dpkg", "--audit"); err != nil || unfinished != "" {
+	if unfinished, err := h.run(prepare, "dpkg", "--audit"); err != nil || unfinished != "" {
 		slog.Error("machine: this machine has packages that are not completely installed", "packages", unfinished, "error", err)
 		return failedUpdate(problemUnfinished)
 	}
-	held, err := h.run(ctx, "apt-mark", append([]string{"showhold"}, installed...)...)
+	held, err := h.run(prepare, "apt-mark", append([]string{"showhold"}, installed...)...)
 	if err != nil {
 		slog.Error("machine: held packages unknown", "error", err)
 		return failedUpdate(problemPackageManager)
@@ -283,8 +285,6 @@ func (h hostTools) installDocker(ctx context.Context, version string) toolResult
 		return failedUpdate(problemHeld, strings.Fields(held)...)
 	}
 
-	prepare, cancel := context.WithTimeout(ctx, preparePackagesTimeout)
-	defer cancel()
 	// One broken source among many is common, and says nothing about the one Docker comes from. But apt
 	// must not keep quiet about it: with no source at all it would find that nothing is newer.
 	refreshed := retry(prepare, 3, func() error { return h.apt(prepare, "-o", "APT::Update::Error-Mode=any", "update") })
@@ -370,9 +370,12 @@ func readPlan(plan string) (wanted, others []string) {
 	return wanted, others
 }
 
+// dockerAnswers waits for Docker, which may be starting. One that hangs must not keep an update open.
 func (h hostTools) dockerAnswers(ctx context.Context) (version string, err error) {
-	for deadline := time.Now().Add(h.wait); ; {
-		if version, err = h.dockerVersion(ctx); err == nil || time.Now().After(deadline) || ctx.Err() != nil {
+	ctx, cancel := context.WithTimeout(ctx, h.wait)
+	defer cancel()
+	for {
+		if version, err = h.dockerVersion(ctx); err == nil || ctx.Err() != nil {
 			return version, err
 		}
 		pause(ctx, toolAnswerInterval)

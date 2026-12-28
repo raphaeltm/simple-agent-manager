@@ -109,6 +109,8 @@ beforeEach(async () => {
   const env = {
     DATABASE: databaseWithCrashBoundary(),
     BASE_DOMAIN: 'example.test',
+    // These tests cover the public-IP path; an unset setting now means Cloudflare Tunnel.
+    VM_AGENT_TRANSPORT: 'vm-public-dns',
     ENVIRONMENT: 'test',
     ENCRYPTION_KEY: encryptionKey,
     JWT_PRIVATE_KEY: jwtPrivateKey,

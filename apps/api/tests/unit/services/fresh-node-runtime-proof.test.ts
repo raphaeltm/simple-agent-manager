@@ -90,6 +90,8 @@ beforeEach(() => {
   env = {
     DATABASE: createSqliteD1(sqlite),
     BASE_DOMAIN: 'example.test',
+    // These tests cover the public-IP path; an unset setting now means Cloudflare Tunnel.
+    VM_AGENT_TRANSPORT: 'vm-public-dns',
     ENVIRONMENT: 'test',
     SAM_INSTALLATION_ID: '0123456789abcdef0123456789abcdef',
   } as unknown as Env;

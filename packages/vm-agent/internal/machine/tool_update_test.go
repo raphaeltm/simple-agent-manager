@@ -287,20 +287,61 @@ func TestAnUpdateOutlivesTheService(t *testing.T) {
 	}
 }
 
-func TestAResultReachesASAMThatWasAway(t *testing.T) {
-	r, u := newRig(t, &stubLauncher{}), &unit{fail: errors.New("no systemd")}
+// Nobody can start a chat for ever because of a package manager that hangs.
+func TestChatsStartAgainAfterHalfAnHour(t *testing.T) {
+	r, u := newRig(t, &stubLauncher{}), &unit{}
 	u.on(r.slots, ubuntuHost())
+	u.active = true
+	for _, began := range []time.Duration{toolUpdateHoldsChats - time.Minute, toolUpdateHoldsChats + time.Second} {
+		record := updateRecord{requestedUpdate: requestedUpdate{ID: "UPDATE1", Tool: "docker"}, StartedAt: time.Now().Add(-began)}
+		if err := writeJSONFile(r.layout.updateRecord(), record); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		r.slots.resumeToolUpdate(ctx)
+		if began < toolUpdateHoldsChats {
+			time.Sleep(50 * time.Millisecond)
+			if r.slots.startsHeld() == nil {
+				t.Error("chats start before that")
+			}
+			stop()
+		}
+		eventually(t, "chats may start", func() bool { return r.slots.startsHeld() == nil })
+		stop()
+	}
+	if len(r.sam.calls(finishPath)) != 0 || !exists(r.layout.updateRecord()) {
+		t.Error("the update counts as over")
+	}
+}
+
+func TestAResultReachesASAMThatWasAway(t *testing.T) {
+	for _, away := range []int{
+		http.StatusServiceUnavailable,
+		http.StatusNotFound, // an older SAM, which does not know this address
+	} {
+		t.Run(http.StatusText(away), func(t *testing.T) { resultReachesSAM(t, away) })
+	}
+}
+
+func resultReachesSAM(t *testing.T, away int) {
+	r, u, host := newRig(t, &stubLauncher{}), &unit{fail: errors.New("no systemd")}, ubuntuHost()
+	u.on(r.slots, host)
 	// A result of last time is not the one of this update.
 	if err := writeJSONFile(r.layout.updateResult(), toolResult{Status: toolUpdated}); err != nil {
 		t.Fatal(err)
 	}
-	r.sam.setStatus(finishPath, http.StatusServiceUnavailable)
+	r.sam.setStatus(finishPath, away)
 	r.offer("docker")
 	r.renew(t)
 	eventually(t, "SAM hears it", func() bool { return len(r.sam.calls(finishPath)) == 1 })
 	if r.slots.startsHeld() != nil || !exists(r.layout.updateRecord()) {
 		t.Error("chats wait for SAM, or the result is given up")
 	}
+	// Meanwhile the owner updates Docker themselves, and SAM hears of it.
+	host.mu.Lock()
+	host.docker = "29.99.0"
+	host.mu.Unlock()
+	r.slots.tools.forgetReport()
 	r.renew(t) // SAM may still offer it
 	r.sam.setStatus(finishPath, 0)
 	if result := r.told(t); result.Status != toolFailed || result.Problem != problemInterrupted {
@@ -308,6 +349,10 @@ func TestAResultReachesASAMThatWasAway(t *testing.T) {
 	}
 	if n := len(r.sam.calls(startPath)); n != 1 {
 		t.Errorf("it was taken %d times", n)
+	}
+	calls := r.sam.calls(finishPath)
+	if last := calls[len(calls)-1].body; !strings.Contains(last, `"version":"29.99.0"`) {
+		t.Errorf("SAM gets the version of before again: %s", last)
 	}
 }
 

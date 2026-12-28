@@ -208,6 +208,8 @@ const ENV = {
   },
   OBSERVABILITY_DATABASE: {},
   BASE_DOMAIN: 'example.com',
+  // These tests cover the public-IP path; an unset setting now means Cloudflare Tunnel.
+  VM_AGENT_TRANSPORT: 'vm-public-dns',
   ENVIRONMENT: 'production',
   SAM_INSTALLATION_ID: '0123456789abcdef0123456789abcdef',
   ERROR_REPORT_RESPONSE_MAX_BYTES: '2048',

@@ -100,7 +100,9 @@ type dnfRefusal struct{ result toolResult }
 func (e dnfRefusal) Error() string { return e.result.Problem }
 
 func (h hostTools) installRPMDocker(ctx context.Context, version string) toolResult {
-	_, installed, err := h.rpmDockerEngine(ctx, version)
+	prepare, cancel := context.WithTimeout(ctx, preparePackagesTimeout)
+	defer cancel()
+	_, installed, err := h.rpmDockerEngine(prepare, version)
 	if err != nil {
 		return failedUpdate(problemPackageManager)
 	}
@@ -109,12 +111,10 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	}
 	// Older supported dnf5 versions have no history --json. Require the exact successful status
 	// and an end time; an unreadable history or an interrupted/failed transaction fails closed.
-	history, err := h.run(ctx, "dnf5", "history", "info")
+	history, err := h.run(prepare, "dnf5", "history", "info")
 	if err != nil || !dnfHistoryComplete(history) {
 		return failedUpdate(problemUnfinished)
 	}
-	prepare, cancel := context.WithTimeout(ctx, preparePackagesTimeout)
-	defer cancel()
 	confirm := h.confirmDNF
 	if confirm == nil {
 		confirm = runConfirmedDNF
@@ -150,9 +150,7 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 }
 
 func (h hostTools) finishRPMDocker(ctx context.Context, installErr error) toolResult {
-	answerCtx, answerCancel := context.WithTimeout(context.WithoutCancel(ctx), h.wait)
-	defer answerCancel()
-	now, silent := h.dockerAnswers(answerCtx)
+	now, silent := h.dockerAnswers(context.WithoutCancel(ctx))
 	if installErr != nil {
 		result := dnfFailure(installErr, problemPackageManager)
 		var refused dnfRefusal

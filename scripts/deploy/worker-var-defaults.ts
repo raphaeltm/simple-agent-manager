@@ -32,8 +32,12 @@
 export const OMITTED_WORKER_VAR_DEFAULTS: Readonly<Record<string, string>> = {
   SAM_MODEL: '@cf/deepseek-ai/deepseek-v4.1-flash-1017',
   AI_PROXY_DEFAULT_MODEL: '@cf/google/gemma-4-26b-a4b-it',
-  // Managed VM tunnel transport, connector startup, and owned-resource cleanup
-  VM_AGENT_TRANSPORT: 'vm-public-dns',
+  // Managed VM tunnel transport, connector startup, and owned-resource cleanup.
+  // Absent means the Cloudflare Tunnel default. Unlike an explicit `cloudflare-tunnel`, the default
+  // keeps a new VM on public-IP transport when the Worker's token cannot create tunnels
+  // (apps/api/src/services/node-transport-default.ts), so an installation that set nothing keeps
+  // creating VMs. An installer-run installation whose deployed value equals this default drops it.
+  VM_AGENT_TRANSPORT: 'cloudflare-tunnel',
   VM_AGENT_TUNNEL_PORT: '8444',
   CLOUDFLARED_VERSION: '2026.10.7',
   VM_AGENT_TUNNEL_LISTENER_WAIT_SECONDS: '120',

@@ -27,8 +27,19 @@ export function StepUpDialog({ isOpen, onVerified, onCancel }: StepUpDialogProps
     staleTime: 0,
     retry: false,
   });
+  // The last factor was removed meanwhile, in another tab. There is nothing left to prove, so the
+  // action goes on and the API says what it needs. An older answer may be out of date.
+  const nothingToAsk =
+    isOpen &&
+    !challenge.isFetching &&
+    challenge.data !== undefined &&
+    !challenge.data.methods.totp &&
+    !challenge.data.methods.passkey;
+  useEffect(() => {
+    if (nothingToAsk) onVerified();
+  }, [nothingToAsk, onVerified]);
   let body: ReactNode;
-  if (challenge.data) {
+  if (challenge.data && (challenge.data.methods.totp || challenge.data.methods.passkey)) {
     body = <SecondFactorForm methods={challenge.data.methods} onVerified={onVerified} />;
   } else if (challenge.error) {
     body = (

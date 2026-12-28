@@ -271,15 +271,16 @@ func (m *slotManager) finishToolUpdate(ctx context.Context, record updateRecord,
 
 // tellToolResult repeats how an update ended until SAM has an answer.
 func (m *slotManager) tellToolResult(ctx context.Context, record updateRecord) {
-	// With the versions of now, or the page would show the old ones beside this result.
-	ending := struct {
-		*toolResult
-		Tools []toolReport `json:"tools,omitempty"`
-	}{record.Result, m.tools.report(ctx)}
 	for delay := time.Second; ctx.Err() == nil; delay = min(2*delay, time.Minute) {
-		err := m.cp.toolUpdate(ctx, record.ID, "finish", ending)
+		// With the versions of now, or the page would show the old ones beside this result.
+		err := m.cp.toolUpdate(ctx, record.ID, "finish", struct {
+			*toolResult
+			Tools []toolReport `json:"tools,omitempty"`
+		}{record.Result, m.tools.report(ctx)})
 		var refused *statusError
-		if err == nil || (errors.As(err, &refused) && slices.Contains([]int{400, 401, 404, 409, 410}, refused.status)) {
+		// A 404 is no refusal: an installation that went back to an older SAM does not know this
+		// address, and hears the result when it is up to date again.
+		if err == nil || (errors.As(err, &refused) && slices.Contains([]int{400, 401, 409, 410}, refused.status)) {
 			slog.Info("machine: update ended", "tool", record.Tool, "status", record.Result.Status, "problem", record.Result.Problem, "error", err)
 			m.forgetToolUpdate()
 			return
@@ -297,7 +298,7 @@ func (m *slotManager) readToolResult(ctx context.Context) *toolResult {
 	// It was cut off, for example by a restart of the machine.
 	result = toolResult{Status: toolFailed, Problem: problemInterrupted}
 	if m.tools.host.system == "linux" {
-		result.To, _ = m.tools.host.dockerVersion(ctx)
+		result.To, _ = m.tools.host.dockerAnswers(ctx)
 	}
 	return &result
 }

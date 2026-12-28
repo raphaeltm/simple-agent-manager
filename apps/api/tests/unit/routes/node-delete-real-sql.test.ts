@@ -46,6 +46,7 @@ import { drizzle } from 'drizzle-orm/d1';
 
 import { nodesRoutes } from '../../../src/routes/nodes';
 import { deleteOwnedNode } from '../../../src/routes/nodes/delete';
+import { readTunnelHistory } from '../../../src/services/node-transport-default';
 import { assertReplacementDeletionConfirmed } from '../../../src/services/replacement-deletion-fence';
 import { cleanupWorkspaceForDeletion } from '../../../src/services/workspace-cleanup';
 
@@ -210,6 +211,44 @@ describe('DELETE /api/nodes/:id managed-node proof predicates — real SQL verti
     ]);
     expect(sqlite.prepare('SELECT id FROM nodes WHERE id = ?').get('node-1')).toBeUndefined();
     expect(mocks.finalizeDeletion).toHaveBeenCalledWith(env, 'node-1', 'user-1');
+  });
+
+  it("keeps the node's Cloudflare tunnel journal, so the installation's tunnel history survives the owner's Delete", async () => {
+    // readTunnelHistory (services/node-transport-default.ts) decides whether a token that
+    // cannot create tunnels may fall back to public IPs. It reads this journal because the
+    // owner's Delete removes the node row itself; this pins that the journal row stays.
+    seedNode();
+    sqlite
+      .prepare(
+        `INSERT INTO node_cloudflare_tunnels (
+           id, node_id, user_id, runtime_incarnation_id, account_id, zone_id,
+           tunnel_name, tunnel_id, hostname, status, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        'journal-1',
+        'node-1',
+        'user-1',
+        ORIGINAL_INCARNATION,
+        'account',
+        'zone',
+        'sam-node-1',
+        'tunnel-1',
+        'node-1.example.test',
+        'cleaned',
+        TERMINATION_PROOF_AT,
+        TERMINATION_PROOF_AT
+      );
+    expect(await readTunnelHistory(env, 'node-2')).toBe('created');
+
+    const response = await app.request('/api/nodes/node-1', { method: 'DELETE' }, env);
+
+    expect(response.status).toBe(200);
+    expect(sqlite.prepare('SELECT id FROM nodes WHERE id = ?').get('node-1')).toBeUndefined();
+    expect(
+      sqlite.prepare('SELECT tunnel_id FROM node_cloudflare_tunnels WHERE id = ?').get('journal-1')
+    ).toEqual({ tunnel_id: 'tunnel-1' });
+    expect(await readTunnelHistory(env, 'node-2')).toBe('created');
   });
 
   it('returns 409 and refuses lifecycle finalization when the node incarnation changes', async () => {
