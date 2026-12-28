@@ -179,6 +179,13 @@ func (p *Proxy) handler(transport http.RoundTripper, upstream Upstream) http.Han
 			writeError(w, http.StatusServiceUnavailable, "this chat's SAM tools endpoint is unusable")
 			return
 		}
+		// The upstream transport may still be reading the request body when SAM's answer starts.
+		// Without full duplex, writing the answer's headers makes the server discard and close
+		// that body under the transport, which then drops the upstream connection and cuts the
+		// answer off part-way.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			p.log.Debug("samtools: full duplex unavailable", "port", p.port, "error", err)
+		}
 		ctx := context.WithValue(r.Context(), targetKey{}, forwardTarget{url: target, token: token})
 		reverse.ServeHTTP(w, r.WithContext(ctx))
 	})

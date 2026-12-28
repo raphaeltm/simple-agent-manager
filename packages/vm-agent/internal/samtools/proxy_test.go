@@ -342,3 +342,79 @@ func TestUsableEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// SAM can start answering before the proxy has finished sending it the request. Without full
+// duplex the proxy's server closes the unread request body as soon as the answer's headers go
+// out: the agent never sees the answer while its request is still in flight, and a large answer
+// was cut off part-way when the upstream connection dropped.
+func TestProxyKeepsSendingTheRequestWhileTheAnswerStarts(t *testing.T) {
+	const half = 32 << 10
+	const answerSize = 90 << 10
+	answerStarted := make(chan struct{})
+	gotBody := make(chan int64, 1)
+	sam := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "[")
+		_ = http.NewResponseController(w).Flush()
+		close(answerStarted)
+		n, _ := io.Copy(io.Discard, r.Body)
+		gotBody <- n
+		_, _ = io.WriteString(w, strings.Repeat("d", answerSize))
+	}))
+	t.Cleanup(sam.Close)
+	proxy, err := Open(Config{Transport: sam.Client().Transport}, ContainerNamespace{}, func() (string, string, bool) {
+		return sam.URL + Path, "fixture-token-a", true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proxy.Close() })
+
+	body, bodyWriter := io.Pipe()
+	defer bodyWriter.Close()
+	req, _ := http.NewRequest(http.MethodPost, proxy.URL(), body)
+	req.ContentLength = 2 * half
+	answers := make(chan *http.Response, 1)
+	failures := make(chan error, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			failures <- err
+			return
+		}
+		answers <- res
+	}()
+	if _, err := bodyWriter.Write(make([]byte, half)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-answerStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SAM never received the start of the request")
+	}
+	var res *http.Response
+	select {
+	case res = <-answers:
+	case err := <-failures:
+		t.Fatalf("request: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answer did not reach the agent while its request was still being sent")
+	}
+	defer res.Body.Close()
+	if _, err := bodyWriter.Write(make([]byte, half)); err != nil {
+		t.Fatal(err)
+	}
+	_ = bodyWriter.Close()
+	answer, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatalf("answer cut off after %d bytes: %v", len(answer), err)
+	}
+	if len(answer) != answerSize+1 {
+		t.Fatalf("answer is %d bytes, want %d", len(answer), answerSize+1)
+	}
+	if n := <-gotBody; n != 2*half {
+		t.Fatalf("SAM received %d request bytes, want %d", n, 2*half)
+	}
+}
