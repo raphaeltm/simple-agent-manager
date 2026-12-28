@@ -227,6 +227,7 @@ jobs:
               - 'tests/fixtures/session-snapshot-restore-transcript-only-v1.json'
               - 'apps/api/Dockerfile.vm-agent-container'
               - 'scripts/ci/verify-codex-runtime-image.sh'
+              - 'scripts/ci/test-machine-tool-update.sh'
               - 'scripts/deploy/prepare-codex-runtime-artifact.sh'
               - 'scripts/ci/verify-vm-agent-reproducible-build.sh'
               - 'scripts/deploy/publish-vm-agent-artifacts.sh'
@@ -1624,6 +1625,10 @@ jobs:
       - name: Run VM Agent E2E tests
         working-directory: packages/vm-agent
         run: go test -race -v -tags e2e -timeout 15m ./internal/e2e/
+
+      # Last, because it replaces the Docker of this runner.
+      - name: Update an older Docker as an own machine does
+        run: bash scripts/ci/test-machine-tool-update.sh
 
   devcontainer:
     name: Devcontainer Validation

@@ -18,29 +18,39 @@ import { machinePoolScope, pruneEmptyMachinePoolStatement } from './capacity-poo
 import { liveMachineSql } from './capacity-pool-precedence';
 import { createDefaultPoolIfAbsent } from './default-capacity-pools-ensure';
 import { MACHINE_POOL_CAPABILITY, machineSetting, readStoredFacts } from './machine-enrollment';
+import { lastToolUpdates, readMachineTools, toolUpdateTerms } from './machine-tool-updates';
 
 /** This user's machines, the join codes still waiting for one, and what they may add. */
 export async function listMachines(env: Env, userId: string): Promise<MachinesResponse> {
-  const [machines, poolProjects, registrationEnabled, maxMachines] = await Promise.all([
-    readMachines(env, userId),
-    readPoolProjects(env, userId),
-    resolveAdminSetting(env, 'machines.registrationEnabled'),
-    machineSetting(env, 'machines.maxPerUser'),
-  ]);
+  const [machines, poolProjects, registrationEnabled, maxMachines, toolUpdates] = await Promise.all(
+    [
+      readMachines(env, userId),
+      readPoolProjects(env, userId),
+      resolveAdminSetting(env, 'machines.registrationEnabled'),
+      machineSetting(env, 'machines.maxPerUser'),
+      toolUpdateTerms(env, userId),
+    ]
+  );
   return {
-    machines,
+    machines: toolUpdates.enabled ? machines : machines.map(withoutToolUpdates),
+    toolUpdates,
     poolProjects,
     registrationEnabled: registrationEnabled === true,
     maxMachines,
   };
 }
 
+const withoutToolUpdates = (machine: Machine): Machine => ({
+  ...machine,
+  tools: machine.tools?.map((tool) => ({ ...tool, canUpdate: false })) ?? null,
+});
+
 async function readMachines(env: Env, userId: string): Promise<Machine[]> {
   const { machineEnrollments: enrollments, nodes, projectMembers: members, projects } = schema;
   const poolProjectId = sql<
     string | null
   >`CASE WHEN ${nodes.id} IS NULL THEN ${enrollments.poolProjectId} ELSE ${nodes.capacityPoolProjectId} END`;
-  const rows = await drizzle(env.DATABASE, { schema })
+  const machineRows = drizzle(env.DATABASE, { schema })
     .select({
       id: enrollments.id,
       name: sql<string>`COALESCE(${nodes.name}, ${enrollments.name})`,
@@ -59,6 +69,7 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
       heartbeatStaleAfterSeconds: nodes.heartbeatStaleAfterSeconds,
       agentVersion: nodes.agentVersion,
       facts: enrollments.factsJson,
+      tools: enrollments.toolsJson,
     })
     .from(enrollments)
     .leftJoin(nodes, and(eq(nodes.id, enrollments.nodeId), eq(nodes.userId, enrollments.userId)))
@@ -78,31 +89,36 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
       )
     )
     .orderBy(desc(enrollments.createdAt));
+  const [rows, toolUpdates] = await Promise.all([machineRows, lastToolUpdates(env, userId)]);
   const now = Date.now();
-  return rows.map(({ facts, codeExpiresAt, createdAt, heartbeatStaleAfterSeconds, ...row }) => {
-    // What the machine said it is when it joined. An unreadable value must not hide the machine.
-    const system = readStoredFacts(facts);
-    return {
-      ...row,
-      // Derived like the Nodes page does: silence changes nothing in the stored value.
-      healthStatus:
-        row.status && createdAt && heartbeatStaleAfterSeconds
-          ? deriveNodeHealth(
-              {
-                status: row.status,
-                healthStatus: row.healthStatus ?? 'stale',
-                lastHeartbeatAt: row.lastHeartbeatAt,
-                createdAt,
-                heartbeatStaleAfterSeconds,
-              },
-              now
-            )
-          : null,
-      codeExpiresAt: row.nodeId ? null : codeExpiresAt,
-      os: system?.os ?? null,
-      arch: system?.arch ?? null,
-    };
-  });
+  return rows.map(
+    ({ facts, tools, codeExpiresAt, createdAt, heartbeatStaleAfterSeconds, ...row }) => {
+      // What the machine said it is when it joined. An unreadable value must not hide the machine.
+      const system = readStoredFacts(facts);
+      return {
+        ...row,
+        // Derived like the Nodes page does: silence changes nothing in the stored value.
+        healthStatus:
+          row.status && createdAt && heartbeatStaleAfterSeconds
+            ? deriveNodeHealth(
+                {
+                  status: row.status,
+                  healthStatus: row.healthStatus ?? 'stale',
+                  lastHeartbeatAt: row.lastHeartbeatAt,
+                  createdAt,
+                  heartbeatStaleAfterSeconds,
+                },
+                now
+              )
+            : null,
+        codeExpiresAt: row.nodeId ? null : codeExpiresAt,
+        os: system?.os ?? null,
+        arch: system?.arch ?? null,
+        tools: readMachineTools(tools),
+        toolUpdate: (row.nodeId && toolUpdates.get(row.nodeId)) || null,
+      };
+    }
+  );
 }
 
 async function readPoolProjects(env: Env, userId: string) {

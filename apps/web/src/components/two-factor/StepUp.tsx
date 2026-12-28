@@ -27,8 +27,19 @@ export function StepUpDialog({ isOpen, onVerified, onCancel }: StepUpDialogProps
     staleTime: 0,
     retry: false,
   });
+  // The last factor was removed meanwhile, in another tab. There is nothing left to prove, so the
+  // action goes on and the API says what it needs. An older answer may be out of date.
+  const nothingToAsk =
+    isOpen &&
+    !challenge.isFetching &&
+    challenge.data !== undefined &&
+    !challenge.data.methods.totp &&
+    !challenge.data.methods.passkey;
+  useEffect(() => {
+    if (nothingToAsk) onVerified();
+  }, [nothingToAsk, onVerified]);
   let body: ReactNode;
-  if (challenge.data) {
+  if (challenge.data && (challenge.data.methods.totp || challenge.data.methods.passkey)) {
     body = <SecondFactorForm methods={challenge.data.methods} onVerified={onVerified} />;
   } else if (challenge.error) {
     body = (
@@ -77,10 +88,11 @@ interface PendingPrompt {
  * API). When the API answers SECOND_FACTOR_STEP_UP_REQUIRED, ask for the factor and retry once.
  * Render `stepUpDialog` once in the component using it. Rejects with `StepUpCancelledError`
  * when the person closes the prompt. Calls that need a step-up while one is already showing wait
- * for that same prompt instead of replacing it.
+ * for that same prompt instead of replacing it. With `always` the prompt comes first, for an action
+ * that a person confirms each time, whatever they proved a moment ago.
  */
 export function useStepUp(): {
-  withStepUp: <T>(action: () => Promise<T>) => Promise<T>;
+  withStepUp: <T>(action: () => Promise<T>, options?: { always: boolean }) => Promise<T>;
   stepUpDialog: ReactNode;
 } {
   const [open, setOpen] = useState(false);
@@ -100,7 +112,11 @@ export function useStepUp(): {
   }, []);
 
   const withStepUp = useCallback(
-    async <T,>(action: () => Promise<T>): Promise<T> => {
+    async <T,>(action: () => Promise<T>, options?: { always: boolean }): Promise<T> => {
+      if (options?.always) {
+        await prompt();
+        return action();
+      }
       try {
         return await action();
       } catch (error) {
