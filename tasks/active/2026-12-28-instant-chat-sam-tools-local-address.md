@@ -1,7 +1,7 @@
 # Instant chats: route SAM tools through a local address (no SAM tools token in the container)
 
 Status: active
-Branch: sam/build-instant-chat-slice-9khmm9
+Branch: sam/take-over-finish-task-99ccvk (taken over from sam/build-instant-chat-slice-9khmm9 by task 01MAYW1XSKFQAD82RY1H99CCVK; PR #3348)
 Idea: 01MAXAHEFM7GTP8V7VBYKQZ26A (private: evidence, platform facts, design detail)
 
 ## Problem
@@ -24,13 +24,14 @@ agent receives only a token-less local address.
 - The coding agent's SAM MCP server URL becomes a token-less local address
   (`http://sam-tools.internal/s/<agentSessionId>/mcp`); no Authorization header and
   no token are delivered into the container for these chats.
-- A Worker `OutboundHandler` (a `WorkerEntrypoint`, alongside the already-exported
-  `ContainerProxy` from `@cloudflare/containers`) receives the intercepted request,
-  resolves the token for the container from its per-instance identity, attaches
-  `Authorization`, and calls the SAM MCP route in-process.
-- The handler validates the session id in the address against the sessions its own
-  container owns (from per-instance props) and refuses anything else with the same
-  non-disclosing not-found.
+- A static `VmAgentContainer.outboundByHost` handler (run by the library's exported
+  `ContainerProxy` entrypoint) receives the intercepted request with the platform's
+  container id, and calls that container's Durable Object, which holds the token in
+  its storage, attaches `Authorization`, and forwards through the Worker's loopback
+  binding (`ctx.exports.default`). A network fetch to `api.<BASE_DOMAIN>` would fail:
+  a Worker route cannot be the target of a same-zone fetch.
+- The Durable Object validates the session id in the address against the session it
+  recorded and refuses anything else with the same non-disclosing not-found.
 - vm-agent accepts this internal `http://` host as a local SAM tools entry behind a
   new agent-capability flag, so older agent images keep the current direct path.
 - A typed admin setting is the way back (kill switch); the new path is ON by default
@@ -39,47 +40,48 @@ agent receives only a token-less local address.
 ## Checklist
 
 ### Platform / spike first
-- [ ] Platform facts recorded (idea): availability, limits (plain-HTTP only at our
+- [x] Platform facts recorded (idea): availability, limits (plain-HTTP only at our
       compat date, 100 MiB outbound body), cost per call. (done on idea)
 - [ ] Minimal kill-switched interception deployed to staging and verified on one real
       Instant chat (token attached outside; per-instance isolation; fails closed with
       no intercept) BEFORE building the MCP routing on top. Report result.
 
 ### Control plane
-- [ ] Instant MCP entry resolution emits the token-less local address and omits the
+- [x] Instant MCP entry resolution emits the token-less local address and omits the
       token from the session body for these chats (capability + switch on).
-- [ ] `OutboundHandler` WorkerEntrypoint: resolve the container's token from its
-      per-instance props, attach Authorization, call the MCP route in-process.
-- [ ] Session-id-in-address validated against the container's own sessions; foreign
+- [x] Outbound handler -> container Durable Object: token from DO storage, attach
+      Authorization, forward through the loopback binding (fixed in 0b35f132f).
+- [x] Session-id-in-address validated against the container's own sessions; foreign
       session refused with non-disclosing not-found.
 - [ ] Register interception at every container start and on Durable Object rebuild
       while the container runs; never rely on it surviving. No interception -> SAM
       tools withheld (never fall back to delivering a token).
-- [ ] Forward only the MCP paths (`/mcp`, `/mcp/webhook-claims/...`); strip response
+- [x] Forward only the MCP paths (`/mcp`, `/mcp/webhook-claims/...`); strip response
       credentials; manual redirect; always check the host.
-- [ ] Per-isolate caching only for values stable between rotations (cannot outlive a
+- [x] (no caching added) Per-isolate caching only for values stable between rotations (cannot outlive a
       credential-generation rotation).
 - [ ] Typed admin setting (kill switch); ON by default for new starts/wakes; a
       tracked task to remove the switch; a test in the OFF configuration.
 
 ### vm-agent
-- [ ] Accept the internal `http://` host as a local SAM tools entry
+- [x] (8c7b6022f) Accept the internal `http://` host as a local SAM tools entry
       (`normalizeMcpServers`, `acp.SamMcpEntryIsLocal`) behind a new
       `agentCapabilities()` flag. Old images without the flag keep the current path.
-- [ ] Coordinate `acp/session_host_sam_tools.go` with task 01MAYEXBFEZGFWHHN99M8QQCBD
-      (edits it first); do not touch it until they confirm.
+- [x] Coordinate `acp/session_host_sam_tools.go` with task 01MAYEXBFEZGFWHHN99M8QQCBD
+      (edits it first); agreed path: merge PR #3340's head locally (fd6db3505) and rebase
+      onto main when #3340 merges.
 
 ### Tests
-- [ ] Attack test: a container naming a foreign session gets nothing; owner control
+- [x] Attack test: a container naming a foreign session gets nothing; owner control
       passes; deleting the check fails the attack test.
 - [ ] Interception registered before any session work; fails closed with no intercept.
 - [ ] Rollout: old agent image (no capability) keeps the current path; new image gets
       the token-less path. Kill-switch OFF path tested.
-- [ ] vm-agent: internal http host accepted only with the capability; rejected
+- [x] vm-agent: internal http host accepted only with the capability; rejected
       otherwise; loopback + own-Linux stand-in branches unchanged.
 
 ### Docs
-- [ ] Update security docs: state plainly that this removes the SAM tools token from
+- [x] Update security docs: state plainly that this removes the SAM tools token from
       the Instant container, and that the coding agent can still read its own state
       (which holds the workspace callback token) — so one credential is removed, not
       all. (The same-mechanism follow-up for the callback token is sized on the idea
