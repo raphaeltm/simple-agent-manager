@@ -6,9 +6,15 @@
 
 ## Problem
 
-Restarting the VM agent process on a rented VM (the operations action `restart_vm_agent`, or a
-crash that systemd's `Restart=always` brings back) ends every chat running on that node. The
-chat's next prompt does not recover it.
+Restarting the VM agent process on a rented VM ends every chat running on that node, and the
+chat's next prompt fails instead of recovering it. This was observed on a forced operator restart
+on staging (the operations action `restart_vm_agent`); a crash that systemd's `Restart=always`
+brings back takes the same path.
+
+What the user sees: the chat ends (status stopped), and their next prompt answers "Wake failed:
+SAM could not find the retained sleep snapshot for this conversation." The restart itself also
+takes about 95 seconds, because systemd waits 90 seconds for a leftover `docker` child of the old
+process before restarting it.
 
 Observed on staging (`sammy.party`), 2026-12-28, node `01MAXKZQWK8F86CXK90H51387T`, Codex chat
 `262471e1-12b5-4b07-b773-208d0150b1bb`:

@@ -66,7 +66,7 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 - [x] `SAM_MCP_URL` in the agent's environment when proxied; webhook claim instructions (API text, tool
       description, docs) redeem through it with no Authorization header
 - [x] CI runs the namespace tests as root (`SAM_REQUIRE_ROOT_TESTS=1` fails instead of skipping)
-- [ ] Benchmark harness + before/after numbers on a staging rented VM
+- [x] Benchmark harness + before/after numbers on a staging rented VM (`internal/samtools/proxy_bench_test.go`, numbers in PR #3329 and idea `01MAXAHEFM7GTP8V7VBYKQZ26A`)
 
 ## Local test evidence (2026-12-28)
 
@@ -105,13 +105,13 @@ the control plane. Same design on every runtime, shipped in slices: (a) rented V
 
 ## Acceptance criteria
 
-- [ ] Agent config, environment and process arguments contain no sam-mcp token on a rented VM (presence test, never the value)
-- [ ] SAM tool calls work through the proxy end to end on a staging rented VM (Claude Code and Codex)
+- [x] Agent config, environment and process arguments contain no sam-mcp token on a rented VM (presence test, never the value; staging, PR #3329 video)
+- [x] SAM tool calls work through the proxy end to end on a staging rented VM (Claude Code and Codex; staging, PR #3329 video)
 - [x] Renewal swaps the token without restarting a proxied agent (local tests)
 - [x] A port-exposure request for the proxy port is refused; an ordinary port still works (local tests)
-- [x] Listener comes back after agent process restart and VM agent restart; config names the live port (local tests; live check on staging pending)
+- [x] Listener comes back after agent process restart, suspend/resume and sleep/wake, and config names the live port (local tests; suspend/resume and sleep/wake live on staging). A VM agent restart on a rented VM ends running chats today with or without this change (`tasks/backlog/2026-12-28-vm-agent-restart-ends-running-chats.md`), so the next agent start was shown through wake
 - [x] Fallback is recorded in stored data and the chat is never treated as proxied (local tests)
-- [ ] Benchmark numbers (p50/p95/p99 small calls, large payloads, parallel chats, VM agent CPU/memory) in PR and idea
+- [x] Benchmark numbers (p50/p95/p99 small calls, large payloads, parallel chats, VM agent CPU/memory) in PR and idea
 
 ## References
 
