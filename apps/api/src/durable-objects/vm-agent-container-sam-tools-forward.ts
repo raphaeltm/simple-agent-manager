@@ -19,10 +19,7 @@
  * This module is pure (no import of the Durable Object class) so the Durable Object can import
  * it without a cycle and it can be unit-tested with a fake storage and fetch.
  */
-import {
-  parseSamToolsInternalRequest,
-  SAM_TOOLS_INTERNAL_HOST,
-} from '../services/sam-tools-internal-address';
+import { parseSamToolsInternalRequest } from '../services/sam-tools-internal-address';
 
 /** Durable Object storage key holding the auth of every session the current container runs. */
 export const SAM_TOOLS_AUTH_KEY = 'samToolsAuth';
@@ -220,5 +217,3 @@ export function samToolsLoopbackFrom(exports: unknown): SamToolsLoopbackFetch | 
   const loopbackFetch = self.fetch as (request: Request) => Promise<Response>;
   return (request) => loopbackFetch.call(self, request);
 }
-
-export { SAM_TOOLS_INTERNAL_HOST };
