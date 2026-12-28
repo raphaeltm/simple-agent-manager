@@ -110,6 +110,47 @@ func readNetworkReports(out io.Reader, sink networkObserver, ready chan<- string
 	}
 }
 
+// Claude also consults HTTPS_PROXY for plain HTTP SAM tools on loopback.
+// Extend bypasses inside the workspace, where inherited settings are visible.
+// Preserve a standalone wildcard and pass the command as argv, never shell text.
+const localToolHosts = "127.0.0.1,localhost,::1,[::1]"
+const directLocalTools = `
+NO_PROXY=${NO_PROXY:-$no_proxy}
+no_proxy=${no_proxy:-$NO_PROXY}
+if [ "$NO_PROXY" != "*" ]; then NO_PROXY="${NO_PROXY:+$NO_PROXY,}` + localToolHosts + `"; fi
+if [ "$no_proxy" != "*" ]; then no_proxy="${no_proxy:+$no_proxy,}` + localToolHosts + `"; fi
+export NO_PROXY no_proxy
+exec "$@"
+`
+
+// Native launches must keep resolveLocalProcessCommand's absolute PATH checks.
+func withLocalToolBypass(env []string) []string {
+	var upper, lower string
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		switch key {
+		case "NO_PROXY":
+			upper = value
+		case "no_proxy":
+			lower = value
+		}
+	}
+	extend := func(value, fallback string) string {
+		if value == "" {
+			value = fallback
+		}
+		switch value {
+		case "*":
+			return value
+		case "":
+			return localToolHosts
+		default:
+			return value + "," + localToolHosts
+		}
+	}
+	return mergeProcessEnv(env, []string{"NO_PROXY=" + extend(upper, lower), "no_proxy=" + extend(lower, upper)})
+}
+
 // The relay runs in the workspace, never on a Docker host. Start it without
 // the adapter's credentials. A missing runtime must not block agent launch.
 func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink networkObserver) (func(), <-chan struct{}) {
@@ -162,6 +203,7 @@ func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink netwo
 				cfg.SecretEnvKeys[key] = true
 				cfg.EnvVars = append(cfg.EnvVars, key+"="+endpoint)
 			}
+			cfg.auditRelay = true
 			return stop, lost
 		}
 	case <-time.After(relayDuration("NETWORK_AUDIT_STARTUP_TIMEOUT", defaultRelayStartupTimeout)):

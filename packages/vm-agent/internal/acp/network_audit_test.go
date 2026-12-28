@@ -71,6 +71,70 @@ func TestNetworkAuditAgentLaunch(t *testing.T) {
 	}
 }
 
+func TestNetworkAuditKeepsLocalToolsDirect(t *testing.T) {
+	prepareNetworkAudit(t)
+	t.Setenv("NO_PROXY", "internal.example")
+	t.Setenv("no_proxy", "")
+	c, _ := testAuditCollector(t)
+	h := &SessionHost{}
+	h.config.ProcessLauncher = LocalLauncher{}
+	h.config.ToolLifecycleObserver = observerFixture{collector: c}
+	// Claude applies HTTPS_PROXY even to its plain HTTP SAM tools endpoint.
+	// Exercise the real child environment and both spellings used by clients.
+	const check = `
+		for (const key of ["NO_PROXY", "no_proxy"]) {
+			const skip = (process.env[key] || "").split(",");
+			for (const host of ["127.0.0.1", "localhost", "::1", "internal.example"]) {
+				if (!skip.includes(host)) process.exit(1);
+			}
+			if (skip.includes("*") || skip.includes("example.com")) process.exit(2);
+		}
+		if (!process.env.HTTPS_PROXY || process.argv[1] !== "test argument") process.exit(3);
+	`
+	p, err := h.startAgentProcess(&agentStartup{
+		networkAudit: networkAuditSettings{enabled: true},
+		info:         agentCommandInfo{command: "node", args: []string{"-e", check, "test argument"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Wait(); err != nil {
+		t.Fatalf("local tools bypass or HTTPS observation missing: %v", err)
+	}
+	// A shell wrapper around the native adapter would hide this launch error.
+	_, err = h.startAgentProcess(&agentStartup{
+		networkAudit: networkAuditSettings{enabled: true},
+		info:         agentCommandInfo{command: t.TempDir() + "/absent-adapter"},
+	})
+	if err == nil {
+		t.Fatal("expected immediate failure for a missing native adapter")
+	}
+}
+
+func TestNetworkAuditContainerKeepsLocalToolsDirect(t *testing.T) {
+	for _, tc := range []struct{ upper, lower, wantUpper, wantLower string }{
+		{"", "", localToolHosts, localToolHosts},
+		{"", "local.test", "local.test," + localToolHosts, "local.test," + localToolHosts},
+		{"*", "", "*", "*"},
+		{"one", "two", "one," + localToolHosts, "two," + localToolHosts},
+	} {
+		env := []string{"NO_PROXY=" + tc.upper, "no_proxy=" + tc.lower}
+		cfg := containerLaunchConfig(ProcessConfig{auditRelay: true, AcpCommand: "sh",
+			AcpArgs: []string{"-c", `printf '%s\n%s\n%s' "$NO_PROXY" "$no_proxy" "$1"`, "adapter", "a $literal arg"},
+		}, containerCapabilities{})
+		cmd := exec.Command(cfg.AcpCommand, cfg.AcpArgs...)
+		cmd.Env = env
+		got, err := cmd.Output()
+		if err != nil || string(got) != tc.wantUpper+"\n"+tc.wantLower+"\na $literal arg" {
+			t.Fatalf("container bypass for %v: %q, %v", env, got, err)
+		}
+		local := withLocalToolBypass(env)
+		if strings.Join(local, "\n") != "NO_PROXY="+tc.wantUpper+"\nno_proxy="+tc.wantLower {
+			t.Fatalf("native bypass for %v: %v", env, local)
+		}
+	}
+}
+
 type auditSink struct{ reports chan NetworkReport }
 
 type auditUpload struct {
