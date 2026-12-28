@@ -552,6 +552,8 @@ func TestAChatWhoseEndpointAddressCarriesAKeyIsNotKept(t *testing.T) {
 	if len(notKept) != 2 || !notKept["password"] || !notKept["query"] {
 		t.Errorf("chats shown as not kept: %v", notKept)
 	}
+	// The first turn's end is the kept chat's last write; the state directory is removed after the test.
+	waitUntil(t, func() bool { return vm.record(s, "plain").TurnStartedAt == 0 }, "the kept chat's first turn to end")
 }
 
 // The owner stops the chat, or puts it to sleep, while it is on its way back. It stays as the owner
