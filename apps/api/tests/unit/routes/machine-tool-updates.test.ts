@@ -369,9 +369,12 @@ describe('asking for an update', () => {
     ['loses their second factor by a reset', () => resetTwoFactor(env, 'user-1')],
     [
       'is signed out by time',
-      () => sqlite.prepare('UPDATE sessions SET expires_at = ?').run(Date.now()),
+      () => sqlite.prepare("UPDATE sessions SET expires_at = ? WHERE id = 's-1'").run(Date.now()),
     ],
   ])('takes a request back when the person %s', async (_what, leave) => {
+    // They stay signed in on another device, which did not ask.
+    signIn('user-1', { method: 'totp', secondsAgo: 0 }, 's-2');
+    confirm();
     const { body } = await ask(machine);
     await leave();
     expect(await start(machine, body.id)).toBe(409);
