@@ -370,10 +370,14 @@ credential without a restart); there is no override
 
 The next agent starts 5 seconds after the last one has ended (`RestartSec`). The unit sets
 `KillMode=mixed`, so systemd asks only the agent to stop and ends what it leaves behind as soon as it
-is gone, after a stop as well as after a crash. The devcontainer CLI leaves an attached
-`docker run --sig-proxy=false` client there for each workspace; it ignores SIGTERM, and ending it does
-not touch its container. Servers created before this setting wait 90 seconds for that client
-(`packages/cloud-init/src/template.ts`, `vm-agent.service`).
+is gone, after a restart as well as after a crash. The devcontainer CLI usually leaves an attached
+`docker run --sig-proxy=false` client there for a workspace it started; it ignores SIGTERM, and ending
+it does not touch its container. Servers created before this setting wait 90 seconds for that client
+(`packages/cloud-init/src/template.ts`, `vm-agent.service`). An agent that is told to stop while it
+still sets up the server finishes that first, or is ended after 90 seconds.
+
+If the agent ends while it clones a repository, the next build of that workspace clones again
+(`packages/vm-agent/internal/bootstrap/bootstrap.go:ensureRepositoryReady`).
 
 ### Durable workspace credential encryption
 

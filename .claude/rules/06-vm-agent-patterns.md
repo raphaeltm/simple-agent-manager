@@ -24,9 +24,13 @@ When the VM agent needs to make critical HTTP calls to the control plane (e.g., 
 - **Solution**: Block forever with `select {}` after requesting shutdown. The VM will be deleted externally.
 - A stop ends only when every process in the unit's cgroup is gone, not when the agent is. The
   devcontainer CLI leaves an attached `docker run --sig-proxy=false` client there, and that client
-  ignores SIGTERM: until 2026-12-28 every stop and crash waited the full 90 s for it. The unit sets
-  `KillMode=mixed` (`packages/cloud-init/src/template.ts`). Measure a changed unit on a real VM with
-  a running workspace, from the journal's stop and start lines: an idle VM has no such client
+  ignores SIGTERM: until 2026-12-28 a stop or crash waited the full 90 s for it. The unit sets
+  `KillMode=mixed` (`packages/cloud-init/src/template.ts`). Measure a changed unit on a real VM, from
+  the journal's stop and start lines, with a workspace whose container the running agent started: an
+  idle VM, and an agent that was restarted already, have no such client
+- What the agent started is killed with it and cannot clean up. Work that a later start would take
+  for finished needs a mark on disk until it is (`unfinishedCloneFile` in
+  `packages/vm-agent/internal/bootstrap/workspace_dir_reset.go`)
 
 ## Defense-in-Depth for Async Operations
 

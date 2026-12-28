@@ -1923,7 +1923,8 @@ describe('validateCloudInitVariables', () => {
       'does not wait for leftovers of a stopped %s agent',
       (role) => {
         const { content } = getWriteFile('/etc/systemd/system/vm-agent.service', { role });
-        expect(content.split('\n').filter((line) => line.startsWith('KillMode='))).toEqual([
+        const service = content.split('[Service]')[1]!.split('[Install]')[0]!;
+        expect(service.split('\n').filter((line) => line.startsWith('KillMode='))).toEqual([
           'KillMode=mixed',
         ]);
       }

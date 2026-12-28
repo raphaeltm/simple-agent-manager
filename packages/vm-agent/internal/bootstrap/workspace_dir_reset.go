@@ -4,7 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 )
+
+// unfinishedCloneFile exists while the first clone of a workspace runs. An agent that ends then
+// takes git with it (systemd kills what is left in its unit), and git leaves a .git that looks
+// finished. It lies beside the workspace directory, which must be empty for git to clone into it.
+func unfinishedCloneFile(workspaceDir string) string {
+	return filepath.Clean(workspaceDir) + ".cloning"
+}
 
 // clearWorkspaceDirForClone empties a workspace directory before a fresh clone
 // while keeping the directory itself. The server records the root's

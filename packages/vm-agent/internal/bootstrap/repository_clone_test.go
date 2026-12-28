@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -324,6 +326,68 @@ func TestVMCloneStoppedAtTheDeadlineLeavesNothingBehind(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(workspace, "app.txt")); err != nil || string(got) != "current version" {
 		t.Fatalf("retried checkout = %q, %v", got, err)
+	}
+}
+
+// Stopping or losing the VM agent kills git with it, so nothing gets to clean up. The next agent must
+// clone again: the .git on disk is not a finished clone.
+func TestVMCloneStartsAgainAfterTheAgentWasKilledDuringIt(t *testing.T) {
+	const repoEnv, workspaceEnv = "SAM_TEST_CLONE_REPO", "SAM_TEST_CLONE_WORKSPACE"
+	if workspace := os.Getenv(workspaceEnv); workspace != "" { // the agent that is killed
+		remote := &privateGitServer{filter: config.DefaultStandaloneCloneFilter}
+		remote.answerFor("gitlab.com", "gitlab", "oauth2")
+		remote.repo = os.Getenv(repoEnv)
+		_ = remote.clone(t, workspace, "main", "main")
+		return
+	}
+	remote := newPrivateGitServer(t, true)
+	remote.resume, remote.resumed = make(chan struct{}), make(chan struct{})
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	agent := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	agent.Env = append(os.Environ(), repoEnv+"="+remote.repo, workspaceEnv+"="+workspace)
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); remote.fetches.Load() < 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the clone never got to the file contents")
+		}
+	}
+	killWithDescendants(t, agent.Process.Pid)
+	_ = agent.Wait()
+	close(remote.resume)
+	if _, err := os.Stat(filepath.Join(workspace, ".git")); err != nil {
+		t.Fatalf("the killed clone left no .git, so this test proves nothing: %v", err)
+	}
+
+	for _, attempt := range []string{"next agent", "agent after that"} {
+		if err := remote.clone(t, workspace, "main", "main"); err != nil {
+			t.Fatalf("%s: %v", attempt, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(workspace, "app.txt")); err != nil || string(got) != "current version" {
+			t.Fatalf("%s: checked-out file = %q, %v", attempt, got, err)
+		}
+		// Work done after the clone must survive every later start.
+		if _, err := os.Stat(filepath.Join(workspace, "work.txt")); attempt == "agent after that" && err != nil {
+			t.Fatalf("a finished clone was cloned again: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(workspace, "work.txt"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// killWithDescendants does what systemd does to a unit: nothing in it gets to clean up.
+func killWithDescendants(t *testing.T, pid int) {
+	t.Helper()
+	children, _ := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Errorf("kill %d: %v", pid, err)
+	}
+	for _, child := range strings.Fields(string(children)) {
+		if id, err := strconv.Atoi(child); err == nil {
+			killWithDescendants(t, id)
+		}
 	}
 }
 
