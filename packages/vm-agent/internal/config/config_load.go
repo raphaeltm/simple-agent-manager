@@ -2,32 +2,12 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
-
-func loadCallbackToken() (string, error) {
-	tokenFile := strings.TrimSpace(os.Getenv("CALLBACK_TOKEN_FILE"))
-	if tokenFile == "" {
-		return getEnv("CALLBACK_TOKEN", ""), nil
-	}
-
-	data, err := os.ReadFile(tokenFile)
-	if err != nil {
-		return "", fmt.Errorf("read callback token file: %w", err)
-	}
-
-	token := strings.TrimSpace(string(data))
-	if token == "" {
-		return "", errors.New("callback token file is empty")
-	}
-
-	return token, nil
-}
 
 // Load reads configuration from environment variables.
 func Load() (*Config, error) {
