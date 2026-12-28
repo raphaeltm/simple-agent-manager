@@ -30,17 +30,17 @@ no new concurrent claim/rotation protocol. Reassess if introducing one.
 
 ## Implementation checklist
 
-- [ ] Shared validated run-settings resolver and dispatch schema, including prompt addition
-- [ ] MCP VM and Instant dispatch use shared settings and validated account before effects
-- [ ] SAM dispatch and retry support overrides or explicitly refuse unsupported settings
-- [ ] Scheduled starts support overrides or explicitly refuse unsupported fields with reason
-- [ ] Account discovery with provider/kind/usage/profile attachments
-- [ ] Actual run settings/account and override provenance visible in task reads
-- [ ] Preserve settings/account on retry and sleep/wake; no new child account inheritance
-- [ ] Real SQL attack/control tests and surgical guard discrimination
-- [ ] Dispatch entry-point tests assert started-session inputs
-- [ ] Real boot → stored reference → refresh test on SQL
-- [ ] Tool descriptions, API reference and public docs in same PR
+- [x] Shared validated run-settings resolver and dispatch schema, including prompt addition
+- [x] MCP VM and Instant dispatch use shared settings and validated account before effects
+- [x] SAM dispatch and retry support overrides or explicitly refuse unsupported settings
+- [x] Scheduled starts support overrides or explicitly refuse unsupported fields with reason
+- [x] Account discovery with provider/kind/usage/profile attachments
+- [x] Actual run settings/account and override provenance visible in task reads
+- [x] Preserve settings/account on retry and sleep/wake; no new child account inheritance
+- [x] Real SQL attack/control tests and surgical guard discrimination
+- [x] Dispatch entry-point tests assert started-session inputs
+- [x] Real boot → stored reference → refresh test on SQL
+- [x] Tool descriptions, API reference and public docs in same PR
 - [ ] Local quality checks and specialist review
 - [ ] Staging dispatch with model/effort/account different from profile, stored-data proof and annotated MP4
 - [ ] Draft PR lists done/not done/open questions; report coordinator
@@ -54,4 +54,10 @@ accounts cannot always be known before provider execution; document this limitat
 
 ## Evidence
 
-Pending implementation and verification. Staging reserved; local workflow state holds queue/wake data.
+Draft PR #3350 is open. Focused dispatch and Codex suites: 91 tests passed. Real VM dispatch → sleep/wake reactivation → recovery runner → real agent-key attribution → exact-account refresh is covered. Task reads reject newer secondary/other-task/malformed runtime rows; preboot rows come from the real session-row writer.
+
+Surgical guard checks removed each ownership/activity/agent/profile/provider guard in turn and reproduced an attack-test failure while a separate owner control still passed. The SQL-owner test inspects actual SQLite results, independently of the post-query owner guard. The seed-race mutation reintroduced a second selection: validation chose the requested account, a binding changed to another agent, then selection fell through to the profile account. The test failed on that wrong seeded reference. The fix carries one validated snapshot's credential and reference together; refresh uses the recorded reference and existing unchanged CAS. These finite orderings are enumerable; no new claim/rotation protocol or fairness assumption was introduced, so no additional TLC model was needed. Original null settings also remain unchanged on retry and degraded wake after profile edits.
+
+Initial reviews found and corrected the binding race, misleading preboot attribution, degraded agent-type fallback, malformed Codex auth JSON and null retention. Full local/CI checks and reviewer follow-ups are in progress. Staging reserved; local workflow state holds queue/wake data.
+
+Prototype limits: VM-only retry explicitly refuses Instant, scheduled starts explicitly reject per-run fields, permission mode is excluded as security-related, and max-turn/timeout enforcement is not implemented. Existing dispatch/boot request I/O already exceeds rule 60; measured D1 counts are 17/22 plain/named dispatch, 16/18 plain/named agent-key, and 5 for account discovery. Additional live DO/repository calls are outside these SQLite measurements. Keep the PR draft pending owner decisions and request consolidation.

@@ -1,4 +1,4 @@
-import { type VMSize } from '@simple-agent-manager/shared';
+import { isAgentEffort, type VMSize } from '@simple-agent-manager/shared';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
@@ -63,6 +63,7 @@ export async function startRecoveryTask(
 
   const contract = parseSessionRuntimeContract(context.snapshot.runtimeContractJson);
   const storedRun = readTaskRunSettings(task.agentRunSettingsJson);
+  const hasStoredRun = task.agentRunSettingsJson != null;
   const taskMode =
     contract?.taskContext?.taskMode ?? (task.taskMode === 'task' ? 'task' : 'conversation');
   const nextStep = recoveryNextStep(options);
@@ -73,6 +74,18 @@ export async function startRecoveryTask(
         .where(eq(schema.agentProfiles.id, task.agentProfileHint))
         .get()
     : null;
+  const profileEffort = isAgentEffort(profile?.effort) ? profile.effort : null;
+  const fallbackRun = hasStoredRun
+    ? {
+        model: storedRun.model ?? null,
+        effort: storedRun.effort ?? null,
+        systemPromptAppend: storedRun.systemPromptAppend ?? null,
+      }
+    : {
+        model: profile?.model ?? null,
+        effort: profileEffort,
+        systemPromptAppend: profile?.systemPromptAppend ?? null,
+      };
 
   if (
     sourceTaskGuard &&
@@ -115,6 +128,7 @@ export async function startRecoveryTask(
       chatSessionId,
       agentType:
         snapshotAgentType(context.snapshot) ??
+        storedRun.agentType ??
         profile?.agentType ??
         context.project.defaultAgentType ??
         null,
@@ -127,20 +141,12 @@ export async function startRecoveryTask(
       credentialAttributionProjectId: placementResolution.credentialAttributionProjectId,
       credentialAttributionSource: placementResolution.credentialAttributionSource,
       taskMode,
-      model: contract ? contract.model : (storedRun.model ?? profile?.model ?? null),
-      effort: contract
-        ? contract.effort
-        : (storedRun.effort ??
-          (profile?.effort === 'low' ||
-          profile?.effort === 'medium' ||
-          profile?.effort === 'high' ||
-          profile?.effort === 'auto'
-            ? profile.effort
-            : null)),
+      model: contract ? contract.model : fallbackRun.model,
+      effort: contract ? contract.effort : fallbackRun.effort,
       permissionMode: contract?.permissionMode ?? 'default',
       opencodeProvider: contract?.opencodeProvider ?? null,
       opencodeBaseUrl: contract?.opencodeBaseUrl ?? null,
-      systemPromptAppend: storedRun.systemPromptAppend ?? profile?.systemPromptAppend ?? null,
+      systemPromptAppend: fallbackRun.systemPromptAppend,
       agentProfileHint: task.agentProfileHint,
       skillId: task.skillId,
       projectScaling: {

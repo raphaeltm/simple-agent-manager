@@ -4,12 +4,13 @@ import type { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../db/schema';
 import type { Env } from '../../env';
+import { log } from '../../lib/logger';
 import { AppError, errors } from '../../middleware/error';
-import { validateRunAgentConfiguration } from '../../services/run-agent-configuration';
+import { resolveRunAgentConfiguration } from '../../services/run-agent-configuration';
 import { readTaskRunSettings } from '../../services/task-run-settings';
 import { assertWorkspaceCallbackIdentityCurrent } from './_helpers';
 
-export async function assertNamedDispatchAccountUsable(
+export async function resolveNamedDispatchAgentKey(
   env: Env,
   db: ReturnType<typeof drizzle<typeof schema>>,
   workspace: Parameters<typeof assertWorkspaceCallbackIdentityCurrent>[1],
@@ -37,16 +38,29 @@ export async function assertNamedDispatchAccountUsable(
     // The workspace can also host an intentionally different agent. Only the
     // dispatched agent's own choice is pinned; the existing skip stays intact.
     if (stored.agentType && stored.agentType !== input.agentType) return;
-    await validateRunAgentConfiguration(db, {
+    const selected = await resolveRunAgentConfiguration(db, {
       userId: workspace.userId,
       projectId: workspace.projectId,
       configurationId: input.configurationId,
       agentType: input.agentType,
       encryptionKey: input.encryptionKey,
     });
+    if (!selected.credential) throw errors.badRequest('The named account could not be resolved');
+    // Carry the validated key and reference together. A second selection after
+    // this await could see a changed binding and fall through to another account.
+    return selected.credential;
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
     const message = `The named account is no longer usable for ${input.agentType}. Choose another account and retry. ${error.message}`;
+    log.warn('dispatch.named_account_boot_rejected', {
+      taskId: task.id,
+      projectId: workspace.projectId,
+      userId: workspace.userId,
+      workspaceId: workspace.workspaceId,
+      agentType: input.agentType,
+      reason: 'named_account_unusable',
+      action: 'rejected',
+    });
     await assertWorkspaceCallbackIdentityCurrent(env, workspace, 'agent_key');
     await db
       .update(schema.tasks)

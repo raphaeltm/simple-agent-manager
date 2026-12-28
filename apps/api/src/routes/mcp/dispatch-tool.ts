@@ -35,8 +35,10 @@ import { validateRunAgentConfiguration } from '../../services/run-agent-configur
 import { resolveSkillProfile } from '../../services/skills';
 import {
   type DispatchRunSettings,
+  reportTaskRunRefusal,
   resolveDispatchRunSettings,
 } from '../../services/task-run-settings';
+import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { resolveWorkspaceRuntime } from '../../services/workspace-runtime';
 import {
   ACTIVE_STATUSES,
@@ -74,6 +76,12 @@ export async function handleDispatchTask(
 
   const parsedParams = parseDispatchTaskParams(requestId, params, limits, env);
   if ('error' in parsedParams) {
+    reportTaskRunRefusal({
+      surface: 'mcp.dispatch_params',
+      userId: tokenData.userId,
+      projectId: tokenData.projectId,
+      taskId: tokenData.taskId,
+    });
     return parsedParams.error;
   }
   const {
@@ -110,6 +118,7 @@ export async function handleDispatchTask(
   const [currentTask] = await db
     .select({
       id: schema.tasks.id,
+      userId: schema.tasks.userId,
       dispatchDepth: schema.tasks.dispatchDepth,
       status: schema.tasks.status,
       missionId: schema.tasks.missionId,
@@ -125,7 +134,7 @@ export async function handleDispatchTask(
     )
     .limit(1);
 
-  if (!currentTask) {
+  if (!currentTask || currentTask.userId !== tokenData.userId) {
     return jsonRpcError(requestId, INTERNAL_ERROR, 'Current task not found');
   }
 
@@ -314,11 +323,21 @@ export async function handleDispatchTask(
       userId: tokenData.userId,
       configurationId: runOverrides.agentConfigurationId,
       agentType: launchAgentType,
+      profileAgentType: resolvedProfile?.agentType,
       projectId: tokenData.projectId,
       encryptionKey: env.ENCRYPTION_KEY,
     });
   } catch (error) {
-    if (error instanceof AppError) return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    if (error instanceof AppError) {
+      reportTaskRunRefusal({
+        surface: 'mcp.dispatch',
+        userId: tokenData.userId,
+        projectId: tokenData.projectId,
+        taskId: tokenData.taskId,
+        agentType: launchAgentType,
+      });
+      return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    }
     throw error;
   }
   const persistedResourceRequirementPlanJson = createPersistedTaskResourcePlanJson({
@@ -409,7 +428,7 @@ export async function handleDispatchTask(
       resolvedTaskMode,
       resolvedProfile?.profileId ?? null,
       agentConfigurationId,
-      JSON.stringify(runSettings),
+      JSON.stringify({ ...runSettings, executionRuntime }),
       resolvedProfile?.skillId ?? null,
       skillId ?? null,
       explicitMissionId ?? currentTask.missionId ?? null,
@@ -470,6 +489,7 @@ export async function handleDispatchTask(
     .run();
 
   const runtimeError = await launchDispatchRuntime({
+    startRunner: (runnerEnv, runnerInput) => startTaskRunnerDO(runnerEnv, runnerInput),
     requestId,
     env,
     db,

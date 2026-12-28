@@ -5,7 +5,7 @@
  * the task runner. The original task is left unchanged for history.
  */
 import { type TaskMode, type VMSize } from '@simple-agent-manager/shared';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../../../db/schema';
@@ -36,20 +36,20 @@ import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
 import { resolveRetriedTaskRun } from '../../../services/task-retry-run-settings';
 import {
   DISPATCH_RUN_SETTING_PROPERTIES,
+  reportTaskRunRefusal,
   type TaskRunOverrides,
 } from '../../../services/task-run-settings';
 import { startTaskRunnerDO } from '../../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../../services/task-title';
 import type { AnthropicToolDef, ToolContext } from '../types';
-
-const RETRYABLE_STATUSES = ['failed', 'cancelled'];
+import { loadSamRetrySource } from './retry-subtask-source';
 
 export const retrySubtaskDef: AnthropicToolDef = {
   name: 'retry_subtask',
   description:
     'Retry a failed or cancelled task by creating a new task with the same description. ' +
     'Optionally provide a new description to adjust the instructions. ' +
-    'The original task is preserved for history.',
+    'The original task is preserved for history. VM tasks only; Instant retries are refused. Dispatch a new Instant task instead.',
   input_schema: {
     type: 'object',
     properties: {
@@ -101,54 +101,8 @@ export async function retrySubtask(
   const db = drizzle(env.DATABASE, { schema });
   const taskId = input.taskId.trim();
 
-  // Look up original task with ownership verification
-  const rows = await db
-    .select({
-      id: schema.tasks.id,
-      status: schema.tasks.status,
-      description: schema.tasks.description,
-      projectId: schema.tasks.projectId,
-      missionId: schema.tasks.missionId,
-      coordinationChannel: schema.tasks.coordinationChannel,
-      taskMode: schema.tasks.taskMode,
-      agentProfileHint: schema.tasks.agentProfileHint,
-      agentConfigurationId: schema.tasks.agentConfigurationId,
-      agentRunSettingsJson: schema.tasks.agentRunSettingsJson,
-      skillId: schema.tasks.skillId,
-      skillHint: schema.tasks.skillHint,
-      userId: schema.tasks.userId,
-      credentialAttributionUserId: schema.tasks.credentialAttributionUserId,
-      credentialAttributionProjectId: schema.tasks.credentialAttributionProjectId,
-      credentialAttributionSource: schema.tasks.credentialAttributionSource,
-      projectName: schema.projects.name,
-      projectRepository: schema.projects.repository,
-      projectInstallationId: schema.projects.installationId,
-      projectDefaultBranch: schema.projects.defaultBranch,
-      projectDefaultVmSize: schema.projects.defaultVmSize,
-      projectDefaultWorkspaceProfile: schema.projects.defaultWorkspaceProfile,
-      projectDefaultDevcontainerConfigName: schema.projects.defaultDevcontainerConfigName,
-      projectDefaultAgentType: schema.projects.defaultAgentType,
-      projectAgentDefaults: schema.projects.agentDefaults,
-      projectTaskExecutionTimeoutMs: schema.projects.taskExecutionTimeoutMs,
-      projectNodeCpuThresholdPercent: schema.projects.nodeCpuThresholdPercent,
-      projectNodeMemoryThresholdPercent: schema.projects.nodeMemoryThresholdPercent,
-      projectWarmNodeTimeoutMs: schema.projects.warmNodeTimeoutMs,
-    })
-    .from(schema.tasks)
-    .innerJoin(schema.projects, eq(schema.tasks.projectId, schema.projects.id))
-    .where(and(eq(schema.tasks.id, taskId), eq(schema.projects.userId, ctx.userId)))
-    .limit(1);
-
-  const original = rows[0];
-  if (!original) {
-    return { error: 'Task not found or not owned by you.' };
-  }
-
-  if (!RETRYABLE_STATUSES.includes(original.status)) {
-    return {
-      error: `Task is in '${original.status}' status — only failed or cancelled tasks can be retried.`,
-    };
-  }
+  const original = await loadSamRetrySource(db, taskId, ctx.userId);
+  if ('error' in original) return original;
 
   let retryRun: Awaited<ReturnType<typeof resolveRetriedTaskRun>>;
   try {
@@ -163,7 +117,15 @@ export async function retrySubtask(
       params: { ...input },
     });
   } catch (error) {
-    if (error instanceof AppError) return { error: error.message };
+    if (error instanceof AppError) {
+      reportTaskRunRefusal({
+        surface: 'sam.retry',
+        userId: ctx.userId,
+        projectId: original.projectId,
+        taskId,
+      });
+      return { error: error.message };
+    }
     throw error;
   }
   const deletionError = await replacementDeletionError(env, taskId, original.projectId, ctx.userId);

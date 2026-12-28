@@ -16,9 +16,10 @@ import * as schema from '../db/schema';
 import { log } from '../lib/logger';
 import { maybeJsonRecord } from '../lib/runtime-validation';
 import { errors } from '../middleware/error';
-import { mapResolvedToLegacy } from './agent-key-resolution';
+import { mapResolvedToLegacy, type ResolvedAgentKey } from './agent-key-resolution';
 import type { ProfileCredentialContext } from './composable-credentials/profile-context';
 import { explainForConsumer } from './composable-credentials/resolve';
+import { parseCodexAuth } from './run-agent-credential';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -34,24 +35,91 @@ export function isRunAgentCredentialKindCompatible(
   );
 }
 
+export function readRunAccountSettings(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return {};
+  try {
+    return maybeJsonRecord(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function isRunAccountDialectCompatible(agentType: string, dialect: unknown): boolean {
+  return (
+    dialect === undefined ||
+    (typeof dialect === 'string' &&
+      (DIALECT_VALUES as readonly string[]).includes(dialect) &&
+      resolveHarnessDialect(agentType, dialect as Dialect) !== null)
+  );
+}
+
 /**
  * Validate `configurationId` as one of the caller's own active agent accounts for the
  * agent this run starts. Returns the id to store, or null when no account was chosen.
  * Another person's id reads as not found, so the response says nothing about it.
  */
-export async function validateRunAgentConfiguration(
+export async function resolveRunAgentConfiguration(
   db: Db,
-  input: {
-    userId: string;
-    configurationId: string | null | undefined;
-    agentType: string;
-    projectId?: string | null;
-    encryptionKey?: string;
-  }
-): Promise<string | null> {
+  input: RunAccountInput
+): Promise<{ configurationId: string | null; credential: ResolvedAgentKey | null }> {
   const configurationId = input.configurationId?.trim();
-  if (!configurationId) return null;
+  if (!configurationId) return { configurationId: null, credential: null };
 
+  const rows = await loadRunAccountMetadata(db, configurationId, input.userId);
+
+  const row = rows[0];
+  if (!row || row.configurationOwnerId !== input.userId || row.consumerKind !== 'agent') {
+    throw errors.badRequest('That account was not found. Choose another account for this chat.');
+  }
+  assertRunAccountCompatibility(row, input);
+  let credential: ResolvedAgentKey | null = null;
+  if (input.encryptionKey) {
+    // Same run tier as boot. A malformed/undecryptable named row is a refusal,
+    // while unrelated bad snapshot rows remain isolated by buildSnapshot.
+    const trace = await explainForConsumer(
+      db,
+      input.userId,
+      input.encryptionKey,
+      { kind: 'agent', agentType: input.agentType },
+      input.projectId,
+      { profileId: null, agentType: input.agentType, runConfigurationId: configurationId }
+    );
+    const resolved = trace.resolved;
+    credential = resolved ? mapResolvedToLegacy(resolved) : null;
+    if (
+      trace.halted ||
+      resolved?.source !== 'run-override' ||
+      !resolved ||
+      !credential?.credential ||
+      !isRunAgentCredentialKindCompatible(input.agentType, resolved.credential?.kind ?? null) ||
+      !isRunAccountDialectCompatible(input.agentType, resolved.configuration?.settings.dialect)
+    ) {
+      throw errors.badRequest(
+        'That account is unusable. Choose another account; no fallback was used.'
+      );
+    }
+    if (input.agentType === 'openai-codex' && credential.credentialKind === 'oauth-token') {
+      const auth = parseCodexAuth(credential.credential);
+      if (!auth?.identity.accessToken || !auth.identity.refreshToken || !auth.identity.accountId) {
+        throw errors.badRequest(
+          'That account has invalid Codex auth JSON. Reconnect it before dispatching.'
+        );
+      }
+    }
+  }
+  return { configurationId, credential };
+}
+
+type RunAccountInput = {
+  userId: string;
+  configurationId: string | null | undefined;
+  agentType: string;
+  projectId?: string | null;
+  encryptionKey?: string;
+  profileAgentType?: string | null;
+};
+
+async function loadRunAccountMetadata(db: Db, configurationId: string, userId: string) {
   const rows = await db
     .select({
       configurationOwnerId: schema.ccConfigurations.ownerId,
@@ -72,15 +140,17 @@ export async function validateRunAgentConfiguration(
     .where(
       and(
         eq(schema.ccConfigurations.id, configurationId),
-        eq(schema.ccConfigurations.ownerId, input.userId)
+        eq(schema.ccConfigurations.ownerId, userId)
       )
     )
     .limit(1);
+  return rows;
+}
 
-  const row = rows[0];
-  if (!row || row.configurationOwnerId !== input.userId || row.consumerKind !== 'agent') {
-    throw errors.badRequest('That account was not found. Choose another account for this chat.');
-  }
+function assertRunAccountCompatibility(
+  row: Awaited<ReturnType<typeof loadRunAccountMetadata>>[number],
+  input: RunAccountInput
+) {
   if (row.consumerTarget !== input.agentType) {
     throw errors.badRequest(
       `That account is for ${row.consumerTarget}, but this chat runs ${input.agentType}.`
@@ -91,6 +161,11 @@ export async function validateRunAgentConfiguration(
   if (row.credentialId === null || row.credentialOwnerId !== input.userId) {
     throw errors.badRequest('That account was not found. Choose another account for this chat.');
   }
+  if (input.profileAgentType && input.profileAgentType !== row.consumerTarget) {
+    throw errors.badRequest(
+      `That account is for ${row.consumerTarget}, but the selected profile runs ${input.profileAgentType}. Choose a compatible profile or account.`
+    );
+  }
   if (!row.configurationActive || row.credentialActive !== true) {
     throw errors.badRequest('That account is paused. Choose another account for this chat.');
   }
@@ -99,52 +174,27 @@ export async function validateRunAgentConfiguration(
     throw errors.badRequest(
       `Account credential kind '${kind}' is incompatible with agent '${input.agentType}'`
     );
-  let settings: Record<string, unknown> | null = null;
-  if (row.settingsJson) {
-    try {
-      settings = maybeJsonRecord(JSON.parse(row.settingsJson));
-    } catch {
-      /* Refuse below. */
-    }
-    if (!settings)
-      throw errors.badRequest(
-        'That account has invalid provider settings. Choose another account.'
-      );
-  }
+  const settings = readRunAccountSettings(row.settingsJson);
+  if (!settings)
+    throw errors.badRequest('That account has invalid provider settings. Choose another account.');
   const dialect = settings?.dialect;
-  if (
-    dialect !== undefined &&
-    (typeof dialect !== 'string' ||
-      !(DIALECT_VALUES as readonly string[]).includes(dialect) ||
-      !resolveHarnessDialect(input.agentType, dialect as Dialect))
-  ) {
+  if (!isRunAccountDialectCompatible(input.agentType, dialect)) {
+    const identity =
+      typeof dialect === 'string' && (DIALECT_VALUES as readonly string[]).includes(dialect)
+        ? dialect
+        : 'invalid';
     throw errors.badRequest(
-      `Account provider dialect is incompatible with agent '${input.agentType}'`
+      `Account provider dialect '${identity}' is incompatible with agent '${input.agentType}'`
     );
   }
-  if (input.encryptionKey) {
-    // Same run tier as boot. A malformed/undecryptable named row is a refusal,
-    // while unrelated bad snapshot rows remain isolated by buildSnapshot.
-    const trace = await explainForConsumer(
-      db,
-      input.userId,
-      input.encryptionKey,
-      { kind: 'agent', agentType: input.agentType },
-      input.projectId,
-      { profileId: null, agentType: input.agentType, runConfigurationId: configurationId }
-    );
-    if (
-      trace.halted ||
-      trace.resolved?.source !== 'run-override' ||
-      !trace.resolved ||
-      !mapResolvedToLegacy(trace.resolved)?.credential
-    ) {
-      throw errors.badRequest(
-        'That account is unusable. Choose another account; no fallback was used.'
-      );
-    }
-  }
-  return configurationId;
+}
+
+/** Submit callers store only the id; boot uses the exact key from this same resolution. */
+export async function validateRunAgentConfiguration(
+  db: Db,
+  input: Parameters<typeof resolveRunAgentConfiguration>[1]
+): Promise<string | null> {
+  return (await resolveRunAgentConfiguration(db, input)).configurationId;
 }
 
 /**

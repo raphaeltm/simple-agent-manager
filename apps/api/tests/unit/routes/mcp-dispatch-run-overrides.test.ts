@@ -6,10 +6,20 @@ import * as schema from '../../../src/db/schema';
 import type { Env } from '../../../src/env';
 import type { McpTokenData } from '../../../src/routes/mcp/_helpers';
 import { handleListDispatchAccounts } from '../../../src/routes/mcp/workspace-tools-accounts';
+import { ensureAgentSessionRow } from '../../../src/services/agent-session-bootstrap';
 import { ensureDefaultCapacityPoolsForExistingCredentials } from '../../../src/services/default-capacity-pools';
 import { encrypt } from '../../../src/services/encryption';
+import { validateRunAgentConfiguration } from '../../../src/services/run-agent-configuration';
+import { reactivateSleepingTask } from '../../../src/services/session-recovery';
+import { loadRecoveryContext } from '../../../src/services/session-recovery-context';
+import { buildRecoveryPlacementInput } from '../../../src/services/session-recovery-request';
+import { startRecoveryTask } from '../../../src/services/session-recovery-task';
 import { pickStarterMachines } from '../../helpers/capacity-pool-picks';
-import { createAllSchemaTables, createSqliteD1WithBindLimit } from '../../helpers/sqlite-d1';
+import {
+  createAllSchemaTables,
+  createSqliteD1WithBindLimit,
+  recordStatements,
+} from '../../helpers/sqlite-d1';
 import { seedCloudCredential, seedProjectWithMember, seedUser } from './capacity-pool-test-seeds';
 
 const mocks = vi.hoisted(() => ({ start: vi.fn(), instant: vi.fn(), session: vi.fn() }));
@@ -29,6 +39,7 @@ vi.mock('../../../src/services/task-title', () => ({
 
 const { handleDispatchTask } = await import('../../../src/routes/mcp/dispatch-tool');
 const { handleRetrySubtask } = await import('../../../src/routes/mcp/orchestration-tools');
+const { handleGetTaskDetails } = await import('../../../src/routes/mcp/task-tools');
 const { dispatchTask: samDispatch } =
   await import('../../../src/durable-objects/sam-session/tools/dispatch-task');
 const { retrySubtask: samRetry } =
@@ -104,6 +115,360 @@ beforeEach(async () => {
 afterEach(() => sqlite.close());
 
 describe('real dispatch run overrides and SQL persistence', () => {
+  it('SQL account ownership excludes a foreign member row while the owner control still starts', async () => {
+    await account('foreign', 'member');
+    const recorded = recordStatements(env.DATABASE);
+    env.DATABASE = recorded.database;
+    expect((await dispatch({ agentConfigurationId: 'foreign' })).error?.message).toContain(
+      'not found'
+    );
+    expect((await dispatch({ agentConfigurationId: 'chosen' })).error).toBeUndefined();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+    // Observe real SQL results as well as the final refusal: the post-query owner
+    // check independently rejects a foreign row if the WHERE guard is removed.
+    const observedOwners = recorded.statements
+      .filter(
+        (statement) =>
+          statement.sql.includes('from "cc_configurations"') && statement.sql.includes('left join')
+      )
+      .flatMap((statement) =>
+        (
+          sqlite
+            .prepare(statement.sql)
+            .raw()
+            .all(...statement.params) as unknown[][]
+        ).map((row) => row[0])
+      );
+    expect(observedOwners).toEqual(['owner']);
+  });
+
+  it('defence in depth rejects a foreign row even if a query adapter returns one', async () => {
+    const row = {
+      configurationOwnerId: 'member',
+      consumerKind: 'agent',
+      consumerTarget: 'claude-code',
+      configurationActive: true,
+      credentialId: 'credential',
+      credentialActive: true,
+      credentialOwnerId: 'owner',
+      credentialKind: 'oauth-token',
+      settingsJson: null,
+    };
+    const db = {
+      select: () => ({
+        from: () => ({ leftJoin: () => ({ where: () => ({ limit: async () => [row] }) }) }),
+      }),
+    } as unknown as Parameters<typeof validateRunAgentConfiguration>[0];
+    await expect(
+      validateRunAgentConfiguration(db, {
+        userId: 'owner',
+        agentType: 'claude-code',
+        configurationId: 'chosen',
+      })
+    ).rejects.toThrow('not found');
+    row.configurationOwnerId = 'owner';
+    await expect(
+      validateRunAgentConfiguration(db, {
+        userId: 'owner',
+        agentType: 'claude-code',
+        configurationId: 'chosen',
+      })
+    ).resolves.toBe('chosen');
+  });
+
+  it('task reads show resolved settings and explicit override provenance without credential references', async () => {
+    expect(
+      (await dispatch({ model: 'claude-opus-5', effort: 'high', agentConfigurationId: 'chosen' }))
+        .error
+    ).toBeUndefined();
+    const read = await handleGetTaskDetails(1, { taskId: children()[0]!.id }, token, env);
+    expect(read.error).toBeUndefined();
+    const details = JSON.parse((read.result as { content: { text: string }[] }).content[0]!.text);
+    expect(details.run).toMatchObject({
+      resolved: { model: 'claude-opus-5', effort: 'high' },
+      overriddenFields: expect.arrayContaining(['model', 'effort', 'agentConfigurationId']),
+      requestedAccountName: 'chosen',
+      started: null,
+      bootRecorded: false,
+    });
+    expect(JSON.stringify(details)).not.toContain('cc_credentials:');
+  });
+
+  it('task reads use this task primary boot and ignore newer secondary, foreign-task and malformed sessions', async () => {
+    expect(
+      (await dispatch({ model: 'claude-opus-5', effort: 'high', agentConfigurationId: 'chosen' }))
+        .error
+    ).toBeUndefined();
+    const child = children()[0]!;
+    sqlite.exec(
+      `INSERT INTO workspaces (id,user_id,project_id,status) VALUES ('child-workspace','owner','project','running')`
+    );
+    sqlite.prepare(`UPDATE tasks SET workspace_id='child-workspace' WHERE id=?`).run(child.id);
+    const insert = sqlite.prepare(
+      `INSERT INTO agent_sessions (id,user_id,workspace_id,status,agent_type,runtime_contract_json,agent_credential_reference,agent_credential_scope,agent_credential_source,updated_at) VALUES (?,'owner','child-workspace','running',?,?,?,?,?,?)`
+    );
+    const contract = (taskId = child.id, agentType = 'claude-code') =>
+      JSON.stringify({
+        agentType,
+        model: 'claude-opus-5',
+        effort: 'high',
+        taskContext: { taskId, projectId: 'project' },
+      });
+    await ensureAgentSessionRow(
+      drizzle(env.DATABASE, { schema }),
+      {
+        nodeId: 'node',
+        workspaceId: 'child-workspace',
+        projectId: 'project',
+        userId: 'owner',
+        label: null,
+        agentType: 'claude-code',
+        visibleInitialPrompt: 'child',
+        promptKind: 'task',
+        actor: { type: 'system', id: null, reasonPrefix: 'test' },
+      },
+      'primary',
+      contract()
+    );
+    const readRun = async () => {
+      const response = await handleGetTaskDetails(1, { taskId: child.id }, token, env);
+      expect(response.error).toBeUndefined();
+      return JSON.parse((response.result as { content: { text: string }[] }).content[0]!.text).run;
+    };
+    expect(await readRun()).toMatchObject({ bootRecorded: false, seededAccountName: null });
+    sqlite.exec(
+      `UPDATE agent_sessions SET agent_credential_reference='cc_credentials:cred-chosen', agent_credential_scope='run', agent_credential_source='user', agent_credential_generation=1 WHERE id='primary'`
+    );
+    insert.run(
+      'secondary',
+      'openai-codex',
+      contract(child.id, 'openai-codex'),
+      null,
+      null,
+      null,
+      '2026-12-02'
+    );
+    insert.run(
+      'old-task',
+      'claude-code',
+      contract('different-task'),
+      null,
+      null,
+      null,
+      '2026-12-03'
+    );
+    insert.run('malformed', 'claude-code', 'broken', null, null, null, '2026-12-04');
+    expect(await readRun()).toMatchObject({
+      started: { agentType: 'claude-code', model: 'claude-opus-5', effort: 'high' },
+      bootRecorded: true,
+      seededAccountName: 'chosen',
+      credentialScope: 'run',
+    });
+    const otherMember = await handleGetTaskDetails(
+      1,
+      { taskId: child.id },
+      { ...token, userId: 'member' },
+      env
+    );
+    expect(JSON.stringify(otherMember)).not.toContain('chosen');
+  });
+
+  it.each(['mcp', 'sam'])(
+    '%s retry explicitly refuses Instant rather than silently switching runtime',
+    async (surface) => {
+      env.CF_CONTAINER_ENABLED = 'true';
+      expect(
+        (await dispatch({ runtime: 'cf-container', agentConfigurationId: 'chosen' })).error
+      ).toBeUndefined();
+      const child = children()[0]!;
+      sqlite.prepare(`UPDATE tasks SET status='failed' WHERE id=?`).run(child.id);
+      const response =
+        surface === 'mcp'
+          ? await handleRetrySubtask(1, { taskId: child.id, model: 'claude-opus-5' }, token, env)
+          : await samRetry(
+              { taskId: child.id, model: 'claude-opus-5' },
+              { env: env as unknown as Record<string, unknown>, userId: 'owner' }
+            );
+      expect(JSON.stringify(response)).toContain('Instant retry is not supported');
+      expect(children()).toHaveLength(1);
+      expect(mocks.start).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['mcp', 'sam'])(
+    '%s retry preserves saved null settings when profile defaults are later added',
+    async (surface) => {
+      sqlite.exec(
+        `UPDATE agent_profiles SET model=NULL, effort=NULL, system_prompt_append=NULL WHERE id='profile'`
+      );
+      expect((await dispatch()).error).toBeUndefined();
+      const child = children()[0]!;
+      sqlite.prepare(`UPDATE tasks SET status='failed' WHERE id=?`).run(child.id);
+      sqlite.exec(
+        `UPDATE agent_profiles SET model='claude-opus-5', effort='high', system_prompt_append='new prompt' WHERE id='profile'`
+      );
+      mocks.start.mockClear();
+      const response =
+        surface === 'mcp'
+          ? await handleRetrySubtask(1, { taskId: child.id }, token, env)
+          : await samRetry(
+              { taskId: child.id },
+              { env: env as unknown as Record<string, unknown>, userId: 'owner' }
+            );
+      expect((response as { error?: unknown }).error).toBeUndefined();
+      expect(mocks.start).toHaveBeenCalledWith(
+        env,
+        expect.objectContaining({ model: null, effort: 'auto', systemPromptAppend: null })
+      );
+    }
+  );
+
+  it('dispatch refuses a foreign attributed parent despite current project membership, with an owner control', async () => {
+    sqlite.exec(`UPDATE tasks SET user_id='member' WHERE id='root'`);
+    expect((await dispatch({ agentConfigurationId: 'chosen' })).error?.message).toContain(
+      'not found'
+    );
+    expect(mocks.start).not.toHaveBeenCalled();
+    sqlite.exec(`UPDATE tasks SET user_id='owner' WHERE id='root'`);
+    expect((await dispatch({ agentConfigurationId: 'chosen' })).error).toBeUndefined();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['mcp', 'sam'])(
+    '%s retry refuses another attributed user task and the original owner control starts',
+    async (surface) => {
+      expect((await dispatch({ agentConfigurationId: 'chosen' })).error).toBeUndefined();
+      const child = children()[0]!;
+      sqlite.prepare(`UPDATE tasks SET status='failed', user_id='member' WHERE id=?`).run(child.id);
+      mocks.start.mockClear();
+      const retry = () =>
+        surface === 'mcp'
+          ? handleRetrySubtask(1, { taskId: child.id }, token, env)
+          : samRetry(
+              { taskId: child.id },
+              { env: env as unknown as Record<string, unknown>, userId: 'owner' }
+            );
+      expect(JSON.stringify(await retry())).toContain('not found');
+      expect(mocks.start).not.toHaveBeenCalled();
+      sqlite.prepare(`UPDATE tasks SET user_id='owner' WHERE id=?`).run(child.id);
+      expect(((await retry()) as { error?: unknown }).error).toBeUndefined();
+      expect(mocks.start).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([false, true])(
+    'real sleep/wake recovery keeps saved settings/account despite a missing snapshot and changed profile (saved nulls: %s)',
+    async (savedNulls) => {
+      if (savedNulls)
+        sqlite.exec(
+          `UPDATE agent_profiles SET model=NULL,system_prompt_append=NULL WHERE id='profile'`
+        );
+      expect(
+        (
+          await dispatch({
+            model: savedNulls ? undefined : 'claude-opus-5',
+            effort: 'high',
+            systemPromptAppend: savedNulls ? undefined : 'run prompt',
+            agentConfigurationId: 'chosen',
+          })
+        ).error
+      ).toBeUndefined();
+      const child = children()[0]!;
+      const row = sqlite
+        .prepare(`SELECT chat_session_id AS chat FROM tasks WHERE id=?`)
+        .get(child.id) as { chat: string };
+      sqlite
+        .prepare(
+          `INSERT INTO workspaces (id,user_id,project_id,status,chat_session_id) VALUES ('sleeping-workspace','owner','project','stopped',?)`
+        )
+        .run(row.chat);
+      sqlite
+        .prepare(`UPDATE tasks SET workspace_id='sleeping-workspace', status='sleeping' WHERE id=?`)
+        .run(child.id);
+      sqlite
+        .prepare(
+          `INSERT INTO session_snapshots (id,project_id,workspace_id,user_id,chat_session_id,runtime,status,degradation,manifest_r2_key,expires_at,sleeping_at,sleep_status,recovery_status,recovery_task_id,recovery_attempt_id,recovery_attempts) VALUES ('snapshot','project','sleeping-workspace','owner',?,'vm','available','none','manifest','2099-01-01','2026-12-01','sleeping','waking',?,'attempt',1)`
+        )
+        .run(row.chat, child.id);
+      // Neither snapshot contract nor manifest is available, and profile defaults
+      // changed while sleeping. The persisted dispatch remains authoritative.
+      sqlite.exec(
+        `UPDATE agent_profiles SET agent_type='opencode', model='changed-model', effort=NULL, system_prompt_append='changed prompt' WHERE id='profile'`
+      );
+      const db = drizzle(env.DATABASE, { schema });
+      const context = (await loadRecoveryContext(db, 'project', row.chat))!;
+      const placement = {
+        placement: { vmSize: 'small' },
+        credentialAttributionUserId: 'owner',
+        credentialAttributionProjectId: null,
+        credentialAttributionSource: 'user',
+        capacityPlacementSnapshot: null,
+      } as unknown as Parameters<typeof reactivateSleepingTask>[5];
+      expect(await buildRecoveryPlacementInput(db, env, context, child.id)).toMatchObject({
+        explicit: { agentType: 'claude-code' },
+      });
+      const reactivated = await reactivateSleepingTask(
+        env.DATABASE,
+        db,
+        context,
+        row.chat,
+        child.id,
+        placement,
+        'attempt'
+      );
+      expect(reactivated).toMatchObject({
+        status: 'queued',
+        workspaceId: null,
+        agentConfigurationId: 'chosen',
+      });
+      mocks.start.mockClear();
+      await startRecoveryTask(env, context, reactivated, row.chat, placement);
+      expect(mocks.start).toHaveBeenCalledWith(
+        env,
+        expect.objectContaining({
+          taskId: child.id,
+          agentType: 'claude-code',
+          model: savedNulls ? null : 'claude-opus-5',
+          effort: 'high',
+          systemPromptAppend: savedNulls ? null : 'run prompt',
+        }),
+        { reactivate: true }
+      );
+      expect(
+        sqlite
+          .prepare(`SELECT agent_configuration_id AS account FROM tasks WHERE id=?`)
+          .get(child.id)
+      ).toEqual({ account: 'chosen' });
+    }
+  );
+
+  it('explicit settings override skill, skill overrides profile, and project defaults apply without either', async () => {
+    sqlite.exec(
+      `INSERT INTO skills (id, project_id, user_id, name, model, effort, default_profile_id) VALUES ('skill','project','owner','Skill','claude-opus-5','medium','profile')`
+    );
+    expect((await dispatch({ skillId: 'skill' })).error).toBeUndefined();
+    expect(mocks.start).toHaveBeenLastCalledWith(
+      env,
+      expect.objectContaining({ model: 'claude-opus-5', effort: 'medium' })
+    );
+    expect(
+      (await dispatch({ skillId: 'skill', model: 'claude-sonnet-5', effort: 'max' })).error
+    ).toBeUndefined();
+    expect(mocks.start).toHaveBeenLastCalledWith(
+      env,
+      expect.objectContaining({ model: 'claude-sonnet-5', effort: 'max' })
+    );
+    sqlite
+      .prepare(
+        `UPDATE projects SET default_agent_type='claude-code', agent_defaults=? WHERE id='project'`
+      )
+      .run(JSON.stringify({ 'claude-code': { model: 'claude-opus-5' } }));
+    expect((await dispatch({ agentProfileId: undefined })).error).toBeUndefined();
+    expect(mocks.start).toHaveBeenLastCalledWith(
+      env,
+      expect.objectContaining({ model: 'claude-opus-5' })
+    );
+  });
   it('SAM dispatch uses the same model/effort/account resolver and persists the choice', async () => {
     const result = (await samDispatch(
       {
@@ -331,6 +696,24 @@ describe('real dispatch run overrides and SQL persistence', () => {
       },
       message: 'not found',
     },
+    {
+      name: 'incompatible provider dialect',
+      setup: async () => {
+        await account('bad');
+        sqlite
+          .prepare(`UPDATE cc_configurations SET settings_json=? WHERE id='bad'`)
+          .run(JSON.stringify({ dialect: 'gemini' }));
+      },
+      message: 'gemini',
+    },
+    {
+      name: 'malformed provider settings',
+      setup: async () => {
+        await account('bad');
+        sqlite.exec(`UPDATE cc_configurations SET settings_json='broken' WHERE id='bad'`);
+      },
+      message: 'invalid provider settings',
+    },
   ])('refuses $name, alongside a live owner control', async ({ setup, message }) => {
     await setup();
     const refused = await dispatch({ agentConfigurationId: 'bad' });
@@ -340,6 +723,77 @@ describe('real dispatch run overrides and SQL persistence', () => {
     expect((await dispatch({ agentConfigurationId: 'chosen' })).error).toBeUndefined();
     expect(children()[0]?.account).toBe('chosen');
     expect(mocks.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses account/profile agent mismatch even when explicit agentType matches the account; owner control starts', async () => {
+    await account('different-agent', 'owner', 'opencode', 'api-key');
+    const refused = await dispatch({
+      agentType: 'opencode',
+      model: 'custom/model',
+      agentConfigurationId: 'different-agent',
+    });
+    expect(refused.error?.message).toContain('selected profile runs claude-code');
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect((await dispatch({ agentConfigurationId: 'chosen' })).error).toBeUndefined();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a different account agent without a profile, with an owner control', async () => {
+    await account('different-agent', 'owner', 'opencode', 'api-key');
+    const refused = await dispatch({
+      agentProfileId: undefined,
+      agentType: 'claude-code',
+      agentConfigurationId: 'different-agent',
+    });
+    expect(refused.error?.message).toContain('account is for opencode');
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(
+      (
+        await dispatch({
+          agentProfileId: undefined,
+          agentType: 'claude-code',
+          agentConfigurationId: 'chosen',
+        })
+      ).error
+    ).toBeUndefined();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('discovery returns recorded owner usage, filters agents, excludes foreign-project profile pins and isolates malformed settings', async () => {
+    await account('second');
+    await account('broken');
+    await account('other-agent', 'owner', 'opencode', 'api-key');
+    sqlite.exec(`UPDATE cc_configurations SET settings_json='broken' WHERE id='broken'`);
+    seedProjectWithMember(sqlite, { projectId: 'outside', userId: 'owner', role: 'owner' });
+    sqlite.exec(`INSERT INTO agent_profiles (id,project_id,user_id,name,agent_type) VALUES ('outside-profile','outside','owner','Outside profile','claude-code');
+      INSERT INTO cc_profile_attachments (id,configuration_id,user_id,agent_profile_id,consumer_kind,consumer_target) VALUES ('outside-pin','chosen','owner','outside-profile','agent','claude-code');`);
+    const now = Date.now();
+    sqlite
+      .prepare(
+        `INSERT INTO credential_limit_windows (project_id,credential_reference,window_type,credential_source,provider,provider_mode,agent_type,user_id,source,status,last_event_level,utilization_percent,window_minutes,resets_at,observed_at,updated_at) VALUES ('project','cc_credentials:cred-chosen','claude.five_hour','user','anthropic','direct','claude-code','owner','claude-acp.rate_limit','allowed','warning',73,300,?,?,?)`
+      )
+      .run(now + 3600000, now, now);
+    const response = await handleListDispatchAccounts(1, { agentType: 'claude-code' }, token, env);
+    expect(response.error).toBeUndefined();
+    const choices = JSON.parse(
+      (response.result as { content: { text: string }[] }).content[0]!.text
+    );
+    expect(choices.accounts.map((entry: { id: string }) => entry.id).sort()).toEqual([
+      'broken',
+      'chosen',
+      'second',
+    ]);
+    expect(choices.accounts.find((entry: { id: string }) => entry.id === 'chosen')).toMatchObject({
+      provider: 'anthropic',
+      kind: 'oauth-token',
+      windows: [{ utilizationPercent: 73, windowMinutes: 300 }],
+      profiles: [],
+    });
+    expect(choices.accounts.find((entry: { id: string }) => entry.id === 'broken')).toMatchObject({
+      compatible: false,
+    });
+    expect(JSON.stringify(choices)).not.toContain('Outside profile');
+    expect((await dispatch({ agentConfigurationId: 'chosen' })).error).toBeUndefined();
   });
 
   it('lists only the launching user accounts and their visible profile pins, with no credential ids', async () => {

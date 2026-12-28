@@ -34,6 +34,7 @@ import {
 } from '../../services/replacement-deletion-fence';
 import { markTaskFailedIfNonTerminal } from '../../services/task-failure';
 import { resolveRetriedTaskRun } from '../../services/task-retry-run-settings';
+import { reportTaskRunRefusal } from '../../services/task-run-settings';
 import { startTaskRunnerDO } from '../../services/task-runner-do';
 import { generateTaskTitle, getTaskTitleConfig } from '../../services/task-title';
 import {
@@ -103,7 +104,7 @@ export async function handleRetrySubtask(
     .where(and(eq(schema.tasks.id, childTaskId), eq(schema.tasks.projectId, tokenData.projectId)))
     .limit(1);
 
-  if (!childTask) {
+  if (!childTask || childTask.userId !== tokenData.userId) {
     return jsonRpcError(requestId, INVALID_PARAMS, 'Task not found in this project');
   }
 
@@ -132,7 +133,15 @@ export async function handleRetrySubtask(
       params,
     });
   } catch (error) {
-    if (error instanceof AppError) return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    if (error instanceof AppError) {
+      reportTaskRunRefusal({
+        surface: 'mcp.retry',
+        userId: tokenData.userId,
+        projectId: tokenData.projectId,
+        taskId: childTask.id,
+      });
+      return jsonRpcError(requestId, INVALID_PARAMS, error.message);
+    }
     throw error;
   }
 

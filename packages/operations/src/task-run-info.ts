@@ -38,6 +38,7 @@ export async function taskRunInfo(
             runtimeContractJson: schema.agentSessions.runtimeContractJson,
             accountName: own ? schema.ccCredentials.name : sql<null>`NULL`,
             credentialScope: schema.agentSessions.agentCredentialScope,
+            credentialRecorded: sql<boolean>`${schema.agentSessions.agentCredentialGeneration} > 0`,
           })
           .from(schema.agentSessions)
           .innerJoin(
@@ -58,7 +59,16 @@ export async function taskRunInfo(
           .where(
             and(
               eq(schema.agentSessions.workspaceId, input.workspaceId),
-              eq(schema.agentSessions.userId, input.ownerId)
+              eq(schema.agentSessions.userId, input.ownerId),
+              // A workspace may hold newer secondary agents or an older task.
+              // Only this task's primary runtime is evidence of what it started.
+              sql`CASE WHEN json_valid(${schema.agentSessions.runtimeContractJson}) THEN
+                json_extract(${schema.agentSessions.runtimeContractJson}, '$.taskContext.taskId') = ${input.taskId}
+                AND json_extract(${schema.agentSessions.runtimeContractJson}, '$.taskContext.projectId') = ${input.projectId}
+                ELSE 0 END`,
+              typeof resolved?.agentType === 'string'
+                ? eq(schema.agentSessions.agentType, resolved.agentType)
+                : undefined
             )
           )
           .orderBy(desc(schema.agentSessions.updatedAt), desc(schema.agentSessions.id))
@@ -100,6 +110,6 @@ export async function taskRunInfo(
       : null,
     seededAccountName: session?.accountName ?? null,
     credentialScope: session?.credentialScope ?? null,
-    bootRecorded: Boolean(session),
+    bootRecorded: Boolean(session?.credentialRecorded),
   };
 }

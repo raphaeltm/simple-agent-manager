@@ -44,6 +44,7 @@ import { markTaskFailedIfNonTerminal } from '../../../services/task-failure';
 import {
   type DispatchRunSettings,
   parseTaskRunOverrides,
+  reportTaskRunRefusal,
   resolveDispatchRunSettings,
   type TaskRunOverrides,
 } from '../../../services/task-run-settings';
@@ -89,7 +90,14 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
   try {
     runOverrides = parseTaskRunOverrides({ ...input });
   } catch (error) {
-    if (error instanceof AppError) return { error: error.message };
+    if (error instanceof AppError) {
+      reportTaskRunRefusal({
+        surface: 'sam.dispatch_params',
+        userId: ctx.userId,
+        projectId: input.projectId,
+      });
+      return { error: error.message };
+    }
     throw error;
   }
 
@@ -310,11 +318,20 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
       userId: ctx.userId,
       configurationId: runOverrides.agentConfigurationId,
       agentType: launchAgentType,
+      profileAgentType: resolvedProfile?.agentType,
       projectId: input.projectId,
       encryptionKey: env.ENCRYPTION_KEY,
     });
   } catch (error) {
-    if (error instanceof AppError) return { error: error.message };
+    if (error instanceof AppError) {
+      reportTaskRunRefusal({
+        surface: 'sam.dispatch',
+        userId: ctx.userId,
+        projectId: input.projectId,
+        agentType: launchAgentType,
+      });
+      return { error: error.message };
+    }
     throw error;
   }
   const persistedResourceRequirementPlanJson = createPersistedTaskResourcePlanJson({
@@ -359,7 +376,7 @@ export async function dispatchTask(input: DispatchTaskInput, ctx: ToolContext): 
       resolvedTaskMode,
       resolvedProfile?.profileId ?? null,
       agentConfigurationId,
-      JSON.stringify(runSettings),
+      JSON.stringify({ ...runSettings, executionRuntime: 'vm' }),
       resolvedProfile?.skillId ?? null,
       input.skillId ?? null,
       input.missionId?.trim() || null,

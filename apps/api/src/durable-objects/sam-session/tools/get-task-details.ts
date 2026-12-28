@@ -16,7 +16,7 @@ import type { AnthropicToolDef, ToolContext } from '../types';
 export const getTaskDetailsDef: AnthropicToolDef = {
   name: 'get_task_details',
   description:
-    'Get full details of a specific task including output, PR URL, error message, and timing. ' +
+    'Get full details of a specific task including output, PR URL, error message, timing and resolved/started run settings with owner-only account names. ' +
     'Use this to check on task progress or investigate failures.',
   input_schema: {
     type: 'object',

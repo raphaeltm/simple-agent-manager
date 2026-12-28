@@ -240,7 +240,8 @@ export const MCP_TOOL_GROUPS: readonly McpToolGroup[] = [
       search: { tool: 'search_tasks', summary: 'keyword search over title and description' },
       get: {
         tool: 'get_task_details',
-        summary: 'one task: description, output summary, branch, PR URL, evidence and sessionId',
+        summary:
+          'one task: description, output, PR, evidence, sessionId and resolved/started run settings with owner-only account names',
       },
       output: {
         tool: 'get_peer_agent_output',

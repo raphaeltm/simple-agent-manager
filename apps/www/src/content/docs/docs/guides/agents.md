@@ -179,8 +179,8 @@ recorded usage windows, and the profiles attached to each. It can choose an acco
 child task with `dispatch_task.agentConfigurationId`, and choose `model`, `effort` or
 `systemPromptAppend` independently of a profile. These settings apply to that run. Other
 children keep their own profile and default account selection, so one child's choice does not
-force every child onto the same account. Retry keeps the chosen account unless explicitly
-replaced. See the [API reference](/docs/reference/api/#mcp-orchestration) for supported fields
+force every child onto the same account. VM retry keeps the chosen account unless explicitly
+replaced. Instant retry is unsupported; dispatch a new Instant task instead. See the [API reference](/docs/reference/api/#mcp-orchestration) for supported fields
 and prototype limits (`resolveDispatchRunSettings` and `validateRunAgentConfiguration` in
 `apps/api/src/services/`).
 

@@ -7,6 +7,7 @@ import {
 } from '@simple-agent-manager/shared';
 import * as v from 'valibot';
 
+import { log } from '../lib/logger';
 import { errors } from '../middleware/error';
 import { TaskAgentOverrideFields } from '../schemas/tasks';
 import { resolveTaskAgentOverrides } from './agent-profiles';
@@ -21,6 +22,7 @@ export type TaskRunOverrides = v.InferOutput<typeof RunOverrideSchema>;
 const StoredRunSettingsSchema = v.object({
   ...RunOverrideSchema.entries,
   overriddenFields: v.optional(v.array(v.string())),
+  executionRuntime: v.optional(v.picklist(['vm', 'cf-container'])),
 });
 
 /** Fail before effects, including when a caller bypasses the advertised tool schema. */
@@ -40,6 +42,13 @@ export function parseTaskRunOverrides(params: Record<string, unknown>): TaskRunO
     throw errors.badRequest(
       'Invalid run override: model, effort, account id and prompt addition must match their advertised types'
     );
+  if (
+    parsed.output.agentConfigurationId !== undefined &&
+    parsed.output.agentConfigurationId !== null &&
+    !parsed.output.agentConfigurationId
+  ) {
+    throw errors.badRequest('agentConfigurationId must be a non-empty account id');
+  }
   return parsed.output;
 }
 
@@ -72,10 +81,26 @@ export function resolveDispatchRunSettings(
 
 export type DispatchRunSettings = ReturnType<typeof resolveDispatchRunSettings>;
 
+/** Fixed diagnostics only: untrusted models/account ids and prompts never enter logs. */
+export function reportTaskRunRefusal(input: {
+  surface: string;
+  userId: string;
+  projectId: string;
+  taskId?: string;
+  agentType?: string;
+}) {
+  log.warn('dispatch.run_selection_rejected', {
+    ...input,
+    agentType: input.agentType && isValidAgentType(input.agentType) ? input.agentType : undefined,
+    reason: 'invalid_run_settings_or_account',
+    action: 'rejected',
+  });
+}
+
 /** Persisted settings are validated again when reused by retry/recovery. */
 export function readTaskRunSettings(
   raw: string | null | undefined
-): TaskRunOverrides & { overriddenFields?: string[] } {
+): TaskRunOverrides & { overriddenFields?: string[]; executionRuntime?: 'vm' | 'cf-container' } {
   if (!raw) return {};
   let value: unknown;
   try {
@@ -109,6 +134,6 @@ export const DISPATCH_RUN_SETTING_PROPERTIES = {
   agentConfigurationId: {
     type: 'string',
     description:
-      "Opaque account id from workspace_read accounts. Only the launching user's active compatible accounts. Explicit account > profile attachment > project attachment > user default. Omit for the child's own defaults; parent account overrides are not inherited.",
+      "Opaque account id from workspace_read accounts (built-in SAM: list_dispatch_accounts). Only the launching user's active compatible accounts. Explicit account > profile attachment > project attachment > user default. Omit for the child's own defaults; parent account overrides are not inherited.",
   },
 };

@@ -7,7 +7,11 @@ import * as schema from '../db/schema';
 import type { Env } from '../env';
 import { listProfiles } from './agent-profiles';
 import { listOwnCredentialLimitsByReferences } from './credential-limit-events/read';
-import { isRunAgentCredentialKindCompatible } from './run-agent-configuration';
+import {
+  isRunAccountDialectCompatible,
+  isRunAgentCredentialKindCompatible,
+  readRunAccountSettings,
+} from './run-agent-configuration';
 
 export async function listDispatchAccounts(
   env: Env,
@@ -26,6 +30,7 @@ export async function listDispatchAccounts(
         credentialOwnerId: schema.ccCredentials.ownerId,
         credentialActive: schema.ccCredentials.isActive,
         kind: schema.ccCredentials.kind,
+        settingsJson: schema.ccConfigurations.settingsJson,
       })
       .from(schema.ccConfigurations)
       .innerJoin(
@@ -64,29 +69,38 @@ export async function listDispatchAccounts(
     references: own.map((account) => `cc_credentials:${account.credentialId}`),
   });
   return {
-    accounts: own.map((account) => ({
-      id: account.id,
-      name: account.name,
-      agentType: account.agentType,
-      provider: isValidAgentType(account.agentType)
-        ? getAgentDefinition(account.agentType)?.provider
-        : null,
-      kind: account.kind,
-      active: account.active && account.credentialActive,
-      compatible: isRunAgentCredentialKindCompatible(account.agentType, account.kind),
-      windows:
-        usage.credentials.find(
-          (entry) => entry.credentialReference === `cc_credentials:${account.credentialId}`
-        )?.windows ?? [],
-      profiles: profiles
-        .filter((profile) =>
-          attachments.some(
-            (pin) =>
-              pin.active && pin.configurationId === account.id && pin.profileId === profile.id
+    accounts: own.map((account) => {
+      const settings = readRunAccountSettings(account.settingsJson);
+      return {
+        id: account.id,
+        name: account.name,
+        agentType: account.agentType,
+        provider:
+          typeof settings?.providerId === 'string'
+            ? settings.providerId
+            : isValidAgentType(account.agentType)
+              ? getAgentDefinition(account.agentType)?.provider
+              : null,
+        kind: account.kind,
+        active: account.active && account.credentialActive,
+        compatible:
+          settings !== null &&
+          isRunAgentCredentialKindCompatible(account.agentType, account.kind) &&
+          isRunAccountDialectCompatible(account.agentType, settings.dialect),
+        windows:
+          usage.credentials.find(
+            (entry) => entry.credentialReference === `cc_credentials:${account.credentialId}`
+          )?.windows ?? [],
+        profiles: profiles
+          .filter((profile) =>
+            attachments.some(
+              (pin) =>
+                pin.active && pin.configurationId === account.id && pin.profileId === profile.id
+            )
           )
-        )
-        .map((profile) => ({ id: profile.id, name: profile.name, agentType: profile.agentType })),
-    })),
+          .map((profile) => ({ id: profile.id, name: profile.name, agentType: profile.agentType })),
+      };
+    }),
     profiles: profiles.map((profile) => ({
       id: profile.id,
       name: profile.name,

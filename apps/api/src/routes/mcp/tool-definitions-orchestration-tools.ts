@@ -191,6 +191,7 @@ export const ORCHESTRATION_TOOLS = [
       'Stop a failed or stalled child task and dispatch a replacement with optionally modified instructions. ' +
       'Only the direct parent can retry a subtask. The replacement inherits the same dispatch depth and project defaults. ' +
       'It retains the prior account and run settings unless explicitly overridden; a new profile replaces inherited run settings. ' +
+      'VM tasks only; Instant retries are refused. Dispatch a new Instant task instead. ' +
       'Rate-limited: max retries per task apply (configurable via ORCHESTRATOR_MAX_RETRIES_PER_TASK).',
     inputSchema: {
       type: 'object' as const,
