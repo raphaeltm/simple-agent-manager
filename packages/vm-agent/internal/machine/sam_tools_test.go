@@ -750,3 +750,68 @@ func TestARefusedStartOfAStoppedChatLeavesItStopped(t *testing.T) {
 		t.Fatal("a refused start left the stopped chat's listener open")
 	}
 }
+
+// Whatever SAM answers a stand-in renewal, the real token never reaches the slot: an answer that
+// carries it anywhere but the renewed-token field becomes 502. Ordinary answers pass through intact.
+func TestBrokerNeverHandsTheRealTokenToTheSlot(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	standIn := samEntry(t, got)["token"].(string)
+	secret := r.slots.get("WS1").Secret
+	path := "/api/workspaces/WS1/mcp-token/renew"
+	renew := func() *httptest.ResponseRecorder {
+		return call(r.broker, "POST", "/slots/WS1"+path, "cb-WS1", nil, renewal(standIn, secret))
+	}
+
+	r.sam.mu.Lock()
+	r.sam.files = map[string]string{path: `{"renewed":false,"nextCheckSeconds":60}`}
+	r.sam.mu.Unlock()
+	if w := renew(); w.Code != http.StatusOK || w.Body.String() != `{"renewed":false,"nextCheckSeconds":60}` {
+		t.Fatalf("a renewal that is not due: %d %s", w.Code, w.Body)
+	}
+
+	r.sam.mu.Lock()
+	r.sam.files = map[string]string{path: `{"renewed":false,"echo":"` + realToken + `"}`}
+	r.sam.mu.Unlock()
+	if w := renew(); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), realToken) {
+		t.Fatalf("an answer echoing the real token: %d %s", w.Code, w.Body)
+	}
+
+	r.sam.mu.Lock()
+	r.sam.files = nil
+	r.sam.status[path] = http.StatusForbidden
+	r.sam.mu.Unlock()
+	if w := renew(); w.Code != http.StatusForbidden {
+		t.Fatalf("a refusal: %d", w.Code)
+	}
+	if chat := r.slots.get("WS1").SamTools["S1"]; chat.Token != realToken {
+		t.Fatal("an answer without a renewed token changed the record")
+	}
+}
+
+// A deletion that fails part-way (the container could not be removed yet) has already closed the
+// chats' listeners and taken their tokens out of the record on disk: nothing may reach SAM as the
+// workspace from then on, even though the slot and its record remain until SAM asks again.
+func TestAFailedDeletionHasAlreadyEndedTheChatsSamTools(t *testing.T) {
+	r, upstream := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
+	url := samEntry(t, got)["url"].(string)
+	r.launcher.mu.Lock()
+	r.launcher.removeFails = 1
+	r.launcher.mu.Unlock()
+	if w := call(r.http, "DELETE", "/workspaces/WS1", r.sam.management(t, "NODE1", "WS1", "user1"), route("WS1"), deletion("WS1")); w.Code == http.StatusOK {
+		t.Fatalf("delete with a failing removal: %d", w.Code)
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	if res, err := client.Post(url, "application/json", strings.NewReader(`{}`)); err == nil {
+		res.Body.Close()
+		t.Fatal("the listener still answers after a failed deletion")
+	}
+	raw, err := os.ReadFile(r.layout.SlotFile("WS1"))
+	if err != nil {
+		t.Fatalf("the record should remain until the deletion finishes: %v", err)
+	}
+	if strings.Contains(string(raw), realToken) || strings.Contains(string(raw), "standIn") {
+		t.Fatal("the record on disk still holds the chat's token")
+	}
+}
