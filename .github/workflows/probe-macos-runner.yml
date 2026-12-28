@@ -8,10 +8,14 @@ on:
 permissions:
   contents: read
 jobs:
+  control:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "a Linux runner started"
   probe:
     strategy:
       matrix:
-        os: [macos-15, macos-14]
+        os: [macos-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
