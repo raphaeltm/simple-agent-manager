@@ -19,42 +19,22 @@ import type { Env } from '../../src/env';
 import { handOffEmptyWorkspaceNode } from '../../src/services/node-warm-handoff';
 import { pauseNodeAlarms } from './helpers/durable-alarm-control';
 import { seedTask } from './helpers/seed-d1';
+import {
+  lifecycle,
+  lifecycleState,
+  nodeRow,
+  type StoredLifecycleState,
+} from './helpers/warm-node-state';
 import { type Fixture, runWarmStart, warmFreshStart } from './helpers/warm-start';
-import type { NodeLifecycleTestDouble } from './support/expected-error-doubles';
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 /** The second window, started by the handoff: longer than any test runs, so it cannot expire. */
 const NEW_WINDOW_MS = 10 * 60_000;
 
-interface StoredState {
-  status: 'active' | 'warm' | 'destroying';
-  warmSince: number | null;
-  claimedByTask: string | null;
-}
-
 afterEach(() => {
   if (vi.isMockFunction(globalThis.fetch)) vi.mocked(globalThis.fetch).mockRestore();
 });
-
-function lifecycle(nodeId: string): DurableObjectStub<NodeLifecycleTestDouble> {
-  return env.NODE_LIFECYCLE.get(
-    env.NODE_LIFECYCLE.idFromName(nodeId)
-  ) as DurableObjectStub<NodeLifecycleTestDouble>;
-}
-
-async function lifecycleState(nodeId: string): Promise<StoredState | null> {
-  return runInDurableObject(
-    lifecycle(nodeId),
-    async (instance) => (await instance.ctx.storage.get<StoredState>('state')) ?? null
-  );
-}
-
-async function nodeRow(nodeId: string) {
-  return env.DATABASE.prepare('SELECT status, warm_since FROM nodes WHERE id = ?')
-    .bind(nodeId)
-    .first<{ status: string; warm_since: string | null }>();
-}
 
 async function decisions(nodeId: string) {
   const rows = await env.DATABASE.prepare(
@@ -84,7 +64,7 @@ async function warmNodeWithExpiredWindow(f: Fixture): Promise<number> {
   expect((await lifecycle(f.nodeId).markIdle(f.nodeId, userId!)).status).toBe('warm');
   const oldWarmSince = Date.now() - HOUR;
   await runInDurableObject(lifecycle(f.nodeId), async (instance) => {
-    const state = await instance.ctx.storage.get<StoredState>('state');
+    const state = await instance.ctx.storage.get<StoredLifecycleState>('state');
     await instance.ctx.storage.put('state', { ...state, warmSince: oldWarmSince });
   });
   await env.DATABASE.prepare('UPDATE nodes SET warm_since = ? WHERE id = ?')
@@ -298,18 +278,26 @@ describe('a warm claim that throws', () => {
   });
 });
 
+/**
+ * Places the fixture's workspace on its warm node, whose window started an hour ago, while every
+ * NodeLifecycle RPC the start makes fails: D1 drops the warm mark, the DO never hears about it.
+ */
+async function placeWithLifecycleDown(): Promise<{ f: Fixture; oldWarmSince: number }> {
+  const f = await warmFreshStart();
+  const oldWarmSince = await warmNodeWithExpiredWindow(f);
+  await runInDurableObject(f.stub, async (instance) => {
+    instance.env = {
+      ...instance.env,
+      NODE_LIFECYCLE: lifecycleThrowing(instance.env.NODE_LIFECYCLE, ['tryClaim', 'markActive']),
+    };
+  });
+  await runWarmStart(f);
+  return { f, oldWarmSince };
+}
+
 describe('placement whose NodeLifecycle update fails', () => {
   it('still restarts the warm window when the workspace leaves, and keeps the node', async () => {
-    const f = await warmFreshStart();
-    const oldWarmSince = await warmNodeWithExpiredWindow(f);
-    await runInDurableObject(f.stub, async (instance) => {
-      instance.env = {
-        ...instance.env,
-        NODE_LIFECYCLE: lifecycleThrowing(instance.env.NODE_LIFECYCLE, ['tryClaim', 'markActive']),
-      };
-    });
-
-    await runWarmStart(f);
+    const { f, oldWarmSince } = await placeWithLifecycleDown();
 
     // D1 lost the warm mark with the placement; NodeLifecycle never heard about it.
     expect(await nodeRow(f.nodeId)).toMatchObject({ status: 'running', warm_since: null });
@@ -333,16 +321,7 @@ describe('placement whose NodeLifecycle update fails', () => {
 
 describe('placement whose NodeLifecycle update fails, with no alarm before the workspace leaves', () => {
   it('restarts the warm window at the handoff', async () => {
-    const f = await warmFreshStart();
-    const oldWarmSince = await warmNodeWithExpiredWindow(f);
-    await runInDurableObject(f.stub, async (instance) => {
-      instance.env = {
-        ...instance.env,
-        NODE_LIFECYCLE: lifecycleThrowing(instance.env.NODE_LIFECYCLE, ['tryClaim', 'markActive']),
-      };
-    });
-
-    await runWarmStart(f);
+    const { f, oldWarmSince } = await placeWithLifecycleDown();
     expect(await nodeRow(f.nodeId)).toMatchObject({ status: 'running', warm_since: null });
     const stale = await lifecycleState(f.nodeId);
     expect(stale).toMatchObject({ status: 'warm', warmSince: oldWarmSince });

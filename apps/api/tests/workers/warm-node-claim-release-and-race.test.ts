@@ -26,40 +26,15 @@ import {
 } from '../../src/services/workspace-placement';
 import { pauseNodeAlarms } from './helpers/durable-alarm-control';
 import { seedTask, seedWorkspace } from './helpers/seed-d1';
+import { lifecycle, lifecycleState, nodeRow } from './helpers/warm-node-state';
 import { type Fixture, warmFreshStart } from './helpers/warm-start';
-import type { NodeLifecycleTestDouble } from './support/expected-error-doubles';
 
 /** Longer than any test runs, so a window started here cannot expire under it. */
 const LONG_WARM_TIMEOUT_MS = 10 * 60_000;
 
-interface StoredState {
-  status: 'active' | 'warm' | 'destroying';
-  warmSince: number | null;
-  claimedByTask: string | null;
-}
-
 afterEach(() => {
   if (vi.isMockFunction(globalThis.fetch)) vi.mocked(globalThis.fetch).mockRestore();
 });
-
-function lifecycle(nodeId: string): DurableObjectStub<NodeLifecycleTestDouble> {
-  return env.NODE_LIFECYCLE.get(
-    env.NODE_LIFECYCLE.idFromName(nodeId)
-  ) as DurableObjectStub<NodeLifecycleTestDouble>;
-}
-
-async function lifecycleState(nodeId: string): Promise<StoredState | null> {
-  return runInDurableObject(
-    lifecycle(nodeId),
-    async (instance) => (await instance.ctx.storage.get<StoredState>('state')) ?? null
-  );
-}
-
-async function nodeRow(nodeId: string) {
-  return env.DATABASE.prepare('SELECT status, warm_since FROM nodes WHERE id = ?')
-    .bind(nodeId)
-    .first<{ status: string; warm_since: string | null }>();
-}
 
 async function decisions(nodeId: string) {
   const rows = await env.DATABASE.prepare(
