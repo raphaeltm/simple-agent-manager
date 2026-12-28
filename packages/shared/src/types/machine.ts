@@ -1,4 +1,4 @@
-/** People's own machines in SAM (`GET`, `POST` and `PATCH /api/machines`). */
+/** People's own machines in SAM (`/api/machines`). */
 
 /** The compute pool a machine is in, or will join. */
 export type MachinePool = { scope: 'user' } | { scope: 'project'; projectId: string };
@@ -19,10 +19,67 @@ export interface Machine {
   agentVersion: string | null;
   os: string | null;
   arch: string | null;
+  /** Its owner's tools that chats depend on. Null until the machine has named them. */
+  tools: MachineTool[] | null;
+  /** The last update of one of them that was asked for. */
+  toolUpdate: MachineToolUpdate | null;
+}
+
+/** Tools that a machine can update itself. The machine has the same list, and its list decides. */
+export const UPDATABLE_MACHINE_TOOLS = ['docker'] as const;
+export type UpdatableMachineTool = (typeof UPDATABLE_MACHINE_TOOLS)[number];
+
+export interface MachineTool {
+  id: string;
+  version: string;
+  /** What the machine's own package source has instead, or null when that is nothing newer. */
+  latest: string | null;
+  /** Its makers no longer look after this version. Chats run on the machine all the same. */
+  old: boolean;
+  canUpdate: boolean;
+}
+
+export type MachineToolUpdateStatus =
+  | 'requested'
+  | 'running'
+  | 'succeeded'
+  /** There was nothing newer. */
+  | 'current'
+  | 'failed'
+  /** The machine did not collect it in time, so it never runs. */
+  | 'expired'
+  /** The machine began and never said how it ended. */
+  | 'lost';
+
+export interface MachineToolUpdate {
+  id: string;
+  tool: string;
+  status: MachineToolUpdateStatus;
+  fromVersion: string | null;
+  toVersion: string | null;
+  /** Why it failed, in the machine's words for it (`packages/vm-agent/internal/machine/host_tools.go`). */
+  problem: string | null;
+  /** The packages the problem is about. */
+  packages: string[];
+  requestedAt: string;
+  finishedAt: string | null;
+}
+
+export interface RequestMachineToolUpdate {
+  tool: UpdatableMachineTool;
 }
 
 export interface MachinesResponse {
   machines: Machine[];
+  toolUpdates: {
+    /** Whether an administrator lets people update tools from here. */
+    enabled: boolean;
+    /** Whether this person has a second factor, which every update needs. */
+    secondFactor: boolean;
+    /** Hours without updates after a change of the second factor, and the end of them if they run. */
+    waitHours: number;
+    waitUntil: string | null;
+  };
   /** Whether an admin lets people add machines. */
   registrationEnabled: boolean;
   /** Most machines one person can have. */

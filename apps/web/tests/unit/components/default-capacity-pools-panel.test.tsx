@@ -63,7 +63,13 @@ vi.mock('../../../src/lib/api/capacity-pools', () => ({
 }));
 
 function machines(list: unknown[], poolProjects: unknown[] = []) {
-  return { machines: list, registrationEnabled: true, maxMachines: 5, poolProjects };
+  return {
+    machines: list,
+    toolUpdates: { enabled: true, secondFactor: true, waitHours: 24, waitUntil: null },
+    registrationEnabled: true,
+    maxMachines: 5,
+    poolProjects,
+  };
 }
 
 function renderPanel(

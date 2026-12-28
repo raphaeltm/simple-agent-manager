@@ -111,6 +111,17 @@ function twoFactorFlagStatements(env: Env, userId: string): D1PreparedStatement[
 }
 
 /**
+ * Note when a factor changed, if the statement right before this one in the batch changed one. An
+ * action that needs a factor its owner has had for a while (`machine-tool-updates.ts`) must see one
+ * that was added and removed again, too. Changes one row exactly when it notes something.
+ */
+function factorChangedStatement(env: Env, userId: string): D1PreparedStatement {
+  return env.DATABASE.prepare(
+    'UPDATE users SET two_factor_changed_at = ? WHERE id = ? AND changes() > 0'
+  ).bind(Date.now(), userId);
+}
+
+/**
  * The commit-time fence every factor writer shares with `resetTwoFactor`: the write lands only
  * while the session that asked for it still exists. A reset (or sign-out) deletes the session, so
  * an enrollment or code regeneration that was already past its checks when the reset committed
@@ -145,6 +156,10 @@ export async function issueRecoveryCodes(
       `INSERT INTO user_recovery_codes (id, user_id, code_hash, created_at)
        SELECT column1, column2, column3, column4 FROM (VALUES ${rows}) WHERE ${stillEnabled}`
     ).bind(...values, ...guard),
+    // Someone who has the new codes can prove the second factor, as with a new authenticator.
+    env.DATABASE.prepare(
+      `UPDATE users SET two_factor_changed_at = ? WHERE id = ? AND ${stillEnabled}`
+    ).bind(now, input.userId, ...guard),
   ]);
   if (inserted?.meta.changes !== codes.length) {
     log.warn('two_factor.recovery_codes_refused', {
@@ -242,6 +257,8 @@ export async function completeFactorEnrollment(
   const values = hashes.flatMap((hash) => [ulid(), input.userId, hash, nowMs]);
   const results = await env.DATABASE.batch([
     input.write,
+    // Between the two: `changes()` below then still says whether the factor was added.
+    factorChangedStatement(env, input.userId),
     env.DATABASE.prepare(
       `UPDATE sessions SET two_factor_verified_at = ?, two_factor_method = ?
        WHERE id = ? AND user_id = ? AND changes() = 1 AND ${input.proof.condition}`
@@ -255,7 +272,7 @@ export async function completeFactorEnrollment(
     ).bind(...values, ...input.proof.binds, input.userId),
   ]);
   const added = results[0]?.meta.changes === 1;
-  const markResult = results[1];
+  const markResult = results[2];
   const codesResult = results.at(-1);
   if (added && markResult?.meta.changes !== 1) {
     log.error('two_factor.session_mark_failed', {
@@ -435,6 +452,7 @@ export async function verifyTotpCode(env: Env, userId: string, code: string): Pr
 export async function removeTotp(env: Env, userId: string): Promise<void> {
   await env.DATABASE.batch([
     env.DATABASE.prepare('DELETE FROM user_totp_factors WHERE user_id = ?').bind(userId),
+    factorChangedStatement(env, userId),
     ...twoFactorFlagStatements(env, userId),
   ]);
 }
@@ -446,6 +464,7 @@ export async function removePasskey(env: Env, userId: string, passkeyId: string)
       passkeyId,
       userId
     ),
+    factorChangedStatement(env, userId),
     ...twoFactorFlagStatements(env, userId),
   ]);
   if (deleted?.meta.changes !== 1) throw errors.notFound('Passkey');

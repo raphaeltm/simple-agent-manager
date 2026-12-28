@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -517,32 +521,76 @@ func TestMcpExposePort_InvalidPort_Negative(t *testing.T) {
 	}
 }
 
-func TestMcpExposePort_HappyPath_NoScanner(t *testing.T) {
+// A person's own machine has no port scanner, so the port itself has to answer.
+func TestMcpExposePort_WithoutAScannerThePortIsTried(t *testing.T) {
 	t.Parallel()
-	s := mcpTestServer(t, "https://api.example.com")
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	port := server.Listener.Addr().(*net.TCPAddr).Port
 
-	// No scanner registered — port is not detected as listening.
-	rec := mcpPOST(t, s, "/workspaces/ws-001/mcp/expose-port", "ws-001", true,
-		McpExposePortRequest{Port: 3000, Label: "dev server"}, s.handleMcpExposePort)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
+	ask := func(agentPort int) McpExposePortResponse {
+		t.Helper()
+		s := mcpTestServer(t, "https://api.example.com")
+		s.config.Port = agentPort
+		rec := mcpPOST(t, s, "/workspaces/ws-001/mcp/expose-port", "ws-001", true,
+			McpExposePortRequest{Port: port, Label: "dev server"}, s.handleMcpExposePort)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
+		}
+		var resp McpExposePortResponse
+		decodeJSON(t, rec, &resp)
+		return resp
 	}
 
-	var resp McpExposePortResponse
-	decodeJSON(t, rec, &resp)
+	want := McpExposePortResponse{
+		Port:        port,
+		ExternalURL: fmt.Sprintf("https://ws-ws-001--%d.example.com", port),
+		Listening:   true,
+		Label:       "dev server",
+	}
+	if got := ask(0); got != want {
+		t.Errorf("a running server: got %+v, want %+v", got, want)
+	}
+	want.Listening = false
+	if got := ask(port); got != want {
+		t.Errorf("SAM's own port, whose link is refused: got %+v, want %+v", got, want)
+	}
+	server.Close()
+	if got := ask(0); got != want {
+		t.Errorf("no server: got %+v, want %+v", got, want)
+	}
+}
 
-	if resp.Port != 3000 {
-		t.Errorf("Port = %d, want 3000", resp.Port)
+// On a machine with containers, the port has to answer in the workspace's own container.
+func TestMcpExposePort_TriesTheWorkspacesContainer(t *testing.T) {
+	docker := filepath.Join(t.TempDir(), "docker")
+	script := `#!/bin/sh
+case "$1" in
+ ps) printf 'container\t2026-01-01 00:00:00 +0000 UTC\n' ;;
+ inspect) case "$3" in *State.Running*) printf 'true\n';; *) printf '127.0.0.2\n';; esac ;;
+esac
+`
+	if err := os.WriteFile(docker, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if resp.ExternalURL != "https://ws-ws-001--3000.example.com" {
-		t.Errorf("ExternalURL = %q, want https://ws-ws-001--3000.example.com", resp.ExternalURL)
-	}
-	if resp.Listening {
-		t.Error("expected Listening=false when no scanner registered")
-	}
-	if resp.Label != "dev server" {
-		t.Errorf("Label = %q, want 'dev server'", resp.Label)
+	t.Setenv("SAM_DOCKER_CLI_PATH", docker)
+
+	for host, want := range map[string]bool{"127.0.0.2": true, "127.0.0.1": false} {
+		listener, err := net.Listen("tcp", host+":0")
+		if err != nil {
+			t.Skipf("this system has no address %s: %v", host, err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		s := mcpTestServer(t, "https://api.example.com")
+		s.config.ContainerMode = true
+		s.workspaces["ws-001"] = &WorkspaceRuntime{ID: "ws-001", Status: "running", ContainerLabelValue: "/workspace/repo"}
+		rec := mcpPOST(t, s, "/workspaces/ws-001/mcp/expose-port", "ws-001", true,
+			McpExposePortRequest{Port: listener.Addr().(*net.TCPAddr).Port}, s.handleMcpExposePort)
+		var resp McpExposePortResponse
+		decodeJSON(t, rec, &resp)
+		if rec.Code != http.StatusOK || resp.Listening != want {
+			t.Errorf("a server on %s: status %d, listening %v, want %v", host, rec.Code, resp.Listening, want)
+		}
 	}
 }
 
@@ -550,7 +598,7 @@ func TestMcpExposePort_HappyPath_ScannerEmptyNoPorts(t *testing.T) {
 	t.Parallel()
 	s := mcpTestServer(t, "https://api.example.com")
 
-	// Register an empty scanner (no ports detected).
+	// Register an empty scanner (no ports detected). Nothing answers on port 1 either.
 	scanner := ports.NewScanner(ports.ScannerConfig{
 		Enabled:  true,
 		Interval: 24 * time.Hour,
@@ -561,7 +609,7 @@ func TestMcpExposePort_HappyPath_ScannerEmptyNoPorts(t *testing.T) {
 	s.portScannerMu.Unlock()
 
 	rec := mcpPOST(t, s, "/workspaces/ws-001/mcp/expose-port", "ws-001", true,
-		McpExposePortRequest{Port: 3000}, s.handleMcpExposePort)
+		McpExposePortRequest{Port: 1}, s.handleMcpExposePort)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -573,11 +621,11 @@ func TestMcpExposePort_HappyPath_ScannerEmptyNoPorts(t *testing.T) {
 	if resp.Listening {
 		t.Error("expected Listening=false when scanner has no open ports")
 	}
-	if resp.Port != 3000 {
-		t.Errorf("Port = %d, want 3000", resp.Port)
+	if resp.Port != 1 {
+		t.Errorf("Port = %d, want 1", resp.Port)
 	}
-	if resp.ExternalURL != "https://ws-ws-001--3000.example.com" {
-		t.Errorf("ExternalURL = %q, want https://ws-ws-001--3000.example.com", resp.ExternalURL)
+	if resp.ExternalURL != "https://ws-ws-001--1.example.com" {
+		t.Errorf("ExternalURL = %q, want https://ws-ws-001--1.example.com", resp.ExternalURL)
 	}
 }
 

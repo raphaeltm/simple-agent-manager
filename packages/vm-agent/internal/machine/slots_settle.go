@@ -112,6 +112,11 @@ func (m *slotManager) settleSlot(ctx context.Context, workspaceID string) error 
 		m.setAddress(workspaceID, address)
 		return nil
 	}
+	ended, ok := m.beginRestart()
+	if !ok {
+		return nil // after the update
+	}
+	defer ended()
 	slog.Info("machine: starting a slot that is not running", "workspaceId", workspaceID)
 	return m.start(ctx, slot)
 }

@@ -253,12 +253,16 @@ export function withNumberedD1Bindings(database: ReturnType<typeof createSqliteD
 /**
  * Apply the whole shipped migration chain, so query-plan tests see exactly the indexes
  * production has (partial and expression indexes included) and, like production, no planner
- * statistics until a test runs `ANALYZE` itself.
+ * statistics until a test runs `ANALYZE` itself. With `before` it stops below that number, and with
+ * `from` it goes on there, so that a test can put rows in between.
  */
-export function applyAllMigrations(sqlite: Database.Database): void {
+export function applyAllMigrations(
+  sqlite: Database.Database,
+  { from = '', before = ':' }: { from?: string; before?: string } = {}
+): void {
   const directory = new URL('../../src/db/migrations/', import.meta.url);
   for (const file of readdirSync(directory)
-    .filter((name) => name.endsWith('.sql'))
+    .filter((name) => name.endsWith('.sql') && name >= from && name < before)
     .sort()) {
     applySqliteMigration(sqlite, new URL(file, directory));
   }
