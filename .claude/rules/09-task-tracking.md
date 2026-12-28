@@ -10,11 +10,8 @@
 
 ## Task File Maintenance
 
-- Check off completed items immediately (don't batch)
-- Add implementation notes as you discover important context
-- Record failures and dead ends so they aren't repeated
-- Refer to the task file before each work session to re-orient
-- Keep plans detailed enough that you can resume after context loss
+- Read the task on resume. Check off work immediately and log discoveries, failures and next steps.
+- For modeled work, preserve properties, assumptions, actual runs, limits and links to the model, enforcement and tests. Keep the PR current.
 
 ## Research Findings Must Become Actionable (Mandatory)
 

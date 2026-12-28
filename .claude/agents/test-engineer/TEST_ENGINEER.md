@@ -36,7 +36,7 @@ The project constitution mandates:
 ## When Invoked
 
 1. Determine scope: specific file, feature, or coverage gap
-2. Analyze existing tests and patterns
+2. Analyze existing tests and patterns. For modeled behavior, read the task or plan and `.agent-instructions/reference/correctness.md`. Derive positive and refused transitions, replay counterexamples through the real trigger and assert persisted effects. Control ordering and inject partial failures at actual boundaries. Flag divergence from the model.
 3. Generate tests following TDD principles
 4. Run tests to verify they fail initially (if implementation doesn't exist)
 5. Report coverage improvements

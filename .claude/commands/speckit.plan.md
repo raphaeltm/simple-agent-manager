@@ -29,6 +29,7 @@ You **MUST** consider the user input before proceeding (if not empty).
    - Fill Constitution Check section from constitution
    - Evaluate gates (ERROR if violations unjustified)
    - Phase 0: Generate research.md (resolve all NEEDS CLARIFICATION)
+   - Apply `.claude/rules/05-preflight.md` before selecting a design. For stateful work use `.agent-instructions/reference/correctness.md`. Record the model, assumptions and any required TLC results in the plan or link them there. Resolve counterexamples before finalizing the design.
    - Phase 1: Generate data-model.md, contracts/, quickstart.md
    - Phase 1: Update agent context by running the agent script
    - Re-evaluate Constitution Check post-design

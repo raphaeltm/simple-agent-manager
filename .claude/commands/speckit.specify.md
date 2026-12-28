@@ -87,7 +87,7 @@ Given that feature description, do this:
     4. Fill User Scenarios & Testing section
        If no clear user flow: ERROR "Cannot determine user scenarios"
     5. Generate Functional Requirements
-       Each requirement must be testable
+       Each requirement must be testable. Capture invariants and relevant failure or recovery cases as observable acceptance scenarios. Flag ambiguous guarantees.
        Use reasonable defaults for unspecified details (document assumptions in Assumptions section)
     6. Define Success Criteria
        Create measurable, technology-agnostic outcomes
