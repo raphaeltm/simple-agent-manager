@@ -691,8 +691,10 @@ Escaping a devcontainer reaches only the user's own VM, whether the escape comes
 
 So that a chat survives a restart of its VM agent, the agent keeps one file per chat beside its state
 database (`/var/lib/vm-agent/sessions/<sessionId>.json` on a rented VM), in a `0700` directory with
-`0600` files owned by the agent's user (root on a rented VM), outside every container, so the coding
-agent cannot read it. It holds ids, the chat's settings, its last status and the coding agent's
+`0600` files owned by the agent's user. On a rented VM that is root, outside every container, so the
+coding agent cannot read the file. On a person's own machine the file sits in the slot's state
+directory, and the slot's agent and the coding agent run as the same user, so the coding agent can
+read it there (`slotManager.environment` in `packages/vm-agent/internal/machine/slots.go`). It holds ids, the chat's settings, its last status and the coding agent's
 conversation id, never a credential: keys are fetched from SAM again when the agent starts. The file
 names are checked through `os.Root`, so a session id from a request cannot point outside the
 directory. A file is removed when its workspace ends, and on a rented VM also when its chat is

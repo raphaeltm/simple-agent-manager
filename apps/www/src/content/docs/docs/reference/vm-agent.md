@@ -428,7 +428,9 @@ containers do not keep these files.
 
 **What is kept, and where.** `<dir of PERSISTENCE_DB_PATH>/sessions/<sessionId>.json` (on a rented
 VM `/var/lib/vm-agent/sessions/`), directory `0700`, files `0600`, owned by the user the agent runs
-as (root on a rented VM), outside every container. Each file holds ids (workspace, chat, project,
+as. On a rented VM that is root, outside every container, so the coding agent cannot read the file.
+On a person's own machine the file is in the slot's state directory, and the slot's agent and the
+coding agent run as the same user, so the coding agent can read it there. Each file holds ids (workspace, chat, project,
 task), the chat's settings (agent type, model, permission mode, effort, interaction deadlines, the
 worktree if not the main checkout), its last requested status, the coding agent's conversation id,
 and when the current turn began. It holds no credential: the agent fetches the chat's keys from SAM
@@ -442,7 +444,8 @@ are removed (`recallSession`), and so are writes the previous agent left unfinis
 there. A file that cannot be parsed or does not name its chat is recorded as the node event
 `agent_session.settings_unreadable` and removed.
 
-**At start.** Before the agent serves HTTP it registers every remembered chat, brings its workspace
+**At start.** The agent registers every remembered chat (on a rented VM before it serves HTTP; an own
+machine's slot agent, which runs as `standalone`, right after, in `runStandaloneMode`), brings its workspace
 back with status `running` and lists the chat as `starting`, so SAM's check for a dead agent host
 (`probeTaskAgentHost`) reads it as alive (`ResumeRememberedSessions`). Each chat is then opened by
 itself, in the background, after host setup has finished (setup restarts Docker, which would cut off

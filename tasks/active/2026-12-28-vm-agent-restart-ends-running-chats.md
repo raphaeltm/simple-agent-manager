@@ -40,18 +40,25 @@ SessionHost was lost.
 
 ## Acceptance Criteria
 
-- [ ] A VM agent restart on a rented VM brings each running chat back on its existing workspace
+- [x] A VM agent restart on a rented VM brings each running chat back on its existing workspace
       (the machine-slot resume path, `internal/server/session_restart_memory.go`, is the prior art)
       or, if that cannot be done, the next prompt starts the agent again on the same workspace
       instead of failing.
-- [ ] The task-liveness probe does not fail a task for a missing agent host while the node's agent
+- [x] The task-liveness probe does not fail a task for a missing agent host while the node's agent
       has just restarted and can still bring the host back.
-- [ ] The restarting process exits within the systemd stop timeout (no leftover `docker` child
+- [x] The restarting process exits within the systemd stop timeout (no leftover `docker` child
       holding the unit for 90 seconds).
-- [ ] A test drives a real agent restart with a running chat and asserts the chat answers the
+- [x] A test drives a real agent restart with a running chat and asserts the chat answers the
       next prompt.
 - [ ] Both restart kinds are covered: a clean restart (SIGTERM) and a killed process (SIGKILL), for a
       Claude chat and a Codex chat, idle and mid-reply, live on staging.
+
+Evidence for the ticked boxes: 1, live on staging2 at c0875d1d2 for Claude (Verification Notes) and
+`TestAgentRestartOnARentedVMKeepsItsChats`; 2, the stuck-task sweep test (Verification Notes); 3, PR
+#3342 (merged 97081d2, `KillMode=mixed`, measured on a real VM); 4, `session_restart_rented_test.go`
+and `session_restart_container_integration_test.go`. Box 5 waits for the Codex rounds on staging
+(see "Morning turn on staging"). A workspace that has no chats when its agent restarts is deferred
+to `tasks/backlog/2026-12-28-workspace-without-chats-after-agent-restart.md`.
 
 ## Research Findings
 
@@ -145,7 +152,8 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
 - [x] Refusals: "agent could not be started again" instead of "snapshot missing"; the 60-minute expiry is
       visible with its reason
 - [x] Own machines: decided by the coordinator on 2026-12-28 (no staging turn for an own-Linux proof tonight).
-      Restore's new parts are off on every own machine, Linux and Mac (`fullRestartRecovery()`), tracked in
+      The restore's continuation, fresh start, restart reports and next-prompt start are off on every own
+      machine, Linux and Mac (`fullRestartRecovery()`); the parts that still apply there are listed in
       `tasks/backlog/2026-12-28-own-machine-restart-restore.md`. A conversation that will not open on an
       own machine still ends in an error SAM is told of, as on `main`
       (`TestAnOwnMachineTemporarilyReportsAChatThatWillNotOpen_UntilOwnMachineRestore`)
@@ -206,3 +214,52 @@ Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 
   switch is forced on for own machines. One backlog task covers own Linux and Mac:
   `tasks/backlog/2026-12-28-own-machine-restart-restore.md`, which also lists what the change still does
   on own machines without the switch.
+- Review fixes, commit c0875d1d2 (go-specialist M1-M4), each guard reverted once and its test red:
+  - M4: a restart during a chat's first start no longer reports `error` or records
+    `agent_session.start_failed` (`TestARestartDuringTheFirstStartReportsTheFirstTurn`; red without
+    `RetryFailedStart(true)` before the stop, and red without the `agentsAreEnding` check).
+  - M3: a returning chat keeps its interaction settings (`TestAChatBroughtBackSleepsAndWakes` asserts the
+    interaction bridge; red without restoring `Interactions`).
+  - M1: a chat brought back clears its retry-failed-start mark (no test of its own; noted in the PR).
+  - M2: `suspendSessionHost` calls `Suspend()` outside `sessionHostMu` (no test of its own; noted in the PR).
+  - Full `go test ./internal/server/ ./ ./internal/acp/` green at c0875d1d2.
+- Live run at c0875d1d2, staging2, Claude chat on a fresh GCP node (21:56-22:21Z):
+  - idle SIGTERM: restart 22:03:30, the chat answered at 22:03:44;
+  - SIGTERM mid-turn after a tool call: restart notice 39 s later, the turn continued, the cut-off tool call
+    was not run again;
+  - SIGKILL mid tool call: restart notice 23 s later; one `claude-agent-acp` in the container afterwards;
+    `workspace_read` (SAM tools) answered;
+  - sleep 22:15:02, wake prompt 22:16:05, accepted 22:17:40 after the wake, answer 22:17:45 with the whole
+    conversation remembered;
+  - the activity history holds `agent.restart` (returning, back, continued) and the continuation deliveries.
+  - Stale "Agent went quiet" notice seen after the continued turn and after the woken turn: the browser marks
+    working on any agent message, and the last messages can land after the idle push. Pre-existing web
+    behaviour, filed as `tasks/backlog/2026-12-28-chat-working-indicator-late-agent-message.md`.
+  - Codex was blocked: the staging2 AI gateway is out of credit (upstream 402; the coordinator confirmed).
+  - Cleanup: chats stopped, all nodes deleted (list empty), the test user's Codex agent settings deleted
+    (GET shows defaults), staging2 released at 22:24Z.
+- Claude video: Library file `01MAZC9H2MA83P1RT5NR14F63J` (`/pr-evidence/3351/staging.mp4`, 57 s, 10 scenes).
+- Validator re-run at c0875d1d2: FAIL on documentation only (own-machine file readability, PR wording, plan for
+  the remaining live rounds); fixed in the docs, the PR body and this file.
+
+## Morning turn on staging (coordinator decision 2026-12-28 22:14Z)
+
+The merge waits for this turn. Staging (sammy.party) belongs to the Mac proxy task
+`01MAXAJDX71BN0KBAC5SD3SJ5V` until 06:00Z; queue behind it. A SAM schedule wakes this chat at 05:20Z.
+
+1. `node scripts/deploy/staging-service.mjs status staging`; reserve when free (label and task id); deploy the
+   final head (`deploy staging --wait`, exit 75 means rerun `job ... --wait`). Delete staging nodes first.
+2. Sign in with the smoke user (token login); its own Codex accounts are active on staging, so no AI gateway
+   credit is needed.
+3. Codex rounds, on a fresh node: idle SIGTERM, idle SIGKILL, SIGTERM mid-reply, SIGKILL mid tool call, a
+   follow-up whose answer needs a tool result, `workspace_read` after the restart (SAM tools listener). Check
+   one coding agent in the container after the kill and no re-run of the cut-off tool call.
+4. A Claude idle SIGKILL round.
+5. Own-Linux proof: create a fresh GCP machine (e2-standard-2, Ubuntu 24.04, labelled with this task id) only
+   while holding staging, add it to a test project, run a Claude and a Codex chat: restart and kill the slot
+   agent. Before lifting the own-Linux switch the kept file must move out of the slot's state directory (the
+   coding agent can read it there; see the own-machine backlog task). If that cannot be done in the turn, keep
+   the switch and say so. Delete the machine within 2 hours and confirm by listing.
+6. Record, render a new MP4 from the Claude and Codex rounds, upload, verify. Clean up, release staging.
+7. Report to the coordinator before merging; then mark the PR ready, request CodeRabbit, wait, merge.
+
