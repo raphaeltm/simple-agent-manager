@@ -43,7 +43,7 @@ handle @sam_node_ws_port {
 			header_up X-SAM-Gateway-Original-Host {vars.sam_ws_host}
 			header_up X-SAM-Gateway-Secret {$REVERSE_TUNNEL_GATEWAY_SECRET}
 			import sam_client_ip
-			copy_headers X-SAM-Upstream X-SAM-Upstream-Uri X-SAM-Upstream-Authorization X-SAM-Upstream-Cookie X-SAM-Node-Id X-SAM-Workspace-Id
+			copy_headers X-SAM-Upstream X-SAM-Upstream-Uri X-SAM-Upstream-Authorization X-SAM-Upstream-Cookie X-SAM-Node-Id X-SAM-Workspace-Id X-SAM-Preview-Country
 		}
 		rewrite * {http.request.header.X-SAM-Upstream-Uri}
 		reverse_proxy {http.request.header.X-SAM-Upstream} {

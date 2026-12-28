@@ -174,8 +174,11 @@ func TestAChunkDescribesItsOwnSamples(t *testing.T) {
 			now = now.Add(time.Second)
 			collector.sample(context.Background())
 		}
-		body, ok := collector.buildUpload(false)
-		if !ok || body.Completeness["status"] != step.status || body.Completeness["unsupported"] != step.unsupported {
+		body, _ := collector.buildUploads(false)
+		if body == nil {
+			t.Fatal("expected resource upload")
+		}
+		if body.Completeness["status"] != step.status || body.Completeness["unsupported"] != step.unsupported {
 			t.Errorf("%s: %+v", step.name, body.Completeness)
 		}
 		if told := body.Completeness["diskUnmeasured"] == true; told != step.noDisk {
@@ -493,11 +496,11 @@ func TestConcurrentSpoolRetriesUploadOnce(t *testing.T) {
 				SpoolDir: t.TempDir(), CallbackToken: func() string { return "test-token" }, UploadTimeout: time.Second}
 			collector := New(cfg)
 			collector.samples = []Sample{{T: 1, CPUMillis: 1}}
-			body, ok := collector.buildUpload(true)
-			if !ok {
+			body, _ := collector.buildUploads(true)
+			if body == nil {
 				t.Fatal("final upload missing")
 			}
-			if err := collector.writeSpool(body); err != nil {
+			if err := collector.writeSpool(*body); err != nil {
 				t.Fatal(err)
 			}
 			firstDone := make(chan struct{})

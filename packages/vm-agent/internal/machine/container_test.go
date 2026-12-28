@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,25 @@ import (
 
 func testSpec(layout Layout) launchSpec {
 	return launchSpec{WorkspaceID: "01WS", Binary: layout.Binary(), EnvFile: layout.SlotEnv("01WS"), Dir: layout.SlotDir("01WS")}
+}
+
+func TestSlotHasOwnNetwork(t *testing.T) {
+	t.Setenv(ownNetworkEnv, "")
+	if SlotHasOwnNetwork() {
+		t.Fatal("a workspace that shares the host's network must not collect machine totals")
+	}
+	config, err := (containerLauncher{}).Prepare(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range config.Env {
+		if name, value, ok := strings.Cut(entry, "="); ok && name == ownNetworkEnv {
+			t.Setenv(name, value)
+		}
+	}
+	if SlotHasOwnNetwork() != (runtime.GOOS == "linux") {
+		t.Errorf("unexpected network ownership on %s", runtime.GOOS)
+	}
 }
 
 func values(args []string, flag string) (out []string) {
@@ -23,28 +43,32 @@ func values(args []string, flag string) (out []string) {
 	return out
 }
 
+func assertContainerIsolation(t *testing.T, layout Layout, name string, args []string) {
+	t.Helper()
+	line := strings.Join(args, " ")
+	for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--network host", "--pid=", "--pid host", "0.0.0.0", layout.State() + ":"} {
+		if strings.Contains(line, forbidden) {
+			t.Errorf("%s has %q: %s", name, forbidden, line)
+		}
+	}
+	for _, mount := range values(args, "--volume") {
+		source, options, _ := strings.Cut(mount, ":")
+		// The slot could replace anything inside its directory with a link to elsewhere.
+		if strings.HasPrefix(source, layout.SlotDir("01WS")+"/") {
+			t.Errorf("%s mounts %s, which the workspace controls", name, source)
+		}
+		if source != layout.SlotDir("01WS") && !strings.HasSuffix(options, ":ro") {
+			t.Errorf("%s can write to %s", name, source)
+		}
+	}
+}
+
 func TestContainersGetNoHoldOnTheMachine(t *testing.T) {
 	layout := Layout{Root: "/opt/sam"}
 	c := containerLauncher{layout: layout, innerProfile: appArmorProfile}
 	slot, inner := c.slotArgs(testSpec(layout)), c.innerArgs(testSpec(layout))
-	for name, args := range map[string][]string{"workspace": slot, "inner docker": inner} {
-		line := strings.Join(args, " ")
-		for _, forbidden := range []string{"--privileged", "docker.sock:", "/var/run", "--network host", "--pid=", "--pid host", "0.0.0.0", layout.State() + ":"} {
-			if strings.Contains(line, forbidden) {
-				t.Errorf("%s has %q: %s", name, forbidden, line)
-			}
-		}
-		for _, mount := range values(args, "--volume") {
-			source, options, _ := strings.Cut(mount, ":")
-			// The slot could replace anything inside its directory with a link to elsewhere.
-			if strings.HasPrefix(source, layout.SlotDir("01WS")+"/") {
-				t.Errorf("%s mounts %s, which the workspace controls", name, source)
-			}
-			if source != layout.SlotDir("01WS") && !strings.HasSuffix(options, ":ro") {
-				t.Errorf("%s can write to %s", name, source)
-			}
-		}
-	}
+	assertContainerIsolation(t, layout, "workspace", slot)
+	assertContainerIsolation(t, layout, "inner docker", inner)
 	// Agents remember absolute paths, so a chat must find its files where they were before it slept.
 	if mounts := values(slot, "--volume"); !slices.Contains(mounts, layout.SlotDir("01WS")+":/workspaces") {
 		t.Errorf("the workspace's files are elsewhere: %v", mounts)

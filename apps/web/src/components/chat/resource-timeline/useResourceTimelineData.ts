@@ -36,6 +36,8 @@ export interface ResourceTimelineData {
   axis: TimeAxis;
   /** Best available data for the window: raw samples where downloaded, overview elsewhere. */
   aggregates: ResourceAggregate[];
+  /** Complete deltas for range totals when detail omits some samples. */
+  networkTotals?: ResourceAggregate[];
   /** Whole-session overview (stable while zooming), for peaks and session totals. */
   overview: ResourceAggregate[];
   /** The whole session at the best detail loaded so far: raw samples where fetched, overview elsewhere. */
@@ -149,15 +151,22 @@ export function useResourceTimelineData(
 
   const overview = useMemo(() => index.chunks.flatMap((chunk) => chunk.overview), [index.chunks]);
 
-  const { aggregates, toolSpans } = useMemo(() => {
+  const { aggregates, networkTotals, toolSpans } = useMemo(() => {
     const merged: ResourceAggregate[] = [];
+    const totals: ResourceAggregate[] | undefined = details.some((d) => d?.downsampled)
+      ? []
+      : undefined;
     const spans: ResourceToolSpan[] = [];
     visibleChunks.forEach((chunk, position) => {
       const detail = details[position];
-      merged.push(...bestOf(chunk, detail));
+      const points = bestOf(chunk, detail);
+      merged.push(...points);
+      // Spike selection preserves gauges but omits byte deltas. Keep the
+      // overview for those chunks alone so full-resolution neighbours stay precise.
+      totals?.push(...(detail?.downsampled ? chunk.overview : points));
       if (detail) spans.push(...detail.toolSpans);
     });
-    return { aggregates: merged, toolSpans: spans };
+    return { aggregates: merged, networkTotals: totals, toolSpans: spans };
   }, [visibleChunks, details]);
 
   const sessionAggregates = useMemo(() => {
@@ -169,6 +178,7 @@ export function useResourceTimelineData(
     index,
     axis,
     aggregates,
+    networkTotals,
     overview,
     sessionAggregates,
     toolSpans,
