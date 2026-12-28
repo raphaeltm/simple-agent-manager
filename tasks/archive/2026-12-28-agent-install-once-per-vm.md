@@ -72,7 +72,8 @@ stops a chat from starting.
 - [x] Old versions are removed; no copy is prepared below the free disk limit:
       `TestAgentCopyPreparationKeepsOneVersionAndNoLeftovers`, `TestAgentCopyNeedsFreeDiskSpace`
 - [x] An agent restart during preparation leaves nothing that is used or that stays behind:
-      `TestAgentCopyRestartRemovesUnfinishedFiles`, `TestAgentCopyPreparationTimesOut`
+      `TestAgentCopyRestartRemovesUnfinishedFiles`, `TestAgentCopyPreparationTimesOut`,
+      `TestAgentCopyStopEndsPreparations`, `TestIntegration_AgentCopy_StopRemovesTheContainer`
 
 ## Local measurements with this code
 

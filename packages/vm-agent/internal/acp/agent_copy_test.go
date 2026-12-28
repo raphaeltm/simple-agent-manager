@@ -376,6 +376,65 @@ func TestAgentCopyPreparationIsNotTiedToTheRequest(t *testing.T) {
 	}
 }
 
+// The VM agent stops while one copy is being prepared and another one waits for its turn.
+func TestAgentCopyStopEndsPreparations(t *testing.T) {
+	f := newFakeDocker(t)
+	f.hook("run", "exec sleep 30")
+	other := testAgentSpec("one")
+	other.agent = "other"
+	for name, spec := range map[string]agentCopySpec{"a": testAgentSpec("one"), "b": other} {
+		if _, err := f.copies.ensure(context.Background(), f.target(name, spec).agentInstallTarget); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); f.calls("run") == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no preparation started")
+		}
+	}
+	removed := f.calls("rm --force " + agentCopyContainer)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	logs := captureLogs(t)
+	f.copies.Stop(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("preparations went on after the stop")
+	}
+	if got := f.calls("rm --force " + agentCopyContainer); got != removed+1 {
+		t.Fatalf("Stop returned before the throwaway container was removed: %d removals, had %d", got, removed)
+	}
+	third := testAgentSpec("one")
+	third.agent = "third"
+	if source := f.ensure(f.target("c", third)); source != agentSourceNetwork {
+		t.Fatalf("install during the shutdown: %s", source)
+	}
+	if f.calls("run") != 1 || len(f.stored()) != 0 || strings.Contains(logs.String(), "prepared; containers keep installing this agent from the network\" agent=third") {
+		t.Fatalf("prepared after the stop: %d runs, stored %v, logs: %s", f.calls("run"), f.stored(), logs)
+	}
+}
+
+// A Docker that does not answer must not hold up the VM agent's shutdown.
+func TestAgentCopyStopWaitsNoLongerThanAllowed(t *testing.T) {
+	f := newFakeDocker(t)
+	f.hook("rm", "exec sleep 1")
+	if _, err := f.copies.ensure(context.Background(), f.target("a", testAgentSpec("one")).agentInstallTarget); err != nil {
+		t.Fatal(err)
+	}
+	for f.calls("rm") == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	f.copies.Stop(ctx)
+	f.copies.mu.Lock()
+	unfinished := len(f.copies.preparing)
+	f.copies.mu.Unlock()
+	if unfinished != 1 {
+		t.Fatal("Stop waited for Docker past its limit")
+	}
+	f.waitPrepared()
+}
+
 func TestAgentCopyPreparationTimesOut(t *testing.T) {
 	f := newFakeDocker(t)
 	f.copies.cfg.PrepareTimeout = 2 * time.Second

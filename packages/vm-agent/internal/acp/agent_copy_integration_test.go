@@ -44,6 +44,35 @@ func preparedCopies(t *testing.T, spec agentCopySpec) *AgentCopies {
 	return copies
 }
 
+// Stopping the VM agent ends the throwaway container, which would otherwise work on by itself.
+func TestIntegration_AgentCopy_StopRemovesTheContainer(t *testing.T) {
+	requireDockerAvailable(t)
+	agentCopyTestPrepare.Lock()
+	defer agentCopyTestPrepare.Unlock()
+	copies := NewAgentCopies(AgentCopyConfig{Dir: filepath.Join(t.TempDir(), "copies"), PrepareTimeout: config.DefaultAgentCopyPrepareTimeout})
+	container := func(flag string) string {
+		out, err := exec.Command("docker", "ps", flag, "--filter", "name=^"+agentCopyContainer+"$").CombinedOutput()
+		if err != nil {
+			t.Fatalf("docker ps: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	copies.prepareInBackground("docker", agentCopySpec{agent: "sleeper", prepare: "sleep 300"})
+	for deadline := time.Now().Add(5 * time.Minute); container("-q") == ""; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the throwaway container did not start")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), config.DefaultGracefulShutdownTimeout)
+	defer cancel()
+	started := time.Now()
+	copies.Stop(ctx)
+	t.Logf("stopped in %v", time.Since(started).Round(time.Millisecond))
+	if left := container("-aq"); left != "" {
+		t.Fatalf("still there: %s", left)
+	}
+}
+
 func dockerSh(t *testing.T, container, user, script string) (string, error) {
 	t.Helper()
 	out, err := exec.Command("docker", "exec", "-u", user, container, "sh", "-c", script).CombinedOutput()

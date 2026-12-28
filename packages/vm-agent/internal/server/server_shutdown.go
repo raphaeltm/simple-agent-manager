@@ -66,6 +66,8 @@ func (s *Server) Stop(ctx context.Context) error {
 
 		// Shutdown HTTP listeners (main and, when enabled, tunnel).
 		stopErr := s.shutdownListeners(ctx)
+		// Last: no request can start a preparation anymore, and a slow Docker delays nothing else.
+		s.acpConfig.AgentCopies.Stop(ctx)
 		s.stopErrMu.Lock()
 		s.stopErr = stopErr
 		s.stopErrMu.Unlock()

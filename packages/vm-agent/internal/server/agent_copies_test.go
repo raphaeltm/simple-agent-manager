@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/workspace/vm-agent/internal/config"
 )
@@ -33,14 +34,12 @@ func TestNewServerKeepsAgentCopiesOnRentedVMsOnly(t *testing.T) {
 		if err != nil {
 			t.Fatalf("role %q: %v", role, err)
 		}
-		t.Cleanup(func() {
-			if srv.resourceMonitor != nil {
-				_ = srv.resourceMonitor.Close()
-			}
+		stop := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			_ = srv.Stop(ctx)
-		})
+		}
+		t.Cleanup(stop)
 		if got := srv.acpConfig.AgentCopies != nil; got != want {
 			t.Errorf("role %q: keeps copies = %v, want %v", role, got, want)
 		}
@@ -48,6 +47,15 @@ func TestNewServerKeepsAgentCopiesOnRentedVMsOnly(t *testing.T) {
 			settings := fmt.Sprintf("%+v", reflect.ValueOf(srv.acpConfig.AgentCopies).Elem().FieldByName("cfg"))
 			if expected := fmt.Sprintf("{Dir:%s/agent-copies PrepareTimeout:3 InstallTimeout:2 MinFreeBytes:1}", dir); settings != expected {
 				t.Errorf("settings %s, want %s", settings, expected)
+			}
+			field := reflect.ValueOf(srv.acpConfig.AgentCopies).Elem().FieldByName("lifecycle")
+			lifecycle := *(*context.Context)(unsafe.Pointer(field.UnsafeAddr()))
+			if lifecycle.Err() != nil {
+				t.Error("preparing copies ended before the server stopped")
+			}
+			stop()
+			if lifecycle.Err() == nil {
+				t.Error("preparing copies goes on after the server stopped")
 			}
 		}
 	}

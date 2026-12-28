@@ -65,8 +65,13 @@ type AgentCopyConfig struct {
 type AgentCopies struct {
 	cfg AgentCopyConfig
 
+	// lifecycle ends preparations when the VM agent stops.
+	lifecycle context.Context
+	stop      context.CancelFunc
+
 	// prepareGate lets one copy be prepared at a time.
-	prepareGate sync.Mutex
+	prepareGate  sync.Mutex
+	preparations sync.WaitGroup
 
 	mu         sync.Mutex
 	preparing  map[string]bool
@@ -74,12 +79,33 @@ type AgentCopies struct {
 }
 
 func NewAgentCopies(cfg AgentCopyConfig) *AgentCopies {
-	// What a VM agent that stopped while preparing left behind; its container ends by itself.
+	// What a VM agent that was killed while preparing left behind; its container ends by itself.
 	unfinished, _ := filepath.Glob(filepath.Join(cfg.Dir, agentCopyTmpPrefix+"*"))
 	for _, path := range unfinished {
 		_ = os.Remove(path)
 	}
-	return &AgentCopies{cfg: cfg, preparing: map[string]bool{}, containers: map[string]chan struct{}{}}
+	lifecycle, stop := context.WithCancel(context.Background())
+	return &AgentCopies{cfg: cfg, lifecycle: lifecycle, stop: stop, preparing: map[string]bool{}, containers: map[string]chan struct{}{}}
+}
+
+// Stop ends the preparation in progress, starts no other, and waits until ctx ends for the
+// throwaway container to be removed: ending the docker client does not end its container.
+func (c *AgentCopies) Stop(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.stop()
+	c.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		c.preparations.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // agentCopySpec describes one agent. Its scripts are literals built from this release's pins.
@@ -242,11 +268,13 @@ func (c *AgentCopies) copyInto(ctx context.Context, stored string, target agentI
 func (c *AgentCopies) prepareInBackground(dockerPath string, spec agentCopySpec) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.preparing[spec.agent] || c.find(spec) != "" {
+	if c.lifecycle.Err() != nil || c.preparing[spec.agent] || c.find(spec) != "" {
 		return
 	}
 	c.preparing[spec.agent] = true
+	c.preparations.Add(1)
 	go func() {
+		defer c.preparations.Done()
 		defer func() {
 			c.mu.Lock()
 			delete(c.preparing, spec.agent)
@@ -254,7 +282,7 @@ func (c *AgentCopies) prepareInBackground(dockerPath string, spec agentCopySpec)
 		}()
 		c.prepareGate.Lock()
 		defer c.prepareGate.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), c.cfg.PrepareTimeout)
+		ctx, cancel := context.WithTimeout(c.lifecycle, c.cfg.PrepareTimeout)
 		defer cancel()
 		started := time.Now()
 		size, err := c.prepare(ctx, dockerPath, spec)
@@ -284,7 +312,7 @@ func (c *AgentCopies) prepare(ctx context.Context, dockerPath string, spec agent
 		defer cancel()
 		_ = exec.CommandContext(cleanup, dockerPath, "rm", "--force", agentCopyContainer).Run()
 	}
-	removeContainer() // left behind by an agent that stopped while preparing
+	removeContainer() // left behind by an agent that was killed while preparing
 	defer removeContainer()
 
 	file, err := os.CreateTemp(c.cfg.Dir, agentCopyTmpPrefix)
@@ -337,7 +365,7 @@ func agentCopyRunArgs(spec agentCopySpec, image string, limit time.Duration) []s
 	return []string{"run", "--rm", "--name", agentCopyContainer, "--log-driver", "none", "--pull", "never",
 		"--user", "0:0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", agentCopyPidsLimit,
 		"--cpu-shares", agentCopyCPUShares, "--oom-score-adj", agentCopyOOMScore,
-		// Its own limit, for when the VM agent stops meanwhile.
+		// Its own limit, for when the VM agent is killed meanwhile.
 		"--entrypoint", "timeout", image, "--kill-after=10", strconv.FormatFloat(limit.Seconds(), 'f', -1, 64), "bash", "-c", spec.prepare}
 }
 
