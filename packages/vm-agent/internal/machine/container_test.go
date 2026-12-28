@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,25 @@ import (
 
 func testSpec(layout Layout) launchSpec {
 	return launchSpec{WorkspaceID: "01WS", Binary: layout.Binary(), EnvFile: layout.SlotEnv("01WS"), Dir: layout.SlotDir("01WS")}
+}
+
+func TestSlotHasOwnNetwork(t *testing.T) {
+	t.Setenv(ownNetworkEnv, "")
+	if SlotHasOwnNetwork() {
+		t.Fatal("a workspace that shares the host's network must not collect machine totals")
+	}
+	config, err := (containerLauncher{}).Prepare(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range config.Env {
+		if name, value, ok := strings.Cut(entry, "="); ok && name == ownNetworkEnv {
+			t.Setenv(name, value)
+		}
+	}
+	if SlotHasOwnNetwork() != (runtime.GOOS == "linux") {
+		t.Errorf("unexpected network ownership on %s", runtime.GOOS)
+	}
 }
 
 func values(args []string, flag string) (out []string) {

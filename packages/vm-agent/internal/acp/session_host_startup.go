@@ -439,7 +439,7 @@ func (h *SessionHost) startAgentProcess(startup *agentStartup) (agentProcess, er
 	if launcher == nil {
 		launcher = DockerExecLauncher{}
 	}
-	return launcher.Start(ProcessConfig{
+	return h.launchObservedProcess(launcher, ProcessConfig{
 		ContainerID:   startup.containerID,
 		ContainerUser: h.config.ContainerUser,
 		AcpCommand:    startup.info.command,

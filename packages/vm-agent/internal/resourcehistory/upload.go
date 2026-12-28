@@ -61,6 +61,7 @@ func (c *Collector) buildUpload(final bool) (uploadBody, bool) {
 	c.gaps = nil
 	c.chunkStartedAt = ended
 	payload := chunkPayload{Version: SourceVersion, Samples: samples, ToolSpans: spans, Gaps: gaps, Notes: []string{"cpuMillis/ioReadBytes/ioWriteBytes are per-sample deltas from monotonic cgroup counters", "tool spans are workload-overlap correlation, not per-process causal attribution"}}
+	payload.NetworkAudit, c.audit = c.audit, nil
 	uncompressed, err := json.Marshal(payload)
 	if err != nil {
 		c.cfg.Logger.Warn("resourcehistory: marshal payload failed", "error", err)

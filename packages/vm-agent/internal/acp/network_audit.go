@@ -1,0 +1,121 @@
+package acp
+
+import (
+	"bufio"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/resourcehistory"
+)
+
+//go:embed network_relay.cjs
+var networkRelay string
+
+type NetworkReport = resourcehistory.NetworkReport
+type networkObserver interface {
+	RecordNetworkReport(NetworkReport)
+}
+
+var relayPassword = regexp.MustCompile("^[a-f0-9]{48}$")
+
+const relayStartupLimit = 5 * time.Second
+
+func wantsNetworkAudit(env []string) bool {
+	enabled := false
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if key == "SAM_NETWORK_AUDIT" {
+			enabled = value == "1"
+		}
+		switch strings.ToLower(key) {
+		case "http_proxy", "https_proxy", "all_proxy":
+			return false
+		}
+	}
+	return enabled
+}
+
+// The relay runs in the workspace, never on a Docker host. Start it without
+// the adapter's credentials. A missing runtime must not block agent launch.
+func attachNetworkAudit(launcher ProcessLauncher, cfg *ProcessConfig, sink networkObserver) func() {
+	noop := func() {}
+	if sink == nil || !wantsNetworkAudit(cfg.EnvVars) {
+		return noop
+	}
+	unavailable := func() {
+		slog.Warn("Workspace HTTPS audit unavailable")
+		sink.RecordNetworkReport(NetworkReport{Incomplete: true})
+	}
+	helper, err := launcher.Start(ProcessConfig{ContainerID: cfg.ContainerID, ContainerUser: cfg.ContainerUser, WorkDir: cfg.WorkDir, AcpCommand: "node", AcpArgs: []string{"-e", networkRelay}})
+	if err != nil {
+		unavailable()
+		return noop
+	}
+	stop := sync.OnceFunc(func() { _ = helper.Stop() })
+	go func() { _, _ = io.Copy(io.Discard, helper.Stderr()) }()
+	ready := make(chan string, 1)
+	go func() {
+		defer close(ready)
+		scanner := bufio.NewScanner(helper.Stdout())
+		scanner.Buffer(make([]byte, 1024), 1024)
+		if !scanner.Scan() {
+			return
+		}
+		var hello struct {
+			Port     int
+			Password string
+		}
+		if json.Unmarshal(scanner.Bytes(), &hello) != nil || hello.Port < 1 || hello.Port > 65535 || !relayPassword.MatchString(hello.Password) {
+			return
+		}
+		ready <- fmt.Sprintf("http://sam:%s@127.0.0.1:%d", hello.Password, hello.Port)
+		for scanner.Scan() {
+			var r NetworkReport
+			if json.Unmarshal(scanner.Bytes(), &r) == nil {
+				sink.RecordNetworkReport(r)
+			}
+		}
+		if scanner.Err() != nil {
+			unavailable()
+		}
+	}()
+	select {
+	case endpoint := <-ready:
+		if endpoint != "" {
+			if cfg.SecretEnvKeys == nil {
+				cfg.SecretEnvKeys = map[string]bool{}
+			}
+			for _, key := range []string{"HTTPS_PROXY", "https_proxy"} {
+				cfg.SecretEnvKeys[key] = true
+				cfg.EnvVars = append(cfg.EnvVars, key+"="+endpoint)
+			}
+			return stop
+		}
+	case <-time.After(relayStartupLimit):
+	}
+	stop()
+	unavailable()
+	return noop
+}
+
+func (h *SessionHost) launchObservedProcess(launcher ProcessLauncher, cfg ProcessConfig) (agentProcess, error) {
+	observer, _ := h.config.ToolLifecycleObserver.(networkObserver)
+	if observer == nil || !wantsNetworkAudit(cfg.EnvVars) {
+		return launcher.Start(cfg)
+	}
+	stop := attachNetworkAudit(launcher, &cfg, observer)
+	p, err := launcher.Start(cfg)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	go func() { <-p.waitDone; stop() }()
+	return p, nil
+}

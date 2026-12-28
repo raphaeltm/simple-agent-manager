@@ -49,6 +49,8 @@ type Config struct {
 	// ReadCounters measures the workspace in place of ContainerID and its cgroup, where the agent
 	// cannot see either (a workspace on a person's own machine).
 	ReadCounters func(context.Context) (Counters, error)
+	// OwnNetwork enables /proc/self counters only inside an isolated Linux machine slot.
+	OwnNetwork bool
 }
 
 type Attribution struct {
@@ -62,7 +64,8 @@ type Attribution struct {
 }
 
 type Collector struct {
-	cfg Config
+	audit *auditBatch
+	cfg   Config
 
 	mu             sync.Mutex
 	started        bool
@@ -70,6 +73,7 @@ type Collector struct {
 	lastSampleAt   time.Time
 	lastCounters   *Counters
 	cgroupPath     string
+	network        networkTarget
 	diskUnmeasured bool
 	sequence       int64
 	samples        []Sample
@@ -94,6 +98,8 @@ type Sample struct {
 	MemoryWorkingSetBytes *uint64 `json:"memoryWorkingSetBytes,omitempty"`
 	IOReadBytes           uint64  `json:"ioReadBytes,omitempty"`
 	IOWriteBytes          uint64  `json:"ioWriteBytes,omitempty"`
+	NetworkReceivedBytes  *uint64 `json:"networkReceivedBytes,omitempty"`
+	NetworkSentBytes      *uint64 `json:"networkSentBytes,omitempty"`
 	OOM                   uint64  `json:"oom,omitempty"`
 	OOMKill               uint64  `json:"oomKill,omitempty"`
 	PidsCurrent           uint64  `json:"pidsCurrent,omitempty"`
@@ -113,11 +119,12 @@ type ToolSpan struct {
 }
 
 type chunkPayload struct {
-	Version   int              `json:"version"`
-	Samples   []Sample         `json:"samples"`
-	ToolSpans []ToolSpan       `json:"toolSpans"`
-	Gaps      []map[string]any `json:"gaps,omitempty"`
-	Notes     []string         `json:"notes,omitempty"`
+	NetworkAudit *auditBatch      `json:"networkAudit,omitempty"`
+	Version      int              `json:"version"`
+	Samples      []Sample         `json:"samples"`
+	ToolSpans    []ToolSpan       `json:"toolSpans"`
+	Gaps         []map[string]any `json:"gaps,omitempty"`
+	Notes        []string         `json:"notes,omitempty"`
 }
 
 type summaryPayload struct {
@@ -433,6 +440,7 @@ func (c *Collector) sampleFromCounters(now time.Time, counters Counters) Sample 
 	sample.PidsCurrent = counters.PidsCurrent
 	if c.lastCounters != nil {
 		sample.IntervalMillis = now.Sub(c.lastSampleAt).Milliseconds()
+		sample.NetworkReceivedBytes, sample.NetworkSentBytes = networkDelta(c.lastCounters.network, counters.network)
 		if counters.CPUUsageUsec >= c.lastCounters.CPUUsageUsec {
 			sample.CPUMillis = int64((counters.CPUUsageUsec - c.lastCounters.CPUUsageUsec) / 1000)
 		} else {

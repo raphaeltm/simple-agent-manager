@@ -10,19 +10,20 @@ import (
 	"strings"
 )
 
-func (c *Collector) resolveCgroupPath(ctx context.Context) (string, error) {
+func (c *Collector) resolveCgroupPath(ctx context.Context) (string, string, error) {
 	if c.cfg.ContainerID == nil {
-		return "", errors.New("container resolver unavailable")
+		return "", "", errors.New("container resolver unavailable")
 	}
 	containerID, err := c.cfg.ContainerID(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	containerID = strings.TrimSpace(containerID)
 	if containerID == "" {
-		return "", errors.New("container id unavailable")
+		return "", "", errors.New("container id unavailable")
 	}
-	return ResolveCgroupPath(ctx, c.cfg.CgroupRoot, c.cfg.ProcRoot, containerID)
+	path, err := ResolveCgroupPath(ctx, c.cfg.CgroupRoot, c.cfg.ProcRoot, containerID)
+	return path, containerID, err
 }
 
 type errCgroupPathFound struct{ path string }

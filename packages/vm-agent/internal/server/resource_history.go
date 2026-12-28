@@ -13,6 +13,7 @@ import (
 
 	"github.com/workspace/vm-agent/internal/config"
 	"github.com/workspace/vm-agent/internal/container"
+	"github.com/workspace/vm-agent/internal/machine"
 	"github.com/workspace/vm-agent/internal/resourcehistory"
 )
 
@@ -21,6 +22,14 @@ const maxMachineUsageBytes = 4 << 10
 type resourceHistoryObserver struct {
 	server      *Server
 	workspaceID string
+}
+
+func (o resourceHistoryObserver) RecordNetworkReport(r resourcehistory.NetworkReport) {
+	if o.server != nil {
+		if c := o.server.resourceHistoryCollector(o.workspaceID); c != nil {
+			c.RecordNetworkReport(r)
+		}
+	}
 }
 
 func (o resourceHistoryObserver) RecordACPToolCall(toolCallID string, status string, kind string, toolName string, at time.Time) {
@@ -121,6 +130,7 @@ func (s *Server) ensureResourceHistoryForRuntime(runtime *WorkspaceRuntime) {
 		MaxSamples:      s.config.ResourceHistoryMaxSamples,
 		ContainerID:     s.resourceHistoryContainerResolver(runtime.ContainerLabelValue),
 		ReadCounters:    s.machineUsageReader(),
+		OwnNetwork:      s.config.ResourceUsageURL != "" && machine.SlotHasOwnNetwork(),
 		CallbackToken: func() string {
 			return s.callbackTokenForWorkspace(workspaceID)
 		},
