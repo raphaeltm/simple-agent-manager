@@ -117,32 +117,44 @@ Refused, each needing a test:
 - Opening a conversation while the previous agent process still runs in the container.
 - Opening anything before host setup ends (setup restarts Docker, which cuts every `docker exec`).
 
-Bound (rule 81): host setup, then 10 attempts of at most 3 minutes, 10 seconds apart: 31.5 minutes.
+Bound (rule 81): host setup (at most 15 minutes), then 10 attempts of at most 3 minutes, 10 seconds apart: 15 + 30 + 1.5 = 46.5 minutes, under the 60-minute prompt expiry.
 
 ## Implementation Checklist
 
 - [x] Move the task to active; fix the link in the archived proxy task
 - [ ] Reproduce on staging with current `main`: SIGTERM and SIGKILL, idle and mid-reply; record what happens
-- [ ] Name the leftover child that holds the stop for 90 s, from the node itself
+- [x] Name the leftover child that holds the stop for 90 s, from the node itself (docker run --sig-proxy=false; PR #3342)
 - [x] Send the design to the coordinator and wait for the reply before building the restore path
 - [x] Transition table for the restore (states, events, durable effects, refused operations)
 - [ ] Fix the slow stop (own first PR)
-- [ ] Keep one file per chat on rented VMs too; delete it when the chat or workspace ends; skip and record a
+- [x] Keep one file per chat on rented VMs too; delete it when the chat or workspace ends; skip and record a
       malformed file; at start remove files of workspaces that no longer exist
-- [ ] At start: bring back workspaces as running, list remembered chats as `starting` before HTTP is served,
+- [x] At start: bring back workspaces as running, list remembered chats as `starting` before HTTP is served,
       open them after host setup; no chat delays the node's readiness or another chat
-- [ ] End the previous coding agent in the container before opening the conversation again
-- [ ] Last attempt starts the agent fresh; a prompt that finds no agent starts it too
-- [ ] Report the restored chat with "turn cut off" yes or no; SAM queues the existing continuation once,
+- [x] End the previous coding agent in the container before opening the conversation again
+- [x] Last attempt starts the agent fresh; a prompt that finds no agent starts it too
+- [x] Report the restored chat with "turn cut off" yes or no; SAM queues the existing continuation once,
       with a restart notice
-- [ ] Cap automatic continuations per chat (count in a time window, reset by a turn that completes); at the
+- [x] Cap automatic continuations per chat (count in a time window, reset by a turn that completes); at the
       cap, stop and show why
-- [ ] Visible "agent restarting" state; each restore attempt and its reason stored for later queries
-- [ ] Refusals: "agent could not be started again" instead of "snapshot missing"; the 60-minute expiry is
+- [x] Visible "agent restarting" state; each restore attempt and its reason stored for later queries
+- [x] Refusals: "agent could not be started again" instead of "snapshot missing"; the 60-minute expiry is
       visible with its reason
 - [ ] Own Linux machines included, with a live proof; Macs only if a test turn is available, else unchanged
       with a tracked follow-up
 - [ ] Real-restart tests (idle, mid-turn, prompt while `starting`, sleep and wake after a restore, no second
       coding agent, one failing chat beside a healthy one); each new guard removed once to see its test fail
-- [ ] Docs in the same commits as behaviour changes
+- [x] Docs in the same commits as behaviour changes
 - [ ] Live proof on the final head (Claude and Codex), staging MP4, cleanup
+
+## Verification Notes (2026-12-28, take-over)
+
+- Mutation proofs, API (`agent-restart-report.test.ts`, `vm-prompt-delivery-task-starting.test.ts`): cap, window,
+  once-per-turn, no-task, given-up, idle-only, delivery id, merged attempts, handler, never_slept, snapshot-missing,
+  awake branch, awake expiry and human-only each turn at least one test red.
+- Task liveness: a host listed `starting` keeps the task through the real stuck-task sweep; reading `starting` as
+  stopped turns that test red. Removing it from the live set alone leaves it "unknown", which also keeps the task.
+- VM agent: resuming chats one after another turns `TestAChatThatHangsOnItsWayBackDoesNotHoldUpAnother` red in 10 s;
+  dropping the "running" upsert turns `TestAgentRestartOnARentedVMKeepsItsChats/killed` red.
+- After every attempt fails (including the fresh start) the VM lists no host and the existing verdict applies; the
+  next prompt starts the agent (`resumeForPrompt`).
