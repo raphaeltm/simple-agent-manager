@@ -123,7 +123,7 @@ func (h hostTools) installRPMDocker(ctx context.Context, version string) toolRes
 	}
 	// The native confirmation is the trial: no package has changed or downloaded yet. Only
 	// after the entire resolved plan passes the guard does the process receive a fixed 'y'.
-	args := slices.Concat(dnfSafety, []string{"--downloadonly", "upgrade"}, installed)
+	args := slices.Concat(dnfSafety, []string{"upgrade", "--downloadonly"}, installed)
 	if err := confirm(prepare, args, check); err != nil {
 		return dnfFailure(err, problemSources)
 	}
@@ -229,7 +229,7 @@ func readDNFPlan(text string) (plan []dnfChange, others []string, err error) {
 				continue
 			}
 			// These messages are emitted to stderr between the summary and confirmation.
-			if strings.HasPrefix(line, "Total size of inbound packages is ") || strings.HasPrefix(line, "After this operation, ") {
+			if strings.HasPrefix(line, "Total size of inbound packages is ") || strings.HasPrefix(line, "After this operation, ") || line == "The operation will only download packages for the transaction." {
 				continue
 			}
 			return bad()

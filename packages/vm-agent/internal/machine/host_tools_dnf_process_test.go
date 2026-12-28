@@ -38,7 +38,7 @@ func TestDNFConfirmationChecksEveryByteBeforeAnswering(t *testing.T) {
 			}
 			return nil
 		}}
-		text := dnfFixture(t, "dnf5-fedora43-upgrade") + "\n" + dnfConfirmationPrompt
+		text := dnfFixture(t, "dnf5-fedora43-upgrade") + "\nThe operation will only download packages for the transaction.\n" + dnfConfirmationPrompt
 		for i := range len(text) {
 			if _, err := gate.Write([]byte{text[i]}); err != nil {
 				t.Fatal(err)

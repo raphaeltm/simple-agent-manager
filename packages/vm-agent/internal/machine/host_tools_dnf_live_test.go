@@ -39,7 +39,7 @@ func TestDNFLivePackageTransaction(t *testing.T) {
 		expected = plan
 		return nil
 	}
-	if err := runConfirmedDNF(ctx, slices.Concat(dnfSafety, []string{"--downloadonly", "upgrade"}, installed), check); err != nil {
+	if err := runConfirmedDNF(ctx, slices.Concat(dnfSafety, []string{"upgrade", "--downloadonly"}, installed), check); err != nil {
 		t.Fatal(err)
 	}
 	if len(expected) == 0 {

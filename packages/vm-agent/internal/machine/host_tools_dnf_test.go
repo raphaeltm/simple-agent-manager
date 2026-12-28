@@ -94,7 +94,11 @@ func TestDNFUpdateUsesOnlyCompiledNames(t *testing.T) {
 		if i == 1 {
 			mode = "--cacheonly"
 		}
-		want := slices.Concat(dnfSafety, []string{mode, "upgrade", "containerd", "docker-cli", "moby-engine", "moby-filesystem", "runc"})
+		options := []string{"upgrade", mode}
+		if i == 1 {
+			options = []string{mode, "upgrade"}
+		}
+		want := slices.Concat(dnfSafety, options, []string{"containerd", "docker-cli", "moby-engine", "moby-filesystem", "runc"})
 		if !slices.Equal(call, want) {
 			t.Fatalf("unexpected command %v", call)
 		}
