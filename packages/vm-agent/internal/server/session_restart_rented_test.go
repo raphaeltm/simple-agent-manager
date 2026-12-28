@@ -941,7 +941,9 @@ func TestAChatBroughtBackSleepsAndWakes(t *testing.T) {
 	vm := newRentedVM(t)
 	before := vm.startAgent("success")
 	vm.startChat(before, "session")
-	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready" }, "the chat")
+	waitUntil(t, func() bool {
+		return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "ready"
+	}, "the chat")
 
 	after := vm.startAgent("success")
 	resumeAndWait(t, after)
