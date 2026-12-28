@@ -251,6 +251,10 @@ func (s *Server) getOrCreateSessionHostForRestore(ctx context.Context, hostKey, 
 	// already hold it and prohibit recovery through their explicit options.
 	if runtime != nil {
 		s.recoverSessionHostContainer(ctx, runtime, workspaceID, options)
+		if err := s.endPreviousAgents(ctx, runtime); err != nil {
+			slog.Error("Coding agent not started: an earlier one may still work in the workspace", "workspace", workspaceID, "sessionId", sessionID, "error", err)
+			return nil
+		}
 	}
 	s.sessionHostMu.Lock()
 	defer s.sessionHostMu.Unlock()

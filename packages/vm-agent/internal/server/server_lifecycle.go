@@ -102,7 +102,7 @@ func (s *Server) StopAllWorkspacesAndSessions() {
 	s.workspaceMu.Unlock()
 
 	for _, workspaceID := range workspaceIDs {
-		if s.config != nil && s.config.ResumeSessionsOnStart {
+		if s.remembersSessions() {
 			s.endAgentsUntilNextStart(workspaceID)
 			continue
 		}

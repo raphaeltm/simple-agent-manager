@@ -290,9 +290,11 @@ func (s *Server) startAgentWithPromptObserved(host *acp.SessionHost, workspaceID
 		slog.Info("Agent already running, skipping SelectAgent",
 			"workspace", workspaceID, "session", sessionID)
 	} else {
+		s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
 		host.SelectAgent(ctx, agentType)
 
 		if host.Status() != acp.HostReady {
+			s.rememberTurnEnded(sessionID, false)
 			errMsg := "Agent failed to start for task-driven session"
 			slog.Error(errMsg, "workspace", workspaceID, "session", sessionID, "status", string(host.Status()))
 			s.appendNodeEvent(workspaceID, "error", "agent_session.start_failed", errMsg, map[string]interface{}{

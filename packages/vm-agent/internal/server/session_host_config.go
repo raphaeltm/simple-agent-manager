@@ -220,6 +220,40 @@ func (s *Server) recoverSessionHostContainer(ctx context.Context, runtime *Works
 	}
 }
 
+// endPreviousAgents runs before the first coding agent this process starts in a workspace that was
+// there before it. The caller owns the workspace lifecycle lock, and no agent of this process runs in
+// the container yet. Two agents must never work in the same files, so an error means: not now.
+func (s *Server) endPreviousAgents(ctx context.Context, runtime *WorkspaceRuntime) error {
+	if !runtime.PreviousAgents {
+		return nil
+	}
+	// Host setup restarts Docker, which would cut off both this and the new agent.
+	if err := s.waitForSystemProvisioning(ctx); err != nil {
+		return err
+	}
+	resolver := s.containerResolverForLabelContext(runtime.ContainerLabelValue)
+	if resolver == nil {
+		return nil
+	}
+	containerID, err := resolver(ctx)
+	if err != nil {
+		return err
+	}
+	ended, err := endPreviousContainerAgents(ctx, containerID)
+	if err != nil {
+		return err
+	}
+	runtime.PreviousAgents = false
+	if ended > 0 {
+		slog.Info("Ended the coding agent an earlier run left in the workspace", "workspace", runtime.ID, "processes", ended)
+	}
+	return nil
+}
+
+var endPreviousContainerAgents = func(ctx context.Context, containerID string) (int, error) {
+	return acp.EndPreviousContainerAgents(ctx, "", containerID, 0)
+}
+
 func (s *Server) configureLegacySessionHostWorktree(cfg *acp.GatewayConfig, workspaceID, requestedWorktree string) {
 	if requestedWorktree != "" {
 		containerID, defaultWorkDir, user, resolveErr := s.resolveContainerForWorkspace(workspaceID)

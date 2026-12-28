@@ -1,0 +1,346 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/agentsessions"
+	"github.com/workspace/vm-agent/internal/auth"
+	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/persistence"
+)
+
+// rentedVM is the disk of a rented VM and the SAM it reports to. Each agent on it is a separate Server
+// that shares nothing with the one before it but that disk.
+type rentedVM struct {
+	t       *testing.T
+	dir     string
+	control *httptest.Server
+	store   *persistence.Store
+
+	mu         sync.Mutex
+	activities []string // what the chat's agent said it was doing
+}
+
+// told returns what SAM was told since the last call.
+func (vm *rentedVM) told() string {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	told := strings.Join(vm.activities, " ")
+	vm.activities = nil
+	return told
+}
+
+func newRentedVM(t *testing.T) *rentedVM {
+	bin := t.TempDir()
+	installACPAdapterFixtureShims(t, bin)
+	vm := &rentedVM{t: t, dir: t.TempDir()}
+	vm.control = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := map[string]any{}
+		var report struct{ Activity string }
+		if strings.HasSuffix(r.URL.Path, "/activity") && json.NewDecoder(r.Body).Decode(&report) == nil {
+			vm.mu.Lock()
+			vm.activities = append(vm.activities, report.Activity)
+			vm.mu.Unlock()
+		}
+		if strings.HasSuffix(r.URL.Path, "/agent-key") {
+			answer = map[string]any{"apiKey": "test-only", "credentialKind": "api-key", "credentialSource": "user", "credentialReference": "cc_credentials:provider-1", "credentialGeneration": 1, "credentialProvider": "anthropic", "providerMode": "direct"}
+		}
+		if strings.HasSuffix(r.URL.Path, "/runtime-assets") {
+			answer = map[string]any{"workspaceId": "ws", "envVars": []any{}, "files": []any{}}
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	}))
+	t.Cleanup(vm.control.Close)
+	return vm
+}
+
+// startAgent is a new agent process on the VM. agent says how the coding agent behaves.
+func (vm *rentedVM) startAgent(agent string) *Server {
+	vm.t.Helper()
+	if vm.store != nil {
+		vm.store.Close()
+	}
+	s, _ := newMcpTestServer(vm.t)
+	s.store.Close()
+	store, err := persistence.Open(filepath.Join(vm.dir, "state.db"))
+	if err != nil {
+		vm.t.Fatal(err)
+	}
+	vm.t.Cleanup(func() { store.Close() })
+	if err := store.SetCallbackTokenEncryptionSecret("node-secret"); err != nil {
+		vm.t.Fatal(err)
+	}
+	s.sessionManager = auth.NewSessionManager("session", false, time.Hour)
+	vm.store, s.store = store, store
+	s.config.Role, s.config.PersistenceDBPath, s.config.ControlPlaneURL = config.RoleWorkspace, filepath.Join(vm.dir, "state.db"), vm.control.URL
+	s.acpConfig = acp.GatewayConfig{ControlPlaneURL: vm.control.URL, CallbackToken: "test-token", NodeID: "node-test", ContainerWorkDir: vm.dir,
+		ProcessLauncher: providerLimitFixtureLauncher{json.RawMessage(agent)}, SettingsResolved: true}
+	vm.t.Cleanup(func() { s.stopSessionHostsForWorkspace("ws") })
+	return s
+}
+
+// startChat goes through the request SAM starts a chat with.
+func (vm *rentedVM) startChat(s *Server, id string) {
+	vm.t.Helper()
+	s.upsertWorkspaceRuntime("ws", "owner/repo", "main", "running", "token", workspaceRuntimeOpts{ProjectID: "project", ChatSessionID: "chat"})
+	if _, _, err := s.agentSessions.CreateRouted("ws", id, "", "", "project", "chat"); err != nil {
+		vm.t.Fatal(err)
+	}
+	if err := s.store.InsertTab(persistence.Tab{ID: id, WorkspaceID: "ws", Type: "chat"}); err != nil {
+		vm.t.Fatal(err)
+	}
+	w := nodeManagementPOST(vm.t, s, s.handleStartAgentSession, "ws", id, "/", map[string]any{"agentType": "claude-code", "initialPrompt": "begin"})
+	if w.Code != http.StatusAccepted {
+		vm.t.Fatalf("start: %d %s", w.Code, w.Body)
+	}
+}
+
+func (vm *rentedVM) record(s *Server, id string) rememberedSession {
+	remembered, _ := s.readRememberedSession(rememberedSessionName(id))
+	return remembered
+}
+
+// listed is what SAM reads to decide whether a chat still has its agent.
+func (vm *rentedVM) listed(s *Server, id string) string {
+	vm.t.Helper()
+	w := nodeManagementPOST(vm.t, s, s.handleListAgentSessions, "ws", id, "/", nil)
+	var body struct {
+		Sessions []struct{ ID, HostStatus string }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		vm.t.Fatalf("%v: %s", err, w.Body)
+	}
+	for _, session := range body.Sessions {
+		if session.ID == id {
+			return session.HostStatus
+		}
+	}
+	return "absent"
+}
+
+func (vm *rentedVM) prompt(s *Server, id, delivery string) int {
+	return nodeManagementPOST(vm.t, s, s.handleSendPrompt, "ws", id, "/", map[string]any{
+		"prompt": "go on", "messageId": "message-" + delivery, "deliveryId": delivery, "protocolVersion": vmExecutionProtocolVersion}).Code
+}
+
+func (vm *rentedVM) answered(s *Server, id, delivery string) func() bool {
+	return func() bool {
+		receipt, err := s.store.GetPromptDelivery("ws", id, delivery, s.executionRuntimeID)
+		return err == nil && receipt.State == persistence.PromptReceiptCompleted
+	}
+}
+
+// The agent of a rented VM restarts while a chat is in the middle of its work.
+func TestAgentRestartOnARentedVMKeepsItsChats(t *testing.T) {
+	for name, end := range map[string]func(*Server){
+		"killed": func(*Server) {}, "clean restart": (*Server).StopAllWorkspacesAndSessions,
+	} {
+		t.Run(name, func(t *testing.T) {
+			vm := newRentedVM(t)
+			before := vm.startAgent("hang")
+			vm.startChat(before, "session")
+			waitUntil(t, func() bool { return vm.listed(before, "session") == "prompting" }, "the first turn")
+			end(before)
+			// Whatever the old process still says in its last moments is not the end of the work.
+			if vm.record(before, "session").TurnStartedAt == 0 {
+				t.Fatal("the cut-off turn was recorded as finished")
+			}
+
+			after := vm.startAgent("success")
+			ready := after.BeginSystemProvisioning()
+			after.ResumeRememberedSessions()
+			if status := vm.listed(after, "session"); status != "starting" {
+				t.Fatalf("SAM reads %q before host setup is done", status)
+			}
+			if runtime := after.workspaces["ws"]; runtime.Status != "running" || runtime.CallbackToken != "token" {
+				t.Fatalf("workspace came back as %+v", runtime)
+			}
+			if code := vm.prompt(after, "session", "early"); code != http.StatusNotFound {
+				t.Fatalf("a prompt SAM has to send again was answered %d", code)
+			}
+			time.Sleep(50 * time.Millisecond)
+			if after.sessionHosts["ws:session"] != nil {
+				t.Fatal("the coding agent was started before host setup was done")
+			}
+			ready(nil)
+			waitUntil(t, func() bool { return vm.listed(after, "session") == "ready" }, "the chat")
+			if session, _ := after.agentSessions.Get("ws", "session"); session.AcpSessionID != "fixture-provider-session" {
+				t.Fatalf("another conversation: %+v", session)
+			}
+			if code := vm.prompt(after, "session", "early"); code != http.StatusAccepted {
+				t.Fatalf("prompt after the restart: %d", code)
+			}
+			waitUntil(t, vm.answered(after, "session", "early"), "the answer")
+			waitUntil(t, func() bool { return vm.record(after, "session").TurnStartedAt == 0 }, "the end of the turn on record")
+		})
+	}
+}
+
+// A chat whose conversation cannot be opened is worked in again without its history, and does not
+// hold up the one beside it.
+func TestAChatThatCannotBeReopenedStartsAnew(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 0
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" }, "the conversation")
+
+	after := vm.startAgent("lost")
+	original := restoreResumedSessionAgent
+	defer func() { restoreResumedSessionAgent = original }()
+	var tries atomic.Int32
+	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, conversation, attempt string) error {
+		tries.Add(1)
+		return original(ctx, host, agentType, conversation, attempt)
+	}
+	resumeAndWait(t, after)
+	time.Sleep(50 * time.Millisecond) // reports travel beside the work
+	if told := vm.told(); strings.Contains(told, "error") || !strings.HasSuffix(told, "idle") {
+		t.Errorf("SAM ends a chat that reports an error, and was told %q", told)
+	}
+	if tries.Load() != sessionResumeAttempts-1 {
+		t.Errorf("tried the old conversation %d times", tries.Load())
+	}
+	if got := vm.record(after, "session").Conversation; got != "fixture-new-session" {
+		t.Errorf("conversation on record: %q", got)
+	}
+	if code := vm.prompt(after, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("prompt: %d", code)
+	}
+	waitUntil(t, vm.answered(after, "session", "next"), "the answer")
+}
+
+// When every attempt failed SAM may read that the agent is gone, and the next prompt tries again.
+func TestAPromptStartsAChatThatWasGivenUp(t *testing.T) {
+	delay, restore, start := sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent
+	sessionResumeDelay = 0
+	defer func() {
+		sessionResumeDelay, restoreResumedSessionAgent, startResumedSessionAgent = delay, restore, start
+	}()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" }, "the conversation")
+
+	after := vm.startAgent("success")
+	broken := errors.New("no network")
+	var attempts atomic.Int32
+	restoreResumedSessionAgent = func(context.Context, *acp.SessionHost, string, string, string) error { attempts.Add(1); return broken }
+	startResumedSessionAgent = func(context.Context, *acp.SessionHost, string) error { attempts.Add(1); return broken }
+	resumeAndWait(t, after)
+	if attempts.Load() != sessionResumeAttempts || vm.listed(after, "session") != "" {
+		t.Fatalf("%d attempts, listed as %q", attempts.Load(), vm.listed(after, "session"))
+	}
+	// SAM repeats the prompt while the agent starts, and that must not start a second one.
+	attempts.Store(0)
+	release := make(chan struct{})
+	startResumedSessionAgent = start
+	restoreResumedSessionAgent = func(ctx context.Context, host *acp.SessionHost, agentType, conversation, attempt string) error {
+		attempts.Add(1)
+		<-release
+		return restore(ctx, host, agentType, conversation, attempt)
+	}
+	for range 3 {
+		if code := vm.prompt(after, "session", "next"); code != http.StatusNotFound && code != http.StatusConflict {
+			t.Errorf("prompt while the agent starts: %d", code)
+		}
+		waitUntil(t, func() bool { return attempts.Load() > 0 }, "a start")
+		after.resumeForPrompt("ws", "session") // whatever the prompt found: a host is there by now
+	}
+	time.Sleep(20 * time.Millisecond)
+	if attempts.Load() != 1 {
+		t.Errorf("%d starts at the same time", attempts.Load())
+	}
+	close(release)
+	waitUntil(t, func() bool {
+		return vm.prompt(after, "session", "next") == http.StatusOK || vm.answered(after, "session", "next")()
+	}, "the answer")
+}
+
+func TestOnlyChatsThatAreStillWantedComeBack(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	for _, id := range []string{"session", "stopped", "garbled"} {
+		vm.startChat(before, id)
+		waitUntil(t, func() bool { return vm.record(before, id).Conversation != "" && vm.listed(before, id) == "ready" }, id)
+	}
+	if w := nodeManagementPOST(t, before, before.handleStopAgentSession, "ws", "stopped", "/", nil); w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	file := func(id string) string {
+		return filepath.Join(before.rememberedSessionsDir(), rememberedSessionName(id))
+	}
+	if _, err := os.Stat(file("stopped")); !os.IsNotExist(err) {
+		t.Errorf("the settings of a stopped chat were kept: %v", err)
+	}
+	if err := os.WriteFile(file("garbled"), []byte(`{"WorkspaceID":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Its workspace was deleted by an agent that knew nothing about these files.
+	if err := before.writeRememberedSession(rememberedSession{WorkspaceID: "deleted", SessionID: "orphan", AgentType: "claude-code", Status: agentsessions.StatusRunning}); err != nil {
+		t.Fatal(err)
+	}
+
+	after := vm.startAgent("success")
+	resumeAndWait(t, after)
+	for id, want := range map[string]string{"session": "ready", "stopped": "absent", "garbled": "absent", "orphan": "absent"} {
+		if got := vm.listed(after, id); got != want {
+			t.Errorf("%s is listed as %q", id, got)
+		}
+	}
+	if names := after.rememberedSessionNames(); len(names) != 1 || names[0] != "session.json" {
+		t.Errorf("kept %v", names)
+	}
+	if after.workspaces["deleted"] != nil {
+		t.Error("a deleted workspace came back")
+	}
+
+	// The workspace goes, and a late word from its coding agent must not bring the file back.
+	remembered := vm.record(after, "session")
+	after.removeWorkspaceRuntime("ws")
+	after.rememberedSessionsMu.Lock()
+	after.saveRememberedSession(remembered)
+	after.rememberedSessionsMu.Unlock()
+	if names := after.rememberedSessionNames(); len(names) != 0 {
+		t.Errorf("kept %v for a workspace that is gone", names)
+	}
+}
+
+// The owner stops the chat while it is on its way back.
+func TestAChatStoppedDuringItsReturnStaysStopped(t *testing.T) {
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.listed(before, "session") == "ready" }, "the chat")
+
+	after := vm.startAgent("success")
+	ready := after.BeginSystemProvisioning()
+	after.ResumeRememberedSessions()
+	if w := nodeManagementPOST(t, after, after.handleStopAgentSession, "ws", "session", "/", nil); w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body)
+	}
+	ready(nil)
+	waitUntil(t, func() bool {
+		after.sessionHostMu.Lock()
+		defer after.sessionHostMu.Unlock()
+		return len(after.resumingSessions) == 0
+	}, "the chat to be settled")
+	session, _ := after.agentSessions.Get("ws", "session")
+	if session.Status != agentsessions.StatusStopped || after.sessionHosts["ws:session"] != nil {
+		t.Errorf("a stopped chat runs again: %+v", session)
+	}
+}

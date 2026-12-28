@@ -11,6 +11,21 @@ type sessionErrorUpdater interface {
 	MarkError(workspaceID, sessionID, agentType, message string) error
 }
 
+// RetryFailedStart says that the caller tries again when the agent does not start. SAM ends a chat
+// whose agent reports an error, so until the last try a failure is only reported as recovering.
+func (h *SessionHost) RetryFailedStart(retry bool) { h.retryFailedStart.Store(retry) }
+
+func (h *SessionHost) publishSelectionFailure(agentType, message string) {
+	if h.retryFailedStart.Load() {
+		h.broadcastAgentStatus(StatusRecovering, agentType, "")
+		h.reportActivity("recovering")
+		return
+	}
+	h.broadcastAgentStatus(StatusError, agentType, message)
+	h.persistAgentSelectionFailure(agentType, message)
+	h.reportActivity("error")
+}
+
 func (h *SessionHost) persistAgentSelectionFailure(agentType, message string) {
 	message = redactAgentDiagnosticText(message)
 	if updater, ok := h.config.SessionManager.(sessionErrorUpdater); ok && h.config.SessionID != "" {

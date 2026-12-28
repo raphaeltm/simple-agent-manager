@@ -81,7 +81,7 @@ func testChatResumes(t *testing.T, end func(*Server)) {
 		}
 		return nil
 	}
-	s.resumeRememberedSession(filepath.Base(files[0]))
+	resumeAndWait(t, s)
 
 	if want := []string{"claude-code conversation-1", "claude-code conversation-1"}; !reflect.DeepEqual(asked, want) {
 		t.Fatalf("asked for %v", asked)
@@ -105,7 +105,19 @@ func testChatResumes(t *testing.T, end func(*Server)) {
 	}
 }
 
+// resumeAndWait does what main does when the agent starts, and waits until no chat is on its way.
+func resumeAndWait(t *testing.T, s *Server) {
+	t.Helper()
+	s.ResumeRememberedSessions()
+	waitUntil(t, func() bool {
+		s.sessionHostMu.Lock()
+		defer s.sessionHostMu.Unlock()
+		return len(s.resumingSessions) == 0
+	}, "every chat to be settled")
+}
+
 func loseMemory(s *Server) {
+	s.agentsEnding = false
 	s.agentSessions = agentsessions.NewManager()
 	s.sessionHosts, s.sessionMcpServers = map[string]*acp.SessionHost{}, map[string][]acp.McpServerEntry{}
 	s.sessionProfileOvr, s.sessionTaskCtx = map[string]profileOverrides{}, nil
@@ -152,7 +164,7 @@ func TestAStoppedChatStaysStoppedAfterTheMachineRestarts(t *testing.T) {
 			}
 			loseMemory(s)
 			starts = 0
-			s.resumeRememberedSession(rememberedSessionName("session"))
+			resumeAndWait(t, s)
 			defer s.stopSessionHost("ws", "session")
 			session, ok := s.agentSessions.Get("ws", "session")
 			if !ok || session.Status != step.want || session.AcpSessionID != "conversation-1" || session.AgentType != "claude-code" {
@@ -167,10 +179,10 @@ func TestAStoppedChatStaysStoppedAfterTheMachineRestarts(t *testing.T) {
 
 func TestChatSettingsStayOffDiskElsewhere(t *testing.T) {
 	s, _ := newRestoreRetryTestServer(t)
-	s.config.PersistenceDBPath = filepath.Join(t.TempDir(), "state.db")
+	s.config.Role, s.config.PersistenceDBPath = config.RoleStandalone, filepath.Join(t.TempDir(), "state.db")
 	s.rememberSession("ws", "session", "claude-code", acp.AcpInteractionRuntimeConfig{})
 	if _, err := os.Stat(s.rememberedSessionsDir()); !os.IsNotExist(err) {
-		t.Fatalf("a cloud workspace saved its chat settings: %v", err)
+		t.Fatalf("an Instant workspace saved its chat settings: %v", err)
 	}
 }
 
@@ -248,7 +260,7 @@ func TestAChatStartedFromTheBrowserResumesInItsWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.resumeFromMemory(remembered); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
+	if err := s.resumeFromMemory(remembered, false); err != nil || resumed != "claude-code fixture-provider-session "+worktree {
 		t.Errorf("resumed %q: %v", resumed, err)
 	}
 
@@ -256,7 +268,7 @@ func TestAChatStartedFromTheBrowserResumesInItsWorktree(t *testing.T) {
 	loseMemory(s)
 	s.worktreeCache, resumed = map[string]cachedWorktreeList{}, ""
 	runGit(t, repo, "worktree", "remove", worktree)
-	if err := s.resumeFromMemory(remembered); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
+	if err := s.resumeFromMemory(remembered, false); err == nil || resumed != "" || s.sessionHosts["ws:session"] != nil {
 		t.Errorf("a chat without its worktree was opened elsewhere: %q %v", resumed, err)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // PromptTerminalObserver receives the terminal state of one accepted prompt.
@@ -219,6 +221,9 @@ func (a *promptAttempt) publishCompletion(h *SessionHost, stopReason string, pro
 	// public AcceptPrompt path also requires HostReady, so the intermediate
 	// prompting/starting/error status cannot admit a new prompt.
 	completion := PromptCompletionContext{AgentSessionID: h.config.SessionID, CredentialGeneration: a.credentialGeneration, PromptAttemptID: a.id, StartedAt: a.startedAt.UnixMilli(), Housekeeping: a.housekeeping.Load()}
+	if cb := h.config.OnTurnEnded; cb != nil && !a.housekeeping.Load() {
+		cb(promptErr == nil && stopReason == string(acpsdk.StopReasonEndTurn))
+	}
 	h.releasePrompt(a)
 	if finalize != nil {
 		finalize()

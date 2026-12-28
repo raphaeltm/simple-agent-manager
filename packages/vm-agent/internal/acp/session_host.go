@@ -155,6 +155,9 @@ func (v *Viewer) Done() <-chan struct{} {
 // Multiple WebSocket connections (viewers) can attach simultaneously.
 // The agent process lives until Stop() is called explicitly.
 type SessionHost struct {
+	// retryFailedStart: see RetryFailedStart.
+	retryFailedStart atomic.Bool
+
 	config SessionHostConfig
 
 	// Agent state (guarded by mu)

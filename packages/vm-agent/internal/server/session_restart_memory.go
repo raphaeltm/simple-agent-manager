@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,12 +11,14 @@ import (
 
 	"github.com/workspace/vm-agent/internal/acp"
 	"github.com/workspace/vm-agent/internal/agentsessions"
+	"github.com/workspace/vm-agent/internal/config"
 )
 
-// A workspace on someone's own machine outlives a reboot: its files and the coding agent's own
-// history are still on disk. rememberedSession is the rest of what a chat needs to go on, which the
-// agent otherwise keeps only in memory. The file is readable by the workspace's own user alone,
-// like the state database beside it, which already keeps the chat's MCP servers.
+// A workspace outlives this agent: after a restart of the agent, or of someone's own machine, its
+// files and the coding agent's own history are still there. rememberedSession is the rest of what a
+// chat needs to go on, which the agent otherwise keeps only in memory. It holds no credential. Only
+// the user this agent runs as can read the file (on a rented VM root, outside every container), like
+// the state database beside it, which already keeps the chat's MCP servers.
 type rememberedSession struct {
 	WorkspaceID   string
 	SessionID     string
@@ -35,15 +35,22 @@ type rememberedSession struct {
 	// Conversation is the coding agent's own id for it. Stopping a workspace clears its tabs, which
 	// hold the id otherwise.
 	Conversation string `json:",omitempty"`
+	// TurnStartedAt is set (Unix ms) while the coding agent works on a message, so that a restart
+	// knows it cut the work off, and which work.
+	TurnStartedAt int64 `json:",omitempty"`
+	// CutOffTurns are the turns a restart cut off since the agent last finished one. SAM stops
+	// continuing by itself when they pile up: the work itself may be what brings the agent down.
+	CutOffTurns []int64 `json:",omitempty"`
 }
 
-const (
-	sessionResumeAttempts = 10
-	sessionResumeTimeout  = 3 * time.Minute
-)
+// maxCutOffTurns bounds the record. SAM's own limit is far below it.
+const maxCutOffTurns = 20
 
-// sessionResumeDelay spaces attempts: after a reboot the network can come up later than the agent.
-var sessionResumeDelay = 10 * time.Second
+// remembersSessions is true where workspaces outlive the agent: on a rented VM and on someone's own
+// machine, but not in an Instant container. RESUME_SESSIONS_ON_START marks an own machine only.
+func (s *Server) remembersSessions() bool {
+	return s.config != nil && (s.config.ResumeSessionsOnStart || s.config.Role == config.RoleWorkspace)
+}
 
 func (s *Server) rememberedSessionsDir() string {
 	return filepath.Join(filepath.Dir(s.config.PersistenceDBPath), "sessions")
@@ -51,7 +58,7 @@ func (s *Server) rememberedSessionsDir() string {
 
 // rememberSession is called when SAM starts a chat, once its settings are registered.
 func (s *Server) rememberSession(workspaceID, sessionID, agentType string, interactions acp.AcpInteractionRuntimeConfig) {
-	if !s.config.ResumeSessionsOnStart {
+	if !s.remembersSessions() {
 		return
 	}
 	runtime, ok := s.getWorkspaceRuntime(workspaceID)
@@ -65,6 +72,9 @@ func (s *Server) rememberSession(workspaceID, sessionID, agentType string, inter
 	remembered.AgentType, remembered.Interactions = agentType, interactions
 	s.rememberedSessionsMu.Lock()
 	defer s.rememberedSessionsMu.Unlock()
+	if known, err := s.readRememberedSession(rememberedSessionName(sessionID)); err == nil {
+		remembered.TurnStartedAt, remembered.CutOffTurns = known.TurnStartedAt, known.CutOffTurns // SAM repeats a start whose answer it did not get
+	}
 	s.saveRememberedSession(remembered)
 }
 
@@ -90,7 +100,7 @@ type conversationMemory struct {
 }
 
 func (s *Server) rememberConversations(cfg *acp.GatewayConfig, session agentsessions.Session, runtime *WorkspaceRuntime) {
-	if s.config == nil || !s.config.ResumeSessionsOnStart || runtime == nil {
+	if !s.remembersSessions() || runtime == nil {
 		return
 	}
 	chat := s.sessionToRememberLocked(session, runtime)
@@ -99,6 +109,8 @@ func (s *Server) rememberConversations(cfg *acp.GatewayConfig, session agentsess
 		chat.Worktree = cfg.ContainerWorkDir
 	}
 	cfg.TabStore = conversationMemory{server: s, chat: chat}
+	cfg.OnTurnStarted = func() { s.rememberTurnStarted(session.ID) }
+	cfg.OnTurnEnded = func(completed bool) { s.rememberTurnEnded(session.ID, completed) }
 }
 
 func (m conversationMemory) UpdateTabAcpSessionID(sessionID, acpSessionID string) error {
@@ -124,7 +136,7 @@ func (m conversationMemory) UpdateTabAcpSessionID(sessionID, acpSessionID string
 // rememberSessionStatus is called when a chat was stopped, suspended or resumed, so that a restart
 // does not start an agent its owner had stopped.
 func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
-	if !s.config.ResumeSessionsOnStart {
+	if !s.remembersSessions() {
 		return
 	}
 	session, ok := s.agentSessions.Get(workspaceID, sessionID)
@@ -142,7 +154,81 @@ func (s *Server) rememberSessionStatus(workspaceID, sessionID string) {
 		return
 	}
 	remembered.Status = session.Status
+	if session.Status != agentsessions.StatusRunning {
+		remembered.TurnStartedAt = 0 // whoever stopped the chat also ended what it was doing
+	}
 	s.saveRememberedSession(remembered)
+}
+
+func (s *Server) rememberTurnStarted(sessionID string) {
+	s.changeRememberedSession(sessionID, func(remembered *rememberedSession) bool {
+		if remembered.TurnStartedAt != 0 {
+			return false
+		}
+		remembered.TurnStartedAt = time.Now().UnixMilli()
+		return true
+	})
+}
+
+func (s *Server) rememberTurnEnded(sessionID string, completed bool) {
+	s.changeRememberedSession(sessionID, func(remembered *rememberedSession) bool {
+		if remembered.TurnStartedAt == 0 && !(completed && len(remembered.CutOffTurns) > 0) {
+			return false
+		}
+		remembered.TurnStartedAt = 0
+		if completed {
+			remembered.CutOffTurns = nil
+		}
+		return true
+	})
+}
+
+// changeRememberedSession saves what change made of the record, if it says so. While this agent shuts
+// down the record stays as it is: the turns that end then were cut off, not finished.
+func (s *Server) changeRememberedSession(sessionID string, change func(*rememberedSession) bool) {
+	if !s.remembersSessions() {
+		return
+	}
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	remembered, err := s.readRememberedSession(rememberedSessionName(sessionID))
+	if err == nil && !s.agentsEnding && change(&remembered) {
+		s.saveRememberedSession(remembered)
+	}
+}
+
+// forgetRememberedSessions removes what was kept for the chats of a workspace that is gone. Nothing
+// can save them again: saveRememberedSession asks for the chat, which is removed first.
+func (s *Server) forgetRememberedSessions(workspaceID string) {
+	if !s.remembersSessions() {
+		return
+	}
+	s.rememberedSessionsMu.Lock()
+	defer s.rememberedSessionsMu.Unlock()
+	for _, name := range s.rememberedSessionNames() {
+		if remembered, err := s.readRememberedSession(name); err == nil && remembered.WorkspaceID == workspaceID {
+			s.removeRememberedSession(name)
+		}
+	}
+}
+
+func (s *Server) rememberedSessionNames() []string {
+	files, _ := filepath.Glob(filepath.Join(s.rememberedSessionsDir(), "*.json"))
+	for i, file := range files {
+		files[i] = filepath.Base(file)
+	}
+	return files
+}
+
+func (s *Server) removeRememberedSession(name string) {
+	dir, err := os.OpenRoot(s.rememberedSessionsDir())
+	if err == nil {
+		defer dir.Close()
+		err = dir.Remove(name)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Error("Chat settings not removed", "file", name, "error", err)
+	}
 }
 
 func rememberedSessionName(sessionID string) string { return sessionID + ".json" }
@@ -163,8 +249,16 @@ func (s *Server) readRememberedSession(name string) (rememberedSession, error) {
 	return remembered, err
 }
 
-// The caller holds rememberedSessionsMu.
+// The caller holds rememberedSessionsMu. A chat that is gone is not saved again, and on a rented VM
+// neither is one that was stopped: it ended there, while an own machine keeps it to be resumed.
 func (s *Server) saveRememberedSession(remembered rememberedSession) {
+	if _, ok := s.agentSessions.Get(remembered.WorkspaceID, remembered.SessionID); !ok {
+		return
+	}
+	if remembered.Status == agentsessions.StatusStopped && !s.config.ResumeSessionsOnStart {
+		s.removeRememberedSession(rememberedSessionName(remembered.SessionID))
+		return
+	}
 	if err := s.writeRememberedSession(remembered); err != nil {
 		slog.Warn("Chat will not come back after a restart: its settings were not saved", "sessionId", remembered.SessionID, "error", err)
 	}
@@ -193,6 +287,9 @@ func (s *Server) writeRememberedSession(remembered rememberedSession) error {
 // endAgentsUntilNextStart is the clean shutdown of a workspace that goes on after it: the agents end,
 // while everything saved for their chats stays. Stopping the chats would delete their MCP servers.
 func (s *Server) endAgentsUntilNextStart(workspaceID string) {
+	s.rememberedSessionsMu.Lock()
+	s.agentsEnding = true
+	s.rememberedSessionsMu.Unlock()
 	s.cancelSecretExecutionsForOwner(workspaceID, "")
 	var hosts []*acp.SessionHost
 	s.sessionHostMu.Lock()
@@ -206,123 +303,4 @@ func (s *Server) endAgentsUntilNextStart(workspaceID string) {
 	for _, host := range hosts {
 		host.Stop()
 	}
-}
-
-// ResumeRememberedSessions brings every chat of this workspace back after a restart, in the same
-// conversation and, for one that was stopped or suspended, in that state. SAM keeps messages for a chat whose agent is not up yet, so they arrive afterwards.
-func (s *Server) ResumeRememberedSessions() {
-	if !s.config.ResumeSessionsOnStart {
-		return
-	}
-	files, _ := filepath.Glob(filepath.Join(s.rememberedSessionsDir(), "*.json"))
-	for _, file := range files {
-		go s.resumeRememberedSession(filepath.Base(file))
-	}
-}
-
-func (s *Server) resumeRememberedSession(name string) {
-	remembered, err := s.readRememberedSession(name)
-	if err != nil {
-		slog.Error("Chat settings unreadable after a restart", "file", name, "error", err)
-		return
-	}
-	for attempt := 1; ; attempt++ {
-		started := time.Now()
-		if err = s.resumeFromMemory(remembered); err == nil {
-			slog.Info("Chat resumed after a restart", "sessionId", remembered.SessionID, "attempt", attempt, "ms", time.Since(started).Milliseconds())
-			return
-		}
-		slog.Warn("Chat not resumed yet", "sessionId", remembered.SessionID, "attempt", attempt, "error", err)
-		if attempt == sessionResumeAttempts {
-			break
-		}
-		select {
-		case <-s.done:
-			return
-		case <-time.After(sessionResumeDelay):
-		}
-	}
-	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", err)
-}
-
-func (s *Server) resumeFromMemory(m rememberedSession) error {
-	runtime, ok := s.getWorkspaceRuntime(m.WorkspaceID)
-	if !ok {
-		return fmt.Errorf("workspace %s is not on this agent", m.WorkspaceID)
-	}
-	session, exists := s.agentSessions.Get(m.WorkspaceID, m.SessionID)
-	if !exists {
-		var err error
-		if session, err = s.registerFromMemory(m); err != nil {
-			return err
-		}
-	}
-	switch m.Status {
-	case agentsessions.StatusStopped:
-		_, err := s.agentSessions.Stop(m.WorkspaceID, m.SessionID)
-		return err
-	case agentsessions.StatusSuspended:
-		_, err := s.agentSessions.Suspend(m.WorkspaceID, m.SessionID)
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), sessionResumeTimeout)
-	defer cancel()
-	if m.Worktree != "" { // never open the conversation against the main checkout instead
-		containerID, mainWorkDir, user, err := s.resolveContainerForWorkspaceContext(ctx, m.WorkspaceID)
-		if err == nil {
-			_, err = s.resolveExplicitWorktreeWorkDir(ctx, m.WorkspaceID, containerID, user, mainWorkDir, m.Worktree)
-		}
-		if err != nil {
-			return fmt.Errorf("the chat's worktree is unavailable: %w", err)
-		}
-	}
-	host := s.getOrCreateSessionHostForRestore(ctx, m.WorkspaceID+":"+m.SessionID, m.WorkspaceID, m.SessionID, session, runtime, sessionHostCreationOptions{requestedWorktree: m.Worktree})
-	if host == nil {
-		return fmt.Errorf("the workspace does not accept a session now")
-	}
-	host.ConfigureAcpInteractions(m.Interactions)
-	if err := restoreResumedSessionAgent(ctx, host, m.AgentType, session.AcpSessionID, ""); err != nil {
-		return err
-	}
-	host.ReportCurrentActivity() // whatever it was doing ended with the restart: it waits for a message
-	return nil
-}
-
-// registerFromMemory makes the session known again as it was, without starting anything.
-func (s *Server) registerFromMemory(m rememberedSession) (agentsessions.Session, error) {
-	none := agentsessions.Session{}
-	tabs, err := s.store.ListTabs(m.WorkspaceID)
-	if err != nil {
-		return none, err
-	}
-	acpSessionID := m.Conversation
-	for _, tab := range tabs {
-		if tab.ID == m.SessionID && tab.AcpSessionID != "" {
-			acpSessionID = tab.AcpSessionID
-		}
-	}
-	if acpSessionID == "" {
-		return none, fmt.Errorf("the coding agent never opened this conversation")
-	}
-	if m.ProjectID != "" && m.ChatSessionID != "" && s.getOrCreateReporter(m.WorkspaceID, m.ProjectID, m.ChatSessionID) == nil {
-		return none, fmt.Errorf("message reporter unavailable")
-	}
-	key := m.WorkspaceID + ":" + m.SessionID
-	s.sessionHostMu.Lock()
-	s.sessionProfileOvr[key] = m.Profile
-	if m.Task != nil {
-		if s.sessionTaskCtx == nil {
-			s.sessionTaskCtx = make(map[string]taskCallbackContext)
-		}
-		s.sessionTaskCtx[key] = *m.Task
-	}
-	s.sessionHostMu.Unlock()
-	if _, _, err := s.agentSessions.CreateRouted(m.WorkspaceID, m.SessionID, "", "", m.ProjectID, m.ChatSessionID); err != nil {
-		return none, err
-	}
-	if err := s.agentSessions.UpdateAcpSessionID(m.WorkspaceID, m.SessionID, acpSessionID, m.AgentType); err != nil {
-		return none, err
-	}
-	session, _ := s.agentSessions.Get(m.WorkspaceID, m.SessionID)
-	return session, nil
 }

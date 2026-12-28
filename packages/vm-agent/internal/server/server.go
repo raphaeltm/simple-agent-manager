@@ -93,7 +93,9 @@ type Server struct {
 	sessionHosts           map[string]*acp.SessionHost
 	sessionRestores        map[string]*sessionRestoreAttempt // guarded by sessionHostMu
 	sessionCreations       map[string]chan struct{}          // guarded by sessionHostMu
-	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go
+	rememberedSessionsMu   sync.Mutex                        // the files of session_restart_memory.go, and agentsEnding
+	agentsEnding           bool                              // this agent is shutting down
+	resumingSessions       map[string]bool                   // chats session_restart_resume.go is bringing back; sessionHostMu
 	sessionMcpServers      map[string][]acp.McpServerEntry   // hostKey → MCP servers for ACP injection
 	sessionProfileOvr      map[string]profileOverrides       // hostKey → model/permissionMode/effort overrides from agent profiles
 	sessionTaskCtx         map[string]taskCallbackContext    // hostKey → task callback ownership context
@@ -231,6 +233,7 @@ type WorkspaceRuntime struct {
 	ChatSessionID          string
 	EvictionGeneration     string // Durable fence for callbacks from a previous workspace run.
 	MetadataUnavailable    bool   // Refuse recovery when the durable eviction state could not be read.
+	PreviousAgents         bool   // An earlier run of this agent may have left coding agents in the container. Lifecycle lock.
 	TaskID                 string
 	GitUserName            string
 	GitUserEmail           string

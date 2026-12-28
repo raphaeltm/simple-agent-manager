@@ -128,6 +128,9 @@ func (p *AcceptedPrompt) Run() {
 	// fields before the blocked Prompt returns "peer disconnected"; the captured
 	// snapshot lets finishPromptWithError still begin LoadSession recovery.
 	recovery := h.captureCrashRecoveryPrerequisites()
+	if cb := h.config.OnTurnStarted; cb != nil && !p.attempt.housekeeping.Load() {
+		cb()
+	}
 	h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID)
 	resp, err := h.promptWithTransientRetry(p.ctx, p.request, p.attempt.startedAt, credentialAttribution{CredentialReference: p.attempt.credentialReference, CredentialGeneration: p.attempt.credentialGeneration})
 
