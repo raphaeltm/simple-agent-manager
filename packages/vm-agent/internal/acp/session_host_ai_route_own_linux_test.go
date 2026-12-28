@@ -10,9 +10,13 @@ import (
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
+// machineSamToolsURL is the listener the machine service holds for the chat's SAM tools; SAM's entry
+// names it with a stand-in in place of the token (internal/machine/sam_tools.go).
+const machineSamToolsURL = "http://127.0.0.1:47011/mcp"
+
 // newOwnLinuxSlotFixture is a standalone start as an own Linux slot configures it
-// (server.samToolsConfig): the machine service holds SAM tools, so their route here is off, and no
-// container is inspected. The listener opens with the production listen path, on this process's own
+// (server.samToolsConfig): the machine service holds SAM tools and delivers SAM's entry as a stand-in
+// at its own local address, the route here is off for SAM tools, and no container is inspected. The listener opens with the production listen path, on this process's own
 // loopback. Codex's configuration is written to this process's home, as in a slot.
 func newOwnLinuxSlotFixture(t *testing.T, cfg func(*SamToolsConfig)) *aiRouteFixture {
 	t.Helper()
@@ -33,6 +37,10 @@ func newOwnLinuxSlotFixture(t *testing.T, cfg func(*SamToolsConfig)) *aiRouteFix
 	// A slot verifies the Codex runtime in place (ProcessLauncher); this fixture launches no process.
 	f.host.config.VerifyCodexRuntime = func(context.Context, agentCommandInfo) error { return nil }
 	f.configPath = filepath.Join(home, ".codex", "config.toml")
+	f.host.SetMcpServers([]McpServerEntry{
+		{Name: SamMcpServerName, URL: machineSamToolsURL, Token: SamToolsStandInPrefix + "fixture"},
+		{Name: "custom-tools", URL: "https://custom.example/mcp", Token: "fixture-custom-token"},
+	})
 	return f
 }
 
@@ -74,6 +82,12 @@ func TestAIRoute_OwnLinuxSlotAgentHoldsOnlyAStandIn(t *testing.T) {
 			}
 			if status := callMcp(t, strings.TrimSuffix(base, h.basePath)+"/mcp"); status != http.StatusServiceUnavailable {
 				t.Fatalf("SAM tools answered %d on a slot listener opened for AI calls alone, want 503", status)
+			}
+			if got := envValue(env, SamToolsURLEnvVar); got != machineSamToolsURL {
+				t.Fatalf("%s = %q, want the machine service's SAM tools address", SamToolsURLEnvVar, got)
+			}
+			if strings.Contains(view, SamToolsStandInPrefix) {
+				t.Fatal("the agent was given the machine service's SAM tools stand-in")
 			}
 		})
 	}
@@ -131,5 +145,46 @@ func TestAIRoute_OwnLinuxSlotSwitchedOffIsRecordedAsStandalone(t *testing.T) {
 	}
 	if f.host.SamToolsProxyPort() != 0 {
 		t.Fatal("a switched-off start opened a listener")
+	}
+}
+
+// A chat that switches from SAM's AI proxy to the person's own key on the next start keeps its SAM
+// tools configuration, and the AI listener closes: nothing it starts uses it. Both SAM tools
+// deliveries an own Linux slot can have: the machine service's local stand-in, and the direct entry
+// of a slot an earlier machine service started.
+func TestAIRoute_OwnLinuxSlotListenerClosesWhenTheChatLeavesSamAIProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		entry   McpServerEntry
+		wantURL string
+	}{
+		{"machine service holds SAM tools", McpServerEntry{Name: SamMcpServerName, URL: machineSamToolsURL, Token: SamToolsStandInPrefix + "fixture"}, machineSamToolsURL},
+		{"direct SAM tools entry", McpServerEntry{Name: SamMcpServerName, URL: "https://api.example.com/mcp", Token: "fixture-sam-token"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := aiHarnesses[0]
+			f := newOwnLinuxSlotFixture(t, nil)
+			f.host.SetMcpServers([]McpServerEntry{tc.entry})
+			if err := f.startAgentAs(h.agentType, f.samAICredential(h)); err != nil {
+				t.Fatal(err)
+			}
+			if f.host.SamToolsProxyPort() == 0 {
+				t.Fatal("control: the SAM AI proxy start opened no listener")
+			}
+			own := &agentCredential{credential: "fixture-own-key", credentialKind: "api-key"}
+			if err := f.startAgentAs(h.agentType, own); err != nil {
+				t.Fatal(err)
+			}
+			env := f.lastStartup(t).envVars
+			if envValue(env, "ANTHROPIC_API_KEY") != "fixture-own-key" {
+				t.Fatal("the own-key start lost its key")
+			}
+			if got := envValue(env, SamToolsURLEnvVar); got != tc.wantURL {
+				t.Fatalf("%s = %q after the switch, want %q", SamToolsURLEnvVar, got, tc.wantURL)
+			}
+			if f.host.SamToolsProxyPort() != 0 {
+				t.Fatal("the AI listener stayed open for a chat that no longer uses it")
+			}
+		})
 	}
 }

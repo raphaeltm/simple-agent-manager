@@ -140,6 +140,9 @@ func (h *SessionHost) decideSamToolsProxy(ctx context.Context, containerID strin
 	}
 	cfg := h.config.SamTools
 	if !cfg.Enabled || containerID == "" {
+		if aiRoute == nil {
+			h.samTools.dropListener() // nothing this start uses is served by it
+		}
 		return nil
 	}
 	endpoint, _, ok := h.samToolsUpstream()
@@ -204,11 +207,7 @@ func (h *SessionHost) openLocalListener(ctx context.Context, containerID string)
 	if containerID == "" {
 		proxy, err := h.samTools.ensureOwn(proxyCfg, h.samToolsUpstream)
 		if err != nil {
-			var fallback *samToolsFallbackError
-			if errors.As(err, &fallback) {
-				return nil, fallback.reason, err
-			}
-			return nil, samToolsFallbackListenerFailed, err
+			return nil, err.reason, err
 		}
 		return proxy, "", nil
 	}
@@ -283,7 +282,7 @@ const ownNamespace = "self"
 // ensureOwn opens the listener on this process's own loopback, for a standalone agent whose network
 // namespace only its own slot shares (SamToolsConfig.OwnNetwork). No container to inspect: the coding
 // agent is this process's child, in the same namespace.
-func (s *samToolsState) ensureOwn(proxyCfg samtools.Config, upstream samtools.Upstream) (*samtools.Proxy, error) {
+func (s *samToolsState) ensureOwn(proxyCfg samtools.Config, upstream samtools.Upstream) (*samtools.Proxy, *samToolsFallbackError) {
 	if proxyCfg.Transport == nil {
 		return nil, &samToolsFallbackError{reason: samToolsFallbackNotConfigured, err: errors.New("transport missing")}
 	}

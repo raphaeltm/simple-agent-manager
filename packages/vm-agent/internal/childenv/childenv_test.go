@@ -2,6 +2,7 @@ package childenv
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,14 +174,19 @@ func TestHardenProcessBlocksSameUserReadsOfMemory(t *testing.T) {
 			if found {
 				t.Fatal("hardened helper's memory was readable by the same user")
 			}
-			if err == nil {
-				t.Fatal("hardened helper's memory opened without error")
+			if !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("reading the hardened helper's memory failed with %v, want a permission error", err)
 			}
-			// Each file separately: the map read failing must not hide an open memory file.
+			// Each file separately: the map read failing must not hide an open memory file. A
+			// permission error, not any error: a helper that exited would also fail to open.
 			for _, name := range []string{"maps", "mem"} {
-				if f, openErr := os.Open(filepath.Join(proc, name)); openErr == nil {
+				f, openErr := os.Open(filepath.Join(proc, name))
+				if openErr == nil {
 					_ = f.Close()
 					t.Fatalf("hardened helper's %s opened for the same user", name)
+				}
+				if !errors.Is(openErr, fs.ErrPermission) {
+					t.Fatalf("opening the hardened helper's %s failed with %v, want a permission error", name, openErr)
 				}
 			}
 		})
