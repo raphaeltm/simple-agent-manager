@@ -31,7 +31,7 @@ before it takes a request. Prior art: device-bound approvals such as SSH's `sk-`
 - [x] The new passkey has its own user, so it does not replace the one for signing in to SAM
 - [x] Page and machine agree on code, signature text and set-up ID (same fixed values in both test suites)
 - [x] Docs: own machines, security, API, admin settings, two-factor
-- [ ] Live run on staging with a real machine
+- [x] Live run on staging with a real machine
 
 ## Acceptance criteria
 
@@ -40,7 +40,7 @@ before it takes a request. Prior art: device-bound approvals such as SSH's `sk-`
 - [x] A passkey that was not signed with the code is refused by the machine (`lock_test.go`)
 - [x] A real browser's passkey makes a signature that verifies (`own-machines-audit.spec.ts`, "its lock")
 - [x] A machine without a lock updates as before (`machine-tool-updates.test.ts`, `machine-tools.test.tsx`)
-- [ ] The whole path works on staging
+- [x] The whole path works on staging (lock, a refused update without the passkey, an update with it)
 
 ## Notes
 
@@ -48,6 +48,8 @@ before it takes a request. Prior art: device-bound approvals such as SSH's `sk-`
   code, nonce, empty lock, one at a time, read again after the wait, five passkeys, same passkey, root, a version
   that does not know the lock. API: code, expiry, first answer, needs a signature, unreadable lock, origin. The
   owner is checked twice in one statement, so removing one of the two changes nothing.
+- Second round, on the machine, each removed once too: a later version's lock is still read, an older version may
+  not come back once there is a lock, and a new lock is refused while an older version could.
 - Review findings, all fixed: a sign-in prompt could have collected a lock signature, a closed prompt showed the
   library's English, the dialog could wait forever, an older version of the service would have ignored the lock,
   SAM showed the set-up ID itself, and a full disk looked like a broken lock.
