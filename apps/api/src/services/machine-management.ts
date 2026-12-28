@@ -45,7 +45,7 @@ const withoutToolUpdates = (machine: Machine): Machine => ({
   ...machine,
   tools: machine.tools?.map((tool) => ({ ...tool, canUpdate: false })) ?? null,
   lock: null,
-  lockSetupId: null,
+  lockSetupHash: null,
 });
 
 async function readMachines(env: Env, userId: string): Promise<Machine[]> {
@@ -130,7 +130,7 @@ async function readMachines(env: Env, userId: string): Promise<Machine[]> {
         arch: system?.arch ?? null,
         tools: readMachineTools(tools),
         lock: readMachineLock(lock),
-        lockSetupId: openLockSetup(lockSetup),
+        lockSetupHash: openLockSetup(lockSetup),
         toolUpdate: (row.nodeId && toolUpdates.get(row.nodeId)) || null,
       };
     }

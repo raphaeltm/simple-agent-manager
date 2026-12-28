@@ -25,8 +25,11 @@ export interface Machine {
   toolUpdate: MachineToolUpdate | null;
   /** Null where nothing can be locked: the machine updates no tool, or is of an earlier release. */
   lock: MachineLock | null;
-  /** `machine lock` runs on the machine and waits for a passkey made with the code of this set-up. */
-  lockSetupId: string | null;
+  /**
+   * `machine lock` runs on the machine and waits for a passkey. The SHA-256 of the id of this set-up:
+   * enough to tell a wrong code, too little to answer without the code.
+   */
+  lockSetupHash: string | null;
 }
 
 /** Tools that a machine can update itself. The machine has the same list, and its list decides. */

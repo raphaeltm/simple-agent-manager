@@ -18,12 +18,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +37,9 @@ import (
 const (
 	lockCommand   = "lock"
 	unlockCommand = "unlock"
+	// lockCheckCommand answers lockVersion. A version of this program that does not would ignore the lock.
+	lockCheckCommand = "lock-version"
+	lockVersion      = "1"
 
 	maxLockPasskeys = 5
 	maxPasskeyName  = 64
@@ -44,8 +50,13 @@ const (
 	algorithmRS256 = -257
 )
 
-// lockSetupInterval is how often the command asks whether the page has an answer. A test asks faster.
-var lockSetupInterval = 3 * time.Second
+// lockSetupInterval is how often the command asks whether the page has an answer, and lockSetupPatience
+// how long it does that without hearing from SAM. A test is faster. Both are fixed on purpose, like the
+// numbers above: SAM must not be able to change how the lock works.
+var (
+	lockSetupInterval = 3 * time.Second
+	lockSetupPatience = 5 * time.Minute
+)
 
 var errLockBroken = errors.New("the lock of this machine cannot be read")
 
@@ -93,6 +104,29 @@ type lockSignature struct {
 func (l Layout) lock() string       { return filepath.Join(l.State(), "lock.json") }
 func (l Layout) lockNonces() string { return filepath.Join(l.State(), "lock-nonces.json") }
 
+// changeLock runs one change of the lock or its nonces at a time. The service and the commands are
+// different processes.
+func (l Layout) changeLock(change func() error) error {
+	held, err := os.OpenFile(filepath.Join(l.State(), "lock.held"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer held.Close() // which also lets the next one in
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	if err := change(); err != nil {
+		return err
+	}
+	// Only then does the change outlive a power cut: a used signature must not count again.
+	dir, err := os.Open(l.State())
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
 // readLock returns nil if this machine has no lock. A lock that cannot be read is not the same: with
 // it, nothing may be updated.
 func (l Layout) readLock() (*machineLock, error) {
@@ -119,11 +153,17 @@ func (l Layout) reportLock(system string) *lockReport {
 	if lock == nil {
 		return &lockReport{State: "off"}
 	}
-	nonces, err := l.freshNonces()
-	if err != nil {
-		return &lockReport{State: "broken"}
+	report := &lockReport{State: "on"}
+	if err := l.changeLock(func() error {
+		nonces, err := l.freshNonces()
+		if err == nil {
+			report.Nonce = nonces.Current
+		}
+		return err
+	}); err != nil { // a full disk: the lock holds, only nothing can be signed now
+		slog.Error("machine: the lock cannot ask for a signature", "error", err)
+		report.Nonce = ""
 	}
-	report := &lockReport{State: "on", Nonce: nonces.Current}
 	for _, key := range lock.Passkeys {
 		report.Passkeys = append(report.Passkeys, lockReportPasskey{key.ID, key.Name, key.AddedAt})
 	}
@@ -159,6 +199,10 @@ func (l Layout) openLock(id *Identity, tool string, signature *lockSignature) er
 	if err != nil || lock == nil {
 		return err
 	}
+	return l.changeLock(func() error { return l.useSignature(lock, id, tool, signature) })
+}
+
+func (l Layout) useSignature(lock *machineLock, id *Identity, tool string, signature *lockSignature) error {
 	if signature == nil {
 		return errors.New("the request has no signature")
 	}
@@ -350,15 +394,8 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	if err != nil {
 		return err
 	}
-	lock, err := layout.readLock()
-	if err != nil {
-		return fmt.Errorf("%w. Remove it with `%s machine %s`, then start again", err, layout.Binary(), unlockCommand)
-	}
-	if lock == nil {
-		lock = &machineLock{}
-	}
-	if len(lock.Passkeys) >= maxLockPasskeys {
-		return fmt.Errorf("this machine has %d passkeys already, which is the most", maxLockPasskeys)
+	if _, err := layout.lockWithRoom(); err != nil {
+		return err
 	}
 	setup, err := newLockSetup()
 	if err != nil {
@@ -366,49 +403,83 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	}
 	cp := newControlPlane(layout, id)
 	path := "/api/machines/" + url.PathEscape(id.NodeID) + "/lock-setup"
-	ask := func(start bool) (answer *lockAnswer, expiresAt time.Time, err error) {
+	ask := func(start bool) (*lockAnswer, error) {
 		var reply struct {
-			ExpiresAt time.Time   `json:"expiresAt"`
-			Answer    *lockAnswer `json:"answer"`
+			Answer *lockAnswer `json:"answer"`
 		}
-		err = cp.post(ctx, path, id.MachineKey, map[string]any{"id": setup.id(), "start": start}, &reply)
-		return reply.Answer, reply.ExpiresAt, err
+		err := cp.post(ctx, path, id.MachineKey, map[string]any{"id": setup.id(), "start": start}, &reply)
+		return reply.Answer, err
 	}
-	answer, expiresAt, err := ask(true)
+	answer, err := ask(true)
 	if err != nil {
-		return fmt.Errorf("SAM did not answer: %w", err)
+		return lockSetupRefused(err)
 	}
 	fmt.Fprintf(out, "sam: open https://%s/nodes/%s and choose \"Add a passkey\" under \"Your tools\".\nsam: enter this code there: %s\nsam: waiting...\n",
 		app, url.PathEscape(id.NodeID), setup.shown())
-	for answer == nil {
+	// SAM says when the code runs out. The clock here may be wrong.
+	for heard := time.Now(); answer == nil; {
 		pause(ctx, lockSetupInterval)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		next, _, err := ask(false)
 		var refused *statusError
-		if errors.As(err, &refused) && refused.status/100 == 4 && refused.status != 429 {
+		if answer, err = ask(false); err == nil {
+			heard = time.Now()
+		} else if errors.As(err, &refused) && refused.status/100 == 4 && refused.status != http.StatusTooManyRequests {
 			return errors.New("the code ran out, or this command was started again. Nothing was changed")
-		}
-		if answer = next; answer == nil && time.Now().After(expiresAt.Add(time.Minute)) {
-			return errors.New("the code ran out. Nothing was changed")
+		} else if time.Since(heard) > lockSetupPatience {
+			return fmt.Errorf("SAM does not answer any more. Nothing was changed: %w", err)
 		}
 	}
 	key, err := setup.accept(id.NodeID, *answer)
 	if err != nil {
 		return fmt.Errorf("%w. Nothing was changed", err)
 	}
-	if slices.ContainsFunc(lock.Passkeys, func(known lockPasskey) bool { return known.ID == key.ID }) {
-		return errors.New("this machine has that passkey already")
-	}
-	lock.Passkeys = append(lock.Passkeys, key)
-	if err := writeJSONFile(layout.lock(), lock); err != nil {
+	var lock *machineLock
+	if err := layout.changeLock(func() (err error) {
+		// Read again: the lock may have changed while this waited.
+		if lock, err = layout.lockWithRoom(); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(lock.Passkeys, func(known lockPasskey) bool { return known.ID == key.ID }) {
+			return errors.New("this machine has that passkey already")
+		}
+		lock.Passkeys = append(lock.Passkeys, key)
+		return writeJSONFile(layout.lock(), lock)
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "sam: done. An update of your tools from SAM now needs a passkey that this machine checks itself: %s\n", lock.names())
 	fmt.Fprintf(out, "sam: if you lose it, run this here: sudo %s machine %s\n", layout.Binary(), unlockCommand)
 	tellLock(ctx, layout, cp, system, out)
 	return nil
+}
+
+// lockWithRoom returns the lock if it can take another passkey. Without a lock it is an empty one.
+func (l Layout) lockWithRoom() (*machineLock, error) {
+	lock, err := l.readLock()
+	if err != nil {
+		return nil, fmt.Errorf("%w. Remove it with `sudo %s machine %s`, then start again", err, l.Binary(), unlockCommand)
+	}
+	if lock == nil {
+		return &machineLock{}, nil
+	}
+	if len(lock.Passkeys) >= maxLockPasskeys {
+		return nil, fmt.Errorf("this machine has %d passkeys already, which is the most", maxLockPasskeys)
+	}
+	return lock, nil
+}
+
+// lockSetupRefused says in SAM's own words why it starts no set-up.
+func lockSetupRefused(err error) error {
+	var refused *statusError
+	var said struct {
+		Message string `json:"message"`
+	}
+	if errors.As(err, &refused) && json.Unmarshal([]byte(refused.body), &said) == nil && said.Message != "" {
+		return fmt.Errorf("SAM refused: %q", said.Message) // quoted, as it goes to root's terminal
+	}
+	return fmt.Errorf("SAM did not answer: %w", err)
 }
 
 func (lock *machineLock) names() string {
@@ -425,7 +496,9 @@ func unlockMachine(ctx context.Context, layout Layout, system string, out io.Wri
 		fmt.Fprintln(out, "sam: this machine has no lock.")
 		return nil
 	}
-	if err := errors.Join(os.Remove(layout.lock()), os.RemoveAll(layout.lockNonces())); err != nil {
+	if err := layout.changeLock(func() error {
+		return errors.Join(os.RemoveAll(layout.lock()), os.RemoveAll(layout.lockNonces()))
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "sam: the lock is off. Delete its passkey in your password manager too, it opens nothing any more.")
@@ -443,17 +516,28 @@ func tellLock(ctx context.Context, layout Layout, cp *controlPlane, system strin
 	}
 }
 
-func asRoot(run func() error) error {
-	if os.Geteuid() != 0 {
+// keepsLock refuses a version of this program that does not know the lock, and so would open it.
+func (l Layout) keepsLock(ctx context.Context, next string) error {
+	if !exists(l.lock()) {
+		return nil
+	}
+	if version, err := output(ctx, next, "machine", lockCheckCommand); err != nil || version != lockVersion {
+		return errors.New("it does not know the lock of this machine")
+	}
+	return nil
+}
+
+func asRoot(user int, run func() error) error {
+	if user != 0 {
 		return errors.New("run this with sudo: only an administrator of this machine may change its lock")
 	}
 	return run()
 }
 
 func lockHere(ctx context.Context, layout Layout) error {
-	return asRoot(func() error { return lockMachine(ctx, layout, runtime.GOOS, os.Stdout) })
+	return asRoot(os.Geteuid(), func() error { return lockMachine(ctx, layout, runtime.GOOS, os.Stdout) })
 }
 
 func unlockHere(ctx context.Context, layout Layout) error {
-	return asRoot(func() error { return unlockMachine(ctx, layout, runtime.GOOS, os.Stdout) })
+	return asRoot(os.Geteuid(), func() error { return unlockMachine(ctx, layout, runtime.GOOS, os.Stdout) })
 }

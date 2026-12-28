@@ -19,8 +19,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -261,6 +264,7 @@ type page struct {
 	key    lockPasskey
 	code   func(shown string) string // what the person, or somebody else, signs with
 	change func(*lockAnswer)
+	refuse string // what SAM says instead of starting
 	out    *bytes.Buffer
 	told   string
 	asked  int
@@ -277,9 +281,13 @@ func (p *page) RoundTrip(req *http.Request) (*http.Response, error) {
 	case req.URL.Path == "/api/machines/NODE1/lock":
 		p.told = string(raw)
 		_, _ = w.WriteString("{}")
+	case req.URL.Path == "/api/machines/NODE1/lock-setup" && p.refuse != "":
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.WriteString(p.refuse)
 	case req.URL.Path == "/api/machines/NODE1/lock-setup":
-		reply := map[string]any{"expiresAt": time.Now().Add(time.Minute), "answer": nil}
-		if p.asked++; p.asked > 1 {
+		// By the clock of this machine it ran out long ago. SAM's counts.
+		reply := map[string]any{"expiresAt": time.Now().Add(-time.Hour), "answer": nil}
+		if p.asked++; p.asked > 2 {
 			setup := lockSetup{p.code(strings.ReplaceAll(shownCode.FindStringSubmatch(p.out.String())[1], "-", ""))}
 			answer := lockAnswer{PasskeyID: p.key.ID, PublicKey: p.key.PublicKey, Algorithm: p.key.Algorithm, Name: p.key.Name}
 			answer.MAC = setup.mac("sam-machine-lock-passkey-v1", "NODE1", answer.PasskeyID, answer.PublicKey, fmt.Sprint(answer.Algorithm), answer.Name)
@@ -361,6 +369,154 @@ func TestNobodyElseCanAddAPasskey(t *testing.T) {
 				t.Error("the machine took it")
 			}
 		})
+	}
+}
+
+func TestAMachineTakesNoPasskeyItCannotKeep(t *testing.T) {
+	mine := newPasskey(t, "mine").stored(t)
+	others := make([]lockPasskey, maxLockPasskeys)
+	for i := range others {
+		others[i] = newPasskey(t, fmt.Sprint("other", i)).stored(t)
+	}
+	for name, test := range map[string]struct {
+		before []lockPasskey
+		during []lockPasskey // what another run of the command leaves while this one waits
+		broken bool
+		says   string
+		asks   bool
+	}{
+		"five are enough":           {before: others, says: "5 passkeys already"},
+		"the fifth came meanwhile":  {before: others[:4], during: others, says: "5 passkeys already", asks: true},
+		"one it has":                {before: []lockPasskey{mine}, says: "that passkey already", asks: true},
+		"the same one meanwhile":    {during: []lockPasskey{mine}, says: "that passkey already", asks: true},
+		"a lock that is unreadable": {broken: true, says: "machine unlock"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			layout := lockedLayout(t, test.before...)
+			if test.broken {
+				if err := os.WriteFile(layout.lock(), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := &page{key: mine, code: same, change: func(*lockAnswer) {
+				if test.during != nil {
+					_ = writeJSONFile(layout.lock(), machineLock{test.during})
+				}
+			}}
+			if err := runLock(t, layout, p); err == nil || !strings.Contains(err.Error(), test.says) {
+				t.Errorf("got %v", err)
+			}
+			if (p.asked > 0) != test.asks || p.told != "" {
+				t.Errorf("SAM was asked %d times and told %q", p.asked, p.told)
+			}
+		})
+	}
+}
+
+func TestAPasskeyThatCameMeanwhileStays(t *testing.T) {
+	mine, spare := newPasskey(t, "mine").stored(t), newPasskey(t, "spare").stored(t)
+	layout := lockedLayout(t)
+	p := &page{key: mine, code: same, change: func(*lockAnswer) { _ = writeJSONFile(layout.lock(), machineLock{[]lockPasskey{spare}}) }}
+	if err := runLock(t, layout, p); err != nil {
+		t.Fatal(err)
+	}
+	if lock, err := layout.readLock(); err != nil || len(lock.Passkeys) != 2 {
+		t.Errorf("%+v %v", lock, err)
+	}
+}
+
+func TestTheCommandSaysWhySAMStartsNothing(t *testing.T) {
+	p := &page{refuse: `{"error":"FORBIDDEN","message":"An administrator turned this off"}`}
+	if err := runLock(t, lockedLayout(t), p); err == nil || err.Error() != `SAM refused: "An administrator turned this off"` {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestOnlyRootMayChangeTheLock(t *testing.T) {
+	ran := 0
+	run := func() error { ran++; return nil }
+	if err := asRoot(1000, run); err == nil || ran != 0 {
+		t.Errorf("somebody else may: %v", err)
+	}
+	if err := asRoot(0, run); err != nil || ran != 1 {
+		t.Errorf("root may not: %v", err)
+	}
+}
+
+func TestALockThatCannotAskStaysOn(t *testing.T) {
+	mine := newPasskey(t, "mine")
+	layout := lockedLayout(t, mine.stored(t))
+	if err := os.MkdirAll(filepath.Join(layout.lockNonces(), "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if report := layout.reportLock("linux"); report.State != "on" || report.Nonce != "" || len(report.Passkeys) != 1 {
+		t.Errorf("reported as %+v", report)
+	}
+	if err := layout.openLock(lockedID, "docker", mine.sign(t, goodAssertion(lockChallenge("NODE1", "docker", "")))); err == nil {
+		t.Error("opened without a nonce")
+	}
+}
+
+func TestASignatureOpensTheLockOnceAlsoAtTheSameMoment(t *testing.T) {
+	mine := newPasskey(t, "mine")
+	layout := lockedLayout(t, mine.stored(t))
+	signature := mine.sign(t, goodAssertion(lockChallenge("NODE1", "docker", layout.reportLock("linux").Nonce)))
+	var opened atomic.Int32
+	var all sync.WaitGroup
+	for range 20 {
+		all.Go(func() {
+			if layout.openLock(lockedID, "docker", signature) == nil {
+				opened.Add(1)
+			}
+		})
+	}
+	all.Wait()
+	if opened.Load() != 1 {
+		t.Errorf("opened %d times", opened.Load())
+	}
+}
+
+// The signature is from Chrome, with the options that the page uses.
+func TestABrowsersSignatureOpensTheLock(t *testing.T) {
+	var made struct {
+		Nonce     string
+		Passkey   lockPasskey
+		Signature lockSignature
+	}
+	if err := readJSON("testdata/lock-browser-signature.json", &made); err != nil {
+		t.Fatal(err)
+	}
+	for tool, opens := range map[string]bool{"podman": false, "docker": true} {
+		layout := lockedLayout(t, made.Passkey)
+		if err := writeJSONFile(layout.lockNonces(), lockNonces{Current: made.Nonce, ChangedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := layout.openLock(lockedID, tool, &made.Signature); (err == nil) != opens {
+			t.Errorf("%s: %v", tool, err)
+		}
+	}
+}
+
+func TestAnAgentThatIgnoresTheLockIsNotInstalled(t *testing.T) {
+	r := newRig(t, &stubLauncher{})
+	if err := os.WriteFile(r.layout.Binary(), []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSONFile(r.layout.lock(), machineLock{[]lockPasskey{newPasskey(t, "mine").stored(t)}}); err != nil {
+		t.Fatal(err)
+	}
+	offer := func(version, content string) (bool, error) {
+		r.sam.files = map[string]string{"/api/agent/download": content}
+		return update(t.Context(), r.layout, r.slots.cp, wanted{AgentRelease: version})
+	}
+	if updated, err := offer("before", "#!/bin/sh\n[ $2 = version ] && echo before\n"); updated || err == nil {
+		t.Errorf("updated=%v err=%v", updated, err)
+	}
+	if raw, _ := os.ReadFile(r.layout.Binary()); string(raw) != "old" || !r.layout.failedLately("before") {
+		t.Errorf("the agent is %q now, tried again soon: %v", raw, !r.layout.failedLately("before"))
+	}
+	if updated, err := offer("next", "#!/bin/sh\ncase $2 in version) echo next;; lock-version) echo 1;; esac\n"); !updated || err != nil {
+		t.Errorf("updated=%v err=%v", updated, err)
 	}
 }
 

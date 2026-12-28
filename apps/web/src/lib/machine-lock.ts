@@ -29,15 +29,21 @@ export function readLockCode(typed: string): string | null {
   return /^[0-9A-HJKMNP-TV-Z]{16}$/.test(code) ? code : null;
 }
 
+const hex = (bytes: ArrayBuffer): string =>
+  Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
 async function mac(code: string, ...parts: string[]): Promise<string> {
   const usage = { name: 'HMAC', hash: 'SHA-256' };
   const key = await crypto.subtle.importKey('raw', utf8.encode(code), usage, false, ['sign']);
-  const signed = await crypto.subtle.sign('HMAC', key, utf8.encode(parts.join('\n')));
-  return Array.from(new Uint8Array(signed), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return hex(await crypto.subtle.sign('HMAC', key, utf8.encode(parts.join('\n'))));
 }
 
 /** Names the set-up that a code belongs to, without giving the code away. */
 export const lockSetupId = (code: string): Promise<string> => mac(code, 'sam-machine-lock-id-v1');
+
+/** What SAM shows of that id (`Machine.lockSetupHash`), to tell a wrong code before a passkey exists. */
+export const lockSetupHash = async (code: string): Promise<string> =>
+  hex(await crypto.subtle.digest('SHA-256', utf8.encode(await lockSetupId(code))));
 
 /** What the machine checks before it takes a new passkey. */
 export async function signLockPasskey(
@@ -70,6 +76,9 @@ export class PasskeyNotUsableError extends Error {
 
 type LockedMachine = Pick<Machine, 'name' | 'lock'>;
 
+/** How the person's device lists the passkey. */
+export const lockPasskeyLabel = ({ name }: Pick<Machine, 'name'>): string => `Lock of ${name}`;
+
 /** Ask the person's device for a new passkey, and sign it with the code from the machine. */
 export async function createLockPasskey(
   machine: LockedMachine,
@@ -78,7 +87,7 @@ export async function createLockPasskey(
   name: string
 ): Promise<MachineLockAnswer> {
   const { startRegistration } = await import('@simplewebauthn/browser');
-  const label = `Lock of ${machine.name}`;
+  const label = lockPasskeyLabel(machine);
   const { id, response } = await startRegistration({
     optionsJSON: {
       rp: { name: 'SAM' },

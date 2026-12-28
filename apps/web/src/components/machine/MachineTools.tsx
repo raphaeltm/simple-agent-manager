@@ -11,7 +11,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { useQueryScope } from '../../hooks/useQueryScope';
-import { ApiClientError } from '../../lib/api/client';
 import { requestMachineToolUpdate } from '../../lib/api/machines';
 import { isSecondFactorSetupRequired } from '../../lib/api/two-factor';
 import { signMachineUpdate } from '../../lib/machine-lock';
@@ -31,7 +30,7 @@ import { Section } from '../node/Section';
 import { SectionHeader } from '../node/SectionHeader';
 import { describeTwoFactorError } from '../two-factor/SecondFactorForm';
 import { StepUpCancelledError, useStepUp } from '../two-factor/StepUp';
-import { MachineLock } from './MachineLock';
+import { cannotAsk, MachineLock } from './MachineLock';
 
 /** The versions of the owner's tools on their machine, and the button that updates one. */
 export function MachineTools({ node, openChats }: { node: NodeResponse; openChats: number }) {
@@ -112,7 +111,7 @@ export function MachineTools({ node, openChats }: { node: NodeResponse; openChat
               online={online}
               progress={progress}
               terms={data.toolUpdates}
-              refusing={machine.lock?.state === 'broken'}
+              refusing={machine.lock?.state === 'broken' || cannotAsk(machine.lock)}
               onUpdate={() => {
                 update.reset();
                 // The passkey signs what the machine said last, which must not be too old.
@@ -126,7 +125,7 @@ export function MachineTools({ node, openChats }: { node: NodeResponse; openChat
           machine={machine}
           nodeId={nodeId}
           disabled={!online || progress !== null}
-          onOpenChange={setLocking}
+          onFollow={setLocking}
         />
         <div className="grid" aria-live="polite">
           {failed ? (
@@ -249,10 +248,7 @@ const inHours = (hours: number) => (hours === 1 ? 'an hour' : `${hours} hours`);
 
 function Refusal({ error, waitHours }: { error: Error | null; waitHours: number }) {
   if (isSecondFactorSetupRequired(error)) return <SetUpSecondFactor waitHours={waitHours} />;
-  if (error instanceof ApiClientError) return error.message;
-  // From the passkey of a locked machine. Nothing was sent.
-  if (error instanceof DOMException) return describeTwoFactorError(error);
-  return 'Could not reach SAM. Check your connection, then try again.';
+  return describeTwoFactorError(error);
 }
 
 function SetUpSecondFactor({ waitHours }: { waitHours: number }) {

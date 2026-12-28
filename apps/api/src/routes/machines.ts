@@ -255,7 +255,8 @@ machinesRoutes.post('/:nodeId/token', tokenRateLimit, jsonValidator(KeptFilesSch
     return null;
   });
   const { tools, lock } = c.req.valid('json');
-  await recordMachineLock(c.env, machine, lock).catch((err: unknown) => {
+  // A machine says this each time. Without it, SAM's program there no longer knows a lock.
+  await recordMachineLock(c.env, machine, lock ?? null).catch((err: unknown) => {
     log.error('machines.lock_not_recorded', { nodeId, ...serializeError(err) });
   });
   const toolUpdate = await recordMachineTools(c.env, machine, tools)

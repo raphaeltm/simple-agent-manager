@@ -68,7 +68,9 @@ const oldDocker = {
 };
 const LOCK_CODE = '0123456789ABCDEF';
 const lockSetupId = createHmac('sha256', LOCK_CODE).update('sam-machine-lock-id-v1').digest('hex');
-const unlocked = { lock: { state: 'off', passkeys: [], nonce: null }, lockSetupId: null };
+/** What SAM shows of it. */
+const lockSetupHash = createHash('sha256').update(lockSetupId).digest('hex');
+const unlocked = { lock: { state: 'off', passkeys: [], nonce: null }, lockSetupHash: null };
 const passkey = (id: string, name = 'My phone') => ({
   id,
   name,
@@ -514,14 +516,15 @@ for (const viewport of [
       await page.getByRole('button', { name: 'Add a passkey' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('Code from the machine').fill('0123-4567-89ab-cdef');
-      await dialog.getByLabel('Name of the passkey').fill('My phone');
-      server.machines = [machine({ ...oldDocker, ...unlocked, lockSetupId })];
+      await dialog.getByLabel(/^Name of the passkey/).fill('My phone');
+      server.machines = [machine({ ...oldDocker, ...unlocked, lockSetupHash })];
       await dialog.getByRole('button', { name: 'Create passkey' }).click();
       await expect(dialog.getByText(/The machine is checking the passkey/)).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
       expect(sent).toMatchObject({ setupId: lockSetupId, name: 'My phone' });
 
       const lock = { state: 'on', passkeys: [passkey(sent.passkeyId!)], nonce: 'nonce-1' };
-      server.machines = [machine({ ...oldDocker, lock, lockSetupId: null })];
+      server.machines = [machine({ ...oldDocker, lock, lockSetupHash: null })];
       await expect(dialog.getByText(/Done/)).toBeVisible({ timeout: 10_000 });
       await dialog.getByRole('button', { name: 'Close' }).click();
 
@@ -582,6 +585,7 @@ for (const viewport of [
         await page.reload();
         await expect(page.getByText(/“Security key 4”/)).toBeVisible();
         await expect(page.getByRole('button', { name: /passkey/ })).toHaveCount(0);
+        await page.getByText('Lost a passkey?').click();
         await check(page, `lock-on-${theme}`);
       });
     }

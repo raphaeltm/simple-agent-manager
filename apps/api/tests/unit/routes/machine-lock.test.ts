@@ -2,6 +2,8 @@
  * The lock of a person's own machine, through the real routes and the shipped migrations. SAM only
  * carries it: `packages/vm-agent/internal/machine/lock.go` checks codes and signatures.
  */
+import { createHash } from 'node:crypto';
+
 import Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -170,9 +172,13 @@ describe('a new passkey for a machine', () => {
     });
     expect((await setup(machine, { id: SETUP })).body).toEqual(started.body);
 
-    expect((await listed(machine)).lockSetupId).toBe(SETUP);
+    // Enough to tell a wrong code. It does not let anybody answer.
+    const shown = (await listed(machine)).lockSetupHash;
+    expect(shown).toBe(createHash('sha256').update(SETUP).digest('hex'));
+    expect((await answer(machine, { setupId: shown })).status).toBe(409);
+    expect(JSON.stringify((await send('')).body)).not.toContain(SETUP);
     expect((await answer(machine)).status).toBe(200);
-    expect((await listed(machine)).lockSetupId).toBeNull();
+    expect((await listed(machine)).lockSetupHash).toBeNull();
     // Whoever comes second changes nothing.
     expect((await answer(machine, { publicKey: 'b3RoZXI' })).status).toBe(409);
     expect((await setup(machine, { id: SETUP })).body.answer).toEqual(PASSKEY);
@@ -203,7 +209,7 @@ describe('a new passkey for a machine', () => {
   it('is refused after the code ran out', async () => {
     await setup(machine, { id: SETUP, start: true });
     vi.setSystemTime(Date.now() + 15 * 60_000);
-    expect((await listed(machine)).lockSetupId).toBeNull();
+    expect((await listed(machine)).lockSetupHash).toBeNull();
     expect((await answer(machine)).status).toBe(409);
     expect((await setup(machine, { id: SETUP })).status).toBe(410);
   });
@@ -220,6 +226,19 @@ describe('a new passkey for a machine', () => {
     expect((await answer(machine, {}, { Origin: 'https://evil.example.com' })).status).toBe(403);
     expect((await answer(other)).status).toBe(409);
     expect((await answer(machine)).status).toBe(200);
+  });
+
+  it('cannot start while an administrator has updates turned off, and says so', async () => {
+    sqlite.exec(`
+      INSERT INTO platform_settings (key, value, updated_by, updated_at)
+      VALUES ('machines.toolUpdatesEnabled', 'false', 'user-2', 0)`);
+    vi.setSystemTime(Date.now() + 61_000); // settings are remembered for a minute
+    const refused = await setup(machine, { id: SETUP, start: true });
+    expect([refused.status, refused.body.message]).toEqual([
+      403,
+      expect.stringContaining('turned off'),
+    ]);
+    expect((await answer(machine)).status).toBe(409);
   });
 
   it('is collected with the key of that machine only', async () => {
@@ -276,10 +295,19 @@ describe('an update of a machine with a lock', () => {
 
 it('keeps what it knows when a machine says something odd about its lock', async () => {
   await report(machine, LOCKED);
-  for (const odd of [undefined, null, 'off', { state: 'open' }, { ...OPEN, passkeys: [{}] }]) {
+  for (const odd of ['off', { state: 'open' }, { ...OPEN, passkeys: [{}] }]) {
     expect((await report(machine, odd)).status).toBe(200);
     expect((await listed(machine)).lock).toEqual(LOCKED);
   }
   await report(machine, OPEN);
   expect((await listed(machine)).lock).toEqual(OPEN);
+});
+
+it('forgets the lock when the program on the machine no longer knows one', async () => {
+  for (const nothing of [undefined, null]) {
+    await report(machine, LOCKED);
+    expect((await listed(machine)).lock).toEqual(LOCKED);
+    await report(machine, nothing);
+    expect((await listed(machine)).lock).toBeNull();
+  }
 });

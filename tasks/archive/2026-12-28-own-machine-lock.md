@@ -44,6 +44,11 @@ before it takes a request. Prior art: device-bound approvals such as SSH's `sk-`
 
 ## Notes
 
-- Each guard in the Go check, the routes and the SQL was removed once and its test failed. The owner is checked
-  twice in one statement, so removing one of the two changes nothing.
+- These guards were removed once and a test failed each time. Go: origin, type, site, person verified, signature,
+  code, nonce, empty lock, one at a time, read again after the wait, five passkeys, same passkey, root, a version
+  that does not know the lock. API: code, expiry, first answer, needs a signature, unreadable lock, origin. The
+  owner is checked twice in one statement, so removing one of the two changes nothing.
+- Review findings, all fixed: a sign-in prompt could have collected a lock signature, a closed prompt showed the
+  library's English, the dialog could wait forever, an older version of the service would have ignored the lock,
+  SAM showed the set-up ID itself, and a full disk looked like a broken lock.
 - The set-up reuses `machines.joinCodeMinutes` and the existing rate limits.

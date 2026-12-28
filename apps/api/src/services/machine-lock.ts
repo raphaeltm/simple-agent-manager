@@ -13,7 +13,9 @@ import * as v from 'valibot';
 import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { AppError, errors } from '../middleware/error';
+import { resolveAdminSetting } from './admin-settings-resolution';
 import { liveMachineSql } from './capacity-pool-precedence';
+import { sha256Hex } from './credential-limit-events/values';
 import { machineSetting } from './machine-enrollment';
 
 const base64url = (max: number) =>
@@ -76,14 +78,17 @@ function readStored<T extends v.GenericSchema>(schema: T, json: string | null | 
   }
 }
 
-/** Keep what a machine says about its lock. An odd report changes nothing, nor does the same again. */
+/**
+ * Keep what a machine says about its lock. An odd report changes nothing, nor does the same again.
+ * Null is a machine with nothing to lock.
+ */
 export async function recordMachineLock(
   env: Env,
   machine: { nodeId: string; lock: string | null },
   report: unknown
 ): Promise<void> {
-  if (report === undefined || report === null) return;
-  const parsed = v.safeParse(LockSchema, report);
+  if (report === undefined) return;
+  const parsed = v.safeParse(v.nullable(LockSchema), report);
   if (!parsed.success) {
     log.warn('machine_lock.report_refused', {
       nodeId: machine.nodeId,
@@ -91,7 +96,7 @@ export async function recordMachineLock(
     });
     return;
   }
-  const lock = JSON.stringify(parsed.output);
+  const lock = parsed.output && JSON.stringify(parsed.output);
   if (lock === machine.lock) return;
   await env.DATABASE.prepare(`UPDATE machine_enrollments SET lock_json = ? WHERE node_id = ?`)
     .bind(lock, machine.nodeId)
@@ -99,7 +104,8 @@ export async function recordMachineLock(
 }
 
 const SetupSchema = v.object({
-  id: HexSchema,
+  /** Its SHA-256. Only who has the code can know the id itself, and so answer. */
+  idHash: HexSchema,
   expiresAt: v.string(),
   answer: v.optional(v.nullable(v.unknown()), null),
 });
@@ -108,7 +114,7 @@ const SetupSchema = v.object({
 export function openLockSetup(setupJson: string | null): string | null {
   const setup = readStored(SetupSchema, setupJson);
   if (!setup || setup.answer !== null) return null;
-  return Date.parse(setup.expiresAt) > Date.now() ? setup.id : null;
+  return Date.parse(setup.expiresAt) > Date.now() ? setup.idHash : null;
 }
 
 /**
@@ -120,13 +126,20 @@ export async function machineLockSetup(
   nodeId: string,
   { id, start }: v.InferOutput<typeof LockSetupSchema>
 ): Promise<{ expiresAt: string; answer: unknown }> {
+  const idHash = await sha256Hex(id);
   if (start) {
+    // Not `toolUpdatesEnabled`, whose module needs this one.
+    if ((await resolveAdminSetting(env, 'machines.toolUpdatesEnabled')) !== true) {
+      throw errors.forbidden(
+        'Updating tools is turned off on this SAM installation, so there is nothing to lock'
+      );
+    }
     const minutes = await machineSetting(env, 'machines.joinCodeMinutes');
     const expiresAt = new Date(Date.now() + minutes * 60_000).toISOString();
     await env.DATABASE.prepare(
       `UPDATE machine_enrollments SET lock_setup_json = ? WHERE node_id = ?`
     )
-      .bind(JSON.stringify({ id, expiresAt }), nodeId)
+      .bind(JSON.stringify({ idHash, expiresAt }), nodeId)
       .run();
     log.info('machine_lock.setup_started', { nodeId });
     return { expiresAt, answer: null };
@@ -137,7 +150,7 @@ export async function machineLockSetup(
     .bind(nodeId)
     .first<{ setup: string | null }>();
   const setup = readStored(SetupSchema, row?.setup);
-  if (setup?.id !== id) {
+  if (setup?.idHash !== idHash) {
     throw errors.conflict('This set-up is over, or was started again');
   }
   if (Date.parse(setup.expiresAt) <= Date.now()) {
@@ -163,8 +176,8 @@ export async function finishLockSetup(
 }
 
 /**
- * The person's new passkey, for their machine to collect. Only who has the code knows `setupId`, and
- * the first answer stays: a second one cannot replace it.
+ * The person's new passkey, for their machine to collect. Only who has the code knows `setupId`: SAM
+ * shows its hash. The first answer stays, a second one cannot replace it.
  */
 export async function answerLockSetup(
   env: Env,
@@ -174,12 +187,18 @@ export async function answerLockSetup(
   const written = await env.DATABASE.prepare(
     `UPDATE machine_enrollments SET lock_setup_json = json_set(lock_setup_json, '$.answer', json(?1))
       WHERE node_id = ?2 AND user_id = ?3
-        AND json_extract(lock_setup_json, '$.id') = ?4
+        AND json_extract(lock_setup_json, '$.idHash') = ?4
         AND json_extract(lock_setup_json, '$.expiresAt') > ?5
         AND json_extract(lock_setup_json, '$.answer') IS NULL
         AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = ?2 AND n.user_id = ?3 AND ${liveMachineSql('n')})`
   )
-    .bind(JSON.stringify(answer), input.nodeId, input.userId, setupId, new Date().toISOString())
+    .bind(
+      JSON.stringify(answer),
+      input.nodeId,
+      input.userId,
+      await sha256Hex(setupId),
+      new Date().toISOString()
+    )
     .run();
   if (!written.meta.changes) {
     throw errors.conflict(

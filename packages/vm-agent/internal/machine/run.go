@@ -289,6 +289,11 @@ func update(ctx context.Context, layout Layout, cp *controlPlane, want wanted) (
 	if version != want.AgentRelease {
 		return updated, fmt.Errorf("agent %s: the download is version %s", want.AgentRelease, version)
 	}
+	if err := layout.keepsLock(ctx, next); err != nil {
+		// Counts as tried, so that it is not downloaded again every few minutes.
+		_ = writeJSONFile(layout.trialFile(), trial{Version: want.AgentRelease, FailedAt: time.Now().UTC()})
+		return updated, fmt.Errorf("agent %s: %w", want.AgentRelease, err)
+	}
 	if err := layout.replaceBinary(next, want.AgentRelease); err != nil {
 		return updated, err
 	}
