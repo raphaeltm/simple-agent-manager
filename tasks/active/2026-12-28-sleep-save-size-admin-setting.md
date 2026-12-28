@@ -1,0 +1,146 @@
+# Raise the sleep save limit to 1 GiB and make it an admin setting
+
+Idea `01MAYPR6EYCW0GJ41E6DX81646`, approved by Raphaël on 2026-12-28 (inbox item
+`ask:01MAYPRKGZB290QRVKKDN93VX7`). No total-size cap and no eviction of old saves: out of scope.
+
+## Problem
+
+A production chat failed to sleep three times on 2026-12-28 (15:30, 15:36, 15:42 UTC). Its agent
+state outside the repository was about 770 MB, the save limit is 256 MiB after compression, and
+the file that did not fit was the current conversation, reported as "snapshot budget exhausted".
+The agent had to delete files before the chat could sleep.
+
+Three things are wrong:
+
+1. The limit is small. In production 82% of saves are under 64 MB and under 1% reach the limit,
+   but a chat that does reach it loses its conversation.
+2. The limit and the 7-day retention are Worker environment variables
+   (`SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES`, `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES`,
+   `SESSION_SNAPSHOT_TTL_DAYS`). Changing one needs a redeploy.
+3. Required agent state is saved small files first and the large conversation file last, so the
+   conversation is the first thing lost when the state does not fit.
+
+## Research findings
+
+1. `planRequiredSnapshotGroups` (`packages/vm-agent/internal/server/session_snapshot_home_plan.go`)
+   packs harness files under 8 MiB into chunk groups in listing order and appends the large
+   conversation-owned files after them, smallest first. `saveGroups` writes groups in that order,
+   so the conversation is written last. → G1
+2. A file restored before its folder entry gets a folder created `0755` (`restoreEntry` in
+   `session_snapshot_home_restore.go`), and a later folder entry with full owner permissions does
+   not change it. A conversation moved to the front must take its parent folder entries with it.
+   → G1
+3. **Blocker.** `snapshotDownload` (`session_snapshot.go`) uses `controlPlaneHTTPClient(0)`, whose
+   timeout is `HTTP_CALLBACK_TIMEOUT` (30 s) for the whole request including the body. A 1 GiB
+   save needs 36 MB/s to wake. The idle reader already there bounds a stalled transfer. → G2
+4. `snapshotCaptureHomeLimits` (`session_snapshot_left_out.go`) applies a per-file limit only when
+   the entry threshold is below the budget. Both default to 256 MiB, so raising only the budget
+   would switch on a 256 MiB per-file limit. → A2
+5. Restore refuses an artifact larger than the budget the control plane sends at restore time
+   (`snapshotRestoreHomeLimits`, VM WIP restore). A save made under a larger limit would stop
+   waking when the limit is lowered (rule 71). → A4
+6. `owner-session-snapshot-export.ts` refuses a WIP bundle over the current budget; same class.
+   → A5
+7. Consumers of the three values, all through `getSessionSnapshotConfig`: prepare (config sent to
+   the agent, `expires_at`), sleep placeholder, completion (`expires_at`, total size check),
+   upload URL and Worker upload size checks, sleep commit (`expires_at`), restore response, owner
+   export, the sleep question, the `get_instructions` sleep paragraph, provider-limit parking and
+   the preservation receipt. → A3
+8. `resolveAdminSetting` returns the registry default, not the environment value, when D1 fails,
+   and `legacyEnvironment` parses the variable in the setting's unit and drops an out-of-range
+   value silently. The size variable is in bytes and the setting is in MB. → A1, A2
+9. The deploy always sets `SESSION_SNAPSHOT_TTL_DAYS` from Pulumi (`sync-wrangler-config.ts`).
+   The two size variables are optional GitHub Environment variables; neither `production` nor
+   `staging` sets them (checked 2026-12-28 through the GitHub API). → A1, A2
+10. The purge cron reads only the stored `expires_at`, and no R2 lifecycle rule covers
+    `session-snapshots/`. A new retention applies to saves completed or slept afterwards; chats
+    already asleep keep their date. → docs
+11. A self-hosted box without a static store key uploads through the box, which refuses a body
+    over 1 GiB (`CELLD_MAX_REQUEST_BODY_BYTES`, `selfhost/object-urls/signer.ts`). A larger limit
+    would let the agent build a save it cannot upload. → A2
+12. R2 accepts 5 GiB in one PUT; the agent uploads with one streaming PUT and no multipart.
+13. Fixed deadlines a larger save has to fit in: whole capture or restore 15 min
+    (`SESSION_SNAPSHOT_OPERATION_TIMEOUT`), upload URL 15 min, sleep claim lease 10 min, final
+    eviction capture 300 s, Instant wake 120 s for launch plus restore. → throughput section,
+    staging
+14. Old agents keep working: they read the limits from `prepare` and `restore`, so the larger
+    limit reaches them without an agent change. Their restore download keeps the 30 s bound until
+    they are replaced; the agent change rotates the fleet once (rule 54). → PR text
+
+## Throughput (rule 81)
+
+Measured in the incident: capture about 29 MB/s, upload about 25 MB/s (250 MB in 8.7 s and 10.5 s).
+
+| Save size      | Capture + upload at measured speed | Slowest speed that still fits                                     |
+| -------------- | ---------------------------------- | ----------------------------------------------------------------- |
+| 1 GiB (default) | about 1.5 min                      | 1.2 MiB/s for the 15 min bound, 3.4 MiB/s for the 300 s eviction  |
+| 2 GiB (maximum) | about 3 min                        | 2.3 MiB/s for the 15 min bound, 6.8 MiB/s for the 300 s eviction  |
+
+The admin maximum is 2048 MB because above it the final eviction capture and the Instant wake
+no longer fit at the measured speed. A missed eviction deadline keeps the earlier checkpoint.
+
+Restore has no measurement above 40 MB. Staging must measure a wake of a save larger than
+256 MiB on a VM and on Instant, against the 15 min and 120 s bounds.
+
+## Checklist
+
+Control plane (`apps/api`):
+
+- [ ] A1. Admin setting `sessionSnapshots.keepDays` (default 7, 1 to 365), next to
+      `sessionSnapshots.uncompressedMaxMb`, with `SESSION_SNAPSHOT_TTL_DAYS` as the fallback when
+      no value is saved.
+- [ ] A2. Admin setting `sessionSnapshots.saveMaxMb` (default 1024, 256 to 2048). One resolver
+      returns the save limit, the per-file limit and the retention: a saved setting wins, then the
+      environment variable, then the default. The per-file limit follows the save limit unless
+      `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES` is set. The limit is capped at what the upload path
+      accepts on a keyless self-hosted box. A settings read failure falls back to the environment
+      and the default and is logged.
+- [ ] A3. Every consumer in finding 7 reads the resolver; `getSessionSnapshotConfig` keeps only
+      the values that stay environment-only.
+- [ ] A4. The restore response sends a budget of at least the stored artifact sizes.
+- [ ] A5. Owner export does not refuse a stored WIP bundle because the limit was lowered.
+
+VM agent (`packages/vm-agent`):
+
+- [ ] G1. The current conversation's files, with their parent folder entries, are saved before
+      the other required state. Unrecognized conversations keep today's order.
+- [ ] G2. The restore download is bounded by the snapshot operation timeout and the idle reader,
+      not by the 30 s callback timeout.
+
+Tests:
+
+- [ ] T1. Go, both runtimes, through `hibernateSessionSnapshot` and a real restore: required state
+      larger than the budget, conversation larger than one chunk; the conversation and its
+      subagent files come back. Red before G1.
+- [ ] T2. Go: plan order for a recognized conversation, including parent folders, and unchanged
+      order for an unrecognized one.
+- [ ] T3. Go: a restore whose download takes longer than `HTTP_CALLBACK_TIMEOUT` succeeds, and a
+      stalled one still fails. Red before G2.
+- [ ] T4. API: resolver precedence (saved setting, environment, default, D1 failure, box cap),
+      on a real SQL engine through the admin settings store.
+- [ ] T5. API routes: a 300 MiB artifact is accepted at upload URL and completion with defaults;
+      one over the limit is refused; `expires_at` follows the retention setting.
+- [ ] T6. API: restore response after the limit is lowered still admits the stored save; owner
+      export likewise.
+- [ ] T7. Existing tests that pin 256 MiB or read the old config are updated.
+
+Docs (same PR): `guides/admin-settings.md`, `guides/instant-sessions.md`,
+`guides/session-troubleshooting.md`, `reference/configuration.md`, other pages that state
+256 MiB or the variables, `apps/api/.env.example`, `env.ts` comments, the env-reference skill,
+and rule 78 if its text names the fixed budget.
+
+## Acceptance criteria
+
+- With no setting saved and no variable set, a save of up to 1 GiB after compression completes
+  and wakes on a VM and on Instant (staging, real machines).
+- An admin can change the save size and the retention in Admin → Settings on a phone-width
+  screen, and the next save uses the new values without a deploy (staging).
+- When required state does not fit, the current conversation is in the save (T1).
+- A save made under a larger limit still wakes after the limit is lowered (T6).
+- An installation that sets the existing variables and saves no setting behaves as before (T4).
+- `pnpm quality:runtime-tunables` passes with no new baseline entry.
+
+## References
+
+- Rules 78, 81, 54, 61, 62, 70, 71, 07
+- `tasks/archive/2026-12-25-sleep-keeps-what-matters.md`, `tasks/archive/2026-12-26-sleep-asks-the-agent.md`
