@@ -32,6 +32,7 @@ import {
 import { buildInstructionIdeaSlice, type InstructionIdeaContext } from './instruction-idea-context';
 import { INBOX_TURN_END_INSTRUCTION } from './instruction-inbox-guidance';
 import { renderWithinBudgets } from './instruction-payload';
+import { buildMacInstructions } from './mac-instructions';
 import { buildSleepInstruction } from './sleep-instructions';
 
 export { handleRequestHumanInput } from './human-input-tool';
@@ -190,22 +191,30 @@ export async function handleGetInstructions(
   // entity index, which is what tells the agent the injected set is partial — if ranked
   // retrieval dies, the index alone still says what exists and how to fetch it, instead
   // of the pre-existing behaviour of silently injecting nothing at all.
-  const [knowledgeResult, entityIndexResult, policyResult, ideaSliceResult, playbookResult] =
-    await Promise.allSettled([
-      projectDataService.getAllHighConfidenceKnowledge(
-        env,
-        tokenData.projectId,
-        minConfidence,
-        highConfidenceLimit,
-        perEntityLimit
-      ),
-      projectDataService.getKnowledgeEntityIndex(env, tokenData.projectId, entityIndexLimit),
-      projectDataService.getActivePolicies(env, tokenData.projectId),
-      // Already isolated internally; a failure degrades to "no idea block".
-      buildInstructionIdeaSlice(env, tokenData.projectId, chatSessionId),
-      // Already isolated internally; null outside the Operations project or with tools off.
-      resolveOperationsPlaybook(env, tokenData.projectId),
-    ]);
+  const [
+    knowledgeResult,
+    entityIndexResult,
+    policyResult,
+    ideaSliceResult,
+    playbookResult,
+    macResult,
+  ] = await Promise.allSettled([
+    projectDataService.getAllHighConfidenceKnowledge(
+      env,
+      tokenData.projectId,
+      minConfidence,
+      highConfidenceLimit,
+      perEntityLimit
+    ),
+    projectDataService.getKnowledgeEntityIndex(env, tokenData.projectId, entityIndexLimit),
+    projectDataService.getActivePolicies(env, tokenData.projectId),
+    // Already isolated internally; a failure degrades to "no idea block".
+    buildInstructionIdeaSlice(env, tokenData.projectId, chatSessionId),
+    // Already isolated internally; null outside the Operations project or with tools off.
+    resolveOperationsPlaybook(env, tokenData.projectId),
+    // Only a hint: without it the agent works as before.
+    buildMacInstructions(env, tokenData.workspaceId),
+  ]);
   const operationsPlaybook = playbookResult.status === 'fulfilled' ? playbookResult.value : null;
 
   // Each slice is shape-checked, not just status-checked. `allSettled` only reports
@@ -365,6 +374,7 @@ export async function handleGetInstructions(
             'If you encounter blockers, report them via the SAM MCP `update_task_status` tool with a clear description.',
           ]),
       ...(tokenData.workspaceId ? [buildSleepInstruction(env)] : []),
+      ...(macResult.status === 'fulfilled' ? macResult.value : []),
       // Event tools need a task-backed agent token.
       ...(tokenData.taskId
         ? buildEventingInstructions({
