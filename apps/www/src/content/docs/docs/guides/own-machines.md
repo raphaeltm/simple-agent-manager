@@ -199,21 +199,23 @@ you update on the machine itself, and the page says how.
 What happens then:
 
 1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
-   your account has none, set it up first.
+   your account has none, set it up first. SAM allows updates 24 hours after you set it up, and again 24 hours
+   after you add or remove a method or generate new recovery codes. You get an email about such a change, so
+   you have that time to react if it was not you.
 2. The machine picks the request up within about two minutes. If it has not after ten minutes, the request
-   expires and nothing happens.
+   expires and nothing happens. Signing out of the session that asked takes it back too.
 3. The machine first checks what would change. If anything besides Docker's own packages would be installed,
-   changed or removed, or if you fixed their version, it changes nothing and says so.
+   changed or removed, or if you hold a package at its version, it changes nothing and says so.
 4. Docker restarts. Chats that are open on the machine are interrupted and come back by themselves. New
    ones wait until the update is done. Containers of your own come back only if they have a restart policy.
 5. The page shows the old and the new version, or what went wrong. You also get an email that an update was
-   started.
+   requested, if your installation can send email.
 
 Only you can do this, in the app. Agents, API tokens and the command line cannot.
 
 **What this protects against, and what not.** The updates are built into SAM's program on the machine, and SAM
-can only name one of them. Nobody can use the button to run something else, and a stolen SAM session is not
-enough to press it. It does not protect the machine from the people who run your SAM installation: they
+can only name one of them. Nobody can use the button to run something else. Someone who gets into your
+account needs your second factor too, and one that they add themselves does not work for a day. It does not protect the machine from the people who run your SAM installation: they
 could change that program itself.
 
 If an update fails, its log is on the machine:
