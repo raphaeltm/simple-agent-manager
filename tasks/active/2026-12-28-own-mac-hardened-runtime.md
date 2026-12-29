@@ -46,9 +46,12 @@ sign its agent that way on every Mac, and refuse to run a chat's agent signed ot
 - [x] Review round on bab51edb3: tests for a record that cannot be written (no restart) and for a
       garbled or future-dated record (one restart, then bounded again), both proven discriminating;
       a record read error is logged; comments corrected; the rollback limit restored in the docs.
-- [x] `accountLauncher.Start` checks the program at every chat start, signs the installed program
-      again when the check fails (`ensureHardened`), and checks once more just before handing it
-      over; a program that still fails is refused with the reason.
+- [x] CodeRabbit round on f84d62314: the Mac test accepts an unsigned test program (Intel) as not
+      hardened; the docs say protection begins when a workspace's agent next starts, not at a chat's
+      stop and resume, and the guide states the rollback limit too.
+- [x] `accountLauncher.Start` checks the program at every start of a workspace's agent, signs the
+      installed program again when the check fails (`ensureHardened`), and checks once more just
+      before handing it over; a program that still fails is refused with the reason.
 - [x] The agent's own refusal at start is the chat's start error (`agentRefusal` in the slot start).
 - [x] The agent sets its core file limit to zero and confirms it (`HardenProcess`).
 - [x] Review fixes: the signed file is flushed to disk, a short signature read is an error, one

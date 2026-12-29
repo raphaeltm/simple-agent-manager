@@ -141,9 +141,11 @@ people, ask it to run `umask 022` before it builds, so that they can read the ap
 
 SAM signs its own program on the Mac with Apple's hardened runtime, so a debugger cannot attach to the
 program that runs a chat, not even from the chat itself, and that program writes no core file. A chat that
-is running when the Mac updates gets this from its next start. If SAM cannot sign its program this way, chats
-on the Mac do not start and say why. This relies on System Integrity Protection, which macOS has on unless
-you turned it off.
+is running when the Mac updates keeps the program it started with, unprotected, until that program next
+starts, for example when the Mac restarts; stopping and resuming the chat does not restart it. If SAM cannot
+sign its program this way, chats on the Mac do not start and say why. If an update is undone to a release
+from before this protection, the Mac runs without it until it updates again. This relies on System Integrity
+Protection, which macOS has on unless you turned it off.
 
 ### Faster Xcode builds
 
