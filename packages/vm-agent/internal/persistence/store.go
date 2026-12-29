@@ -11,6 +11,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/workspace/vm-agent/internal/statefiles"
 )
 
 // WorkspaceMetadata represents persisted workspace metadata that survives
@@ -65,6 +67,9 @@ type Store struct {
 
 // Open creates or opens a SQLite database at the given path.
 func Open(dbPath string) (*Store, error) {
+	if err := statefiles.PrepareSQLite(dbPath); err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
 	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?cache=shared&mode=rwc&_journal_mode=WAL", dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
