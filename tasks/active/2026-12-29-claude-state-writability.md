@@ -30,7 +30,7 @@ Level 2 transition table; reuse process/restore ownership, no new concurrent pro
 - [x] Complete writer and root-exec inventory; fresh and restored non-root baseline.
 - [x] Fix runtime-file HOME writer, with no blanket home chown/chmod or permission loosening.
 - [x] Early bounded state failure on real startup/prompt path, phase/folder/category only.
-- [ ] Regression tests fail before fix; normal fresh and capture/restore/write controls pass.
+- [x] Regression tests fail before fix; normal fresh and capture/restore/write controls pass.
 - [x] Enumerate agents and runtimes sharing path, exercise container and standalone.
 - [ ] Relevant Go test/race/vet/build and repository checks; document exact totals and limits.
 - [ ] Update public VM-agent reference; specialist review including task completion.
@@ -60,7 +60,11 @@ Rented VM Docker execution and standalone execution use the same SessionHost sta
 - Standalone and real-Docker startup/prompt controls pass, including permission loss during a prompt, custom root, an existing file at `projects`, and retirement of an old state diagnosis before a failed credential retry.
 - HTTP start endpoint → runtime-assets HTTP → SessionHost → ACP permission loss → task-status HTTP callback passes. Fresh startup keeps the existing `agent_start_failed` lifecycle code and carries the bounded diagnosis in its reason; other startup/prompt task failures retain the safe state diagnosis in `errorMessage`.
 - Full hibernate/wake controls and production Docker HOME archiver/download/validate/extract/write controls pass. Saved private modes and synthetic conversation bytes are retained.
+- Discrimination in an isolated checkout: disconnecting startup probe wiring fails `denied-startup` and `file-at-projects`; removing the pre-prompt probe fails `denied-prompt`; removing the post-error probe fails `denied-during-prompt`; removing private typed task classification fails the HTTP `during-prompt` callback test; extracting as root fails the real Docker restore/write test; using root for HOME runtime files fails every owner/write case. Restoring all changes passes the focused baseline. No mutation remained in the implementation checkout.
 - Focused race checks, Go vet, Go build, diff whitespace and optional-field analyzer pass. Full Go suite and docs build are running; remaining mutation controls/reviews/staging are pending, not waived.
+- Docs build passed (330 pages), as did file-size, large-binary and no-secret-readback checks. The first full Go run collected 6,238 tests/subtests: 6,180 passed, 45 skipped, 13 failed (parent tests counted). Failures were the now-fixed overbroad SAM-tools warning assertion and server snapshot fixtures importing the developer's ambient state root. Thirty-six packages passed, two had no tests, and ACP/server are being rerun with those overrides removed. Do not treat the first run as green.
+- Local Go and security reviewers report PASS after fixing effective HOME/state roots, `EEXIST`, atomic prompt snapshot and stale startup diagnosis. Test-engineer review is ADDRESSED after adding default-HOME controls and a narrow CI invocation for the real Docker snapshot test. Task-completion review and final staging evidence remain pending.
+- Sonar reported two new unqualified host Docker commands. Both now use the existing trusted absolute `container.DockerCLIPath()` helper; rescan pending. Other reported cognitive-complexity findings in unchanged functions are not introduced here.
 - Draft PR: https://github.com/raphaeltm/simple-agent-manager/pull/3378. Initial task-file-only direct-main push was rejected by the required status check; the record is in the PR branch instead.
 - Staging reserved on 2026-12-29; current estimated turn 15:06 UTC, durable wake registered. No test VM has been provisioned yet.
 

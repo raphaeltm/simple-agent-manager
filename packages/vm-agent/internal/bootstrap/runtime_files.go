@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/container"
 )
 
 // Home files must be created by the same user as the agent. A root mkdir for
@@ -29,7 +30,7 @@ func resolveRuntimeFileLocations(ctx context.Context, cfg *config.Config, contai
 		args = append(args, "-u", cfg.ContainerUser)
 	}
 	args = append(args, containerID, "sh", "-c", `printf '%s\000%s\000%s\000%s' "$HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME" "$XDG_DATA_HOME"`)
-	output, err := exec.CommandContext(ctx, "docker", args...).Output()
+	output, err := exec.CommandContext(ctx, container.DockerCLIPath(), args...).Output()
 	if err != nil {
 		return runtimeFileLocations{}, fmt.Errorf("resolve runtime file locations: %w", err)
 	}
@@ -90,16 +91,37 @@ cat > "$2" || exit 75
 `
 
 func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerID, workDir string, locations runtimeFileLocations, path, content string) error {
+	target, folder, userOwned := locations.destination(workDir, path)
+	user := "root"
+	script := runtimeFileWriteScript
+	if userOwned {
+		user = cfg.ContainerUser
+		// Only new entries are restricted. Never loosen a saved mode or
+		// recursively change HOME; old unwriteable state is diagnosed early.
+		script = "umask 077; " + script
+	}
+	args := []string{"exec", "-i"}
+	if user != "" {
+		args = append(args, "-u", user)
+	}
+	args = append(args, containerID, "sh", "-c", script, "sam-runtime-file", filepath.Dir(target), target)
+	cmd := exec.CommandContext(ctx, container.DockerCLIPath(), args...)
+	cmd.Stdin = strings.NewReader(content)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("runtime_file_write_failed: phase=runtime_files folder=%s category=%s", folder, runtimeFileErrorCategory(err))
+	}
+	return nil
+}
+
+func (locations runtimeFileLocations) destination(workDir, path string) (target, folder string, userOwned bool) {
 	home := locations.home
-	target := path
+	target = path
 	if strings.HasPrefix(path, "~/") {
 		target = filepath.Join(home, strings.TrimPrefix(path, "~/"))
 	} else if !filepath.IsAbs(path) {
 		target = filepath.Join(workDir, path)
 	}
-	user := "root"
-	script := runtimeFileWriteScript
-	folder := "runtime-file-parent"
+	folder = "runtime-file-parent"
 	inHome := strings.HasPrefix(target, home+"/")
 	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME"} {
 		if root := locations.state[name]; root != "" && strings.HasPrefix(target, root+"/") {
@@ -108,10 +130,7 @@ func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerI
 		}
 	}
 	if inHome || folder != "runtime-file-parent" {
-		user = cfg.ContainerUser
-		// Only new files/directories are restricted. Never loosen a saved mode or
-		// recursively change HOME; old unwriteable state is diagnosed at startup.
-		script = "umask 077; " + script
+		userOwned = true
 		if inHome {
 			folder = "HOME/runtime-file-parent"
 		}
@@ -123,25 +142,18 @@ func writeProjectRuntimeFile(ctx context.Context, cfg *config.Config, containerI
 			}
 		}
 	}
-	args := []string{"exec", "-i"}
-	if user != "" {
-		args = append(args, "-u", user)
-	}
-	args = append(args, containerID, "sh", "-c", script, "sam-runtime-file", filepath.Dir(target), target)
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdin = strings.NewReader(content)
-	if err := cmd.Run(); err != nil {
-		category := "write_failed"
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			switch exit.ExitCode() {
-			case 73:
-				category = "permission_denied"
-			case 74:
-				category = "not_directory"
-			}
+	return
+}
+
+func runtimeFileErrorCategory(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		switch exit.ExitCode() {
+		case 73:
+			return "permission_denied"
+		case 74:
+			return "not_directory"
 		}
-		return fmt.Errorf("runtime_file_write_failed: phase=runtime_files folder=%s category=%s", folder, category)
 	}
-	return nil
+	return "write_failed"
 }

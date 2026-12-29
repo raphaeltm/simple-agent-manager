@@ -382,7 +382,8 @@ If the agent ends while it clones a repository, the next build of that workspace
 ### Coding-agent state directories
 
 On rented VMs, injected runtime files under the configured container user's home are written as
-that user. This includes home-relative paths and a non-secret `HOME` override from the runtime
+that user. This includes home-relative paths, a non-secret `HOME` override, and configured
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `XDG_DATA_HOME` roots outside HOME, from the image or runtime
 environment. System files still use the root writer. Existing owners and modes are not changed.
 
 Before Claude starts or receives a prompt, SAM checks that it can create a private directory and

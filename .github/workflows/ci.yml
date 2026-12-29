@@ -1626,6 +1626,10 @@ jobs:
         working-directory: packages/vm-agent
         run: go test -race -v -tags integration -timeout 15m ./internal/bootstrap/ ./internal/acp/
 
+      - name: Verify non-root state writes after snapshot restore
+        working-directory: packages/vm-agent
+        run: go test -race -v -tags integration -timeout 2m -run '^TestIntegration_SnapshotStateWriteAfterRestore$' ./internal/server/
+
       # Root, as the service on a person's own machine is.
       - name: Run workspaces of an own machine on real Docker
         working-directory: packages/vm-agent

@@ -47,24 +47,27 @@ func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
 			t.Fatal(err)
 		}
 	}
-	deny := func() {
-		t.Helper()
-		mkdir()
+	deny := func() error {
 		target := root
 		if scenario != "denied-startup" {
 			target = filepath.Join(root, "projects")
 		}
 		if containerID != "" {
-			stateDocker(t, containerID, "root", "chmod", "0500", target)
-			return
+			if err := exec.Command("docker", "exec", "-u", "node", containerID, "mkdir", "-p", target).Run(); err != nil {
+				return err
+			}
+			return exec.Command("docker", "exec", "-u", "root", containerID, "chmod", "0500", target).Run()
 		}
-		if err := os.Chmod(target, 0o500); err != nil {
-			t.Fatal(err)
+		if err := os.MkdirAll(target, 0o700); err != nil {
+			return err
 		}
 		t.Cleanup(func() { _ = os.Chmod(target, 0o700) })
+		return os.Chmod(target, 0o500)
 	}
 	if scenario == "denied-startup" {
-		deny()
+		if err := deny(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if scenario == "file-at-projects" {
 		mkdir()
@@ -84,7 +87,11 @@ func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
 		host.config.ContainerResolver = func() (string, error) { return containerID, nil }
 	}
 	host.config.RuntimeAssetsProvider = func(context.Context) (RuntimeAssets, error) {
-		return RuntimeAssets{EnvVars: []RuntimeEnvVar{{Key: "HOME", Value: home}, {Key: "CLAUDE_CONFIG_DIR", Value: root}}}, nil
+		override := ""
+		if scenario == "override" {
+			override = root
+		}
+		return RuntimeAssets{EnvVars: []RuntimeEnvVar{{Key: "HOME", Value: home}, {Key: "CLAUDE_CONFIG_DIR", Value: override}}}, nil
 	}
 	server := newFakeACPServer(true, false)
 	var starts atomic.Int32
@@ -122,10 +129,17 @@ func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
 		t.Fatalf("fresh startup: error=%v status=%v starts=%d", err, host.Status(), starts.Load())
 	}
 	if scenario == "denied-prompt" {
-		deny()
+		if err := deny(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if scenario == "denied-during-prompt" {
-		server.prompt = func() error { deny(); return errors.New("synthetic raw stderr and private-content-canary") }
+		server.prompt = func() error {
+			if err := deny(); err != nil {
+				return err
+			}
+			return errors.New("synthetic raw stderr and private-content-canary")
+		}
 	}
 	terminalCh := make(chan error, 1)
 	host.config.OnPromptComplete = func(_ string, err error) { terminalCh <- err }
