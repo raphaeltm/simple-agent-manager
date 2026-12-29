@@ -118,23 +118,28 @@ func (p *AcceptedPrompt) Run() {
 	h := p.host
 	defer p.cancel()
 	defer close(p.attempt.rpcDone)
-	// Capture recovery prerequisites (session ID, agent type, LoadSession
-	// capability, process) BEFORE dispatching the prompt. If the agent process
-	// exits mid-prompt, a concurrent monitorProcessExit can clear these live
-	// fields before the blocked Prompt returns "peer disconnected"; the captured
-	// snapshot lets finishPromptWithError still begin LoadSession recovery.
+	// Capture recovery prerequisites before dispatch: monitorProcessExit can
+	// clear live fields before Prompt returns "peer disconnected". This snapshot
+	// lets finishPromptWithError still begin LoadSession recovery.
 	recovery := h.captureCrashRecoveryPrerequisites()
 	if !h.isPromptActive(p.attempt.id) {
 		return
 	}
-	h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID)
-	// Publish prompting before arming its watchdog or doing filesystem I/O. A
+	// Persist before status notifications: lifecycle reporting can synchronously
+	// write SQLite. A restart during that I/O must already know about this turn.
+	p.attempt.noteTurnStarted(h)
+	if !h.isPromptActive(p.attempt.id) {
+		return
+	}
+	// The terminal arbiter also guards the status write, so completion between
+	// this active check and publication cannot resurrect prompting.
+	if !h.markPromptStarted(p.attempt, p.request.sessionID, len(p.request.blocks), p.viewerID) {
+		return
+	}
+	// Publish prompting before arming its watchdog or doing the filesystem probe. A
 	// timeout during the probe must never be overwritten by a later status write.
 	promptDone := h.startPromptWatchdog(p.attempt, p.ctx, p.viewerID, p.reqID, p.timeout)
 	defer close(promptDone)
-	// This persists the turn before ACP work. It may do synchronous file I/O;
-	// keep its status publication before it and the cancellation guard after it.
-	p.attempt.noteTurnStarted(h)
 	var resp acpsdk.PromptResponse
 	var err error
 	if stateErr := p.request.stateCheck.check(p.ctx, "prompt"); stateErr != nil {
@@ -488,8 +493,10 @@ func (h *SessionHost) startPromptWatchdog(
 	return promptDone
 }
 
-func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk.SessionId, blockCount int, viewerID string) {
-	h.setStatus(HostPrompting, "")
+func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk.SessionId, blockCount int, viewerID string) bool {
+	if !h.publishPromptingForAttempt(attempt) {
+		return false
+	}
 	h.broadcastControl(MsgSessionPrompting, nil)
 	h.reportActivity("prompting")
 	h.startPromptActivityRereport()
@@ -504,6 +511,7 @@ func (h *SessionHost) markPromptStarted(attempt *promptAttempt, sessionID acpsdk
 	}
 	slog.Info("ACP: sending Prompt", "sessionID", string(sessionID), "blockCount", blockCount, "promptId", fields["promptId"])
 	h.reportLifecycle("info", "ACP Prompt started", fields)
+	return true
 }
 
 // Guarded cancellation stops a captured process. Its monitor owns runtime

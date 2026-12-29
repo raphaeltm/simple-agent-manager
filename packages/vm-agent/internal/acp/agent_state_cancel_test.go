@@ -71,8 +71,62 @@ func exerciseAgentStatePersistenceInterruption(t *testing.T, timeout bool) {
 	interruptAgentStatePrompt(host, parent, timeout)
 	close(release)
 	assertAgentStateInterruptedPrompt(t, host, peer, done, terminal, timeout)
-	if !startedBeforePersistence {
-		t.Fatal("prompting was published after interruptible persistence I/O")
+	if startedBeforePersistence {
+		t.Fatal("prompting was published before turn persistence completed")
+	}
+}
+
+func TestAgentStatePromptPublicationRejectsSettledAttempt(t *testing.T) {
+	host, peer := newPromptRetryTestHost(t, promptRetryScript{})
+	accepted, ok := host.AcceptPrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false, "", nil)
+	if !ok {
+		t.Fatal("prompt was not admitted")
+	}
+	defer accepted.cancel()
+	// Hold the existing publication lock while completion wins the existing
+	// terminal arbiter. The delayed status writer must observe that verdict.
+	host.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		host.markPromptStarted(accepted.attempt, accepted.request.sessionID, 1, "control-plane")
+	}()
+	if !accepted.attempt.complete(host, fatalErrorStopReason, context.DeadlineExceeded) {
+		host.mu.Unlock()
+		t.Fatal("terminal completion did not win")
+	}
+	// A cancellation can finish back at ready. Keep this valid start status so
+	// a status-only refusal cannot conceal a missing terminal-arbiter guard.
+	host.setStatusLocked(HostReady)
+	host.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("status publication deadlocked with completion")
+	}
+	if host.Status() != HostReady || peer.RequestCount() != 0 {
+		t.Fatal("delayed prompting publication overwrote the terminal verdict")
+	}
+}
+
+func TestAgentStatePromptPublicationPreservesRuntimeOwner(t *testing.T) {
+	for _, status := range []SessionHostStatus{HostStarting, HostError, HostStopped} {
+		t.Run(string(status), func(t *testing.T) {
+			host, peer := newPromptRetryTestHost(t, promptRetryScript{})
+			accepted, ok := host.AcceptPrompt(context.Background(), json.RawMessage(`1`), promptRetryParams(), "control-plane", false, "", nil)
+			if !ok {
+				t.Fatal("prompt was not admitted")
+			}
+			defer accepted.cancel()
+			// The runtime owner changes status before publishing completion.
+			host.setStatus(status, "runtime owner")
+			if host.markPromptStarted(accepted.attempt, accepted.request.sessionID, 1, "control-plane") {
+				t.Fatal("old prompt stole the runtime owner's status")
+			}
+			if host.Status() != status || peer.RequestCount() != 0 {
+				t.Fatal("publication changed the owned runtime state")
+			}
+		})
 	}
 }
 

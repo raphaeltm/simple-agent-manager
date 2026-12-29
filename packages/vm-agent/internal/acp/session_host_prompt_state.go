@@ -241,3 +241,27 @@ func (h *SessionHost) setStatus(status SessionHostStatus, errMsg string) {
 	h.statusErr = errMsg
 	h.mu.Unlock()
 }
+
+func (h *SessionHost) publishPromptingForAttempt(attempt *promptAttempt) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if attempt != nil {
+		// Match the existing eviction/steering lock order. No callbacks or I/O
+		// run here; completion releases terminalMu before publishing its verdict.
+		h.promptMu.Lock()
+		defer h.promptMu.Unlock()
+		attempt.terminalMu.Lock()
+		defer attempt.terminalMu.Unlock()
+		if h.promptAttempt != attempt || !h.promptInFlight || attempt.terminal {
+			return false
+		}
+		// A process monitor or teardown may own a transition before it completes
+		// this attempt. Preserve its starting/error/stopped state as well.
+		if h.status != HostReady && h.status != HostPrompting {
+			return false
+		}
+	}
+	h.setStatusLocked(HostPrompting)
+	h.statusErr = ""
+	return true
+}
