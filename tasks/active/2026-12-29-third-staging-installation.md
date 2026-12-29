@@ -66,12 +66,20 @@ gates. No real third service has been registered yet, no staging settings have c
 test resources exist.
 The support PR depends on #3389 for workload-identity smoke; its docs describe that final contract.
 
+Sonar identified the existing receipt gate's multi-line fenced-code regex as a backtracking
+performance issue. The proof PR's owner handed that line to this PR. Replace it with a single
+pass over lines, remembering the fence marker/minimum width; hide unmatched fences to the end.
+Ordinary Markdown fences with longer matching closers must not hide valid evidence after them.
+Tests exercise the real receipt validator: two longer-closer cases failed before the change;
+unclosed, mismatched and trailing-text closer controls reject example-only evidence.
+
 ## Local validation
 
 - Repository lint: 22 tasks passed; one existing web hook warning. Typecheck: 36 tasks passed.
 - Repository tests: 39 tasks passed. API: 1,300 files and 20,801 tests passed, with existing skips.
 - Repository build: 18 tasks passed, including the updated public sign-in guide.
 - Engine: 93 tests passed. Service CLI: 21 passed. Focused quality: 32 passed, one existing skip.
+- After the isolated fence-parser change: focused quality 39 passed, one existing skip; ESLint passed.
 - Deployment hardening: 73 passed, including the real shell trust preservation/deletion controls.
 - The new fresh-staging trust regression failed before the fix. The third-name video scenario
   failed with each original two-name consumer separately, then passed with the changes restored.

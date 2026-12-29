@@ -96,12 +96,30 @@ function withoutComments(body: string): string {
   return parts.join('');
 }
 
+// Consume each line once; an unmatched fence hides the rest of the example. Keeping its
+// marker and width avoids a multi-line backreference scanning repeatedly for a closing fence.
+function withoutFences(body: string): string {
+  const visible: string[] = [];
+  let fence: { marker: string; width: number } | undefined;
+  for (const line of body.split('\n')) {
+    const [prefix = '', run = ''] = /^ {0,3}(`{3,}|~{3,})/.exec(line) ?? [];
+    if (!fence) {
+      if (run) fence = { marker: run.charAt(0), width: run.length };
+      else visible.push(line);
+    } else if (
+      run.charAt(0) === fence.marker &&
+      run.length >= fence.width &&
+      /^[ \t]*$/.test(line.slice(prefix.length))
+    ) {
+      fence = undefined;
+    }
+  }
+  return visible.join('\n');
+}
+
 // CI checks the visible receipt. Private bytes are decoded by the local producer.
 export function verifyRecord(body: string, pr: number, head: string, library: string) {
-  const visible = withoutComments(body)
-    .replaceAll('\r\n', '\n')
-
-    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm, '');
+  const visible = withoutFences(withoutComments(body).replaceAll('\r\n', '\n'));
   const sections = visible.split(/^### Staging video[ \t]*$/m);
   requireEvidence(sections.length === 2, 'Add one visible Staging video section.');
   const lines = ((sections[1] ?? '').split(/^#{1,6} /m)[0] ?? '')

@@ -78,6 +78,24 @@ describe('staging proof on the required merge path', () => {
   });
 
   it.each([
+    ['```markdown', '````'],
+    ['   ~~~example', '   ~~~~ \t'],
+  ])('accepts live evidence after an example closed by a longer fence: %s', (open, close) => {
+    const example = open + '\n' + videoRecord(report) + '\n' + close;
+    expect(() =>
+      verifyRecord(example + '\n' + videoRecord(report), 73, head, library)
+    ).not.toThrow();
+    expect(() => verifyRecord(example, 73, head, library)).toThrow();
+  });
+
+  it.each(['```markdown', '~~~example', '````\n```', '~~~\n```', '~~~\n~~~ trailing text'])(
+    'rejects evidence after a fence without a matching close: %s',
+    (opening) => {
+      expect(() => verifyRecord(opening + '\n' + videoRecord(report), 73, head, library)).toThrow();
+    }
+  );
+
+  it.each([
     ['no video', 'N/A: no UI'],
     ['placeholder', '### Staging video\nTODO'],
     ['comment', '<!--\n' + videoRecord(report) + '\n-->'],
