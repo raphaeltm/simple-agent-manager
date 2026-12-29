@@ -1739,3 +1739,62 @@ func TestAGivenUpReportIsNotRepeatedOverAChatThatCameBack(t *testing.T) {
 		t.Errorf("SAM settled: %+v", vm.settled)
 	}
 }
+
+// A chat is suspended and resumed while SAM has not yet heard that it came back, and its new agent
+// is working when the report is repeated. The repeat speaks for that agent, not for the one that
+// was suspended: an "idle" would end the new turn in SAM.
+func TestARepeatedReturnReportSpeaksForTheChatsCurrentAgent(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 50 * time.Millisecond
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	before := vm.startAgent("success")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool { return vm.record(before, "session").Conversation != "" }, "the conversation")
+
+	after := vm.startAgent("hang")
+	vm.mu.Lock()
+	vm.deaf = 1000
+	vm.mu.Unlock()
+	after.ResumeRememberedSessions()
+	waitUntil(t, func() bool {
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		return len(vm.reports) > 0
+	}, "the first report that the chat is back")
+	first := after.sessionHostFor("ws:session")
+
+	for _, step := range []struct {
+		name    string
+		handler http.HandlerFunc
+		body    map[string]any
+	}{
+		{"suspend", after.handleSuspendAgentSession, nil},
+		{"resume", after.handleResumeAgentSession, map[string]any{"restoreAgent": true}},
+	} {
+		if response := nodeManagementPOST(t, after, step.handler, "ws", "session", "/workspaces/ws/agent-sessions/session/"+step.name, step.body); response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", step.name, response.Code, response.Body.String())
+		}
+	}
+	if code := vm.prompt(after, "session", "next"); code != http.StatusAccepted {
+		t.Fatalf("the resumed chat refused a message: %d", code)
+	}
+	waitUntil(t, func() bool { return vm.listed(after, "session") == "prompting" }, "the new turn")
+	if current := after.sessionHostFor("ws:session"); current == nil || current == first {
+		t.Fatal("the resume did not give the chat a new agent")
+	}
+
+	vm.mu.Lock()
+	vm.deaf = 0
+	vm.mu.Unlock()
+	waitUntil(t, func() bool {
+		vm.mu.Lock()
+		defer vm.mu.Unlock()
+		return len(vm.settled) == 1
+	}, "SAM hearing that the chat came back")
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if said := vm.settledAs[0]; said.activity != "prompting" || said.promptStartedAt == nil {
+		t.Errorf("the repeat said %+v for a chat that is working", said)
+	}
+}

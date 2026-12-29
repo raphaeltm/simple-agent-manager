@@ -166,11 +166,17 @@ func (s *Server) confirmRestart(name string, m rememberedSession, report agentRe
 		if gone {
 			return
 		}
-		if open, _ := s.openSessionHost(latest); !report.Restored && open != nil {
+		open, _ := s.openSessionHost(latest)
+		if !report.Restored && open != nil {
 			// A prompt brought the chat back meanwhile, and that return reports itself. Repeating
 			// that it could not be started would leave a false notice and an "idle" over its work.
 			slog.Info("Chat came back after its return was given up; not repeating that report", "sessionId", m.SessionID)
 			return
+		}
+		if report.Restored {
+			// The chat may have been suspended and resumed since: the repeat says what its agent is
+			// doing now, or an "idle" from the old agent would end the new one's turn in SAM.
+			host = open
 		}
 		if report.CutOffTurn != 0 && latest.UnreportedCutOff != report.CutOffTurn {
 			report.CutOffTurn, report.CutOffTurns = 0, nil // a turn finished or the chat stopped since: nothing to continue
