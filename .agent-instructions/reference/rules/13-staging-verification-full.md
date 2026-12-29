@@ -23,6 +23,8 @@ Every other PR must:
 
 The author cannot waive staging with a label or PR description.
 
+For a millisecond collision agents cannot arrange live, see [rule 30](../../../.claude/rules/30-never-ship-broken-features.md#a-millisecond-collision-that-cannot-be-arranged-live). Keep the live run and video.
+
 ## Staging vs Production Domains
 
 | Environment    | Base Domain                | App URL                                | API URL                                |
