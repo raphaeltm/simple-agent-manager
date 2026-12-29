@@ -152,6 +152,9 @@ func (s *Server) handleDebugPackage(w http.ResponseWriter, r *http.Request) {
 	addCommandOutputToTar(ctx, tw, "processes.txt",
 		"ps", "auxf")
 
+	// 16b. The user-owned Docker daemon, on nodes created for it
+	s.addRootlessDockerDiagnostics(ctx, tw)
+
 	// 17. Manifest — metadata about this debug package
 	manifest := map[string]interface{}{
 		"nodeId":    nodeID,

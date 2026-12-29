@@ -18,8 +18,19 @@ func (s *Server) listDirectory(ctx context.Context, containerID, user, workDir, 
 		return localDirectoryList(ctx, fromWorkDir(workDir, path))
 	}
 	output, _, err := s.execInContainer(ctx, containerID, user, workDir,
-		"find", path, "-maxdepth", "1", "-not", "-name", ".", "-printf", `%y\t%s\t%T@\t%f\n`)
+		"find", findStartingPoint(path), "-maxdepth", "1", "-not", "-name", ".", "-printf", `%y\t%s\t%T@\t%f\n`)
 	return output, err
+}
+
+// findStartingPoint makes find read path as a path. find takes everything from the first
+// argument that starts with "-", or is exactly "!" or "(", as its expression, and has no "--"
+// for starting points, so such a relative path gets a "./" prefix, which names the same file.
+// Absolute paths start with "/".
+func findStartingPoint(path string) string {
+	if strings.HasPrefix(path, "-") || path == "!" || path == "(" {
+		return "./" + path
+	}
+	return path
 }
 
 // statFile returns a file's type, size and change time, separated by tabs.

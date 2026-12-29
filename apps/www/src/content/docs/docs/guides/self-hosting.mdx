@@ -1293,6 +1293,16 @@ hits and failed requests; database-counter failures refuse synthesis. A 429 resp
 `Retry-After` seconds until the next window. Provider billing, models, voices, availability and
 quotas remain the endpoint operator's responsibility.
 
+### SAM tool limit on a single-box build
+
+Before migration `0288`, a single-box build counted SAM tool calls in celld's KV, which drops
+writes made at the same moment. A burst counted only part of its calls, so in practice the limit of
+120 calls a minute per task was not enforced. From the update that ships `0288`, a Durable Object
+counts every call, and an agent that goes past the limit is refused with `429` and told how many
+seconds to wait. To allow more, set `MCP_RATE_LIMIT` in `deploy/selfhost/.state/secrets.env` and
+run `pnpm selfhost:deploy`. Details:
+[The SAM tools limit is enforced exactly](/docs/reference/configuration/#the-sam-tools-limit-is-enforced-exactly).
+
 ### Email on a single-box build
 
 A Cloudflare deployment sends SAM's email through Cloudflare Email Sending (the `AGENT_EMAIL`

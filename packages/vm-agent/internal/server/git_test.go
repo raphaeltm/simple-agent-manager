@@ -71,6 +71,9 @@ func TestSanitizeGitRef(t *testing.T) {
 		{name: "ampersand", ref: "HEAD&&cmd", wantErr: true},
 		{name: "null byte", ref: "HEAD\x00", wantErr: true},
 		{name: "space", ref: "HEAD 1", wantErr: true},
+		{name: "leading dash", ref: "-S", wantErr: true},
+		{name: "leading double dash", ref: "--output=x", wantErr: true},
+		{name: "dash inside", ref: "feature-x", wantErr: false},
 	}
 
 	for _, tt := range tests {
