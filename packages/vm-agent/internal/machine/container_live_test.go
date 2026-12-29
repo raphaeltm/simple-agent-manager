@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/opencontainers/selinux/go-selinux"
 )
 
 // TestContainersOnRealDocker proves what the arguments only claim. It needs root and Docker, and
@@ -54,7 +56,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 		}
 	})
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(layout.BrokerSocket())
+	listener, err := listenForLauncher(l, layout.BrokerSocket())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,9 +71,29 @@ func TestContainersOnRealDocker(t *testing.T) {
 		}))
 	}()
 
+	outside, err := os.MkdirTemp("/opt", "sam-external-sentinel-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(outside) })
+	sentinel := filepath.Join(outside, "unchanged")
+	if err := os.WriteFile(sentinel, []byte("outside SAM"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	labelBefore := ""
+	if l.(containerLauncher).selinux {
+		labelBefore, err = selinux.LfileLabel(sentinel)
+		if err != nil || labelBefore == "" {
+			t.Fatalf("external sentinel label: %q %v", labelBefore, err)
+		}
+	}
+	levels := map[string]bool{}
 	for _, id := range []string{"LIVE1", "LIVE2"} {
 		slot, _, err := r.slots.allocate(createRequest{WorkspaceID: id, ProjectID: "P"})
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(layout.SlotDir(id), "external-sentinel")); err != nil {
 			t.Fatal(err)
 		}
 		began := time.Now()
@@ -83,6 +105,20 @@ func TestContainersOnRealDocker(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("%s answers after %s", id, time.Since(began).Round(time.Millisecond))
+		if l.(containerLauncher).selinux {
+			level := liveSELinuxPair(t, ctx, id)
+			if levels[level] {
+				t.Fatal("different workspaces share their private SELinux categories")
+			}
+			levels[level] = true
+			if after, err := selinux.LfileLabel(sentinel); err != nil || after != labelBefore {
+				t.Fatalf("relabel followed a link outside SAM: %q %v", after, err)
+			}
+		}
+		if content, err := os.ReadFile(sentinel); err != nil || string(content) != "outside SAM" {
+			t.Fatal("external sentinel changed")
+		}
+
 	}
 	in := func(id, script string) (string, error) {
 		return output(ctx, "docker", "exec", slotContainer(id), "bash", "-c", "cd "+filepath.Join(slotInside, "work")+" && "+script)
@@ -112,7 +148,7 @@ func TestContainersOnRealDocker(t *testing.T) {
 	}
 	// Codex comes from SAM, which this test does without, unless this machine already has it.
 	// Claude Code comes from npm.
-	if err := layout.warmShared(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
+	if err := l.Warm(ctx, "http://127.0.0.1:9"); err != nil && strings.Contains(err.Error(), "claude-code:") {
 		t.Errorf("shared agents: %v", err)
 	}
 	for name, check := range map[string]struct{ script, want string }{
@@ -251,6 +287,13 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 	if _, err := in("LIVE2", "echo hi > kept"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := in("LIVE2", "docker run --rm -v selinux-proof:/proof alpine sh -c 'echo persisted > /proof/value'"); err != nil {
+		t.Fatal(err)
+	}
+	beforeContainer, err := output(ctx, "docker", "inspect", "--format", "{{.Id}}", slotContainer("LIVE2"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	r.slots.removed.Store(true)
 	r.slots.settle(ctx)
 	running, err := output(ctx, "docker", "ps", "--quiet", "--filter", "name="+slotContainer("LIVE2"))
@@ -260,7 +303,39 @@ echo "${#secret} $(grep -cF -- "$secret" /tmp/scan) $(grep -cx SAM_PROBE=1 /tmp/
 	r.slots.removed.Store(false)
 	r.slots.settle(ctx)
 	eventually(t, "the workspace is back once more", func() bool { got, err := in("LIVE2", "cat kept"); return err == nil && got == "hi" })
+	eventually(t, "existing nested Docker data survives recreation", func() bool {
+		got, err := in("LIVE2", "docker run --rm -v selinux-proof:/proof alpine cat /proof/value")
+		return err == nil && got == "persisted"
+	})
+	afterContainer, err := output(ctx, "docker", "inspect", "--format", "{{.Id}}", slotContainer("LIVE2"))
+	if err != nil || afterContainer == beforeContainer {
+		t.Fatal("control did not recreate the workspace")
+	}
+	if l.(containerLauncher).selinux {
+		_ = liveSELinuxPair(t, ctx, "LIVE2")
+		if after, err := selinux.LfileLabel(sentinel); err != nil || after != labelBefore {
+			t.Fatal("recreation relabelled an outside target")
+		}
+	}
 	if err := l.RemoveAll(ctx); err != nil {
 		t.Error(err)
 	}
+}
+
+func liveSELinuxPair(t *testing.T, ctx context.Context, id string) string {
+	t.Helper()
+	slot, err := output(ctx, "docker", "inspect", "--format", "{{.ProcessLabel}}", slotContainer(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := output(ctx, "docker", "inspect", "--format", "{{.ProcessLabel}}", innerDocker(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slotLevel, slotErr := validatedSlotLevel(slot)
+	innerLevel, innerErr := validatedSlotLevel(inner)
+	if slotErr != nil || innerErr != nil || slotLevel != innerLevel {
+		t.Fatalf("workspace and nested Docker categories differ: %q/%q %v/%v", slotLevel, innerLevel, slotErr, innerErr)
+	}
+	return slotLevel
 }

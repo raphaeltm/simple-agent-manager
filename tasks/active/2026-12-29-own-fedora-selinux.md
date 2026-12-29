@@ -17,14 +17,14 @@ The coordinator requested this as a separate prerequisite. Do not change the upd
 - Relabel only SAM-owned mount sources. Do not follow workspace-controlled links into a person's home, repository or other host files.
 - No schema or API migration is needed.
 
-## Design under review
+## Reviewed prototype design
 
 1. Use shared SELinux bind labels only on the SAM paths that multiple containers already share. Preserve read-only mounts. Docker's `z` option is for shared content; `Z` is unsuitable for the slot directory shared by two containers.
 2. The broker has two labels to consider: the filesystem socket and the kernel listening socket. A filesystem relabel alone cannot fix `connectto`. Evaluate a thread-local socket creation context for only this authenticated listener, restored before releasing its locked OS thread. Do not grant generic containers access to every socket of `unconfined_service_t` or `container_runtime_t`.
 3. Keep the slots' MCS categories intact. Verify whether a shared broker socket can use the existing policy without changing those categories. Fail closed on an unreadable or rejected security context.
 4. Prove the existing inner rootless Docker works with enforcing SELinux and its two already-required devices. Do not broaden host device policy or assume mounting FUSE/TUN is enough.
 
-These are candidates, not a claim that policy behavior has been verified. A security design review precedes implementation.
+The security design review accepted this prototype. It is not a claim that the installed Fedora policy or devices have passed live verification. The standard Open Containers SELinux library derives labels from the installed policy; no process domain or global policy is changed. Each inner container inherits only its slot's validated random MCS level. The shared broker uses level `s0`; workspace processes keep their private categories.
 
 ## Verification depth
 
@@ -58,3 +58,17 @@ Level 2 for the listener's bounded thread-local state changes. No lifecycle or r
 - [SELinux socket creation context](https://man7.org/linux/man-pages/man3/setsockcreatecon.3.html)
 - [Container SELinux policy](https://github.com/containers/container-selinux/blob/main/container.te)
 - [CRIU's scoped socket label implementation](https://github.com/checkpoint-restore/criu/commit/8eb4309)
+
+## Local validation of the prototype
+
+- Focused behavioral/race tests and Go vet pass. The Darwin arm64 machine test binary cross-compiles.
+- The isolated complete machine package passed in 44.985 seconds before the last coverage additions; rerun the final candidate before readiness.
+- Eight guards were surgically removed, one at a time: unknown daemon answer refusal, shared labels, required private categories, category bounds, forwarding the pair level, socket context set, prior-context restoration and OS-thread isolation. Each targeted behavioral test failed; each source was restored. The restored race run passed in 1.118 seconds.
+- A test initially assumed a retired OS thread must disappear from `/proc`. A focused race run exposed that wrong proxy: Go may park its initial thread. The corrected test directly checks that unrelated work never runs on the contaminated thread; 20 race repetitions passed. No runtime-label guard was weakened.
+- `TestSELinuxStartInspectsBeforeStartingInnerDocker` reaches `Start` through fake external executables and verifies inspection precedes inner creation, exact level forwarding, read/validation refusal, and the non-SELinux control.
+- The real-Docker test now checks the unchanged label/content of an outside-tree symlink sentinel, distinct workspace MCS pairs, and preserved nested Docker volume data after actual workspace recreation. These are compiled but still require execution on enforcing Fedora.
+- The extracted listener setup also closes its descriptor on filesystem permission failure, with a real Unix listener regression.
+
+## Remaining live uncertainty
+
+The installed distribution policy must allow the broker socket and nested Docker's FUSE/TUN use without changing host booleans or disabling labels. If it refuses either, retain the refusal and investigate the exact denial before choosing a scoped fix. Do not mark the prototype ready or merge without that proof.

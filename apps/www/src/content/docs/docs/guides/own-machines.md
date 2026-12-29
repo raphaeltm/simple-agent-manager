@@ -28,6 +28,9 @@ Whoever runs your SAM installation can run anything on a machine that joins it. 
 [what such a machine can and cannot reach](/docs/architecture/security/#machines-people-add-themselves)
 before you add one that holds something private.
 
+When Docker uses SELinux, SAM labels only its own folders that it shares with chats. It keeps
+SELinux on and leaves the labels of your home and other files alone.
+
 ### Prepare a Mac
 
 - **Install Apple's developer tools.** To build apps, install Xcode, open it once, and let it download

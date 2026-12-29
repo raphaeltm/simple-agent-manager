@@ -79,7 +79,7 @@ func run(layout Layout) error {
 		go func() { failed <- server.Serve(listener) }()
 	}
 	slots.resumeToolUpdate(ctx)
-	brokerListener, err := listenForSlots(layout.BrokerSocket())
+	brokerListener, err := listenForLauncher(l, layout.BrokerSocket())
 	if err != nil {
 		return err
 	}
@@ -106,23 +106,35 @@ func run(layout Layout) error {
 // listenForSlots opens the broker's socket for the slots. Which slot is calling, the broker knows by
 // its secret.
 func listenForSlots(path string) (net.Listener, error) {
+	return listenForSlotsWith(path, net.Listen)
+}
+
+func listenForSlotsWith(path string, listen func(string, string) (net.Listener, error)) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	listener, err := net.Listen("unix", path)
+	listener, err := listen("unix", path)
 	if err != nil {
 		return nil, err
 	}
-	if runtime.GOOS == "darwin" { // each slot is another user
-		return listener, os.Chmod(path, 0o666)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := prepareSlotSocket(path); err != nil {
+		_ = listener.Close()
 		return nil, err
 	}
-	if os.Geteuid() != 0 { // a test: slots are this same user
-		return listener, nil
+	return listener, nil
+}
+
+func prepareSlotSocket(path string) error {
+	if runtime.GOOS == "darwin" { // each slot is another user
+		return os.Chmod(path, 0o666)
 	}
-	return listener, os.Chown(path, slotUserID, slotUserID)
+	if err := os.Chmod(path, 0o600); err != nil {
+		return err
+	}
+	if os.Geteuid() != 0 { // a test: slots are this same user
+		return nil
+	}
+	return os.Chown(path, slotUserID, slotUserID)
 }
 
 // keepTunnel runs the connector and starts it again whenever it ends. cloudflared reconnects by
