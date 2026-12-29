@@ -12,7 +12,7 @@ export const AGENT_RESTART_SETTINGS: AdminSettingDefinition[] = [
     'chat.restartContinuationLimit',
     DEFAULT_RESTART_CONTINUATION_LIMIT,
     'Chat',
-    'How many times in a row, within the window below, SAM lets a chat continue by itself after a restart of the SAM agent on its machine cut off its work. The count starts over when the chat finishes a turn. At the limit the chat says why it stopped and waits for a message. 0 never continues by itself.',
+    'How many times in a row, within the window below, SAM lets a chat continue by itself after a restart of the SAM agent on its machine cut off its work. The count starts over when the chat finishes a turn. Past the limit the next cut-off turn is not continued: the chat says why and waits for a message. 0 never continues by itself.',
     { min: 0, max: 20 }
   ),
   integerDefinition(

@@ -453,7 +453,9 @@ containers do not keep these files.
 **What is kept, and where.** `<dir of PERSISTENCE_DB_PATH>/sessions/<sessionId>.json` (on a rented
 VM `/var/lib/vm-agent/sessions/`), directory `0700`, files `0600`, owned by the user the agent runs
 as. Each start also makes the folder and every file in it owner-only, in case an earlier run left
-them looser (`secureStateFolder`). On a rented VM that is root, outside every container, so the coding agent cannot read the file.
+them looser (`secureStateFolder`). On a rented VM that is root, outside every container, so a coding
+agent working inside its container cannot open the file; one that escapes a privileged devcontainer
+reaches the host and could read it, like any other file there.
 On a person's own machine the workspace's agent runs as the same user as the coding agent, so the
 file is not out of the coding agent's reach there. Each file holds ids (workspace, chat, project,
 task), the chat's settings (agent type, model, permission mode, effort, interaction deadlines, the
@@ -485,8 +487,11 @@ run left in that container, identified by `SAM_ACP_PROCESS_OWNER`
 (`internal/acp/process_container_previous.go`, `endLeftoverAgentsAtStart`). It does so for every
 workspace that has a remembered chat, after host setup, also when none of its chats is started again.
 
-**Attempts and the time bound.** Each chat gets 10 attempts of at most 3 minutes, 10 seconds apart,
-after host setup (at most 15 minutes): at worst 15 + 10 × 3 + 9 × 10 s = 46.5 minutes. The first
+**Attempts and how long they take.** Each chat gets 10 attempts of at most 3 minutes, 10 seconds
+apart, after host setup. With the default settings that is at most about 48 minutes: host setup up to
+15 minutes (`SYSTEM_PROVISIONING_TIMEOUT`), 10 × 3 minutes of attempts, 9 × 10 s between them, and
+before each attempt a report to SAM of up to 10 s (`ACP_ACTIVITY_REPORT_TIMEOUT`). A longer host
+setup makes it longer. The first
 nine reopen the conversation (`LoadSession`); the last starts the coding agent in a new conversation
 on the same workspace, because a chat that answers without its history is better than one that is
 gone. If that fails too, the chat is given up: it is no longer listed with a host. For a chat with
@@ -522,9 +527,12 @@ so a long turn cut off twice in a minute counts twice (`rememberCutOff`, `contin
 running task gets a line in the chat instead of a continuation.
 
 **Messages sent meanwhile.** A message that finds no agent gets `404`, and SAM sends it again, at
-most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). That is longer than the
-46.5-minute bound above, so the message reaches a chat that comes back. If it expires anyway, the
-chat says **Your last message did not reach the agent in time** with the reason.
+most 5 minutes apart, for 60 minutes (`DEFAULT_PROMPT_DELIVERY_TTL_MS`). With the default settings
+that is longer than the restart's attempts above take, so the message usually reaches a chat that
+comes back. A longer host setup or a shorter `PROMPT_DELIVERY_TTL_MS` can let it expire first. Then
+the chat says **Your last message did not reach the agent in time** with the reason, or, if the
+message was being handed to the agent when it expired, that SAM could not confirm it arrived
+(`showUndeliveredMessage`).
 
 **Own machines.** On a person's own machine, Linux or Mac (`RESUME_SESSIONS_ON_START`), chats come
 back as before: each attempt reopens the conversation, and nothing more. There is no fresh start as

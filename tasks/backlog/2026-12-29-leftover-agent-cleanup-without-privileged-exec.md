@@ -11,8 +11,10 @@ the exec runs with more privilege than the work needs.
 ## Context
 
 Found by the security review of #3351's final diff (LOW2, 2026-12-29), and deferred: it does not
-weaken a guarantee #3351 makes. Today the workspace's user already runs code in the container, and
-the cleanup only reads process environments and sends signals there.
+weaken a guarantee #3351 makes. Today the workspace's user already runs code in the container. The
+script itself only reads process environments and sends signals, but `docker exec` runs the
+container's `sh` as privileged root, and a `sh` the workspace replaced could run anything else with
+that privilege.
 
 ## Acceptance Criteria
 
@@ -22,5 +24,7 @@ the cleanup only reads process environments and sends signals there.
 - [ ] Alternatively, if an exec is still needed, it is not privileged and does not depend on the
       container's `sh` or `tr`.
 - [ ] It still runs only for workspaces an earlier agent left behind (`runtime.PreviousAgents`, `endPreviousAgents`).
-- [ ] Tests: a container whose `sh` is replaced does not change what is ended, and a process of
-      another chat or another workspace is never ended.
+- [ ] It still ends every coding agent an earlier VM agent left in the workspace, from any of its
+      chats, and never one this VM agent started or one in another workspace.
+- [ ] Tests: a container whose `sh` is replaced does not change what is ended; leftover agents of
+      several chats are all ended; a newly started agent and another workspace's agent are kept.
