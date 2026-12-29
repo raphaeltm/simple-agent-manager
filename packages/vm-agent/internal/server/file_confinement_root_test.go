@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,4 +116,80 @@ func TestConfineAssignedRoot(t *testing.T) {
 			t.Errorf("confineAssignedRoot(%q, %q) err=%v, want ok=%v", tc.assigned, tc.resolved, err, tc.ok)
 		}
 	}
+}
+
+// The working tree is checked again in the same command that resolves the path, so a swap made
+// right after the first check is still refused. The fake docker CLI makes the swap the moment
+// the working-tree check has run (devcontainer runtime only: the hook is in the docker CLI).
+func TestConfinedReadsRefuseAWorkingTreeSwappedAfterTheCheck(t *testing.T) {
+	f := newConfinementFixture(t, confinementDevcontainer)
+	inner := dockerBinaryPath
+	wrapper := filepath.Join(t.TempDir(), "docker")
+	swapped := filepath.Join(filepath.Dir(wrapper), "swapped")
+	script := `#!/bin/sh
+case "$*" in
+  *" realpath .")
+    '` + inner + `' "$@"; status=$?
+    if [ ! -e '` + swapped + `' ]; then
+      mv '` + f.repo + `' '` + f.repo + `.real' && ln -s '` + filepath.Join(filepath.Dir(f.repo), "outside") + `' '` + f.repo + `' && touch '` + swapped + `'
+    fi
+    exit $status ;;
+esac
+exec '` + inner + `' "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dockerBinaryPath = wrapper
+	t.Setenv("SAM_DOCKER_CLI_PATH", wrapper)
+	t.Cleanup(func() { dockerBinaryPath = inner })
+
+	rec := f.get(t, "files/raw", confined(map[string]string{"path": "secret.txt"}))
+	if body := bodyOf(t, rec); rec.Code != http.StatusNotFound || strings.Contains(body, "secret") {
+		t.Errorf("read after a swap behind the check: status %d, want 404 without content: %s", rec.Code, body)
+	}
+	if _, err := os.Stat(swapped); err != nil {
+		t.Fatal("the swap never ran, so this test checked nothing")
+	}
+	// The swap is real: the owner, who is not confined, now reads the outside file.
+	if rec := f.get(t, "files/raw", map[string]string{"path": "secret.txt"}); !strings.Contains(bodyOf(t, rec), "outside secret") {
+		t.Fatalf("owner read after the swap: status %d: %s", rec.Code, bodyOf(t, rec))
+	}
+}
+
+// Git takes its working tree from core.worktree, which the workspace can point anywhere. A
+// confined git command names the working tree itself, so the setting cannot carry a teammate's
+// diff outside it. The owner's commands keep the workspace's own settings.
+func TestConfinedGitIgnoresARedirectedWorkTree(t *testing.T) {
+	forEachConfinementRuntime(t, func(t *testing.T, f confinementFixture) {
+		git := func(stdin string, args ...string) string {
+			t.Helper()
+			cmd := exec.Command("/usr/bin/git", args...)
+			cmd.Dir = f.repo
+			cmd.Stdin = strings.NewReader(stdin)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		blob := git("placeholder\n", "hash-object", "-w", "--stdin")
+		git("", "config", "core.worktree", filepath.Join(filepath.Dir(f.repo), "outside"))
+		git("", "update-index", "--add", "--cacheinfo", "100644,"+blob+",secret.txt")
+
+		// The redirect is real: the owner's diff reads the outside file.
+		if body := bodyOf(t, f.get(t, "git/diff", map[string]string{"path": "secret.txt"})); !strings.Contains(body, "outside secret") {
+			t.Fatalf("owner diff did not follow core.worktree, so this test checks nothing: %s", body)
+		}
+		for _, endpoint := range []string{"git/diff", "git/status"} {
+			rec := f.get(t, endpoint, confined(map[string]string{"path": "secret.txt"}))
+			if body := bodyOf(t, rec); strings.Contains(body, "outside secret") {
+				t.Errorf("confined %s followed core.worktree: status %d: %s", endpoint, rec.Code, body)
+			}
+		}
+		// Liveness: a confined diff of a file in the working tree still works.
+		if rec := f.get(t, "git/diff", confined(map[string]string{"path": "README.md"})); rec.Code != http.StatusOK {
+			t.Errorf("confined diff of README.md: status %d: %s", rec.Code, bodyOf(t, rec))
+		}
+	})
 }

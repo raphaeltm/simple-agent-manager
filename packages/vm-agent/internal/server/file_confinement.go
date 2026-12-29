@@ -71,7 +71,8 @@ func sanitizeConfinedPath(path string) (string, error) {
 // owns the folders that root is made of, so the root is held to the assignment: SAM writes that path
 // itself (the slot's environment on a Mac, /workspaces/<repo> in a devcontainer, the Instant
 // container's environment) and none of those layouts has a link in it. A root that resolves
-// anywhere else is refused, whichever folder of the path was replaced. A worktree is the
+// anywhere else is refused, whichever folder of the path was replaced, when the check runs (see
+// resolveConfinedPath for what that does not cover). A worktree is the
 // workspace's own choice of directory, so it is not available under confinement; the control
 // plane never asks for one.
 func (s *Server) confinedWorkDir(ctx context.Context, containerID, user, assigned, worktree string) (string, error) {
@@ -98,6 +99,25 @@ func confineAssignedRoot(assigned, resolved string) error {
 	return nil
 }
 
+// confinedGitOptions go before a confined git command's subcommand. Git takes its working tree
+// from core.worktree, which the workspace sets as it likes, so a confined command names the
+// working tree itself, and runs no file-system monitor the repository configures.
+func confinedGitOptions(confined bool) []string {
+	if !confined {
+		return nil
+	}
+	return []string{"--work-tree=.", "-c", "core.fsmonitor=false"}
+}
+
+// confinedDiffOptions go after a confined "git diff": no external diff or text conversion the
+// repository configures.
+func confinedDiffOptions(confined bool) []string {
+	if !confined {
+		return nil
+	}
+	return []string{"--no-ext-diff", "--no-textconv"}
+}
+
 // confinedGitPath is the path git commands receive under confinement: relative and cleaned,
 // so git reads it from the working tree root.
 func confinedGitPath(path string) (string, error) {
@@ -112,11 +132,14 @@ func confinedGitPath(path string) (string, error) {
 // and returns the real path when it is the working tree or inside it. The caller reads the
 // returned path, not the requested one.
 //
-// The checks and the read are separate commands (confinedWorkDir checks the working tree
-// first), so a process inside the workspace could swap a path for a symlink between them. That is accepted: only code running in the workspace can
-// make the swap, and such code can already read every file there itself. A teammate gets that
-// only through the agent, which the share dialog warns about and whose commands show in the
-// chat.
+// What confinement is: it limits what a teammate's request can name, and it refuses links, a
+// replaced working tree and a redirected git working tree that are in place when it checks. It
+// is not a boundary against code running in the workspace, on any runtime. That code runs as the
+// same user as the files and the tools that enforce this: it can copy or hardlink any file it
+// can read into the working tree, change a path between this check and the read (they are
+// separate commands), make git print what it likes through the repository's filters, or
+// interfere with the tools and the agent themselves. A teammate is only as safe as the code in
+// the workspace, which the share dialog says.
 func (s *Server) resolveConfinedPath(ctx context.Context, containerID, user, workDir, path string) (string, error) {
 	confined, err := sanitizeConfinedPath(path)
 	if err != nil {
@@ -132,6 +155,10 @@ func (s *Server) resolveConfinedPath(ctx context.Context, containerID, user, wor
 	if len(lines) != 2 {
 		// A resolved path containing a line break could forge the second line.
 		return "", errPathOutsideWorkTree
+	}
+	// The working tree is checked again here, in the same command as the path.
+	if err := confineAssignedRoot(workDir, lines[0]); err != nil {
+		return "", err
 	}
 	return confineResolvedPath(lines[0], lines[1])
 }

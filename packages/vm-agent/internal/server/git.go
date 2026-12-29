@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -85,8 +86,9 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWorkspaceRequestAuth(w, r, workspaceID) {
 		return
 	}
-	// Already confined: git status reports paths in the working tree only.
-	if _, err := requestedConfinement(w, r); err != nil {
+	// Git status reports paths in the working tree only, once the working tree is git's own.
+	confined, err := requestedConfinement(w, r)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -99,7 +101,8 @@ func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.config.GitExecTimeout)
 	defer cancel()
 
-	stdout, _, err := s.execInContainer(ctx, containerID, user, workDir, "git", "status", "--porcelain=v1")
+	args := slices.Concat([]string{"git"}, confinedGitOptions(confined), []string{"status", "--porcelain=v1"})
+	stdout, _, err := s.execInContainer(ctx, containerID, user, workDir, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("git status failed: %v", err))
 		return
@@ -144,11 +147,11 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	var diff string
+	args := slices.Concat([]string{"git", "--literal-pathspecs"}, confinedGitOptions(confined), []string{"diff"}, confinedDiffOptions(confined))
 	if staged {
-		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "--literal-pathspecs", "diff", "--cached", "--", diffPath)
-	} else {
-		diff, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "--literal-pathspecs", "diff", "--", diffPath)
+		args = append(args, "--cached")
 	}
+	diff, _, err = s.execInContainer(ctx, containerID, user, workDir, append(args, "--", diffPath)...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("git diff failed: %v", err))
 		return
@@ -207,7 +210,8 @@ func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		content, _, err = s.execInContainer(ctx, containerID, user, workDir, "git", "show", ref+":"+showPath)
+		args := slices.Concat([]string{"git"}, confinedGitOptions(confined), []string{"show", ref + ":" + showPath})
+		content, _, err = s.execInContainer(ctx, containerID, user, workDir, args...)
 	} else {
 		readPath, pathErr := s.resolveReadPath(ctx, containerID, user, workDir, filePath, confined)
 		if pathErr != nil {
