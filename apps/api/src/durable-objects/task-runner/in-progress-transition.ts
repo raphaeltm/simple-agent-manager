@@ -5,6 +5,7 @@
  */
 import { log } from '../../lib/logger';
 import { recordTaskLifecycleEventBestEffort } from '../../services/project-lifecycle-events';
+import { sessionSnapshotWakeCommitStatement } from '../../services/session-snapshot-wake-commit';
 import { restoredSourceReceiptStampStatement } from '../../services/workspace-preservation-receipt';
 import { recordRunnerPhase } from './phase-timings';
 import { failRecoveryLifecycle } from './recovery-failure-cleanup';
@@ -107,12 +108,26 @@ export async function transitionToInProgress(
   // transaction: a source is released only by a committed wake whose restore brought back the
   // snapshot's files, and the record cannot be lost before the release
   // (`releaseRestoredSourceWorkspaces`).
+  const wakeCommit =
+    recoveryChatSessionId && state.stepResults.workspaceId
+      ? [
+          sessionSnapshotWakeCommitStatement(rc.env.DATABASE, {
+            taskId: state.taskId,
+            projectId: state.projectId,
+            chatSessionId: recoveryChatSessionId,
+            workspaceId: state.stepResults.workspaceId,
+            recoveryAttemptId: state.config.recoveryAttemptId ?? null,
+            startedAt: now,
+          }),
+        ]
+      : [];
   const [result] =
     recoveryChatSessionId &&
     state.stepResults.workspaceId &&
     state.stepResults.snapshotRestoreComplete === true
       ? await rc.env.DATABASE.batch([
           transition,
+          ...wakeCommit,
           restoredSourceReceiptStampStatement(
             rc.env.DATABASE,
             {
@@ -125,7 +140,7 @@ export async function transitionToInProgress(
           ),
           statusEvent,
         ])
-      : await rc.env.DATABASE.batch([transition, statusEvent]);
+      : await rc.env.DATABASE.batch([transition, ...wakeCommit, statusEvent]);
 
   if (!result?.meta.changes || result.meta.changes === 0) {
     const authoritative = await rc.env.DATABASE.prepare(`SELECT status FROM tasks WHERE id = ?`)

@@ -34,7 +34,15 @@ Findings to address:
 
 Verification depth: bounded transition model and TLC for error-report/delivery,
 restore/commit/failure and cancellation/supersession interleavings before implementing.
-Real D1/ProjectData SQLite tests replay the schedules. Model evidence pending.
+Real D1/ProjectData SQLite tests replay the schedules. TLC explored 430 distinct
+states at cap 2 and 645 at cap 3 with safety, liveness and deadlock checks passing.
+Old delivery ordering, early marker clearing and early budget reset each produce
+the intended invariant counterexample. Model files/results will be linked in PR evidence.
+
+Confirmed against main: real bootstrap's startup-error write makes delivery fail
+the original event before the wake hold; a four-second D1 handoff write failure
+after real restore completion makes the task fail because the sleep markers were
+cleared. The restore-result diagnostic callback itself does not clear them.
 
 Overlap: inspect #3340/#3354 (credential forwarding); #3374 must land first;
 #3351 became #3391 (restart), agent contacted. Merge main after #3391. No migration
@@ -42,16 +50,18 @@ planned. No raw production logs or identifiers belong in this public record.
 
 ## Checklist and acceptance
 
-- [ ] Reproduce failed event delivery during credential-start failure on current main.
-- [ ] Model the handoff/failure orders and resolve counterexamples.
-- [ ] Reuse callbackretry for bounded credential retries; permanent cases stop at once.
-- [ ] Keep saved ACP identity on temporary restore failure; never start fresh for it.
-- [ ] Hold original event/message until handoff commit, including error mirrors.
-- [ ] Retain sleep eligibility/budget until commit; failed replacement detaches safely.
-- [ ] Re-wake through the real path and test burst cap plus permanent authority controls.
+- [x] Reproduce failed event delivery during credential-start failure on current main.
+- [x] Model the handoff/failure orders and resolve counterexamples.
+- [x] Reuse callbackretry for bounded credential retries; permanent cases stop at once.
+- [x] Keep saved ACP identity on temporary restore failure; never start fresh for it.
+- [x] Hold original event/message until handoff commit, including error mirrors.
+- [x] Retain sleep eligibility/budget until commit; failed replacement detaches safely.
+- [x] Re-wake through the real path and test burst cap plus permanent authority controls.
 - [ ] Drive several seconds of database failure on real SQL and prove tests red on main;
       remove each new guard separately and record the red test.
-- [ ] Check first starts, Instant and old-agent API compatibility.
+- [x] Check first starts, Instant and old-agent API compatibility. Instant's separate
+      exhaustion behavior remains; coordinated owner will follow up after #3369 and this
+      PR (`tasks/backlog/2026-12-29-instant-temporary-credential-wake.md`).
 - [ ] Document retry schedule and worst-case latency; update behavior docs.
 - [ ] Complete lint/typecheck/test/build and specialist/task-completion review.
 - [ ] Verify normal and controlled-failure rented-VM wakes on staging2 through installer;

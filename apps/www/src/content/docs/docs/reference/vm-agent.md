@@ -441,6 +441,43 @@ requires a configured callback credential file. Reachable transport and usable
 JWKS remain prerequisites; this action cannot repair an expired origin TLS
 certificate or an unreachable host.
 
+## Credential lookup and sleeping-chat recovery
+
+`SessionHost.fetchAgentKey` retries a temporary control-plane failure using
+`callbackretry.Do`: at most six attempts within 30 seconds, with a five-second
+per-request timeout. Backoff before attempts 2–6 is 1–1.5, 2–3, 4–6, 5–7.5 and
+5–7.5 seconds (including jitter); the total deadline cancels requests and waits.
+Missing credentials and authorization/resource refusals (401, 403, 404, 410)
+stop immediately. The service settings `AGENT_CREDENTIAL_RETRY_TIMEOUT`,
+`AGENT_CREDENTIAL_REQUEST_TIMEOUT`, `AGENT_CREDENTIAL_RETRY_INITIAL_DELAY`,
+`AGENT_CREDENTIAL_RETRY_MAX_DELAY` and `AGENT_CREDENTIAL_RETRY_MAX_ATTEMPTS`
+override those defaults when the VM agent starts.
+
+If the lookup still cannot finish during a saved-session restore, the restore
+endpoint returns HTTP 503 with `status: temporary_failure` and
+`reason: agent_credential_unavailable`. It retains the saved ACP session and
+caches that outcome; repeating the request does not reapply saved files or start
+a fresh conversation. The VM TaskRunner ends that wake attempt and returns the
+chat to sleep with the save and queued wake intact. Ordinary first starts share
+the credential retries and retain their existing startup-failure policy when
+there is no saved workspace.
+
+The control plane holds queued delivery through startup error reports until the
+VM handoff commits (`resolveVmPromptDeliveryTarget`). File restoration alone
+does not clear sleep markers or replenish the wake budget: the guarded
+`transitionToInProgress` transaction does both. Failed wakes remain subject to
+the existing three-attempt burst limit, clean-failure cooldown and snapshot
+expiry (`session-snapshot-recovery-budget.ts`). A spent burst ends the delivery
+with a visible failure while retaining the event and save.
+
+Existing VM agents receive the control-plane delivery hold and safe handoff
+rollback; credential retries and saved-context preservation require a newly
+provisioned node with the new agent. Busy nodes are not updated in place.
+Instant's standalone agent also receives the credential retries and explicit
+temporary restore response. Its container recovery owner still counts a longer
+outage against its separate recovery limit and may fail the task on exhaustion;
+the Instant re-sleep follow-up is tracked separately.
+
 ## Configuration
 
 The agent reads the following environment variables. Cloud-init supplies node identity and callback configuration; monitoring values use these defaults unless overridden in the agent service environment:

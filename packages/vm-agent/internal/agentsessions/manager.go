@@ -378,7 +378,13 @@ func (s Session) matchesCreation(identity *creationIdentity) bool {
 // MatchesRouting requires same-process provenance; a persisted tab cannot prove
 // that snapshot reapplication is safe after restart.
 func (s Session) MatchesRouting(projectID, chatSessionID string) bool {
-	return s.Status == StatusRunning && s.creationIdentity != nil && s.creationIdentity.ProjectID == projectID && s.creationIdentity.ChatSessionID == chatSessionID
+	return s.Status == StatusRunning && s.HasRoutingIdentity(projectID, chatSessionID)
+}
+
+// HasRoutingIdentity checks same-process provenance without treating a runtime
+// error as identity loss. It never authorizes fresh session/restore admission.
+func (s Session) HasRoutingIdentity(projectID, chatSessionID string) bool {
+	return s.creationIdentity != nil && s.creationIdentity.ProjectID == projectID && s.creationIdentity.ChatSessionID == chatSessionID
 }
 
 // RoutedChatSessionID is the chat session this agent session was created for,

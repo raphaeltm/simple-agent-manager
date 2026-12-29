@@ -11,9 +11,16 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/callbackretry"
+	"github.com/workspace/vm-agent/internal/config"
 )
 
 var errAgentCredentialMissing = errors.New("agent credential missing")
+
+// ErrAgentCredentialUnavailable means the control plane could not answer. It is not
+// evidence against the saved harness session, so restore must not discard that session.
+var ErrAgentCredentialUnavailable = errors.New("agent credential temporarily unavailable")
 
 // reportAgentError sends an agent error to boot-log and error reporter.
 func (h *SessionHost) reportAgentError(agentType, step, message, detail string) {
@@ -69,6 +76,52 @@ func (h *SessionHost) reportEvent(level, eventType, message string, detail map[s
 
 // fetchAgentKey retrieves the decrypted agent credential from the control plane.
 func (h *SessionHost) fetchAgentKey(ctx context.Context, agentType string) (*agentCredential, error) {
+	policy := h.config.AgentCredentialRetry
+	defaults := config.DefaultAgentCredentialRetry()
+	if policy.InitialDelay <= 0 {
+		policy.InitialDelay = defaults.InitialDelay
+	}
+	if policy.MaxDelay <= 0 {
+		policy.MaxDelay = defaults.MaxDelay
+	}
+	if policy.MaxElapsed <= 0 {
+		policy.MaxElapsed = defaults.MaxElapsed
+	}
+	if policy.MaxAttempts <= 0 {
+		policy.MaxAttempts = defaults.MaxAttempts
+	}
+	// callbackretry checks elapsed time between attempts; this deadline also bounds
+	// an in-flight request and a jittered sleep that would otherwise exceed it.
+	ctx, cancel := context.WithTimeout(ctx, policy.MaxElapsed)
+	defer cancel()
+	requestTimeout := h.config.AgentCredentialRequestTimeout
+	if requestTimeout <= 0 {
+		requestTimeout = config.DefaultAgentCredentialRequestTimeout
+	}
+	var credential *agentCredential
+	err := callbackretry.Do(ctx, policy, "agent credential lookup", func(ctx context.Context) error {
+		if ctx.Err() != nil {
+			return callbackretry.Permanent(ErrAgentCredentialUnavailable)
+		}
+		attemptCtx, finish := context.WithTimeout(ctx, requestTimeout)
+		defer finish()
+		var err error
+		credential, err = h.fetchAgentKeyOnce(attemptCtx, agentType)
+		if err != nil && !errors.Is(err, ErrAgentCredentialUnavailable) {
+			return callbackretry.Permanent(err)
+		}
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: retry deadline reached", ErrAgentCredentialUnavailable)
+		}
+		return nil, err
+	}
+	return credential, nil
+}
+
+func (h *SessionHost) fetchAgentKeyOnce(ctx context.Context, agentType string) (*agentCredential, error) {
 	url := fmt.Sprintf("%s/api/workspaces/%s/agent-key", h.config.ControlPlaneURL, h.config.WorkspaceID)
 
 	body, err := json.Marshal(struct {
@@ -91,9 +144,14 @@ func (h *SessionHost) fetchAgentKey(ctx context.Context, agentType string) (*age
 
 	resp, err := h.httpClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch agent key: %w", err)
+		// Transport errors can quote credential-bearing addresses. Only this static
+		// classification enters callbackretry's logs or the restore response.
+		return nil, ErrAgentCredentialUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return nil, fmt.Errorf("%w (HTTP %d)", ErrAgentCredentialUnavailable, resp.StatusCode)
+	}
 
 	if resp.StatusCode == http.StatusNotFound {
 		var apiError struct {
@@ -121,6 +179,9 @@ func (h *SessionHost) fetchAgentKey(ctx context.Context, agentType string) (*age
 		InferenceConfig      *inferenceConfig `json:"inferenceConfig,omitempty"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, ErrAgentCredentialUnavailable
+		}
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 

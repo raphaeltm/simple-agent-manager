@@ -88,6 +88,8 @@ func New(cfg *config.Config) (*Server, error) {
 
 	// Build ACP gateway configuration
 	acpGatewayConfig := acp.GatewayConfig{
+		AgentCredentialRetry:             cfg.AgentCredentialRetry,
+		AgentCredentialRequestTimeout:    cfg.AgentCredentialRequestTimeout,
 		InitTimeoutMs:                    cfg.ACPInitTimeoutMs,
 		InitializeTimeoutMs:              cfg.ACPInitializeTimeoutMs,
 		NewSessionTimeoutMs:              cfg.ACPNewSessionTimeoutMs,

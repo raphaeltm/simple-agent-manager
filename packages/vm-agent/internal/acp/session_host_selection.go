@@ -10,8 +10,8 @@ import (
 // SelectAgent handles agent selection requests from a browser.
 // It fetches credentials, installs the binary, starts the process,
 // and initializes the ACP session.
-func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) {
-	_ = h.selectAgent(ctx, agentType, false, "", "")
+func (h *SessionHost) SelectAgent(ctx context.Context, agentType string) error {
+	return h.selectAgent(ctx, agentType, false, "", "")
 }
 
 // RestoreAgent restores an exact prior ACP session. Unlike normal interactive
@@ -67,7 +67,7 @@ func (h *SessionHost) selectAgent(ctx context.Context, agentType string, require
 		if errors.Is(err, errAgentCredentialMissing) {
 			message = "model_provider_credential_missing"
 			err = errAgentCredentialMissing
-		} else {
+		} else if !errors.Is(err, ErrAgentCredentialUnavailable) {
 			err = errors.New("agent credential lookup failed")
 		}
 		h.failAgentSelection(agentType, "agent_key_fetch", message, err)

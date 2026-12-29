@@ -19,6 +19,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/workspace/vm-agent/internal/aptlock"
+	"github.com/workspace/vm-agent/internal/callbackretry"
 )
 
 const localShellPath = "/bin/sh"
@@ -250,6 +251,9 @@ type GatewayConfig struct {
 	TerminalActivityReportBackoff time.Duration
 	// ActivityReportTimeout bounds each activity callback request.
 	ActivityReportTimeout time.Duration
+	// AgentCredentialRetry bounds credential lookup; zero fields use config defaults.
+	AgentCredentialRetry          callbackretry.Config
+	AgentCredentialRequestTimeout time.Duration
 	// UsageProbeTimeout bounds one post-turn provider usage probe (Codex rollout
 	// read or OpenCode Go usage request). Zero selects the package default.
 	UsageProbeTimeout time.Duration

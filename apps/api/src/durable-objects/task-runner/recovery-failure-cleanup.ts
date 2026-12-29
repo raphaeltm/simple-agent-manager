@@ -116,7 +116,7 @@ export async function failRecoveryLifecycle(
               AND snapshot.chat_session_id = workspaces.chat_session_id
               AND snapshot.recovery_workspace_id = workspaces.id
               AND snapshot.recovery_task_id = ? AND snapshot.recovery_attempt_id = ?
-              AND snapshot.recovery_status = 'waking'
+              AND snapshot.recovery_status IN ('waking', 'restored')
               AND task.project_id = workspaces.project_id AND task.user_id = workspaces.user_id
               AND task.chat_session_id = workspaces.chat_session_id AND task.status = 'sleeping'
          )`

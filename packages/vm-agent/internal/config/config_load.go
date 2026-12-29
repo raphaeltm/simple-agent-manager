@@ -48,6 +48,8 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
+		AgentCredentialRetry:          loadAgentCredentialRetry(),
+		AgentCredentialRequestTimeout: positiveDurationOr(getEnvDuration("AGENT_CREDENTIAL_REQUEST_TIMEOUT", DefaultAgentCredentialRequestTimeout), DefaultAgentCredentialRequestTimeout),
 		// Node role
 		Role: getEnv("NODE_ROLE", RoleWorkspace),
 

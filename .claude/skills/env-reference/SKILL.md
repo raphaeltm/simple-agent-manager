@@ -905,6 +905,24 @@ Generated deployments validate and pass these values through cloud-init to newly
 
 ### ACP (Agent Communication Protocol)
 
+Credential lookup uses the shared `callbackretry` helper, with an outer deadline
+that also cancels an in-flight request. These are VM-agent service bootstrap
+settings (read once by `config.Load`, not API Worker vars); existing nodes keep
+their boot configuration until replacement. Both devcontainer and standalone
+hosts receive them through `server_constructor.go`.
+
+- `AGENT_CREDENTIAL_RETRY_TIMEOUT` — Whole credential lookup deadline (default: `30s`)
+- `AGENT_CREDENTIAL_REQUEST_TIMEOUT` — Timeout per credential request (default: `5s`)
+- `AGENT_CREDENTIAL_RETRY_INITIAL_DELAY` — First backoff (default: `1s`)
+- `AGENT_CREDENTIAL_RETRY_MAX_DELAY` — Exponential backoff cap before jitter (default: `5s`)
+- `AGENT_CREDENTIAL_RETRY_MAX_ATTEMPTS` — Total attempts, including the first (default: `6`)
+
+The helper adds 0–50% jitter. Default delays before attempts 2–6 are 1–1.5,
+2–3, 4–6, 5–7.5 and 5–7.5 seconds, clipped by the 30-second total deadline.
+Only transport/timeouts, no response and HTTP 5xx retry. Missing credentials,
+401/403/404/410, other non-200 responses and a well-formed incomplete credential
+response stop immediately. Exhaustion retains the saved agent session.
+
 - `CODEX_RUNTIME_INSTALL_KILL_GRACE` — Additional grace after the container install deadline before forced termination (default: 5s; nonpositive values use the default).
 - `CODEX_RUNTIME_INSTALL_TIMEOUT` — VM-agent host setting bounding opted-in pinned Codex download/install (default: 5m; nonpositive values use the default). Enforced inside the devcontainer as well as on the host. Instant uses a preinstalled image and never installs as the runtime user.
 - `AGENT_COPY_DIR` — Folder on a rented VM that keeps a copy of Claude Code and Codex (including SAM's Codex runtime) for the VM's next workspace containers (default: `/var/lib/vm-agent/agent-copies`). Cloud-init sets none of the `AGENT_COPY_*` values.

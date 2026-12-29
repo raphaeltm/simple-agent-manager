@@ -247,8 +247,10 @@ async function runDueDelivery(
  * the snapshot's recovery workspace (`recordSessionSnapshotRecoveryWorkspace`), and the
  * runner parked at `agent_session`.
  */
-async function provisionReplacementWorkspace(f: DeliveryFixture): Promise<string> {
-  const workspaceId = `w2-${f.b.taskId}`;
+async function provisionReplacementWorkspace(
+  f: DeliveryFixture,
+  workspaceId = `w2-${f.b.taskId}`
+): Promise<string> {
   await seedWorkspace(workspaceId, f.nodeId, f.memberId, {
     projectId: f.projectId,
     chatSessionId: f.b.sessionId,
@@ -278,7 +280,11 @@ async function provisionReplacementWorkspace(f: DeliveryFixture): Promise<string
 type NodeCall = { method: string; path: string; body: Record<string, unknown> | null };
 
 /** VM agent double for the replacement workspace; the snapshot restore waits for release. */
-function installReplacementVm(f: DeliveryFixture, workspaceId: string) {
+function installReplacementVm(
+  f: DeliveryFixture,
+  workspaceId: string,
+  options: { temporaryRestoreFailure?: boolean | 'exhausted'; workspaceId?: string } = {}
+) {
   const calls: NodeCall[] = [];
   const restore = { started: false, released: false };
   const base = getNodeBackendBaseUrl(f.nodeId, wakeEnv());
@@ -300,6 +306,14 @@ function installReplacementVm(f: DeliveryFixture, workspaceId: string) {
     if (/\/agent-sessions\/[^/]+\/restore$/.test(url.pathname)) {
       restore.started = true;
       await until(() => restore.released);
+      if (options.temporaryRestoreFailure) {
+        return Response.json(
+          options.temporaryRestoreFailure === 'exhausted'
+            ? { status: 'temporary_failure', reason: 'agent_credential_unavailable' }
+            : { error: 'agent credential lookup temporarily unavailable' },
+          { status: 503 }
+        );
+      }
       return Response.json({ status: 'restored' });
     }
     const prompt = /\/agent-sessions\/([^/]+)\/prompt$/.exec(url.pathname);
@@ -401,7 +415,11 @@ function authorityRevocations(warn: ReturnType<typeof vi.spyOn>): Record<string,
  * Wake B through the real runner, fast-forward provisioning, start the real
  * `agent_session` alarm and stop it inside the VM restore. Returns the in-flight alarm.
  */
-async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false) {
+async function wakeToHeldRestore(
+  f: DeliveryFixture,
+  alreadyQueued = false,
+  options: { temporaryRestoreFailure?: boolean | 'exhausted'; workspaceId?: string } = {}
+) {
   // Agent-message notices steer by default. A steer never wakes a runtime, so the sleeping
   // chat hands it straight to the queue, whose next claim starts the wake.
   if (!alreadyQueued) {
@@ -430,8 +448,8 @@ async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false) {
     },
   });
 
-  const workspaceId = await provisionReplacementWorkspace(f);
-  const vm = installReplacementVm(f, workspaceId);
+  const workspaceId = await provisionReplacementWorkspace(f, options.workspaceId);
+  const vm = installReplacementVm(f, workspaceId, options);
   const alarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
   await vm.restoreStarted();
   // The midpoint production hit: the replacement agent session already reads running.
@@ -970,6 +988,207 @@ describe('catalog blockers preserve the accepted VM wake', () => {
 });
 
 describe('VM wake handoff with its own queued event delivery', () => {
+  it.each(['event', 'human'] as const)(
+    're-sleeps an exhausted credential wake and retains its original %s',
+    async (kind) => {
+      const withWake = kind === 'human' ? withHumanFollowup : withEventWakes;
+      await withWake(async (f) => {
+        const { alarm, vm } = await wakeToHeldRestore(f, kind === 'human', {
+          temporaryRestoreFailure: 'exhausted',
+        });
+        vm.releaseRestore();
+        await alarm;
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        expect(await runnerState(f.b.taskId)).toMatchObject({ completed: true, retryCount: 0 });
+        expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
+        expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+        expect(vm.prompts()).toHaveLength(0);
+        if (kind === 'event') expect(await batchState(f)).toBe('pending');
+        if (f.originalMessageId)
+          expect(
+            await sqlRows(f.stub, 'SELECT id FROM chat_messages WHERE id = ?', f.originalMessageId)
+          ).toHaveLength(1);
+      });
+    }
+  );
+
+  it('spends the existing three-wake burst budget when every restored handoff fails', async () => {
+    const realDatabase = env.DATABASE;
+    await withEventWakes(async (f) => {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          Object.assign((instance as unknown as { env: Env }).env, {
+            SESSION_SNAPSHOT_OPERATION_TIMEOUT: '1ms',
+            SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: '1000',
+          });
+        });
+        const { alarm, vm } = await wakeToHeldRestore(f, attempt > 1, {
+          workspaceId: `budget-${attempt}-${f.b.taskId}`,
+        });
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          (instance as unknown as { env: Env }).env.DATABASE = new Proxy(realDatabase, {
+            get(target, property) {
+              if (property === 'batch')
+                return async () => {
+                  await new Promise((resolve) => setTimeout(resolve, 1_100));
+                  throw new Error('D1_ERROR: database is overloaded');
+                };
+              const value = Reflect.get(target, property, target) as unknown;
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        });
+        try {
+          vm.releaseRestore();
+          await alarm;
+        } finally {
+          await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+            (instance as unknown as { env: Env }).env.DATABASE = realDatabase;
+          });
+        }
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+        expect(
+          await env.DATABASE.prepare(
+            'SELECT recovery_attempts FROM session_snapshots WHERE chat_session_id = ?'
+          )
+            .bind(f.b.sessionId)
+            .first()
+        ).toEqual({ recovery_attempts: attempt });
+      }
+      const lastClaim = await snapshotClaim(f.b.sessionId);
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'failed',
+        reason: 'wake_refused',
+        error: expect.stringContaining('recovery_attempts_exhausted'),
+      });
+      expect(await snapshotClaim(f.b.sessionId)).toEqual(lastClaim);
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'failed' });
+      // The bounded delivery ends visibly; the event batch and original event remain
+      // readable, and the save can be woken by a later request after budget decay.
+      expect(await batchState(f)).toBe('failed');
+      expect(
+        await sqlRows(
+          f.stub,
+          'SELECT id FROM project_events WHERE id IN (SELECT event_id FROM project_event_matches WHERE batch_id = ?)',
+          f.deliveryId
+        )
+      ).toHaveLength(1);
+    });
+  });
+
+  it('returns to sleep after four seconds of D1 write failure after restore, then wakes on the same event', async () => {
+    const realDatabase = env.DATABASE;
+    await withEventWakes(async (f) => {
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        Object.assign((instance as unknown as { env: Env }).env, {
+          SESSION_SNAPSHOT_OPERATION_TIMEOUT: '1s',
+          SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: '1000',
+        });
+      });
+      const { alarm, vm } = await wakeToHeldRestore(f);
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        const runtimeEnv = (instance as unknown as { env: Env }).env;
+        const database = runtimeEnv.DATABASE;
+        runtimeEnv.DATABASE = new Proxy(database, {
+          get(target, property) {
+            if (property === 'batch')
+              return async () => {
+                // Only the external D1 transport is replaced. Reads/writes before and after
+                // this unavailable handoff write execute on Miniflare's real migrated D1.
+                await new Promise((resolve) => setTimeout(resolve, 4_000));
+                throw new Error('D1_ERROR: database is overloaded');
+              };
+            const value = Reflect.get(target, property, target) as unknown;
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      });
+      try {
+        vm.releaseRestore();
+        await alarm;
+      } finally {
+        await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+          (instance as unknown as { env: Env }).env.DATABASE = realDatabase;
+        });
+      }
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'sleeping' });
+      expect(await snapshotClaim(f.b.sessionId)).toMatchObject({ recovery_status: 'failed' });
+      const retained = await env.DATABASE.prepare(
+        'SELECT sleeping_at, sleep_status, recovery_attempts, status FROM session_snapshots WHERE chat_session_id = ?'
+      )
+        .bind(f.b.sessionId)
+        .first();
+      expect(retained).toMatchObject({
+        sleep_status: 'sleeping',
+        recovery_attempts: 1,
+        status: 'available',
+      });
+      expect(retained?.sleeping_at).not.toBeNull();
+      expect(await batchState(f)).toBe('pending');
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+      expect(
+        await sqlRows(f.stub, 'SELECT status FROM chat_sessions WHERE id = ?', f.b.sessionId)
+      ).toEqual([{ status: 'sleeping' }]);
+      // Old cleanup must release the unique binding before the next wake.
+      expect(
+        await env.DATABASE.prepare('SELECT chat_session_id FROM workspaces WHERE id = ?')
+          .bind(`w2-${f.b.taskId}`)
+          .first()
+      ).toMatchObject({ chat_session_id: null });
+      await runInDurableObject(taskRunner(f.b.taskId), (instance) => {
+        Object.assign((instance as unknown as { env: Env }).env, {
+          SESSION_SNAPSHOT_OPERATION_TIMEOUT: undefined,
+          SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS: undefined,
+        });
+      });
+      const next = await wakeToHeldRestore(f, true, { workspaceId: `w3-${f.b.taskId}` });
+      next.vm.releaseRestore();
+      await next.alarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(next.vm.prompts()[0]?.body?.deliveryId).toBe(f.deliveryId);
+      expect(await batchState(f)).toBe('delivered');
+    });
+  });
+
+  it('keeps the original event pending while a temporary start failure leaves an error mirror', async () => {
+    await withEventWakes(async (f) => {
+      const { alarm, vm } = await wakeToHeldRestore(f, false, { temporaryRestoreFailure: true });
+      vm.releaseRestore();
+      await alarm;
+      // Real bootstrap caught the failed VM call and wrote this error row. Delivery must
+      // consult the still-owned handoff before treating that startup mirror as terminal.
+      expect(
+        await env.DATABASE.prepare('SELECT status FROM agent_sessions WHERE workspace_id = ?')
+          .bind(`w2-${f.b.taskId}`)
+          .first()
+      ).toMatchObject({ status: 'error' });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'retry',
+        reason: 'not_ready',
+        error: expect.stringContaining('agent handoff not committed'),
+      });
+      expect(await batchState(f)).toBe('pending');
+      expect(await inboxRow(f)).toMatchObject({ delivery_state: 'retry_wait' });
+
+      const recoveredVm = installReplacementVm(f, `w2-${f.b.taskId}`);
+      const retryAlarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
+      await recoveredVm.restoreStarted();
+      recoveredVm.releaseRestore();
+      await retryAlarm;
+      expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(recoveredVm.prompts()).toHaveLength(1);
+      expect(recoveredVm.prompts()[0]?.body?.deliveryId).toBe(f.deliveryId);
+      expect(await batchState(f)).toBe('delivered');
+    });
+  });
+
   it('holds the wake prompt until the handoff commits, then delivers it into the live runtime', async () => {
     await withEventWakes(async (f) => {
       const { alarm, vm } = await wakeToHeldRestore(f);

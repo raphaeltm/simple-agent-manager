@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,12 @@ func (s *Server) handleRestoreAgentSession(w http.ResponseWriter, r *http.Reques
 		var parts restoredSnapshotParts
 		result, restoreErr := s.restoreSessionSnapshot(ctx, &parts, input.runtime, input.sessionID, input.chatSessionID, input.agentType, input.callbackToken)
 		if restoreErr != nil {
+			if errors.Is(restoreErr, acp.ErrAgentCredentialUnavailable) {
+				// The files and saved ACP identity are still valid. Keep this completed
+				// attempt/fence cached: another HTTP request must neither reapply HOME/WIP
+				// over live files nor downgrade the saved conversation to NewSession.
+				return map[string]interface{}{"status": "temporary_failure", "reason": "agent_credential_unavailable"}
+			}
 			_ = s.reportSnapshotRestoreResult(context.Background(), input.workspaceID, input.chatSessionID, "degraded", restoreErr.Error(), input.callbackToken)
 			s.prepareFreshSessionAfterDegradedRestore(input.workspaceID, input.sessionID, restoreErr)
 			return map[string]interface{}{"status": "degraded", "message": degradedRestoreMessage(parts), "restoredParts": parts}
@@ -36,6 +43,10 @@ func (s *Server) handleRestoreAgentSession(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if result["status"] == "temporary_failure" {
+		writeJSON(w, http.StatusServiceUnavailable, result)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -231,7 +242,9 @@ func (s *Server) restoreSessionSnapshot(ctx context.Context, parts *restoredSnap
 		return nil, fmt.Errorf("resume saved agent context: workspace session admission is fenced")
 	}
 	if freshHarness {
-		host.SelectAgent(ctx, savedAgentType)
+		if restoreErr := host.SelectAgent(ctx, savedAgentType); restoreErr != nil {
+			return nil, fmt.Errorf("start restored agent context: %w", restoreErr)
+		}
 	} else if restoreErr := host.RestoreAgent(ctx, savedAgentType); restoreErr != nil {
 		return nil, fmt.Errorf("resume saved agent context: %w", restoreErr)
 	}
