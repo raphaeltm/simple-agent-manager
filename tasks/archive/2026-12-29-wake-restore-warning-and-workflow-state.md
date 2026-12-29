@@ -54,8 +54,24 @@ introduces another concurrent state owner.
 No raw logs, diagnostics, environment values or transcript content belong in this public file.
 Current staging2 reservation starts 2026-12-29 13:27 UTC; reconcile before use.
 
-Local evidence: 9 Workers producer cases (four wake sources with kept and unrecoverable saves,
-plus a successful restore); 32 real kept-save integration tests; native legacy/versioned startup
-and receipt-refusal cases pass with the race detector. Six focused mutations are discriminated,
-including consumption before status publication. Go and test reviewers' findings are addressed;
-documentation review passes. Full repository checks are running; staging remains merge-blocking.
+Local evidence: all 35 Workers handoff tests pass, including nine new cases (four wake sources
+with kept and unrecoverable saves, plus successful restore); 32 real kept-save integration tests
+pass. Native legacy/versioned startup and receipt-refusal cases pass with the race detector.
+Eight focused mutations detect publication, invocation, empty/repeated setup, command handling,
+late-after-admission setup, and system-origin mirror regressions. Go and test reviewers' findings
+are addressed; documentation review passes. The full local repository suite passes 39 tasks,
+including 20,687 API tests (eight skipped), plus lint, build and typecheck.
+
+The full local Go server run is not green: six snapshot-fixture failures also reproduce on the
+unchanged baseline in this live harness environment. A port-probe control passed on rerun; the
+moved-source contract checks pass after updating their source list. Focused native, race, eviction
+and source-contract checks pass. Clean-runner CI remains required.
+
+CodeRabbit's two follow-up findings are fixed: the existing prompt attempt distinguishes
+admission from invocation, and startup text keeps its existing system-origin transcript mirror.
+Both regressions failed before the fixes and pass afterward. No new notification path was added.
+
+This implementation record is archived at the workflow's pre-review checkpoint. Controlled
+staging failure/recovery, annotated MP4, resource cleanup and final CI remain explicit gates in
+[PR #3374](https://github.com/raphaeltm/simple-agent-manager/pull/3374); archiving this file does not
+claim those operations have finished. Original ideas remain open until production release.
