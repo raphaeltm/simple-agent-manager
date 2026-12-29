@@ -20,10 +20,16 @@ Typed Claude ACP quota errors currently fail a task instead of entering the exis
 - [x] Add controls for no-reset overload, auth, SAM budgets, unrelated codes, tool output and nested metadata.
 - [x] Prove new host/callback cases fail on old classifier, then apply narrow code/evidence changes.
 - [x] Exercise actual produced callbacks through Worker parking, canonical sleep and scheduled reset continuation.
-- [ ] Run lint/typecheck/test/build and specialist reviews; resolve findings.
+- [x] Run lint/typecheck/test/build and specialist reviews; resolve findings. Execution limitations and isolated reruns are recorded below.
+- [x] Open and subscribe PR; link it on the idea without completing the idea.
+
+## Release workflow gates
+
+Implementation is complete. These remaining `/do` gates are tracked in the PR and local workflow state; archiving the implementation record does not claim live or release acceptance.
+
 - [ ] Deploy through installation service; fresh VM, short-reset controlled adapter stand-in, notice and continuation, cleanup, annotated Library MP4. State simulation plainly in PR.
-- [ ] Open/subscribe PR, request CodeRabbit, finish CI/reviews, merge and monitor main CI.
-- [ ] Link PR on idea without completing it; after ship narrow only this gap.
+- [ ] Finish current-head CI and reviews, merge and monitor main CI.
+- [ ] After the fix ships, narrow only this gap on the still-open idea. Production release requires Raphaël's approval.
 
 ## Acceptance criteria
 
@@ -36,8 +42,8 @@ Typed Claude ACP quota errors currently fail a task instead of entering the exis
 
 ## Validation
 
-Baseline lint (22 tasks), typecheck (36 tasks), build (18 tasks) passed. Two new typed positive host/callback cases fail on old code with agent_prompt_failed and no reset; pass with the fix. All 12 typed host controls pass. Existing Go→API bridge passes 64 lifecycle and 15 real workerd tests, including both new typed envelopes. Review requested stronger persisted-reset/pre-reset assertions; these are added and the bridge is rerunning.
+Baseline lint (22 tasks), typecheck (36 tasks), build (18 tasks) passed. Two new typed positive host/callback cases fail on old code with agent_prompt_failed and no reset; pass with the fix. All 12 typed host controls pass. Final Go→API bridge passes 64 lifecycle and 15 real workerd tests, including both new typed envelopes, exact persisted reset, grace/jitter bounds, no pre-reset continuation and canonical recovery.
 
-Initial broad pnpm test hit unrelated 5s installer timeouts under load; isolated rerun passed all 129 tests in four files. Full suite reruns with turbo concurrency 2. Initial Go race ACP timing test TestContainerSnapshotOuterLimit failed under load; targeted rerun pending after the server suite completes.
+Initial broad pnpm test hit unrelated 5s installer timeouts under load; isolated rerun passed all 129 tests in four files. Bounded root suite passed 38/39 tasks; API had 20,582 passing tests and three 5s timeouts in unrelated credential/machine-update tests. Both affected files pass in isolation (79 tests). All API shards and Workers shards pass in CI. Full ACP race suite passes (128.319s); full server race suite passes (596.523s) with inherited CODEX_HOME removed. The previous server run failed six snapshot tests because they read this live session's external Codex state; those six also pass in isolation (2.999s). No unrelated test-harness change is included.
 
-PR: https://github.com/raphaeltm/simple-agent-manager/pull/3360 (draft). Local Go/test review PASS; Cloudflare/constitution and completion reviewers found only the reset assertion gap above. Staging2 is reserved; a durable wake for the queue turn is registered. No live staging, cleanup, MP4, merge or production-release success is claimed.
+PR: https://github.com/raphaeltm/simple-agent-manager/pull/3360 (ready). Local Go/test review PASS; Cloudflare/constitution and completion reviewers' reset assertion gap is addressed. Codex found no issues and CodeRabbit approved implementation commit 498902011 with no actionable findings. CI 52466621653 passed all test/integration/lint/build/security-scan steps; only the required staging MP4 guard and aggregate gate remain blocked. Staging2 is reserved for 07:36:51 UTC; its durable wake is registered. No live staging, cleanup, MP4, merge or production-release success is claimed here; the PR is the current evidence record for those gates.
