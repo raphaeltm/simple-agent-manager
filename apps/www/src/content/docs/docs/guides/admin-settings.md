@@ -436,7 +436,8 @@ workspaces on. It is off by default. [What it changes, and what it does not yet 
 - **Repository setup runs as the Docker user.** On these machines the devcontainer CLI, and with it a
   repository's `initializeCommand`, runs as the Docker user. The repository clone stays root's, so an
   `initializeCommand` that writes in the repository fails there; the boot log and the build error say
-  so. Repositories without an `initializeCommand` are not affected.
+  so. A committed Features lockfile that no longer matches its configuration also fails the build
+  there instead of being rewritten. Other repositories are not affected.
 - **Existing machines are not converted.** Remove them, or let them retire, to move a pool over.
 
 ## Task runner placement

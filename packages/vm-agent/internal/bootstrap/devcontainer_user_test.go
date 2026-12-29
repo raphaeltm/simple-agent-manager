@@ -286,3 +286,75 @@ func TestEnsureDevcontainerReady_RootDaemonNodeShowsNoDockerUserNotice(t *testin
 		t.Fatalf("liveness: the build error should carry the CLI's output; got:\n%s", buildErr)
 	}
 }
+
+func TestDevcontainerLockfileArgs(t *testing.T) {
+	dir := t.TempDir()
+	committed := filepath.Join(dir, "devcontainer-lock.json")
+	if err := os.WriteFile(committed, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "absent", "devcontainer-lock.json")
+	rootless := rootlessCLIConfig("sam-docker")
+	cases := []struct {
+		name string
+		cfg  *config.Config
+		path string
+		want string
+	}{
+		{"root node, no lockfile", &config.Config{}, missing, ""},
+		{"root node, default config", &config.Config{}, "", ""},
+		{"rootless, committed lockfile is read", rootless, committed, ""},
+		{"rootless, no lockfile", rootless, missing, "--no-lockfile"},
+		{"rootless, default config", rootless, "", "--no-lockfile"},
+	}
+	for _, tc := range cases {
+		if got := strings.Join(devcontainerLockfileArgs(tc.cfg, tc.path), " "); got != tc.want {
+			t.Errorf("%s: args = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRepoDevcontainerLockfilePath(t *testing.T) {
+	ws := t.TempDir()
+	if got, want := repoDevcontainerLockfilePath(ws, "python"), filepath.Join(ws, ".devcontainer", "python", "devcontainer-lock.json"); got != want {
+		t.Errorf("named config: %s, want %s", got, want)
+	}
+	if got, want := repoDevcontainerLockfilePath(ws, ""), filepath.Join(ws, ".devcontainer-lock.json"); got != want {
+		t.Errorf("root .devcontainer.json: %s, want %s", got, want)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, ".devcontainer"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ".devcontainer", "devcontainer.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := repoDevcontainerLockfilePath(ws, ""), filepath.Join(ws, ".devcontainer", "devcontainer-lock.json"); got != want {
+		t.Errorf(".devcontainer/devcontainer.json: %s, want %s", got, want)
+	}
+}
+
+// The build error log's path is inside the clone, so whatever the clone put there is replaced,
+// never written through.
+func TestWriteBuildErrorToHost_ReplacesALinkInsteadOfFollowingIt(t *testing.T) {
+	ws := t.TempDir()
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, buildErrorLogPath(ws)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBuildErrorToHost(ws, []byte("build failed")); err != nil {
+		t.Fatalf("writeBuildErrorToHost: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "original" {
+		t.Fatalf("the link's target was written: %q", got)
+	}
+	info, err := os.Lstat(buildErrorLogPath(ws))
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("build error log is not a regular file: %v %v", info, err)
+	}
+	if got, _ := os.ReadFile(buildErrorLogPath(ws)); string(got) != "build failed" {
+		t.Fatalf("build error log = %q", got)
+	}
+}

@@ -1353,7 +1353,7 @@ jobs:
           sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/netns.test" -test.count=1 -test.v -test.run 'Namespace'
           (cd internal/server && sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/server.test" -test.count=1 -test.v -test.run 'TestWorkspaceNetwork')
           sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/rootlessdocker.test" -test.count=1 -test.v -test.run 'Namespace|ChildPID'
-          sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/bootstrap.test" -test.count=1 -test.v -test.run 'TestRootlessNode_|TestGrantToDevcontainerUser_'
+          sudo --preserve-env=SAM_REQUIRE_ROOT_TESTS "$RUNNER_TEMP/bootstrap.test" -test.count=1 -test.v -test.run 'TestRootlessNode_|TestGrantToDevcontainerUser_|TestOpenFolderToDevcontainerUser_'
 
       # The Claude ACP adapter and Claude Code CLI pinned in the install manifest, for the
       # real-adapter Claude tests: steering, the genuine-stop control and the companion CLI

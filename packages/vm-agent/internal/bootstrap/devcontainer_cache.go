@@ -2,8 +2,10 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -66,8 +68,18 @@ func runRepoDevcontainerUp(ctx context.Context, cfg *config.Config, args []strin
 	source := build.CacheFrom()
 	if source != "" {
 		// On a node whose devcontainer CLI runs as the Docker user, the client reads the restored
-		// cache itself, so it must be that user's. Build without it rather than fail.
-		if grantErr := grantToDevcontainerUser(cfg, build.Dir()); grantErr != nil {
+		// cache itself, so that user must be able to reach and read it. Build without it rather
+		// than fail.
+		var grantErr error
+		if cfg.Docker.Rootless() && build.Dir() == "" {
+			grantErr = errors.New("the restored cache has no folder")
+		} else {
+			grantErr = openFolderToDevcontainerUser(cfg, filepath.Dir(build.Dir()))
+		}
+		if grantErr == nil {
+			grantErr = grantToDevcontainerUser(cfg, build.Dir())
+		}
+		if grantErr != nil {
 			slog.Warn("Cannot give the restored devcontainer cache to the Docker user; building without it",
 				"workspaceId", cfg.WorkspaceID, "error", grantErr)
 			build.Release()

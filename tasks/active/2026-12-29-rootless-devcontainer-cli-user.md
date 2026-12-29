@@ -51,9 +51,21 @@ root fallback when the user lookup fails).
 - [x] Each guard removed once; the intended test went red (credential, environment, fail-closed,
       boot log notice, build error prefix, error wrap, override grant)
 - [x] Docs: `security.md` (Workspace Docker on rented machines), `admin-settings.md`
+- [x] Review fix: `--no-lockfile` on rootless nodes for SAM's default configuration and for a
+      repository without a committed lockfile; a committed one is still read
+      (`devcontainerLockfileArgs`; fake CLI writes the lockfile like the real one)
+- [x] Review fix: restored cache reachable by the Docker user (cache root opened to its group for
+      passing only, ancestors checked) and granted read-only, root keeping ownership; root test
+      through `PrepareWorkspace` with the CLI reading the cache as that user
+- [x] Review fix: the build error log in the clone is replaced, not written through
+- [x] Review fix: docs list the whole built environment and keep the not-yet-re-tested caveat
+- [ ] Review finding, pre-existing and outside the CLI change: which agent files on the node the
+      Docker user can read. Details on idea `01M4ER0YBMJ03NN592BYBY6VSR`; fix-here-or-follow-up
+      decision asked of the coordinator
 - [ ] Live staging run on a fresh node with the switch on, with a repository whose
       `initializeCommand` records its user and environment and tries to write in the repository
-- [ ] Local reviewers (go-specialist, security-auditor, task-completion-validator)
+- [ ] Local reviewers: go-specialist ADDRESSED, security-auditor ADDRESSED except the item above;
+      re-review of the fixes and task-completion-validator to run
 - [ ] PR opened after #3338 merges; CodeRabbit requested; staging MP4; merge with the switch off
 
 ## Acceptance criteria

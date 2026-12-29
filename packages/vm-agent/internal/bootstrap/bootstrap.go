@@ -529,8 +529,21 @@ func hasBuildErrorMarker(cfg *config.Config) (bool, error) {
 
 func writeBuildErrorToHost(workspaceDir string, output []byte) error {
 	errorLogPath := buildErrorLogPath(workspaceDir)
-	if err := os.WriteFile(errorLogPath, output, 0o644); err != nil {
+	// The clone decides what is at this path, so replace whatever is there with a new file
+	// rather than writing through it.
+	if err := os.Remove(errorLogPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to replace devcontainer build error log at %s: %w", errorLogPath, err)
+	}
+	f, err := os.OpenFile(errorLogPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
 		return fmt.Errorf("failed to write devcontainer build error log to %s: %w", errorLogPath, err)
+	}
+	_, writeErr := f.Write(output)
+	if closeErr := f.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		return fmt.Errorf("failed to write devcontainer build error log to %s: %w", errorLogPath, writeErr)
 	}
 	return nil
 }
@@ -1004,6 +1017,7 @@ func ensureDevcontainerReady(ctx context.Context, cfg *config.Config, volumeName
 				reporter.Log("devcontainer_cli_user", "completed", devcontainerUserNotice)
 			}
 			args := devcontainerUpArgs(cfg, overridePath, devcontainerConfigName)
+			args = append(args, devcontainerLockfileArgs(cfg, repoDevcontainerLockfilePath(cfg.WorkspaceDir, devcontainerConfigName))...)
 			if cfg.AdditionalFeatures != "" {
 				slog.Info("Repo has its own devcontainer config, skipping additional-features injection")
 			}
@@ -1783,6 +1797,7 @@ func runDevcontainerWithDefault(ctx context.Context, cfg *config.Config, volumeN
 	slog.Info("Using default devcontainer config", "configPath", configPath, "image", cfg.DefaultDevcontainerImage)
 
 	args := devcontainerUpArgs(cfg, configPath, "") // fallback uses default config, not named
+	args = append(args, devcontainerLockfileArgs(cfg, "")...)
 	if cfg.AdditionalFeatures != "" {
 		slog.Info("Injecting additional devcontainer features", "features", cfg.AdditionalFeatures)
 		args = append(args, "--additional-features", cfg.AdditionalFeatures)
@@ -1811,6 +1826,7 @@ func runLightweightDevcontainerWithDefault(ctx context.Context, cfg *config.Conf
 	slog.Info("Using lightweight default devcontainer config", "configPath", configPath, "image", cfg.DefaultDevcontainerImage)
 
 	args := devcontainerUpArgs(cfg, configPath, "")
+	args = append(args, devcontainerLockfileArgs(cfg, "")...)
 	cmd, err := devcontainerCLI(ctx, cfg, args...)
 	if err != nil {
 		return false, err

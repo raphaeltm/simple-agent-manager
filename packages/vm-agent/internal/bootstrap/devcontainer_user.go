@@ -25,10 +25,16 @@ import (
 //
 // Known limitation, tracked in idea 01MB0BV7W8SAPRQ62Z26CJPD12 (option B of note
 // 01MB03QJF3WZF72F436ATVPYTH on idea 01M4ER0YBMJ03NN592BYBY6VSR): the host clone stays
-// root's, because root runs git in it at every start and a clone the Docker user owned
-// could plant git configuration that root would then run. So an initializeCommand that
-// writes in the repository fails on these nodes; devcontainerUserNotice says so in the boot
-// log and in the build error the recovery workspace shows.
+// root's, because root runs git in it at every start. So an initializeCommand that writes in
+// the repository fails on these nodes; devcontainerUserNotice says so in the boot log and in
+// the build error the recovery workspace shows. For the same reason the CLI cannot write a
+// Features lockfile there: devcontainerLockfileArgs turns lockfile writing off when the
+// repository has none, and a committed lockfile that no longer matches its configuration fails
+// the build on these nodes, where root's CLI would have rewritten it.
+
+// devcontainerLockfilename is the Features lockfile the devcontainer CLI keeps beside a
+// devcontainer.json.
+const devcontainerLockfilename = "devcontainer-lock.json"
 
 // devcontainerUserNotice is what a person sees when a repository's initializeCommand runs on
 // such a node: in the boot log always, and at the top of the build error if the build fails.
@@ -147,23 +153,92 @@ func devcontainerUserEnv(u *devcontainerUser) ([]string, error) {
 	}, nil
 }
 
-// grantToDevcontainerUser gives path, and everything under it, to the account the devcontainer
-// CLI runs as, so a file the agent wrote for the CLI (an override config, a restored build
-// cache) can be read by it. A node on root's daemon changes nothing.
+// grantToDevcontainerUser lets the account the devcontainer CLI runs as read path, and
+// everything under it, so a file the agent wrote for the CLI (an override config, a restored
+// build cache) can be read by it. Root keeps ownership and the Docker user's group gets read
+// access only, so the Docker user can change nothing in it and nothing in it can be swapped
+// while this runs. A node on root's daemon changes nothing.
 func grantToDevcontainerUser(cfg *config.Config, path string) error {
 	u, err := devcontainerUserFor(cfg)
 	if err != nil || u == nil || path == "" {
 		return err
 	}
-	return filepath.WalkDir(path, func(p string, _ fs.DirEntry, walkErr error) error {
+	return filepath.WalkDir(path, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if err := os.Lchown(p, int(u.uid), int(u.gid)); err != nil {
+		mode := os.FileMode(0o640)
+		switch {
+		case d.IsDir():
+			mode = 0o750
+		case !d.Type().IsRegular():
+			return fmt.Errorf("give %s to Docker user %s: not a regular file or directory", p, u.name)
+		}
+		if err := os.Lchown(p, 0, int(u.gid)); err != nil {
+			return fmt.Errorf("give %s to Docker user %s: %w", p, u.name, err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
 			return fmt.Errorf("give %s to Docker user %s: %w", p, u.name, err)
 		}
 		return nil
 	})
+}
+
+// openFolderToDevcontainerUser lets the Docker user pass through dir, which root created 0700,
+// to reach something granted inside it, without listing it. Every folder above it must already
+// be passable by others; if one is not, the Docker user still could not reach it, so this fails.
+func openFolderToDevcontainerUser(cfg *config.Config, dir string) error {
+	u, err := devcontainerUserFor(cfg)
+	if err != nil || u == nil || dir == "" {
+		return err
+	}
+	if err := os.Lchown(dir, 0, int(u.gid)); err != nil {
+		return fmt.Errorf("open %s to Docker user %s: %w", dir, u.name, err)
+	}
+	if err := os.Chmod(dir, 0o710); err != nil {
+		return fmt.Errorf("open %s to Docker user %s: %w", dir, u.name, err)
+	}
+	for parent := filepath.Dir(dir); ; parent = filepath.Dir(parent) {
+		info, err := os.Stat(parent)
+		if err != nil {
+			return fmt.Errorf("open %s to Docker user %s: %w", dir, u.name, err)
+		}
+		if info.Mode().Perm()&0o001 == 0 {
+			return fmt.Errorf("open %s to Docker user %s: %s is not passable by others", dir, u.name, parent)
+		}
+		if parent == filepath.Dir(parent) {
+			return nil
+		}
+	}
+}
+
+// devcontainerLockfileArgs keeps the devcontainer CLI from writing a Features lockfile it cannot
+// write on a rootless node. lockfilePath is where the repository's lockfile would be, or "" for
+// SAM's own default configuration, whose Features are not pinned. A repository lockfile that
+// exists is still read, so its pins hold. A node on root's daemon is unchanged.
+func devcontainerLockfileArgs(cfg *config.Config, lockfilePath string) []string {
+	if !cfg.Docker.Rootless() {
+		return nil
+	}
+	if lockfilePath != "" {
+		if _, err := os.Lstat(lockfilePath); err == nil {
+			return nil
+		}
+	}
+	return []string{"--no-lockfile"}
+}
+
+// repoDevcontainerLockfilePath is where the devcontainer CLI keeps the Features lockfile of the
+// configuration `devcontainer up` picks: beside the named configuration, else beside
+// .devcontainer/devcontainer.json, else .devcontainer-lock.json beside .devcontainer.json.
+func repoDevcontainerLockfilePath(workspaceDir, devcontainerConfigName string) string {
+	if devcontainerConfigName != "" {
+		return filepath.Join(filepath.Dir(namedDevcontainerConfigPath(workspaceDir, devcontainerConfigName)), devcontainerLockfilename)
+	}
+	if _, err := os.Stat(filepath.Join(workspaceDir, devcontainerDirname, devcontainerFilename)); err == nil {
+		return filepath.Join(workspaceDir, devcontainerDirname, devcontainerLockfilename)
+	}
+	return filepath.Join(workspaceDir, ".devcontainer-lock.json")
 }
 
 // hasInitializeCommand reports whether a merged devcontainer configuration runs an
