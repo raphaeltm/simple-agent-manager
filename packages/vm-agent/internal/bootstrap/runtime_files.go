@@ -84,8 +84,12 @@ func validateRuntimeFileHome(value string) (string, error) {
 const runtimeFileWriteScript = `parent=$1
 while [ ! -e "$parent" ]; do parent=$(dirname "$parent"); done
 [ -d "$parent" ] || exit 74
-[ -w "$parent" ] && [ -x "$parent" ] || exit 73
-if [ -e "$2" ] && [ ! -w "$2" ]; then exit 73; fi
+[ -x "$parent" ] || exit 73
+if [ -e "$2" ]; then
+  [ -w "$2" ] || exit 73
+else
+  [ -w "$parent" ] || exit 73
+fi
 mkdir -p "$1" || exit 75
 cat > "$2" || exit 75
 `

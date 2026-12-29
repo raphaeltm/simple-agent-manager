@@ -216,6 +216,12 @@ func (h *SessionHost) promptWithTransientRetry(
 		if err == nil {
 			return resp, nil
 		}
+		// Register disconnect recovery immediately. A filesystem probe here can
+		// outlast the process monitor's exit grace and turn a recoverable crash
+		// into a terminal active-prompt failure. Recovery checks state at startup.
+		if isCrashPromptError(err) {
+			return resp, err
+		}
 		if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
 			return resp, stateErr
 		}

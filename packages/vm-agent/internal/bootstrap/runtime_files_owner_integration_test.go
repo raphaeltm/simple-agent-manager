@@ -97,6 +97,15 @@ func TestIntegration_RuntimeFilesDiagnoseExistingDeniedState(t *testing.T) {
 	}
 }
 
+func TestIntegration_RuntimeFileUpdateInsideReadOnlyParent(t *testing.T) {
+	requireDockerAvailable(t)
+	for _, kind := range []string{"writable-file", "read-only-file", "absent-file"} {
+		t.Run(kind, func(t *testing.T) {
+			exerciseRuntimeFileReadOnlyParent(t, kind)
+		})
+	}
+}
+
 func TestIntegration_RuntimeSystemFileStillUsesRoot(t *testing.T) {
 	requireDockerAvailable(t)
 	id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", "/system-runtime-file")
@@ -134,4 +143,21 @@ func stateFixtureDocker(t *testing.T, id, user string, args ...string) {
 	if err := exec.Command("docker", command...).Run(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func exerciseRuntimeFileReadOnlyParent(t *testing.T, kind string) {
+	t.Helper()
+	label := "/read-only-runtime-parent-" + kind
+	id := mustStartContainer(t, config.DefaultDevcontainerImage, "devcontainer.local_folder", label)
+	stateFixtureDocker(t, id, "node", "node", "-e", `const fs=require('fs');const p='/home/node/locked';fs.mkdirSync(p,{mode:0o700});if(process.argv[1]!=='absent-file')fs.writeFileSync(p+'/settings.json','synthetic-original',{mode:process.argv[1]==='writable-file'?0o600:0o400});fs.chmodSync(p,0o500);`, kind)
+	cfg := &config.Config{ContainerLabelKey: "devcontainer.local_folder", ContainerLabelValue: label, ContainerUser: "node", ContainerWorkDir: "/tmp"}
+	err := ensureProjectRuntimeAssets(context.Background(), cfg, nil, []ProjectRuntimeFile{{Path: "~/locked/settings.json", Content: "synthetic-replacement"}})
+	if kind == "writable-file" {
+		if err != nil {
+			t.Fatalf("existing writable runtime file was refused: %v", err)
+		}
+	} else if err == nil || !strings.HasSuffix(err.Error(), "category=permission_denied") {
+		t.Fatalf("creation or read-only file update was not refused safely: %v", err)
+	}
+	stateFixtureDocker(t, id, "node", "node", "-e", `const fs=require('fs');const p='/home/node/locked';const kind=process.argv[1];if((fs.statSync(p).mode&0o777)!==0o500)process.exit(2);if(kind==='absent-file'){if(fs.existsSync(p+'/settings.json'))process.exit(3);}else{const file=p+'/settings.json';const mode=kind==='writable-file'?0o600:0o400;const contents=kind==='writable-file'?'synthetic-replacement':'synthetic-original';if((fs.statSync(file).mode&0o777)!==mode||fs.readFileSync(file,'utf8')!==contents)process.exit(4);}`, kind)
 }

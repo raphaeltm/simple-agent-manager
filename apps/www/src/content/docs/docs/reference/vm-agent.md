@@ -392,6 +392,7 @@ target untouched; inject into the intended destination directly instead.
 Before Claude starts or receives a prompt, SAM checks that it can create a private directory and
 file in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects`, using the agent's effective user and environment.
 It checks again after a prompt error, so a permission change during compaction is diagnosed too.
+ACP disconnects go directly to crash recovery; the replacement agent is checked at startup.
 The temporary entries are removed. A failure reports `agent_state_unwritable`, its phase (`startup`
 or `prompt`), a logical folder name and a filesystem category such as `permission_denied` or
 `not_directory`. It includes no file contents, environment values or raw stderr. If an injected
