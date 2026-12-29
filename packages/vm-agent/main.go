@@ -256,6 +256,8 @@ func runWorkspaceMode(cfg *config.Config) {
 
 	// Register the build barrier before HTTP can accept dynamic workspaces.
 	finishSystemProvisioning := srv.BeginSystemProvisioning()
+	// SAM gives up a chat that this agent does not list, so the chats of an earlier run come first.
+	srv.ResumeRememberedSessions()
 	// Start server in goroutine — HTTP liveness and boot logs are available immediately.
 	errCh := make(chan error, 1)
 	go func() {

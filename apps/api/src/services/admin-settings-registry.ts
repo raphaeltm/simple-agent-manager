@@ -1,5 +1,6 @@
 import type { AdminSettingDefinition } from './admin-setting-definitions';
 import { ACCOUNT_LINKING_SETTINGS } from './admin-settings-account-linking-definitions';
+import { AGENT_RESTART_SETTINGS } from './admin-settings-agent-restart-definitions';
 import { APP_ROUTE_DNS_SETTINGS } from './admin-settings-app-route-dns-definitions';
 import { APPROVED_COMMAND_SETTINGS } from './admin-settings-approved-commands-definitions';
 import { CORE_SETTINGS } from './admin-settings-core-definitions';
@@ -70,6 +71,7 @@ const definitions = [
   ...ORCHESTRATOR_SETTINGS,
   ...TASK_RUNNER_PLACEMENT_SETTINGS,
   ...KEPT_SAVE_SETTINGS,
+  ...AGENT_RESTART_SETTINGS,
   ...LIFECYCLE_LATENCY_SETTINGS,
   ...OPERATIONS_TELEMETRY_SETTINGS,
   ...OUTBOUND_SETTINGS,

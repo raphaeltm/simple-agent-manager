@@ -296,6 +296,11 @@ type GatewayConfig struct {
 	// When nil, no callback fires. The string arg is the stop reason (e.g. "end_turn", "error").
 	OnPromptComplete            func(stopReason string, promptErr error)
 	OnPromptCompleteWithContext func(string, error, PromptCompletionContext)
+	// OnTurnStarted and OnTurnEnded are told synchronously when the agent starts and ends work on a
+	// message, before the next one can start. completed is false for a turn that failed, was
+	// cancelled or was cut off. SAM's own questions about a session (housekeeping) are not work.
+	OnTurnStarted func()
+	OnTurnEnded   func(completed bool)
 	// SAMEnvFallback is this session's SAM env (KEY=value pairs), built per session
 	// by the server. Session identity keys override /etc/sam/env; other keys only
 	// fill gaps in it (mergeSAMEnvFallback).

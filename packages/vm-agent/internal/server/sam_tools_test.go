@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -46,6 +47,33 @@ func (l *samToolsListener) url() string {
 // internal/samtools/netns_linux_test.go).
 func startChatWithSamToolsListener(t *testing.T, s *Server, workspaceID, sessionID string) *samToolsListener {
 	t.Helper()
+	l := newSamToolsFixtureChat(t, workspaceID, sessionID, providerLimitFixtureLauncher{json.RawMessage(`"success"`)}, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	l.host.SelectAgent(ctx, "claude-code")
+	if l.host.Status() != acp.HostReady {
+		t.Fatalf("fixture agent did not start: %s", l.host.Status())
+	}
+	if l.port() == 0 {
+		t.Fatal("the chat's start opened no SAM tools listener")
+	}
+	registerSessionHost(s, workspaceID, sessionID, l.host)
+	return l
+}
+
+func registerSessionHost(s *Server, workspaceID, sessionID string, host *acp.SessionHost) {
+	s.sessionHostMu.Lock()
+	defer s.sessionHostMu.Unlock()
+	if s.sessionHosts == nil {
+		s.sessionHosts = map[string]*acp.SessionHost{}
+	}
+	s.sessionHosts[workspaceID+":"+sessionID] = host
+}
+
+// newSamToolsFixtureChat builds the chat's session host with the given agent launcher and does not
+// start it.
+func newSamToolsFixtureChat(t *testing.T, workspaceID, sessionID string, launcher acp.ProcessLauncher, newSessionTimeoutMs int) *samToolsListener {
+	t.Helper()
 	l := &samToolsListener{}
 	sam := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l.hits.Add(1)
@@ -71,15 +99,16 @@ func startChatWithSamToolsListener(t *testing.T, s *Server, workspaceID, session
 		t.Fatal(err)
 	}
 	host := acp.NewSessionHost(acp.SessionHostConfig{GatewayConfig: acp.GatewayConfig{
-		WorkspaceID:       workspaceID,
-		SessionID:         sessionID,
-		ControlPlaneURL:   control.URL,
-		CallbackToken:     "test-token",
-		NodeID:            "node-123",
-		ProcessLauncher:   providerLimitFixtureLauncher{json.RawMessage(`"success"`)},
-		ContainerWorkDir:  bin,
-		ContainerResolver: func() (string, error) { return "container-1", nil },
-		SettingsResolved:  true,
+		WorkspaceID:         workspaceID,
+		SessionID:           sessionID,
+		ControlPlaneURL:     control.URL,
+		CallbackToken:       "test-token",
+		NodeID:              "node-123",
+		ProcessLauncher:     launcher,
+		NewSessionTimeoutMs: newSessionTimeoutMs,
+		ContainerWorkDir:    bin,
+		ContainerResolver:   func() (string, error) { return "container-1", nil },
+		SettingsResolved:    true,
 		SamTools: acp.SamToolsConfig{
 			Enabled: true,
 			Proxy: samtools.Config{
@@ -93,22 +122,7 @@ func startChatWithSamToolsListener(t *testing.T, s *Server, workspaceID, session
 	}})
 	t.Cleanup(host.Stop)
 	host.SetMcpServers([]acp.McpServerEntry{{Name: acp.SamMcpServerName, URL: sam.URL + "/mcp", Token: "fixture-sam-token"}})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	host.SelectAgent(ctx, "claude-code")
-	if host.Status() != acp.HostReady {
-		t.Fatalf("fixture agent did not start: %s", host.Status())
-	}
 	l.host = host
-	if l.port() == 0 {
-		t.Fatal("the chat's start opened no SAM tools listener")
-	}
-	s.sessionHostMu.Lock()
-	defer s.sessionHostMu.Unlock()
-	if s.sessionHosts == nil {
-		s.sessionHosts = map[string]*acp.SessionHost{}
-	}
-	s.sessionHosts[workspaceID+":"+sessionID] = host
 	return l
 }
 
@@ -437,5 +451,85 @@ func TestRelaysRefuseAMachineListenerAfterTheAgentRestarts(t *testing.T) {
 	}
 	if h.server.isSamToolsProxyPort("01KR1000000000000000000099", port) {
 		t.Fatal("another workspace refuses this workspace's listener port")
+	}
+}
+
+// A host taken out of the map to be stopped or suspended outside sessionHostMu keeps its SAM tools
+// listener open until it has stopped; until then its port is still refused. Once stopped, it is not.
+// launchSignal tells when the agent process has been launched, which happens while the start holds
+// the session host.
+type launchSignal struct {
+	acp.ProcessLauncher
+	launched chan struct{}
+}
+
+func (l launchSignal) Start(cfg acp.ProcessConfig) (*acp.AgentProcess, error) {
+	process, err := l.ProcessLauncher.Start(cfg)
+	close(l.launched)
+	return process, err
+}
+
+func TestASamToolsListenerStaysRefusedWhileItsHostStops(t *testing.T) {
+	// Every path that takes a host out of the map and stops it outside sessionHostMu. A stop waits
+	// for an agent start in progress, and the chat's listener stays open until it ends.
+	paths := map[string]func(s *Server){
+		"workspace stop":        func(s *Server) { s.stopSessionHostsForWorkspace(relayTestWorkspaceID) },
+		"workspace evicted":     func(s *Server) { s.stopSessionHostsForWorkspaceEviction(relayTestWorkspaceID) },
+		"chat suspended":        func(s *Server) { s.suspendSessionHost(relayTestWorkspaceID, "chat-1") },
+		"agent process stopped": func(s *Server) { s.stopResumableAgentProcess(relayTestWorkspaceID, "chat-1") },
+		"degraded restore": func(s *Server) {
+			s.prepareFreshSessionAfterDegradedRestore(relayTestWorkspaceID, "chat-1", errors.New("degraded"))
+		},
+		"restart": func(s *Server) { s.endAgentsUntilNextStart(relayTestWorkspaceID) },
+	}
+	for name, stop := range paths {
+		t.Run(name, func(t *testing.T) {
+			server, _ := newMcpTestServer(t)
+			// The fixture agent never answers session/new, so the start holds the host until it times out.
+			launched := make(chan struct{})
+			launcher := launchSignal{providerLimitFixtureLauncher{json.RawMessage("hangnew")}, launched}
+			listener := newSamToolsFixtureChat(t, relayTestWorkspaceID, "chat-1", launcher, 1500)
+			registerSessionHost(server, relayTestWorkspaceID, "chat-1", listener.host)
+			go listener.host.SelectAgent(context.Background(), "claude-code")
+			select { // from here the start holds the host until session/new times out
+			case <-launched:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the agent was not launched")
+			}
+			port := listener.port()
+			if port == 0 {
+				t.Fatal("the chat's start opened no SAM tools listener")
+			}
+
+			stopped := make(chan struct{})
+			go func() { stop(server); close(stopped) }()
+			waitUntil(t, func() bool {
+				server.sessionHostMu.Lock()
+				defer server.sessionHostMu.Unlock()
+				return server.sessionHosts[relayTestWorkspaceID+":chat-1"] == nil
+			}, "the host taken out of the map")
+			select {
+			case <-stopped:
+				t.Fatal("the stop did not wait for the start; nothing was tested")
+			default:
+			}
+			if !server.isSamToolsProxyPort(relayTestWorkspaceID, port) {
+				t.Fatal("the listener of a stopping host is not refused")
+			}
+			if server.isSamToolsProxyPort("01KR1000000000000000000099", port) {
+				t.Fatal("a stopping host's listener is refused in another workspace")
+			}
+			select {
+			case <-stopped:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the stop did not end")
+			}
+			server.sessionHostMu.Lock()
+			left := len(server.stoppingSessionHosts)
+			server.sessionHostMu.Unlock()
+			if left != 0 {
+				t.Fatalf("%d hosts are still listed as stopping", left)
+			}
+		})
 	}
 }

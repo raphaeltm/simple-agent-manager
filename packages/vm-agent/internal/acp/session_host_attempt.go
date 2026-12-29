@@ -5,6 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 )
 
 // PromptTerminalObserver receives the terminal state of one accepted prompt.
@@ -214,11 +216,30 @@ func (a *promptAttempt) completeCheckpoint(h *SessionHost, stopReason string, pr
 	return true
 }
 
+// noteTurnStarted tells the host's owner that a turn began, only while the attempt is open. A process
+// exit or a cancel can complete it first; its OnTurnEnded has then run already, and a later start
+// would stay on record as a turn in progress. Under terminalMu, a completion that comes later waits,
+// and its OnTurnEnded follows this.
+func (a *promptAttempt) noteTurnStarted(h *SessionHost) {
+	cb := h.config.OnTurnStarted
+	if cb == nil || a.housekeeping.Load() {
+		return
+	}
+	a.terminalMu.Lock()
+	defer a.terminalMu.Unlock()
+	if !a.terminal {
+		cb()
+	}
+}
+
 func (a *promptAttempt) publishCompletion(h *SessionHost, stopReason string, promptErr error, finalize func()) {
 	// Release the admission gate before publishing the terminal status. The
 	// public AcceptPrompt path also requires HostReady, so the intermediate
 	// prompting/starting/error status cannot admit a new prompt.
 	completion := PromptCompletionContext{AgentSessionID: h.config.SessionID, CredentialGeneration: a.credentialGeneration, PromptAttemptID: a.id, StartedAt: a.startedAt.UnixMilli(), Housekeeping: a.housekeeping.Load()}
+	if cb := h.config.OnTurnEnded; cb != nil && !a.housekeeping.Load() {
+		cb(promptErr == nil && stopReason == string(acpsdk.StopReasonEndTurn))
+	}
 	h.releasePrompt(a)
 	if finalize != nil {
 		finalize()

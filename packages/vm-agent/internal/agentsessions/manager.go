@@ -361,6 +361,18 @@ func (m *Manager) MarkError(workspaceID, sessionID, agentType, message string) e
 	return nil
 }
 
+// ClearError makes a chat whose agent failed to start one that may be started again.
+func (m *Manager) ClearError(workspaceID, sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.workspaceSessions[workspaceID][sessionID]
+	if !ok || session.Status != StatusError {
+		return
+	}
+	session.Status, session.Error, session.UpdatedAt = StatusRunning, "", time.Now().UTC()
+	m.workspaceSessions[workspaceID][sessionID] = session
+}
+
 func (m *Manager) RemoveWorkspace(workspaceID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
