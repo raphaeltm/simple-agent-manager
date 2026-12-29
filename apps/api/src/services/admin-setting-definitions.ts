@@ -24,6 +24,7 @@ import { type OutboundSettingName } from './admin-settings-outbound-definitions'
 import type { SessionSnapshotSettingName } from './admin-settings-session-snapshot-definitions';
 import type { TaskRunnerPlacementSettingName } from './admin-settings-task-runner-placement-definitions';
 import type { TwoFactorSettingName } from './admin-settings-two-factor-definitions';
+import type { VmDockerSettingName } from './admin-settings-vm-docker-definitions';
 import { type AgentEmailSettingName } from './agent-email/setting-definitions';
 import { type AgentModelSettingKey } from './agent-models/settings-definition';
 import type { AiProxySettingName } from './ai-proxy-settings';
@@ -89,6 +90,7 @@ export type AdminSettingName =
   | MachineSettingName
   | SessionSnapshotSettingName
   | DevcontainerCacheSettingName
+  | VmDockerSettingName
   | AppRouteDnsSettingName
   | DeploymentNodeExistenceSettingName
   | OrchestratorSettingName

@@ -13,6 +13,7 @@
  */
 
 import { resolveDurableObjectMigrations } from '../deploy/durable-object-migrations.js';
+import { assertMcpRateWindowMatchesActivation } from '../deploy/mcp-rate-window-guard.js';
 import type { MigrationEntry, WranglerToml } from '../deploy/types.js';
 import { appendSelfhostDurableObjects } from './selfhost-durable-objects.js';
 
@@ -72,6 +73,13 @@ export function assertOperatorSecretsAllowed(
 ): void {
   for (const name of OPERATOR_FORBIDDEN_VARS) {
     if (name in secrets) throw new Error(`${secretsPath}: ${name} is generated; remove it`);
+  }
+  // secrets.env reaches the Worker as vars or sealed secrets after the config is built, so the
+  // SAM tools request window is checked here too (migration 0288 fixes it at 60 seconds).
+  try {
+    assertMcpRateWindowMatchesActivation(secrets);
+  } catch (error) {
+    throw new Error(`${secretsPath}: ${(error as Error).message}`);
   }
 }
 
@@ -443,6 +451,7 @@ export function buildCelldConfig(
     BASE_DOMAIN: options.baseDomain,
     ...(r2 ? { R2_BUCKET_NAME: r2.bucket_name } : {}),
   };
+  assertMcpRateWindowMatchesActivation(out.vars);
 
   if (options.assetsDirectory !== undefined) {
     out.assets = assetsConfig(options.assetsDirectory, out);

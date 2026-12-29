@@ -32,6 +32,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/workspace/vm-agent/internal/netns"
 )
 
 // Path is the local path the coding agent calls. SAM's endpoint is https://api.<domain>/mcp; the
@@ -82,7 +84,7 @@ type Proxy struct {
 
 // ErrNamespaceChanged means the namespace found at a container's namespace path is no longer the
 // one that was resolved for it: the container ended and its PID now belongs to another process.
-var ErrNamespaceChanged = errors.New("samtools: container network namespace changed")
+var ErrNamespaceChanged = netns.ErrNamespaceChanged
 
 // Open starts a proxy on 127.0.0.1 inside the container network namespace ns, or in this process's
 // own namespace when ns.Path is empty. The namespace actually entered must still have ns.ID, so a

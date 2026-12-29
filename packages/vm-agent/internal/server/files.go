@@ -68,7 +68,7 @@ func (s *Server) handleFileList(w http.ResponseWriter, r *http.Request) {
 	}
 	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
 	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusBadRequest)
+		writeConfinementError(w, err)
 		return
 	}
 
@@ -153,7 +153,7 @@ func (s *Server) handleFileFind(w http.ResponseWriter, r *http.Request) {
 	}
 	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
 	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusBadRequest)
+		writeConfinementError(w, err)
 		return
 	}
 
@@ -252,7 +252,7 @@ func (s *Server) resolveRequestWorktree(w http.ResponseWriter, r *http.Request, 
 	}
 	workDir, err = s.resolveWorktreeWorkDir(r, workspaceID, containerID, user, workDir)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeConfinementError(w, err)
 		return "", "", "", false
 	}
 	return containerID, workDir, user, true
