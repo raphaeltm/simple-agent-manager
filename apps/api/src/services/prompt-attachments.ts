@@ -1,4 +1,3 @@
-import { recordInitialAttachmentDelivery } from '@simple-agent-manager/project-data';
 import * as v from 'valibot';
 
 import type { PromptDeliveryClaim } from '../durable-objects/project-data/prompt-delivery';
@@ -6,6 +5,7 @@ import type { Env } from '../env';
 import { log } from '../lib/logger';
 import { TaskAttachmentSchema } from '../schemas/tasks';
 import { validateAttachments } from './attachment-upload';
+import { recordInitialAttachmentDelivery } from './project-data';
 import type { VmPromptDeliveryTarget } from './vm-prompt-delivery-target';
 import { transferWorkspaceAttachments } from './workspace-attachments';
 

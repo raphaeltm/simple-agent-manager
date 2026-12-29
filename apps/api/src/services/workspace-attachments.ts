@@ -2,6 +2,7 @@ import type { TaskAttachment } from '@simple-agent-manager/shared';
 import { ATTACHMENT_DEFAULTS } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
+import { log } from '../lib/logger';
 import { parsePositiveInt } from '../lib/route-helpers';
 import { cleanupAttachments, getAttachmentFromR2 } from './attachment-upload';
 import { signWorkspaceConnectionToken } from './jwt';
@@ -41,6 +42,7 @@ export async function transferWorkspaceAttachments(input: {
   uploadUrl.searchParams.set('token', token);
   for (const attachment of attachments) {
     const object = await getAttachmentFromR2(env.R2, uploaderUserId, attachment);
+    const transferStartedAt = Date.now();
     await sendWorkspaceMultipart(
       object.body,
       attachment.filename,
@@ -72,6 +74,10 @@ export async function transferWorkspaceAttachments(input: {
         return response;
       }
     );
+    log.info('attachment_transfer.completed', {
+      sizeBytes: object.size,
+      durationMs: Date.now() - transferStartedAt,
+    });
   }
   if (!input.retainStaged) await cleanupAttachments(env.R2, uploaderUserId, attachments);
 }

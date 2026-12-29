@@ -59,7 +59,7 @@ func stageFileUpload(part *multipart.Part, fileMax, batchRemaining int64) (*os.F
 }
 
 // A retry replaces one deterministic final filename atomically. An interrupted tee only
-// owns its unique temporary file, and never truncates an earlier complete upload.
+// owns its unpublished temporary file, and never truncates an earlier complete upload.
 func (s *Server) storeUploadedPart(ctx context.Context, workspaceID, containerID, user, workDir, destination string, part *multipart.Part, batchRemaining int64) (int64, *fileUploadError) {
 	file, size, failure := stageFileUpload(part, s.config.FileUploadMaxBytes, batchRemaining)
 	if failure != nil {

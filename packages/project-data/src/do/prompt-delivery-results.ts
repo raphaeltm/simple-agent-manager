@@ -164,10 +164,6 @@ export function applyPromptDeliveryResult(
     // retain the capped attempt ordinal for backoff, while the delivery TTL
     // remains the hard bound. Rows stranded at the cap without an applied
     // result are still failed by expireDuePromptDeliveries above.
-    const retryAttemptOrdinal =
-      result.reason === 'attachment_transfer'
-        ? config.maxAttempts
-        : Math.max(0, config.maxAttempts - 1);
     return (
       sql.exec(
         `UPDATE session_inbox
@@ -184,7 +180,7 @@ export function applyPromptDeliveryResult(
            receipt_supported = ?
        WHERE id = ? AND delivery_state = 'delivering' AND attempt_id = ?`,
         result.reason,
-        retryAttemptOrdinal,
+        Math.max(0, config.maxAttempts - 1),
         result.reason,
         now,
         nextAttemptAt,

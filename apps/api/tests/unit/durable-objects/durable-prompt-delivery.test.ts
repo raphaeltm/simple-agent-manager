@@ -21,6 +21,7 @@ import {
   nudgePromptDeliveriesForTarget,
 } from '@simple-agent-manager/project-data/internal/do/prompt-delivery';
 import { runPromptDeliveryClaim } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-runner';
+import { labelInitialAttachmentDelivery } from '@simple-agent-manager/project-data/internal/do/prompt-delivery-transcript';
 import * as sessionState from '@simple-agent-manager/project-data/internal/do/session-state';
 import type { PromptDeliverySource } from '@simple-agent-manager/shared';
 import Database from 'better-sqlite3';
@@ -1223,17 +1224,105 @@ describe('ProjectData durable prompt delivery', () => {
   });
 
   it('gives a live attachment its transfer budget before reclaim, including a configured override', () => {
-    acceptPromptDelivery(sql, {}, {
-      deliveryId: 'large-file', targetSessionId: 'chat-1', displayContent: 'Read the synthetic file',
-      senderType: 'human', senderId: 'user-1', sourceKind: 'user_followup', ttlMs: 300_000,
-      metadata: { attachments: [{ uploadId: 'synthetic', filename: 'synthetic.bin', size: 50 * 1024 * 1024, contentType: 'application/octet-stream' }] },
-    }, Date.now());
+    acceptPromptDelivery(
+      sql,
+      {},
+      {
+        deliveryId: 'large-file',
+        targetSessionId: 'chat-1',
+        displayContent: 'Read the synthetic file',
+        senderType: 'human',
+        senderId: 'user-1',
+        sourceKind: 'user_followup',
+        ttlMs: 300_000,
+        metadata: {
+          attachments: [
+            {
+              uploadId: 'synthetic',
+              filename: 'synthetic.bin',
+              size: 50 * 1024 * 1024,
+              contentType: 'application/octet-stream',
+            },
+          ],
+        },
+      },
+      Date.now()
+    );
     const attachmentConfig = { ...config, attachmentTransferTimeoutMs: 90_000 };
     claimDuePromptDeliveries(sql, attachmentConfig, Date.now());
     // 90s file transfer + 5s target preparation; a 10s receipt probe must not reclaim it.
     expect(computePromptDeliveryAlarmTime(sql, attachmentConfig, Date.now())).toBe(105_000);
     expect(claimDuePromptDeliveries(sql, attachmentConfig, 104_999)).toEqual([]);
-    expect(claimDuePromptDeliveries(sql, attachmentConfig, 105_000)[0]?.message.deliveryAttempts).toBe(2);
+    expect(
+      claimDuePromptDeliveries(sql, attachmentConfig, 105_000)[0]?.message.deliveryAttempts
+    ).toBe(2);
+  });
+
+  it('fails the last recorded attachment error without laundering its attempt budget', async () => {
+    accept();
+    const submit = vi
+      .fn<VmPromptDeliveryAdapter['submit']>()
+      .mockResolvedValue({
+        kind: 'retry',
+        reason: 'attachment_transfer',
+        error: 'Synthetic transfer deadline',
+        runtimeIdentity: null,
+        capabilities: null,
+      });
+    const adapter = { submit, reconcile: vi.fn() };
+    for (let attempt = 1; attempt <= config.maxAttempts; attempt++) {
+      const [claim] = claimDuePromptDeliveries(sql, config);
+      expect(claim?.message.deliveryAttempts).toBe(attempt);
+      const result = await runPromptDeliveryClaim(sql, {}, config, claim!, adapter, hooks);
+      expect(result.kind).toBe(attempt === config.maxAttempts ? 'failed' : 'retry');
+      if (attempt < config.maxAttempts)
+        vi.setSystemTime(mailbox.getMessage(sql, 'delivery-1')!.nextAttemptAt!);
+    }
+    expect(mailbox.getMessage(sql, 'delivery-1')).toMatchObject({
+      deliveryState: 'failed',
+      deliveryAttempts: config.maxAttempts,
+    });
+    expect(claimDuePromptDeliveries(sql, config)).toEqual([]);
+    expect(submit).toHaveBeenCalledTimes(config.maxAttempts);
+    expect(adapter.reconcile).not.toHaveBeenCalled();
+  });
+
+  it('only labels initial attachment feedback from the currently linked workspace', () => {
+    const accepted = acceptPromptDelivery(
+      sql,
+      {},
+      {
+        deliveryId: 'initial-scope',
+        targetSessionId: 'chat-1',
+        displayContent: 'Read this file',
+        senderType: 'human',
+        senderId: 'user-1',
+        sourceKind: 'user_followup',
+        ttlMs: config.ttlMs,
+        metadata: {
+          attachments: [
+            {
+              uploadId: 'synthetic',
+              filename: 'tiny.bin',
+              size: 1,
+              contentType: 'application/octet-stream',
+            },
+          ],
+        },
+      }
+    );
+    expect(labelInitialAttachmentDelivery(sql, 'chat-1', 'workspace-1', 'failed')).toBe(
+      accepted.transcriptMessageId
+    );
+    expect(labelInitialAttachmentDelivery(sql, 'chat-1', 'stale-workspace', 'queued')).toBeNull();
+    expect(
+      sql
+        .exec('SELECT tool_metadata FROM chat_messages WHERE id=?', accepted.transcriptMessageId)
+        .toArray()[0]?.tool_metadata
+    ).toContain('"deliveryState":"failed"');
+    expect(labelInitialAttachmentDelivery(sql, 'chat-1', 'workspace-1', 'queued')).toBe(
+      accepted.transcriptMessageId
+    );
   });
 
   it('raises a visible wake failure when the real alarm expires a sleeping wake delivery', async () => {

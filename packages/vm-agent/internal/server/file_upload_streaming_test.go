@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/persistence"
 )
 
 func TestFileUploadRetryReplacesCrashResidueWithoutSharingOldWriter(t *testing.T) {
@@ -113,7 +114,61 @@ func TestFileUploadRefusesWorkspaceStoppedWhileWaitingToPublish(t *testing.T) {
 	}
 }
 
+func TestFileUploadRefusesDeletionAndEvictionPublication(t *testing.T) {
+	for _, container := range []bool{false, true} {
+		for _, condition := range []string{"deleting", "evicting"} {
+			t.Run(fmt.Sprintf("container=%t/%s", container, condition), func(t *testing.T) {
+				s, dir, cookie := uploadTestServer(t, container, 1024, 1024)
+				if condition == "deleting" {
+					store, err := persistence.Open(filepath.Join(t.TempDir(), "upload.db"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					s.store = store
+					t.Cleanup(func() { _ = store.Close() })
+					if err := store.PutWorkspaceDeletion("upload-stream", "pending"); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					s.evictionFinalizing.Store("upload-stream", struct{}{})
+				}
+				rec := sendSyntheticUpload(t, s, cookie, 64)
+				if rec.Code != http.StatusConflict {
+					t.Fatalf("publication accepted: %d %s", rec.Code, rec.Body.String())
+				}
+				entries, err := os.ReadDir(dir)
+				if err != nil || len(entries) != 0 {
+					t.Fatalf("workspace mutated: %v %v", entries, err)
+				}
+			})
+		}
+	}
+}
+
 type syntheticUploadReader struct{}
+
+func TestFileUploadSpoolHasNoNameWhileOwned(t *testing.T) {
+	reader := multipart.NewReader(strings.NewReader("--fixture\r\nContent-Disposition: form-data; name=\"files\"; filename=\"tiny.bin\"\r\n\r\ntest\r\n--fixture--\r\n"), "fixture")
+	part, err := reader.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, size, failure := stageFileUpload(part, 1024, 1024)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	defer file.Close()
+	if size != 4 {
+		t.Fatalf("size=%d", size)
+	}
+	if _, err := os.Stat(file.Name()); !os.IsNotExist(err) {
+		t.Fatalf("process death could orphan named spool: %v", err)
+	}
+	bytes, err := io.ReadAll(file)
+	if err != nil || string(bytes) != "test" {
+		t.Fatalf("unlinked fd is unreadable: %q, %v", bytes, err)
+	}
+}
 
 func (syntheticUploadReader) Read(p []byte) (int, error) {
 	for i := range p {
