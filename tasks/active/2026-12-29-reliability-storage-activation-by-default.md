@@ -89,11 +89,11 @@ operation. After this change the record is always present, so a per-isolate cach
       (installer and CI), self-host `buildCelldConfig`, `secrets.env` and the sealed bundle
       (`resolveSealedSecrets`, recovery `--unset`) refuse a window other than 60 before migrations;
       test pins the guard to the migration's 60. Each guard deleted once: its test went red.
-      The guard repeats the Worker's integer parser instead of importing worker-core, whose
-      `errors.ts` needs the built shared package that the Validate Deploy Scripts job does not
-      build (CI failed on `c8d82ae`; reproduced locally with `packages/shared/dist` hidden).
-      `apps/api/tests/unit/config/mcp-rate-window-guard-parity.test.ts` proves both parsers
-      agree on 16 inputs; it went red with the copy changed to `Number(value)`
+      The guard imports the Worker's parser from `packages/worker-core/src/positive-int.ts`, a
+      module with no imports that `route-helpers.ts` re-exports unchanged. Importing it through
+      `route-helpers.ts` pulled in `errors.ts` and the built shared package, which the Validate
+      Deploy Scripts job does not build (CI failed on `c8d82ae`; reproduced locally with
+      `packages/shared/dist` hidden, and clean that way after the move). No copy of the parser
 - [x] Docs: configuration reference says the window is fixed; `.env.example`; architecture
       overview DO table; runbook (ordering exception, failed deploy, binding audit); workflow
       inputs verify-only after 0288
