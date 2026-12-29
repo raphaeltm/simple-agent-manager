@@ -242,10 +242,11 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 		}
 	}
 	// A discard that does not end at once, such as one whose files wait for the walk of the shared
-	// places, frees nothing yet: the next tidy goes on, rather than giving up every sleeping chat now.
+	// places, frees nothing yet. No other sleeping chat is given up for the disk until it has ended,
+	// in this tidy or a later one: they free nothing either while that walk holds them up.
 	for _, step := range []func(*Slot) bool{
 		func(slot *Slot) bool { m.dropCaches(ctx, slot); return true },
-		func(slot *Slot) bool { return m.discard(ctx, slot, "the disk is nearly full") },
+		func(slot *Slot) bool { return !m.discarding() && m.discard(ctx, slot, "the disk is nearly full") },
 	} {
 		for _, slot := range m.allSleeping() {
 			if ctx.Err() != nil || !m.crowded(rules.DiskPercent) || !step(slot) {
@@ -253,6 +254,18 @@ func (m *slotManager) tidy(ctx context.Context, rules keptRules) {
 			}
 		}
 	}
+}
+
+// discarding says whether kept files are being deleted and that has not ended yet.
+func (m *slotManager) discarding() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, slot := range m.slots {
+		if slot.Deleting && !slot.KeptAt.IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *slotManager) crowded(limit float64) bool {

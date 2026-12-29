@@ -40,6 +40,11 @@ var sweepTryTimeout = time.Minute
 // lower it.
 var sweepMaxChecks = 5
 
+// sweepPassTimeout bounds one pass. The walk and its checks take about 70 minutes at the outer limit
+// assumed (see the task's arithmetic); one that is not done by then, because others keep making
+// folders faster than it walks, ends, and its numbers wait for the next pass. Tests lower it.
+var sweepPassTimeout = 3 * time.Hour
+
 // sweepSkipped are places the walk leaves out: the keychain service keeps a file there for every user,
 // which the user cannot make anywhere else, and macOS lets no chat into the others, though they look
 // open to everybody (checked on macOS 27.3).
@@ -68,11 +73,11 @@ var sweepRoots = func(a accountLauncher) []string {
 // files is the service's one walk for the files of released numbers.
 var files = newFileSweeper()
 
-// sweepUserOf is the user ID of a number; tests give their own. sweepWalked and sweepLooked are
-// passed to each walk.
+// sweepUserOf is the user ID of a number; tests give their own. sweepWalked, sweepLooked and
+// sweepListed are passed to each walk.
 var (
-	sweepUserOf              = func(number int) uint32 { return uint32(firstUserID + number) }
-	sweepWalked, sweepLooked func(path string)
+	sweepUserOf                           = func(number int) uint32 { return uint32(firstUserID + number) }
+	sweepWalked, sweepLooked, sweepListed func(path string)
 )
 
 type fileSweeper struct {
@@ -116,6 +121,7 @@ type sweepPass struct {
 	layout  Layout
 	walked  func(path string)
 	looked  func(path string)
+	listed  func(path string)
 	parents map[inodeKey]sweepParent
 	done    chan struct{}
 
@@ -134,16 +140,16 @@ type sweepPass struct {
 	blind   []string
 	skipped map[string]bool
 	entries int
-	// unsettled: the last check still removed files of the users.
-	unsettled bool
-	taken     []takenFolder
+	// unsettled: the last check still removed files of the users. overdue: the pass ran out of time.
+	unsettled, overdue bool
+	taken              []takenFolder
 }
 
 // newPass makes the pass for the releases that asked by since, when the list of open folders it walks
 // began after; a release that asked later waits for the next pass and its list.
 func (s *fileSweeper) newPass(a accountLauncher, now time.Time, open []string, since time.Time) *sweepPass {
 	p := &sweepPass{users: sweepUsers{}, roots: slices.Concat(sweepRoots(a), open), started: now, roundStarted: now, since: now,
-		layout: a.layout, walked: sweepWalked, looked: sweepLooked, parents: map[inodeKey]sweepParent{}, done: make(chan struct{}),
+		layout: a.layout, walked: sweepWalked, looked: sweepLooked, listed: sweepListed, parents: map[inodeKey]sweepParent{}, done: make(chan struct{}),
 		tally: map[uint32]*sweepTally{}, foundBy: map[uint32]int{}, skipped: map[string]bool{}}
 	for number, asked := range s.wanting {
 		if at, ok := s.cleared[number]; ok && !at.Before(asked) {
@@ -224,6 +230,8 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 	switch {
 	case len(p.blind) > 0:
 		waits = fmt.Sprintf("could not look for files of the workspace in %d folders, such as %s", len(p.blind), p.blind[0])
+	case p.overdue:
+		waits = fmt.Sprintf("the walk for files of released workspaces did not end within %s", sweepPassTimeout)
 	case p.unsettled:
 		waits = fmt.Sprintf("files of released workspaces were still being moved after %d checks of the folders", p.round)
 	}
@@ -236,8 +244,10 @@ func (s *fileSweeper) settlePass(p *sweepPass) {
 		case waits != "" && !settled:
 			s.waits[number] = waits // proves nothing of it
 		case t != nil && t.stuckN > 0:
+			delete(s.waits, number)
 			s.stuck[number] = fmt.Sprintf("%d files of the workspace could not be removed, such as %s", t.stuckN, t.stuck[0])
 		default:
+			delete(s.waits, number)
 			delete(s.stuck, number)
 			s.cleared[number] = p.started
 		}
@@ -327,13 +337,21 @@ func (p *sweepPass) run() {
 	defer close(p.done)
 	_ = throttleThisThread() // a walk at normal priority is slower for the others, not wrong
 	defer p.tidyTaken()
+	ctx, cancel := context.WithTimeout(context.Background(), sweepPassTimeout)
+	defer cancel()
 	for {
 		for _, root := range p.roots {
 			walk := newSweepWalk(p.users)
 			walk.skip, walk.protected, walk.parents = skippedBySweep(), protectedFromSweep, p.parents
-			walk.verify, walk.since, walk.walked, walk.looked, walk.round = p.round > 0, p.since, p.walked, p.looked, p.round
-			_ = walk.root(context.Background(), root) // only an ended context stops a walk early
+			walk.verify, walk.since, walk.walked, walk.looked, walk.listed, walk.round = p.round > 0, p.since, p.walked, p.looked, p.listed, p.round
+			err := walk.root(ctx, root) // only an ended context stops a walk early
 			p.add(walk)
+			if err != nil {
+				p.mu.Lock()
+				p.overdue = true
+				p.mu.Unlock()
+				return
+			}
 		}
 		p.mu.Lock()
 		// The users of the numbers have no processes left, so nothing of theirs is made while this

@@ -416,6 +416,13 @@ func TestAFullDiskStopsAtADiscardThatDidNotEnd(t *testing.T) {
 			t.Errorf("%s was given up after a discard that did not end", id)
 		}
 	}
+	// The next tidy, while that discard has still not ended, gives up nothing more either.
+	r.slots.tidy(context.Background(), keptRules{Days: 7, DiskPercent: 80})
+	for _, id := range []string{"B", "C"} {
+		if r.slots.sleeping(id) == nil || !r.has(id, "") {
+			t.Errorf("%s was given up by a later tidy while a discard had not ended", id)
+		}
+	}
 }
 
 // The machine's page shows a reading that may be seconds old. The clean-up must not go by that one.

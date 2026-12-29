@@ -13,7 +13,7 @@ package machine
 // but the kernel can set it. A walk that ends is followed by checks of every folder: one changed since
 // the round before began is looked at again, also when the walk changed it itself, since a file moved
 // there in the same tick of the clock leaves the same time. The checks end with one that finds no
-// folder changed, or nothing of the users in those that did (sweepPass.step says why that is enough).
+// folder changed, or nothing of the users in those that did (sweepPass.run says why that is enough).
 
 import (
 	"context"
@@ -39,6 +39,9 @@ const (
 	// is listed again in one round. Others make and remove files all the time; a folder in which entries
 	// still go after that is looked at again in the next round.
 	sweepRelists = 3
+	// sweepDepthLimit bounds how deep below "/" the walk goes at all; a folder deeper than that is one
+	// it could not look into, so the numbers wait.
+	sweepDepthLimit = 4096
 	// sweepClockSlack allows for the kernel stamping a change from a clock that lags the one the walk
 	// reads by up to a tick. A folder changed that close before a round began counts as changed, so
 	// the checks of a folder that has just changed repeat for at most this long. Only root can set
@@ -88,6 +91,9 @@ type sweepWalk struct {
 	// walked, when set, hears of each folder whose entries were gone through, and looked of each whose
 	// files were looked at; tests use them.
 	walked, looked func(path string)
+	// listed, when set, hears of each batch of entries read from a folder, before they are looked at,
+	// and unlinking of each file just before its name goes; tests use them.
+	listed, unlinking func(path string)
 	// collect, when set, hears of each folder before the walk goes in, and keeps it out by saying so.
 	collect func(path string, st *unix.Stat_t) bool
 	// onlyUnlink leaves a file that has names elsewhere as it is and only takes this name away, for a
@@ -119,6 +125,8 @@ func newSweepWalk(users sweepUsers) *sweepWalk {
 		tally:     map[uint32]*sweepTally{},
 	}
 }
+
+var errTooDeep = errors.New("deeper than the walk goes")
 
 func keyOf(st *unix.Stat_t) inodeKey { return inodeKey{uint64(st.Dev), st.Ino} }
 
@@ -187,7 +195,7 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 	for len(w.deep) > 0 {
 		next := w.deep[len(w.deep)-1]
 		w.deep = w.deep[:len(w.deep)-1]
-		fd, st, ok := w.reach(root, next)
+		parent, fd, st, ok := w.reach(root, next)
 		if !ok {
 			// It went, or a folder on the way did. The next round looks at it wherever it is now, and
 			// below it, as at a folder moved there.
@@ -197,59 +205,87 @@ func (w *sweepWalk) root(ctx context.Context, root string) error {
 		}
 		if uint64(st.Dev) != dev {
 			unix.Close(fd)
+			unix.Close(parent)
 			continue
 		}
-		if err := w.dir(ctx, fd, next.path, &st, dev, 0, next.full); err != nil {
+		queued := len(w.deep)
+		err := w.dir(ctx, fd, next.path, &st, dev, 0, next.full)
+		if err == nil {
+			w.leave(parent, next.path, filepath.Base(next.path), &st, len(w.deep) > queued)
+		}
+		unix.Close(parent)
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// deepFolder is a folder the walk reached too deep to go into at once.
-type deepFolder struct {
-	path      string
-	key       inodeKey
-	parentKey inodeKey
-	full      bool
+// leave removes a folder of a released user that is empty by now, and takes over one that keeps files
+// of others, so that the next chat with the number has no folder of its own there. One with deeper
+// folders still to walk below it is left for the next round, when they are gone.
+func (w *sweepWalk) leave(parent int, path, name string, es *unix.Stat_t, pending bool) {
+	if !w.users[es.Uid] {
+		return
+	}
+	if w.unlinkSame(parent, path, name, es, unix.AT_REMOVEDIR) {
+		w.removedOf(es.Uid)
+		return
+	}
+	if !pending {
+		w.takeAway(parent, path, name, es)
+	}
 }
 
-// reach opens a deep folder again from its root, by the names on its path, without following links.
-// One that went or was swapped on the way is left to the next round.
-func (w *sweepWalk) reach(root string, f deepFolder) (int, unix.Stat_t, bool) {
-	var st unix.Stat_t
+// deepFolder is a folder the walk reached too deep to go into at once.
+type deepFolder struct {
+	path string
+	key  inodeKey
+	full bool
+}
+
+// reach opens a deep folder again from its root, by the names on its path, without following links,
+// and the folder it is in. One that went or was swapped on the way is left to the next round.
+func (w *sweepWalk) reach(root string, f deepFolder) (parent, fd int, st unix.Stat_t, ok bool) {
 	rel, err := filepath.Rel(root, f.path)
 	if err != nil {
 		w.couldNotLook(f.path, nil, err)
-		return -1, st, false
+		return -1, -1, st, false
 	}
-	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+	names := strings.Split(rel, string(filepath.Separator))
+	parent, err = unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	for _, name := range names[:len(names)-1] {
 		if err != nil {
 			break
 		}
 		var next int
-		next, err = unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-		unix.Close(fd)
-		fd = next
+		next, err = unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		unix.Close(parent)
+		parent = next
 	}
+	fd = -1
 	if err == nil {
-		err = unix.Fstat(fd, &st)
-		if err != nil {
-			unix.Close(fd)
+		fd, err = unix.Openat(parent, names[len(names)-1], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err == nil {
+			err = unix.Fstat(fd, &st)
 		}
 	}
-	switch {
-	case gone(err):
-		return -1, st, false
-	case err != nil:
-		w.couldNotLook(f.path, nil, err)
-		return -1, st, false
-	case keyOf(&st) != f.key:
-		unix.Close(fd)
-		return -1, st, false
+	if err == nil && keyOf(&st) != f.key {
+		err = unix.ENOENT // swapped on the way
 	}
-	return fd, st, true
+	if err != nil {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+		if parent >= 0 {
+			unix.Close(parent)
+		}
+		if !gone(err) {
+			w.couldNotLook(f.path, nil, err)
+		}
+		return -1, -1, st, false
+	}
+	return parent, fd, st, true
 }
 
 // dir walks the folder open at fd, and owns fd. full: look at every entry below it, as in the walk,
@@ -298,6 +334,9 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 	here := keyOf(st)
 	for {
 		entries, readErr := folder.ReadDir(sweepBatch)
+		if w.listed != nil && len(entries) > 0 {
+			w.listed(path)
+		}
 		for _, entry := range entries {
 			if w.entries++; w.entries%sweepBatch == 0 && ctx.Err() != nil {
 				return vanished, ctx.Err()
@@ -342,9 +381,14 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 				w.parents[keyOf(&es)] = sweepParent{here, w.round}
 			}
 			if depth+1 > sweepMaxDepth {
-				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), parentKey: here, full: moved})
+				if strings.Count(child, string(filepath.Separator)) > sweepDepthLimit {
+					w.couldNotLook(child, &es, errTooDeep)
+					continue
+				}
+				w.deep = append(w.deep, deepFolder{path: child, key: keyOf(&es), full: moved})
 				continue
 			}
+			queued := len(w.deep)
 			gotIn, err := w.subdir(ctx, fd, child, name, &es, dev, depth+1, moved)
 			if err != nil {
 				return vanished, err
@@ -353,15 +397,7 @@ func (w *sweepWalk) list(ctx context.Context, folder *os.File, fd int, path stri
 				vanished = true
 				continue
 			}
-			// A folder of the user goes when it is empty. One that keeps files of others is given to
-			// root, so that the next chat with the number has no folder of its own here.
-			if look && w.users[es.Uid] {
-				if w.unlinkSame(fd, child, name, &es, unix.AT_REMOVEDIR) {
-					w.removedOf(es.Uid)
-				} else {
-					w.takeAway(fd, child, name, &es)
-				}
-			}
+			w.leave(fd, child, name, &es, len(w.deep) > queued)
 		}
 		if errors.Is(readErr, io.EOF) || (readErr == nil && len(entries) == 0) {
 			return vanished, nil
@@ -510,15 +546,21 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 		w.stuckAt(st.Uid, path, err)
 		return false
 	}
-	// A file with names elsewhere is emptied too, through a descriptor opened before its mode goes.
-	// One that could not be closed or emptied keeps its name, and stays stuck: this name is the only
-	// one the walk knows of.
-	writer := -1
-	if st.Nlink > 1 {
-		if writer = w.writer(parent, path, name, &st); writer < 0 {
-			return false
-		}
+	// The file is emptied too, through a descriptor opened before its mode goes, whatever names it has
+	// now: anyone who can write to a folder may give it another name there until this one goes. One
+	// that could not be closed or emptied keeps its name, and stays stuck: this name is the only one
+	// the walk knows of. Only a caller that is not root is refused the descriptor (tests); a file
+	// with no other name then goes as before.
+	writer, err := w.writer(parent, name, &st)
+	switch {
+	case err == nil:
 		defer unix.Close(writer)
+	case errors.Is(err, unix.EACCES) && st.Nlink == 1:
+	case gone(err):
+		return false
+	default:
+		w.stuckAt(st.Uid, path, err)
+		return false
 	}
 	if err := unix.Fchmod(fd, 0); err != nil {
 		w.stuckAt(st.Uid, path, err)
@@ -530,6 +572,9 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 			return false
 		}
 	}
+	if w.unlinking != nil {
+		w.unlinking(path)
+	}
 	if !w.unlinkSame(parent, path, name, &st, 0) {
 		return false
 	}
@@ -540,20 +585,17 @@ func (w *sweepWalk) remove(parent int, path, name string, es *unix.Stat_t) bool 
 }
 
 // writer opens a file for writing through a name it has here, after checking it is the same file.
-func (w *sweepWalk) writer(parent int, path, name string, st *unix.Stat_t) int {
+func (w *sweepWalk) writer(parent int, name string, st *unix.Stat_t) (int, error) {
 	fd, err := unix.Openat(parent, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		if !gone(err) {
-			w.stuckAt(st.Uid, path, err)
-		}
-		return -1
+		return -1, err
 	}
 	var now unix.Stat_t
 	if err := unix.Fstat(fd, &now); err != nil || keyOf(&now) != keyOf(st) {
 		unix.Close(fd)
-		return -1
+		return -1, unix.ENOENT // swapped since it was looked at
 	}
-	return fd
+	return fd, nil
 }
 
 // unlinkSame removes a name when it still names the entry that was looked at. When that is refused,

@@ -97,10 +97,11 @@ for files there (`decide(..., withFiles=false)`).
   `accounts_sweeper.go`), through open descriptors, never following a link (`sweepWalk`,
   `accounts_sweep.go`). Each removed file is first closed to all and emptied; flags are cleared
   before delete. A file that could not be closed or emptied keeps its name and the number waits.
-  A folder of the user that keeps files of others is given to root and closed (mode 0). A live
-  chat therefore loses access to files it put inside another chat's folder when that chat is
-  released. The folder is recorded in `state/sweep-taken.json`, and a later pass removes it once
-  the others' files are gone (`tidyTaken`, `removeTakenAway`). Folders deeper than 512 are
+  When a chat is released, a folder of its own that still holds other chats' files is taken
+  over by the system (root, wheel, mode `0500 | (old & 0005)`, `takenAwayMode`); the others keep
+  the read access they had and lose the right to add or remove names in it. The folder is recorded
+  in `state/sweep-taken.json`, and a later pass removes it once the others' files are gone
+  (`tidyTaken`, `removeTakenAway`). Folders deeper than 512 are
   reached again from their root, one folder at a time.
 - Checks: after the walk, up to `sweepMaxChecks` (5) rounds look again into every folder changed
   since the round before, including the walk's own changes, and into every folder moved since

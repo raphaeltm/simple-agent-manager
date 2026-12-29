@@ -23,9 +23,9 @@ import (
 // own user (every file a test makes is), and every other number to a user no file has.
 func useSweep(t *testing.T, number int, roots ...string) *fileSweeper {
 	t.Helper()
-	wasFiles, wasRoots, wasUser, wasWalked, wasVolume, wasListed := files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot, inventoryListed
+	wasFiles, wasRoots, wasUser, wasWalked, wasVolume, wasListed, wasLooked, wasEntries := files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot, inventoryListed, sweepLooked, sweepListed
 	t.Cleanup(func() {
-		files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot, inventoryListed = wasFiles, wasRoots, wasUser, wasWalked, wasVolume, wasListed
+		files, sweepRoots, sweepUserOf, sweepWalked, inventoryRoot, inventoryListed, sweepLooked, sweepListed = wasFiles, wasRoots, wasUser, wasWalked, wasVolume, wasListed, wasLooked, wasEntries
 	})
 	files = newFileSweeper()
 	inventoryRoot = t.TempDir() // an empty volume
@@ -1080,5 +1080,157 @@ func TestAWokenWorkspaceWhoseChatWasDeletedMeanwhileLeavesNoFileBehind(t *testin
 		if r.slots.get(id) != nil || r.slots.sleeping(id) != nil || exists(a.layout.SlotDir(id)) {
 			t.Errorf("%s kept its record or its files", id)
 		}
+	}
+}
+
+// A folder on the way to a folder deeper than the walk goes is renamed before the walk reaches the deep
+// one again: the check looks at all of the deep folder where it is now.
+func TestADeepFolderWhoseWayWasRenamedIsLookedAtInTheCheck(t *testing.T) {
+	_, a := chatsLayout(t)
+	root := t.TempDir()
+	sweeper := useSweep(t, 7, root)
+	deep := filepath.Join(root, "a") // the folder the walk leaves for later, which it saw in the walk
+	for range sweepMaxDepth {
+		deep = filepath.Join(deep, "d")
+	}
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeLeft(t, filepath.Join(deep, "left"), 0o644)
+	time.Sleep(2 * sweepClockSlack) // so that the folders below "a" count as unchanged since the walk
+	var once sync.Once
+	sweepWalked = (&walkedLog{then: func(path string) {
+		if path == root { // the walk went through the root; the deep folder is reached again next
+			once.Do(func() {
+				if err := os.Rename(filepath.Join(root, "a"), filepath.Join(root, "b")); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}}).hook
+
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	moved := filepath.Join(root, "b", strings.TrimPrefix(deep, filepath.Join(root, "a")))
+	if !absent(filepath.Join(moved, "left")) {
+		t.Error("the file in the deep folder whose way was renamed is still there")
+	}
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Errorf("folders of the user are still there: %d entries (%v)", len(left), err)
+	}
+}
+
+// A file renamed within its folder between listing the folder and looking at its entries is found
+// when the folder is listed again, in the same round.
+func TestAFileRenamedWithinItsFolderDuringTheWalkIsFound(t *testing.T) {
+	_, a := chatsLayout(t)
+	root := t.TempDir()
+	sweeper := useSweep(t, 7, root)
+	folder := filepath.Join(root, "box")
+	writeLeft(t, filepath.Join(folder, "x"), 0o644)
+	var once sync.Once
+	sweepListed = func(path string) {
+		if path == folder {
+			once.Do(func() {
+				if err := os.Rename(filepath.Join(folder, "x"), filepath.Join(folder, "y")); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Fatalf("the walk did not end clear: %v", err)
+	}
+	if !absent(filepath.Join(folder, "x")) || !absent(filepath.Join(folder, "y")) {
+		t.Error("the file renamed during the walk is still there")
+	}
+}
+
+// A file that is renamed within its folder every time the folder is listed is never looked at: the
+// number waits rather than counting as clear.
+func TestAFileRenamedAtEveryListingKeepsTheNumberWaiting(t *testing.T) {
+	_, a := chatsLayout(t)
+	root := t.TempDir()
+	sweeper := useSweep(t, 7, root)
+	wasChecks := sweepMaxChecks
+	t.Cleanup(func() { sweepMaxChecks = wasChecks })
+	sweepMaxChecks = 2
+	folder := root // a folder of the walk's own, which stays
+	names := [2]string{filepath.Join(folder, "x"), filepath.Join(folder, "y")}
+	writeLeft(t, names[0], 0o644)
+	flips := 0
+	sweepListed = func(path string) {
+		if path == folder {
+			if err := os.Rename(names[flips%2], names[(flips+1)%2]); err != nil {
+				t.Error(err)
+			}
+			flips++
+		}
+	}
+
+	err := sweeper.try(t.Context(), a, 7)
+	if err == nil {
+		t.Fatalf("the number counts as clear while its file was never looked at (%d renames)", flips)
+	}
+	if _, cleared := sweeper.cleared[7]; cleared || !strings.Contains(err.Error(), "still being moved") {
+		t.Errorf("the number counts as clear, or waits for another reason: %v", err)
+	}
+}
+
+// Files of one released user that keep turning up hold only that user's number: another number of the
+// same pass, of which the last check found nothing, is clear.
+func TestFilesOfOneUserMovedAboutHoldOnlyItsNumber(t *testing.T) {
+	_, a := chatsLayout(t)
+	busy := t.TempDir()
+	sweeper := useSweep(t, 8, busy) // number 8's user owns the files made here; number 7's owns none
+	wasChecks := sweepMaxChecks
+	t.Cleanup(func() { sweepMaxChecks = wasChecks })
+	sweepMaxChecks = 2
+	made := 0
+	sweepWalked = (&walkedLog{then: func(path string) {
+		if path == busy {
+			made++
+			writeLeft(t, filepath.Join(busy, fmt.Sprintf("moved-%d", made)), 0o644)
+		}
+	}}).hook
+	sweeper.mu.Lock()
+	sweeper.wanting[7] = time.Now().Add(-time.Second) // its release asked first, and waits for this pass
+	sweeper.mu.Unlock()
+
+	err := sweeper.try(t.Context(), a, 8)
+	if err == nil || !strings.Contains(err.Error(), "still being moved") {
+		t.Fatalf("number 8 did not wait: %v", err)
+	}
+	if err := sweeper.try(t.Context(), a, 7); err != nil {
+		t.Errorf("number 7, of which nothing was found, waits too: %v", err)
+	}
+}
+
+// A file of the user that had no other name when the walk looked can get one before its name here
+// goes: whatever it holds is gone all the same.
+func TestAFileGivenAnotherNameJustBeforeItGoesIsEmpty(t *testing.T) {
+	root, elsewhere := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "left")
+	writeLeft(t, path, 0o644)
+	other := filepath.Join(elsewhere, "other")
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	walk.unlinking = func(p string) {
+		if p == path {
+			if err := os.Link(path, other); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := walk.root(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(other)
+	if err != nil || !absent(path) {
+		t.Fatalf("the walk did not take the name away, or the other name went: %v", err)
+	}
+	if info.Size() != 0 || info.Mode().Perm() != 0 {
+		t.Errorf("the file under its other name has %d bytes and mode %o, want empty and closed", info.Size(), info.Mode().Perm())
 	}
 }
