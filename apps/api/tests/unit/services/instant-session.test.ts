@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     createWorkspaceOnNode: vi.fn(),
     fetchNodeAgent: vi.fn(),
     getCfContainerCreateWorkspaceTimeoutMs: vi.fn(),
+    nodeAgentRequest: vi.fn(async () => ({ samToolsLocalAddress: true })),
     startAgentSessionOnNode: vi.fn(),
     waitForNodeAgentReady: vi.fn(),
   },
@@ -34,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   },
   container: {
     destroyVmAgentContainer: vi.fn(),
+    getVmAgentContainer: vi.fn(() => ({ recordSamToolsAuth: vi.fn() })),
     getVmAgentContainerConfig: vi.fn(),
     launchVmAgentContainer: vi.fn(),
     requireVmAgentContainer: vi.fn(),
@@ -364,7 +366,13 @@ describe('launchInstantSession', () => {
       'enriched prompt',
       expect.anything(),
       'user-1',
-      [{ url: 'https://api.example.com/mcp', token: 'mcp-token', name: 'sam-mcp' }],
+      [
+        {
+          url: 'http://sam-tools.internal/s/agent-session-1/mcp',
+          token: 'sam-slot-stand-in.internal',
+          name: 'sam-mcp',
+        },
+      ],
       expect.objectContaining({
         model: 'claude-sonnet-4-5-20250929',
         effort: 'auto',

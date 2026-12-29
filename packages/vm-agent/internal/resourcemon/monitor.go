@@ -17,6 +17,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/workspace/vm-agent/internal/statefiles"
 )
 
 // Snapshot is a single resource measurement.
@@ -44,6 +46,9 @@ type Monitor struct {
 
 // New creates a resource monitor that writes metrics to the given SQLite path.
 func New(dbPath string, interval time.Duration) (*Monitor, error) {
+	if err := statefiles.PrepareSQLite(dbPath); err != nil {
+		return nil, fmt.Errorf("resourcemon: open: %w", err)
+	}
 	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?cache=shared&mode=rwc&_journal_mode=WAL", dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("resourcemon: open: %w", err)
