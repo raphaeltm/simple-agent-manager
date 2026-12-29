@@ -86,3 +86,16 @@ The request that timed out was waiting for a lock, not for slow work:
 Reproduced on main at `32ac6138e` through the real handler: with a save that takes 6 s, a second save request is answered after 6.03 s. Any chat whose save takes longer than about 5 s can hit this when it is put to sleep right after a turn.
 
 - [ ] A save request that arrives while a save is running is answered at once, with a handler test in which the running save outlasts SAM's 5 s limit.
+
+### Same result on main and on PR #3348 (measured 2026-12-29)
+
+The same rounds were run on staging2 on both builds: a sleep asked about 0.3 s after a turn ended, six
+times, then one chat stopped in the middle of a turn.
+
+| Build                              | Slept              | Failed                                                                 |
+| ---------------------------------- | ------------------ | ---------------------------------------------------------------------- |
+| main `32ac6138e`, 04:08-04:14Z     | 2 (9.9 s, 9.8 s)   | 4: 500 after 7.1 s and 6.9 s, 409 after 3.5 s and 9.9 s (one recovery) |
+| PR #3348 `52f7be270`, 04:24-04:30Z | 2 (10.6 s, 10.0 s) | 4: 500 after 6.3 s and 6.4 s, 409 after 3.8 s and 8.9 s (one recovery) |
+
+The stop in the middle of a turn started a recovery (`request_timeout`) on main. On PR #3348 it took
+12.5 s and started none.

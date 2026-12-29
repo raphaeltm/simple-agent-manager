@@ -32,6 +32,10 @@ the same clone error on staging2 for an Artifacts-backed project (`test-project`
 That this race caused those two failures is inferred from the 410 and the timing, not reproduced. If an
 Artifacts project still fails to clone once this is fixed, look for a second cause.
 
+Seen again on staging2 at 2026-12-29T04:39:45Z while testing PR #3348 (which does not change this path):
+`workspace_callback.incarnation_changed`, node `creating` -> `running`, git-token answered 410, and the
+chat failed to start.
+
 Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 `apps/api/src/services/workspace-callback-identity.ts`,
 `packages/vm-agent/internal/server/standalone_workspace.go` (`standaloneCloneSpec`).

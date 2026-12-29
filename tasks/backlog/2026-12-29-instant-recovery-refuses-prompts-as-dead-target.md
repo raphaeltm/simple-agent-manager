@@ -41,3 +41,28 @@ the runtime is gone. The 2026-09-28 fix covered `sleeping` only.
 ## Reproduced
 
 On main's code at `32ac6138e` (Workers test pool, real D1): a chat on a healthy Instant node resolves; after `persistRuntimeRecovering` runs for it, `resolveVmPromptDeliveryTarget` answers `failed` / `dead_target`.
+
+## A recovered chat that is then stopped keeps its container slot for minutes
+
+Found on staging2 on 2026-12-29 while testing PR #3348. A chat went to recovery, its container was
+started again by a request already on its way, and the chat was then stopped and its workspace deleted.
+
+| Build                  | Stopped (UTC)  | Calls still open on the container's Durable Object afterwards |
+| ---------------------- | -------------- | ------------------------------------------------------------- |
+| PR #3348 (`52f7be270`) | 04:28:14       | a call 903 s and an alarm 955 s, both cancelled               |
+| main (`32ac6138e`)     | 04:12:01       | a call 800 s and an alarm 789 s, both cancelled               |
+| main (`32ac6138e`)     | about 04:13:51 | a call 677 s                                                  |
+
+- On the PR build the slots were counted: the container had stopped, but the slot stayed taken until
+  between 04:44:28Z and 04:44:41Z, about 16 minutes, and then freed without help. Other stopped chats
+  that were timed freed theirs in about 2 minutes.
+- On main the slots were not counted. The two main calls ended around 04:25Z, close to the next deploy,
+  so their full length may be longer.
+- Four ordinary stopped chats (two on each build), and one stopped mid-turn without going to recovery,
+  left no such call open.
+- staging2 allows 3 containers at once, so one such chat takes a third of the room for new Instant chats.
+
+The cause is not known. The cost was not measured.
+
+- [ ] Find which call and which alarm stay open after a recovered chat is stopped, and why.
+- [ ] A chat that went to recovery and is then stopped frees its slot as fast as any other stopped chat.
