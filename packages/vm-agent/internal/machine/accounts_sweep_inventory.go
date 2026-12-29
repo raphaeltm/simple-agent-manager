@@ -24,8 +24,11 @@ const (
 	inventoryRetryPause = 10 * time.Minute
 )
 
-// inventoryRoot is the Mac's data volume, where everything a user can write is; tests replace it.
-var inventoryRoot = "/System/Volumes/Data"
+// dataVolume is where the Mac's data volume is, with everything a user can write.
+const dataVolume = "/System/Volumes/Data"
+
+// inventoryRoot is the volume the open folders are listed on; tests replace it.
+var inventoryRoot = dataVolume
 
 type sweepInventory struct {
 	mu      sync.Mutex
@@ -81,7 +84,7 @@ func (i *sweepInventory) list(done chan struct{}, walked []string) {
 	}
 	var folders []string
 	walk := newSweepWalk(sweepUsers{})
-	walk.skip, walk.protected = skippedBySweep, protectedFromSweep
+	walk.skip, walk.protected = skippedBySweep(), protectedFromSweep
 	walk.collect = func(path string, st *unix.Stat_t) bool {
 		if skip[keyOf(st)] {
 			return true // walked anyway

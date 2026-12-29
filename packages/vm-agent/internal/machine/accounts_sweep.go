@@ -65,7 +65,7 @@ type sweepWalk struct {
 	since  time.Time
 	ours   map[inodeKey]unix.Timespec
 	// skip leaves out a folder, such as one macOS lets no service into.
-	skip func(path string) bool
+	skip func(path string, st *unix.Stat_t) bool
 	// protected says whether a folder that could not be opened is one macOS keeps from everyone.
 	protected func(path string, err error) bool
 
@@ -85,7 +85,7 @@ func newSweepWalk(users sweepUsers) *sweepWalk {
 	return &sweepWalk{
 		users:     users,
 		ours:      map[inodeKey]unix.Timespec{},
-		skip:      func(string) bool { return false },
+		skip:      func(string, *unix.Stat_t) bool { return false },
 		protected: func(string, error) bool { return false },
 		tally:     map[uint32]*sweepTally{},
 	}
@@ -191,7 +191,7 @@ func (w *sweepWalk) dir(ctx context.Context, fd int, path string, st *unix.Stat_
 				}
 				continue
 			}
-			if uint64(es.Dev) != dev || w.skip(child) || (depth == 0 && done != nil && done(name)) {
+			if uint64(es.Dev) != dev || w.skip(child, &es) || (depth == 0 && done != nil && done(name)) {
 				continue // another file system, a folder left out, or walked by an earlier try
 			}
 			if w.collect != nil && w.collect(child, &es) {

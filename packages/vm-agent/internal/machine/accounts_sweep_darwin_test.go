@@ -80,6 +80,27 @@ func TestMeasureTheSweepOfThisMac(t *testing.T) {
 	<-done
 }
 
+// TestMeasureTheListOfThisMac lists, as the service does, the folders open to everybody on this Mac's
+// disk that the walk does not go through anyway. It only reads. SAM_INVENTORY_PROBE is SAM's folder.
+func TestMeasureTheListOfThisMac(t *testing.T) {
+	sam := os.Getenv("SAM_INVENTORY_PROBE")
+	if sam == "" {
+		t.Skip("SAM_INVENTORY_PROBE is not set")
+	}
+	was := inventoryRoot
+	inventoryRoot = "/System/Volumes/Data"
+	t.Cleanup(func() { inventoryRoot = was })
+	var i sweepInventory
+	done := make(chan struct{})
+	start := time.Now()
+	go i.list(done, sweepRoots(accountLauncher{layout: Layout{Root: sam}}))
+	<-done
+	t.Logf("list: %s, %d folders open to everybody, failed: %v", time.Since(start).Round(time.Millisecond), len(i.folders), i.failed)
+	for _, folder := range i.folders {
+		t.Logf("open to everybody: %s", folder)
+	}
+}
+
 // lockedTree makes, in a new folder, what a user can lock against changes: a file, a folder with a
 // file in it, and a link, each with the user-immutable flag, and a file in a folder of another user
 // that is append-only.

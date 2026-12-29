@@ -409,3 +409,29 @@ func TestAListThatFailedClearsNothingAndWaitsToTryAgain(t *testing.T) {
 		t.Errorf("a list began again at once: %v", err)
 	}
 }
+
+// A place left out is left out under any path it has, as on the data volume, where the list of open
+// folders finds it.
+func TestAPlaceLeftOutIsLeftOutUnderEveryPath(t *testing.T) {
+	root := t.TempDir()
+	kept, walked := filepath.Join(root, "real", "kept", "file"), filepath.Join(root, "real", "other", "file")
+	writeLeft(t, kept, 0o644)
+	writeLeft(t, walked, 0o644)
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	was := sweepSkipped
+	t.Cleanup(func() { sweepSkipped = was })
+	sweepSkipped = []string{filepath.Join(root, "link", "kept")}
+	walk := newSweepWalk(sweepUsers{uint32(os.Getuid()): true})
+	walk.skip = skippedBySweep()
+	if err := walk.root(t.Context(), filepath.Join(root, "real"), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if absent(kept) {
+		t.Error("a place left out was walked under another path")
+	}
+	if !absent(walked) {
+		t.Error("the walk left out more than the place")
+	}
+}

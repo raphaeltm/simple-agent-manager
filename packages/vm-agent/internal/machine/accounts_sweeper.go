@@ -293,7 +293,7 @@ func (p *sweepPass) step(ctx context.Context) bool {
 				continue
 			}
 			walk := newSweepWalk(p.users)
-			walk.ours, walk.skip, walk.protected = p.ours, skippedBySweep, protectedFromSweep
+			walk.ours, walk.skip, walk.protected = p.ours, skippedBySweep(), protectedFromSweep
 			walk.verify, walk.since, walk.walked = p.round > 0, p.since, sweepWalked
 			err := walk.root(ctx, root,
 				func(name string) bool { return p.doneTop[root+"\x00"+name] },
@@ -346,7 +346,21 @@ func (p *sweepPass) describe() string {
 	return fmt.Sprintf("%s, %d of %d places done, begun %s", phase, len(p.doneRoots), len(p.roots), p.started.UTC().Format(time.RFC3339))
 }
 
-func skippedBySweep(path string) bool { return slices.Contains(sweepSkipped, path) }
+// skippedBySweep says which folders are the places left out. It knows them by file, since the same
+// folder has more than one path (in /System/Volumes/Data, where the list of open folders finds it),
+// and by path for those macOS does not let even root look at.
+func skippedBySweep() func(path string, st *unix.Stat_t) bool {
+	files := map[inodeKey]bool{}
+	for _, path := range sweepSkipped {
+		var st unix.Stat_t
+		if unix.Lstat(path, &st) == nil {
+			files[keyOf(&st)] = true
+		}
+	}
+	return func(path string, st *unix.Stat_t) bool {
+		return files[keyOf(st)] || slices.Contains(sweepSkipped, strings.TrimPrefix(path, dataVolume))
+	}
+}
 
 // protectedFromSweep says whether a folder the walk could not open is one macOS keeps from every
 // program that is not its own, root included: its system folders, data vaults and sandboxes. A chat
@@ -360,7 +374,7 @@ func protectedFromSweep(_ string, err error) bool {
 // the full walk of a release does.
 func sweepShared(ctx context.Context, uid int) error {
 	walk := newSweepWalk(sweepUsers{uint32(uid): true})
-	walk.skip, walk.protected = skippedBySweep, protectedFromSweep
+	walk.skip, walk.protected = skippedBySweep(), protectedFromSweep
 	got := make(chan error, 1)
 	go func() {
 		_ = throttleThisThread()
