@@ -65,7 +65,31 @@ Not covered here:
       (`vm-agent-container-bootstrap-sdk.test.ts`)
 - [x] A stop signal without an answer starts no recovery (same test file)
 - [x] A start that was about to begin when the chat ended does not bring the container back (same file)
-- [ ] Measured again on the test installation with the fix
+- [x] Measured again on the test installation with the fix (see below)
+
+## Measured again (test installation, 2026-12-29, with the fix)
+
+The agent process was frozen in each run. All runs used commit `44f5aad66`; the code of this branch
+is the same.
+
+| What was ended                                             | Answer                      | Container gone |
+| ---------------------------------------------------------- | --------------------------- | -------------- |
+| Stop, before a recovery began (the case measured above)    | after 19 s                  | after 21 s     |
+| Delete on the machine page, during a recovery's start (2x) | page says deleted after 8 s | after 5 to 9 s |
+| Delete through the API, during a recovery's start          | after 5 s                   | after 4 s      |
+
+A stop during a recovery's start was not run live. The route test covers it. The chat page offers no
+stop then, only "Sleep session".
+
+**A limit that this change does not touch.** After a delete or an archive an empty machine can take
+the slot again, usually for 75 to 90 s. It was seen after one of the three deletes above, and that
+one lasted about 9 minutes, and after both sleeping chats that were archived. Calling the container
+object of a chat that has no running container is enough for Cloudflare to attach one, until the
+object is unloaded. Three further commits on this branch tried to avoid it by sending such a
+container no command. They changed nothing on the test installation and were taken out again; a
+build with extra log lines then showed that no command is involved. The object is called in the same
+way without this change, but `main` was not run separately for this. The numbers and what to try are in idea
+`01MB1Q01EAJ3H17DG2ERV2MFJ7`.
 
 ## Post-mortem
 
@@ -78,21 +102,3 @@ once, so no test had a start that waits for a container that does not answer.
 
 **Prevention.** While the stand-in container hangs, it now ignores the normal end signal, and a start
 waits for it like the library. One test runs the library itself.
-
-## Found on staging2 (2026-12-29): a deleted chat could keep a slot
-
-Cloudflare assigns a new, empty machine (container status "stopped") to an object that sends a command
-to a container it does not have. That machine holds one of the installation's slots until Cloudflare
-lets the object go. Measured on `44f5aad66`: three chats whose start had been refused each got one in
-the same second as their `destroyForUser` call; with two live chats beside one such machine, a third
-start was refused three times for the limit of 3. `main` has the same calls.
-
-Two ways to get there, both closed in `vm-agent-container.ts`:
-
-- [x] `destroyForUser` destroyed a container that was not running: a slept chat, or one that never
-      started. It now does so only when a container runs.
-- [x] A start that a delete ended also cleans up after itself (`degradeRecovery` → `this.stop()`), so
-      its signal crossed `destroy()`. `stop()` now does nothing while the container is destroyed.
-- [x] Tests: `strayCommands` in `instant-idle-sleep-wake.test.ts` (each guard removed once: red)
-- [x] The staging proof samples which objects hold a machine for minutes after the delete, not only the
-      first "0 in use" (results in the PR)

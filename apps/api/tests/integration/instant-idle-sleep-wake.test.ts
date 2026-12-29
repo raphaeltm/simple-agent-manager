@@ -322,26 +322,9 @@ class ContainerVmAgent {
     if (!this.lostReadyCalls.has(call)) await this.reportReady(call);
   }
 
-  /**
-   * Commands for a container that is not there, or may be gone when they arrive. On staging,
-   * Cloudflare answers one by assigning an empty machine, which then holds a container slot.
-   */
-  strayCommands = 0;
-  private beingDestroyed = false;
-
   /** SIGTERM: only a process that still runs can act on it. */
   terminate(): void {
-    if (this.beingDestroyed) this.strayCommands += 1;
     if (!this.hung) this.stop();
-  }
-
-  /** SIGKILL. The platform still reports the container as running until it is gone. */
-  async destroy(): Promise<void> {
-    if (!this.running) this.strayCommands += 1;
-    this.beingDestroyed = true;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    this.beingDestroyed = false;
-    this.stop();
   }
 
   stop(): void {
@@ -566,6 +549,8 @@ describe('Instant session wake after idle sleep', () => {
     );
     // The container runtime the Durable Object drives.
     Object.assign(instance, {
+      stop: async () => vmAgent.terminate(),
+      destroy: async () => vmAgent.stop(),
       getState: async () => ({ status: vmAgent.running ? 'running' : 'stopped' }),
       containerFetch: (request: Request) => vmAgent.fetch(request),
     });
@@ -976,8 +961,6 @@ describe('Instant session wake after idle sleep', () => {
         vmAgent.start();
       }
     );
-    vi.spyOn(Container.prototype, 'stop').mockImplementation(async () => vmAgent.terminate());
-    vi.spyOn(Container.prototype, 'destroy').mockImplementation(async () => vmAgent.destroy());
     container = newContainer();
     Object.assign(env, {
       VM_AGENT_CONTAINER: { idFromName: (name: string) => name, get: () => container },
@@ -2218,7 +2201,6 @@ describe('Instant session wake after idle sleep', () => {
       expect(await response.json()).toEqual({ status: 'stopped', workspaceDeleted: true });
       expect(vmAgent.starts).toBe(0);
       expect(vmAgent.signals).toEqual([]);
-      expect(vmAgent.strayCommands).toBe(0);
       // Liveness: the real teardown ran to the end.
       expect(runtimeRows(), JSON.stringify(runtimeRows())).toEqual(ARCHIVED_ROWS);
       expect(getSession(projectDataSql(), CHAT_SESSION_ID)).toMatchObject({
@@ -2248,15 +2230,6 @@ describe('Instant session wake after idle sleep', () => {
       expect(removeBackup).not.toHaveBeenCalled();
       expect(vmAgent.starts).toBe(0);
       expect(vmAgent.signals).toEqual([]);
-    });
-
-    it('two deletes at once destroy the container once', async () => {
-      const destroy = vi.spyOn(vmAgent, 'destroy');
-
-      await Promise.all([container.destroyForUser(), container.destroyForUser()]);
-
-      expect(destroy).toHaveBeenCalledTimes(1);
-      expect(vmAgent.running).toBe(false);
     });
 
     it('answers a cancel with nothing in flight without waking its container', async () => {
@@ -2375,7 +2348,6 @@ describe('Instant session wake after idle sleep', () => {
         expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
         expect(vmAgent.running).toBe(false);
         expect(vmAgent.starts).toBe(0);
-        expect(vmAgent.strayCommands).toBe(0);
         expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
       });
     });

@@ -25,7 +25,13 @@ start attempt. PR #3348 changes only later steps of recovery.
 
 ## Acceptance criteria
 
-- [ ] A test with a container that never becomes ready shows stop and delete finishing within a
+- [x] A test with a container that never becomes ready shows stop and delete finishing within a
       stated time while recovery is starting it.
-- [ ] An explicit stop ends the recovery attempt; nothing restarts the container afterwards.
-- [ ] The normal wake path still cannot be interleaved with a stop.
+- [x] An explicit stop ends the recovery attempt; nothing restarts the container afterwards.
+- [x] The normal wake path still cannot be interleaved with a stop.
+
+## Outcome
+
+Fixed together with the same fault reported in
+`tasks/archive/2026-12-29-instant-stop-waits-for-container-start.md` (PR #3369), which has the cause,
+the change, the tests and the times measured before and after. The likely mechanism above was right.
