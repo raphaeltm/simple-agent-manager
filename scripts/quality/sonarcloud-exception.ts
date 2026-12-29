@@ -1,0 +1,323 @@
+/**
+ * The agent-written SonarCloud exception (decision by the repository owner, 2026-12-29):
+ * an agent may treat a PR as SonarCloud-green when SonarCloud never ran on the head
+ * commit after a fair wait, or when it can show that each SonarCloud finding is wrong.
+ *
+ * It is a PR conversation comment, because editing the PR body restarts the whole CI run
+ * while a comment does not; recording one costs a re-run of the SonarCloud job only.
+ *
+ *     SonarCloud exception: never ran
+ *     Commit: <the full 40-character head SHA>
+ *     Reason: <why this is SonarCloud failing to run, not a problem with the code>
+ *
+ *     SonarCloud exception: finding incorrect
+ *     Commit: <the full 40-character head SHA>
+ *     new_security_rating: <why the failed condition is wrong>
+ *     AaLARsj01zgZ-uHyrrEe: <why this finding is wrong>     (an issue key, or
+ *     go:S2612: <why every finding of this rule here is wrong>  a rule key)
+ *
+ * What the job checks mechanically: who wrote it, that nobody else edited it, that it
+ * names the exact head, that its case matches SonarCloud's live state, the measured wait
+ * for "never ran", and for "finding incorrect" that every failed condition and every
+ * finding behind a failed rating or hotspot condition has its own line with a reason of
+ * a minimum length, no two reasons identical. What it cannot check is whether a reason
+ * is true; it prints the whole text in the job summary for the reader to judge.
+ */
+import type {
+  CheckRun,
+  FailedCondition,
+  PullRequestComment,
+  SonarFinding,
+} from './sonarcloud-clients';
+
+export type ExceptionCase = 'never ran' | 'finding incorrect';
+
+/** GitHub permissions that may write an exception. Read, triage and none may not. */
+export const EXCEPTION_AUTHOR_PERMISSIONS: ReadonlySet<string> = new Set(['admin', 'write']);
+
+const MARKER_LINE = /^[ \t]*SonarCloud exception:[ \t]*(.*?)[ \t]*$/im;
+const COMMIT_LINE = /^[ \t]*Commit:[ \t]*`?([0-9a-f]{40})`?[ \t]*$/im;
+const REASON_LINE = /^[ \t]*Reason:[ \t]*(\S.*?)[ \t]*$/im;
+/** `key: reason`, where a key may be a metric, an issue key or a `lang:Sxxxx` rule key. */
+const KEYED_LINE =
+  /^[ \t]*(?:[-*][ \t]+)?`?([A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?)`?[ \t]*:[ \t]+(\S.*?)[ \t]*$/;
+const RESERVED_KEYS = new Set(['sonarcloud exception', 'commit', 'reason']);
+
+export interface ParsedException {
+  /** The case as written, lower-cased; checked against the two known cases. */
+  caseText: string;
+  commit: string | null;
+  reason: string | null;
+  /** Keyed reasons, `key -> reason`, for the "finding incorrect" case. */
+  keyed: Map<string, string>;
+}
+
+/** Null when the comment is not an exception at all (no marker line). */
+export function parseExceptionComment(body: string): ParsedException | null {
+  const marker = MARKER_LINE.exec(body);
+  if (!marker) return null;
+  const keyed = new Map<string, string>();
+  for (const line of body.split(/\r?\n/)) {
+    const match = KEYED_LINE.exec(line);
+    if (!match?.[1] || !match[2]) continue;
+    if (RESERVED_KEYS.has(match[1].toLowerCase())) continue;
+    keyed.set(match[1], match[2]);
+  }
+  return {
+    caseText: (marker[1] ?? '').toLowerCase().replace(/\s+/g, ' '),
+    commit: COMMIT_LINE.exec(body)?.[1] ?? null,
+    reason: REASON_LINE.exec(body)?.[1] ?? null,
+    keyed,
+  };
+}
+
+/** A failed quality-gate condition and, where it has them, the findings behind it. */
+export interface ConditionFindings extends FailedCondition {
+  /** Null for conditions with no individual findings (duplication, coverage). */
+  findings: SonarFinding[] | null;
+  /** SonarCloud's total, which can exceed what one page returned. */
+  total: number;
+}
+
+export interface SonarFindingsReport {
+  /** The commit SonarCloud's latest analysis of this PR was for. */
+  analysedCommit: string | null;
+  conditions: ConditionFindings[];
+}
+
+/** The SonarCloud state the exception is checked against (see `classifySonarRuns`). */
+export type ExceptionSonarState =
+  { kind: 'failure' | 'not-green' | 'pending' | 'success'; run: CheckRun } | { kind: 'missing' };
+
+export interface ExceptionContext {
+  headSha: string;
+  state: ExceptionSonarState;
+  /** When SonarCloud's chance to run began (see `waitStartedAt`), or null if unknown. */
+  waitStartedAt: string | null;
+  now: number;
+  waitMs: number;
+  minReasonChars: number;
+  /** GraphQL logins (no `[bot]` suffix) of the app accounts allowed to write one. */
+  allowedBots: ReadonlySet<string>;
+  permissionOf: (login: string) => Promise<string>;
+  /** Read lazily, only for a "finding incorrect" comment; may throw. */
+  sonarFindings: () => Promise<SonarFindingsReport>;
+}
+
+export interface ExceptionGrant {
+  exceptionCase: ExceptionCase;
+  login: string;
+  url: string;
+  createdAt: string;
+  /** The comment's full text, for the job summary. Untrusted: render it quoted. */
+  text: string;
+}
+
+export interface ExceptionEvaluation {
+  grant: ExceptionGrant | null;
+  /** Comments that carried the marker but did not count, with the reason. */
+  ignored: Array<{ login: string; url: string; why: string }>;
+}
+
+const minutes = (ms: number) => Math.floor(ms / 60_000);
+
+/** Why the author may not write an exception, or null if they may. */
+async function authorProblem(
+  comment: PullRequestComment,
+  context: ExceptionContext
+): Promise<string | null> {
+  const author = comment.author;
+  if (!author) return 'its author account no longer exists';
+  if (comment.lastEditedAt && comment.editor?.login !== author.login) {
+    return `its text was edited by ${comment.editor?.login ?? 'an unknown account'}, not its author`;
+  }
+  if (author.__typename === 'Bot') {
+    return context.allowedBots.has(author.login)
+      ? null
+      : `${author.login} is an app account that is not allowed to write exceptions`;
+  }
+  if (author.__typename !== 'User') return `its author is a ${author.__typename}, not a user`;
+  const permission = await context.permissionOf(author.login);
+  return EXCEPTION_AUTHOR_PERMISSIONS.has(permission)
+    ? null
+    : `${author.login} has ${permission} permission on the repository; an exception needs write or admin`;
+}
+
+function reasonProblem(
+  label: string,
+  reason: string | undefined | null,
+  min: number
+): string | null {
+  if (!reason) return `${label} has no reason`;
+  return reason.length < min ? `the reason for ${label} is shorter than ${min} characters` : null;
+}
+
+/** "never ran" applies when SonarCloud produced no verdict and has had its full chance. */
+function neverRanProblem(parsed: ParsedException, context: ExceptionContext): string | null {
+  const { state } = context;
+  if (state.kind === 'failure') {
+    return 'SonarCloud did complete on this commit with a failed quality gate; "never ran" does not apply (a live result always wins over this case)';
+  }
+  if (state.kind === 'success') return 'SonarCloud passed on this commit';
+  if (state.kind === 'missing' || state.kind === 'pending') {
+    const since = state.kind === 'missing' ? context.waitStartedAt : state.run.started_at;
+    if (!since) {
+      return 'the job cannot tell when SonarCloud could have started, so the wait cannot be measured';
+    }
+    const waited = context.now - Date.parse(since);
+    if (waited < context.waitMs) {
+      const what = state.kind === 'missing' ? 'to start' : 'to finish';
+      return `too early: SonarCloud has had ${minutes(Math.max(0, waited))} of the ${minutes(context.waitMs)} minutes it is given ${what}`;
+    }
+  }
+  return reasonProblem('"never ran"', parsed.reason, context.minReasonChars);
+}
+
+/** Every failed condition and every finding behind it needs its own reasoned line. */
+async function findingIncorrectProblem(
+  parsed: ParsedException,
+  context: ExceptionContext
+): Promise<string | null> {
+  if (context.state.kind !== 'failure') {
+    return `SonarCloud's state on this commit is ${context.state.kind}, not a failed quality gate`;
+  }
+  let report: SonarFindingsReport;
+  try {
+    report = await context.sonarFindings();
+  } catch (error) {
+    return `the job could not read SonarCloud's findings (${error instanceof Error ? error.message : String(error)})`;
+  }
+  if (report.analysedCommit !== context.headSha) {
+    return `SonarCloud's latest analysis of this PR is for commit ${report.analysedCommit ?? 'none'}, not the head; the findings cannot be matched to this commit`;
+  }
+  if (report.conditions.length === 0) return 'SonarCloud lists no failed condition for this PR';
+
+  const missing: string[] = [];
+  const used: string[] = [];
+  const need = (key: string, reason: string | undefined, label = key) => {
+    const problem = reasonProblem(label, reason, context.minReasonChars);
+    if (problem) missing.push(label);
+    else if (reason) used.push(reason);
+  };
+  for (const condition of report.conditions) {
+    need(condition.metricKey, parsed.keyed.get(condition.metricKey));
+    if (!condition.findings) continue;
+    if (condition.total > condition.findings.length) {
+      return `${condition.metricKey} has ${condition.total} findings, more than the job can read and check`;
+    }
+    const rulesUsed = new Set<string>();
+    for (const finding of condition.findings) {
+      const byKey = parsed.keyed.get(finding.key);
+      if (byKey) need(finding.key, byKey);
+      else if (!rulesUsed.has(finding.rule)) {
+        rulesUsed.add(finding.rule);
+        need(finding.rule, parsed.keyed.get(finding.rule), `${finding.key} (rule ${finding.rule})`);
+      }
+    }
+  }
+  if (missing.length > 0) {
+    const shown = missing.slice(0, 10).join(', ');
+    const more = missing.length > 10 ? ` and ${missing.length - 10} more` : '';
+    return `these need their own line with a reason of at least ${context.minReasonChars} characters: ${shown}${more}`;
+  }
+  const normalised = used.map((reason) => reason.toLowerCase().replace(/\s+/g, ' '));
+  if (new Set(normalised).size !== normalised.length) {
+    return 'two or more findings give the same reason; each needs its own';
+  }
+  return null;
+}
+
+/**
+ * Find the newest exception comment that holds for this head. Nothing an agent sets in a
+ * label or the PR body is read. The live SonarCloud state is re-read on every run, so a
+ * result that arrives later always wins over an older "never ran" comment.
+ */
+export async function evaluateException(
+  comments: readonly PullRequestComment[],
+  context: ExceptionContext
+): Promise<ExceptionEvaluation> {
+  const ignored: ExceptionEvaluation['ignored'] = [];
+  const ordered = [...comments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const comment of ordered) {
+    const parsed = parseExceptionComment(comment.body);
+    if (!parsed) continue;
+    const login = comment.author?.login ?? '(deleted account)';
+    const problem = await commentProblem(comment, parsed, context);
+    if (problem) {
+      ignored.push({ login, url: comment.url, why: problem });
+      continue;
+    }
+    return {
+      grant: {
+        exceptionCase: parsed.caseText as ExceptionCase,
+        login,
+        url: comment.url,
+        createdAt: comment.createdAt,
+        text: comment.body,
+      },
+      ignored,
+    };
+  }
+  return { grant: null, ignored };
+}
+
+async function commentProblem(
+  comment: PullRequestComment,
+  parsed: ParsedException,
+  context: ExceptionContext
+): Promise<string | null> {
+  if (comment.isMinimized) return 'the comment is hidden';
+  const author = await authorProblem(comment, context);
+  if (author) return author;
+  if (parsed.commit !== context.headSha) {
+    return parsed.commit
+      ? `it names commit ${parsed.commit}, not the head ${context.headSha}`
+      : 'it has no `Commit: <full head SHA>` line';
+  }
+  if (parsed.caseText === 'never ran') return neverRanProblem(parsed, context);
+  if (parsed.caseText === 'finding incorrect') return findingIncorrectProblem(parsed, context);
+  return 'its case must be "never ran" or "finding incorrect"';
+}
+
+/** Which findings stand behind a failed condition. Other conditions have none to name. */
+const FINDINGS_BEHIND: Record<string, { issueType: string } | { hotspots: true }> = {
+  new_security_rating: { issueType: 'VULNERABILITY' },
+  security_rating: { issueType: 'VULNERABILITY' },
+  new_reliability_rating: { issueType: 'BUG' },
+  reliability_rating: { issueType: 'BUG' },
+  new_maintainability_rating: { issueType: 'CODE_SMELL' },
+  sqale_rating: { issueType: 'CODE_SMELL' },
+  new_security_hotspots_reviewed: { hotspots: true },
+  security_hotspots_reviewed: { hotspots: true },
+};
+
+export interface SonarFindingsSource {
+  analysedCommit(prNumber: number): Promise<string | null>;
+  failedConditions(prNumber: number): Promise<FailedCondition[]>;
+  openIssues(prNumber: number, type: string): Promise<{ total: number; findings: SonarFinding[] }>;
+  hotspotsToReview(prNumber: number): Promise<{ total: number; findings: SonarFinding[] }>;
+}
+
+export async function readSonarFindings(
+  source: SonarFindingsSource,
+  prNumber: number
+): Promise<SonarFindingsReport> {
+  const [analysedCommit, failed] = await Promise.all([
+    source.analysedCommit(prNumber),
+    source.failedConditions(prNumber),
+  ]);
+  const conditions: ConditionFindings[] = [];
+  for (const condition of failed) {
+    const behind = FINDINGS_BEHIND[condition.metricKey];
+    if (!behind) {
+      conditions.push({ ...condition, findings: null, total: 0 });
+      continue;
+    }
+    const page =
+      'hotspots' in behind
+        ? await source.hotspotsToReview(prNumber)
+        : await source.openIssues(prNumber, behind.issueType);
+    conditions.push({ ...condition, findings: page.findings, total: page.total });
+  }
+  return { analysedCommit, conditions };
+}

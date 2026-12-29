@@ -1205,12 +1205,15 @@ jobs:
   # SonarCloud must be green on the exact PR head (staging reference, "All CI Checks Must
   # Pass"). SonarCloud is a GitHub App check, not a job, so this job reads its check run
   # for the head SHA through the API and decides; the merge gate depends on it.
-  # It runs after every other job (same list as the gate's `needs`, minus itself) and
-  # decides once, without sleeping on a runner: by then SonarCloud has normally finished,
-  # and "re-run failed jobs" is the retry. `!cancelled()` so a red test elsewhere still
-  # shows the SonarCloud verdict. Ready PRs only: drafts run quick checks, and main pushes
-  # are not gated because SonarCloud must never hold back a release or deploy (deploy.yml).
-  # Switches, wording, and the admin-only exception: scripts/quality/check-sonarcloud-head.ts.
+  # It runs after every other job except PR Evidence (the gate's `needs`, minus itself) and
+  # decides once, without waiting for SonarCloud on a runner: by then SonarCloud has
+  # normally finished, and re-running this one job (`gh run rerun <run> --job <id>`, which
+  # re-runs the gate too) is the retry. `!cancelled()` so a red test elsewhere still shows
+  # the SonarCloud verdict. Ready PRs only: drafts run quick checks, and main pushes are
+  # not gated because SonarCloud must never hold back a release or deploy (deploy.yml).
+  # Logic: scripts/quality/check-sonarcloud-head.ts, sonarcloud-head-gate.ts, and the
+  # agent-written exception comment in sonarcloud-exception.ts.
+
   sonarcloud:
     name: SonarCloud on PR head
     needs:
@@ -1245,6 +1248,8 @@ jobs:
       contents: read
       checks: read
       pull-requests: read
+      # This run's creation time (the clock when SonarCloud posted no suite) and job id.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1267,8 +1272,10 @@ jobs:
           # The PR head, never the synthetic merge commit GITHUB_SHA points at.
           SONARCLOUD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SONARCLOUD_PR_NUMBER: ${{ github.event.pull_request.number }}
+          SONARCLOUD_PR_CREATED_AT: ${{ github.event.pull_request.created_at }}
           # `block` fails the merge gate; `report` only warns. Report-only until the
-          # measured noise is reviewed (project policy f9ae7f88): see scripts/quality/README.md.
+          # owner decides on the measured noise (project policy f9ae7f88; tracked in idea
+          # 01MB12PSTTZ6ZQ5RFVAN1V8SGY; numbers in scripts/quality/README.md).
           SONARCLOUD_GATE_ON_FAILURE: report
           SONARCLOUD_GATE_ON_MISSING: report
 
