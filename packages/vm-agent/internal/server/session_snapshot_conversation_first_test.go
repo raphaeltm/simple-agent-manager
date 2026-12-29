@@ -38,6 +38,7 @@ func (trip *sleepRoundTrip) wakeWhatWasSaved() string {
 func sleepWithMoreAgentStateThanFits(t *testing.T, trip *sleepRoundTrip, tc conversationFirstCase, conversation string, helpers int) []string {
 	t.Helper()
 	trip.agentType = tc.agentType
+	conversation += "\n" // Synthetic payload still ends at a JSONL record boundary.
 	writeNestedHomeFile(t, trip.home, tc.conversation, conversation)
 	folder := filepath.Dir(filepath.Join(trip.home, tc.conversation))
 	if err := os.Chmod(folder, 0o700); err != nil {
@@ -123,7 +124,7 @@ func TestSleepSavesTheConversationBeforeAnotherAgentFolder(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(4*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		const conversationPath, otherFolder = ".claude/projects/-w/acp-1.jsonl", "work/codex"
 		trip.agentType = "claude-code"
-		conversation := incompressible(1, 2*testMiB)
+		conversation := incompressible(1, 2*testMiB) + "\n"
 		writeNestedHomeFile(t, trip.home, conversationPath, conversation)
 		t.Setenv("CODEX_HOME", filepath.Join(trip.home, otherFolder))
 		for index := range 3 {
@@ -162,7 +163,7 @@ func TestSleepAndWakeUseTheDeliveredLimitAboveTheAgentFallback(t *testing.T) {
 	const size = defaultSnapshotTotalBudgetBytes + 4*testMiB
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(size+16*testMiB, 256*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		trip.agentType = "claude-code"
-		conversation := incompressible(1, int(size))
+		conversation := incompressible(1, int(size)) + "\n"
 		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1.jsonl", conversation)
 		manifest := trip.mustSleepCompletely()
 		if saved := manifest.Artifacts["home"].SizeBytes; saved <= defaultSnapshotTotalBudgetBytes {

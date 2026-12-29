@@ -135,6 +135,10 @@ const (
 	// asynchronous snapshot checkpoint. Override via
 	// SESSION_SNAPSHOT_OPERATION_TIMEOUT.
 	DefaultSessionSnapshotOperationTimeout = 15 * time.Minute
+	// Required HOME gets this extra window after its first consistency failure. The original
+	// operation deadline still wins. The interval avoids spinning on a partial JSONL record.
+	DefaultSessionSnapshotHomeRetryTimeout  = 2 * time.Minute
+	DefaultSessionSnapshotHomeRetryInterval = 250 * time.Millisecond
 
 	// DefaultSessionSnapshotProgressReportInterval throttles control-plane
 	// progress callbacks while a data-scaled snapshot operation is still making
