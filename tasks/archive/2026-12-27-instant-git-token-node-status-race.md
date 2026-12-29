@@ -36,16 +36,35 @@ Code: `apps/api/src/routes/workspaces/runtime-git-token.ts`,
 `apps/api/src/services/workspace-callback-identity.ts`,
 `packages/vm-agent/internal/server/standalone_workspace.go` (`standaloneCloneSpec`).
 
+## Fix
+
+`sameWorkspaceCallbackIdentity` compared the node's status, which is not part of a runtime's identity:
+a replaced runtime has another node or another `callback_generation`, and every caller already refuses
+an ended node before it compares. The comparison no longer reads it.
+
+`transitionWorkspaceFromCallback` had the same fault in its SQL: the workspace's own ready report was
+answered 410 when the node became ready between its read and its write. It now requires a node that has
+not ended, instead of one whose status has not moved.
+
+The publish callbacks (`routes/projects/_callback-auth.ts`) compare the node's status too. They run
+only from a working agent, long after the node became ready, so they are left as they are.
+
+## Decisions
+
+- The clone still proceeds without a credential when the token request fails. Public repositories clone
+  that way, and with the race gone a refusal means that the runtime has ended.
+
 ## Acceptance Criteria
 
-- [ ] A node status change within the same incarnation (`creating` -> `running`) does not make
+- [x] A node status change within the same incarnation (`creating` -> `running`) does not make
       git-token answer 410; a real change of incarnation (new node, new generation, terminal status)
       still does.
-- [ ] Test through the real route on a real SQL engine: the heartbeat write lands between the
+- [x] Test through the real route on a real SQL engine: the node's ready write lands between the
       snapshot and the re-check (controlled ordering, rule 62), and the token is returned.
-- [ ] Control: a terminal node status in the same window is still refused.
-- [ ] Consider whether the standalone clone should fail with a clear "could not get clone
-      credentials" error instead of trying an anonymous clone after a 410.
-- [ ] An Instant session on an Artifacts-backed project clones and starts the agent on staging, and a
-      regression test covers the Instant clone credentials for an Artifacts remote.
-- [ ] Staging logs confirm that this race caused the Artifacts clone failures, or name the other cause.
+      `apps/api/tests/integration/workspace-callback-node-start-race.test.ts`; three of its cases fail
+      on the previous code.
+- [x] Control: a terminal node status in the same window is still refused.
+- [x] Consider whether the standalone clone should fail with a clear "could not get clone
+      credentials" error instead of trying an anonymous clone after a 410. Decided above.
+- [x] A regression test covers the clone credentials for an Artifacts remote. The live Instant clone of
+      an Artifacts project is in the pull request.

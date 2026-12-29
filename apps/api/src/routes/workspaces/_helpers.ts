@@ -10,7 +10,10 @@ import { expectJsonRecord } from '../../lib/runtime-validation';
 import { errors } from '../../middleware/error';
 import { signCurrentWorkspaceCallbackToken, verifyCallbackToken } from '../../services/jwt';
 import { createWorkspaceOnNode } from '../../services/node-agent';
-import { nodeStatusTerminatesCallbacks } from '../../services/node-callback-auth';
+import {
+  NODE_CALLBACK_TERMINAL_STATUSES,
+  nodeStatusTerminatesCallbacks,
+} from '../../services/node-callback-auth';
 import {
   sameWorkspaceCallbackIdentity,
   WORKSPACE_CALLBACK_ACTIVE_STATUSES,
@@ -125,7 +128,10 @@ interface WorkspaceCallbackTransitionValues {
   workspaceProfile?: 'full' | 'lightweight';
 }
 
-/** Exact D1 CAS for callback-driven workspace transitions. */
+/**
+ * Exact D1 CAS for callback-driven workspace transitions. The node only has to be alive, as in
+ * `sameWorkspaceCallbackIdentity`: its own ready call may land between the read and this write.
+ */
 export async function transitionWorkspaceFromCallback(
   env: Env,
   expected: WorkspaceCallbackIdentitySnapshot,
@@ -161,7 +167,7 @@ export async function transitionWorkspaceFromCallback(
         AND EXISTS (
           SELECT 1 FROM nodes
            WHERE nodes.id = workspaces.node_id
-             AND nodes.status = ?
+             AND nodes.status NOT IN (${NODE_CALLBACK_TERMINAL_STATUSES.map(() => '?').join(', ')})
         )`
   )
     .bind(
@@ -173,7 +179,7 @@ export async function transitionWorkspaceFromCallback(
       expected.nodeId,
       expected.status,
       expected.callbackGeneration,
-      expected.nodeStatus
+      ...NODE_CALLBACK_TERMINAL_STATUSES
     )
     .run();
   if ((result.meta.changes ?? 0) !== 1) {

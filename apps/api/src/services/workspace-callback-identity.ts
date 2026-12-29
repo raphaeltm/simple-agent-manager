@@ -28,6 +28,13 @@ export interface WorkspaceCallbackIdentitySnapshot {
   callbackGeneration: string | null;
 }
 
+/**
+ * Whether two reads describe the same runtime of the same workspace. The node's status is not
+ * part of that: a starting node reports ready while its workspace is already asking for Git
+ * credentials, and `creating` to `running` is the same runtime. A replaced runtime differs in
+ * `nodeId` or `callbackGeneration`, and callers refuse an ended node before they compare
+ * (`assertWorkspaceAcceptsCallback`).
+ */
 export function sameWorkspaceCallbackIdentity(
   current: WorkspaceCallbackIdentitySnapshot,
   expected: WorkspaceCallbackIdentitySnapshot
@@ -39,7 +46,6 @@ export function sameWorkspaceCallbackIdentity(
     current.chatSessionId === expected.chatSessionId &&
     current.status === expected.status &&
     current.nodeId === expected.nodeId &&
-    current.nodeStatus === expected.nodeStatus &&
     current.callbackGeneration === expected.callbackGeneration
   );
 }
