@@ -262,6 +262,11 @@ The merge waits for this turn. Staging (sammy.party) belongs to the Mac proxy ta
    final head (`deploy staging --wait`, exit 75 means rerun `job ... --wait`). Delete staging nodes first.
 2. Sign in with the smoke user (token login); its own Codex accounts are active on staging, so no AI gateway
    credit is needed.
+   How the rounds end the VM agent: the staging2 restart-lab test project's repository has a devcontainer whose
+   `initializeCommand` (run on the VM host) installs a watcher unit (`.devcontainer/host.sh`) and bind-mounts its
+   directory at `/samlab`. The chat writes `term 20`, `kill 20` or `unit 20` to `/samlab/cmd`, and the watcher
+   sends SIGTERM, SIGKILL or a unit restart to the VM agent 20 s later, logging to `/samlab/log`. On staging the
+   same repository files go into the test project there. Test projects only.
 3. Codex rounds, on a fresh node: idle SIGTERM, idle SIGKILL, SIGTERM mid-reply, SIGKILL mid tool call, a
    follow-up whose answer needs a tool result, `workspace_read` after the restart (SAM tools listener). Check
    one coding agent in the container after the kill and no re-run of the cut-off tool call.
