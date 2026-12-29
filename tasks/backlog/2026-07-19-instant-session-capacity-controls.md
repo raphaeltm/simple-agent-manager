@@ -23,9 +23,8 @@
 >     because their `capacity_pool_id` is null. The stale-row escape this needed now exists
 >     (the `instant_persistence` sweep in `apps/api/src/scheduled/stuck-tasks.ts`).
 >   - Rule-47 load review in the PR.
-> - **Moot/dropped:** real cancellation of the container request moves to
->   `2026-07-21-instant-container-request-timeout-cancellation.md`, which has the workable design
->   (timeout inside `proxyHttp`).
+> - **Moot/dropped:** real cancellation of the container request. A slow request no longer costs the
+>   container (`tasks/archive/2026-07-21-instant-container-request-timeout-cancellation.md`).
 
 ## Problem
 

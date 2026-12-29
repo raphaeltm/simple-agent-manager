@@ -1,0 +1,255 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/workspace/vm-agent/internal/acp"
+	"github.com/workspace/vm-agent/internal/config"
+	"github.com/workspace/vm-agent/internal/persistence"
+)
+
+type agentSessionStartRequest struct {
+	ProtocolVersion  int                             `json:"protocolVersion,omitempty"`
+	DeliveryID       string                          `json:"deliveryId,omitempty"`
+	MessageID        string                          `json:"messageId,omitempty"`
+	AgentType        string                          `json:"agentType"`
+	InitialPrompt    string                          `json:"initialPrompt"`
+	McpServers       []acp.McpServerEntry            `json:"mcpServers,omitempty"`
+	SettingsResolved bool                            `json:"settingsResolved,omitempty"`
+	Model            string                          `json:"model,omitempty"`
+	PermissionMode   string                          `json:"permissionMode,omitempty"`
+	Effort           string                          `json:"effort,omitempty"`
+	OpencodeProvider string                          `json:"opencodeProvider,omitempty"`
+	OpencodeBaseURL  string                          `json:"opencodeBaseUrl,omitempty"`
+	ProjectID        string                          `json:"projectId,omitempty"`
+	TaskID           string                          `json:"taskId,omitempty"`
+	TaskMode         string                          `json:"taskMode,omitempty"`
+	FreshWorkspace   bool                            `json:"freshWorkspace,omitempty"`
+	AcpInteractions  acp.AcpInteractionRuntimeConfig `json:"acpInteractions,omitempty"`
+	// InjectedInstructions is SAM-managed model input (e.g. failed-restore guidance).
+	// The pending prompt note delivers it once, whichever startup prompt invokes first.
+	InjectedInstructions string `json:"injectedInstructions,omitempty"`
+}
+
+func decodeAgentSessionStart(w http.ResponseWriter, r *http.Request) (*agentSessionStartRequest, bool) {
+	var body agentSessionStartRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return nil, false
+	}
+	if strings.TrimSpace(body.AgentType) == "" {
+		writeError(w, http.StatusBadRequest, "agentType is required")
+		return nil, false
+	}
+	if strings.TrimSpace(body.InitialPrompt) == "" {
+		writeError(w, http.StatusBadRequest, "initialPrompt is required")
+		return nil, false
+	}
+	if err := acp.ValidateAcpInteractionRuntimeConfig(body.AcpInteractions); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil, false
+	}
+	body.DeliveryID = strings.TrimSpace(body.DeliveryID)
+	body.MessageID = strings.TrimSpace(body.MessageID)
+	if body.DeliveryID != "" {
+		if body.ProtocolVersion != vmExecutionProtocolVersion {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+				"error":             "unsupported_protocol_version",
+				"supportedVersions": []int{vmExecutionProtocolVersion},
+			})
+			return nil, false
+		}
+		if !validExecutionProtocolID(body.DeliveryID, maxDeliveryIDLength) {
+			writeError(w, http.StatusBadRequest, "deliveryId has an invalid format")
+			return nil, false
+		}
+	}
+
+	return &body, true
+}
+
+func logAgentSessionStartOverrides(workspaceID, sessionID string, body *agentSessionStartRequest) {
+	if body.Model != "" || body.PermissionMode != "" || body.Effort != "" || body.OpencodeProvider != "" || body.OpencodeBaseURL != "" {
+		slog.Info("Profile overrides registered for agent session",
+			"workspace", workspaceID, "session", sessionID,
+			"model", body.Model, "permissionMode", body.PermissionMode, "effort", body.Effort,
+			"opencodeProvider", body.OpencodeProvider,
+			"opencodeBaseUrl", body.OpencodeBaseURL)
+	}
+
+}
+
+func (s *Server) claimAgentSessionStart(w http.ResponseWriter, workspaceID, sessionID string, body *agentSessionStartRequest) (persistence.PromptDeliveryReceipt, bool) {
+	hash := agentStartDeliveryFingerprint(body.ProtocolVersion, body.MessageID,
+		body.InitialPrompt, body.InjectedInstructions, body.AcpInteractions)
+	receipt, _, conflict, receiptErr := s.store.AcceptPromptDelivery(workspaceID, sessionID,
+		body.DeliveryID, body.ProtocolVersion, hash)
+	if receiptErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to persist prompt receipt")
+		return receipt, false
+	}
+	if conflict {
+		writeJSON(w, http.StatusConflict, versionedPromptResponse{
+			Status: "conflict", SessionID: sessionID, Receipt: receipt,
+		})
+		return receipt, false
+	}
+	if receipt.State != persistence.PromptReceiptAccepted {
+		receipt, receiptErr = s.store.GetPromptDelivery(workspaceID, sessionID,
+			body.DeliveryID, s.executionRuntimeID)
+		if receiptErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to reconcile prompt receipt")
+			return receipt, false
+		}
+		writeJSON(w, http.StatusOK, versionedPromptResponse{
+			Status: "duplicate", SessionID: sessionID, Receipt: receipt,
+		})
+		return receipt, false
+	}
+	receipt, claimed, claimErr := s.store.ClaimPromptDelivery(workspaceID, sessionID,
+		body.DeliveryID, s.executionRuntimeID)
+	if claimErr != nil || !claimed {
+		writeJSON(w, http.StatusConflict, versionedPromptResponse{
+			Status: "not_ready", SessionID: sessionID, Receipt: receipt,
+		})
+		return receipt, false
+	}
+	return receipt, true
+}
+
+func (s *Server) selectAgentForInitialPrompt(host *acp.SessionHost, input agentInitialPrompt, observer acp.PromptTerminalObserver) bool {
+	workspaceID, sessionID, agentType := input.workspaceID, input.sessionID, input.agentType
+	ctx := context.Background()
+	s.sessionHostMu.Lock()
+	freshWorkspace := s.sessionTaskCtx[workspaceID+":"+sessionID].FreshWorkspace
+	s.sessionHostMu.Unlock()
+
+	// Idempotency: if the host is already prompting, a prompt is in progress —
+	// do not send a duplicate. If already ready, skip agent selection.
+	currentStatus := host.Status()
+	if currentStatus == acp.HostPrompting {
+		slog.Info("Agent already processing a prompt, skipping duplicate",
+			"workspace", workspaceID, "session", sessionID)
+		if observer != nil {
+			observer("error", errors.New("agent is already processing another prompt"))
+		}
+		return false
+	}
+	if currentStatus == acp.HostReady {
+		slog.Info("Agent already running, skipping SelectAgent",
+			"workspace", workspaceID, "session", sessionID)
+	} else {
+		s.rememberTurnStarted(sessionID) // a restart from here on loses the first message as well
+		host.SelectAgent(ctx, agentType)
+
+		// A queued wake message may already be using the agent we just selected.
+		// Its accepted prompt consumed the next-prompt instructions. It is not a startup failure.
+		// That prompt's own turn end (OnTurnEnded) clears the turn remembered above.
+		if host.Status() == acp.HostPrompting {
+			if observer != nil {
+				observer("error", errors.New("agent is already processing another prompt"))
+			}
+			return false
+		}
+
+		if host.Status() != acp.HostReady {
+			if s.agentsAreEnding() && s.isRemembered(sessionID) {
+				// The restart cut the start short; the next agent continues the first turn. A chat
+				// with no record (not kept, or not saved) ends with this agent, so it fails as before.
+				slog.Info("Agent start cut short by a restart", "workspace", workspaceID, "session", sessionID)
+				return false
+			}
+			s.rememberTurnEnded(sessionID, false)
+			s.reportInitialAgentStartFailure(host, input, observer, freshWorkspace)
+			return false
+		}
+	}
+
+	return true
+}
+
+func (s *Server) reportInitialAgentStartFailure(host *acp.SessionHost, input agentInitialPrompt, observer acp.PromptTerminalObserver, freshWorkspace bool) {
+	workspaceID, sessionID, agentType := input.workspaceID, input.sessionID, input.agentType
+	errMsg := "Agent failed to start for task-driven session"
+	slog.Error(errMsg, "workspace", workspaceID, "session", sessionID, "status", string(host.Status()))
+	s.appendNodeEvent(workspaceID, "error", "agent_session.start_failed", errMsg, map[string]interface{}{
+		"sessionId": sessionID,
+		"agentType": agentType,
+	})
+
+	// Fire the completion callback with error so the control plane
+	// can transition the task to failed.
+	promptErr := fmt.Errorf("%s: agent status is %s", errMsg, host.Status())
+	if cb := host.OnPromptCompleteCallback(); cb != nil {
+		// Initial startup failure must reach bounded snapshot/sleep even in conversation mode.
+		// Agent history says nothing about filesystem work from terminals or other tools.
+		stopReason := fatalErrorStopReason
+		if freshWorkspace {
+			stopReason = agentStartupFailedStopReason
+		}
+		cb(stopReason, promptErr)
+	}
+	if observer != nil {
+		observer("error", promptErr)
+	}
+}
+
+func (s *Server) registerAgentStartContext(w http.ResponseWriter, workspaceID, sessionID, runtimeProjectID string, body *agentSessionStartRequest) bool {
+	hostKey := workspaceID + ":" + sessionID
+	// Always store profile overrides so getOrCreateSessionHost can apply them.
+	// Even empty overrides are stored to distinguish "no profile" from "not set".
+	s.sessionHostMu.Lock()
+	if s.workspaceRestorePendingLocked(workspaceID) || s.workspaceCreationPendingLocked(workspaceID) {
+		s.sessionHostMu.Unlock()
+		writeError(w, http.StatusConflict, "workspace session bootstrap is in progress")
+		return false
+	}
+	if s.requestProjectConflicts(workspaceID, body.ProjectID) {
+		s.sessionHostMu.Unlock()
+		writeError(w, http.StatusBadRequest, "projectId does not match the workspace's project")
+		return false
+	}
+	if s.sessionTaskCtx == nil {
+		s.sessionTaskCtx = make(map[string]taskCallbackContext)
+	}
+	s.sessionProfileOvr[hostKey] = profileOverrides{
+		StartFingerprint: s.sessionProfileOvr[hostKey].StartFingerprint,
+		SettingsResolved: body.SettingsResolved,
+		Model:            body.Model,
+		PermissionMode:   body.PermissionMode,
+		Effort:           body.Effort,
+		OpencodeProvider: body.OpencodeProvider,
+		OpencodeBaseURL:  body.OpencodeBaseURL,
+	}
+	taskID := strings.TrimSpace(body.TaskID)
+	projectIDForTask := strings.TrimSpace(body.ProjectID)
+	if projectIDForTask == "" {
+		projectIDForTask = strings.TrimSpace(runtimeProjectID)
+	}
+	if taskID != "" && projectIDForTask != "" {
+		taskMode := strings.TrimSpace(body.TaskMode)
+		if taskMode == "" {
+			taskMode = config.TaskModeTask
+		}
+		s.sessionTaskCtx[hostKey] = taskCallbackContext{
+			ProjectID:      projectIDForTask,
+			TaskID:         taskID,
+			WorkspaceID:    workspaceID,
+			TaskMode:       taskMode,
+			FreshWorkspace: body.FreshWorkspace,
+		}
+	} else {
+		delete(s.sessionTaskCtx, hostKey)
+	}
+	s.sessionHostMu.Unlock()
+	if taskID != "" && projectIDForTask != "" {
+		s.updateResourceHistoryAttribution(workspaceID, projectIDForTask, "", taskID)
+	}
+	return true
+}

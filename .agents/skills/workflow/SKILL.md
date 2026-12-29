@@ -34,4 +34,7 @@ All agents have access to `$CF_TOKEN` for direct Cloudflare API queries against 
 
 ## State Persistence
 
-Maintain `.workflow-state.md` (local-only, snapshot-visible; never commit) as external memory. Write it before registering a wait and re-read it whenever SAM wakes the session. This survives sleep, recovery, and context compaction. See `.claude/commands/workflow.md` for the full state file format.
+Maintain `.workflow-state.md` (untracked, unignored; never commit) as external memory.
+Write it before waiting and re-read it on wake. Sleep saves it subject to save limits
+and successful capture/restore. `.tmp/` does not survive sleep; keep needed scripts
+in `~/keep`, without credentials. See `.claude/commands/workflow.md` for the format.
