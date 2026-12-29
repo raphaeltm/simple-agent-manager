@@ -103,6 +103,7 @@ describe('draft pull requests run only the quick checks', () => {
         'workspace-quality-surfaces',
         'test-packages',
         'test',
+        'sonarcloud',
         'durable-object-workers',
       ],
     ],
@@ -116,6 +117,7 @@ describe('draft pull requests run only the quick checks', () => {
         'code-quality',
         'vm-agent-test',
         'vm-agent-reproducible-build',
+        'sonarcloud',
         'durable-object-workers',
       ],
     ],
@@ -307,7 +309,10 @@ describe('gate verdicts through the simulated job graph', () => {
 
   it('detects an extracted build omitted from the aggregate dependencies', () => {
     const source = workflowSource('ci.yml');
-    const broken = source.replace('      - vm-agent-reproducible-build\n', '');
+    // Remove it from the gate's list (the last one; SonarCloud on PR head lists it too).
+    const at = source.lastIndexOf('      - vm-agent-reproducible-build\n');
+    const broken =
+      source.slice(0, at) + source.slice(at + '      - vm-agent-reproducible-build\n'.length);
     expect(broken).not.toBe(source);
     // The failed build becomes invisible to the real gate shell when its need is removed.
     expect(
@@ -419,5 +424,62 @@ describe('public-site browser tests run once per run', () => {
   it('no job runs them on a draft PR', () => {
     const results = simulate({ eventName: 'pull_request', draft: true, filters: ALL_FILTERS });
     expect(jobsRunning(command, results)).toEqual([]);
+  });
+});
+
+/**
+ * SonarCloud on PR head (scripts/quality/check-sonarcloud-head.ts). These evaluate the
+ * real `if:`/`needs` from ci.yml: the job must run on every ready PR whatever it
+ * changes, never on drafts or main pushes, after the rest of the suite, and a failure
+ * must fail the required gate.
+ */
+describe('SonarCloud on PR head', () => {
+  const id = 'sonarcloud';
+  const pr = (filters: string[], draft = false): Scenario => ({
+    eventName: 'pull_request',
+    draft,
+    filters,
+  });
+
+  it('runs on a ready PR whatever it changes, including one that changes nothing filtered', () => {
+    for (const filters of [[], ['public-site'], ['ci-workflow'], ALL_FILTERS]) {
+      expect(simulate(pr(filters)).get(id), filters.join(',')).toBe('success');
+    }
+  });
+
+  it('does not run on drafts, main pushes or manual dispatches', () => {
+    expect(simulate(pr(ALL_FILTERS, true)).get(id)).toBe('skipped');
+    expect(simulate({ eventName: 'push', filters: ALL_FILTERS }).get(id)).toBe('skipped');
+    expect(simulate({ eventName: 'workflow_dispatch', filters: ALL_FILTERS }).get(id)).toBe(
+      'skipped'
+    );
+  });
+
+  it('waits for every job the gate waits for, so it reads SonarCloud as late as possible', () => {
+    const workflow = loadWorkflow();
+    const gateNeeds = needsOf(workflow.jobs['durable-object-workers']!).filter((n) => n !== id);
+    expect(needsOf(workflow.jobs[id]!).sort()).toEqual(gateNeeds.sort());
+  });
+
+  it('still reports when another job failed', () => {
+    const results = simulate(pr(['repo-quality', 'web', 'packages']), loadWorkflow(), ['test-web']);
+    expect(results.get('test-web')).toBe('failure');
+    expect(results.get(id)).toBe('success');
+  });
+
+  it('reads the PR head SHA, not the merge commit, and the switches are explicit', () => {
+    const step = loadWorkflow().jobs[id]!.steps!.find(
+      (s) => s.run === 'pnpm quality:sonarcloud-head'
+    )!;
+    expect(step.env?.SONARCLOUD_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(step.env?.SONARCLOUD_PR_NUMBER).toBe('${{ github.event.pull_request.number }}');
+    expect(['block', 'report']).toContain(step.env?.SONARCLOUD_GATE_ON_FAILURE);
+    expect(['block', 'report']).toContain(step.env?.SONARCLOUD_GATE_ON_MISSING);
+  });
+
+  it('a failing SonarCloud job fails the required gate (the 2026-12-29 incident)', () => {
+    const WEB = ['web', 'packages', 'repo-quality'];
+    expect(gateVerdict(pr(WEB))).toBe('pass');
+    expect(gateVerdict(pr(WEB), ['sonarcloud'])).toBe('fail');
   });
 });

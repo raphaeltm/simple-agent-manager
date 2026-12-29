@@ -469,49 +469,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-ui-compliance.mjs
 
-  # SonarCloud must be green on the exact PR head (staging reference, "All CI Checks Must
-  # Pass"). SonarCloud is a GitHub App check, not a job, so this job reads its check run
-  # for the head SHA through the API and decides; the merge gate depends on it. Ready PRs
-  # only: drafts run quick checks, and main pushes are not gated because SonarCloud must
-  # never hold back a release or deploy (deploy.yml). How it waits, what "missing" means,
-  # and the admin-only exception: scripts/quality/check-sonarcloud-head.ts.
-  sonarcloud:
-    name: SonarCloud on PR head
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    # Covers the 45-minute wait bound plus install.
-    timeout-minutes: 55
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      checks: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Require SonarCloud to pass on the head commit
-        run: pnpm quality:sonarcloud-head
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          # The PR head, never the synthetic merge commit GITHUB_SHA points at.
-          SONARCLOUD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SONARCLOUD_PR_NUMBER: ${{ github.event.pull_request.number }}
-          # `block` fails the merge gate; `report` only warns. Report-only until the
-          # measured noise is reviewed (project policy f9ae7f88): see scripts/quality/README.md.
-          SONARCLOUD_GATE_ON_FAILURE: report
-          SONARCLOUD_GATE_ON_MISSING: report
-
   lint:
     name: Lint
     needs: [changes]
@@ -1244,6 +1201,76 @@ jobs:
         with:
           name: workers-timings-${{ matrix.shard }}
           path: apps/api/test-results/workers-timing.json
+
+  # SonarCloud must be green on the exact PR head (staging reference, "All CI Checks Must
+  # Pass"). SonarCloud is a GitHub App check, not a job, so this job reads its check run
+  # for the head SHA through the API and decides; the merge gate depends on it.
+  # It runs after every other job (same list as the gate's `needs`, minus itself) and
+  # decides once, without sleeping on a runner: by then SonarCloud has normally finished,
+  # and "re-run failed jobs" is the retry. `!cancelled()` so a red test elsewhere still
+  # shows the SonarCloud verdict. Ready PRs only: drafts run quick checks, and main pushes
+  # are not gated because SonarCloud must never hold back a release or deploy (deploy.yml).
+  # Switches, wording, and the admin-only exception: scripts/quality/check-sonarcloud-head.ts.
+  sonarcloud:
+    name: SonarCloud on PR head
+    needs:
+      - changes
+      - lint
+      - secret-scan
+      - typecheck
+      - test-api
+      - test-web
+      - test-packages
+      - test
+      - workspace-quality-surfaces
+      - playwright-visual
+      - deploy-scripts
+      - code-quality
+      - go-vulnerability-diff
+      - durable-object-worker-shards
+      - pulumi-infra
+      - vm-agent-test
+      - vm-agent-reproducible-build
+      - selfhost-email
+      - selfhost-dns
+      - selfhost-live
+      - cli-test
+      - vm-agent-integration
+      - devcontainer
+      - devcontainer-volume-mount
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Require SonarCloud to pass on the head commit
+        run: pnpm quality:sonarcloud-head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # The PR head, never the synthetic merge commit GITHUB_SHA points at.
+          SONARCLOUD_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONARCLOUD_PR_NUMBER: ${{ github.event.pull_request.number }}
+          # `block` fails the merge gate; `report` only warns. Report-only until the
+          # measured noise is reviewed (project policy f9ae7f88): see scripts/quality/README.md.
+          SONARCLOUD_GATE_ON_FAILURE: report
+          SONARCLOUD_GATE_ON_MISSING: report
 
   # The merge gate. Ruleset "Main" requires exactly one check, named
   # "Durable Object Workers", and the agent token cannot edit the ruleset, so this job

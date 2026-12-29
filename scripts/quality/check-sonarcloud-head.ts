@@ -1,18 +1,17 @@
 /**
  * CI entry point for the SonarCloud head gate (job `SonarCloud on PR head` in ci.yml).
  *
- * Waits, within a bound, for SonarCloud's result on the PR head commit, then passes,
- * reports, or fails according to `decide()` in `sonarcloud-head-gate.ts`.
+ * Reads SonarCloud's result on the PR head commit ONCE and passes, reports, or fails
+ * according to `decide()` in `sonarcloud-head-gate.ts`. It never sleeps on a runner: the
+ * job runs after every other job of the suite (ci.yml `needs`), by which time SonarCloud
+ * has normally finished, and "re-run failed jobs" is the retry when it has not.
  *
- * Bounds (rule 81). Measured over 860 SonarCloud analyses of PR pushes, 2026-12-20..29:
+ * Timing (rule 81), measured over 860 SonarCloud analyses of PR pushes, 2026-12-20..29:
  * the check run appeared a median 17 s after the push (p99 838 s, max 878 s) and took a
- * median 497 s to finish (p99 879 s, max 885 s). So:
- * - a result that has not STARTED 20 minutes after the push is treated as missing;
- * - the job waits at most 45 minutes in total, which covers the worst observed start
- *   plus the worst observed analysis (about 30 minutes) with margin.
- * The wait runs alongside the rest of the suite (typically 20-45 minutes), so it rarely
- * delays the merge gate. On a rerun long after the push the result, or its absence, is
- * known at once: the start deadline counts from the push, not from the job.
+ * median 497 s to finish (p99 879 s, max 885 s). A result that has not started 20 minutes
+ * after the push is therefore reported as skipped, not as "not started yet". Cost: one
+ * job of about a minute (checkout, cached install, three or four API calls) per ready-PR
+ * run, with no waiting.
  */
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -36,9 +35,8 @@ import {
 } from './sonarcloud-head-gate';
 
 export const DEFAULT_START_WAIT_SECONDS = 20 * 60;
-export const DEFAULT_MAX_WAIT_SECONDS = 45 * 60;
-export const DEFAULT_POLL_SECONDS = 30;
-const MAX_CONSECUTIVE_API_ERRORS = 5;
+const API_ATTEMPTS = 3;
+const API_RETRY_DELAY_MS = 5_000;
 
 export interface GateRuntime {
   env: NodeJS.ProcessEnv;
@@ -79,6 +77,12 @@ const UNSTICK_MISSING = [
   '3. If neither works, the repository owner can grant an exception (below).',
 ].join('\n');
 
+const UNSTICK_NOT_STARTED =
+  'SonarCloud has not started on this push yet. When its result appears on the PR, re-run the failed jobs of this CI run (`gh run rerun <run-id> --failed`).';
+
+const UNSTICK_RUNNING =
+  'SonarCloud is still analysing this commit. When it finishes, re-run the failed jobs of this CI run (`gh run rerun <run-id> --failed`).';
+
 const HOW_TO_GRANT = [
   'Exception: the repository owner (admin permission) submits a review on this exact head commit',
   '(Approve or Comment) whose text contains `SonarCloud exception: <reason>`, then the failed jobs',
@@ -115,7 +119,9 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
   async function evaluate(): Promise<GateOutcome> {
     const headSha = required(env, 'SONARCLOUD_HEAD_SHA');
     if (!/^[0-9a-f]{40}$/.test(headSha)) {
-      throw new Error(`SONARCLOUD_HEAD_SHA must be a full 40-character commit SHA, got "${headSha}".`);
+      throw new Error(
+        `SONARCLOUD_HEAD_SHA must be a full 40-character commit SHA, got "${headSha}".`
+      );
     }
     const prNumber = positiveInt(required(env, 'SONARCLOUD_PR_NUMBER'), 0);
     if (prNumber === 0) throw new Error('SONARCLOUD_PR_NUMBER must be a positive integer.');
@@ -127,8 +133,6 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
     };
     const startWaitMs =
       positiveInt(env.SONARCLOUD_GATE_START_WAIT_SECONDS, DEFAULT_START_WAIT_SECONDS) * 1000;
-    const maxWaitMs = positiveInt(env.SONARCLOUD_GATE_MAX_WAIT_SECONDS, DEFAULT_MAX_WAIT_SECONDS) * 1000;
-    const pollMs = positiveInt(env.SONARCLOUD_GATE_POLL_SECONDS, DEFAULT_POLL_SECONDS) * 1000;
 
     const github = new GitHubReader({
       token: required(env, 'GITHUB_TOKEN'),
@@ -141,46 +145,42 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
       `Checking SonarCloud on PR #${prNumber} head ${headSha} (on failure: ${modes.onFailure}, on missing result: ${modes.onMissing}).`
     );
 
-    const jobStart = now();
-    const pushedAtIso = await github.sonarSuiteCreatedAt(headSha, identity);
-    const pushedAt = pushedAtIso ? Date.parse(pushedAtIso) : jobStart;
-    const startDeadline = pushedAt + startWaitMs;
-    const hardDeadline = jobStart + maxWaitMs;
-
-    let state: SonarState = { kind: 'missing' };
-    let consecutiveErrors = 0;
-    for (;;) {
-      try {
-        state = classifySonarRuns(await github.listCheckRuns(headSha, identity), headSha, identity);
-        consecutiveErrors = 0;
-      } catch (error) {
-        // A transient API error during the wait is retried; a persistent one fails closed.
-        consecutiveErrors += 1;
-        if (consecutiveErrors >= MAX_CONSECUTIVE_API_ERRORS || now() >= hardDeadline) throw error;
-        log(
-          `GitHub API error (${consecutiveErrors}/${MAX_CONSECUTIVE_API_ERRORS}): ${error instanceof Error ? error.message : String(error)}; retrying.`
-        );
-        await sleep(pollMs);
-        continue;
+    // A transient API error is retried briefly; a persistent one fails closed.
+    const withRetry = async <T>(read: () => Promise<T>): Promise<T> => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await read();
+        } catch (error) {
+          if (attempt >= API_ATTEMPTS) throw error;
+          log(
+            `GitHub API error (attempt ${attempt}/${API_ATTEMPTS}): ${error instanceof Error ? error.message : String(error)}; retrying.`
+          );
+          await sleep(API_RETRY_DELAY_MS);
+        }
       }
-      if (state.kind === 'success' || state.kind === 'failure' || state.kind === 'not-green') break;
-      if (state.kind === 'missing' && now() >= startDeadline) break;
-      if (now() >= hardDeadline) break;
-      log(
-        `SonarCloud result ${state.kind === 'missing' ? 'not posted yet' : 'still running'}; checking again in ${pollMs / 1000}s.`
-      );
-      await sleep(pollMs);
-    }
-    const waitedMinutes = Math.round((now() - pushedAt) / 60_000);
+    };
+
+    const pushedAtIso = await withRetry(() => github.sonarSuiteCreatedAt(headSha, identity));
+    const state = classifySonarRuns(
+      await withRetry(() => github.listCheckRuns(headSha, identity)),
+      headSha,
+      identity
+    );
+    const minutesSincePush = pushedAtIso
+      ? Math.max(0, Math.round((now() - Date.parse(pushedAtIso)) / 60_000))
+      : null;
+    const skipped =
+      state.kind === 'missing' &&
+      (pushedAtIso === null || now() - Date.parse(pushedAtIso) >= startWaitMs);
 
     let exception: ExceptionEvaluation = { grant: null, ignored: [] };
     if (state.kind !== 'success') {
-      exception = await evaluateException(await github.listReviews(prNumber), headSha, (login) =>
-        github.permissionOf(login)
+      const reviews = await withRetry(() => github.listReviews(prNumber));
+      exception = await evaluateException(reviews, headSha, (login) =>
+        withRetry(() => github.permissionOf(login))
       );
     }
-    const decision = decide(state, exception.grant, modes, waitedMinutes);
-    const missing = state.kind === 'missing' || state.kind === 'pending';
+    const decision = decide(state, exception.grant, modes, { minutesSincePush, skipped });
 
     const summary = [
       '## SonarCloud on PR head',
@@ -201,9 +201,13 @@ export async function runSonarcloudGate(runtime: GateRuntime): Promise<GateOutco
         ? []
         : [
             '',
-            missing
-              ? UNSTICK_MISSING
-              : 'Fix the findings SonarCloud lists at the check run link and push.',
+            state.kind === 'missing'
+              ? skipped
+                ? UNSTICK_MISSING
+                : UNSTICK_NOT_STARTED
+              : state.kind === 'pending'
+                ? UNSTICK_RUNNING
+                : 'Fix the findings SonarCloud lists at the check run link and push.',
             '',
             HOW_TO_GRANT,
           ]),

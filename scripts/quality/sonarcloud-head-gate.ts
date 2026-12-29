@@ -115,9 +115,9 @@ export function classifySonarRuns(
       run.name === identity.checkName &&
       run.head_sha === headSha
   );
-  if (genuine.length === 0) return { kind: 'missing' };
   // Newest first. A re-analysis of the same commit creates a new run with a higher id.
-  const run = [...genuine].sort((a, b) => b.id - a.id)[0]!;
+  const run = [...genuine].sort((a, b) => b.id - a.id)[0];
+  if (!run) return { kind: 'missing' };
   if (run.status !== 'completed') return { kind: 'pending', run };
   if (run.conclusion === 'success') return { kind: 'success', run };
   if (run.conclusion === 'failure') return { kind: 'failure', run };
@@ -194,7 +194,7 @@ export async function evaluateException(
         login,
         url: review.url,
         submittedAt: review.submittedAt,
-        reason: marker[1]!.trim(),
+        reason: (marker[1] ?? '').trim(),
       },
       ignored,
     };
@@ -210,31 +210,59 @@ export interface GateDecision {
   headline: string;
 }
 
-/** Combine the SonarCloud state, any exception, and the configured modes. */
+export interface DecisionTiming {
+  /** Minutes between the push (SonarCloud suite creation) and this check; null if unknown. */
+  minutesSincePush: number | null;
+  /** True when no SonarCloud run started within the start window: SonarCloud skipped it. */
+  skipped: boolean;
+}
+
+/**
+ * Combine the SonarCloud state, any exception, and the configured modes.
+ *
+ * `onFailure` governs every result SonarCloud produced or is producing that is not
+ * green: a failed or other non-success conclusion, and an analysis still running (it
+ * will finish, so re-running the failed jobs afterwards always resolves it).
+ * `onMissing` governs only the case where SonarCloud has not started on the commit, the
+ * case measured as noisy (about a quarter of pushes are never analysed).
+ */
 export function decide(
   state: SonarState,
   grant: ExceptionGrant | null,
   modes: { onFailure: GateMode; onMissing: GateMode },
-  waitedMinutes: number
+  timing: DecisionTiming
 ): GateDecision {
   if (state.kind === 'success') {
     return { verdict: 'pass', headline: 'SonarCloud quality gate passed on this exact commit.' };
   }
-  const missing = state.kind === 'missing' || state.kind === 'pending';
-  const headline = missing
-    ? state.kind === 'missing'
-      ? `SonarCloud has not analysed this commit: no SonarCloud result appeared within ${waitedMinutes} minutes of the push. This is not a finding against your code.`
-      : `SonarCloud started analysing this commit but had not finished after ${waitedMinutes} minutes.`
-    : state.kind === 'failure'
-      ? `SonarCloud quality gate failed on this commit (${state.run.output?.title ?? 'no title'}).`
-      : `SonarCloud did not pass on this commit: its result is "${state.run.conclusion ?? 'unknown'}", not success.`;
+  const since =
+    timing.minutesSincePush === null
+      ? 'GitHub has no SonarCloud suite for this commit'
+      : `${timing.minutesSincePush} minutes after the push`;
+  let headline: string;
+  switch (state.kind) {
+    case 'missing':
+      headline = timing.skipped
+        ? `SonarCloud has not analysed this commit: no SonarCloud result ${since}. SonarCloud skips some pushes; this is not a finding against your code.`
+        : `SonarCloud has not started on this commit yet (${since}).`;
+      break;
+    case 'pending':
+      headline = `SonarCloud is still analysing this commit (${since}); there is no result to check yet.`;
+      break;
+    case 'failure':
+      headline = `SonarCloud quality gate failed on this commit (${state.run.output?.title ?? 'no title'}).`;
+      break;
+    case 'not-green':
+      headline = `SonarCloud did not pass on this commit: its result is "${state.run.conclusion ?? 'unknown'}", not success.`;
+      break;
+  }
   if (grant) {
     return {
       verdict: 'pass-with-exception',
       headline: `${headline} Passing on an exception approved by ${grant.login}: ${grant.reason}`,
     };
   }
-  const mode = missing ? modes.onMissing : modes.onFailure;
+  const mode = state.kind === 'missing' ? modes.onMissing : modes.onFailure;
   return { verdict: mode === 'block' ? 'block' : 'report', headline };
 }
 

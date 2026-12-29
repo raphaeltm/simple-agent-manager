@@ -101,6 +101,45 @@ Boundary guidance and sanctioned Valibot patterns are in
 `.claude/rules/51-runtime-boundary-validation.md`. Current helpers live in
 `packages/worker-core/src/runtime-validation.ts` and `apps/api/src/schemas/_validator.ts`.
 
+## SonarCloud on PR head
+
+`pnpm quality:sonarcloud-head` (`check-sonarcloud-head.ts`, logic in `sonarcloud-head-gate.ts`)
+is the CI job `SonarCloud on PR head`. SonarCloud runs as Automatic Analysis, a GitHub App
+(`sonarqubecloud`, app id 12526) that posts the check run `SonarCloud Code Analysis`; no workflow
+produced it before, so a red or absent result never failed CI. The job runs on ready PRs after
+every other job (same `needs` as the gate, which depends on it), reads the newest run from that
+app on `github.event.pull_request.head.sha` once, and never sleeps on a runner: "re-run failed
+jobs" is the retry. Main pushes are not gated (`deploy.yml`: SonarCloud must not hold back a
+release).
+
+| SonarCloud on the head                      | Switch in ci.yml             | Message                                                        |
+| ------------------------------------------- | ---------------------------- | -------------------------------------------------------------- |
+| success                                     | none                         | passes                                                         |
+| failure or another non-success conclusion   | `SONARCLOUD_GATE_ON_FAILURE` | quality gate failed / not success                              |
+| analysis still running                      | `SONARCLOUD_GATE_ON_FAILURE` | still analysing; re-run failed jobs when it finishes           |
+| no run, under 20 min after the push         | `SONARCLOUD_GATE_ON_MISSING` | not started yet; re-run when it posts                          |
+| no run, 20+ min after the push, or no suite | `SONARCLOUD_GATE_ON_MISSING` | SonarCloud skipped this commit; not a finding against the code |
+
+Each switch is `block` or `report`; any other value blocks. An API failure fails closed unless
+both switches are `report`. The only exception is a review (Approve or Comment) by a GitHub user
+with live `admin` permission, submitted on the exact head commit, never edited by anyone else,
+containing `SonarCloud exception: <reason>`. Labels and the PR body are never read.
+
+### Measurements (2026-12-29)
+
+- Last 100 merged PRs (merged 2026-12-25T23:00Z to 2026-12-29T13:01Z), merged head: 84 success,
+  14 failure (13 `new_security_rating`, 1 `new_duplicated_lines_density`), 2 no result.
+- 1,152 PR pushes 2026-12-20..29: 292 (25%) never analysed. The skip rate did not rise with load,
+  an analysis already running on the PR, or file type; skips cluster in time (P(skip | previous
+  push skipped) 0.49 against 0.25), and the next push on the same PR was analysed 43% of the time.
+- 860 analyses: start lag median 17 s, p99 838 s, max 878 s; duration median 497 s, p99 879 s.
+- SonarCloud's last analysis of `main` is 2026-12-15.
+- Open ready PRs at the time: 6 success, 5 no result, 0 failure.
+
+Both switches ship as `report` (project policy f9ae7f88). Blocking on failure has measured noise
+of zero beyond the incident class (every red merge is an instance of it); blocking on a missing
+result would stop about a quarter of pushes, so it is the owner's call.
+
 ## Agent instruction delivery and budget
 
 `pnpm quality:agent-context-budget` reports what each agent harness loads and when. The

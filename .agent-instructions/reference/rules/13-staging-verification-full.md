@@ -106,7 +106,14 @@ Local tests run against Miniflare mocks. CI runs unit tests in isolation. Neithe
 
 All checks — including **SonarCloud Code Analysis** — MUST pass before merge. SonarCloud provides valuable feedback on code quality, duplication, and potential bugs. Treat its findings the same as any other CI failure: investigate, fix, and only merge when green.
 
-GitHub may label some checks as informational, advisory, or not strictly required by branch protection. If the check is red or reports failure, agents must still treat it as a real merge blocker. Failed PR Evidence, SonarCloud, lint-adjacent, quality, or evidence checks must be inspected and resolved before merge. Do not summarize them away as "non-blocking" unless the repository explicitly documents that exact check as non-blocking or a human explicitly approves the exception in the PR.
+CI reads SonarCloud's result for you. The `SonarCloud on PR head` job (`scripts/quality/check-sonarcloud-head.ts`) runs on every ready PR after the rest of the suite, reads the SonarCloud app's check run on the exact head commit, and the required `Durable Object Workers` gate depends on it. Do not report "SonarCloud passed" from memory or from an older commit: quote that job's summary, which names the check run, its conclusion and completion time.
+
+- **Red, or still running:** governed by `SONARCLOUD_GATE_ON_FAILURE` in ci.yml. Fix the findings and push; for a run that was still going, re-run the failed jobs once it finishes (`gh run rerun <run-id> --failed`).
+- **No result:** SonarCloud skips some pushes (about a quarter in December 2026) and posts nothing. Governed by `SONARCLOUD_GATE_ON_MISSING`. Re-run the failed jobs if a result appears later, or push a new commit.
+- **Both switches are `report` for now** (warning only) while the measured noise is reviewed. A warning from this job still means SonarCloud is not green on this commit, and the rule above still applies.
+- **Exception:** only the repository owner can grant one, by submitting a review (Approve or Comment) on the exact head commit whose text contains `SonarCloud exception: <reason>`; then re-run the failed jobs. Reviews by apps or agents, by non-admins, on older commits, or edited by someone else do not count. A label or PR-body note is not an exception.
+
+GitHub may label some checks as informational, advisory, or not strictly required by branch protection. If the check is red or reports failure, agents must still treat it as a real merge blocker. Failed PR Evidence, SonarCloud, lint-adjacent, quality, or evidence checks must be inspected and resolved before merge. Do not summarize them away as "non-blocking" unless the repository explicitly documents that exact check as non-blocking or a human explicitly approves the exception in the PR (for SonarCloud, only the owner's review described above).
 
 ### 1. Staging Deployment Must Be Green
 

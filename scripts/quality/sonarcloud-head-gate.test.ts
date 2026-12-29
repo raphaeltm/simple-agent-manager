@@ -196,6 +196,23 @@ describe('a check run that only looks like SonarCloud', () => {
     expect(result.state?.kind).toBe('missing');
   });
 
+  it('ignores a green run from the SonarCloud app under a different check name', async () => {
+    const result = await run({
+      runs: [[failedRun({ id: 100 }), sonarRun({ id: 201, name: 'Other check' })]],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.state?.kind).toBe('failure');
+  });
+
+  it.each([
+    ['the SonarCloud app id with another slug', { id: SONAR_APP.id, slug: 'look-alike' }],
+    ['the SonarCloud slug with another app id', { id: 4242, slug: SONAR_APP.slug }],
+  ])('requires both app id and slug: ignores a green run with %s', async (_, app) => {
+    const result = await run({ runs: [[failedRun({ id: 100 }), sonarRun({ id: 202, app })]] });
+    expect(result.exitCode).toBe(1);
+    expect(result.state?.kind).toBe('failure');
+  });
+
   it('ignores a SonarCloud run for a different commit', async () => {
     const result = await run({ runs: [[sonarRun({ head_sha: OLDER })]] });
     expect(result.state?.kind).toBe('missing');
@@ -204,48 +221,61 @@ describe('a check run that only looks like SonarCloud', () => {
 });
 
 describe('no SonarCloud result on the head', () => {
-  it('fails with a plainly worded missing-result message once the start deadline passed', async () => {
-    // Rerun two hours after the push: the deadline counts from the push, so no waiting.
+  it('fails with a plainly worded skipped-result message 20+ minutes after the push', async () => {
     const result = await run({ runs: [[]] }, {}, T0 + 2 * 60 * 60_000);
     expect(result.exitCode).toBe(1);
     expect(result.state?.kind).toBe('missing');
-    expect(result.sleeps).toEqual([]);
-    expect(result.output).toContain('SonarCloud has not analysed this commit');
-    expect(result.output).toContain('This is not a finding against your code.');
+    expect(result.output).toContain(
+      'SonarCloud has not analysed this commit: no SonarCloud result 120 minutes after the push'
+    );
+    expect(result.output).toContain('this is not a finding against your code');
     expect(result.output).toContain('push a new commit');
   });
 
-  it('waits for the result to start, then passes when it arrives green', async () => {
-    const result = await run({ runs: [[], [], [sonarRun({ status: 'in_progress', conclusion: null })], [sonarRun()]] });
-    expect(result.exitCode).toBe(0);
-    expect(result.sleeps).toEqual([30_000, 30_000, 30_000]);
-  });
-
-  it('gives up 20 minutes after the push by default', async () => {
-    const result = await run({ runs: [[]] });
+  it('says "not started yet" inside the start window, and still decides without waiting', async () => {
+    const result = await run({ runs: [[]] }, {}, T0 + 5 * 60_000);
     expect(result.exitCode).toBe(1);
-    // Started one minute after the push; 19 more minutes of 30-second polls.
-    expect(result.sleeps.length).toBe(38);
+    expect(result.output).toContain(
+      'SonarCloud has not started on this commit yet (5 minutes after the push)'
+    );
+    expect(result.output).toContain('re-run the failed jobs');
+    expect(result.sleeps).toEqual([]);
   });
 
-  it('bounds a started analysis by the 45-minute total wait', async () => {
-    const result = await run({ runs: [[sonarRun({ status: 'in_progress', conclusion: null })]] });
+  it('never sleeps on the runner: one read of the check runs decides', async () => {
+    const result = await run({
+      runs: [[sonarRun({ status: 'in_progress', conclusion: null })], [sonarRun()]],
+    });
+    expect(result.sleeps).toEqual([]);
+    expect(result.calls.filter((call) => call.endsWith('/check-runs'))).toHaveLength(1);
+  });
+
+  it('a run still in progress is not green, and falls under the failure switch', async () => {
+    const running = [[sonarRun({ status: 'in_progress', conclusion: null })]];
+    const blocked = await run({ runs: running }, { SONARCLOUD_GATE_ON_MISSING: 'report' });
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.state?.kind).toBe('pending');
+    expect(blocked.output).toContain('SonarCloud is still analysing this commit');
+    const reported = await run({ runs: running }, { SONARCLOUD_GATE_ON_FAILURE: 'report' });
+    expect(reported.exitCode).toBe(0);
+  });
+
+  it('treats a commit with no SonarCloud suite at all as skipped', async () => {
+    const result = await run({ runs: [[]], suiteCreatedAt: null });
     expect(result.exitCode).toBe(1);
-    expect(result.state?.kind).toBe('pending');
-    expect(result.sleeps.length).toBe(90);
-    expect(result.output).toContain('had not finished after');
-  });
-
-  it('measures from job start when GitHub has no SonarCloud suite for the commit', async () => {
-    const result = await run({ runs: [[]], suiteCreatedAt: null }, {}, T0 + 2 * 60 * 60_000);
-    expect(result.sleeps.length).toBe(40);
+    expect(result.output).toContain('GitHub has no SonarCloud suite for this commit');
     expect(result.output).toContain('no SonarCloud suite on this commit');
   });
 
   it('report mode warns on a missing result instead of failing', async () => {
-    const result = await run({ runs: [[]] }, { SONARCLOUD_GATE_ON_MISSING: 'report' }, T0 + 7_200_000);
+    const result = await run(
+      { runs: [[]] },
+      { SONARCLOUD_GATE_ON_MISSING: 'report' },
+      T0 + 7_200_000
+    );
     expect(result.exitCode).toBe(0);
     expect(result.decision?.verdict).toBe('report');
+    expect(result.output).toContain('::warning title=SonarCloud (report-only)::');
   });
 
   it('keeps the two switches independent', async () => {
@@ -255,15 +285,46 @@ describe('no SonarCloud result on the head', () => {
   });
 });
 
+describe('report-only is inert', () => {
+  const REPORT = { SONARCLOUD_GATE_ON_FAILURE: 'report', SONARCLOUD_GATE_ON_MISSING: 'report' };
+  const FORGED_REVIEW = review({ login: 'simple-agent-manager', type: 'Bot' });
+
+  it.each([
+    ['green', { runs: [[sonarRun()]] }],
+    ['red', { runs: [[failedRun()]] }],
+    ['neutral', { runs: [[sonarRun({ conclusion: 'neutral' })]] }],
+    ['still running', { runs: [[sonarRun({ status: 'in_progress', conclusion: null })]] }],
+    ['skipped', { runs: [[]] }],
+    ['no suite', { runs: [[]], suiteCreatedAt: null }],
+    ['red with a forged exception', { runs: [[failedRun()]], reviews: [FORGED_REVIEW] }],
+    ['GitHub API down', { runs: [[]], failingRunCalls: 10 }],
+  ] as Array<[string, GitHubState]>)('exits 0 when the head is %s', async (_, state) => {
+    const result = await run(state, REPORT, T0 + 7_200_000);
+    expect(result.exitCode).toBe(0);
+    expect(result.output).not.toContain('::error');
+  });
+
+  it('exits 0 on a malformed head SHA too', async () => {
+    const result = await run({ runs: [[]] }, { ...REPORT, SONARCLOUD_HEAD_SHA: 'nope' });
+    expect(result.exitCode).toBe(0);
+  });
+});
+
 describe('the admin exception', () => {
   const ADMIN = 'raphaeltm';
   const permissions = { [ADMIN]: 'admin', writer: 'write' };
 
   it('passes a red head when the admin approved an exception on that exact commit', async () => {
-    const result = await run({ runs: [[failedRun()]], reviews: [review({ login: ADMIN })], permissions });
+    const result = await run({
+      runs: [[failedRun()]],
+      reviews: [review({ login: ADMIN })],
+      permissions,
+    });
     expect(result.exitCode).toBe(0);
     expect(result.decision?.verdict).toBe('pass-with-exception');
-    expect(result.output).toContain('exception approved by raphaeltm: the flagged regex is not user-controlled');
+    expect(result.output).toContain(
+      'exception approved by raphaeltm: the flagged regex is not user-controlled'
+    );
     expect(result.output).toContain('::notice title=SonarCloud exception::');
   });
 
@@ -282,16 +343,32 @@ describe('the admin exception', () => {
   });
 
   it.each([
-    ['an agent (GitHub App bot) review', review({ login: 'simple-agent-manager', type: 'Bot' }), 'not a person'],
+    [
+      'an agent (GitHub App bot) review',
+      review({ login: 'simple-agent-manager', type: 'Bot' }),
+      'not a person',
+    ],
     ['a non-admin person', review({ login: 'writer' }), 'has write permission'],
-    ['an admin review on an older commit', review({ login: ADMIN, commit: OLDER }), `not on the head ${HEAD}`],
+    [
+      'an admin review on an older commit',
+      review({ login: ADMIN, commit: OLDER }),
+      `not on the head ${HEAD}`,
+    ],
     [
       "an admin's review whose text an agent edited",
       review({ login: ADMIN, edited: true, editor: 'simple-agent-manager' }),
       'edited by simple-agent-manager',
     ],
-    ['an admin review edited by an unknown account', review({ login: ADMIN, edited: true, editor: null }), 'edited by an unknown account'],
-    ['a changes-requested review', review({ login: ADMIN, state: 'CHANGES_REQUESTED' }), 'review state is CHANGES_REQUESTED'],
+    [
+      'an admin review edited by an unknown account',
+      review({ login: ADMIN, edited: true, editor: null }),
+      'edited by an unknown account',
+    ],
+    [
+      'a changes-requested review',
+      review({ login: ADMIN, state: 'CHANGES_REQUESTED' }),
+      'review state is CHANGES_REQUESTED',
+    ],
   ])('ignores %s and fails', async (_, fixture, why) => {
     const result = await run({ runs: [[failedRun()]], reviews: [fixture], permissions });
     expect(result.exitCode).toBe(1);
@@ -301,7 +378,10 @@ describe('the admin exception', () => {
   });
 
   it('ignores an admin approval that does not state an exception', async () => {
-    const reviews = [review({ login: ADMIN, body: 'LGTM' }), review({ login: ADMIN, body: 'SonarCloud exception:   ' })];
+    const reviews = [
+      review({ login: ADMIN, body: 'LGTM' }),
+      review({ login: ADMIN, body: 'SonarCloud exception:   ' }),
+    ];
     const result = await run({ runs: [[failedRun()]], reviews, permissions });
     expect(result.exitCode).toBe(1);
     expect(result.output).not.toContain('exception ignored');
@@ -328,6 +408,7 @@ describe('failing closed', () => {
   it('retries a transient API failure', async () => {
     const result = await run({ runs: [[sonarRun()]], failingRunCalls: 2 });
     expect(result.exitCode).toBe(0);
+    expect(result.sleeps).toEqual([5_000, 5_000]);
   });
 
   it('only warns about an API failure while both switches are report-only', async () => {

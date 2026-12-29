@@ -41,43 +41,49 @@ Coordinator: task 01MAT689Y04HJPDHQ1PPS3RB9H. Do not merge without its OK.
 
 ## Design
 
-- New job `sonarcloud` (`SonarCloud on PR head`), ready PRs only, in the gate's `needs`.
-  Runs `scripts/quality/check-sonarcloud-head.ts`, which reads the check runs on
-  `github.event.pull_request.head.sha` filtered to app id 12526 / slug `sonarqubecloud` /
-  the check name, newest run decides.
-- Waits: missing if no run has started 20 min after the push (suite `created_at`), total wait
-  capped at 45 min. Reruns decide at once.
-- Two switches in ci.yml: `SONARCLOUD_GATE_ON_FAILURE`, `SONARCLOUD_GATE_ON_MISSING`
-  (`block`|`report`; anything else blocks). Shipped report-only pending Raphaël's call.
+- New job `sonarcloud` (`SonarCloud on PR head`), ready PRs only, in the gate's `needs`. It
+  `needs` the same jobs as the gate (minus itself) and runs with `!cancelled()`, so it reads
+  SonarCloud once, after the rest of the suite, and never sleeps on a runner (coordinator
+  request: runners are congested). "Re-run failed jobs" is the retry.
+- Reads the check runs on `github.event.pull_request.head.sha` filtered to app id 12526 /
+  slug `sonarqubecloud` / the check name; the newest run decides.
+- Two switches in ci.yml: `SONARCLOUD_GATE_ON_FAILURE` (red, other non-success, still
+  running) and `SONARCLOUD_GATE_ON_MISSING` (no run started) — `block`|`report`; anything else
+  blocks. Shipped report-only pending Raphaël's call (coordinator is asking him: block on red,
+  missing stays report-only).
+- Missing: "not started yet" within 20 min of the push, "SonarCloud skipped this commit"
+  after that (observed max start lag 878 s).
 - Exception: a review (Approve or Comment) by a `User` with live `admin` permission, on the
   exact head commit, not edited by anyone else, containing `SonarCloud exception: <reason>`.
   Then re-run failed jobs.
-- No PR-body attestation: the gate's job summary names the check run, conclusion and
-  completion time; an agent-written line would add nothing CI does not already read.
+- No validated PR-body attestation: the job summary names the check run, conclusion and
+  completion time. The PR template gets one soft (unvalidated) checkbox asking agents to quote it.
 
 ## Implementation Checklist
 
 - [x] `scripts/quality/sonarcloud-head-gate.ts` (classification, exception, decision, client)
-- [x] `scripts/quality/check-sonarcloud-head.ts` (bounded wait, summary, annotations)
+- [x] `scripts/quality/check-sonarcloud-head.ts` (decide once, summary, annotations)
 - [x] `pnpm quality:sonarcloud-head`
-- [x] ci.yml job + gate `needs`
+- [x] ci.yml job (needs = gate's needs) + gate `needs`
 - [x] Behavioral tests through the real entry point and a fake GitHub API
-- [ ] Workflow simulator tests (job runs on ready PRs only; gate fails when it fails)
-- [ ] Discrimination: delete each guard once, confirm its test goes red
-- [ ] Staging reference + PR template + scripts/quality/README.md updated
-- [ ] Report findings to coordinator before any blocking switch
+- [x] Workflow simulator tests (ready PRs only; after the suite; gate fails when it fails)
+- [x] Discrimination: delete each guard once, confirm its test goes red
+- [x] Staging reference + PR template + scripts/quality/README.md updated
+- [x] Findings reported to coordinator before any blocking switch
+- [x] Live run of the real script against all open ready PRs (report: 11/11 exit 0)
 - [ ] Real CI run on this PR shows the job reading the real SonarCloud run
 
 ## Acceptance Criteria
 
-- [ ] A head whose SonarCloud run failed fails the gate in block mode (incident test)
-- [ ] A green head passes (control)
-- [ ] A missing result fails with a distinct, plain message in block mode
-- [ ] An admin exception on the exact head passes; bot, non-admin, older-commit, edited, and
+- [x] A head whose SonarCloud run failed fails the gate in block mode (incident test)
+- [x] A green head passes (control)
+- [x] A missing result fails with a distinct, plain message in block mode
+- [x] An admin exception on the exact head passes; bot, non-admin, older-commit, edited, and
       wrong-state reviews do not
-- [ ] A same-named run from another app is ignored
-- [ ] Draft PRs and main pushes do not run the job
-- [ ] Written rule and PR template match what CI does
+- [x] A same-named run from another app is ignored
+- [x] Draft PRs and main pushes do not run the job
+- [x] Report-only is inert (tests + live run)
+- [x] Written rule and PR template match what CI does
 
 ## Residual Risks
 
