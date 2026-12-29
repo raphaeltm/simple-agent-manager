@@ -107,7 +107,7 @@ function withoutFences(body: string): string {
       if (run) fence = { marker: run.charAt(0), width: run.length };
       else visible.push(line);
     } else if (
-      run.charAt(0) === fence.marker &&
+      run.startsWith(fence.marker) &&
       run.length >= fence.width &&
       /^[ \t]*$/.test(line.slice(prefix.length))
     ) {
