@@ -47,8 +47,10 @@ import {
 import type { Env } from '../../src/env';
 import { AppError } from '../../src/middleware/error';
 import { chatRoutes } from '../../src/routes/chat';
+import { nodeLifecycleRoutes } from '../../src/routes/node-lifecycle';
 import { agentSessionSuspendResumeRoutes } from '../../src/routes/workspaces/agent-session-suspend-resume';
 import { agentSessionRoutes } from '../../src/routes/workspaces/agent-sessions';
+import { lifecycleRoutes } from '../../src/routes/workspaces/lifecycle';
 import { emptyResult, resolveCleanupConfig } from '../../src/scheduled/node-cleanup/shared';
 import { sweepStaleStoppedWorkspaces } from '../../src/scheduled/node-cleanup/workspace-phases';
 import { runSessionSleepLifecycleRepair } from '../../src/scheduled/session-sleep-lifecycle-repair';
@@ -207,6 +209,14 @@ vi.mock('../../src/services/jwt', async (importOriginal) => ({
     return 'workspace-callback-token';
   },
   signCurrentWorkspaceCallbackToken: async () => 'workspace-callback-token',
+  // The stand-in tokens carry the generation they were last minted for, checked for real.
+  verifyCallbackToken: async (token: string, env: Env) => {
+    const scope = token === 'node-callback-token' ? 'node' : 'workspace';
+    const callbackGeneration = mintedGenerations[scope].at(-1) ?? null;
+    const workspace = scope === 'node' ? NODE_ID : WORKSPACE_ID;
+    await assertCallbackCredentialGenerationCurrent(env, scope, workspace, callbackGeneration);
+    return { workspace, type: 'callback', scope, callbackGeneration };
+  },
 }));
 
 const PROJECT_ID = 'project-1';
@@ -220,6 +230,9 @@ const HOME_BYTES = 4;
 const HOME_SHA256 = 'ab'.repeat(32);
 const AGENT_PATH = `/workspaces/${WORKSPACE_ID}/agent-sessions/${AGENT_SESSION_ID}`;
 const CAPABILITIES_PATH = buildVmPromptDeliveryCapabilitiesPath(WORKSPACE_ID);
+
+/** The two calls a starting container makes to SAM before its session is restored. */
+type ReadyCall = 'node' | 'workspace';
 
 /**
  * The vm-agent process inside the Instant container. It answers only while the
@@ -252,6 +265,8 @@ class ContainerVmAgent {
     baseBranch: string;
     callbackToken: string;
   }[] = [];
+  /** Ready calls that get no answer: the container's own network failed. */
+  readonly lostReadyCalls = new Set<ReadyCall>();
   /** Holds a restore open so a test can observe the wake mid-flight. */
   restoreGate: Promise<void> | null = null;
   private notifyRestoreStarted: (() => void) | null = null;
@@ -259,15 +274,24 @@ class ContainerVmAgent {
     this.notifyRestoreStarted = resolve;
   });
 
-  constructor(private readonly captureSnapshot: () => Promise<void>) {}
+  constructor(
+    private readonly captureSnapshot: () => Promise<void>,
+    private readonly reportReady: (call: ReadyCall) => Promise<void>
+  ) {}
 
   get runtimeIdentity(): string {
     return `runtime-${this.starts}`;
   }
 
-  start(): void {
+  /** As `runStandaloneMode` does: the process reports its node ready as soon as it is up. */
+  async start(): Promise<void> {
     this.running = true;
     this.starts += 1;
+    await this.ready('node');
+  }
+
+  private async ready(call: ReadyCall): Promise<void> {
+    if (!this.lostReadyCalls.has(call)) await this.reportReady(call);
   }
 
   stop(): void {
@@ -287,6 +311,8 @@ class ContainerVmAgent {
         return Response.json({ error: 'UNAUTHORIZED' }, { status: 401 });
       const metadata = (await request.json()) as ContainerVmAgent['hydratedWorkspaces'][number];
       this.hydratedWorkspaces.push(metadata);
+      // The standalone agent reports the workspace ready before it answers the create request.
+      if (this.workspaceStatus === 201) await this.ready('workspace');
       return this.workspaceStatus === 201
         ? Response.json({ id: metadata.workspaceId, status: 'running' }, { status: 201 })
         : Response.json({ error: 'HYDRATION_REFUSED' }, { status: this.workspaceStatus });
@@ -624,7 +650,33 @@ describe('Instant session wake after idle sleep', () => {
     app.route('/api/projects/:projectId/sessions', chatRoutes);
     app.route('/api/workspaces', agentSessionRoutes);
     app.route('/api/workspaces', agentSessionSuspendResumeRoutes);
+    app.route('/api/workspaces', lifecycleRoutes);
+    app.route('/api/nodes', nodeLifecycleRoutes);
     return app;
+  }
+
+  /** A ready call as the container sends it, through the real callback routes. */
+  async function reportReady(call: ReadyCall): Promise<void> {
+    const path =
+      call === 'node' ? `/api/nodes/${NODE_ID}/ready` : `/api/workspaces/${WORKSPACE_ID}/ready`;
+    const response = await routesApp().request(
+      path,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${call}-callback-token`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'running' }),
+      },
+      env,
+      {
+        waitUntil: (promise: Promise<unknown>) => background.push(promise),
+        passThroughOnException: () => {},
+        props: {},
+      } as unknown as ExecutionContext
+    );
+    expect(response.status, await response.text()).toBe(200);
   }
 
   /** A chat action as the browser sends it, through the real chat routes. */
@@ -803,7 +855,7 @@ describe('Instant session wake after idle sleep', () => {
         }),
       },
     });
-    vmAgent = new ContainerVmAgent(captureSnapshot);
+    vmAgent = new ContainerVmAgent(captureSnapshot, reportReady);
     // Substitute only the SDK compute boundary; keep the real guarded startup admission.
     vi.spyOn(Container.prototype, 'startAndWaitForPorts').mockImplementation(async () =>
       vmAgent.start()
@@ -1308,7 +1360,7 @@ describe('Instant session wake after idle sleep', () => {
     expect(vmAgent.running).toBe(false);
     expect(restorableGeneration()).toBe(generation);
     expect(runtimeRows().snapshot).toEqual(SLEPT_ROWS.snapshot);
-    expect(runtimeRows().node).not.toEqual(AWAKE_ROWS.node);
+    expect(runtimeRows().agentSession).not.toEqual(AWAKE_ROWS.agentSession);
     expect(vmAgent.prompts).toEqual([]);
   });
 
@@ -1634,26 +1686,61 @@ describe('Instant session wake after idle sleep', () => {
       }
     );
 
-    it('stops waiting, visibly, once the recovery is exhausted', async () => {
-      await crashContainer();
-      vmAgent.restoreAnswer = { status: 'failed' };
-
-      const deliveryId = await sendFollowUp('Are you still there?');
-      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
-        deliveryState: 'retry_wait',
+    // A restored container reports its node and its workspace ready, each on its own, before its
+    // session is restored. A failed restore leaves whichever of those rows arrived.
+    describe.each<[string, ReadyCall[]]>([
+      ['reported itself ready', []],
+      ['reported only its node ready', ['workspace']],
+      ['reported only its workspace ready', ['node']],
+      ['reported nothing ready', ['node', 'workspace']],
+    ])('after a restore failed in a container that %s', (_reported, lostCalls) => {
+      beforeEach(async () => {
+        for (const call of lostCalls) vmAgent.lostReadyCalls.add(call);
+        await crashContainer();
+        vmAgent.restoreAnswer = { status: 'failed' };
       });
-      await runNextAttempt(deliveryId);
-      await runNextAttempt(deliveryId);
 
-      expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
-        deliveryState: 'failed',
+      it('answers the message once when the next restore succeeds', async () => {
+        const deliveryId = await sendFollowUp('Are you still there?');
+        expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+          deliveryState: 'retry_wait',
+        });
+        expect(runtimeRows()).toMatchObject({
+          node: { status: lostCalls.includes('node') ? 'recovery' : 'running' },
+          workspace: { status: lostCalls.includes('workspace') ? 'recovery' : 'running' },
+          agentSession: { status: 'recovery' },
+        });
+
+        vmAgent.restoreAnswer = { status: 'restored', degradation: 'none', skipped: [] };
+        await runNextAttempt(deliveryId);
+
+        expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+          deliveryState: 'acked',
+        });
+        expect(vmAgent.starts).toBe(2);
+        expect(vmAgent.prompts).toEqual(['Are you still there?']);
+        expect(runtimeRows()).toEqual(AWAKE_ROWS);
       });
-      // Both attempts the recovery allows, and no more.
-      expect(vmAgent.starts).toBe(DEFAULT_CF_CONTAINER_RECOVERY_MAX_ATTEMPTS);
-      expect(vmAgent.prompts).toEqual([]);
-      expect(runtimeRows()).toMatchObject({
-        node: { status: 'error' },
-        workspace: { status: 'error' },
+
+      it('stops waiting, visibly, once the recovery is exhausted', async () => {
+        const deliveryId = await sendFollowUp('Are you still there?');
+        await runNextAttempt(deliveryId);
+        await runNextAttempt(deliveryId);
+
+        expect(mailbox.getMessage(projectDataSql(), deliveryId)).toMatchObject({
+          deliveryState: 'failed',
+        });
+        // Both attempts the recovery allows, and no more.
+        expect(vmAgent.starts).toBe(DEFAULT_CF_CONTAINER_RECOVERY_MAX_ATTEMPTS);
+        expect(vmAgent.prompts).toEqual([]);
+        expect(runtimeRows()).toMatchObject({
+          node: { status: 'error' },
+          workspace: { status: 'error' },
+          agentSession: { status: 'error' },
+        });
+        expect(d1.prepare('SELECT status FROM tasks WHERE id = ?').get(TASK_ID)).toEqual({
+          status: 'failed',
+        });
       });
     });
 
@@ -1706,9 +1793,15 @@ describe('Instant session wake after idle sleep', () => {
         'dead_target',
       ],
       ['its agent ended', `UPDATE agent_sessions SET status = 'stopped'`, 'terminal_target'],
+      [
+        'its node is unhealthy without a recovery',
+        `UPDATE nodes SET status = 'running'; UPDATE workspaces SET status = 'running';
+         UPDATE agent_sessions SET status = 'running'`,
+        'dead_target',
+      ],
     ])('still refuses the message at once when %s', async (_gone, sql, terminalReason) => {
       await crashContainer();
-      d1.prepare(sql).run();
+      d1.exec(sql);
 
       const deliveryId = await sendFollowUp('Are you still there?');
 
@@ -1740,10 +1833,10 @@ describe('Instant session wake after idle sleep', () => {
         );
       }),
     ]);
-    // Midpoint: the wake writer has claimed the rows, and it marks the node unhealthy too.
+    // Midpoint: the container reported itself ready, but its session is not restored yet.
     expect(runtimeRows()).toMatchObject({
-      node: { status: 'recovery', health_status: 'unhealthy' },
-      workspace: { status: 'recovery' },
+      node: { status: 'running', health_status: 'healthy' },
+      workspace: { status: 'running' },
       agentSession: { status: 'recovery' },
       snapshot: { sleep_status: 'sleeping', asleep: 1 },
     });

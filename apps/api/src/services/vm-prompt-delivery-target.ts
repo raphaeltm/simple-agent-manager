@@ -112,19 +112,26 @@ function isSleepingContainer(runtime: string | null, sleepStatus: string | null)
   return runtime === 'cf-container' && sleepStatus === 'sleeping';
 }
 
+/** Statuses an Instant node and workspace hold from the start of a recovery to its commit. */
+const RECOVERY_ROW_STATUSES: ReadonlySet<string> = new Set(['recovery', 'running']);
+
 /**
- * Whether this Instant runtime is being recovered in place. `persistRuntimeRecovering` writes both
- * statuses and also marks the node `unhealthy` and the agent session `recovery`, so neither of
- * those means the runtime is gone (`.claude/rules/58`): its next request restores it
- * (`VmAgentContainer.ensureAwake`), and the capability probe is such a request. The wait is
- * bounded: an exhausted recovery writes `error` (`persistRuntimeRecoveryFailed`), which is
- * refused as terminal.
+ * Whether this Instant runtime is being recovered in place. `persistRuntimeRecovering` writes
+ * `recovery` on the node, the workspace and the agent session, and marks the node `unhealthy`, so
+ * none of those means the runtime is gone (`.claude/rules/58`): its next request restores it
+ * (`VmAgentContainer.ensureAwake`), and the capability probe is such a request.
+ *
+ * The restored container's own ready calls then set the node and the workspace to `running`, each
+ * on its own, before the restore has succeeded. Until `persistRuntimeRecovered` commits it, at
+ * least the agent session still reads `recovery`. The wait is bounded: an exhausted recovery
+ * writes `error` (`persistRuntimeRecoveryFailed`), which is refused as terminal.
  */
 function isRecoveringContainer(row: DeliveryTargetRow): boolean {
   return (
     row.node_runtime === 'cf-container' &&
-    row.node_status === 'recovery' &&
-    row.workspace_status === 'recovery'
+    RECOVERY_ROW_STATUSES.has(row.node_status ?? '') &&
+    RECOVERY_ROW_STATUSES.has(row.workspace_status ?? '') &&
+    [row.node_status, row.workspace_status, row.agent_session_status].includes('recovery')
   );
 }
 
