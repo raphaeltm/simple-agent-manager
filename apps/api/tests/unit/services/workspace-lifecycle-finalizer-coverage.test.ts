@@ -189,7 +189,7 @@ describe('workspace/node terminal writers route through shared lifecycle finaliz
       expect.arrayContaining([
         'durable-objects/vm-agent-container-runtime.ts',
         'routes/nodes.ts',
-        'services/instant-session.ts',
+        'services/instant-session-launch.ts',
         'services/node-provisioning-publish.ts',
         'services/node-resource-deletion.ts',
         'services/node-resource-lifecycle.ts',

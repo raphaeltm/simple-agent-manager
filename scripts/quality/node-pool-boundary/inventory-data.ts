@@ -483,7 +483,7 @@ export const ALLOCATION_ENTRYPOINT_INVENTORY: readonly AllocationEntrypointInven
     requiredEvidence: [{ kind: 'property', name: 'runtime', value: 'cf-container' }],
   },
   {
-    filePath: 'apps/api/src/services/instant-session.ts',
+    filePath: 'apps/api/src/services/instant-session-launch.ts',
     owner: 'continueInstantSessionLaunch',
     entrypoint: 'createWorkspaceOnNode',
     scope: 'service',
