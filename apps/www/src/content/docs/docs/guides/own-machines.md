@@ -73,11 +73,14 @@ add a cloud account to the same pool and choose at least one of its machines the
 
 ### Which chats a Mac should get
 
-SAM does not look at what a chat is about when it picks a machine. Give a Mac to the project that builds
-your app, and no other machine or cloud account, and all your chats in that project run on the Mac. In a
-pool with a Mac and other machines, a chat can start on any of them.
+For a single build, open **Chat options** above the new chat box and set **Required OS** to
+**macOS**. Writing “use a Mac” in the message alone does not affect where SAM starts the chat.
+For every build that uses a particular skill, set **Required OS** on that skill instead. You can
+also [set it on a profile, trigger or project](/docs/guides/compute-pools/#where-you-can-set-them).
 
-A project with its own compute pool keeps using that pool.
+Keep the Mac in the pool the project uses. If no Mac of yours in that pool can take the work,
+SAM reports the problem. It cannot rent a Mac or use a teammate's Mac. An **Instant container**
+runs Linux, so choose **Cloud VM or registered machine** for a profile that needs macOS.
 
 ## What runs on it
 

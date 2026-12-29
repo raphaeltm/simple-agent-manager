@@ -5,12 +5,13 @@ import { useNavigate } from 'react-router';
 
 import {
   EMPTY_RESOURCE_STATE,
+  formatRequiredOs,
   hasValidationErrors,
   type ResourceRequirementsFormState,
   ResourceRequirementsInput,
   validateResourceState,
 } from '../../components/resource-requirements';
-import type { NoProfilesQuickStart } from './profileWizardHelpers';
+import { getRuntimeSummary, type NoProfilesQuickStart } from './profileWizardHelpers';
 import type { ProfileWizardState, ProfileWizardStep } from './useProfileChoice';
 
 const WIZARD_STEPS: ProfileWizardStep[] = ['agent', 'work-type', 'runtime', 'resources', 'name'];
@@ -21,10 +22,6 @@ function getWizardSteps(skipAgent: boolean, runtime: AgentProfileRuntime | null)
     if (runtime === 'cf-container' && step === 'resources') return false;
     return true;
   });
-}
-
-function getWizardStepNumber(step: ProfileWizardStep, visibleSteps: ProfileWizardStep[]) {
-  return Math.max(1, visibleSteps.indexOf(step) + 1);
 }
 
 function getWizardNextStep(step: ProfileWizardStep, visibleSteps: ProfileWizardStep[]) {
@@ -41,12 +38,6 @@ function getWizardPreviousStep(step: ProfileWizardStep, visibleSteps: ProfileWiz
 
 function getAgentInitial(agent: AgentInfo) {
   return (agent.name.trim()[0] ?? agent.id[0] ?? 'A').toUpperCase();
-}
-
-function getRuntimeSummary(runtime: AgentProfileRuntime | null) {
-  if (runtime === 'cf-container') return 'Instant container';
-  if (runtime === 'vm') return 'Cloud VM';
-  return 'Auto runtime';
 }
 
 function canAdvanceWizard(profileWizard: ProfileWizardState) {
@@ -78,7 +69,7 @@ function getWizardDescription(step: ProfileWizardStep) {
   const descriptions: Record<ProfileWizardStep, string> = {
     agent: 'Choose the agent this profile should use.',
     'work-type': 'Pick whether this profile should work independently or stay conversational.',
-    runtime: 'Choose Instant for quick chat, or Cloud VM for heavier work.',
+    runtime: 'Choose Instant for a Linux container or use your compute pool.',
     resources: 'Set minimum resource requirements, or leave blank for defaults.',
     name: 'Use a short name that will be easy to pick later.',
   };
@@ -102,12 +93,13 @@ export function ProfileWizardPanel({
   suggestProfileName: (agentType: string | null, workType: TaskMode | null) => string;
 }>) {
   const instantNoteId = useId();
+  const macDefault = profileWizard.projectOs === 'macos';
   const skipAgentStep = agents.length === 1;
   const canProceed = canAdvanceWizard(profileWizard);
   const selectedWizardAgent =
     agents.find((agent) => agent.id === profileWizard.selectedAgentType) ?? agents[0] ?? null;
   const visibleWizardSteps = getWizardSteps(skipAgentStep, profileWizard.runtime);
-  const stepNumber = getWizardStepNumber(profileWizard.step, visibleWizardSteps);
+  const stepNumber = Math.max(1, visibleWizardSteps.indexOf(profileWizard.step) + 1);
   const totalSteps = visibleWizardSteps.length;
 
   const updateWizardStep = (step: ProfileWizardStep) => onUpdateProfileWizard({ step });
@@ -225,12 +217,19 @@ export function ProfileWizardPanel({
               selected={profileWizard.runtime === 'cf-container'}
               icon={<Zap size={20} />}
               title="Instant container"
-              description="Starts a chat workspace in a Cloudflare Container without a VM provisioning step."
+              description={
+                macDefault
+                  ? 'Use Linux instead of the project’s macOS default.'
+                  : 'Start a Linux chat in a Cloudflare Container.'
+              }
               describedBy={profileWizard.instantAvailable === true ? undefined : instantNoteId}
               onClick={() =>
                 onUpdateProfileWizard({
                   runtime: 'cf-container',
-                  resourceReqs: { ...EMPTY_RESOURCE_STATE },
+                  resourceReqs: {
+                    ...EMPTY_RESOURCE_STATE,
+                    requiredOs: macDefault ? 'linux' : undefined,
+                  },
                   workType: 'conversation',
                 })
               }
@@ -239,8 +238,8 @@ export function ProfileWizardPanel({
             <WorkTypeCard
               selected={profileWizard.runtime === 'vm'}
               icon={<Server size={20} />}
-              title="Cloud VM"
-              description="Uses the project's cloud provisioning path for larger or longer-running work."
+              title="Cloud VM or registered machine"
+              description="Choose macOS, Linux or the project default under Resources."
               onClick={() => onUpdateProfileWizard({ runtime: 'vm' })}
               disabled={profileWizard.saving}
             />
@@ -249,7 +248,7 @@ export function ProfileWizardPanel({
               <p id={instantNoteId} className="m-0 text-xs text-fg-muted sm:col-span-2">
                 {profileWizard.instantAvailable === false
                   ? 'Instant is not available on this installation: it needs Cloudflare Containers.'
-                  : 'Checking whether this installation can run Instant…'}
+                  : 'Checking whether this project can run Instant…'}
               </p>
             )}
           </div>
@@ -263,7 +262,8 @@ export function ProfileWizardPanel({
                 onUpdateProfileWizard({ resourceReqs: next })
               }
               disabled={profileWizard.saving}
-              inheritLabel="platform default"
+              inheritLabel="project default"
+              inheritedOs={profileWizard.projectOs}
               hideDisk
               errors={validateResourceState(profileWizard.resourceReqs)}
             />
@@ -288,6 +288,9 @@ export function ProfileWizardPanel({
               <strong className="text-fg-secondary">{selectedWizardAgent?.name ?? 'Agent'}</strong>{' '}
               · {profileWizard.workType === 'task' ? 'Build and open PRs' : 'Chat and explore'} ·{' '}
               {getRuntimeSummary(profileWizard.runtime)}
+              {profileWizard.resourceReqs.requiredOs && (
+                <> · {formatRequiredOs(profileWizard.resourceReqs.requiredOs)}</>
+              )}
               {profileWizard.runtime !== 'cf-container' && profileWizard.resourceReqs.minVcpu && (
                 <> · {profileWizard.resourceReqs.minVcpu} vCPU</>
               )}

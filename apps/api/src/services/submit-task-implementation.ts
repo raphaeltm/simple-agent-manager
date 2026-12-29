@@ -43,6 +43,7 @@ import {
   validateSamDispatchReservation,
 } from './sam-dispatch-reservation';
 import { submitVmTask } from './submit-vm-task';
+import { hasVmResourceOverrides } from './task-resource-layers';
 import { requireTaskSubmitProjectCapability } from './task-submit-authorization';
 import { getInitialTaskTitle, schedulePostSubmitWork } from './task-submit-title';
 
@@ -253,7 +254,7 @@ export async function submitTaskImplementation(
     body.provider ||
     body.workspaceProfile === 'full' ||
     body.devcontainerConfigName ||
-    (taskResourceRequirements && Object.keys(taskResourceRequirements).length > 0)
+    hasVmResourceOverrides(taskResourceRequirements)
   );
   setOperation('runtime_resolution');
   const runtime = await resolveWorkspaceRuntime(db, env, {
@@ -294,6 +295,7 @@ export async function submitTaskImplementation(
       message,
       historicalContext: fork?.context,
       profile: resolvedProfile,
+      resourceRequirements: taskResourceRequirements,
       parentTaskId: body.parentTaskId,
       contextSummary: body.contextSummary,
       taskMode: body.taskMode,

@@ -11,7 +11,7 @@
  */
 import { expect, type Page, type Route, test } from '@playwright/test';
 
-import { assertNoOverflow, screenshot } from './audit-helpers';
+import { assertNoClippedOverflow, assertNoOverflow, screenshot } from './audit-helpers';
 
 // ---------------------------------------------------------------------------
 // Mock data
@@ -359,6 +359,7 @@ async function setupMocks(
         return respond({ executions: [], nextCursor: null });
       if (sub.startsWith('/triggers') && sub !== '/triggers') return respond(triggers[0] ?? {});
       if (sub === '/triggers') return respond({ triggers });
+      if (sub.startsWith('/workflows')) return respond({ runs: [], nextCursor: null });
       if (sub.startsWith('/schedules')) return respond({ schedules: [], nextCursor: null });
       if (sub.startsWith('/standing-watches')) return respond({ watches: [], nextCursor: null });
       if (sub.startsWith('/event-subscriptions'))
@@ -796,10 +797,6 @@ test.describe('SkillFormDialog — Skills Page', () => {
   });
 });
 
-// =====================================================================================
-// Automation editor — recurring automation machine settings (POST/PATCH payloads)
-// =====================================================================================
-
 /** Walks the create flow for a recurring automation up to the review step. */
 async function createRecurringToReview(page: Page, prompt: string) {
   await page.goto('/projects/proj-test-1/automation/new?start=schedule');
@@ -809,6 +806,119 @@ async function createRecurringToReview(page: Page, prompt: string) {
   await page.getByTestId('automation-editor-next').click();
   await expect(page.getByText(/Step 4 of 4/)).toBeVisible();
 }
+
+test.describe('Required OS', () => {
+  const base = `/projects/${PROJECT.id}`;
+  const osField = (page: Page) => page.getByRole('combobox', { name: 'Required OS' });
+
+  test.beforeEach(async ({ page }) => {
+    await setupMocks(page, {
+      profiles: [
+        {
+          ...PROFILE_MIXED,
+          name: 'Build agent',
+          vmSizeOverride: null,
+          resourceRequirementsJson: '{"requiredOs":"linux"}',
+        },
+      ],
+      skills: [
+        {
+          ...SKILL_EMPTY,
+          id: 'ios',
+          name: 'Build iOS',
+          resourceRequirementsJson: '{"requiredOs":"macos"}',
+        },
+      ],
+    });
+  });
+
+  async function checkControl(page: Page, name: string) {
+    const os = osField(page);
+    await os.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await expect(os).toBeInViewport({ ratio: 1 });
+    const box = await os.boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    await assertNoOverflow(page);
+    await assertNoClippedOverflow(page);
+    await screenshot(page, `required-os-${name}`);
+  }
+
+  async function checkSave(page: Page, path: string, button: string, expected: object) {
+    const sent = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname === `/api${base}${path}` && request.method() !== 'GET'
+    );
+    await page.getByRole('button', { name: button, exact: true }).first().click();
+    expect(JSON.parse((await sent).postDataJSON().resourceRequirementsJson)).toEqual(expected);
+  }
+
+  test('chat shows the inherited OS and submits an explicit requirement', async ({ page }) => {
+    await page.route('**/api/projects/*/tasks/submit', (route) =>
+      route.fulfill({ status: 400, json: { message: 'No Mac is available in this pool.' } })
+    );
+    await page.goto(`${base}/chat`);
+    await page.getByRole('button', { name: 'Chat options' }).click();
+    const os = osField(page);
+    await expect(os.locator('option:checked')).toHaveText('Inherit (Linux)');
+    await page.getByLabel('Skill', { exact: true }).selectOption('ios');
+    await expect(os.locator('option:checked')).toHaveText('Inherit (macOS)');
+    await os.selectOption('any');
+    await expect(os).toHaveValue('any');
+    await os.selectOption('macos');
+    await page.locator('textarea[role="combobox"]').fill('Test in the iPhone simulator');
+    await checkControl(page, 'chat');
+    const sent = page.waitForRequest('**/api/projects/*/tasks/submit');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+      resourceRequirements: { requiredOs: 'macos' },
+    });
+    await expect(page.getByText('No Mac is available in this pool.')).toBeVisible();
+    await expect(os).toHaveValue('macos');
+    await checkControl(page, 'chat-error');
+  });
+
+  test('the profile editor shows the saved OS and Instant compatibility', async ({ page }) => {
+    await page.goto(`${base}/profiles`);
+    await page.getByRole('button', { name: 'Build agent', exact: true }).click();
+    await page.getByRole('button', { name: /Infrastructure/ }).click();
+    await expect(osField(page)).toHaveValue('linux');
+    await osField(page).selectOption('macos');
+    await checkControl(page, 'profile');
+    await page.getByRole('combobox', { name: 'Runtime', exact: true }).selectOption('cf-container');
+    await expect(page.getByText(/Instant runs on Linux/)).toBeVisible();
+    await osField(page).selectOption('any');
+    await checkControl(page, 'instant');
+    await checkSave(page, '/agent-profiles/prof-mixed', 'Save Changes', { requiredOs: 'any' });
+  });
+
+  test('a project can default to Linux', async ({ page }) => {
+    await page.goto(`${base}/settings/infrastructure`);
+    await osField(page).selectOption('linux');
+    await checkControl(page, 'project');
+    await checkSave(page, '', 'Save', { minMemoryGb: 4, requiredOs: 'linux' });
+  });
+
+  test('a skill can clear its OS without clearing memory', async ({ page }) => {
+    await page.goto(`${base}/skills`);
+    await page.getByRole('button', { name: 'Edit Build iOS' }).click();
+    await expect(osField(page)).toHaveValue('macos');
+    const memory = page.getByLabel('Memory (GB)');
+    await memory.fill('6');
+    await checkControl(page, 'skill');
+    await osField(page).selectOption('');
+    await expect(memory).toHaveValue('6');
+    await checkSave(page, '/skills/ios', 'Save Changes', { minMemoryGb: 6 });
+  });
+
+  test('a scheduled trigger can require macOS', async ({ page }) => {
+    await createRecurringToReview(page, 'Build the iOS app.');
+    await page.getByLabel('Name').fill('iOS build');
+    await page.getByText('Advanced options').click();
+    await osField(page).selectOption('macos');
+    await checkControl(page, 'trigger');
+    await checkSave(page, '/triggers', 'Create automation', { requiredOs: 'macos' });
+  });
+});
 
 test.describe('Automation editor — machine settings', () => {
   test.describe('desktop 1280x800', () => {
@@ -1206,11 +1316,23 @@ test.describe('ChatInput — Profile Wizard', () => {
   test('invalid wizard resources show an error and block advancement until corrected', async ({
     page,
   }) => {
-    const { capturedRequests, pageErrors } = await setupMocks(page, { profiles: [] });
+    const { capturedRequests, pageErrors } = await setupMocks(page, {
+      profiles: [],
+      project: { ...PROJECT, resourceRequirementsJson: '{"requiredOs":"macos"}' },
+    });
+    await page.route('**/api/config/instant-runtime', (route) =>
+      route.fulfill({ json: { enabled: true } })
+    );
     await page.goto('/projects/proj-test-1/chat');
-    await page.getByRole('button', { name: 'Create profile', exact: true }).click();
+    await expect(page.getByText(/that runs in your compute pool/)).toBeVisible();
+    await assertNoOverflow(page);
+    await screenshot(page, 'required-os-quick-start');
+    await page.getByRole('button', { name: /^Customize/ }).click();
     await page.getByRole('button', { name: /Build and open PRs/i }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(page.getByText(/Use Linux instead of the project’s macOS default/)).toBeVisible();
+    await assertNoOverflow(page);
+    await screenshot(page, 'required-os-runtime');
     await page.getByRole('button', { name: /Cloud VM/i }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     const cpu = page.getByRole('spinbutton', { name: /^vCPU/i });
@@ -1221,6 +1343,12 @@ test.describe('ChatInput — Profile Wizard', () => {
     await assertNoOverflow(page);
     await cpu.fill('0.5');
     await expect(cpu).toHaveAttribute('aria-invalid', 'false');
+    const os = page.getByRole('combobox', { name: 'Required OS' });
+    await expect(os.locator('option:checked')).toHaveText('Inherit (macOS)');
+    await os.selectOption('macos');
+    await screenshot(page, 'required-os-wizard');
+    await assertNoOverflow(page);
+    await assertNoClippedOverflow(page);
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('textbox', { name: 'Profile name' }).fill('Validated resources');
     await page.getByRole('button', { name: 'Create profile', exact: true }).click();
@@ -1236,7 +1364,7 @@ test.describe('ChatInput — Profile Wizard', () => {
       (request) => request.method === 'POST' && request.path.endsWith('/agent-profiles')
     );
     expect(created?.body).toMatchObject({
-      resourceRequirementsJson: '{"minVcpu":0.5}',
+      resourceRequirementsJson: '{"minVcpu":0.5,"requiredOs":"macos"}',
       runtime: 'vm',
     });
     assertNoPageErrors(pageErrors);
@@ -1373,12 +1501,12 @@ test.describe('Edge cases — stress data', () => {
       await page.goto('/projects/proj-test-1/profiles');
       await page.waitForSelector('text=Malformed Resources');
 
-      await page.click('button[aria-label="Edit Malformed Resources"]');
+      await page.getByRole('button', { name: 'Malformed Resources', exact: true }).click();
       const dialog = page.locator('[role="dialog"]');
       await expect(dialog).toBeVisible();
 
       // Expand infrastructure
-      const infraBtn = dialog.getByText('Infrastructure', { exact: false });
+      const infraBtn = dialog.getByRole('button', { name: /Infrastructure/ });
       await infraBtn.scrollIntoViewIfNeeded();
       await infraBtn.click();
       await page.waitForTimeout(300);

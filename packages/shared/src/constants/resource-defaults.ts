@@ -1,11 +1,14 @@
 import {
   normalizeResourceRequirements,
+  RESOURCE_CAPACITY_FIELDS,
   RESOURCE_REQUIREMENT_FIELDS,
   resourceRequirementToReservationUnit,
 } from '../resource-requirements';
 import type {
   LegacyVmSizeResolutionInput,
+  RequiredOs,
   ResolvedResourceReservation,
+  ResourceDefaults,
   ResourceRequirementField,
   ResourceRequirementFieldProvenance,
   ResourceRequirementProvenance,
@@ -31,7 +34,7 @@ export const LEGACY_VM_SIZE_WORKLOAD_ADAPTER_VERSION = 2;
 // =============================================================================
 
 /** Platform default resource requirements — used when no layer specifies a value. */
-export const PLATFORM_RESOURCE_DEFAULTS: Required<ResourceRequirements> = {
+export const PLATFORM_RESOURCE_DEFAULTS: ResourceDefaults = {
   minVcpu: 2,
   minMemoryGb: 4,
   // Two measured full SAM workspaces used ~4.4 GB each including caches. Leave
@@ -47,10 +50,7 @@ export const PLATFORM_RESOURCE_DEFAULTS: Required<ResourceRequirements> = {
  * override them through persisted capacity-pool settings or environment
  * fallback; the version/provenance is persisted on resolved reservations.
  */
-export const DEFAULT_LEGACY_VM_SIZE_WORKLOAD_REQUIREMENTS: Record<
-  VMSize,
-  Required<ResourceRequirements>
-> = {
+export const DEFAULT_LEGACY_VM_SIZE_WORKLOAD_REQUIREMENTS: Record<VMSize, ResourceDefaults> = {
   small: {
     minVcpu: 0.625,
     minMemoryGb: 1.125,
@@ -137,7 +137,7 @@ export const DEFAULT_VM_CAPACITY: Record<VMSize, VmCapacity> = PROVIDER_VM_CAPAC
  * them for the given provider. Returns 'large' if nothing fits (best-effort).
  */
 export function selectVmSizeForRequirements(
-  requirements: Required<ResourceRequirements>,
+  requirements: ResourceDefaults,
   provider: string = 'hetzner'
 ): VMSize {
   const capacities = PROVIDER_VM_CAPACITY[provider] ?? DEFAULT_VM_CAPACITY;
@@ -169,9 +169,9 @@ interface ResolutionLayer {
 }
 
 export interface ResourceReservationResolutionOptions {
-  platformDefaults?: Required<ResourceRequirements>;
+  platformDefaults?: ResourceDefaults;
   legacyVmSizes?: LegacyVmSizeResolutionInput;
-  legacyWorkloadMapping?: Record<VMSize, Required<ResourceRequirements>>;
+  legacyWorkloadMapping?: Record<VMSize, ResourceDefaults>;
   compatibilityAdapterVersion?: number;
 }
 
@@ -202,7 +202,7 @@ export function resolveResourceReservation(
     'platform',
     options.platformDefaults ?? PLATFORM_RESOURCE_DEFAULTS,
     { requireAllFields: true }
-  ) as Required<ResourceRequirements>;
+  ) as ResourceDefaults;
   const legacyWorkloadMapping = options.legacyWorkloadMapping
     ? validateLegacyWorkloadMapping(options.legacyWorkloadMapping)
     : DEFAULT_LEGACY_VM_SIZE_WORKLOAD_REQUIREMENTS;
@@ -298,7 +298,7 @@ export function resolveResourceReservation(
   }
 
   // Fill remaining fields from platform defaults
-  for (const field of RESOURCE_REQUIREMENT_FIELDS) {
+  for (const field of RESOURCE_CAPACITY_FIELDS) {
     if (!seen.has(field)) {
       resolved[field] = platformDefaults[field];
       provenance[field] = {
@@ -321,6 +321,9 @@ export function resolveResourceReservation(
     memoryMb,
     diskMb,
     exclusiveNode: resolved['exclusiveNode'] as boolean,
+    ...(resolved['requiredOs'] !== undefined
+      ? { requiredOs: resolved['requiredOs'] as RequiredOs }
+      : {}),
     source: winningSource,
     sourceId: winningSourceId,
     version: RESOURCE_RESERVATION_VERSION,
@@ -354,7 +357,7 @@ function validatedExplicitLayer(
 function validatedLegacyLayer(
   layer: ResolutionLayer,
   options: {
-    mapping: Record<VMSize, Required<ResourceRequirements>>;
+    mapping: Record<VMSize, ResourceDefaults>;
     adapterVersion: number;
     diagnostics: string[];
   }
@@ -364,7 +367,7 @@ function validatedLegacyLayer(
   if (!layer.legacyVmSize) return null;
 
   const legacyDefaults = options.mapping[layer.legacyVmSize];
-  for (const field of RESOURCE_REQUIREMENT_FIELDS) {
+  for (const field of RESOURCE_CAPACITY_FIELDS) {
     const legacyValue = legacyDefaults[field];
     setNormalizedResourceRequirementField(merged, field, legacyValue);
     provenance[field] = legacyFieldProvenance(layer, legacyValue, options.adapterVersion);
@@ -378,7 +381,7 @@ function validatedLegacyLayer(
 
 function setNormalizedResourceRequirementField(
   target: ResourceRequirements,
-  field: ResourceRequirementField,
+  field: Exclude<ResourceRequirementField, 'requiredOs'>,
   value: number | boolean
 ): void {
   if (field === 'exclusiveNode') {
@@ -406,18 +409,18 @@ function legacyFieldProvenance(
 }
 
 function validateLegacyWorkloadMapping(
-  mapping: Record<VMSize, Required<ResourceRequirements>>
-): Record<VMSize, Required<ResourceRequirements>> {
+  mapping: Record<VMSize, ResourceDefaults>
+): Record<VMSize, ResourceDefaults> {
   return {
     small: validateResourceRequirementsLayer('platform', 'legacy:small', mapping.small, {
       requireAllFields: true,
-    }) as Required<ResourceRequirements>,
+    }) as ResourceDefaults,
     medium: validateResourceRequirementsLayer('platform', 'legacy:medium', mapping.medium, {
       requireAllFields: true,
-    }) as Required<ResourceRequirements>,
+    }) as ResourceDefaults,
     large: validateResourceRequirementsLayer('platform', 'legacy:large', mapping.large, {
       requireAllFields: true,
-    }) as Required<ResourceRequirements>,
+    }) as ResourceDefaults,
   };
 }
 

@@ -7,6 +7,28 @@ import { SubmitTaskSchema } from '../../../src/schemas/tasks';
 import { CreateTriggerSchema } from '../../../src/schemas/triggers';
 
 describe('resource requirements request schemas', () => {
+  it.each(['macos', 'linux', 'any'])('keeps %s in each resource form', (requiredOs) => {
+    const resourceRequirements = { requiredOs };
+    expect(
+      v.parse(SubmitTaskSchema, { message: 'build', resourceRequirements }).resourceRequirements
+    ).toEqual(resourceRequirements);
+    expect(
+      v.parse(CreateAgentProfileSchema, { name: 'profile', resourceRequirements })
+        .resourceRequirements
+    ).toEqual(resourceRequirements);
+    expect(
+      v.parse(CreateSkillSchema, { name: 'skill', resourceRequirements }).resourceRequirements
+    ).toEqual(resourceRequirements);
+    expect(
+      v.parse(CreateTriggerSchema, {
+        name: 'build',
+        sourceType: 'cron',
+        promptTemplate: 'build',
+        resourceRequirements,
+      }).resourceRequirements
+    ).toEqual(resourceRequirements);
+  });
+
   it('accepts omitted, empty, explicit false, and disk zero resource inputs', () => {
     expect(
       v.safeParse(SubmitTaskSchema, { message: 'ship', resourceRequirements: {} }).success
@@ -45,6 +67,8 @@ describe('resource requirements request schemas', () => {
       { minVcpu: 0 },
       { minMemoryGb: 0 },
       { exclusiveNode: 'false' },
+      { requiredOs: 'windows' },
+      { requiredOs: null },
       [],
     ]) {
       expect(v.safeParse(SubmitTaskSchema, { message: 'ship', resourceRequirements }).success).toBe(

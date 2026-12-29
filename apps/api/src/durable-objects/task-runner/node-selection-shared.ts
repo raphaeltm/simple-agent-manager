@@ -178,8 +178,17 @@ function offeringSatisfiesReservation(
 }
 
 export function getTaskReservation(state: TaskRunnerState): ResolvedResourceReservation {
+  const savedOs = state.config.resolvedReservation?.requiredOs;
   if (isResolvedResourceReservation(state.config.resolvedReservation)) {
     return state.config.resolvedReservation;
+  }
+
+  // The legacy input is just the first authored layer. Rebuilding from that alone
+  // could drop the required OS inherited from a skill, profile or project.
+  if (savedOs !== undefined) {
+    throw Object.assign(new Error('Invalid saved resource reservation. Start a new chat.'), {
+      permanent: true,
+    });
   }
 
   return resolveResourceReservation(

@@ -5,7 +5,8 @@
  * most one pool by construction. There is no candidate or source row for it.
  */
 import { effectiveDefaultCapacityPoolScopeChain } from '@simple-agent-manager/scheduler-core';
-import { and, count, eq, notInArray } from 'drizzle-orm';
+import type { RequiredOs } from '@simple-agent-manager/shared';
+import { and, count, eq, notInArray, sql } from 'drizzle-orm';
 import { type drizzle } from 'drizzle-orm/d1';
 
 import * as schema from '../db/schema';
@@ -13,6 +14,7 @@ import type { Env } from '../env';
 import { errors } from '../middleware/error';
 import { REMOVED_MACHINE_STATUSES } from './capacity-pool-precedence';
 import { findServingDefaultPool } from './default-capacity-pool-summaries';
+import { requiredOsConditionSql } from './required-os';
 
 /** Where a person's own machine is, as far as placement is concerned: no cloud location matches. */
 export const MACHINE_LOCATION = 'own-machine';
@@ -68,11 +70,22 @@ export function pruneEmptyMachinePoolStatement(
  * machines-only pool from an empty one. A run can only use machines its own user registered,
  * because every reuse query scopes `nodes.user_id`.
  */
-export async function countPoolMachines(db: Db, poolId: string, userId: string): Promise<number> {
+export async function countPoolMachines(
+  db: Db,
+  poolId: string,
+  userId: string,
+  requiredOs?: RequiredOs
+): Promise<number> {
   const [row] = await db
     .select({ value: count() })
     .from(schema.nodes)
-    .where(and(eq(schema.nodes.capacityPoolId, poolId), ...liveMachinesOf(userId)));
+    .where(
+      and(
+        eq(schema.nodes.capacityPoolId, poolId),
+        ...liveMachinesOf(userId),
+        sql.raw(requiredOsConditionSql(requiredOs))
+      )
+    );
   return row?.value ?? 0;
 }
 
