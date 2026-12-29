@@ -3,8 +3,8 @@
 ## Problem
 
 `POST /api/workspaces/:id/sleep` (`apps/api/src/routes/workspaces/lifecycle.ts`) maps only safe
-deferrals (`isSafeSleepDeferral`) to 409. A `SessionSleepError`, for example while a save still runs
-or when the sleep was cancelled by newer use, becomes a 500 and is recorded as an error. The chat's
+deferrals (`isSafeSleepDeferral`) to 409, among them a sleep that newer use cancelled. A
+`SessionSleepError`, for example while a save still runs, becomes a 500 and is recorded as an error. The chat's
 sleep route (`apps/api/src/routes/chat-session-controls.ts`) answers these with 409 or 422 and a
 message.
 

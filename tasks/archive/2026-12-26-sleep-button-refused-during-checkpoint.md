@@ -73,5 +73,6 @@ hold a save open and go through the real handler and the real route.
 
 ## Deferred
 
-`POST /api/workspaces/:id/sleep` answers 500 for these designed refusals, as it did before:
+`POST /api/workspaces/:id/sleep` answers 500 when a save is still running (`SessionSleepError`), as it did
+before. A cancelled sleep answers 409 there too:
 `tasks/backlog/2026-12-29-workspace-sleep-route-answers-500-for-designed-refusals.md`.
