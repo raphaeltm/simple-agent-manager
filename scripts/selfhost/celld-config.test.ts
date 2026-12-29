@@ -245,8 +245,8 @@ describe('buildCelldConfig failure modes', () => {
     ).toThrow(/vars.BASE_DOMAIN is generated/);
   });
 
-  // Self-host operators can pass vars from secrets.env (options.vars); a window other than the
-  // activation record's 60 seconds would fail every SAM tool call (migration 0288).
+  // Caller vars reach the Worker too; a window other than the activation record's 60 seconds
+  // would fail every SAM tool call (migration 0288). secrets.env is checked separately below.
   it('refuses a SAM tools request window the activation record cannot hold', () => {
     expect(() =>
       buildCelldConfig(base(), { ...options, vars: { MCP_RATE_LIMIT_WINDOW_SECONDS: '120' } })

@@ -1049,11 +1049,17 @@ Task-managed ACP prompts use control-plane inactivity classification and the tas
 | ------------------------------------- | ----------------- | ----------------------------------------------- |
 | `MCP_TOKEN_TTL_SECONDS`               | `28800` (8 hours) | Sliding inactivity timeout for agent MCP access |
 | `MCP_RATE_LIMIT`                      | `120`             | Max MCP requests per window                     |
-| `MCP_RATE_LIMIT_WINDOW_SECONDS`       | `60`              | Rate limit window                               |
+| `MCP_RATE_LIMIT_WINDOW_SECONDS`       | `60`              | Rate limit window; must stay `60` (see below)   |
 | `MCP_DISPATCH_MAX_DEPTH`              | `3`               | Max recursion depth for dispatch_task           |
 | `MCP_DISPATCH_MAX_PER_TASK`           | `5`               | Max dispatched tasks per parent task            |
 | `MCP_DISPATCH_MAX_ACTIVE_PER_PROJECT` | `10`              | Max active dispatched tasks per project         |
 | `ORCHESTRATOR_STOP_CAS_MAX_ATTEMPTS`  | `2`               | Task-status CAS attempts after a hard stop      |
+
+The rate limit window is fixed at 60 seconds. Every installation stores it once, in the
+reliability storage activation record its database migrations publish, and that record cannot be
+changed. A Worker running any other window would fail every SAM tool call, so a deploy that sets
+`MCP_RATE_LIMIT_WINDOW_SECONDS` to anything but `60` stops before its migrations with an error
+saying how to remove it. Leave it unset. `MCP_RATE_LIMIT` can still be changed freely.
 
 ## SAM Connector
 

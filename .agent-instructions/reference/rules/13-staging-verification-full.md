@@ -182,10 +182,11 @@ stay in Actions, deploy nothing, and target primary `staging` only. Run them whi
   issue event, `scripts/e2e/github-originated-audit.mjs`) with
   `gh workflow run staging-github-trigger-audit.yml --ref <branch> -f github_trigger_audit_fixture='<json>'`
   (in a SAM session, through `exec_with_secrets` with `github: { access: "write" }` and an `idempotencyKey`).
-- **Storage activation:** no longer needed. Since migration 0288 every deploy publishes the
-  activation record itself (`docs/architecture/reliability-c-storage-rollout.md`). The
-  `Reliability Storage Activation` workflow remains for read-only preflight and evidence on
-  `staging`; it cannot target `staging2`.
+- **Storage activation:** no longer needed. Migration 0288 publishes the activation record on the
+  first deploy that applies it, and later deploys leave it alone
+  (`docs/architecture/reliability-c-storage-rollout.md`). The `Reliability Storage Activation`
+  workflow remains for read-only preflight and evidence on `staging`, pinned to the stored
+  `rateCutoverAt`; it cannot target `staging2`.
 
 For container-backed Instant verification, `deployEngineApi` snapshots container rollout identities
 before publishing the API Worker and waits for completion through the shared

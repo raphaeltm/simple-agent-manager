@@ -16,9 +16,9 @@
 --   side during the deploy that applies this migration agree on the owner of each window.
 --   The cutover is the second window boundary after now: 61 to 120 seconds ahead.
 -- * windowSeconds is 60, the code default (DEFAULT_MCP_RATE_LIMIT_WINDOW_SECONDS in
---   apps/api/src/routes/mcp/_helpers.ts). No deploy path sets MCP_RATE_LIMIT_WINDOW_SECONDS, and
---   Wrangler replaces a Worker's vars on every deploy, so 60 is the window every installation
---   runs. checkMcpRateLimit fails closed if the two ever differ.
+--   apps/api/src/routes/mcp/_helpers.ts). checkMcpRateLimit fails every call closed if the
+--   Worker's MCP_RATE_LIMIT_WINDOW_SECONDS differs, so deploys refuse any other value before they
+--   apply migrations (scripts/deploy/mcp-rate-window-guard.ts, pinned to this file by a test).
 --
 -- strftime('%s', 'now') rather than unixepoch(): the same value, and available in every SQLite
 -- the D1 implementations SAM deploys to may run.

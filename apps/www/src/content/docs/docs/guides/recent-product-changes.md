@@ -46,7 +46,9 @@ VM agent changed, so running VMs are replaced as they become idle.
   more than about ten calls in a few seconds got errors. The update now switches the request counter
   and workspace boot logs to Durable Object storage by itself, about two minutes after its database
   migration runs. An installation that already ran the workflow is left exactly as it is, and the
-  workflow is no longer needed.
+  workflow is no longer needed. The request window is now fixed at 60 seconds: if you set
+  `MCP_RATE_LIMIT_WINDOW_SECONDS` to anything else, the update stops before its migrations and
+  tells you to remove it (on a sealed self-host box, with `--unset`).
 
 - **Admins set how much a sleeping chat saves, and for how long.** Two new settings in
   **Admin → Settings**, `sessionSnapshots.saveMaxMb` (256 to 2,048) and `sessionSnapshots.keepDays`
@@ -1160,8 +1162,9 @@ failing come in v2026.10.20.
 - **Secret variables are placeholders** (from v2026.10.14) for agents started after you update;
   `exec_with_secrets` needs nodes started after it.
 - **Durable Object storage for MCP rate limits and workspace boot logs** (v2026.10.18; this
-  migration is why you can't roll back). Your instance keeps using KV for them until someone runs the
-  **Reliability Storage Activation** workflow, and nothing breaks if nobody does.
+  migration is why you can't roll back). Until the release after v2026.12.28, your instance kept
+  using KV for them unless someone ran the **Reliability Storage Activation** workflow; from that
+  release it switches on its own (see the newer entry above).
 - **New optional settings**, all with working defaults: GitHub trigger delivery retries
   ([`GITHUB_TRIGGER_RECOVERY_*`](/docs/reference/configuration/#github-trigger-delivery-recovery),
   set as `GH_TRIGGER_RECOVERY_*`), chat attachment limits

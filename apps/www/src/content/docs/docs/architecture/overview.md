@@ -169,20 +169,24 @@ Before a deploy applies D1 migrations, SAM records per-table counts and a time-t
 
 ### Durable Objects (Per-Project Data)
 
-| Binding                         | Scope       | Purpose                                                                                                    |
-| ------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
-| `PROJECT_DATA`                  | Per project | Chat sessions, messages, activity events, ACP sessions (embedded SQLite)                                   |
-| `NODE_LIFECYCLE`                | Per node    | Warm pool state plus durable proof-bearing workspace deletion retries                                      |
-| `TASK_RUNNER`                   | Per task    | Multi-step task execution orchestration via alarm callbacks                                                |
-| `ADMIN_LOGS`                    | Singleton   | Real-time log broadcast to admin WebSocket clients                                                         |
-| `NOTIFICATION`                  | Per user    | Notification delivery and state management                                                                 |
-| `PROJECT_ORCHESTRATOR`          | Per project | Project-scoped agent orchestration                                                                         |
-| `PROJECT_AGENT`                 | Per project | AI technical-lead session for a project                                                                    |
-| `SAM_SESSION`                   | Per user    | SAM agent conversation session state                                                                       |
-| `CODEX_REFRESH_LOCK`            | Per user    | Serializes Codex OAuth token refresh of the account each run was seeded with (prevents 429 rotation races) |
-| `GITHUB_USER_ACCESS_TOKEN_LOCK` | Per user    | Serializes GitHub OAuth user-token refresh                                                                 |
-| `GITLAB_USER_ACCESS_TOKEN_LOCK` | Per user    | Serializes GitLab OAuth user-token refresh                                                                 |
-| `AI_TOKEN_BUDGET_COUNTER`       | Per user    | Atomic AI token budget accounting                                                                          |
+| Binding                         | Scope         | Purpose                                                                                                    |
+| ------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `PROJECT_DATA`                  | Per project   | Chat sessions, messages, activity events, ACP sessions (embedded SQLite)                                   |
+| `NODE_LIFECYCLE`                | Per node      | Warm pool state plus durable proof-bearing workspace deletion retries                                      |
+| `TASK_RUNNER`                   | Per task      | Multi-step task execution orchestration via alarm callbacks                                                |
+| `ADMIN_LOGS`                    | Singleton     | Real-time log broadcast to admin WebSocket clients                                                         |
+| `NOTIFICATION`                  | Per user      | Notification delivery and state management                                                                 |
+| `PROJECT_ORCHESTRATOR`          | Per project   | Project-scoped agent orchestration                                                                         |
+| `PROJECT_AGENT`                 | Per project   | AI technical-lead session for a project                                                                    |
+| `SAM_SESSION`                   | Per user      | SAM agent conversation session state                                                                       |
+| `CODEX_REFRESH_LOCK`            | Per user      | Serializes Codex OAuth token refresh of the account each run was seeded with (prevents 429 rotation races) |
+| `GITHUB_USER_ACCESS_TOKEN_LOCK` | Per user      | Serializes GitHub OAuth user-token refresh                                                                 |
+| `GITLAB_USER_ACCESS_TOKEN_LOCK` | Per user      | Serializes GitLab OAuth user-token refresh                                                                 |
+| `AI_TOKEN_BUDGET_COUNTER`       | Per user      | Atomic AI token budget accounting                                                                          |
+| `MCP_RATE_COUNTER`              | Per agent     | Atomic SAM tools request counting (from the activation cutover; see below)                                 |
+| `WORKSPACE_BOOT_LOG`            | Per workspace | Workspace boot progress log (from the activation cutover)                                                  |
+
+The two counters switch from KV at the cutover in the reliability storage activation record, which D1 migration `0288_reliability_storage_activation_default.sql` publishes on every installation (`readStorageActivation`, `apps/api/src/services/reliability-storage.ts`; runbook `docs/architecture/reliability-c-storage-rollout.md` in the repository).
 
 The retired anonymous-trial classes (`TrialCounter`, `TrialEventBus`, `TrialOrchestrator`) are still exported as unbound tombstones (`apps/api/src/durable-objects/retired-trial.ts`), because Cloudflare refuses a deploy that drops a class an existing namespace depends on unless a storage-deleting `deleted_classes` migration is added.
 
@@ -196,7 +200,7 @@ Summary data flows back from DOs to D1 via debounced sync (e.g., `last_activity_
 
 | Service        | Binding | Purpose                                                                                                                                                                                                                                               |
 | -------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **KV**         | `KV`    | Auth sessions, bootstrap tokens, boot logs, MCP tokens                                                                                                                                                                                                |
+| **KV**         | `KV`    | Auth sessions, bootstrap tokens, MCP tokens; boot logs and SAM tools request counts only before the activation cutover                                                                                                                                |
 | **R2**         | `R2`    | VM Agent binaries, private diagnostic artifacts, session snapshots, compose image artifacts, built devcontainer images (`devcontainer-cache/`), TTS audio cache, ProjectData archived tool payloads, files people sent in chats (`chat-attachments/`) |
 | **Workers AI** | `AI`    | Idea title generation, transcription, TTS, agent model calls (`run_ai_model`)                                                                                                                                                                         |
 
