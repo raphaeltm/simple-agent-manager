@@ -94,9 +94,9 @@ function WhatHappens({ action, openChats }: { action: MachineToolAction; openCha
           not trust your chats with each other’s projects.
         </p>
         <p className="m-0">
-          SAM downloads Docker, which takes a few minutes. Open chats go on, and can use Docker
-          after they have slept. While it is on, it uses up to a quarter of the Mac’s memory, at
-          most 8 GB.
+          SAM downloads Docker, which takes a few minutes. Open chats go on. They can use Docker
+          after they sleep and wake up. While it is on, it uses up to a quarter of the Mac’s memory,
+          at most 8 GB, and up to 60 GB of disk.
         </p>
       </>
     );

@@ -23,7 +23,7 @@ export interface Machine {
   tools: MachineTool[] | null;
   /** The last update of one of them that was asked for. */
   toolUpdate: MachineToolUpdate | null;
-  /** Null where nothing can be locked: the machine updates no tool, or is of an earlier release. */
+  /** Null where nothing can be locked: SAM changes no tool there, or the machine is of an earlier release. */
   lock: MachineLock | null;
   /**
    * `machine lock` runs on the machine and waits for a passkey. The SHA-256 of the id of this set-up:
@@ -37,7 +37,11 @@ export const UPDATABLE_MACHINE_TOOLS = ['docker'] as const;
 export type UpdatableMachineTool = (typeof UPDATABLE_MACHINE_TOOLS)[number];
 
 /** All that a machine can be asked to do: update a tool, or switch the Docker of a Mac. */
-export const MACHINE_TOOL_ACTIONS = [...UPDATABLE_MACHINE_TOOLS, 'docker-on', 'docker-off'] as const;
+export const MACHINE_TOOL_ACTIONS = [
+  ...UPDATABLE_MACHINE_TOOLS,
+  'docker-on',
+  'docker-off',
+] as const;
 export type MachineToolAction = (typeof MACHINE_TOOL_ACTIONS)[number];
 
 export interface MachineTool {

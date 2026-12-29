@@ -25,11 +25,12 @@ const (
 
 var errDockerDownload = errors.New("fetch Docker")
 
-// report says whether Docker is on. It names no version and no update: SAM's own program brings this
+// report says whether Docker is on. What could not be removed completely counts as on, so that the owner
+// can try again from the page. It names no version and no update: SAM's own program brings this
 // Docker up to date, and an earlier SAM would offer an update that does not exist here.
 func (d macDocker) report() toolReport {
 	report := toolReport{ID: "docker", Version: "unknown", Switch: "off"}
-	if d.on() {
+	if d.on() || exists(d.removing()) {
 		report.Switch = "on"
 	}
 	return report
@@ -56,7 +57,7 @@ func switchMacDockerOn(_ hostTools, ctx context.Context, layout Layout) toolResu
 
 func switchMacDockerOff(_ hostTools, ctx context.Context, layout Layout) toolResult {
 	d := macDocker{layout}
-	if !d.on() && !exists(d.root()) {
+	if !d.on() && !exists(d.root()) && !exists(d.removing()) {
 		return toolResult{Status: toolCurrent}
 	}
 	if err := d.remove(ctx); err != nil {
@@ -69,8 +70,8 @@ func switchMacDockerOff(_ hostTools, ctx context.Context, layout Layout) toolRes
 // updateHeld is locked for as long as an update runs on a Mac.
 func (l Layout) updateHeld() string { return filepath.Join(l.State(), "tool-update.held") }
 
-// startApart runs an update on a Mac, which has no systemd-run. It is in a session of its own, so it
-// goes on when the service starts again (launchdService.Definition). The lock on the file goes with it
+// startApart runs an update on a Mac, which has no systemd-run. It goes on when the service starts again,
+// because launchd leaves alone what the service started (launchdService.Definition). The lock on the file goes with it
 // and ends with it, however it ends. So there is no moment in which it runs and looks as if it did not.
 func startApart(layout Layout, tool string) error {
 	held, err := os.OpenFile(layout.updateHeld(), os.O_CREATE|os.O_RDWR, 0o600)
@@ -85,7 +86,6 @@ func startApart(layout Layout, tool string) error {
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/var/root", "LC_ALL=C"}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // the service's log
 	cmd.ExtraFiles = []*os.File{held}             // updateHeldFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
 	}

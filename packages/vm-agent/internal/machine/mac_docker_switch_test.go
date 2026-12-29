@@ -2,18 +2,19 @@ package machine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // aMac answers as a Mac without news from Apple.
@@ -168,6 +169,33 @@ func TestASwitchThatIsThereAlreadyChangesNothing(t *testing.T) {
 	}
 }
 
+// A page that says "off" offers no way to delete what is left.
+func TestDockerCountsAsOnUntilAllOfItIsGone(t *testing.T) {
+	layout := lockedLayout(t)
+	d := macDocker{layout}
+	if err := errors.Join(os.MkdirAll(d.home(), 0o700), writeJSONFile(d.settingsFile(), dockerSettings{4, 4, 60})); err != nil {
+		t.Fatal(err)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end() // as when the Mac is shut down meanwhile
+	if got := switchMacDockerOff(hostTools{}, ended, layout); got.Status != toolFailed || got.Problem != problemNotRemoved {
+		t.Fatalf("%+v", got)
+	}
+	if d.on() {
+		t.Error("chats may still start with it")
+	}
+	if got := d.report(); got.Switch != "on" {
+		t.Errorf("the page hears %+v, while its data is still there", got)
+	}
+	// All of it went, and only the end was not noted.
+	if err := errors.Join(os.RemoveAll(d.root()), os.WriteFile(d.removing(), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.report(); got.Switch != "on" {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestDockerThatDoesNotArriveStaysOff(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Skip("this would install Docker")
@@ -181,13 +209,62 @@ func TestDockerThatDoesNotArriveStaysOff(t *testing.T) {
 	}
 }
 
-// The process stands for one that switches Docker on while the service that started it ends.
-func TestTheSwitchRunsApartFromTheService(t *testing.T) {
+// Docker answers before Colima is done, and containers cannot look up names until then.
+func TestDockerIsReadyOnlyWhenColimaIsDone(t *testing.T) {
+	d := macDocker{lockedLayout(t)}
+	if err := os.MkdirAll(filepath.Dir(d.socket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		log   string
+		mode  os.FileMode
+		ready bool
+	}{
+		{"starting ...", 0o660, false},
+		{"starting ...\n" + colimaDone, 0o600, false},
+		{"starting ...\n" + colimaDone, 0o660, true},
+	} {
+		err := errors.Join(os.WriteFile(d.log(), []byte(step.log), 0o600), os.WriteFile(d.socket(), nil, 0o600), os.Chmod(d.socket(), step.mode))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.settled() != step.ready {
+			t.Errorf("with the log %q and a socket of mode %o it is ready: %v", step.log, step.mode, !step.ready)
+		}
+	}
+}
+
+// SAM's program does not change while it also changes Docker.
+func TestNoNewVersionDuringASwitch(t *testing.T) {
+	r, _ := aMac(t)
+	held, err := os.OpenFile(r.layout.updateHeld(), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	r.sam.files = map[string]string{"/new": "new connector"}
+	digest := sha256.Sum256([]byte("new connector"))
+	r.sam.answers = map[string]any{tokenPath: map[string]any{"callbackToken": "fresh",
+		"cloudflared": Connector{Version: "new", URL: r.sam.URL + "/new", SHA256: hex.EncodeToString(digest[:])}}}
+	r.renew(t)
+	if got := len(r.sam.calls("/new")); got != 0 {
+		t.Errorf("it fetched a new version %d times during the switch", got)
+	}
+	held.Close()
+	if err := renewAndUpdate(t.Context(), r.layout, r.slots.cp, r.slots); !errors.Is(err, errUpdated) || len(r.sam.calls("/new")) != 1 {
+		t.Errorf("afterwards: %v, fetched %d times", err, len(r.sam.calls("/new")))
+	}
+}
+
+// That it also outlives the service only a Mac can show (TestDockerSwitchOnARealMac).
+func TestOneSwitchRunsAtATime(t *testing.T) {
 	layout := lockedLayout(t)
 	if runsApart(layout) {
 		t.Error("something runs before anything was started")
 	}
-	program := "#!/bin/sh\necho \"$*\" > " + layout.State() + "/called\nps -o sid= -p $$ > " + layout.State() + "/session.new && mv " + layout.State() + "/session.new " + layout.State() + "/session\n" +
+	program := "#!/bin/sh\necho \"$*\" > " + layout.State() + "/called\necho > " + layout.State() + "/runs\n" +
 		"while [ ! -e " + layout.State() + "/finish ]; do sleep 0.02; done\n"
 	if err := os.WriteFile(layout.Binary(), []byte(program), 0o755); err != nil {
 		t.Fatal(err)
@@ -202,17 +279,9 @@ func TestTheSwitchRunsApartFromTheService(t *testing.T) {
 	if err := startApart(layout, dockerOffAction); err == nil {
 		t.Error("a second one runs at the same time")
 	}
-	eventually(t, "it is called", func() bool { return exists(layout.State() + "/session") })
+	eventually(t, "it is called", func() bool { return exists(layout.State() + "/runs") })
 	if called, _ := os.ReadFile(layout.State() + "/called"); strings.TrimSpace(string(called)) != "machine update-tool docker-on" {
 		t.Errorf("it is called with %q", called)
-	}
-	ours, err := unix.Getsid(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	said, _ := os.ReadFile(layout.State() + "/session")
-	if theirs, err := strconv.Atoi(strings.TrimSpace(string(said))); err != nil || theirs == ours {
-		t.Errorf("the service is in session %d, and it in %q", ours, said)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if !runsApart(layout) {

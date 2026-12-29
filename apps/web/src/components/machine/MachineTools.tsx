@@ -138,12 +138,6 @@ export function MachineTools({ node, openChats }: { node: NodeResponse; openChat
             );
           })}
         </ul>
-        <MachineLock
-          machine={machine}
-          nodeId={nodeId}
-          disabled={!online || progress !== null}
-          onFollow={setLocking}
-        />
         <div className="grid" aria-live="polite">
           {failed ? (
             <Alert variant="error" role={null} className="mt-4">
@@ -163,6 +157,13 @@ export function MachineTools({ node, openChats }: { node: NodeResponse; openChat
             )
           )}
         </div>
+        <MachineLock
+          machine={machine}
+          nodeId={nodeId}
+          enabled={data.toolUpdates.enabled}
+          disabled={!online || progress !== null}
+          onFollow={setLocking}
+        />
       </div>
       {confirming && (
         <ConfirmDialog

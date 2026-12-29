@@ -107,10 +107,7 @@ function isUpdatable(tool: string): tool is UpdatableMachineTool {
 }
 
 /** The tool that an action is about, if the machine can do that now. */
-function toolFor(
-  tools: MachineTool[] | null,
-  action: MachineToolAction
-): MachineTool | undefined {
+function toolFor(tools: MachineTool[] | null, action: MachineToolAction): MachineTool | undefined {
   return tools?.find(({ id, canUpdate, switch: state }) =>
     state ? action === `${id}-${state === 'on' ? 'off' : 'on'}` : canUpdate && action === id
   );
@@ -265,7 +262,7 @@ export async function requestToolUpdate(
       .bind(confirmation)
       .first();
     if (used) throw stepUpRequiredError();
-    throw errors.conflict('An update already runs on this machine, or waits for it.');
+    throw errors.conflict('This machine already works on an earlier request, or it waits for it.');
   }
   log.info('machine_tools.update_requested', { ...idsOf(input), updateId: id, tool: input.tool });
   return { id, machineName: machine.name };

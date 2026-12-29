@@ -38,13 +38,17 @@ export function DockerSwitchRow({
         <p className="m-0 text-sm text-fg-muted [overflow-wrap:anywhere]">
           {on
             ? 'Chats on this Mac can run containers. They share one Docker, so one chat can change the project files of another.'
-            : 'Chats on this Mac cannot run containers. Turn Docker on if your projects need them.'}{' '}
-          {terms.enabled ? (
-            <FactorNeeded terms={terms} />
-          ) : (
-            'On this SAM installation, you can switch it only on the Mac itself.'
-          )}
+            : 'Chats on this Mac cannot run containers. Turn Docker on if your projects need them.'}
         </p>
+        {(!terms.enabled || !terms.secondFactor || terms.waitUntil) && (
+          <p className="m-0 text-sm text-fg-primary [overflow-wrap:anywhere]">
+            {terms.enabled ? (
+              <FactorNeeded terms={terms} />
+            ) : (
+              'On this SAM installation, you can switch it only on the Mac itself.'
+            )}
+          </p>
+        )}
       </div>
       {(progress || allowed) && (
         <Button variant="secondary" disabled={!online || progress !== null} onClick={onSwitch}>
@@ -52,7 +56,7 @@ export function DockerSwitchRow({
         </Button>
       )}
       <details className="w-full min-w-0 text-sm text-fg-muted">
-        <summary className="flex min-h-11 w-fit cursor-pointer items-center underline">
+        <summary className="min-h-11 w-fit cursor-pointer content-center text-accent underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
           {on ? 'Change its size, or turn it off on the Mac' : 'Turn it on from the Mac'}
         </summary>
         <div className="grid gap-2">
@@ -70,7 +74,7 @@ export function DockerSwitchRow({
           )}
           <p className="m-0">
             {on
-              ? 'This turns Docker off, and deletes all containers, images and volumes in it:'
+              ? 'To turn Docker off on the Mac, run this there. It deletes all containers, images and volumes in it:'
               : 'Run this in the Mac’s Terminal:'}
           </p>
           <MachineCommand

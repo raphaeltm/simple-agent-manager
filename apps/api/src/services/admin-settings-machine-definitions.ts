@@ -92,21 +92,21 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.toolUpdateProofSeconds',
     DEFAULT_MACHINE_TOOL_UPDATE_PROOF_SECONDS,
     'Operations',
-    'Seconds within which a person must have used their second factor to start an update of a tool on their own machine. Each use starts one update.',
+    'Seconds within which a person must have used their second factor to update a tool on their own machine, or to switch Docker on a Mac. Each use starts one request.',
     { min: 30, max: 600 }
   ),
   integerDefinition(
     'machines.toolUpdateRequestMinutes',
     DEFAULT_MACHINE_TOOL_UPDATE_REQUEST_MINUTES,
     'Operations',
-    'Minutes a confirmed update of a tool waits for the machine to collect it. After that it never runs. A machine that is on asks about every two minutes.',
+    'Minutes a confirmed update or Docker switch waits for the machine to collect it. After that it never runs. A machine that is on asks about every two minutes.',
     { min: 3, max: 60 }
   ),
   integerDefinition(
     'machines.toolUpdateFactorHours',
     DEFAULT_MACHINE_TOOL_UPDATE_FACTOR_HOURS,
     'Operations',
-    'Hours a person cannot update tools on their machines after a change to their two-factor authentication. If this installation can send email, SAM tells them about that change, so they have this long to react when someone else made it.',
+    'Hours a person cannot update tools or switch Docker on their machines after a change to their two-factor authentication. If this installation can send email, SAM tells them about that change, so they have this long to react when someone else made it.',
     // Someone with a stolen administrator session could shorten it, and then add a factor of their own.
     { min: 24, max: 168 }
   ),
@@ -114,7 +114,7 @@ export const MACHINE_SETTINGS: readonly AdminSettingDefinition[] = [
     'machines.toolUpdateLostMinutes',
     DEFAULT_MACHINE_TOOL_UPDATE_LOST_MINUTES,
     'Operations',
-    'Minutes after which an update of a tool that a machine began, and never reported on, counts as lost. After that the person can ask for another one.',
+    'Minutes after which an update or Docker switch that a machine began, and never reported on, counts as lost. After that the person can ask for another one.',
     // The machine alone may prepare for 15 minutes before it installs.
     { min: 60, max: 1440 }
   ),

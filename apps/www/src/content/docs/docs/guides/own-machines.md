@@ -173,7 +173,7 @@ sudo /opt/sam/bin/vm-agent machine docker on
 SAM then installs a small Linux of its own for containers ([Colima](https://github.com/abiosoft/colima)), which runs
 in the background as a hidden user without administrator rights. You do not need Docker Desktop, and SAM does not
 touch one that you have. The first start takes a few minutes. New chats can use `docker` and `docker compose` from
-then on, and open chats after they have slept.
+then on, and open chats after they sleep and wake up.
 
 - **It takes memory for as long as it is on**. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
   half of its processors, and at most 60 GB of disk. To choose, run the command and add for example `--memory 6 --cpus 4 --disk 100`.
@@ -336,11 +336,16 @@ can only name one of them. Nobody can use the button to run something else. Some
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails, its log is on the machine. This is for Linux; on a Mac, look at the end of
-`/opt/sam/state/machine.log`:
+If an update fails on Linux, its log is on the machine:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine
+```
+
+If turning Docker on or off fails on a Mac, look at the end of the log there:
+
+```bash
+sudo tail -n 60 /opt/sam/state/machine.log
 ```
 
 ### Lock updates with a passkey that the machine checks

@@ -15,8 +15,8 @@ import (
 )
 
 // TestDockerSwitchOnARealMac installs SAM's service and switches Docker on and off as the machine's page
-// does. In the middle of switching on, the service starts again, as after an update of SAM. launchd ends
-// everything that the service left in its group, and must not end this. Needs what
+// does. In the middle of switching on, the service starts again, as after an update of SAM. Without
+// AbandonProcessGroup in the service's definition, launchd would end this too. Needs what
 // TestServiceOnARealMac needs, except for the second build.
 func TestDockerSwitchOnARealMac(t *testing.T) {
 	layout, service := Layout{Root: DefaultRoot}, launchdService{}

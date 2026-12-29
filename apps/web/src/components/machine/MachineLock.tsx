@@ -16,11 +16,14 @@ export const cannotAsk = (lock: Lock | null): boolean => lock?.state === 'on' &&
 export function MachineLock({
   machine,
   nodeId,
+  enabled,
   disabled,
   onFollow,
 }: {
   machine: Machine;
   nodeId: string;
+  /** Whether this installation lets people change tools from here at all. */
+  enabled: boolean;
   disabled: boolean;
   /** Whether what the machine says is needed soon. */
   onFollow: (follow: boolean) => void;
@@ -29,7 +32,8 @@ export function MachineLock({
   const { lock, tools } = machine;
   if (!lock) return null;
   // Somebody who runs the command needs the place for its code, whatever can be updated now.
-  const useful = tools?.some((tool) => tool.canUpdate || tool.switch) || machine.lockSetupHash;
+  const useful =
+    tools?.some((tool) => tool.canUpdate || (tool.switch && enabled)) || machine.lockSetupHash;
   if (lock.state === 'off' && !useful && !adding) return null;
 
   if (lock.state === 'broken') {
@@ -76,7 +80,7 @@ export function MachineLock({
       )}
       {on && (
         <details className="w-full min-w-0 text-sm text-fg-muted">
-          <summary className="flex min-h-11 w-fit cursor-pointer items-center underline">
+          <summary className="min-h-11 w-fit cursor-pointer content-center text-accent underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
             Lost a passkey?
           </summary>
           <div className="grid gap-2">

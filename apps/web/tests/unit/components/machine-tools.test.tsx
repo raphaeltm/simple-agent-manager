@@ -43,6 +43,7 @@ vi.mock('../../../src/lib/poll-intervals', async (importOriginal) => ({
 import { MachineTools } from '../../../src/components/machine/MachineTools';
 import { ToastProvider } from '../../../src/hooks/useToast';
 import { ApiClientError } from '../../../src/lib/api/client';
+import { updateNews } from '../../../src/lib/machine-tools';
 
 const docker: MachineTool = {
   id: 'docker',
@@ -423,6 +424,48 @@ describe('the Docker of a Mac', () => {
   });
 
   it.each([
+    { status: 'failed', problem: 'not_started' },
+    { status: 'expired' },
+    { status: 'lost' },
+  ])('forgets %j once the command on the Mac turned it on', async (update) => {
+    const toolUpdate = lastUpdate({ tool: 'docker-on', ...update } as Partial<MachineToolUpdate>);
+    machine = { ...machine, toolUpdate };
+    show();
+    const said = await screen.findByText(updateNews(toolUpdate).text);
+    machine = { ...machine, tools: [macDocker('on')] };
+    expect(await screen.findByText('On')).toBeInTheDocument();
+    expect(said).not.toBeInTheDocument();
+  });
+
+  it('offers to turn it off again when a part of it is left', async () => {
+    machine = {
+      ...machine,
+      tools: [macDocker('on')], // so the Mac says until all of it is gone
+      toolUpdate: lastUpdate({ tool: 'docker-off', status: 'failed', problem: 'not_removed' }),
+    };
+    show();
+    expect(
+      await screen.findByText(/could not remove Docker completely.*machine docker off/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turn off Docker' })).toBeEnabled();
+  });
+
+  it('is not offered while the Mac cannot read its lock', async () => {
+    machine = { ...machine, lock: { state: 'broken', passkeys: [], nonce: null } };
+    show();
+    expect(await screen.findByText(/cannot read its lock/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Turn on Docker/ })).not.toBeInTheDocument();
+  });
+
+  it('offers no lock where an administrator turned changes from here off', async () => {
+    terms = { ...terms, enabled: false };
+    machine = { ...machine, lock: { state: 'off', passkeys: [], nonce: null } };
+    show();
+    expect(await screen.findByText(/only on the Mac itself/)).toBeInTheDocument();
+    expect(screen.queryByText('Machine lock')).not.toBeInTheDocument();
+  });
+
+  it.each([
     [{ status: 'expired' }, /did not pick up the request/],
     [{ status: 'lost' }, /never said how that ended/],
     [{ status: 'failed', problem: 'not_downloaded' }, /could not download Docker, so it stays off/],
@@ -431,10 +474,6 @@ describe('the Docker of a Mac', () => {
     [{ status: 'failed', problem: 'locked' }, /lock on the machine did not accept/],
     [{ status: 'failed', problem: 'unknown_tool' }, /version of SAM on the Mac/],
     [{ status: 'failed', problem: 'a_word_from_a_newer_machine' }, /on failed on the Mac/],
-    [
-      { tool: 'docker-off', status: 'failed', problem: 'not_removed' },
-      /could not remove Docker completely.*machine docker off/,
-    ],
   ] as [Partial<MachineToolUpdate>, RegExp][])('explains %j', async (update, text) => {
     machine = { ...machine, toolUpdate: lastUpdate({ tool: 'docker-on', ...update }) };
     show();

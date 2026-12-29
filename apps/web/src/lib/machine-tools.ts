@@ -27,8 +27,9 @@ export function switchAction(tool: MachineTool): MachineToolAction | null {
 const switchesTo = (action: string): 'on' | 'off' | null =>
   action === 'docker-on' ? 'on' : action === 'docker-off' ? 'off' : null;
 
-export const updateIsOpen = (update: MachineToolUpdate | null | undefined): boolean =>
-  update?.status === 'requested' || update?.status === 'running';
+export const updateIsOpen = (
+  update: Pick<MachineToolUpdate, 'status'> | null | undefined
+): boolean => update?.status === 'requested' || update?.status === 'running';
 
 /** How to update a tool that SAM does not update on this machine. */
 export function howToUpdate(
@@ -57,7 +58,8 @@ export function updateProgress({ tool }: MachineToolUpdate): string {
 export function isContradicted({ tool, status }: MachineToolUpdate, tools: MachineTool[]): boolean {
   const to = switchesTo(tool);
   const now = tools.find(({ id }) => id === 'docker')?.switch;
-  return to !== null && now !== to && (status === 'succeeded' || status === 'current');
+  if (to === null || updateIsOpen({ status })) return false;
+  return status === 'succeeded' || status === 'current' ? now !== to : now === to;
 }
 
 export interface UpdateNews {
@@ -137,7 +139,7 @@ function switchNews(
         tone: 'success',
         text:
           to === 'on'
-            ? 'Docker is on. New chats can use it now, and open ones after they have slept.'
+            ? 'Docker is on. New chats can use it now. Open chats can use it after they sleep and wake up.'
             : 'Docker is off, and everything that was in it is deleted.',
       };
     case 'expired':
@@ -162,7 +164,7 @@ function switchFailure(problem: string | null, to: 'on' | 'off'): string {
     case 'not_started':
       return 'Docker did not start on the Mac, so it stays off. The log there says why: "sudo tail -n 60 /opt/sam/state/machine.log".';
     case 'not_removed':
-      return `The Mac could not remove Docker completely. Try again, or run "${machineDockerCommand('off')}" there to see why.`;
+      return `The Mac could not remove Docker completely, so it still shows as on. Chats that start now cannot use it. Try again, or run "${machineDockerCommand('off')}" there to see why.`;
     case 'locked':
       return 'The lock on the machine did not accept this, so nothing was changed. Reload this page, then try again.';
     case 'interrupted':

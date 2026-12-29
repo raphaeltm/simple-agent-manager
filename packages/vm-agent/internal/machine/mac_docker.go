@@ -85,6 +85,9 @@ func (d macDocker) log() string          { return filepath.Join(d.root(), "docke
 func (d macDocker) service() string      { return filepath.Join(d.root(), "service.plist") }
 func (d macDocker) on() bool             { return exists(d.settingsFile()) }
 
+// removing is there from the start of a removal to its end. If it stays, a part of Docker is left.
+func (d macDocker) removing() string { return filepath.Join(d.layout.State(), "docker.removing") }
+
 // tools has a folder for each set of versions, because Docker and running chats keep the one they
 // started with.
 func (d macDocker) tools() string {
@@ -161,6 +164,11 @@ func dockerCommand(ctx context.Context, layout Layout, args []string) error {
 
 // choose switches Docker on with what the owner chose, and the usual sizes for the rest.
 func (d macDocker) choose(ctx context.Context, chosen dockerSettings) error {
+	if exists(d.removing()) { // the owner wanted all of it gone, so it does not come back with old data
+		if err := d.clear(ctx); err != nil {
+			return err
+		}
+	}
 	info, err := collectFacts()
 	if err != nil {
 		return err
@@ -211,6 +219,7 @@ func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error 
 			return err
 		}
 	}
+	fmt.Println("sam: with Docker, your chats on this Mac are less separate from each other, because they all share it. A chat can then reach the containers and change the project folders of the others, so it could also get at what they sign in with. If you do not want that, press Ctrl-C now, or turn Docker off again later.")
 	step := timer()
 	if err := d.install(ctx); err != nil {
 		return fmt.Errorf("%w: %w", errDockerDownload, err)
@@ -243,7 +252,7 @@ func (d macDocker) switchOn(ctx context.Context, settings dockerSettings) error 
 		return errors.Join(err, d.stop(ctx), unlessAbsent(os.Remove(d.service())))
 	}
 	step(fmt.Sprintf("Docker is on, with %d processors and up to %d GB of memory", settings.CPUs, settings.MemoryGB))
-	fmt.Println("sam: chats that start from now on can use it, and open chats after they slept. They all share one Docker. A chat can then reach the containers and change the project folders of the others, so it could also get at what they sign in with.")
+	fmt.Println("sam: chats that start from now on can use it. Open chats can use it after they sleep and wake up.")
 	d.deleteOldTools(ctx)
 	return nil
 }
@@ -441,13 +450,17 @@ func (d macDocker) await(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return errors.Join(ctx.Err(), err)
 		}
-		log, _ := os.ReadFile(d.log())
-		done := bytes.Contains(log, []byte(colimaDone))
-		if socket, unready := os.Stat(d.socket()); done && err == nil && unready == nil && socket.Mode().Perm()&0o060 == 0o060 {
+		if err == nil && d.settled() {
 			return nil
 		}
 		pause(ctx, dockerPollInterval)
 	}
+}
+
+func (d macDocker) settled() bool {
+	log, _ := os.ReadFile(d.log())
+	socket, err := os.Stat(d.socket())
+	return err == nil && socket.Mode().Perm()&0o060 == 0o060 && bytes.Contains(log, []byte(colimaDone))
 }
 
 func (d macDocker) stop(ctx context.Context) error {
@@ -459,17 +472,25 @@ func (d macDocker) stop(ctx context.Context) error {
 
 // remove takes Docker off the Mac, with everything in it. Its user stays, empty, until SAM goes too.
 func (d macDocker) remove(ctx context.Context) error {
-	if !exists(d.root()) {
+	if !exists(d.root()) && !exists(d.removing()) {
 		return nil
 	}
-	return d.locked(func() error {
-		// First, so that no chat starts with a Docker that is about to go.
-		if err := unlessAbsent(os.Remove(d.settingsFile())); err != nil {
-			return err
-		}
-		if err := d.stop(ctx); err != nil {
-			return err
-		}
-		return errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root()))
-	})
+	return d.locked(func() error { return d.clear(ctx) })
+}
+
+func (d macDocker) clear(ctx context.Context) error {
+	if err := os.WriteFile(d.removing(), nil, 0o600); err != nil {
+		return err
+	}
+	// First, so that no chat starts with a Docker that is about to go.
+	if err := unlessAbsent(os.Remove(d.settingsFile())); err != nil {
+		return err
+	}
+	if err := d.stop(ctx); err != nil {
+		return err
+	}
+	if err := errors.Join(os.RemoveAll(d.unfinished()), removeLocked(ctx, d.root())); err != nil {
+		return err
+	}
+	return os.Remove(d.removing())
 }
