@@ -115,8 +115,12 @@ async function setupApiMocks(
     recoveryStatus?: string;
     waitReason?: string;
     waitRetryAt?: string;
-    /** An awake chat with this activity, as after a restart of its VM agent. */
-    awake?: 'recovering' | 'prompting';
+    /**
+     * An awake chat: `restart` is recovering from a restart of its VM agent (the restart
+     * report's marker is set), `start` is recovering without it (a first start or the end of
+     * a wake), `prompting` is working.
+     */
+    awake?: 'restart' | 'start' | 'prompting';
   } = { wakePhase: null }
 ) {
   const recoveryStatus = options.recoveryStatus ?? 'waking';
@@ -140,7 +144,12 @@ async function setupApiMocks(
       waitReason: options.waitReason ?? null,
       waitRetryAt: options.waitRetryAt ?? null,
       ...(options.awake
-        ? { recoveryStatus: null, activity: options.awake, promptStartedAt: Date.now() - 42_000 }
+        ? {
+            recoveryStatus: null,
+            activity: options.awake === 'prompting' ? 'prompting' : 'recovering',
+            promptStartedAt: Date.now() - 42_000,
+            agentRestartStartedAt: options.awake === 'restart' ? Date.now() - 42_000 : null,
+          }
         : {}),
     }),
     ownTask: {
@@ -242,14 +251,15 @@ for (const viewport of [
       await assertNoOverflow(page);
     });
 
-    for (const awake of ['recovering', 'prompting'] as const) {
+    // Every agent start reports `recovering`; only a restart of the VM agent says so.
+    for (const awake of ['restart', 'start', 'prompting'] as const) {
       test(`says that the agent restarts only while it does: ${awake}`, async ({ page }) => {
         await dismissOnboarding(page);
         await setupApiMocks(page, { wakePhase: null, awake });
         await page.goto('/projects/proj-test-1/chat/session-1');
         await expect(page.getByText('Looking into it now.')).toBeVisible();
         await expect(page.getByText('Agent restarting. Messages will wait.')).toHaveCount(
-          awake === 'recovering' ? 1 : 0
+          awake === 'restart' ? 1 : 0
         );
         await assertNoOverflow(page);
         await screenshot(page, `agent-${awake}-${viewport.name.toLowerCase()}`);

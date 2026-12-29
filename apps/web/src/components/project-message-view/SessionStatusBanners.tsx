@@ -207,9 +207,13 @@ export function SessionStatusCapsules({ lc }: Readonly<{ lc: UseSessionLifecycle
   const providerHeld = Boolean(lc.taskEmbed?.providerLimitReason);
   const showWake =
     !providerHeld && lc.sessionState === 'sleeping' && (lc.isWaking || lc.agentActivity !== 'idle');
-  // Its VM agent restarted, or the agent process did: the workspace is there and the chat comes back.
+  // Its VM agent restarted: the workspace is there and the chat comes back. `recovering` alone
+  // also covers every agent start (a wake, a first start), so the restart report's marker decides.
   const showRestart =
-    !lc.isResuming && lc.sessionState === 'active' && lc.agentActivity === 'recovering';
+    !lc.isResuming &&
+    lc.sessionState === 'active' &&
+    lc.agentActivity === 'recovering' &&
+    lc.agentRestarting;
   if (!showConnection && !lc.isResuming && !showWake && !showRestart) return null;
 
   return (

@@ -161,6 +161,19 @@ describe('reports after a restart of the VM agent', () => {
     expect(notice).not.toContain('session.resumed');
   });
 
+  // Every agent start reports `recovering`; only this report may make the chat say
+  // "Agent restarting", so the restart's start time travels with it to the browser.
+  it('marks the chat as restarting until the agent is back', async () => {
+    const chat = await seedChat('in_progress');
+    await chat.report('recovering', { attempt: 0, elapsedMs: 0, startedAt: 1_234 });
+    expect(await chat.state()).toMatchObject({
+      activity: 'recovering',
+      agentRestartStartedAt: 1_234,
+    });
+    await chat.report('idle', { attempt: 1, startedAt: 1_234 });
+    expect(await chat.state()).toMatchObject({ activity: 'idle', agentRestartStartedAt: null });
+  });
+
   it('keeps every try and its reason', async () => {
     const chat = await seedChat('in_progress');
     await chat.report('recovering', { attempt: 0, elapsedMs: 0 });
