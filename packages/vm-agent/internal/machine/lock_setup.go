@@ -148,7 +148,7 @@ func lockMachine(ctx context.Context, layout Layout, system string, out io.Write
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "sam: done. An update of your tools from SAM now needs a passkey that this machine checks itself: %s\n", lock.names())
+	fmt.Fprintf(out, "sam: done. Changing your tools from SAM now needs a passkey that this machine checks itself: %s\n", lock.names())
 	fmt.Fprintf(out, "sam: if you lose it, run this here: sudo %s machine %s\n", layout.Binary(), unlockCommand)
 	tellLock(ctx, layout, cp, system, setup.id(), out)
 	return nil

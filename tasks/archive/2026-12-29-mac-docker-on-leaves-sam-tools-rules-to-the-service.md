@@ -18,7 +18,12 @@ interval, not access.
 
 ## Acceptance Criteria
 
-- [ ] `docker on` loads only the anchor's own rules (the metadata rule) and enables pf, and never
+- [x] `docker on` loads only the anchor's own rules (the metadata rule) and enables pf, and never
       writes the SAM tools sub-anchor; or listing and loading take a lock shared across processes
-- [ ] A test proves the CLI path leaves an existing sub-anchor untouched, and fails with the old call
-- [ ] The metadata rule still covers Docker's user when an earlier service version runs
+- [x] A test proves the CLI path leaves an existing sub-anchor untouched, and fails with the old call
+- [x] The metadata rule still covers Docker's user when an earlier service version runs
+
+## Done
+
+`switchOn` loads only the anchor's own rules (`loadOwnRules`) and enables the packet filter. Unit test:
+`mac_docker_switch_test.go`; on a real Mac: `TestDockerOnARealMac` compares the sub-anchor before and after.

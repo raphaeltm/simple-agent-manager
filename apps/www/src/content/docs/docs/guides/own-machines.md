@@ -8,7 +8,11 @@ You add it with one command. It needs no cloud account, and no opened ports: the
 SAM, not the other way round.
 
 On a Mac, agents can build apps for iPhone and iPad and test them in the simulator. They can also build
-Mac apps, but not open their windows.
+Mac apps, but not open their windows. Signing an app for a real iPhone or for the App Store has not been
+tried yet.
+
+**Required OS**, Docker on a Mac, faster Xcode builds, the ports and ids SAM keeps for itself, and the macOS and Xcode
+update notes on this page need a release after `v2026.12.28`.
 
 ## What you need
 
@@ -47,8 +51,12 @@ before you add one that holds something private.
 1. Open **Infrastructure** in the main menu and choose **Add a machine**.
 2. Give it a name, and choose which chats may use it: all your chats, or only your chats in one
    project. You can choose a project when you are its owner or an admin.
+   ![The Add a machine of your own form: Name filled in with Mac mini, Use it for set to All your chats, a note that chats in a project with its own compute pool use that pool instead, and the buttons Cancel and Get the command.](/images/docs/own-machine-add.png)
+
 3. Choose **Get the command**, copy it, and run it in a terminal on the machine. If your terminal uses the
    fish shell, start `bash` first.
+
+   ![The next step, titled Add Mac mini: "Run this in a terminal on the machine. If you are on another device, send it there.", the command with a copy button, a note that it works once and until when, and "Waiting for your machine…".](/images/docs/own-machine-command.png)
 
 The command has to run on the machine itself. If you opened SAM on another device, such as your phone,
 send the command to the machine.
@@ -75,12 +83,20 @@ add a cloud account to the same pool and choose at least one of its machines the
 
 For a single build, open **Chat options** above the new chat box and set **Required OS** to
 **macOS**. Writing “use a Mac” in the message alone does not affect where SAM starts the chat.
+
+![The Chat options panel with Required OS set to macOS and "Requires an available Mac in your compute pool." under it. vCPU, memory and disk are on Auto.](/images/docs/chat-options-required-os.png)
+
+If **macOS** is greyed out, this chat would run in an **Instant container**, which is always Linux. Pick
+another profile, or edit this one and set **Runtime**, under **Infrastructure**, to **Cloud VM or registered
+machine**. If macOS stays greyed out, the skill you picked asks for an Instant container itself: pick another
+skill, or none.
+
 For every build that uses a particular skill, set **Required OS** on that skill instead. You can
 also [set it on a profile, trigger or project](/docs/guides/compute-pools/#where-you-can-set-them).
+The profile you use with it must not run in an Instant container, or the chat does not start.
 
 Keep the Mac in the pool the project uses. If no Mac of yours in that pool can take the work,
-SAM reports the problem. It cannot rent a Mac or use a teammate's Mac. An **Instant container**
-runs Linux, so choose **Cloud VM or registered machine** for a profile that needs macOS.
+SAM reports the problem. It cannot rent a Mac or use a teammate's Mac.
 
 ## What runs on it
 
@@ -114,16 +130,11 @@ container. Agents can:
 Because of the shared ports, a chat on a Mac can also reach the servers of other chats, and whatever you run at
 `localhost` yourself. Give a database there a password. On Linux each chat has ports of its own.
 
-Each workspace on a Mac has 8 ports between 40000 and 47999 for its chats' SAM tools, and SAM keeps ports 48000
-to 48007. Only SAM can use those ports while the workspace exists; the other ports in that range stay yours. A
-workspace is given ports that one of your programs already listens on only when no others are free. SAM checks its packet filter with user ids 6202
-and 6203 and gives its listeners group id 6204, so do not give an account on the Mac either of those
-user ids, or a group that group id.
-
 Chats get the full speed of the Mac's processor and disk, so while a chat builds an app, your own programs can
 become slower. With older versions of SAM, a chat's build fell far behind when anything else was busy on the Mac,
-such as a simulator. If you added your Mac with a version before `v2026.12.29`, restart the Mac once after SAM's
-next update has reached it.
+such as a simulator. If you added your Mac with a version before `v2026.12.28`, restart it once. Do that after
+your installation has updated to `v2026.12.28` or later and the Mac has been online for ten minutes since, so
+that it could update itself.
 
 A simulator that starts for the first time keeps the processor busy for a minute or more, and a build at that
 time takes about twice as long. SAM tells the agents on a Mac to build first and start the simulator after that.
@@ -135,9 +146,17 @@ OpenCode, a message you send while the agent works waits until it has finished.
 Agents can use Docker only after you [switch it on](#docker-on-a-mac). Nobody can see a simulator's window. Agents
 take screenshots of it instead.
 A chat has no desktop, so an app for the Mac itself can be built and its code tested, but not looked at.
-Signing an app for a real iPhone or for the App Store has not been tried yet.
 Files that a chat makes on a Mac can only be read by that chat. If an agent packs a Mac app for other
 people, ask it to run `umask 022` before it builds, so that they can read the app's files.
+
+### Ports and ids that SAM keeps for itself on a Mac
+
+You only need this if a program of yours cannot get a port, or if you manage the Mac's accounts yourself.
+
+- **Ports 48000 to 48007**, and 8 ports between 40000 and 47999 for each workspace, for its chats' SAM tools.
+  The other ports in that range stay yours. SAM avoids ports that your programs already listen on as long as
+  others are free.
+- **User ids 6202 and 6203, and group id 6204.** Do not give them to an account or a group on the Mac.
 
 ### Faster Xcode builds
 
@@ -159,7 +178,17 @@ start with a copy. So the first build of a new chat compiles only what changed.
 
 ### Docker on a Mac
 
-Docker is off on a Mac until you switch it on. Run this on the Mac:
+Docker is off on a Mac until you turn it on. Open the Mac's page under **Infrastructure**. Under **Your tools**
+it says whether Docker is on. Choose **Turn on Docker**, read what changes, and confirm with your
+[second factor](/docs/guides/two-factor-authentication/), as for an [update](#docker-updates-from-sam). The Mac
+starts with it within about two minutes. Agents cannot turn it on.
+
+**You do not see the button?** It is only there if your account has a second factor, and by default from 24 hours
+after you set that up or changed it. An administrator can also turn it off. The command below works without waiting.
+
+![The dialog that opens: "Turn on Docker on Mac mini?" It says that your chats on this Mac are then less separate from each other, how much memory and disk Docker uses, and that you confirm with your passkey or authenticator app. The buttons are Cancel and Turn on.](/images/docs/own-machine-docker-mac.png)
+
+You can also do it on the Mac itself, which needs its administrator password and not SAM:
 
 ```bash
 sudo /opt/sam/bin/vm-agent machine docker on
@@ -168,10 +197,10 @@ sudo /opt/sam/bin/vm-agent machine docker on
 SAM then installs a small Linux of its own for containers ([Colima](https://github.com/abiosoft/colima)), which runs
 in the background as a hidden user without administrator rights. You do not need Docker Desktop, and SAM does not
 touch one that you have. The first start takes a few minutes. New chats can use `docker` and `docker compose` from
-then on, and open chats after they have slept.
+then on, and open chats after they sleep and wake up.
 
 - **It takes memory for as long as it is on**. It gets a quarter of the Mac's memory (at least 2 and at most 8 GB) and
-  half of its processors, and at most 60 GB of disk. To choose, add for example `--memory 6 --cpus 4 --disk 100`.
+  half of its processors, and at most 60 GB of disk. To choose, run the command and add for example `--memory 6 --cpus 4 --disk 100`.
   Running the command again changes the ones you name and restarts Docker. The disk can only grow.
 - **With Docker on, your chats on this Mac are no longer kept apart from each other.** A chat can see and stop the
   containers of the others, and read and change their project folders. A container cannot open another chat's home
@@ -184,7 +213,8 @@ then on, and open chats after they have slept.
   the latter. SAM gives each chat a Compose project name for that. What a chat starts under another name (`-p`), or
   without Compose and without its folder, stays until someone deletes it. Images stay for the next chat.
 
-To take Docker off the Mac, with all containers, images and volumes in it:
+**Turn off Docker** on the Mac's page takes Docker off the Mac, with all containers, images and volumes in it. The
+project files of your chats stay. On the Mac itself, this does the same:
 
 ```bash
 sudo /opt/sam/bin/vm-agent machine docker off
@@ -262,13 +292,16 @@ it, and it goes on. If the power is cut, a file that was written in the last hal
 ## Update your tools
 
 Under **Your tools**, the machine's page shows which version it has of the programs of yours that chats
-depend on: Docker on Linux, macOS and Xcode on a Mac. **Old** means that its makers no longer fix problems
+depend on: Docker on Linux, macOS and Xcode on a Mac. For a Mac it also says whether Docker is on. **Old** means that its makers no longer fix problems
 in that version. Docker that came with your system is never marked, because the system repairs it. It is only
 a warning, and chats still run there.
 
+![The Your tools section of a Mac. Docker is off, with a Turn on Docker button. macOS 26.7.4 has an update to 26.7.5 that needs a restart, and FileVault is off. Xcode 27.2 is installed and Apple publishes 27.3. Under each of those two is a How to update line to expand.](/images/docs/own-machine-tools-mac.png)
+
 SAM can update **Docker on Ubuntu, Debian** and other systems that use `apt`, if you installed it from
-Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. Everything else
-you update on the machine itself, and the page says how.
+Docker's own packages or from the system's. Choose **Update Docker** on the machine's page. On a Mac, the page has
+a button that [turns Docker on or off](#docker-on-a-mac), and SAM keeps that Docker up to date itself. Everything
+else you update on the machine itself, and the page says how.
 
 ### macOS and Xcode: check here, update on the Mac
 
@@ -276,7 +309,7 @@ The Mac reports the macOS versions Apple offers to it, including minor updates a
 and whether Apple says each needs a restart. An unknown check stays unknown. The Xcode target is the
 stable release in Apple's US App Store, with its minimum macOS requirement; availability for your
 Mac and account may differ. Command Line Tools are not full Xcode. Full Xcode includes Apple's iOS SDK
-and is needed for iOS apps; Docker is not required on a Mac.
+and is needed for iOS apps.
 
 Expand **How to update macOS** or **How to update Xcode** beside the tool for the steps and Apple links.
 SAM has no download or install button for either. It never asks for, stores or uses your Mac or Apple
@@ -299,12 +332,12 @@ every six hours, apart from SAM's connection refresh. Removing the Mac from SAM 
 when its service learns that registration was revoked. A temporary connection failure does not stop
 already accepted checks. After a service restart, checks wait for SAM to accept the registration again.
 They do not change automatic update preferences, FileVault or any installed software. Your existing
-automatic updates remain Apple's responsibility and can still prompt you. The implementation is
-\`host_tools_mac.go: watchMacTools/macReport\`; the page uses \`MacToolGuidance.tsx\`.
+automatic updates remain Apple's responsibility and can still prompt you.
 
 ### Docker updates from SAM
 
-What happens when you choose **Update Docker**:
+What happens when you choose **Update Docker** for a Linux machine. When you turn Docker on or off on a Mac, only
+steps 1 and 2 and the email in step 5 apply: open chats go on, and new ones can start meanwhile.
 
 1. You confirm with your [second factor](/docs/guides/two-factor-authentication/), once for every update. If
    your account has none, set it up first. By default, SAM allows updates 24 hours after you set it up, and
@@ -329,18 +362,24 @@ can only name one of them. Nobody can use the button to run something else. Some
 account needs your second factor too, and one that they add themselves does not work for a day or longer. It does not protect the machine from the
 people who run your SAM installation: they could change that program itself.
 
-If an update fails, its log is on the machine:
+If an update fails on Linux, its log is on the machine:
 
 ```bash
 sudo journalctl -u sam-tool-update -u sam-machine
+```
+
+If turning Docker on or off fails on a Mac, look at the end of the log there:
+
+```bash
+sudo tail -n 60 /opt/sam/state/machine.log
 ```
 
 ### Lock updates with a passkey that the machine checks
 
 You can add a lock on top. An update from SAM then also needs a passkey that is only for this machine, and the
 machine checks it itself. Someone who takes over your SAM account, or who changes data in SAM, cannot start an
-update without it. The lock is off until you add a passkey. It is for Linux machines, the only ones whose tools
-SAM can update.
+update without it. On a Mac, the lock covers turning Docker on and off from the page. The lock is off until you
+add a passkey.
 
 1. Run this on the machine. It shows a code and waits:
 

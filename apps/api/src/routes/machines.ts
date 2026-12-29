@@ -8,7 +8,7 @@
  * `/:nodeId/tool-updates/:id/*`, `/:nodeId/lock-setup` and `/:nodeId/lock` (machine key).
  * Auth is per route on purpose: a wildcard would put session auth in front of the machine routes.
  */
-import { type MachinePool, UPDATABLE_MACHINE_TOOLS } from '@simple-agent-manager/shared';
+import { MACHINE_TOOL_ACTIONS, type MachinePool } from '@simple-agent-manager/shared';
 import { drizzle } from 'drizzle-orm/d1';
 import { Hono, type MiddlewareHandler } from 'hono';
 import * as v from 'valibot';
@@ -105,7 +105,7 @@ const positiveInt = (max: number) =>
   v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(max));
 
 const ToolUpdateSchema = v.object({
-  tool: v.picklist(UPDATABLE_MACHINE_TOOLS),
+  tool: v.picklist(MACHINE_TOOL_ACTIONS),
   signature: v.optional(MachineSignatureSchema),
 });
 

@@ -8,7 +8,8 @@
 import { expect, test } from '@playwright/test';
 
 import { assertNoOverflow } from './audit-helpers';
-import { docsShot } from './docs-shot';
+import { docsShot, opaqueBackdrop } from './docs-shot';
+import { DEC24, setupInboxFileMocks } from './inbox-files-updates-fixtures';
 import { KIND_ITEMS, PROJECTS, setupInboxMocks } from './inbox-fixtures';
 
 /** The fictional, readable items (no stress cases) the docs show. */
@@ -84,6 +85,25 @@ test.describe('docs: inbox on a desktop', () => {
     await expect(summary.getByRole('checkbox', { name: /Also archive/ })).toBeVisible();
     await assertNoOverflow(page);
     await docsShot(page, 'inbox-batch-selected');
+  });
+});
+
+test.describe('docs: files in an inbox item', () => {
+  // The service worker would answer a file's preview read itself, past the route mocks.
+  test.use({ viewport: { width: 1280, height: 540 }, isMobile: false, serviceWorkers: 'block' });
+
+  test('every file in an item, in one list', async ({ page }) => {
+    const items = [DEC24, ...DOCS_ITEMS] as typeof DOCS_ITEMS;
+    await setupInboxFileMocks(page, { items, answered: [], archived: [] });
+    const params = new URLSearchParams({ item: DEC24.ref, project: 'p-billing' });
+    await page.goto(`/inbox?${params.toString()}`);
+    await page.getByTestId('inbox-files-button').click();
+    const panel = page.getByTestId('inbox-files-panel');
+    await expect(panel.getByText('inbox-v2-proposal.pdf').first()).toBeVisible();
+    await assertNoOverflow(page);
+    await page.mouse.move(2, 2);
+    await opaqueBackdrop(page);
+    await docsShot(page, 'inbox-files', panel);
   });
 });
 
