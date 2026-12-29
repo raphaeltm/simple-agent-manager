@@ -26,7 +26,7 @@ catalog:
   # Released in lockstep from one monorepo — keep aligned so the parser and plugin
   # always agree on the AST/rule surface when Dependabot proposes a single package.
   '@typescript-eslint/eslint-plugin': 8.75.0
-  '@typescript-eslint/parser': 8.75.0
+  '@typescript-eslint/parser': 8.77.0
   typescript-eslint: 8.75.0
 
   # === Cloudflare ===
