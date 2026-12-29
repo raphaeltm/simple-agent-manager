@@ -60,15 +60,17 @@ export class AdminSettingsUnavailableError extends Error {
       error instanceof AdminSettingsUnavailableError
         ? (error.diagnostic ?? diagnostic)
         : diagnostic;
-    this.failureCategory =
-      diagnostic?.reason === 'deadline' || diagnostic?.reason === 'snapshot_expired'
-        ? 'deadline'
-        : diagnostic?.reason === 'invalid_result' ||
-            diagnostic?.reason === 'invalid_shape' ||
-            diagnostic?.reason === 'invalid_stored_value' ||
-            diagnostic?.reason === 'decryption_failed'
-          ? 'validation'
-          : configFailureCategory(error);
+    let category = configFailureCategory(error);
+    if (diagnostic?.reason === 'deadline' || diagnostic?.reason === 'snapshot_expired')
+      category = 'deadline';
+    else if (
+      diagnostic?.reason === 'invalid_result' ||
+      diagnostic?.reason === 'invalid_shape' ||
+      diagnostic?.reason === 'invalid_stored_value' ||
+      diagnostic?.reason === 'decryption_failed'
+    )
+      category = 'validation';
+    this.failureCategory = category;
   }
 }
 

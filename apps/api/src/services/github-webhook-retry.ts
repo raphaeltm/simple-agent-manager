@@ -15,6 +15,14 @@ import {
   DEFAULT_GITHUB_WEBHOOK_D1_RETRY_WINDOW_MS,
 } from './github-webhook-retry-defaults';
 
+function retryableWebhookFailure(step: GitHubWebhookStep, error: unknown): boolean {
+  // A deadline may hide a commit: only the secret step contains reads alone.
+  if (step === 'secret' && configFailureCategory(error) === 'deadline') return true;
+  const category =
+    error instanceof AdminSettingsUnavailableError ? error.d1Category : d1ErrorCategory(error);
+  return category === 'd1_transient';
+}
+
 /**
  * One budget for the entire request, not one per intake step. Only call this with
  * operations whose partial/ambiguous completion is safe to repeat. Configuration
@@ -41,21 +49,14 @@ export function githubWebhookRecovery(env: Env, signal?: AbortSignal) {
         return result;
       } catch (error) {
         signal?.throwIfAborted();
-        const category =
-          error instanceof AdminSettingsUnavailableError
-            ? error.d1Category
-            : d1ErrorCategory(error);
         const failureCategory = configFailureCategory(error);
-        // A deadline may hide a commit: only the secret step contains reads alone.
-        const retryable =
-          category === 'd1_transient' || (step === 'secret' && failureCategory === 'deadline');
         const unavailable = () =>
           new GitHubWebhookUnavailableError(
             step,
             failureCategory,
             error instanceof AdminSettingsUnavailableError ? error.diagnostic : undefined
           );
-        if (!retryable) {
+        if (!retryableWebhookFailure(step, error)) {
           if (step === 'secret') throw unavailable();
           throw error;
         }

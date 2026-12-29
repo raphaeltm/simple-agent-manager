@@ -59,6 +59,14 @@ function requestIdentifiers(c: AppContext): RequestIdentifiers {
   };
 }
 
+function configReadDiagnostic(err: Error) {
+  if (err instanceof GitHubWebhookUnavailableError)
+    return { step: err.step, category: err.category, ...err.operation };
+  if (err instanceof AdminSettingsUnavailableError)
+    return { category: err.failureCategory, ...err.diagnostic };
+  return undefined;
+}
+
 /** Schedule best-effort error persistence without allowing the error path to throw. */
 function scheduleErrorPersistence(
   c: AppContext,
@@ -74,12 +82,7 @@ function scheduleErrorPersistence(
     const d1Category = d1ErrorCategory(err);
     const failingOperation = getTaskSubmitOperation(err);
     const failedQuery = isFailedQueryError(err);
-    const configDiagnostic =
-      err instanceof GitHubWebhookUnavailableError
-        ? { step: err.step, category: err.category, ...err.operation }
-        : err instanceof AdminSettingsUnavailableError
-          ? { category: err.failureCategory, ...err.diagnostic }
-          : undefined;
+    const configDiagnostic = configReadDiagnostic(err);
     const safe = redactSensitiveData({
       message: failedQuery ? 'Failed query: [REDACTED]' : err.message || 'Unhandled API error',
       stack: failedQuery ? null : (err.stack ?? null),
