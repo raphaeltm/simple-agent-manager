@@ -82,3 +82,41 @@ Read the logs before changing code (rule 39): the first step is to find what sto
 - [ ] When a message's files cannot be delivered, the chat says so on that message.
 - [ ] A test drives the real delivery entry point with a file larger than any buffer in the path
       (rule 81).
+
+## Investigation and implementation (2026-12-29)
+
+Preflight: cross-component, business-logic, public-surface, UI and infrastructure change.
+The API upload limit remains 50 MiB; lowering it is outside this task's authorization.
+
+Historical telemetry did not establish the exact cause of the two December 25 single-file
+failures. A synthetic reproduction confirmed the memory failure mechanism **before code edits**:
+the actual transfer function with the API module graph in workerd, configured with a 128 MiB
+isolate limit, dies during two concurrent 30/40/50 MiB transfers. Reported allocation was
+147,232,112 / 189,175,335 / 231,118,431 bytes, respectively; neither upload completed.
+Single-file controls passed. This proves an unsafe memory path, not retrospective attribution
+of each historical failure. The same concurrent cases pass after streaming (359/445/447 ms
+locally; these are not staging throughput measurements).
+
+The real follow-up route regression uses a synthetic 50 MiB R2 object and the production
+durable runner/adapter. On baseline, the entire 52,428,800-byte source was consumed before
+the HTTP upload began; after streaming, lookahead stays below 128 KiB. Merely checking HTTP
+chunk size would not detect the defect: native FormData chunks an already buffered Blob.
+
+The existing Library multipart encoder now also accepts a stream. All runtimes retain the
+same multipart wire contract. The receiver is being changed to bounded disk staging and
+atomic publication; older receivers retain their historical implementation until replacement.
+
+Recovery invariants were modeled before accounting edits: bounded preparation claims, stale
+claim rejection, one agent start per receipt, truthful terminal feedback, and crash convergence.
+TLC checked a two-attempt bound: crash-only liveness (12 distinct states) and normal safety
+(38 distinct states), no violations. Removing reclaim accounting produces a five-state
+counterexample. Scope excludes readiness cycles and models receipt acceptance atomically;
+real SQL and adapter tests cover implementation correspondence. Model artifacts and expanded
+reconciliation bounds will be recorded with PR evidence.
+
+Overlap coordination: #3380 upload mkdir option handling is preserved; #3392 readiness
+deferrals remain pending and have a regression control; #3365/#3369 do not change transfer.
+
+Pending: complete failure feedback for initial prompts, guard-mutation checks, local visual
+audit, specialist reviews, staging2 size/checksum/timing proof for every entry path, annotated
+MP4, cleanup, and archive this task in the final PR.

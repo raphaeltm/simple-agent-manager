@@ -1,4 +1,5 @@
 import type { TaskAttachment } from '@simple-agent-manager/shared';
+import { ATTACHMENT_DEFAULTS } from '@simple-agent-manager/shared';
 
 import type { Env } from '../env';
 import { parsePositiveInt } from '../lib/route-helpers';
@@ -6,8 +7,7 @@ import { cleanupAttachments, getAttachmentFromR2 } from './attachment-upload';
 import { signWorkspaceConnectionToken } from './jwt';
 import { fetchNodeAgent } from './node-agent';
 import { getNodeBackendBaseUrl } from './node-agent-readiness';
-
-const DEFAULT_ATTACHMENT_TRANSFER_TIMEOUT_MS = 60_000;
+import { sendWorkspaceMultipart } from './workspace-upload-body';
 
 /** One authorized transfer path for VM and Instant workspaces. */
 export async function transferWorkspaceAttachments(input: {
@@ -32,7 +32,7 @@ export async function transferWorkspaceAttachments(input: {
   const { token } = await signWorkspaceConnectionToken(userId, workspaceId, env);
   const timeoutMs = parsePositiveInt(
     env.ATTACHMENT_TRANSFER_TIMEOUT_MS,
-    DEFAULT_ATTACHMENT_TRANSFER_TIMEOUT_MS
+    ATTACHMENT_DEFAULTS.TRANSFER_TIMEOUT_MS
   );
   const uploadUrl = new URL(
     `/workspaces/${workspaceId}/files/upload`,
@@ -41,29 +41,32 @@ export async function transferWorkspaceAttachments(input: {
   uploadUrl.searchParams.set('token', token);
   for (const attachment of attachments) {
     const object = await getAttachmentFromR2(env.R2, uploaderUserId, attachment);
-    const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
-    const body = new FormData();
-    body.append('destination', `/workspaces/.private/${attachment.uploadId}`);
-    body.append('files', new Blob([bytes], { type: object.contentType }), attachment.filename);
-    const response = await fetchNodeAgent(
-      nodeId,
-      env,
-      uploadUrl.toString(),
-      {
-        method: 'POST',
-        body,
-      },
+    await sendWorkspaceMultipart(
+      object.body,
+      attachment.filename,
+      `/workspaces/.private/${attachment.uploadId}`,
       timeoutMs,
-      { beforeExternalMutation: input.beforeTransfer }
-    );
-    if (!response.ok) {
-      throw Object.assign(
-        new Error(`Attachment transfer failed for ${attachment.filename}: ${response.status}`),
-        {
-          permanent: response.status >= 400 && response.status < 500,
+      async (body, contentType, signal) => {
+        const response = await fetchNodeAgent(
+          nodeId,
+          env,
+          uploadUrl.toString(),
+          { method: 'POST', headers: { 'Content-Type': contentType }, body, signal },
+          timeoutMs,
+          { beforeExternalMutation: input.beforeTransfer }
+        );
+        if (!response.ok) {
+          // Remote diagnostics can contain secrets. Persist only the status and this filename.
+          void response.body?.cancel().catch(() => undefined);
+          throw Object.assign(
+            new Error(`Attachment transfer failed for ${attachment.filename}: ${response.status}`),
+            // A deadline or throttled receiver can succeed on the next bounded attempt.
+            { permanent: response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429 }
+          );
         }
-      );
-    }
+        return response;
+      }
+    );
   }
   if (!input.retainStaged) await cleanupAttachments(env.R2, uploaderUserId, attachments);
 }
