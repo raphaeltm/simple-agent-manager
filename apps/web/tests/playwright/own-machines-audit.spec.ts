@@ -184,7 +184,8 @@ for (const viewport of [
     for (const theme of ['dark', 'light'] as const) {
       test(`what its chats use: measured, partly and not yet (${theme})`, async ({ page }) => {
         await seedTheme(page, theme);
-        const collectedAt = new Date(NOW - 20_000).toISOString();
+        // Not NOW, which is when this worker started: the app drops readings after three minutes.
+        const collectedAt = new Date(Date.now() - 20_000).toISOString();
         const chat = (nodeId: string, workspaceId: string, measured: boolean, title: string) =>
           makeSession({
             nodeId,
@@ -196,6 +197,7 @@ for (const viewport of [
               : { series: { start: [], cpuMillis: [], memoryBytes: [] }, historyEndsAt: null }),
           });
         const reports = (...workspaceIds: string[]) => ({
+          lastHeartbeatAt: collectedAt,
           lastMetrics: {
             cpuLoadAvg1: 2.1,
             memoryPercent: 34,
