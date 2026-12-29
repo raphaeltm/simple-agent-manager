@@ -177,12 +177,18 @@ func (h *SessionHost) promptWithTransientRetry(
 	var resp acpsdk.PromptResponse
 	var err error
 	for attempt := 1; attempt <= totalAttempts; attempt++ {
+		if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
+			return resp, stateErr
+		}
 		resp, err = promptReq.acpConn.Prompt(promptCtx, acpsdk.PromptRequest{
 			SessionId: promptReq.sessionID,
 			Prompt:    promptReq.blocks,
 		})
 		if err == nil {
 			return resp, nil
+		}
+		if stateErr := promptReq.stateCheck.check(promptCtx, "prompt"); stateErr != nil {
+			return resp, stateErr
 		}
 		if !h.shouldRetryPromptError(promptCtx, err, attempt, totalAttempts, accepted...) {
 			return resp, err
@@ -256,6 +262,7 @@ func isTransientProviderPromptError(err error) bool {
 }
 
 type preparedPromptRequest struct {
+	stateCheck       *agentStateCheck
 	acpConn          *acpsdk.ClientSideConnection
 	sessionID        acpsdk.SessionId
 	blocks           []acpsdk.ContentBlock
@@ -297,6 +304,7 @@ func (h *SessionHost) preparePromptRequest(params json.RawMessage, viewerID stri
 		stripInjectedOriginMarker(blocks)
 	}
 	return preparedPromptRequest{
+		stateCheck:       h.agentStateCheckSnapshot(),
 		acpConn:          acpConn,
 		sessionID:        sessionID,
 		blocks:           blocks,
@@ -578,6 +586,13 @@ func (h *SessionHost) finishPromptAttemptWithError(attempt *promptAttempt, promp
 }
 
 func (h *SessionHost) finishPromptAttemptWithErrorLocked(attempt *promptAttempt, promptCtx context.Context, reqID json.RawMessage, info promptStartInfo, err error) {
+	var stateErr *agentStateError
+	if errors.As(err, &stateErr) {
+		h.reportAgentStateError(stateErr)
+		h.broadcastMessage(h.marshalJSONRPCError(reqID, -32603, stateErr.Error()))
+		attempt.completeWith(h, "error", stateErr, func() { h.markPromptDoneForAttempt(attempt) })
+		return
+	}
 	if errors.Is(promptCtx.Err(), context.DeadlineExceeded) {
 		if h.parkPromptCrashForEviction("prompt_deadline", func() {
 			h.finishPromptAttemptWithError(attempt, promptCtx, reqID, info, err)

@@ -23,6 +23,8 @@ import (
 // LoadSession so tests can assert restore routes through LoadSession with the
 // captured identity and never silently falls back to NewSession.
 type fakeACPServer struct {
+	prompt                func() error
+	promptCalls           atomic.Int32
 	loadSessionCapability bool
 	loadSessionErr        bool
 	loadSessionCalls      atomic.Int32
@@ -60,6 +62,14 @@ func (f *fakeACPServer) serve(reader *io.PipeReader, writer *io.PipeWriter) {
 			var result map[string]any
 			var errObj map[string]any
 			switch req.Method {
+			case acpsdk.AgentMethodSessionPrompt:
+				f.promptCalls.Add(1)
+				result = map[string]any{"stopReason": "end_turn"}
+				if f.prompt != nil {
+					if err := f.prompt(); err != nil {
+						errObj = map[string]any{"code": -32603, "message": err.Error()}
+					}
+				}
 			case acpsdk.AgentMethodInitialize:
 				result = map[string]any{
 					"protocolVersion":   acpsdk.ProtocolVersionNumber,

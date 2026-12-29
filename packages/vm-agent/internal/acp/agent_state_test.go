@@ -1,0 +1,172 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestAgentStateStartupAndPrompt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission controls need non-root; Docker integration covers root test hosts")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Fatal("Node is required for Claude adapter tests")
+	}
+	for _, scenario := range []string{"fresh", "denied-startup", "denied-prompt", "denied-during-prompt", "override"} {
+		t.Run(scenario, func(t *testing.T) { exerciseAgentStatePath(t, "", scenario) })
+	}
+}
+
+// The same production SessionHost startup/HandlePrompt path is exercised by
+// Docker integration with a real non-root filesystem, not a mocked probe result.
+func exerciseAgentStatePath(t *testing.T, containerID, scenario string) {
+	t.Helper()
+	home := t.TempDir()
+	if containerID != "" {
+		home = "/home/node"
+	}
+	root := filepath.Join(home, ".claude")
+	if scenario == "override" {
+		root = filepath.Join(home, "custom-state")
+	}
+	mkdir := func() {
+		t.Helper()
+		if containerID != "" {
+			stateDocker(t, containerID, "node", "mkdir", "-p", root)
+			return
+		}
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deny := func() {
+		t.Helper()
+		mkdir()
+		target := root
+		if scenario != "denied-startup" {
+			target = filepath.Join(root, "projects")
+		}
+		if containerID != "" {
+			stateDocker(t, containerID, "root", "chmod", "0500", target)
+			return
+		}
+		if err := os.Chmod(target, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(target, 0o700) })
+	}
+	if scenario == "denied-startup" {
+		deny()
+	}
+	reporter := &recordingErrorReporter{}
+	host := newTestSessionHost(t)
+	defer host.Stop()
+	host.config.ErrorReporter = reporter
+	host.config.ContainerWorkDir = home
+	host.config.ContainerUser = "node"
+	if containerID != "" {
+		host.config.ContainerResolver = func() (string, error) { return containerID, nil }
+	}
+	host.config.RuntimeAssetsProvider = func(context.Context) (RuntimeAssets, error) {
+		return RuntimeAssets{EnvVars: []RuntimeEnvVar{{Key: "HOME", Value: home}, {Key: "CLAUDE_CONFIG_DIR", Value: root}}}, nil
+	}
+	server := newFakeACPServer(true, false)
+	var starts atomic.Int32
+	host.config.StartProcess = func(*agentStartup) (agentProcess, error) {
+		starts.Add(1)
+		process, reader, writer := newFakeAgentProcess(time.Now(), true)
+		server.serve(reader, writer)
+		return process, nil
+	}
+	err := host.startSelectedAgent(context.Background(), "claude-code", &agentCredential{credential: "synthetic-key", credentialKind: "api-key"}, nil, "", false)
+	if scenario == "denied-startup" {
+		if err == nil || starts.Load() != 0 {
+			t.Fatalf("denied state started an agent: error=%v starts=%d", err, starts.Load())
+		}
+		assertAgentStateFailure(t, err, reporter, "startup")
+		return
+	}
+	if err != nil || host.Status() != HostReady || starts.Load() != 1 {
+		t.Fatalf("fresh startup: error=%v status=%v starts=%d", err, host.Status(), starts.Load())
+	}
+	if scenario == "denied-prompt" {
+		deny()
+	}
+	if scenario == "denied-during-prompt" {
+		server.prompt = func() error { deny(); return errors.New("synthetic raw stderr and private-content-canary") }
+	}
+	terminalCh := make(chan error, 1)
+	host.config.OnPromptComplete = func(_ string, err error) { terminalCh <- err }
+	host.HandlePrompt(context.Background(), json.RawMessage(`"state-test"`), json.RawMessage(`{"prompt":[{"type":"text","text":"synthetic request"}]}`), "control-plane", true)
+	var terminal error
+	select {
+	case terminal = <-terminalCh:
+	case <-time.After(time.Second):
+		t.Fatal("prompt completion was not delivered")
+	}
+	wantCalls := int32(1)
+	if scenario == "denied-prompt" {
+		wantCalls = 0
+	}
+	if server.promptCalls.Load() != wantCalls {
+		t.Fatalf("Prompt RPC count=%d want %d", server.promptCalls.Load(), wantCalls)
+	}
+	if strings.HasPrefix(scenario, "denied-") {
+		assertAgentStateFailure(t, terminal, reporter, "prompt")
+	} else if terminal != nil {
+		t.Fatalf("normal prompt failed: %v", terminal)
+	}
+}
+
+func assertAgentStateFailure(t *testing.T, err error, reporter *recordingErrorReporter, phase string) {
+	t.Helper()
+	var stateErr *agentStateError
+	if !errors.As(err, &stateErr) {
+		t.Fatalf("error=%v, want structured agent state failure", err)
+	}
+	if stateErr.phase != phase || stateErr.category != "permission_denied" || !strings.Contains(stateErr.folder, "/projects") {
+		t.Fatalf("wrong bounded state failure: %v", err)
+	}
+	found := false
+	for _, report := range reporter.reports {
+		if report.message == "ACP Prompt failed" {
+			t.Fatal("state failure fell through to generic prompt diagnostic")
+		}
+		if report.context["error"] == agentStateUnwritable && report.context["phase"] == phase {
+			found = true
+		}
+		encoded, _ := json.Marshal(report.context)
+		if strings.Contains(string(encoded), "private-content-canary") {
+			t.Fatal("raw error leaked")
+		}
+	}
+	if !found {
+		t.Fatal("no structured phase/folder/category report")
+	}
+}
+
+func stateDocker(t *testing.T, id, user string, args ...string) {
+	t.Helper()
+	command := append([]string{"exec", "-u", user, id}, args...)
+	if err := exec.Command("docker", command...).Run(); err != nil {
+		t.Fatalf("synthetic state fixture operation failed: %v", err)
+	}
+}
+
+func TestAgentStateUnknownIsNotDenied(t *testing.T) {
+	check := &agentStateCheck{process: ProcessConfig{ContainerID: "missing", DockerExecutable: "/no-such-docker"}, timeout: time.Second}
+	if got := check.result(context.Background()); got != "unknown" {
+		t.Fatalf("result=%q", got)
+	}
+	if err := check.check(context.Background(), "startup"); err != nil {
+		t.Fatalf("unknown refused: %v", err)
+	}
+}

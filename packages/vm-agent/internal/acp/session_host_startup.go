@@ -44,6 +44,9 @@ func (h *SessionHost) startAgentWithSessionMode(ctx context.Context, agentType s
 	if err := h.writeAgentStartupConfig(ctx, agentType, cred, startup); err != nil {
 		return err
 	}
+	if err := h.prepareAgentStateCheck(ctx, agentType, startup); err != nil {
+		return err
+	}
 
 	process, err := h.startAgentProcess(startup)
 	if err != nil {

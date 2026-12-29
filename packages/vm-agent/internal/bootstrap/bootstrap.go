@@ -2951,23 +2951,8 @@ func ensureProjectRuntimeAssets(
 				return normalizeErr
 			}
 
-			var targetPath string
-			if strings.HasPrefix(normalizedPath, "/") || strings.HasPrefix(normalizedPath, "~/") {
-				// Absolute or home-relative path: use as-is inside the container
-				targetPath = normalizedPath
-			} else {
-				// Relative path: resolve against container work directory
-				targetPath = filepath.ToSlash(filepath.Join(baseDir, normalizedPath))
-			}
-			targetDir := filepath.ToSlash(filepath.Dir(targetPath))
-
-			writeCmd := exec.CommandContext(
-				ctx, "docker", "exec", "-u", "root", "-i", containerID,
-				"sh", "-c", fmt.Sprintf("mkdir -p %s && cat > %s", shellSingleQuote(targetDir), shellSingleQuote(targetPath)),
-			)
-			writeCmd.Stdin = strings.NewReader(file.Content)
-			if output, writeErr := writeCmd.CombinedOutput(); writeErr != nil {
-				return fmt.Errorf("failed to write project runtime file %s: %w: %s", normalizedPath, writeErr, strings.TrimSpace(string(output)))
+			if err := writeProjectRuntimeFile(ctx, cfg, containerID, baseDir, normalizedPath, file.Content); err != nil {
+				return err
 			}
 		}
 	}
