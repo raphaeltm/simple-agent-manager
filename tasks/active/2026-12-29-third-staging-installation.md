@@ -64,7 +64,8 @@ domains belong in this task, commits or the PR.
 Remaining work includes integration of the predecessor PRs, final CI and the explicit owner/runtime
 gates. No real third service has been registered yet, no staging settings have changed, and no
 test resources exist.
-The support PR depends on #3389 for workload-identity smoke; its docs describe that final contract.
+Workload-identity smoke from #3389 is merged into this branch through main. The remaining proof
+tooling integration (#3388), actual owner-provisioned third service and runtime gates are pending.
 
 Sonar identified the existing receipt gate's multi-line fenced-code regex as a backtracking
 performance issue. The proof PR's owner handed that line to this PR. Replace it with a single
@@ -76,10 +77,14 @@ unclosed, mismatched and trailing-text closer controls reject example-only evide
 ## Local validation
 
 - Repository lint: 22 tasks passed; one existing web hook warning. Typecheck: 36 tasks passed.
-- Repository tests: 39 tasks passed. API: 1,300 files and 20,801 tests passed, with existing skips.
+- Initial support candidate: repository tests 39 tasks passed. API: 1,300 files and 20,801 tests
+  passed, with existing skips.
 - Repository build: 18 tasks passed, including the updated public sign-in guide.
 - Engine: 93 tests passed. Service CLI: 21 passed. Focused quality: 32 passed, one existing skip.
 - After the isolated fence-parser change: focused quality 39 passed, one existing skip; ESLint passed.
+- After integrating main with #3389: engine 94 passed, service CLI 23 passed, and all eight native
+  smoke-auth cases passed. The other quality suites passed with one existing skip; deploy typecheck,
+  instruction context budget and runtime-state checks passed. The merge required no manual resolution.
 - Deployment hardening: 73 passed, including the real shell trust preservation/deletion controls.
 - The new fresh-staging trust regression failed before the fix. The third-name video scenario
   failed with each original two-name consumer separately, then passed with the changes restored.
