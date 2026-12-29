@@ -47,6 +47,11 @@ const codexACPInstallPackage = "@agentclientprotocol/codex-acp@2.14.0"
 const codexCLIInstallPackage = "@openai/codex@0.177.3"
 const codexACPInstallCommand = "npm install -g " + codexACPInstallPackage + " " + codexCLIInstallPackage
 
+var (
+	claudePackages = []string{claudeACPInstallPackage, claudeCodeInstallPackage}
+	codexPackages  = []string{codexACPInstallPackage, codexCLIInstallPackage}
+)
+
 // BootLogReporter sends structured log entries to the control plane.
 // It must be non-nil and have a valid token for logging to work.
 type BootLogReporter interface {
@@ -144,6 +149,8 @@ type GatewayConfig struct {
 	// CodexRuntimeInstallTimeout bounds opted-in VM installation; zero uses the config default.
 	CodexRuntimeInstallTimeout   time.Duration
 	CodexRuntimeInstallKillGrace time.Duration
+	// AgentCopies holds this VM's copies of installed agents; nil installs from the network.
+	AgentCopies *AgentCopies
 	// InitializeTimeoutMs is the timeout for the Initialize RPC in milliseconds.
 	// When 0, falls back to InitTimeoutMs.
 	InitializeTimeoutMs int
@@ -1031,9 +1038,12 @@ type agentCommandInfo struct {
 	installCmd    string // shell command to run if binary is missing (npm, pip, etc.)
 	isNpmBased    bool   // true for agents installed via npm; controls prerequisite injection and cleanup
 	validationCmd string // optional shell check for underlying companion CLI/version requirements
-	verifyOnly    bool   // explicit staged release: fail closed instead of installing stock packages
-	injectionMode string // "env" (default) or "auth-file" — how the credential is injected
-	authFilePath  string // relative to home dir, e.g. ".codex/auth.json" (only when injectionMode == "auth-file")
+	// portablePackages are the npm packages installCmd installs, set only when the installed files
+	// work in any glibc container, so that this VM can keep a copy (npmAgentCopy).
+	portablePackages []string
+	verifyOnly       bool   // explicit staged release: fail closed instead of installing stock packages
+	injectionMode    string // "env" (default) or "auth-file" — how the credential is injected
+	authFilePath     string // relative to home dir, e.g. ".codex/auth.json" (only when injectionMode == "auth-file")
 }
 
 // getAgentCommandInfo returns the ACP command, args, env var name, and install command for a given agent type.
@@ -1044,19 +1054,21 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 	case "claude-code":
 		if credentialKind == "oauth-token" {
 			return agentCommandInfo{
-				command:       "claude-agent-acp",
-				envVarName:    "CLAUDE_CODE_OAUTH_TOKEN",
-				installCmd:    claudeCodeInstallCommand,
-				isNpmBased:    true,
-				validationCmd: claudeCodeVersionCheckCommand(),
+				command:          "claude-agent-acp",
+				envVarName:       "CLAUDE_CODE_OAUTH_TOKEN",
+				installCmd:       claudeCodeInstallCommand,
+				isNpmBased:       true,
+				validationCmd:    claudeCodeVersionCheckCommand(),
+				portablePackages: claudePackages,
 			}
 		}
 		return agentCommandInfo{
-			command:       "claude-agent-acp",
-			envVarName:    "ANTHROPIC_API_KEY",
-			installCmd:    claudeCodeInstallCommand,
-			isNpmBased:    true,
-			validationCmd: claudeCodeVersionCheckCommand(),
+			command:          "claude-agent-acp",
+			envVarName:       "ANTHROPIC_API_KEY",
+			installCmd:       claudeCodeInstallCommand,
+			isNpmBased:       true,
+			validationCmd:    claudeCodeVersionCheckCommand(),
+			portablePackages: claudePackages,
 		}
 	case "openai-codex":
 		// Sandbox and approval overrides are injected through CODEX_CONFIG by
@@ -1065,22 +1077,24 @@ func getAgentCommandInfo(agentType string, credentialKind string) agentCommandIn
 		// forwards to every app-server thread (including spawned subagents).
 		if credentialKind == "oauth-token" {
 			return agentCommandInfo{
-				command:       "codex-acp",
-				args:          nil,
-				envVarName:    "",
-				installCmd:    codexACPInstallCommand,
-				isNpmBased:    true,
-				validationCmd: codexVersionCheckCommand(),
-				injectionMode: "auth-file",
-				authFilePath:  ".codex/auth.json",
+				command:          "codex-acp",
+				args:             nil,
+				envVarName:       "",
+				installCmd:       codexACPInstallCommand,
+				isNpmBased:       true,
+				validationCmd:    codexVersionCheckCommand(),
+				portablePackages: codexPackages,
+				injectionMode:    "auth-file",
+				authFilePath:     ".codex/auth.json",
 			}
 		}
 		return agentCommandInfo{
-			command:       "codex-acp",
-			envVarName:    "OPENAI_API_KEY",
-			installCmd:    codexACPInstallCommand,
-			isNpmBased:    true,
-			validationCmd: codexVersionCheckCommand(),
+			command:          "codex-acp",
+			envVarName:       "OPENAI_API_KEY",
+			installCmd:       codexACPInstallCommand,
+			isNpmBased:       true,
+			validationCmd:    codexVersionCheckCommand(),
+			portablePackages: codexPackages,
 		}
 	case "google-gemini":
 		return agentCommandInfo{

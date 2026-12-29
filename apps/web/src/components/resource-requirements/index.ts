@@ -4,6 +4,7 @@ export {
   EMPTY_RESOURCE_STATE,
   formatHardwareDisplay,
   formatLegacyVmSize,
+  formatRequiredOs,
   hasAnyResourceValue,
   hasValidationErrors,
   type ResourceRequirementsFormState,

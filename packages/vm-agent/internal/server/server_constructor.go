@@ -76,6 +76,15 @@ func New(cfg *config.Config) (*Server, error) {
 		processLauncher = acp.LocalLauncher{}
 	}
 	executionRuntimeID := uuid.NewString()
+	var agentCopies *acp.AgentCopies
+	if !cfg.IsStandaloneMode() {
+		agentCopies = acp.NewAgentCopies(acp.AgentCopyConfig{
+			Dir:            cfg.AgentCopyDir,
+			PrepareTimeout: cfg.AgentCopyPrepareTimeout,
+			InstallTimeout: cfg.AgentCopyInstallTimeout,
+			MinFreeBytes:   cfg.AgentCopyMinFreeBytes,
+		})
+	}
 
 	// Build ACP gateway configuration
 	acpGatewayConfig := acp.GatewayConfig{
@@ -96,6 +105,7 @@ func New(cfg *config.Config) (*Server, error) {
 		ProcessLauncher:                  processLauncher,
 		CodexRuntimeInstallTimeout:       cfg.CodexRuntimeInstallTimeout,
 		CodexRuntimeInstallKillGrace:     cfg.CodexRuntimeInstallKillGrace,
+		AgentCopies:                      agentCopies,
 		FileExecTimeout:                  cfg.GitExecTimeout,
 		FileMaxSize:                      cfg.GitFileMaxSize,
 		ErrorReporter:                    errorReporter,

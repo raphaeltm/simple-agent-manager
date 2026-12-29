@@ -8,6 +8,7 @@ import { log } from '../../lib/logger';
 import { launchInstantSession } from '../../services/instant-session';
 import type { AgentSessionOverrides } from '../../services/node-agent';
 import { markTaskFailedIfNonTerminal } from '../../services/task-failure';
+import { hasVmResourceOverrides } from '../../services/task-resource-layers';
 
 type Db = ReturnType<typeof drizzle<typeof schema>>;
 
@@ -34,7 +35,17 @@ export function getRuntimeValidationError(
 ): string | null {
   if (effectiveRuntime !== 'cf-container') return null;
 
-  const conflicts = VM_ONLY_FIELDS.filter((field) => params[field] !== undefined);
+  const conflicts = VM_ONLY_FIELDS.filter((field) => {
+    const value = params[field];
+    if (
+      field === 'resourceRequirements' &&
+      value &&
+      typeof value === 'object' &&
+      'requiredOs' in value
+    )
+      return hasVmResourceOverrides(value);
+    return value !== undefined;
+  });
   if (conflicts.length === 0) return null;
 
   const fieldList = conflicts.join(', ');

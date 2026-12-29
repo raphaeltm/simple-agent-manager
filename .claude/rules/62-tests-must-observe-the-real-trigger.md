@@ -44,6 +44,8 @@ condition it is meant to detect, instead of causing it.
 1. **Enter through the real trigger.** If production reaches the code via a state
    transition, a socket message, or a user action, the test must too. Calling the handler
    directly proves the handler works; it does not prove anything reaches the handler.
+   Let the real client negotiate and retry with its defaults. Verify success
+   through the intended proxy.
 
 2. **Never hand-feed the value under test.** If the assertion is "X is emitted when Y
    happens", the test must cause Y. A test that passes X in and asserts X comes out is

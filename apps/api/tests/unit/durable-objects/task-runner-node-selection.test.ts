@@ -260,6 +260,7 @@ function createStatement(sql: string, results: D1ResultMap) {
         const claimedWarmNodeId = results.persistedWarmClaim ?? null;
         return Promise.resolve({
           claimedWarmNodeId,
+          osMatches: 1,
           ...(claimedWarmNodeId
             ? toPlacementRow(results.persistedWarmNode ?? defaultPlacementNode(claimedWarmNodeId))
             : {}),
