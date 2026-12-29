@@ -169,7 +169,7 @@ conn.Write(dataCopy)
 - [ ] JSON and text output modes are both validated where user-visible
 - [ ] Secrets are redacted from stdout, stderr, returned errors, and test failure output
 - [ ] Reserved runner/harness commands fail clearly instead of simulating behavior
-- [ ] SonarCloud findings are fixed or documented with human-approved exceptions
+- [ ] SonarCloud findings are fixed, documented with human-approved exceptions, or shown incorrect in an accepted SonarCloud exception comment (staging reference)
 - [ ] Go coverage profile is generated and reviewed for touched production files
 
 ### 6. Error Handling
