@@ -131,8 +131,16 @@ mcpRoutes.post('/', async (c) => {
   c.header('X-RateLimit-Reset', rlResult.resetAt.toString());
   if (!rlResult.allowed) {
     c.header('Retry-After', rlResult.retryAfter.toString());
+    // Agents usually see only the JSON-RPC message, not the headers, so the wait is in the text.
+    const limit = getMcpRateLimit(c.env);
     return c.json(
-      jsonRpcError(null, -32000, 'Rate limit exceeded. Please retry after the indicated period.'),
+      jsonRpcError(
+        null,
+        -32000,
+        `Rate limit exceeded: at most ${limit} SAM tool calls per minute for this task. ` +
+          `Slow down and retry after ${rlResult.retryAfter} seconds.`,
+        { retryAfterSeconds: rlResult.retryAfter, limit, resetAt: rlResult.resetAt }
+      ),
       429
     );
   }

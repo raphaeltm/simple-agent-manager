@@ -17,5 +17,5 @@ credential generation (`callback_generation`) was not part of its final write. D
 - [x] A sync is stored only for the runtime generation that sent it, on a real SQL engine and through the
       real route (`apps/api/tests/integration/agent-credential-sync-generation.test.ts`). Removing either
       check makes a test fail; the controls still pass.
-- [ ] On staging, an Instant chat and a VM chat start and answer, and the Instant chat answers again after
+- [x] On staging, an Instant chat and a VM chat start and answer, and the Instant chat answers again after
       it slept and woke.
