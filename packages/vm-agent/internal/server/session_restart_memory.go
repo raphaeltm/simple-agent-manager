@@ -145,7 +145,12 @@ func (m conversationMemory) UpdateTabAcpSessionID(sessionID, acpSessionID string
 	if err != nil {
 		remembered = m.chat
 	}
-	remembered.AgentType, remembered.Status, remembered.Worktree = session.AgentType, session.Status, m.chat.Worktree
+	remembered.AgentType, remembered.Status = session.AgentType, session.Status
+	// A chat moved to another worktree is remembered there. One opened on the main checkout keeps
+	// its worktree: that is what a browser naming none does, and the chat belongs in its worktree.
+	if m.chat.Worktree != "" || err != nil {
+		remembered.Worktree = m.chat.Worktree
+	}
 	remembered.Conversation = acpSessionID
 	m.server.saveRememberedSession(remembered)
 	return nil

@@ -1607,3 +1607,59 @@ func TestWhileTheAgentEndsNoHostIsUnmarked(t *testing.T) {
 		})
 	}
 }
+
+// A browser that names no worktree may open a chat's agent on the main checkout while the chat, which
+// works in a worktree, is on its way back. That agent is the person's now and keeps running, but the
+// turn the restart cut off is not continued there: SAM would run it in the wrong checkout. The chat
+// stays remembered in its worktree, and the turn is not reported again by a later restart.
+func TestAChatThatCameBackInAnotherCheckoutDoesNotContinueItsTurn(t *testing.T) {
+	delay := sessionResumeDelay
+	sessionResumeDelay = 3 * time.Second
+	defer func() { sessionResumeDelay = delay }()
+	vm := newRentedVM(t)
+	worktree := filepath.Join(vm.dir, "worktrees", "feature")
+	before := vm.startAgent("hang")
+	vm.startChat(before, "session")
+	waitUntil(t, func() bool {
+		return vm.record(before, "session").Conversation != "" && vm.listed(before, "session") == "prompting"
+	}, "the turn")
+	before.changeRememberedSession("session", func(remembered *rememberedSession) bool {
+		remembered.Worktree = worktree
+		return true
+	})
+
+	after := vm.startAgent("success")
+	after.ResumeRememberedSessions()
+	heard := ""
+	waitUntil(t, func() bool { // the worktree cannot be resolved here, so the first attempt fails
+		heard += vm.told()
+		return strings.Count(heard, "recovering") >= 2
+	}, "the first attempt to fail")
+	if record := vm.record(after, "session"); record.UnreportedCutOff == 0 {
+		t.Fatalf("the restart cut off no turn: %+v", record)
+	}
+	session, ok := after.agentSessions.Get("ws", "session")
+	runtime, found := after.getWorkspaceRuntime("ws")
+	if !ok || !found {
+		t.Fatalf("the chat is not registered: %v %v", ok, found)
+	}
+	host := after.getOrCreateSessionHost("ws:session", "ws", "session", session, runtime, "") // the browser
+	if host == nil || host.ContainerWorkDir() == worktree {
+		t.Fatalf("the browser's agent: %v", host)
+	}
+	host.SelectAgent(t.Context(), "claude-code")
+
+	waitForResumes(t, after)
+	if status := host.PublishedStatus(); status != acp.HostReady {
+		t.Errorf("the browser's agent was not left running: %s", status)
+	}
+	record := vm.record(after, "session")
+	if record.Worktree != worktree || record.UnreportedCutOff != 0 {
+		t.Errorf("the chat's record: %+v", record)
+	}
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if len(vm.settled) != 1 || !vm.settled[0].Restored || vm.settled[0].CutOffTurn != 0 {
+		t.Errorf("SAM was told to continue the turn in the main checkout: %+v", vm.settled)
+	}
+}

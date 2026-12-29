@@ -206,17 +206,41 @@ func (s *Server) workspaceTakesAgents(workspaceID string) bool {
 
 // openSessionHost is the chat's agent when it is up already, started by a prompt or a browser while
 // the chat was coming back. Starting it again would cut off the turn it may be running.
-func (s *Server) openSessionHost(m rememberedSession) *acp.SessionHost {
+//
+// elsewhere says the agent works in another checkout than the chat's worktree: a browser that named
+// no worktree made it on the main checkout. It is the person's now and is left running, but the chat
+// did not come back where it worked, so the turn the restart cut off is not continued there.
+func (s *Server) openSessionHost(m rememberedSession) (host *acp.SessionHost, elsewhere bool) {
 	s.sessionHostMu.Lock()
-	host := s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
+	host = s.sessionHosts[m.WorkspaceID+":"+m.SessionID]
 	s.sessionHostMu.Unlock()
 	if host == nil {
-		return nil
+		return nil, false
 	}
-	if status := host.PublishedStatus(); status == acp.HostReady || status == acp.HostPrompting {
-		return host
+	if status := host.PublishedStatus(); status != acp.HostReady && status != acp.HostPrompting {
+		return nil, false
 	}
-	return nil
+	return host, m.Worktree != "" && host.ContainerWorkDir() != m.Worktree
+}
+
+// restoredReport settles the chat's return. It names the turn the restart cut off only when the chat
+// came back in its own checkout: SAM continues that turn, and must not do so in another one. Such a
+// turn is then given up for good, so that no later restart reports it either.
+func (s *Server) restoredReport(r agentRestartReport, m rememberedSession, elsewhere bool) agentRestartReport {
+	r.Restored = true
+	if !elsewhere {
+		r.CutOffTurn, r.CutOffTurns = m.UnreportedCutOff, m.CutOffTurns
+		return r
+	}
+	slog.Warn("Chat came back in another checkout than its worktree; its cut-off turn is not continued", "sessionId", m.SessionID)
+	s.changeRememberedSession(m.SessionID, func(remembered *rememberedSession) bool {
+		if remembered.UnreportedCutOff == 0 {
+			return false
+		}
+		remembered.UnreportedCutOff = 0
+		return true
+	})
+	return r
 }
 
 // resumeUntilOpen owns the claim of beginResume, and gives it up before SAM is told how the chat came
@@ -253,7 +277,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 	}
 	for attempt := 1; attempt <= sessionResumeAttempts; attempt++ {
 		started, gone := time.Now(), false
-		host := s.openSessionHost(remembered)
+		host, elsewhere := s.openSessionHost(remembered)
 		err = nil
 		if host == nil {
 			host, err = s.resumeFromMemory(remembered, attempt == sessionResumeAttempts, &cutOffNoted)
@@ -271,8 +295,7 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 		if err == nil {
 			// The agent may have come up by another route (a browser, a prompt) after an attempt failed.
 			s.unmarkRetryingFailedStart(host)
-			restored := report(attempt, nil)
-			restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
+			restored := s.restoredReport(report(attempt, nil), remembered, elsewhere)
 			release()
 			s.confirmRestart(name, remembered, restored, host)
 			host.ReportCurrentActivity() // SAM sends messages from here on
@@ -290,13 +313,12 @@ func (s *Server) resumeUntilOpen(name string, remembered rememberedSession, cutO
 	}
 	slog.Error("Chat could not be resumed after a restart", "sessionId", remembered.SessionID, "error", restartErrorText(err))
 	if !s.giveUpResume(remembered) {
-		host := s.openSessionHost(remembered)
+		host, elsewhere := s.openSessionHost(remembered)
 		if host != nil {
 			// Before release: a prompt may then mark the host for its own attempt.
 			s.unmarkRetryingFailedStart(host)
 		}
-		restored := report(sessionResumeAttempts, nil)
-		restored.Restored, restored.CutOffTurn, restored.CutOffTurns = true, remembered.UnreportedCutOff, remembered.CutOffTurns
+		restored := s.restoredReport(report(sessionResumeAttempts, nil), remembered, elsewhere)
 		release()
 		s.confirmRestart(name, remembered, restored, host)
 		if host != nil {
@@ -340,8 +362,8 @@ func (s *Server) giveUpResume(m rememberedSession) bool {
 		return true
 	}
 	defer lifecycle.Unlock()
-	if s.openSessionHost(m) != nil {
-		return false
+	if host, _ := s.openSessionHost(m); host != nil {
+		return false // also one in another checkout: it may be running a turn
 	}
 	if s.fullRestartRecovery() { // without its next prompt starting it again, what is left may still be used
 		s.stopResumableAgentProcess(m.WorkspaceID, m.SessionID)
