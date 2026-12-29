@@ -1,9 +1,13 @@
 package machine
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +24,7 @@ type fakeAccountProcesses struct {
 	running  map[int][]process
 	ended    []int
 	bootOuts []int
+	lists    int
 	// listing, when set, is called before each list of a user, outside the lock.
 	listing func(uid int)
 }
@@ -27,14 +32,16 @@ type fakeAccountProcesses struct {
 func useFakeAccountProcesses(t *testing.T) *fakeAccountProcesses {
 	t.Helper()
 	f := &fakeAccountProcesses{running: map[int][]process{}}
-	wasList, wasEnd, wasBootOut := userProcesses, endProcess, bootOut
-	t.Cleanup(func() { userProcesses, endProcess, bootOut = wasList, wasEnd, wasBootOut })
+	wasList, wasEnd, wasBootOut, wasAll := userProcesses, endProcess, bootOut, endAllAs
+	t.Cleanup(func() { userProcesses, endProcess, bootOut, endAllAs = wasList, wasEnd, wasBootOut, wasAll })
+	endAllAs = func(context.Context, accountLauncher, int) {} // the kill as the user itself: not in these tests
 	userProcesses = func(uid int) ([]process, error) {
 		if f.listing != nil {
 			f.listing(uid)
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.lists++
 		return slices.Clone(f.running[uid]), nil
 	}
 	endProcess = func(uid int, p process) error {
@@ -57,6 +64,12 @@ func (f *fakeAccountProcesses) start(uid int, p process) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.running[uid] = append(f.running[uid], p)
+}
+
+func (f *fakeAccountProcesses) listed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lists
 }
 
 func (f *fakeAccountProcesses) endedAndStops() ([]int, []int) {
@@ -89,7 +102,8 @@ func TestWhatRunsAsASleepingAccountIsEnded(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); r.slots.keep(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	stop := sync.OnceFunc(func() { cancel(); <-done })
+	t.Cleanup(stop)
 
 	var ended, stops []int
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -110,9 +124,55 @@ func TestWhatRunsAsASleepingAccountIsEnded(t *testing.T) {
 	}
 
 	// With nothing running, a pass only reads the list: launchd is not asked again.
-	time.Sleep(20 * quietInterval)
+	stop()
+	lists := procs.listed()
+	r.slots.quiet(t.Context())
+	if procs.listed() == lists {
+		t.Fatal("the pass did not look at the sleeping account")
+	}
 	if _, again := procs.endedAndStops(); len(again) != len(stops) {
 		t.Errorf("launchd was asked again with nothing running: %v", again)
+	}
+}
+
+// Every sleeping account is looked at in one pass, and what ran in it is in the service's log: the
+// workspace, how many, and the first quietLogLimit of them by number and name.
+func TestEverySleepingAccountIsQuietedAndLogged(t *testing.T) {
+	r := newMacRig(t)
+	r.asleep(t, "WS1")
+	r.asleep(t, "WS2")
+	procs := useFakeAccountProcesses(t)
+	first, second := r.userOf(t, "WS1"), r.userOf(t, "WS2")
+	if first == second {
+		t.Fatalf("both chats have user %d", first)
+	}
+	for i := range quietLogLimit + 5 {
+		procs.start(first, process{pid: 1000 + i, started: int64(i), command: fmt.Sprintf("helper%d", i)})
+	}
+	procs.start(second, process{pid: 2000, started: 1, command: "trustd"})
+	var logged bytes.Buffer
+	was := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(was) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+
+	r.slots.quiet(t.Context())
+	ended, stops := procs.endedAndStops()
+	if len(ended) != quietLogLimit+6 || !slices.Contains(stops, first) || !slices.Contains(stops, second) {
+		t.Fatalf("ended %d processes, launchd stopped %v, want %d and users %d and %d", len(ended), stops, quietLogLimit+6, first, second)
+	}
+	lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+	var ws1 string
+	for _, line := range lines {
+		if strings.Contains(line, "sleeping chat's account") && strings.Contains(line, "workspaceId=WS1") {
+			ws1 = line
+		}
+	}
+	if !strings.Contains(ws1, fmt.Sprintf("count=%d", quietLogLimit+5)) || !strings.Contains(ws1, `helper0`) ||
+		!strings.Contains(ws1, fmt.Sprintf("helper%d", quietLogLimit-1)) || strings.Contains(ws1, fmt.Sprintf("helper%d", quietLogLimit)) {
+		t.Errorf("the log does not name the first %d of %d processes: %q", quietLogLimit, quietLogLimit+5, ws1)
+	}
+	if !strings.Contains(logged.String(), "workspaceId=WS2") {
+		t.Errorf("the second account is not in the log: %s", logged.String())
 	}
 }
 
