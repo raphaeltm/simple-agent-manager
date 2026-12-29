@@ -149,6 +149,8 @@ Tests:
       the limit it was sent, driven through the restore request
       (`TestAWakeAppliesTheSaveLimitItWasSent`, red when the wake ignores the limit); retention
       and agent instructions when the setting cannot be read.
+- [x] T11. Review round 3: a size an admin reset is not remembered when the database then
+      fails (red when only saved values are remembered).
 
 - [x] A6. Found while checking rule 81: the owner export hashed the whole stored bundle inside one
       idle window (30 s in all), which a 1 GiB bundle needs 34 MiB/s to pass. The hash check now

@@ -25,7 +25,7 @@ function freshEnv(overrides: Partial<Env> = {}): Env {
   return env;
 }
 
-async function save(changes: Array<{ name: string; value: number }>): Promise<void> {
+async function save(changes: Array<{ name: string; value: number | null }>): Promise<void> {
   await updateAdminSettings(env, { changes: changes as never, actorUserId: 'admin' });
 }
 
@@ -216,6 +216,24 @@ describe('sleep save limits', () => {
         totalBudgetBytes: 300 * MB,
       });
       breakSettingsReads();
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        totalBudgetBytes: 300 * MB,
+        ttlDaysKnown: false,
+      });
+    });
+
+    it('forgets a saved size once an admin resets it', async () => {
+      freshEnv({ SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES: String(300 * MB) });
+      await save([{ name: 'sessionSnapshots.saveMaxMb', value: 2048 }]);
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        totalBudgetBytes: 2048 * MB,
+      });
+      await save([{ name: 'sessionSnapshots.saveMaxMb', value: null }]);
+      expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
+        totalBudgetBytes: 300 * MB,
+      });
+      breakSettingsReads();
+      // The size read last was "nothing saved", not the 2,048 MB from before the reset.
       expect(await resolveSessionSnapshotLimits(env)).toMatchObject({
         totalBudgetBytes: 300 * MB,
         ttlDaysKnown: false,
