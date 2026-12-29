@@ -115,6 +115,126 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored, versioned bool) {
 	release := func() { releaseModelOnce.Do(func() { close(releaseModel) }) }
 	defer release()
 	t.Cleanup(release)
+	f := newWakePromptFixture(t, restored, modelPrompts, releaseModel)
+	s := f.server
+	receiptDB := prepareWakeReceiptClaim(t, s, wake, versioned)
+	restoreWakePromptFixture(t, s, restored)
+	if !restored {
+		unblock := startHeldWakeBootstrap(t, s, versioned)
+		defer unblock()
+	}
+	// Every wake source converges on this versioned delivery endpoint. It wins the
+	// admission gap while the asynchronous bootstrap is still held at readiness.
+	if receiptDB != nil {
+		refused := nodeManagementPOST(t, s, s.handleSendPrompt, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/prompt", map[string]any{"protocolVersion": 1, "deliveryId": "refused", "prompt": "Must never reach the model"})
+		if refused.Code != http.StatusConflict {
+			t.Fatalf("claim refusal=%d %s", refused.Code, refused.Body)
+		}
+		if _, err := receiptDB.Exec(`DROP TRIGGER refuse_claim`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt := "Wake from " + wake
+	if strings.HasPrefix(wake, "/") {
+		prompt = wake
+	}
+	response := nodeManagementPOST(t, s, s.handleSendPrompt, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/prompt", map[string]any{"protocolVersion": 1, "deliveryId": "wake-message", "messageId": "wake-message", "prompt": prompt})
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("prompt=%d %s", response.Code, response.Body)
+	}
+	assertFirstNativeWakePrompt(t, modelPrompts, prompt, restored)
+
+	release()
+	s.sessionHostMu.Lock()
+	host := s.sessionHosts["workspace-1:agent-1"]
+	s.sessionHostMu.Unlock()
+	waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "first prompt completion")
+	response = nodeManagementPOST(t, s, s.handleSendPrompt, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/prompt", map[string]any{"protocolVersion": 1, "deliveryId": "second-message", "prompt": "Next turn"})
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("second prompt=%d", response.Code)
+	}
+	select {
+	case raw := <-modelPrompts:
+		if !strings.Contains(string(raw), "Next turn") || strings.Contains(string(raw), "recover_saved_files") {
+			t.Fatalf("next turn repeated warning or lost message: %s", raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("second prompt never reached the harness")
+	}
+	waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "second prompt completion")
+	s.shutdownReporter("workspace-1")
+}
+
+func prepareWakeReceiptClaim(t *testing.T, s *Server, wake string, versioned bool) *sql.DB {
+	t.Helper()
+	var receiptDB *sql.DB
+	if versioned {
+		initializeEvictionTestStore(t, s)
+	}
+	if wake == "claim refused" {
+		path := initializeEvictionTestStore(t, s)
+		var err error
+		receiptDB, err = sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = receiptDB.Close() })
+		if _, err = receiptDB.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = receiptDB.Exec(`CREATE TRIGGER refuse_claim BEFORE UPDATE OF state ON prompt_delivery_receipts WHEN NEW.state = 'in_flight' BEGIN SELECT RAISE(FAIL, 'test claim refusal'); END`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return receiptDB
+}
+
+func startHeldWakeBootstrap(t *testing.T, s *Server, versioned bool) func() {
+	t.Helper()
+	barrier := &wakeReadyBarrier{ready: make(chan struct{}), release: make(chan struct{})}
+	s.acpConfig.ErrorReporter = barrier
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(barrier.release) }) }
+	t.Cleanup(unblock)
+	// The API generation of this block is covered through the real TaskRunner wake tests.
+	start := map[string]any{"agentType": "openai-codex", "initialPrompt": "Read the saved transcript and continue.", "injectedInstructions": "Files from this chat's last sleep are missing. Call recover_saved_files before continuing work that depended on them.", "settingsResolved": true}
+	if versioned {
+		start["protocolVersion"], start["deliveryId"] = 1, "bootstrap"
+	}
+	response := nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/start", start)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("start=%d %s", response.Code, response.Body)
+	}
+	select {
+	case <-barrier.ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup never published readiness")
+	}
+	return unblock
+}
+
+func assertFirstNativeWakePrompt(t *testing.T, modelPrompts <-chan json.RawMessage, prompt string, restored bool) {
+	t.Helper()
+	select {
+	case raw := <-modelPrompts:
+		var got struct{ Prompt []struct{ Text string } }
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Prompt) == 0 || got.Prompt[0].Text != prompt {
+			t.Fatalf("queued message was not first: %s", raw)
+		}
+		if strings.Contains(string(raw), "recover_saved_files") == restored {
+			t.Fatalf("restored=%t: first native prompt recovery instructions wrong: %s", restored, raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("accepted prompt never reached the native harness")
+	}
+
+}
+
+func newWakePromptFixture(t *testing.T, restored bool, modelPrompts chan<- json.RawMessage, releaseModel <-chan struct{}) *instantStartupFixture {
+	t.Helper()
 	f := newInstantStartupFixture(t, instantStartupScenario{handleExtra: func(w http.ResponseWriter, r *http.Request) bool {
 		switch {
 		case r.URL.Path == "/model-prompt":
@@ -134,26 +254,11 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored, versioned bool) {
 		}
 		return true
 	}})
-	s := f.server
-	var receiptDB *sql.DB
-	if versioned {
-		initializeEvictionTestStore(t, s)
-	}
-	if wake == "claim refused" {
-		path := initializeEvictionTestStore(t, s)
-		var err error
-		receiptDB, err = sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer receiptDB.Close()
-		if _, err = receiptDB.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = receiptDB.Exec(`CREATE TRIGGER refuse_claim BEFORE UPDATE OF state ON prompt_delivery_receipts WHEN NEW.state = 'in_flight' BEGIN SELECT RAISE(FAIL, 'test claim refusal'); END`); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return f
+}
+
+func restoreWakePromptFixture(t *testing.T, s *Server, restored bool) {
+	t.Helper()
 	s.messageReporters = make(map[string]*messagereport.Reporter)
 	s.acpConfig.ProcessLauncher = wakePromptLauncher{s.config.ControlPlaneURL + "/model-prompt"}
 	runtime := s.workspaces["workspace-1"]
@@ -176,81 +281,4 @@ func testWakeFirstPrompt(t *testing.T, wake string, restored, versioned bool) {
 	if response.Code != http.StatusOK || outcome.Status != wantStatus {
 		t.Fatalf("restore=%d %s", response.Code, response.Body)
 	}
-	var barrier *wakeReadyBarrier
-	if !restored {
-		barrier = &wakeReadyBarrier{ready: make(chan struct{}), release: make(chan struct{})}
-		s.acpConfig.ErrorReporter = barrier
-		var once sync.Once
-		unblock := func() { once.Do(func() { close(barrier.release) }) }
-		t.Cleanup(unblock)
-		// The API generation of this block is covered through the real TaskRunner wake tests.
-		start := map[string]any{"agentType": "openai-codex", "initialPrompt": "Read the saved transcript and continue.", "injectedInstructions": "Files from this chat's last sleep are missing. Call recover_saved_files before continuing work that depended on them.", "settingsResolved": true}
-		if versioned {
-			start["protocolVersion"], start["deliveryId"] = 1, "bootstrap"
-		}
-		response = nodeManagementPOST(t, s, s.handleStartAgentSession, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/start", start)
-		if response.Code != http.StatusAccepted {
-			t.Fatalf("start=%d %s", response.Code, response.Body)
-		}
-		select {
-		case <-barrier.ready:
-		case <-time.After(5 * time.Second):
-			t.Fatal("startup never published readiness")
-		}
-		defer unblock()
-	}
-	// Every wake source converges on this versioned delivery endpoint. It wins the
-	// admission gap while the asynchronous bootstrap is still held at readiness.
-	if receiptDB != nil {
-		refused := nodeManagementPOST(t, s, s.handleSendPrompt, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/prompt", map[string]any{"protocolVersion": 1, "deliveryId": "refused", "prompt": "Must never reach the model"})
-		if refused.Code != http.StatusConflict {
-			t.Fatalf("claim refusal=%d %s", refused.Code, refused.Body)
-		}
-		if _, err := receiptDB.Exec(`DROP TRIGGER refuse_claim`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	prompt := "Wake from " + wake
-	if strings.HasPrefix(wake, "/") {
-		prompt = wake
-	}
-	response = nodeManagementPOST(t, s, s.handleSendPrompt, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/prompt", map[string]any{"protocolVersion": 1, "deliveryId": "wake-message", "messageId": "wake-message", "prompt": prompt})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("prompt=%d %s", response.Code, response.Body)
-	}
-	select {
-	case raw := <-modelPrompts:
-		var got struct{ Prompt []struct{ Text string } }
-		if err := json.Unmarshal(raw, &got); err != nil {
-			t.Fatal(err)
-		}
-		if len(got.Prompt) == 0 || got.Prompt[0].Text != prompt {
-			t.Fatalf("queued message was not first: %s", raw)
-		}
-		if strings.Contains(string(raw), "recover_saved_files") == restored {
-			t.Fatalf("restored=%t: first native prompt recovery instructions wrong: %s", restored, raw)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("accepted prompt never reached the native harness")
-	}
-
-	release()
-	s.sessionHostMu.Lock()
-	host := s.sessionHosts["workspace-1:agent-1"]
-	s.sessionHostMu.Unlock()
-	waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "first prompt completion")
-	response = nodeManagementPOST(t, s, s.handleSendPrompt, "workspace-1", "agent-1", "/workspaces/workspace-1/agent-sessions/agent-1/prompt", map[string]any{"protocolVersion": 1, "deliveryId": "second-message", "prompt": "Next turn"})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("second prompt=%d", response.Code)
-	}
-	select {
-	case raw := <-modelPrompts:
-		if !strings.Contains(string(raw), "Next turn") || strings.Contains(string(raw), "recover_saved_files") {
-			t.Fatalf("next turn repeated warning or lost message: %s", raw)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("second prompt never reached the harness")
-	}
-	waitUntil(t, func() bool { return host.Status() == acp.HostReady }, "second prompt completion")
-	s.shutdownReporter("workspace-1")
 }
