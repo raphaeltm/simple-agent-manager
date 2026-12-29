@@ -16,7 +16,7 @@ import {
   runMaybePhased,
   transitionAcpSessionToRunning,
 } from './agent-session-acp-lifecycle';
-import { buildSessionMcpServers } from './mcp-connection-resolution';
+import { buildInstantSamMcpEntry, buildSessionMcpServers } from './mcp-connection-resolution';
 import {
   generateMcpToken,
   type McpInstructionContextType,
@@ -68,8 +68,25 @@ export interface SamAwareAgentStartInput {
   } | null;
   overrides?: AgentSessionOverrides;
   existingMcpToken?: string | null;
+  /**
+   * Deliver SAM's own tools through the token-less Instant internal address
+   * (`http://sam-tools.internal/s/<agentSessionId>/mcp`) instead of the direct token-bearing
+   * entry, so the coding agent in a Cloudflare container never holds the SAM tools token. The
+   * caller decides this (it knows the runtime, the kill switch, and the agent capability) and
+   * MUST also record the real token to the container's Durable Object via `onInstantSamToolsAuth`
+   * so the outbound interception handler can attach it. Only honoured on the generated-token
+   * path; a caller that sets this with `existingMcpToken` must record the auth itself.
+   */
+  samToolsInternalAddress?: boolean;
   onAgentSessionId?: (agentSessionId: string) => Promise<void>;
   onMcpToken?: (mcpToken: string) => Promise<void>;
+  /**
+   * Record the real SAM tools token for an Instant chat into the container's Durable Object,
+   * keyed on `agentSessionId`, so the outbound interception handler attaches it to the
+   * token-less internal address. Fires on the generated-token path, before the agent session is
+   * created on the node, so the token is in place before the agent can make its first call.
+   */
+  onInstantSamToolsAuth?: (agentSessionId: string, mcpToken: string) => Promise<void>;
   /** Optional fail-closed gate run immediately before each durable/external mutation. */
   beforeExternalMutation?: () => Promise<void>;
   /** Internal recovery lineage revalidated inside Cloudflare Container requests. */
@@ -265,11 +282,21 @@ export async function startSamAwareAgentSession(
   // change made once applies to both (rule 61).
   // Wrapped so a synchronous throw (a missing encryption key) surfaces where the value is
   // awaited, inside the try below, and the session row is marked failed as before.
+  // An Instant (cf-container) chat gets SAM's own entry as a token-less internal address; the
+  // real token is recorded to the container DO (onInstantSamToolsAuth) and attached outside the
+  // container. Keyed on this exact agentSessionId, which the DO's ownership gate re-checks.
+  const samEntryOverride = input.samToolsInternalAddress
+    ? buildInstantSamMcpEntry(agentSessionId)
+    : undefined;
   const sessionMcpServersRead = settled(
     (async () =>
       buildSessionMcpServers(
         db,
-        { baseDomain: env.BASE_DOMAIN, encryptionKey: getCredentialEncryptionKey(env) },
+        {
+          baseDomain: env.BASE_DOMAIN,
+          encryptionKey: getCredentialEncryptionKey(env),
+          ...(samEntryOverride ? { samEntryOverride } : {}),
+        },
         { userId: input.userId, projectId: input.projectId },
         mcpToken
       ))()
@@ -309,6 +336,13 @@ export async function startSamAwareAgentSession(
       if (input.onMcpToken) {
         await input.onMcpToken(mcpToken);
         mcpTokenHandedOff = true;
+      }
+      // Record the real token to the container DO BEFORE the agent session is created on the
+      // node, so the outbound interception handler can attach it the moment the agent makes its
+      // first SAM tools call. If this is skipped (not an Instant internal-address start) the
+      // callback is simply absent.
+      if (input.samToolsInternalAddress && input.onInstantSamToolsAuth) {
+        await input.onInstantSamToolsAuth(agentSessionId, mcpToken);
       }
     }
 

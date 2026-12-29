@@ -72,8 +72,8 @@ function requestSessionSnapshot(
 
 /**
  * Lets repeats of one hibernate request, for one workspace and node, share the workspace
- * token minted for the first. The agent installs a delivered token as soon as it reads the
- * request, accepted or not, so a caller that repeats the request until the agent accepts
+ * token minted for the first. The agent installs the token with the request it accepts (an
+ * older agent also with one it does not), so a caller that repeats the request until the agent accepts
  * it passes the same object every time instead of signing a new token on every poll.
  */
 export interface HibernateCallbackTokenDelivery {

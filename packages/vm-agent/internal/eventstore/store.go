@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/workspace/vm-agent/internal/statefiles"
 )
 
 // EventRecord is a structured event emitted by the VM agent.
@@ -35,6 +37,9 @@ type Store struct {
 
 // New opens (or creates) a SQLite event store at the given path.
 func New(dbPath string) (*Store, error) {
+	if err := statefiles.PrepareSQLite(dbPath); err != nil {
+		return nil, fmt.Errorf("eventstore: open: %w", err)
+	}
 	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?cache=shared&mode=rwc&_journal_mode=WAL", dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("eventstore: open: %w", err)
