@@ -9,6 +9,13 @@ the trusted side adds the credential. Done for SAM tools on rented VMs (#3329) a
 (#3336). This task does the same for AI calls when the agent uses SAM's AI proxy (`providerMode`
 `sam`), on rented VMs. Own Linux machines follow in a second PR; own Macs and Instant are other tasks.
 
+Scope after the merge with #3348 (2026-12-29): the proxy exemptions for the local address and each Codex
+process's SAM tools entry apply to rented VMs (keyed on the start having a devcontainer) and to Instant
+(keyed on the internal SAM tools address). Own Linux machines and own Macs start exactly as on `main`
+(`TestSamToolsProxy_OwnMachineStartKeepsItsEarlierEnvironment`). Own Macs get both in #3382
+(`sam/mac-local-ai-route`), own Linux machines in the own Linux PR (`sam/own-linux-local-ai-route`),
+each with its own tests and live proof.
+
 ## Research findings
 
 - Harnesses with a SAM AI proxy entry: Claude Code and Codex (`proxyEnvDescriptors`).
