@@ -62,7 +62,7 @@ func apiError429(message string) bool {
 // generic "Internal error"), never other wrapper metadata such as URLs or schemas.
 func isSAMUsageLimitRequestError(err error) bool {
 	var request *acpsdk.RequestError
-	if !errors.As(err, &request) || request.Code != -32603 {
+	if !errors.As(err, &request) || (request.Code != -32603 && request.Code != -32003) {
 		return false
 	}
 	var data map[string]any
