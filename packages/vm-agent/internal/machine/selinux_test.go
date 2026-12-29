@@ -25,6 +25,12 @@ func TestSELinuxFollowsTheDockerDaemon(t *testing.T) {
 		enabled, refused bool
 	}{
 		{"enabled", `["name=seccomp,profile=builtin","name=selinux","name=cgroupns"]`, true, false},
+		{"SELinux without seccomp", `["name=selinux"]`, false, true},
+		{"SELinux custom seccomp", `["name=selinux","name=seccomp,profile=custom"]`, false, true},
+		{"SELinux unconfined seccomp", `["name=selinux","name=seccomp,profile=unconfined"]`, false, true},
+		{"SELinux unknown seccomp", `["name=selinux","name=seccomp"]`, false, true},
+		{"SELinux duplicate seccomp", `["name=selinux","name=seccomp,profile=builtin","name=seccomp,profile=builtin"]`, false, true},
+		{"SELinux conflicting seccomp", `["name=selinux","name=seccomp,profile=builtin","name=seccomp,profile=custom"]`, false, true},
 		{"Ubuntu", `["name=apparmor","name=seccomp,profile=builtin"]`, false, false},
 		{"absent", `[]`, false, false},
 		{"unrelated text", `["name=other,selinux=true"]`, false, false},
@@ -62,7 +68,7 @@ func TestSELinuxMountsRetainTheMachineBoundary(t *testing.T) {
 		t.Errorf("inner lost its slot categories: %v", got)
 	}
 	for _, arg := range values(confined.slotArgs(testSpec(layout)), "--security-opt") {
-		if strings.HasPrefix(arg, "label=") {
+		if strings.HasPrefix(arg, "label=level:") {
 			t.Error("slot's random categories overwritten")
 		}
 	}
@@ -77,7 +83,7 @@ func assertSELinuxMountBoundary(t *testing.T, layout Layout, name string, args [
 		t.Error("capability drop lost")
 	}
 	for _, option := range values(args, "--security-opt") {
-		if strings.Contains(option, "label=disable") || (strings.Contains(option, "label=type:") && (name != "inner" || option != "label=type:container_userns_t")) {
+		if strings.Contains(option, "label=disable") || (strings.Contains(option, "label=type:") && (name == "warm" || option != "label=type:container_userns_t")) {
 			t.Errorf("confinement weakened: %s", option)
 		}
 	}
@@ -244,6 +250,9 @@ func checkSELinuxStart(t *testing.T, tc selinuxStartCase) {
 	}
 	layout := Layout{Root: t.TempDir()}
 	c := containerLauncher{layout: layout, selinux: tc.enabled}
+	if tc.enabled {
+		t.Setenv("SAM_TEST_DOCKER_INFO", `["name=selinux","name=seccomp,profile=builtin"]`)
+	}
 	address, err := c.Start(context.Background(), testSpec(layout))
 	if (err != nil) != tc.refused {
 		t.Fatalf("start returned %q, %v", address, err)
@@ -286,8 +295,81 @@ func assertInnerSELinuxContext(t *testing.T, tc selinuxStartCase, log string, in
 	if !strings.Contains(log[inner:], "--security-opt label=type:container_userns_t") {
 		t.Fatal("Start did not select the confined rootless Docker type")
 	}
-	if strings.Contains(log[:inner], "label=type:") {
-		t.Fatal("Start changed the workspace's process type")
+	if !strings.Contains(log[:inner], "--security-opt label=type:container_userns_t") {
+		t.Fatal("Start did not select the paired workspace's confined type")
+	}
+}
+
+func TestSELinuxPairKeepsWorkspaceRestrictions(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		c := containerLauncher{layout: Layout{Root: "/opt/sam"}, selinux: enabled, innerProfile: "unconfined"}
+		args := c.slotArgs(testSpec(c.layout))
+		want := []string{"no-new-privileges"}
+		if enabled {
+			want = append(want, "label=type:container_userns_t")
+		}
+		if !slices.Equal(values(args, "--security-opt"), want) {
+			t.Fatal("workspace changed its syscall, system-path or AppArmor restrictions")
+		}
+		if !slices.Equal(values(args, "--user"), []string{"1000:1000"}) || !slices.Equal(values(args, "--cap-drop"), []string{"ALL"}) {
+			t.Fatal("workspace lost its unprivileged user or capability drop")
+		}
+		for _, forbidden := range []string{"--device", "--cap-add", "--privileged"} {
+			if slices.Contains(args, forbidden) {
+				t.Fatalf("workspace received %s", forbidden)
+			}
+		}
+	}
+}
+
+func TestSELinuxStartRechecksDaemonConfinementBeforeChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer string
+		captured     bool
+	}{
+		{"custom after admission", `["name=selinux","name=seccomp,profile=custom"]`, true},
+		{"unconfined after admission", `["name=selinux","name=seccomp,profile=unconfined"]`, true},
+		{"missing seccomp after admission", `["name=selinux"]`, true},
+		{"duplicate seccomp after admission", `["name=selinux","name=seccomp,profile=builtin","name=seccomp,profile=builtin"]`, true},
+		{"conflicting seccomp after admission", `["name=selinux","name=seccomp,profile=builtin","name=seccomp,profile=custom"]`, true},
+		{"SELinux disabled after admission", `["name=seccomp,profile=builtin"]`, true},
+		{"SELinux enabled after admission", `["name=selinux","name=seccomp,profile=builtin"]`, false},
+		{"unreadable after admission", `null`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := fakeContainerTools(t, os.Getpid(), os.Getpid(), false)
+			t.Setenv("SAM_TEST_DOCKER_INFO", tc.answer)
+			c := containerLauncher{layout: Layout{Root: t.TempDir()}, selinux: tc.captured}
+			if _, err := c.Start(t.Context(), testSpec(c.layout)); err == nil {
+				t.Fatal("started after Docker's confinement changed")
+			}
+			if strings.TrimSpace(calls()) != "docker info --format {{json .SecurityOptions}}" {
+				t.Fatal("changed containers or networks before admission refused")
+			}
+		})
+	}
+}
+
+func TestSELinuxBrokerSelectsOnlyThePairedSocketContext(t *testing.T) {
+	for _, failure := range []string{"", "missing", "refused"} {
+		t.Run(failure, func(t *testing.T) {
+			got, err := brokerSELinuxContext(func(options []string) (string, string, error) {
+				if !slices.Equal(options, []string{"type:container_userns_t", "level:s0"}) {
+					t.Fatal("broker changed its fixed type or shared level")
+				}
+				switch failure {
+				case "missing":
+					return "", "", nil
+				case "refused":
+					return "", "", errors.New("controlled policy refusal")
+				default:
+					return "paired-socket-context", "unused-file-context", nil
+				}
+			})
+			if (err != nil) != (failure != "") || (failure == "" && got != "paired-socket-context") {
+				t.Fatal("socket context derivation did not retain the policy result or refusal")
+			}
+		})
 	}
 }
 

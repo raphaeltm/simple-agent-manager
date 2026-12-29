@@ -30,7 +30,17 @@ func dockerUsesSELinux(ctx context.Context) (bool, error) {
 	if options == nil {
 		return false, errors.New("Docker did not report its security options")
 	}
-	return slices.Contains(options, "name=selinux"), nil
+	enabled := slices.Contains(options, "name=selinux")
+	var seccomp []string
+	for _, option := range options {
+		if strings.HasPrefix(option, "name=seccomp") {
+			seccomp = append(seccomp, option)
+		}
+	}
+	if enabled && !slices.Equal(seccomp, []string{"name=seccomp,profile=builtin"}) {
+		return false, errors.New("SAM's SELinux workspaces require Docker's built-in seccomp profile")
+	}
+	return enabled, nil
 }
 
 // Only the already-enumerated SAM bind mounts pass here. Shared labels retain read-only mounts;
@@ -80,20 +90,28 @@ func validatedSlotLevel(answer string) (string, error) {
 }
 
 // A broker's kernel socket label is separate from the filesystem socket label. Reuse the regular
-// container policy for this socket alone, at the shared level; slot processes retain their random
+// paired-container policy for this socket alone, at the shared level; slot processes retain their random
 // categories. The existing per-slot secret still authorizes every broker call.
 func listenForLauncher(ctx context.Context, l launcher, layout Layout) (net.Listener, error) {
 	c, ok := l.(containerLauncher)
 	if !ok || !c.selinux {
 		return listenForSlots(ctx, layout)
 	}
-	process, _, err := label.InitLabels([]string{"level:s0"})
-	if err != nil || process == "" {
-		return nil, errors.New("the Docker SELinux policy has no container socket context")
+	process, err := brokerSELinuxContext(label.InitLabels)
+	if err != nil {
+		return nil, err
 	}
 	return listenForSlotsWith(ctx, layout, func(network, address string) (net.Listener, error) {
 		return listenWithSocketLabel(process, network, address, socketLabelOps{selinux.SocketLabel, selinux.SetSocketLabel, net.Listen})
 	})
+}
+
+func brokerSELinuxContext(initLabels func([]string) (string, string, error)) (string, error) {
+	process, _, err := initLabels([]string{"type:container_userns_t", "level:s0"})
+	if err != nil || process == "" {
+		return "", errors.New("the Docker SELinux policy has no container socket context")
+	}
+	return process, nil
 }
 
 type socketLabelOps struct {

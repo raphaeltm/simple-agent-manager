@@ -136,6 +136,15 @@ func (containerLauncher) ShieldsSecret() bool { return true }
 func (c containerLauncher) Start(ctx context.Context, spec launchSpec) (address string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, containerStartTimeout)
 	defer cancel()
+	// A daemon reload can change its default profile after this launcher was admitted. Never
+	// start the SELinux pair on a stale assumption about syscall or label confinement.
+	labels, err := dockerUsesSELinux(ctx)
+	if err != nil {
+		return "", err
+	}
+	if labels != c.selinux {
+		return "", errors.New("Docker's SELinux mode changed; restart the SAM machine service")
+	}
 	name := slotContainer(spec.WorkspaceID)
 	if err := removeContainers(ctx, spec.WorkspaceID); err != nil {
 		return "", err
@@ -213,6 +222,11 @@ func (c containerLauncher) slotArgs(spec launchSpec) []string {
 		"--workdir", slotInside}
 	for _, shared := range []string{spec.Binary, c.layout.Node(), c.layout.Agents(), c.layout.Docker(), acp.SharedCodexRuntimeRoot} {
 		args = append(args, "--volume", shared+":"+shared+":ro")
+	}
+	if c.selinux {
+		// Both ends of the private Docker socket need the same confined type. Unlike the helper,
+		// the workspace retains the built-in seccomp profile, no devices, zero caps and NNP.
+		args = append(args, dockerSecurityOption, "label=type:container_userns_t")
 	}
 	return sharedSELinuxMounts(append(args, "--entrypoint", spec.Binary, slotImage, SlotInitCommand), c.selinux)
 }
