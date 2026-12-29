@@ -27,6 +27,8 @@ type startupSnapshotStore struct {
 	artifacts map[string][]byte
 	config    map[string]any // prepare and restore config; nil for the default
 	calls     []string       // progress steps and uploads, in order
+	// download sends an artifact to a wake; nil sends it at once.
+	download func(w http.ResponseWriter, r *http.Request, artifact []byte)
 }
 
 func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request) bool {
@@ -84,7 +86,12 @@ func (store *startupSnapshotStore) serve(w http.ResponseWriter, r *http.Request)
 		}
 		json.NewEncoder(w).Encode(restore)
 	case strings.HasPrefix(r.URL.Path, "/download/"):
-		w.Write(store.artifacts[strings.TrimPrefix(r.URL.Path, "/download/")])
+		artifact := store.artifacts[strings.TrimPrefix(r.URL.Path, "/download/")]
+		if store.download != nil {
+			store.download(w, r, artifact)
+		} else {
+			w.Write(artifact)
+		}
 	default:
 		return false
 	}

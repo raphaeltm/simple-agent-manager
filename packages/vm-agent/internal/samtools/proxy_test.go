@@ -3,6 +3,7 @@ package samtools
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -463,5 +464,49 @@ func TestOpenAtRefusesAPortOutOfRange(t *testing.T) {
 			func() (string, string, bool) { return "", "", false }); err == nil {
 			t.Errorf("port %d accepted", port)
 		}
+	}
+}
+
+// Where the listener's address is one other accounts can reach, its owner sets Admit: a refused
+// caller gets 401 and nothing reaches SAM; an admitted one is forwarded with the chat's token.
+func TestProxyForwardsOnlyWhatAdmitAccepts(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	endpoint := cp.URL + "/mcp"
+	var asked []string
+	proxy, err := Open(Config{
+		Transport:         cp.Client().Transport,
+		ReadHeaderTimeout: 5 * time.Second,
+		Admit: func(r *http.Request) error {
+			asked = append(asked, r.Header.Get("Authorization"))
+			if r.Header.Get("Authorization") != "Bearer the-chats-stand-in" {
+				return errors.New("not this chat's")
+			}
+			return nil
+		},
+	}, ContainerNamespace{}, func() (string, string, bool) { return endpoint, "fixture-token-a", true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proxy.Close() })
+
+	for _, presented := range []string{"", "Bearer another-chats-stand-in"} {
+		res, body := post(t, proxy.URL(), func(r *http.Request) {
+			if presented != "" {
+				r.Header.Set("Authorization", presented)
+			}
+		})
+		if res.StatusCode != http.StatusUnauthorized || strings.Contains(body, "fixture-token-a") {
+			t.Fatalf("%q: status %d body %q, want 401", presented, res.StatusCode, body)
+		}
+	}
+	if len(cp.seen()) != 0 {
+		t.Fatal("a refused call reached SAM")
+	}
+	res, _ := post(t, proxy.URL(), func(r *http.Request) { r.Header.Set("Authorization", "Bearer the-chats-stand-in") })
+	if seen := cp.seen(); res.StatusCode != http.StatusOK || len(seen) != 1 || seen[0].auth != "Bearer fixture-token-a" {
+		t.Fatalf("admitted call: status %d, SAM saw %+v", res.StatusCode, seen)
+	}
+	if len(asked) != 3 {
+		t.Fatalf("Admit was asked %d times, want 3", len(asked))
 	}
 }

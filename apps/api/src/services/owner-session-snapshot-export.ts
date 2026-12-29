@@ -133,7 +133,6 @@ function exportContract(
     typeof wip.sizeBytes !== 'number' ||
     !Number.isSafeInteger(wip.sizeBytes) ||
     wip.sizeBytes < 0 ||
-    wip.sizeBytes > config.totalBudgetBytes ||
     typeof wip.sha256 !== 'string' ||
     !SHA256.test(wip.sha256) ||
     wip.sha256 !== snapshot.wipSha256
@@ -178,6 +177,57 @@ async function readObject(env: Env, key: string, options?: R2GetOptions) {
   }
 }
 
+/**
+ * Whether a stored object has the expected size and hash, read without buffering it. The timer
+ * bounds silence, not the whole read: a save of the largest size takes longer to hash than one
+ * idle window, however steadily it arrives (rule 43).
+ */
+export async function streamMatchesHash(
+  body: ReadableStream<Uint8Array>,
+  size: number,
+  expected: string,
+  idleTimeoutMs: number
+): Promise<boolean> {
+  const digest = new crypto.DigestStream('SHA-256');
+  const reader = body.getReader();
+  const writer = digest.getWriter();
+  // Attach immediately so aborting the writer never produces an unhandled rejection.
+  const digestResult = digest.digest.catch(() => null);
+  let length = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stall = (): void => undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    stall = () => reject(new Error('stalled'));
+  });
+  const consume = async () => {
+    while (true) {
+      clearTimeout(timer);
+      timer = setTimeout(stall, idleTimeoutMs);
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      if (length > size) return false;
+      await writer.write(chunk.value);
+    }
+    await writer.close();
+    const hash = await digestResult;
+    return length === size && !!hash && hex(hash) === expected;
+  };
+  let matches = false;
+  try {
+    matches = await Promise.race([consume(), stalled]);
+  } catch {
+    matches = false;
+  } finally {
+    clearTimeout(timer);
+    if (!matches) {
+      void reader.cancel().catch(() => undefined);
+      void writer.abort().catch(() => undefined);
+    }
+  }
+  return matches;
+}
+
 /** Hash privately without buffering WIP; never include bytes or storage errors in diagnostics. */
 async function verifyObject(env: Env, key: string, size: number, expected: string) {
   const object = await readObject(env, key);
@@ -185,39 +235,9 @@ async function verifyObject(env: Env, key: string, size: number, expected: strin
     discardObject(object);
     throw retainedSnapshotNotFound();
   }
-  const digest = new crypto.DigestStream('SHA-256');
-  const reader = object.body.getReader();
-  const writer = digest.getWriter();
-  // Attach immediately so aborting the writer never produces an unhandled rejection.
-  const digestResult = digest.digest.catch(() => null);
-  let length = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(retainedSnapshotNotFound()),
-      getSessionSnapshotConfig(env).transferIdleTimeoutMs
-    );
-  });
-  const consume = async () => {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > size) throw retainedSnapshotNotFound();
-      await writer.write(chunk.value);
-    }
-    await writer.close();
-    const hash = await digestResult;
-    if (length !== size || !hash || hex(hash) !== expected) throw retainedSnapshotNotFound();
-  };
-  try {
-    await Promise.race([consume(), timeout]);
-  } catch {
-    void reader.cancel().catch(() => undefined);
-    void writer.abort().catch(() => undefined);
+  const idleTimeoutMs = getSessionSnapshotConfig(env).transferIdleTimeoutMs;
+  if (!(await streamMatchesHash(object.body, size, expected, idleTimeoutMs))) {
     throw retainedSnapshotNotFound();
-  } finally {
-    clearTimeout(timer);
   }
   return object.etag;
 }

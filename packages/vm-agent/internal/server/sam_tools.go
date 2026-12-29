@@ -40,7 +40,7 @@ func samToolsConfig(cfg *config.Config) acp.SamToolsConfig {
 const ownNetworkNamespacePath = "/proc/self/ns/net"
 
 // isSamToolsProxyPort reports whether port is the SAM tools listener of any chat in the workspace,
-// opened by this agent (rented VMs) or by the machine service (own Linux machines).
+// opened by this agent (rented VMs) or by the machine service (own Linux machines and Macs).
 // That listener takes no credential (whatever reaches it acts as the chat), so no path that relays
 // traffic into a workspace may reach it, whatever address it targets. Refused by identity: the
 // port is random, so no range check could cover it.
@@ -57,7 +57,7 @@ func (s *Server) isSamToolsProxyPort(workspaceID string, port int) bool {
 		}
 	}
 	s.sessionHostMu.Unlock()
-	// On a person's own Linux machine the machine service holds the listener, and SAM's entry names
+	// On a person's own Linux machine or Mac the machine service holds the listener, and SAM's entry names
 	// it (a stand-in at a local address): every chat's entry is refused by its port, whether or not
 	// the chat's agent is running. Persisted entries count too: after this agent restarts, the
 	// machine service reopens the listeners before any chat is used again.

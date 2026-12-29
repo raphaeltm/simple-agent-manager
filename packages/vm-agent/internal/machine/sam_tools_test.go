@@ -25,6 +25,7 @@ type mcpUpstream struct {
 	*httptest.Server
 	mu    sync.Mutex
 	auths []string
+	paths []string
 }
 
 func newMCPUpstream(t *testing.T) *mcpUpstream {
@@ -32,12 +33,22 @@ func newMCPUpstream(t *testing.T) *mcpUpstream {
 	u.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u.mu.Lock()
 		u.auths = append(u.auths, r.Header.Get("Authorization"))
+		u.paths = append(u.paths, r.URL.Path)
 		u.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 	}))
 	t.Cleanup(u.Close)
 	return u
+}
+
+func (u *mcpUpstream) lastPath() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if len(u.paths) == 0 {
+		return ""
+	}
+	return u.paths[len(u.paths)-1]
 }
 
 func (u *mcpUpstream) last() string {
@@ -197,22 +208,13 @@ func TestSessionToolsNeedTheWorkspacesManagementToken(t *testing.T) {
 	}
 }
 
-func TestSessionToolsStayDirectWhereNoListenerCanBeSafe(t *testing.T) {
-	t.Run("an own Mac", func(t *testing.T) {
-		r, upstream := toolsRig(t)
-		r.launcher.namespaceErr = errNoSlotNetwork
-		_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody(upstream.URL+"/mcp"))
-		if entry := samEntry(t, got); entry["token"] != realToken || entry["url"] != upstream.URL+"/mcp" {
-			t.Fatalf("entry %v", entry)
-		}
-	})
-	t.Run("an endpoint that is not https", func(t *testing.T) {
-		r, _ := toolsRig(t)
-		_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody("http://api.example.test/mcp"))
-		if entry := samEntry(t, got); entry["token"] != realToken {
-			t.Fatalf("entry %v", entry)
-		}
-	})
+// No listener forwards to an endpoint that is not https (as on rented VMs).
+func TestSessionToolsStayDirectForAnEndpointThatIsNotHTTPS(t *testing.T) {
+	r, _ := toolsRig(t)
+	_, got := r.deliver(t, "/workspaces/WS1/agent-sessions", sessionBody("http://api.example.test/mcp"))
+	if entry := samEntry(t, got); entry["token"] != realToken {
+		t.Fatalf("entry %v", entry)
+	}
 }
 
 // Code in the slot can stop its container or swap it while the listener opens. The chat then gets no
