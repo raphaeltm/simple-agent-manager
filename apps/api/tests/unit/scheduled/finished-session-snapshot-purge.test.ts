@@ -456,6 +456,34 @@ describe('expired saves of finished chats (real SQLite)', () => {
     });
   });
 
+  it('isolates malformed cleanup rows and defers them without hiding valid work', async () => {
+    seed('good-a');
+    seed('good-c');
+    const stale = '2026-12-29T11:50:00.000Z';
+    const candidates = await selectFinishedSnapshotCandidates(env, now, stale, 250);
+    await purgeFinishedSnapshotCandidates(env, now, stale, candidates);
+    sqlite
+      .prepare(
+        `INSERT INTO session_snapshot_purge_objects
+      (id,chat_session_id,home_r2_key,created_at,retry_at) VALUES ('bad','bad',x'00',?,?)`
+      )
+      .run(now.toISOString(), now.toISOString());
+    expect(await purgeSnapshotObjectIntents(env, now, 250, 600_000)).toEqual({
+      deletedObjects: 6,
+      errors: 1,
+    });
+    expect(deleted).toHaveBeenCalledTimes(2);
+    expect(
+      sqlite.prepare('SELECT count(*) AS n FROM session_snapshot_purge_objects').get()
+    ).toEqual({ n: 1 });
+    expect(
+      await purgeSnapshotObjectIntents(env, new Date(now.getTime() + 300_000), 250, 600_000)
+    ).toEqual({ deletedObjects: 0, errors: 0 });
+    expect(
+      await purgeSnapshotObjectIntents(env, new Date(now.getTime() + 600_000), 250, 600_000)
+    ).toEqual({ deletedObjects: 0, errors: 1 });
+  });
+
   it('alternates a single slot between saturated classes on consecutive cron ticks', async () => {
     env.SESSION_SNAPSHOT_PURGE_BATCH_SIZE = '1';
     for (let i = 0; i < 2; i++) {

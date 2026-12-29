@@ -77,7 +77,7 @@ the task's atomic handoff, which stays protected. Recheck its merge state and re
 The bounded model lives in `apps/api/tests/fixtures/finished-session-snapshot-purge/`.
 One old generation, one successor, one purge, one crash/restart and one competing wake/capture/keep actor, split
 at selection, claim, final D1 ownership transfer, object deletion and acknowledgement.
-D1 batches are atomic; keys immutable; upload authority has expired before selection.
+D1 batches are atomic; completed-generation keys are immutable; unfinished captures are excluded.
 The revised TLC model completed: 150 generated, 64 distinct, zero queued, depth 9. Safety
 invariants and cleanup completion pass, conditional on eventual successful R2/D1 cleanup
 (weak fairness of Purge and Release). Arbitrary service outages cannot promise completion.
@@ -100,7 +100,7 @@ ticks (at most ten minutes). Object cleanup has its own same-sized batch and nor
 in the same ticks; after an interruption it resumes at the existing claim lease. A failed row waits the existing ten-minute claim lease, which
 lets other candidates progress on the next tick. Permanently failing storage has no finite
 completion promise. Per finished candidate: claim, one-row metadata read, then a two-statement
-atomic ownership transfer. Cleanup uses a claim, at most two kept lookups and one R2 call for
+atomic ownership transfer. Cleanup uses a claim, at most one kept lookup and one R2 call for
 up to three immutable completed-generation keys, followed by an acknowledgement.
 The separate cleanup batch has the same size, so admission cannot outpace the drain solely
 because of different configured batch sizes. No VM RPC or interactive timeout.
@@ -113,7 +113,7 @@ Fresh read-only production counts on 2026-12-29: 174 expired rows with file keys
 27 Instant), plus 96 manifest-only rows. Final safe eligibility selects 86 file-key rows
 (64 VM, 22 Instant) and 90 manifest-only rows (84 VM, 6 Instant), no kept generations.
 The oldest eligible expiry is 2026-08-13; newest is 2026-12-21. The aggregate query took
-56.95 ms SQL / 459 ms API at 21:37 UTC. No production mutation or deployment was performed.
+8.64 ms SQL / 1,325 ms request elapsed at 21:45 UTC (including deployed-settings lookup). No production mutation or deployment was performed.
 
 Ninety-four rows are held by reason, never by ID: 88 unfinished captures and six contradictory
 lifecycle rows. They are tracked in SAM idea
@@ -121,13 +121,24 @@ lifecycle rows. They are tracked in SAM idea
 sleeping markers without sleeping_at, and one error workspace. This is a conservative safety
 exception to the all-rows-zero release target. The coordinator agreed to the narrower
 176-safe/94-held scope. Reconcile that idea before expecting held rows to vanish. The operational
-cron logs held capture and state counts separately. Final count and wake-admission proof are
-being sent to the coordinator before merge.
+cron logs held capture and state counts separately. Final count and wake-admission proof were sent to the coordinator, who lifted the scope hold
+subject to normal gates and a final pre-merge read-only recount. The independent Cloudflare
+review compared the census predicate with selection, claim and deletion and passed.
 
-Staging2 reserved for this task at 22:16:32 UTC on 2026-12-29. Live evidence and annotated MP4
+Staging2 reserved for this task at 22:52:21–23:12:21 UTC on 2026-12-29; reconcile before deploying. Live evidence and annotated MP4
 pending; only test chats created for this task may be changed. Record exact expiry fixture edits.
 
 After the owner-approved release (merge is not deployment), repeat the aggregate count and
 verify the eligible expired awake-save backlog reaches zero, the 94 held exceptions stay
 protected until reconciled, and no chat wake fails with a missing save. Record in the PR;
 never run Deploy Production.
+
+Local validation: 553 scheduled tests passed across 38 files (64 focused SQL regressions);
+root lint, typecheck and build passed. Seven independent guard mutations failed their own
+assertions. Three model negative controls failed as intended: final safety, atomic ownership,
+and fairness. Independent Cloudflare, test, docs and constitution reviews passed; completion
+review passed locally, with live staging evidence still pending. Archive location records
+implementation, not a claim that staging or release verification has completed.
+
+Deleting expired metadata also removes its old commit/branch hints for future archived-chat
+forks; task/workspace branch fallbacks remain. Existing sleeping expiry has the same effect.
