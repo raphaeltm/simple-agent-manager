@@ -37,6 +37,12 @@ sign its agent that way on every Mac, and refuse to run a chat's agent signed ot
 - [x] When the service signed the installed program at its own start, it ends so that the service
       manager starts it again from the signed program (found live: after an update installed by an
       older service, the service process itself ran without the runtime until its next start).
+- [x] That restart is bounded (`signAtStart`): only once the file checks as signed after signing,
+      and at most once per hour (`signedRestartPause`, a record in the state folder). A failed
+      signing, a signing that leaves the file unsigned, or a file put back unsigned before every
+      start leaves the service running; chats are still checked and refused at their start.
+      Tests drive 20 starts with the file reverted each time (one restart) and both failures (no
+      restart, chat refused); each guard proven discriminating by removing it.
 - [x] `accountLauncher.Start` checks the program at every chat start, signs the installed program
       again when the check fails (`ensureHardened`), and checks once more just before handing it
       over; a program that still fails is refused with the reason.
@@ -81,14 +87,20 @@ sign its agent that way on every Mac, and refuse to run a chat's agent signed ot
       it and the chat answers.
 - [x] Live inventory of what runs under the chat accounts and as SAM's service, with code signing flags.
 - [x] Docs: own-machine page and security architecture.
+- [ ] Live on the final head: a fresh install (service hardened on its first start, first chat
+      answers, kernel flags) and an update that gets undone (which program is left, whether it is
+      hardened, whether the next chat starts or is refused with the reason on the task).
+- [ ] Live: the bounded restart (file signed without the runtime before two starts in a row: one
+      restart, then the service runs on).
 
 ## Acceptance criteria
 
 - Every per-chat agent on a Mac runs signed with the hardened runtime and no entitlements, after a
   fresh install, an update from an older service, and an undone update to a release that has this
   change. Verified live: the update from an older service, and every chat start (which signs the
-  installed program again when needed). A fresh install and an undone update rely on the same
-  chat-start check; neither was run live. (A release from before it does not sign the program, so moving back to one undoes this.)
+  installed program again when needed). A fresh install and an undone update are to be run live
+  before merge.
+- The service's start-up signing never puts it in a restart loop.
 - The agent runs with a core file limit of zero.
 - A binary signed otherwise does not start as a chat's agent, and the reason is recorded.
 - No change on Linux.

@@ -52,13 +52,8 @@ func run(layout Layout) error {
 	if err != nil {
 		return err
 	}
-	signedBefore := checkHardenedFile(layout.Binary()) == nil
-	if err := hardenInstalled(ctx, layout); err != nil {
-		// Chats then do not start (accountLauncher.Start), each with this reason; the service stays to report it.
-		slog.Error("machine: SAM's program could not be signed with the hardened runtime", "error", err)
-	} else if runtime.GOOS == "darwin" && !signedBefore {
-		// This process started from the file before it was signed; the service manager starts it
-		// again from the signed one, as after an update. The next start finds it signed.
+	if runtime.GOOS == "darwin" && layout.signAtStart(ctx, time.Now()) {
+		// The service manager starts it again from the signed file, as after an update.
 		slog.Info("machine: starting again from the signed program")
 		return errUpdated
 	}

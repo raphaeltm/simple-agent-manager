@@ -18,6 +18,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -206,6 +207,49 @@ func hardenInstalled(ctx context.Context, layout Layout) error {
 	}
 	slog.Info("machine: SAM's program is now signed with the hardened runtime", "path", layout.Binary())
 	return nil
+}
+
+// signedRestartPause is how often at most the service starts again from the program it signed at its
+// start. Something outside SAM that puts an unsigned program back before every start must not keep
+// the service, and every chat on the Mac with it, restarting.
+const signedRestartPause = time.Hour
+
+// signedRestart records when the service last started again from the program it signed at its start.
+type signedRestart struct {
+	At time.Time `json:"at"`
+}
+
+func (l Layout) signedRestartFile() string { return filepath.Join(l.State(), "signed-restart.json") }
+
+// signAtStart runs at the service's start. When the installed program is not signed with the
+// hardened runtime it signs it, and it reports whether the service is to start again from the
+// signed file: this process started from the file before it was signed. It does so only once the
+// file checks as signed, and at most once per signedRestartPause, which a record in the state
+// folder spans across starts. Otherwise the service runs on: chats are still checked, signed again
+// and refused with the reason at each start (ensureHardened), and each chat's agent checks its own
+// process (childenv.HardenProcess).
+func (l Layout) signAtStart(ctx context.Context, now time.Time) bool {
+	if checkHardenedFile(l.Binary()) == nil {
+		return false
+	}
+	if err := signInstalled(ctx, l); err != nil {
+		slog.Error("machine: SAM's program could not be signed with the hardened runtime", "error", err)
+		return false
+	}
+	if err := checkHardenedFile(l.Binary()); err != nil {
+		slog.Error("machine: SAM's program is still not signed with the hardened runtime after signing it", "error", err)
+		return false
+	}
+	var last signedRestart
+	if err := readJSON(l.signedRestartFile(), &last); err == nil && !last.At.After(now) && now.Sub(last.At) < signedRestartPause {
+		slog.Warn("machine: not starting again from the signed program: it did so lately, so something put an unsigned program back", "last", last.At)
+		return false
+	}
+	if err := writeJSONFile(l.signedRestartFile(), signedRestart{At: now}); err != nil {
+		slog.Error("machine: not starting again from the signed program: its record could not be written", "error", err)
+		return false
+	}
+	return true
 }
 
 // A chat's agent that does not start without the hardened runtime logs agentRefusalMsg with an error
