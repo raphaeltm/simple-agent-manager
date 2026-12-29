@@ -391,22 +391,23 @@ const claimAttempts = 3
 
 // claimCleared gives a new chat a free number, and clears it once more before the chat has it: the
 // last chat with the number was cleared when it ended, and this proves that nothing came back since.
-// A number with something left is retired, and the chat tries the next one. A check that could not
-// look gives the number back and fails the start: the number is checked again before anyone has it.
+// A number with something left is retired; one that is not clear for another reason waits for its
+// next try. Either way the chat tries the next number.
 func (a accountLauncher) claimCleared(slotDir string) (int, error) {
 	var failed error
+	tried := map[int]bool{}
 	for range claimAttempts {
-		number, err := a.claim(slotDir)
+		number, err := a.claim(slotDir, tried)
 		if err != nil {
 			return 0, errors.Join(failed, err)
 		}
-		err = a.checkClaimed(slotDir, number)
-		if err == nil {
+		tried[number] = true
+		if err = a.checkClaimed(slotDir, number); err == nil {
 			return number, nil
 		}
 		failed = errors.Join(failed, err)
-		if !isLeftover(err) {
-			break
+		if exists(slotDir) {
+			break // a number that could not be retired keeps the link
 		}
 	}
 	return 0, fmt.Errorf("this Mac could not clear an account for the workspace: %w", failed)
@@ -420,10 +421,15 @@ func (a accountLauncher) checkClaimed(slotDir string, number int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), scrubTimeout)
 	err := a.clearForNew(ctx, number)
 	cancel()
-	if isLeftover(err) {
-		if retireErr := a.layout.retire(number, err, time.Now()); retireErr != nil {
+	now := time.Now()
+	switch {
+	case isLeftover(err):
+		if retireErr := a.layout.retire(number, err, now); retireErr != nil {
 			return errors.Join(err, retireErr) // the link keeps the number
 		}
+	default:
+		// Clear: the number's waiting note goes. Not clear: it waits for its next try.
+		err = a.layout.settle(number, err, now)
 	}
 	if removeErr := os.Remove(a.layout.checking(number)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		err = errors.Join(err, removeErr) // the note would check again, and wipe a chat that runs

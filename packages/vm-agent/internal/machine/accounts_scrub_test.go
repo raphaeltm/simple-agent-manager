@@ -318,6 +318,7 @@ func TestARetriedReleaseThatEndsClearFreesTheNumber(t *testing.T) {
 	}
 	// SAM asks again, and this time the user ends clear.
 	j.stuck[first] = false
+	timePasses(t, l.layout, first, clearRetryMax)
 	if err := l.Remove(t.Context(), "A"); err != nil {
 		t.Fatal(err)
 	}
@@ -345,14 +346,11 @@ func TestAReleaseThatStaysUnclearPastTheBoundRetiresTheNumber(t *testing.T) {
 		t.Fatal("a chat whose process is still there was removed")
 	}
 	// SAM asks again after a while, and the user is still not clear.
+	timePasses(t, l.layout, first, clearRetryMax)
 	if err := l.Remove(t.Context(), "A"); err == nil {
 		t.Fatal("within the bound, the chat was removed")
 	}
-	note, _ := readNote(l.layout.clearing(first))
-	note.Since = note.Since.Add(-clearRetireAfter)
-	if err := writeNote(l.layout.clearing(first), note); err != nil {
-		t.Fatal(err)
-	}
+	timePasses(t, l.layout, first, clearRetireAfter)
 	if err := l.Remove(t.Context(), "A"); err != nil {
 		t.Fatalf("past the bound the chat may go, its number retired: %v", err)
 	}
@@ -363,7 +361,7 @@ func TestAReleaseThatStaysUnclearPastTheBoundRetiresTheNumber(t *testing.T) {
 	if err := printAccounts(&out, l.layout); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "0 numbers wait to be cleared, 1 are retired") || !strings.Contains(out.String(), accountName(first)+"\tretired since ") || !strings.Contains(out.String(), "a process is still there") {
+	if !strings.Contains(out.String(), "0 numbers wait to be cleared (0 found something, 0 could not look), 1 are retired") || !strings.Contains(out.String(), accountName(first)+"\tretired since ") || !strings.Contains(out.String(), "a process is still there") {
 		t.Errorf("machine accounts says:\n%s", out.String())
 	}
 	if err := os.Remove(l.layout.SlotDir("A")); err != nil {
@@ -380,7 +378,7 @@ func TestTheBoundForClearingHasADefaultAndLimits(t *testing.T) {
 		"": time.Hour, "30m": 30 * time.Minute, "24h": 24 * time.Hour,
 		"25h": time.Hour, "500ms": time.Hour, "-1m": time.Hour, "soon": time.Hour,
 	} {
-		if got := retireAfterSetting(value); got != want {
+		if got := durationSetting(clearRetireAfterEnv, value, defaultClearRetireAfter, time.Second); got != want {
 			t.Errorf("%q gives %v, want %v", value, got, want)
 		}
 	}
@@ -415,20 +413,27 @@ func TestARetiredNumberGetsNoEntriesWhenTheServiceStarts(t *testing.T) {
 func TestACheckThatCannotLookRetiresNothing(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)
-	// Before a new chat: the start fails, and the number goes back without being retired.
+	// Before a new chat: number 0 cannot be checked, so it waits, and the chat gets the next number.
 	j.blind[0] = true
-	if at, err := a.Prepare(layout.SlotDir("A")); err == nil {
-		t.Fatalf("the chat got user %d from a check that could not look", at.UserID)
+	if got := newChat(t, a, "A"); got != 1 {
+		t.Errorf("the chat got number %d, want 1", got)
 	}
-	if layout.isRetired(0) || exists(layout.checking(0)) {
-		t.Error("a check that could not look retired the number, or left its note")
+	note, waiting := layout.waiting(0, time.Now())
+	if layout.isRetired(0) || exists(layout.checking(0)) || !waiting || note.State != stateCouldNotLook || note.Attempts != 1 {
+		t.Errorf("a check that could not look retired the number, or left it %+v (waiting %v)", note, waiting)
 	}
-	if _, err := os.Lstat(layout.SlotDir("A")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the chat kept a link: %v", err)
-	}
+	// Until its next try is due, no chat tries it.
 	j.blind[0] = false
-	if got := newChat(t, a, "A"); got != 0 {
+	if got := newChat(t, a, "B"); got != 2 {
+		t.Errorf("a number that waits was tried again at once: the chat got %d, want 2", got)
+	}
+	// Once the try is due and the check can look, the number goes back into use.
+	timePasses(t, layout, 0, clearRetryMax)
+	if got := newChat(t, a, "C"); got != 0 {
 		t.Errorf("once the check could look, the chat got number %d, want 0", got)
+	}
+	if exists(layout.clearing(0)) {
+		t.Error("a number in use again is still noted as waiting")
 	}
 }
 
@@ -443,11 +448,7 @@ func TestAReleaseThatCannotLookPastTheBoundWaits(t *testing.T) {
 	if err := l.Remove(t.Context(), "A"); err == nil {
 		t.Fatal("a chat whose check could not look was removed")
 	}
-	note, _ := readNote(l.layout.clearing(first))
-	note.Since = note.Since.Add(-2 * clearRetireAfter)
-	if err := writeNote(l.layout.clearing(first), note); err != nil {
-		t.Fatal(err)
-	}
+	timePasses(t, l.layout, first, 2*clearRetireAfter)
 	if err := l.Remove(t.Context(), "A"); err == nil || l.layout.isRetired(first) {
 		t.Fatalf("past the bound a check that could not look retired the number (%v)", err)
 	}
@@ -455,6 +456,7 @@ func TestAReleaseThatCannotLookPastTheBoundWaits(t *testing.T) {
 		t.Error("the number is no longer noted as waiting")
 	}
 	j.blind[first] = false
+	timePasses(t, l.layout, first, clearRetryMax)
 	if err := l.Remove(t.Context(), "A"); err != nil || exists(l.layout.clearing(first)) {
 		t.Errorf("once the check could look, the release ended with %v", err)
 	}
@@ -464,7 +466,7 @@ func TestAServiceThatStoppedDuringTheCheckChecksAgain(t *testing.T) {
 	j := withJanitor(t)
 	layout, a := chatsLayout(t)
 	// The service claimed number 0 for chat A, wrote that it checks it, and stopped.
-	if _, err := a.claim(layout.SlotDir("A")); err != nil {
+	if _, err := a.claim(layout.SlotDir("A"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeNote(layout.checking(0), accountNote{Since: time.Now(), Reason: "checking"}); err != nil {
@@ -686,5 +688,121 @@ func TestTheCheckFindsWhatAUserLeft(t *testing.T) {
 				t.Errorf("the check says %v (leftover %v, found %v)", err, isLeftover(err), isFound(err))
 			}
 		})
+	}
+}
+
+// timePasses moves the waiting note of a number back by d, as if that much time had passed.
+func timePasses(t *testing.T, l Layout, number int, d time.Duration) {
+	t.Helper()
+	note, ok := readNote(l.clearing(number))
+	if !ok {
+		t.Fatalf("number %d has no waiting note", number)
+	}
+	note.Since, note.LastTry = note.Since.Add(-d), note.LastTry.Add(-d)
+	if err := writeNote(l.clearing(number), note); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetriesOfANumberAreSpaced(t *testing.T) {
+	for attempts, want := range map[int]time.Duration{
+		1: time.Minute, 2: 2 * time.Minute, 3: 4 * time.Minute, 4: 8 * time.Minute,
+		5: 16 * time.Minute, 6: 30 * time.Minute, 50: 30 * time.Minute,
+	} {
+		if got := retryAfter(attempts); got != want {
+			t.Errorf("after %d tries a number waits %v, want %v", attempts, got, want)
+		}
+	}
+	j := withJanitor(t)
+	l, _ := onAMac(t)
+	if err := os.MkdirAll(l.layout.Slots(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := newChat(t, l, "A")
+	j.blind[first] = true
+	if err := l.Remove(t.Context(), "A"); err == nil {
+		t.Fatal("a chat whose check could not look was removed")
+	}
+	// SAM asks every few seconds: until the next try is due, nothing runs.
+	tries := len(j.cleared)
+	for range 5 {
+		if err := l.Remove(t.Context(), "A"); err == nil || !strings.Contains(err.Error(), "tried again at") {
+			t.Fatalf("a release before its next try says %v", err)
+		}
+	}
+	if len(j.cleared) != tries {
+		t.Errorf("the clear ran %d times before its next try was due", len(j.cleared)-tries)
+	}
+	timePasses(t, l.layout, first, retryAfter(1))
+	if err := l.Remove(t.Context(), "A"); err == nil || len(j.cleared) != tries+1 {
+		t.Errorf("once due, the clear ran %d times (%v)", len(j.cleared)-tries, err)
+	}
+	if note, _ := readNote(l.layout.clearing(first)); note.Attempts != 2 || note.State != stateCouldNotLook {
+		t.Errorf("after two tries the note is %+v", note)
+	}
+}
+
+func TestAFullMacRefusesANewChatAtOnce(t *testing.T) {
+	withJanitor(t)
+	layout, a := chatsLayout(t)
+	running := []int{newChat(t, a, "A"), newChat(t, a, "B")}
+	now := time.Now()
+	if err := writeNote(layout.clearing(2), accountNote{Since: now, Reason: "the check timed out", State: stateCouldNotLook, Attempts: 1, LastTry: now}); err != nil {
+		t.Fatal(err)
+	}
+	for number := 3; number < accountLimit; number++ {
+		if err := writeNote(layout.retired(number), accountNote{Since: now, Reason: "a process is still there"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := time.Now()
+	_, err := a.Prepare(layout.SlotDir("C"))
+	if err == nil {
+		t.Fatal("a new chat started on a full Mac")
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Errorf("the refusal took %v", took)
+	}
+	want := fmt.Sprintf("no room for another workspace: 2 of its %d accounts belong to workspaces, 1 wait to be cleared and %d are retired", accountLimit, accountLimit-3)
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("the refusal says %q", err)
+	}
+	for i, id := range []string{"A", "B"} {
+		if number, err := a.number(layout.SlotDir(id)); err != nil || number != running[i] {
+			t.Errorf("chat %s lost its number: %d (%v)", id, number, err)
+		}
+	}
+	if exists(layout.SlotDir("C")) {
+		t.Error("the refused chat kept a link")
+	}
+}
+
+func TestMachineAccountsTellsTheThreeStatesApart(t *testing.T) {
+	layout, _ := chatsLayout(t)
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for number, note := range map[int]accountNote{
+		4: {Since: at, Reason: "a job for at is still there", State: stateFound, Attempts: 2, LastTry: at.Add(time.Minute)},
+		5: {Since: at, Reason: "the check timed out", State: stateCouldNotLook, Attempts: 3, LastTry: at.Add(3 * time.Minute)},
+	} {
+		if err := writeNote(layout.clearing(number), note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := layout.retire(6, leftover{"a process is still there"}, at); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := printAccounts(&out, layout); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"2 numbers wait to be cleared (1 found something, 1 could not look), 1 are retired",
+		"_samws4\twaiting, found, since 2026-12-29T12:00:00Z, 2 tries, last 2026-12-29T12:01:00Z, next 2026-12-29T12:03:00Z\t\"a job for at is still there\"",
+		"_samws5\twaiting, could not look, since 2026-12-29T12:00:00Z, 3 tries, last 2026-12-29T12:03:00Z, next 2026-12-29T12:07:00Z\t\"the check timed out\"",
+		"_samws6\tretired since 2026-12-29T12:00:00Z\t\"a process is still there\"",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("machine accounts lacks %q:\n%s", want, out.String())
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,38 +15,80 @@ import (
 	"time"
 )
 
-// A number whose user is not clear yet stays taken by its chat's link, and a note says since when
-// (clearing). A release that SAM asks for again, and that ends with the user clear, frees the number.
-// One that still finds something left clearRetireAfter after the first try retires the number
-// (retired). So does the check before a new chat when it finds something. A retired number goes to no chat again;
-// only an uninstall, which deletes the notes with everything else, brings it back.
+// A number whose user is not clear waits, and a note says why (clearing): the check found something
+// (found), or it could not look or a step of the clear failed (could not look), with how many tries
+// there were and when the last one was. Tries are spaced (retryAfter). A try that ends with the user
+// clear frees the number. A release that still finds something left clearRetireAfter after its first
+// try retires the number (retired), and so does the check before a new chat when it finds something;
+// only what the user itself could have made counts (isLeftover). A retired number goes to no chat
+// again, until an uninstall deletes the notes with everything else or the owner deletes its note.
 const (
 	defaultClearRetireAfter = time.Hour
 	// SAM asks again for a deletion that failed for up to a day (WORKSPACE_DELETION_MAX_RESIDENCE_MS).
 	maxClearRetireAfter = 24 * time.Hour
 	clearRetireAfterEnv = "SAM_ACCOUNT_CLEAR_RETIRE_AFTER"
+
+	// The first retry of a number waits clearRetryFirst, and each next one twice as long as the one
+	// before, up to clearRetryMax.
+	clearRetryFirst      = time.Minute
+	defaultClearRetryMax = 30 * time.Minute
+	clearRetryMaxEnv     = "SAM_ACCOUNT_CLEAR_RETRY_MAX"
+	stateFound           = "found"
+	stateCouldNotLook    = "could not look"
 )
 
-var clearRetireAfter = retireAfterSetting(os.Getenv(clearRetireAfterEnv))
+var (
+	clearRetireAfter = durationSetting(clearRetireAfterEnv, os.Getenv(clearRetireAfterEnv), defaultClearRetireAfter, time.Second)
+	clearRetryMax    = durationSetting(clearRetryMaxEnv, os.Getenv(clearRetryMaxEnv), defaultClearRetryMax, clearRetryFirst)
+)
 
-// retireAfterSetting reads the setting, and keeps the default for a value that is not a duration
-// between a second and a day.
-func retireAfterSetting(value string) time.Duration {
+// durationSetting reads a setting, and keeps the default for a value that is not a duration between
+// least and a day.
+func durationSetting(name, value string, fallback, least time.Duration) time.Duration {
 	if value == "" {
-		return defaultClearRetireAfter
+		return fallback
 	}
 	parsed, err := time.ParseDuration(value)
-	if err != nil || parsed < time.Second || parsed > maxClearRetireAfter {
-		slog.Warn("machine: ignoring an account clearing setting", "name", clearRetireAfterEnv, "value", value, "default", defaultClearRetireAfter)
-		return defaultClearRetireAfter
+	if err != nil || parsed < least || parsed > maxClearRetireAfter {
+		slog.Warn("machine: ignoring an account clearing setting", "name", name, "value", value, "default", fallback)
+		return fallback
 	}
 	return parsed
 }
 
-// accountNote is what SAM writes down about a number that is not clear.
+// accountNote is what SAM writes down about a number that is not clear, or retired.
 type accountNote struct {
-	Since  time.Time `json:"since"`
-	Reason string    `json:"reason"`
+	Since    time.Time `json:"since"`
+	Reason   string    `json:"reason"`
+	State    string    `json:"state,omitempty"`
+	Attempts int       `json:"attempts,omitempty"`
+	LastTry  time.Time `json:"lastTry,omitzero"`
+}
+
+// retryAfter is how long a number waits after its attempts-th try.
+func retryAfter(attempts int) time.Duration {
+	wait := clearRetryFirst
+	for range max(attempts-1, 0) {
+		if wait *= 2; wait >= clearRetryMax {
+			return clearRetryMax
+		}
+	}
+	return min(wait, clearRetryMax)
+}
+
+// nextTry is when a number may be tried again.
+func (n accountNote) nextTry() time.Time { return n.LastTry.Add(retryAfter(n.Attempts)) }
+
+// waiting says whether a number must not be tried before its next try is due. A note that is there
+// but cannot be read counts as due later.
+func (l Layout) waiting(number int, now time.Time) (accountNote, bool) {
+	path := l.clearing(number)
+	note, ok := readNote(path)
+	if !ok {
+		_, err := os.Lstat(path)
+		return note, !errors.Is(err, os.ErrNotExist)
+	}
+	return note, now.Before(note.nextTry())
 }
 
 func (l Layout) clearing(number int) string {
@@ -94,18 +137,24 @@ func (l Layout) settle(number int, failed error, now time.Time) error {
 		}
 		return nil
 	}
+	if l.isRetired(number) {
+		return failed // retired already: no more waiting
+	}
 	note, ok := readNote(pending)
 	if !ok {
-		note.Since = now
+		note = accountNote{Since: now}
 	}
-	note.Reason = failed.Error()
-	// Only something found retires a number. A check that could not look proves nothing, and the
-	// number waits for the next try however long that takes: a chat that slows the check down, such
-	// as with a great many files, must not take numbers away for good.
+	note.Reason, note.Attempts, note.LastTry = failed.Error(), note.Attempts+1, now
+	if note.State = stateCouldNotLook; isFound(failed) {
+		note.State = stateFound
+	}
+	// Only something found that the user itself made retires a number. A check that could not look
+	// proves nothing, and the number waits for the next try however long that takes: a chat that slows
+	// the check down, such as with a great many files, must not take numbers away for good.
 	if now.Sub(note.Since) >= clearRetireAfter && isLeftover(failed) {
 		return l.retire(number, fmt.Errorf("not clear since %s: %w", note.Since.UTC().Format(time.RFC3339), failed), now)
 	}
-	slog.Warn("machine: a workspace account is not clear yet, and its number stays taken", "user", accountName(number), "since", note.Since, "error", failed)
+	slog.Warn("machine: a workspace account is not clear yet, and its number waits", "user", accountName(number), "state", note.State, "since", note.Since, "attempts", note.Attempts, "nextTry", note.nextTry(), "error", failed)
 	return errors.Join(failed, writeNote(pending, note))
 }
 
@@ -151,15 +200,32 @@ func printAccounts(w io.Writer, l Layout) error {
 	if err != nil {
 		return fmt.Errorf("could not read the notes of the accounts (run it with sudo): %w", err)
 	}
-	fmt.Fprintf(w, "%d numbers wait to be cleared, %d are retired\n", len(clearing), len(retired))
-	for _, group := range []struct {
-		state string
-		notes map[int]accountNote
-	}{{"clearing", clearing}, {"retired", retired}} {
-		for _, number := range slices.Sorted(maps.Keys(group.notes)) {
-			note := group.notes[number]
-			fmt.Fprintf(w, "%s\t%s since %s\t%s\n", accountName(number), group.state, note.Since.UTC().Format(time.RFC3339), note.Reason)
+	found := 0
+	for _, note := range clearing {
+		if note.State == stateFound {
+			found++
 		}
 	}
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	fmt.Fprintf(w, "%d numbers wait to be cleared (%d found something, %d could not look), %d are retired\n", len(clearing), found, len(clearing)-found, len(retired))
+	for _, number := range slices.Sorted(maps.Keys(clearing)) {
+		note := clearing[number]
+		state := cmp.Or(note.State, stateCouldNotLook)
+		fmt.Fprintf(w, "%s\twaiting, %s, since %s, %d tries, last %s, next %s\t%q\n", accountName(number), state, at(note.Since), note.Attempts, at(note.LastTry), at(note.nextTry()), note.Reason)
+	}
+	for _, number := range slices.Sorted(maps.Keys(retired)) {
+		note := retired[number]
+		fmt.Fprintf(w, "%s\tretired since %s\t%q\n", accountName(number), at(note.Since), note.Reason)
+	}
 	return nil
+}
+
+// noRoom is why a new chat cannot start when no number is free: it fails at once, and says how the
+// numbers are used. Chats that run are not touched.
+func (a accountLauncher) noRoom(linked int) error {
+	clearing, retired, err := a.layout.accountNotes()
+	if err != nil {
+		slog.Warn("machine: could not read the notes of the accounts", "error", err)
+	}
+	return fmt.Errorf("this Mac has no room for another workspace: %d of its %d accounts belong to workspaces, %d wait to be cleared and %d are retired; `sudo /opt/sam/bin/vm-agent machine accounts` lists them", linked, accountLimit, len(clearing), len(retired))
 }

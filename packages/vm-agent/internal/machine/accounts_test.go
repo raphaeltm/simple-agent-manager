@@ -342,7 +342,7 @@ func TestAChatHasItsNumberForAsLongAsItsLink(t *testing.T) {
 	}
 	claim := func(id string) int {
 		t.Helper()
-		number, err := a.claim(layout.SlotDir(id))
+		number, err := a.claim(layout.SlotDir(id), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -369,7 +369,7 @@ func TestAChatHasItsNumberForAsLongAsItsLink(t *testing.T) {
 	if err := os.Symlink("elsewhere", layout.SlotDir("E")); err != nil {
 		t.Fatal(err)
 	}
-	if number, err := a.claim(layout.SlotDir("F")); err == nil {
+	if number, err := a.claim(layout.SlotDir("F"), nil); err == nil {
 		t.Errorf("a new chat got number %d beside a broken link", number)
 	}
 }
@@ -384,7 +384,7 @@ func TestNumbersStayApartWhileChatsMove(t *testing.T) {
 	for i := range 30 {
 		all.Go(func() {
 			id := "CHAT" + strconv.Itoa(i)
-			if _, err := a.claim(layout.SlotDir(id)); err != nil {
+			if _, err := a.claim(layout.SlotDir(id), nil); err != nil {
 				t.Error(err)
 			}
 			for n := range 20 { // as when a chat wakes in a new workspace

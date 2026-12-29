@@ -116,8 +116,9 @@ func (a accountLauncher) Prepare(slotDir string) (place, error) {
 	case errors.Is(err, os.ErrNotExist):
 		number, err = a.claimCleared(slotDir)
 	case err == nil && exists(a.layout.checking(number)):
-		// The service stopped while it checked the number for this chat, which never started.
-		if err = a.checkClaimed(slotDir, number); isLeftover(err) {
+		// The service stopped while it checked the number for this chat, which never started. When the
+		// check gave the number up, the chat tries others; a number it could not retire stays linked.
+		if err = a.checkClaimed(slotDir, number); err != nil && !exists(slotDir) {
 			number, err = a.claimCleared(slotDir)
 		}
 	}
@@ -148,16 +149,21 @@ var numbering sync.Mutex
 
 // claim gives a new chat the lowest number that is free. A chat has its number for as long as there is a
 // link to its folder, and the link goes last (deleteSlotDir). So a stop halfway keeps no number.
-func (a accountLauncher) claim(slotDir string) (int, error) {
+// A number that waits for its next try, or that this start tried already (tried), is not free.
+func (a accountLauncher) claim(slotDir string, tried map[int]bool) (int, error) {
 	numbering.Lock()
 	defer numbering.Unlock()
 	taken, err := a.taken()
 	if err != nil {
 		return 0, err
 	}
-	number := freeNumber(taken, func(number int) bool { return macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number) })
+	now := time.Now()
+	number := freeNumber(taken, func(number int) bool {
+		_, waiting := a.layout.waiting(number, now)
+		return tried[number] || waiting || macDocker{a.layout}.mayHold(number) || a.layout.isRetired(number)
+	})
 	if number < 0 {
-		return 0, errors.New("this Mac has no room for another workspace")
+		return 0, a.noRoom(len(taken))
 	}
 	folder := filepath.Join(a.layout.Chats(), strconv.Itoa(number))
 	// The note goes first: a chat whose link is there and the note too is checked before it starts.
@@ -446,7 +452,11 @@ func (a accountLauncher) Remove(ctx context.Context, workspaceID string) error {
 	if err != nil {
 		return err
 	}
-	// Until the user is clear the chat is not over, and its number goes to no other.
+	// Until the user is clear the chat is not over, and its number goes to no other. SAM asks again
+	// every few seconds; a number that is not clear is tried again only when its next try is due.
+	if note, waiting := a.layout.waiting(number, time.Now()); waiting {
+		return fmt.Errorf("%s is not clear yet (%s, %d tries), and is tried again at %s: %s", accountName(number), note.State, note.Attempts, note.nextTry().UTC().Format(time.RFC3339), note.Reason)
+	}
 	return a.layout.settle(number, a.release(ctx, workspaceID, number), time.Now())
 }
 
