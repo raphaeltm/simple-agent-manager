@@ -54,6 +54,9 @@ function fixture(recover: boolean, neverAnswers = false) {
       }
     }),
     monitor: () => monitor,
+    destroy: vi.fn(async () => {
+      physical.running = false;
+    }),
     getTcpPort: () => ({
       fetch: async (_url: string, init?: { signal?: AbortSignal }) => {
         if (!physical.running) throw new Error('container is not listening');
@@ -66,6 +69,7 @@ function fixture(recover: boolean, neverAnswers = false) {
     }),
   };
   const boot: Promise<unknown>[] = [];
+  const setAlarm = vi.fn(async (_at: number) => {});
   const ctx = {
     id: { toString: () => 'same-container' },
     exports: { ContainerProxy: () => ({ fetch: vi.fn() }) },
@@ -83,7 +87,8 @@ function fixture(recover: boolean, neverAnswers = false) {
         values.set(k, v);
       },
       delete: async (k: string) => values.delete(k),
-      setAlarm: vi.fn(async () => {}),
+      setAlarm,
+      deleteAlarm: vi.fn(async () => {}),
       sync: vi.fn(async () => {}),
     },
   };
@@ -114,7 +119,7 @@ function fixture(recover: boolean, neverAnswers = false) {
     };
     return wakeStep.startRuntime(config, { nodeCallbackToken: 'private' }, abort);
   };
-  return { launch, start, asked, physical, statuses, values };
+  return { instance, launch, start, asked, setAlarm, physical, statuses, values };
 }
 describe('bootstrap shell → platform exit → installed SDK → launch outcome', () => {
   it('restarts the same stopped container once before accepting its ready port', async () => {
@@ -154,5 +159,46 @@ describe('a wake whose container accepts connections and never answers', () => {
 
     expect(await outcome).toBe('Container request aborted.');
     expect(f.physical.start).toHaveBeenCalledTimes(startsBefore);
+  });
+});
+
+// The platform starts an alarm that is due even when it is deleted a moment later. For a chat that
+// ended, that one more alarm brings an empty machine back.
+describe('the alarm after the end of a container', () => {
+  async function ended() {
+    const f = fixture(true);
+    await f.launch();
+    const onStop = vi.spyOn(f.instance, 'onStop').mockResolvedValue(undefined);
+    await f.instance.destroyForUser();
+    f.setAlarm.mockClear();
+    return { ...f, onStop };
+  }
+
+  it('handles the end and sets no other alarm when the chat ended', async () => {
+    const f = await ended();
+
+    await f.instance.alarm();
+
+    expect(f.onStop).toHaveBeenCalledTimes(1);
+    expect(f.setAlarm).not.toHaveBeenCalled();
+  });
+
+  it('is left to the SDK when the chat did not end', async () => {
+    const f = await ended();
+    f.values.set('lifecycleStatus', 'sleeping');
+
+    await f.instance.alarm();
+
+    expect(f.setAlarm).toHaveBeenCalled();
+  });
+
+  it('is left to the SDK while the container still runs', async () => {
+    const f = await ended();
+    f.physical.running = true;
+
+    void f.instance.alarm();
+
+    await vi.waitFor(() => expect(f.setAlarm).toHaveBeenCalled());
+    expect(f.onStop).not.toHaveBeenCalled();
   });
 });

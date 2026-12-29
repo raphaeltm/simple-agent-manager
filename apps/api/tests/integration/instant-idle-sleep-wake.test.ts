@@ -498,7 +498,10 @@ describe('Instant session wake after idle sleep', () => {
     } as unknown as R2Bucket;
   }
 
+  /** What the container object did to its alarm. */
+  let alarms: string[] = [];
   function newContainer(branch = 'main'): VmAgentContainer {
+    alarms = [];
     containerStorage = new Map<string, unknown>([
       ['lifecycleStatus', 'running'],
       [
@@ -528,6 +531,12 @@ describe('Instant session wake after idle sleep', () => {
         values.set(key, value);
       },
       delete: async (key: string) => values.delete(key),
+      setAlarm: async () => {
+        alarms.push('set');
+      },
+      deleteAlarm: async () => {
+        alarms.push('deleted');
+      },
     };
     const instance = new VmAgentContainer(
       {
@@ -2348,6 +2357,12 @@ describe('Instant session wake after idle sleep', () => {
         expect(await wake).toMatchObject({ ok: false, status: 'stopped' });
         expect(vmAgent.running).toBe(false);
         expect(vmAgent.starts).toBe(0);
+        expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
+
+        // The alarm after the end stores it, and is the last one.
+        await container.alarm();
+        expect(containerStorage.get('lifecycleStatus')).toBe('stopped');
+        expect(alarms).toEqual(['deleted']);
         expect(runtimeRows()).toMatchObject(ARCHIVED_RUNTIME);
       });
     });

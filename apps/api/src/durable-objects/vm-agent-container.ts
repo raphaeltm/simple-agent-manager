@@ -604,6 +604,20 @@ export class VmAgentContainer extends Container<Env> {
     log.info('vm_agent_container_runtime_started', {});
   }
 
+  /**
+   * The SDK's alarm first sets the next alarm, and deletes it once the end of the container is
+   * handled. That takes long enough here for the next one to run. When this object is then still
+   * loaded, Cloudflare gives it a new, empty machine, which holds a container slot. So a chat that
+   * ended handles the end of its container without another alarm.
+   */
+  override async alarm(...args: Parameters<Container['alarm']>): Promise<void> {
+    const status = await this.ctx.storage.get<LifecycleStatus>('lifecycleStatus');
+    const ended = status === 'stopping' || status === 'stopped';
+    if (!ended || this.ctx.container?.running) return super.alarm(...args);
+    await this.onStop({ exitCode: 0, reason: 'exit' });
+    await this.ctx.storage.deleteAlarm();
+  }
+
   override async onStop(params: {
     exitCode: number;
     reason: 'exit' | 'runtime_signal';
