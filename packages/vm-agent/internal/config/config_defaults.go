@@ -37,6 +37,18 @@ const (
 	DefaultCodexRuntimeInstallTimeout   = 5 * time.Minute
 	DefaultCodexRuntimeInstallKillGrace = 5 * time.Second
 
+	// A rented VM keeps installed coding agents here for its next containers (acp.AgentCopies).
+	// Override via AGENT_COPY_DIR, AGENT_COPY_PREPARE_TIMEOUT, AGENT_COPY_INSTALL_TIMEOUT
+	// and AGENT_COPY_MIN_FREE_BYTES.
+	DefaultAgentCopyDir            = "/var/lib/vm-agent/agent-copies"
+	DefaultAgentCopyPrepareTimeout = 10 * time.Minute
+	// DefaultAgentCopyInstallTimeout bounds one copy into a container, after which the network
+	// install runs. It is for a stuck copy: a slow one on a busy VM still beats the network install.
+	DefaultAgentCopyInstallTimeout = 2 * time.Minute
+	// DefaultAgentCopyMinFreeBytes is the free disk space needed before preparing a copy. One needs
+	// about 1.7 GB at its peak and 0.7 GB afterwards.
+	DefaultAgentCopyMinFreeBytes int64 = 5 << 30
+
 	// DefaultGitHubCLIInstallTimeout bounds one background GitHub CLI install. Override via
 	// GH_CLI_INSTALL_TIMEOUT.
 	DefaultGitHubCLIInstallTimeout = 5 * time.Minute

@@ -230,6 +230,12 @@ export interface AdminSettingDefinition {
   readonly secret: boolean;
   readonly risky: boolean;
   readonly legacyEnvironment?: keyof Env;
+  /**
+   * Converts the older variable when its unit differs from the setting's. The result is shown
+   * as the value in use and is not held to the setting's range, because the consumer applies
+   * the variable itself. Null means the variable is not usable.
+   */
+  readonly legacyEnvironmentValue?: (raw: string) => AdminSettingValue;
   readonly legacyKv?: 'cron' | 'alarms';
   readonly credential?: { readonly provider: string; readonly kind: string };
   readonly range?: { readonly min: number; readonly max: number };

@@ -10,6 +10,8 @@ func (s *Server) Stop(ctx context.Context) error {
 	s.stopOnce.Do(func() {
 		// Signal background goroutines to stop.
 		close(s.done)
+		// Removing the throwaway container takes Docker a moment; the end of Stop waits for it.
+		go s.acpConfig.AgentCopies.Stop(ctx)
 		s.stopWorkspaceDeletionReconciler()
 		s.cancelAndWaitSessionRestores()
 		s.resourceHistoryStarted.Store(false)
@@ -66,6 +68,8 @@ func (s *Server) Stop(ctx context.Context) error {
 
 		// Shutdown HTTP listeners (main and, when enabled, tunnel).
 		stopErr := s.shutdownListeners(ctx)
+		// Last, so that a slow Docker delays nothing else.
+		s.acpConfig.AgentCopies.Stop(ctx)
 		s.stopErrMu.Lock()
 		s.stopErr = stopErr
 		s.stopErrMu.Unlock()

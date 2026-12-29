@@ -304,8 +304,9 @@ async function overrideDetails(
 function environmentDetails(env: Env, def: AdminSettingDefinition, secretValue: boolean) {
   const raw = def.legacyEnvironment ? env[def.legacyEnvironment] : undefined;
   if (typeof raw !== 'string' || !raw.trim()) return null;
-  const value = parseValue(def, raw);
-  if (def.category !== 'OAuth' && !def.validate(value)) return null;
+  const convert = def.legacyEnvironmentValue;
+  const value = convert ? convert(raw) : parseValue(def, raw);
+  if (convert ? value === null : def.category !== 'OAuth' && !def.validate(value)) return null;
   observe(env, def.name, value as AdminSettingValue);
   return {
     value: def.secret && !secretValue ? null : (value as AdminSettingValue),

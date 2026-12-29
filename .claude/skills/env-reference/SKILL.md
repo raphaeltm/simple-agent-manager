@@ -146,9 +146,9 @@ or set a GitHub Environment variable when the name is forwarded. See `.claude/ru
 - `INSTANT_STALE_CALLBACK_MARGIN_MS` — Freshness margin for rejecting destructive callbacks from superseded Instant containers (default: `60000`)
 - `CF_CONTAINER_CREATE_WORKSPACE_TIMEOUT_MS` — Synchronous workspace creation and clone budget (default: `120000`)
 - `CF_CONTAINER_CLONE_FILTER` — Git partial-clone filter (default: `blob:none`; `off` disables partial clone)
-- `SESSION_SNAPSHOT_TTL_DAYS` — Retention from actual sleep; the scheduled Worker terminalizes the chat and deletes R2 state (default: `7`)
-- `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` — Maximum combined bytes accepted for snapshot artifacts; HOME counts compressed (default: `268435456`). The uncompressed limit is the admin setting `sessionSnapshots.uncompressedMaxMb` (default: `2048`)
-- `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES` — Per-file threshold for uncommitted repository files; for compressed HOME files it applies only when set below the total budget (default: `268435456`)
+- `SESSION_SNAPSHOT_TTL_DAYS` — Retention from actual sleep; the scheduled Worker terminalizes the chat and deletes R2 state (default: `7`). Used until an admin saves `sessionSnapshots.keepDays`
+- `SESSION_SNAPSHOT_TOTAL_BUDGET_BYTES` — Maximum combined bytes accepted for snapshot artifacts; HOME counts compressed (default: `1073741824`). Used until an admin saves `sessionSnapshots.saveMaxMb` (default: `1024`). The uncompressed limit is the admin setting `sessionSnapshots.uncompressedMaxMb` (default: `2048`)
+- `SESSION_SNAPSHOT_ENTRY_THRESHOLD_BYTES` — Per-file threshold for uncommitted repository files; for compressed HOME files it applies only when set below the total budget (default: the save size limit)
 - `SESSION_SNAPSHOT_TRANSFER_IDLE_TIMEOUT_MS` — Progress-idle timeout for snapshot upload/download (default: `30000`)
 - `SESSION_SNAPSHOT_UPLOAD_URL_TTL_SECONDS` — Lifetime of direct R2 snapshot upload URLs (default: `900`)
 - `SESSION_SNAPSHOT_REQUEST_TIMEOUT_MS` — Budget for vm-agent acceptance of the final checkpoint request (default: `300000`)
@@ -902,6 +902,10 @@ Generated deployments validate and pass these values through cloud-init to newly
 
 - `CODEX_RUNTIME_INSTALL_KILL_GRACE` — Additional grace after the container install deadline before forced termination (default: 5s; nonpositive values use the default).
 - `CODEX_RUNTIME_INSTALL_TIMEOUT` — VM-agent host setting bounding opted-in pinned Codex download/install (default: 5m; nonpositive values use the default). Enforced inside the devcontainer as well as on the host. Instant uses a preinstalled image and never installs as the runtime user.
+- `AGENT_COPY_DIR` — Folder on a rented VM that keeps a copy of Claude Code and Codex (including SAM's Codex runtime) for the VM's next workspace containers (default: `/var/lib/vm-agent/agent-copies`). Cloud-init sets none of the `AGENT_COPY_*` values.
+- `AGENT_COPY_PREPARE_TIMEOUT` — Max time to prepare such a copy in the background (default: 10m; must be positive)
+- `AGENT_COPY_INSTALL_TIMEOUT` — Max time to copy an agent into a container before the network install runs instead (default: 2m; must be positive)
+- `AGENT_COPY_MIN_FREE_BYTES` — Free disk space needed before preparing a copy (default: 5368709120, 5 GiB)
 
 - `ACP_MESSAGE_BUFFER_SIZE` — Max buffered messages per SessionHost for late-join replay (default: 5000)
 - `ACP_VIEWER_SEND_BUFFER` — Per-viewer send channel buffer size (default: 256)
