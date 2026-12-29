@@ -69,7 +69,7 @@ func newSleepRoundTrip(t *testing.T, container bool, prepareConfig map[string]an
 		}
 	}))
 	t.Cleanup(control.Close)
-	writeNestedHomeFile(t, home, ".codex/sessions/rollout.jsonl", "conversation")
+	writeNestedHomeFile(t, home, ".codex/sessions/rollout.jsonl", "conversation\n")
 	return &sleepRoundTrip{t: t, container: container, home: home, store: store,
 		server: &Server{config: &config.Config{Role: config.RoleStandalone, ControlPlaneURL: control.URL}}}
 }
@@ -143,7 +143,7 @@ func (trip *sleepRoundTrip) wake() string {
 	home := trip.t.TempDir()
 	isolateStartupSnapshotHome(trip.t, home)
 	trip.restoreHome()
-	assertStartupPreservedFile(trip.t, filepath.Join(home, ".codex/sessions/rollout.jsonl"), "conversation")
+	assertStartupPreservedFile(trip.t, filepath.Join(home, ".codex/sessions/rollout.jsonl"), "conversation\n")
 	return home
 }
 
@@ -180,6 +180,10 @@ func incompressible(seed int64, size int) string {
 	data := make([]byte, size)
 	rand.New(rand.NewSource(seed)).Read(data)
 	return string(data)
+}
+
+func incompressibleJSONL(seed int64, size int) string {
+	return incompressible(seed, size-1) + "\n" // Synthetic size fixture with a complete record boundary.
 }
 
 func assertAbsent(t *testing.T, path string) {
@@ -307,7 +311,7 @@ func TestSleepSavesAConversationLogLargerThanTheBudget(t *testing.T) {
 
 func TestSleepStillDegradesWhenConversationStateDoesNotFit(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/huge.jsonl", incompressible(1, 9*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/huge.jsonl", incompressibleJSONL(1, 9*testMiB))
 		manifest := trip.sleep()
 		if manifest.Status != "degraded" || manifest.Degradation != "entries-skipped" || len(manifest.Skipped) != 1 || manifest.Skipped[0].Path != "~/.codex/sessions/huge.jsonl" {
 			t.Fatalf("manifest = %s/%s skipped %#v, want the huge log named as lost", manifest.Status, manifest.Degradation, manifest.Skipped)
@@ -416,7 +420,7 @@ func TestAttachedFilesThatCannotBeRestoredDoNotFailTheWake(t *testing.T) {
 			if !errors.Is(err, errAttachedFilesNotRestored) {
 				t.Fatalf("restore = %v, want only the attached files reported", err)
 			}
-			for path, content := range map[string]string{".codex/sessions/rollout.jsonl": "conversation", "notes.txt": "a note"} {
+			for path, content := range map[string]string{".codex/sessions/rollout.jsonl": "conversation\n", "notes.txt": "a note"} {
 				assertStartupPreservedFile(t, filepath.Join(home, path), content)
 				if err := os.Remove(filepath.Join(home, path)); err != nil {
 					t.Fatal(err)
@@ -876,7 +880,7 @@ func TestHarnessStateBehindALinkedFolder(t *testing.T) {
 					if tc.codexHome != "" {
 						t.Setenv("CODEX_HOME", filepath.Join(trip.home, tc.codexHome))
 					}
-					writeNestedHomeFile(t, folder, "share/amp/threads/s.json", "conversation")
+					writeNestedHomeFile(t, folder, "share/amp/threads/s.json", "conversation\n")
 					if err := os.RemoveAll(filepath.Join(trip.home, tc.link)); err != nil {
 						t.Fatal(err)
 					}
@@ -924,7 +928,7 @@ func TestUnreadableParentOfHarnessStateFailsTheSave(t *testing.T) {
 		t.Skip("root can read every file")
 	}
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".local/share/amp/threads/s.json", "conversation")
+		writeNestedHomeFile(t, trip.home, ".local/share/amp/threads/s.json", "conversation\n")
 		share := filepath.Join(trip.home, ".local/share")
 		if err := os.Chmod(share, 0); err != nil {
 			t.Fatal(err)
@@ -944,13 +948,13 @@ func TestMovedHarnessStateKeepsHomeCredentialExclusions(t *testing.T) {
 		for _, secret := range secrets {
 			writeNestedHomeFile(t, trip.home, secret, "secret")
 		}
-		writeNestedHomeFile(t, trip.home, ".config/projects/s.jsonl", "conversation")
+		writeNestedHomeFile(t, trip.home, ".config/projects/s.jsonl", "conversation\n")
 		trip.mustSleepCompletely()
 		home := t.TempDir()
 		isolateStartupSnapshotHome(t, home)
 		t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".config"))
 		trip.restoreHome()
-		assertStartupPreservedFile(t, filepath.Join(home, ".config/projects/s.jsonl"), "conversation")
+		assertStartupPreservedFile(t, filepath.Join(home, ".config/projects/s.jsonl"), "conversation\n")
 		for _, secret := range secrets {
 			assertAbsent(t, filepath.Join(home, secret))
 		}
@@ -963,7 +967,7 @@ func TestHarnessStateMovedWithinHomeStaysRequired(t *testing.T) {
 		t.Run(folder, func(t *testing.T) {
 			forEachSnapshotRuntime(t, compressedSnapshotConfig(2*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 				t.Setenv("CODEX_HOME", filepath.Join(trip.home, folder))
-				writeNestedHomeFile(t, trip.home, folder+"/sessions/s.jsonl", "moved conversation")
+				writeNestedHomeFile(t, trip.home, folder+"/sessions/s.jsonl", "moved conversation\n")
 				writeNestedHomeFile(t, trip.home, folder+"/auth.json", "secret")
 				source := trip.home
 				trip.mustSleepCompletely()
@@ -971,12 +975,12 @@ func TestHarnessStateMovedWithinHomeStaysRequired(t *testing.T) {
 				t.Setenv("HOME", home)
 				t.Setenv("CODEX_HOME", filepath.Join(home, folder))
 				trip.restoreHome()
-				assertStartupPreservedFile(t, filepath.Join(home, folder, "sessions/s.jsonl"), "moved conversation")
+				assertStartupPreservedFile(t, filepath.Join(home, folder, "sessions/s.jsonl"), "moved conversation\n")
 				assertAbsent(t, filepath.Join(home, folder, "auth.json"))
 
 				t.Setenv("HOME", source)
 				t.Setenv("CODEX_HOME", filepath.Join(source, folder))
-				writeNestedHomeFile(t, source, folder+"/sessions/huge.jsonl", incompressible(1, 3*testMiB))
+				writeNestedHomeFile(t, source, folder+"/sessions/huge.jsonl", incompressibleJSONL(1, 3*testMiB))
 				if manifest := trip.sleep(); manifest.Status != "degraded" {
 					t.Fatalf("manifest = %s, want degraded when the moved conversation does not fit", manifest.Status)
 				}

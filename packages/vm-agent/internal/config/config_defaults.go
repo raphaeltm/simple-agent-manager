@@ -137,7 +137,7 @@ const (
 	DefaultSessionSnapshotOperationTimeout = 15 * time.Minute
 	// Required HOME gets this extra window after its first consistency failure. The original
 	// operation deadline still wins. The interval avoids spinning on a partial JSONL record.
-	DefaultSessionSnapshotHomeRetryTimeout  = 30 * time.Second
+	DefaultSessionSnapshotHomeRetryTimeout  = 2 * time.Minute
 	DefaultSessionSnapshotHomeRetryInterval = 250 * time.Millisecond
 
 	// DefaultSessionSnapshotProgressReportInterval throttles control-plane

@@ -182,7 +182,7 @@ func TestCopiesOfOneFileAreCountedOnce(t *testing.T) {
 
 func TestManySmallNewFilesAreNotGivenUpForTheConversation(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressible(1, 7*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressibleJSONL(1, 7*testMiB))
 		trip.repoFiles = make(map[string]string)
 		for index := range 100 {
 			trip.repoFiles[fmt.Sprintf("src/%03d.ts", index)] = incompressible(int64(100+index), 24*1024)
@@ -263,7 +263,7 @@ func TestMovedAndEditedCommittedFileIsNeverLeftOut(t *testing.T) {
 // The download would push the repository over the whole budget. Leaving it out is enough.
 func TestBigDownloadDoesNotTakeSmallFilesWithIt(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressible(1, 7*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressibleJSONL(1, 7*testMiB))
 		trip.repoFiles = map[string]string{"download.bin": incompressible(2, 7*testMiB)}
 		for index := range 100 {
 			trip.repoFiles[fmt.Sprintf("src/%03d.ts", index)] = incompressible(int64(100+index), 24*1024)
@@ -316,7 +316,7 @@ func TestSubagentFilesBelongToTheConversation(t *testing.T) {
 		subagent := incompressible(1, 9*testMiB) + "\n"
 		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1.jsonl", "conversation\n")
 		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-1/subagents/agent-7.jsonl", subagent)
-		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-0.jsonl", incompressible(2, 8*testMiB))
+		writeNestedHomeFile(t, trip.home, ".claude/projects/-w/acp-0.jsonl", incompressibleJSONL(2, 8*testMiB))
 		manifest := trip.mustSleepCompletely()
 		if got := leftOutPaths(manifest.LeftOut); !slices.Equal(got, []string{"~/.claude/projects/-w/acp-0.jsonl"}) {
 			t.Fatalf("left out %q, want only the older conversation", got)
@@ -329,7 +329,7 @@ func TestRepositoryWinsWhenTheConversationDoesNotFit(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(10*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		// Two chunks of small conversation files: the first fills most of the budget.
 		for _, name := range []string{"a", "b", "c"} {
-			writeNestedHomeFile(t, trip.home, ".codex/sessions/"+name+".jsonl", incompressible(int64(name[0]), 7*testMiB))
+			writeNestedHomeFile(t, trip.home, ".codex/sessions/"+name+".jsonl", incompressibleJSONL(int64(name[0]), 7*testMiB))
 		}
 		trip.repoFiles = map[string]string{"work.bin": incompressible(9, 6*testMiB)}
 		manifest := trip.sleep()
@@ -347,7 +347,7 @@ func TestRepositoryWinsWhenCommittedWorkLeavesNoRoomForTheConversation(t *testin
 	settings := compressedSnapshotConfig(6*testMiB, 64*testMiB)
 	settings["entryThresholdBytes"] = 7 * testMiB
 	forEachSnapshotRuntime(t, settings, func(t *testing.T, trip *sleepRoundTrip) {
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressible(1, 3*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/long.jsonl", incompressibleJSONL(1, 3*testMiB))
 		trip.repoFiles = map[string]string{"committed.bin": incompressible(2, 4*testMiB), "huge.bin": incompressible(3, 5*testMiB), "over-limit.bin": incompressible(4, 8*testMiB)}
 		trip.committed = []string{"committed.bin"}
 		manifest := trip.sleep()
@@ -417,7 +417,7 @@ func TestOldConversationOverThePerFileLimitDoesNotCostTheSleep(t *testing.T) {
 	settings["entryThresholdBytes"] = 8 * testMiB
 	forEachSnapshotRuntime(t, settings, func(t *testing.T, trip *sleepRoundTrip) {
 		writeNestedHomeFile(t, trip.home, ".codex/sessions/rollout-acp-1.jsonl", "conversation\n")
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/rollout-old.jsonl", incompressible(1, 9*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/rollout-old.jsonl", incompressibleJSONL(1, 9*testMiB))
 		manifest := trip.mustSleepCompletely()
 		if got := leftOutPaths(manifest.LeftOut); !slices.Equal(got, []string{"~/.codex/sessions/rollout-old.jsonl"}) || len(importantLeftOut(manifest)) != 0 {
 			t.Fatalf("left out %#v, want the old conversation, unimportant", manifest.LeftOut)
@@ -457,8 +457,8 @@ func TestStagedVersionIsLeftOutTogetherWithTheFileOnDisk(t *testing.T) {
 func TestUnrecognizedConversationKeepsAllHarnessStateRequired(t *testing.T) {
 	forEachSnapshotRuntime(t, compressedSnapshotConfig(12*testMiB, 64*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 		// No file is named after the session, so nothing says which of these a wake needs.
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/one.jsonl", incompressible(1, 9*testMiB))
-		writeNestedHomeFile(t, trip.home, ".codex/sessions/two.jsonl", incompressible(2, 9*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/one.jsonl", incompressibleJSONL(1, 9*testMiB))
+		writeNestedHomeFile(t, trip.home, ".codex/sessions/two.jsonl", incompressibleJSONL(2, 9*testMiB))
 		if manifest := trip.sleep(); manifest.Status != "degraded" || len(manifest.Skipped) != 1 {
 			t.Fatalf("manifest = %s skipped %#v, want the lost file to stop the sleep", manifest.Status, manifest.Skipped)
 		}

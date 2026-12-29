@@ -12,6 +12,8 @@ import (
 
 var errSnapshotHomeChanged = errors.New("required HOME changed during capture")
 
+var snapshotHomeRetryTimer = time.NewTimer
+
 // captureConsistentHome retries only consistency failures. Every failed attempt, including
 // its committed groups and omission metadata, is discarded before re-inventorying. Neither
 // optional HOME nor the WIP bundle is repeated here. Archive encoding and restore stay unchanged.
@@ -25,7 +27,7 @@ func (c *snapshotArtifactCapture) captureConsistentHome(ctx context.Context, sou
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		timer := time.NewTimer(interval)
+		timer := snapshotHomeRetryTimer(interval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

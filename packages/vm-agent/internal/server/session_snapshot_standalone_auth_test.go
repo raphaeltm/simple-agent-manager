@@ -92,7 +92,7 @@ func TestStandaloneSnapshotPrivateGitUsesLaunchWorkspaceIdentity(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(home, ".codex", "sessions"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			mustWriteSnapshotFile(t, home, ".codex/sessions/snapshot.jsonl", "agent state")
+			mustWriteSnapshotFile(t, home, ".codex/sessions/snapshot.jsonl", "agent state\n")
 			t.Setenv("HOME", home)
 			t.Setenv("CODEX_HOME", "")
 			t.Setenv("CLAUDE_CONFIG_DIR", "")

@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,12 +35,14 @@ func TestRequiredHomeRetryHonorsParentCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	started := make(chan struct{})
+	previous := snapshotHomeRetryTimer
+	snapshotHomeRetryTimer = func(delay time.Duration) *time.Timer {
+		timer := time.NewTimer(delay)
+		close(started) // The real retry timer exists before the parent cancels it.
+		return timer
+	}
+	t.Cleanup(func() { snapshotHomeRetryTimer = previous })
 	source := scriptedHomeSource{homeOnlySource: localTestHome(home), streamHook: func(_ string, body io.Reader) (io.Reader, error) {
-		select {
-		case <-started:
-		default:
-			close(started)
-		}
 		return body, errSnapshotHomeChanged
 	}}
 	capture := snapshotArtifactCapture{server: &Server{config: &config.Config{
@@ -65,6 +69,25 @@ func TestRequiredHomeRetryHonorsParentCancellation(t *testing.T) {
 	}
 }
 
+func TestTarMutationDoesNotHideAReadOrArchiveWriteFailure(t *testing.T) {
+	waitErr := exec.Command("sh", "-c", "exit 1").Run()
+	if waitErr == nil {
+		t.Fatal("fixture did not exit 1")
+	}
+	for _, readErr := range []error{fmt.Errorf("%w: %w", errSnapshotArchiveWrite, syscall.ENOSPC), io.ErrUnexpectedEOF} {
+		err := snapshotTarStreamError("", readErr, waitErr, false, "tar: transcript: file changed as we read it")
+		if !errors.Is(err, readErr) || errors.Is(err, errSnapshotHomeChanged) {
+			t.Fatalf("got %v, want the permanent source/sink failure %v", err, readErr)
+		}
+	}
+	if err := snapshotTarStreamError("", nil, waitErr, false, "tar: transcript: file changed as we read it"); !errors.Is(err, errSnapshotHomeChanged) {
+		t.Fatalf("control did not identify mutation: %v", err)
+	}
+	if err := snapshotTarStreamError("", nil, waitErr, false, "tar: unreadable"); err == nil || errors.Is(err, errSnapshotHomeChanged) {
+		t.Fatalf("ordinary tar exit 1 must fail without retry: %v", err)
+	}
+}
+
 func TestSleepRefusesConversationStateThatNeverStabilizes(t *testing.T) {
 	for _, tc := range conversationFirstCases {
 		t.Run(tc.agentType, func(t *testing.T) {
@@ -76,7 +99,7 @@ func TestSleepRefusesConversationStateThatNeverStabilizes(t *testing.T) {
 						trip.server.config.SessionSnapshotHomeRetryTimeout = 150 * time.Millisecond
 						trip.server.config.SessionSnapshotHomeRetryInterval = 10 * time.Millisecond
 						path := filepath.Join(trip.home, tc.conversation)
-						initial := captureTranscript()
+						initial := captureTranscript(tc.agentType)
 						if failure == "partial-record" {
 							initial += "{\"type\":"
 						}
@@ -167,8 +190,15 @@ func appendCaptureRecord(t *testing.T, path, text string) {
 }
 
 // More than the pipe buffers: tar must still be reading when the writer appends.
-func captureTranscript() string {
-	return fmt.Sprintf("{\"type\":\"user\",\"message\":%q}\n", strings.Repeat("a", 2*testMiB))
+func nativeCaptureRecord(agentType, text string) string {
+	if agentType == "claude-code" {
+		return fmt.Sprintf(`{"type":"user","uuid":"00000000-0000-4000-8000-000000000001","sessionId":"acp-1","timestamp":"2026-12-29T00:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":%q}]}}`+"\n", text)
+	}
+	return fmt.Sprintf(`{"timestamp":"2026-12-29T00:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", text)
+}
+
+func captureTranscript(agentType string) string {
+	return nativeCaptureRecord(agentType, strings.Repeat("a", 2*testMiB))
 }
 
 func assertRestoredTranscript(t *testing.T, home, rel, want string) {
@@ -195,7 +225,7 @@ func TestSleepRetriesAConversationThatGrowsDuringCapture(t *testing.T) {
 		t.Run(tc.agentType, func(t *testing.T) {
 			forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 16*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 				trip.agentType = tc.agentType
-				initial, appended := captureTranscript(), "{\"type\":\"assistant\",\"message\":\"complete\"}\n"
+				initial, appended := captureTranscript(tc.agentType), nativeCaptureRecord(tc.agentType, "complete")
 				writeNestedHomeFile(t, trip.home, tc.conversation, initial)
 				writeNestedHomeFile(t, trip.home, ".codex/auth.json", "synthetic credential excluded")
 				writeNestedHomeFile(t, trip.home, ".claude/.credentials.json", "synthetic credential excluded")
@@ -224,8 +254,9 @@ func TestSleepWaitsForTheLastConversationRecord(t *testing.T) {
 		t.Run(tc.agentType, func(t *testing.T) {
 			forEachSnapshotRuntime(t, compressedSnapshotConfig(8*testMiB, 16*testMiB), func(t *testing.T, trip *sleepRoundTrip) {
 				trip.agentType = tc.agentType
-				initial := captureTranscript()
-				partial, rest := "{\"type\":\"assistant\",\"message\":\"", "complete\"}\n"
+				initial := captureTranscript(tc.agentType)
+				record := nativeCaptureRecord(tc.agentType, "complete")
+				partial, rest := record[:len(record)/2], record[len(record)/2:]
 				writeNestedHomeFile(t, trip.home, tc.conversation, initial)
 				reads := 0
 				installCaptureWriter(t, tc.conversation, func() {

@@ -71,7 +71,7 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 			// One save has a plain home archive, as before compression, and one a compressed archive
 			// of several frames.
 			home := t.TempDir()
-			writeNestedHomeFile(t, home, ".claude/session.jsonl", "transcript")
+			writeNestedHomeFile(t, home, ".claude/session.jsonl", "transcript\n")
 			writeNestedHomeFile(t, home, "keep/notes", "kept")
 			limits := zstdHomeLimits(testMiB, testMiB)
 			if name == "container" {
@@ -107,7 +107,7 @@ func TestKeptSaveUnpackScriptReadsRealCaptures(t *testing.T) {
 					t.Fatalf("recovered git %v = %q, want %q", args, got, want)
 				}
 			}
-			for file, want := range map[string]string{".claude/session.jsonl": "transcript", "keep/notes": "kept"} {
+			for file, want := range map[string]string{".claude/session.jsonl": "transcript\n", "keep/notes": "kept"} {
 				if got, err := os.ReadFile(filepath.Join(filepath.Dir(recovered), "home", file)); err != nil || string(got) != want {
 					t.Fatalf("recovered home %s = %q, %v", file, got, err)
 				}

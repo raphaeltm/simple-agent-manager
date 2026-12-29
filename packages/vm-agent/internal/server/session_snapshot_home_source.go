@@ -102,21 +102,26 @@ func (c containerSnapshotHomeSource) stream(ctx context.Context, root snapshotAr
 		cancel()
 	}
 	waitErr := cmd.Wait()
-	// Do not accept tar exit 1. Its partial archive is unusable, but a fresh attempt can
-	// succeed after the harness stops writing. Other tar errors remain ordinary failures.
-	var exit *exec.ExitError
-	if !tolerant && errors.As(waitErr, &exit) && exit.ExitCode() == 1 &&
-		(strings.Contains(stderr.String(), "file changed as we read it") || strings.Contains(stderr.String(), "File shrank by")) {
-		return fmt.Errorf("%w: archive container snapshot root %q: %w: %s", errSnapshotHomeChanged, root.logicalName, waitErr, strings.TrimSpace(stderr.String()))
-	}
+	return snapshotTarStreamError(root.logicalName, readErr, waitErr, tolerant, stderr.String())
+}
+
+func snapshotTarStreamError(root string, readErr, waitErr error, tolerant bool, diagnostic string) error {
 	if readErr != nil {
 		if waitErr != nil && !errors.Is(readErr, errSnapshotArchiveWrite) {
-			return fmt.Errorf("archive container snapshot root %q: %w: %s", root.logicalName, readErr, strings.TrimSpace(stderr.String()))
+			return fmt.Errorf("archive container snapshot root %q: %w: %s", root, readErr, strings.TrimSpace(diagnostic))
 		}
 		return readErr
 	}
+	// Do not accept tar exit 1. Its partial archive is unusable, but a fresh attempt can
+	// succeed after the harness stops writing. Visitor/source failures above take precedence:
+	// a permanent archive-write failure must not be hidden by a simultaneous tar mutation.
+	var exit *exec.ExitError
+	if !tolerant && errors.As(waitErr, &exit) && exit.ExitCode() == 1 &&
+		(strings.Contains(diagnostic, "file changed as we read it") || strings.Contains(diagnostic, "File shrank by")) {
+		return fmt.Errorf("%w: archive container snapshot root %q: %w: %s", errSnapshotHomeChanged, root, waitErr, strings.TrimSpace(diagnostic))
+	}
 	if waitErr != nil && !tolerant {
-		return fmt.Errorf("archive container snapshot root %q: %w: %s", root.logicalName, waitErr, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("archive container snapshot root %q: %w: %s", root, waitErr, strings.TrimSpace(diagnostic))
 	}
 	return nil
 }
