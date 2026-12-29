@@ -29,6 +29,8 @@ It is optional and off by default. Turning it on changes only your own account.
    them and keep them somewhere safe, away from your phone. They are not shown again, and the
    dialog closes only when you choose **I saved them**.
 
+![Settings → Security with two-factor on: an authenticator app with Remove, two passkeys named My phone and Work laptop with Add a passkey, and Recovery codes showing 10 unused with Generate new codes.](/images/docs/security-settings.png)
+
 The browser session you used stays signed in. Other browser sessions of yours are asked for the
 second factor the next time they are used. SAM emails you about every change to your second
 factors. The email is sent once: if it cannot be delivered it is not retried, and the change still
@@ -39,6 +41,8 @@ applies, so also check **Settings → Security** when something looks wrong.
 After your usual sign-in, SAM shows **Two-factor verification**. Use your passkey, type the code
 from your authenticator app, or choose **Lost your device? Use a recovery code**. Until you
 verify, the session can do nothing else; **Sign out** is always available.
+
+![The Two-factor verification page after signing in: "Confirm it's you to finish signing in as dana@example.com", a Use a passkey button, a field for the authenticator code with Verify, "Lost your device? Use a recovery code", and Sign out.](/images/docs/two-factor-challenge.png)
 
 Each authenticator code works once. Ten wrong codes or recovery codes in a row, across all your
 sessions, lock code verification for your account for 15 minutes. A passkey still works while
@@ -53,7 +57,7 @@ codes, and an administrator resetting someone’s two-factor. A check counts as 
 minutes (`security.twoFactorStepUpMaxAgeSeconds`). More sensitive settings will use the same check
 in future releases.
 
-[Updating Docker on your own machine](/docs/guides/own-machines/#update-your-tools) is stricter. It needs
+[Updating Docker on your own machine](/docs/guides/own-machines/#update-your-tools), or turning it on or off on your Mac, is stricter. It needs
 two-factor to be on, asks every time, and by default does not work for 24 hours after your methods or
 recovery codes changed. You can also [lock the machine](/docs/guides/own-machines/#lock-updates-with-a-passkey-that-the-machine-checks)
 with a passkey of its own.

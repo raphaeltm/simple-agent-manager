@@ -260,8 +260,8 @@ func renewAndUpdate(ctx context.Context, layout Layout, cp *controlPlane, slots 
 	layout.passTrial() // from here on it can get the next version, whatever else is wrong with it
 	go slots.tidy(ctx, want.Kept)
 	// Not while a workspace is being created: that would not survive the restart. And not while a tool
-	// is updated, so that only one thing at a time changes here.
-	if slots.startingCount() > 0 || slots.startsHeld() != nil {
+	// is updated or Docker of a Mac is switched, so that only one thing at a time changes here.
+	if slots.startingCount() > 0 || slots.startsHeld() != nil || runsApart(layout) {
 		return nil
 	}
 	updated, err := update(ctx, layout, cp, want)

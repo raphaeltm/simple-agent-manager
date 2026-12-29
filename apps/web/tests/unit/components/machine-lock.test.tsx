@@ -360,6 +360,20 @@ describe('updating a machine with a lock', () => {
     );
   });
 
+  it('has its passkey sign what the switch of a Mac does, not just that it is Docker', async () => {
+    const user = userEvent.setup();
+    machine.lock = ON;
+    machine.tools = [{ ...machine.tools![0]!, version: 'unknown', canUpdate: false, switch: 'on' }];
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Turn off Docker' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Turn off and delete' }));
+    await screen.findByLabelText(/code/i);
+    expect(mocks.startAuthentication.mock.calls[0]![0].optionsJSON.challenge).toBe(
+      updateChallenge('node-1', 'docker-off', 'nonce-1')
+    );
+  });
+
   it('asks for nothing more when the passkey prompt is closed', async () => {
     const user = userEvent.setup();
     machine.lock = ON;

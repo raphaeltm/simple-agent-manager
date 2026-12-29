@@ -85,7 +85,7 @@ func newSlotManager(layout Layout, cp *controlPlane, l launcher) *slotManager {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &slotManager{layout: layout, cp: cp, id: cp.id, launcher: l, http: client, prepared: make(chan struct{}), answered: make(chan struct{}),
 		slots: map[string]*Slot{}, addresses: map[string]string{}, busy: map[string]*sync.Mutex{}, chatLifecycle: map[string]*sync.Mutex{},
-		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, tools: newToolKeeper(), samTools: newSamToolsListeners(cp.id.ControlPlaneURL), diskPercent: diskPercent}
+		starting: map[string]context.CancelFunc{}, deleted: map[string]bool{}, meters: map[string]*meter{}, tools: newToolKeeper(layout), samTools: newSamToolsListeners(cp.id.ControlPlaneURL), diskPercent: diskPercent}
 }
 
 // beginStart marks a workspace as being created until the returned function runs. Deleting the

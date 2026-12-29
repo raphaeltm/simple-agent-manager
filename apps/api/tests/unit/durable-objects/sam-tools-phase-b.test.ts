@@ -8,8 +8,10 @@
  * - Status validation (reject non-active tasks for stop, non-failed for retry)
  * - Registration in toolHandlers (executeTool dispatch)
  */
+import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 
+import * as schema from '../../../src/db/schema';
 import { executeTool } from '../../../src/durable-objects/sam-session/tools';
 import { cancelMission } from '../../../src/durable-objects/sam-session/tools/cancel-mission';
 import { pauseMission } from '../../../src/durable-objects/sam-session/tools/pause-mission';
@@ -21,6 +23,7 @@ import type {
   CollectedToolCall,
   ToolContext,
 } from '../../../src/durable-objects/sam-session/types';
+import { createAllSchemaTables, createSqliteD1 } from '../../helpers/sqlite-d1';
 
 // Mock cloudflare:workers
 vi.mock('cloudflare:workers', () => ({
@@ -394,98 +397,51 @@ describe('retry_subtask', () => {
     expect(r.error).not.toContain('Unknown tool');
   });
 
-  it('rejects non-retryable task status', async () => {
+  it('rejects non-retryable task status through real SQL', async () => {
     const ctx = buildCtx();
-    queueD1Result(ctx._db._statement, [
-      {
-        id: 'task-1',
-        status: 'running',
-        description: 'Test',
-        project_id: 'proj-1',
-        mission_id: null,
-        task_mode: 'task',
-        agent_profile_hint: null,
-        name: 'Proj',
-        repository: 'owner/repo',
-        installation_id: 'inst-1',
-        default_branch: 'main',
-        default_vm_size: null,
-        default_provider: null,
-        default_location: null,
-        default_workspace_profile: null,
-        default_agent_type: null,
-        agent_defaults: null,
-        task_execution_timeout_ms: null,
-        max_workspaces_per_node: null,
-        node_cpu_threshold_percent: null,
-        node_memory_threshold_percent: null,
-        warm_node_timeout_ms: null,
-      },
-    ]);
-    const result = await retrySubtask({ taskId: 'task-1' }, ctx);
-    const r = result as { error?: string };
-    expect(r.error).toContain("'running'");
-    expect(r.error).toContain('only failed or cancelled');
+    const sqlite = new Database(':memory:');
+    try {
+      createAllSchemaTables(sqlite, schema);
+      sqlite.exec(`INSERT INTO users (id) VALUES ('user-123');
+        INSERT INTO projects (id,user_id,name) VALUES ('proj-1','user-123','Project');
+        INSERT INTO tasks (id,project_id,user_id,status) VALUES ('task-1','proj-1','user-123','in_progress')`);
+      ctx.env.DATABASE = createSqliteD1(sqlite);
+      const result = (await retrySubtask({ taskId: 'task-1' }, ctx)) as { error?: string };
+      expect(result.error).toContain("'in_progress'");
+      expect(result.error).toContain('only failed or cancelled');
+      expect(sqlite.prepare('SELECT count(*) AS count FROM tasks').get()).toEqual({ count: 1 });
+    } finally {
+      sqlite.close();
+    }
   });
 
-  it('fences an unconfirmed predecessor before creating replacement state', async () => {
+  it('fences an unconfirmed predecessor before creating replacement state through real SQL', async () => {
     const projectDataService = await import('../../../src/services/project-data');
     const taskRunnerService = await import('../../../src/services/task-runner-do');
     vi.mocked(projectDataService.createSession).mockClear();
     vi.mocked(projectDataService.persistMessage).mockClear();
     vi.mocked(taskRunnerService.startTaskRunnerDO).mockClear();
-
     const ctx = buildCtx();
-    queueD1Result(ctx._db._statement, [
-      {
-        id: 'task-unconfirmed',
-        status: 'failed',
-        description: 'Retry unsafe predecessor',
-        project_id: 'proj-1',
-        mission_id: null,
-        task_mode: 'task',
-        agent_profile_hint: null,
-        skill_id: null,
-        skill_hint: null,
-        user_id: 'user-123',
-        credential_attribution_user_id: 'user-123',
-        credential_attribution_project_id: null,
-        credential_attribution_source: 'user',
-        name: 'Project',
-        repository: 'owner/repo',
-        installation_id: 'inst-1',
-        default_branch: 'main',
-        default_vm_size: null,
-        default_provider: null,
-        default_location: null,
-        default_workspace_profile: null,
-        default_devcontainer_config_name: null,
-        default_agent_type: null,
-        agent_defaults: null,
-        task_execution_timeout_ms: null,
-        max_workspaces_per_node: null,
-        node_cpu_threshold_percent: null,
-        node_memory_threshold_percent: null,
-        warm_node_timeout_ms: null,
-      },
-    ]);
-    ctx._db._statement.first.mockResolvedValueOnce({
-      workspaceId: 'workspace-unconfirmed',
-      workspaceStatus: 'stopping',
-      workspaceErrorMessage: 'Workspace deletion unconfirmed: VM request timed out',
-      nodeId: 'node-unconfirmed',
-      runtimeTerminationConfirmedAt: null,
-    });
-
-    const result = await retrySubtask({ taskId: 'task-unconfirmed' }, ctx);
-
-    expect(result).toEqual({
-      error: 'Replacement is fenced while workspace workspace-unconfirmed deletion is unconfirmed',
-    });
-    expect(ctx._db.batch).not.toHaveBeenCalled();
-    expect(projectDataService.createSession).not.toHaveBeenCalled();
-    expect(projectDataService.persistMessage).not.toHaveBeenCalled();
-    expect(taskRunnerService.startTaskRunnerDO).not.toHaveBeenCalled();
+    const sqlite = new Database(':memory:');
+    try {
+      createAllSchemaTables(sqlite, schema);
+      sqlite.exec(`INSERT INTO users (id) VALUES ('user-123');
+        INSERT INTO projects (id,user_id,name) VALUES ('proj-1','user-123','Project');
+        INSERT INTO nodes (id,user_id,runtime,status) VALUES ('node-unconfirmed','user-123','vm','running');
+        INSERT INTO workspaces (id,user_id,project_id,node_id,status) VALUES ('workspace-unconfirmed','user-123','proj-1','node-unconfirmed','stopping');
+        INSERT INTO tasks (id,project_id,user_id,status,workspace_id) VALUES ('task-unconfirmed','proj-1','user-123','failed','workspace-unconfirmed')`);
+      ctx.env.DATABASE = createSqliteD1(sqlite);
+      expect(await retrySubtask({ taskId: 'task-unconfirmed' }, ctx)).toEqual({
+        error:
+          'Replacement is fenced while workspace workspace-unconfirmed deletion is unconfirmed',
+      });
+      expect(sqlite.prepare('SELECT count(*) AS count FROM tasks').get()).toEqual({ count: 1 });
+      expect(projectDataService.createSession).not.toHaveBeenCalled();
+      expect(projectDataService.persistMessage).not.toHaveBeenCalled();
+      expect(taskRunnerService.startTaskRunnerDO).not.toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

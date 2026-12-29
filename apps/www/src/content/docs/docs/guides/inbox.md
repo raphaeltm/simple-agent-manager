@@ -24,11 +24,11 @@ a question with three or fewer short options, **Looks good** for a review and **
 result. Anything else opens
 the item on the Inbox page; **Open inbox** opens the page. On a phone the icon opens the page.
 
-![The Inbox quick view on a desktop: a permission with Allow once and Deny buttons, an approval, a question stack, a task, a review with a Looks good button and a Problem, and an Open inbox button at the bottom.](/images/docs/inbox-quick-view.png)
+![The Inbox quick view on a desktop: a permission with Allow once and Deny buttons, an approval, a question stack, a task, a review with a Looks good button, a result, and an Open inbox button at the bottom.](/images/docs/inbox-quick-view.png)
 
 ## The list
 
-![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row. On the left, the search box, the Project, Type, Agent, Age and Group filters, "9 items" with Select all 9, and the list. On the right, the open permission request: Permission · Expires in 4m · 13m ago, its command, link chips, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
+![The Inbox on a desktop: the Inbox title, the ? button and the filter chips on one row. On the left, the search box, the Project, Type, Agent, Age and Group filters, "9 items" with Select all 9, and the list. On the right, the open permission request: Permission, Expires in 4m and when it was filed, its command, a file card, a pull request link, a collapsed Context line and the Allow once, Deny and Always allow in this chat buttons. The reply box at the bottom says Why decline? Tell the agent….](/images/docs/inbox-desktop.png)
 
 Each row is the ask in one sentence, then the project (in the cross-project Inbox), the chat, how
 long ago, and what the agent is doing: **paused on this** in amber when it is stopped waiting for
@@ -164,105 +164,67 @@ straight-through rule in `apps/web/src/pages/inbox/InboxPage.tsx`, and `usePendi
 On a phone, select a row to open the item full screen; **‹** and **›** step to the previous and next
 item. On a desktop the open item sits beside the list.
 
-The item reads as a conversation with the agent. Its first message is the ask: the kind, the
-agent's state and how long ago it was filed (on a desktop, point at it for the exact date and
-time), the ask, the agent's reason, links to the ideas, files or pull requests it
-mentioned, and **Context** (the messages before the ask and what the agent has done since). Open
-Context and those messages look as they do in the chat: the agent's replies formatted, your own
-messages as your bubbles with the files you sent as cards, and what SAM wrote to the agent as a
-notice or folded under **Show system context** (`InboxContextMessages`,
-`apps/web/src/components/inbox/InboxContextMessages.tsx`). A message too long to show whole is
-cut, with a link to read it in the chat; copying a message or having it read aloud is done in
-the chat. A picture a message names by address stays a link there, so opening Context asks no
-other site for anything (`images="link"`). **Hide context** at the end folds it again. The
-answer controls sit inside that message. Your replies, the agent's responses and a note for each
-edit the agent made to the item follow in time order, and once the agent responds or edits the
-item the controls move to that latest entry, so there is only one set. **Show more of the
-conversation** reads earlier replies, later responses and older edits. The chat composer is pinned
-at the bottom ([Reply to an item](#reply-to-an-item)).
+The item reads as a conversation with the agent:
 
-A Library file on the ask, on a response or on an edit is shown in place
-(`LibraryFileCard`, `apps/web/src/components/library/LibraryFileCard.tsx`):
+1. **The ask comes first**: its project and chat, what kind it is, what the agent is doing, when it was filed,
+   the ask itself, the agent's reason, and links to the ideas, files or pull requests it mentions.
+2. **Context** holds the chat messages before the ask and what the agent has done since. Open it when the ask
+   alone is not enough; **Hide context** folds it again. A very long message is cut, with a link to the rest in
+   the chat.
+3. **Your replies, the agent's responses and its edits** follow in time order. A note says what each edit
+   changed, not the earlier wording. **Show more of the conversation** reads older entries.
 
-- A **picture** shows as the picture. A **video** shows as a frame with a play mark and its
-  length. Two or more that follow one another share a two-column grid (`InboxLinks`,
-  `apps/web/src/components/inbox/InboxLinks.tsx`).
-- Any other file shows as a card: the name the agent gave it, then the file's own name, type and
-  size, for example **PDF · 17 pages · 2.4 MB**. A PDF's card carries its first page as a cover.
+The answer buttons sit in the latest message from the agent, so there is only one set. The message box is always at
+the bottom ([Reply to an item](#reply-to-an-item)).
 
-Select one to open the preview; a video plays there. Other links stay small chips. A file that
-was deleted shows as **No longer in the library**, and one your access does not reach as
-**Not available to you**.
+**Coming back to an item you replied to:** if the agent has responded, the item is under **Needs you** again, with
+a green dot. If not, it is under **Archived**, marked **With the agent**.
+If your reply was not delivered, or SAM cannot confirm that it was, the item is also under **Needs you** and says so.
 
-In the preview, **‹** and **›** or the left and right arrow keys go through every file of the
-conversation in the order it is on the page: the agent's files, pictures in the text and the files
-you sent. The preview says where you are (**3 of 9**) and stops at the first and last file. The
-item scrolls along underneath, so closing the preview leaves you at the file you got to, outlined
-for a moment (`FileGalleryScope`, `apps/web/src/components/library/FileGalleryScope.tsx`;
-`LibraryPreviewProvider` in the same folder). A comment you have not posted keeps you on its file
-until you post or clear it. Files inside a folded **Context** and in **Files in this item** are not
-part of this order, and a file linked in a sentence opens on its own.
+Open it, and you start at the first thing the agent did after your reply, under a **New since your reply**
+line. If the agent has not reacted yet, the conversation ends by saying so:
 
-Opening a file also reads the older part of a long conversation, up to ten pages
-(`useInboxGalleryPages`, `apps/web/src/components/inbox/useInboxGalleryPages.ts`). While some of it
-is still unread the count says so (**3 of 9+**); **Show more of the conversation** reads the rest.
+| It says                                                                                            | What to do                                      |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **With the agent. It has not responded yet.** or **It has not responded to the latest reply yet.** | Nothing: the agent has your reply               |
+| **Delivering your reply…**                                                                         | Wait a moment                                   |
+| **Reply not yet delivered. Open the chat to check.**                                               | Open the chat and look before you send it again |
+| **Reply delivery not confirmed. Open the chat to check before resending.**                         | Open the chat and look before you send it again |
 
-A card's name, type and size are read straight away, but the file's contents are not read until
-the card is near the screen, and at most three files are read at a time (`useStillRead`,
-`apps/web/src/components/file-card/still-queue.ts`). A picture or PDF over 3 MB, or a video over
-10 MB, is never read for its card: it shows as a card with its type icon, and opens in the preview
-(`stillKindOf`, `apps/web/src/components/file-card/file-still.ts`). The request states that limit,
-so a file replaced by a larger one since is refused before it is read (`cardReadUrl` in the same
-file; `maxBytes` on the preview route, `apps/api/src/routes/library.ts`). A PDF's cover is drawn in
-your browser from the file, and the code that draws it is loaded only when a PDF card is on
-screen (`pdfCoverFor`, `apps/web/src/components/file-card/pdf-cover.ts`). The rows of **Files in
-this item** read nothing but each file's name, type and size.
+### Look through an item's files
 
-An agent can also place a Library picture or video inside the text of its ask or of a response,
-by writing a markdown image whose target is `library:` followed by the file's id, or the file's
-own link in the app. The file must be in the item's own project: a link to another project's file
-stays a link (`libraryEmbedRef`, `apps/web/src/components/markdown/markdown-embed-ref.ts`). It shows between the paragraphs with its caption, and opens the same
-preview; two or more alone in one paragraph share the grid (`MarkdownImage` and
-`MarkdownParagraph`, `apps/web/src/components/markdown/MarkdownEmbeds.tsx`). Only Library files
-are shown this way. Any other image in an inbox item's text stays a plain link and is never
-loaded, so a picture in the text cannot make your browser call another site. Agents are told to embed only
-what you need to see while reading, and to attach the files you should keep. A file placed in
-the text is not counted by the paperclip unless the agent also attached it.
+Library files show where the agent mentions them: a **picture** as the picture, a **video** as a frame with its
+length, and any other file as a card with its name, type and size, such as **PDF · 17 pages · 2.4 MB**. A PDF has
+its first page as a cover.
 
-The paperclip in the item's top bar counts the item's Library files and opens **Files in this
-item**: every file on the ask and in the agent's responses, newest first, each with where it is
-and when it was added. It is a sheet on a phone and a panel at the right edge on a desktop, and
-shows 30 files at a time with **Show more files** under them (`InboxFilesPanel`,
-`apps/web/src/components/inbox/InboxFilesPanel.tsx`). Select a file to open its preview. The arrow
-beside it shows the message the file came from and moves keyboard focus there. When that message
-is not on the page yet, SAM reads further pages of the conversation for it, ten at most; past
-that, or when a page cannot be read, it stops at **Show more of the conversation** and says so
-(`useInboxEntryJump`, `apps/web/src/components/inbox/useInboxEntryJump.ts`). A file attached more
-than once is listed once, where the agent last put it (`inboxItemFiles`,
-`packages/operations/src/inbox-item-files.ts`). The list holds at most `inbox.itemFilesMax` files
-(100 by default) from the item's newest `inbox.itemFilesMax` responses with links; past either,
-the count gets a plus sign (for example **3+**) and the list says older files are in the
-conversation (`listedItemFiles`, same file). Everyone who can see the item sees its files, each
-opened with that person's own Library access. Someone who can see the item but cannot read its
-chat has no arrow for a file from a response, and the arrow for a file an update added shows the
-request (`fileEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`).
+- **Open a file** by selecting it. A video plays there.
+- **Go through all of them** with **‹** and **›**, or the left and right arrow keys. The preview says where you are
+  (**3 of 9**), and the page follows, so closing it leaves you at that file. Files inside a folded **Context**
+  are not included. A comment you have not posted keeps you on its file until you post or clear it.
+- **Find one file** with the paperclip at the top. It opens **Files in this item**: every file from the ask and
+  the agent's responses, newest first. Select a file to open it, or its arrow to go to the message it
+  came with.
 
-Everyone who can read the item's chat sees the notes of the agent's edits. A note says what changed
-(title, text, files and links added, links removed) and shows the agent's own line when it gave
-one; it does not show the earlier wording.
+![The Files in this item panel with 4 files: two screenshots from a response 21 minutes ago, and a PDF proposal and a walkthrough video added in an update 31 minutes ago. Each has an arrow that goes to its message.](/images/docs/inbox-files.png)
 
-When you open an item you already replied to, the view starts at the first thing the agent did
-after your own last reply, not at the top. On a team item where only a teammate replied, it
-starts after their last reply. It stays there while the files above it load, until you scroll
-(`openingEntryKey`, `apps/web/src/components/inbox/inbox-conversation-model.ts`;
-`holdOpeningTurn`, `apps/web/src/components/inbox/inbox-opening-scroll.ts`). A **New since your
-reply** line sits above the first thing the agent did after your own last reply
-(`newSinceReplyKey`, same model file). While a delivered reply is with the agent, the conversation
-ends with **With the agent. It has not responded yet.**, or **It has not responded to the latest
-reply yet.** when the agent responded before that reply. While delivery is pending it says
-**Delivering your reply…**. A failed or overdue delivery says **Reply delivery not confirmed. Open
-the chat to check before resending.** or **Reply not yet delivered. Open the chat to check.**, in
-the warning colour (`threadStatusLine`, same model file).
+A few things you may notice:
+
+- **A plain card instead of a picture**: pictures and PDFs over 3 MB, and videos over 10 MB, are not loaded until you
+  open them.
+- **No longer in the library**: someone deleted the file. **Not available to you**: your access does not reach
+  it.
+- **A plus sign** (**3 of 9+**, or **3+** at the paperclip): there are more files than SAM has read. **Show more of the
+  conversation** reads further. The paperclip's list holds 100 files by default (`inbox.itemFilesMax`).
+- **No arrow beside a file**: you can see the item but not its chat.
+- **A link where you expect a picture**: only files from the project's own Library are shown inside the text. SAM never
+  loads a picture from another website here.
+
+Implementation: `LibraryFileCard` and `FileGalleryScope` (`apps/web/src/components/library/`),
+`InboxFilesPanel` and the opening position in `inbox-conversation-model.ts`
+(`apps/web/src/components/inbox/`), the size limits in `apps/web/src/components/file-card/file-still.ts`, and
+`inboxItemFiles` (`packages/operations/src/inbox-item-files.ts`).
+
+### Answer it
 
 The answer controls by kind:
 
@@ -283,7 +245,7 @@ last item of a stack moves on to the next stack; answering the last item leaves 
 the item was answered somewhere else meanwhile (in the chat card, another tab or by a teammate), it
 closes by itself. If sending fails, the item stays open with the error.
 
-![A question opened full screen on a phone: "1 of 3 from Ship billing", then "Question · Paused, waiting on this · 13m ago", the question, the agent's reason, link chips, a collapsed Context line, the Include VAT and Show VAT separately buttons, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
+![A question opened full screen on a phone: its project and chat with "1 of 3 in this group", then "Question · Paused, waiting on this" and when it was filed, the question, the agent's reason, link chips, a collapsed Context line, the first answer button, Include VAT, and the Reply to the agent… box pinned at the bottom.](/images/docs/inbox-item-mobile.png)
 
 **Open chat** (the speech bubble at the top) opens the conversation the ask came from. An answer
 given in the chat card is the same answer, so the Inbox catches up.
@@ -335,6 +297,12 @@ your own access. A Library file opens in a preview over the Inbox rather than on
 close it (the x, Escape, or Back on a phone) and you are back on the item, with anything you had
 typed still there. **Open in Library** in the preview's header goes to the file in the Library.
 Library links in chat messages, idea pages, the Comments page and workflow outputs open the same way.
+
+To show a Library picture or video between the paragraphs of an ask or a response, the agent writes a
+markdown image whose target is `library:` followed by the file's id, or the file's own link in the app. The file has to be
+in the item's project. Agents are told to embed only what you need to see while reading, and to attach the files
+you should keep: an embedded file is not counted by the paperclip unless it is attached as well
+(`libraryEmbedRef`, `apps/web/src/components/markdown/markdown-embed-ref.ts`).
 
 Related items from one chat share a group and stack together. When an agent files
 an item that looks like one already open (same group, or a title with most words in common), it is
@@ -495,7 +463,7 @@ button (`packages/operations/src/inbox-error-core.ts`, `apps/api/src/services/in
 | An automation keeps failing, or SAM paused it                      | **Automation "Nightly deps" was paused after 3 failed runs**    | **Resume** when paused, otherwise none      |
 | Your answer to an agent was never confirmed delivered              | **Your answer didn't reach the agent in "Ship billing"**        | **Open chat**                               |
 
-![A Problem open in the Inbox on a desktop. The list on the left, under the search box and filters, ends with "“Fix rounding in tax totals” couldn't start", never started. The open item reads "Problem · Never started · 13m ago", the same title, "The workspace or VM did not finish starting up.", a collapsed Context line, and Retry and Open chat buttons under it.](/images/docs/inbox-problem.png)
+![A Problem open in the Inbox on a desktop. The list on the left, under the search box and filters, ends with "“Fix rounding in tax totals” couldn't start", never started. The open item reads "Problem · Never started" and when it was filed, the same title, "The workspace or VM did not finish starting up.", a collapsed Context line, and Retry and Open chat buttons under it.](/images/docs/inbox-problem.png)
 
 **Retry** starts the task again from its original request right away, in a new chat and workspace; it does
 not continue the failed chat. To keep the work the chat already did, use **Open chat** and reply
