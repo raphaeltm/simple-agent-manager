@@ -73,8 +73,7 @@ uncommitted file.
       port its preview URL targeted)
 - [ ] SAM tools answer in a chat after sleep and wake, and after suspend and resume, on a
       switch-on node
-- [ ] A running chat resumes after a VM agent restart on a switch-on node, if #3351 merged
-      before #3338 and did not check it (#3338 showed only that the daemon and workspace keep
-      running)
+- [ ] A running chat resumes after a VM agent restart on a switch-on node, unless #3351 has
+      checked it (#3338 showed only that the daemon and workspace keep running)
 - [ ] Container logs through the journald `CONTAINER_NAME` path on a switch-on node (#3338 read
       them through `docker logs`)

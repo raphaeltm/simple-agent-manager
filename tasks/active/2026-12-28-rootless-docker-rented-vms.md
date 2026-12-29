@@ -117,7 +117,7 @@ VM agent
 - [x] Live check that the node log view shows a switch-on workspace's container logs (Staging run
       4: the Docker source shows the workspace container's own output, read through `docker logs`;
       the journald `CONTAINER_NAME` path is not shown live)
-- [ ] Resource history: confirm live that the cgroup walk finds rootless container scopes
+- [x] Resource history: confirm live that the cgroup walk finds rootless container scopes
       (2026-12-28 21:20Z: the bounded walk visits system.slice first and stops after 5000 entries,
       so it could miss scopes under the Docker user's systemd manager. `ResolveCgroupPath` now looks
       under `user.slice/user-*.slice/user@*.service/user.slice/` directly. Covered by
@@ -157,7 +157,7 @@ Docs
       turning it on"; the check (reboot keeps all three and an existing workspace starts) is in
       the preconditions file (`tasks/backlog/2026-12-29-rootless-docker-default-on-preconditions.md`).
       No product route reboots a node and host access is not allowed, which is why it was asked.
-- [x] Node teardown and workspace delete leave nothing behind (node teardown shown in every run;
+- [x] Node teardown and workspace delete leave nothing behind (node teardown shown in runs 2, 3 and 4;
       workspace delete in Staging run 4: `deletionStatus=confirmed`, which the agent reports only
       after `docker ps -aq` finds no container of the workspace, and no container on the node)
 - [x] VM agent restart with the switch on: the Docker user's daemon and the workspace keep running
@@ -253,7 +253,7 @@ Hetzner cx33, a fresh node, the switch on, one project and one default-workspace
   termination proof), project rows 0.
 - Switch off (revision 150), D1 value `false`; `staging` released 19:13Z.
 
-Video: Library `/pr-evidence/3338/` (regenerated at the final head).
+Video: Library `/pr-evidence/3338/`, rendered for the merge head.
 
 Not shown in this run: reboot (waived by Raphaël for this PR), the daemon restart on a new pin
 (cannot run today), the VM agent restart (run 2), containment probes, GCP (runs 1 and 2).
@@ -345,11 +345,11 @@ leftovers; the relay check with the switch off; the resource-history cgroup walk
 - [x] Node resource numbers are correct on a switch-on node (run 4: 65 samples, CPU, memory and
       network present; the node page's Docker card)
 - [x] Sleep, wake and delete leave nothing behind; node teardown works (run 4)
-- [x] Two workspaces on one node: the crossing between them is measured (run 1: the second reaches
-      the first's port from the workspace and from a nested container, in both modes); the
-      write-up for on-by-default is in the preconditions file
+- [ ] Two workspaces on one node: the crossing between them is measured and written up. Measured
+      (run 1: the second reaches the first's port from the workspace and from a nested container,
+      in both modes); the write-up is in the preconditions file
 - [ ] Containment probes reach the VM on a switch-off node and are stopped on a switch-on node
-      (details in the Library only)
+      (details in the Library only). Tracked: preconditions file (first item)
 - [x] Metadata rule fails closed: a node that cannot apply or verify it refuses workspaces with the
       reason stored (tests on each placement path and the admission write)
 - [x] A node recorded rootless that reports another mode gets no new work, with the reason recorded
