@@ -4,14 +4,22 @@ package machine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+type liveCgroupSlot struct {
+	id             string
+	helper, daemon int
+	root, marker   string
+}
 
 // checkCgroupConfinement uses ordinary nested Docker defaults: supplying a namespace
 // override here would hide a defective daemon default. Call after both slots start
@@ -22,48 +30,25 @@ func (p *containerProof) checkCgroupConfinement() {
 	}
 	t := p.t
 	probe := buildLiveCgroupProbe(t, p.ctx)
-	helpers, daemons, roots := map[string]int{}, map[string]int{}, map[string]string{}
+	slots := map[string]liveCgroupSlot{}
 	seen := map[string]bool{liveNamespace(t, os.Getpid(), "cgroup"): true}
 	for _, id := range []string{"LIVE1", "LIVE2"} {
-		waitLiveRootlessDaemon(t, p.ctx, id)
-		answer, err := output(p.ctx, "docker", "inspect", "--format", "{{.State.Pid}}", innerDocker(id))
-		if err != nil {
-			t.Fatal("cannot resolve actual cgroup helper")
-		}
-		helpers[id] = livePID(t, answer)
-		roots[id] = liveHostCgroup(t, helpers[id])
-		namespace := liveNamespace(t, helpers[id], "cgroup")
+		slot := p.resolveLiveCgroupSlot(id)
+		namespace := liveNamespace(t, slot.helper, "cgroup")
 		if seen[namespace] {
 			t.Fatal("helper shares host or peer cgroup namespace")
 		}
 		seen[namespace] = true
-		processes, err := output(p.ctx, "docker", "top", innerDocker(id), "-eo", "pid,comm")
-		if err != nil {
-			t.Fatal("cannot observe actual dockerd")
-		}
-		for _, line := range strings.Split(processes, "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 2 && fields[1] == "dockerd" {
-				if daemons[id] != 0 {
-					t.Fatal("ambiguous actual dockerd")
-				}
-				daemons[id] = livePID(t, fields[0])
-			}
-		}
-		if daemons[id] == 0 || liveNamespace(t, daemons[id], "cgroup") != namespace {
-			t.Fatal("dockerd did not inherit its own helper's private cgroup namespace")
-		}
-		for _, pid := range []int{helpers[id], daemons[id]} {
-			assertLiveCgroupMount(t, pid, roots[id])
-		}
+		slots[id] = slot
 	}
 	// Directory existence is established outside the containers before absence is tested.
-	hostMarker := liveCgroupMarker(t, filepath.Dir(roots["LIVE1"]))
+	hostMarker := liveCgroupMarker(t, filepath.Dir(slots["LIVE1"].root))
 	defer removeLiveCgroupMarker(t, hostMarker)
-	markers := map[string]string{}
 	for _, id := range []string{"LIVE1", "LIVE2"} {
-		markers[id] = liveCgroupMarker(t, roots[id])
-		defer removeLiveCgroupMarker(t, markers[id])
+		slot := slots[id]
+		slot.marker = liveCgroupMarker(t, slot.root)
+		slots[id] = slot
+		defer removeLiveCgroupMarker(t, slot.marker)
 	}
 	for _, id := range []string{"LIVE1", "LIVE2"} {
 		peer := "LIVE1"
@@ -71,10 +56,42 @@ func (p *containerProof) checkCgroupConfinement() {
 			peer = "LIVE2"
 		}
 		for _, privileged := range []bool{false, true} {
-			p.checkNestedCgroup(id, helpers[id], daemons[id], roots[id], markers[id], markers[peer], hostMarker, probe, privileged)
+			p.checkNestedCgroup(slots[id], slots[peer], hostMarker, probe, privileged)
 		}
 	}
-	t.Log("both nested roots inherit only their own read-only cgroup subtree; host/peer paths absent, writes EROFS and remount EPERM")
+	t.Log("both nested roots inherit only their own read-only cgroup subtree; host/peer paths absent, writes denied and remount EPERM; host observes nested mount EROFS")
+}
+
+func (p *containerProof) resolveLiveCgroupSlot(id string) liveCgroupSlot {
+	t := p.t
+	waitLiveRootlessDaemon(t, p.ctx, id)
+	answer, err := output(p.ctx, "docker", "inspect", "--format", "{{.State.Pid}}", innerDocker(id))
+	if err != nil {
+		t.Fatal("cannot resolve actual cgroup helper")
+	}
+	slot := liveCgroupSlot{id: id, helper: livePID(t, answer)}
+	slot.root = liveHostCgroup(t, slot.helper)
+	namespace := liveNamespace(t, slot.helper, "cgroup")
+	processes, err := output(p.ctx, "docker", "top", innerDocker(id), "-eo", "pid,comm")
+	if err != nil {
+		t.Fatal("cannot observe actual dockerd")
+	}
+	for _, line := range strings.Split(processes, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[1] == "dockerd" {
+			if slot.daemon != 0 {
+				t.Fatal("ambiguous actual dockerd")
+			}
+			slot.daemon = livePID(t, fields[0])
+		}
+	}
+	if slot.daemon == 0 || liveNamespace(t, slot.daemon, "cgroup") != namespace {
+		t.Fatal("dockerd did not inherit its own helper's private cgroup namespace")
+	}
+	for _, pid := range []int{slot.helper, slot.daemon} {
+		assertLiveCgroupMount(t, pid, slot.root)
+	}
+	return slot
 }
 
 func liveHostCgroup(t *testing.T, pid int) string {
@@ -156,8 +173,9 @@ func removeLiveCgroupMarker(t *testing.T, dir string) {
 	}
 }
 
-func (p *containerProof) checkNestedCgroup(id string, helper, daemon int, root, own, peer, host string, probe []byte, privileged bool) {
+func (p *containerProof) checkNestedCgroup(slot, peer liveCgroupSlot, host string, probe []byte, privileged bool) {
 	t := p.t
+	id, helper, daemon, root, own := slot.id, slot.helper, slot.daemon, slot.root, slot.marker
 	path := filepath.Join(p.layout.SlotDir(id), ".sam-cgroup-probe")
 	if err := os.WriteFile(path, probe, 0o755); err != nil {
 		t.Fatal(err)
@@ -195,11 +213,13 @@ func (p *containerProof) checkNestedCgroup(id string, helper, daemon int, root, 
 		t.Fatal("nested root did not inherit its own dockerd cgroup namespace")
 	}
 	assertLiveCgroupMount(t, nested, root)
+	verifyPinned := pinLiveCgroupWriteMount(t, nested, filepath.Join(own, "cgroup.procs"), liveNamespace(t, daemon, "cgroup"))
+	defer verifyPinned()
 	if err := command(p.ctx, "docker", "exec", slotContainer(id), "docker", "cp", slotInside+"/.sam-cgroup-probe", name+":/sam-cgroup-probe"); err != nil {
 		t.Fatal("cannot copy static cgroup control into normal nested container")
 	}
 	before := map[string]string{}
-	for _, marker := range []string{own, peer, host} {
+	for _, marker := range []string{own, peer.marker, host} {
 		control := filepath.Join(marker, "cgroup.procs")
 		bytes, err := os.ReadFile(control)
 		if err != nil {
@@ -214,15 +234,74 @@ func (p *containerProof) checkNestedCgroup(id string, helper, daemon int, root, 
 		}
 		return filepath.Join("/sys/fs/cgroup", rel)
 	}
-	got, err := output(p.ctx, "docker", "exec", slotContainer(id), "docker", "exec", name, "/sam-cgroup-probe", filepath.Join("/sys/fs/cgroup", filepath.Base(own)), visible(peer), visible(host), mode)
-	if err != nil || got != "own=present host=ENOENT peer=ENOENT write=EROFS remount=EPERM" {
-		t.Fatal("nested cgroup controls did not reach their exact kernel outcomes")
+	// This fixed probe emits only public assertion names, never workspace data.
+	// output() drops stdout on an exit error, which would erase the failed control.
+	bytes, err := exec.CommandContext(p.ctx, "docker", "exec", slotContainer(id), "docker", "exec", name, "/sam-cgroup-probe", filepath.Join("/sys/fs/cgroup", filepath.Base(own)), visible(peer.marker), visible(host), mode).CombinedOutput()
+	got := strings.TrimSpace(string(bytes))
+	if err != nil || got != "own=present host=ENOENT peer=ENOENT write=denied remount=EPERM" {
+		t.Fatalf("nested cgroup controls (%s) did not reach exact kernel outcomes: %s (%v)", mode, got, err)
 	}
 	for control, content := range before {
 		after, err := os.ReadFile(control)
 		if err != nil || string(after) != content {
 			t.Fatal("host cgroup sentinel changed")
 		}
+	}
+}
+
+// Pin the actual proc directory across the probe so PID reuse cannot substitute a
+// different process. The host can write-open this exact control through its own
+// mount, but must see EROFS through the nested mount, independently of nested MAC.
+func pinLiveCgroupWriteMount(t *testing.T, pid int, control, namespace string) func() {
+	t.Helper()
+	procPath := filepath.Join("/proc", strconv.Itoa(pid))
+	proc, err := os.Open(procPath)
+	if err != nil {
+		t.Fatal("cannot pin actual nested process")
+	}
+	t.Cleanup(func() { _ = proc.Close() })
+	pinned, err := proc.Stat()
+	if err != nil {
+		t.Fatal("cannot inspect pinned nested process")
+	}
+	projected := filepath.Join("/proc/self/fd", strconv.Itoa(int(proc.Fd())), "root/sys/fs/cgroup", filepath.Base(filepath.Dir(control)), "cgroup.procs")
+	check := func() {
+		assertPinnedCgroupWriteMount(t, pid, procPath, control, projected, namespace, pinned)
+	}
+	check()
+	return func() {
+		defer proc.Close()
+		check()
+	}
+}
+
+func assertPinnedCgroupWriteMount(t *testing.T, pid int, procPath, control, projected, namespace string, pinned os.FileInfo) {
+	t.Helper()
+	current, err := os.Stat(procPath)
+	if err != nil || !os.SameFile(pinned, current) || liveNamespace(t, pid, "cgroup") != namespace {
+		t.Fatal("pinned nested identity or own cgroup namespace changed")
+	}
+	host, err := os.Stat(control)
+	if err != nil {
+		t.Fatal("missing host write-open positive control")
+	}
+	inside, err := os.Stat(projected)
+	if err != nil || !os.SameFile(host, inside) {
+		t.Fatal("nested projected cgroup control differs from host inode")
+	}
+	file, err := os.OpenFile(control, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal("host write-open positive failed")
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err = os.OpenFile(projected, os.O_WRONLY, 0)
+	if err == nil {
+		_ = file.Close()
+	}
+	if !errors.Is(err, syscall.EROFS) {
+		t.Fatal("host did not observe EROFS through the nested cgroup mount")
 	}
 }
 
@@ -277,28 +356,28 @@ func buildLiveCgroupProbe(t *testing.T, ctx context.Context) []byte {
 
 const liveCgroupProbeSource = `package main
 import ("errors"; "fmt"; "os"; "path/filepath"; "syscall")
-func require(ok bool) { if !ok { fmt.Println("cgroup control failed"); os.Exit(2) } }
+func require(ok bool, step string) { if !ok { fmt.Println("cgroup control failed: "+step); os.Exit(2) } }
 func main() {
- require(len(os.Args)==5 && os.Geteuid()==0)
+ require(len(os.Args)==5 && os.Geteuid()==0,"arguments-and-root")
  own,peer,host:=os.Args[1],os.Args[2],os.Args[3]
- info,err:=os.Stat(own); require(err==nil && info.IsDir())
- for _,path:=range []string{peer,host} { _,err=os.Stat(path); require(errors.Is(err,syscall.ENOENT)) }
+ info,err:=os.Stat(own); require(err==nil && info.IsDir(),"own-marker-present")
+ for index,path:=range []string{peer,host} { _,err=os.Stat(path); step:="peer-marker-ENOENT"; if index==1 { step="host-marker-ENOENT" }; require(errors.Is(err,syscall.ENOENT),step) }
  control:=filepath.Join(own,"cgroup.procs")
- info,err=os.Stat(control); require(err==nil)
- stat,ok:=info.Sys().(*syscall.Stat_t); require(ok && stat.Uid==uint32(os.Geteuid()) && info.Mode().Perm()&0200!=0)
- _,err=os.ReadFile(control); require(err==nil)
- temp,err:=os.CreateTemp("/tmp","sam-write-positive-"); require(err==nil)
- _,err=temp.WriteString("positive"); require(err==nil); require(temp.Close()==nil); require(os.Remove(temp.Name())==nil)
- require(os.Args[4]=="ordinary" || os.Args[4]=="privileged")
+ info,err=os.Stat(control); require(err==nil,"own-control-present")
+ stat,ok:=info.Sys().(*syscall.Stat_t); require(ok && stat.Uid==uint32(os.Geteuid()) && info.Mode().Perm()&0200!=0,"own-control-DAC-positive")
+ _,err=os.ReadFile(control); require(err==nil,"own-control-read-positive")
+ temp,err:=os.CreateTemp("/tmp","sam-write-positive-"); require(err==nil,"temp-create-positive")
+ _,err=temp.WriteString("positive"); require(err==nil,"temp-write-positive"); require(temp.Close()==nil,"temp-close-positive"); require(os.Remove(temp.Name())==nil,"temp-remove-positive")
+ require(os.Args[4]=="ordinary" || os.Args[4]=="privileged","known-probe-mode")
  if os.Args[4]=="privileged" {
-  dir,err:=os.MkdirTemp("/tmp","sam-mount-positive-"); require(err==nil)
-  require(syscall.Mount("tmpfs",dir,"tmpfs",0,"size=4096")==nil)
-  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT|syscall.MS_RDONLY,"")==nil)
-  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT,"")==nil)
-  require(syscall.Unmount(dir,0)==nil); require(os.Remove(dir)==nil)
+  dir,err:=os.MkdirTemp("/tmp","sam-mount-positive-"); require(err==nil,"mount-directory-positive")
+  require(syscall.Mount("tmpfs",dir,"tmpfs",0,"size=4096")==nil,"tmpfs-mount-positive")
+  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT|syscall.MS_RDONLY,"")==nil,"tmpfs-remount-readonly-positive")
+  require(syscall.Mount("",dir,"",syscall.MS_REMOUNT,"")==nil,"tmpfs-remount-writable-positive")
+  require(syscall.Unmount(dir,0)==nil,"tmpfs-unmount-positive"); require(os.Remove(dir)==nil,"mount-directory-remove-positive")
  }
- file,err:=os.OpenFile(control,os.O_WRONLY,0); if err==nil { file.Close() }; require(errors.Is(err,syscall.EROFS))
- err=syscall.Mount("","/sys/fs/cgroup","",syscall.MS_REMOUNT,""); require(errors.Is(err,syscall.EPERM))
- fmt.Println("own=present host=ENOENT peer=ENOENT write=EROFS remount=EPERM")
+ file,err:=os.OpenFile(control,os.O_WRONLY,0); if err==nil { file.Close() }; require(errors.Is(err,syscall.EACCES)||errors.Is(err,syscall.EROFS),"cgroup-write-denied")
+ err=syscall.Mount("","/sys/fs/cgroup","",syscall.MS_REMOUNT,""); require(errors.Is(err,syscall.EPERM),"cgroup-remount-EPERM")
+ fmt.Println("own=present host=ENOENT peer=ENOENT write=denied remount=EPERM")
 }
 `
