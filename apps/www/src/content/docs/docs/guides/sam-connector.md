@@ -60,7 +60,7 @@ while your access lasts.
      <source media="(max-width: 40em)" srcset="/images/docs/connector-access-mobile.png 2x" />
      <img
        src="/images/docs/connector-access.png"
-       alt="Settings, Access tab. Under the heading &quot;Connect an AI app&quot; and the line &quot;Use SAM from Claude, ChatGPT, or your coding assistant. Each app asks you to approve access.&quot;, the Connector URL https://api.example.com/connect/mcp sits in a box with a Copy URL button, followed by an &quot;Add to Claude&quot; button and two collapsed sections, &quot;Connect ChatGPT&quot; and &quot;Claude Code and Codex&quot;. Below, &quot;Connected apps&quot; lists ChatGPT with the permissions sam.read, sam.write and offline_access, when it was connected and last used, and a Revoke button."
+       alt="Settings, Access tab. Under the heading &quot;Connect an AI app&quot; and the line &quot;Use SAM from Claude, ChatGPT, or your coding assistant. Each app asks you to approve access.&quot;, the Connector URL https://api.example.com/connect/mcp is shown next to a Copy URL button, followed by an &quot;Add to Claude&quot; button and two collapsed sections, &quot;Connect ChatGPT&quot; and &quot;Claude Code and Codex&quot;. Below, &quot;Connected apps&quot; lists ChatGPT with the permissions sam.read, sam.write and offline_access, when it was connected and last used, and a Revoke button."
      />
    </picture>
 

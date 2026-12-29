@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -84,13 +85,13 @@ func TestAccountsOnARealMac(t *testing.T) {
 	timed("agents", func() error { return l.Warm(ctx, "http://127.0.0.1:9") })
 
 	r := newRigAt(t, l, layout)
-	listener, err := listenForSlots(layout.BrokerSocket())
+	listener, err := listenForSlots(ctx, layout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// What the broker answered: a call it accepts carries the slot's secret, so the agent has it.
 	brokered := make(chan string, 100)
-	go func() {
+	serve := func(listener net.Listener) {
 		_ = http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			answer := &brokerAnswer{ResponseWriter: w, status: http.StatusOK}
 			r.broker.ServeHTTP(answer, req)
@@ -99,7 +100,8 @@ func TestAccountsOnARealMac(t *testing.T) {
 			default:
 			}
 		}))
-	}()
+	}
+	go serve(listener)
 	start := func(slot *Slot, err error) {
 		t.Helper()
 		if err != nil {
@@ -196,6 +198,8 @@ func TestAccountsOnARealMac(t *testing.T) {
 		t.Errorf("SAM was told a Mac slot is shielded: %v", calls)
 	}
 
+	go serve(onlyRunningChatsGetIn(t, l, in))
+
 	// Its agent ends, and it puts others in the agent's place: a program of root's, and its neighbour.
 	// macOS says who listens, so neither gets what is meant for it, and the agent starts again.
 	for _, stranger := range []string{layout.BrokerSocket(), l.socket(second.UserID - firstUserID)} {
@@ -268,6 +272,11 @@ func TestAccountsOnARealMac(t *testing.T) {
 	if left, _ := output(ctx, "/usr/bin/pgrep", "-U", strconv.Itoa(first.UserID)); left != "" {
 		t.Errorf("a sleeping workspace still runs %q", left)
 	}
+	for _, path := range []string{layout.Chats(), layout.BrokerSocket()} {
+		if users, err := (macEntries{}).List(ctx, path); err != nil || !slices.Equal(users, []string{accountName(second.UserID - firstUserID)}) {
+			t.Errorf("while one workspace sleeps, %s is open to %v (%v)", path, users, err)
+		}
+	}
 	r.slots.tidy(ctx, keptRules{Days: 7, DiskPercent: 100})
 	if kept := r.slots.kept(); len(kept) != 1 || kept[0].Bytes < 4096 {
 		t.Errorf("kept: %+v", kept)
@@ -299,6 +308,77 @@ func TestAccountsOnARealMac(t *testing.T) {
 	if err := l.RemoveAll(ctx); err != nil {
 		t.Error(err)
 	}
+}
+
+// onlyRunningChatsGetIn makes the Mac what an earlier version of SAM left, with chats that run, and starts
+// the service anew. It returns the service's new socket, which nobody serves yet.
+func onlyRunningChatsGetIn(t *testing.T, l accountLauncher, in func(id, script string) (string, error)) net.Listener {
+	t.Helper()
+	ctx, socket, chats := t.Context(), l.layout.BrokerSocket(), l.layout.Chats()
+	number, err := l.number(l.layout.SlotDir("LIVE1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// curl's 7 is a connection that was not made. A socket that takes it and says nothing is a 28.
+	connect := "/usr/bin/curl -s -m 2 -o /dev/null --unix-socket " + socket + " http://sam/; [ $? = 7 ] && echo refused || echo connected"
+	enter := "/bin/test -x " + filepath.Join(chats, strconv.Itoa(number)) + " && echo entered || echo refused"
+	see := "/usr/bin/stat " + filepath.Join(chats, strconv.Itoa(number)) + " >/dev/null 2>&1 && echo seen || echo refused"
+	// Every chat has a port for its own calls to SAM, which leads to the same socket. This is LIVE1's.
+	// macOS drops what the packet filter blocks here, without an answer, so only the time tells: 0 is never connected.
+	call := "[ $(/usr/bin/curl -s -m 2 -o /dev/null -w '%{time_connect}' http://127.0.0.1:" + strconv.Itoa(portsOf(number).Broker) +
+		"/) = 0.000000 ] && echo refused || echo connected"
+	strangers := func(when, want string) {
+		t.Helper()
+		for _, user := range []string{"nobody", os.Getenv("SUDO_USER")} {
+			for _, script := range []string{connect, see, call} {
+				got, err := output(ctx, "/usr/bin/sudo", "-u", user, "/bin/sh", "-c", script)
+				if err != nil || (got == "refused") != (want == "refused") {
+					t.Errorf("%s, %s: %q (%v), want %s: %s", when, user, got, err, want, script)
+				}
+			}
+		}
+	}
+	running := func(when string) {
+		t.Helper()
+		for id, want := range map[string]string{"LIVE1": "connected", "LIVE2": "refused"} {
+			if got, err := in(id, call); err != nil || got != want {
+				t.Errorf("%s, %s and the port of LIVE1: %q (%v), want %s", when, id, got, err, want)
+			}
+		}
+		for _, id := range []string{"LIVE1", "LIVE2"} {
+			if got, err := in(id, connect); err != nil || got != "connected" {
+				t.Errorf("%s, %s and the socket: %q (%v)", when, id, got, err)
+			}
+		}
+		if got, err := in("LIVE1", enter); err != nil || got != "entered" {
+			t.Errorf("%s, LIVE1 and its folder: %q (%v)", when, got, err)
+		}
+	}
+	strangers("while chats run", "refused")
+	running("while chats run")
+
+	// As an earlier version left it. The entry is of a chat that ended while the service was away.
+	if err := errors.Join(command(ctx, "/bin/chmod", "-N", chats, socket), os.Chmod(chats, 0o711), os.Chmod(socket, 0o666),
+		l.createAccount(ctx, 9, noHome), macEntries{}.Add(ctx, chats, accountName(9), aclEnter),
+		command(ctx, "/sbin/pfctl", "-a", samToolsAnchor(), "-F", "rules")); err != nil {
+		t.Fatal(err)
+	}
+	strangers("before the update", "in")
+	if _, err := newAccountLauncher(ctx, l.layout); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := listenForSlots(ctx, l.layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strangers("after the update", "refused")
+	running("after the update")
+	for _, path := range []string{chats, socket} {
+		if users, err := (macEntries{}).List(ctx, path); err != nil || len(users) != 2 || slices.Contains(users, accountName(9)) {
+			t.Errorf("after the update, %s is open to %v (%v)", path, users, err)
+		}
+	}
+	return listener
 }
 
 type brokerAnswer struct {

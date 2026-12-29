@@ -16,7 +16,12 @@
  */
 import { expect, type Page, type Route, test } from '@playwright/test';
 
-import { makeMockUser, seedTheme } from './audit-helpers';
+import {
+  assertNoClippedOverflow,
+  assertNoOverflow,
+  makeMockUser,
+  seedTheme,
+} from './audit-helpers';
 import { expandScrollContainers } from './automation-audit-helpers';
 import { docsShot, opaqueBackdrop } from './docs-shot';
 import { buildResourceScenario } from './resource-timeline-scenarios';
@@ -656,6 +661,70 @@ test('docs: session resources drawer on mobile', async ({ page }) => {
   await openResources(page);
   // The drawer is full-screen on mobile, so the page IS the drawer.
   await docsShot(page, 'session-resources-drawer-mobile');
+});
+
+test('docs: session resources drawer zoomed to 15 minutes', async ({ page }) => {
+  test.skip(isMobile(page), 'desktop capture');
+  const drawer = await openResources(page);
+  await drawer
+    .getByRole('button', { name: /Zoom to ±5m/ })
+    .first()
+    .click();
+  await drawer.getByRole('button', { name: '15m', exact: true }).click();
+  await expect(drawer.getByText('Whole session', { exact: true })).toHaveCount(0);
+  // Back up to the summary: the zoom buttons sit below the panels.
+  await drawer.getByText(/active over 27h/).scrollIntoViewIfNeeded();
+  await opaqueBackdrop(page);
+  await page.mouse.move(2, 2);
+  await assertNoOverflow(page);
+  await assertNoClippedOverflow(page);
+  await docsShot(page, 'session-resources-zoomed', drawer);
+});
+
+/** One destination the project's chats contacted, first seen `daysAgo` days ago. */
+function destination(host: string, daysAgo: number, connections: number, receivedMb: number) {
+  return {
+    host,
+    port: 443,
+    connections,
+    sentBytes: connections * 2_300,
+    receivedBytes: receivedMb * 1024 ** 2,
+    firstSeen: Date.now() - daysAgo * 86_400_000 - 3 * 3_600_000,
+    lastSeen: Date.now() - 20 * 60_000,
+    sessionIds: [SESSION_ID],
+  };
+}
+
+test('docs: destinations the project contacted for the first time today', async ({ page }) => {
+  test.skip(isMobile(page), 'desktop capture');
+  const drawer = await openResources(page);
+  await page.route(`**/api/projects/${PROJECT_ID}/network-audit`, (route) =>
+    route.fulfill({
+      json: {
+        retentionDays: 7,
+        coverage: 'Only HTTPS connections through the workspace proxy are included.',
+        truncated: false,
+        previews: [{ source: 'FR', port: 3000, requests: 14, lastSeen: Date.now() - 3_600_000 }],
+        rows: [
+          destination('registry.npmjs.org', 5, 212, 148),
+          destination('github.com', 6, 64, 37),
+          destination('api.payments.example.com', 0, 9, 1),
+          destination('cdn.fonts.example.net', 0, 3, 4),
+        ],
+      },
+    })
+  );
+  await drawer.getByRole('button', { name: 'Project network' }).click();
+  await drawer.getByRole('button', { name: /New · 24h/ }).click();
+  await expect(drawer.getByText('registry.npmjs.org')).toHaveCount(0);
+  await expect(drawer.getByText('cdn.fonts.example.net')).toBeVisible();
+  await drawer.getByText('api.payments.example.com').click();
+  await expect(drawer.getByRole('link', { name: 'This chat' })).toBeVisible();
+  await opaqueBackdrop(page);
+  await page.mouse.move(2, 2);
+  await assertNoOverflow(page);
+  await assertNoClippedOverflow(page);
+  await docsShot(page, 'project-network', drawer);
 });
 
 // ---------------------------------------------------------------------------
