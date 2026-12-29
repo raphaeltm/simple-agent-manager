@@ -17,6 +17,7 @@ import { getProjectStatus, getProjectStatusDef } from './get-project-status';
 import { getResourceHistory, getResourceHistoryDef } from './get-resource-history';
 import { getSessionMessages, getSessionMessagesDef } from './get-session-messages';
 import { getTaskDetails, getTaskDetailsDef } from './get-task-details';
+import { listAccounts, listDispatchAccountsDef } from './list-dispatch-accounts';
 import { listIdeas, listIdeasDef } from './list-ideas';
 import { listPolicies, listPoliciesDef } from './list-policies';
 import { listProjects, listProjectsDef } from './list-projects';
@@ -42,6 +43,7 @@ export const SAM_TOOLS: AnthropicToolDef[] = [
   searchTasksDef,
   searchConversationHistoryDef,
   dispatchTaskDef,
+  listDispatchAccountsDef,
   getTaskDetailsDef,
   createMissionDef,
   getMissionDef,
@@ -82,6 +84,7 @@ const toolHandlers: Record<string, ToolHandler> = {
   search_tasks: searchTasks as ToolHandler,
   search_conversation_history: searchConversationHistory as ToolHandler,
   dispatch_task: dispatchTask as unknown as ToolHandler,
+  list_dispatch_accounts: listAccounts,
   get_task_details: getTaskDetails as ToolHandler,
   create_mission: createMission as ToolHandler,
   get_mission: getMission as ToolHandler,
