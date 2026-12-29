@@ -227,6 +227,7 @@ func New(cfg *config.Config) (*Server, error) {
 		deployEngines:       make(map[string]*deploy.Engine),
 		deployRetiring:      make(map[string]bool),
 	}
+	s.acpConfig.SamTools.SharedNamespaceID = s.sharedWorkspaceNamespaceID
 	s.configureDevcontainerCache()
 	s.sessionManualInteractionConfig = make(map[string]acp.AcpInteractionRuntimeConfig)
 	if resourceGuard != nil {

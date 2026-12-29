@@ -17,11 +17,11 @@ on:
         required: true
         type: string
       cutover_at:
-        description: 'Future Unix second aligned with the live MCP window (same value on retries)'
+        description: 'Cutover (Unix second): the stored rateCutoverAt where migration 0288 applied; otherwise a future second aligned with the live MCP window (same value on retries)'
         required: true
         type: string
       publish:
-        description: 'Publish once after recorded quiet-window and release gates; false is read-only preflight'
+        description: 'Only for releases before migration 0288, which publishes the record itself: publish once after recorded quiet-window and release gates; false is read-only preflight'
         required: true
         type: boolean
         default: false

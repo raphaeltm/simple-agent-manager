@@ -201,6 +201,9 @@ func (s *Server) validateWorktreePath(ctx context.Context, workspaceID, containe
 
 func (s *Server) resolveWorktreeWorkDir(r *http.Request, workspaceID, containerID, user, defaultWorkDir string) (string, error) {
 	requested := strings.TrimSpace(r.URL.Query().Get("worktree"))
+	if r.URL.Query().Get(pathConfinementParam) == pathConfinementWorkDir {
+		return s.confinedWorkDir(r.Context(), containerID, user, defaultWorkDir, requested)
+	}
 	return s.resolveExplicitWorktreeWorkDir(r.Context(), workspaceID, containerID, user, defaultWorkDir, requested)
 }
 

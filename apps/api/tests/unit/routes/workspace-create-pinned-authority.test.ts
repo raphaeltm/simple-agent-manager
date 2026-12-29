@@ -157,3 +157,52 @@ describe('workspace creation pinned to your own machine', () => {
     expect(workspacesNamed('foreign')).toBe(0);
   });
 });
+
+describe('workspace creation pinned to a node that has not confirmed its Docker mode', () => {
+  const setDockerMode = (
+    f: Awaited<ReturnType<typeof pinnedHost>>['f'],
+    mode: string | null,
+    applied: string | null,
+    problem: string | null
+  ) =>
+    f.sqlite
+      .prepare(
+        `UPDATE nodes SET docker_mode = ?, docker_mode_applied = ?, docker_mode_problem = ?
+         WHERE id = 'host'`
+      )
+      .run(mode, applied, problem);
+
+  it.each([
+    { name: 'no report yet', applied: null, problem: null },
+    { name: 'a reported problem', applied: 'rootless', problem: 'metadata rule missing' },
+    { name: 'the root daemon reported', applied: 'root', problem: null },
+  ])('answers 400 and persists nothing: $name', async ({ name, applied, problem }) => {
+    const { f, create, workspacesNamed } = await pinnedHost();
+    setDockerMode(f, 'rootless', applied, problem);
+
+    const refused = await create(`refused-${name}`);
+
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(workspacesNamed(`refused-${name}`)).toBe(0);
+  });
+
+  it('places once the node reports the mode it was created for', async () => {
+    const { f, create, workspacesNamed } = await pinnedHost();
+    setDockerMode(f, 'rootless', 'rootless', null);
+
+    const placed = await create('rootless-confirmed');
+
+    expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+    expect(workspacesNamed('rootless-confirmed')).toBe(1);
+  });
+
+  it('places on a root-daemon node whose agent predates the report', async () => {
+    const { f, create, workspacesNamed } = await pinnedHost();
+    setDockerMode(f, null, null, null);
+
+    const placed = await create('root-unreported');
+
+    expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+    expect(workspacesNamed('root-unreported')).toBe(1);
+  });
+});
