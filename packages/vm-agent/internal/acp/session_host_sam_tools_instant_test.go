@@ -99,23 +99,39 @@ func TestSamToolsProxy_InstantInternalAddressReachesTheAgentWithoutAToken(t *tes
 	}
 }
 
-// Control: a loopback stand-in entry (own Linux) keeps its exemptions without the internal host.
-func TestSamToolsProxy_LoopbackEntryDoesNotExemptTheInternalHost(t *testing.T) {
-	t.Setenv("NO_PROXY", "")
-	t.Setenv("no_proxy", "")
-	f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
-	f.host.config.ContainerResolver = nil
-	f.host.SetMcpServers([]McpServerEntry{
-		{Name: SamMcpServerName, URL: "http://127.0.0.1:41234/mcp", Token: SamToolsStandInPrefix + "abc"},
-	})
-	f.start(t, "")
-	for _, kv := range f.lastStartup(t).envVars {
-		if name, value, _ := strings.Cut(kv, "="); name == "NO_PROXY" {
-			if slices.Contains(strings.Split(value, ","), SamToolsInternalHost) || !slices.Contains(strings.Split(value, ","), "127.0.0.1") {
-				t.Fatalf("NO_PROXY=%q", value)
+// The exemption is added to what the agent would have had, and only for the internal address: a
+// loopback stand-in entry (own Linux) changes nothing.
+func TestSamToolsProxy_HostExemptionKeepsConfiguredOnesAndIsInstantOnly(t *testing.T) {
+	loopback := "http://127.0.0.1:41234/mcp"
+	for name, tc := range map[string]struct{ url, upper, lower, want string }{
+		"adds to both spellings": {instantSamToolsURL, "a.example", "b.example, a.example", "a.example,b.example," + SamToolsInternalHost},
+		"wildcard stays alone":   {instantSamToolsURL, "*", "", "*"},
+		"loopback entry":         {loopback, "a.example", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("NO_PROXY", tc.upper)
+			t.Setenv("no_proxy", tc.lower)
+			f := newSamToolsFixture(t, func(c *SamToolsConfig) { c.Enabled = false })
+			f.host.config.ContainerResolver = nil
+			f.host.SetMcpServers([]McpServerEntry{{Name: SamMcpServerName, URL: tc.url, Token: SamToolsStandInPrefix + "abc"}})
+			f.start(t, "")
+			env := f.lastStartup(t).envVars
+			if !slices.Contains(env, SamToolsURLEnvVar+"="+tc.url) {
+				t.Fatal("the agent did not start with the local SAM tools address")
 			}
-			return
-		}
+			var got []string
+			for _, kv := range env {
+				if name, value, _ := strings.Cut(kv, "="); strings.EqualFold(name, "NO_PROXY") {
+					got = append(got, value)
+				}
+			}
+			want := []string{tc.want, tc.want}
+			if tc.want == "" {
+				want = nil // the agent inherits this process's own
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("proxy exemptions set for the agent: %q, want %q", got, want)
+			}
+		})
 	}
-	t.Fatal("NO_PROXY not set for a local entry")
 }

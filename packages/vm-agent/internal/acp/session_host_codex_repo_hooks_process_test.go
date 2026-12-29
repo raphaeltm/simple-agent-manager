@@ -36,7 +36,7 @@ func TestCodexRunsRepositoryHooksWithSAMConfig(t *testing.T) {
 	}
 	t.Run("SAM config runs the repository hooks", func(t *testing.T) {
 		repo := codexHookProbeRepo(t)
-		env, err := buildCodexACPManagedConfigEnv(&agentSettingsPayload{Model: "gpt-6.1-sol"}, codexLocalRoutes{})
+		env, err := buildCodexACPManagedConfigEnv(&agentSettingsPayload{Model: "gpt-6.1-sol"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestCodexRunsRepositoryHooksWithSAMConfig(t *testing.T) {
 	})
 	t.Run("a write under governed paths is refused once with the rules attached", func(t *testing.T) {
 		repo := codexHookProbeRepo(t)
-		env, err := buildCodexACPManagedConfigEnv(&agentSettingsPayload{Model: "gpt-6.1-sol"}, codexLocalRoutes{})
+		env, err := buildCodexACPManagedConfigEnv(&agentSettingsPayload{Model: "gpt-6.1-sol"})
 		if err != nil {
 			t.Fatal(err)
 		}

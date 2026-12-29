@@ -731,7 +731,6 @@ func (h *SessionHost) stopCurrentAgentLocked() {
 	h.credAuthFilePath = ""
 	h.credKind = ""
 	h.clearOpencodeUsageProbeKey()
-	h.samTools.ai.Store(nil) // no agent, no AI calls: what it left running must not keep spending
 }
 
 // persistAcpSessionID saves the ACP session ID for reconnection support.

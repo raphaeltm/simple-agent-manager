@@ -16,8 +16,6 @@ const (
 	codexManagedMcpEndMarker   = "# END SAM MANAGED MCP"
 	codexProxyProviderID       = "sam-openai"
 	codexProxyProviderEnvKey   = "OPENAI_API_KEY"
-	codexProxyProviderName     = "SAM OpenAI Proxy"
-	codexProxyProviderWireAPI  = "responses"
 )
 
 type codexProxyProviderConfig struct {
@@ -250,10 +248,10 @@ func generateCodexProxyProviderConfig(config *codexProxyProviderConfig) string {
 	}
 	b.WriteString(fmt.Sprintf("model_provider = \"%s\"\n\n", codexProxyProviderID))
 	b.WriteString(fmt.Sprintf("[model_providers.%s]\n", codexProxyProviderID))
-	b.WriteString(fmt.Sprintf("name = \"%s\"\n", codexProxyProviderName))
+	b.WriteString("name = \"SAM OpenAI Proxy\"\n")
 	b.WriteString(fmt.Sprintf("base_url = \"%s\"\n", tomlEscapeBasicString(config.baseURL)))
 	b.WriteString(fmt.Sprintf("env_key = \"%s\"\n", codexProxyProviderEnvKey))
-	b.WriteString(fmt.Sprintf("wire_api = \"%s\"\n\n", codexProxyProviderWireAPI))
+	b.WriteString("wire_api = \"responses\"\n\n")
 	return b.String()
 }
 

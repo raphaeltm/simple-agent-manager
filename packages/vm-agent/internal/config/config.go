@@ -285,7 +285,6 @@ type Config struct {
 	McpTokenRenewalSettlingWindow time.Duration
 	// Local SAM tools proxy (sam_tools_proxy.go).
 	SamToolsProxyEnabled               bool
-	SamAIProxyLocalEnabled             bool
 	SamToolsProxyResponseHeaderTimeout time.Duration
 	SamToolsProxyReadHeaderTimeout     time.Duration
 	SamToolsProxyMaxIdleConnsPerHost   int

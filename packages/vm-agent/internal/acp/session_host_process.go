@@ -328,7 +328,6 @@ func (h *SessionHost) clearCurrentAgentSessionLocked() {
 	// heartbeat at the detach boundary so a crash whose restart never reaches
 	// attachACPConnection cannot renew an active lease forever.
 	h.clearHarnessWork()
-	h.samTools.ai.Store(nil) // a restart opens its own route; without one nothing may keep spending
 	h.process = nil
 	h.acpConn = nil
 	h.setSessionIDLocked("")

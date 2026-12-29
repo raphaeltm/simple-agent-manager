@@ -24,29 +24,31 @@ import (
 	"github.com/workspace/vm-agent/internal/samtools"
 )
 
-// samEndpoint stands in for https://api.<domain>/mcp and records what it receives.
+// samEndpoint stands in for https://api.<domain>/mcp and records the Authorization it receives.
 type samEndpoint struct {
 	*httptest.Server
-	mcp fakeMcpServer
+	mu    sync.Mutex
+	auths []string
 }
 
 func newSamEndpoint(t *testing.T) *samEndpoint {
 	t.Helper()
 	e := &samEndpoint{}
-	e.Server = httptest.NewTLSServer(&e.mcp)
+	e.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		e.auths = append(e.auths, r.Header.Get("Authorization"))
+		e.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}`)
+	}))
 	t.Cleanup(e.Close)
 	return e
 }
 
-// seen is the Authorization of every call.
 func (e *samEndpoint) seen() []string {
-	_, auths := e.mcp.seen()
-	return auths
-}
-
-func (e *samEndpoint) methods() []string {
-	methods, _ := e.mcp.seen()
-	return methods
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.auths...)
 }
 
 // mcpCapturingAgent is a minimal ACP agent that records the mcpServers of each session request.
