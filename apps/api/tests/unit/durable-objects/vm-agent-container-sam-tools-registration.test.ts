@@ -87,11 +87,46 @@ describe('Instant SAM tools interception chain', () => {
     expect(forwarded.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
-  it('attack: another chat’s session id is refused and nothing is forwarded', async () => {
+  it('attack: another chat’s session id is refused, logged by cause, and nothing is forwarded', async () => {
+    const logged = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const object = containerObject({ agentSessionId: OWNER_SESSION, token: TOKEN });
     const { env } = envWith(object);
 
     const res = await registeredHandler()(call('/s/01OTHERCHATSESSIONBBBBBBBBB/mcp'), env, {
+      containerId: CONTAINER_ID,
+      className: 'VmAgentContainer',
+    });
+
+    expect(res.status).toBe(404);
+    expect(object.loopback).not.toHaveBeenCalled();
+    const line = JSON.stringify(logged.mock.calls);
+    expect(line).toContain('sam_tools.outbound_refused');
+    expect(line).toContain('foreign_session');
+    expect(line).not.toContain(TOKEN);
+    logged.mockRestore();
+  });
+
+  it.each(['GET', 'DELETE'])('forwards a body-less %s of the MCP transport', async (method) => {
+    const object = containerObject({ agentSessionId: OWNER_SESSION, token: TOKEN });
+    const res = await registeredHandler()(
+      new Request(`http://${SAM_TOOLS_INTERNAL_HOST}/s/${OWNER_SESSION}/mcp`, {
+        method,
+        headers: { accept: 'text/event-stream', 'mcp-session-id': 'mcp-1' },
+      }),
+      envWith(object).env,
+      { containerId: CONTAINER_ID, className: 'VmAgentContainer' }
+    );
+
+    expect(res.status).toBe(200);
+    const forwarded = object.loopback.mock.calls[0][0];
+    expect(forwarded.method).toBe(method);
+    expect(forwarded.body).toBeNull();
+    expect(forwarded.headers.get('mcp-session-id')).toBe('mcp-1');
+  });
+
+  it('refuses an address with a malformed percent escape', async () => {
+    const object = containerObject({ agentSessionId: OWNER_SESSION, token: TOKEN });
+    const res = await registeredHandler()(call('/s/%E0%A4%A/mcp'), envWith(object).env, {
       containerId: CONTAINER_ID,
       className: 'VmAgentContainer',
     });

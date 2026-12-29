@@ -20,7 +20,6 @@ const recoveryMocks = vi.hoisted(() => ({
   prepareRestoreMcp: vi.fn(),
   loadRestoreWorkspace: vi.fn(),
   revokeRestoreMcp: vi.fn(),
-  samToolsSwitch: vi.fn(),
 }));
 
 vi.mock('../../../src/durable-objects/vm-agent-container-recovery', async (importOriginal) => {
@@ -60,13 +59,6 @@ vi.mock('../../../src/services/instant-restore-workspace', () => ({
   loadInstantRestoreWorkspace: recoveryMocks.loadRestoreWorkspace,
 }));
 
-vi.mock('../../../src/services/instant-sam-tools-local-address', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('../../../src/services/instant-sam-tools-local-address')
-  >()),
-  isInstantSamToolsLocalAddressSwitchEnabled: recoveryMocks.samToolsSwitch,
-}));
-
 vi.mock('../../../src/services/session-restore-mcp', () => ({
   prepareSessionRestoreMcp: recoveryMocks.prepareRestoreMcp,
 }));
@@ -90,6 +82,7 @@ vi.mock('../../../src/durable-objects/vm-agent-container-runtime', async (import
   };
 });
 
+import * as schema from '../../../src/db/schema';
 import { VmAgentContainer } from '../../../src/durable-objects/vm-agent-container';
 import {
   RUNTIME_RECOVERY_DEGRADED_MESSAGE,
@@ -98,7 +91,10 @@ import {
 import { SAM_TOOLS_AUTH_KEY } from '../../../src/durable-objects/vm-agent-container-sam-tools-forward';
 import type { Env } from '../../../src/env';
 import { buildAcpInteractionRuntimeConfig } from '../../../src/services/acp-interaction-runtime-config';
+import { invalidateAdminSettings, updateAdminSettings } from '../../../src/services/admin-settings';
 import { SessionRecoveryAuthorityRevokedError } from '../../../src/services/session-recovery-authority';
+import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
+import { createSchemaTables } from '../../helpers/sqlite-d1';
 
 const launchConfig = {
   nodeId: 'node-1',
@@ -302,7 +298,6 @@ beforeEach(() => {
   recoveryMocks.signCallbackToken.mockResolvedValue('fresh-workspace-token');
   recoveryMocks.signNodeManagementToken.mockResolvedValue({ token: 'management-token' });
   recoveryMocks.commitWake.mockResolvedValue(undefined);
-  recoveryMocks.samToolsSwitch.mockResolvedValue(true);
   recoveryMocks.revokeRestoreMcp.mockResolvedValue(undefined);
   recoveryMocks.loadRestoreWorkspace.mockResolvedValue({
     workspaceId: 'workspace-1',
@@ -328,7 +323,26 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('SAM tools auth on wake', () => {
   const endedEntry = [{ agentSessionId: 'ended-session', token: 'ended-token' }];
+  const internalEntry = {
+    name: 'sam-mcp',
+    url: 'http://sam-tools.internal/s/agent-session-1/mcp',
+    token: 'sam-slot-stand-in.internal',
+  };
+  let settings: ReturnType<typeof createAdminSettingsEnv>;
 
+  beforeEach(async () => {
+    settings = createAdminSettingsEnv({ BASE_DOMAIN: 'example.test' });
+    createSchemaTables(settings.sqlite, [schema.mcpConnections]);
+    invalidateAdminSettings(settings.env);
+    // The real preparation: it mints and stores the woken session's token and builds its entry.
+    const actual = await vi.importActual<
+      typeof import('../../../src/services/session-restore-mcp')
+    >('../../../src/services/session-restore-mcp');
+    recoveryMocks.prepareRestoreMcp.mockImplementation(actual.prepareSessionRestoreMcp);
+  });
+  afterEach(() => settings.sqlite.close());
+
+  /** Wakes the container; returns every body sent into it and the one token SAM minted. */
   async function wake(capabilities: Record<string, unknown>) {
     const { fake, values } = makeRecoveryFake({
       capabilityResponse: Response.json({
@@ -336,45 +350,72 @@ describe('SAM tools auth on wake', () => {
         ...capabilities,
       }),
     });
+    Object.assign(fake.env, settings.env);
     values.set(SAM_TOOLS_AUTH_KEY, endedEntry);
-    const recordedAtCreate: unknown[] = [];
+    let recordedAtCreate: unknown;
+    const sent = new Map<string, string>();
     const containerFetch = fake.containerFetch.getMockImplementation()!;
     fake.containerFetch.mockImplementation(async (request: Request) => {
-      if (new URL(request.url).pathname.endsWith('/agent-sessions')) {
-        recordedAtCreate.push(values.get(SAM_TOOLS_AUTH_KEY));
-      }
+      const step = new URL(request.url).pathname.split('/').at(-1)!;
+      sent.set(step, await request.clone().text());
+      if (step === 'agent-sessions') recordedAtCreate = values.get(SAM_TOOLS_AUTH_KEY);
       return containerFetch(request);
     });
+
     expect(await callEnsureAwake(fake)).toMatchObject({ ok: true, status: 'running' });
-    expect(recordedAtCreate).toHaveLength(1);
-    return recordedAtCreate[0];
+
+    const { keys } = await settings.env.KV.list({ prefix: 'mcp:' });
+    expect(keys).toHaveLength(1);
+    return { recordedAtCreate, sent, token: keys[0]!.name.slice('mcp:'.length) };
   }
+  const deliveredEntry = (sent: Map<string, string>) =>
+    JSON.parse(sent.get('agent-sessions')!).mcpServers[0];
 
-  it('records only the woken session’s fresh token, before the session is created', async () => {
-    expect(await wake({ samToolsLocalAddress: true })).toEqual([
-      { agentSessionId: 'agent-session-1', token: 'fresh-restore-mcp-token' },
+  it('restore: sends the address and records only the fresh token, before the session exists', async () => {
+    const { recordedAtCreate, sent, token } = await wake({ samToolsLocalAddress: true });
+
+    expect(recordedAtCreate).toEqual([{ agentSessionId: 'agent-session-1', token }]);
+    expect(deliveredEntry(sent)).toEqual(internalEntry);
+    expect([...sent.keys()]).toEqual([
+      'agent-capabilities',
+      'workspaces',
+      'agent-sessions',
+      'restore',
     ]);
-    expect(recoveryMocks.prepareRestoreMcp).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ samToolsInternalAddress: true })
-    );
+    expect([...sent.values()].join()).not.toContain(token);
   });
 
-  it('an image without the capability keeps the direct entry and records nothing', async () => {
-    expect(await wake({})).toEqual([]);
-    expect(recoveryMocks.prepareRestoreMcp).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ samToolsInternalAddress: false })
-    );
+  it('fresh start: sends the address and never the token', async () => {
+    recoveryMocks.transcriptStart.mockImplementation(async (_env, input) => ({
+      agentType: 'codex',
+      mcpServers: input.mcpServers,
+    }));
+    const { sent, token } = await wake({ samToolsLocalAddress: true });
+
+    expect(JSON.parse(sent.get('start')!).mcpServers).toEqual([internalEntry]);
+    expect([...sent.values()].join()).not.toContain(token);
   });
 
-  it('the setting off keeps the direct entry and records nothing', async () => {
-    recoveryMocks.samToolsSwitch.mockResolvedValue(false);
-    expect(await wake({ samToolsLocalAddress: true })).toEqual([]);
-    expect(recoveryMocks.prepareRestoreMcp).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ samToolsInternalAddress: false })
-    );
+  it('an image without the capability gets the direct entry and records nothing', async () => {
+    const { recordedAtCreate, sent, token } = await wake({});
+
+    expect(recordedAtCreate).toEqual([]);
+    expect(deliveredEntry(sent)).toEqual({
+      name: 'sam-mcp',
+      url: 'https://api.example.test/mcp',
+      token,
+    });
+  });
+
+  it('the setting off gives the direct entry and records nothing', async () => {
+    await updateAdminSettings(settings.env, {
+      changes: [{ name: 'chat.instantSamToolsLocalAddressEnabled', value: false }],
+      actorUserId: 'admin',
+    });
+    const { recordedAtCreate, sent, token } = await wake({ samToolsLocalAddress: true });
+
+    expect(recordedAtCreate).toEqual([]);
+    expect(deliveredEntry(sent)).toMatchObject({ url: 'https://api.example.test/mcp', token });
   });
 });
 

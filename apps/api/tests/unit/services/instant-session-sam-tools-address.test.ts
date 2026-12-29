@@ -24,7 +24,6 @@ const mocks = vi.hoisted(() => ({
     transitionAcpSession: vi.fn(),
     failSession: vi.fn(),
   },
-  recordSamToolsAuth: vi.fn(),
   container: {
     destroyVmAgentContainer: vi.fn(),
     getVmAgentContainer: vi.fn(),
@@ -63,6 +62,7 @@ import type { Env } from '../../../src/env';
 import { invalidateAdminSettings, updateAdminSettings } from '../../../src/services/admin-settings';
 import { launchInstantSession } from '../../../src/services/instant-session';
 import { createAdminSettingsEnv } from '../../helpers/admin-settings-env';
+import { createSamToolsContainers } from '../../helpers/sam-tools-containers';
 
 const REAL_TOKEN = 'real-sam-tools-token';
 const INTERNAL_ENTRY = {
@@ -73,6 +73,7 @@ const INTERNAL_ENTRY = {
 
 let sqlite: Database.Database;
 let env: Env;
+let containers: ReturnType<typeof createSamToolsContainers>;
 
 function fakeDb() {
   const written = () =>
@@ -131,10 +132,10 @@ beforeEach(() => {
   mocks.projectData.failSession.mockResolvedValue(undefined);
   mocks.container.destroyVmAgentContainer.mockResolvedValue(undefined);
   mocks.nodeAgent.nodeAgentRequest.mockReset().mockResolvedValue({ samToolsLocalAddress: true });
-  mocks.recordSamToolsAuth.mockReset().mockResolvedValue(undefined);
-  mocks.container.getVmAgentContainer.mockReturnValue({
-    recordSamToolsAuth: mocks.recordSamToolsAuth,
-  });
+  containers = createSamToolsContainers('example.com');
+  mocks.container.getVmAgentContainer.mockImplementation((_env: Env, nodeId: string) =>
+    containers.of(nodeId)
+  );
   ({ sqlite, env } = createAdminSettingsEnv({
     BASE_DOMAIN: 'example.com',
     CF_CONTAINER_ENABLED: 'true',
@@ -149,12 +150,34 @@ describe('SAM tools of a starting Instant chat', () => {
 
     expect(sentToContainer()).toContain(JSON.stringify(INTERNAL_ENTRY));
     expect(sentToContainer()).not.toContain(REAL_TOKEN);
-    expect(mocks.container.getVmAgentContainer).toHaveBeenCalledWith(env, 'node-1');
-    expect(mocks.recordSamToolsAuth).toHaveBeenCalledExactlyOnceWith('agent-session-1', REAL_TOKEN);
+    const { recordSamToolsAuth } = containers.of('node-1');
+    expect(recordSamToolsAuth).toHaveBeenCalledExactlyOnceWith('agent-session-1', REAL_TOKEN);
     // The token must be in place before the agent can make its first call.
-    expect(mocks.recordSamToolsAuth.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(recordSamToolsAuth.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.nodeAgent.createAgentSessionOnNode.mock.invocationCallOrder[0]
     );
+    // The question about the capability goes to this chat's own container, as its user.
+    expect(mocks.nodeAgent.nodeAgentRequest).toHaveBeenCalledExactlyOnceWith(
+      'node-1',
+      env,
+      '/workspaces/workspace-1/agent-capabilities',
+      expect.objectContaining({ userId: 'user-1', workspaceId: 'workspace-1' })
+    );
+  });
+
+  it('answers a call to the address it sent with the token it kept, in that container only', async () => {
+    await launch();
+    const [entry] = mocks.nodeAgent.createAgentSessionOnNode.mock.calls[0].at(8) as [
+      { url: string },
+    ];
+
+    expect((await containers.callFrom('node-1', entry.url)).status).toBe(200);
+    const [forwarded] = containers.loopback.mock.calls[0]!;
+    expect(forwarded.url).toBe('https://api.example.com/mcp');
+    expect(forwarded.headers.get('authorization')).toBe(`Bearer ${REAL_TOKEN}`);
+
+    expect((await containers.callFrom('node-2', entry.url)).status).toBe(404);
+    expect(containers.loopback).toHaveBeenCalledOnce();
   });
 
   it('with the setting turned off sends the direct configuration, as before', async () => {
@@ -168,7 +191,7 @@ describe('SAM tools of a starting Instant chat', () => {
     expect(sentToContainer()).toContain(REAL_TOKEN);
     expect(sentToContainer()).toContain('https://api.example.com/mcp');
     expect(sentToContainer()).not.toContain('sam-tools.internal');
-    expect(mocks.recordSamToolsAuth).not.toHaveBeenCalled();
+    expect(containers.of('node-1').recordSamToolsAuth).not.toHaveBeenCalled();
     expect(mocks.nodeAgent.nodeAgentRequest).not.toHaveBeenCalled();
   });
 
@@ -178,7 +201,7 @@ describe('SAM tools of a starting Instant chat', () => {
     await launch();
 
     expect(sentToContainer()).toContain(REAL_TOKEN);
-    expect(mocks.recordSamToolsAuth).not.toHaveBeenCalled();
+    expect(containers.of('node-1').recordSamToolsAuth).not.toHaveBeenCalled();
   });
 
   it('never sends the token because the agent could not be asked', async () => {
@@ -191,7 +214,7 @@ describe('SAM tools of a starting Instant chat', () => {
   });
 
   it('starts no session when the token cannot be recorded outside the container', async () => {
-    mocks.recordSamToolsAuth.mockRejectedValue(new Error('storage unavailable'));
+    containers.of('node-1').recordSamToolsAuth.mockRejectedValue(new Error('storage unavailable'));
 
     await expect(launch()).rejects.toThrow('storage unavailable');
 
