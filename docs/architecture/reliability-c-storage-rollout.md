@@ -39,7 +39,17 @@ properties:
   holds); see `scripts/deploy/mcp-rate-window-guard.ts`. A never-activated installation whose
   running Worker uses another window is exposed between migration 0288 and the Worker switch (both
   deploy paths migrate first), so the refusal tells the operator to redeploy the current version
-  with the window removed before updating. Neither staging installation sets the variable
+  with the window removed before updating. Tests show the guard runs before any migration on both
+  paths and fails if it is skipped or moved after them: `installer-engine.test.ts` ("generates the
+  Worker config before the migrations") with `sync-wrangler-config.test.ts`, and self-host
+  `deploy-window-guard-order.test.ts`, which runs the real `deploy.ts` against a fake celld. If such
+  a deploy fails after migration 0288 and before the publish, the old Worker answers every SAM tool
+  call with a 500 (`request_error`, `MCP rate window differs from shared activation`) until a Worker
+  with window 60 is live. The way out, also in the configuration reference: with the variable
+  removed, run the same update again (0288 is already applied, so it goes on to the publish), or
+  deploy the previous version without the variable. Every release that has this check (v2026.12.19
+  on) also has the `MCP_RATE_COUNTER` binding, so it can run past the cutover. A Worker rollback
+  does not help, because it brings back the old window. Neither staging installation sets the variable
   (2026-12-29, Worker settings API), and it has no GitHub Environment override; only a
   self-host `secrets.env` or a fork's `wrangler.toml` can set it. The guard does not check a Cloudflare
   Worker secret of that name set by hand: a deploy can see the name but not the value, and a secret

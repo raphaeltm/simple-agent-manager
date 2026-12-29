@@ -94,6 +94,17 @@ operation. After this change the record is always present, so a per-isolate cach
       `route-helpers.ts` pulled in `errors.ts` and the built shared package, which the Validate
       Deploy Scripts job does not build (CI failed on `c8d82ae`; reproduced locally with
       `packages/shared/dist` hidden, and clean that way after the move). No copy of the parser
+- [x] Guard runs before migrations on both deploy paths, shown by tests that fail when the guard
+      is skipped or moved after the migrations. Installer engine: `installer-engine.test.ts`
+      ("generates the Worker config before the migrations": sync before d1-migration-safety, and
+      a failing sync stops at configure-services with no migration or deploy) together with
+      `sync-wrangler-config.test.ts` (the real config generator refuses 30). Self-host:
+      `deploy-window-guard-order.test.ts` runs the real `deploy.ts` with fake celld, pnpm and
+      docker on plaintext and sealed boxes, refusal with no celld call and a control that reaches
+      `celld d1 migrations apply`. Each guard was skipped once and moved after the migrations once,
+      and the refusal tests went red both times. The stuck case (a deploy that fails between
+      0288 and the publish while the old Worker runs another window), what the operator sees and
+      the way out are in the configuration reference and the rollout doc
 - [x] Docs: configuration reference says the window is fixed; `.env.example`; architecture
       overview DO table; runbook (ordering exception, failed deploy, binding audit); workflow
       inputs verify-only after 0288

@@ -1067,6 +1067,16 @@ away also works, but every deploy applies its migrations before it publishes the
 Worker still running the old window refuses every SAM tool call (with a 500) between those two
 steps, and for longer if the deploy fails between them.
 
+If that happens, the deploy reports a failed step after its migrations, every SAM tool call returns
+HTTP 500 `{"error":"INTERNAL_ERROR","message":"Internal server error"}`, and the Worker logs
+`request_error` with the message `MCP rate window differs from shared activation`. To get out of
+it, make sure `MCP_RATE_LIMIT_WINDOW_SECONDS` is removed (or `60`) and run the same update again: its
+migrations are already applied, so it goes on to publish the new Worker, and SAM tool calls work
+again as soon as that Worker is live. If the update keeps failing for another reason, deploy the
+version you ran before, again without the variable: every version recent enough to fail this way
+can run the 60-second window. Rolling the Worker back to its previous version does not help: that version still
+carries the old window.
+
 ### The SAM tools limit is enforced exactly
 
 Each task may make `MCP_RATE_LIMIT` SAM tool calls (120 by default) in each 60-second window. A
