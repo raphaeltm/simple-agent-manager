@@ -20,6 +20,7 @@
  */
 import { processPromptDeliveryAlarm } from '@simple-agent-manager/project-data/internal/do/durability-foundation';
 import { resolveDurableExecutionConfig } from '@simple-agent-manager/project-data/internal/do/durable-execution-config';
+import { runScheduleAlarm } from '@simple-agent-manager/project-data/internal/do/project-event-schedules-runner';
 import {
   claimDuePromptDeliveries,
   type PromptDeliveryResult,
@@ -39,7 +40,12 @@ import { ensureDefaultCapacityPoolsForExistingCredentials } from '../../src/serv
 import { clearCapacityCatalogCache } from '../../src/services/default-capacity-source-credentials';
 import { encrypt } from '../../src/services/encryption';
 import { getNodeBackendBaseUrl } from '../../src/services/node-agent-readiness';
-import { validateProjectEventWakeRecoveryAuthority } from '../../src/services/project-data';
+import {
+  admitProjectEvent,
+  createProjectEventSubscription,
+  createProjectSchedule,
+  validateProjectEventWakeRecoveryAuthority,
+} from '../../src/services/project-data';
 import { resolveSessionRuntimeContract } from '../../src/services/session-runtime-contract';
 import { DefaultVmPromptDeliveryAdapter } from '../../src/services/vm-prompt-delivery-adapter';
 import { ensurePoolsWithStarterMachines } from '../helpers/capacity-pool-picks';
@@ -112,6 +118,7 @@ type DeliveryFixture = Omit<Fixture, 'subscriptionId'> & {
   subscriptionId?: string;
   humanContent?: string;
   originalMessageId?: string;
+  scheduledSourceGuard?: boolean;
 };
 
 /**
@@ -278,7 +285,7 @@ async function provisionReplacementWorkspace(f: DeliveryFixture): Promise<string
 type NodeCall = { method: string; path: string; body: Record<string, unknown> | null };
 
 /** VM agent double for the replacement workspace; the snapshot restore waits for release. */
-function installReplacementVm(f: DeliveryFixture, workspaceId: string) {
+function installReplacementVm(f: DeliveryFixture, workspaceId: string, restored = true) {
   const calls: NodeCall[] = [];
   const restore = { started: false, released: false };
   const base = getNodeBackendBaseUrl(f.nodeId, wakeEnv());
@@ -300,7 +307,14 @@ function installReplacementVm(f: DeliveryFixture, workspaceId: string) {
     if (/\/agent-sessions\/[^/]+\/restore$/.test(url.pathname)) {
       restore.started = true;
       await until(() => restore.released);
-      return Response.json({ status: 'restored' });
+      return Response.json(
+        restored
+          ? { status: 'restored' }
+          : {
+              status: 'degraded',
+              restoredParts: { home: false, repository: false },
+            }
+      );
     }
     const prompt = /\/agent-sessions\/([^/]+)\/prompt$/.exec(url.pathname);
     if (prompt) {
@@ -316,6 +330,7 @@ function installReplacementVm(f: DeliveryFixture, workspaceId: string) {
       restore.released = true;
     },
     prompts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/prompt$/.test(call.path)),
+    starts: () => calls.filter((call) => /\/agent-sessions\/[^/]+\/start$/.test(call.path)),
     stops: () => calls.filter((call) => call.path === `/workspaces/${workspaceId}/stop`),
   };
 }
@@ -401,7 +416,7 @@ function authorityRevocations(warn: ReturnType<typeof vi.spyOn>): Record<string,
  * Wake B through the real runner, fast-forward provisioning, start the real
  * `agent_session` alarm and stop it inside the VM restore. Returns the in-flight alarm.
  */
-async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false) {
+async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false, restored = true) {
   // Agent-message notices steer by default. A steer never wakes a runtime, so the sleeping
   // chat hands it straight to the queue, whose next claim starts the wake.
   if (!alreadyQueued) {
@@ -422,7 +437,7 @@ async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false) {
     currentStep: 'node_selection',
     config: {
       resumeSnapshotChatSessionId: f.b.sessionId,
-      recoverySourceTaskId: f.subscriptionId ? f.b.taskId : null,
+      recoverySourceTaskId: f.subscriptionId || f.scheduledSourceGuard ? f.b.taskId : null,
       recoveryAttemptId: claim?.recovery_attempt_id,
       projectEventWakeGuard: f.subscriptionId
         ? { batchId: f.deliveryId, subscriptionId: f.subscriptionId }
@@ -431,7 +446,7 @@ async function wakeToHeldRestore(f: DeliveryFixture, alreadyQueued = false) {
   });
 
   const workspaceId = await provisionReplacementWorkspace(f);
-  const vm = installReplacementVm(f, workspaceId);
+  const vm = installReplacementVm(f, workspaceId, restored);
   const alarm = runInDurableObject(taskRunner(f.b.taskId), (instance) => instance.alarm());
   await vm.restoreStarted();
   // The midpoint production hit: the replacement agent session already reads running.
@@ -671,6 +686,170 @@ async function publishRecoveredCatalog(f: DeliveryFixture) {
     state: 'complete',
   });
 }
+
+/** Real schedule/event producers; no recovery instructions are supplied by the test. */
+async function withAutomatedWake(
+  kind: 'schedule' | 'event',
+  run: (f: DeliveryFixture) => Promise<void>
+) {
+  await withAgentMessageChannels(async () => {
+    const f = await sleepingConversation();
+    await withProjectDataEnv(f.stub, EVENT_WAKE_FLAGS, async () => {
+      let subscriptionId: string | undefined;
+      if (kind === 'schedule') {
+        const created = await createProjectSchedule(wakeEnv(), f.projectId, {
+          userId: f.memberId,
+          creatorChatSessionId: f.b.sessionId,
+          creator: 'agent',
+          promptAuthor: 'agent',
+          request: {
+            action: {
+              kind: 'message_session',
+              sessionId: f.b.sessionId,
+              prompt: 'Check the scheduled work.',
+            },
+            dueAt: Date.now() + 60_000,
+            displayTimezone: 'UTC',
+            idempotencyKey: 'restore-warning-schedule',
+          },
+        });
+        await runInDurableObject(f.stub, async (_instance, state) => {
+          state.storage.sql.exec(
+            'UPDATE project_schedules SET due_at = ?, next_attempt_at = ? WHERE id = ?',
+            Date.now() - 1,
+            Date.now() - 1,
+            created.schedule.id
+          );
+          await runScheduleAlarm(state.storage.sql, wakeEnv(), {
+            getProjectId: () => f.projectId,
+            transactionSync: (callback) => state.storage.transactionSync(callback),
+            waitUntil: () => {},
+            recalculateAlarm: async () => {},
+            scheduleSummarySync: () => {},
+            broadcastEvent: () => {},
+          });
+        });
+      } else {
+        const created = await createProjectEventSubscription(wakeEnv(), f.projectId, {
+          owner: { type: 'agent', id: f.b.agentSessionId },
+          ownerTaskId: f.b.taskId,
+          idempotencyKey: 'restore-warning-event',
+          filter: {
+            version: 1,
+            source: 'github',
+            eventType: 'check_suite.completed',
+            subjectType: 'pull_request',
+            subjectId: '42',
+          },
+          deliveryPreference: {
+            requested: 'existing_session_prompt',
+            resolved: 'queued_for_prompt_delivery',
+            target: { sessionId: f.b.sessionId, taskId: f.b.taskId, agentId: f.b.agentSessionId },
+          },
+          reason: 'Check CI',
+          expiresAt: null,
+        });
+        subscriptionId = created.subscription.id;
+        await admitProjectEvent(wakeEnv(), f.projectId, {
+          source: 'github',
+          eventType: 'check_suite.completed',
+          subject: { type: 'pull_request', id: '42' },
+          severity: 'info',
+          deliveryKey: 'restore-warning-event',
+          payloadFingerprint: 'sha256:restore-warning',
+          metadata: { conclusion: 'success' },
+          display: { title: 'CI completed' },
+          occurredAt: Date.now(),
+          receivedAt: Date.now(),
+        });
+        await materializeWakes(f.stub, f.projectId);
+      }
+      const rows = await inboxRows(f.stub);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.source_kind).toBe(
+        kind === 'schedule' ? 'scheduled_action' : 'project_event_wake'
+      );
+      await run({
+        ...f,
+        deliveryId: rows[0]!.id,
+        subscriptionId,
+        scheduledSourceGuard: kind === 'schedule',
+      });
+    });
+  });
+}
+
+describe('failed restore recovery instructions through every wake producer', () => {
+  it.each(['peer', 'schedule', 'event', 'person'] as const)(
+    'builds the first prompt instructions for %s',
+    async (kind) => {
+      const run = async (f: DeliveryFixture) => {
+        const key = `restore-warning/${f.b.sessionId}/home`;
+        await env.R2.put(key, 'intact test save');
+        await env.DATABASE.prepare(
+          'UPDATE session_snapshots SET home_r2_key = ?, snapshot_generation = ? WHERE chat_session_id = ?'
+        )
+          .bind(key, `generation-${f.b.sessionId}`, f.b.sessionId)
+          .run();
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        vm.releaseRestore();
+        await alarm;
+        expect(vm.starts()).toHaveLength(1);
+        const first = vm.starts()[0]!.body!;
+        expect(first.initialPrompt).toEqual(expect.any(String));
+        expect(first.injectedInstructions).toContain('recover_saved_files');
+        expect(first.injectedInstructions).toContain(
+          "Files from this chat's last sleep are missing"
+        );
+        const kept = await env.DATABASE.prepare(
+          'SELECT id FROM session_snapshot_kept_saves WHERE chat_session_id = ?'
+        )
+          .bind(f.b.sessionId)
+          .first<{ id: string }>();
+        expect(kept).not.toBeNull();
+        expect(first.injectedInstructions).toContain(kept!.id);
+        expect(vm.stops()).toEqual([]);
+        expect(await taskRow(f.b.taskId)).toMatchObject({ status: 'in_progress' });
+      };
+      if (kind === 'peer') await withEventWakes(run);
+      else if (kind === 'person') await withHumanFollowup(run);
+      else await withAutomatedWake(kind, run);
+    }
+  );
+
+  it.each(['peer', 'schedule', 'event', 'person'] as const)(
+    'also warns %s when no files from the last sleep can be recovered',
+    async (kind) => {
+      const run = async (f: DeliveryFixture) => {
+        const { alarm, vm } = await wakeToHeldRestore(f, kind !== 'peer', false);
+        vm.releaseRestore();
+        await alarm;
+        expect(vm.starts()).toHaveLength(1);
+        const instructions = vm.starts()[0]!.body!.injectedInstructions;
+        expect(instructions).toContain('The last sleep saved no files');
+        expect(instructions).toContain('recover_saved_files');
+        expect(instructions).toContain('cannot recover files that were never saved');
+      };
+      if (kind === 'peer') await withEventWakes(run);
+      else if (kind === 'person') await withHumanFollowup(run);
+      else await withAutomatedWake(kind, run);
+    }
+  );
+
+  it('adds no failed-restore instructions when the same peer wake restores successfully', async () => {
+    await withEventWakes(async (f) => {
+      const { alarm, vm } = await wakeToHeldRestore(f);
+      vm.releaseRestore();
+      await alarm;
+      expect(vm.starts()).toEqual([]);
+      expect(await runDueDelivery(f, Date.now() + config.retryMaxMs)).toMatchObject({
+        kind: 'accepted',
+      });
+      expect(vm.prompts()).toHaveLength(1);
+      expect(JSON.stringify(vm.prompts()[0]!.body)).not.toContain('recover_saved_files');
+    });
+  });
+});
 
 describe('catalog blockers preserve the accepted VM wake', () => {
   it('keeps a previously published pool usable while a replacement publication is pending', async () => {

@@ -196,7 +196,7 @@ Notes:
     version when it was called), and the benchmark (time ran out).
   - A requested sleep twice failed with 409 or 500, and one chat could not be prompted afterwards. Neither
     path is touched by this branch. Causes, reproduced on main's code:
-    `tasks/backlog/2026-07-21-instant-container-request-timeout-cancellation.md` and
+    `tasks/archive/2026-07-21-instant-container-request-timeout-cancellation.md` and
     `tasks/backlog/2026-12-29-instant-recovery-refuses-prompts-as-dead-target.md`.
   - Three earlier request timeouts (01:00Z and 01:23Z) were chat stops during a running turn: SAM waits
     5 s for the stop, and the agent gives a running process 5 s to exit.
@@ -205,7 +205,7 @@ Notes:
     middle 5553 and 5696 ms, far 11026 and 10896 ms).
 - 2026-12-29 04:08-04:46Z, `staging2`: main `32ac6138e`, then this branch at 52f7be270. Not a full pass.
   - Requested sleeps right after a turn fail as often on main as here (4 of 6 on each), so that fault is
-    not from this branch. Numbers: `tasks/backlog/2026-07-21-instant-container-request-timeout-cancellation.md`.
+    not from this branch. Numbers: `tasks/archive/2026-07-21-instant-container-request-timeout-cancellation.md`.
   - Setting on, 52f7be270: the first chat of both runs had the internal address, the stand-in and no real
     token by the quick check, and its own SAM tools call answered 200.
   - Both runs stopped at the second chat: first because the test's own earlier chats filled the three

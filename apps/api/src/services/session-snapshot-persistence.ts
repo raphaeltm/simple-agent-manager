@@ -9,6 +9,8 @@ import { deleteKeptSavesForChat, isSaveKept } from './session-kept-saves';
 import { sleptFallbackRecord } from './session-sleep-episode';
 import { abandonSessionSnapshotCapture } from './session-sleep-fallback-state';
 import {
+  askedByCurrentRuntime,
+  assertAskedByCurrentRuntime,
   buildSessionSnapshotR2Key,
   type CompleteSessionSnapshotInput,
   sessionLifecycleError,
@@ -216,12 +218,14 @@ export async function completeSessionSnapshot(
       and(
         eq(schema.sessionSnapshots.chatSessionId, input.chatSessionId),
         eq(schema.sessionSnapshots.captureGeneration, captureGeneration),
+        askedByCurrentRuntime(input),
         input.expectedStartupFailureIntentJson !== undefined
           ? sql`${schema.sessionSnapshots.startupFailureIntentJson} IS ${input.expectedStartupFailureIntentJson}`
           : undefined
       )
     );
   if (!(completed.meta.changes ?? 0)) {
+    await assertAskedByCurrentRuntime(db, input);
     throw new Error('Snapshot completion lost its capture-generation claim');
   }
 

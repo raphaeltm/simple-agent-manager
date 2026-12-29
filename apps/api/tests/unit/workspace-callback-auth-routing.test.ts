@@ -35,11 +35,22 @@ vi.mock('drizzle-orm/d1', () => ({
           where: () => ({
             limit: () =>
               Promise.resolve([
-                { id: 'ws-test', status: 'creating', nodeId: 'node-test', nodeStatus: 'running' },
+                {
+                  id: 'ws-test',
+                  status: 'creating',
+                  nodeId: 'node-test',
+                  nodeStatus: 'running',
+                  callbackGeneration: null,
+                },
               ]),
             orderBy: () => Promise.resolve([]),
             get: () =>
-              Promise.resolve({ status: 'creating', nodeId: 'node-test', nodeStatus: 'running' }),
+              Promise.resolve({
+                status: 'creating',
+                nodeId: 'node-test',
+                nodeStatus: 'running',
+                callbackGeneration: null,
+              }),
           }),
         };
         return query;

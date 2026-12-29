@@ -195,12 +195,12 @@ func TestRejectedStartDoesNotReplaceAcceptedPromptFingerprint(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		f.server.startAgentWithPromptObserved(f.host, "workspace-1", "agent-1", "claude-code", "owner prompt", "", "", nil, "owner-fingerprint")
+		f.server.startAgentWithPromptObserved(f.host, agentInitialPrompt{"workspace-1", "agent-1", "claude-code", "owner prompt", "", ""}, nil, "owner-fingerprint")
 	}()
 	waitForFile(t, f.launcher.pidFile+".prompting")
 	// The later start arrives while the actual prompt owns admission. It must
 	// neither invoke ACP nor replace the identity used to acknowledge eviction.
-	f.server.startAgentWithPromptObserved(f.host, "workspace-1", "agent-1", "claude-code", "different prompt", "", "", nil, "other-fingerprint")
+	f.server.startAgentWithPromptObserved(f.host, agentInitialPrompt{"workspace-1", "agent-1", "claude-code", "different prompt", "", ""}, nil, "other-fingerprint")
 	f.server.sessionHostMu.Lock()
 	got := f.server.sessionProfileOvr["workspace-1:agent-1"].StartFingerprint
 	f.server.sessionHostMu.Unlock()
