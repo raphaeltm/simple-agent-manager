@@ -99,7 +99,7 @@ func (h *SessionHost) writeAgentStartupConfig(ctx context.Context, agentType str
 }
 
 func (h *SessionHost) writeCodexStartupConfig(ctx context.Context, cred *agentCredential, startup *agentStartup) error {
-	managedConfigEnv, err := buildCodexACPManagedConfigEnv(startup.settings, h.codexLocalRoutes(cred))
+	managedConfigEnv, err := buildCodexACPManagedConfigEnv(startup.settings, h.codexLocalRoutes(cred, startup.containerID))
 	if err != nil {
 		return fmt.Errorf("cannot start Codex: %w", err)
 	}
@@ -172,12 +172,15 @@ func (h *SessionHost) writeCodexStartupConfig(ctx context.Context, cred *agentCr
 	return nil
 }
 
-func (h *SessionHost) codexLocalRoutes(cred *agentCredential) codexLocalRoutes {
+// codexLocalRoutes names this chat's own SAM addresses for Codex's config. The SAM tools address is
+// written for a rented VM's devcontainer (a container) and for Instant (the internal name). Own Linux
+// machines and own Macs have neither: their Codex config stays as it was until their own change.
+func (h *SessionHost) codexLocalRoutes(cred *agentCredential, containerID string) codexLocalRoutes {
 	var local codexLocalRoutes
 	if cred != nil && cred.inferenceConfig != nil && cred.inferenceConfig.APIKeySource == aiRouteKeySource {
 		local.aiBaseURL = cred.inferenceConfig.BaseURL
 	}
-	if url := h.samTools.agentURL.Load(); url != nil {
+	if url := h.samTools.agentURL.Load(); url != nil && (containerID != "" || IsSamToolsInternalURL(*url)) {
 		local.samToolsURL = *url
 	}
 	return local

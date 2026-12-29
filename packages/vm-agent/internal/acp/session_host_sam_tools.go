@@ -423,18 +423,22 @@ func (h *SessionHost) withSamToolsURLEnv(envVars []string) []string {
 }
 
 // withLocalRoutesUnproxied keeps the agent's calls to its SAM addresses away from an HTTP proxy the
-// repository or a person configured (HTTP_PROXY), which cannot reach them: loopback, when a devcontainer
-// agent has a local address to call (SAM tools or the AI route), and the internal SAM tools name in an
-// Instant chat, which only the container's own outbound interception answers. The exemptions the agent
-// would have had are kept: this start's variables and, where it sets none, the container's (or, with no
-// container, this process's, whose environment the agent inherits).
+// repository or a person configured (HTTP_PROXY), which cannot reach them: loopback, when a rented VM's
+// devcontainer agent has a local address to call (SAM tools or the AI route), and the internal SAM tools
+// name in an Instant chat, which only the container's own outbound interception answers. The exemptions
+// the agent would have had are kept: this start's variables and, where it sets none, the container's (or,
+// with no container, this process's, whose environment the agent inherits).
+//
+// Loopback is keyed on containerID: the condition is "this start runs in a rented VM's devcontainer", and
+// a container is what only that start has. Own Linux machines and own Macs also call a loopback address
+// but have no container; they keep what they did before and get their exemption in their own change.
 func (h *SessionHost) withLocalRoutesUnproxied(ctx context.Context, containerID string, envVars []string) []string {
 	var hosts []string
 	url := h.samTools.agentURL.Load()
 	switch {
 	case url != nil && IsSamToolsInternalURL(*url):
 		hosts = []string{SamToolsInternalHost}
-	case h.samTools.ai.Load() != nil || (url != nil && *url != ""):
+	case containerID != "" && (h.samTools.ai.Load() != nil || (url != nil && *url != "")):
 		hosts = []string{"127.0.0.1", "localhost"}
 	default:
 		return envVars
